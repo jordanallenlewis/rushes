@@ -48,6 +48,7 @@ Invariants:
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import os
 import shutil
@@ -60,6 +61,7 @@ import numpy as np
 from .. import hardware, mezzanine
 from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, rush_hash
+from ..contract import RushesError
 from ..engines.depth import DepthReq, read_depth, release_models
 from ..engines.matte import PREROLL_S, TAIL_CLONE, read_alpha
 from ..events import tick
@@ -911,9 +913,25 @@ def _planned_device(ctx: Ctx):  # noqa: ANN202
     return torch_device(str(ctx.p("hardware.accel", "auto") or "auto"))
 
 
+def _worker_lane(ctx: Ctx, *, probe: bool = False):  # noqa: ANN202 - BoundEngine | None
+    """The configured worker's GPU when it can composite the pieces: the flat blur without face sharpening, the path
+    PyTorch has. The lane's code is loaded by name: where a piece runs is not part of the stage's code fingerprint."""
+    if float(ctx.p("bokeh.face_sharpen", 0.0) or 0.0) > 0:
+        return None
+    if ctx.engines.select("depth", remote="off", probe=True).manifest.id != "depth/flat":
+        return None
+    return importlib.import_module("rushes.engines.frames").worker_lane(ctx, "bokeh", probe=probe)
+
+
 def _key_values(ctx: Ctx, values: dict) -> dict:
     if not ctx.p("bokeh.enabled", False):
         return values
+    try:
+        lane = _worker_lane(ctx, probe=True)
+    except RushesError:  # no depth engine: reported by the stage itself
+        lane = None
+    if lane is not None:
+        return {**values, "frames_on": importlib.import_module("rushes.engines.frames").torch_name(lane)}
     device = _planned_device(ctx)
     return {**values, "frames_on": f"torch:{device.type}" if device is not None else "cpu"}
 
@@ -992,18 +1010,26 @@ def bokeh(ctx: Ctx) -> None:
     from ..picture.bokeh_torch import device_label  # noqa: PLC0415
     from .skin import _reserve_gpu  # noqa: PLC0415
 
-    device = _planned_device(ctx)
-    if device is not None and device.type != "cpu":
-        device, _ = _reserve_gpu(ctx, device, f"torch:{device.type}", "bokeh")
-    if device is not None:
-        log(f"bokeh: static-plate frames composite on {device_label(device)} (torch)")
-        from ..hardware import cap_shared_gpu_memory  # noqa: PLC0415
-        from .skin import shared_gpu_cap_gb  # noqa: PLC0415 - the same per-piece ceiling (one piece at a time here)
+    frames_api = importlib.import_module("rushes.engines.frames")
 
-        frac = cap_shared_gpu_memory(device, shared_gpu_cap_gb(fmt["size"]))
-        if frac is not None:
-            log(f"bokeh: GPU shares host RAM: PyTorch capped at {frac:.0%} of it")
+    def local_device():  # noqa: ANN202 - torch.device | None
+        dev = _planned_device(ctx)
+        if dev is not None and dev.type != "cpu":
+            dev, _ = _reserve_gpu(ctx, dev, f"torch:{dev.type}", "bokeh")
+        if dev is not None:
+            log(f"bokeh: static-plate frames composite on {device_label(dev)} (torch)")
+            from ..hardware import cap_shared_gpu_memory  # noqa: PLC0415
+            from .skin import shared_gpu_cap_gb  # noqa: PLC0415 - the same per-piece ceiling (one piece at a time here)
+
+            frac = cap_shared_gpu_memory(dev, shared_gpu_cap_gb(fmt["size"]))
+            if frac is not None:
+                log(f"bokeh: GPU shares host RAM: PyTorch capped at {frac:.0%} of it")
+        return dev
+
     global_reason = _matte_reason(matte_doc, role)
+    lane = None if global_reason else _worker_lane(ctx)  # the configured worker's GPU, or None: the pieces run here
+    device = local_device() if lane is None else None
+    device_type = frames_api.torch_name(lane).split(":")[1] if lane is not None else device.type if device is not None else None
     if global_reason:
         log(f"bokeh: {global_reason}; every piece passes through")
     shutil.rmtree(out_dir, ignore_errors=True)
@@ -1015,8 +1041,114 @@ def bokeh(ctx: Ctx) -> None:
     bound = None
     rhash = None
     total = sum(q.frames for q, _, _ in placed)
-    before = 0
     visible_ranges = output_ranges(ctx)
+    starts = [sum(q.frames for q, _, _ in placed[:k]) for k in range(len(placed))]
+    remote = frames_api.Remote(ctx, lane) if lane is not None else None
+    waiting: deque[dict] = deque()  # pieces at the worker, oldest first; a piece made here never waits
+
+    def look_up(job: dict) -> None:
+        """The piece's range-cache key for the device in use, and its cached result when there is one."""
+        assert bound is not None
+        job["material"] = material = {
+            "algo": ALGO,
+            **params,
+            "fps": str(fps_rational(out_fps)),
+            "base": _sha(job["base"]) if job["skin"] else [rhash, job["s0"], job["s1"]],
+            "alpha": _sha(job["alpha"]),
+            "depth": [bound.manifest.id, _sha(job["depth"]) if job["depth"] is not None else None],
+            **({"frames_on": device_type} if device_type is not None else {}),  # grain draws differ by device
+            **{k_: str(v) for k_, v in fmt.items()},
+        }
+        job["ckey"] = cache.key(rhash or "", job["s0"], job["s1"], ALGO, material, engine="bokeh")
+        hit = cache.get(job["ckey"])
+        meta = (cache.record(job["ckey"]) or {}).get("meta") if hit else None
+        job["hit"] = hit if meta else None
+        job["meta"] = meta
+
+    def piece_events(job: dict) -> dict:
+        p = job["p"]
+        where = {"piece": job["k"], "pieces": len(placed), "before": starts[job["k"]], "frames": p.frames}
+        return {**where, "total": total, "t_out0": p.out0, "fps": out_fps}
+
+    def send(job: dict) -> None:
+        """Queue the piece at the worker."""
+        assert remote is not None
+        p, s0 = job["p"], job["s0"]
+        static = [bool(x) for x in _frame_flags(track, s0, p.frames, out_fps, offset)[0]]
+        req = frames_api.BokehReq(
+            job["base"], job["b0"], s0, s0 + p.frames, out_fps, job["alpha"], params, fmt, static, tail_clone
+        )
+        job["future"] = remote.submit(req, job["dst"], **piece_events(job))
+
+    def finish(job: dict) -> None:
+        """The piece's result (from the worker, the cache, or made here now), its record and its mezzanine."""
+        nonlocal remote, device, device_type
+        k, p, key, s0, s1, dst = job["k"], job["p"], job["key"], job["s0"], job["s1"], job["dst"]
+        made = None
+        if job.get("future") is not None:
+            try:
+                made = job["future"].result()
+            except BaseException as e:  # noqa: BLE001 - the worker's jobs end with the stage, whatever stopped it
+                if remote is not None:
+                    remote.close(abandon=True)
+                    remote = None
+                    if not frames_api.may_fall_back(ctx, e):
+                        raise
+                    device = local_device()  # this piece and the rest run here, under this machine's keys
+                    device_type = device.type if device is not None else None
+                    name = f"torch:{device_type}" if device_type else "cpu"
+                    lane.record(ctx)["frames_on"] = name
+                    frames_api.fell_back(ctx, lane, e, name, len(placed) - k)
+                elif not isinstance(e, Exception):  # an interruption, not a job cancelled with the others above
+                    raise
+                look_up(job)
+        assert bound is not None
+        rec = {"frames": p.frames, "src": [s0, s1], "base": "skin" if job["skin"] else "source"}
+        if role == "cam":
+            rec["output"] = job["shown"]
+        rec |= {"depth": bound.manifest.id, "backend": bound.backend}
+        if made is None and job["hit"] is not None:
+            _link(job["hit"], dst)
+            rec |= job["meta"]
+            log(f"bokeh: piece {key} from the range cache")
+        else:
+            if made is None:
+                info = {
+                    "static": _frame_flags(track, s0, p.frames, out_fps, offset)[0],
+                    "track": track,
+                    "s0": s0,
+                    "threads": ctx.compute_threads(),
+                    "tail_clone": tail_clone,
+                    "device": device,
+                    "t0": p.src0,
+                }
+                with ctx.events.piece(**piece_events(job)):
+                    made = _bokeh_piece(
+                        job["base"], job["b0"], p.frames, out_fps, job["alpha"], job["depth"], dst, params, fmt, info
+                    )
+            rec |= made
+            scratch = ctx.w("scratch") / f"bokeh-{os.getpid()}-{key}.mkv"
+            _link(dst, scratch)
+            skip = ("frames", "src", "base", "depth", "backend")
+            cache.put(job["ckey"], scratch, meta={k_: rec[k_] for k_ in rec if k_ not in skip})
+        recs[key] = rec
+        if remote is None and str(rec.get("frames_on") or "cpu") != "cpu":
+            ctx.events.set_lane(f"cpu + gpu:{rec['frames_on']}")  # the stage record and the run's lane say what ran the frames
+        if writer and role == "main":
+            mezz[key] = mezzanine.write_piece(ctx, k, dst, p.frames, out_fps, job["material"] | {"bokeh_key": job["ckey"]})
+        elif writer:
+            mezz[key] = mezzanine.skip_piece(
+                p.frames, "bokeh applies only while the camera is full frame; the main screen stays unchanged"
+            )
+        log(
+            f"bokeh: piece {key} {p.frames} frames ({rec['base']}, {rec['plate']} plate, {bound.manifest.id}): halo "
+            f"{rec['halo']} (source {rec['halo_source']}), flicker {rec['plate_flicker']} (source "
+            f"{rec['source_flicker']}), subject changed {rec['subject_changed']}"
+        )
+        ctx.events.frame(dst, t=p.frames / 2 / out_fps, piece=k, t_out=p.out0 + p.frames / 2 / out_fps)  # live, throttled
+        done = starts[k] + p.frames
+        ctx.events.progress(piece=k, pieces=len(placed), frames=done, fraction=done / max(1, total))
+
     try:
         bspans = load_spans(ctx)
         for k, (p, _, _) in enumerate(placed):
@@ -1070,8 +1202,8 @@ def bokeh(ctx: Ctx) -> None:
                 elif writer:
                     mezz[key] = mezzanine.skip_piece(p.frames, reason)
                 log(f"bokeh: piece {key} passed through ({reason}){' with the skin retouch' if skin_file else ''}")
-                before += p.frames
-                ctx.events.progress(piece=k, pieces=len(placed), frames=before, fraction=before / max(1, total))
+                done = starts[k] + p.frames
+                ctx.events.progress(piece=k, pieces=len(placed), frames=done, fraction=done / max(1, total))
                 continue
             if bound is None:
                 bound = ctx.engines.select("depth")
@@ -1086,64 +1218,24 @@ def bokeh(ctx: Ctx) -> None:
                 )
             depth = Path(dres.depth) if dres.depth is not None else None
             base, b0 = (skin_file, 0) if skin_file is not None else (rush_path, s0)
-            material = {
-                "algo": ALGO,
-                **params,
-                "fps": str(fps_rational(out_fps)),
-                "base": _sha(skin_file) if skin_file is not None else [rhash, s0, s1],
-                "alpha": _sha(alpha),
-                "depth": [bound.manifest.id, _sha(depth) if depth is not None else None],
-                **({"frames_on": device.type} if device is not None else {}),  # grain draws differ by device
-                **{k_: str(v) for k_, v in fmt.items()},
-            }
-            ckey = cache.key(rhash or "", s0, s1, ALGO, material, engine="bokeh")
-            hit = cache.get(ckey)
-            meta = (cache.record(ckey) or {}).get("meta") if hit else None
-            rec = {"frames": p.frames, "src": [s0, s1], "base": "skin" if skin_file else "source"}
-            if role == "cam":
-                rec["output"] = shown
-            rec |= {"depth": bound.manifest.id, "backend": bound.backend}
-            if hit is not None and meta:
-                _link(hit, dst)
-                rec |= meta
-                log(f"bokeh: piece {key} from the range cache")
-            else:
-                info = {
-                    "static": _frame_flags(track, s0, p.frames, out_fps, offset)[0],
-                    "track": track,
-                    "s0": s0,
-                    "threads": ctx.compute_threads(),
-                    "tail_clone": tail_clone,
-                    "device": device,
-                }
-                info["t0"] = p.src0
-                with ctx.events.piece(piece=k, pieces=len(placed), before=before, frames=p.frames, total=total,
-                                      t_out0=p.out0, fps=out_fps):  # fmt: skip
-                    rec |= _bokeh_piece(base, b0, p.frames, out_fps, alpha, depth, dst, params, fmt, info)
-                scratch = ctx.w("scratch") / f"bokeh-{os.getpid()}-{key}.mkv"
-                _link(dst, scratch)
-                cache.put(
-                    ckey, scratch, meta={k_: rec[k_] for k_ in rec if k_ not in ("frames", "src", "base", "depth", "backend")}
-                )
-            recs[key] = rec
-            if str(rec.get("frames_on") or "cpu") != "cpu":  # the stage record and the run's lane say what ran the frames
-                ctx.events.set_lane(f"cpu + gpu:{rec['frames_on']}")
-            if writer and role == "main":
-                mezz[key] = mezzanine.write_piece(ctx, k, dst, p.frames, out_fps, material | {"bokeh_key": ckey})
-            elif writer:
-                mezz[key] = mezzanine.skip_piece(
-                    p.frames, "bokeh applies only while the camera is full frame; the main screen stays unchanged"
-                )
-            log(
-                f"bokeh: piece {key} {p.frames} frames ({rec['base']}, {rec['plate']} plate, {bound.manifest.id}): halo "
-                f"{rec['halo']} (source {rec['halo_source']}), flicker {rec['plate_flicker']} (source "
-                f"{rec['source_flicker']}), subject changed {rec['subject_changed']}"
-            )
-            ctx.events.frame(dst, t=p.frames / 2 / out_fps, piece=k, t_out=p.out0 + p.frames / 2 / out_fps)  # live, throttled
-            before += p.frames
-            ctx.events.progress(piece=k, pieces=len(placed), frames=before, fraction=before / max(1, total))
+            job = {"k": k, "p": p, "key": key, "s0": s0, "s1": s1, "dst": dst, "shown": shown, "alpha": alpha, "depth": depth}
+            job |= {"base": base, "b0": b0, "skin": skin_file is not None}
+            look_up(job)
+            if remote is None:
+                finish(job)
+                continue
+            if job["hit"] is None:
+                send(job)
+            waiting.append(job)
+            while len(waiting) > frames_api.IN_FLIGHT:
+                finish(waiting.popleft())
+        while waiting:
+            finish(waiting.popleft())
     finally:
+        if remote is not None:
+            remote.close(abandon=bool(waiting))
         release_models()
+    recs, mezz = dict(sorted(recs.items())), dict(sorted(mezz.items()))  # skipped pieces passed the ones at the worker
     for f in out_dir.rglob("*.mkv"):
         if f.stem not in recs or recs[f.stem].get("skipped"):
             f.unlink(missing_ok=True)

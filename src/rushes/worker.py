@@ -889,6 +889,23 @@ class Worker:
             total -= p.stat().st_size
             p.unlink(missing_ok=True)
 
+    def _keep_results(self, out: Path) -> None:
+        """Keep a job's result files as blobs too (a hard link each): the client's next request may name one as its
+        input, and then nothing is uploaded again. Within ``max_blob_gb``; a file that does not fit is left out."""
+        for p in sorted(q for q in out.rglob("*") if q.is_file()):
+            if p.stat().st_size > self.max_blob_bytes:
+                continue
+            h = hashlib.sha256()
+            with open(p, "rb") as f:
+                while c := f.read(1 << 20):
+                    h.update(c)
+            sha = h.hexdigest()
+            with self.blob_lock:
+                if not self.blob(sha).exists():
+                    with contextlib.suppress(OSError):  # no hard links here: the client uploads it, as before
+                        os.link(p, self.blob(sha))
+                        self._evict(keep=sha)
+
     # ---- jobs
     def _watch_leases(self) -> None:
         while True:
@@ -1398,6 +1415,8 @@ class Worker:
                     job_log(vram_line(vram))
                     emit({"diagnostics": {"vram": vram}})
             wire = encode_value(res, {}, files_root=out)
+            if getattr(eng, "keep_results", False):
+                self._keep_results(out)
             _rmtree(inputs)
             return {"ok": True, "job": control.jid, "res": wire, "vram": vram}
         except BaseException as e:

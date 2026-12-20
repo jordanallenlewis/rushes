@@ -1,0 +1,391 @@
+"""The ``skin`` and ``bokeh`` ports: one piece's picture work as an engine, so a remote worker's GPU can run it.
+
+Both stages run their frames in process on this machine (NumPy, or PyTorch on a local GPU). These engines wrap the same
+piece functions (`rushes.stages.skin._retouch_piece_torch`, `rushes.stages.bokeh._bokeh_piece`), so a worker of the same
+version writes the piece a local GPU of the same kind would. The stages ask `worker_lane` whether a configured worker
+goes first; without one, or after it refused, they run the piece here as before and say so in the run.
+
+The rush (or bokeh's base) is uploaded once, the matte per piece; the written piece comes back. ``keep_results`` lets the
+worker keep what it made under its sha256, so bokeh's base (skin's output) is not uploaded again.
+
+Invariants:
+- A piece made on a worker has the pixels and the record of the same piece made here. Test: tests/test_frames_remote.py::test_skin_pieces_run_on_the_worker_and_match_the_local_ones
+- A worker that fails hands the stage to this machine with a warning and a recorded fallback. Test: tests/test_frames_remote.py::test_a_failing_worker_falls_back_here_and_says_so
+"""
+
+from __future__ import annotations
+
+import functools
+import importlib
+import importlib.util
+import json
+import os
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from ..cache import atomic_write
+from ..util import fhash, link_into_place, log, user_cache_dir
+from .ports import PORTS, BoundEngine, EngineCtx, EngineError, Port, device_label
+
+if TYPE_CHECKING:
+    from ..pipeline import Ctx
+
+GPU_BACKENDS = ("cuda", "rocm", "mps")
+IN_FLIGHT = 2  # pieces at the worker at once: one computes while the other's files travel
+
+
+@dataclass(frozen=True)
+class SkinReq:
+    """``f0``/``f1``: frame indices of ``rush`` conformed to ``fps`` (end exclusive), as in `MatteReq`."""
+
+    rush: Path
+    f0: int
+    f1: int
+    fps: float
+    matte: Path | None
+    settings: dict
+    fmt: dict
+    tail_clone: int
+
+
+@dataclass(frozen=True)
+class BokehReq:
+    """``base`` is the rush or skin's piece and ``b0`` its first frame; ``f0``/``f1`` are the rush frames (grain seeds)."""
+
+    base: Path
+    b0: int
+    f0: int
+    f1: int
+    fps: float
+    alpha: Path
+    settings: dict
+    fmt: dict
+    static: list
+    tail_clone: int
+
+
+@dataclass(frozen=True)
+class PieceRes:
+    video: Path
+    record: dict
+    frames: int
+
+
+SKIN: Port[SkinReq, PieceRes] = Port("skin", core=False, result=PieceRes)
+BOKEH: Port[BokehReq, PieceRes] = Port("bokeh", core=False, result=PieceRes)
+
+
+def _version(*modules: str) -> str:
+    """The code that decides the pixels: the stage and its picture modules. Client and worker must agree on it."""
+    specs = [importlib.util.find_spec(m) for m in modules]  # not imported: skin_torch needs PyTorch
+    return fhash([s.origin for s in specs if s is not None and s.origin])[:12]
+
+
+def _torch_kind(device: Any) -> str:
+    """The engine backend name of a torch device (ROCm builds of PyTorch call the AMD GPU ``cuda``)."""
+    if device.type != "cuda":
+        return str(device.type)
+    import torch  # noqa: PLC0415
+
+    return "rocm" if getattr(torch.version, "hip", None) else "cuda"
+
+
+def _wire_fmt(fmt: dict) -> dict:
+    return {**fmt, "size": tuple(fmt["size"])}  # JSON made the size a list
+
+
+class _WorkerCtx:
+    """What `_hw_decode` reads of a run's context, on the worker: its own capabilities, no profile."""
+
+    @functools.cached_property
+    def caps(self) -> dict:
+        from ..hardware import detect  # noqa: PLC0415
+
+        return detect(probe_encoders=False)
+
+    def p(self, _key: str, default: Any = None) -> Any:
+        return default
+
+
+@SKIN.engine(
+    "skin/torch",
+    licence="Apache-2.0",
+    backends=(*GPU_BACKENDS, "cpu"),
+    params={},
+    mem_gb=3.0,
+    version=_version("rushes.stages.skin", "rushes.picture.skin", "rushes.picture.skin_torch"),
+)
+def skin_piece(req: SkinReq, ctx: EngineCtx) -> PieceRes:
+    from ..stages import skin as stage  # noqa: PLC0415
+
+    fmt, dst, frames = _wire_fmt(req.fmt), ctx.scratch / "piece.mkv", req.f1 - req.f0
+    new_landmarker, segmenter, _ = stage.open_models(None)
+    models = (new_landmarker, segmenter)
+    try:
+        if ctx.backend == "cpu":
+            rec = stage._retouch_piece(
+                req.rush, req.f0, frames, req.fps, dst, models, req.settings, fmt, ctx.threads, req.matte, req.tail_clone
+            )
+        else:
+            device, _ = stage.skin_device("auto")
+            if device is None:
+                raise EngineError("unavailable", "skin/torch: PyTorch sees no GPU")
+            hwdec = stage._hw_decode(_WorkerCtx(), req.rush, fmt, req.fps) if device.type == "cuda" else []
+            rec = stage._retouch_piece_torch(
+                req.rush, req.f0, frames, req.fps, dst, models, req.settings, fmt, device, ctx.threads, req.matte,
+                req.tail_clone, hwdec,
+            )  # fmt: skip
+    finally:
+        if segmenter is not None:
+            segmenter.close()
+    return PieceRes(video=dst, record=_plain(rec), frames=frames)
+
+
+@BOKEH.engine(
+    "bokeh/torch",
+    licence="Apache-2.0",
+    backends=(*GPU_BACKENDS, "cpu"),
+    params={},
+    mem_gb=3.0,
+    version=_version("rushes.stages.bokeh", "rushes.picture.bokeh", "rushes.picture.bokeh_torch"),
+)
+def bokeh_piece(req: BokehReq, ctx: EngineCtx) -> PieceRes:
+    from ..picture import bokeh_torch  # noqa: PLC0415
+    from ..stages import bokeh as stage  # noqa: PLC0415
+
+    device = None
+    if ctx.backend != "cpu":
+        device = bokeh_torch.torch_device("auto")
+        if device is None:
+            raise EngineError("unavailable", "bokeh/torch: PyTorch sees no GPU")
+    dst, frames = ctx.scratch / "piece.mkv", req.f1 - req.f0
+    info = {"static": req.static, "track": None, "s0": req.f0, "t0": 0.0, "threads": ctx.threads}
+    info |= {"tail_clone": req.tail_clone, "device": device}
+    rec = stage._bokeh_piece(
+        req.base, req.b0, frames, req.fps, req.alpha, None, dst, req.settings, _wire_fmt(req.fmt), info
+    )  # fmt: skip
+    return PieceRes(video=dst, record=_plain(rec), frames=frames)
+
+
+for _eng in (skin_piece, bokeh_piece):
+    _eng.keep_results = True  # the worker keeps the piece as a blob: bokeh's base is skin's output
+
+
+@skin_piece.prober
+def _skin_probe(backend: str) -> bool:
+    """A GPU PyTorch sees, plus the two face models: the record names both, so a worker without one is not used."""
+    if backend == "cpu":
+        return True
+    from ..models import model_path  # noqa: PLC0415
+    from ..stages import skin as stage  # noqa: PLC0415
+
+    device, _ = stage.skin_device("auto")
+    if device is None or _torch_kind(device) != backend or not stage.mediapipe_available():
+        return False
+    return all(model_path(m) for m in (stage.LANDMARKER_MODEL, stage.SEGMENTER_MODEL))  # raises when one is missing
+
+
+@bokeh_piece.prober
+def _bokeh_probe(backend: str) -> bool:
+    if backend == "cpu":
+        return True
+    from ..picture import bokeh_torch  # noqa: PLC0415
+
+    device = bokeh_torch.torch_device("auto")
+    return device is not None and _torch_kind(device) == backend
+
+
+def _plain(rec: dict) -> dict:
+    """The record with NumPy scalars as Python ones: it travels as JSON."""
+    return {k: v.item() if hasattr(v, "item") else v for k, v in rec.items()}
+
+
+# ------------------------------------------------------------------------------------------------- the stages' side
+def worker_lane(ctx: Ctx, family: str, *, probe: bool = False) -> BoundEngine | None:
+    """The engine bound to a configured worker's GPU when it goes before this machine's devices, else None.
+
+    ``probe`` (stage keys, placement) never waits and records nothing. In a run, a configured worker that is passed over
+    leaves its notice and fallback in the stage record (the warning event is sent by the selection itself)."""
+    remote_api = importlib.import_module("rushes.engines.remote")
+    try:
+        if remote_api.config_from_env() is None:
+            return None
+    except (OSError, ValueError):
+        return None
+    bound = ctx.engines.select(family, probe=probe)
+    backend, _ = choose(ctx, bound)
+    if backend.startswith(remote_api.PREFIX):
+        bound.backend, bound.backends, bound.local = backend, (backend,), None  # the stage itself runs the local path
+        return bound
+    if not probe:
+        rec = bound.record(ctx)
+        for n in bound.notices:
+            bound._notice(rec, n)
+            if n.get("kind") in ("remote_unused", "remote_busy"):
+                fb = {"from": n.get("from"), "to": n.get("to"), "kind": n.get("reason_kind") or n["kind"]}
+                rec.setdefault("fallbacks", []).append({**fb, "error": n.get("reason")})
+                if n["kind"] == "remote_busy":  # a busy worker's notice went to the progress line only
+                    ctx.events.notice("warning", n["message"], stage=ctx.stage)
+    return None
+
+
+def speeds_file() -> Path:
+    return user_cache_dir() / "stage-speed.json"
+
+
+def speeds(family: str) -> dict[str, float]:
+    """Frames per second per device measured by ``python -m rushes.stage_bench --save`` (``cpu``, ``gpu``,
+    ``remote:<machine>``), or {}. Only a bench writes it, so a run never changes where the next one goes."""
+    try:
+        found = json.loads(speeds_file().read_text()).get(family)
+    except (OSError, ValueError, AttributeError):
+        return {}
+    items = found.items() if isinstance(found, dict) else ()
+    return {str(k): float(v) for k, v in items if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0}
+
+
+def save_speeds(family: str, found: dict[str, float]) -> None:
+    f = speeds_file()
+    try:
+        doc = json.loads(f.read_text())
+    except (OSError, ValueError):
+        doc = {}
+    doc = doc if isinstance(doc, dict) else {}
+    doc[family] = {**speeds(family), **{k: round(v, 3) for k, v in found.items()}}
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with atomic_write(f) as tmp:
+        tmp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+
+
+def speed_name(bound: BoundEngine, backend: str) -> str:
+    """The name a device's measured speed is kept under."""
+    if backend.startswith("remote:"):
+        return device_label(bound.engine, backend)
+    return "cpu" if backend == "cpu" else "gpu"
+
+
+def choose(ctx: Ctx, bound: BoundEngine) -> tuple[str, str]:
+    """(backend, why): the faster of the worker and this machine's best device when a bench measured both, else the
+    selection's own order (the GPU that ranks higher, CPU last). ``hardware.remote = "on"`` (the user chose the worker)
+    is not second-guessed."""
+    remote = next((b for b in bound.backends if b.startswith("remote:")), None)
+    local = next((b for b in bound.backends if not b.startswith("remote:")), None)
+    first = bound.backend
+    if remote is None or local is None:
+        return first, "the only device that can run it"
+    known = speeds(bound.manifest.family)
+    there, here = known.get(speed_name(bound, remote)), known.get(speed_name(bound, local))
+    if there and here and ctx.p("hardware.remote", "auto") != "on":
+        best = remote if there >= here else local
+        return best, f"measured {there:g} frames/s on the worker, {here:g} here"
+    return first, "a GPU goes before the CPU; no measured speeds (python -m rushes.stage_bench --save)"
+
+
+def plan(ctx: Ctx, family: str) -> dict:
+    """Where ``family``'s frames will run and why: its entry in the run plan (`rushes.pipeline.preflight_plan`)."""
+    stage = importlib.import_module(f"rushes.stages.{family}")
+    eid = f"{family}/torch"
+    out = {"family": family, "engine": eid, "model": "none", "params": {}, "available": True, "waited_s": 0.0, "attempts": 0}
+    lane = stage._worker_lane(ctx, probe=True)
+    if lane is not None:
+        why = choose(ctx, ctx.engines.select(family, probe=True))[1]
+        row = {"backend": lane.backend, "lane": device_label(lane.engine, lane.backend), "decision": "remote", "why": why}
+    else:
+        planned = stage._planned_device(ctx)
+        device = planned[0] if isinstance(planned, tuple) else planned
+        backend = _torch_kind(device) if device is not None and device.type != "cpu" else "cpu"
+        why = "no GPU here that can run it" if backend == "cpu" else "this machine's GPU"
+        row = {"backend": backend, "lane": device_label(None, backend), "decision": "local", "why": why}
+        known = speeds(family)
+        if known:
+            row["why"] += "; measured " + ", ".join(f"{v:g} frames/s on {k}" for k, v in sorted(known.items()))
+        unused = _worker_unused(ctx, family)
+        if unused:
+            row |= {"decision": f"local_remote_{unused[0]}", "remote_reason": unused[1]}
+    return {**out, **row, "candidates": [{"engine": eid, "available": True, **row}]}
+
+
+def _worker_unused(ctx: Ctx, family: str) -> tuple[str, str] | None:
+    """(kind, reason) when a configured worker could have run ``family`` but does not offer it; None otherwise."""
+    remote_api = importlib.import_module("rushes.engines.remote")
+    engine = PORTS[family].engines()[f"{family}/torch"]
+    remote, families = str(ctx.p("hardware.remote", "auto") or "auto"), ctx.p("hardware.remote_families") or None
+    try:
+        gate = remote_api._gate(engine, ctx.p("hardware.accel", "auto"), os.environ, remote, families)
+    except OSError:  # an unreadable token file
+        return None
+    if gate is None or remote_api.all_remote_backends(engine, client := remote_api.shared_client(gate[0])):
+        return None
+    return remote_api.why_not_offered(engine, client)
+
+
+def torch_name(bound: BoundEngine) -> str:
+    """``torch:cuda`` or ``torch:mps``: the local name of the worker's device class, so a piece made there and one
+    made on a local GPU of the same kind share their keys."""
+    kind = bound.backend.split(":", 1)[1]
+    return "torch:mps" if kind == "mps" else "torch:cuda"
+
+
+def run_piece(bound: BoundEngine, req: Any, ctx: Ctx, dst: Path) -> dict:
+    """Run ``req`` on the worker and put the piece at ``dst``; returns its record. Raises EngineError."""
+    res, _, scratch = bound.attempt(req, ctx)
+    try:
+        link_into_place(Path(res.video), dst)
+    finally:
+        if scratch is not None:
+            shutil.rmtree(scratch, ignore_errors=True)
+    return dict(res.record)
+
+
+def may_fall_back(ctx: Ctx, e: BaseException) -> bool:
+    """Whether the piece may run here after the worker failed with ``e``: not after a cancel or a ``fail`` policy.
+    ``bad_input`` counts too (a file larger than the worker's store): input that is really bad fails here again."""
+    return isinstance(e, EngineError) and e.fallback and e.kind in ("unavailable", "oom", "bad_input") and not _cancelled(ctx)
+
+
+def _cancelled(ctx: Ctx) -> bool:
+    return bool(ctx._shared.get("cancelled"))
+
+
+def fell_back(ctx: Ctx, bound: BoundEngine, e: EngineError, to: str, pieces: int) -> None:
+    """Say that the worker's remaining ``pieces`` run on ``to`` here: a warning event, a fallback and a notice."""
+    rec = bound.record(ctx)
+    rec.setdefault("fallbacks", []).append({"from": bound.backend, "to": to, "kind": e.kind, "error": e.message})
+    slow = ", which can be far slower" if to == "cpu" else ""
+    msg = f"{ctx.stage}: the remote worker stopped ({e.message}); {pieces} piece(s) run on {to} here instead{slow}"
+    notice = e.notice or {"kind": "remote_lost", "engine": bound.manifest.id, "from": bound.backend, "reason": e.message}
+    bound._notice(rec, {**notice, "to": to, "message": msg})
+    log(f"WARNING: {msg}")
+    ctx.events.notice("warning", msg, stage=ctx.stage)
+    if ctx.on_backend is not None:  # the stage leaves the worker's lane and is admitted on this machine's
+        ctx.on_backend(bound, to.removeprefix("torch:"))
+
+
+class Remote:
+    """A stage's pieces at the worker: at most `IN_FLIGHT` at once, results asked for in order, cancelled with the run."""
+
+    def __init__(self, ctx: Ctx, bound: BoundEngine):
+        from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+        self.ctx, self.bound = ctx, bound
+        self.pool = ThreadPoolExecutor(IN_FLIGHT, thread_name_prefix="rushes-remote-piece")
+        self.hooks = ctx._shared.setdefault("cancel_hooks", set())
+        self.cancel = bound.engine.cancel_all  # type: ignore[attr-defined]
+        self.hooks.add(self.cancel)
+
+    def submit(self, req: Any, dst: Path, **piece: Any):  # noqa: ANN201 - Future[dict]
+        """``piece``: the arguments of `Events.piece`, so the worker's frame counts move the stage's progress."""
+
+        def work() -> dict:
+            with self.ctx.events.stage_thread(self.ctx.stage), self.ctx.events.piece(**piece):
+                return run_piece(self.bound, req, self.ctx, dst)
+
+        return self.pool.submit(work)
+
+    def close(self, *, abandon: bool = False) -> None:
+        if abandon:
+            self.cancel("the stage stopped using the worker")
+        self.pool.shutdown(wait=True, cancel_futures=True)
+        self.hooks.discard(self.cancel)

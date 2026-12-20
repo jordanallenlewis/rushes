@@ -31,6 +31,7 @@ Invariants:
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import json
 import os
@@ -1615,14 +1616,32 @@ def skin_gates(doc: dict) -> tuple[dict[str, bool], dict]:
 _link = link_into_place
 
 
+# The worker's engine runs only with both models, so a piece made there records both.
+WORKER_MODELS = {
+    "landmarker": f"{LANDMARKER_MODEL}:{_SHA[LANDMARKER_MODEL]}",
+    "segmenter": f"{SEGMENTER_MODEL}:{_SHA[SEGMENTER_MODEL]}",
+}
+
+
 def _planned_device(ctx: Ctx):  # noqa: ANN202
     return skin_device(str(ctx.p("skin.device", "auto") or "auto"), str(ctx.p("hardware.accel", "auto")))
+
+
+def _worker_lane(ctx: Ctx, *, probe: bool = False):  # noqa: ANN202 - BoundEngine | None
+    """The configured worker's GPU when it retouches the pieces (``skin.device = auto``). The lane's code is loaded by
+    name: where a piece runs is not part of the stage's code fingerprint."""
+    if str(ctx.p("skin.device", "auto") or "auto") != "auto":
+        return None
+    return importlib.import_module("rushes.engines.frames").worker_lane(ctx, "skin", probe=probe)
 
 
 def _key_values(ctx: Ctx, values: dict) -> dict:
     if not ctx.p("skin.enabled", False):
         return values
     try:
+        lane = _worker_lane(ctx, probe=True)
+        if lane is not None:
+            return {**values, "frames_on": importlib.import_module("rushes.engines.frames").torch_name(lane)}
         _, name = _planned_device(ctx)
     except StageFailed:
         name = "unavailable"  # report a missing requested torch installation inside the stage
@@ -1637,7 +1656,7 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
         *MEZZANINE_KEYS,
         "render.mezzanine",
         "cache.range_max_gb",
-        "hardware.accel",
+        *("plugins.allow", "hardware.accel", "hardware.remote", "hardware.remote_families"),
     ],
     inputs=_inputs,
     outputs=["work/skin.json"],
@@ -1709,19 +1728,24 @@ def skin(ctx: Ctx) -> None:
     work_height = max(0, int(ctx.p("skin.work_height", 0) or 0))
     if work_shape(fmt["size"], work_height) is not None:  # only when it changes the pixels (cache keys stay otherwise)
         params["work_height"] = work_height
-    device, device_name = _planned_device(ctx)
-    if device is not None and device.type != "cpu":
-        device, device_name = _reserve_gpu(ctx, device, device_name)
-    if device_name != "cpu":  # progress and done events say what runs the frames, not the stage's default cpu lane
-        log(f"skin: per-frame filters on {device_name}")
-        ctx.events.set_lane(f"cpu + gpu:{device_name}")
+    frames_api = importlib.import_module("rushes.engines.frames")
+    lane = _worker_lane(ctx)  # the configured worker's GPU, or None: the pieces are retouched here
+
+    def local_device():  # noqa: ANN202 - (torch.device | None, its name)
+        dev, name = _planned_device(ctx)
+        if dev is not None and dev.type != "cpu":
+            dev, name = _reserve_gpu(ctx, dev, name)
+        if name != "cpu":  # progress and done events say what runs the frames, not the stage's default cpu lane
+            log(f"skin: per-frame filters on {name}")
+            ctx.events.set_lane(f"cpu + gpu:{name}")
+        return dev, name
+
+    device, device_name = (None, frames_api.torch_name(lane)) if lane is not None else local_device()
     writer = writes_mezzanine(ctx, "skin")
     shutil.rmtree(out_dir, ignore_errors=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     cap = ctx.p("cache.range_max_gb")
     cache = RangeCache(default_root(), DEFAULT_MAX_GB if cap is None else float(cap))
-    # Range hits reuse the meter results too. Version them from both the meter and its image helpers.
-    measurement_version = fhash([__file__, picture_skin.__file__, *([_torch_file()] if device is not None else [])])
     recs: dict[str, dict] = {}
     mezz: dict[str, dict] = {}
     models = None
@@ -1730,6 +1754,55 @@ def skin(ctx: Ctx) -> None:
     rhash = None
     total = sum(q.frames for q, _, _ in placed)
     before = 0
+
+    def look_up(job: dict) -> None:
+        """The job's range-cache key for the device in use, and its cached piece when there is one."""
+        matte_file = job["matte"]
+        # Range hits reuse the meter results too. Version them from both the meter and its image helpers.
+        meters = [__file__, picture_skin.__file__, *([_torch_file()] if device_name != "cpu" else [])]
+        material = {
+            "algo": ALGO,
+            "measurement": fhash(meters),
+            "device": device_name,
+            **params,
+            **info,
+            "fps": str(fps_rational(out_fps)),
+            "matte": fhash([matte_file]) if matte_file is not None else None,
+            **{k_: str(v) for k_, v in fmt.items()},
+        }
+        job["ckey"] = cache.key(rhash or "", job["s0"], job["s1"], ALGO, material, engine="skin")
+        hit = cache.get(job["ckey"])
+        meta = (cache.record(job["ckey"]) or {}).get("meta") if hit else None
+        if hit is not None and meta:
+            _link(hit, job["dst"])
+            job["rec"] |= meta
+            job["cached"] = True
+            log(f"skin: piece {job['key']} from the range cache")
+
+    def open_here() -> str | None:
+        """Open the models on this machine; returns why every piece passes through instead, or None."""
+        nonlocal models, info
+        try:
+            new_lm, sg, info = open_models(ctx)
+        except StageFailed as e:
+            # a default-on finish must not stop a hands-off run: pass every piece through, say why and how
+            from ..models import degraded  # noqa: PLC0415
+
+            if not degraded(ctx, [LANDMARKER_MODEL], "skin passes every piece through unretouched", fix=e.fix):
+                return f"skin unavailable: {e.message}"
+            new_lm, sg, info = open_models(ctx)
+        models = (new_lm, _Shared(sg) if sg is not None else None)
+        return None
+
+    def keep(job: dict, made: dict) -> None:
+        """A finished piece goes into the range cache at once: what a worker made survives a later failure."""
+        job["rec"] |= made
+        # cached also when no frame had a face (a pass-through result): a re-run skips its decode
+        scratch = ctx.w("scratch") / f"skin-{os.getpid()}-{job['key']}.mkv"
+        _link(job["dst"], scratch)
+        cache.put(job["ckey"], scratch, meta={k_: v for k_, v in job["rec"].items() if k_ not in ("frames", "src")})
+        job["cached"] = True
+
     # 1. in order: what each piece needs (pass through, the range cache, or a retouch)
     plan: list[dict] = []
     for k, (p, _, _) in enumerate(placed):
@@ -1744,45 +1817,55 @@ def skin(ctx: Ctx) -> None:
         rec = {"frames": p.frames, "src": [s0, s1]}
         if reason is None and unavailable:
             reason = unavailable
-        if reason is None and models is None:
-            try:
-                new_lm, sg, info = open_models(ctx)
-            except StageFailed as e:
-                # a default-on finish must not stop a hands-off run: pass every piece through, say why and how
-                from ..models import degraded  # noqa: PLC0415
-
-                if degraded(ctx, [LANDMARKER_MODEL], "skin passes every piece through unretouched", fix=e.fix):
-                    new_lm, sg, info = open_models(ctx)
-                else:
-                    unavailable = reason = f"skin unavailable: {e.message}"
+        if reason is None and rhash is None:
+            if lane is not None:
+                info = dict(WORKER_MODELS)
+            else:
+                unavailable = reason = open_here()
             if reason is None:
-                models = (new_lm, _Shared(sg) if sg is not None else None)
                 rhash = rush_hash(rush_path, hashes_memo(ctx.outdir))
         job = {"k": k, "p": p, "key": key, "s0": s0, "s1": s1, "dst": dst, "rec": rec, "reason": reason, "ckey": None}
         if reason is None:
             mrec = mattes.get(key)
             matte_file = ctx.w("matte") / f"{key}.mkv"
             matte_file = matte_file if mrec and not mrec.get("skipped") and matte_file.is_file() else None
-            material = {
-                "algo": ALGO,
-                "measurement": measurement_version,
-                "device": device_name,
-                **params,
-                **info,
-                "fps": str(fps_rational(out_fps)),
-                "matte": fhash([matte_file]) if matte_file is not None else None,
-                **{k_: str(v) for k_, v in fmt.items()},
-            }
-            job["ckey"] = ckey = cache.key(rhash or "", s0, s1, ALGO, material, engine="skin")
             job["matte"] = matte_file
-            hit = cache.get(ckey)
-            meta = (cache.record(ckey) or {}).get("meta") if hit else None
-            if hit is not None and meta:
-                _link(hit, dst)
-                rec |= meta
-                job["cached"] = True
-                log(f"skin: piece {key} from the range cache")
+            look_up(job)
         plan.append(job)
+    starts = {j["k"]: sum(q.frames for q, _, _ in placed[: j["k"]]) for j in plan}
+    todo = [j for j in plan if j["reason"] is None and not j.get("cached")]
+    if lane is not None and todo:
+        log(f"skin: {len(todo)} piece(s) to retouch on the remote worker")
+        remote = frames_api.Remote(ctx, lane)
+        lost = None
+        sent: list = []
+        try:
+            for j in todo:
+                p, s0 = j["p"], j["s0"]
+                req = frames_api.SkinReq(rush_path, s0, s0 + p.frames, out_fps, j["matte"], params, fmt, tail_clone)
+                where = {"piece": j["k"], "pieces": len(placed), "before": starts[j["k"]], "frames": p.frames}
+                sent.append((j, remote.submit(req, j["dst"], **where, total=total, t_out0=p.out0, fps=out_fps)))
+            for j, made in sent:
+                keep(j, made.result())
+        except BaseException as e:  # noqa: BLE001 - the worker's jobs end with the stage, whatever stopped it
+            lost = e
+            if not frames_api.may_fall_back(ctx, e):
+                raise
+        finally:
+            remote.close(abandon=lost is not None)
+        if lost is not None:  # the rest runs here, under this machine's keys
+            for j, made in sent:  # pieces that came back beside the failed one are kept
+                if not j.get("cached") and made.done() and not made.cancelled() and made.exception() is None:
+                    keep(j, made.result())
+            rest = [j for j in todo if not j.get("cached")]
+            device, device_name = local_device()
+            lane.record(ctx)["frames_on"] = device_name
+            frames_api.fell_back(ctx, lane, lost, device_name, len(rest))
+            why = open_here()
+            for j in rest:
+                j["reason"] = why
+                if why is None:
+                    look_up(j)
     # 2. the retouches, several pieces at once: a piece never depends on another (a landmarker fresh for each), and
     # one piece alone leaves most cores idle behind its ordered landmark/mask/encode steps
     todo = [j for j in plan if j["reason"] is None and not j.get("cached")]
@@ -1801,7 +1884,6 @@ def skin(ctx: Ctx) -> None:
         frac = cap_shared_gpu_memory(device, conc * shared_gpu_cap_gb(fmt["size"]))
         if frac is not None:
             log(f"skin: GPU shares host RAM: PyTorch capped at {frac:.0%} of it ({conc} piece(s) in flight)")
-    starts = {j["k"]: sum(q.frames for q, _, _ in placed[: j["k"]]) for j in todo}
 
     def retouch(job: dict) -> dict:
         p = job["p"]
@@ -1857,11 +1939,7 @@ def skin(ctx: Ctx) -> None:
         reason = job["reason"]
         if reason is None:
             if not job.get("cached"):
-                rec |= done_jobs[k]
-                # cached also when no frame had a face (a pass-through result): a re-run skips its decode
-                scratch = ctx.w("scratch") / f"skin-{os.getpid()}-{key}.mkv"
-                _link(dst, scratch)
-                cache.put(job["ckey"], scratch, meta={k_: rec[k_] for k_ in rec if k_ not in ("frames", "src")})
+                keep(job, done_jobs[k])
             if rec["face_frames"] == 0:
                 reason = "no face landmarks on any frame of the piece"
         if reason:

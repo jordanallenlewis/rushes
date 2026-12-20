@@ -268,6 +268,7 @@ class FnEngine:
     def __init__(self, manifest: Manifest, fn: Callable[[Any, EngineCtx], Any]):
         self.manifest = manifest
         self.fn = fn
+        self.keep_results = False  # a worker keeps the result files as blobs: a later request may send them back as input
         self._probe: Callable[[str], bool] | None = None
         self._resolve: Callable[[dict, str], tuple[dict, str]] | None = None
         self._required_models: Callable[[dict, str], tuple[str, ...]] | None = None
