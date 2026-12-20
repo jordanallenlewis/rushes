@@ -39,7 +39,9 @@ from ..thumbs.pick import (
     frame_flattering,
     pick_frame_scores,
     pick_frames,
+    presenter_faces,
 )
+from ..thumbs.pictures import phash as _phash
 from ..thumbs.score import Layout, layout_from_render, rank, study
 from ..thumbs.score import score as score_candidate
 from ..timeline import video_offset_s
@@ -274,11 +276,6 @@ def _grab(src: str, at: float, dst: Path, exposure: str = "", work_height: int =
 MAX_EDGE_HALO = 3.0  # mean luma lift (0-255) of a ring just outside the cut-out over the plate; thumbnails.max_edge_halo
 
 
-def _phash(image: Image.Image) -> int:
-    gray = np.asarray(image.convert("L").resize((9, 8), Image.Resampling.LANCZOS), np.int16)
-    return int("".join("1" if value else "0" for value in (gray[:, 1:] > gray[:, :-1]).ravel()), 2)
-
-
 def _hash_distance(left: int, right: int) -> int:
     return (left ^ right).bit_count()
 
@@ -325,10 +322,17 @@ def _distinct_frames(
         at = float(row["t"])
         path = _grab(str(rush), at, work / f"candidate-{len(selected) + 1}-{at:.3f}.png", exposure, work_height)
         value = _phash(Image.open(path))
-        if selected and (
-            any(abs(at - old["t"]) < 0.45 for old in selected)
-            or any(
-                _hash_distance(value, old["phash"]) < minimum for old in selected if not _expressions_distinct(row, old["score"])
+        # Pictures already passed both hash directions and the colour comparison at scoring size.
+        if (
+            "shot" not in row
+            and selected
+            and (
+                any(abs(at - old["t"]) < 0.45 for old in selected)
+                or any(
+                    _hash_distance(value, old["phash"]) < minimum
+                    for old in selected
+                    if not _expressions_distinct(row, old["score"])
+                )
             )
         ):
             path.unlink(missing_ok=True)
@@ -409,6 +413,8 @@ def _frame_notes(row: dict, earlier: list[str]) -> str:
         f"eye openness {row.get('eye_open')}",
         f"smile {expression.get('smile')}",
     ]
+    if "shot" in row:
+        parts = [parts[0], f"headline room on the {row['headline_position']}"]
     if earlier:
         parts.append("earlier candidate headlines (choose different wording, plate, or side): " + "; ".join(earlier))
     return "; ".join(parts)
@@ -705,7 +711,7 @@ def _band_frames(
     flattering = [row for row in rows if frame_flattering(row)[0]]
     for row in flattering or ([] if any(row.get("eye_open") is not None for row in rows) else rows):
         at = float(row["t"])
-        if all(abs(at - old["t"]) >= MIN_GAP_S for old in presenter):
+        if "shot" in row or all(abs(at - old["t"]) >= MIN_GAP_S for old in presenter):
             presenter.append({"t": at, "row": row, "kind": "presenter"})
         if len(presenter) >= count:
             break
@@ -779,14 +785,45 @@ def _band_thumbnails(
     cards: list[dict] = []
     prior_headlines: list[str] = []
     prior_directions: list[dict[str, Any]] = []
-    for index, item in enumerate(frames, 1):
+
+    def render(item: dict, line_words: list[str], accent: set[int]) -> Any:
         image = Image.open(item["path"]).convert("RGB")
         detected = detect_faces(image)
+        picture = item.get("row") or {}
+        if "shot" in picture:
+            detected = [box for box in detected or [] if len(box) < 5 or box[4] >= 0.7]
+        position = picture.get("headline_position") if not detected else None
         faces = [
             [box[0] * image.width, box[1] * image.height, box[2] * image.width, box[3] * image.height] for box in detected or []
         ]
         if item["kind"] == "presenter" and not faces and (track := _face_at(face_track, float(item["t"]) - offset)):
             faces = [[track[0] * image.width, track[1] * image.height, track[2] * image.width, track[3] * image.height]]
+        if style == "poster":
+            return render_poster(
+                np.asarray(image, np.uint8),
+                canvas,
+                line_words,
+                accent,
+                faces=faces,
+                look=look,
+                position=str(position or poster.get("position") or "auto"),
+                accent=str(poster.get("accent") or "auto"),
+                font=font_path,
+                number=str(poster.get("number") or ""),
+                crop=str(poster.get("crop") or "frame"),
+                max_words=int(poster.get("max_words") or 3),
+            )
+        return render_band(
+            np.asarray(image, np.uint8),
+            canvas,
+            line_words,
+            accent,
+            faces=faces,
+            position=str(position or band.get("position") or "auto"),
+            accent=str(band.get("accent") or "auto"),
+        )
+
+    for index, item in enumerate(frames, 1):
         request = CreativeRequest(
             title=title,
             transcript_excerpt=_transcript_excerpt(words, float(item["t"] or 0.0)),
@@ -806,32 +843,21 @@ def _band_thumbnails(
         else:
             line_words, accent = fallbacks[(index - 1) % len(fallbacks)]
         render_started = time.monotonic()
+        result = render(item, line_words, accent)
+        # Try the actual first headline on the remaining ranked pictures before committing to a cover.
+        if index == 1 and "shot" in item.get("row", {}) and not all(result.gates.values()):
+            for row in rows[1:]:
+                other = next((f for f in frames if f.get("row") is row), None)
+                if other is None:
+                    path = _grab(str(rush), row["t"], work / f"alternate-{row['t']:.3f}.png", exposure)
+                    other = {"row": row, "kind": "presenter", "t": row["t"], "path": path}
+                trial = render(other, line_words, accent)
+                if all(trial.gates.values()):
+                    frames[:] = [item if f is other else other if f is item else f for f in frames]
+                    item, result = other, trial
+                    break
         if style == "poster":
-            result = render_poster(
-                np.asarray(image, np.uint8),
-                canvas,
-                line_words,
-                accent,
-                faces=faces,
-                look=look,
-                position=str(poster.get("position") or "auto"),
-                accent=str(poster.get("accent") or "auto"),
-                font=font_path,
-                number=str(poster.get("number") or ""),
-                crop=str(poster.get("crop") or "frame"),
-                max_words=int(poster.get("max_words") or 3),
-            )
-            line_words = list(result.brief["text"]["words"])  # the words it kept (at most max_words)
-        else:
-            result = render_band(
-                np.asarray(image, np.uint8),
-                canvas,
-                line_words,
-                accent,
-                faces=faces,
-                position=str(band.get("position") or "auto"),
-                accent=str(band.get("accent") or "auto"),
-            )
+            line_words = list(result.brief["text"]["words"])
         render_seconds += time.monotonic() - render_started
         output = ctx.o(f"thumbnail_{index}.jpg")
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -1072,11 +1098,32 @@ def _staged_card(
     }
 
 
+def _readable_first(cards: list[dict]) -> None:
+    """Promote a rendered card that passes the style's headline gates, keeping output names in order."""
+
+    def readable(card: dict) -> bool:
+        return all(ok for name, ok in card["gates"].items() if name.startswith(("legible_", "readable_", "text_", "headline_")))
+
+    for index, card in enumerate(cards):
+        if readable(card):
+            if index:
+                first = cards[0]
+                a, b = Path(first["file"]), Path(card["file"])
+                data = a.read_bytes()
+                a.write_bytes(b.read_bytes())
+                b.write_bytes(data)
+                first["file"], card["file"] = card["file"], first["file"]
+                cards[0], cards[index] = card, first
+            break
+
+
 @stage(
     "thumbnails",
-    version=10,
+    version=11,
     reads=[
         "thumbnails",
+        "cut.include",
+        "graphics.callouts",
         "generate",
         "llm",
         "brand_values",
@@ -1133,6 +1180,10 @@ def thumbnails(ctx: Ctx) -> None:
     role = presenter_role(ctx, ingest, raw_analysis)
     analysis = candidate_analysis(ctx, edl, ingest, redacted, role, whole_take=True)
     presenter = analysis["rushes"][role]
+    windows = [(p["src0"], p["src1"]) for p in edl["pieces"]]
+    faceless = not presenter_faces(presenter, windows)
+    if faceless:
+        presenter["faces"] = []
     offset = float(presenter.get("offset") or 0.0)
     rush = Path(ingest[role])
     plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
@@ -1166,6 +1217,18 @@ def thumbnails(ctx: Ctx) -> None:
 
     report(0.0, "picking candidate frames")
     pick_started = time.monotonic()
+    moments = list(ctx.p("cut.include", []) or [])
+    for callout in (ctx.p("graphics.callouts") or {}).values():
+        if callout and callout.get("at") is not None:
+            moments.append((float(callout["at"]), float(callout["at"])))
+    # Saved edits also carry the recording-time anchors of their callouts.
+    for cue in graphics.get("cues") or []:
+        at = (cue.get("anchor") or {}).get("t")
+        if at is not None and (cue.get("reason") or "").startswith("callout ") and " at " in cue["reason"]:
+            moments.append((float(at), float(at)))
+    position = table(settings, "poster" if style_setting == "poster" else "band").get("position") or "auto"
+    if style_setting == "face":
+        position = "side"
     rows = (
         []
         if frames_wanted <= 0
@@ -1181,6 +1244,11 @@ def thumbnails(ctx: Ctx) -> None:
             max_candidates=int(settings.get("max_candidates", 120)),
             decode_args=decoder_args(str(ctx.p("hardware.accel", "auto")), ctx.caps),
             work_height=work_height,
+            windows=windows,
+            excluded=redacted,
+            moments=moments,
+            position=position,
+            minimum=int(settings.get("min_phash_distance", 10)),
         )
     )
     manual = (ctx.edits().get("thumbnail") or {}).get("frame") if (ctx.take / "edits.json").exists() else None
@@ -1213,6 +1281,8 @@ def thumbnails(ctx: Ctx) -> None:
             "cutout": 0.0,
             "render": render_seconds,
         }
+        if faceless and manual is None:
+            _readable_first(cards)
         write_artifact(ctx.o("thumbnails.json"), "thumbnails", {"items": cards, "lane": "cpu", "timings": timings})
         return
     candidates = [
@@ -1414,6 +1484,8 @@ def thumbnails(ctx: Ctx) -> None:
         panel_id = panel_ids[(index - 1) % len(panel_ids)] if panel_ids else None
         creative_brief["plate"] = _temperature_plate(plates, plate_id, creative_brief["lines"])
         creative_brief["panel"] = panel_id
+        if (side := candidate["score"].get("headline_position")) in ("left", "right"):
+            creative_brief["subject_side"] = "left" if side == "right" else "right"
         if candidate["score"].get("head_cropped"):
             creative_brief["head_cropped"] = True
         inputs = AssembleInputs(
@@ -1454,6 +1526,9 @@ def thumbnails(ctx: Ctx) -> None:
             height,
             float(settings.get("max_edge_halo", MAX_EDGE_HALO)),
         )
+        if "shot" in candidate["score"]:
+            gates.pop("eyes_open")
+            gates.pop("face_present")
         scored_at = time.monotonic()
         feed_score = score_candidate(
             rendered.image,
@@ -1567,6 +1642,8 @@ def thumbnails(ctx: Ctx) -> None:
         cards.append(card)
         report(PICK_SHARE + (1 - PICK_SHARE) * (index / max(1, len(candidates[:count]))), f"thumbnail {index}: written")
 
+    if faceless and not still_candidates and manual is None:
+        _readable_first(cards)
     for card, position in zip(cards, rank([card["score"] for card in cards]), strict=True):
         card["score"]["rank"] = position
     lane = ("gpu (scene)" if staged_cards else "cpu") + (" + remote GPU (cut-out)" if remote_cutout else "")

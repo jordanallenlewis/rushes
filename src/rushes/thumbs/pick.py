@@ -41,7 +41,7 @@ With a face track (the ``analyze`` stage):
 ``measure`` defaults to the MediaPipe Face Landmarker (``rushes models fetch mediapipe-face-landmarker``, the face
 extra); without it, a YuNet fallback (eye openness as the luma contrast of a patch at each eye point, mouth not
 measured), relative to the median in the same way; with neither, the expression terms are left out. Without any face
-sample the picker falls back to sharp, well-exposed frames over the analysed span, preferring pauses.
+sample the picker falls back to distinct pictures sampled across the edit.
 """
 
 from __future__ import annotations
@@ -58,6 +58,7 @@ import numpy as np
 from PIL import Image
 
 from ..util import log
+from . import pictures
 
 MIN_GAP_S = 2.0
 POSE_FLOOR = 0.06  # pose proxies are 0..1: at least this much spread before a deviation counts
@@ -964,16 +965,6 @@ def whole_head_filter(rows: list[dict], step: int = 0) -> list[dict]:
     return [row for row in rows if whole_head_visible(row, step)]
 
 
-def _spaced(ranked: list[float], n: int, gap: float) -> list[float]:
-    out: list[float] = []
-    for t in ranked:
-        if all(abs(t - q) >= gap for q in out):
-            out.append(t)
-        if len(out) == n:
-            break
-    return out
-
-
 @functools.cache
 def _src_fps(rush: str) -> float:
     from ..media import fps_of, probe, video_stream  # noqa: PLC0415
@@ -1190,6 +1181,28 @@ def pick_frames(
     ]
 
 
+def presenter_faces(rush: dict, windows: list[tuple[float, float]] | None) -> list[dict]:
+    """Keep the original whole-take search when a presenter appears in the edit."""
+    track = rush.get("faces") or []
+    boxes = [sample for sample in track if sample.get("box")]
+    if not boxes:
+        return []
+    if windows is not None and not any(start <= sample["t"] <= end for sample in boxes for start, end in windows):
+        return []
+    # YuNet can briefly lock onto a small, stationary detail. Require all four signs
+    # (rare, stationary, small and weak) before discarding an otherwise valid track.
+    jitter = (rush.get("face_stats") or {}).get("jitter")
+    if (
+        rush.get("face_engine") == "face/yunet"
+        and len(boxes) < 0.01 * len(track)
+        and jitter is not None
+        and jitter < 0.002
+        and all(s.get("score") is not None and s["score"] < 0.7 and s["box"][3] < 0.12 for s in boxes)
+    ):
+        return []
+    return boxes
+
+
 def pick_frame_scores(
     analysis: dict,
     rush: Path,
@@ -1203,8 +1216,15 @@ def pick_frame_scores(
     max_candidates: int = 48,
     decode_args: list[str] | None = None,
     work_height: int = 0,
+    windows: list[tuple[float, float]] | None = None,
+    moments: list[tuple[float, float]] | None = None,
+    excluded: list[tuple[float, float]] | None = None,
+    position: str = "auto",
+    minimum: int = 10,
 ) -> list[dict]:
     """The same picks as :func:`pick_frames`, with the auditable components used to rank every returned frame.
+    For pictures, ``windows`` (edit shots), ``moments`` (story beats) and ``excluded`` (privacy) are take-time spans.
+    ``position`` locates the headline and ``minimum`` is the perceptual hash distance between views.
     ``limits``: ``min_eye_open``, ``max_pucker``, ``min_face_sharpness``, ``max_mouth_open`` (``LIMITS`` by default).
     ``need``: how many picks must meet the limits (default ``n``); when fewer do, the limits relax step by step
     (`relax_steps`) and every record carries the ``limits`` and ``relax_step`` it was chosen under. ``threads``: the
@@ -1215,7 +1235,7 @@ def pick_frame_scores(
     r = _rush_entry(analysis, rush)
     off = float(r.get("offset") or 0.0)
     track = list(r.get("faces") or [])
-    faces = [s for s in track if s.get("box")]
+    faces = presenter_faces(r, windows)
     if faces:
         meas = default_measure() if measure is True else (measure or None)
         try:
@@ -1243,26 +1263,36 @@ def pick_frame_scores(
             close = getattr(meas, "close", None)
             if close:
                 close()
-    times = sorted({float(s["t"]) for s in track} | {float(a["t"]) for a in r.get("activity") or []})
-    if not times:
-        return []
-    step = max(1, len(times) // CANDIDATES)
-    cand = sorted({snap_to_pause(t, words) for t in times[::step]})
-    scores = frame_scores(rush, [round(t + off, 3) for t in cand], work_height=work_height)
-    bonus = {round(t + off, 3): (PAUSE_BONUS if pause_at(t, words) else 1.0) for t in cand}
-    ranked = sorted(scores, key=lambda t: -scores[t]["q"] * bonus.get(t, 1.0))
-    selected = _spaced(ranked, n, MIN_GAP_S) or ranked[:1]
-    return [
-        {
-            "t": round(t, 3),
-            "total": round(scores[t]["q"] * bonus.get(t, 1.0), 4),
-            "eye_contact": {"pass": False, "score": 0.0, "method": "no-face"},
-            "expression": {"pass": False, "score": 0.0, "energy": 0.0},
-            "pause": bonus.get(t, 1.0) > 1.0,
-            **{k: round(float(scores[t][k]), 4) for k in ("sharpness", "exposure", "motion_clarity")},
-        }
-        for t in selected
-    ]
+    if windows is None:
+        times = [float(s["t"]) for s in [*track, *(r.get("activity") or [])]]
+        windows = [(min(times), max(times))] if times else []
+    plan = pictures.samples(windows, moments or [], excluded or [], max_candidates, off)
+    rows = []
+    previews = {}
+    cuts = [float(scene["t"]) + off for scene in r.get("scenes") or []]
+    for ts, rgb in grab_many(rush, list(plan), SCORE_W, threads, decode_args, work_height):
+        if rgb is None:
+            continue
+        t = ts[0]
+        shot, story = plan[t]
+        metrics, previews[t] = pictures.picture(rgb, quality(rgb), position)
+        transition = any(abs(cut - t) < 0.2 for cut in cuts)
+        metrics["total"] *= (1 + 0.45 * story) * (0.1 if transition else 1)
+        rows.append(
+            {
+                "t": t,
+                "shot": shot,
+                "story": story,
+                "transition": transition,
+                "pose": None,
+                "eye_contact": None,
+                "expression": None,
+                **metrics,
+            }
+        )
+        if on_progress:
+            on_progress(len(rows) / len(plan), "scoring pictures")
+    return pictures.distinct(rows, previews, n, minimum)
 
 
 def _pick_faces(
