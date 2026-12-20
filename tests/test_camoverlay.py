@@ -1380,7 +1380,8 @@ def test_cutout_edge_keeps_opaque_and_clear_samples_exactly():
 
 def test_cutout_edge_raises_a_too_translucent_dark_hand_but_never_the_room_side():
     """A dark hand blurred over a bright window that the matte gave 0.55 where it covers 0.85 of the sample keeps its
-    body; a sample the matte calls mostly room (below 0.5) is not promoted, only eased so the raise has no cliff."""
+    body; a sample the matte calls mostly room (below 0.5, 0.1 where the hand covers 0.3) is not promoted per sample:
+    the core's smooth lift carries toward what the camera shows (#301 item 2), never past it; the room stays clear."""
     dark = np.array([40.0, 36.0, 34.0], np.float32)
     a = np.zeros((80, 80), np.float32)
     a[20:60, :30] = 1.0
@@ -1392,7 +1393,9 @@ def test_cutout_edge_raises_a_too_translucent_dark_hand_but_never_the_room_side(
     matte[20:60, 34:36] = 0.1
     rgb, alpha = C.cutout_edge(picture, matte)
     assert (alpha[20:60, 30:34] > 0.75).all() and (alpha[20:60, 30:34] < 1.0).all()
-    assert (alpha[20:60, 34:36] < 0.15).all()  # the room side fades back into the matte's own alpha (#301)
+    tail = alpha[20:60, 34:36]
+    assert (tail > 0.15).all() and (tail <= 0.3 + 0.02).all()  # toward the camera's 0.3, never past it (#301)
+    assert np.array_equal(alpha[:, 36:], matte[:, 36:])  # the room itself stays clear
     assert (alpha >= matte).all()
     over_black = rgb * alpha[..., None]  # what the screen shows over a black area: no bright window slivers
     assert over_black[20:60, 30:36].max() < 60
@@ -1446,6 +1449,36 @@ def test_cutout_edge_raise_adds_no_hard_steps_to_a_motion_blurred_fingertip():
     assert float(np.abs(np.diff(row)).max()) <= float(np.abs(np.diff(matte[48, 38:66])).max()) + 0.1
 
 
+def test_cutout_edge_keeps_the_fingertip_blur_tail_below_half_alpha():
+    """#301 item 2: the outer half of a motion-blurred fingertip (matte below 0.5) is too translucent for what the
+    camera shows (the matte says 0.28 where the hand covers 0.6), so the fingers looked truncated. The tail is lifted
+    toward the colour evidence, as one smooth remap from the raised core: never past what the camera shows, no hard
+    step, the blur's order kept."""
+    from rushes.picture.alpha_health import added_edge_steps
+
+    picture, matte, truth = _blurred_dark_hand()
+    _rgb, alpha = C.cutout_edge(picture, matte)
+    tail = (matte >= 0.1) & (matte < 0.5)
+    assert float((alpha - matte)[tail].mean()) > 0.08  # the tail keeps more of the hand
+    assert float((alpha - truth)[(matte > 0) & (matte < 1)].max()) < 0.02  # never more than the camera shows
+    assert added_edge_steps(matte, alpha)["added_steps"] == 0
+    assert np.all(np.diff(alpha[48, 38:66]) <= 1e-6)
+    room = np.zeros_like(picture) + WINDOW  # the same blur over a window it does not cover: no evidence, no lift
+    _rgb, alpha = C.cutout_edge(room, matte)
+    assert np.allclose(alpha, matte, atol=1e-6)
+
+
+def test_cutout_edge_does_not_lift_a_tail_without_colour_evidence():
+    """The tail lift follows the camera, not the matte's shape: where the blur's outer half already explains the
+    picture (the matte's tail is right), it keeps the matte's alpha even beside a raised core."""
+    picture, matte, truth = _blurred_dark_hand()
+    honest = np.where(matte < 0.5, truth, matte).astype(np.float32)  # tail right, core too translucent
+    _rgb, alpha = C.cutout_edge(picture, honest)
+    tail = (honest >= 0.1) & (honest < 0.45)
+    assert float((alpha - honest)[(honest >= 0.5) & (honest < 0.99)].max()) > 0.1  # the core is raised
+    assert float(np.abs(alpha - honest)[tail].max()) < 0.03
+
+
 def test_cutout_edge_keeps_the_nasa_fingertip_blur_free_of_hard_steps():
     """#301 regression on real footage: a half-size crop of the NASA benchmark's motion-blurred hand over the window
     and its stored matte (public domain, tests/fixtures/nasa-fingertip). The 0.5-contour raise added 159 hard steps
@@ -1458,6 +1491,20 @@ def test_cutout_edge_keeps_the_nasa_fingertip_blur_free_of_hard_steps():
     measure = added_edge_steps(matte, alpha)
     assert measure["added_fraction"] <= ADDED_STEP_FRACTION_LIMIT, measure
     assert (alpha >= matte - 1e-6).all() and float((alpha - matte).max()) > 0.1  # still raised where it must be
+
+
+def test_cutout_edge_lifts_the_nasa_fingertip_blur_tail_without_steps():
+    """#301 item 2 on real footage: the blur's outer half (matte 0.1..0.5) of the NASA hand is darker than the window
+    the camera shows behind it; it now keeps about twice the alpha it gained before (0.023 on average with only the
+    core's faded lift), still with no added step."""
+    from rushes.picture.alpha_health import added_edge_steps
+
+    data = np.load(FINGERTIPS)
+    matte = data["matte"].astype(np.float32) / 65535.0
+    _rgb, alpha = C.cutout_edge(data["picture"].astype(np.float32), matte)
+    tail = (matte >= 0.1) & (matte < 0.5)
+    assert float((alpha - matte)[tail].mean()) > 0.035
+    assert added_edge_steps(matte, alpha)["added_steps"] == 0
 
 
 HAND_RAISED = Path(__file__).parent / "fixtures" / "nasa-fingertip" / "hand-raised-edge.npz"
