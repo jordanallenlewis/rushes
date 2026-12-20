@@ -3,6 +3,7 @@ agent programs. No key value, password or other program's login ever reaches a r
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import threading
@@ -150,7 +151,7 @@ def test_a_failed_provider_test_never_echoes_the_key(setup, monkeypatch):
     write_profile(setup, 'provider = "openai"\nmodel = "m1"')
     monkeypatch.setenv("OPENAI_API_KEY", SECRET)
 
-    def fail(self, system, user, schema=None):  # noqa: ANN001
+    def fail(self, system, user, schema=None, **kw):  # noqa: ANN001, ANN003
         assert self.cfg["api_key_env"] == "OPENAI_API_KEY" and self.cfg["max_tokens"] == 16
         assert self.cfg["timeout"] == 30 and self.cfg["max_retries"] == 0  # one bounded attempt, no silent retries
         raise llm.LLMError(f"openai request failed: bad key {SECRET}")
@@ -194,3 +195,34 @@ def test_both_routes_need_the_token(setup):
     c = make_client(setup)
     assert c.get("/api/ai").status_code == 401
     assert c.post("/api/ai/test", json={"service": "local"}).status_code == 401
+
+
+def test_a_hosted_test_is_not_refused_for_want_of_a_take(setup, monkeypatch):
+    """The connection test sends a fixed sentence, no take data, so the take-bound disclosure check does not apply."""
+    write_profile(setup, 'provider = "openai"\nmodel = "m1"')
+    monkeypatch.setenv("OPENAI_API_KEY", SECRET)
+    seen: list[dict] = []
+
+    class Opener:
+        def open(self, req, timeout=None):  # noqa: ANN001
+            seen.append({"url": req.full_url, "auth": req.get_header("Authorization")})
+            return io.BytesIO(json.dumps({"choices": [{"message": {"content": "ready"}}]}).encode())
+
+    monkeypatch.setattr(llm.urllib.request, "build_opener", lambda *a: Opener())
+    d = make_client(setup).post("/api/ai/test", headers=AUTH, json={"service": "openai", "profile": "aitest"}).json()["data"]
+    assert d["ok"] is True and d["sent"] is True and d["reply"] == "ready", d
+    assert seen == [{"url": "https://api.openai.com/v1/chat/completions", "auth": f"Bearer {SECRET}"}]
+
+
+def test_an_explicit_endpoint_is_tested_not_whatever_discovery_finds(setup, server):
+    """A dead configured endpoint must fail even while another local server answers."""
+    write_profile(setup, f'provider = "openai-compatible"\nbase_url = "http://127.0.0.1:9/v1"\nlocal_urls = ["{server}"]')
+    d = make_client(setup).post("/api/ai/test", headers=AUTH, json={"service": "local", "profile": "aitest"}).json()["data"]
+    assert d["ok"] is False and "127.0.0.1:9" in d["message"], d
+    assert FakeModelServer.seen == []
+
+
+def test_an_explicit_endpoint_is_in_use_even_with_detection_off(setup, server):
+    write_profile(setup, f'provider = "openai-compatible"\nbase_url = "{server}"\nmodel = "m1"\ndetect = false')
+    d = make_client(setup).get("/api/ai?profile=aitest", headers=AUTH).json()["data"]
+    assert d["local"]["url"] == server and d["local"]["in_use"] is True and d["none"]["in_use"] is False
