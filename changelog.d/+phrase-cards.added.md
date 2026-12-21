@@ -1,0 +1,1 @@
+Spoken-phrase cards (`graphics.phrase_cards`, off by default): the key phrase of each section appears on screen as it is said, each word group arriving in its final place within 2 frames of the spoken word; `graphics.type` sets the entrance (`words`, `line`, `none`) and one accent word, and qa's `phrase_cards` gate keeps the cards short and clear of the face and captions.

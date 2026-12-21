@@ -1,6 +1,7 @@
 <script lang="ts">
   import { applies } from '../lib/changes';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import { openRequest } from '../lib/openRequest.svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
@@ -175,7 +176,7 @@
         { id: 'review.undo', title: 'Undo a decision edit', group: 'Review', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => s.canUndo, run: () => s.undo() },
         { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => s.canRedo, run: () => s.redo() },
         { id: 'review.save', title: 'Save feedback', group: 'Review', keys: 'Mod+S', inFields: true, when: () => !!app.caps.feedback && s.fbAvailable !== false, run: () => void save() },
-        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${rerunFrom}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0, run: () => void apply() },
+        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${rerunFrom}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0 && !s.profileMissing, run: () => void apply() },
         { id: 'review.arrange', title: 'Arrange: drag graphics, the camera and captions', group: 'Review', aliases: ['move', 'layout', 'position'], when: () => source !== 'ba', run: () => (arrange = !arrange) },
         { id: 'review.source-time', title: 'Source time: the whole take, with what the cut removed', group: 'Review', aliases: ['take time', 'removed', 'gaps', 'pauses'], when: () => !!srcLayout, run: () => (srcView = !srcView) },
         { id: 'review.edit-cuts', title: 'Edit cuts', group: 'Review', aliases: ['trim', 'drag edges'], when: () => !!cuts, run: () => (editCuts = !editCuts) },
@@ -230,6 +231,14 @@
   // The decision the reviewer picked (a click in the list, the arrow keys): what "this" means in a typed direction
   // while the playhead stays on it. Otherwise "this" is what is on screen at the playhead (the server decides).
   let picked = $state<string | null>(null);
+  // a result card asked for this decision (#42): pick it once the list has it
+  $effect(() => {
+    const want = openRequest.decision;
+    const d = want ? list.find((x) => x.id === want) : undefined;
+    if (!d) return;
+    openRequest.take('decision');
+    untrack(() => pick(d, true));
+  });
   function pick(d: Decision, focus = false) {
     seek(d.t0 + 0.001);
     picked = d.id;
@@ -662,10 +671,10 @@
 </script>
 
 {#snippet actions()}
-  <Signoff take={s.take} profile={s.profile} status={signoff} onchange={(v) => (signoff = v)} />
+  <Signoff take={s.take} profile={s.profile} status={signoff} readOnly={!!s.profileMissing} onchange={(v) => (signoff = v)} />
   {#if app.caps.feedback && s.fbAvailable !== false}
     <button class="btn ghost save" disabled={saving || !s.fb.dirty} data-command="review.save" aria-label="Save feedback{s.fb.dirty ? ' (unsaved)' : ''}" title="Save your votes and notes ({saveKeys})" onclick={save}>Save<span class="rest">{' '}feedback</span>{#if s.fb.dirty}<i class="dirty" aria-hidden="true"></i>{/if}</button>
-    <button class="btn primary" disabled={saving || !pending} data-command="review.apply" onclick={apply} title={applyTitle}><Icon name="rerun" size={14} />{pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : 'Apply'}</button>
+    <button class="btn primary" disabled={saving || !pending || !!s.profileMissing} data-command="review.apply" onclick={apply} title={applyTitle}><Icon name="rerun" size={14} />{pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : 'Apply'}</button>
   {:else}
     <span class="soon" title="Saving and applying feedback come with the R3 feedback step">Feedback: coming soon</span>
   {/if}

@@ -922,6 +922,13 @@ def build(
         "draft": str(videos[0].relative_to(run)) if videos else None,
         "review": str(review_md.relative_to(run)) if review_md.exists() else None,
     }
+    if take is not None:  # the steering thread (#40): what was said so far, and how to say more
+        tp = Path(take) / "thread.json"  # rushes.thread's file, read here: that module would key every stage on the CLI
+        msgs = (read_artifact(tp, "thread")["messages"] if tp.is_file() else [])[-THREAD_SHOWN:]
+        p["thread"] = {
+            "messages": [{k: m[k] for k in ("id", "from", "text", "status") if k in m} for m in msgs],
+            "say": 'rushes thread say <take> --text "<the change in plain words>" [--at <output s> | --id <decision id>]',
+        }
     dest.mkdir(parents=True, exist_ok=True)
     write_artifact(dest / "review.json", "review_pack", p)
     (dest / "review.md").write_text(markdown(p))
@@ -958,6 +965,9 @@ def shorts_entries(items: list[dict]) -> list[dict]:
 
 
 # ------------------------------------------------------------------------------------------------ summary
+THREAD_SHOWN = 20  # the newest thread messages listed in the pack
+
+
 def _tc(t: float) -> str:
     m, s = divmod(max(0.0, float(t)), 60)
     return f"{int(m)}:{s:06.3f}"
@@ -1139,4 +1149,8 @@ def markdown(p: dict) -> str:
             ["n", "id", "output", "text"],
             [[e["n"], _idc(e), f"{_tc(e['t0'])}-{_tc(e['t1'])}", e["text"]] for e in p["captions"]],
         )
+    if p.get("thread"):
+        L += ["## Steer", "", f"Say a change in plain words: `{p['thread']['say']}`. It is applied as feedback and"]
+        L += ["recorded in the take's thread.json; the run after it re-renders from the earliest stage it touches.", ""]
+        L += [f"- {m['id']} {m['from']}: {_cell(m['text'], 200)}" for m in p["thread"]["messages"]]
     return "\n".join(L).rstrip() + "\n"

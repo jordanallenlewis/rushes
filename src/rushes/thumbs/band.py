@@ -180,21 +180,25 @@ def _usable_headline(words: list[str]) -> bool:
     return any(word.lower() not in FUNCTION_WORDS for word in bare) and bare[-1].lower() not in _DANGLING
 
 
-def fallback_headlines(cues: list[dict[str, Any]], title: str) -> list[tuple[list[str], set[int]]]:
-    """Deterministic band headlines when no creative model answers, most specific first: the edit's own stat cards
-    (the number and its line), then its title card, then the video title. Lower thirds and end cards (labels and
-    credits) are never used. Each is at most ``MAX_WORDS`` words with ``_auto_accent`` accents."""
+def card_texts(cues: list[dict[str, Any]], kind: str) -> list[str]:
+    """The text of the edit's own cards of one ``kind``: a stat card's number and its line, a title card's title."""
     texts: list[str] = []
-    for kind in ("stat-card", "title-card"):
-        for cue in cues:
-            if str(cue.get("kind") or str(cue.get("template") or "").split("/")[0]) != kind:
-                continue
-            params = cue.get("params") or {}
-            text = " ".join(
-                str(params.get(key) or "").strip() for key in ("title", "subtitle") if kind == "stat-card" or key == "title"
-            )
-            texts.append(text.strip())
-    texts.append(title)
+    for cue in cues:
+        if str(cue.get("kind") or str(cue.get("template") or "").split("/")[0]) != kind:
+            continue
+        params = cue.get("params") or {}
+        text = " ".join(
+            str(params.get(key) or "").strip() for key in ("title", "subtitle") if kind == "stat-card" or key == "title"
+        )
+        texts.append(text.strip())
+    return texts
+
+
+def fallback_headlines(cues: list[dict[str, Any]], title: str) -> list[tuple[list[str], set[int]]]:
+    """Deterministic headlines when no creative model answers (both styles), most specific first: the edit's own stat
+    cards (the number and its line), then its title card, then the video title. Lower thirds and end cards (labels and
+    credits) are never used. Each is at most ``MAX_WORDS`` words with ``_auto_accent`` accents."""
+    texts = [*card_texts(cues, "stat-card"), *card_texts(cues, "title-card"), title]
     out: list[tuple[list[str], set[int]]] = []
     seen: set[str] = set()
     for position, text in enumerate(texts):

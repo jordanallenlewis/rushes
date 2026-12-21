@@ -21,7 +21,7 @@ def test_cinetic_declares_the_kinds_it_draws_and_refuses_the_rest():
     from rushes.engines.graphics import SUPPORTED_KINDS
 
     assert SUPPORTED_KINDS["graphics/cinetic"] == frozenset(gc.TEXT_KEYS)
-    for tpl in ("subscribe/clean", "end-screen/clean", "source-card/clean"):
+    for tpl in ("subscribe/clean", "end-screen/clean", "source-card/clean", "quote-card/clean"):
         with pytest.raises(EngineError) as ei:
             gc.brief_from_request(GraphicsReq(resolve(tpl), {}, 3.0, 30.0, 640, 360), {})
         assert ei.value.kind == "bad_input" and "does not draw" in str(ei.value)

@@ -1,0 +1,1 @@
+A run that failed several final checks now says how many ("11 checks failed") and lists them by what fixes them (blur, cut-out, cuts and pauses, captions over B-roll, B-roll ...), each with its own re-run or a Review button; the main button is the fix that clears the most failures instead of the first check's.

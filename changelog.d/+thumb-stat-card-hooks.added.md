@@ -1,0 +1,1 @@
+Default-style thumbnails take their hook from the edit's stat card first, with or without the creative model (then the title card, then the title, as the band style does), keep the words in reading order, and `thumbnails.broll_plates` switches the B-roll background plates on or off.

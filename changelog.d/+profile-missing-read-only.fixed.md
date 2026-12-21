@@ -1,0 +1,1 @@
+A finished run whose profile is not installed on this computer opens read-only in the studio, with one note on how to install the profile to re-run it, instead of "No profile called ..." and a blocked Run, Review and Outputs; `rushes status`, `signoff status`, `review-pack` and `feedback show` read such a run too.

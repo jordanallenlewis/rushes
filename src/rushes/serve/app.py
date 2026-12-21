@@ -526,6 +526,75 @@ def build_app(cfg: Config) -> Starlette:
             argv.append("--propose")
         return await cli([*argv, *profile_flags()])
 
+    @handle("thread show")
+    async def thread_get_ep(request: Request) -> Response:
+        t = take_dir(request.path_params["take"])
+        return await cli(["thread", "show", str(t)])
+
+    @handle("thread say")
+    async def thread_say_ep(request: Request) -> Response:
+        """A message of the take's thread (#40): `rushes thread say`, then, when it changed the edit, the same run the
+        studio's Run starts (the body's signoff / no_signoff, never chosen here): the cache re-runs from the earliest
+        stage it touches. A small body; text and at are checked again by the command."""
+        take = request.path_params["take"]
+        t = take_dir(take)
+        body = await _small_body(request)
+        unknown = sorted(set(body) - {"profile", "text", "at", "id", "propose", "signoff", "no_signoff", "run"})
+        if unknown:
+            raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"profile": "...", "text": "..."}')
+        prof = profile_of(request.query_params.get("profile") or body.get("profile"))
+        argv = ["thread", "say", str(t), "--profile", prof, f"--text={_text(body.get('text'), 'text')}"]
+        if body.get("at") is not None:
+            at = body["at"]
+            if not isinstance(at, (int, float)) or isinstance(at, bool) or not math.isfinite(at) or at < 0:
+                raise RushesError("usage", "at must be a finite number of seconds, 0 or more", fix='"at": 12.5')
+            argv.append(f"--at={float(at)}")
+        if body.get("id") is not None:
+            argv.append(f"--id={_text(body['id'], 'id')}")  # one token: a value starting with - stays a value
+        if body.get("propose") is True:
+            argv.append("--propose")
+        run_body = {"profile": prof, **{k: body[k] for k in ("signoff", "no_signoff") if k in body}}
+        _run_argv(t, run_body)  # a bad signoff choice is refused before anything is written
+        from ..cli import call  # noqa: PLC0415
+
+        with runs.hold(take):  # edits.json is the take's: as feedback apply holds it
+            env, _rc = await anyio.to_thread.run_sync(call, [*argv, *profile_flags()])
+        if not env["ok"] or not env["data"].get("next") or body.get("run") is False:
+            if env["ok"]:
+                env["data"]["run"] = None
+            return _json(env)
+        started = await _start(request, run_body)
+        env["data"]["run"] = json.loads(started.body)["data"]
+        return _json(env)
+
+    @handle("version list")
+    async def versions_ep(request: Request) -> Response:
+        t = take_dir(request.path_params["take"])
+        prof = profile_of(request.query_params.get("profile"))
+        return await cli(["version", "list", str(t), "--profile", prof, *profile_flags()])
+
+    def _version_n(v: object) -> str:
+        if not isinstance(v, str) or not v.isdigit() or len(v) > 6:
+            raise RushesError("usage", f"version {v!r} is not a version number", fix="list them with GET versions")
+        return str(int(v))
+
+    @handle("version compare")
+    async def versions_compare_ep(request: Request) -> Response:
+        t = take_dir(request.path_params["take"])
+        q = request.query_params
+        a, b = _version_n(q.get("a")), _version_n(q.get("b"))
+        return await cli(["version", "compare", str(t), a, b, "--profile", profile_of(q.get("profile")), *profile_flags()])
+
+    @handle("version revert")
+    async def versions_revert_ep(request: Request) -> Response:
+        take = request.path_params["take"]
+        t = take_dir(take)
+        body = await _small_body(request)
+        prof = profile_of(request.query_params.get("profile") or body.get("profile"))
+        n = _version_n(request.path_params["n"])
+        with runs.hold(take):  # edits.json and out/ are rewritten: no run of the take starts meanwhile
+            return await cli(["version", "revert", str(t), n, "--profile", prof, *profile_flags()])
+
     # -------------------------------------------------------------------------------- outputs and frame history
 
     @handle("serve outputs")
@@ -843,8 +912,8 @@ def build_app(cfg: Config) -> Starlette:
         except Refused:
             raise _NotFound(f"preview {rel!r}") from None
         top = p.relative_to(Path(os.path.realpath(run))).parts[:1] if p.is_relative_to(Path(os.path.realpath(run))) else ()
-        if top not in (("out",), ("work",)) or p.suffix.lower() not in MEDIA_EXT:
-            raise _NotFound(f"preview {rel!r}", "previews are images and videos under out/ or work/")
+        if top not in (("out",), ("work",), ("versions",)) or p.suffix.lower() not in MEDIA_EXT:
+            raise _NotFound(f"preview {rel!r}", "previews are images and videos under out/, work/ or versions/")
         return _file(p, f"preview {rel}", rerun_cmd(take, prof), request)
 
     @handle("serve media")
@@ -1037,6 +1106,118 @@ def build_app(cfg: Config) -> Starlette:
     uploading = [0]
     reserved: dict[int, int] = {}  # device -> bytes promised to the uploads running on it (their Content-Length)
     admit = threading.Lock()  # check and add happen with no await between: two uploads never see the same free space
+    resuming: set[tuple[str, str]] = set()  # (take, name) of the resumable uploads writing a chunk now
+
+    def _upload_name(name: str) -> None:
+        if not home.new_name_ok(name) or Path(name).suffix.lower() not in VIDEO_EXT | AUDIO_EXT:
+            raise RushesError(
+                "usage",
+                f"{name!r} is not a video or audio file name",
+                fix=f"a plain file name ending in one of {' '.join(sorted(VIDEO_EXT | AUDIO_EXT))}",
+            )
+
+    @handle("serve upload")
+    async def upload_status_ep(request: Request) -> Response:
+        """How far a resumable upload got: ``offset`` bytes have arrived (send the rest from there); ``done`` when the
+        file is in the take already."""
+        take, name = request.path_params["take"], request.path_params["name"]
+        _upload_name(name)
+        with open_take(take) as folder:
+            try:
+                offset = folder.partial_size(name)
+            except Refused:
+                raise RushesError("locked", f"{home.Folder.resume_name(name)} is not a plain file", fix="remove it") from None
+            done = folder.regular(name)
+        return _ok("serve upload", {"take": take, "file": name, "offset": offset, "done": done})
+
+    async def _resume_chunk(request: Request, take: str, name: str, length: int, header: str) -> Response:
+        """One chunk of a resumable upload (#44): ``Content-Range: bytes S-E/T`` appends bytes S..E of a T-byte file
+        to the kept partial; the last chunk publishes it under its name (never over a file). A chunk that does not
+        start where the upload is gets 416 and the offset to send from; what arrived before a dropped connection is
+        kept, so a retry (after GET of the same URL) goes on from there."""
+        import re  # noqa: PLC0415
+
+        m = re.fullmatch(r"bytes (\d{1,15})-(\d{1,15})/(\d{1,15})", header.strip())
+        if not m:
+            raise RushesError(
+                "usage", f"Content-Range {header!r}", fix="bytes <first>-<last>/<total>, e.g. bytes 0-8388607/52428800"
+            )
+        first, last, total = (int(x) for x in m.groups())
+        if last < first or last >= total or length != last - first + 1:
+            raise RushesError(
+                "usage",
+                f"Content-Range {header!r} does not match a {length}-byte body",
+                fix="send bytes first..last of the file, last below the total",
+            )
+        if total > cfg.upload_max:
+            raise _Answer(
+                413, "usage", f"{name} is too large (over {cfg.upload_max} bytes)", "copy it into the take folder instead"
+            )
+        key = (take, name)
+        if key in resuming or uploading[0] >= UPLOADS:
+            raise _Answer(429, "usage", "another upload is running", "wait for it to finish, then send this chunk again")
+        resuming.add(key)
+        uploading[0] += 1
+        try:
+            with open_take(take) as folder:
+                if folder.lexists(name):
+                    raise RushesError(
+                        "locked", f"{name} is already in {take}", fix="rename the file, or remove the one in the take folder"
+                    )
+                free = (await anyio.to_thread.run_sync(shutil.disk_usage, folder.path)).free
+                dev = os.stat(folder.path).st_dev
+                with admit:
+                    if free - reserved.get(dev, 0) - (total - first) < UPLOAD_RESERVE:
+                        raise _Answer(
+                            507, "usage", f"not enough free disk space for {name}", "free some space on the take's disk"
+                        )
+                    reserved[dev] = reserved.get(dev, 0) + length
+                try:
+                    try:
+                        temp, fd = await anyio.to_thread.run_sync(folder.open_resume, name, first)
+                    except home.Mismatch as e:
+                        raise _Answer(
+                            416, "usage", f"the upload of {name} is at byte {e.have}", f"send from byte {e.have}"
+                        ) from None
+                    except Refused:
+                        raise RushesError(
+                            "locked", f"{home.Folder.resume_name(name)} is not a plain file", fix="remove it"
+                        ) from None
+                    got = 0
+                    try:
+                        try:
+                            async for chunk in request.stream():
+                                if got + len(chunk) > length:
+                                    raise _Answer(
+                                        400, "usage", "the body is longer than its Content-Length", "send the chunk as it is"
+                                    )
+                                if chunk:
+                                    await anyio.to_thread.run_sync(home.write_all, fd, chunk)
+                                    got += len(chunk)
+                        except ClientDisconnect:
+                            pass  # what arrived stays: the retry goes on from there
+                        await anyio.to_thread.run_sync(os.fsync, fd)
+                    finally:
+                        os.close(fd)
+                    if got != length:
+                        raise _Answer(
+                            400, "usage", f"the chunk ended after {got} of {length} bytes", f"send from byte {first + got}"
+                        )
+                    if last + 1 < total:
+                        return _ok("serve upload", {"take": take, "file": name, "offset": last + 1, "size": total}, 202)
+                    try:
+                        await anyio.to_thread.run_sync(folder.publish, temp, name)  # removes the partial in every case
+                    except home.Exists:
+                        raise RushesError(
+                            "locked", f"{name} is already in {take}", fix="rename the file, or remove the one in the take folder"
+                        ) from None
+                    return _ok("serve upload", {"take": take, "file": name, "size": total}, 201)
+                finally:
+                    with admit:
+                        reserved[dev] -= length
+        finally:
+            uploading[0] -= 1
+            resuming.discard(key)
 
     @handle("serve upload")
     async def upload_ep(request: Request) -> Response:
@@ -1051,6 +1232,8 @@ def build_app(cfg: Config) -> Starlette:
         if n is None or not n.isascii() or not n.isdigit():
             raise _Answer(411, "usage", "an upload needs a Content-Length", "send the file as the body with its length")
         length = int(n)
+        if request.headers.get("content-range") is not None:
+            return await _resume_chunk(request, take, name, length, request.headers["content-range"])
         if length > cfg.upload_max:
             raise _Answer(
                 413, "usage", f"{name} is too large (over {cfg.upload_max} bytes)", "copy it into the take folder instead"
@@ -1266,6 +1449,24 @@ def build_app(cfg: Config) -> Starlette:
         finally:
             checking.release()
 
+    doctoring = threading.Lock()
+
+    @handle("serve doctor")
+    async def doctor_ep(request: Request) -> Response:
+        """`rushes doctor --json` for the first run (#44): ffmpeg, the encoder the render uses, the models and the
+        tools, each failure with its fix. Answered whole even when doctor fails (no ffmpeg): ``ok``, ``report`` (its
+        data), ``error`` and ``warnings``."""
+        from ..cli import call  # noqa: PLC0415
+
+        if not doctoring.acquire(blocking=False):
+            raise _Answer(429, "usage", "the check is running", "wait for it to finish")
+        try:
+            env, _rc = await anyio.to_thread.run_sync(call, ["doctor"])
+        finally:
+            doctoring.release()
+        data = {"ok": env["ok"], "report": env["data"], "error": env["error"], "warnings": env["warnings"]}
+        return _ok("serve doctor", data)
+
     # -------------------------------------------------------------------------------- UI
 
     async def placeholder(request: Request) -> Response:
@@ -1282,6 +1483,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/setup", setup_ep, methods=["GET"]),
         Route("/api/setup", setup_done_ep, methods=["POST"]),
         Route("/api/setup/check", setup_check_ep, methods=["POST"]),
+        Route("/api/doctor", doctor_ep),
         Route("/api/hardware", hardware_ep, methods=["GET"]),
         Route("/api/hardware", hardware_choose_ep, methods=["POST"]),
         Route("/api/hardware/release", hardware_release_ep, methods=["POST"]),
@@ -1296,6 +1498,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/hide", project_hide_ep, methods=["POST"]),
         Route("/api/trash", trash_ep),
         Route("/api/takes/{take}/upload/{name}", upload_ep, methods=["PUT"]),
+        Route("/api/takes/{take}/upload/{name}", upload_status_ep, methods=["GET"]),
         Route("/api/takes/{take}/status", status_ep),
         Route("/api/takes/{take}/run", run_ep, methods=["POST"]),
         Route("/api/takes/{take}/rerun", rerun_ep, methods=["POST"]),
@@ -1310,6 +1513,11 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/feedback", feedback_post_ep, methods=["POST"]),
         Route("/api/takes/{take}/feedback/apply", feedback_apply_ep, methods=["POST"]),
         Route("/api/takes/{take}/feedback/parse", feedback_parse_ep, methods=["POST"]),
+        Route("/api/takes/{take}/thread", thread_get_ep, methods=["GET"]),
+        Route("/api/takes/{take}/thread", thread_say_ep, methods=["POST"]),
+        Route("/api/takes/{take}/versions", versions_ep),
+        Route("/api/takes/{take}/versions/compare", versions_compare_ep),
+        Route("/api/takes/{take}/versions/{n}/revert", versions_revert_ep, methods=["POST"]),
         Route("/api/takes/{take}/outputs", outputs_ep),
         Route("/api/takes/{take}/frames", frames_ep),
         Route("/api/takes/{take}/compare", compare_ep),
