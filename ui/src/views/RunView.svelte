@@ -111,7 +111,7 @@
     />
     {#if detailsOpen}<Details {s} run={r} bind:selected {readOnly} onclose={() => (detailsOpen = false)} onrerun={rerun} />{/if}
     </div>
-    <div class="preview"><LiveFrame {s} pinned={following ? null : pinned} pinnedStage={scrubStage} /></div>
+    <div class="preview"><LiveFrame {s} {master} pinned={following ? null : pinned} pinnedStage={scrubStage} /></div>
     <LiveScrub frames={kept} stage={scrubStage ?? 'run'} duration={s.duration} peaks={s.peaks} decisions={s.agent.decisions} bind:following bind:pinned />
   </div>
 {/if}

@@ -83,6 +83,19 @@ test('a finished run whose profile is not installed shows read-only, with one no
   await expect(page.locator('video').first()).toBeVisible();
 });
 
+// #354: once the run has finished, the main picture is the master, not the low-resolution last live frame.
+test('a finished run shows the master as its main picture', async ({ page }) => {
+  await page.goto('#/take/sample-take/talking-head/run');
+  await expect(page.locator('.status-strip h1')).toContainText('Finished');
+  const picture = page.locator('.run-view .preview figure');
+  const video = picture.locator('video');
+  await expect(video).toBeVisible();
+  expect(await video.getAttribute('src')).toMatch(/\/media\/sample-take\/talking-head\/master(\?|$)/);
+  await expect(picture.locator('img')).toHaveCount(0);
+  await expect(page.getByText('Last frame rendered')).toHaveCount(0);
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(0); // the file plays
+});
+
 // #351: on a finished run, the Details panel (stage row, Sources and Gates cards) stays inside its column.
 test('the Details panel of a finished run fits its column at 1920x1080', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
