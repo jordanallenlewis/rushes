@@ -21,6 +21,7 @@ import soundfile as sf
 from scipy.signal import fftconvolve
 
 from ..artifacts import write_artifact
+from ..cache import atomic_write
 from ..contract import RushesError
 from ..media import AUDIO_EXT, VIDEO_EXT, audio_streams, detect_vfr, format_duration, fps_of, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
@@ -245,6 +246,8 @@ def generate_insert(ctx: Ctx, name: str, ins: dict, size: tuple[int, int]) -> tu
     from .. import generate  # noqa: PLC0415 - only runs that ask for generated media load the generation layer
 
     seconds = float((ins or {}).get("generate_s") or 5.0)
+    if str((ins or {}).get("generate_as") or "clip") == "still":
+        return _generated_still(ctx, name, prompt, size, seconds)
     res = generate.video_clip(prompt, size, seconds, ctx=ctx, cache_dir=ctx.work / GENERATED_DIR)
     for note in res.notices:
         log(f"ingest: broll {name}: {note}")
@@ -252,6 +255,41 @@ def generate_insert(ctx: Ctx, name: str, ins: dict, size: tuple[int, int]) -> tu
         return None, None
     asset = res.path.resolve().relative_to(ctx.work.resolve()).as_posix()
     return res.path, {"provider": res.provider, "model": res.model, "prompt": res.prompt, "asset": asset}
+
+
+def _generated_still(ctx: Ctx, name: str, prompt: str, size: tuple[int, int], seconds: float) -> tuple[Path | None, dict | None]:
+    """A B-roll still for a spoken idea that has no footage (``generate_as = "still"``, rushes#86): an image from the
+    first image provider that draws the prompt, held ``seconds`` as an H.264 clip beside it. The deterministic plate
+    is no illustration of the idea, so with only that the insert is left out like a clip no provider could make."""
+    from .. import generate  # noqa: PLC0415
+
+    res = generate.image(prompt, size, ctx=ctx, cache_dir=ctx.work / GENERATED_DIR, prompted=True)
+    for note in res.notices:
+        log(f"ingest: broll {name}: {note}")
+    provider = generate.get(res.provider)
+    if res.path is None or provider is None or provider.kind == generate.ProviderKind.NONE or not provider.follows_prompt:
+        log(f"ingest: broll {name}: no image provider that draws the prompt could make the still")
+        return None, None
+    clip = res.path.with_name(f"{res.path.stem}-{seconds:g}s.mp4")
+    if not clip.is_file():
+        fps = 25
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-loop", "1", "-framerate", str(fps), "-i", str(res.path)]
+        cmd += ["-frames:v", str(max(1, round(seconds * fps))), "-c:v", "libx264", "-tune", "stillimage", "-crf", "16"]
+        cmd += ["-pix_fmt", "yuv420p", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2"]
+        try:
+            with atomic_write(clip) as temp:
+                subprocess.run([*cmd, "-f", "mp4", str(temp)], capture_output=True, text=True, check=True)
+        except (OSError, subprocess.CalledProcessError) as e:  # a generator never fails a run: the insert is left out
+            log(
+                f"ingest: broll {name}: could not encode the generated still: {str(getattr(e, 'stderr', '') or e).strip()[-300:]}"
+            )
+            return None, None
+    work = ctx.work.resolve()
+    made = {"provider": res.provider, "model": res.model, "prompt": res.prompt, "capability": "image"}
+    return clip, made | {
+        "asset": clip.resolve().relative_to(work).as_posix(),
+        "image": res.path.resolve().relative_to(work).as_posix(),
+    }
 
 
 def broll_info(f: Path) -> dict:

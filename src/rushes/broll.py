@@ -233,7 +233,7 @@ def generated_insert(raw: dict | None) -> dict:
     """An insert whose clip was generated (``generate`` prompt, rushes#259) as placement uses it: footage unless the
     profile says otherwise, and always ``screen+cam``, so the speaker's own camera stays on screen in its card while a
     generated clip shows. Generated media illustrates; it never stands in for real footage of the speaker."""
-    c = {k: v for k, v in (raw or {}).items() if k not in ("generate", "generate_s")}
+    c = {k: v for k, v in (raw or {}).items() if k not in ("generate", "generate_s", "generate_as")}
     c.setdefault("kind", "footage")
     c["layout"] = "screen+cam"
     return c

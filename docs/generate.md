@@ -53,6 +53,29 @@ result = image(prompt, (1280, 720), ctx=ctx, seed=7)
 `plate_prompt()` makes a no-people, no-text, no-logo cinematic background request. The caller remains responsible for
 the plate anchor: place its bright content away from the face or subject cutout that will be composited later.
 
+## B-roll stills for spoken ideas
+
+A sentence about an idea that has no footage (a concept, a process, a feeling) can show a generated still. Name the
+words that place it and the picture to make, and ask for a still:
+
+```toml
+[generate]
+enabled = true
+
+[broll.inserts.compound-growth]
+phrases = ["compound growth"]
+generate = "a small sapling becoming a tall tree in stages, soft daylight, simple illustration"
+generate_as = "still"   # default "clip": a video-clip provider
+generate_s = 4.0        # how long the still is held
+```
+
+When no file matches the insert, ingest asks for an image from the first provider that draws the prompt (the
+deterministic plate and `local:lumen` do not count: neither illustrates the idea), holds it `generate_s` seconds as an
+H.264 clip in `work/generate/broll`, and places it like footage, always `screen+cam` so the speaker stays on screen.
+`ingest.json` and `broll.json` record it as `generated` (provider, model, prompt, `capability = "image"`, the clip as
+`asset` and the image as `image`), the image keeps its usual sidecar, and `work/decisions.json` lists it. With no such
+provider, or with `generate.enabled = false`, the insert is left out with a warning and the run is otherwise the same.
+
 ## Selection and fallback
 
 `provider = "auto"` tries the profile preference list, then available local providers by quality rank, then the
