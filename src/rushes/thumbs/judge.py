@@ -273,3 +273,37 @@ def judge(
         record["flags"].append(f"the judged best, candidate {best + 1}, fails its gates")
     record["seconds"] = round(time.monotonic() - started, 3)
     return record
+
+
+STUDY_BAR = 0.40  # #305: our best concept is chosen at least this often against study items with a similar layout
+
+
+def study_bar(ours: list[Mapping[str, Any]], study: list[Mapping[str, Any]], *, bar: float = STUDY_BAR) -> dict[str, Any]:
+    """The judge-bar measurement (#305): each run's judged best meets every study item with the same ``layout`` (a
+    private set of strong thumbnails, measured locally, never committed), and the rules' verdict decides. ``rate`` is
+    the share of meetings our candidate wins; ``passes`` is whether it reaches ``bar``. Study items whose layout none of
+    ours has are left out; with no meeting at all there is no rate and the bar is not passed."""
+    meetings = []
+    for card in ours:
+        for item in study:
+            if item.get("layout") != card.get("layout"):
+                continue
+            verdict = compare(card, item)
+            meetings.append(
+                {
+                    "ours": Path(str(card.get("file") or "")).name,
+                    "study": str(item.get("id") or Path(str(item.get("file") or "")).name),
+                    "layout": card.get("layout"),
+                    "won": verdict["winner"] == "A",
+                    "close": verdict["close"],
+                }
+            )
+    wins = sum(meeting["won"] for meeting in meetings)
+    rate = wins / len(meetings) if meetings else None
+    return {
+        "bar": bar,
+        "meetings": meetings,
+        "wins": wins,
+        "rate": None if rate is None else round(rate, 4),
+        "passes": rate is not None and rate >= bar,
+    }

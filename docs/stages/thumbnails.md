@@ -265,6 +265,13 @@ goes to any model unless `thumbnails.judge.send_frames = true`, and then the dis
 attempts), the `method` that decided, the `best` index and `flags`. Each item's `judged_best` marks the choice. When
 the judged best fails its gates or a pair was too close, the flags are added to its `needs_a_look_reasons`.
 
+**Judge bar (#305).** `python scripts/thumb_study_bar.py STUDY/cards.json out/thumbnails.json ...` measures how
+often a run's judged best beats a private study set of strong thumbnails with the same layout (`judge.study_bar`,
+rules verdicts). The study set is measured locally in the stage's own item shape and is never committed. The script
+prints the win rate, writes it with `--record`, and exits 1 under the 40 % bar. Not yet done for #305: relighting, 12
+to 20 candidates across four concept families with the top three kept, the measured and recorded rate on both public
+benchmark takes, and hero objects.
+
 The compositor's hard gates are clipped skin, clipped text, horizontal or vertical source-frame edges, and bottom contact. Any hard-gate failure, creative fallback, missing
 face/matte, or unavailable requested panel/plate makes `needs_a_look` true with readable reasons.
 
