@@ -18,7 +18,7 @@ minor release.
 | `select` | beta | `action` `take` | `--hardware` `--height` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | the earned-value selector: compare writes a blinded A/B pair of cut proxies |
 | `status` | stable | `take` | `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | stage table for a take |
 | `stages` | beta | - | `--json` | list stages |
-| `profile` | stable | `action` `name` `other` `more` | `--accept` `--answers` `--ask` `--description` `--dir` `--extends` `--file` `--hardware` `--json` `--keys` `--markdown` `--min-share` `--min-takes` `--profile-path` `--reject` `--set` `--style` `--takes` `--text` `--write` | list, show, explain, diff, validate, create or suggest profiles |
+| `profile` | stable | `action` `name` `other` `more` | `--accept` `--answers` `--ask` `--description` `--dir` `--extends` `--file` `--hardware` `--json` `--keys` `--markdown` `--min-share` `--min-takes` `--output` `--profile-path` `--reject` `--set` `--style` `--takes` `--text` `--write` `--yes` `-o` | list, show, explain, diff, validate, create or suggest profiles |
 | `setup` | beta | - | `--json` `--release` | first run: choose the hardware and the AI service, then a short check (change it any time) |
 | `doctor` | stable | `run` `target` | `--accel` `--json` `--landmarker` `--profile` `--rush` `--wake-remote` | detect hardware, accelerators and tools |
 | `deps` | beta | `action` `ids` | `--dir` `--fail-outdated` `--json` `--tier` `--to` | component registry: check for updates, bump pins, generate docs |

@@ -298,8 +298,9 @@ def load(
         ext = _read(p).get("extends")
         if ext:
             # a profile may extend a same-named built-in (e.g. a private talking-head.toml extending the built-in one)
-            if ext == p.stem:
-                p = _find_in(ext, [d for d in search_path(extra) if d.resolve() != p.parent.resolve()])
+            home, stem = _home(p)
+            if ext == stem:
+                p = _find_in(ext, [d for d in search_path(extra) if d.resolve() != home.resolve()])
             else:
                 p = _find_extends(ext, p, extra)
         elif p.resolve() != (BUILTIN / "base.toml").resolve():
@@ -320,7 +321,7 @@ def load(
                     f"{f.name} has a [brand] table, so it is a brand file, not a profile: point a profile at it with "
                     f'brand = "{f.name}" and validate that profile (rushes profile validate <profile>)'
                 )
-            brand_file = (f.parent / data["brand"]).expanduser().resolve()
+            brand_file = (_home(f)[0] / data["brand"]).expanduser().resolve()
         _layer(flat, source, data, str(f))
         if f == chain[-1]:  # base.toml: this computer's choices go right above it
             _layer(flat, source, *_settings_layer())
@@ -384,6 +385,14 @@ def load(
     return prof
 
 
+def _home(p: Path) -> tuple[Path, str]:
+    """(folder, profile name) of a profile file; a saved version (``<folder>/.history/<name>/<time>.toml``,
+    ``rushes.profile_history``) belongs to its profile's folder and name, so its brand and ``extends`` resolve the same."""
+    if p.parent.parent.name == ".history":
+        return p.parent.parent.parent, p.parent.name
+    return p.parent, p.stem
+
+
 def _find_extends(ext: str, profile: Path, extra: list[str] | None) -> Path:
     """The profile ``profile`` extends. With a narrowed search path (agent sessions), a path-like ``extends`` resolves
     against the extending profile's own folder and must stay inside a folder on that path; never against the cwd."""
@@ -391,7 +400,7 @@ def _find_extends(ext: str, profile: Path, extra: list[str] | None) -> Path:
     if set(SEARCH_KINDS) <= _search_kinds() or not path_like:
         return find(ext, extra)
     rel = ext if Path(ext).suffix == ".toml" else f"{ext}.toml"
-    target = (profile.parent / Path(rel).expanduser()).resolve()
+    target = (_home(profile)[0] / Path(rel).expanduser()).resolve()
     roots = [d.resolve() for d in search_path(extra)]
     if not any(target.is_relative_to(r) for r in roots):
         raise ProfileError(

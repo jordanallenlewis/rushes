@@ -51,10 +51,13 @@ def target(prof: Any) -> Path:
     return path
 
 
-def write(prof: Any, rows: list[dict], *, provenance: str, extra: list[tuple[str, Any, str]] | None = None) -> Path:
+def write(
+    prof: Any, rows: list[dict], *, provenance: str, extra: list[tuple[str, Any, str]] | None = None, reason: str = ""
+) -> Path:
     """Write ``rows`` (``key`` = ``proposed``) and ``extra`` ``(key, value, provenance)`` into the profile file, each
     with its provenance (``provenance`` with ``{why}`` filled per row). Checked against the schema before anything is
-    written; nothing is locked (the creator decides what to lock)."""
+    written; nothing is locked (the creator decides what to lock). The old file goes into the history with
+    ``reason``."""
     from . import profile_edit  # noqa: PLC0415
     from .profiles import value_errors  # noqa: PLC0415
 
@@ -63,5 +66,6 @@ def write(prof: Any, rows: list[dict], *, provenance: str, extra: list[tuple[str
     if errs := value_errors(prof, {k: v for k, v, _ in changes}):
         raise RushesError("usage", "the proposal does not validate: " + "; ".join(errs), fix="accept other rows")
     if changes:
-        profile_edit.set_keys(path, changes, lock=False)
+        why = reason or "a proposal"
+        profile_edit.set_keys(path, changes, lock=False, reason=f"{why}: {', '.join(k for k, _v, _p in changes)}")
     return path

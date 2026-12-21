@@ -416,8 +416,14 @@ def cmd_profile(args: argparse.Namespace) -> int:
         return 0
     if not args.name:
         raise RushesError("usage", "profile name required", fix=f"rushes profile {a} <name>")
+    if a in ("history", "restore", "import"):
+        return _profile_history(args, a)
     if a == "diff":
-        pa, pb = P.load(args.name, args.profile_path), P.load(args.other, args.profile_path)
+        if not args.other:
+            raise RushesError(
+                "usage", "profile diff needs two profiles", fix="rushes profile diff <a> <b> (or <name>@<n> <name>)"
+            )
+        pa, pb = _load_ref(args.name, args.profile_path), _load_ref(args.other, args.profile_path)
         rows = P.diff(pa, pb)
         _out(
             args,
@@ -430,6 +436,16 @@ def cmd_profile(args: argparse.Namespace) -> int:
         return _profile_notes(args, prof)
     if a == "learn":
         return _profile_learn(args, prof)
+    if a == "export":
+        from .profile_history import EXPORT_SUFFIX, export  # noqa: PLC0415
+
+        text, _values = export(prof)
+        out = Path(args.output or f"{prof.name}{EXPORT_SUFFIX}")
+        if out.exists() and not args.yes:
+            raise RushesError("usage", f"{out} exists", fix="pick another -o file, or add --yes to replace it")
+        out.write_text(text)
+        _out(args, {"path": str(out.resolve()), "profile": prof.name}, f"exported {prof.name} to {out}")
+        return 0
     if a == "validate":
         errs = P.validate(prof)
         if errs and args.json:
@@ -502,9 +518,93 @@ def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
             if given is not None and text.strip() != prof.get("style.notes")
             else []
         )
-        path = profile_proposal.write(prof, rows, provenance='style note "{phrase}"', extra=extra)
+        path = profile_proposal.write(
+            prof, rows, provenance='style note "{phrase}"', extra=extra, reason="rushes profile notes --write"
+        )
         d["written"], d["file"] = [r["key"] for r in rows] + [k for k, _v, _p in extra], str(path)
     _out(args, d, style_notes.text_report(d), warnings=d["warnings"])
+    return 0
+
+
+def _load_ref(ref: str, extra: list[str]):  # noqa: ANN202 - rushes.profiles.Profile
+    """A profile by name, or a saved version of it: ``<name>@<n>`` (``rushes profile history <name>``)."""
+    from . import profiles as P  # noqa: PLC0415
+    from .profile_history import split_ref, version_file  # noqa: PLC0415
+
+    name, n = split_ref(ref)
+    if n is None:
+        return P.load(ref, extra)
+    prof = P.load(str(version_file(P.find(name, extra), n)), extra, validate_it=False)
+    prof.name = ref
+    return prof
+
+
+def _profile_history(args: argparse.Namespace, a: str) -> int:
+    """``rushes profile history | restore | import``."""
+    import re  # noqa: PLC0415
+    import tomllib  # noqa: PLC0415
+
+    from . import profile_history as H  # noqa: PLC0415
+    from . import profiles as P  # noqa: PLC0415
+
+    if a == "history":
+        path = P.find(args.name, args.profile_path)
+        vs = H.versions(path)
+        lines = [f"@{v['n']}  {v['at']}  {v['reason']}" for v in vs] or [f"no saved versions of {path.stem} yet"]
+        _out(args, {"profile": path.stem, "file": str(path), "versions": vs}, "\n".join(lines))
+        return 0
+    if a == "restore":
+        name, n = H.split_ref(args.name)
+        if n is None:
+            raise RushesError(
+                "usage", "restore needs a version", fix=f"rushes profile restore {name}@<n> (see rushes profile history {name})"
+            )
+        path = P.find(name, args.profile_path)
+        if P.BUILTIN.resolve() in path.resolve().parents:
+            raise RushesError("usage", f"{name} is a built-in profile", fix="restore a version of your own profile")
+        H.restore(path, n)
+        P.load(name, args.profile_path)  # the restored file still loads
+        _out(args, {"profile": name, "restored": n, "file": str(path)}, f"restored {name}@{n} into {path}")
+        return 0
+    src = Path(args.name).expanduser()
+    if not src.is_file():
+        raise RushesError("usage", f"profile file not found: {src}", fix="rushes profile import <file.rushes-profile.toml>")
+    try:
+        incoming = P.load(str(src.resolve()), args.profile_path)
+    except P.ProfileError as e:
+        raise RushesError("profile_invalid", f"{src.name} is not a valid profile: {e}", fix="ask for a new export") from None
+    if refused := H.refusals(P.flatten(tomllib.loads(src.read_text()))):
+        raise RushesError(
+            "usage", f"{src.name} holds values that do not travel: " + "; ".join(refused), fix="ask for a new export"
+        )
+    name = str(tomllib.loads(src.read_text()).get("name") or src.name.removesuffix(H.EXPORT_SUFFIX).removesuffix(".toml"))
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name):
+        raise RushesError("usage", f"{src.name}: profile name {name!r} is not a plain file name", fix="fix name in the file")
+    from .profile_builder import user_profiles_dir  # noqa: PLC0415
+
+    dest_dir = Path(args.dir).expanduser() if args.dir else user_profiles_dir()
+    dest = dest_dir / f"{name}.toml"
+    rows: list = []
+    if dest.exists():
+        rows = P.diff(P.load(str(dest.resolve()), args.profile_path, validate_it=False), incoming)
+        if not args.yes:
+            if not (sys.stdin.isatty() and not args.json):
+                d = {"profile": name, "file": str(dest), "written": False, "diff": [list(r) for r in rows]}
+                lines = [f"{k}: {json.dumps(x)} -> {json.dumps(y)}" for k, x, y in rows] or ["identical"]
+                _out(args, d, "\n".join([f"{dest} exists; it would change:", *lines, "nothing written: add --yes to replace it"]))
+                return 0
+            print("\n".join(f"{k}: {json.dumps(x)} -> {json.dumps(y)}" for k, x, y in rows) or "identical")
+            if input(f"replace {dest}? [y/N] ").strip().lower() not in ("y", "yes"):
+                _out(args, {"profile": name, "written": False}, "nothing written")
+                return 0
+        H.snapshot(dest, f"before rushes profile import {src.name}")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    from .cache import atomic_write  # noqa: PLC0415
+
+    with atomic_write(dest) as tmp:
+        Path(tmp).write_text(src.read_text())
+    d = {"profile": name, "file": str(dest), "written": True, "diff": [list(r) for r in rows]}
+    _out(args, d, f"imported {name} into {dest}")
     return 0
 
 
@@ -526,7 +626,9 @@ def _profile_learn(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
         d["rows"] = [r for r in d["rows"] if r not in drop]
     if args.write:
         rows = profile_proposal.select(d["rows"], args.accept)
-        path = profile_proposal.write(prof, rows, provenance="learned from corrections: {why}")
+        path = profile_proposal.write(
+            prof, rows, provenance="learned from corrections: {why}", reason="rushes profile learn --write"
+        )
         d["written"], d["file"] = [r["key"] for r in rows], str(path)
     _out(args, d, style_learn.text_report(d))
     return 0
@@ -1837,9 +1939,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_stages)
 
     p = sub.add_parser("profile", help="list, show, explain, diff, validate, create or suggest profiles")
-    p.add_argument(
-        "action", choices=["list", "show", "explain", "diff", "validate", "new", "suggest", "schema", "notes", "learn"]
-    )
+    actions = ["list", "show", "explain", "diff", "validate", "new", "suggest", "schema", "notes", "learn"]
+    p.add_argument("action", choices=[*actions, "history", "restore", "export", "import"])
     p.add_argument("name", nargs="?")
     p.add_argument("other", nargs="?", help="second profile for diff")
     p.add_argument("more", nargs="*", help="suggest --style: more reference videos")
@@ -1853,7 +1954,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--set", action="append", default=[])
     p.add_argument("--keys", nargs="+", help="explain: only these keys/sections")
     p.add_argument("--extends", help="new: base profile (default talking-head)")
-    p.add_argument("--dir", help="new: destination folder (hand-written default: ./profiles; --ask default: user profiles)")
+    p.add_argument(
+        "--dir", help="new, import: destination folder (hand-written default: ./profiles; --ask and import: user profiles)"
+    )
+    p.add_argument("-o", "--output", help="export: the file to write (default <name>.rushes-profile.toml)")
+    p.add_argument("--yes", action="store_true", help="export, import: replace an existing file (import keeps it in history)")
     p.add_argument("--description")
     p.add_argument("--ask", action="store_true", help="new: ask first-run questions (default destination: user profiles folder)")
     p.add_argument("--answers", help="new: read the first-run answers from a JSON object instead of prompting")

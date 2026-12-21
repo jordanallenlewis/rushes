@@ -1143,7 +1143,10 @@ def write_always(base_profile: Any, always: list[dict], take: Path) -> list[dict
         prov = f'note at {int(n["t"]) // 60}:{n["t"] % 60:04.1f} on {Path(take).name}, {now()[:10]}: "{n["text"]}"'
         out.append({**a, "file": str(target), "provenance": prov, "locked": True})
     profile_edit.set_keys(
-        target, [(a["key"], a["value"], a["provenance"]) for a in out], effective_locks=tuple(base_profile.get("locks") or [])
+        target,
+        [(a["key"], a["value"], a["provenance"]) for a in out],
+        effective_locks=tuple(base_profile.get("locks") or []),
+        reason=f'an "always" note on {Path(take).name}',
     )
     return out
 
