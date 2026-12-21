@@ -173,17 +173,46 @@ function questionNeed(questions: Uncertain[]): NeedsYou | null {
   return question ? { title: question.question, covers: '', waits: 'The run waits for you.', group: null, steps: [] } : null;
 }
 
-function gateName(name: string): string {
+/** A check's short plain name, for one row per check (#132); the server's sentence says the rest. */
+export function checkName(name: string): string {
   const known: Record<string, string> = {
     bokeh_band_range: 'blur edge width',
     bokeh_halo: 'blur halo',
+    bokeh_halo_p90: 'blur fringe',
     bokeh_plate_flicker: 'background flicker',
     bokeh_subject: 'subject sharpness',
     caption_timing: 'caption timing',
+    caption_broll_text: 'caption over words in a clip',
+    card_broll_text: 'graphic over words in a clip',
+    captions_no_fillers: 'filler words in the captions',
     pause_floor: 'pauses: a few still feel long',
+    pauses: 'long pauses',
+    edit_no_repeats: 'repeated phrase left in',
+    edit_no_doubles: 'word spoken twice',
+    word_endings: 'clipped word endings',
+    matte_stability: 'flickering outline',
+    matte_interior_dips: 'see-through patches',
+    matte_strands: 'stray lines at the cut-out',
+    matte_empty: 'person missing from the cut-out',
+    matte_dropout: 'part of the person drops out',
+    camoverlay_interior_alpha: 'see-through presenter',
+    camoverlay_fragments: 'background bits around the presenter',
+    broll_no_bars: 'black bars around a clip',
+    broll_no_flash: 'flash between shots',
+    broll_min_on_screen: 'clip too short on screen',
+    loudness: 'loudness',
+    integrated: 'loudness',
+    true_peak: 'peaks may distort',
+    no_clipping: 'distorted peaks',
+    audio_offset: 'sound out of sync',
+    lip_sync: 'lip sync',
+    no_black: 'black picture',
+    no_freeze: 'frozen picture',
+    frozen_under_speech: 'frozen picture during speech',
   };
-  return known[name] ?? name.replace(/_/g, ' ');
+  return Object.hasOwn(known, name) ? known[name] : name.replace(/_/g, ' ');
 }
+const gateName = checkName;
 
 function timeOf(epoch: number | null): string {
   if (epoch == null || !Number.isFinite(epoch)) return '';

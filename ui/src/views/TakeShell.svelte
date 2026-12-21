@@ -240,7 +240,7 @@
   <div class="side" class:open={inspectorOpen}>
     <Inspector label="Run assistant" fallback={onReview || onOutputs ? 'item' : 'agent'} item={onReview || onOutputs ? shell.slots.item : undefined}>
       {#snippet agent()}
-        {#if summary.failure}<FinalCheck failure={summary.failure} />{/if}
+        {#if summary.failure}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
         <div class="agent-panel"><AgentPanel {s} {summary} worthALookSection={!onReview} /></div>
         <HealthLine notices={run.notices} />
       {/snippet}
