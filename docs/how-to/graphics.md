@@ -43,6 +43,12 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
 
 - **Lower third**: shown at the first kept sentence for `graphics.hold` seconds (5 by default). An empty title uses the
   brand's name; no title and no brand means no lower third (recorded as skipped). `at = "off"` turns it off.
+  Two looks ship: `lower-third/clean` (a boxed name over a role, in a corner) and `lower-third/bar` (name and role on
+  one line in a bar across the lower edge, under a thin accent rule):
+
+  ```toml
+  lower_third = { template = "lower-third/bar", at = "first_sentence", title = "A name", subtitle = "A role" }
+  ```
 - **Link cards**: when a phrase in `graphics.links` is spoken, a card shows the label and the address (without
   `https://`). Each link appears at most once, at least `graphics.min_gap` seconds after the previous card; a mention
   that comes too soon waits for the next one.
@@ -83,6 +89,31 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   [graphics.callouts]
   "two degrees fahrenheit" = { title = "+2°F", subtitle = "since the 1800s", hold = 4.5 }
   ```
+
+- **Quote cards**: a sentence in large type with who said it, from the start of the first sentence that says the
+  phrase (an empty `title` shows that sentence itself, up to 90 characters):
+
+  ```toml
+  [graphics.quotes]
+  "keep looking" = { title = "We keep looking.", subtitle = "Mission team", hold = 6.0 }
+  ```
+
+  The card is placed like the others (clear of the face and the caption band; skipped with the reason in
+  `work/graphics.json` when no corner is clear). `edits.json` can ask for one at a sentence too:
+  `{"sid": 7, "kind": "quote-card", "params": {"title": "...", "subtitle": "..."}}`.
+- **Spoken-phrase cards**: the key phrase of each section (between chapters) said back on screen as the speaker says
+  it, one line of 2-5 words, each word group arriving in its final place within 2 frames of being spoken:
+
+  ```toml
+  [graphics]
+  phrase_cards = true
+  type = { entrance = "words", accent = 1 }   # entrance: words / line / none; accent: a word index or "none"
+  ```
+
+  The phrase comes from the section's most salient kept sentence (`work/salience.json`), picked by the same rules as
+  the video's title. The card holds until the phrase ends (and long enough to read), then leaves in 7 frames; a phrase
+  that would meet another card waits for the section's next sentence. qa's `phrase_cards` gate checks the words, the
+  accent and that the card stays clear of the face, the caption band and the title-safe margins.
 
 Add a card at a specific sentence without touching the profile with `edits.json`:
 
@@ -156,6 +187,9 @@ feedback can change `time` (output seconds) to move it while retaining the origi
 
 Every template is linted before it is used: no remote references, the motion rules (eased arrivals and exits, short
 overlaps, limited travel and blur) and text contrast of at least 4.5:1.
+
+To burn a credit line over footage used under attribution terms, see
+[credit-footage.md](credit-footage.md). To design a card style of your own, see [card-template.md](card-template.md).
 
 Reference: [stages/graphics.md](../stages/graphics.md) (templates, motion rules, keys), the brand file in
 [profiles.md](../profiles.md).

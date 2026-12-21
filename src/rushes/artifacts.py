@@ -38,7 +38,8 @@ USER_FILES = {
     "edits",
     "signoff",
     "feedback",
-}  # authored by people or agents (signoff, feedback: their review): errors are usage errors
+    "thread",
+}  # authored by people or agents (signoff, feedback, thread: their review): errors are usage errors
 
 
 def validation_on() -> bool:

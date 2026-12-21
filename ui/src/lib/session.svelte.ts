@@ -5,7 +5,7 @@ import { app } from './app.svelte';
 import { changesFrom, plainText, withChanges, type Change } from './changes';
 import { emptyRun, reduce, type RunView } from './runModel';
 import { agentReduce, emptyAgent, type AgentView } from './agentModel';
-import type { Edl, Feedback, FeedbackApplied, Peaks, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
+import type { Edl, Feedback, FeedbackApplied, Peaks, ProfileMissing, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
 import { takeSources } from './sources';
 import { emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './reviewModel';
 import { ApiError } from './api';
@@ -297,6 +297,11 @@ export class Session {
     this.redoStack = [];
     this.canUndo = this.canRedo = false;
     return this.saveFeedback();
+  }
+
+  /** #352: the run's profile is not installed here, so the run is read-only (it shows; it does not re-run). */
+  get profileMissing(): ProfileMissing | null {
+    return this.status?.profile_missing ?? this.signoff?.profile_missing ?? null;
   }
 
   /** Output duration known so far (EDL runtime, else the peaks' duration). */

@@ -356,8 +356,11 @@ style = "clean"
 lower_third = { template = "lower-third/clean", at = "first_sentence", title = "", subtitle = "" }
 link_cards = true
 chapter_cards = true
+phrase_cards = false
+type = { entrance = "words", accent = "none" }
 subscribe = false
 end_card = { template = "", title = "", subtitle = "" }
+credit = { text = "", place = "bottom", size = 30.0, when = "with_source", main = false }
 end_screen = { layout = "none", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }
 backdrop = "plain"
 avoid_text = true
@@ -368,6 +371,8 @@ hold = 5.0
 [graphics.links]
 
 [graphics.callouts]
+
+[graphics.quotes]
 
 [captions]
 mode = "running"
@@ -482,6 +487,7 @@ height = 720
 presenter_source = "auto"
 subject_still = []
 provider_plate = true
+broll_plates = true            # the edit's own B-roll as background plates (face-led design)
 max_candidates = 120
 work_height = 0                # lines; 0 = no limit. 1080: candidates scored at 1080 lines, the picks re-read at full size
 skin_finish = 0.18
@@ -513,6 +519,11 @@ number = ""                 # a corner badge, e.g. a step number
 provider = "auto"
 send_frames = false
 timeout_s = 300.0
+
+[thumbnails.judge]           # pairwise judge: rules always, a local-first model's verdict as validated advice
+provider = "auto"
+send_frames = false
+timeout_s = 120.0
 
 [thumbnails.score]
 ocr = "auto"

@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- Rushes built-in template lower-third/bar (Apache-2.0). A name and a role on one line, in a bar across the lower edge. -->
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="fonts.css">
+<style>
+  html, body { margin: 0; background: transparent; }
+  #root { position: absolute; inset: 0; overflow: hidden; font-family: var(--font); }
+  .stack { position: absolute; inset: 0; display: flex; align-items: center; }
+  .inner { position: relative; width: 100%; height: 100%; }
+  .bar { position: absolute; inset: 0; background: var(--surface); border-top: calc(4px * var(--s)) solid var(--accent); }
+  .text { position: absolute; inset: 0; display: flex; align-items: center; gap: calc(28px * var(--s)); padding: calc(4px * var(--s)) calc(40px * var(--s)) 0 calc(40px * var(--s)); white-space: nowrap; }
+  .title, .subtitle { color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+  .title { flex: 0 1 auto; font-weight: 700; font-size: calc(44px * var(--s)); line-height: 1.15; letter-spacing: -0.01em; }
+  .subtitle { flex: 0 1 auto; min-width: 0; font-weight: 400; font-size: calc(32px * var(--s)); line-height: 1.2; opacity: 0.86; padding-left: calc(28px * var(--s)); border-left: calc(2px * var(--s)) solid var(--accent); }
+  .subtitle:has([data-empty]) { display: none; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="5" data-width="1766" data-height="108">
+  <div class="stack" data-exit>
+  <div class="inner">
+    <div class="bar" data-part="heavy" data-surface></div>
+    <div class="text">
+      <span class="title" data-part="heavy"><span data-var="title"></span></span>
+      <span class="subtitle" data-part="normal"><span data-var="subtitle"></span></span>
+    </div>
+  </div>
+  </div>
+</div>
+<script src="vars.js"></script>
+<script src="rushes-motion.js"></script>
+</body>
+</html>

@@ -28,6 +28,21 @@ export async function detailX(page: Page, t: number): Promise<number> {
   return lane.x + ((t - t0) / (t1 - t0)) * lane.width;
 }
 
+// #236: the phone's bottom bar (the three view tabs and the one primary slot) never shows two items with one name.
+// Returns the slot's label ('' when the state has none) for the caller to check.
+export async function phoneBarDistinct(page: Page): Promise<string> {
+  const bar = page.getByRole('navigation', { name: 'Take controls' });
+  await expect(bar).toBeVisible();
+  const label = async (el: import('@playwright/test').Locator) => (await el.innerText()).trim();
+  const tabs = await Promise.all((await bar.getByRole('tab').all()).map(label));
+  const slots = await Promise.all((await bar.locator(':scope > button').all()).map(label));
+  const names = [...tabs, ...slots];
+  expect(tabs).toEqual(['Run', 'Review', 'Outputs']);
+  expect(slots.length).toBeLessThanOrEqual(1);
+  expect(new Set(names.map((n) => n.toLowerCase())).size, `phone bar: ${names.join(' · ')}`).toBe(names.length);
+  return slots[0] ?? '';
+}
+
 // The two mock workers share one fixture take: wait until no run holds its folder before starting one (else 409).
 export async function waitIdle(page: Page): Promise<void> {
   await expect

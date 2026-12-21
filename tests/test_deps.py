@@ -243,3 +243,32 @@ def test_the_nightly_installs_exactly_the_bumped_python_packages():
     pins = "faster-whisper=1.3.0 ffmpeg=8.0 mediapipe-lib=0.11.1"
     assert deps.pypi_requirements(pins, comps) == ["faster-whisper==1.3.0", "mediapipe==0.11.1"]
     assert deps.pypi_requirements("", comps) == []
+
+
+def test_nightly_install_line_prints_nothing_for_a_set_without_pypi_pins():
+    """deps-nightly.yml reads the PyPI requirements line by line into `uv pip install`; a set with no PyPI pin must
+    print nothing at all (print(*[]) wrote one empty line, and `uv pip install ""` failed the nightly on 12-21)."""
+    import os
+    import re
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    wf = (Path(__file__).resolve().parents[1] / ".github/workflows/deps-nightly.yml").read_text()
+    code = re.search(r"uv run python -c '([^']+)'", wf).group(1)
+    comps = deps.load()
+    not_pypi = next(c for c in comps if (c.get("update_source") or {}).get("type") != "pypi")
+    pypi = next(c for c in comps if (c.get("update_source") or {}).get("type") == "pypi")
+    run = lambda pins: (
+        subprocess.run(
+            [sys.executable, "-c", code],
+            env={**os.environ, "PINS": pins},  # noqa: E731
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    )
+    assert run(f"{not_pypi['id']}=1.0") == ""
+    assert run("") == ""
+    out = run(f"{pypi['id']}=9.9.9 {not_pypi['id']}=1.0")
+    assert out.endswith("\n") and out.count("\n") == 1 and "==9.9.9" in out
