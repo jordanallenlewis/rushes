@@ -25,6 +25,8 @@ export interface Capabilities {
   frame_history?: boolean;
   /** GET/POST /api/takes/{take}/thread: steer the edit in plain words (#40). */
   thread?: boolean;
+  /** GET versions, versions/compare and POST versions/{n}/revert (#43). */
+  versions?: boolean;
   /** GET /outputs and /media/.../file/{name}. */
   outputs?: boolean;
   /** camoverlay.corner is a reviewed key: the studio may pin the camera to any corner. */
@@ -248,7 +250,22 @@ export interface Status {
   };
   /** What the newest turns made (<run>/history.json, #42), newest last. */
   turns?: Turn[];
+  /** Every kept version, oldest first (#43). */
+  versions?: Version[];
 }
+/** A kept version (<run>/versions/<n>): its out/ files and the take's edits.json of that turn. */
+export interface Version {
+  n: number;
+  version: string;
+  at: string;
+  run: string | null;
+  summary: string;
+  decisions: string[];
+  reverted_to?: number | null;
+  outputs: TurnOutput[];
+}
+export interface VersionCompare { a: Version; b: Version; edits_changed: string[] }
+export interface VersionReverted { turn: Turn; restored: string; edits_before: string | null; next: string }
 /** One output of a turn, with figures the stages measured (never estimated). */
 export interface TurnOutput {
   kind: 'main' | 'vertical' | 'thumbnail';

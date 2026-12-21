@@ -147,7 +147,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         from . import history  # noqa: PLC0415
 
         try:
-            turn = history.record(ctx.outdir)  # what this turn made (#42); never fails the run
+            turn = history.record(ctx.outdir, ctx.take)  # what this turn made (#42); never fails the run
         except Exception as e:  # noqa: BLE001
             turn = None
             log(f"history: not recorded ({e})")
@@ -349,8 +349,9 @@ def cmd_status(args: argparse.Namespace) -> int:
 
     try:
         st["turns"] = history.load(outdir)["turns"][-20:]  # what the newest turns made (#42), newest last
+        st["versions"] = history.versions(outdir)  # every kept version, oldest first (#43)
     except RushesError as e:  # a broken history.json hides the cards, never the status
-        st["turns"] = []
+        st["turns"], st["versions"] = [], []
         log(f"history: {e.message}")
     rows = [(k, st["stages"].get(k, {})) for k in STAGE_NAMES]
     _out(
@@ -1647,6 +1648,36 @@ def cmd_thread(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_version(args: argparse.Namespace) -> int:
+    from . import history  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    if not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
+    prof = _load(args)
+    run = _outdir(take, prof.name, args.out)
+    if args.action == "list":
+        rows = history.versions(run)
+        lines = [f"{v['n']:>3} {v['at']} {v['summary']}" for v in rows] or ["no versions yet: a run that renders keeps one"]
+        _out(args, {"versions": rows}, "\n".join(lines))
+        return 0
+    nums = args.n or []
+    if args.action == "compare":
+        if len(nums) != 2:
+            raise RushesError("usage", "compare needs two version numbers", fix="rushes version compare <take> 2 3")
+        d = history.compare(run, nums[0], nums[1])
+        lines = [f"{d[k]['n']}: {d[k]['summary']}" for k in ("a", "b")]
+        lines.append("edits that differ: " + (", ".join(d["edits_changed"]) or "none"))
+        _out(args, d, "\n".join(lines))
+        return 0
+    if len(nums) != 1:
+        raise RushesError("usage", "revert needs one version number", fix="rushes version revert <take> 2")
+    d = history.revert(run, take, nums[0])
+    d["next"] = f"rushes run {take} --profile {prof.name}"
+    _out(args, d, f"{d['turn']['summary']}\nnext: {d['next']}")
+    return 0
+
+
 def cmd_contract(args: argparse.Namespace) -> int:
     if getattr(args, "markdown", False):
         from .contract import contract_markdown  # noqa: PLC0415
@@ -1977,6 +2008,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--id", help="say: the selected decision id (what 'this' is)")
     p.add_argument("--propose", action="store_true", help="say: hand what the rules do not read to the profile's language model")
     p.set_defaults(fn=cmd_thread)
+
+    p = sub.add_parser(
+        "version",
+        help="every rendered version of a take's project, kept in <run>/versions/<n> (out/ and edits.json): list, "
+        "compare two, or revert to one (its edits and outputs come back as a new version; none is ever deleted)",
+    )
+    p.add_argument("action", choices=["list", "compare", "revert"])
+    p.add_argument("take")
+    p.add_argument("n", nargs="*", type=int, help="compare: two version numbers; revert: one")
+    common(p)
+    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.set_defaults(fn=cmd_version)
 
     p = sub.add_parser(
         "project",

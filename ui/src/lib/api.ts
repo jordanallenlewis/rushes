@@ -36,6 +36,9 @@ import type {
   SetupCheck,
   Thread,
   ThreadSaid,
+  Version,
+  VersionCompare,
+  VersionReverted,
 } from './types';
 import type { ThreadSay } from './thread';
 
@@ -143,6 +146,7 @@ export class Client {
       open_folder: !!caps.open_folder,
       frame_history: !!caps.frame_history,
       thread: caps.thread === true,
+      versions: caps.versions === true,
       outputs: !!caps.outputs,
       cam_corner: !!caps.cam_corner,
       signoff: caps.signoff === true,
@@ -205,6 +209,17 @@ export class Client {
   /** `rushes thread say`, then the run it needs (with the body's sign-off choice, never chosen by serve). */
   say(take: string, body: ThreadSay): Promise<ThreadSaid> {
     return this.post<ThreadSaid>(`api/takes/${enc(take)}/thread`, body, { profile: body.profile });
+  }
+  /** `rushes version list`: every kept version of the project, oldest first. */
+  versions(take: string, profile: string): Promise<{ versions: Version[] }> {
+    return this.get<{ versions: Version[] }>(`api/takes/${enc(take)}/versions`, { profile });
+  }
+  compareVersions(take: string, profile: string, a: number, b: number): Promise<VersionCompare> {
+    return this.get<VersionCompare>(`api/takes/${enc(take)}/versions/compare`, { profile, a, b });
+  }
+  /** `rushes version revert`: that version's edits and outputs come back as a new version; none is deleted. */
+  revertVersion(take: string, profile: string, n: number): Promise<VersionReverted> {
+    return this.post<VersionReverted>(`api/takes/${enc(take)}/versions/${n}/revert`, { profile }, { profile });
   }
   signoff(take: string, profile: string): Promise<SignoffStatus> {
     return this.get<SignoffStatus>(`api/takes/${enc(take)}/signoff`, { profile });

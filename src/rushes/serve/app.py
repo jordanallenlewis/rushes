@@ -567,6 +567,34 @@ def build_app(cfg: Config) -> Starlette:
         env["data"]["run"] = json.loads(started.body)["data"]
         return _json(env)
 
+    @handle("version list")
+    async def versions_ep(request: Request) -> Response:
+        t = take_dir(request.path_params["take"])
+        prof = profile_of(request.query_params.get("profile"))
+        return await cli(["version", "list", str(t), "--profile", prof, *profile_flags()])
+
+    def _version_n(v: object) -> str:
+        if not isinstance(v, str) or not v.isdigit() or len(v) > 6:
+            raise RushesError("usage", f"version {v!r} is not a version number", fix="list them with GET versions")
+        return str(int(v))
+
+    @handle("version compare")
+    async def versions_compare_ep(request: Request) -> Response:
+        t = take_dir(request.path_params["take"])
+        q = request.query_params
+        a, b = _version_n(q.get("a")), _version_n(q.get("b"))
+        return await cli(["version", "compare", str(t), a, b, "--profile", profile_of(q.get("profile")), *profile_flags()])
+
+    @handle("version revert")
+    async def versions_revert_ep(request: Request) -> Response:
+        take = request.path_params["take"]
+        t = take_dir(take)
+        body = await _small_body(request)
+        prof = profile_of(request.query_params.get("profile") or body.get("profile"))
+        n = _version_n(request.path_params["n"])
+        with runs.hold(take):  # edits.json and out/ are rewritten: no run of the take starts meanwhile
+            return await cli(["version", "revert", str(t), n, "--profile", prof, *profile_flags()])
+
     # -------------------------------------------------------------------------------- outputs and frame history
 
     @handle("serve outputs")
@@ -874,8 +902,8 @@ def build_app(cfg: Config) -> Starlette:
         except Refused:
             raise _NotFound(f"preview {rel!r}") from None
         top = p.relative_to(Path(os.path.realpath(run))).parts[:1] if p.is_relative_to(Path(os.path.realpath(run))) else ()
-        if top not in (("out",), ("work",)) or p.suffix.lower() not in MEDIA_EXT:
-            raise _NotFound(f"preview {rel!r}", "previews are images and videos under out/ or work/")
+        if top not in (("out",), ("work",), ("versions",)) or p.suffix.lower() not in MEDIA_EXT:
+            raise _NotFound(f"preview {rel!r}", "previews are images and videos under out/, work/ or versions/")
         return _file(p, f"preview {rel}", rerun_cmd(take, prof), request)
 
     @handle("serve media")
@@ -1343,6 +1371,9 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/feedback/parse", feedback_parse_ep, methods=["POST"]),
         Route("/api/takes/{take}/thread", thread_get_ep, methods=["GET"]),
         Route("/api/takes/{take}/thread", thread_say_ep, methods=["POST"]),
+        Route("/api/takes/{take}/versions", versions_ep),
+        Route("/api/takes/{take}/versions/compare", versions_compare_ep),
+        Route("/api/takes/{take}/versions/{n}/revert", versions_revert_ep, methods=["POST"]),
         Route("/api/takes/{take}/outputs", outputs_ep),
         Route("/api/takes/{take}/frames", frames_ep),
         Route("/api/takes/{take}/signoff", signoff_status_ep),

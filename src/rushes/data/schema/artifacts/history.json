@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "rushes.history/1",
   "title": "What each turn made (<run>/history.json)",
-  "description": "One entry per run that changed the outputs: its run id, the stages that ran, the decision ids the feedback applied since the turn before, a past-tense summary of at most two sentences and a card per output with its measured duration, size and aspect.",
+  "description": "One entry per run that changed the outputs: its run id, the stages that ran, the decision ids the feedback applied since the turn before, a past-tense summary of at most two sentences and a card per output with its measured duration, size and aspect. Each turn's files are kept as a version (versions/<n>); a revert is a turn that points at the version it restored.",
   "type": "object",
   "required": [
     "schema",
@@ -131,6 +131,18 @@
               },
               "additionalProperties": false
             }
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the kept version: versions/<n> in the run folder (out/ and the take's edits.json of that turn)"
+          },
+          "reverted_to": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "a revert: the version it went back to"
           }
         },
         "additionalProperties": false

@@ -748,6 +748,37 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/versions:
+    get:
+      tags: [cli]
+      summary: "rushes version list <take> --profile P --json: every kept version {versions: [{n, version, at, run, summary, decisions, reverted_to, outputs}]}, oldest first"
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+  /api/takes/{take}/versions/compare:
+    get:
+      tags: [cli]
+      summary: "rushes version compare <take> A B: {a, b, edits_changed} (each side's cards; the edits.json sections that differ). Their media: /media/{take}/{profile}/preview/versions/<n>/out/<file>"
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+        - {name: a, in: query, required: true, schema: {type: integer, minimum: 1}}
+        - {name: b, in: query, required: true, schema: {type: integer, minimum: 1}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/versions/{n}/revert:
+    post:
+      tags: [cli]
+      summary: "rushes version revert <take> N: version N's edits.json and outputs replace the current ones as a new version {turn, restored, edits_before, next}; what is current is kept first and no version is deleted. It starts no run"
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+        - {name: n, in: path, required: true, schema: {type: integer, minimum: 1}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/signoff:
     get:
       tags: [cli]

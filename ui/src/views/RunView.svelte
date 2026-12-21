@@ -16,6 +16,7 @@
   import StatusStrip from '../components/StatusStrip.svelte';
   import ProgressChecklist from '../components/ProgressChecklist.svelte';
   import ResultCards from '../components/ResultCards.svelte';
+  import VersionHistory from '../components/VersionHistory.svelte';
 
   let { s, summary, startRun, master }: { master: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[] }) => Promise<void> } = $props();
   const r = $derived(withSchedStatus(s.run, s.status?.stages, s.status?.schedule?.deps, s.status?.schedule?.mode));
@@ -114,6 +115,7 @@
     />
     <ProgressChecklist run={s.run} />
     {#if !s.active && lastTurn}<ResultCards turn={lastTurn} take={s.take} profile={s.profile} />{/if}
+    {#if !s.active && app.caps.versions && s.status?.versions?.length}<VersionHistory take={s.take} profile={s.profile} versions={s.status.versions} onreverted={() => void s.refresh()} />{/if}
     {#if detailsOpen}<Details {s} run={r} bind:selected onclose={() => (detailsOpen = false)} onrerun={rerun} />{/if}
     </div>
     <div class="preview"><LiveFrame {s} pinned={following ? null : pinned} pinnedStage={scrubStage} /></div>
