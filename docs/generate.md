@@ -215,6 +215,8 @@ writes the usual `.wav.json` sidecar (provider, text as `prompt`, licence). A mi
 timeout or no output file is a notice and no voice line, never a failed run. `rushes doctor` lists the provider with
 `voice` and whether its program is on `PATH`.
 
+To narrate a whole screen recording from a script with these lines, see [how-to/voiceover.md](how-to/voiceover.md).
+
 Rushes sends the program only the text and the voice description: no voice sample, no network call of its own. What
 the program does is up to it, so choose one that runs offline. A program under the GPL (espeak-ng is GPL-3.0) is
 fine here because Rushes runs it as a separate program and never imports or bundles it (CONTRIBUTING.md, Licences).
