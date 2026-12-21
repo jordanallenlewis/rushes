@@ -114,8 +114,7 @@
         "method": {"type": "string"},
         "pairs": {"type": "array", "items": {"type": "object"}},
         "flags": {"type": "array", "items": {"type": "string"}},
-        "best": {"type": ["integer", "null"], "minimum": 0},
-        "seconds": {"type": "number", "minimum": 0}
+        "best": {"type": ["integer", "null"], "minimum": 0}
       },
       "additionalProperties": false
     },

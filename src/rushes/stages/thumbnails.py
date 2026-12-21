@@ -1238,9 +1238,11 @@ def _distinct_concepts(cards: list[dict]) -> None:
 
 
 def _record_scores(ctx: Ctx, cards: list[dict], verdict: dict) -> None:
-    """Each candidate's scores in ``work/decisions.json``, for review (#304)."""
+    """Each candidate's scores in ``work/thumbs/decisions.json`` (``rushes.decisions/1``), for review (#304). The run's
+    shared ``work/decisions.json`` is not this stage's to write: thumbnails runs beside other stages (ADR 0020) and
+    writes only its own footprint."""
     decisions.record(
-        ctx.work,
+        ctx.w("thumbs"),
         {
             "id": "thumbnails:scores",
             "stage": "thumbnails",
@@ -1262,9 +1264,12 @@ def _record_scores(ctx: Ctx, cards: list[dict], verdict: dict) -> None:
     )
 
 
-def _judged(cards: list[dict], cfg: dict) -> dict:
-    """The pairwise judge's verdict (#117): mark the judged best card and flag it when it needs a look."""
+def _judged(cards: list[dict], cfg: dict, timings: dict[str, float]) -> dict:
+    """The pairwise judge's verdict (#117): mark the judged best card and flag it when it needs a look. Its wall-clock
+    time counts as scoring in ``timings``, never in the verdict: the artifact holds results, which repeat run to run."""
+    started = time.monotonic()
     verdict = judge_candidates(cards, cfg)
+    timings["score"] = timings.get("score", 0.0) + time.monotonic() - started
     for index, card in enumerate(cards):
         card["judged_best"] = index == verdict["best"]
     if verdict["best"] is not None and verdict["flags"]:
@@ -1448,7 +1453,7 @@ def thumbnails(ctx: Ctx) -> None:
         }
         if faceless and manual is None:
             _readable_first(cards)
-        verdict = _judged(cards, ctx.profile.tree())
+        verdict = _judged(cards, ctx.profile.tree(), timings)
         write_artifact(
             ctx.o("thumbnails.json"), "thumbnails", {"items": cards, "lane": "cpu", "timings": timings, "judge": verdict}
         )
@@ -1834,9 +1839,11 @@ def thumbnails(ctx: Ctx) -> None:
     _distinct_concepts(cards)
     for card, position in zip(cards, rank([card["score"] for card in cards]), strict=True):
         card["score"]["rank"] = position
-    verdict = _judged(cards, cfg)
+    judge_timing = {"score": 0.0}
+    verdict = _judged(cards, cfg, judge_timing)
     _record_scores(ctx, cards, verdict)
     lane = ("gpu (scene)" if staged_cards else "cpu") + (" + remote GPU (cut-out)" if remote_cutout else "")
+    score_seconds += judge_timing["score"]
     render_seconds = time.monotonic() - staged_started - score_seconds
     timings = {"pick": pick_seconds, "score": score_seconds, "cutout": cutout_seconds, "render": render_seconds}
     write_artifact(

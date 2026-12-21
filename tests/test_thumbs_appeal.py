@@ -67,7 +67,8 @@ def test_stage_gates_distinct_concepts_and_records_scores(ctx_factory, tmp_path,
         assert card["gates"]["distinct_concept"] is expected
         if not expected:
             assert card["needs_a_look"] and any("too close to candidate" in r for r in card["needs_a_look_reasons"])
-    decisions = json.loads(ctx.w("decisions.json").read_text())["decisions"]
+    assert not ctx.w("decisions.json").exists()  # the run's shared log is not this stage's footprint (ADR 0020)
+    decisions = json.loads(ctx.w("thumbs/decisions.json").read_text())["decisions"]
     record = next(item for item in decisions if item["id"] == "thumbnails:scores")
     assert [item["file"] for item in record["candidates"]] == [f"thumbnail_{i}.jpg" for i in range(1, len(cards) + 1)]
     assert all("expression" in item["metrics"] for item in record["candidates"])

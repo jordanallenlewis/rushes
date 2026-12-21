@@ -271,7 +271,6 @@ def judge(
     record["best"] = best
     if not cards[best].get("pass", True):
         record["flags"].append(f"the judged best, candidate {best + 1}, fails its gates")
-    record["seconds"] = round(time.monotonic() - started, 3)
     return record
 
 

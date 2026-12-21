@@ -239,7 +239,7 @@ layout side. Gate `distinct_concept`: every candidate differs from each earlier 
 candidate it is too close to.
 
 Every run records each candidate's `total`, `rank`, measurements (expression included), gate verdict and whether the
-judge chose it in `work/decisions.json` under id `thumbnails:scores`.
+judge chose it in `work/thumbs/decisions.json` under id `thumbnails:scores`.
 
 Not yet done (#304): weight calibration on the reference set plus a public study set, a test that the references
 outrank the stage's own outputs on the same takes, concept families as a generation rule, the 40-60 % face-scale
