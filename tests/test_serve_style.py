@@ -1,0 +1,92 @@
+"""The studio's style panel endpoints (#397): mirrors of rushes profile explain | history | learn | notes and style-match."""
+
+from __future__ import annotations
+
+import json
+import tomllib
+
+import pytest
+
+pytest.importorskip("starlette")
+
+from tests.test_serve_api import AUTH, make_client  # noqa: E402
+
+POST = {**AUTH, "Content-Type": "application/json"}
+
+
+@pytest.fixture
+def root(tmp_path):
+    r = tmp_path / "root"
+    (r / "profiles").mkdir(parents=True)
+    (r / "profiles" / "mine.toml").write_text('# mine\nextends = "talking-head"\n')
+    (r / "take1").mkdir()
+    (r / "take1" / "take.mp4").write_bytes(b"\x00" * 10)
+    return r
+
+
+def test_notes_propose_then_write_into_the_users_profile(root):
+    c = make_client(root)
+    r = c.post("/api/profiles/mine/notes", headers=POST, content=json.dumps({"text": "tight cuts, no music"}))
+    d = r.json()["data"]
+    assert r.json()["ok"] and {x["key"] for x in d["rows"]} == {"cut.max_pause", "sound.music"}
+    assert "sound" not in tomllib.loads((root / "profiles" / "mine.toml").read_text())
+    body = {"text": "tight cuts, no music", "write": True, "accept": ["sound.music"]}
+    r = c.post("/api/profiles/mine/notes", headers=POST, content=json.dumps(body))
+    doc = tomllib.loads((root / "profiles" / "mine.toml").read_text())
+    assert r.json()["ok"] and doc["sound"]["music"] == "none" and "cut" not in doc
+    hist = c.get("/api/profiles/mine/history", headers=AUTH).json()["data"]["versions"]
+    assert len(hist) == 1 and hist[0]["reason"].startswith("rushes profile notes --write")
+
+
+def test_notes_text_is_never_read_as_a_flag_and_bad_bodies_are_refused(root):
+    c = make_client(root)
+    r = c.post("/api/profiles/mine/notes", headers=POST, content=json.dumps({"text": "--write"})).json()
+    assert r["ok"] and r["data"]["unmapped"] == ["write"] and "written" not in r["data"]  # notes, not the --write flag
+    assert not c.post("/api/profiles/mine/notes", headers=POST, content=json.dumps({"txt": "x"})).json()["ok"]
+    assert not c.post("/api/profiles/mine/notes", headers=POST, content=json.dumps({"text": "x", "write": "yes"})).json()["ok"]
+    built_in = c.post("/api/profiles/talking-head/notes", headers=POST, content=json.dumps({"text": "no music", "write": True}))
+    assert "built-in" in built_in.json()["error"]["message"]
+    assert c.post("/api/profiles/..%2Fx/notes", headers=POST, content="{}").status_code in (200, 400, 404)
+
+
+def test_explain_marks_locks_and_learn_reads_only_takes_under_the_root(root):
+    (root / "profiles" / "mine.toml").write_text('extends = "talking-head"\nlocks = ["sound.music"]\n')
+    c = make_client(root)
+    rows = {r["key"]: r for r in c.get("/api/profiles/mine/explain", headers=AUTH).json()["data"]}
+    assert rows["sound.music"]["from"].endswith("[locked]") and "[locked]" not in rows["cut.max_pause"]["from"]
+    d = c.get("/api/profiles/mine/learn", headers=AUTH).json()
+    assert d["ok"] and d["data"]["rows"] == [] and d["data"]["takes"] == []
+
+
+def test_learn_accepts_and_rejects_rows(root):
+    from tests.test_style_learn import _entry, _take
+
+    for name, pos in (("a", 0.8), ("b", 0.82), ("c", 0.85)):
+        _take(
+            root,
+            name,
+            profile={"captions.position": pos},
+            log=[_entry(f"caption:{name}", "profile.captions.position", pos, "change")],
+        )
+    c = make_client(root)
+    rows = c.get("/api/profiles/mine/learn", headers=AUTH).json()["data"]["rows"]
+    assert [r["key"] for r in rows] == ["captions.position"] and rows[0]["evidence"]["takes"] == ["a", "b", "c"]
+    r = c.post("/api/profiles/mine/learn", headers=POST, content=json.dumps({"accept": ["captions.position"]})).json()
+    assert r["ok"] and r["data"]["written"] == ["captions.position"]
+    assert tomllib.loads((root / "profiles" / "mine.toml").read_text())["captions"]["position"] == 0.82
+    assert not c.post("/api/profiles/mine/learn", headers=POST, content="{}").json()["ok"]
+    assert not c.post("/api/profiles/mine/learn", headers=POST, content=json.dumps({"accept": [1]})).json()["ok"]
+
+
+def test_style_match_scores_a_run(root):
+    from tests.test_style_match import _run_with_edl
+
+    _run_with_edl(root / "take1" / "_rushes" / "mine")
+    c = make_client(root)
+    d = c.get("/api/takes/take1/style-match", headers=AUTH, params={"profile": "mine"}).json()
+    assert d["ok"] and d["data"]["profile"] == "mine" and d["data"]["measured"]["cuts_per_min"] == pytest.approx(1.5)
+
+
+def test_contract_says_the_style_panel_is_there(root):
+    caps = make_client(root).get("/api/contract", headers=AUTH).json()["data"]["serve"]["capabilities"]
+    assert caps["style"] is True
