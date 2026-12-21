@@ -28,6 +28,23 @@ test('keep, reject, undo and note at the playhead, then save', async ({ page }) 
   await expect(page.getByRole('status').filter({ hasText: 'Feedback saved' })).toBeVisible();
 });
 
+// #457: undoing the only pending change leaves nothing to save.
+test('undoing the only pending change clears the unsaved mark on Save feedback', async ({ page }) => {
+  const save = page.getByRole('button', { name: /^Save feedback/ });
+  await expect(save).toHaveAccessibleName('Save feedback');
+  await expect(save).toBeDisabled();
+  const list = page.getByRole('region', { name: 'Decisions', exact: true });
+  await list.locator('li.dec').nth(1).getByRole('button', { name: /^Reject/ }).click();
+  await expect(list).toContainText('1 rejected');
+  await expect(save).toHaveAccessibleName('Save feedback (unsaved)');
+  await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
+  await page.getByRole('menuitem', { name: /^Undo/ }).click();
+  await expect(list).toContainText('0 rejected');
+  await expect(save).toHaveAccessibleName('Save feedback');
+  await expect(save).toBeDisabled();
+  await expect(save.locator('i.dirty')).toHaveCount(0);
+});
+
 // #456: the master keeps showing a rejected item until the re-render lands, so its box on the picture says so.
 test('a rejected graphic is marked on the picture until the re-render, and undo clears the mark', async ({ page }) => {
   const LT = 'graphic:lower-third:4a7c19e2b0';
