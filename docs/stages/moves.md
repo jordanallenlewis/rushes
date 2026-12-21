@@ -294,7 +294,9 @@ why.
   a new shot": the review of the NASA example found exactly those cuts. Each one is a line in qa's notices
   (`moves: visible jump cut at 37.84 s (the face moves 15 px): chapter start`).
 - `screen_readable`: sampled rendered screen text is estimated at 1.2% or more of master height, from OCR boxes or an
-  edge-component estimate. The gate's limit and method are unchanged. It warns by default, so uncertain/no-OCR
+  edge-component estimate. The edge estimate leaves out straight edges longer than a text line (column boundaries,
+  table rules, box outlines) first, so text set against them is measured rather than merged into a shape too big to
+  be text. The gate's limit and method are unchanged. It warns by default, so uncertain/no-OCR
   evidence or text that remains too small at `screen.max_zoom` does not stop a hands-off run.
 - `no_os_chrome`: sampled master frames on screen segments contain no detected browser/OS chrome. This is a failure;
   the default `screen.crop_chrome = true` means a hands-off rerun from moves performs the crop again.

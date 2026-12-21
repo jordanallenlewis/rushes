@@ -942,19 +942,37 @@ def smooth_reframes(
     return out
 
 
+TEXT_LINE_MAX_H = 0.055  # an edge component taller than this share of the frame is not a line of text
+TEXT_LINE_MAX_W = 0.20  # ... nor one wider than this share
+TEXT_JOIN = (2, 3)  # px (proxy, rows x columns): the closing that joins a line's glyph edges into one component
+
+
 def _edge_text_heights(img: Image.Image) -> list[float]:
+    """Heights (share of frame height) of the edge components shaped like a line of text.
+
+    Straight edge runs longer than a text line can be (a column or panel boundary, a table rule, a box outline) are
+    taken out before glyphs are joined: a component holding one is never a text line, and text set against it (a
+    label in a bordered cell, a timecode in its box) would otherwise join it and go unmeasured, leaving the estimate
+    to a few faint fragments whose median a re-encode of the same picture moves across the gate."""
     gray, _scale = proxy(img)
+    H, W = gray.shape
     edge = edge_map(gray)
     strong = edge > max(45.0, float(np.percentile(edge, 82)))
-    joined = ndi.binary_closing(strong, structure=np.ones((2, 3), bool))
+    run_v, run_h = max(3, int(H * TEXT_LINE_MAX_H) + 1), max(3, int(W * TEXT_LINE_MAX_W) + 1)
+    rules = np.zeros_like(strong)
+    for run, bridge in (((run_v, 1), (TEXT_JOIN[0], 1)), ((1, run_h), (1, TEXT_JOIN[1]))):
+        # A rule's edge breaks where another rule crosses it (no gradient along the crossing). Bridge only the gaps
+        # the glyph join below bridges anyway, so no run is made that the join would not have made.
+        rules |= ndi.binary_opening(ndi.binary_closing(strong, np.ones(bridge, bool)), np.ones(run, bool))
+    joined = ndi.binary_closing(strong & ~rules, structure=np.ones(TEXT_JOIN, bool))
     labels, n = ndi.label(joined)
     hs = []
     for sl in ndi.find_objects(labels, n):
         if sl is None:
             continue
         h, w = sl[0].stop - sl[0].start, sl[1].stop - sl[1].start
-        if 2 <= h <= gray.shape[0] * 0.055 and 1 <= w <= gray.shape[1] * 0.20 and w / h <= 12:
-            hs.append(h / gray.shape[0])
+        if 2 <= h <= H * TEXT_LINE_MAX_H and 1 <= w <= W * TEXT_LINE_MAX_W and w / h <= 12:
+            hs.append(h / H)
     return hs
 
 

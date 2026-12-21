@@ -1,0 +1,1 @@
+The screen readability estimate without OCR now measures text set against a long straight edge (a table rule, a column boundary, a box outline) instead of dropping it, so the screen_readable check no longer rests on a few faint fragments that a re-encode of the same picture could push across the limit.
