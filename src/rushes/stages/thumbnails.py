@@ -37,7 +37,7 @@ from ..thumbs.assemble import AssembleInputs, assemble, choose_panel_crop, detec
 from ..thumbs.compositor import render_brief
 from ..thumbs.concept import scene_prompt, word_key, write_concepts
 from ..thumbs.context import broll_frames
-from ..thumbs.creative import CreativeRequest, CreativeResult, plain_creative, write_creative
+from ..thumbs.creative import CreativeRequest, CreativeResult, plain_creative, transcript_headline, write_creative
 from ..thumbs.cutout import cached_cutout, detect_faces
 from ..thumbs.pick import (
     EXPRESSION_DISTANCE,
@@ -1518,12 +1518,10 @@ def thumbnails(ctx: Ctx) -> None:
         creative_brief = dict(creative.brief or plain_creative(request))
         if staged_cards:
             used = [word_key(text) for text in prior_headlines]
-            tokens = request.transcript_excerpt.split()
-            for start in range(0, len(tokens), 3):
-                if word_key(" ".join(line["text"] for line in creative_brief["lines"])) not in used:
-                    break
-                request.title = " ".join(tokens[start : start + 3])
-                creative_brief = plain_creative(request)
+            if word_key(" ".join(line["text"] for line in creative_brief["lines"])) in used:
+                # another complete phrase from the transcript, never a raw three-word chunk (#115)
+                fresh = transcript_headline(request, taken=lambda text: word_key(text) in used)
+                creative_brief = fresh or creative_brief
         headline = " ".join(str(line.get("text") or "") for line in creative_brief.get("lines") or []).strip()
         if not _cleared(ctx, headline):
             creative = CreativeResult(None, "fallback", flags=["headline blocked by scan"])

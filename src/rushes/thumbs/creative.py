@@ -13,7 +13,7 @@ import tempfile
 import time
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -437,6 +437,51 @@ def _measurement_errors(words: list[str]) -> list[str]:
     return errors
 
 
+_DATE_WORDS = set(
+    "CENTURY CENTURIES DECADE DECADES ERA JANUARY FEBRUARY MARCH APRIL MAY JUNE JULY AUGUST SEPTEMBER OCTOBER "
+    "NOVEMBER DECEMBER".split()
+)
+_PRONOUNS = set("I WE YOU THEY HE SHE IT US THEM ME THIS THAT THESE THOSE".split())
+_AUXILIARIES = set("AM CAN COULD DID DO DOES HAD HAS HAVE MAY MIGHT MUST SHALL SHOULD WAS WERE WILL WOULD BEEN BEING".split())
+_CONTRASTS = {"BUT", "VS", "VERSUS", "INSTEAD"}
+
+
+def _is_date(word: str) -> bool:
+    """A year, decade or ordinal (1880, 1800S, 80S, 20TH): it places a fact in time but is not a fact itself."""
+    return bool(re.fullmatch(r"(?:1[5-9]|20)\d\d(?:['’]?S)?|\d0['’]?S|\d{1,2}(?:ST|ND|RD|TH)", word))
+
+
+def headline_fragment(words: list[str]) -> str | None:
+    """Why a grounded headline is still a fragment, not a complete hook (``None``: it is complete).
+
+    A headline needs something a reader can hold: a plain noun phrase, a count with its noun, or a subject with a
+    claim. A date only places a fact in time, so a dated headline needs both a subject and a claim (``20TH CENTURY
+    CHANGED CLIMATE``, not ``20TH CENTURY`` or ``1980S WE WENT``). A headline never ends on a preposition or an
+    auxiliary (``12 SAMPLES FROM``, ``2023 WAS``)."""
+    words = [word.upper() for word in words if word]
+    content = [word for word in words if word not in _CONNECTORS and word not in _PREPOSITIONS and word != "SINCE"]
+    if not content or all(_is_number(w) or _is_date(w) or w in _DATE_WORDS or w in _UNITS for w in content):
+        return "headline fragment: a bare date or number, with no subject or claim"
+    if words[-1] in _PREPOSITIONS | _AUXILIARIES | _CONNECTORS | {"SINCE"}:
+        return f"headline fragment: ends on {words[-1]!r}, half a phrase"
+    if any(_is_date(word) or word in _DATE_WORDS for word in words):
+        rest = [word for word in content if not _is_date(word) and word not in _DATE_WORDS]
+        claim = any(_verb_like(w) or _past_verb(w) or w in _CHANGES or w in _CONTRASTS for w in rest)
+        subject = any(
+            w not in _PRONOUNS
+            and w not in _GENERIC_FILLER
+            and w not in _UNITS
+            and w not in _AUXILIARIES
+            and not _is_number(w)
+            and not _verb_like(w)
+            and not _past_verb(w)
+            for w in rest
+        )
+        if not (claim and subject):
+            return "headline fragment: a date needs a subject and a claim (e.g. 20TH CENTURY CHANGED CLIMATE)"
+    return None
+
+
 def allows_fifth_word(headline: str) -> bool:
     """Share the narrow comparison exception with the feed-size word-count gate."""
     words = _words(headline.upper())
@@ -480,6 +525,8 @@ def _option_errors(option: Any, request: CreativeRequest) -> list[str]:
         errors.append("headline does not read as a natural English phrase")
     if _topic_label(words, request):
         errors.append("headline merely repeats the title as a topic label; add a number, contrast, or claim")
+    if words and (fragment := headline_fragment(words)):
+        errors.append(fragment)
 
     grounded, _ = _source_words(request)
     exact = _source_exact_words(request)
@@ -651,6 +698,24 @@ def plain_creative(request: CreativeRequest) -> dict[str, Any]:
         "subject_side": side,
         "mood": mood,
     }
+
+
+def transcript_headline(request: CreativeRequest, *, taken: Callable[[str], bool]) -> dict[str, Any] | None:
+    """A plain brief from the first transcript phrase that passes every option check, fragments included, and that
+    ``taken`` does not reject; ``None`` when the transcript has no such phrase. The title in ``request`` stays the
+    reference for the topic-label check."""
+    tokens = [word.upper() for word in _words(request.transcript_excerpt)]
+    for size in (3, 2, 4):
+        for start in range(len(tokens) - size + 1):
+            phrase = " ".join(tokens[start : start + size])
+            if any(len(word) > 14 for word in tokens[start : start + size]):
+                continue
+            brief = plain_creative(replace(request, title=phrase))  # a repeated frame still changes side or mood
+            option = {key: brief[key] for key in ("lines", "subject_side", "mood")} | {"claim": phrase}
+            text = " ".join(line["text"] for line in brief["lines"])
+            if text == phrase and not _option_errors(option, request) and not taken(text):
+                return {**brief, "claim": phrase}
+    return None
 
 
 def _creative_settings(cfg: dict[str, Any]) -> dict[str, Any]:

@@ -45,7 +45,12 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    `rushes.thumb-creative/2`; one call proposes six to ten grounded headline/claim/direction options plus a safe generic
    plate topic. Code discards invalid fragments, non-verbatim numerals, topic labels, and conservative word salads, then
    deterministically selects a concrete, unused fact. A number never sits alone on a small support line; it stays on
-   the line with its noun. The model does not choose plates or panels.
+   the line with its noun. A grounded headline must also be complete (`headline_fragment`): never a bare date or
+   number (`1880 TO 2023`, `20TH CENTURY`), never ending on a preposition or auxiliary (`12 SAMPLES FROM`, `2023 WAS`),
+   and a dated headline needs both a subject and a claim (`1980S WE WENT` is a stub). A reply whose options are all
+   fragments goes back to the writer once with the reasons, before the plain fallback. Concept words obey the same
+   check, and when a mixed staged set needs another headline from the transcript, it takes the first phrase that
+   passes every option check rather than a raw chunk. The model does not choose plates or panels.
    Local text models are tried before configured hosted tiers. Frames are included only when
    `thumbnails.creative.send_frames = true`; the CLI tier is always text-only.
 5. With generation and `thumbnails.provider_plate` enabled, the stage generates one plate per distinct validated topic.
