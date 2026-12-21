@@ -138,3 +138,18 @@ review pack (`work/draft/review.json`) first, because that is what it measures.
 Change the keys a target names, re-run, and score again. `rushes profile diff my-style talking-head` shows what your
 profile changes. The same score on the same run is always the same number, so a change in score comes from a change in
 the edit.
+
+## 6. Keep it reproducible
+
+- **Locks.** List the keys you own in the profile's top-level `locks` (an "always" note adds one). No proposal
+  (style notes, corrections, reference videos, a model) changes a locked key; such rows are listed as
+  `blocked_by_lock`.
+- **What the AI may choose.** `style.choose` lists the keys a model may set per take when you ask it to
+  (`rushes feedback apply --propose`); every other key stays as the profile sets it. Empty means every key a take may
+  set.
+- **Seed.** `llm.seed` (default 0) goes with every request to a provider that takes a seed (openai-compatible,
+  openai). Each model choice in the run's `decided` events and in `plan.json` / `copy.json` records `chosen_by:
+  "model"`, the provider, model, seed and a prompt digest, and chapters a model chose carry `chosen_by: "model"` in
+  the review pack.
+- **Stability.** Run the same take twice and compare: `rushes style-match my-take --out run-1 --compare run-2`
+  reports both scores and whether they are within 5 points.

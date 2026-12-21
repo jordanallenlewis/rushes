@@ -2365,6 +2365,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "profile so it can be mapped again after an upgrade. Read by no stage. Empty = none.",
             {"maxLength": 8000},
         ),
+        "choose": (
+            L,
+            "Profile keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; "
+            "every other key stays as the profile sets it. Keys in locks never. Empty = every key a take may set "
+            "(rushes.setkeys.SAFE_SET_KEYS).",
+            {"items": {"type": S}},
+        ),
         "targets": (
             D,
             "Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). "
@@ -2431,6 +2438,13 @@ SPEC: dict[str, dict[str, tuple]] = {
         "api_key_env": (S, "Environment variable holding the API key (never put keys in profiles).", {}),
         "timeout": (I, "Request timeout in seconds.", {"minimum": 1}),
         "max_tokens": (I, "Maximum tokens per reply.", {"minimum": 64}),
+        "seed": (
+            I,
+            "Seed sent with every model request whose provider takes one (openai-compatible, openai), so a run asks "
+            "the same way each time; temperature stays as it is. Decided events record the provider, model, seed and "
+            "a prompt digest of each model choice (docs/explanation/house-style.md).",
+            {"minimum": 0},
+        ),
         "structured_output": (
             S,
             "How a structured call constrains the reply to its JSON Schema: auto = by provider (openai-compatible and "

@@ -1587,20 +1587,32 @@ def cmd_style_match(args: argparse.Namespace) -> int:
 
     take = Path(args.take).resolve()
     prof = _load(args)
-    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
-    p = review_pack.build(
-        ctx.outdir,
-        take=take,
-        max_chars=int(prof.get("captions.max_chars", 32)),
-        lines=int(prof.get("captions.lines", 1)),
-        live=lambda owner: live(ctx, owner),
-    )
-    try:
-        r = style_match.score(p, prof.get("style.targets") or {})
-    except ValueError as e:
-        raise RushesError("usage", str(e), fix="see style.targets in docs/profile-reference.md") from None
+
+    def scored(outdir: Path) -> tuple[dict, dict]:
+        ctx = Ctx(take=take, outdir=outdir, profile=prof)
+        p = review_pack.build(
+            ctx.outdir,
+            take=take,
+            max_chars=int(prof.get("captions.max_chars", 32)),
+            lines=int(prof.get("captions.lines", 1)),
+            live=lambda owner: live(ctx, owner),
+        )
+        try:
+            return style_match.score(p, prof.get("style.targets") or {}), p
+        except ValueError as e:
+            raise RushesError("usage", str(e), fix="see style.targets in docs/profile-reference.md") from None
+
+    r, p = scored(_outdir(take, prof.name, args.out))
     r["profile"], r["pack"] = prof.name, p["path"]
-    _out(args, r, style_match.text_report(r), warnings=p["warnings"])
+    warns = list(p["warnings"])
+    if args.compare:
+        other = Path(args.compare).resolve()
+        if not other.is_dir():
+            raise RushesError("usage", f"run folder not found: {other}", fix="pass the --out folder of a second run of this take")
+        r2, p2 = scored(other)
+        r["stability"] = style_match.stability(r, r2) | {"compare": p2["path"]}
+        warns += p2["warnings"]
+    _out(args, r, style_match.text_report(r), warnings=warns)
     return 0
 
 
@@ -1990,6 +2002,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("take")
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.add_argument("--compare", help="a second run folder of the same take: report run-to-run stability (scores within 5)")
     p.set_defaults(fn=cmd_style_match)
 
     p = sub.add_parser(

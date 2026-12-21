@@ -498,6 +498,10 @@
             ],
             "description": "the plan's sentence (the anchor)"
           },
+          "chosen_by": {
+            "const": "model",
+            "description": "present when a model chose the chapter (plan.json source llm); absent for rules and hand-set chapters"
+          },
           "src": {
             "type": [
               "number",

@@ -653,6 +653,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `notes` | string |  | Your house style in plain words ("tight cuts, big bold captions, no music"). `rushes profile notes <profile>` maps it onto profile values and shows each mapping (docs/how-to/house-style.md); kept with the profile so it can be mapped again after an upgrade. Read by no stage. Empty = none. |
+| `choose` | array |  | Profile keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; every other key stays as the profile sets it. Keys in locks never. Empty = every key a take may set (rushes.setkeys.SAFE_SET_KEYS). |
 | `targets` | object |  | Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, caption_words_per_cue. Read by no stage: it never changes an edit, only how a run is scored. Empty = no targets. |
 
 ## [llm]
@@ -670,6 +671,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `api_key_env` | string |  | Environment variable holding the API key (never put keys in profiles). |
 | `timeout` | integer | 1.. | Request timeout in seconds. |
 | `max_tokens` | integer | 64.. | Maximum tokens per reply. |
+| `seed` | integer | 0.. | Seed sent with every model request whose provider takes one (openai-compatible, openai), so a run asks the same way each time; temperature stays as it is. Decided events record the provider, model, seed and a prompt digest of each model choice (docs/explanation/house-style.md). |
 | `structured_output` | string | `auto`, `json_schema`, `grammar`, `tool`, `none` | How a structured call constrains the reply to its JSON Schema: auto = by provider (openai-compatible and openai: json_schema, anthropic: tool); json_schema = OpenAI response_format (llama.cpp, vLLM, LM Studio, Ollama /v1); grammar = llama.cpp's json_schema field (GBNF); tool = a forced tool call; none = free text, validated after. A server that refuses the constraint gets free text, with the reason in the stage record. |
 
 ## [depth.params]

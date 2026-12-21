@@ -189,13 +189,15 @@ def pack(
     cards: list[dict] | None = None,
     master: dict | None = None,
     layout: list[dict] | None = None,
+    plan_source: str | None = None,
 ) -> dict:
     """The review pack of one edit (pure: no file access). ``master``: ``master.json`` (what the render joined in front of
     the edit; every time in the pack is edit time, ``master_offset_s`` is what a player adds).
 
     ``cues``: caption cues in output time (``captions.json`` ``cues``, with source words ``w0``/``w1``, or
     ``caption_cues``); ``placement``: the placed boxes, one per cue; ``graphics``: ``graphics.json`` cues;
-    ``overlays``: the registered overlays of other stages (each with ``owner``); ``plan``: ``plan.json`` chapters;
+    ``overlays``: the registered overlays of other stages (each with ``owner``); ``plan``: ``plan.json`` chapters
+    (``plan_source``: its ``source``; ``llm`` marks the chapters ``chosen_by: "model"``);
     ``flags``: ``flags.json`` (sid -> flags); ``trims``: ``trims.json`` items (word-level trims); ``edits_cut``: sentence ids ``edits.json`` cuts; ``stale``: the
     sections whose source file is older than the EDL (``captions``, ``graphics``, ``overlays:<owner>``)."""
     from .stages.cut import CUT_FLAGS, plan_sentence  # noqa: PLC0415
@@ -322,6 +324,7 @@ def pack(
                 src=src,
                 stale=False,
                 _ord=[_r(c["t"]), c.get("id")],
+                **({"chosen_by": "model"} if plan_source == "llm" else {}),
             )
         )
     chapters.sort(key=lambda e: e["t"])
@@ -889,6 +892,7 @@ def build(
         graphics=(gfx or {}).get("cues") if gfx else None,
         overlays=ovs,
         plan=(plan or {}).get("chapters") if plan else None,
+        plan_source=(plan or {}).get("source") if plan else None,
         flags=flags,
         edits_cut=edits_cut,
         stale=stale,

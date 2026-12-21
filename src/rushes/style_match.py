@@ -163,6 +163,26 @@ def score(pack: dict, targets: dict[str, dict] | None) -> dict[str, Any]:
     return {"score": overall, "targets": rows, "measured": measured, "unmeasured": unmeasured}
 
 
+STABLE_POINTS = 5.0  # two runs of one take are stable when their scores are at most this many points apart
+
+
+def stability(a: dict, b: dict, tolerance: float = STABLE_POINTS) -> dict[str, Any]:
+    """Run-to-run stability of two scored runs of the same take (``score`` results): ``{scores, delta, tolerance,
+    stable, metrics}``, ``metrics`` the measured difference per metric both runs measured. ``stable`` is None when
+    either run has no score."""
+    sa, sb = a.get("score"), b.get("score")
+    delta = None if sa is None or sb is None else round(abs(sa - sb), 1)
+    ma, mb = a.get("measured") or {}, b.get("measured") or {}
+    metrics = {k: round(mb[k] - ma[k], 4) for k in METRICS if ma.get(k) is not None and mb.get(k) is not None}
+    return {
+        "scores": [sa, sb],
+        "delta": delta,
+        "tolerance": tolerance,
+        "stable": None if delta is None else delta <= tolerance,
+        "metrics": metrics,
+    }
+
+
 def text_report(result: dict) -> str:
     """A table for a person: score, then each target with what to change when it is off."""
     rows = result["targets"]
@@ -179,4 +199,12 @@ def text_report(result: dict) -> str:
         if r["direction"]:
             line += f"; adjust {', '.join(r['keys'])}"
         lines.append(line)
+    if st := result.get("stability"):
+        if st["stable"] is None:
+            lines.append("stability: n/a (a run has no score)")
+        else:
+            verdict = "stable" if st["stable"] else "not stable"
+            lines.append(
+                f"stability: {st['scores'][0]:g} vs {st['scores'][1]:g}, {st['delta']:g} points apart ({verdict}, within {st['tolerance']:g})"
+            )
     return "\n".join(lines)
