@@ -52,6 +52,8 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/takes/{take}/feedback", "feedback show"),
     ("POST", "/api/takes/{take}/feedback", "feedback save"),
     ("POST", "/api/takes/{take}/feedback/apply", "feedback apply"),
+    ("GET", "/api/takes/{take}/thread", "thread show"),
+    ("POST", "/api/takes/{take}/thread", "thread say"),
     ("GET", "/api/takes/{take}/signoff", "signoff status"),
     ("POST", "/api/takes/{take}/signoff/{group}", "signoff"),
     ("GET", "/api/takes/{take}/qa", None),
@@ -82,6 +84,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
 
     return {
         "feedback": FEEDBACK_LIVE and "feedback" in sub.choices,
+        "thread": "thread" in sub.choices,  # GET/POST /api/takes/{take}/thread: steer the edit in plain words (#40)
         "outputs": True,  # GET /outputs and /media/.../file/{name}
         "frame_history": True,  # GET /frames and /media/.../live/{stage}/{k}.jpg (kept live frames)
         # the camera's corner can be pinned from the studio once camoverlay.corner is a reviewed key (SAFE_SET_KEYS)

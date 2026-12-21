@@ -34,7 +34,10 @@ import type {
   KeyValue,
   ProfilePreview,
   SetupCheck,
+  Thread,
+  ThreadSaid,
 } from './types';
+import type { ThreadSay } from './thread';
 
 export class ApiError extends Error {
   constructor(
@@ -139,6 +142,7 @@ export class Client {
       draft: !!caps.draft,
       open_folder: !!caps.open_folder,
       frame_history: !!caps.frame_history,
+      thread: caps.thread === true,
       outputs: !!caps.outputs,
       cam_corner: !!caps.cam_corner,
       signoff: caps.signoff === true,
@@ -193,6 +197,14 @@ export class Client {
   /** `rushes feedback parse`: a typed direction as proposed changes in plain words; it writes no feedback or edits. */
   parseDirection(take: string, profile: string, body: { text: string; at?: number; id?: string; propose?: boolean }): Promise<DirectionAnswer> {
     return this.post<DirectionAnswer>(`api/takes/${enc(take)}/feedback/parse`, body, { profile });
+  }
+  /** `rushes thread show`: the take's steering thread (#40), as saved; it survives a reload and a serve restart. */
+  thread(take: string): Promise<Thread> {
+    return this.get<Thread>(`api/takes/${enc(take)}/thread`);
+  }
+  /** `rushes thread say`, then the run it needs (with the body's sign-off choice, never chosen by serve). */
+  say(take: string, body: ThreadSay): Promise<ThreadSaid> {
+    return this.post<ThreadSaid>(`api/takes/${enc(take)}/thread`, body, { profile: body.profile });
   }
   signoff(take: string, profile: string): Promise<SignoffStatus> {
     return this.get<SignoffStatus>(`api/takes/${enc(take)}/signoff`, { profile });

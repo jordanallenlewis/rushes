@@ -526,6 +526,47 @@ def build_app(cfg: Config) -> Starlette:
             argv.append("--propose")
         return await cli([*argv, *profile_flags()])
 
+    @handle("thread show")
+    async def thread_get_ep(request: Request) -> Response:
+        t = take_dir(request.path_params["take"])
+        return await cli(["thread", "show", str(t)])
+
+    @handle("thread say")
+    async def thread_say_ep(request: Request) -> Response:
+        """A message of the take's thread (#40): `rushes thread say`, then, when it changed the edit, the same run the
+        studio's Run starts (the body's signoff / no_signoff, never chosen here): the cache re-runs from the earliest
+        stage it touches. A small body; text and at are checked again by the command."""
+        take = request.path_params["take"]
+        t = take_dir(take)
+        body = await _small_body(request)
+        unknown = sorted(set(body) - {"profile", "text", "at", "id", "propose", "signoff", "no_signoff", "run"})
+        if unknown:
+            raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"profile": "...", "text": "..."}')
+        prof = profile_of(request.query_params.get("profile") or body.get("profile"))
+        argv = ["thread", "say", str(t), "--profile", prof, f"--text={_text(body.get('text'), 'text')}"]
+        if body.get("at") is not None:
+            at = body["at"]
+            if not isinstance(at, (int, float)) or isinstance(at, bool) or not math.isfinite(at) or at < 0:
+                raise RushesError("usage", "at must be a finite number of seconds, 0 or more", fix='"at": 12.5')
+            argv.append(f"--at={float(at)}")
+        if body.get("id") is not None:
+            argv.append(f"--id={_text(body['id'], 'id')}")  # one token: a value starting with - stays a value
+        if body.get("propose") is True:
+            argv.append("--propose")
+        run_body = {"profile": prof, **{k: body[k] for k in ("signoff", "no_signoff") if k in body}}
+        _run_argv(t, run_body)  # a bad signoff choice is refused before anything is written
+        from ..cli import call  # noqa: PLC0415
+
+        with runs.hold(take):  # edits.json is the take's: as feedback apply holds it
+            env, _rc = await anyio.to_thread.run_sync(call, [*argv, *profile_flags()])
+        if not env["ok"] or not env["data"].get("next") or body.get("run") is False:
+            if env["ok"]:
+                env["data"]["run"] = None
+            return _json(env)
+        started = await _start(request, run_body)
+        env["data"]["run"] = json.loads(started.body)["data"]
+        return _json(env)
+
     # -------------------------------------------------------------------------------- outputs and frame history
 
     @handle("serve outputs")
@@ -1300,6 +1341,8 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/feedback", feedback_post_ep, methods=["POST"]),
         Route("/api/takes/{take}/feedback/apply", feedback_apply_ep, methods=["POST"]),
         Route("/api/takes/{take}/feedback/parse", feedback_parse_ep, methods=["POST"]),
+        Route("/api/takes/{take}/thread", thread_get_ep, methods=["GET"]),
+        Route("/api/takes/{take}/thread", thread_say_ep, methods=["POST"]),
         Route("/api/takes/{take}/outputs", outputs_ep),
         Route("/api/takes/{take}/frames", frames_ep),
         Route("/api/takes/{take}/signoff", signoff_status_ep),

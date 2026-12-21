@@ -23,6 +23,8 @@ export interface Capabilities {
   open_folder: boolean;
   /** Every live frame of the run kept and listed (GET /frames), for the live scrub. */
   frame_history?: boolean;
+  /** GET/POST /api/takes/{take}/thread: steer the edit in plain words (#40). */
+  thread?: boolean;
   /** GET /outputs and /media/.../file/{name}. */
   outputs?: boolean;
   /** camoverlay.corner is a reviewed key: the studio may pin the camera to any corner. */
@@ -552,6 +554,31 @@ export interface DirectionAnswer {
   changes: { decision?: FeedbackDecision; profile?: Record<string, unknown>; say: string; stage: string | null; t: number | null }[];
   /** In plain words: what it will do, or why it was NOT applied. */
   message: string;
+}
+/** One message of a take's steering thread (`<take>/thread.json`, #40). */
+export interface ThreadMessage {
+  id: string;
+  from: 'you' | 'rushes';
+  text: string;
+  at: string;
+  profile?: string;
+  t?: number | null;
+  decision?: string | null;
+  reply_to?: string;
+  /** applied: the edit changed; noted: kept as a note, NOT applied; unchanged: the edit already was so. */
+  status?: 'applied' | 'noted' | 'unchanged';
+  changes?: string[];
+  decisions?: string[];
+  rerun_from?: string | null;
+}
+export interface Thread { messages: ThreadMessage[] }
+/** POST /api/takes/{take}/thread: the message, the answer and the run it started (null: nothing to re-run). */
+export interface ThreadSaid {
+  message: ThreadMessage;
+  reply: ThreadMessage;
+  rerun_from: string | null;
+  next: string | null;
+  run: Run | null;
 }
 /** `rushes feedback apply` data (the parts the studio reads). */
 export interface FeedbackApplied {

@@ -1608,6 +1608,28 @@ def cmd_feedback(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_thread(args: argparse.Namespace) -> int:
+    from . import thread  # noqa: PLC0415
+    from .pipeline import Ctx  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    if not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
+    if args.action == "show":
+        d = thread.load(take)
+        lines = [f"{m['id']} {m['from']}: {m['text']}" for m in d["messages"]] or ["no messages yet"]
+        _out(args, d, "\n".join(lines))
+        return 0
+    if not (args.text or "").strip():
+        raise RushesError("usage", "thread say needs --text", fix='rushes thread say <take> --text "cut the long pause"')
+    prof = _load(args)
+    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
+    d = thread.say(ctx, prof, args.text, at=args.at, selected=args.id, llm=args.propose)
+    lines = [f"rushes: {d['reply']['text']}"] + ([f"next: {d['next']}"] if d["next"] else [])
+    _out(args, d, "\n".join(lines), warnings=d["warnings"])
+    return 0
+
+
 def cmd_contract(args: argparse.Namespace) -> int:
     if getattr(args, "markdown", False):
         from .contract import contract_markdown  # noqa: PLC0415
@@ -1922,6 +1944,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--height", type=int, choices=[480, 720], help="--draft: proxy height (default 480)")
     p.set_defaults(fn=cmd_feedback)
+
+    p = sub.add_parser(
+        "thread",
+        help="steer the edit in plain words: say --text applies a message as feedback (a direction, else a note at --at) "
+        "and records it and the answer in <take>/thread.json; show prints the thread. It never runs or signs off: "
+        "data.next is the run that re-renders, its cache keeps every stage before data.rerun_from",
+    )
+    p.add_argument("action", choices=["say", "show"])
+    p.add_argument("take")
+    common(p)
+    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.add_argument("--text", help="say: the message in plain words, e.g. 'remove this' or 'the music is too loud'")
+    p.add_argument("--at", type=float, help="say: the playhead, output seconds (what 'this' is when nothing is selected)")
+    p.add_argument("--id", help="say: the selected decision id (what 'this' is)")
+    p.add_argument("--propose", action="store_true", help="say: hand what the rules do not read to the profile's language model")
+    p.set_defaults(fn=cmd_thread)
 
     p = sub.add_parser(
         "project",
