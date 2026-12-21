@@ -962,8 +962,19 @@ function feedbackErrors(b, pack = null) {
     } else if (given.length) errs.push(`decision ${i}: ${given.join(',')} only go with change`);
   }
   for (const [i, n] of (b.notes ?? []).entries()) {
-    for (const k of Object.keys(n)) if (!['t', 'text'].includes(k)) errs.push(`note ${i}: unknown key ${k}`);
+    for (const k of Object.keys(n)) if (!['t', 'text', 'scope', 'mark'].includes(k)) errs.push(`note ${i}: unknown key ${k}`);
     if (typeof n.t !== 'number' || n.t < 0 || typeof n.text !== 'string') errs.push(`note ${i}: needs t and text`);
+    if (n.scope !== undefined && !['video', 'always'].includes(n.scope)) errs.push(`note ${i}: scope video or always`);
+    // like the schema (feedback.json notes.mark, #601): a shape in fractions of the picture, what it points at
+    if (n.mark !== undefined) {
+      const m = n.mark;
+      const frac = (v) => typeof v === 'number' && v >= 0 && v <= 1;
+      if (!m || typeof m !== 'object' || !['circle', 'box', 'arrow'].includes(m.shape) || !['x0', 'y0', 'x1', 'y1'].every((k) => frac(m[k]))) errs.push(`note ${i}: mark needs a shape and x0, y0, x1, y1 in 0..1`);
+      else {
+        for (const k of Object.keys(m)) if (!['shape', 'x0', 'y0', 'x1', 'y1', 'src', 'version', 'decisions'].includes(k)) errs.push(`note ${i}: mark: unknown key ${k}`);
+        if (m.decisions !== undefined && (!Array.isArray(m.decisions) || m.decisions.length > 16 || !m.decisions.every((d) => typeof d === 'string'))) errs.push(`note ${i}: mark decisions: at most 16 ids`);
+      }
+    }
   }
   if (b.text !== undefined && typeof b.text !== 'string') errs.push('text must be a string');
   return errs;

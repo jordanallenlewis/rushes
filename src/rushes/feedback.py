@@ -41,7 +41,7 @@ understands them: a local note patches what is on screen at ``t``, a style note 
 ``video``) or, scope ``always``, a locked key with provenance in the profile file (``write_always``). Every note gets
 a status in ``notes`` (applied, needs_pick, no_target, blocked by a lock, not_understood); the ones not applied and
 the free text are listed for the agent driving Rushes (``for_agent``), each note with the decisions on screen at its
-time. ``propose`` (only on request, ``--propose``) asks the LLM port
+time (a note drawn on the frame first the ones it marks, with its ``mark`` and a ``still`` of that frame, #601). ``propose`` (only on request, ``--propose``) asks the LLM port
 for decision entries from them, and for per-take ``profile`` values from whole-video style notes; every proposal is
 validated like a feedback entry (profile values like a feedback file's ``profile``) and returned, never applied
 (ADR 0002). Every operation is a set operation, so applying the same feedback twice changes nothing. A note's ``t``
@@ -759,7 +759,7 @@ def apply(
             note_report.append({**copy.deepcopy(missed[fp]), "entry": fp})
             continue
         r = notes.resolve(n, pack, sentences, base or (lambda k: None), bounds or (lambda k: (None, None)))
-        if r.get("intent") in notes.LOCAL and r["status"] != "applied":
+        if (r.get("intent") in notes.LOCAL or r.get("intent") in notes.HOLD) and r["status"] != "applied":
             unresolved.append({"entry": fp, "result": copy.deepcopy(r)})
         r["entry"] = fp
         src = f"note@{float(n['t']):g}"
@@ -785,6 +785,9 @@ def apply(
                 if "reject" in r:
                     sec, e = index[r["reject"]]
                     ch, why = map_decision(sec, e, {"id": r["reject"], "action": "reject"})
+                elif "change" in r:  # "hold this two seconds longer": the length on screen of that insert or graphic
+                    sec, e = index[r["change"]]
+                    ch, why = map_decision(sec, e, {"id": r["change"], "action": "change", "hold": r["hold"]})
                 else:
                     sids = set(r.get("cut") or r.get("keep") or [])
                     add, drop = ("cut", "keep") if "cut" in r else ("keep", "cut")
@@ -804,11 +807,14 @@ def apply(
                 changes += ch
                 r["changes"] = ch
         note_report.append(r)
-    notes_left = [
-        {"t": r["t"], "text": r["text"], "near": _near(pack, r["t"])}
-        for r in note_report
-        if r["status"] not in ("applied", "already")
-    ]
+    notes_left = []
+    for n, r in zip(feedback.get("notes") or [], note_report, strict=True):  # one report per note, in order
+        if r["status"] in ("applied", "already"):
+            continue
+        near, mark = _near(pack, r["t"]), n.get("mark")
+        if mark:  # drawn on the frame (#601): what it points at comes first, with the shape for whoever applies it
+            near = [*(d for d in notes.marked_ids(n) if d in near), *(d for d in near if d not in notes.marked_ids(n))]
+        notes_left.append({"t": r["t"], "text": r["text"], "near": near} | ({"mark": copy.deepcopy(mark)} if mark else {}))
     text = feedback.get("text") or None
     return {
         "edits": ed,
@@ -873,7 +879,17 @@ def propose(provider: Any, pack: dict, for_agent: dict, profile: Any = None) -> 
             what = e.get("text") or e.get("title") or e.get("params") or e.get("owner") or ""
             t = e.get("t0", e.get("out0", e.get("t", e.get("src0"))))
             lines.append(f"{e['id']} [{sec}] at {t}: {what}")
-    asks = [f"note at {n['t']} s (on screen: {', '.join(n['near'])}): {n['text']}" for n in for_agent.get("notes") or []]
+
+    def drawn(m: dict | None) -> str:  # a note drawn on the frame (#601): the shape and where, in frame fractions
+        if not m:
+            return ""
+        on = f" on {m['decisions'][0]}" if m.get("decisions") else ""
+        return f"; drawn: a {m['shape']} from ({m['x0']:.2f}, {m['y0']:.2f}) to ({m['x1']:.2f}, {m['y1']:.2f}){on}"
+
+    asks = [
+        f"note at {n['t']} s (on screen: {', '.join(n['near'])}{drawn(n.get('mark'))}): {n['text']}"
+        for n in for_agent.get("notes") or []
+    ]
     if for_agent.get("text"):
         asks.append(f"free text: {for_agent['text']}")
     system = (
@@ -1022,6 +1038,12 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
                 if not agent and doc.get("notes") and nlog_new["videos"] != nlog["videos"]:
                     np_.parent.mkdir(parents=True, exist_ok=True)
                     write_artifact(np_, "notes_log", nlog_new)
+                # a note drawn on the frame (#601) reaches the agent with a still of that frame, its shape drawn on it
+                from . import note_still  # noqa: PLC0415
+
+                still_warns = note_still.write(run, res["for_agent"]["notes"])
+            else:
+                still_warns = []
     conflicts = [f"{c['id']}: {c['message']} (rev {c['pinned']} -> {c['now']}); not applied" for c in res["conflicts"]]
     stage = rerun_from(res["changes"]) if changed else None  # a reject or a restore re-runs too, from its stage
     return {
@@ -1045,7 +1067,7 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
         # no --from: it only narrows the stages, so it would skip an earlier stage still out of date (an earlier
         # Apply whose run failed); the cache re-runs every stage that is out of date and keeps the rest
         "next": f"rushes run {where(ctx)}" if changed else None,
-        "warnings": res["warnings"] + conflicts + pwarn,
+        "warnings": res["warnings"] + conflicts + pwarn + still_warns,
     }
 
 

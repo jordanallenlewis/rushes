@@ -47,6 +47,55 @@ test('a rejected graphic is marked on the picture until the re-render, and undo 
   await resetFeedback(page);
 });
 
+// #601: a note drawn on the paused frame keeps what it points at; it round-trips and shows again on that frame.
+test('a circle drawn on the lower third becomes the note mark, saved, and shown again after a reload', async ({ page }) => {
+  const LT = 'graphic:lower-third:4a7c19e2b0';
+  const row = page.getByRole('region', { name: 'Decisions', exact: true }).locator(`li.dec[data-id="${LT}"]`);
+  await row.locator('button.body').click(); // the playhead into the lower third, paused
+  await page.getByLabel('Note at the playhead').click();
+  await page.getByRole('button', { name: 'Mark' }).click();
+  await expect(page.getByRole('radiogroup', { name: 'Shape to draw' })).toBeVisible();
+  const layer = page.getByTestId('marks');
+  const r = (await layer.boundingBox())!;
+  await page.mouse.move(r.x + r.width * 0.06, r.y + r.height * 0.75);
+  await page.mouse.down();
+  await page.mouse.move(r.x + r.width * 0.36, r.y + r.height * 0.86, { steps: 6 });
+  await page.mouse.up();
+  await expect(layer.locator('ellipse.draft')).toHaveCount(1);
+  await page.getByLabel('Note at the playhead').fill('hold this two seconds longer');
+  await page.keyboard.press('Enter');
+  const sent = page.waitForRequest((q) => q.method() === 'POST' && /\/feedback\?/.test(q.url()));
+  await page.getByRole('button', { name: /^Save feedback/ }).click();
+  const note = ((await sent).postDataJSON() as { notes: { text: string; mark?: Record<string, unknown> }[] }).notes.find((n) => n.text === 'hold this two seconds longer')!;
+  expect(note.mark).toMatchObject({ shape: 'circle', version: 'master' });
+  expect((note.mark!.decisions as string[])[0]).toBe(LT); // the one it circles first, then the rest on screen
+  expect(note.mark!.x0 as number).toBeCloseTo(0.06, 1);
+  expect(note.mark!.y1 as number).toBeCloseTo(0.86, 1);
+  expect(typeof note.mark!.src).toBe('number');
+  await page.reload();
+  await row.locator('button.body').click();
+  await expect(layer.locator('ellipse.saved')).toHaveCount(1);
+  await expect(layer).toContainText('hold this two seconds longer');
+  await resetFeedback(page);
+});
+
+test('with the keyboard, a marked note points at the decision picked in the list', async ({ page }) => {
+  const LT = 'graphic:lower-third:4a7c19e2b0';
+  const row = page.getByRole('region', { name: 'Decisions', exact: true }).locator(`li.dec[data-id="${LT}"]`);
+  await row.locator('button.body').focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Mark' }).focus();
+  await page.keyboard.press('Enter');
+  await page.getByLabel('Note at the playhead').fill('remove this graphic');
+  await page.keyboard.press('Enter');
+  const sent = page.waitForRequest((q) => q.method() === 'POST' && /\/feedback\?/.test(q.url()));
+  await page.keyboard.press('Control+s');
+  const note = ((await sent).postDataJSON() as { notes: { text: string; mark?: Record<string, unknown> }[] }).notes.find((n) => n.text === 'remove this graphic')!;
+  expect(note.mark).toMatchObject({ shape: 'box', x0: 0.04, y0: 0.74, x1: 0.4, y1: 0.88 });
+  expect((note.mark!.decisions as string[])[0]).toBe(LT);
+  await resetFeedback(page);
+});
+
 test('clicking a decision seeks the player and marks it current', async ({ page }) => {
   const item = page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').nth(4);
   await item.locator('button.body').click();

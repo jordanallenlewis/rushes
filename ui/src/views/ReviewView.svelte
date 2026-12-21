@@ -9,7 +9,7 @@
   import { filterDecisions, isUnsure, joinAgent, nextOpen, rowState, worthIds, type FilterId } from '../lib/reviewFilters';
   import { flags } from '../lib/timelineFlags';
   import { fmtTime } from '../lib/runModel';
-  import type { Box, ChangeFields, CompareStage, ReviewPack, RunRequest, SignoffStatus } from '../lib/types';
+  import type { Box, ChangeFields, CompareStage, NoteMark, NoteShape, ReviewPack, RunRequest, SignoffStatus } from '../lib/types';
   import Timeline, { type Marker } from '../components/Timeline.svelte';
   import DecisionList from '../components/DecisionList.svelte';
   import DecisionItem from '../components/DecisionItem.svelte';
@@ -29,6 +29,8 @@
   import type { MoveEntry } from '../lib/types';
   import { alignedCuts, dragEdge } from '../lib/cutEdges';
   import { sourceLayout } from '../lib/sourceTime';
+  import { finishMark, markFromDecision, marksAt } from '../lib/noteMark';
+  import MarkLayer from '../components/MarkLayer.svelte';
 
   let { s }: { s: Session } = $props();
 
@@ -165,6 +167,7 @@
         { id: 'review.keep', title: 'Keep decision', group: 'Review', keys: 'A', icon: 'check', hint: 'Keep', aliases: ['approve', 'accept', 'yes'], when: () => !!curD, run: () => voteKey('approve') },
         { id: 'review.reject', title: 'Reject decision', group: 'Review', keys: 'R / X', icon: 'x', hint: 'Reject', aliases: ['decline', 'no', 'remove'], when: () => !!curD, run: () => voteKey('reject') },
         { id: 'review.note', title: 'Note at the playhead', group: 'Review', keys: 'N', icon: 'note', aliases: ['comment', 'annotate'], run: () => bar?.focus('note') },
+        { id: 'review.mark', title: 'Mark the frame: point a note at a spot (circle, box or arrow)', group: 'Review', icon: 'pencil', aliases: ['circle', 'draw', 'arrow', 'box', 'point at'], when: () => source !== 'ba', run: () => { marking = !marking; bar?.focus('note'); } },
         { id: 'review.direct', title: 'Direct the agent in plain words', group: 'Review', keys: 'D', icon: 'spark', aliases: ['tell', 'ask', 'direction', 'propose'], run: () => bar?.focus('direct') },
         { id: 'review.before-after', title: 'Before / after', group: 'Review', keys: 'B', icon: 'split', aliases: ['compare', 'wipe'], run: () => (source = source === 'ba' ? (draftOk ? 'draft' : 'master') : 'ba') },
         { id: 'review.source', title: 'Draft or master', group: 'Review', keys: 'M', icon: 'film', run: () => (source = source === 'draft' ? 'master' : draftOk ? 'draft' : 'master') },
@@ -248,6 +251,30 @@
     const next = d.votable && rowState(s.fb, d) !== 'open' ? nextOpen(shownList, s.fb, d.id) : null;
     if (next) pick(next, true);
     else void focusRow(d.id);
+  }
+  // #601: a note drawn on the paused frame. The drawing waits for the picture to stop; a note added with nothing
+  // drawn points at the decision picked in the list (the keyboard way).
+  let marking = $state(false);
+  let markShape = $state<NoteShape>('circle');
+  let markDraft = $state<Pick<NoteMark, 'shape' | 'x0' | 'y0' | 'x1' | 'y1'> | null>(null);
+  let videoAspect = $state<number | undefined>(undefined); // a vertical or cropped master sits inside bars
+  $effect(() => {
+    if (marking && playing) video?.pause();
+  });
+  $effect(() => {
+    if (!marking) markDraft = null;
+  });
+  function takeMark(): NoteMark | null {
+    const c = {
+      t,
+      pieces: s.edl?.pieces ?? [],
+      version: source === 'draft' && draftOk ? 'draft' : 'master',
+      boxes: activeBoxes.map((b) => ({ id: b.id, box: live[b.id] ?? b.box })),
+      onScreen: list.filter((d) => d.t0 <= t && t < d.t1).map((d) => d.id),
+    };
+    if (markDraft) return finishMark({ ...markDraft, shape: markShape }, c);
+    const d = selected ?? curD?.id;
+    return d ? markFromDecision(d, c) : null;
   }
   const selected = $derived.by(() => {
     const d = picked ? list.find((x) => x.id === picked) : undefined;
@@ -680,7 +707,9 @@
                 onplay={() => (playing = true)}
                 onpause={() => (playing = false)}
                 onclick={videoClick}
+                onloadedmetadata={() => (videoAspect = video && video.videoHeight ? video.videoWidth / video.videoHeight : undefined)}
               ></video>
+              <MarkLayer {marking} shape={markShape} aspect={videoAspect} bind:draft={markDraft} shown={playing ? [] : marksAt(s.fb.notes, t)} />
               {#if curMove}
                 {@const f = framingNow(curMove)}
                 {@const r = cropRect(f)}
@@ -745,6 +774,13 @@
               {/each}
             </div>
             {/if}
+            {#if marking && source !== 'ba'}
+              <div class="seg markshape" role="radiogroup" aria-label="Shape to draw">
+                {#each ['circle', 'box', 'arrow'] as const as k (k)}
+                  <button type="button" role="radio" aria-checked={markShape === k} onclick={() => { markShape = k; if (markDraft) markDraft = { ...markDraft, shape: k }; }}>{k}</button>
+                {/each}
+              </div>
+            {/if}
             {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved}>{source === 'draft' && draftOk ? 'draft' : 'master'}</span>{/if}
           </div>
         </div>
@@ -771,7 +807,7 @@
           </div>
         </Transport>
 
-        <ShapePanel bind:this={bar} {s} {selected} at={t} bind:mode={barMode} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
+        <ShapePanel bind:this={bar} {s} {selected} at={t} bind:mode={barMode} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
       </div>
     </div>
   {/if}
@@ -817,6 +853,7 @@
   .stage :global(.ba .stack) { height: 100%; }
   video { width: 100%; height: 100%; display: block; object-fit: contain; outline: none; }
   /* what is drawn over the picture says its name only when you point at the picture, or while arranging */
+  .markshape { position: absolute; z-index: 3; top: 8px; left: 50%; transform: translateX(-50%); }
   .srcchip, .box span { opacity: 0; transition: opacity var(--m-fast) var(--ease); }
   .stage:hover .srcchip, .stage:hover .box span, .stage.arranging .srcchip, .stage.arranging .box span, .stage:focus-within .box span { opacity: 1; }
   /* over the picture nothing follows the theme, because the picture does not: light marks on a dark scrim */
