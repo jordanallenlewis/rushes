@@ -242,8 +242,16 @@ export interface StageState {
   [k: string]: unknown;
 }
 
+/** #352: the run was made with a profile that is not installed here; it reads from its run folder, re-running needs it. */
+export interface ProfileMissing {
+  profile: string;
+  message: string;
+  fix: string;
+}
+
 export interface Status {
   qa_inputs_changed?: boolean;
+  profile_missing?: ProfileMissing;
   schema: string;
   take: string;
   profile: string;
@@ -568,6 +576,7 @@ export interface SignoffStatus {
   enforced: boolean;
   signed: SignoffGroupName | null;
   groups: SignoffGroup[];
+  profile_missing?: ProfileMissing;
 }
 
 // ---- rushes.feedback/1 (R3)

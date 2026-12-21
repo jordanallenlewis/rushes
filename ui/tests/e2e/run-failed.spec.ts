@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { phoneBarDistinct } from './util';
 
 test('both final checks and the video come before details on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -15,8 +16,10 @@ test('both final checks and the video come before details on a phone', async ({ 
   const watch = strip.locator('.actions button').first();
   await expect(watch).toHaveText('Watch the video');
   expect(await strip.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(await phoneBarDistinct(page)).toBe(''); // #236: on the run view the card holds the fixes
   await watch.click();
   await expect(page).toHaveURL(/\/outputs$/);
+  expect(await phoneBarDistinct(page)).toBe('Checks'); // elsewhere, one way back to them
 });
 
 test('a failed check explains the problem and sends the named repair', async ({ page }) => {
@@ -25,8 +28,12 @@ test('a failed check explains the problem and sends the named repair', async ({ 
   await page.getByRole('menuitem', { name: /Run again|Run from the start/ }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Run again' }).click();
   await expect(page.locator('.status-strip').getByRole('alert')).toHaveCount(0); // the run before this one failed too
-  await expect(page.getByRole('status').filter({ hasText: 'Failed a check' })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole('alert')).toContainText('The final check failed');
+  // #684: two checks failed, and the card says so
+  await expect(page.getByRole('status').filter({ hasText: /Failed.*2 checks/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('alert')).toContainText('2 checks failed');
+  const groups = page.getByRole('list', { name: 'Failed checks by fix' }).getByRole('listitem');
+  await expect(groups).toHaveCount(2);
+  await expect(groups.nth(1).getByRole('button', { name: 'Review' })).toBeVisible();
   await expect(page.locator('.status-strip')).not.toContainText('Nothing was published');
   await expect(page.getByRole('button', { name: 'Re-run with softer blur' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Turn blur off and re-run' })).toBeVisible();

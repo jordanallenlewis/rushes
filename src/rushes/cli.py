@@ -79,6 +79,47 @@ def _load(args: argparse.Namespace):  # noqa: ANN202
     return load(args.profile, args.profile_path, getattr(args, "hardware", None), getattr(args, "set", None))
 
 
+def _load_to_read(args: argparse.Namespace, take: Path):  # noqa: ANN202
+    """The profile, for a command that only reads a run, and a note when that profile is not installed here (#352).
+
+    A run made with a profile this computer does not have (an example's ``--profile-path``, another machine) stays
+    readable from its run folder: the values the run recorded in state.json stand in for the profile (the built-in
+    base profile where it recorded none), and the note says that re-running needs the profile. Without a run folder,
+    or when the profile exists but does not load (a missing parent included), it fails as ``_load`` does."""
+    from .profiles import Profile, ProfileNotFound, find, load  # noqa: PLC0415
+    from .util import jload  # noqa: PLC0415
+
+    try:
+        return _load(args), None
+    except ProfileNotFound:
+        try:
+            find(args.profile, args.profile_path)
+        except ProfileNotFound:
+            pass
+        else:
+            raise  # the profile is there; something it extends is not
+        name = Path(args.profile).stem if args.profile.endswith(".toml") else args.profile
+        state = _outdir(take, name, args.out) / "state.json"
+        if not state.is_file():
+            raise
+    try:
+        values = jload(state).get("profile_values")
+    except (ValueError, OSError, AttributeError):
+        values = None
+    if isinstance(values, dict):
+        prof = Profile(name=name, path=state, values=values, source=dict.fromkeys(values, str(state)))
+    else:
+        prof = load("builtin:base", args.profile_path, validate_it=False)
+        prof.name = name
+    note = {
+        "profile": name,
+        "message": f"profile '{name}' is not installed here: this run can be viewed but not re-run",
+        "fix": f"to re-run it, copy {name}.toml into ~/.config/rushes/profiles (or the projects' profiles folder), "
+        "or pass --profile-path with the folder that holds it",
+    }
+    return prof, note
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     from .pipeline import STAGE_NAMES, Ctx, load_state, run  # noqa: PLC0415
 
@@ -321,12 +362,14 @@ def cmd_status(args: argparse.Namespace) -> int:
     take = Path(args.take).resolve()
     if not take.is_dir():
         raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
-    prof = _load(args)
+    prof, missing = _load_to_read(args, take)
     outdir = _outdir(take, prof.name, args.out)
     ctx = Ctx(take=take, outdir=outdir, profile=prof)
     st = load_state(ctx)
+    if missing:
+        st["profile_missing"] = missing
     previous = st["stages"].get("qa", {}).get("qa_inputs")
-    if previous:
+    if previous and not missing:  # the stand-in defaults are not the run's profile: no claim that the inputs changed
         current = qa_inputs(take, prof)
         st["qa_inputs_changed"] = current is not None and current != previous
     # the lanes of the last (or the running) run, for the GUI (ADR 0020): lane, what it waits on, its schedule state
@@ -1455,10 +1498,10 @@ def cmd_signoff(args: argparse.Namespace) -> int:
     take = Path(args.take).resolve()
     if not take.is_dir():
         raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
-    prof = _load(args)
+    group = None if args.action == "status" else args.action
+    prof, missing = (_load(args), None) if group else _load_to_read(args, take)
     ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
     at = signoff.where(ctx)
-    group = None if args.action == "status" else args.action
     if group and not state_path(ctx).exists():
         raise RushesError(
             "usage",
@@ -1484,6 +1527,8 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         doc = signoff.load(ctx.outdir)
     rows = signoff.group_status(doc, fps)
     data = {"path": str(signoff.path(ctx.outdir)), "enforced": signoff.enforced(ctx), "signed": group, "groups": rows}
+    if missing:
+        data["profile_missing"] = missing
     lines = [f"signed {group}" if group else f"sign-offs in {data['path']}"]
     for r in rows:
         why = (
@@ -1504,7 +1549,7 @@ def cmd_review_pack(args: argparse.Namespace) -> int:
     from .pipeline import Ctx  # noqa: PLC0415
 
     take = Path(args.take).resolve()
-    prof = _load(args)
+    prof, missing = _load_to_read(args, take)
     ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
     p = review_pack.build(
         ctx.outdir,
@@ -1514,6 +1559,8 @@ def cmd_review_pack(args: argparse.Namespace) -> int:
         lines=int(prof.get("captions.lines", 1)),
         live=lambda owner: live(ctx, owner),
     )
+    if missing:
+        p["profile_missing"] = missing
     counts = ", ".join(f"{v} {k}" for k, v in p["counts"].items())
     _out(args, p, f"review pack: {p['path']} ({counts})", warnings=p["warnings"])
     return 0
@@ -1550,11 +1597,14 @@ def cmd_feedback(args: argparse.Namespace) -> int:
     take = Path(args.take).resolve()
     if not take.is_dir():
         raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
-    prof = _load(args)
     if args.action == "show":
+        _, missing = _load_to_read(args, take)
         d = feedback.read_doc(take)
+        if missing:
+            d = {**d, "profile_missing": missing}
         _out(args, d, json.dumps(d, indent=2))
         return 0
+    prof = _load(args)
     if args.action == "save":
         if not args.file:
             raise RushesError(

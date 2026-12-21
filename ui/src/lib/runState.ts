@@ -3,9 +3,9 @@ import { deviceLabel, fmtSecs, headline, leadStage, runEta } from './runModel';
 import type { RunView, StageStatus, StageView } from './runModel';
 import type { FailedCheck, SignoffGroupName, SignoffStatus } from './types';
 import { checkRemedy, failureTitle, plainStage, remedyFor } from './remedies';
-import type { Remedy, RemedyAction } from './remedies';
+import type { CheckGroup, Remedy, RemedyAction } from './remedies';
 
-export type { Remedy, RemedyAction } from './remedies';
+export type { CheckGroup, Remedy, RemedyAction } from './remedies';
 export { costLine, plainStage, remedyFor } from './remedies';
 
 export type PhaseId = 'cut' | 'look' | 'package' | 'deliver';
@@ -111,6 +111,8 @@ export interface NeedsYou {
 
 export interface Failure {
   checks?: FailedCheck[];
+  /** #684: the failed checks of a final check, by what fixes them; the most failures first. */
+  groups?: CheckGroup[];
   repair?: FailedCheck;
   title: string;
   why: string;
@@ -173,17 +175,46 @@ function questionNeed(questions: Uncertain[]): NeedsYou | null {
   return question ? { title: question.question, covers: '', waits: 'The run waits for you.', group: null, steps: [] } : null;
 }
 
-function gateName(name: string): string {
+/** A check's short plain name, for one row per check (#132); the server's sentence says the rest. */
+export function checkName(name: string): string {
   const known: Record<string, string> = {
     bokeh_band_range: 'blur edge width',
     bokeh_halo: 'blur halo',
+    bokeh_halo_p90: 'blur fringe',
     bokeh_plate_flicker: 'background flicker',
     bokeh_subject: 'subject sharpness',
     caption_timing: 'caption timing',
+    caption_broll_text: 'caption over words in a clip',
+    card_broll_text: 'graphic over words in a clip',
+    captions_no_fillers: 'filler words in the captions',
     pause_floor: 'pauses: a few still feel long',
+    pauses: 'long pauses',
+    edit_no_repeats: 'repeated phrase left in',
+    edit_no_doubles: 'word spoken twice',
+    word_endings: 'clipped word endings',
+    matte_stability: 'flickering outline',
+    matte_interior_dips: 'see-through patches',
+    matte_strands: 'stray lines at the cut-out',
+    matte_empty: 'person missing from the cut-out',
+    matte_dropout: 'part of the person drops out',
+    camoverlay_interior_alpha: 'see-through presenter',
+    camoverlay_fragments: 'background bits around the presenter',
+    broll_no_bars: 'black bars around a clip',
+    broll_no_flash: 'flash between shots',
+    broll_min_on_screen: 'clip too short on screen',
+    loudness: 'loudness',
+    integrated: 'loudness',
+    true_peak: 'peaks may distort',
+    no_clipping: 'distorted peaks',
+    audio_offset: 'sound out of sync',
+    lip_sync: 'lip sync',
+    no_black: 'black picture',
+    no_freeze: 'frozen picture',
+    frozen_under_speech: 'frozen picture during speech',
   };
-  return known[name] ?? name.replace(/_/g, ' ');
+  return Object.hasOwn(known, name) ? known[name] : name.replace(/_/g, ' ');
 }
+const gateName = checkName;
 
 function timeOf(epoch: number | null): string {
   if (epoch == null || !Number.isFinite(epoch)) return '';
@@ -221,8 +252,9 @@ function makeFailure(r: RunView, lastSecs: Record<string, number>): Failure | nu
   const checks = error?.failed_checks ?? [];
   const finalCheck = stageName === 'qa' && (bad.length > 0 || checks.length > 0 || error?.kind === 'gate_failed');
   const fallback = finalCheck ? 'The final check failed' : failureTitle(stageName);
-  const title = error?.title && error.title.length <= 70 ? error.title : fallback;
   const gates = checks.length ? checks.map((check) => check.id) : bad.map((gate) => gate.gate);
+  // #684: a final check that failed several checks says how many, not that it failed "a check"
+  const title = finalCheck && gates.length > 1 ? `${gates.length} checks failed` : error?.title && error.title.length <= 70 ? error.title : fallback;
   const why = error?.detail || checks[0]?.sentence || (bad.length
     ? `The check for ${gateName(bad[0].gate)} did not pass.`
     : 'Rushes stopped before this part of the edit was ready.');
@@ -236,9 +268,14 @@ function makeFailure(r: RunView, lastSecs: Record<string, number>): Failure | nu
     passed: r.gates.filter((gate) => gate.ok).length,
     technical: { stage: stageName ?? null, kind: error?.kind ?? null, gates, fix: error?.fix || null, message: error?.message ?? '', reportable: error?.reportable || error?.kind === 'internal' },
     ...(finalCheck
-      ? { checks, ...checkRemedy(checks, gates, r, lastSecs) }
+      ? { checks, ...named(checkRemedy(checks, gates, r, lastSecs)) }
       : { remedy: remedyFor(gates, stageName ?? null, r, lastSecs) }),
   };
+}
+
+/** A group of no known family is named after its first check. */
+function named<T extends { groups: CheckGroup[] }>(fix: T): T {
+  return { ...fix, groups: fix.groups.map((g) => (g.label ? g : { ...g, label: capitalize(checkName(g.checks[0].id)) })) };
 }
 
 function capitalize(text: string): string {
@@ -326,7 +363,8 @@ export function summarize(i: {
   } else text = 'Idle';
 
   const pill = { ...PILLS[kind] };
-  if (kind === 'failed' && failure?.gates.some((gate) => gate.kind === 'failed')) pill.label = 'Failed a check';
+  const failedChecks = failure?.gates.filter((gate) => gate.kind === 'failed').length ?? 0;
+  if (kind === 'failed' && failedChecks) pill.label = failedChecks > 1 ? `Failed · ${failedChecks} checks` : 'Failed a check';
   return {
     kind,
     pill,
