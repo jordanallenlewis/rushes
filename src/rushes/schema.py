@@ -1806,9 +1806,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"minimum": 0, "maximum": 1},
         ),
         "export_timeline": (
-            B,
-            "Also write an editable timeline (OpenTimelineIO .otio when installed, else an EDL) next to the master.",
-            {},
+            [B, S],
+            "Also write an editable timeline next to the master: true writes the cut (out/timeline.otio when "
+            "OpenTimelineIO is installed, else out/timeline.edl); layered also writes out/timeline-layered.otio once "
+            "the master is rendered, every decision on its own track (cut, B-roll, inserts, graphics, captions, voice, "
+            "music, SFX; camera moves as keyframes). `rushes export --format` packs one for an NLE "
+            "(docs/how-to/nle-export.md).",
+            {"enum": [True, False, "layered"]},
         ),
         "mezzanine": (
             S,
@@ -2558,7 +2562,7 @@ def reference_markdown(ports: list[Port] | None = None) -> str:
     for sec, keys in SPEC.items():
         lines += ["", f"## [{sec}]", "", "| Key | Type | Allowed | What it does |", "|---|---|---|---|"]
         for k, (t, d, extra) in keys.items():
-            allowed = ", ".join(f"`{e}`" for e in extra.get("enum", [])) or (
+            allowed = ", ".join(f"`{str(e).lower() if isinstance(e, bool) else e}`" for e in extra.get("enum", [])) or (
                 f"{extra.get('minimum', '')}..{extra.get('maximum', '')}" if "minimum" in extra or "maximum" in extra else ""
             )
             if "pattern" in extra and isinstance(t, list):

@@ -2871,8 +2871,16 @@
      "maximum": 1
     },
     "export_timeline": {
-     "type": "boolean",
-     "description": "Also write an editable timeline (OpenTimelineIO .otio when installed, else an EDL) next to the master."
+     "type": [
+      "boolean",
+      "string"
+     ],
+     "description": "Also write an editable timeline next to the master: true writes the cut (out/timeline.otio when OpenTimelineIO is installed, else out/timeline.edl); layered also writes out/timeline-layered.otio once the master is rendered, every decision on its own track (cut, B-roll, inserts, graphics, captions, voice, music, SFX; camera moves as keyframes). `rushes export --format` packs one for an NLE (docs/how-to/nle-export.md).",
+     "enum": [
+      true,
+      false,
+      "layered"
+     ]
     },
     "mezzanine": {
      "type": "string",

@@ -519,7 +519,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `intro` | string |  | Path to an intro clip joined before the edit (empty = none). |
 | `outro` | string |  | Path to an outro clip joined after the edit (empty = none). |
 | `bumper_transition_s` | number | 0..1 | Picture dissolve and presenter-tail overlap at intro/outro sting edges (s); 0 explicitly asks for hard cuts. |
-| `export_timeline` | boolean |  | Also write an editable timeline (OpenTimelineIO .otio when installed, else an EDL) next to the master. |
+| `export_timeline` | boolean or string | `true`, `false`, `layered` | Also write an editable timeline next to the master: true writes the cut (out/timeline.otio when OpenTimelineIO is installed, else out/timeline.edl); layered also writes out/timeline-layered.otio once the master is rendered, every decision on its own track (cut, B-roll, inserts, graphics, captions, voice, music, SFX; camera moves as keyframes). `rushes export --format` packs one for an NLE (docs/how-to/nle-export.md). |
 | `mezzanine` | string | `ffv1`, `prores` | Codec of the per-piece mezzanine and the composite window parts: ffv1 (lossless, in Matroska) or prores (ProRes 422 HQ, near-lossless, adds one generation). The delivery encode is the only lossy one with ffv1. |
 | `keep_mezzanine` | boolean |  | Keep work/mezz/ and work/render/ (mezzanine pieces, window parts, joined picture) after the master passes QA; false deletes them to bound disk use (the range cache still serves heavy stages on a re-run). |
 

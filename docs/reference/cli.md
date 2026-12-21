@@ -35,6 +35,7 @@ minor release.
 | `project` | beta | `action` `take` | `--all` `--clear` `--days` `--dry-run` `--empty` `--hide` `--id` `--json` `--name` `--permanent` `--profile` `-p` | a take's projects (run folders): list, rename, delete to the trash, restore, empty the trash, hide the take's card |
 | `cache` | beta | `action` | `--hardware` `--json` `--max-gb` `--profile` `--profile-path` `--set` `-p` | per-piece range cache of heavy engines: info, or gc (prune least recently used) |
 | `bench` | beta | `stage` | `--backend` `--clip` `--crop` `--engines` `--frame` `--json` `--no-remote` `--out` `--runs` `--seconds` `--seed-mask` `--sheet` `--start` `--utilization` | benchmark every engine and backend of a stage on a clip (matte: speed, memory, stability, halo), or structured LLM calls over finished runs (llm: share valid on the first try per tier) |
+| `export` | beta | `take` | `--format` `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `--zip` `-p` | a layered timeline for an NLE (every decision on its own track) as a zip with the media |
 | `qa` | beta | `take` | `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | the QA verdict of a take's run (out/qa.json): pass, failed and warned gates |
 | `mcp` | beta | - | `--json` `--list` `--root` | serve the Rushes tools to an agent over MCP on stdio (spike; needs rushes[agent]) |
 | `agent` | beta | - | `--adapter` `--cwd` `--json` `--max-turns` `--model` `--prompt` `--script` `--timeout` | run your own logged-in agent CLI with the Rushes tools (spike) |

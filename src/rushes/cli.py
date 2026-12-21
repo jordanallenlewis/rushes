@@ -1305,6 +1305,25 @@ def cmd_review(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export(args: argparse.Namespace) -> int:
+    from . import nle  # noqa: PLC0415
+    from .pipeline import Ctx  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    prof = _load(args)
+    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
+    if not ctx.w("edl.json").exists():
+        raise RushesError(
+            "usage", f"no cut yet: {ctx.w('edl.json')} is missing", fix=f"rushes run {args.take} --profile {prof.name}"
+        )
+    dst = Path(args.zip).resolve() if args.zip else ctx.o(f"timeline-{args.format}.zip")
+    info = nle.export_zip(ctx, args.format, dst)
+    tracks = ", ".join(f"{k} ({v})" for k, v in info["tracks"].items())
+    warn = f"; {len(info['missing'])} media file(s) missing, left offline" if info["missing"] else ""
+    _out(args, info, f"{args.format}: {dst} ({info['frames']} frames at {info['fps']:g} fps; tracks {tracks}){warn}")
+    return 0
+
+
 def cmd_qa(args: argparse.Namespace) -> int:
     from .util import jload  # noqa: PLC0415
 
@@ -1969,6 +1988,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--utilization", action="store_true", help="record utilization and fail rows below the CPU/GPU target")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.set_defaults(fn=cmd_bench)
+
+    p = sub.add_parser("export", help="a layered timeline for an NLE (every decision on its own track) as a zip with the media")
+    p.add_argument("take")
+    common(p)
+    p.add_argument("--format", required=True, choices=["premiere", "resolve", "kdenlive"], help="the NLE to open it in")
+    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.add_argument("--zip", help="where to write the zip (default <run>/out/timeline-<format>.zip)")
+    p.set_defaults(fn=cmd_export)
 
     p = sub.add_parser("qa", help="the QA verdict of a take's run (out/qa.json): pass, failed and warned gates")
     p.add_argument("take")
