@@ -35,6 +35,8 @@ to look things up, explanations for the reasons.
 | [how-to/wangp.md](how-to/wangp.md) | Generated B-roll clips, music beds, stills and voice lines from a WanGP you run yourself |
 | [how-to/voiceover.md](how-to/voiceover.md) | Narrate a screen recording from a written script: synthetic voice at cue times, picture holds on overruns |
 | [how-to/graphics.md](how-to/graphics.md) | Lower third, link cards, chapter and end cards, in your brand |
+| [how-to/card-template.md](how-to/card-template.md) | Write a card template of your own from a built-in one, and make the template lint pass |
+| [how-to/credit-footage.md](how-to/credit-footage.md) | Burn a credit line on screen while credited footage is visible (`graphics.credit`) |
 | [how-to/draft.md](how-to/draft.md) | Review a fast 480p/720p draft (placeholder graphics, final captions) before the full render |
 | [how-to/write-an-engine.md](how-to/write-an-engine.md) | Add an engine: in process (permissive) or as an opt-in plugin executable |
 | [remote-workers.md](remote-workers.md) | Run heavy engines on another machine's GPU over the LAN |

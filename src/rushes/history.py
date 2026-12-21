@@ -1,0 +1,334 @@
+"""What each turn made (#42): ``<run>/history.json`` (``rushes.history/1``), one entry per run that changed the
+outputs, with a short past-tense summary and a card per output (the main cut, each vertical cut, the thumbnails).
+
+``record`` runs after a run that ended well (``rushes run``). It compares the outputs with the last turn's (each file's
+size and modification time); unchanged outputs make no turn. A card's duration and size are read from what the stages
+wrote (``out/master.json`` runtime and size, ``out/shorts.json`` length and crop, the thumbnail image's own header),
+never estimated; the aspect is that size reduced. A turn names its run (the event stream's run id), the stages that
+ran (``done`` events that were not cache hits) and the review-pack decision ids the feedback applied since the last
+turn (``feedback_log.json``), so a card links back to why it changed.
+
+Invariants:
+
+- A summary is at most two sentences, in the past tense, built from the record (never a model's words).
+- ``record`` never fails a run: an output it cannot read is left off its card's figures, not raised.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+FILE = "history.json"
+
+
+def _aspect(w: int | None, h: int | None) -> str | None:
+    if not w or not h:
+        return None
+    g = math.gcd(int(w), int(h))
+    return f"{int(w) // g}:{int(h) // g}"
+
+
+def _jload(p: Path) -> Any:
+    try:
+        return json.loads(p.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _image_size(p: Path) -> tuple[int | None, int | None]:
+    try:
+        from PIL import Image  # noqa: PLC0415
+
+        with Image.open(p) as im:  # reads the header only
+            return im.size
+    except Exception:  # noqa: BLE001 - a card without a size, never a failed run
+        return None, None
+
+
+def _stamp(p: Path) -> list[int] | None:
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+    return [st.st_size, st.st_mtime_ns]
+
+
+def outputs(run: Path) -> list[dict]:
+    """A card per output in ``<run>/out``: ``{kind, label, path, duration_s, width, height, aspect, stamp}``."""
+    out = Path(run) / "out"
+    cards: list[dict] = []
+    master = out / "master.mp4"
+    if master.is_file():
+        m = _jload(out / "master.json") or {}
+        w, h = m.get("width"), m.get("height")
+        dur = m.get("runtime")
+        cards.append({"kind": "main", "label": "Main cut", "path": "out/master.mp4", "duration_s": dur, "width": w, "height": h})
+    shorts = _jload(out / "shorts.json") or {}
+    for i, s in enumerate(shorts.get("items") or [] if isinstance(shorts, dict) else []):
+        f = out / str(s.get("file") or "")
+        if not s.get("file") or not f.is_file() or f.parent != out:
+            continue
+        size = (s.get("crop") or {}).get("size") or [None, None]
+        w, h = (size + [None, None])[:2] if isinstance(size, list) else (None, None)
+        dur = s.get("dur") if s.get("dur") is not None else (s["t1"] - s["t0"] if "t0" in s and "t1" in s else None)
+        cards.append(
+            {
+                "kind": "vertical",
+                "label": f"Vertical cut {i + 1}",
+                "path": f"out/{f.name}",
+                "duration_s": dur,
+                "width": w,
+                "height": h,
+            }
+        )
+    thumbs = sorted(out.glob("thumbnail_*.*"), key=lambda p: (len(p.name), p.name)) if out.is_dir() else []
+    for i, f in enumerate(p for p in thumbs if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")):
+        w, h = _image_size(f)
+        cards.append(
+            {
+                "kind": "thumbnail",
+                "label": f"Thumbnail {i + 1}",
+                "path": f"out/{f.name}",
+                "duration_s": None,
+                "width": w,
+                "height": h,
+            }
+        )
+    for c in cards:
+        if isinstance(c["duration_s"], (int, float)):
+            c["duration_s"] = round(float(c["duration_s"]), 3)
+        else:
+            c["duration_s"] = None
+        c["aspect"] = _aspect(c["width"], c["height"])
+        c["stamp"] = _stamp(Path(run) / c["path"])
+    return cards
+
+
+def _events(run: Path) -> tuple[str | None, list[str]]:
+    """The run id of ``work/events.ndjson`` and the stages that ran in it (done, not a cache hit), in pipeline order."""
+    run_id, ran = None, []
+    try:
+        lines = (Path(run) / "work" / "events.ndjson").read_text().splitlines()
+    except OSError:
+        return None, []
+    for line in lines:
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if ev.get("type") == "run_start":
+            run_id, ran = ev.get("run"), []
+        elif ev.get("type") == "done" and ev.get("cache") == "miss" and ev.get("stage"):
+            ran.append(ev["stage"])
+    # pipeline order, not finish order: stages run concurrently (ADR 0020), and the summary names the first one re-run
+    from .pipeline import STAGE_NAMES  # noqa: PLC0415
+
+    rank = {k: i for i, k in enumerate(STAGE_NAMES)}
+    return run_id, sorted(dict.fromkeys(ran), key=lambda k: rank.get(k, len(rank)))
+
+
+def _counted(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def summary(turn: dict, first: bool) -> str:
+    """At most two sentences, past tense: what was applied and re-made, then what came out."""
+    ran, decisions = turn["stages"], turn["decisions"]
+    if first:
+        one = "Made the first version."
+    elif decisions:
+        one = (
+            f"Applied {_counted(len(decisions), 'change', 'changes')} and re-ran from {ran[0]}."
+            if ran
+            else (f"Applied {_counted(len(decisions), 'change', 'changes')}.")
+        )
+    else:
+        one = f"Re-ran from {ran[0]}." if ran else "Updated the outputs."
+    kinds = [c["kind"] for c in turn["outputs"]]
+    parts = []
+    if "main" in kinds:
+        main = next(c for c in turn["outputs"] if c["kind"] == "main")
+        parts.append("the main cut" + (f" ({_dur(main['duration_s'])})" if main["duration_s"] is not None else ""))
+    if kinds.count("vertical"):
+        parts.append(_counted(kinds.count("vertical"), "vertical cut", "vertical cuts"))
+    if kinds.count("thumbnail"):
+        parts.append(_counted(kinds.count("thumbnail"), "thumbnail", "thumbnails"))
+    if not parts:
+        return one
+    listed = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    return f"{one} Rendered {listed}."
+
+
+def _dur(s: float) -> str:
+    m, sec = divmod(round(s), 60)
+    return f"{m}:{sec:02d}"
+
+
+def load(run: Path) -> dict:
+    from .artifacts import read_artifact  # noqa: PLC0415
+
+    p = Path(run) / FILE
+    if not p.is_file():
+        return {"schema": "rushes.history/1", "turns": []}
+    return read_artifact(p, "history")
+
+
+def record(run: Path, take: Path | None = None) -> dict | None:
+    """Append the turn the last run made, when its outputs differ from the last turn's, and keep it as a version
+    (``keep``) when the take folder is given. Returns the turn, else None."""
+    from .artifacts import read_artifact, write_artifact  # noqa: PLC0415
+    from .util import now  # noqa: PLC0415
+
+    run = Path(run)
+    cards = outputs(run)
+    if not cards:
+        return None
+    doc = load(run)
+    turns = list(doc["turns"])
+    last = turns[-1] if turns else None
+    if last and _same(last["outputs"], cards):
+        return None
+    run_id, ran = _events(run)
+    lp = run / "feedback_log.json"
+    try:
+        applied = read_artifact(lp, "feedback_log").get("applied") or [] if lp.is_file() else []
+    except Exception:  # noqa: BLE001 - a broken log leaves the decisions off, never fails the run
+        applied = []
+    since = int(last.get("log_n", 0)) if last else 0
+    decisions = list(dict.fromkeys(str(a["id"]) for a in applied[since:] if ":" in str(a.get("id", ""))))
+    n = (last["n"] + 1) if last else 1
+    turn = {"n": n, "run": run_id, "at": now(), "stages": ran, "decisions": decisions}
+    turn |= {"outputs": cards, "log_n": len(applied)}
+    turn["summary"] = summary(turn, first=last is None)
+    if take is not None:
+        turn["version"] = keep(run, Path(take), n)
+    write_artifact(run / FILE, "history", {"turns": [*turns, turn]})
+    return turn
+
+
+def public(turn: dict) -> dict:
+    """A turn as shown outside the record (run result, ``rushes status``, compare): each output's ``stamp``
+    ([size, mtime_ns]) is the record's own change check, not a result, and its long digit runs read as personal data
+    to the agent gate, which would withhold the whole result."""
+    return turn | {"outputs": [{k: v for k, v in c.items() if k != "stamp"} for c in turn.get("outputs") or []]}
+
+
+def _same(a: list[dict], b: list[dict]) -> bool:
+    return [(c["path"], c["stamp"]) for c in a] == [(c["path"], c["stamp"]) for c in b]
+
+
+# ------------------------------------------------------------------------------------------------ versions (#43)
+VERSIONS = "versions"  # <run>/versions/<n>/: out/ (its files, not its folders) and the take's edits.json then
+
+
+def _out_files(folder: Path) -> list[Path]:
+    return sorted(p for p in folder.iterdir() if p.is_file() and not p.is_symlink()) if folder.is_dir() else []
+
+
+def keep(run: Path, take: Path, n: int) -> str:
+    """Copy ``out/`` and ``<take>/edits.json`` into ``<run>/versions/<n>`` (made beside it, then renamed in whole).
+    Copies, never links: a stage may write an output in place, which would change a linked version too."""
+    import shutil  # noqa: PLC0415
+
+    dest = Path(run) / VERSIONS / str(n)
+    if dest.is_dir():
+        return f"{VERSIONS}/{n}"
+    tmp = dest.with_name(f".{n}.partial")
+    shutil.rmtree(tmp, ignore_errors=True)
+    (tmp / "out").mkdir(parents=True)
+    for f in _out_files(Path(run) / "out"):
+        shutil.copy2(f, tmp / "out" / f.name)
+    edits = Path(take) / "edits.json"
+    if edits.is_file():
+        shutil.copy2(edits, tmp / "edits.json")
+    tmp.rename(dest)
+    return f"{VERSIONS}/{n}"
+
+
+def versions(run: Path) -> list[dict]:
+    """Every kept version, oldest first: ``{n, version, at, run, summary, outputs, reverted_to}`` (``rushes status``)."""
+    rows = []
+    for t in load(run)["turns"]:
+        if t.get("version") and (Path(run) / t["version"]).is_dir():
+            row = {k: t.get(k) for k in ("n", "version", "at", "run", "summary", "decisions", "reverted_to")}
+            rows.append(row | {"outputs": public(t)["outputs"]})
+    return rows
+
+
+def _turn(run: Path, n: int) -> dict:
+    from .contract import RushesError  # noqa: PLC0415
+
+    for t in load(run)["turns"]:
+        if t["n"] == n and t.get("version") and (Path(run) / t["version"]).is_dir():
+            return t
+    have = ", ".join(str(v["n"]) for v in versions(run)) or "none yet"
+    raise RushesError("usage", f"no kept version {n}", fix=f"rushes version list <take> (kept: {have})")
+
+
+def compare(run: Path, a: int, b: int) -> dict:
+    """Two versions side by side: their cards, and which edits.json sections differ between them."""
+    import json  # noqa: PLC0415
+
+    ta, tb = _turn(run, a), _turn(run, b)
+
+    def edits(t: dict) -> dict:
+        p = Path(run) / t["version"] / "edits.json"
+        return json.loads(p.read_text()) if p.is_file() else {}
+
+    ea, eb = edits(ta), edits(tb)
+    changed = sorted(k for k in set(ea) | set(eb) if k != "schema" and ea.get(k) != eb.get(k))
+    side = lambda t: {k: t.get(k) for k in ("n", "version", "at", "run", "summary")} | {"outputs": public(t)["outputs"]}  # noqa: E731
+    return {"a": side(ta), "b": side(tb), "edits_changed": changed}
+
+
+def revert(run: Path, take: Path, n: int) -> dict:
+    """Go back to version ``n``: its ``edits.json`` and its outputs replace the current ones, as a new turn that points
+    at the version. What is current is kept first (a version of its own when it is not one yet), and no version is
+    ever deleted, so going forward again is a revert too. A re-run afterwards re-keys the stages the restored edits
+    touch and makes the same outputs again."""
+    import shutil  # noqa: PLC0415
+
+    from .artifacts import write_artifact  # noqa: PLC0415
+    from .cache import EditsLock, RunLock  # noqa: PLC0415
+    from .util import now  # noqa: PLC0415
+
+    run, take = Path(run), Path(take)
+    with RunLock(run), EditsLock(take, shared=False):
+        target = _turn(run, n)
+        record(run, take)  # the current outputs, when no turn has them yet
+        turns = list(load(run)["turns"])
+        last = turns[-1]
+        if not last.get("version"):  # an older turn recorded without its files: keep what is there now
+            last["version"] = keep(run, take, last["n"])
+        src = run / target["version"]
+        ep = take / "edits.json"
+        before = run / VERSIONS / f"{last['n'] + 1}.edits-before.json"
+        if ep.is_file():  # the edits as they were, even if applied since the last render
+            before.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ep, before)
+        out = run / "out"
+        out.mkdir(exist_ok=True)
+        keep_names = {f.name for f in _out_files(src / "out")}
+        for f in _out_files(out):
+            if f.name not in keep_names:
+                f.unlink()  # kept in the newer version's folder
+        for f in _out_files(src / "out"):
+            tmp = out / f".{f.name}.revert"
+            shutil.copy2(f, tmp)
+            tmp.replace(out / f.name)
+        if (src / "edits.json").is_file():
+            tmp = take / ".edits.json.revert"
+            shutil.copy2(src / "edits.json", tmp)
+            tmp.replace(ep)
+        elif ep.is_file():
+            ep.unlink()  # the version had no edits; the newer ones are in its folder and in edits-before
+        turn = {"n": last["n"] + 1, "run": None, "at": now(), "stages": [], "decisions": [], "outputs": outputs(run)}
+        turn |= {"log_n": last.get("log_n", 0), "version": target["version"], "reverted_to": n}
+        turn["summary"] = (
+            f"Went back to version {n}. Restored its edits and its {_counted(len(turn['outputs']), 'output', 'outputs')}."
+        )
+        write_artifact(run / FILE, "history", {"turns": [*turns, turn]})
+    return {"turn": public(turn), "restored": target["version"], "edits_before": str(before) if before.is_file() else None}

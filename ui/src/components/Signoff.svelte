@@ -7,7 +7,7 @@
   import { signoffView } from '../lib/reviewModel';
   import Icon from './Icon.svelte';
 
-  let { take, profile, status, onchange }: { take: string; profile: string; status: SignoffStatus | null; onchange: (s: SignoffStatus) => void } = $props();
+  let { take, profile, status, onchange, readOnly = false }: { take: string; profile: string; status: SignoffStatus | null; onchange: (s: SignoffStatus) => void; readOnly?: boolean } = $props();
   let open = $state(false);
   let notes = $state<Record<string, string>>({});
   let busy = $state<string | null>(null);
@@ -25,7 +25,7 @@
   }
   const why = (g: SignoffGroup) => (g.can_sign ? `Covers ${g.stages.join(', ')}` : g.missing.length ? `Run up to ${g.missing[g.missing.length - 1]} first` : 'Sign the groups before it first');
   async function sign(g: SignoffGroup) {
-    if (busy || !g.can_sign) return;
+    if (busy || !g.can_sign || readOnly) return;
     busy = g.group;
     try {
       onchange(await app.client.sign(take, profile, g.group, notes[g.group] ?? g.note ?? ''));
@@ -65,7 +65,7 @@
           <i class="dot {v}"></i>
           <span class="copy" title={why(g)}><b>{names[g.group]}</b><small>{detail(g)}</small></span>
           <input class="input" placeholder="Note (optional)" aria-label="Note for {names[g.group]}" disabled={!g.can_sign} value={notes[g.group] ?? g.note ?? ''} oninput={(e) => (notes = { ...notes, [g.group]: e.currentTarget.value })} onkeydown={(e) => { if (e.key === 'Enter' && g.can_sign) void sign(g); }} />
-          <button class="btn sm" disabled={!g.can_sign} aria-busy={busy === g.group} title={g.can_sign ? '' : why(g)} onclick={() => sign(g)}>{v === 'signed' ? 'Sign again' : 'Sign'}</button>
+          <button class="btn sm" disabled={!g.can_sign || readOnly} aria-busy={busy === g.group} title={readOnly ? 'Read-only: the profile of this run is not installed here' : g.can_sign ? '' : why(g)} onclick={() => sign(g)}>{v === 'signed' ? 'Sign again' : 'Sign'}</button>
         </div>
       {/each}
     </div>

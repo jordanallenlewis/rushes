@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import StatusStrip from '../../../src/components/StatusStrip.svelte';
 import { emptyRun } from '../../../src/lib/runModel';
@@ -51,7 +51,7 @@ describe('StatusStrip', () => {
     expect(screen.getByRole('button', { name: 'Re-run with softer blur' })).toHaveClass('primary');
     expect(screen.getByRole('button', { name: 'Turn blur off and re-run' })).toBeInTheDocument();
   });
-  it('shows the first three server sentences and only offers a retry after a change', async () => {
+  it('groups the server sentences by fix and only offers a retry after a change', async () => {
     const run = emptyRun();
     const checks = Array.from({ length: 5 }, (_, i) => ({
       id: `check_${i}`, sentence: `Server sentence ${i}.`, time: null, value: null, limit: null,
@@ -68,8 +68,11 @@ describe('StatusStrip', () => {
     expect(screen.queryByText('Watch the video')).toBeNull();
     expect(screen.queryByText('Try again')).toBeNull();
     expect(screen.getByText('Check screen.crop_chrome')).toBeVisible();
-    expect(screen.getAllByText(/Server sentence/)).toHaveLength(3);
-    expect(screen.getByText('and 2 more')).toBeVisible();
+    // #684: five checks that name one setting are one entry: its first sentence, and how many more
+    expect(within(screen.getByRole('list', { name: 'Failed checks by fix' })).getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.getAllByText(/Server sentence/)).toHaveLength(1);
+    expect(screen.getByText('and 4 more')).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent('5 checks failed');
     await rerender({ ...props, master: true, changed: true });
     const watch = screen.getByRole('button', { name: 'Watch the video' });
     expect(watch).toHaveClass('primary');
@@ -77,6 +80,54 @@ describe('StatusStrip', () => {
     expect(callbacks.onoutputs).toHaveBeenCalledOnce();
     await fireEvent.click(screen.getByText('Try again'));
     expect(onretry).toHaveBeenCalledOnce();
+  });
+
+  // #684: the qa.json of a run that failed 11 gates, as its failed_checks reach the error event.
+  it('says how many checks failed, one entry per fix group, and leads with the fix that clears the most', async () => {
+    const c = (id: string, profile_key: string | null, rerun_from: string | null, sentence = `${id} sentence.`) => ({ id, sentence, time: null, value: null, limit: null, fixable: true, profile_key, command: null, rerun_from });
+    const checks = [
+      c('pauses', 'cut.max_pause', null, 'There is a long pause between words.'),
+      c('caption_broll_text', null, 'captions'),
+      c('edit_no_repeats', 'cut.repeats', null),
+      c('matte_stability', 'matte.engine', null, 'The outline of the person flickers.'),
+      c('matte_interior_dips', 'matte.params.precision', 'matte'),
+      c('matte_strands', null, 'matte'),
+      c('bokeh_halo', 'bokeh.strength', null, 'The background blur leaves a bright outline around the person.'),
+      c('bokeh_band_range', 'bokeh.strength', null),
+      c('bokeh_halo_p90', 'bokeh.strength', null),
+      c('broll_no_bars', 'broll.fit', 'broll'),
+      c('camoverlay_interior_alpha', 'camoverlay.style', 'matte'),
+    ];
+    const run = emptyRun();
+    run.order = ['cut', 'broll', 'matte', 'bokeh', 'captions', 'render', 'qa'];
+    run.ended = true;
+    run.ok = false;
+    run.failed = 'qa';
+    run.endError = { kind: 'gate_failed', message: 'gates failed', fix: '', detail: 'The result did not pass a quality check.', failed_checks: checks };
+    const lastSecs = { cut: 10, broll: 20, matte: 300, bokeh: 120, captions: 20, render: 240, qa: 60 };
+    const summary = summarize({ r: run, active: false, paused: false, lastSecs, now: 0, signoff: null, questions: [], stopped: null });
+    expect(summary.pill.label).toBe('Failed · 11 checks');
+    const onremedy = vi.fn(); const onreview = vi.fn();
+    render(StatusStrip, { summary, run, lastSecs, ...callbacks, onremedy, onreview, master: true });
+    expect(screen.getByRole('alert')).toHaveTextContent('11 checks failed');
+    const groups = within(screen.getByRole('list', { name: 'Failed checks by fix' })).getAllByRole('listitem');
+    expect(groups.map((g) => g.querySelector('.label')!.textContent)).toEqual(['Cut-out of the person', 'Background blur', 'Cuts and pauses', 'Captions over B-roll', 'B-roll']);
+    expect(groups.map((g) => g.querySelector('.count')!.textContent)).toEqual(['4 checks', '3 checks', '2 checks', '1 check', '1 check']);
+    // the primary is the fix for the most failures (the cut-out, 4), not the first gate's or the blur's
+    const primary = screen.getAllByRole('button').filter((b) => b.classList.contains('primary') && !/Watch/.test(b.textContent!));
+    expect(primary).toHaveLength(0); // with the video there, Watch is the one primary
+    const top = screen.getByRole('button', { name: 'Re-run from the matte' });
+    expect(top.closest('.actions')).not.toBeNull();
+    // each other group has its own fix, or a way to review it
+    expect(within(groups[1]).getByRole('button', { name: 'Re-run with softer blur' })).toBeVisible();
+    expect(within(groups[3]).getByRole('button', { name: 'Re-run from the captions' })).toBeVisible();
+    await fireEvent.click(within(groups[2]).getByRole('button', { name: 'Review' }));
+    expect(onreview).toHaveBeenCalledOnce();
+    expect(within(groups[4]).getByRole('button', { name: 'Review' })).toBeVisible();
+    await fireEvent.click(within(groups[1]).getByRole('button', { name: 'Re-run with softer blur' }));
+    expect(onremedy).toHaveBeenCalledWith(expect.objectContaining({ from: 'bokeh', set: ['bokeh.strength=0.3'] }));
+    // re-run estimates stay: the cost line is the leading fix's
+    expect(screen.getByText(/About \d+ min left/)).toBeVisible();
   });
 
   it('keeps diagnostics local and copies only public metadata', async () => {

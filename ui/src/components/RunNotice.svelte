@@ -1,5 +1,6 @@
 <script lang="ts">
-  // One line under the header when another profile's run is live on this take.
+  // One line under the header when another profile's run is live on this take, or when this run's profile is not
+  // installed here (#352: the run shows read-only; re-running needs the profile).
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
@@ -9,6 +10,11 @@
   const other = $derived(runs.rows.find((r) => r.running && r.profile !== profile));
 </script>
 
+{#if s.profileMissing}
+  <div class="notice" role="note" aria-label="Read-only run">
+    <p><b>Read-only.</b> This run was made with the profile <b>{s.profileMissing.profile}</b>, which is not installed here. {s.profileMissing.fix.charAt(0).toUpperCase()}{s.profileMissing.fix.slice(1)}.</p>
+  </div>
+{/if}
 {#if other && !s.active}
   <div class="notice live" role="status">
     <i class="dot"></i>
