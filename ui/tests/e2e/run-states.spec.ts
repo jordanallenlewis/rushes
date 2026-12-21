@@ -83,6 +83,27 @@ test('a finished run whose profile is not installed shows read-only, with one no
   await expect(page.locator('video').first()).toBeVisible();
 });
 
+// #351: on a finished run, the Details panel (stage row, Sources and Gates cards) stays inside its column.
+test('the Details panel of a finished run fits its column at 1920x1080', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto('#/take/sample-take/talking-head/run');
+  await expect(page.locator('.status-strip h1')).toContainText('Finished');
+  await page.getByRole('button', { name: 'Details' }).click();
+  const panel = page.getByRole('dialog', { name: 'Run details' });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByLabel('Pipeline stages')).toBeVisible();
+  const fit = await page.evaluate(() => {
+    const doc = document.documentElement;
+    const panel = document.querySelector('.details-panel')!.getBoundingClientRect();
+    const column = document.querySelector('.run-view')!.getBoundingClientRect();
+    // what scrolls inside its own box (the stage graph) may be wider; nothing else may reach past the column
+    const inScroller = (el: Element) => { for (let p = el.parentElement; p && !p.classList.contains('details-panel'); p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowX)) return true; return false; };
+    const wide = [...document.querySelectorAll('.details-panel *')].filter((el) => el.getBoundingClientRect().right > column.right + 1 && !inScroller(el));
+    return { page: doc.scrollWidth <= doc.clientWidth, panel: panel.right <= column.right + 1, wide: wide.slice(0, 3).map((el) => el.className) };
+  });
+  expect(fit).toEqual({ page: true, panel: true, wide: [] });
+});
+
 test('running and paused states keep one clear action', async ({ page }) => {
   await startRun(page);
   const pill = page.getByRole('status').filter({ hasText: 'Running' });

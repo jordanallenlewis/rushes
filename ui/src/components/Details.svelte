@@ -71,7 +71,9 @@
 </div>
 
 <style>
-  .details-panel { padding: var(--s-6); display: grid; gap: var(--s-6); }
+  /* one column as wide as the panel (#351): an auto track grew to the stage graph's full width and pushed the header
+     and the cards out of the column; the graph scrolls inside its own box instead */
+  .details-panel { min-width: 0; padding: var(--s-6); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-6); }
   header { display: flex; align-items: center; justify-content: space-between; }
   h2 { font-size: var(--fs-xl); }
   h3 { font-size: var(--fs-lg); }
