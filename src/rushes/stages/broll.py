@@ -761,3 +761,19 @@ def broll_gates(doc: dict) -> tuple[dict, dict]:
         if bad:
             info["broll_flashes"] = bad
     return gates, info
+
+
+def seam_speech_check(spans: list[dict], words: list, fps: float, tol: float = 1e-3) -> tuple[bool | None, dict]:
+    """``broll_seams_clear_of_words``: no matched seam (``transitions.style = "material"``) starts its way in (the
+    span's first frame) or finishes its way out (its end) inside a spoken word (``words``: ``(start, end, text)`` in
+    edit time). The seam is picture only; the audio cut is never moved. ``(None, {})`` without matched seams."""
+    edges = [(s, side) for s in spans for side in sorted(s.get("seams") or {})]
+    if not edges:
+        return None, {}
+    hits = []
+    for s, side in edges:
+        t = int(s["f0"] if side == "in" else s["f1"]) / float(fps)
+        w = next((w for w in words if float(w[0]) + tol < t < float(w[1]) - tol), None)
+        if w is not None:
+            hits.append({"id": s.get("id"), "side": side, "t": round(t, 3), "word": str(w[2]) if len(w) > 2 else ""})
+    return not hits, {"seams": len(edges), "in_word": hits}

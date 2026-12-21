@@ -688,6 +688,18 @@ def sfx_clear_of_speech_gate(r: QARun) -> None:
     r.info["sfx_clear_of_speech"] = info
 
 
+def broll_seams_speech_gate(r: QARun) -> None:
+    """``broll_seams_clear_of_words`` (``rushes.stages.broll.seam_speech_check``) on ``work/broll.json``."""
+    from .broll import seam_speech_check  # noqa: PLC0415
+
+    doc = r.art("work/broll.json", "broll", {}) or {}
+    ok, info = seam_speech_check(doc.get("spans") or [], r.speech_words, r.fps)
+    if ok is None:
+        return
+    r.gates["broll_seams_clear_of_words"] = ok
+    r.info["broll_seams_clear_of_words"] = info
+
+
 def flat_frame_indices(frames: np.ndarray, max_std: float = 1.5, max_range: float = 5.0) -> list[int]:
     """Indices of blank/near-uniform RGB or gray frames at a small QA proxy size."""
     if frames.size == 0:
@@ -3343,6 +3355,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     end_card_clear_of_speech_gate,
     card_reading_gate,
     sfx_clear_of_speech_gate,
+    broll_seams_speech_gate,
     disfluency_family,
     align_family,
     master_speech_family,

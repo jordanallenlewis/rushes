@@ -222,7 +222,8 @@ from the frames themselves (`rushes.picture.transitions`, pure functions of two 
 The seams are baked into the span clip's alpha (lossless FFV1 `yuva420p`), so the overlay itself gets no fade on a
 matched side; broll.json records each one under the span's `seams` (`in` / `out`: frames, score, both regions) and its
 frames count as fade for the opaque part below. qa's `broll_seams` gate checks every matched seam lies in 6-30 frames
-and leaves its span a fully visible middle. Butt joins between two spans stay straight cuts. The audio is never
+and leaves its span a fully visible middle; `broll_seams_clear_of_words` checks no matched seam starts its way in
+or finishes its way out inside a spoken word. Butt joins between two spans stay straight cuts. The audio is never
 moved.
 
 What happens to the A-roll frames under a span. The opaque part is the same frames everywhere
