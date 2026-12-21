@@ -82,6 +82,20 @@ credits = "Music: <track> by <artist> (CC BY 4.0)"
 Website = "https://example.org"
 ```
 
+### A branded sting and a watermark
+
+`rushes style sting` draws a short intro or outro from the brand file: the logo, the name in the brand font and an
+accent rule arrive on the card colour, then hold. It is sized from the profile's `render.width` x `render.height`, and
+the output goes straight into `render.intro` or `render.outro`:
+
+```bash
+rushes style sting --profile my-show --out intro.mp4                          # --kind outro, --seconds 2.5
+rushes run <take> --profile my-show --set render.intro=intro.mp4 --set render.watermark=true
+```
+
+`render.watermark = true` puts the brand logo (or `render.watermark_image`) in a corner of the video, never over the
+stings (docs/stages/render.md).
+
 ### Locked keys
 
 `locks = ["captions.size"]` at the top of a profile marks keys you settled for every video: a note or a feedback

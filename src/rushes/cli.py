@@ -237,6 +237,27 @@ def cmd_style(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_style_sting(args: argparse.Namespace) -> int:
+    from .sting import render  # noqa: PLC0415
+
+    if not 0.5 <= args.seconds <= 10:
+        raise RushesError("usage", f"--seconds {args.seconds} is out of range", fix="a sting lasts 0.5 to 10 seconds")
+    prof = _load(args)
+    fps = float(prof.get("render.fps", 0) or 0) or 30.0
+    out = Path(args.out or f"{args.kind}-sting.mp4").expanduser().resolve()
+    data = render(
+        prof.section("brand_values"),
+        out,
+        width=int(prof.get("render.width")),
+        height=int(prof.get("render.height")),
+        fps=fps,
+        seconds=args.seconds,
+    )
+    data["key"] = f"render.{args.kind}"
+    _out(args, data, f"STING: {out} ({data['frames']} frames); use it with: --set {data['key']}={out}")
+    return 0
+
+
 def cmd_select(args: argparse.Namespace) -> int:
     from .pipeline import Ctx  # noqa: PLC0415
     from .select_compare import compare  # noqa: PLC0415
@@ -1723,6 +1744,14 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--classes", default="auto", help="audiotag engine for sound classes: auto (default), an engine id, or off")
     q.add_argument("--json", action="store_true")
     q.set_defaults(fn=cmd_style_audio)
+    q = style_commands.add_parser(
+        "sting", help="render a short branded intro or outro from the profile's brand file, to use as render.intro/outro"
+    )
+    common(q)
+    q.add_argument("--kind", choices=["intro", "outro"], default="intro", help="which bumper it is for (default intro)")
+    q.add_argument("--seconds", type=float, default=2.5, help="length in seconds (default 2.5)")
+    q.add_argument("--out", help="the .mp4 to write (default ./<kind>-sting.mp4)")
+    q.set_defaults(fn=cmd_style_sting)
 
     p = sub.add_parser("select", help="the earned-value selector: compare writes a blinded A/B pair of cut proxies")
     select_commands = p.add_subparsers(dest="action", required=True)

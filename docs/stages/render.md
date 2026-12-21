@@ -107,6 +107,7 @@ It is applied when the run starts, so every stage, the QA `resolution` gate and 
 fixed size sets `render.upscale = true`.
 
 Intro and outro clips are conformed to the master size, frame rate and colour as lossless parts and go through the same single delivery encode.
+`rushes style sting [--kind outro]` draws one from the brand file (docs/profiles.md).
 
 **Watermark.** With `render.watermark = true` the mark (`render.watermark_image`, else the brand logo) is laid over
 the picture in that same delivery encode (fast path: the single-pass graph), after the captions and before the
