@@ -13,12 +13,14 @@
 
   let {
     summary, run, lastSecs, detailsOpen = false, allSigned = false, busy = false,
-    ontoggle, onremedy, onsign, onreview, onoutputs, onresume, master = false, changed = false, onretry,
+    ontoggle, onremedy, onsign, onreview, onoutputs, onresume, master = false, changed = false, onretry, readOnly = false,
   }: {
     summary: RunSummary; run: RunView; lastSecs: Record<string, number>; detailsOpen?: boolean; allSigned?: boolean; busy?: boolean;
     ontoggle: () => void; onremedy: (action: RemedyAction) => void; onsign: () => void; onreview: () => void;
     onoutputs: () => void; onresume: () => void;
     master?: boolean; changed?: boolean; onretry?: () => void;
+    /** #352: the run's profile is not installed here: nothing here re-runs or signs it */
+    readOnly?: boolean;
   } = $props();
   const finalCheck = $derived(!!summary.failure?.checks);
   const watch = $derived(finalCheck && master);
@@ -123,7 +125,7 @@
     {#if finalCheck || summary.failure.remedy}
       <div class="actions">
         {#if watch}<button class="btn primary" onclick={onoutputs}><Icon name="play" />Watch the video</button>{/if}
-        {#if summary.failure.remedy}
+        {#if summary.failure.remedy && !readOnly}
           <button class="btn" class:primary={!watch} disabled={busy || summary.finishing} onclick={() => onremedy(summary.failure!.remedy!.primary)}><Icon name="rerun" />{summary.failure.remedy.primary.label}</button>
           {#if summary.failure.remedy.fallback}<button class="btn" disabled={busy || summary.finishing} onclick={() => onremedy(summary.failure!.remedy!.fallback!)}>{summary.failure.remedy.fallback.label}</button>{/if}
         {:else if repair}
@@ -134,11 +136,11 @@
         {:else if finalCheck}
           <button class="btn" class:primary={!watch} onclick={onreview}>Review the edit</button>
         {/if}
-        {#if finalCheck && changed && onretry}
+        {#if finalCheck && changed && onretry && !readOnly}
           <button class="btn" disabled={busy || summary.finishing} onclick={onretry}>Try again</button>
         {/if}
       </div>
-      {#if summary.failure.remedy}
+      {#if summary.failure.remedy && !readOnly}
         {#if summary.finishing}<p class="finishing">The remaining steps are finishing.</p>{/if}
         <p class="cost">Rushes reuses finished work that hasn’t changed. {costLine(summary.failure.remedy.primary)}</p>
       {/if}
@@ -158,7 +160,7 @@
     </details>
     <span role="status">{copyStatus}</span>
     </div>
-  {:else if summary.kind === 'needs-you' && summary.needsYou}
+  {:else if summary.kind === 'needs-you' && summary.needsYou && !readOnly}
     {#if summary.needsYou.covers}<p class="why">{summary.needsYou.waits} This covers {summary.needsYou.covers}.</p>{:else}<p class="why">{summary.needsYou.waits}</p>{/if}
     {#if summary.needsYou.group}
       <div class="needs-grid">
@@ -174,7 +176,7 @@
     {/if}
   {:else if summary.kind === 'done'}
     <div class="actions"><button class="btn primary" onclick={allSigned ? onoutputs : onreview}>{allSigned ? 'Publish' : 'Review'}</button><button class="btn" onclick={onoutputs}><Icon name="play" />Open video</button></div>
-  {:else if summary.kind === 'stopped'}
+  {:else if summary.kind === 'stopped' && !readOnly}
     <div class="actions"><button class="btn primary" disabled={busy} onclick={onresume}><Icon name="play" />Resume from {summary.stoppedStage ?? run.failed ?? run.current ?? 'the stopped stage'}</button></div>
   {/if}
 

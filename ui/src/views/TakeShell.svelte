@@ -83,6 +83,8 @@
   const paused = $derived(s.active?.state === 'paused');
   const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, questions: s.agent.uncertain, stopped, videoSecs: s.duration }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
+  // #352: a run whose profile is not installed here shows, but nothing offers to run it again
+  const readOnly = $derived(!!s.profileMissing);
   const modeLive = $derived(!!s.active || summary.kind === 'needs-you');
 
   onMount(() => {
@@ -93,7 +95,7 @@
       { id: 'view.review', title: 'Review view', group: 'Project', keys: '2', icon: 'eye', menu: 'View', aliases: ['decisions', 'notes'], run: () => app.go({ view: 'review' }) },
       { id: 'view.outputs', title: 'Outputs: everything the run made', group: 'Project', keys: '3', icon: 'film', menu: 'View', aliases: ['export', 'video', 'files', 'thumbnails'], run: () => app.go({ view: 'outputs' }) },
       { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Project', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['agent panel', 'assistant', 'right pane'], run: () => shell.toggleInspector() },
-      { id: 'run.start', get title() { return hasRun ? (run.ended ? 'Run again' : 'Run from the start') : 'Start the run'; }, group: 'Run', icon: 'play', menu: 'Run', aliases: ['render', 'go', 'restart'], when: () => !s.active && !s.loadError, run: () => void startFromHeader() },
+      { id: 'run.start', get title() { return hasRun ? (run.ended ? 'Run again' : 'Run from the start') : 'Start the run'; }, group: 'Run', icon: 'play', menu: 'Run', aliases: ['render', 'go', 'restart'], when: () => !s.active && !s.loadError && !readOnly, run: () => void startFromHeader() },
       { id: 'run.pause', get title() { return paused ? 'Resume this run' : 'Pause this run'; }, group: 'Run', keys: 'P', icon: 'pause', menu: 'Run', when: () => !!s.active, run: () => void confirmKeyControl() },
       { id: 'run.cancel', title: 'Cancel this run', group: 'Run', icon: 'stop', menu: 'Run', aliases: ['stop', 'abort'], when: () => !!s.active, run: () => cancelRun() },
       { id: 'run.open-folder', title: 'Open the output folder', group: 'Run', keys: 'O', icon: 'folder', menu: 'File', aliases: ['reveal', 'finder', 'explorer', 'files'], when: () => !!app.caps.open_folder, run: () => void openOut() },
@@ -197,7 +199,7 @@
     {#if viewHasActions}{#if viewActions}{@render viewActions()}{/if}
     {:else if live && !paused && !s.loadError}<button class="btn bar-action" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
     {:else if live && paused}<button class="btn primary bar-action" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
-    {:else if summary.kind === 'idle' && !s.loadError}<button class="btn primary bar-action" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Run</button>{/if}
+    {:else if summary.kind === 'idle' && !s.loadError && !readOnly}<button class="btn primary bar-action" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Run</button>{/if}
     <button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{inspectorOpen ? 'Hide' : 'Show'} the inspector" aria-pressed={inspectorOpen} title="{inspectorOpen ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector()}><Icon name="inspector" /></button>
     <div class="more-wrap" bind:this={moreWrap}>
       <button class="btn icon ghost" bind:this={moreButton} aria-label="More: cancel run, output folder, shortcuts" aria-haspopup="menu" aria-expanded={moreOpen} onclick={openMore}><Icon name="more" /></button>
@@ -210,9 +212,9 @@
           {/if}
           <!-- where the view has the toolbar's actions (Review), pausing and starting the run are here -->
           {#if s.active && viewHasActions}<button role="menuitem" data-command="run.pause" disabled={busy} onclick={() => { closeMore(); void control(paused ? 'resume' : 'pause'); }}>{paused ? 'Resume run' : 'Pause run'}</button>{/if}
-          {#if !hasRun && viewHasActions && !s.active}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>Start the run</button>{/if}
+          {#if !hasRun && viewHasActions && !s.active && !readOnly}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>Start the run</button>{/if}
           {#if s.active}<button role="menuitem" data-command="run.cancel" onclick={() => { closeMore(false); cancelRun(); }}>Cancel run</button>{/if}
-          {#if hasRun}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>{run.ended ? 'Run again' : 'Run from the start'}</button>{/if}
+          {#if hasRun && !readOnly}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>{run.ended ? 'Run again' : 'Run from the start'}</button>{/if}
           {#if app.caps.open_folder}<button role="menuitem" data-command="run.open-folder" onclick={() => { closeMore(); void openOut(); }}>Open output folder</button>{/if}
           {#if app.caps.projects && row}<button role="menuitem" data-command="project.rename" onclick={() => { closeMore(false); renaming = true; }}>Rename project</button>
           <button class="danger" role="menuitem" data-command="project.delete" onclick={() => { closeMore(false); deleting = true; }}>Delete project…</button>{/if}
@@ -233,7 +235,7 @@
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.status === 404 ? `No take called ${take}` : `No profile called ${profile}`}><p>{s.loadError.message}</p>{#if s.loadError.fix}<p class="fix">{s.loadError.fix}</p>{/if}<button class="btn" onclick={() => app.go({ view: 'takes', take: null })}>Back to all takes</button></EmptyState></div>
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} />
-    {:else}<RunView {s} {summary} {startRun} master={!!row?.master} />{/if}
+    {:else}<RunView {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
   </div>
   <div class="side" class:open={inspectorOpen}>
     <Inspector label="Run assistant" fallback={onReview || onOutputs ? 'item' : 'agent'} item={onReview || onOutputs ? shell.slots.item : undefined}>
@@ -254,12 +256,12 @@
   </div>
   {#if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
   {:else if summary.kind === 'paused'}<button class="btn primary primary-control" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
-  {:else if summary.kind === 'needs-you'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name={summary.needsYou?.group ? 'check' : 'person'} />{summary.needsYou?.group ? 'Sign off' : 'Answer'}</button>
+  {:else if summary.kind === 'needs-you' && !readOnly}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name={summary.needsYou?.group ? 'check' : 'person'} />{summary.needsYou?.group ? 'Sign off' : 'Answer'}</button>
   {:else if summary.failure?.checks && app.route.view !== 'run'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'run' })}><Icon name="octagon" />Checks</button>
-  {:else if summary.kind === 'failed' && app.route.view !== 'run'}<button class="btn primary primary-control" disabled={busy || summary.finishing} onclick={phoneAction}><Icon name="rerun" />Fix</button>
-  {:else if summary.kind === 'stopped'}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="play" />Resume</button>
+  {:else if summary.kind === 'failed' && app.route.view !== 'run' && !readOnly}<button class="btn primary primary-control" disabled={busy || summary.finishing} onclick={phoneAction}><Icon name="rerun" />Fix</button>
+  {:else if summary.kind === 'stopped' && !readOnly}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="play" />Resume</button>
   {:else if summary.kind === 'done' && app.route.view !== 'outputs'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'outputs' })}><Icon name="play" />Watch</button>
-  {:else if summary.kind === 'idle'}<button class="btn primary primary-control" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Run</button>{/if}
+  {:else if summary.kind === 'idle' && !readOnly}<button class="btn primary primary-control" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Run</button>{/if}
 </nav>
 
 {#if renaming && row}<RenameDialog current={named.name} title={row.title ?? null} manual={named.source === 'manual'} onsave={saveName} oncancel={() => (renaming = false)} />{/if}

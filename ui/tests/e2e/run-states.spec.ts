@@ -27,6 +27,32 @@ test.describe('phone, finished run', () => {
   });
 });
 
+// #352: serve answers status and sign-off from the run folder when the run's profile is not installed here, and says so.
+test('a finished run whose profile is not installed shows read-only, with one note', async ({ page }) => {
+  const missing = { profile: 'talking-head', message: "profile 'talking-head' is not installed here: this run can be viewed but not re-run", fix: 'to re-run it, copy talking-head.toml into ~/.config/rushes/profiles (or the projects\' profiles folder), or pass --profile-path with the folder that holds it' };
+  for (const what of ['status', 'signoff']) {
+    await page.route(new RegExp(`/api/takes/sample-take/${what}\\?`), async (route) => {
+      const res = await route.fetch();
+      const env = await res.json();
+      await route.fulfill({ response: res, json: { ...env, data: { ...env.data, profile_missing: missing } } });
+    });
+  }
+  await page.goto('#/take/sample-take/talking-head/run');
+  const note = page.getByRole('note', { name: 'Read-only run' });
+  await expect(note).toContainText('talking-head');
+  await expect(note).toContainText('talking-head.toml');
+  await expect(page.locator('.status-strip h1')).toBeVisible();
+  await expect(page.getByText(/No profile called/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
+  await expect(page.getByRole('menuitem', { name: /Run again|Run from the start|Start the run/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.getByRole('tab', { name: 'Review' }).first().click();
+  await expect(page.getByRole('note', { name: 'Read-only run' })).toHaveCount(1);
+  await expect(page.locator('.toast')).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Outputs' }).first().click();
+  await expect(page.locator('video').first()).toBeVisible();
+});
+
 test('running and paused states keep one clear action', async ({ page }) => {
   await startRun(page);
   const pill = page.getByRole('status').filter({ hasText: 'Running' });

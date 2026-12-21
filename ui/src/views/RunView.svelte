@@ -15,7 +15,7 @@
   import SourceList from '../components/SourceList.svelte';
   import StatusStrip from '../components/StatusStrip.svelte';
 
-  let { s, summary, startRun, master }: { master: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[] }) => Promise<void> } = $props();
+  let { s, summary, startRun, master, readOnly = false }: { master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[] }) => Promise<void> } = $props();
   const r = $derived(withSchedStatus(s.run, s.status?.stages, s.status?.schedule?.deps, s.status?.schedule?.mode));
   let selected = $state<string | null>(null);
   let detailsOpen = $state(false);
@@ -62,8 +62,8 @@
     { id: 'run.preview', title: 'Play or pause the preview', group: 'Run', keys: 'Space', icon: 'play', hint: 'Preview', aliases: ['follow live', 'freeze'], run: () => togglePreview() },
     { id: 'run.live', title: 'Jump to the live frame', group: 'Run', keys: 'L', icon: 'play', aliases: ['follow', 'newest frame'], when: () => !following && kept.length > 0, run: () => { following = true; pinned = null; } },
     { id: 'run.details', title: 'Show or hide run details', group: 'Run', keys: 'G', icon: 'list', hint: 'Details', aliases: ['stages', 'pipeline', 'steps'], run: () => (detailsOpen = !detailsOpen) },
-    { id: 'run.sign-off', title: 'Sign off when the run needs you', group: 'Run', keys: 'S', icon: 'check', hint: 'Sign off', when: () => summary.kind === 'needs-you', run: () => void signOff() },
-    { id: 'run.rerun-stage', title: 'Re-run the selected stage in Details', group: 'Run', keys: 'R', icon: 'rerun', when: () => detailsOpen && !!selected, run: () => void rerun() },
+    { id: 'run.sign-off', title: 'Sign off when the run needs you', group: 'Run', keys: 'S', icon: 'check', hint: 'Sign off', when: () => summary.kind === 'needs-you' && !readOnly, run: () => void signOff() },
+    { id: 'run.rerun-stage', title: 'Re-run the selected stage in Details', group: 'Run', keys: 'R', icon: 'rerun', when: () => detailsOpen && !!selected && !readOnly, run: () => void rerun() },
   ]));
 
   function togglePreview() {
@@ -103,13 +103,13 @@
   <div class="run-view">
     <div class="top">
     <StatusStrip
-      {master} changed={s.status?.qa_inputs_changed === true} onretry={() => startRun()}
+      {master} {readOnly} changed={s.status?.qa_inputs_changed === true} onretry={() => startRun()}
       {summary} run={r} lastSecs={s.lastSecs} {detailsOpen} {busy}
       allSigned={!!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed')}
       ontoggle={() => (detailsOpen = !detailsOpen)} onremedy={remedy} onsign={signOff}
       onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={() => startRun({ from: summary.stoppedStage ?? undefined })}
     />
-    {#if detailsOpen}<Details {s} run={r} bind:selected onclose={() => (detailsOpen = false)} onrerun={rerun} />{/if}
+    {#if detailsOpen}<Details {s} run={r} bind:selected {readOnly} onclose={() => (detailsOpen = false)} onrerun={rerun} />{/if}
     </div>
     <div class="preview"><LiveFrame {s} pinned={following ? null : pinned} pinnedStage={scrubStage} /></div>
     <LiveScrub frames={kept} stage={scrubStage ?? 'run'} duration={s.duration} peaks={s.peaks} decisions={s.agent.decisions} bind:following bind:pinned />
