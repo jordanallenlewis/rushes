@@ -42,6 +42,7 @@
           "needs_a_look": {"type": "boolean"},
           "needs_a_look_reasons": {"type": "array", "items": {"type": "string"}},
           "frame_scores": {"type": "object"},
+          "judged_best": {"description": "Whether the pairwise judge (rushes.thumb-judge/1) chose this candidate.", "type": "boolean"},
           "staged": {
             "description": "A staged-scene candidate: its concept, each generated scene (provider, model, seed, prompt) and the side the presenter stands on.",
             "type": "object",
@@ -92,6 +93,21 @@
       }
     },
     "lane": {"type": "string"},
+    "judge": {
+      "description": "Pairwise judge (rushes.thumb-judge/1): the rules' and any model's verdict per pair, the best candidate's index and why it needs a look.",
+      "type": "object",
+      "required": ["schema", "criteria", "method", "pairs", "flags", "best"],
+      "properties": {
+        "schema": {"const": "rushes.thumb-judge/1"},
+        "criteria": {"type": "array", "items": {"type": "string"}},
+        "method": {"type": "string"},
+        "pairs": {"type": "array", "items": {"type": "object"}},
+        "flags": {"type": "array", "items": {"type": "string"}},
+        "best": {"type": ["integer", "null"], "minimum": 0},
+        "seconds": {"type": "number", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
     "staged": {
       "description": "Whether staged scenes made the candidates, and why or why not (else the frame-and-plate recipe).",
       "type": "object",

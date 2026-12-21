@@ -584,6 +584,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `creative` | object |  | Small, strictly validated thumbnail creative brief proposed before deterministic assembly. |
+| `judge` | object |  | Pairwise judge (rushes.thumbs.judge): the candidates meet two at a time on the reference bar (expression, light, type legibility, focal subject); the rules decide with no model, a model verdict is validated advice. out/thumbnails.json judge records every pair and the best candidate. |
 | `score` | object |  | Feed-size scorer limits (rushes.thumbs.score): every candidate is measured at 168 px and 320 px wide and each measurement is a gate in out/thumbnails.json (readable_at_168, readable_at_320, subject_contrast, face_share, saliency_on_focus, headline_words). |
 | `count` | integer | 0..12 | Number of thumbnail candidates. |
 | `style` | string | `face`, `band`, `poster`, `auto` | Thumbnail style: face is the face-led design (the presenter cut out over a plate with a headline); band is the headline band (one full-bleed real frame, one solid band, one line of condensed type with up to two accent words), for commentary, news, reviews, tips lists and series; poster is one full-bleed real frame with one to three big words straight on the picture (thumbnails.poster: a bold, outline or thin look, its own font, a close-up crop, a step number), for footage that carries the video; auto takes band when no presenter frame passes the face gates, else face. |

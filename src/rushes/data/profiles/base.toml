@@ -514,6 +514,11 @@ provider = "auto"
 send_frames = false
 timeout_s = 300.0
 
+[thumbnails.judge]           # pairwise judge: rules always, a local-first model's verdict as validated advice
+provider = "auto"
+send_frames = false
+timeout_s = 120.0
+
 [thumbnails.score]
 ocr = "auto"
 min_text_px_168 = 7.0

@@ -203,6 +203,26 @@ calibrated on the reference set in `docs/assets/thumbs-target/` (three hand-buil
 for the CC0 sample take); a test fails when a deliberately weak candidate scores as high as any reference, and
 `python scripts/thumb_rank.py out/thumbnails.json` places a run's candidates among the references.
 
+### Pairwise judge
+
+After ranking, the candidates meet two at a time (`rushes.thumbs.judge`, `rushes.thumb-judge/1`) on the reference
+bar's four criteria: `expression` (smile and open eyes from the picker's landmark scores), `light` (the rendered
+picture's contrast and level, less any clipped skin), `type` (glyph height, contrast and OCR read-back at 168 px) and
+`focal` (saliency on the designed elements and the face's share of the frame). Each is 0 to 1. A criterion goes to the
+candidate ahead by more than 0.05, and the pair to the one with more criteria; a tie on criteria goes to the higher
+feed-size total and is flagged as too close to call. King of the hill: the current best meets the next candidate, so
+`n` candidates need `n - 1` comparisons.
+
+With `thumbnails.judge.provider = "auto"`, each pair is also put to the model tiers (a detected local server first,
+then a configured hosted one) as text: the two headlines, whether each passes its gates, and the measurements. The
+reply must match a strict schema (`winner`, one verdict per criterion, a short `reason`). Code refuses a verdict for a
+candidate that fails its gates over one that passes; a refused or missing reply leaves the rules' verdict. No picture
+goes to any model unless `thumbnails.judge.send_frames = true`, and then the disclosure check still applies.
+
+`out/thumbnails.json` `judge` records every pair (the rules' verdict and measurements, any model verdict, the
+attempts), the `method` that decided, the `best` index and `flags`. Each item's `judged_best` marks the choice. When
+the judged best fails its gates or a pair was too close, the flags are added to its `needs_a_look_reasons`.
+
 The compositor's hard gates are clipped skin, clipped text, horizontal or vertical source-frame edges, and bottom contact. Any hard-gate failure, creative fallback, missing
 face/matte, or unavailable requested panel/plate makes `needs_a_look` true with readable reasons.
 
@@ -226,6 +246,9 @@ face/matte, or unavailable requested panel/plate makes `needs_a_look` true with 
 | `thumbnails.creative.provider` | `auto` | `auto`, `none`, or `cli:codex`. |
 | `thumbnails.creative.send_frames` | `false` | Explicit opt-in for model frame input; text-only by default. |
 | `thumbnails.creative.timeout_s` | `300` | Creative attempt timeout. |
+| `thumbnails.judge.provider` | `auto` | `auto` adds a local-first model verdict to each pair; `none` uses the rules only. |
+| `thumbnails.judge.send_frames` | `false` | Explicit opt-in for the judge's model to see the two candidates. |
+| `thumbnails.judge.timeout_s` | `120` | Seconds shared by all judge model calls. |
 | `thumbnails.score.min_text_px_168`, `min_text_px_320` | `7`, `12` | Smallest headline glyph height in feed-tile pixels. |
 | `thumbnails.score.min_text_contrast` | `3` | WCAG contrast between the glyphs and what is right around them. |
 | `thumbnails.score.ocr` | `auto` | `auto` reads the headline back with Tesseract when installed; `off` skips it. |

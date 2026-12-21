@@ -39,6 +39,7 @@ from ..thumbs.concept import scene_prompt, word_key, write_concepts
 from ..thumbs.context import broll_frames
 from ..thumbs.creative import CreativeRequest, CreativeResult, plain_creative, transcript_headline, write_creative
 from ..thumbs.cutout import cached_cutout, detect_faces
+from ..thumbs.judge import judge as judge_candidates
 from ..thumbs.pick import (
     EXPRESSION_DISTANCE,
     LIMITS,
@@ -1185,9 +1186,21 @@ def _readable_first(cards: list[dict]) -> None:
             break
 
 
+def _judged(cards: list[dict], cfg: dict) -> dict:
+    """The pairwise judge's verdict (#117): mark the judged best card and flag it when it needs a look."""
+    verdict = judge_candidates(cards, cfg)
+    for index, card in enumerate(cards):
+        card["judged_best"] = index == verdict["best"]
+    if verdict["best"] is not None and verdict["flags"]:
+        best = cards[verdict["best"]]
+        best["needs_a_look"] = True
+        best["needs_a_look_reasons"] = list(dict.fromkeys([*best.get("needs_a_look_reasons", []), *verdict["flags"]]))
+    return verdict
+
+
 @stage(
     "thumbnails",
-    version=12,
+    version=13,
     reads=[
         "thumbnails",
         "scan.secrets",
@@ -1359,7 +1372,10 @@ def thumbnails(ctx: Ctx) -> None:
         }
         if faceless and manual is None:
             _readable_first(cards)
-        write_artifact(ctx.o("thumbnails.json"), "thumbnails", {"items": cards, "lane": "cpu", "timings": timings})
+        verdict = _judged(cards, ctx.profile.tree())
+        write_artifact(
+            ctx.o("thumbnails.json"), "thumbnails", {"items": cards, "lane": "cpu", "timings": timings, "judge": verdict}
+        )
         return
     candidates = [
         *still_candidates,
@@ -1727,11 +1743,19 @@ def thumbnails(ctx: Ctx) -> None:
         _readable_first(cards)
     for card, position in zip(cards, rank([card["score"] for card in cards]), strict=True):
         card["score"]["rank"] = position
+    verdict = _judged(cards, cfg)
     lane = ("gpu (scene)" if staged_cards else "cpu") + (" + remote GPU (cut-out)" if remote_cutout else "")
     render_seconds = time.monotonic() - staged_started - score_seconds
     timings = {"pick": pick_seconds, "score": score_seconds, "cutout": cutout_seconds, "render": render_seconds}
     write_artifact(
         ctx.o("thumbnails.json"),
         "thumbnails",
-        {"items": cards, "lane": lane, "timings": timings, "subject_stills": still_records, "staged": staged_record},
+        {
+            "items": cards,
+            "lane": lane,
+            "timings": timings,
+            "subject_stills": still_records,
+            "staged": staged_record,
+            "judge": verdict,
+        },
     )

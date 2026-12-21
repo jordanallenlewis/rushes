@@ -2056,6 +2056,33 @@ SPEC: dict[str, dict[str, tuple]] = {
                 },
             },
         ),
+        "judge": (
+            D,
+            "Pairwise judge (rushes.thumbs.judge): the candidates meet two at a time on the reference bar "
+            "(expression, light, type legibility, focal subject); the rules decide with no model, a model verdict is "
+            "validated advice. out/thumbnails.json judge records every pair and the best candidate.",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "provider": {
+                        "type": S,
+                        "enum": ["auto", "none"],
+                        "description": "auto asks the local-first text tiers (llm.provider: a detected local server "
+                        "first, then a configured hosted one) for each pair; none uses the rules only.",
+                    },
+                    "send_frames": {
+                        "type": B,
+                        "description": "Let the judge's model see the two rendered candidates (320 px). Off by default: "
+                        "no picture leaves the machine, and when on, the disclosure check still applies.",
+                    },
+                    "timeout_s": {
+                        "type": F,
+                        "minimum": 1,
+                        "description": "Seconds shared by all the judge's model calls before the rules decide alone.",
+                    },
+                },
+            },
+        ),
         "score": (
             D,
             "Feed-size scorer limits (rushes.thumbs.score): every candidate is measured at 168 px and 320 px wide and "
