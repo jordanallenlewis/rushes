@@ -99,7 +99,7 @@ no spaces) of the entry's `key`. Graphics and overlays carry their kind, normali
 | `caption:` | the take-time start of the source word the cue starts on |
 | `graphic:<kind>:` | kind, and the take-time start of the word it is tied to (a sentence's first word, a spoken link's word), then for a card from `edits.json` its ordinal among the cards at that sentence; or `end` |
 | `overlay:<kind>:` | owner, kind, and the rush and take-time start |
-| `move:` | the move's kind (`push-in`, `punch-in`, `ken-burns`), rush and the take-time start of its first frame; listed under `moves` only when the moves stage placed any (`work/moves.json`, the same ids); feedback `reject` vetoes the move |
+| `move:` | the move's kind (`push-in`, `punch-in`, `ken-burns`, `screen-reframe`), rush and the take-time start of its first frame; listed under `moves` only when the moves stage placed any (`work/moves.json`, the same ids); feedback `reject` vetoes the move |
 | `music:` | `["music", <section>]` (intro, body, outro); feedback `reject` sets `sound.music = "none"` for the whole video |
 | `intro:` | the clean take-time sentence boundary after the hook; feedback `reject` sets `intro.place = "start"` |
 | `cold_open:` | `["main", <start ms>, <end ms>]` of the copied line in take time; feedback `reject` turns the cold open off, `change` with `sid` opens on another sentence. Its copied pieces carry `cold_open: true` in `cuts`, and their `cut:` key ends in `"cold_open"` so it never equals the body piece's |

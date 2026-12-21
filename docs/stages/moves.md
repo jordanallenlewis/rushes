@@ -28,7 +28,9 @@ is placed on something the speaker says, and its reason says what, in the speake
 | **Ken Burns** | a confirmed screen piece of at least 6 s with a salient sentence in it: the push starts 1 s before the sentence (or before its part in this piece) and ends on the piece's last frame | `ken-burns on the screen during a turn in the argument: 'But it turns out that...'` |
 
 Every move records its moment (`moment`: sentence id, score, salience reason, cues, text, delivery cues) in
-`work/moves.json`.
+`work/moves.json`. An empty plan always says why (#452): on a take with face pieces and no camera move, and no planning
+warning already explaining it, `warnings` gets one line, `no camera moves: N candidate(s) refused (...)` with the
+refusals' reasons (each is in the agent-mind decisions), or `no camera moves: none was tried (...)`.
 
 ### Flow: the camera is rarely still (`moves.flow`, on by default)
 
@@ -67,6 +69,26 @@ one. The framing change still covers the jump; the dissolve (`dissolves[]` with 
 frames, id `cover:<hash>`) only softens it, so rejecting it in review leaves the cut covered. Two punch-ins are never
 neighbours. qa's `moves_cut_step` measures the instant scale step at every cut and fails above 7% (below).
 
+### Region punch-ins (`moves.style = "energetic"`, #412)
+
+Commentary over game capture needs zooms driven by what happens in the picture, not by what is said. With
+`energetic`, a piece of the main rush with no face and no screen (a camera picture: a game capture) gets a **region
+punch-in** (kind `region-punch-in`) onto the box where something happens. The target is deterministic: the piece is
+sampled 4 times a second in small gray frames, and a run of frames whose change is local (0.2% to 20% of the picture
+moves by more than 24 luma levels; more is a pan, a cut or a fade) is one event, its box the union of the largest
+moved area. The punch is a quick eased zoom in over 0.4 s that lands as the event starts, a hold while it lasts (at
+least 1 s, plus 0.5 s) and the same zoom back out, all inside the piece, so every cut stays wide. The scale fits the
+box with a 30% margin around it, up to 1.5x, and keeps at least 720 source lines (a 1080p source reaches 1.5x, a
+720p one gets none); the crop is clamped inside the picture, so a box at the edge is in view without the crop ever
+passing the source edge. It counts in `max_per_min` and `min_gap_s` like any move, ranks with the moments (score 0.6
+to 0.9 with the event's strength), its reason names the event (`region punch-in 1.50x on the on-screen action at
+3.00 s; holds 2.0 s`) and a review veto removes it (a framing does not apply: it keeps its path). Its path is
+sampled per frame (`path`) with its box (`box`). `moves_smooth` checks the zoom in, the hold and the zoom out each
+on their own, at most 8% of scale per frame; qa's `moves_region_resolution` (present only with a region punch-in)
+fails one that leaves fewer than 720 source lines, or an artifact without `source_size`. `subtle` plans none and its
+`moves.json` is unchanged. Not yet: the reaction punch-in onto the camera picture, the gameplay moments file
+(#411) and OCR changes as targets.
+
 ### Screen reframing (hands-off default)
 
 `screen.reframe = "auto"` is independent of decorative camera moves and remains active with `moves.style = "off"`.
@@ -102,10 +124,30 @@ The main source file is a stage input, so a changed screen recording invalidates
   gate and tightens only as far as needed inside its first region. There are at most five extra region
   evaluations and no extra OCR pass. The absolute zoom is capped by `screen.max_zoom` (2.5x by default) and scaled
   down for sources below 4K; if the cap cannot reach the target, the best framing is kept and `work/screen.json`
-  records a warning instead of failing moves.
+  records a warning instead of failing moves. On a high-DPI source (at least 3840x2160) the cap is at least
+  headroom x `screen.max_upscale` (1.3 by default, #485): a 4K screen on a 1080p master may zoom to 2.6x, a small
+  upscale that reads better than a sparse view of a small panel. `1.0` keeps the `screen.max_zoom` cap; sources
+  below 4K never get it. `work/screen.json` `zoom_cap` records the cap used.
 - Identical consecutive samples collapse to one held framing. A different target produces a short eased pan only
   when its score is clearly better than the held crop rescored on that same current frame; a large page change takes
   the new target directly. The minimum interval remains about four seconds, and the camera never continuously wanders.
+- No view of empty canvas (#468). A crop whose region has under 2% non-flat pixels (a pixel is flat when its 3x3
+  neighbourhood spans 6 luma levels or less) is refused at planning time: the sample shows the chrome-free content
+  rect instead, or the whole frame when that is blank too, and `work/screen.json` `rejected` records the refused view
+  with its fill and reason. A held view whose area goes blank on a later sample gives way to the new target whatever
+  the scores say.
+- What a view contains (#484). Every sample records `fill` (the share of the view holding content) and `cut_text`
+  (the share of its four edges that run through content) in `work/screen.json` `samples`, and each hold carries its
+  `fill` in `work/moves.json`. Before that, a view whose edge cuts through a line of text moves (same zoom, at most 8%
+  of its size, inside the content rect when it was inside it) to the nearest position where its edges lie in empty
+  gutters; a view already clean is kept exactly. qa notices a hold of 8 s or more on a view under 5% fill
+  (`info.moves.sparse_screen_holds`): `moves: sparse screen view at 12.40 s: held 9.0 s with 3% of it holding content`.
+- Review decisions apply to screen reframes too (#469). Each hold and pan is a `move:` id of kind `screen-reframe` in
+  the review pack; an edits.json `moves` veto (`rushes feedback apply` of a reject) leaves the view that move shows
+  out (the source shows as recorded; a pan into it or out of it still eases), and a framing (`centre`, `scale`) gives
+  that view the reviewer's crop, the scale kept within the screen zoom cap and the crop inside the picture. Both are
+  applied to the planned views before the holds and pans are built, so the other moves keep their ids; a vetoed view
+  is listed in `work/screen.json` `rejected` and as a decision.
 
 These absolute `screen-reframe` holds and pans replace the older decorative Ken Burns/cut-cover transform on the same
 screen piece. They live in `work/moves.json`, so render still has one authoritative transform path and applies one
@@ -272,12 +314,14 @@ why.
   1080p (`MATCH_PX`: the largest move of any of the four box edges, measured within 0.25 s of the join), which would
   show two faces for a few frames. Every planned soft or morph dissolve records that measure as `pose_px`; the
   planner makes no dissolve where it cannot measure it: each side of the join is looked up in the face track of its own
-  rush, and a side whose rush has no track (today only the main rush has one) or no face sample within 0.5 s of the join (`JOIN_REACH_S`; no distant sample stands in) is unmeasured: the cut stays clean and `considered` says why. The gate fails a dissolve above 8 px
+  rush, and a side whose rush has no track (today only the main rush has one) or no face sample within 0.25 s of the join (`JOIN_REACH_S`, the same window: a matching box from further away is no measurement of the frames a dissolve mixes, #440; the `analyze.fps` default of 5 samples per second puts one there on each side, a lower rate leaves some joins unmeasured) is unmeasured: the cut stays clean and `considered` says why. The gate fails a dissolve above 8 px
   (`info.moves.mixed_pose_dissolves`) and one with no `pose_px` (`unmeasured_pose_dissolves`).
 - **No accidental steps, morph cuts** (`moves.min_cut_step`, default 0.12, #195). An instant scale change at a face cut
   smaller than this (the 4-6% hard punches, a push-in's reset to wide at the cut) reads as an accident, not a new
   shot, so the planner makes none: a held punch-in or static cut cover that would make one is left out (its decision
-  says why), a move that starts on the cut starts from the framing before it and eases on (a slow push-in or
+  says why). A hard punch-in steps at most 6%, so above that value none is planned at all and the piece stays free for
+  a push-in or the flow (a punch-in dropped only after selection had already taken its piece and its per-minute slot,
+  so `energetic`, which finds more of them, could end with no move at all: #452). A move that starts on the cut starts from the framing before it and eases on (a slow push-in or
   pull-out), and a still piece after it gets a slow pull-out back over at least 1.5 s. Slow push-ins and the flow
   stay the way framing varies. A same-angle cut where the face still visibly jumps (`SEE_PX`, or a retake / filler /
   false start was cut there) and nothing covers it (no B-roll or card, no dissolve, a chapter start or a clean cut

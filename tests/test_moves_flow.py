@@ -318,7 +318,22 @@ ROWS = [
     ("samples only before each join, none after", None, lambda f: {"main": [x for x in f if x["t"] % 3 >= 2.0]}, False),
     ("other rush track given, main only on one side", ["main", "other", "other", "main", "main"],
      lambda f: {"main": f, "other": []}, False),
+    # #440: before each join only a sample 0.4 s away, outside the 0.25 s window where the dissolve mixes frames
+    ("the only sample before a join is 0.4 s away", None,
+     lambda f: {"main": [x for x in f if not 3.6 + 1e-6 < x["t"] % 4 < 4.0]}, False),
 ]  # fmt: skip
+
+
+def test_a_join_is_measured_only_within_the_dissolve_window():
+    """#440: the pose is measured within SOFT_EDGE_S (0.25 s) of the cut, as documented; a stale matching box 0.4 s
+    before the join is no measurement of the frames a dissolve mixes."""
+    pieces = make_pieces([3.0, 3.0])
+    a0, b0 = pieces[0]["src1"], pieces[1]["src0"]
+    stale = [{"t": a0 - 0.4, "box": list(SMALL), "frontal": True}, {"t": b0, "box": list(SMALL), "frontal": True}]
+    assert M._join_gap(pieces, {"main": stale}, 1) is None
+    near = [{"t": a0 - 0.2, "box": list(SMALL), "frontal": True}, {"t": b0, "box": list(SMALL), "frontal": True}]
+    assert M._join_gap(pieces, {"main": near}, 1) == pytest.approx(0.0, abs=1e-9)
+    assert M.JOIN_REACH_S == M.SOFT_EDGE_S == 0.25
 
 
 @pytest.mark.parametrize(("name", "rushes", "tracks", "measured"), ROWS, ids=[r[0] for r in ROWS])

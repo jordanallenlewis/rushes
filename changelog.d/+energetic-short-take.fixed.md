@@ -1,0 +1,1 @@
+`moves.style = "energetic"` no longer plans no camera moves on a short take where `subtle` plans several: a hard punch-in too small for `moves.min_cut_step` is no longer planned (it used to be dropped only after it had taken its piece and its per-minute slot from the push-ins and the flow). An empty plan now always says why in the `moves.json` warnings.

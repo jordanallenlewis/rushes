@@ -1,0 +1,1 @@
+New `screen.max_upscale` (default 1.3): on high-DPI screen sources (at least 3840x2160) the screen zoom may go a little past the `screen.max_zoom` cap, up to that upscale past the source resolution, so a small panel fills more of the frame. Lower sources are unchanged; `work/screen.json` records the `zoom_cap` used.

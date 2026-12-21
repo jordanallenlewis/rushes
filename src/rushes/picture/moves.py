@@ -53,7 +53,7 @@ import math
 import re
 from dataclasses import dataclass, field
 
-from ..render.camera import Seg, clamp_centre, move_segments, sample, transform_at, zoom_box
+from ..render.camera import Seg, clamp_centre, ease, move_segments, sample, transform_at, zoom_box
 from .prosody import LIFT_WEIGHT, SAL_FLOOR
 
 MIN_STEP = 0.04  # the smallest scale change that reads as a new framing at a jump cut
@@ -64,8 +64,8 @@ STATIC_PX = 30.0  # from this much a jump gets a static reframe when possible
 MATCH_PX = 8.0  # maximum displacement of any face box edge at 1080p for a dissolve
 DISSOLVE_FRAMES = 2  # the two frames around the cut are mixed (a morph cut): no frame is added or lost
 EDGE_S = 1.0  # the face is compared over this long before and after the cut
-JOIN_REACH_S = 0.5  # a join is measured only from face samples this close to it (no distant sample stands in for one)
 SOFT_EDGE_S = 0.25  # a soft cut's dissolve mixes the frames at the join, so its poses are compared this close to the cut
+JOIN_REACH_S = SOFT_EDGE_S  # a join is measured only from face samples this close to it (#440: no stale sample counts)
 OPEN_S = 2.5  # a cut-in lands on a salient sentence that starts within this many seconds of the piece start
 PUSH_LEAD_S = 1.0  # a push-in starts at least this long before the salient sentence it builds toward
 STRONG = 0.75  # a moment at least this strong takes the larger punch-in scale
@@ -103,6 +103,19 @@ DRIFT = 0.25  # a drift pans this share of the crop's free room (1 - 1/scale), h
 EDGE = 2e-6  # flow centres keep this far inside the crop bounds (moves.json rounds to 6 decimals)
 DRIFT_MIN = 0.004  # a drift the face leaves less room for than this (8 px at 1080p) is a pull-out instead
 FLOW_KINDS = ("push-in", "pull-out", "drift")
+# region punch-in (#412, moves.style "energetic"): a quick eased zoom onto the box where something happens on screen
+REGION = "region-punch-in"
+REGION_EASE_S = 0.4  # the eased zoom in, and back out
+REGION_HOLD_S = 1.0  # it holds at least this long, and until the event ends (plus REGION_TAIL_S)
+REGION_TAIL_S = 0.5
+REGION_MIN = 1.15  # a smaller zoom does not read as a punch-in onto the box: none
+REGION_MARGIN = 1.3  # the box spans at most 1 / REGION_MARGIN of the crop on each axis
+REGION_MAX_RATE = 0.08  # the quick zoom changes the scale at most this per frame (its own cap, not MAX_RATE)
+REGION_SCORE = 0.6  # an event's score at strength 0; up to 0.9 at strength 1 (it ranks with the moments)
+MIN_CROP_LINES = 720  # qa ``moves_region_resolution``: a region punch keeps at least this many source lines
+# a screen-reframe hold this long whose view holds content on under this share (``fill``) gets a qa notice (#484)
+SPARSE_FILL = 0.05
+SPARSE_HOLD_S = 8.0
 
 
 @dataclass(frozen=True)
@@ -117,6 +130,7 @@ class Style:
     max_upscale: float  # effective upscale allowed past the headroom
     cover: float = 1.06  # the static reframe of a cut cover (alternates with 1.00): a hard punch, at most 1 + HARD_MAX
     idle_s: float = 8.0  # flow: the longest a face piece stays still, and the planned length of one flow move
+    region: float = 1.0  # region punch-in (#412): the largest scale on an on-screen event box; 1.0 = none
 
 
 STYLES: dict[str, Style] = {
@@ -141,6 +155,7 @@ STYLES: dict[str, Style] = {
         min_salience=0.4,
         max_upscale=1.15,
         idle_s=6.0,
+        region=1.5,
     ),
 }
 
@@ -176,6 +191,11 @@ class Plan:
             "cuts": self.cuts,
             "dissolves": self.dissolves,
             "warnings": self.warnings,
+            **(
+                {"source_size": list(c["source_size"])}
+                if c.get("source_size") and any(m["kind"] == REGION for m in self.moves)
+                else {}
+            ),
         }
 
 
@@ -298,6 +318,10 @@ def plan(
     punch_ok = lo_p >= 1.0 + MIN_STEP - 1e-9
     if not punch_ok:
         out.warnings.append(f"no headroom for punch-ins (scale cap {cap:.3f})")
+    # A hard punch steps at most HARD_MAX at its cuts; under moves.min_cut_step ``_no_small_steps`` would drop it after
+    # selection, when it had already taken its piece and a budget slot from the push-ins and the flow (#452).
+    min_step = float(cfg.get("min_cut_step") or 0.0)
+    small_punch = punch_ok and min_step > HARD_MAX + 1e-9
 
     # edits.json moves: review rejects (hide) and framings (a crop centre and / or scale a reviewer set in the studio)
     vetoes = [(str(v["kind"]), float(v["t"])) for v in cfg.get("vetoes") or [] if v.get("hide")]
@@ -364,6 +388,11 @@ def plan(
                 jump = _face_jump(info[k - 1]["edge1"], i["edge0"])
                 if mo and flow and jump < SEE_PX and not i["after"]:  # a hard punch only covers a jump cut
                     out.considered.append(_skip(p, "punch-in", f"no visible jump to cover ({jump:.0f} px): the flow carries it"))
+                elif mo and small_punch:
+                    out.considered.append(
+                        _skip(p, "punch-in", f"a hard punch steps at most {HARD_MAX:.0%}, under moves.min_cut_step "
+                              f"({min_step:g}): the piece is left to a push-in or the flow")
+                    )  # fmt: skip
                 elif mo:
                     cands.append({"kind": "punch-in", "k": k, "score": mo["score"], "mo": mo, "t": i["o0"]})
             mo = inside(i)
@@ -379,6 +408,16 @@ def plan(
                 else:
                     cands.append({"kind": "push-in", "k": k, "score": mo["score"], "mo": mo, "t": i["o1"] - length,
                                   "length": length})  # fmt: skip
+        elif i["kind"] == "camera" and S.region > 1.0 + 1e-9:  # a picture with no face and no screen: game capture
+            ev = max(
+                (e for e in cfg.get("region_events") or [] if i["a"] - 1e-6 <= float(e["t0"]) < i["b"]),
+                key=lambda e: (float(e.get("strength", 0.0)), -float(e["t0"])),
+                default=None,
+            )
+            if ev is not None:
+                score = round(REGION_SCORE + 0.3 * min(1.0, max(0.0, float(ev.get("strength", 0.0)))), 3)
+                t_ev = i["o0"] + max(0.0, float(ev["t0"]) - i["a"]) - REGION_EASE_S
+                cands.append({"kind": REGION, "k": k, "score": score, "mo": None, "ev": ev, "t": max(i["o0"], t_ev)})
         elif i["kind"] == "screen":
             mo = over(i)
             if mo and dur >= S.push_dur[0]:  # the push starts just before the sentence (or its part in this piece)
@@ -412,7 +451,7 @@ def plan(
         elif not all(sum(a <= b < a + WINDOW_S for b in trial) <= per_min for a in trial):
             why = f"over moves.max_per_min ({per_min:g} per minute)"
         if why:
-            if c["mo"] is not None:
+            if c["mo"] is not None or c.get("ev") is not None:
                 out.considered.append(_skip(pieces[k], kd, why))
             continue
         taken = trial
@@ -456,6 +495,10 @@ def plan(
             c0, c1 = _centre(i["box"], 1.0), _centre(i["box"], s1)
             why = _say("push-in", mo, W, (f1 - f0) / fps, s1)
             m = _move("push-in", k, p, f0, f1, 1.0, s1, c0, c1, "ease-in-out", why, c["score"], head)
+        elif c["kind"] == REGION:
+            m = _region_move(out, k, p, i, c, fps, S, head, cfg)
+            if m is None:
+                continue
         else:
             f0 = max(int(p["f0"]), f1 - round(c["length"] * fps))
             # no OCR line heights known: lossless only (a 4K or 1440p screen still moves; an equal-size one does not)
@@ -502,7 +545,7 @@ def plan(
     moves = visible
     for m in moves:
         fr = next((v for v in framings if v["kind"] == m["kind"] and abs(float(v["t"]) - m["src0"]) < VETO_TOL), None)
-        if fr is not None and m["kind"] not in COVER_KINDS and not m.get("flow"):  # covers and flow keep their path
+        if fr is not None and m["kind"] not in (*COVER_KINDS, REGION) and not m.get("flow"):  # these keep their path
             reframe(m, fr, cap, head)
         m["rev"] = rev_of([m["scale0"], m["scale1"], m["ease"], m["f1"] - m["f0"], m["centre"], m.get("path")])
     assign_ids([m for m in moves if m["kind"] not in COVER_KINDS], lambda m: "move")
@@ -521,8 +564,7 @@ def plan(
         if m["kind"] in ("punch-in", "cut-cover"):  # the vetoed piece shows wide, and so does the next: no cut reframes
             vetoed_punch.add(m["piece"])
     moves = kept
-    min_step = float(cfg.get("min_cut_step") or 0.0)  # moves.min_cut_step: 0 keeps the small hard punches
-    if min_step > 0:
+    if min_step > 0:  # moves.min_cut_step: 0 keeps the small hard punches
         moves = _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of, ms, min_step)
     opaque_cut = lambda f: hidden_cut(opaque, f)  # noqa: E731
     # Check the final camera path, including review edits. Cards show the unscaled source.
@@ -638,6 +680,9 @@ def plan(
             else ["longest still stretch (moves.idle_s)", "per-minute cap and minimum gap", "headroom cap",
                   "scale step at the cuts (at most 0.06)", "the face stays in the crop"]
             if m.get("flow")
+            else ["an on-screen event (motion box)", "the box fits the crop", "at least 720 source lines after the zoom",
+                  "per-minute cap and minimum gap"]
+            if m["kind"] == REGION
             else ["what is said (salience)", "how it is said (pause, loudness, pitch)", "per-minute cap and minimum gap",
                   "headroom / legibility cap"]
         )  # fmt: skip
@@ -683,7 +728,75 @@ def plan(
         )
     out.moves = moves
     out.dissolves = dissolves
+    _say_why_empty(out, info, moves, S, thr, flow)
     return out
+
+
+def _say_why_empty(out: Plan, info: list[dict], moves: list[dict], S: Style, thr: float, flow: bool) -> None:
+    """An empty plan always says why (#452): with face pieces, no camera move and no planning warning already
+    explaining it, one warning sums up the refused candidates (their reasons are in ``considered``) or, when none was
+    tried, what every piece lacked."""
+    if out.style == "off" or out.warnings or any(m["kind"] not in COVER_KINDS for m in moves):
+        return
+    if not any(i["kind"] == "face" for i in info):
+        return
+    quiet = ("dissolve", *COVER_KINDS, "jump cut")
+    refused = [c for c in out.considered if c.get("chosen") is None and not c["subject"].startswith(quiet)]
+    if refused:
+        why = sorted({str(c["reason"]).split(": ", 1)[-1] for c in refused})
+        out.warnings.append(f"no camera moves: {len(refused)} candidate(s) refused ({'; '.join(why[:3])})")
+    else:
+        out.warnings.append(
+            f"no camera moves: none was tried (no sentence reaches moves.min_salience {thr:g} where a move fits, no face "
+            f"piece of {S.push_dur[0]:g} s for a push-in" + (")" if flow else ", and moves.flow is off)")
+        )
+
+
+def _region_move(out: Plan, k: int, p: dict, i: dict, c: dict, fps: float, S: Style, head: float, cfg: dict) -> dict | None:
+    """A region punch-in (#412) on the event box ``c["ev"]`` (``t0``/``t1`` Take time, ``box`` source-normalised): a
+    quick eased zoom in (``REGION_EASE_S``) that lands as the event starts, a hold while it lasts (at least
+    ``REGION_HOLD_S``) and the same zoom back out, all inside the piece (the cuts stay wide). The scale fits the box
+    with ``REGION_MARGIN`` around it, up to ``S.region``, and keeps ``MIN_CROP_LINES`` source lines; the crop is clamped
+    inside the picture. The path is sampled per frame (``path``). None, with the reason in ``considered``, when it does
+    not fit."""
+    ev = c["ev"]
+    x, y, w, h = (float(v) for v in ev["box"])
+    src = cfg.get("source_size") or [0, 0]
+    lines = float(src[1]) if len(src) > 1 else 0.0
+    fit = 1.0 / (REGION_MARGIN * max(w, h, 1e-6))
+    res = lines / MIN_CROP_LINES if lines else 0.0
+    s = min(S.region, fit, res)
+    if s < REGION_MIN - 1e-9:
+        why = (
+            "the source size is unknown, so its resolution after the zoom is too" if not lines
+            else f"a {s:.2f}x zoom does not read as a punch-in (the box needs {fit:.2f}x, the {int(lines)}-line source "
+            f"allows {res:.2f}x)"
+        )  # fmt: skip
+        out.considered.append(_skip(p, REGION, why))
+        return None
+    f0p, f1p = int(p["f0"]), int(p["f1"])
+    e = max(EASE_FRAMES, round(REGION_EASE_S * fps))
+    at = f0p + round((max(float(ev["t0"]), i["a"]) - i["a"]) * fps)  # the event's first frame
+    end = f0p + round((min(float(ev["t1"]), i["b"]) - i["a"] + REGION_TAIL_S) * fps)
+    a = max(f0p, at - e)
+    hold_end = min(f1p - e, max(end, a + e + round(REGION_HOLD_S * fps)))
+    if hold_end - a < e + round(REGION_HOLD_S * fps):
+        out.considered.append(_skip(p, REGION, "the piece is too short to zoom in, hold and zoom back out inside it"))
+        return None
+    b = hold_end + e
+    ctr = clamp_centre((x + w / 2, y + h / 2), s)
+    path = []
+    for f in range(a, b):
+        u = ease("ease-in-out", (f - a) / (e - 1)) if f < a + e else 1.0 if f < hold_end else 1.0 - ease("ease-in-out", (f - hold_end) / (e - 1))  # fmt: skip
+        path.append([f, _round(1.0 + (s - 1.0) * u), _round(ctr[0]), _round(ctr[1])])
+    secs = (hold_end - a - e) / fps
+    why = (
+        f"region punch-in {s:.2f}x on {ev.get('reason') or 'the on-screen event'} at {float(ev['t0']):.2f} s; holds {secs:.1f} s"
+    )
+    m = _move(REGION, k, p, a, b, 1.0, 1.0, ctr, ctr, "linear", why, c["score"], head)
+    m["path"], m["upscale"] = path, _round(s / head)
+    m["box"] = [_round(v) for v in (x, y, w, h)]
+    return m
 
 
 def reframe(m: dict, fr: dict, cap: float, head: float) -> None:
@@ -1061,13 +1174,11 @@ def _boxes_match(a: list[float], b: list[float]) -> bool:
 
 
 def _near_box(track: list[dict], t0: float, t1: float, at: float) -> list[float] | None:
-    """The median face box of the samples of ``track`` inside ``[t0, t1)`` around the join at ``at`` (a strict window:
-    ``_face`` falls back to the nearest sample anywhere, which is no measurement of this join). Those within
-    ``SOFT_EDGE_S`` of the join count when there are any; ``None`` without a sample there, or without a face in most."""
-    inside = [s for s in track if t0 <= float(s["t"]) < t1]
-    close = [s for s in inside if abs(float(s["t"]) - at) <= SOFT_EDGE_S + 1e-9]
-    use = close or inside
-    return _face(use, t0, t1)[0] if use else None
+    """The median face box of the samples of ``track`` inside ``[t0, t1)`` and within ``SOFT_EDGE_S`` of the join at
+    ``at`` (a strict window: ``_face`` falls back to the nearest sample anywhere, and a sample further from the cut is
+    no measurement of the frames a dissolve mixes, #440); ``None`` without a sample there, or without a face in most."""
+    close = [s for s in track if t0 <= float(s["t"]) < t1 and abs(float(s["t"]) - at) <= SOFT_EDGE_S + 1e-9]
+    return _face(close, t0, t1)[0] if close else None
 
 
 def _join_gap(pieces, tracks: dict[str, list[dict]], k: int) -> float | None:  # noqa: ANN001
@@ -1626,6 +1737,13 @@ def smoothness(m: dict) -> tuple[bool, float]:
     segs = segments([m])
     f0, f1 = min(g.f0 for g in segs), max(g.f1 for g in segs)
     sc, cx, cy = sample([Seg(g.f0 - f0, g.f1 - f0, g.s0, g.s1, g.c0, g.c1, g.ease) for g in segs], f1 - f0)
+    if m.get("kind") == REGION:  # zoom in, hold, zoom out: each run on its own, under the punch's own rate cap
+        top = max(sc)
+        i0, i1 = sc.index(top), len(sc) - 1 - sc[::-1].index(top)
+        runs = [(0, i0 + 1), (i0, i1 + 1), (i1, len(sc))]
+        j = max(_jitter(v[a:b]) for v in (sc, cx, cy) for a, b in runs)
+        fast = max(_rate(sc), _rate(cx), _rate(cy)) > REGION_MAX_RATE + 1e-9
+        return all(_monotonic(v[a:b]) for v in (sc, cx, cy) for a, b in runs) and j <= JITTER_RATIO and not fast, j
     j = max(_jitter(sc), _jitter(cx), _jitter(cy))
     fast = m.get("kind") != "screen-reframe" and max(_rate(sc), _rate(cx), _rate(cy)) > MAX_RATE + 1e-9
     return all(_monotonic(v) for v in (sc, cx, cy)) and j <= JITTER_RATIO and not fast, j
@@ -1650,7 +1768,7 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
             smooth = False
     # Screen captures use screen.max_zoom and their own resolution clamp. Camera softness remains governed by
     # moves.max_upscale; mixing the caps would make an intentional 4K UI crop fail the camera gate.
-    camera_moves = [m for m in moves if m.get("kind") != "screen-reframe"]
+    camera_moves = [m for m in moves if m.get("kind") not in ("screen-reframe", REGION)]
     peak = max((max(g.s0, g.s1) for m in camera_moves for g in segments([m])), default=None)
     up = peak / head if peak is not None else 1.0  # the upscale a move adds; the fit's own is not a move's
     total = max([int(doc.get("frames") or 0), *(g.f1 for m in moves for g in segments([m]))])
@@ -1693,12 +1811,26 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
         elif px > MATCH_PX + 1e-9:
             mixed.append(int(d["f"]))
     mixed, unmeasured = sorted(mixed), sorted(unmeasured)
+    sparse = [  # #484: a long screen hold on a view that is mostly empty canvas reads as a mistake (a notice)
+        {"out": _round(m.get("out0", 0.0)), "s": round((int(m["f1"]) - int(m["f0"])) / fps_of(m), 2), "fill": float(m["fill"])}
+        for m in moves
+        if m.get("kind") == "screen-reframe" and m.get("ease") == "hold" and isinstance(m.get("fill"), int | float)
+        and float(m["fill"]) < SPARSE_FILL and (int(m["f1"]) - int(m["f0"])) / fps_of(m) >= SPARSE_HOLD_S - 1e-9
+    ]  # fmt: skip
+    region = [m for m in moves if m.get("kind") == REGION]
+    lines = float((doc.get("source_size") or [0, 0])[1])
+    coarse = [  # #412: a region punch that leaves fewer than MIN_CROP_LINES source lines (or an unknown source) is soft
+        str(m.get("id"))
+        for m in region
+        if not lines or lines / max(max(g_.s0, g_.s1) for g_ in segments([m])) < MIN_CROP_LINES - 1e-6
+    ]
     g = {
         "moves_smooth": smooth,
         "moves_softness": up <= max_up + 1e-9,
         "moves_jump_cuts": not same,
         "moves_cut_step": not jarring,
         "moves_soft_pose": not mixed and not unmeasured,
+        **({"moves_region_resolution": not coarse} if region else {}),
     }
     info = {
         "moves": {
@@ -1715,9 +1847,17 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
             "uncovered_jumps": uncovered,
             "mixed_pose_dissolves": mixed,
             "unmeasured_pose_dissolves": unmeasured,
+            "sparse_screen_holds": sparse,
+            **({"region_punches": len(region), "coarse_region_punches": coarse} if region else {}),
         }
     }
     return g, info
+
+
+def fps_of(m: dict) -> float:
+    """A move's frame rate from its own output times and frames (30 when they cannot tell)."""
+    n, secs = int(m["f1"]) - int(m["f0"]), float(m.get("out1", 0.0)) - float(m.get("out0", 0.0))
+    return n / secs if n > 0 and secs > 1e-9 else 30.0
 
 
 def uncovered_jumps(doc: dict, sc: list[float] | None = None) -> list[dict]:
@@ -1752,4 +1892,9 @@ def notices(doc: dict) -> list[str]:
         out.append(f"moves: visible jump cut at {float(u['out'] or 0):.2f} s (the face moves {u['jump_px']:.0f} px): {u['why']}")
     if info["moves"]["upscaled"]:
         out.append(f"moves: effective upscale {info['moves']['max_upscale']:.3f}x past the source resolution")
+    for h in info["moves"]["sparse_screen_holds"]:
+        out.append(
+            f"moves: sparse screen view at {h['out']:.2f} s: held {h['s']:.1f} s with {h['fill']:.0%} of it holding content "
+            f"(under {SPARSE_FILL:.0%}); veto or re-frame it in review"
+        )
     return out

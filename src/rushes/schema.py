@@ -1459,6 +1459,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "screen captures, which tolerate more upscale than camera footage.",
             {"minimum": 1, "maximum": 4},
         ),
+        "max_upscale": (
+            F,
+            "High-DPI screen sources only (at least 3840x2160): the zoom may go past max_zoom's cap up to this "
+            "upscale past the source resolution (zoom / headroom), so a small panel fills more of the frame instead "
+            "of a sparse view. 1.0 = never past max_zoom's cap. Lower sources keep the resolution clamp alone.",
+            {"minimum": 1, "maximum": 2},
+        ),
         "crop_chrome": (
             B,
             "Crop stable browser tab/address/bookmark bars, window title bars and OS taskbars before choosing the "
@@ -1471,7 +1478,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             S,
             "moves: camera moves on the base picture (never on overlays or captions), placed only on what the speaker "
             "stresses (key points, numbers, turns, punchlines), plus the flow (moves.flow): subtle (slow push-ins, "
-            "punch-ins of at most 1.06x softened by a short dissolve), energetic (bigger pushes, more often) or off. "
+            "punch-ins of at most 1.06x softened by a short dissolve), energetic (bigger pushes, more often, and on a picture with no face and no "
+            "screen a quick region punch-in of up to 1.5x onto where something happens) or off. "
             "Each style is a preset of scale ranges, durations, max_per_min, min_gap_s, min_salience, idle_s and "
             "max_upscale.",
             {"enum": ["subtle", "energetic", "off"]},

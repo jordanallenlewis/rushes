@@ -361,6 +361,73 @@ def _app_words(boxes: list[dict], area: tuple[float, float, float, float]) -> li
     return out
 
 
+MIN_FILL = 0.02  # a screen crop with less than this share of non-flat pixels is empty canvas: never planned (#468)
+FLAT_STEP = 6.0  # a pixel whose 3x3 neighbourhood spans more than this (luma 0..255) is not flat
+
+
+def content_fill(frame: Image.Image, region: Sequence[int | float]) -> float:
+    """The share of ``region`` (``[x, y, w, h]`` in ``frame`` pixels, clamped to the frame) that holds content: pixels
+    whose 3x3 neighbourhood is not flat (luma range over ``FLAT_STEP``). 0.0 for an empty or blank region."""
+    gray = np.asarray(frame.convert("L"), np.float32)
+    x, y, w, h = (round(float(v)) for v in region)
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(gray.shape[1], x + w), min(gray.shape[0], y + h)
+    if x1 <= x0 or y1 <= y0:
+        return 0.0
+    sub = gray[max(0, y0 - 1) : y1 + 1, max(0, x0 - 1) : x1 + 1]
+    spread = ndi.maximum_filter(sub, size=3) - ndi.minimum_filter(sub, size=3)
+    inner = spread[y0 - max(0, y0 - 1) :, x0 - max(0, x0 - 1) :][: y1 - y0, : x1 - x0]
+    return round(float((inner > FLAT_STEP).mean()), 6)
+
+
+SNAP_SHARE = 0.08  # a screen view's edges move at most this share of its size to reach an empty gutter (#484)
+
+
+def _non_flat(frame: Image.Image) -> np.ndarray:
+    gray = np.asarray(frame.convert("L"), np.float32)
+    return (ndi.maximum_filter(gray, size=3) - ndi.minimum_filter(gray, size=3)) > FLAT_STEP
+
+
+def cut_text(frame: Image.Image, region: Sequence[int | float], mask: np.ndarray | None = None) -> float:
+    """The share of the four edge lines of ``region`` that run through content (non-flat pixels, as ``content_fill``
+    counts them): 0.0 when every edge lies in an empty gutter, so the crop cuts through no text."""
+    m = _non_flat(frame) if mask is None else mask
+    x, y, w, h = (round(float(v)) for v in region)
+    x, y = max(0, x), max(0, y)
+    w, h = min(m.shape[1] - x, w), min(m.shape[0] - y, h)
+    if w < 1 or h < 1:
+        return 0.0
+    hit = int(m[y, x : x + w].sum() + m[y + h - 1, x : x + w].sum() + m[y : y + h, x].sum() + m[y : y + h, x + w - 1].sum())
+    return round(hit / (2 * (w + h)), 6)
+
+
+def snap_view(frame: Image.Image, region: Sequence[int | float], bounds: Sequence[int | float] | None = None) -> list[int]:
+    """Move a crop ``[x, y, w, h]`` (same size) by at most ``SNAP_SHARE`` of its size so its edges lie in empty gutters
+    instead of cutting through text (#484): per axis the position whose two edge lines cross the fewest non-flat
+    pixels, the nearest one on a tie; kept inside ``bounds`` (default the frame). A crop already clean is kept exactly."""
+    m = _non_flat(frame)
+    x, y, w, h = (round(float(v)) for v in region)
+    bx, by, bw, bh = (round(float(v)) for v in (bounds or (0, 0, m.shape[1], m.shape[0])))
+    lo_x, hi_x = max(bx, x - round(SNAP_SHARE * w)), min(bx + bw - w, x + round(SNAP_SHARE * w))
+    lo_y, hi_y = max(by, y - round(SNAP_SHARE * h)), min(by + bh - h, y + round(SNAP_SHARE * h))
+    if w < 2 or h < 2 or cut_text(frame, [x, y, w, h], m) == 0.0:
+        return [x, y, w, h]
+    cols, rows = np.cumsum(np.pad(m, ((1, 0), (0, 0))), axis=0), np.cumsum(np.pad(m, ((0, 0), (1, 0))), axis=1)
+
+    def col(c: int, top: int) -> int:  # non-flat pixels of column c over rows top..top+h-1
+        return int(cols[top + h, c] - cols[top, c])
+
+    def row(r: int, left: int) -> int:
+        return int(rows[r, left + w] - rows[r, left])
+
+    for _ in range(2):  # x with the current y, then y with that x, once more each so the two settle together
+        if lo_x <= hi_x:
+            x = min(range(lo_x, hi_x + 1), key=lambda nx: (col(nx, y) + col(nx + w - 1, y), abs(nx - round(float(region[0])))))
+        if lo_y <= hi_y:
+            y = min(range(lo_y, hi_y + 1), key=lambda ny: (row(ny, x) + row(ny + h - 1, x), abs(ny - round(float(region[1])))))
+    return [int(x), int(y), w, h]
+
+
 def _fit_window(content: Sequence[int], zoom: float, aspect: float, frame_size: tuple[int, int] | None = None) -> tuple[int, int]:
     _cx, _cy, cw, ch = (int(v) for v in content)
     fw = frame_size[0] if frame_size else cw
@@ -931,7 +998,7 @@ def smooth_reframes(
             held_score = float(row.get("held_score", previous.get("score", 0.0)))
             improvement = float(row.get("score", 0.0)) - held_score
             clearly_better = improvement >= max(1.0, abs(held_score) * 0.08)
-            changed = bool(row.get("content_changed", False))
+            changed = bool(row.get("content_changed", False) or row.get("held_flat", False))  # a blank held view gives way
             if same or (row["t"] - previous["t"] >= min_interval_s and not (clearly_better or changed)):
                 continue
         if out and row["t"] - out[-1]["t"] < min_interval_s:

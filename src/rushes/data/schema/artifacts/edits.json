@@ -85,6 +85,10 @@
             "type": "number",
             "minimum": 0,
             "maximum": 1
+          },
+          "patch": {
+            "type": "boolean",
+            "description": "paint the box from a clean frame of the same spot instead of blurring it; refused (and blurred) when the area around it moves"
           }
         },
         "required": [
@@ -194,6 +198,8 @@
               "push-in",
               "punch-in",
               "ken-burns",
+              "screen-reframe",
+              "region-punch-in",
               "cut-cover",
               "dissolve"
             ],

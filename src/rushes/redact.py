@@ -62,13 +62,27 @@ def blur_filters(inp: str, out: str, box: dict, w: int, h: int, tag: str, enable
     """Filtergraph lines blurring ``box`` of ``[inp]`` (a ``w`` x ``h`` frame) into ``[out]``: crop, downscale 24x,
     upscale, Gaussian, put back (only where ``enable`` holds, when given)."""
     x, y, bw, bh = pixel_box(box, w, h)
-    dw, dh = max(2, round(bw / DOWN)), max(2, round(bh / DOWN))
     en = f":enable='{enable}'" if enable else ""
+    patch = box.get("patch")
+    if patch:  # #483: the region's pixels from a clean frame (rushes.patch), laid over it instead of a blur
+        return [
+            f"movie='{_graph_path(patch['file'])}',format=rgba,scale={bw}:{bh}[{tag}c]",
+            f"[{inp}][{tag}c]overlay={x}:{y}:format=auto:eof_action=repeat{en}[{out}]",
+        ]
+    dw, dh = max(2, round(bw / DOWN)), max(2, round(bh / DOWN))
     return [
         f"[{inp}]split[{tag}a][{tag}b]",
         f"[{tag}b]crop={bw}:{bh}:{x}:{y},scale={dw}:{dh}:flags=area,scale={bw}:{bh}:flags=bicubic,gblur=sigma={SIGMA}[{tag}c]",
         f"[{tag}a][{tag}c]overlay={x}:{y}:format=auto{en}[{out}]",
     ]
+
+
+def _graph_path(path: str) -> str:
+    """A file path quoted for a ``movie=`` source inside a filtergraph (option value in single quotes)."""
+    p = str(path)
+    if any(c in p for c in "'\n"):
+        raise RushesError("internal", f"a patch still path cannot be quoted in a filtergraph: {p!r}")
+    return p.replace("\\", "/").replace(":", "\\:")
 
 
 def frame_size(path) -> tuple[int, int]:
@@ -104,7 +118,7 @@ def as_windows(boxes: list[dict], sw: int, sh: int) -> list[dict]:
             "rush": "main" if b.get("rush", "main") in MAIN_NAMES else str(b["rush"]),
             "out0": b["t0"],
             "out1": b["t1"],
-            "box": {k: b[k] for k in "xywh"},
+            "box": {k: b[k] for k in "xywh"} | ({"patch": b["patch"]} if b.get("patch") else {}),
             "z": -100,
         }
         for i, b in enumerate(boxes)
