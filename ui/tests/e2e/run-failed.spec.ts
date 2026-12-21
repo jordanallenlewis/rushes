@@ -25,8 +25,12 @@ test('a failed check explains the problem and sends the named repair', async ({ 
   await page.getByRole('menuitem', { name: /Run again|Run from the start/ }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Run again' }).click();
   await expect(page.locator('.status-strip').getByRole('alert')).toHaveCount(0); // the run before this one failed too
-  await expect(page.getByRole('status').filter({ hasText: 'Failed a check' })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole('alert')).toContainText('The final check failed');
+  // #684: two checks failed, and the card says so
+  await expect(page.getByRole('status').filter({ hasText: /Failed.*2 checks/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('alert')).toContainText('2 checks failed');
+  const groups = page.getByRole('list', { name: 'Failed checks by fix' }).getByRole('listitem');
+  await expect(groups).toHaveCount(2);
+  await expect(groups.nth(1).getByRole('button', { name: 'Review' })).toBeVisible();
   await expect(page.locator('.status-strip')).not.toContainText('Nothing was published');
   await expect(page.getByRole('button', { name: 'Re-run with softer blur' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Turn blur off and re-run' })).toBeVisible();

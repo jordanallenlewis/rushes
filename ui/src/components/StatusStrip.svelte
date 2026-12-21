@@ -114,11 +114,23 @@
 
   {#if summary.kind === 'failed' && summary.failure}
     <div class="block">
-    {#if summary.failure.checks?.length}
-      {#each summary.failure.checks.slice(0, 3) as check}
-        <p class="why">{check.sentence}</p>
-      {/each}
-      {#if summary.failure.checks.length > 3}<p class="why">and {summary.failure.checks.length - 3} more</p>{/if}
+    {#if summary.failure.groups?.length}
+      <!-- #684: one entry per fix, the most failures first; the card's own buttons below carry the leading fix -->
+      <ul class="groups" aria-label="Failed checks by fix">
+        {#each summary.failure.groups as group (group.key)}
+          <li>
+            <div class="g-text">
+              <p><span class="label">{group.label}</span> <span class="count">{group.checks.length} {group.checks.length === 1 ? 'check' : 'checks'}</span></p>
+              <p class="why">{group.checks[0].sentence}{#if group.checks.length > 1}{' '}<span class="more">and {group.checks.length - 1} more</span>{/if}</p>
+            </div>
+            {#if group.remedy && group.remedy !== summary.failure.remedy && !readOnly}
+              <button class="btn sm" disabled={busy || summary.finishing} onclick={() => onremedy(group.remedy!.primary)}><Icon name="rerun" size={14} />{group.remedy.primary.label}</button>
+            {:else if !group.remedy}
+              <button class="btn sm ghost" onclick={onreview}>Review</button>
+            {/if}
+          </li>
+        {/each}
+      </ul>
     {:else}
       <p class="why">{summary.failure.why}</p>
     {/if}
@@ -214,6 +226,12 @@
   .failed .actions .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .repair { min-width: 0; max-width: 100%; }
   .technical pre { white-space: pre-wrap; user-select: text; margin-top: var(--s-4); padding: var(--s-4); border-radius: var(--r-sm); background: var(--c-raised); overflow-wrap: anywhere; }
+  .groups { list-style: none; display: grid; gap: var(--s-4); margin: 0; padding: 0; }
+  .groups li { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); min-width: 0; }
+  .g-text { flex: 1 1 240px; min-width: 0; }
+  .groups .why { margin-top: var(--s-1); }
+  .label { font-weight: 600; }
+  .count, .more { color: var(--c-faint); font-size: var(--fs-sm); }
   .needs-grid { display: grid; grid-template-columns: 1fr auto; gap: var(--s-6); align-items: center; }
   .sign-steps { display: flex; gap: var(--s-4); list-style: none; margin: var(--s-6) 0 0; padding: 0; color: var(--c-muted); font-size: var(--fs-sm); }
   .sign-steps .signed { color: var(--c-success); }

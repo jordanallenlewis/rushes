@@ -3,9 +3,9 @@ import { deviceLabel, fmtSecs, headline, leadStage, runEta } from './runModel';
 import type { RunView, StageStatus, StageView } from './runModel';
 import type { FailedCheck, SignoffGroupName, SignoffStatus } from './types';
 import { checkRemedy, failureTitle, plainStage, remedyFor } from './remedies';
-import type { Remedy, RemedyAction } from './remedies';
+import type { CheckGroup, Remedy, RemedyAction } from './remedies';
 
-export type { Remedy, RemedyAction } from './remedies';
+export type { CheckGroup, Remedy, RemedyAction } from './remedies';
 export { costLine, plainStage, remedyFor } from './remedies';
 
 export type PhaseId = 'cut' | 'look' | 'package' | 'deliver';
@@ -111,6 +111,8 @@ export interface NeedsYou {
 
 export interface Failure {
   checks?: FailedCheck[];
+  /** #684: the failed checks of a final check, by what fixes them; the most failures first. */
+  groups?: CheckGroup[];
   repair?: FailedCheck;
   title: string;
   why: string;
@@ -250,8 +252,9 @@ function makeFailure(r: RunView, lastSecs: Record<string, number>): Failure | nu
   const checks = error?.failed_checks ?? [];
   const finalCheck = stageName === 'qa' && (bad.length > 0 || checks.length > 0 || error?.kind === 'gate_failed');
   const fallback = finalCheck ? 'The final check failed' : failureTitle(stageName);
-  const title = error?.title && error.title.length <= 70 ? error.title : fallback;
   const gates = checks.length ? checks.map((check) => check.id) : bad.map((gate) => gate.gate);
+  // #684: a final check that failed several checks says how many, not that it failed "a check"
+  const title = finalCheck && gates.length > 1 ? `${gates.length} checks failed` : error?.title && error.title.length <= 70 ? error.title : fallback;
   const why = error?.detail || checks[0]?.sentence || (bad.length
     ? `The check for ${gateName(bad[0].gate)} did not pass.`
     : 'Rushes stopped before this part of the edit was ready.');
@@ -265,9 +268,14 @@ function makeFailure(r: RunView, lastSecs: Record<string, number>): Failure | nu
     passed: r.gates.filter((gate) => gate.ok).length,
     technical: { stage: stageName ?? null, kind: error?.kind ?? null, gates, fix: error?.fix || null, message: error?.message ?? '', reportable: error?.reportable || error?.kind === 'internal' },
     ...(finalCheck
-      ? { checks, ...checkRemedy(checks, gates, r, lastSecs) }
+      ? { checks, ...named(checkRemedy(checks, gates, r, lastSecs)) }
       : { remedy: remedyFor(gates, stageName ?? null, r, lastSecs) }),
   };
+}
+
+/** A group of no known family is named after its first check. */
+function named<T extends { groups: CheckGroup[] }>(fix: T): T {
+  return { ...fix, groups: fix.groups.map((g) => (g.label ? g : { ...g, label: capitalize(checkName(g.checks[0].id)) })) };
 }
 
 function capitalize(text: string): string {
@@ -355,7 +363,8 @@ export function summarize(i: {
   } else text = 'Idle';
 
   const pill = { ...PILLS[kind] };
-  if (kind === 'failed' && failure?.gates.some((gate) => gate.kind === 'failed')) pill.label = 'Failed a check';
+  const failedChecks = failure?.gates.filter((gate) => gate.kind === 'failed').length ?? 0;
+  if (kind === 'failed' && failedChecks) pill.label = failedChecks > 1 ? `Failed · ${failedChecks} checks` : 'Failed a check';
   return {
     kind,
     pill,
