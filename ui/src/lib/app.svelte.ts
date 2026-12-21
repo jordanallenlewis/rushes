@@ -70,6 +70,7 @@ class AppState {
     }
     try {
       this.caps = await this.client.capabilities();
+      this.client.resumable = this.caps.upload_resume === true; // an older serve takes whole files only
     } catch (e) {
       this.error(e, 'Could not reach Rushes');
     } finally {

@@ -17,7 +17,7 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 
-from .. import exposure_match, mezzanine
+from .. import exposure_match, mezzanine, nle
 from .. import join_style as J
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
@@ -621,6 +621,7 @@ def in_source_order(pieces: list[dict]) -> bool:
         "out/master.json",
         "out/master.part.mp4",
         "out/qa.json",
+        "out/timeline-layered.otio",
         "work/render/**",
         "work/master.filter",
     ],  # qa.json: removed (a new master is ungated) or failed
@@ -694,6 +695,8 @@ def render(ctx: Ctx) -> None:
         **info,
     }
     write_artifact(ctx.o("master.json"), "master", out)
+    if layered := nle.write_layered(ctx):  # render.export_timeline = "layered": every decision on its own track
+        log(f"render: layered timeline {layered.name}")
     log(
         f"render: {dst.name} {out['width']}x{out['height']} {out['frames']} frames via {info['encoder']['encoder']} ({info['path']} path)"
     )

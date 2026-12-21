@@ -1,0 +1,1 @@
+Thumbnails get a pairwise judge: candidates are compared two at a time on expression, light, type legibility and focal subject, by rules and, when a model tier answers (local first), by a strictly validated model verdict. `out/thumbnails.json` records every pair and the judged best, and no picture leaves the machine unless `thumbnails.judge.send_frames` is on.

@@ -548,7 +548,7 @@ def _rendered_alpha(rate: str, f0: int, n: int, fade: float, ease: str | None) -
     k0 = f0 - round(o["out0"] * fps)  # compose: the overlay's frame 0 on its out0, window from the span's start
     g = (
         f"color=c=white:s=32x18:r={rate},format=yuv420p,{cfr_filter(fps)},trim=start_pts={k0}:end_pts={k0 + n},"
-        f"{output_pts(rate, f0)},format=yuva420p{fade_filters(o)},alphaextract,format=gray"
+        f"{output_pts(rate, f0)},format=yuva444p{fade_filters(o)},alphaextract,format=gray"
     )
     raw = subprocess.run(
         ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", g, "-frames:v", str(n), "-f", "rawvideo", "-"],

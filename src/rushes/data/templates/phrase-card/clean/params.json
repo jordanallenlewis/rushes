@@ -1,0 +1,77 @@
+{
+  "name": "phrase-card/clean",
+  "kind": "phrase-card",
+  "licence": "Apache-2.0",
+  "description": "The key phrase of a section on one line, each word group arriving in its final place as it is spoken (graphics.phrase_cards).",
+  "params": {
+    "title": {
+      "type": "string",
+      "default": "Spoken key phrase",
+      "maxLength": 36,
+      "description": "The phrase, at most five words; never wrapped (the stage picks shorter copy instead)."
+    },
+    "onsets": {
+      "type": "string",
+      "default": "",
+      "pattern": "^$|^-?[0-9.]+(,-?[0-9.]+)*$",
+      "description": "Seconds from the clip's first frame at which each word arrives, comma separated (words of one group share a time); empty: all at the start."
+    },
+    "accent": {
+      "type": "string",
+      "default": "",
+      "pattern": "^$|^[0-9]$",
+      "description": "Index of the one word drawn in the accent colour; empty: none."
+    },
+    "entrance": {
+      "type": "string",
+      "default": "words",
+      "enum": ["words", "line", "none"],
+      "description": "words: each group at its onset; line: the whole line at the first onset; none: settled from the first frame."
+    }
+  },
+  "box": {
+    "w": 0.6,
+    "h": 0.11
+  },
+  "anchors": [
+    "top-center",
+    "bottom-center",
+    "top-left",
+    "top-right"
+  ],
+  "hold": {
+    "min": 0.5,
+    "max": 8.0
+  },
+  "colors": {
+    "text": "#ffffff",
+    "surface": "#15181de6",
+    "accent": "#ffd166"
+  },
+  "motion": {
+    "arrive": {
+      "ease": "power4.out",
+      "from": "below",
+      "overlap_frames": 1,
+      "delay": 0.0
+    },
+    "exit": {
+      "ease": "power4.in",
+      "duration": 0.233
+    },
+    "weights": {
+      "normal": {
+        "travel": 0.015,
+        "duration": 0.2
+      },
+      "light": {
+        "travel": 0.015,
+        "duration": 0.3
+      }
+    },
+    "blur": {
+      "text": 6,
+      "surface": 10
+    }
+  }
+}

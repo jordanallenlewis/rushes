@@ -970,6 +970,16 @@ def _normalise(p: Path, subs: dict[str, str]) -> bytes:
             if "notes" in st_:
                 st_["notes"] = sorted(st_["notes"])
             t = json.dumps(st_, sort_keys=True)
+        if p.name == "history.json":
+            # each turn (#42) names its run id and when it ended: identity and clock of the run, not results
+            hist = json.loads(t)
+            for turn in hist.get("turns", []) if isinstance(hist, dict) else []:
+                turn.pop("run", None)
+                turn.pop("at", None)
+                for out in turn.get("outputs", []):  # stamp = [size, mtime]: a file id, like state.json's; content is compared
+                    if isinstance(out, dict):
+                        out.pop("stamp", None)
+            t = json.dumps(hist, sort_keys=True)
         if p.name == "thumbnails.json":
             # the stage's phase timings (pick/score/cutout/render seconds) are wall-clock observations, like utilization
             th = json.loads(t)

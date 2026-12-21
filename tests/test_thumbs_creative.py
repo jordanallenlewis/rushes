@@ -483,3 +483,99 @@ def test_numbered_changes_need_context(creative_request, parts, problem):
         assert select_creative(response, creative_request) is None
     else:
         assert errors == []
+
+
+# Fragments seen on the public NASA interview take (#115): a bare date range, a century with no claim, a decade plus a
+# verb stub. Each is grounded word by word, yet none is a complete hook.
+NASA_LIKE = (
+    "2023 was the year of finding out. We have warmed the planet by over 2 degrees since the 1800s, "
+    "from 1880 to 2023. The 20th century changed the climate. In the 1980s we went to space. "
+    "Apollo returned 12 samples."
+)
+
+
+@pytest.mark.parametrize(
+    "headline",
+    [
+        "1880 TO 2023",
+        "SINCE THE 1800S",
+        "20TH CENTURY",
+        "1980S WE WENT",
+        "2023 WAS",
+        "12 SAMPLES FROM",
+        "1800S PLANET",
+        "OVER 2 DEGREES",
+    ],
+)
+def test_headline_fragments_are_named(headline):
+    from rushes.thumbs.creative import headline_fragment
+
+    assert headline_fragment(headline.split()), headline
+
+
+@pytest.mark.parametrize(
+    "headline",
+    [
+        "12 SAMPLES RETURNED",
+        "APOLLO RETURNED 12 SAMPLES",
+        "20TH CENTURY CHANGED CLIMATE",
+        "WE WARMED THE PLANET",
+        "MOON MISSION WORKS",
+        "WINTER GARDEN",
+        "12 RECIPES",
+        "RIVER 2 METERS HIGHER",
+    ],
+)
+def test_complete_headlines_pass_the_fragment_check(headline):
+    from rushes.thumbs.creative import headline_fragment
+
+    assert headline_fragment(headline.split()) is None, headline
+
+
+def _lines(*parts):
+    return [{"text": part, "emphasis": index == 0, "color": "white"} for index, part in enumerate(parts)]
+
+
+def test_fragment_options_are_rejected_and_the_writer_retries(fake_local, creative_request):
+    creative_request.transcript_excerpt = NASA_LIKE
+    fragments = [
+        _option(lines=_lines("1880 TO", "2023"), claim="from 1880 to 2023"),
+        _option(lines=_lines("20TH", "CENTURY"), claim="the 20th century"),
+        _option(lines=_lines("1980S", "WE WENT"), claim="in the 1980s we went"),
+    ]
+    first = _response(options=[fragments[i % 3] for i in range(8)])
+    problems = validate_creative(first, creative_request)
+    assert any("fragment" in problem for problem in problems)
+    complete = _option(lines=_lines("12 SAMPLES", "RETURNED"), claim="Apollo returned 12 samples")
+    cfg, captured = fake_local([first, _response(options=[*fragments, complete, *fragments, complete])])
+    result = write_creative(cfg, creative_request)
+    assert len(captured) == 2
+    assert "fragment" in json.loads(captured[1])["messages"][1]["content"]
+    assert result.source == "local"
+    assert " ".join(line["text"] for line in result.brief["lines"]) == "12 SAMPLES RETURNED"
+
+
+def test_a_complete_option_outranks_a_fragment_in_the_same_reply(creative_request):
+    creative_request.transcript_excerpt = NASA_LIKE
+    fragment = _option(lines=_lines("20TH", "CENTURY"), claim="the 20th century")
+    complete = _option(lines=_lines("20TH CENTURY", "CHANGED", "CLIMATE"), claim="the 20th century changed the climate")
+    response = _response(options=[fragment] * 7 + [complete])
+    selected = select_creative(response, creative_request)
+    assert selected is not None
+    assert " ".join(line["text"] for line in selected["lines"]) == "20TH CENTURY CHANGED CLIMATE"
+
+
+def test_transcript_fallback_skips_fragments():
+    from rushes.thumbs.creative import headline_fragment, transcript_headline
+
+    request = CreativeRequest(title="Two degrees", transcript_excerpt=NASA_LIKE, onscreen_text=[], frame_notes="", canvas={})
+    taken: set[str] = set()
+    while (brief := transcript_headline(request, taken=lambda text: text in taken)) is not None:
+        text = " ".join(line["text"] for line in brief["lines"])
+        assert headline_fragment(text.split()) is None, text
+        taken.add(text)
+    assert taken
+    request.frame_repeated = True
+    request.earlier_candidates = [{"headline": "TWO DEGREES", "subject_side": "right", "mood": "cool"}]
+    repeated = transcript_headline(request, taken=lambda _text: False)
+    assert repeated is not None and (repeated["subject_side"], repeated["mood"]) != ("right", "cool")

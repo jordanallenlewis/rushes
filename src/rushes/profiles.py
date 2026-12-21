@@ -34,6 +34,10 @@ class ProfileError(Exception):
     pass
 
 
+class ProfileNotFound(ProfileError):
+    """No profile of that name on the search path (a profile that exists but does not load is a plain ProfileError)."""
+
+
 SEARCH_KINDS = ("extra", "env", "cwd", "user", "builtin")
 
 DEPRECATED_THUMBNAIL_KEYS = frozenset(
@@ -158,7 +162,7 @@ def find(name: str, extra: list[str] | None = None, sub: str = "") -> Path:
             return c.resolve()
     avail = sorted({q.stem for d in search_path(extra) for q in ((d / sub) if sub else d).glob("*.toml")})
     hint = difflib.get_close_matches(name, avail, n=1)
-    raise ProfileError(
+    raise ProfileNotFound(
         f"no {sub.rstrip('/') or 'profile'} named '{name}'"
         + (f" (did you mean '{hint[0]}'?)" if hint else "")
         + f". Available: {', '.join(avail)}"
@@ -207,6 +211,9 @@ _DICT_KEYS = {
     "graphics.end_screen",
     "graphics.title_card",
     "graphics.callouts",
+    "graphics.quotes",
+    "graphics.type",
+    "graphics.credit",
     "style.targets",
     "transitions.broll_in",
     "transitions.broll_out",

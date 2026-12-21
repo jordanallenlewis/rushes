@@ -150,8 +150,14 @@ def real_smile(smile: float | None, mar: float | None, jaw: float | None = None)
     return float(mar) <= SMILE_MAR_MAX
 
 
-def portrait_rank_score(row: dict) -> float:
-    """Single portrait ranking: lens contact/open eyes, expression, focus, then visible-frame penalties."""
+# The portrait ranking's terms and their hand-tuned weights (#118: ``thumbs.rank_fit`` fits these from labelled frames
+# and regression-tests the order). ``portrait_rank_score`` is their dot product.
+RANK_TERMS = ("contact", "eyes", "smile", "relaxed", "sharp", "mouth_open", "pucker", "turned", "hand")
+RANK_WEIGHTS = (6.0, 2.0, 2.2, 0.55, 0.35, -1.0, -3.0, -2.0, -6.0)
+
+
+def portrait_rank_features(row: dict) -> tuple[float, ...]:
+    """The value of each ``RANK_TERMS`` term for one measured frame."""
     contact = row.get("eye_contact", 0.0)
     if isinstance(contact, dict):
         contact = contact.get("score", 0.0)
@@ -166,21 +172,27 @@ def portrait_rank_score(row: dict) -> float:
     sharp = float(np.clip(row.get("face_sharpness_rel", 1.0) or 0.0, 0, 1))
     pose = float(row.get("pose", 1.0) or 0.0)
     mouth_penalty = 0.0 if grin else 3.0 * max(0.0, mar_value - MAX_MOUTH_OPEN) + 2.0 * max(0.0, jaw_value - 0.08)
-    return float(
-        6.0 * float(contact)
-        + 2.0 * eyes
-        + 2.2 * smile_term
-        + 0.55 * relaxed
-        + 0.35 * sharp
-        - mouth_penalty
-        - 3.0 * pucker
-        - 2.0 * max(0.0, 0.65 - pose)
-        - 6.0 * float(row.get("hand_occluder") or 0.0)
+    return (
+        float(contact),
+        eyes,
+        smile_term,
+        relaxed,
+        sharp,
+        mouth_penalty,
+        pucker,
+        max(0.0, 0.65 - pose),
+        float(row.get("hand_occluder") or 0.0),
     )
 
 
-def rank_cached_features(rows: list[dict]) -> list[dict]:
-    """Rank an offline picker-feature cache with the same portrait score used by live picking."""
+def portrait_rank_score(row: dict, weights: tuple[float, ...] | None = None) -> float:
+    """Single portrait ranking: lens contact/open eyes, expression, focus, then visible-frame penalties."""
+    return float(sum(w * v for w, v in zip(weights or RANK_WEIGHTS, portrait_rank_features(row), strict=True)))
+
+
+def rank_cached_features(rows: list[dict], weights: tuple[float, ...] | None = None) -> list[dict]:
+    """Rank an offline picker-feature cache with the same portrait score used by live picking (``weights``: other
+    weights for the same terms, e.g. fitted ones)."""
     ears = [float(row["ear"]) for row in rows if row.get("ear") is not None]
     sharpness = [float(row["face_sharpness"]) for row in rows if row.get("face_sharpness") is not None]
     open_level = float(np.percentile(ears, 75)) if ears else 1.0
@@ -192,7 +204,7 @@ def rank_cached_features(rows: list[dict]) -> list[dict]:
         row["face_sharpness_rel"] = (
             None if row.get("face_sharpness") is None else float(row["face_sharpness"]) / max(sharp_level, 1e-6)
         )
-        row["total"] = round(portrait_rank_score(row), 4)
+        row["total"] = round(portrait_rank_score(row, weights), 4)
         ranked.append(row)
     return sorted(ranked, key=lambda row: (-float(row["total"]), float(row["t"])))
 

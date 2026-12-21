@@ -1,0 +1,63 @@
+{
+  "name": "lower-third/bar",
+  "kind": "lower-third",
+  "licence": "Apache-2.0",
+  "description": "A title and a subtitle on one line in a bar across the lower edge, under a thin accent rule (first sentence by default).",
+  "params": {
+    "title": {
+      "type": "string",
+      "default": "Lower third title",
+      "maxLength": 40,
+      "description": "Main line (a name, a show, a topic)."
+    },
+    "subtitle": {
+      "type": "string",
+      "default": "Subtitle line",
+      "maxLength": 56,
+      "description": "Second part of the line, after a thin rule; empty hides it."
+    }
+  },
+  "box": {
+    "w": 0.92,
+    "h": 0.1
+  },
+  "anchors": [
+    "bottom-center",
+    "top-center"
+  ],
+  "hold": {
+    "min": 2.5,
+    "max": 8.0
+  },
+  "colors": {
+    "text": "#ffffff",
+    "surface": "#0f1216eb",
+    "accent": "#d9dde3"
+  },
+  "motion": {
+    "arrive": {
+      "ease": "power4.out",
+      "from": "below",
+      "overlap_frames": 1,
+      "delay": 0.0
+    },
+    "exit": {
+      "ease": "power4.in",
+      "duration": 0.3
+    },
+    "weights": {
+      "heavy": {
+        "travel": 0.05,
+        "duration": 0.18
+      },
+      "normal": {
+        "travel": 0.035,
+        "duration": 0.145
+      }
+    },
+    "blur": {
+      "text": 10,
+      "surface": 18
+    }
+  }
+}
