@@ -951,13 +951,17 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
     if agent and any(n.get("scope") == "always" for n in doc.get("notes") or []):
         raise RushesError("usage", 'agent sessions cannot apply "always" notes', fix="apply them yourself in a terminal")
     with RunLock(run), EditsLock(take, shared=False):  # edits.json is the take's: every profile shares it
-        pack = review_pack.build(
-            run,
-            take=take,
-            max_chars=int(ctx.p("captions.max_chars", 32)),
-            lines=int(ctx.p("captions.lines", 1)),
-            live=lambda owner: live(ctx, owner),
-        )
+
+        def build() -> dict:
+            return review_pack.build(
+                run,
+                take=take,
+                max_chars=int(ctx.p("captions.max_chars", 32)),
+                lines=int(ctx.p("captions.lines", 1)),
+                live=lambda owner: live(ctx, owner),
+            )
+
+        pack = build()
         anchors = graphics_anchors(run / "work" / "draft" if "work/draft/work/graphics.json" in pack["inputs"] else run)
         lp = run / LOG_FILE
         log = read_artifact(lp, "feedback_log") if lp.exists() else {"applied": []}
@@ -1008,6 +1012,7 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
                 written = write_always(base_profile, res["always"], take)  # after every check above: nothing half-written
                 if changed:
                     write_artifact(ep, "edits", new)
+                    build()  # the run's review.json follows the edits just written, so a second apply changes nothing
                 if recs or res["unresolved"]:
                     new_log: dict[str, Any] = {"applied": [*(log.get("applied") or []), *recs]}
                     missed = [*(log.get("unresolved") or []), *({**u, "at": now()} for u in res["unresolved"])]
