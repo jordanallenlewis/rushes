@@ -1,53 +1,99 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { app } from './lib/app.svelte';
-  import { bindKeys, dispatchKey } from './lib/keys';
+  import { app, type Toast } from './lib/app.svelte';
+  import { appCommands, helpProvider, projectProvider } from './lib/appCommands.svelte';
+  import { commands } from './lib/commands.svelte';
+  import { SCREEN_SHORTCUTS } from './lib/shortcutCatalog';
+  import { markPlatform, nativeMenus, nativeShell } from './lib/platform';
+  import { shell } from './lib/shell.svelte';
+  import { appearance } from './lib/theme.svelte';
+  import { THEMES } from './lib/tokens';
   import Takes from './views/Takes.svelte';
   import TakeShell from './views/TakeShell.svelte';
   import NewProject from './views/NewProject.svelte';
+  import Hardware from './views/Hardware.svelte';
+  import Profiles from './views/Profiles.svelte';
   import Settings from './views/Settings.svelte';
   import Setup from './views/Setup.svelte';
+  import CommandPalette from './components/CommandPalette.svelte';
   import ShortcutSheet from './components/ShortcutSheet.svelte';
+  import Sidebar from './components/Sidebar.svelte';
+  import StatusBar from './components/StatusBar.svelte';
+  import TasksPopover from './components/TasksPopover.svelte';
   import Toasts from './components/Toasts.svelte';
+  import WindowControls from './components/WindowControls.svelte';
 
   onMount(() => {
     void app.init();
-    return bindKeys([
-      { keys: '?', what: 'Show or hide this sheet', group: 'General', run: () => (app.sheet = !app.sheet) },
-      { keys: 'Escape', what: 'Close the sheet or a dialog', group: 'General', run: () => (app.sheet = false) },
-      { keys: 'G', what: 'Go to the take list', group: 'General', run: () => app.go({ view: 'takes', take: null }) },
-      { keys: 'N', what: 'New project', group: 'General', run: () => app.caps.new_take && app.go({ view: 'new', take: null }) },
-    ]);
+    commands.declare(SCREEN_SHORTCUTS);
+    const off = [markPlatform(), shell.init(), commands.register(appCommands(), 'app'), commands.provide('#', projectProvider()), commands.provide('?', helpProvider())];
+    // a native menu item runs its command; a key the page already answered is not run again by the menu's accelerator
+    nativeShell?.onCommand?.((id) => { if (performance.now() - keyed > 120) commands.run(id); });
+    return () => off.forEach((f) => f());
+  });
+
+  // the native shell's menu bar and window background follow the registry and the theme
+  let keyed = -1000;
+  $effect(() => { nativeShell?.setMenus?.(nativeMenus(commands.menus)); });
+  $effect(() => { nativeShell?.setTheme?.(appearance.mode, THEMES[appearance.mode].bg); });
+
+  // a toast that has left the screen stays readable in the status bar
+  let shown: Toast[] = [];
+  $effect(() => {
+    const now = app.toasts;
+    const gone = shown.filter((t) => !now.some((n) => n.id === t.id)).at(-1);
+    if (gone) shell.lastMessage = gone.text;
+    shown = [...now];
   });
 </script>
 
-<svelte:window onkeydown={(e) => dispatchKey(e)} />
+<svelte:window onkeydown={(e) => { if (commands.dispatch(e)) keyed = performance.now(); }} />
 
-<div class="shell">
-  {#if app.route.view === 'new'}
-    {#key app.route.take ?? ''}<NewProject take={app.route.take} />{/key}
-  {:else if app.route.view === 'setup'}
-    <Setup />
-  {:else if app.route.view === 'settings'}
-    <Settings />
-  {:else if app.route.view === 'takes' || !app.route.take}
-    <Takes />
-  {:else}
-    {#key `${app.route.take}/${app.route.profile}`}
-      <TakeShell take={app.route.take} profile={app.route.profile} />
-    {/key}
-  {/if}
+<div class="app">
+  <Sidebar />
+  <div class="col">
+    <div class="view">
+      {#if app.route.view === 'new'}
+        {#key app.route.take ?? ''}<NewProject take={app.route.take} />{/key}
+      {:else if app.route.view === 'settings'}
+        <Settings />
+      {:else if app.route.view === 'hardware'}
+        <Hardware />
+      {:else if app.route.view === 'profiles'}
+        <Profiles />
+      {:else if app.route.view === 'takes' || !app.route.take}
+        <!-- the first-run sheet (#/setup) lies over the project list -->
+        <Takes behind={app.route.view === 'setup'} />
+      {:else}
+        {#key `${app.route.take}/${app.route.profile}`}
+          <TakeShell take={app.route.take} profile={app.route.profile} />
+        {/key}
+      {/if}
+    </div>
+    <StatusBar />
+  </div>
 </div>
 
+{#if app.route.view === 'setup'}
+  <Setup />
+{/if}
 {#if app.sheet}
   <ShortcutSheet onclose={() => (app.sheet = false)} />
 {/if}
+{#if commands.open}
+  <CommandPalette />
+{/if}
+{#if shell.tasksOpen}
+  <TasksPopover />
+{/if}
 <Toasts />
+{#if nativeShell?.captionButtons}<WindowControls shell={nativeShell} />{/if}
 
 <style>
-  .shell {
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-  }
+  /* the inverted L: the sidebar down the left, and beside it the toolbar, the view and the status bar */
+  .app { height: 100%; display: flex; background: var(--c-bg); }
+  /* a native shell with a window material: the app's own ground gives way to it, the panes stay opaque */
+  :global(html[data-material]) .app { background: transparent; }
+  .col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--c-surface); }
+  .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 </style>

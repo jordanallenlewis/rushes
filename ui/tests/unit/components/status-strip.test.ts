@@ -5,14 +5,38 @@ import { emptyRun } from '../../../src/lib/runModel';
 import { summarize, type RunSummary } from '../../../src/lib/runState';
 
 const callbacks = { ontoggle: vi.fn(), onremedy: vi.fn(), onsign: vi.fn(), onreview: vi.fn(), onoutputs: vi.fn(), onresume: vi.fn() };
+const stage = (name: string, index: number) => ({ name, index, status: 'waiting', layer: 'picture', fraction: null, piece: null, pieces: null, frames: null, fps: null, eta_s: null, eta_updated: null, message: null, secs: null, cache: null, backend: null, engine: null, started: null, frame: null, previews: [], error: null, lane: null, waits_on: [], waits_known: false });
 const base: RunSummary = { kind: 'running', pill: { label: 'Running', tone: 'running' }, headline: 'Rendering the video', eta: { text: 'About 2 min left', finish: 'done around 12:30' }, warnings: 0, failure: null, finishing: false, needsYou: null, stoppedStage: null };
 
 describe('StatusStrip', () => {
   afterEach(cleanup);
   it('shows running ETA without an action', () => {
     render(StatusStrip, { summary: base, run: emptyRun(), lastSecs: {}, ...callbacks });
-    expect(screen.getByText('About 2 min left')).toBeInTheDocument();
+    expect(screen.getByText('about 2 min left')).toBeInTheDocument();
+    expect(screen.queryByText(/elapsed/)).toBeNull(); // no start time, no clock
     expect(screen.queryByRole('button', { name: /Re-run/ })).toBeNull();
+  });
+  it('says where the run is, how long it has run and that it is still estimating, in one line', () => {
+    const run = emptyRun();
+    run.run = 'r1';
+    run.order = ['ingest', 'render'];
+    run.started = Date.now() / 1000 - 75;
+    run.stages = { ingest: { ...stage('ingest', 0), status: 'done' }, render: { ...stage('render', 1), status: 'running', started: run.started } } as never;
+    const { container } = render(StatusStrip, { summary: { ...base, eta: { text: 'Estimating...', finish: null } }, run, lastSecs: {}, ...callbacks });
+    expect(container.querySelector('.sub')!.textContent).toMatch(/^Deliver\s*step 2 of 2\s*1:1\d elapsed\s*estimating…\s*$/);
+    expect(container.querySelector('.eta')).toHaveClass('unknown');
+    expect(container.querySelector('h1')).toHaveTextContent('Rendering the video');
+  });
+  it('folds the phase rail away once the run is finished', async () => {
+    const run = emptyRun();
+    run.order = ['ingest'];
+    run.stages = { ingest: { ...stage('ingest', 0), status: 'done' } } as never;
+    const { rerender } = render(StatusStrip, { summary: base, run, lastSecs: {}, ...callbacks });
+    expect(screen.getByRole('list', { name: 'Phases' })).toBeInTheDocument();
+    await rerender({ summary: { ...base, kind: 'done', headline: 'Finished in 1:04 · 29 s video · 17 of 17 checks passed', eta: { text: '', finish: null } }, run, lastSecs: {}, ...callbacks });
+    expect(screen.queryByRole('list', { name: 'Phases' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Review' })).toHaveClass('primary');
+    expect(screen.getByRole('button', { name: 'Open video' })).not.toHaveClass('primary');
   });
   it('shows the sign-off control for needs-you', () => {
     const summary: RunSummary = { ...base, kind: 'needs-you', headline: 'Your turn: sign off the look', eta: { text: '', finish: null }, needsYou: { title: 'Your turn: sign off the look', covers: 'the picture', waits: 'The render waits for you.', group: 'look', steps: [] } };

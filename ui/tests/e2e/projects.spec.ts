@@ -59,7 +59,8 @@ test('delete one project from its menu, with the space it frees, and undo', asyn
 
 test('select several projects and delete them; restore from Recently deleted', async ({ page }) => {
   await page.goto('');
-  await page.getByRole('button', { name: 'Select' }).click();
+  await page.getByRole('button', { name: 'List options' }).click();
+  await page.getByRole('menuitem', { name: 'Select' }).click();
   await expect(page.getByRole('checkbox', { name: 'Select obs-take' })).toBeDisabled(); // nothing has run there
   await page.getByRole('checkbox', { name: `Select ${TITLE}` }).check();
   const bar = page.getByRole('region', { name: 'Selected projects' });

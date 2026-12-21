@@ -43,8 +43,10 @@ test('a failed check explains the problem and sends the named repair', async ({ 
   await page.getByRole('region', { name: 'Agent decisions' }).getByRole('button', { name: /Camera moves/ }).click();
   const cards = await page.getByRole('complementary', { name: 'Agent' }).evaluate((el) => { const c = el.cloneNode(true) as HTMLElement; c.querySelectorAll('.raw').forEach((n) => n.remove()); return c.textContent ?? ''; });
   expect(cards).not.toMatch(/scale0|move:|removed:|not: scale/);
+  await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
   await expect(page.locator('summary', { hasText: 'Mode' })).toBeVisible();
   await expect(page.getByRole('radiogroup')).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await page.getByText('Technical details').click();
   await expect(page.locator('.technical')).toContainText('bokeh_band_range');
   const final = page.getByRole('region', { name: 'Final check' });

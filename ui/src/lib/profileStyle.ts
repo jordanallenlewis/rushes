@@ -1,0 +1,171 @@
+// The style of a profile as a few sliders. Each slider has named stops, and each stop stands for exact profile keys:
+// either through the profile builder's own answers (what `rushes profile new --ask` writes), or as reviewed keys set
+// beside them (what `--set key=value` takes). Pure, so the keys of every stop are unit tested against the builder.
+import type { KeyValue, ProfileQuestion } from './types';
+
+export type Answers = Record<string, unknown>;
+export interface Stop {
+  /** The value word shown beside the slider. */
+  word: string;
+  /** Builder answers this stop gives. */
+  answers?: Answers;
+  /** Reviewed keys this stop sets beside the answers. */
+  set?: Record<string, KeyValue>;
+  /** The profile keys the stop stands for, as the profile file has them. */
+  keys: Record<string, KeyValue>;
+}
+export interface Macro {
+  id: string;
+  label: string;
+  /** The words at the two ends of the slider. */
+  ends: [string, string];
+  /** `answers`: written by every Rushes. `set`: needs a server that takes reviewed keys for a profile. */
+  through: 'answers' | 'set';
+  stops: Stop[];
+}
+
+const pacing = (word: string, answer: string, pause: number, pre: number, post: number, cuts: number): Stop => ({
+  word, answers: { pacing: answer }, keys: { 'cut.max_pause': pause, 'cut.pre_roll': pre, 'cut.post_roll': post, 'cut.max_cuts_per_min': cuts },
+});
+const captions = (word: string, style: string, highlight: string): Stop => ({
+  word, answers: { caption_style: style, caption_highlight: highlight }, keys: { 'captions.style': style, 'captions.highlight': highlight },
+});
+const set = (word: string, keys: Record<string, KeyValue>): Stop => ({ word, set: keys, keys });
+
+export const MACROS: Macro[] = [
+  { id: 'pacing', label: 'Pacing', ends: ['Relaxed', 'Tight'], through: 'answers', stops: [pacing('Relaxed', 'calm', 1.1, 0.35, 0.45, 8), pacing('Natural', 'natural', 0.75, 0.25, 0.32, 12), pacing('Tight', 'tight', 0.5, 0.15, 0.2, 20)] },
+  { id: 'camera', label: 'Camera motion', ends: ['Still', 'Lively'], through: 'set', stops: [set('Still', { 'moves.style': 'off' }), set('Gentle', { 'moves.style': 'subtle' }), set('Lively', { 'moves.style': 'energetic' })] },
+  { id: 'captions', label: 'Captions', ends: ['Minimal', 'Bold'], through: 'answers', stops: [captions('Minimal', 'clean', 'auto'), captions('Spoken word', 'highlight', 'spoken'), captions('Bold', 'highlight', 'both')] },
+  {
+    id: 'look', label: 'Look', ends: ['Natural', 'Graded'], through: 'set',
+    stops: [
+      set('Natural', { 'skin.enabled': false, 'bokeh.enabled': false }),
+      set('Evened', { 'skin.enabled': true, 'skin.strength': 0.3, 'bokeh.enabled': false }),
+      set('Graded', { 'skin.enabled': true, 'skin.strength': 0.3, 'matte.enabled': true, 'bokeh.enabled': true, 'bokeh.strength': 0.8 }),
+    ],
+  },
+  {
+    id: 'sound', label: 'Sound', ends: ['Raw', 'Polished'], through: 'answers',
+    stops: [{ word: 'Raw', answers: { ambience: false }, keys: { 'sound.ambience': 'none' } }, { word: 'Polished', answers: { ambience: true }, keys: { 'sound.ambience': 'auto' } }],
+  },
+  {
+    id: 'graphics', label: 'Graphics', ends: ['None', 'Rich'], through: 'set',
+    stops: [
+      set('None', { 'graphics.enabled': false }),
+      set('Chapters', { 'graphics.enabled': true, 'graphics.chapter_cards': true, 'graphics.link_cards': false, 'graphics.subscribe': false }),
+      set('Rich', { 'graphics.enabled': true, 'graphics.chapter_cards': true, 'graphics.link_cards': true, 'graphics.subscribe': true }),
+    ],
+  },
+];
+
+/** A profile being edited: the builder's answers (its name and base among them) and the reviewed keys set beside them. */
+export interface ProfileDraft {
+  answers: Answers;
+  set: Record<string, KeyValue>;
+}
+
+/** The builder's own defaults: what `rushes profile new --ask` writes when every question is left as it is. */
+export function defaultAnswers(questions: ProfileQuestion[]): Answers {
+  return Object.fromEntries(questions.map((q) => [q.id, q.default]));
+}
+
+const same = (a: unknown, b: unknown): boolean => a === b;
+/** Every profile key a slider can write, in the order its stops name them. */
+export const macroKeys = (macro: Macro): string[] => [...new Set(macro.stops.flatMap((s) => Object.keys(s.keys)))];
+/** The stop a draft is on; null for a `set` slider nobody moved (the base profile's own value applies). */
+export function stopOf(macro: Macro, draft: ProfileDraft): number | null {
+  const at = macro.stops.findIndex((s) =>
+    Object.entries(s.answers ?? {}).every(([k, v]) => same(draft.answers[k], v)) && Object.entries(s.set ?? {}).every(([k, v]) => same(draft.set[k], v)));
+  return at < 0 ? null : at;
+}
+
+/** The draft with a slider moved to a stop; null clears a `set` slider (its keys are no longer written). */
+export function moveTo(macro: Macro, draft: ProfileDraft, stop: number | null): ProfileDraft {
+  // a value typed for one of the slider's keys goes with the move: the slider says what is written again
+  const keys = new Set(macroKeys(macro));
+  const rest = Object.fromEntries(Object.entries(draft.set).filter(([k]) => !keys.has(k)));
+  if (stop === null) return macro.through === 'set' ? { answers: draft.answers, set: rest } : draft;
+  const s = macro.stops[Math.max(0, Math.min(macro.stops.length - 1, stop))];
+  return { answers: { ...draft.answers, ...(s.answers ?? {}) }, set: { ...rest, ...(s.set ?? {}) } };
+}
+
+export interface MacroKey {
+  key: string;
+  /** What the draft writes for the key; null: nothing, the base profile's own value applies. */
+  value: KeyValue | null;
+  /** Typed by hand: not what the slider's stop gives. */
+  own: boolean;
+  /** The values the slider's stops give this key (the choices of a text key). */
+  choices: KeyValue[];
+}
+/** The keys of a slider as the draft stands: the stop's values, with any typed over them. */
+export function keysOf(macro: Macro, draft: ProfileDraft): MacroKey[] {
+  const at = stopOf(macro, draft);
+  const stop = at === null ? null : macro.stops[at];
+  return macroKeys(macro).map((key) => {
+    const choices = [...new Set(macro.stops.map((s) => s.keys[key]).filter((v) => v !== undefined))];
+    if (key in draft.set) return { key, value: draft.set[key], own: !stop || stop.keys[key] !== draft.set[key], choices };
+    return { key, value: macro.through === 'answers' && stop ? stop.keys[key] ?? null : null, own: false, choices };
+  });
+}
+/** The value word of a slider: its stop's, "Custom" when a key was typed over, or that the base profile decides. */
+export function wordOf(macro: Macro, draft: ProfileDraft): string {
+  if (keysOf(macro, draft).some((k) => k.own)) return 'Custom';
+  const at = stopOf(macro, draft);
+  return at === null ? 'As the base' : macro.stops[at].word;
+}
+/** The draft with one reviewed key typed in (null: no longer written). */
+export function setKey(draft: ProfileDraft, key: string, value: KeyValue | null): ProfileDraft {
+  const rest = Object.fromEntries(Object.entries(draft.set).filter(([k]) => k !== key));
+  return { answers: draft.answers, set: value === null ? rest : { ...rest, [key]: value } };
+}
+
+/** How a value stands in a profile file: text in quotes, numbers and true / false bare. */
+export const shownValue = (v: KeyValue): string => (typeof v === 'string' ? JSON.stringify(v) : String(v));
+
+/** The keys of a profile text, "section.key" to its value (flat sections only, as the builder writes them). */
+export function tomlKeys(toml: string): Record<string, KeyValue> {
+  const out: Record<string, KeyValue> = {};
+  let section = '';
+  for (const raw of toml.split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const head = /^\[([\w.-]+)\]$/.exec(line);
+    if (head) { section = head[1]; continue; }
+    const m = /^([\w-]+)\s*=\s*(.+)$/.exec(line);
+    if (!m) continue;
+    const text = m[2];
+    let value: KeyValue = text;
+    if (text === 'true' || text === 'false') value = text === 'true';
+    else if (/^-?\d+(\.\d+)?$/.test(text)) value = Number(text);
+    else if (text.startsWith('"')) { try { value = JSON.parse(text) as string; } catch { /* kept as written */ } }
+    out[section ? `${section}.${m[1]}` : m[1]] = value;
+  }
+  return out;
+}
+
+/** The name a profile is saved under: lower case, words joined by hyphens (as the builder does it). */
+export const profileSlug = (name: string): string => name.trim().toLowerCase().replace(/[-_ ]+/g, '-');
+
+/** Why a name cannot be used, or ''. A built-in profile's name is never written over. */
+export function nameProblem(name: string, builtIn: string[]): string {
+  const n = name.trim();
+  if (!n) return 'Give the profile a name.';
+  if (n.length > 80) return 'Use at most 80 characters.';
+  if (!/^[A-Za-z0-9][A-Za-z0-9 _-]*$/.test(n)) return 'Use letters, numbers, spaces, underscores and hyphens only.';
+  if (builtIn.includes(profileSlug(n))) return 'That is a built-in profile’s name. Choose another.';
+  return '';
+}
+
+/** True when two drafts would write the same profile. */
+export function sameDraft(a: ProfileDraft, b: ProfileDraft): boolean {
+  const flat = (d: ProfileDraft) => JSON.stringify([Object.entries(d.answers).sort(([x], [y]) => x.localeCompare(y)), Object.entries(d.set).sort(([x], [y]) => x.localeCompare(y))]);
+  return flat(a) === flat(b);
+}
+
+/** A copy of a built-in profile to edit: the builder's defaults on that base, under a name of its own. */
+export function duplicateOf(base: string, label: string, questions: ProfileQuestion[], taken: string[]): ProfileDraft {
+  let name = `${label} copy`;
+  for (let n = 2; taken.includes(profileSlug(name)); n++) name = `${label} copy ${n}`;
+  return { answers: { ...defaultAnswers(questions), name, base_profile: base }, set: {} };
+}

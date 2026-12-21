@@ -2,7 +2,8 @@
   // The AI services as rows, for the first run and the settings page. "No AI" is a row like the others.
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
-  import type { AiServices, AiTestResult, ProfileRow } from '../lib/types';
+  import { shell } from '../lib/shell.svelte';
+  import type { AiServices, AiTestResult } from '../lib/types';
   import { SENDS_TEXT, serviceGroups, testText, type ServiceRow } from '../lib/aiServices';
   import { AGENTS_DOCS_URL, profileName } from '../lib/home';
   import EmptyState from './EmptyState.svelte';
@@ -11,7 +12,8 @@
   // `setup`: the first run, where the choice is for every profile, the next step tests it, and what is not ready stays behind a disclosure.
   let { setup = false, current = $bindable(null) }: { setup?: boolean; current?: string | null } = $props();
   let data = $state<AiServices | null>(null); let failed = $state(false); let loading = $state(false);
-  let profile = $state('talking-head'); let profiles = $state<ProfileRow[]>([]);
+  // the settings show one profile's service: the default one, or the one the profile editor asked about
+  const profile = $derived(setup ? 'talking-head' : shell.aiProfile);
   let open = $state<string | null>(null); let copied = $state<string | null>(null);
   let testing = $state<string | null>(null); let results = $state<Record<string, AiTestResult>>({});
   let saving = $state(false); let said = $state(''); let models = $state<Record<string, string>>({});
@@ -25,7 +27,7 @@
     loading = true;
     try { data = await app.client.aiServices(profile); failed = false; results = {}; } catch (e) { failed = true; app.error(e, 'Could not list the AI services'); } finally { loading = false; }
   }
-  onMount(() => { void load(); if (!setup) app.client.profiles().then((p) => (profiles = p)).catch(() => undefined); });
+  onMount(() => { void load(); });
 
   async function test(r: ServiceRow) {
     if (!r.test || testing) return;
@@ -41,6 +43,24 @@
       await load();
       document.getElementById(`name-${dom(r.id)}`)?.focus(); // the pressed button is gone: stay on its row
     } catch (e) { app.error(e, `Could not use ${r.name}`); } finally { saving = false; }
+  }
+  /** In the settings a model service has a switch: on is "in use", and turning the one in use off is "No AI". */
+  const switched = (r: ServiceRow) => !setup && (r.id === 'local' || r.id.startsWith('provider:'));
+  const canFlip = (r: ServiceRow) => !saving && data?.own === false && (r.step.kind === 'choose' || r.step.kind === 'model' || r.step.kind === 'test');
+  function fixedWhy(r: ServiceRow): string {
+    if (data?.own !== false) return data?.own ? `The profile ${profileName(data.profile)} names its own AI service.` : 'This version of Rushes takes the choice from the profile.';
+    return `${r.state}: ${r.step.label.toLowerCase()} first.`;
+  }
+  async function flip(r: ServiceRow) {
+    if (!canFlip(r)) return;
+    if (r.step.kind === 'model') return void toggle(r);
+    if (r.step.kind === 'choose') return void choose(r);
+    saving = true; // the one in use: off is "No AI"
+    try {
+      await app.client.aiChoose('none');
+      said = 'AI is off. Every step uses its own rules.';
+      await load();
+    } catch (e) { app.error(e, 'Could not turn AI off'); } finally { saving = false; }
   }
   async function toggle(r: ServiceRow) {
     open = open === r.id ? null : r.id;
@@ -62,15 +82,25 @@
     <div class="main">
       <div class="head"><h3 id="name-{k}" tabindex="-1">{r.name}</h3>{#if r.tone !== 'ready' || r.id.startsWith('agent:')}<span class="badge {r.tone}">{r.state}</span>{/if}</div>
       <p class="detail">{r.detail}</p>
-      <p class="sends"><Icon name="send" size={12} />{SENDS_TEXT[r.sends]}</p>
+      <p class="sends"><Icon name="lock" size={12} />{SENDS_TEXT[r.sends]}</p>
     </div>
     <div class="act">
-      {#if r.step.kind === 'test'}
-        {#if !setup}<button class="btn" disabled={!!testing} aria-label="Test {r.name}" onclick={() => test(r)}>{testing === r.id ? 'Testing…' : 'Test'}</button>{/if}
-      {:else if r.step.kind === 'choose'}
-        <button class="btn" disabled={saving} aria-label="{r.step.label}: {r.name}" onclick={() => choose(r)}>{r.step.label}</button>
-      {:else if r.step.kind !== 'none'}
-        <button class="btn" aria-expanded={open === r.id} aria-controls="step-{k}" aria-label="{r.step.label}: {r.name}" onclick={() => toggle(r)}>{r.step.label}<Icon name="chevron-down" size={14} /></button>
+      {#if setup}
+        {#if r.step.kind === 'choose'}
+          <button class="btn" disabled={saving} aria-label="{r.step.label}: {r.name}" onclick={() => choose(r)}>{r.step.label}</button>
+        {:else if r.step.kind !== 'none' && r.step.kind !== 'test'}
+          <button class="btn" aria-expanded={open === r.id} aria-controls="step-{k}" aria-label="{r.step.label}: {r.name}" onclick={() => toggle(r)}>{r.step.label}<Icon name="chevron-down" size={14} /></button>
+        {/if}
+      {:else}
+        {#if r.test && r.step.kind !== 'use'}<button class="btn sm ghost" disabled={!!testing} aria-label="Test {r.name}" onclick={() => test(r)}>{testing === r.id ? 'Testing…' : 'Test'}</button>{/if}
+        {#if !switched(r) && r.step.kind === 'choose'}
+          <button class="btn sm" disabled={saving} aria-label="{r.step.label}: {r.name}" onclick={() => choose(r)}>{r.step.label}</button>
+        {:else if r.step.kind !== 'none' && r.step.kind !== 'test' && r.step.kind !== 'choose' && !(switched(r) && r.step.kind === 'model')}
+          <button class="btn sm ghost" aria-expanded={open === r.id} aria-controls="step-{k}" aria-label="{r.step.label}: {r.name}" onclick={() => toggle(r)}>{r.step.label}<Icon name="chevron-down" size={14} /></button>
+        {/if}
+        {#if switched(r)}
+          <button class="switch" role="switch" aria-checked={r.tone === 'on'} aria-label="Use {r.name}" aria-disabled={!canFlip(r)} aria-expanded={r.step.kind === 'model' ? open === r.id : undefined} aria-controls={r.step.kind === 'model' ? `step-${k}` : undefined} title={canFlip(r) ? undefined : fixedWhy(r)} onclick={() => flip(r)}></button>
+        {/if}
       {/if}
     </div>
     {#if open === r.id && r.step.kind !== 'test'}
@@ -78,7 +108,7 @@
         <p>{r.step.text}</p>
         {#if r.step.kind === 'model'}
           <form class="copy" onsubmit={(e) => { e.preventDefault(); void choose(r); }}>
-            <label class="model">Model name <input id="model-{k}" type="text" autocomplete="off" spellcheck="false" maxlength="200" bind:value={models[r.id]} /></label>
+            <label class="model">Model name <input class="input" id="model-{k}" type="text" autocomplete="off" spellcheck="false" maxlength="200" bind:value={models[r.id]} /></label>
             <button class="btn" type="submit" disabled={saving || !(models[r.id] ?? '').trim()}>Use {r.name}</button>
           </form>
         {/if}
@@ -93,9 +123,9 @@
 
 {#snippet agents(g: NonNullable<typeof groups>)}
   <p class="hint">Programs on this computer that can drive Rushes. Rushes lists them; it never reads their login.</p>
-  {#if g.agents.length}<ul class="rows panel">{#each g.agents as r (r.id)}{@render row(r)}{/each}</ul>{:else}<p class="hint">None found on PATH.</p>{/if}
+  {#if g.agents.length}<ul class="rows" class:panel={setup} class:flat={!setup}>{#each g.agents as r (r.id)}{@render row(r)}{/each}</ul>{:else}<p class="hint">None found on PATH.</p>{/if}
   {#if g.missing.length}
-    <details class="missing"><summary>Not installed <span class="count num">{g.missing.length}</span></summary><ul class="rows panel">{#each g.missing as r (r.id)}{@render row(r)}{/each}</ul></details>
+    <details class="missing"><summary>Not installed <span class="count num">{g.missing.length}</span></summary><ul class="rows" class:panel={setup} class:flat={!setup}>{#each g.missing as r (r.id)}{@render row(r)}{/each}</ul></details>
   {/if}
 {/snippet}
 
@@ -106,18 +136,17 @@
   <EmptyState icon="warn" title="Could not list the AI services"><button class="btn" onclick={load}>Try again</button></EmptyState>
 {:else if groups && data}
   {#if !setup}
-    <section class="current panel" aria-labelledby="current-title">
-      <div>
-        <p class="label" id="current-title">In use for {profileName(data.profile)}</p>
-        <p class="now"><strong>{groups.current.name}</strong>{#if groups.current.id !== 'none'}<span class="dim">{' · '}{groups.current.detail}</span>{/if}</p>
-        <p class="sends"><Icon name="send" size={12} />{SENDS_TEXT[groups.current.sends]}</p>
+    <section class="current set-row" aria-labelledby="current-title">
+      <div class="set-what">
+        <span id="current-title">In use for {profileName(data.profile)}</span>
+        <small class="now"><strong>{groups.current.name}</strong>{#if groups.current.id !== 'none'}{' · '}{groups.current.detail}{/if}{' · '}{SENDS_TEXT[groups.current.sends]}</small>
       </div>
-      {#if profiles.length}<label class="pick">Profile <select value={profile} onchange={(e) => { profile = e.currentTarget.value; void load(); }}>{#each profiles as p (p.name)}<option value={p.name}>{profileName(p.name)}</option>{/each}</select></label>{/if}
+      <a class="btn" href="#/profiles/{encodeURIComponent(data.profile)}" title="Choose another profile in Profiles">Open the profile</a>
     </section>
     <div class="bar"><h3 class="group">Models Rushes can ask</h3><button class="btn ghost" disabled={loading} onclick={load}><Icon name="rerun" size={14} />Check again</button></div>
     <p class="hint">{#if data.own}The profile {profileName(data.profile)} names its own AI service, so change it in its <span class="mono">[llm]</span> section.{:else}The choice is for every profile that does not name its own.{/if} Rushes never asks for a key or a password.</p>
   {/if}
-  <ul class="rows panel">{#each shown as r (r.id)}{@render row(r)}{/each}</ul>
+  <ul class="rows" class:panel={setup} class:flat={!setup}>{#each shown as r (r.id)}{@render row(r)}{/each}</ul>
   {#if setup}
     <details class="missing"><summary>Other services and agent programs</summary>
       {#if later.length}<ul class="rows panel">{#each later as r (r.id)}{@render row(r)}{/each}</ul>{/if}
@@ -133,43 +162,47 @@
 
 <style>
   .hint, .detail, .dim { color: var(--c-muted); }
-  .bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-8); margin-top: var(--s-24); }
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); margin-top: var(--s-8); }
   .bar .btn { margin-right: -14px; }
-  .pick { display: inline-flex; align-items: center; gap: var(--s-8); color: var(--c-muted); }
-  .pick select, .model input { min-height: 36px; border: 1px solid var(--c-line-strong); border-radius: var(--r-md); background: var(--c-surface); color: var(--c-text); padding: 0 var(--s-8); font: inherit; }
-  .model { flex: 1; display: grid; gap: var(--s-4); color: var(--c-muted); }
+  .model { flex: 1; display: grid; gap: var(--s-2); color: var(--c-muted); }
   .tall { height: 240px; }
-  .current { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s-16); padding: var(--s-16) var(--s-24); margin-bottom: var(--s-24); }
-  .now { font-size: var(--fs-lg); line-height: var(--lh-lg); margin: var(--s-4) 0; overflow-wrap: anywhere; }
-  .group { font-size: var(--fs-md); margin-top: var(--s-24); color: var(--c-text); }
+  .current { flex-wrap: wrap; margin-bottom: var(--s-6); border-bottom: 1px solid var(--c-line); }
+  .now { overflow-wrap: anywhere; }
+  .now strong { color: var(--c-text); font-weight: 550; }
+  .group { font-size: var(--fs-md); margin-top: var(--s-8); color: var(--c-text); }
   .bar .group { margin-top: 0; }
-  .hint { margin: var(--s-4) 0 var(--s-16); }
+  .hint { margin: var(--s-2) 0 var(--s-5); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .rows { list-style: none; margin: 0; padding: 0; }
-  .row { display: grid; grid-template-columns: 1fr auto; gap: var(--s-4) var(--s-16); padding: var(--s-16) var(--s-24); }
+  .row { display: grid; grid-template-columns: 1fr auto; gap: var(--s-2) var(--s-6); padding: var(--s-6) var(--s-8); }
   .row + .row { border-top: 1px solid var(--c-line); }
-  .head { display: flex; align-items: center; gap: var(--s-8); flex-wrap: wrap; }
+  /* the settings: rows without a frame, 44 px, the switch at the end */
+  .flat .row { min-height: var(--h-touch); padding: var(--s-3) 0; }
+  .flat .detail { font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .flat .act { display: flex; align-items: center; gap: var(--s-4); }
+  .flat .sends { margin-top: 0; }
+  .head { display: flex; align-items: center; gap: var(--s-4); flex-wrap: wrap; }
   .head h3 { font-size: var(--fs-md); }
   .detail { overflow-wrap: anywhere; }
-  .sends { display: inline-flex; align-items: center; gap: var(--s-4); margin-top: var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); }
+  .sends { display: inline-flex; align-items: center; gap: var(--s-2); margin-top: var(--s-2); color: var(--c-muted); font-size: var(--fs-sm); }
   .act { align-self: center; }
   .step, .result { grid-column: 1 / -1; }
-  .step { display: grid; gap: var(--s-8); padding: var(--s-16); border-radius: var(--r-md); background: var(--c-raised); }
+  .step { display: grid; gap: var(--s-4); padding: var(--s-6); border-radius: var(--r-sm); background: var(--c-raised); }
   .step a { color: var(--c-text); }
-  .copy { display: flex; align-items: end; gap: var(--s-8); flex-wrap: wrap; }
+  .copy { display: flex; align-items: end; gap: var(--s-4); flex-wrap: wrap; }
   .copy pre { flex: 1; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-sm); }
   .step > .btn { justify-self: start; }
   .result { color: var(--c-success); overflow-wrap: anywhere; }
   .result:empty { display: none; }
-  .result.bad { display: flex; align-items: start; gap: var(--s-8); color: var(--c-danger); }
+  .result.bad { display: flex; align-items: start; gap: var(--s-4); color: var(--c-danger); }
   .result :global(svg) { flex: none; margin-top: 3px; }
-  .badge, .count { border: 1px solid var(--c-line); border-radius: var(--r-pill); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-sm); padding: 2px var(--s-8); }
+  .badge, .count { border: 1px solid var(--c-line); border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-sm); padding: 2px var(--s-4); }
   .badge.on { color: var(--c-success); }.badge.warn { color: var(--c-warning); }
-  .missing { margin-top: var(--s-16); color: var(--c-muted); }
+  .missing { margin-top: var(--s-6); color: var(--c-muted); }
   .missing summary::after { content: '▾'; }
   .missing[open] > summary::after { content: '▴'; }
   .act .btn[aria-expanded='true'] :global(svg) { transform: rotate(180deg); }
-  .missing > .btn { margin-top: var(--s-16); }
-  .missing summary { display: inline-flex; align-items: center; gap: var(--s-8); cursor: pointer; margin-bottom: var(--s-8); }
+  .missing > .btn { margin-top: var(--s-6); }
+  .missing summary { display: inline-flex; align-items: center; gap: var(--s-4); margin-bottom: var(--s-4); }
   @media (pointer: coarse) { .missing summary { min-height: 44px; } }
-  @media (max-width: 600px) { .row { grid-template-columns: 1fr; padding: var(--s-16); }.act { justify-self: start; margin-top: var(--s-4); }.current { padding: var(--s-16); } }
+  @media (max-width: 600px) { .row { grid-template-columns: 1fr; padding: var(--s-6); }.act { justify-self: start; margin-top: var(--s-2); }}
 </style>

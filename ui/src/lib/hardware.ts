@@ -1,0 +1,117 @@
+// The Hardware screen as rows: every device (the GPU Rushes uses, a worker, the CPU, a GPU it cannot use) becomes the
+// same shape, with its meters and one state. Pure, so each state is unit tested.
+import type { DeviceJob, DeviceLive, Hardware, HardwareChoice, HardwareLive } from './types';
+
+export type Tone = 'ready' | 'busy' | 'muted' | 'danger';
+export interface Meter {
+  /** 0 to 100, for the bar. */
+  pct: number;
+  /** The numbers beside it: "4.9 / 16 GB", "33 %". */
+  text: string;
+}
+export interface DeviceRow {
+  /** A GPU's id, "cpu" or "worker": the key of its live sample. */
+  id: string;
+  name: string;
+  kind: string;
+  /** Which switch of the hardware choice this row has; null for the CPU and a GPU Rushes cannot use. */
+  toggles: 'gpu' | 'worker' | null;
+  on: boolean;
+  state: { text: string; tone: Tone };
+  /** Another program on the device: "example-game uses 4.2 GB". */
+  warning: string | null;
+  memory: Meter | null;
+  util: Meter | null;
+  /** "54 °C", when the device reports it. */
+  temp: string | null;
+  /** What is known without live numbers: "16 GB", "16 cores". */
+  size: string;
+}
+
+const trim = (n: number): string => n.toFixed(1).replace(/\.0$/, '');
+/** MiB as GB with one decimal: 4300 is "4.2". */
+export const gb = (mib: number): string => (mib / 1024).toFixed(1);
+
+/** A unix time as the hour and minute of this computer's clock: "10:42". */
+export function clock(seconds: number): string {
+  const d = new Date(seconds * 1000);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** "1 min 36 s", "41 s", "1 h 4 min". */
+export function jobTime(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`;
+  return `${Math.floor(s / 3600)} h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')} min`;
+}
+
+/** The other programs that hold a lot of the GPU's memory, as one short line; null when there are none. */
+export function otherApps(hw: Hardware): string | null {
+  const big = hw.programs.big;
+  if (!big.length) return null;
+  const total = gb(big.reduce((n, p) => n + p.mib, 0));
+  return big.length === 1 ? `${big[0].name} uses ${total} GB` : `${big.length} other apps use ${total} GB`;
+}
+
+function meters(l: DeviceLive | undefined): Pick<DeviceRow, 'memory' | 'util' | 'temp'> {
+  if (!l || l.state === 'offline') return { memory: null, util: null, temp: null };
+  const memory = l.used_mib !== null && l.total_mib ? { pct: Math.min(100, (l.used_mib / l.total_mib) * 100), text: `${gb(l.used_mib)} / ${trim(l.total_mib / 1024)} GB` } : null;
+  const util = l.util !== null ? { pct: Math.min(100, Math.max(0, l.util)), text: `${Math.round(l.util)} %` } : null;
+  return { memory, util, temp: l.temp_c !== null ? `${Math.round(l.temp_c)} °C` : null };
+}
+
+const busy = (l: DeviceLive | undefined): DeviceRow['state'] | null => (l?.state === 'busy' ? { text: l.doing ? `Busy · ${l.doing}` : 'Busy', tone: 'busy' } : null);
+
+/**
+ * `live` is null on a server without the meters, and until the first sample. `offlineSince` is when this page first saw
+ * the worker not answer, for a server that does not say since when.
+ */
+export function deviceRows(hw: Hardware, live: HardwareLive | null, choice: HardwareChoice, offlineSince: number | null = null): DeviceRow[] {
+  const of = (id: string) => live?.devices.find((d) => d.id === id);
+  const rows: DeviceRow[] = [];
+  const used = hw.gpus.find((g) => g.usable);
+  if (hw.gpu.available || hw.gpu.missing !== null) {
+    const id = used?.id ?? 'gpu';
+    const l = of(id);
+    const state: DeviceRow['state'] = hw.gpu.missing !== null ? { text: 'Not found', tone: 'danger' } : !choice.gpu ? { text: 'Off', tone: 'muted' } : (busy(l) ?? { text: 'Ready', tone: 'ready' });
+    rows.push({
+      id, name: used?.name ?? 'The GPU you chose', kind: 'Local GPU', toggles: 'gpu', on: choice.gpu, state,
+      warning: hw.gpu.missing === null ? otherApps(hw) : null, ...meters(l), size: used?.memory_gb ? `${used.memory_gb} GB` : '',
+    });
+  }
+  if (hw.worker) {
+    const l = of('worker');
+    const offline = l ? l.state === 'offline' : hw.worker.state === 'missing';
+    const since = l?.since ?? offlineSince;
+    const state: DeviceRow['state'] = offline ? { text: since ? `Offline since ${clock(since)}` : 'Offline', tone: 'danger' }
+      : !choice.worker ? { text: 'Off', tone: 'muted' }
+      : (busy(l) ?? (hw.worker.state === 'busy' && !l ? { text: 'Busy', tone: 'busy' } : { text: 'Ready', tone: 'ready' }));
+    rows.push({
+      id: 'worker', name: hw.worker.name || 'Worker', kind: 'Remote worker', toggles: 'worker', on: choice.worker, state, warning: null,
+      ...meters(l), size: hw.worker.memory_gb ? `${hw.worker.memory_gb} GB` : '',
+    });
+  }
+  rows.push({ id: 'cpu', name: 'Processor', kind: 'CPU', toggles: null, on: true, state: { text: 'Always used', tone: 'muted' }, warning: null, ...meters(of('cpu')), size: `${hw.cpu.cores} cores` });
+  for (const g of hw.gpus.filter((x) => !x.usable)) {
+    rows.push({ id: g.id, name: g.name, kind: 'GPU', toggles: null, on: false, state: { text: 'Not used for models', tone: 'muted' }, warning: null, ...meters(of(g.id)), size: g.memory_gb ? `${g.memory_gb} GB` : '' });
+  }
+  return rows;
+}
+
+/** The last ten jobs of a device, the newest first. */
+export function lastJobs(live: HardwareLive | null, id: string): DeviceJob[] {
+  return [...(live?.jobs[id] ?? [])].sort((a, b) => b.ended - a.ended).slice(0, 10);
+}
+
+/** What the address field holds, as the address to ask: a missing "http://" is added; '' when it cannot be one. */
+export function workerUrl(text: string): string {
+  const t = text.trim();
+  if (!t) return '';
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(t) ? t : `http://${t}`);
+    return /^https?:$/.test(u.protocol) && u.hostname ? u.toString().replace(/\/$/, '') : '';
+  } catch {
+    return '';
+  }
+}

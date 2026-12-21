@@ -36,12 +36,14 @@ test('a run stopped by a restart says so plainly and resumes; while it runs, the
 
 test('outputs without the listing: probes media by name and names the text files it cannot send', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/outputs');
-  const video = page.getByRole('region', { name: 'Videos' });
-  await expect(video.locator('video')).toHaveAttribute('src', /\/master/);
-  await expect(page.getByRole('region', { name: 'Thumbnails' }).getByRole('img')).toHaveCount(3);
+  const pane = page.locator('section.pane');
+  await expect(pane.locator('video')).toHaveAttribute('src', /\/master/);
+  const list = page.getByRole('navigation', { name: 'Outputs' });
+  await list.getByRole('button', { name: /^Thumbnails/ }).click();
+  await expect(pane.locator('.grid3 img')).toHaveCount(3);
   const folder = page.getByRole('region', { name: 'Files in the output folder' });
   await expect(folder).toContainText('sends images and videos only');
   await expect(folder).toContainText('captions.srt');
-  await expect(folder).toContainText(/gates passed/);
+  await expect(list).toContainText(/checks passed/);
   await expect(folder.getByRole('button', { name: 'Open the output folder' })).toBeVisible();
 });

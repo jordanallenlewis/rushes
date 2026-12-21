@@ -18,10 +18,10 @@
 {/if}
 
 <style>
-  .notice { display: flex; align-items: center; gap: 12px; margin: 0 24px 12px; padding: 8px 8px 8px 16px; border-radius: var(--r-lg, var(--r-md)); border: 1px solid var(--c-line); background: var(--c-surface); font-size: var(--fs-sm); }
+  .notice { display: flex; align-items: center; gap: 12px; margin: 0 24px 12px; padding: 8px 8px 8px 16px; border-radius: var(--r-md); border: 1px solid var(--c-line); background: var(--c-surface); font-size: var(--fs-sm); }
   .notice p { margin: 0; flex: 1; color: var(--c-muted); }
   .notice b { color: var(--c-text); font-weight: 600; }
   .notice .btn { min-height: 44px; }
-  .live { border-color: var(--c-running); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c-running); box-shadow: 0 0 0 3px var(--c-running-tint); flex: none; }
+  .live { border-color: var(--c-text); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c-text); box-shadow: 0 0 0 3px var(--c-hover); flex: none; }
 </style>

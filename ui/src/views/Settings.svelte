@@ -1,95 +1,194 @@
 <script lang="ts">
-  // One page for what the first run asked, the hardware and the AI service, and for light or dark. A change is saved at once.
-  import { tick } from 'svelte';
+  // Settings: the parts in a list on the left and the open part as a form of 44 px rows, at most 640 px wide. Every
+  // change applies at once. The devices themselves are on the Hardware screen.
   import { app } from '../lib/app.svelte';
-  import type { Hardware, HardwareChoice as Choice } from '../lib/types';
-  import { choiceBody, currentChoice, holderText } from '../lib/setup';
+  import { commands } from '../lib/commands.svelte';
+  import { serviceGroups } from '../lib/aiServices';
+  import { DOCS_URL } from '../lib/home';
+  import { SETTINGS_SECTIONS, modelsRunOn, sectionOf, sectionShown, type SectionId } from '../lib/settings';
+  import { estimateText } from '../lib/setup';
+  import { shell } from '../lib/shell.svelte';
+  import { appearance } from '../lib/theme.svelte';
+  import type { AiServices, Hardware, SetupCheck } from '../lib/types';
   import AiChoice from '../components/AiChoice.svelte';
-  import AppHeader from '../components/AppHeader.svelte';
-  import EmptyState from '../components/EmptyState.svelte';
-  import HardwareChoice from '../components/HardwareChoice.svelte';
+  import Appearance from '../components/Appearance.svelte';
   import Icon from '../components/Icon.svelte';
-  import ThemePicker from '../components/ThemePicker.svelte';
+  import Shortcuts from '../components/Shortcuts.svelte';
+  import Toolbar from '../components/Toolbar.svelte';
 
-  let hw = $state<Hardware | null>(null); let choice = $state<Choice>({ gpu: true, worker: false, reserve: 'run' });
-  let failed = $state(false); let said = $state(''); let busy = $state(false); let started = false; let saving = false; let again = false;
-  $effect(() => { document.title = `${app.caps.setup ? 'Settings' : 'AI services'} · Rushes`; });
-  $effect(() => { if (app.caps.setup && !started) { started = true; void load(); } }); // capabilities arrive after the page
-  // #/ai goes to the AI part, once what is above and in it has its height
-  let ai = $state<string | null>(null); let jumped = location.hash !== '#/ai';
-  $effect(() => { if (!jumped && ai && (hw || failed || !app.caps.setup)) { jumped = true; void tick().then(() => document.getElementById('ai')?.scrollIntoView()); } });
+  const LAYOUT = 'rushes.home.layout';
+  const LAYOUTS = [{ id: '', label: 'Automatic' }, { id: 'grid', label: 'Grid' }, { id: 'list', label: 'List' }];
+  const STATE = { ok: { icon: 'check', text: 'Worked' }, failed: { icon: 'warn', text: 'Did not work' }, skipped: { icon: 'dot-lg', text: 'Not tested' } } as const;
+  const section = $derived(sectionOf(app.route.section, app.caps));
+  const listed = $derived(SETTINGS_SECTIONS.filter((x) => sectionShown(x.id, app.caps)));
+  const here = $derived(SETTINGS_SECTIONS.find((x) => x.id === section) ?? SETTINGS_SECTIONS[0]);
+  $effect(() => { document.title = `${here.label} · Settings · Rushes`; });
 
-  async function load() {
-    try { hw = await app.client.hardware(); choice = currentChoice(hw); failed = false; } catch (e) { failed = true; app.error(e, 'Could not look at this computer’s hardware'); }
+  const stored = (key: string): string => { try { return localStorage.getItem(key) ?? ''; } catch { return ''; } };
+  let layout = $state(stored(LAYOUT));
+  function setLayout(v: string) {
+    layout = v;
+    try { if (v) localStorage.setItem(LAYOUT, v); else localStorage.removeItem(LAYOUT); } catch { /* not kept: the list decides by itself */ }
   }
-  /** The controls stay enabled, so the keyboard focus stays where it is; a change made meanwhile is saved after. */
-  async function save() {
-    if (!hw) return;
-    if (saving) { again = true; return; }
-    saving = true; said = '';
-    do {
-      again = false;
-      try { hw = await app.client.chooseHardware(choiceBody(hw, choice)); said = 'Saved. It applies to the next run.'; } catch (e) { said = ''; app.error(e, 'Could not save the hardware choice'); }
-    } while (again);
-    saving = false; choice = currentChoice(hw);
+  function pick(e: KeyboardEvent, ids: string[], at: string, set: (v: string) => void) {
+    const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    if (!d) return;
+    e.preventDefault();
+    const next = ids[(ids.indexOf(at) + d + ids.length) % ids.length];
+    set(next);
+    (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-id="${next}"]`)?.focus();
   }
-  async function release() {
-    busy = true; said = '';
-    try {
-      const r = await app.client.releaseHardware();
-      said = r.kept.length ? `Still reserved until it ends: ${r.kept.map(holderText).join(', ')}.` : 'Released. Nothing was stopped.';
-      await load();
-    } catch (e) { app.error(e, 'Could not release the GPU'); } finally { busy = false; }
+  function partKeys(e: KeyboardEvent, i: number) {
+    const to = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? listed.length - 1 : -1;
+    if (to < 0 || to >= listed.length || to === i) return;
+    e.preventDefault();
+    app.go({ view: 'settings', section: listed[to].id });
+    (e.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLElement>('a')[to]?.focus();
   }
-  const reserved = $derived(!hw ? '' : hw.reserved.run ? `The GPU is reserved now by ${holderText(hw.reserved.run)}.` : hw.reserved.studio ? 'The GPU is reserved now for the open studio.' : '');
+
+  // Models: where they run, which service writes the text suggestions, and the test of both
+  let hw = $state<Hardware | null>(null); let ai = $state<AiServices | null>(null);
+  let check = $state<SetupCheck | null>(null); let testing = $state(false); let asked: SectionId | null = null;
+  $effect(() => {
+    if (section !== 'models' || asked === section || !app.caps.setup) { if (section !== 'models') asked = null; return; }
+    asked = section;
+    app.client.hardware().then((h) => (hw = h)).catch((e) => app.error(e, 'Could not look at this computer’s hardware'));
+    if (app.caps.ai_services) app.client.aiServices().then((a) => (ai = a)).catch(() => undefined);
+  });
+  const service = $derived(ai ? serviceGroups(ai).current : null);
+  const estimate = $derived(check ? estimateText(check) : null);
+  async function runCheck() {
+    testing = true;
+    try { check = await app.client.setupCheck(); } catch (e) { app.error(e, 'The test did not run'); } finally { testing = false; }
+  }
+  function resetAppearance() {
+    appearance.setTheme('system'); appearance.setDensity('compact'); appearance.setContrast('normal'); appearance.setMotion('system');
+    app.toast('ok', 'The appearance is back to its defaults.');
+  }
+  const changedLook = $derived(appearance.theme !== 'system' || appearance.density !== 'compact' || appearance.contrast !== 'normal' || appearance.motion !== 'system');
 </script>
 
-<AppHeader current="settings" />
-<main class="settings">
-  <div class="intro">
-    <div><h1>{app.caps.setup ? 'Settings' : 'AI services'}</h1><p class="dim">{app.caps.setup ? 'What Rushes uses on this computer, for every project.' : 'Rushes works without AI. A service you turn on gets only what its row says.'}</p></div>
-    {#if app.caps.setup}<a class="btn ghost again" href="#/setup">Run the setup again</a>{/if}
-  </div>
-  {#if app.caps.setup}
-    <section aria-labelledby="hardware-title">
-      <div class="bar"><h2 id="hardware-title">Hardware</h2><p class="said" role="status" aria-live="polite">{#if said}<Icon name="check" size={14} /><span>{said}</span>{/if}</p></div>
-      {#if hw}
-        {#if reserved}<div class="reserved panel"><p>{reserved}</p><button class="btn" disabled={busy} onclick={release}>Release the GPU</button><p class="dim">Releasing does not stop a run. Other Rushes runs may then use the GPU at the same time.</p></div>{/if}
-        <HardwareChoice {hw} bind:choice onchange={save} />
-      {:else if failed}
-        <EmptyState icon="warn" title="Could not look at the hardware"><button class="btn" onclick={load}>Try again</button></EmptyState>
-      {:else}<div class="panel skeleton tall" aria-busy="true"></div>{/if}
-    </section>
-  {/if}
-  <section id="ai" aria-labelledby="ai-title">
-    {#if app.caps.setup}<h2 id="ai-title">AI services</h2><p class="dim about">Rushes works without AI. A service you turn on gets only what its row says.</p>{:else}<h2 id="ai-title" class="sr-only">Services</h2>{/if}
-    <AiChoice bind:current={ai} />
-  </section>
-  <section aria-labelledby="appearance-title">
-    <h2 id="appearance-title">Appearance</h2>
-    <ThemePicker />
-  </section>
-</main>
+<Toolbar crumbs={[{ label: 'Settings' }, ...(section === 'general' ? [] : [{ label: here.label }])]} />
+<div class="settings">
+  <nav class="parts" aria-label="Settings">
+    {#each listed as x, i (x.id)}
+      <a class="part" href={x.id === 'general' ? '#/settings' : `#/settings/${x.id}`} aria-current={section === x.id ? 'page' : undefined} onkeydown={(e) => partKeys(e, i)}><Icon name={x.icon} /><span>{x.label}</span></a>
+    {/each}
+  </nav>
+  <main class="pane">
+    <div class="form" data-section={section}>
+      <h1 class="sr-only">Settings</h1>
+      <h2 id="settings-title">{here.label}</h2>
+
+      {#if section === 'general'}
+        <div class="set-rows">
+          <div class="set-row">
+            <div class="set-what"><span id="st-layout">Project list</span><small>Automatic shows cards, and rows from eight projects.</small></div>
+            <!-- svelte-ignore a11y_interactive_supports_focus -->
+            <div class="seg" role="radiogroup" aria-labelledby="st-layout" onkeydown={(e) => pick(e, LAYOUTS.map((l) => l.id), layout, setLayout)}>
+              {#each LAYOUTS as l (l.id)}<button role="radio" data-id={l.id} aria-checked={layout === l.id} tabindex={layout === l.id ? 0 : -1} onclick={() => setLayout(l.id)}>{l.label}</button>{/each}
+            </div>
+          </div>
+          <div class="set-row">
+            <div class="set-what"><span id="st-rail">Sidebar as icons</span><small>The names come back with {commands.shown('view.sidebar', 'Mod+\\')}.</small></div>
+            <button class="switch" role="switch" aria-labelledby="st-rail" aria-checked={shell.rail} onclick={() => shell.toggleSidebar()}></button>
+          </div>
+          {#if app.caps.setup}
+            <div class="set-row">
+              <div class="set-what"><span>Hardware</span><small>The devices, a worker in another computer and the GPU's reservation.</small></div>
+              <a class="btn" href="#/hardware">Open Hardware</a>
+            </div>
+          {/if}
+          <div class="set-row">
+            <div class="set-what"><span>Documentation</span><small>Opens in the browser.</small></div>
+            <a class="btn" href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the docs<Icon name="external" size={14} /></a>
+          </div>
+        </div>
+
+      {:else if section === 'appearance'}
+        <Appearance />
+
+      {:else if section === 'ai'}
+        <p class="lede">Rushes works without AI. A service you turn on gets only what its row says.</p>
+        <AiChoice />
+
+      {:else if section === 'models'}
+        <div class="set-rows">
+          <div class="set-row">
+            <div class="set-what"><span>Models run on</span><small>{hw ? modelsRunOn(hw) : 'Looking at this computer…'}</small></div>
+            <a class="btn" href="#/hardware">Open Hardware</a>
+          </div>
+          {#if app.caps.ai_services}
+            <div class="set-row">
+              <div class="set-what"><span>Text suggestions come from</span><small>{service ? `${service.name}${service.id !== 'none' ? ` · ${service.detail}` : ''}` : 'Looking at the services…'}</small></div>
+              <a class="btn" href="#/settings/ai">AI services</a>
+            </div>
+          {/if}
+          <div class="set-row">
+            <div class="set-what"><span id="st-test">Test these choices</span><small>A short calculation, a two-second export and one request to the service in use. No footage leaves this computer.</small></div>
+            <button class="btn" disabled={testing} aria-describedby="st-test" onclick={runCheck}>{testing ? 'Testing…' : check ? 'Test again' : 'Run the test'}</button>
+          </div>
+        </div>
+        <div role="status" aria-live="polite">
+          {#if check}
+            <ul class="check">
+              {#each check.rows as r (r.what)}
+                <li data-check={r.state}><span class="mark"><Icon name={STATE[r.state].icon} size={16} /><span class="sr-only">{STATE[r.state].text}:</span></span><div><p><strong>{r.what}</strong><span class="dim">{' · '}{r.where}</span></p><p class="dim">{r.text.replace(/`([^`]+)`/g, '“$1”')}</p></div></li>
+              {/each}
+            </ul>
+            {#if estimate}<p class="dim est">{estimate}</p>{/if}
+          {/if}
+        </div>
+
+      {:else if section === 'shortcuts'}
+        <Shortcuts />
+
+      {:else}
+        <div class="set-rows">
+          {#if app.caps.setup}
+            <div class="set-row">
+              <div class="set-what"><span>First-run setup</span><small>The three steps again: hardware, AI and footage. Nothing is reset.</small></div>
+              <a class="btn" href="#/setup">Run the setup again</a>
+            </div>
+          {/if}
+          <div class="set-row">
+            <div class="set-what"><span>Shortcuts</span><small>{commands.rebound ? `${commands.rebound} changed.` : 'Every shortcut has its own keys.'}</small></div>
+            <button class="btn" disabled={!commands.rebound} onclick={() => { commands.resetKeys(); app.toast('ok', 'Every shortcut is back to its own keys.'); }}>Reset shortcuts</button>
+          </div>
+          <div class="set-row">
+            <div class="set-what"><span>Appearance</span><small>The system's theme, compact, normal contrast, the system's motion.</small></div>
+            <button class="btn" disabled={!changedLook} onclick={resetAppearance}>Reset appearance</button>
+          </div>
+        </div>
+      {/if}
+    </div>
+  </main>
+</div>
 
 <style>
-  .settings { position: relative; flex: 1; overflow: auto; padding: var(--s-24) var(--s-32) var(--s-48); }
-  .settings > * { max-width: 880px; margin-left: auto; margin-right: auto; }
-  .intro { display: flex; align-items: end; justify-content: space-between; gap: var(--s-16); margin-bottom: var(--s-32); }
-  h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); }
-  .again { text-decoration: none; margin-right: -14px; }
-  #ai { scroll-margin-top: var(--s-24); }
-  .bar { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 0 var(--s-16); margin-bottom: var(--s-16); }
-  .bar h2 { margin-bottom: 0; }
-  h1 + p { margin-top: var(--s-4); }
-  h2 { font-size: var(--fs-xl); margin-bottom: var(--s-16); }
-  h2:has(+ .about) { margin-bottom: var(--s-4); }
-  .about { margin-bottom: var(--s-16); }
+  .settings { flex: 1; min-height: 0; display: flex; }
+  .parts { flex: none; display: flex; flex-direction: column; gap: var(--s-1); width: 200px; padding: var(--s-5) var(--s-4); border-right: 1px solid var(--c-line); overflow-y: auto; }
+  .part { display: flex; align-items: center; gap: var(--s-4); height: var(--h-sm); padding: 0 var(--s-4); border-radius: var(--r-sm); color: var(--c-muted); text-decoration: none; white-space: nowrap; }
+  .part:hover, .part[aria-current='page'] { background: var(--c-hover); color: var(--c-text); }
+  .pane { flex: 1; min-width: 0; overflow: auto; padding: var(--s-7) var(--s-9) var(--s-11); }
+  .form { max-width: 640px; }
+  h2 { margin-bottom: var(--s-5); font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-xl); }
+  .lede { margin: calc(-1 * var(--s-3)) 0 var(--s-6); color: var(--c-muted); }
   .dim { color: var(--c-muted); }
-  section + section { margin-top: var(--s-48); }
-  .tall { height: 240px; }
-  .reserved { display: grid; grid-template-columns: 1fr auto; gap: var(--s-4) var(--s-16); align-items: center; margin-bottom: var(--s-16); padding: var(--s-16) var(--s-24); }
-  .reserved p { overflow-wrap: anywhere; }
-  .reserved .btn { grid-area: 1 / 2 / 3 / 3; }
-  .said { display: flex; align-items: center; gap: var(--s-4); color: var(--c-success); }
-  @media (max-width: 600px) { .settings { padding: var(--s-16); }.intro { align-items: start; flex-direction: column; gap: var(--s-4); margin-bottom: var(--s-16); }.again { margin: 0 0 0 -14px; }.reserved { grid-template-columns: 1fr; padding: var(--s-16); }.reserved .btn { grid-area: auto; order: 1; justify-self: start; margin-top: var(--s-8); } }
+  .set-row > .btn { text-decoration: none; }
+  .check { list-style: none; margin: var(--s-5) 0 0; padding: 0; }
+  .check li { display: flex; gap: var(--s-4); padding: var(--s-3) 0; }
+  .check li + li { border-top: 1px solid var(--c-line); }
+  .check p { overflow-wrap: anywhere; }
+  .mark { flex: none; margin-top: 1px; color: var(--c-muted); }
+  [data-check='ok'] .mark { color: var(--c-success); }
+  [data-check='failed'] .mark { color: var(--c-danger); }
+  .est { margin-top: var(--s-4); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  @media (max-width: 760px) {
+    .settings { flex-direction: column; }
+    .parts { flex-direction: row; width: auto; padding: var(--s-3) var(--s-4); border-right: 0; border-bottom: 1px solid var(--c-line); overflow: auto hidden; }
+    .part { flex: none; }
+    .pane { padding: var(--s-6); }
+  }
+  @media (pointer: coarse) { .part { height: var(--h-touch); } }
 </style>

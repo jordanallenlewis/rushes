@@ -1,21 +1,26 @@
 import { expect, test, type Page } from '@playwright/test';
+import { applyButton, detailX, direct, seekOverview } from './util';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
   await expect(page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').first()).toBeVisible();
 });
 
-test('approve, reject, undo and note at the playhead, then save', async ({ page }) => {
+test('keep, reject, undo and note at the playhead, then save', async ({ page }) => {
   const list = page.getByRole('region', { name: 'Decisions', exact: true });
   const first = list.locator('li.dec').first();
-  await first.getByRole('button', { name: /^Approve/ }).click();
-  await expect(first.getByRole('button', { name: /^Approve/ })).toHaveAttribute('aria-pressed', 'true');
-  await expect(list).toContainText('1 approved');
+  await first.getByRole('button', { name: /^Keep/ }).click();
+  await expect(first.getByRole('button', { name: /^Keep/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(first).toHaveAttribute('data-state', 'kept');
+  await expect(list).toContainText('1 kept');
   const second = list.locator('li.dec').nth(1);
   await second.getByRole('button', { name: /^Reject/ }).click();
   await expect(list).toContainText('1 rejected');
-  await page.getByRole('button', { name: /^Undo/ }).click();
+  // undo lives in the toolbar's "more" menu (and on Ctrl+Z and U)
+  await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
+  await page.getByRole('menuitem', { name: /^Undo/ }).click();
   await expect(list).toContainText('0 rejected');
+  await page.keyboard.press('Escape');
   await page.getByLabel('Note at the playhead').fill('Trim the breath here');
   await page.keyboard.press('Enter');
   await expect(page.getByText('Trim the breath here')).toBeVisible();
@@ -30,10 +35,17 @@ test('clicking a decision seeks the player and marks it current', async ({ page 
 });
 
 test('sign off the cut', async ({ page }) => {
-  const cut = page.locator('[data-group="cut"]');
-  await cut.click();
-  await page.getByRole('dialog', { name: /Sign off Cut/ }).getByRole('button', { name: /^Sign (off|again)$/ }).click();
+  // the toolbar says how far the sign-off is; its popover has a row per group, with a note and a Sign button
+  const button = page.getByRole('button', { name: /^Signed \d\/3/ });
+  await button.click();
+  const cut = page.getByRole('dialog', { name: 'Sign-off' }).locator('[data-group="cut"]');
+  await cut.getByLabel('Note for Cut').fill('Reads well');
+  await cut.getByRole('button', { name: /^Sign( again)?$/ }).click();
   await expect(cut).toHaveAttribute('data-state', 'signed');
+  await expect(button).toContainText(/Signed [1-3]\/3/);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Sign-off' })).toBeHidden();
+  await expect(button).toBeFocused();
 });
 
 test('before / after at the playhead', async ({ page }) => {
@@ -44,7 +56,7 @@ test('before / after at the playhead', async ({ page }) => {
 });
 
 test('direction box proposes an edit before it is applied', async ({ page }) => {
-  await page.getByLabel('Direction for the agent').fill('Tighter cut in the intro');
+  await (await direct(page)).fill('Tighter cut in the intro');
   await page.getByRole('button', { name: 'Propose' }).click();
   await expect(page.getByText('direction: Tighter cut in the intro')).toBeVisible();
 });
@@ -66,7 +78,7 @@ test('a typed direction about the picked decision becomes a proposed change in p
   const list = page.getByRole('region', { name: 'Decisions', exact: true });
   const piece = list.locator('li.dec').filter({ hasText: 'Piece 2' });
   await piece.locator('button.body').click();
-  await page.getByLabel('Direction for the agent').fill('Remove this.');
+  await (await direct(page)).fill('Remove this.');
   await page.getByRole('button', { name: 'Propose' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Proposed: Remove piece 2. Press Apply to make it so.' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText('Remove piece 2');
@@ -78,7 +90,7 @@ test('a typed direction about the picked decision becomes a proposed change in p
 });
 
 test('a direction nothing understands stays a note and says it was not applied', async ({ page }) => {
-  await page.getByLabel('Direction for the agent').fill('Make it feel more cinematic');
+  await (await direct(page)).fill('Make it feel more cinematic');
   await page.getByRole('button', { name: 'Propose' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'NOT applied' })).toBeVisible();
   const shape = page.getByRole('region', { name: 'Shape the video' });
@@ -92,8 +104,9 @@ test('rejecting a piece and restoring a removed sentence, then Apply, re-runs fr
   const list = page.getByRole('region', { name: 'Decisions', exact: true });
   await list.locator('li.dec').filter({ hasText: 'Piece 2' }).getByRole('button', { name: /^Reject/ }).click();
   await list.locator('li.dec').filter({ hasText: 'Removed' }).first().getByRole('button', { name: /^Reject/ }).click();
-  const apply = page.getByRole('button', { name: 'Apply and re-run', exact: true });
-  await expect(apply).toBeVisible();
+  const apply = applyButton(page);
+  await expect(apply).toHaveText(/^Apply \d+ changes$/); // these two, and what earlier tests of this file left pending
+  await expect(apply).toHaveAttribute('title', /then run the take again/);
   const started = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/sample-take\/run$/.test(new URL(r.url()).pathname));
   await apply.click();
   const body = (await started).postDataJSON();
@@ -103,14 +116,16 @@ test('rejecting a piece and restoring a removed sentence, then Apply, re-runs fr
 });
 
 // Edit cuts (#602): the fixture's piece 3 starts at take 12.6 s (output 7.63 s); the removed sentence 2 runs 9.42-11.07 s.
+// The detail tracks show the part of the video around the playhead: go near the target first, then drag there.
 async function dragStart(page: Page, piece: number, toOut: number) {
   await page.getByRole('button', { name: 'Edit cuts' }).click();
-  const lane = (await page.locator('.lane.wave').boundingBox())!;
-  const dur = Number(await page.getByRole('slider', { name: 'Playhead' }).getAttribute('aria-valuemax'));
-  const h = (await page.getByRole('button', { name: `Drag the start of piece ${piece}` }).boundingBox())!;
+  await seekOverview(page, toOut);
+  const handle = page.getByRole('button', { name: `Drag the start of piece ${piece}` });
+  await expect(handle).toBeInViewport();
+  const h = (await handle.boundingBox())!;
   await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
   await page.mouse.down();
-  await page.mouse.move(lane.x + (toOut / dur) * lane.width, h.y + h.height / 2, { steps: 6 });
+  await page.mouse.move(await detailX(page, toOut), h.y + h.height / 2, { steps: 6 });
   await page.mouse.up();
 }
 
@@ -165,14 +180,15 @@ test('after Apply the drag leaves the pending list and the file, and a second Ap
   page.on('request', (r) => {
     if (r.method() === 'POST' && /\/api\/takes\/sample-take\/run$/.test(new URL(r.url()).pathname)) runs.push(r.url());
   });
-  await page.getByRole('button', { name: /^Apply and re-run/ }).click();
+  await expect(applyButton(page)).toHaveAttribute('title', /run the take again from cut/);
+  await applyButton(page).click();
   await expect(page.getByRole('status').filter({ hasText: 'Feedback applied: re-running the take from cut' })).toBeVisible();
   await expect(shape).not.toContainText('Piece 3 starts');
   const fb = await page.evaluate(async () => (await (await fetch('/api/takes/sample-take/feedback?profile=talking-head')).json()).data);
   expect(fb.decisions.find((x: { id: string }) => x.id === 'cut:67c7441daa')).toBeUndefined();
   expect(runs).toHaveLength(1);
   await cancelRuns(page);
-  await page.getByRole('button', { name: /^Apply/ }).click(); // a reject an earlier test applied still shows as a vote
+  await applyButton(page).click(); // a reject an earlier test applied still shows as a vote
   await expect(page.getByRole('status').filter({ hasText: 'nothing re-runs' })).toBeVisible();
   expect(runs).toHaveLength(1);
 });

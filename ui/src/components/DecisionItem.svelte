@@ -1,0 +1,138 @@
+<script lang="ts">
+  // The inspector's Item tab on Review: the selected decision, in order of importance. What it is and when, how sure
+  // the agent was and why, what it turned down, then Keep and Reject. The edit plan's own terms sit under Details.
+  import type { Decided } from '../lib/agentModel';
+  import { confidenceWord } from '../lib/decisionGroups';
+  import { proposeDirection } from '../lib/direct';
+  import { plainStage } from '../lib/remedies';
+  import { KIND_WORD, rowState } from '../lib/reviewFilters';
+  import { outdated, type Decision } from '../lib/reviewModel';
+  import { fmtTime } from '../lib/runModel';
+  import type { Session } from '../lib/session.svelte';
+  import EmptyState from './EmptyState.svelte';
+  import Icon from './Icon.svelte';
+
+  let { s, d, a = null, fps = 30, open = 0, onvote }: { s: Session; d: Decision | null; a?: Decided | null; fps?: number; open?: number; onvote: (d: Decision, action: 'approve' | 'reject') => void } = $props();
+
+  const voted = $derived(d ? rowState(s.fb, d) : 'open');
+  const conf = $derived(confidenceWord(a?.confidence ?? null));
+  let asking = $state(false);
+  async function useInstead(label: string) {
+    if (!d || asking) return;
+    asking = true;
+    await proposeDirection(s, `Use ${label} instead`, d.t0 + 0.001, d.id);
+    asking = false;
+  }
+  function nudge(c: Decision, frames: number) {
+    const dt = frames / (fps || 30);
+    s.edit((fb, changes) => {
+      const prev = changes.find((x) => x.id === c.id);
+      const shift = ((prev?.value as { shift?: number } | undefined)?.shift ?? 0) + dt;
+      return {
+        fb,
+        changes: [...changes.filter((x) => x.id !== c.id), { id: c.id, rev: c.rev, value: { shift: Math.round(shift * 1000) / 1000 }, t: c.t0, stage: 'captions', label: `move caption ${shift >= 0 ? '+' : ''}${shift.toFixed(2)} s` }],
+      };
+    });
+  }
+</script>
+
+<div class="item" aria-label="Selected decision">
+  {#if !d}
+    <EmptyState icon="list" title="No decision here">
+      <p>{open ? `${open} still open. Press ↓ for the next one, or pick one in the list.` : 'Pick a decision in the list to see why the agent made it.'}</p>
+    </EmptyState>
+  {:else}
+    <header>
+      <h2>{d.label}</h2>
+      <p class="when"><span>{KIND_WORD[d.kind]}</span><span class="mono num">{fmtTime(d.t0, true)}{#if d.t1 > d.t0}{' – '}{fmtTime(d.t1, true)}{/if}</span>{#if voted !== 'open'}<span class="state {voted}">{voted}</span>{/if}</p>
+    </header>
+    {#if d.text}<p class="text">{d.text}</p>{/if}
+    {#if d.stale}<p class="warn"><Icon name="warn" size={12} />Its stage ran on an older cut; run it again.</p>{/if}
+    {#if outdated(s.fb, d)}<p class="warn"><Icon name="warn" size={12} />It changed since you voted on it.</p>{/if}
+
+    {#if conf.word}
+      <div class="conf" class:unsure={conf.badge === 'amber'}>
+        <span class="label">Confidence</span>
+        <div class="meter" role="meter" aria-label="How sure the agent was" aria-valuemin={0} aria-valuemax={100} aria-valuenow={conf.pct ?? 0} aria-valuetext="{conf.word}, {conf.pct}%"><i style="width:{conf.pct}%"></i></div>
+        <span class="word">{conf.word} · <span class="num">{conf.pct}%</span></span>
+      </div>
+    {/if}
+    {#if a?.why}
+      <div class="why"><span class="label">Why</span><p>{a.why}</p></div>
+    {/if}
+    {#if a?.rejected.length}
+      <div class="instead">
+        <span class="label">Instead of</span>
+        <ul>
+          {#each a.rejected as r (r.label)}
+            <li><span class="alt"><b>{r.label}</b>{#if r.why}<small>{r.why}</small>{/if}</span><button class="btn sm" disabled={asking} onclick={() => useInstead(r.label)}>Use this instead</button></li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
+
+    {#if d.votable}
+      <div class="pair">
+        <button class="btn primary" aria-pressed={voted === 'kept'} title="Keep (A)" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} />{voted === 'kept' ? 'Kept' : 'Keep'}</button>
+        <button class="btn" aria-pressed={voted === 'rejected'} title="Reject (R)" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} />{voted === 'rejected' ? 'Rejected' : 'Reject'}</button>
+      </div>
+    {:else}
+      <p class="muted">Shown for context: feedback cannot keep or reject a word trim.</p>
+    {/if}
+
+    {#if d.kind === 'caption'}
+      <div class="nudge">
+        <span class="label">Timing</span>
+        <div><button class="btn sm" onclick={() => nudge(d, -1)} aria-label="Caption one frame earlier">&minus;1 frame</button><button class="btn sm" onclick={() => nudge(d, 1)} aria-label="Caption one frame later">+1 frame</button></div>
+      </div>
+    {/if}
+
+    <details>
+      <summary>Details</summary>
+      <dl>
+        <dt>Decision</dt><dd class="mono">{d.id}</dd>
+        {#if d.rev}<dt>Revision</dt><dd class="mono">{d.rev}</dd>{/if}
+        {#if a?.stage}<dt>Step</dt><dd>{plainStage(a.stage).replace(/^the /, '')}</dd>{/if}
+        {#if a?.raw}<dt>Edit plan</dt><dd class="mono">{a.raw}</dd>{/if}
+      </dl>
+    </details>
+  {/if}
+</div>
+
+<style>
+  .item { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--s-6); padding: var(--s-6); overflow: auto; }
+  h2 { font-size: var(--fs-lg); font-weight: 550; line-height: var(--lh-lg); }
+  .when { display: flex; align-items: center; gap: var(--s-4); margin-top: var(--s-1); color: var(--c-muted); font-size: var(--fs-sm); }
+  .state { padding: 0 var(--s-3); border-radius: var(--r-xs); background: var(--c-hover); color: var(--c-text); font-weight: 600; }
+  .state.rejected { background: var(--c-danger-tint); color: var(--c-danger); }
+  .text { color: var(--c-text); text-wrap: pretty; }
+  .warn { display: flex; align-items: center; gap: var(--s-3); color: var(--c-warning); font-size: var(--fs-sm); }
+  .muted { color: var(--c-muted); font-size: var(--fs-sm); }
+  .label { display: block; margin-bottom: var(--s-2); }
+  .conf { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 var(--s-5); }
+  .conf .label { grid-column: 1 / -1; }
+  .meter { height: 4px; border-radius: var(--r-xs); background: var(--c-hover); overflow: hidden; }
+  .meter i { display: block; height: 100%; border-radius: var(--r-xs); background: var(--c-text); }
+  .conf.unsure .meter i { background: var(--c-warning); }
+  .word { font-size: var(--fs-sm); color: var(--c-muted); white-space: nowrap; }
+  .conf.unsure .word { color: var(--c-warning); }
+  .why p { text-wrap: pretty; }
+  .instead ul { display: flex; flex-direction: column; gap: var(--s-3); margin: 0; padding: 0; list-style: none; }
+  .instead li { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); }
+  .alt { display: flex; flex-direction: column; min-width: 0; }
+  .alt b { font-weight: 500; }
+  .alt small { color: var(--c-muted); font-size: var(--fs-sm); }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-4); }
+  .pair .btn { height: var(--h-md); }
+  .pair .btn[aria-pressed='true']:not(.primary) { background: var(--c-danger-tint); color: var(--c-danger); }
+  .nudge div { display: flex; gap: var(--s-4); }
+  details { margin-top: auto; padding-top: var(--s-4); border-top: 1px solid var(--c-line); }
+  summary { color: var(--c-muted); font-size: var(--fs-sm); }
+  dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s-2) var(--s-5); margin-top: var(--s-4); font-size: var(--fs-sm); }
+  dt { color: var(--c-muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  @media (pointer: coarse) {
+    .pair .btn { height: var(--h-touch); }
+    summary { min-height: var(--h-touch); display: flex; align-items: center; }
+  }
+</style>

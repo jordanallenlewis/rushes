@@ -1,70 +1,100 @@
-<script lang="ts">
-  import type { Snippet } from 'svelte';
-  import type { Peaks, WordsOut, EdlPiece } from '../lib/types';
-  import { fmtTime } from '../lib/runModel';
-
+<script lang="ts" module>
   export interface Marker {
     id: string;
     t0: number;
     t1: number;
-    color: string;
+    state: 'open' | 'kept' | 'rejected';
+    unsure?: boolean;
     current?: boolean;
-    label?: string;
+    /** The full name, for the tooltip and assistive technology. */
+    label: string;
+    /** What is written on the span when it is wide enough. */
+    short?: string;
+    /** The cut's own decisions sit in the upper row, everything laid over it in the lower one. */
+    lane?: 0 | 1;
   }
+  export const TIMELINE = { min: 140, max: 360, base: 200 };
+  const STORE = 'rushes.timeline.height';
+</script>
+
+<script lang="ts">
+  // Two timelines, one playhead. The overview strip is the whole video; the detail tracks below show a part of it
+  // around the playhead (the rectangle on the overview). The detail slides under the playhead so that one line
+  // crosses both.
+  import type { Peaks, WordsOut, EdlPiece } from '../lib/types';
+  import { fmtTime } from '../lib/runModel';
+  import { defaultSpan, windowAt, type Flags } from '../lib/timelineFlags';
 
   let {
     duration,
     time = $bindable(0),
+    span = $bindable(0),
     peaks = null,
     words = null,
     pieces = [],
     markers = [],
     notes = [],
-    wordsLit = null,
-    stagesLane,
+    flags = { pauses: [], jumps: [] },
     editCuts = false,
+    skimming = false,
     oncutdrag,
     onmarker,
+    onskim,
   }: {
     duration: number;
     time?: number;
+    /** Seconds the detail tracks show; 0 picks a span from the video's length. */
+    span?: number;
     peaks?: Peaks | null;
     words?: WordsOut | null;
     pieces?: EdlPiece[];
     markers?: Marker[];
     notes?: { t: number; text: string }[];
-    /** Words up to this output time are lit (the run view: how far captions/words are aligned). */
-    wordsLit?: number | null;
-    stagesLane?: Snippet;
+    flags?: Flags;
     editCuts?: boolean;
+    /** Pointing at the detail tracks previews that moment in the viewer; the playhead stays. */
+    skimming?: boolean;
     oncutdrag?: (pieceIndex: number, edge: 'in' | 'out', t: number) => void;
     onmarker?: (id: string) => void;
+    onskim?: (t: number | null) => void;
   } = $props();
 
-  // Touch screens: the thin decision marks are not tap targets (see the style); the list is.
-  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   let track = $state<HTMLDivElement | null>(null);
-  let dragging = $state<null | { kind: 'head' } | { kind: 'cut'; i: number; edge: 'in' | 'out'; t: number; x: number; off: number; moved: boolean }>(null);
+  let over = $state<HTMLDivElement | null>(null);
+  let laneW = $state(0);
+  let dragging = $state<null | { kind: 'head'; x: number; t: number } | { kind: 'over' } | { kind: 'cut'; i: number; edge: 'in' | 'out'; t: number; x: number; off: number; moved: boolean }>(null);
+  let skimT = $state<number | null>(null);
+  const stored = (() => { try { return Number(localStorage.getItem(STORE)) || TIMELINE.base; } catch { return TIMELINE.base; } })();
+  const clampH = (v: number) => Math.round(Math.min(TIMELINE.max, Math.max(TIMELINE.min, v)));
+  let height = $state(clampH(stored));
+  let sizing = $state<{ y: number; h: number } | null>(null);
 
   const dur = $derived(Math.max(duration, 0.001));
+  const shown = $derived(Math.min(dur, span > 0 ? span : defaultSpan(dur)));
+  const win = $derived(windowAt(time, dur, shown));
   const pct = (t: number) => `${Math.min(100, Math.max(0, (t / dur) * 100))}%`;
+  const strip = $derived(`width:${(dur / shown) * 100}%;transform:translateX(${-(win.t0 / dur) * 100}%)`);
+  const pxPerS = $derived(laneW / shown);
+  const near = (t0: number, t1: number) => t1 >= win.t0 - shown && t0 <= win.t1 + shown;
   const ticks = $derived.by(() => {
-    const step = dur > 600 ? 60 : dur > 180 ? 30 : dur > 60 ? 10 : 5;
-    return Array.from({ length: Math.floor(dur / step) + 1 }, (_, i) => i * step);
+    const step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((s) => shown / s <= 10) ?? 600;
+    const from = Math.floor(Math.max(0, win.t0 - shown) / step);
+    const to = Math.ceil(Math.min(dur, win.t1 + shown) / step);
+    return { step, list: Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => (from + i) * step).filter((t) => t <= dur + 1e-6) };
   });
 
   // The waveform as one SVG path of min/max bars (scaled to a 1000-unit wide box).
   const wavePath = $derived.by(() => {
     if (!peaks?.peaks?.length) return '';
     const n = peaks.peaks.length;
-    const span = peaks.duration > 0 ? Math.min(1, peaks.duration / dur) : 1;
+    const part = peaks.duration > 0 ? Math.min(1, peaks.duration / dur) : 1;
     let d = '';
     let mx = 0;
     for (const [lo, hi] of peaks.peaks) mx = Math.max(mx, Math.abs(lo), Math.abs(hi));
     mx = mx || 1;
     for (let i = 0; i < n; i++) {
       const [lo, hi] = peaks.peaks[i];
-      const x = ((i + 0.5) / n) * 1000 * span;
+      const x = ((i + 0.5) / n) * 1000 * part;
       const y0 = 50 - (hi / mx) * 46;
       const y1 = 50 - (lo / mx) * 46;
       d += `M${x.toFixed(1)} ${y0.toFixed(1)}V${Math.max(y1, y0 + 0.6).toFixed(1)}`;
@@ -73,22 +103,33 @@
   });
 
   const cutPoints = $derived(pieces.slice(1).map((p) => p.out0));
+  const jumpAt = (t: number) => flags.jumps.some((j) => Math.abs(j - t) < 1e-3);
+  const wordsNear = $derived((words?.words ?? []).map((w, i) => ({ w, i })).filter(({ w }) => near(w[0], w[1])));
+  const twoRows = $derived(markers.some((m) => (m.lane ?? 0) === 0) && markers.some((m) => m.lane === 1));
+  // a long span (the camera over the whole video) lies under the short ones it shares a row with
+  const stacked = $derived(markers.filter((m) => near(m.t0, m.t1)).sort((a, b) => b.t1 - b.t0 - (a.t1 - a.t0)));
+  /** A cut handle's width, in seconds of the detail: a handle is drawn while all of it is inside the window. */
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  const grip = $derived((coarse ? 48 : 12) / Math.max(1, pxPerS));
 
   function tAt(clientX: number): number {
     if (!track) return 0;
     const r = track.getBoundingClientRect();
-    return Math.min(dur, Math.max(0, ((clientX - r.left) / r.width) * dur));
+    return Math.min(dur, Math.max(0, win.t0 + ((clientX - r.left) / r.width) * shown));
   }
   function down(e: PointerEvent) {
-    if ((e.target as HTMLElement).closest('[data-cut]')) return;
+    if ((e.target as HTMLElement).closest('[data-cut], .mark, .pin')) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    dragging = { kind: 'head' };
-    time = tAt(e.clientX);
+    const t = tAt(e.clientX);
+    dragging = { kind: 'head', x: e.clientX, t };
+    time = t;
+    unskim();
   }
   function move(e: PointerEvent) {
-    if (!dragging) return;
-    if (dragging.kind === 'head') time = tAt(e.clientX);
-    else if (dragging.moved || Math.abs(e.clientX - dragging.x) > 3) dragging = { ...dragging, moved: true, t: Math.min(dur, Math.max(0, tAt(e.clientX) - dragging.off)) };
+    if (!dragging) return skim(e);
+    // the detail slides as the playhead moves: a drag is measured from where it began, at the detail's own scale
+    if (dragging.kind === 'head') time = Math.min(dur, Math.max(0, dragging.t + ((e.clientX - dragging.x) / Math.max(1, laneW)) * shown));
+    else if (dragging.kind === 'cut' && (dragging.moved || Math.abs(e.clientX - dragging.x) > 3)) dragging = { ...dragging, moved: true, t: Math.min(dur, Math.max(0, tAt(e.clientX) - dragging.off)) };
   }
   function up() {
     if (dragging?.kind === 'cut' && dragging.moved) oncutdrag?.(dragging.i, dragging.edge, dragging.t);
@@ -107,145 +148,248 @@
     e.preventDefault();
     e.stopPropagation();
   }
+  // the overview: the playhead goes where you point, and the detail follows
+  function overAt(e: PointerEvent) {
+    if (!over) return;
+    const r = over.getBoundingClientRect();
+    time = Math.min(dur, Math.max(0, ((e.clientX - r.left) / r.width) * dur));
+  }
+  function overDown(e: PointerEvent) {
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    dragging = { kind: 'over' };
+    overAt(e);
+  }
+  function overMove(e: PointerEvent) {
+    if (dragging?.kind === 'over') overAt(e);
+  }
+  function wheel(e: WheelEvent) {
+    if (!e.ctrlKey && !e.metaKey) return; // a trackpad pinch arrives as Ctrl + wheel
+    e.preventDefault();
+    span = Math.min(dur, Math.max(Math.min(2, dur), shown * Math.exp(e.deltaY * 0.004)));
+  }
+  function skim(e: PointerEvent) {
+    if (!skimming || e.pointerType !== 'mouse' || e.buttons) return;
+    skimT = tAt(e.clientX);
+    onskim?.(skimT);
+  }
+  function unskim() {
+    if (skimT === null) return;
+    skimT = null;
+    onskim?.(null);
+  }
+  $effect(() => { if (!skimming) unskim(); });
+
+  function setHeight(v: number) {
+    height = clampH(v);
+    try { localStorage.setItem(STORE, String(height)); } catch { /* private mode: for this page only */ }
+  }
+  function sizeDown(e: PointerEvent) {
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    sizing = { y: e.clientY, h: height };
+  }
+  function sizeMove(e: PointerEvent) {
+    if (sizing) setHeight(sizing.h + (sizing.y - e.clientY));
+  }
+  function sizeKey(e: KeyboardEvent) {
+    const step = e.shiftKey ? 40 : 10;
+    if (e.key === 'ArrowUp') setHeight(height + step);
+    else if (e.key === 'ArrowDown') setHeight(height - step);
+    else if (e.key === 'Home') setHeight(TIMELINE.max);
+    else if (e.key === 'End') setHeight(TIMELINE.min);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
 </script>
 
-<div class="tl panel">
+<section class="tl" class:sizing={!!sizing} aria-label="Timeline" style:--tl-h="{height}px">
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+  <div class="grip" role="separator" aria-orientation="horizontal" aria-label="Height of the timelines" aria-valuemin={TIMELINE.min} aria-valuemax={TIMELINE.max} aria-valuenow={height} tabindex="0" onpointerdown={sizeDown} onpointermove={sizeMove} onpointerup={() => (sizing = null)} onpointercancel={() => (sizing = null)} ondblclick={() => setHeight(TIMELINE.base)} onkeydown={sizeKey}></div>
   <div class="rows">
-    <span class="lab"></span>
-    <div class="ruler num">
-      {#each ticks as t (t)}<span style="left:{pct(t)}">{fmtTime(t)}</span>{/each}
-    </div>
-
-    {#if stagesLane}
-      <span class="lab">Stages</span>
-      <div class="lane stages">{@render stagesLane()}</div>
-    {/if}
-
-    <span class="lab">Voice</span>
+    <span class="lab">Overview</span>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div
-      class="lane wave"
-      bind:this={track}
-      onpointerdown={down}
-      onpointermove={move}
-      onpointerup={up}
-      onpointercancel={up}
-      role="slider"
-      tabindex="0"
-      aria-label="Playhead"
-      aria-valuemin={0}
-      aria-valuemax={Math.round(dur)}
-      aria-valuenow={Math.round(time)}
-      aria-valuetext={fmtTime(time, true)}
-      onkeydown={key}
-    >
-      {#if wavePath}
-        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d={wavePath} /></svg>
-      {:else}
-        <div class="nowave">waveform appears once the audio is mixed</div>
-      {/if}
-      {#each cutPoints as t, i (i)}
-        <i class="cut" style="left:{pct(t)}" title="cut at {fmtTime(t, true)}"></i>
-      {/each}
-      {#if editCuts}
-        {#each pieces as p, i (i)}
-          {#each [['in', p.out0], ['out', p.out1]] as [edge, t] (edge)}
-            {@const live = dragging?.kind === 'cut' && dragging.i === i && dragging.edge === edge}
-            <button
-              class="handle {edge}"
-              data-cut
-              style="left:{pct(live && dragging?.kind === 'cut' ? dragging.t : (t as number))}"
-              aria-label="Drag the {edge === 'in' ? 'start' : 'end'} of piece {i + 1}"
-              onpointerdown={(e) => cutDown(e, i, edge as 'in' | 'out', t as number)}
-              onpointermove={move}
-              onpointerup={up}
-            ></button>
-          {/each}
-        {/each}
-      {/if}
-      {#each notes as n, i (i)}
-        <i class="pin" style="left:{pct(n.t)}" title={n.text}></i>
-      {/each}
+    <div class="overview" bind:this={over} data-testid="overview" onpointerdown={overDown} onpointermove={overMove} onpointerup={up} onpointercancel={up}>
+      {#if wavePath}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d={wavePath} /></svg>{/if}
+      {#each markers as m (m.id)}<i class="tick {m.state}" class:unsure={m.unsure && m.state === 'open'} style="left:{pct(m.t0)}"></i>{/each}
+      <div class="viewport" data-testid="viewport" style="left:{pct(win.t0)};width:{(shown / dur) * 100}%"></div>
     </div>
 
-    {#if words?.words?.length}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="detail" data-t0={win.t0.toFixed(3)} data-t1={win.t1.toFixed(3)} onwheel={wheel} onpointermove={skim} onpointerleave={unskim}>
+      <span class="lab"></span>
+      <div class="ruler num" onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
+        <div class="strip" style={strip}>
+          {#each ticks.list as t (t)}<span style="left:{pct(t)}">{fmtTime(t, ticks.step < 1)}</span>{/each}
+        </div>
+      </div>
+
+      <span class="lab">Voice</span>
+      <div
+        class="lane wave"
+        bind:this={track}
+        bind:clientWidth={laneW}
+        onpointerdown={down}
+        onpointermove={move}
+        onpointerup={up}
+        onpointercancel={up}
+        role="slider"
+        tabindex="0"
+        aria-label="Playhead"
+        aria-valuemin={0}
+        aria-valuemax={Math.round(dur)}
+        aria-valuenow={Math.round(time)}
+        aria-valuetext={fmtTime(time, true)}
+        onkeydown={key}
+      >
+        <div class="strip" style={strip}>
+          {#if wavePath}
+            <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d={wavePath} /></svg>
+          {/if}
+          {#each flags.pauses as p (p.t0)}
+            <i class="pause" style="left:{pct(p.t0)};width:{pct(p.t1 - p.t0)}" title="A pause of {(p.t1 - p.t0).toFixed(1)} s"></i>
+          {/each}
+          {#each cutPoints as t, i (i)}
+            <i class="cut" class:jump={jumpAt(t)} style="left:{pct(t)}" title="{jumpAt(t) ? 'Jump cut' : 'Cut'} at {fmtTime(t, true)}"></i>
+          {/each}
+          {#if editCuts}
+            {#each pieces as p, i (i)}
+              {#each [['in', p.out0], ['out', p.out1]] as [edge, t] (edge)}
+                {@const live = dragging?.kind === 'cut' && dragging.i === i && dragging.edge === edge}
+                <!-- only the handles the detail shows (a handle sits on its own piece's side of the join) -->
+                {#if live || (edge === 'in' ? (t as number) >= win.t0 - 1e-6 && (t as number) <= win.t1 - grip : (t as number) >= win.t0 + grip && (t as number) <= win.t1 + 1e-6)}
+                <button
+                  class="handle {edge}"
+                  data-cut
+                  style="left:{pct(live && dragging?.kind === 'cut' ? dragging.t : (t as number))}"
+                  aria-label="Drag the {edge === 'in' ? 'start' : 'end'} of piece {i + 1}"
+                  onpointerdown={(e) => cutDown(e, i, edge as 'in' | 'out', t as number)}
+                  onpointermove={move}
+                  onpointerup={up}
+                ></button>
+                {/if}
+              {/each}
+            {/each}
+          {/if}
+        </div>
+        {#if !wavePath}<div class="nowave">The waveform appears once the audio is mixed</div>{/if}
+      </div>
+
       <span class="lab">Words</span>
       <div class="lane words" aria-hidden="true">
-        {#each words.words as w, i (i)}
-          <i class:lit={wordsLit === null || w[0] <= wordsLit} style="left:{pct(w[0])};width:calc({pct(Math.max(w[1] - w[0], 0.04))} - 1px)"></i>
-        {/each}
+        <div class="strip" style={strip}>
+          {#each wordsNear as { w, i } (i)}
+            <i style="left:{pct(w[0])};width:calc({pct(Math.max(w[1] - w[0], 0.04))} - 1px)">{#if (w[1] - w[0]) * pxPerS >= 30}{w[2]}{/if}</i>
+          {/each}
+        </div>
       </div>
-    {/if}
 
-    {#if markers.length}
       <span class="lab">Decisions</span>
-      <div class="lane marks">
-        {#each markers as m (m.id)}
-          <button
-            class="mark"
-            class:current={m.current}
-            class:span={m.t1 > m.t0}
-            style="left:{pct(m.t0)};{m.t1 > m.t0 ? `width:${pct(m.t1 - m.t0)}` : ''};--mc:{m.color}"
-            title={m.label}
-            aria-label={m.label}
-            tabindex={coarse ? -1 : 0}
-            onclick={() => onmarker?.(m.id)}
-          ></button>
-        {/each}
+      <div class="lane marks" class:two={twoRows}>
+        <div class="strip" style={strip}>
+          {#each stacked as m (m.id)}
+            {@const wide = (m.t1 - m.t0) * pxPerS}
+            <button
+              class="mark {m.state}"
+              class:current={m.current}
+              class:unsure={m.unsure && m.state === 'open'}
+              class:point={m.t1 <= m.t0}
+              class:low={twoRows && m.lane === 1}
+              data-mark={m.id}
+              style="left:{pct(m.t0)};{m.t1 > m.t0 ? `width:${pct(m.t1 - m.t0)}` : ''}"
+              title={m.label}
+              aria-label={m.label}
+              tabindex="-1"
+              onclick={() => onmarker?.(m.id)}
+            >{#if wide >= 48}{m.short ?? m.label}{/if}</button>
+          {/each}
+        </div>
       </div>
-    {/if}
+
+      <span class="lab">Notes</span>
+      <div class="lane pins">
+        <div class="strip" style={strip}>
+          {#each notes as n, i (i)}
+            <button class="pin" style="left:{pct(n.t)}" title={n.text} aria-label="Note at {fmtTime(n.t, true)}: {n.text}" tabindex="-1" onclick={() => (time = n.t)}></button>
+          {/each}
+        </div>
+      </div>
+    </div>
   </div>
-  <div class="headwrap" aria-hidden="true"><div class="playhead" style="left:{pct(time)}"><span class="mono num">{fmtTime(time, true)}</span></div></div>
-</div>
+  <div class="headwrap" aria-hidden="true">
+    <div class="playhead" data-testid="playhead" style="left:{pct(time)}"><i></i></div>
+    {#if skimT !== null}<div class="skim" style="left:{((skimT - win.t0) / shown) * 100}%"></div>{/if}
+  </div>
+</section>
 
 <style>
-  .tl { position: relative; padding: 12px 18px 14px; --lab: 76px; }
-  .rows { display: grid; grid-template-columns: var(--lab) 1fr; row-gap: 8px; align-items: center; }
-  .lab { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-faint); }
-  .ruler { position: relative; height: 14px; font: 500 var(--fs-xs) 'JetBrains Mono Variable', monospace; color: var(--c-faint); }
-  .ruler span { position: absolute; transform: translateX(-50%); }
-  .ruler span:first-child { transform: none; }
-  .lane { position: relative; border-radius: 8px; background: var(--c-raised); overflow: hidden; }
-  .stages { height: 18px; display: flex; gap: 2px; background: transparent; }
-  .wave { height: 64px; cursor: ew-resize; touch-action: none; }
+  .tl { position: relative; flex: none; height: var(--tl-h); min-height: 0; padding: var(--s-2) var(--s-5) var(--s-2) 0; border-top: 1px solid var(--c-line); background: var(--c-surface); --lab: 88px; --over: 40px; --gap: 3px; }
+  .grip { position: absolute; z-index: 4; top: -4px; right: 0; left: 0; height: 8px; cursor: row-resize; touch-action: none; }
+  .grip::after { content: ''; position: absolute; top: 3px; right: 0; left: 0; height: 2px; background: transparent; transition: background-color var(--m-fast) var(--ease); }
+  .grip:hover::after, .sizing .grip::after { background: var(--c-line-strong); }
+  .grip:focus-visible { outline: none; }
+  .grip:focus-visible::after { background: var(--c-accent); }
+  .rows { display: grid; grid-template-columns: var(--lab) minmax(0, 1fr); grid-template-rows: var(--over) minmax(0, 1fr); row-gap: var(--gap); height: 100%; }
+  .detail { grid-column: 1 / -1; display: grid; grid-template-columns: var(--lab) minmax(0, 1fr); grid-template-rows: 20px minmax(20px, 1fr) 24px 28px 16px; row-gap: var(--gap); min-height: 0; }
+  .lab { align-self: center; padding-left: var(--s-5); color: var(--c-faint); font-size: var(--fs-micro); font-weight: 600; letter-spacing: 0.06em; line-height: var(--lh-micro); text-transform: uppercase; white-space: nowrap; }
+  .overview { position: relative; overflow: hidden; border-radius: var(--r-xs); background: var(--c-raised); cursor: ew-resize; touch-action: none; }
+  .overview svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .overview path { stroke: var(--c-faint); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: 0.35; }
+  /* decision ticks, coloured by state only */
+  .tick { position: absolute; top: 12px; bottom: 12px; width: 2px; margin-left: -1px; background: var(--c-faint); }
+  .tick.kept { background: var(--c-text); }
+  .tick.unsure { background: var(--c-warning); }
+  .tick.rejected { background: transparent; box-shadow: inset 0 0 0 1px var(--c-faint); width: 4px; margin-left: -2px; }
+  .viewport { position: absolute; top: 0; bottom: 0; border-radius: var(--r-xs); background: color-mix(in oklch, var(--c-text) 8%, transparent); box-shadow: inset 0 0 0 1px var(--c-line-strong); pointer-events: none; }
+  .strip { position: absolute; top: 0; bottom: 0; left: 0; transform-origin: 0 0; }
+  .ruler { position: relative; overflow: hidden; color: var(--c-faint); font: 500 var(--fs-micro) / 20px 'JetBrains Mono Variable', monospace; cursor: ew-resize; touch-action: none; }
+  .ruler span { position: absolute; padding-left: var(--s-2); border-left: 1px solid var(--c-line); white-space: nowrap; }
+  .lane { position: relative; min-width: 0; overflow: hidden; border-radius: var(--r-xs); background: var(--c-raised); }
+  .wave { cursor: ew-resize; touch-action: none; }
   .wave svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .wave path { stroke: var(--c-muted); stroke-width: 1.4; vector-effect: non-scaling-stroke; opacity: 0.85; }
-  .nowave { position: absolute; inset: 0; display: grid; place-items: center; color: var(--c-faint); font-size: var(--fs-sm); }
-  .cut { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--c-line-strong); opacity: 0.9; }
-  .handle { position: absolute; top: 4px; bottom: 4px; width: 8px; margin-left: 2px; border-radius: 4px; border: none; padding: 0; cursor: ew-resize; background: var(--c-line-strong); box-shadow: var(--e-2); touch-action: none; }
+  .wave path { stroke: var(--c-muted); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+  .nowave { position: absolute; inset: 0; display: grid; place-items: center; color: var(--c-faint); font-size: var(--fs-sm); pointer-events: none; }
+  /* flags: a pause that runs long is hatched; a join that will read as a jump gets a red tick */
+  .pause { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, color-mix(in oklch, var(--c-faint) 45%, transparent) 0 2px, transparent 2px 6px); }
+  .cut { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--c-line-strong); }
+  .cut.jump { width: 2px; margin-left: -1px; background: var(--c-danger); }
+  .handle { position: absolute; top: 4px; bottom: 4px; width: 8px; margin-left: 2px; padding: 0; border: 0; border-radius: var(--r-xs); background: var(--c-text); box-shadow: var(--e-pop); cursor: ew-resize; touch-action: none; }
   /* At a join the end of one piece and the start of the next share a time: each handle sits on its own piece's side. */
   .handle.out { margin-left: -10px; }
   .handle::after { content: ''; position: absolute; inset: -8px -12px -8px -2px; }
   .handle.out::after { inset: -8px -2px -8px -12px; }
-  .pin { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--c-warning); box-shadow: var(--e-1); }
-  .words { height: 18px; }
-  .words i { position: absolute; top: 4px; bottom: 4px; border-radius: 3px; background: var(--c-hover); transition: background-color var(--m-base) var(--m-ease); }
-  .words i.lit { background: var(--c-muted); }
-  .marks { height: 24px; overflow: visible; background: var(--c-raised); }
-  .mark { position: absolute; top: 5px; height: 14px; min-width: 6px; border-radius: 4px; border: none; padding: 0; cursor: pointer; background: color-mix(in srgb, var(--mc) 55%, transparent); transition-property: transform, background-color; transition-duration: var(--m-fast); }
-  .mark:not(.span) { width: 6px; margin-left: -3px; background: var(--mc); }
-  .mark.current { background: var(--mc); box-shadow: 0 0 0 2px var(--c-text); }
-  .mark:hover { transform: scaleY(1.25); }
-  .headwrap { position: absolute; top: 8px; bottom: 8px; left: calc(18px + var(--lab)); right: 18px; pointer-events: none; }
-  .playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--c-text); border-radius: 1px; box-shadow: 0 0 10px rgba(255, 255, 255, 0.35); }
-  .playhead span { position: absolute; top: -2px; left: 6px; font-size: var(--fs-xs); padding: 1px 5px; border-radius: 4px; background: var(--c-text); color: var(--c-bg); white-space: nowrap; }
-  /* Touch: the decision marks are too thin to tap; a tap on the timeline seeks there, and the decision list
-     (44 px rows and buttons) is the way to pick one. Cut handles grow to a 44 px grip. */
+  .words i { position: absolute; top: 3px; bottom: 3px; overflow: hidden; padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-hover); color: var(--c-muted); font-size: var(--fs-micro); font-style: normal; line-height: 18px; white-space: nowrap; }
+  /* one span per decision; its fill says its state */
+  .mark { position: absolute; top: 4px; height: 20px; min-width: 4px; overflow: hidden; padding: 0 var(--s-2); border: 0; border-radius: var(--r-xs); background: color-mix(in srgb, var(--c-faint) 40%, var(--c-raised)); color: var(--c-text); font-size: var(--fs-micro); line-height: 20px; text-align: left; text-overflow: ellipsis; white-space: nowrap; box-shadow: inset 1px 0 0 var(--c-raised); transition: background-color var(--m-fast) var(--ease); }
+  .two .mark { top: 1px; height: 12px; line-height: 12px; }
+  .two .mark.low { top: 15px; }
+  .mark.point { width: 4px; margin-left: -2px; padding: 0; background: var(--c-faint); }
+  .mark.kept { background: color-mix(in srgb, var(--c-text) 38%, var(--c-raised)); }
+  .mark.kept.point { background: var(--c-text); }
+  .mark.unsure { background: color-mix(in srgb, var(--c-warning) 28%, var(--c-raised)); box-shadow: inset 2px 0 0 var(--c-warning); }
+  .mark.unsure.point { background: var(--c-warning); }
+  .mark.rejected { background: var(--c-raised); box-shadow: inset 0 0 0 1px var(--c-line-strong); color: var(--c-faint); text-decoration: line-through; }
+  .mark:hover { background: color-mix(in srgb, var(--c-text) 24%, var(--c-raised)); }
+  .mark.current { box-shadow: inset 0 0 0 1px var(--c-text); }
+  .pins { background: transparent; }
+  .pin { position: absolute; top: 3px; width: 10px; height: 10px; margin-left: -5px; padding: 0; border: 0; border-radius: 50% 50% 50% 0; background: var(--c-warning); transform: rotate(-45deg); }
+  .headwrap { position: absolute; top: var(--s-2); right: var(--s-5); bottom: var(--s-2); left: var(--lab); pointer-events: none; }
+  .playhead { position: absolute; z-index: 3; top: 0; bottom: 0; width: 1px; background: var(--c-playhead); }
+  .playhead i { position: absolute; top: calc(var(--over) + var(--gap)); left: -4px; width: 9px; height: 8px; background: var(--c-playhead); clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 100%, 0 50%); }
+  .skim { position: absolute; z-index: 2; top: calc(var(--over) + var(--gap)); bottom: 0; width: 1px; background: var(--c-muted); }
+  /* Touch: the marks are too thin to tap; a tap on the timeline seeks there, and the decision list is the way to
+     pick one. Cut handles grow to a 44 px grip. */
   @media (pointer: coarse) {
-    .mark { pointer-events: none; min-height: 0; min-width: 0; }
+    .grip { display: none; }
+    .mark, .pin { pointer-events: none; min-height: 0; min-width: 0; }
     .handle { min-width: 44px; min-height: 44px; margin-left: 0; background: transparent; box-shadow: none; }
     .handle.out { margin-left: -44px; }
     .handle::after, .handle.out::after { inset: -8px 0; }
     .handle.out::before { left: auto; right: 2px; }
-    .handle::before { content: ""; position: absolute; left: 2px; width: 10px; top: 0; bottom: 0; border-radius: 4px; background: var(--c-line-strong); box-shadow: var(--e-2); }
+    .handle::before { content: ''; position: absolute; left: 2px; width: 10px; top: 0; bottom: 0; border-radius: var(--r-xs); background: var(--c-text); box-shadow: var(--e-pop); }
+    .detail { grid-template-rows: 20px minmax(44px, 1fr) 24px 28px 16px; }
   }
   @media (max-width: 600px) {
-    .tl { padding: 10px; --lab: 48px; }
-    .rows { row-gap: 6px; }
-    .ruler span { display: none; }
-    .ruler span:first-child, .ruler span:last-child { display: block; }
-    .ruler span:last-child { transform: translateX(-100%); }
-    .headwrap { left: calc(10px + var(--lab)); right: 10px; }
-    .nowave { padding: 0 10px; text-align: center; font-size: var(--fs-xs); }
+    .tl { --lab: 64px; padding-right: var(--s-4); }
+    .lab { padding-left: var(--s-4); }
   }
 </style>

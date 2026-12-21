@@ -1,0 +1,1 @@
+The studio has a command palette (Ctrl+K, or Cmd+K on a Mac): type to find and run any action, `#` to jump to a project, `@` to jump to a decision while reviewing, `?` for help; the shortcut sheet now lists exactly the keys that work on the open screen.

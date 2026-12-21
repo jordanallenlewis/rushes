@@ -87,7 +87,7 @@ describe('run summaries', () => {
     expect(rows.map((row) => row.pill.label)).toEqual(['Idle', 'Running', 'Running', 'Paused', 'Needs you', 'Failed', 'Stopped', 'Done · checks passed']);
     expect(rows[3].headline).toBe('Paused at skin, piece 4 of 13');
     expect(rows[6].headline).toBe('Stopped at matte. Not a failure: 12 finished stages are kept.');
-    expect(rows[7].headline).toBe('Finished in 15:54 · 56 s video · 1 checks passed');
+    expect(rows[7].headline).toBe('Finished in 15:54 · 56 s video · 1 of 1 checks passed');
   });
 
   it('surfaces a failed gate immediately while the remaining run finishes', () => {

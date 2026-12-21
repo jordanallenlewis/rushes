@@ -1,0 +1,348 @@
+<script lang="ts">
+  // Hardware: every device Rushes can use as one 56 px row with its live meters and a switch; the selected device's
+  // reservation, connection and last jobs are in the inspector. A change is saved at once.
+  import { onMount, tick } from 'svelte';
+  import { app } from '../lib/app.svelte';
+  import { commands } from '../lib/commands.svelte';
+  import { clock, deviceRows, jobTime, lastJobs, type DeviceRow, type Meter } from '../lib/hardware';
+  import { choiceBody, currentChoice, holderText } from '../lib/setup';
+  import { shell } from '../lib/shell.svelte';
+  import type { Hardware, HardwareChoice as Choice, HardwareLive, WorkerTest } from '../lib/types';
+  import AddWorker from '../components/AddWorker.svelte';
+  import EmptyState from '../components/EmptyState.svelte';
+  import Icon from '../components/Icon.svelte';
+  import Inspector from '../components/Inspector.svelte';
+  import Toolbar from '../components/Toolbar.svelte';
+
+  const KEEP = 'Keep the GPU reserved while the studio is open';
+  let hw = $state<Hardware | null>(null); let live = $state<HardwareLive | null>(null);
+  let choice = $state<Choice>({ gpu: true, worker: false, reserve: 'run' });
+  let failed = $state(false); let said = $state(''); let busy = $state(false);
+  let selected = $state<string | null>(null); let adding = $state(false); let offlineSince = $state<number | null>(null);
+  let testing = $state(false); let tested = $state<WorkerTest | null>(null);
+  let saving = false; let again = false; let sampling = false; let misses = 0; let started = false;
+  let list = $state<HTMLUListElement>();
+  let more = $state(false); // "More options" stays open once it was opened, whatever the switch in it says
+
+  const rows = $derived(hw ? deviceRows(hw, live, choice, offlineSince) : []);
+  const current = $derived(rows.find((r) => r.id === selected) ?? null);
+  const open = $derived(shell.inspector('hardware'));
+  const jobs = $derived(current ? lastJobs(live, current.id) : []);
+  const reserved = $derived(!hw ? '' : hw.reserved.run ? `The GPU is reserved now by ${holderText(hw.reserved.run)}.` : hw.reserved.studio ? 'The GPU is reserved now for the open studio.' : '');
+  const canKeep = $derived(!!hw && hw.gpu.available && choice.gpu && hw.gpu.missing === null);
+  const inspectorKeys = $derived(commands.shown('panel.inspector', 'Mod+Alt+I'));
+  $effect(() => { document.title = 'Hardware · Rushes'; });
+
+  async function load(quiet = false) {
+    try {
+      const next = await app.client.hardware();
+      if (next.worker?.state === 'missing') offlineSince ??= Date.now() / 1000; else offlineSince = null;
+      hw = next; failed = false;
+      if (!saving) choice = currentChoice(next);
+      selected ??= deviceRows(next, null, choice)[0]?.id ?? null;
+    } catch (e) {
+      if (quiet) return;
+      failed = true; app.error(e, 'Could not look at this computer’s hardware');
+    }
+  }
+  /** One sample of the meters. Three misses in a row and the numbers go: they would be old. */
+  async function sample() {
+    if (sampling || document.hidden) return;
+    sampling = true;
+    try { live = await app.client.hardwareLive(); misses = 0; } catch { if (++misses >= 3) live = null; } finally { sampling = false; }
+  }
+  // capabilities arrive after the page
+  $effect(() => { if (app.caps.setup && !started) { started = true; void load(); if (app.caps.hardware_live) void sample(); } });
+  onMount(() => {
+    const fast = setInterval(() => { if (app.caps.hardware_live) void sample(); }, 1000);
+    const slow = setInterval(() => { if (app.caps.setup && !saving) void load(true); }, 4000);
+    return () => { clearInterval(fast); clearInterval(slow); };
+  });
+
+  /** The controls stay enabled, so the keyboard focus stays where it is; a change made meanwhile is saved after. */
+  async function save() {
+    if (!hw) return;
+    if (saving) { again = true; return; }
+    saving = true; said = '';
+    do {
+      again = false;
+      try { hw = await app.client.chooseHardware(choiceBody(hw, choice)); said = 'Saved. It applies to the next run.'; } catch (e) { said = ''; app.error(e, 'Could not save the hardware choice'); }
+    } while (again);
+    saving = false; choice = currentChoice(hw);
+  }
+  function set(next: Partial<Choice>) { choice = { ...choice, ...next }; void save(); }
+  function toggle(r: DeviceRow) { if (r.toggles) set({ [r.toggles]: !r.on }); }
+  async function release() {
+    busy = true; said = '';
+    try {
+      const r = await app.client.releaseHardware();
+      said = r.kept.length ? `Still reserved until it ends: ${r.kept.map(holderText).join(', ')}.` : 'Released. Nothing was stopped.';
+      await load();
+    } catch (e) { app.error(e, 'Could not release the GPU'); } finally { busy = false; }
+  }
+  async function testWorker() {
+    if (!hw?.worker || testing) return;
+    testing = true; tested = null;
+    try { tested = await app.client.workerTest(hw.worker.address); } catch (e) { app.error(e, 'Could not test the worker'); } finally { testing = false; }
+  }
+  function select(id: string, reveal = true) {
+    if (selected !== id) tested = null;
+    selected = id;
+    if (reveal) shell.setInspector(true, 'hardware');
+  }
+  function rowKeys(e: KeyboardEvent, i: number) {
+    const to = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : -1;
+    if (to < 0 || to >= rows.length || to === i) return;
+    e.preventDefault();
+    select(rows[to].id, false);
+    list?.querySelectorAll<HTMLElement>('.pick')[to]?.focus();
+  }
+  function added(next: Hardware) {
+    hw = next; choice = currentChoice(next); adding = false; offlineSince = null; tested = null;
+    said = `${next.worker?.name || 'The worker'} was added. It applies to the next run.`;
+    select('worker');
+  }
+
+  // what the palette asked for from another screen: the dialog, or the GPU's switch
+  $effect(() => {
+    const ask = shell.hardwareAsk;
+    if (!ask || !hw) return;
+    shell.hardwareAsk = null;
+    if (ask === 'add-worker') adding = true;
+    else {
+      const gpu = rows.find((r) => r.toggles === 'gpu');
+      if (gpu) { select(gpu.id); void tick().then(() => list?.querySelector<HTMLElement>(`[data-device="${gpu.id}"] .switch`)?.focus()); }
+    }
+  });
+
+  onMount(() => commands.register([
+    { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Hardware', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['details', 'right pane'], run: () => shell.toggleInspector('hardware') },
+    { id: 'hardware.toggle-gpu', get title() { return `Use the GPU for Rushes: turn ${choice.gpu ? 'off' : 'on'}`; }, group: 'Hardware', icon: 'chip', aliases: ['graphics card', 'cuda', 'cpu only'], when: () => rows.some((r) => r.toggles === 'gpu'), run: () => set({ gpu: !choice.gpu }) },
+    { id: 'hardware.toggle-worker', get title() { return `Use the worker for Rushes: turn ${choice.worker ? 'off' : 'on'}`; }, group: 'Hardware', icon: 'cloud', aliases: ['remote', 'other computer'], when: () => !!hw?.worker, run: () => set({ worker: !choice.worker }) },
+    { id: 'hardware.keep', get title() { return `${KEEP}: turn ${choice.reserve === 'studio' ? 'off' : 'on'}`; }, group: 'Hardware', icon: 'lock', aliases: ['reserve', 'reservation'], when: () => canKeep, run: () => set({ reserve: choice.reserve === 'studio' ? 'run' : 'studio' }) },
+    { id: 'hardware.release', title: 'Release the GPU', group: 'Hardware', icon: 'undo', aliases: ['free', 'reservation'], when: () => !!reserved && !busy, run: () => void release() },
+    { id: 'hardware.test-worker', title: 'Test the connection to the worker', group: 'Hardware', icon: 'link', aliases: ['ping', 'check'], when: () => !!hw?.worker && !!app.caps.workers, run: () => { select('worker'); void testWorker(); } },
+  ]));
+</script>
+
+{#snippet meter(m: Meter | null, label: string, fallback: string)}
+  <div class="meter">
+    {#if m}
+      <span class="num mono">{m.text}</span>
+      <div class="bar" role="meter" aria-label={label} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(m.pct)} aria-valuetext={m.text}><i style:width="{m.pct}%"></i></div>
+    {:else}
+      <span class="num mono none">{fallback}</span>
+      <div class="bar"></div>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet details()}
+  <div class="insp" data-testid="device-details">
+    {#if current}
+      <header>
+        <h2>{current.name}</h2>
+        <p class="dim">{current.kind}{current.size ? ` · ${current.size}` : ''}</p>
+      </header>
+      <dl class="facts">
+        <dt>State</dt><dd class={current.state.tone}>{current.state.text}</dd>
+        {#if current.memory}<dt>Memory</dt><dd class="num mono">{current.memory.text}</dd>{/if}
+        {#if current.util}<dt>Load</dt><dd class="num mono">{current.util.text}</dd>{/if}
+        {#if current.temp}<dt>Temperature</dt><dd class="num mono">{current.temp}</dd>{/if}
+      </dl>
+      {#if current.warning}<p class="note warn"><Icon name="warn" size={12} />{current.warning}. Rushes never closes another program.</p>{/if}
+
+      {#if current.toggles === 'gpu' && hw}
+        <section aria-labelledby="hw-reservation">
+          <h3 class="label" id="hw-reservation">Reservation</h3>
+          {#if hw.gpu.missing}<p class="note warn"><Icon name="warn" size={12} />{hw.gpu.missing} Runs stop at the start until it is back or you turn it off.</p>
+          {:else if !choice.gpu}<p class="note">Off: the models and the export run on the CPU, which takes longer.</p>
+          {:else}<p class="note">Reserved for Rushes while a run is active; other programs can still use it.{#if hw.gpu.available && !hw.programs.known}{' '}This GPU's driver does not say which other programs use its memory.{/if}</p>{/if}
+          {#if reserved}
+            <p class="now">{reserved}</p>
+            <button class="btn" disabled={busy} data-command="hardware.release" onclick={release}>Release the GPU</button>
+            <p class="note">Releasing does not stop a run. Other Rushes runs may then use the GPU at the same time.</p>
+          {/if}
+          {#if canKeep}
+            <details class="more" open={more || choice.reserve === 'studio'} ontoggle={(e) => (more = e.currentTarget.open)}>
+              <summary>More options</summary>
+              <div class="opt">
+                <span id="hw-keep">{KEEP}</span>
+                <button class="switch" role="switch" aria-checked={choice.reserve === 'studio'} aria-labelledby="hw-keep" aria-describedby="hw-keep-about" data-command="hardware.keep" onclick={() => set({ reserve: choice.reserve === 'studio' ? 'run' : 'studio' })}></button>
+              </div>
+              <p class="note" id="hw-keep-about">Other Rushes runs stay off the GPU until the studio closes, not only during a run.</p>
+            </details>
+          {/if}
+        </section>
+      {:else if current.toggles === 'worker' && hw?.worker}
+        <section aria-labelledby="hw-connection">
+          <h3 class="label" id="hw-connection">Connection</h3>
+          {#if hw.worker.address}<p class="mono url" data-testid="worker-url">{hw.worker.address}</p>{/if}
+          <p class="note">It gets the footage its models need. Rushes does not reserve it.</p>
+          {#if current.state.tone === 'danger' && hw.worker.why}<p class="note bad"><Icon name="warn" size={12} />It did not answer: {hw.worker.why}</p>{/if}
+          {#if app.caps.workers}
+            <button class="btn" disabled={testing} data-command="hardware.test-worker" onclick={testWorker}>{testing ? 'Testing…' : 'Test connection'}</button>
+            <p class="result" class:bad={tested && !tested.ok} role="status" aria-live="polite">{#if tested}{tested.message}{/if}</p>
+          {/if}
+        </section>
+      {:else if current.id === 'cpu'}
+        <section aria-labelledby="hw-cpu">
+          <h3 class="label" id="hw-cpu">Use</h3>
+          <p class="note">Runs every step that needs no model, and all of them when the GPU is off.</p>
+        </section>
+      {:else}
+        {@const why = hw?.gpus.find((g) => g.id === current.id)?.why}
+        {#if why}<section aria-labelledby="hw-why"><h3 class="label" id="hw-why">Use</h3><p class="note">{why}</p></section>{/if}
+      {/if}
+
+      {#if live}
+        <section aria-labelledby="hw-jobs">
+          <h3 class="label" id="hw-jobs">Last jobs</h3>
+          {#if jobs.length}
+            <ol class="jobs">
+              {#each jobs as j, i (i)}
+                <li><span class="what">{j.what}</span><span class="dim where">{j.project} · {clock(j.ended)}</span><span class="num mono">{jobTime(j.seconds)}</span></li>
+              {/each}
+            </ol>
+          {:else}<p class="note">No job has run on it yet.</p>{/if}
+        </section>
+      {/if}
+    {:else}
+      <p class="note pad">Select a device to see its reservation and its last jobs.</p>
+    {/if}
+  </div>
+{/snippet}
+
+<Toolbar crumbs={[{ label: 'Hardware' }]}>
+  {#snippet trailing()}
+    <button class="btn" data-command="hardware.add-worker" onclick={() => (adding = true)}><Icon name="plus" size={14} />Add worker</button>
+    <button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{open ? 'Hide' : 'Show'} the inspector" aria-pressed={open} title="{open ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector('hardware')}><Icon name="inspector" /></button>
+  {/snippet}
+</Toolbar>
+<div class="hardware">
+  <main class="pane">
+    <h1 class="sr-only">Hardware</h1>
+    {#if !app.caps.setup && app.capsLoaded}
+      <EmptyState icon="chip" title="This Rushes server does not list its hardware"><p>Update Rushes to choose the devices from the studio.</p></EmptyState>
+    {:else if hw}
+      <div class="cols" aria-hidden="true"><span>Device</span><span>Memory</span><span>Load</span><span>Temp</span><span>State</span><span class="use">Use</span></div>
+      <ul class="devices" bind:this={list} aria-label="Devices">
+        {#each rows as r, i (r.id)}
+          <li class="drow" data-device={r.id} data-tone={r.state.tone} class:on={selected === r.id}>
+            <button class="pick" aria-current={selected === r.id ? 'true' : undefined} onclick={() => select(r.id)} onkeydown={(e) => rowKeys(e, i)}>
+              <span class="name">{r.name}</span>
+              <span class="kind">{r.kind}{#if !live && r.size}{' · '}{r.size}{/if}</span>
+            </button>
+            {@render meter(r.memory, `Memory of ${r.name}`, '')}
+            {@render meter(r.util, `Load of ${r.name}`, '')}
+            <span class="temp num mono">{r.temp ?? ''}</span>
+            <div class="state">
+              <span class="now {r.state.tone}" data-testid="device-state">{r.state.text}</span>
+              {#if r.warning}<span class="warn" data-testid="device-warning" title="Rushes never closes another program, so close it yourself if you want the room.">{r.warning}</span>{/if}
+            </div>
+            {#if r.toggles}<button class="switch" role="switch" aria-checked={r.on} aria-label="Use {r.name} for Rushes" data-command="hardware.toggle-{r.toggles}" onclick={() => toggle(r)}></button>{:else}<span class="noswitch"></span>{/if}
+          </li>
+        {/each}
+      </ul>
+      <p class="said" role="status" aria-live="polite">{#if said}<Icon name="check" size={14} /><span>{said}</span>{/if}</p>
+      {#if !app.caps.hardware_live && app.capsLoaded}<p class="foot">This version of Rushes does not report live memory and load. The states are checked every few seconds.</p>{/if}
+    {:else if failed}
+      <EmptyState icon="warn" title="Could not look at the hardware"><button class="btn" onclick={() => load()}>Try again</button></EmptyState>
+    {:else}
+      <div class="skeleton tall" aria-busy="true"></div>
+    {/if}
+  </main>
+  {#if open}<div class="side"><Inspector label="Device" agent={details} /></div>{/if}
+</div>
+
+{#if adding}<AddWorker current={hw?.worker ?? null} onclose={() => (adding = false)} onadded={added} />{/if}
+
+<style>
+  .hardware { flex: 1; min-height: 0; display: flex; }
+  .pane { flex: 1; min-width: 0; overflow: auto; padding: var(--s-4) var(--s-6) var(--s-8); }
+  .side { flex: none; display: flex; min-height: 0; }
+  .cols, .drow { display: grid; grid-template-columns: minmax(168px, 1.2fr) 176px 112px 56px minmax(168px, 1fr) 28px; align-items: center; column-gap: var(--s-6); padding: 0 var(--s-5); }
+  .cols { height: var(--h-sm); color: var(--c-faint); font-size: var(--fs-micro); line-height: var(--lh-micro); font-weight: var(--fw-micro); letter-spacing: 0.04em; text-transform: uppercase; }
+  .cols .use { justify-self: end; }
+  .devices { list-style: none; margin: 0; padding: 0; }
+  .drow { position: relative; height: 56px; border-radius: var(--r-sm); }
+  .drow + .drow::before { content: ''; position: absolute; top: 0; right: var(--s-5); left: var(--s-5); border-top: 1px solid var(--c-line); }
+  .drow:hover, .drow.on { background: var(--c-hover); }
+  .drow:hover::before, .drow.on::before, .drow:hover + .drow::before, .drow.on + .drow::before { border-color: transparent; }
+  /* the whole row selects the device; the switch lies above that */
+  .pick { display: grid; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+  .pick::after { content: ''; position: absolute; inset: 0; border-radius: var(--r-sm); }
+  .pick:focus-visible { outline: none; }
+  .pick:focus-visible::after { outline: 2px solid var(--c-accent); outline-offset: -2px; }
+  .name { overflow: hidden; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+  .kind { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .meter { display: grid; gap: var(--s-2); min-width: 0; }
+  .meter .num, .temp { overflow: hidden; height: var(--lh-sm); font-size: var(--fs-sm); line-height: var(--lh-sm); white-space: nowrap; }
+  .meter .none, .temp { color: var(--c-muted); }
+  .bar { height: 2px; border-radius: 0; background: var(--c-line); }
+  .bar i { display: block; height: 100%; background: var(--c-muted); transition: width var(--m-fast) linear; }
+  .state { display: grid; min-width: 0; }
+  .state .now, .state .warn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .now { color: var(--c-muted); }
+  .now.busy, .facts .busy { color: var(--c-text); }
+  .now.danger, .facts .danger { color: var(--c-danger); }
+  .state .warn { position: relative; z-index: 1; color: var(--c-warning); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .switch { position: relative; z-index: 1; }
+  .noswitch { width: 28px; }
+  .said { display: flex; align-items: center; gap: var(--s-2); min-height: var(--h-sm); margin-top: var(--s-4); padding: 0 var(--s-5); color: var(--c-success); }
+  .foot { padding: 0 var(--s-5); color: var(--c-muted); font-size: var(--fs-sm); }
+  .tall { height: 224px; margin: var(--s-6) var(--s-5); border-radius: var(--r-md); }
+
+  .insp { flex: 1; min-height: 0; overflow: auto; padding: var(--s-6); }
+  .insp h2 { font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); overflow-wrap: anywhere; }
+  .dim { color: var(--c-muted); }
+  .facts { display: grid; grid-template-columns: auto 1fr; gap: var(--s-2) var(--s-6); margin: var(--s-6) 0 0; }
+  .facts dt { color: var(--c-muted); }
+  .facts dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+  .insp section { margin-top: var(--s-7); padding-top: var(--s-6); border-top: 1px solid var(--c-line); }
+  .insp h3 { margin-bottom: var(--s-3); }
+  .note { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
+  .note.warn, .note.bad { display: flex; align-items: start; gap: var(--s-2); margin-top: var(--s-4); }
+  .note.warn { color: var(--c-warning); }
+  .note.bad { color: var(--c-danger); }
+  .note :global(svg) { flex: none; margin-top: 2px; }
+  .note.pad { padding: var(--s-4) 0; }
+  .insp .now { margin-top: var(--s-5); color: var(--c-text); overflow-wrap: anywhere; }
+  .insp .btn { margin: var(--s-4) 0; }
+  .url { margin-bottom: var(--s-2); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+  .result { min-height: var(--lh-sm); color: var(--c-success); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
+  .result.bad { color: var(--c-danger); }
+  .more { margin-top: var(--s-4); }
+  .more summary { display: inline-flex; align-items: center; min-height: var(--h-sm); color: var(--c-muted); font-size: var(--fs-sm); list-style: none; }
+  .more summary::-webkit-details-marker { display: none; }
+  .more summary::after { content: '▾'; margin-left: var(--s-2); }
+  .more[open] summary::after { content: '▴'; }
+  .more summary:hover { color: var(--c-text); }
+  .opt { display: flex; align-items: center; justify-content: space-between; gap: var(--s-6); min-height: var(--h-md); }
+  .jobs { list-style: none; margin: 0; padding: 0; }
+  .jobs li { display: grid; grid-template-columns: 1fr auto; column-gap: var(--s-4); align-items: baseline; min-height: var(--h-touch); padding: var(--s-2) 0; }
+  .jobs li + li { border-top: 1px solid var(--c-line); }
+  .jobs .where { grid-area: 2 / 1; overflow: hidden; font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .jobs .num { grid-area: 1 / 2 / 3 / 3; align-self: center; font-size: var(--fs-sm); }
+
+  /* a narrow window: the inspector goes under the rows, and a row keeps its name, its state and its switch */
+  @media (max-width: 1099px) {
+    .hardware { flex-direction: column; overflow: auto; }
+    .pane { flex: none; overflow: visible; }
+    .side { border-top: 1px solid var(--c-line); }
+    .side :global(.inspector) { width: 100%; border-left: 0; }
+    .side :global(.edge) { display: none; }
+  }
+  @media (max-width: 859px) {
+    .cols { display: none; }
+    .drow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px; }
+    .meter, .temp { display: none; }
+  }
+  @media (pointer: coarse) {
+    .drow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; height: 64px; }
+    .cols, .meter, .temp { display: none; }
+    .noswitch { width: 44px; }
+    .opt { min-height: var(--h-touch); }
+    .more summary { min-height: var(--h-touch); }
+  }
+</style>
