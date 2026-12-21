@@ -391,7 +391,12 @@ def cmd_status(args: argparse.Namespace) -> int:
     from .util import log  # noqa: PLC0415
 
     try:
-        st["turns"] = history.load(outdir)["turns"][-20:]  # what the newest turns made (#42), newest last
+        # what the newest turns made (#42), newest last; each output's stamp ([size, mtime_ns]) is the record's own change
+        # check, not a result, and its long digit runs read as personal data to the agent gate, so it stays internal
+        st["turns"] = [
+            t | {"outputs": [{k: v for k, v in c.items() if k != "stamp"} for c in t.get("outputs", [])]}
+            for t in history.load(outdir)["turns"][-20:]
+        ]
         st["versions"] = history.versions(outdir)  # every kept version, oldest first (#43)
     except RushesError as e:  # a broken history.json hides the cards, never the status
         st["turns"], st["versions"] = [], []

@@ -119,6 +119,11 @@ def test_status_lists_the_turns(tmp_path, capsys):
     history.record(run)
     rc, env = _cli(capsys, "status", str(take))
     assert rc == 0 and [t["run"] for t in env["data"]["turns"]] == ["run-1"]
+    # the stamp ([size, mtime_ns]) is the record's change check: never in status, where the agent gate reads its digit
+    # runs as personal data (a phone number) and withholds the whole result
+    outs = env["data"]["turns"][0]["outputs"]
+    assert outs and all("stamp" not in c for c in outs)
+    assert all(c.get("stamp") for c in history.load(run)["turns"][0]["outputs"])  # still kept in the record itself
     (run / "history.json").write_text("{")
     rc, env = _cli(capsys, "status", str(take))
     assert rc == 0 and env["data"]["turns"] == []  # a broken history hides the cards, not the status
