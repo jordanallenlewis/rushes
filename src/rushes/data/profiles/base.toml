@@ -565,6 +565,7 @@ max_per_run = 0
 providers = {}
 
 [style]
+notes = ""  # your house style in plain words; rushes profile notes maps it onto values, read by no stage
 
 [style.targets]  # metric = { value, tolerance, weight }; scored by rushes style-match, read by no stage
 

@@ -412,6 +412,8 @@ def cmd_profile(args: argparse.Namespace) -> int:
         )
         return 0
     prof = P.load(args.name, args.profile_path, args.hardware, args.set, validate_it=(a != "validate"))
+    if a == "notes":
+        return _profile_notes(args, prof)
     if a == "validate":
         errs = P.validate(prof)
         if errs and args.json:
@@ -451,6 +453,43 @@ def cmd_profile(args: argparse.Namespace) -> int:
         )
         return 0
     raise RushesError("usage", f"unknown profile action {a}")
+
+
+def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
+    """``rushes profile notes``: style notes to profile values, shown as a mapping; written only with --write."""
+    from . import profile_proposal, style_notes  # noqa: PLC0415
+    from .llm import Provider  # noqa: PLC0415
+
+    if args.text is not None and args.file:
+        raise RushesError("usage", "give the notes once: --text or --file", fix="drop one of them")
+    given = args.text
+    if args.file:
+        given = _read_bounded(args.file, style_notes.MAX_NOTES_CHARS * 4).decode("utf-8", "replace")
+    text = given if given is not None else str(prof.get("style.notes") or "")
+    if not text.strip():
+        raise RushesError(
+            "usage",
+            f"no style notes for {prof.name}",
+            fix=f'rushes profile notes {prof.name} --text "tight cuts, big captions, no music" (or --file notes.md, or set style.notes)',
+        )
+    if args.accept and not args.write:
+        raise RushesError("usage", "--accept picks the rows --write writes", fix="add --write")
+    try:
+        d = style_notes.propose(prof, text, Provider(prof.section("llm")))
+    except ValueError as e:
+        raise RushesError("usage", str(e), fix="shorten the notes") from None
+    d["profile"] = prof.name
+    if args.write:
+        rows = profile_proposal.select(d["rows"], args.accept)
+        extra = (
+            [("style.notes", text.strip(), "style notes")]
+            if given is not None and text.strip() != prof.get("style.notes")
+            else []
+        )
+        path = profile_proposal.write(prof, rows, provenance='style note "{phrase}"', extra=extra)
+        d["written"], d["file"] = [r["key"] for r in rows] + [k for k, _v, _p in extra], str(path)
+    _out(args, d, style_notes.text_report(d), warnings=d["warnings"])
+    return 0
 
 
 def _profile_builder_answers(args: argparse.Namespace) -> dict:
@@ -1746,7 +1785,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_stages)
 
     p = sub.add_parser("profile", help="list, show, explain, diff, validate, create or suggest profiles")
-    p.add_argument("action", choices=["list", "show", "explain", "diff", "validate", "new", "suggest", "schema"])
+    p.add_argument("action", choices=["list", "show", "explain", "diff", "validate", "new", "suggest", "schema", "notes"])
     p.add_argument("name", nargs="?")
     p.add_argument("other", nargs="?", help="second profile for diff")
     p.add_argument("--profile-path", action="append", default=[])
@@ -1759,6 +1798,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ask", action="store_true", help="new: ask first-run questions (default destination: user profiles folder)")
     p.add_argument("--answers", help="new: read the first-run answers from a JSON object instead of prompting")
     p.add_argument("--markdown", action="store_true", help="schema: print the reference as markdown")
+    p.add_argument("--text", help="notes: your house style in plain words (default: the profile's style.notes)")
+    p.add_argument("--file", help="notes: read the style notes from this file (- reads stdin)")
+    p.add_argument("--write", action="store_true", help="notes: write the proposed values into your profile file")
+    p.add_argument("--accept", help="notes --write: only these keys (comma-separated)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_profile)
 

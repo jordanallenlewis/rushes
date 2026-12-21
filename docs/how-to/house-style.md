@@ -13,7 +13,34 @@ Targets go in your own profile, never in a built-in one:
 rushes profile new my-style --extends talking-head
 ```
 
-## 2. Write the targets
+## 2. Describe your style in words
+
+A sentence or two is enough to start. `rushes profile notes` maps each phrase onto profile values and shows the
+mapping; it writes nothing until you say so:
+
+```sh
+rushes profile notes my-style --text "tight cuts, big bold captions, no music"
+```
+
+```text
+you said "tight cuts", so cut.max_pause goes from 0.9 to 0.5: a lower pause limit tightens the pacing
+you said "big bold captions", so captions.size goes from 0.05 to 0.065: caption font size, as a share of the frame height
+you said "no music", so sound.music goes from "auto" to "none": no music bed
+already: "big bold captions": captions.bold is true
+nothing written: add --write (and --accept key1,key2 to take only some rows)
+```
+
+`--write` writes the rows into your profile file (comments kept, each value with its provenance) and keeps the notes
+in `style.notes`, so they travel with the profile; `--accept cut.max_pause,sound.music` takes only those rows. Run
+`rushes profile notes my-style` with no `--text` to map the stored notes again, for example after an upgrade.
+`--file notes.md` reads longer notes.
+
+A built-in phrasebook (`src/rushes/data/style_phrases.toml`) maps the common phrases with no model. Phrases it does not
+know are listed as `unmapped`; with an AI service set up (`[llm]`, a local one is asked first) the model proposes
+values for them, and each one is checked against the schema before it is shown. A key in `locks` is never proposed:
+the row is listed as `blocked_by_lock`.
+
+## 3. Write the targets
 
 Add a `[style.targets]` table. Each metric gets a `value`, and optionally a `tolerance` (how far off still counts as
 on target, default 15 % of the value) and a `weight` (its share of the score, default 1):
@@ -44,10 +71,10 @@ music_share = { value = 0.9, tolerance = 0.1 }
 `rushes profile validate my-style` checks the names and values. No stage reads the targets, so adding or changing one
 re-runs nothing.
 
-Not sure of your numbers? Run `rushes style-match` (step 3) on an edit you already like: the JSON output's `measured`
+Not sure of your numbers? Run `rushes style-match` (step 4) on an edit you already like: the JSON output's `measured`
 holds every metric, so you can copy the values in as targets.
 
-## 3. Score a run
+## 4. Score a run
 
 After `rushes run` (or `rushes draft`) on a take:
 
@@ -73,7 +100,7 @@ graphics file, no caption cues) is shown as not measured and left out of the sco
 error, score, direction, keys), `measured` (every metric), `unmeasured`, and `pack`. The command rebuilds the run's
 review pack (`work/draft/review.json`) first, because that is what it measures.
 
-## 4. Adjust and re-run
+## 5. Adjust and re-run
 
 Change the keys a target names, re-run, and score again. `rushes profile diff my-style talking-head` shows what your
 profile changes. The same score on the same run is always the same number, so a change in score comes from a change in

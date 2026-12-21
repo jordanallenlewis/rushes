@@ -593,6 +593,30 @@ def known_keys() -> set[str]:
     return ks
 
 
+def value_errors(prof: Profile, values: dict[str, Any]) -> list[str]:
+    """What is wrong with setting ``values`` (``{"<dotted key>": value}``) in ``prof``: unknown keys, and validation
+    errors the profile did not already have. Used to check every proposed profile change (style notes, corrections,
+    reference videos) before it is shown."""
+    known = known_keys()
+    errs = []
+    for k in values:
+        if k not in known:
+            hint = difflib.get_close_matches(k, sorted(known), n=1)
+            errs.append(f"{k}: unknown key" + (f"; did you mean '{hint[0]}'?" if hint else ""))
+    if errs:
+        return errs
+    out = Profile(
+        name=prof.name,
+        path=prof.path,
+        values={**prof.values, **copy.deepcopy(values)},
+        source={**prof.source, **dict.fromkeys(values, "proposal")},
+        chain=list(prof.chain),
+        platforms=prof.platforms,
+    )
+    before = set(validate(prof))
+    return [e for e in validate(out) if e not in before]
+
+
 def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respect_locks: bool = True) -> Profile:
     """``prof`` with per-take values (edits.json ``profile``: ``{"<dotted key>": value}``) layered last, after
     ``--set``. Locked keys stay at their profile values except when validating an explicit profile edit. Each key must be a known profile key, and a value must not add a validation error the profile did not

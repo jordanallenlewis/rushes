@@ -2358,6 +2358,13 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
     },
     "style": {
+        "notes": (
+            S,
+            'Your house style in plain words ("tight cuts, big bold captions, no music"). `rushes profile notes '
+            "<profile>` maps it onto profile values and shows each mapping (docs/how-to/house-style.md); kept with the "
+            "profile so it can be mapped again after an upgrade. Read by no stage. Empty = none.",
+            {"maxLength": 8000},
+        ),
         "targets": (
             D,
             "Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). "
