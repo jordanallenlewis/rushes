@@ -184,7 +184,7 @@ def dumps(flat: dict[str, Any], header: list[str]) -> str:
 
 def export(prof: Any) -> tuple[str, dict[str, Any]]:
     """``(text, values)``: the profile's own layers merged over the nearest built-in it extends."""
-    from .profiles import BUILTIN, _read, flatten  # noqa: PLC0415
+    from .profiles import BUILTIN, _layer, _read  # noqa: PLC0415
 
     builtin = BUILTIN.resolve()
     own = [f for f in prof.chain if builtin not in Path(f).resolve().parents]
@@ -196,9 +196,7 @@ def export(prof: Any) -> tuple[str, dict[str, Any]]:
     for f in reversed(own):
         data = _read(Path(f))
         brand = data.get("brand", brand)
-        flat.update(
-            {k: v for k, v in flatten(data).items() if k not in ("extends", "brand", "name") and not k.startswith("provenance.")}
-        )
+        _layer(flat, {}, {k: v for k, v in data.items() if k not in ("brand", "name")}, str(f))  # keyed tables merge
     head = {"name": prof.name, "extends": f"builtin:{Path(base).stem}"}  # never a same-named profile of the importer
     if brand:
         head["brand"] = Path(str(brand)).name  # referenced by name: share the brand file and its assets yourself

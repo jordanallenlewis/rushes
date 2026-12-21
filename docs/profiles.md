@@ -19,6 +19,14 @@ platforms = ["youtube", "shorts"] loads platform specs used by QA, captions safe
 
 Only write what differs. `rushes profile explain <name>` prints every effective value and the file it came from.
 
+Tables keyed by entry name merge across layers: `broll.inserts`, `graphics.callouts`, `graphics.links`,
+`lint.proper` and `style.targets`. A child that adds `[broll.inserts.extra]` keeps every insert its parent defines;
+an entry of the same name replaces the parent's entry whole (it is not merged key by key), and an empty entry
+(`[broll.inserts.old]` with nothing under it, or `old = {}`) removes the parent's one. `profile explain` names the
+file of each entry. The single-setting tables (`graphics.lower_third`, `graphics.title_card`, `graphics.end_card`,
+`graphics.end_screen`) are one value each: a layer that sets one replaces it whole. `--set` always replaces a table
+whole, so `--set 'broll.inserts={}'` turns every insert off for one run.
+
 Prefix an inheritance target with `builtin:` when it must resolve to the profile shipped with Rushes, regardless of
 same-named files earlier on the search path. For example, `extends = "builtin:talking-head"` always inherits the
 built-in talking-head profile. First-run profile drafts use this qualified form so their minimized settings remain

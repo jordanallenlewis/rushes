@@ -29,7 +29,7 @@
   },
   "extends": {
    "type": "string",
-   "description": "Profile this one builds on; only differences need to be written."
+   "description": "Profile this one builds on; only differences need to be written. Tables keyed by entry name (broll.inserts, graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's entry of that name, an empty entry removes it (docs/profiles.md)."
   },
   "brand": {
    "type": "string",

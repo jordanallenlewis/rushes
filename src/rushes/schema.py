@@ -2459,7 +2459,13 @@ SPEC: dict[str, dict[str, tuple]] = {
 TOP: dict[str, tuple] = {
     "name": (S, "Profile name (defaults to the file name).", {}),
     "description": (S, "One line: what kind of video this profile is for.", {}),
-    "extends": (S, "Profile this one builds on; only differences need to be written.", {}),
+    "extends": (
+        S,
+        "Profile this one builds on; only differences need to be written. Tables keyed by entry name (broll.inserts, "
+        "graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's "
+        "entry of that name, an empty entry removes it (docs/profiles.md).",
+        {},
+    ),
     "brand": (S, "Path to a brand.toml (fonts, colours, logo, links), relative to this profile file.", {}),
     "platforms": (
         L,

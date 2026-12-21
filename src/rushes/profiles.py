@@ -248,6 +248,7 @@ class Profile:
     chain: list[Path] = field(default_factory=list)
     provenance: dict[str, str] = field(default_factory=dict)  # flat key -> where an imported value came from
     platforms: dict[str, dict[str, Any]] = field(default_factory=dict)
+    entries: dict[str, dict[str, str]] = field(default_factory=dict)  # MERGED_KEYS: key -> entry -> file it came from
 
     def get(self, key: str, default: Any = None) -> Any:
         return self.values.get(key, default)
@@ -268,8 +269,31 @@ class Profile:
         return unflatten(self.values)
 
 
-def _layer(flat: dict[str, Any], source: dict[str, str], data: dict[str, Any], label: str) -> None:
+# Tables keyed by entry name merge across profile layers (#314): a layer's entry replaces the entry of the same name
+# below it, the other entries stay, and an empty entry (`[broll.inserts.intro]` with nothing in it, or `intro = {}`)
+# removes one. The other `_DICT_KEYS` are one setting each (graphics.lower_third, the cards): a layer replaces them.
+MERGED_KEYS = frozenset({"broll.inserts", "graphics.callouts", "graphics.links", "lint.proper", "style.targets"})
+
+
+def _layer(
+    flat: dict[str, Any],
+    source: dict[str, str],
+    data: dict[str, Any],
+    label: str,
+    entries: dict[str, dict[str, str]] | None = None,
+) -> None:
     layer = {k: v for k, v in flatten(data).items() if k != "extends" and not k.startswith("provenance.")}
+    for k in MERGED_KEYS & layer.keys():
+        below, mine = flat.get(k), layer[k]
+        if not (isinstance(below, dict) and isinstance(mine, dict)):
+            if entries is not None and isinstance(mine, dict):
+                entries[k] = dict.fromkeys(mine, label)
+            continue
+        merged = {**below, **mine}
+        layer[k] = {name: v for name, v in merged.items() if v != {}}
+        if entries is not None:
+            got = {**entries.get(k, {}), **dict.fromkeys(mine, label)}
+            entries[k] = {name: f for name, f in got.items() if name in layer[k]}
     _merge_values(flat, source, layer, label)
 
 
@@ -310,6 +334,7 @@ def load(
     _agent_guard(chain)
     flat: dict[str, Any] = {}
     source: dict[str, str] = {}
+    entries: dict[str, dict[str, str]] = {}
     provenance: dict[str, tuple[str, str]] = {}  # `rushes style import`'s [provenance]: key -> (layer, where from)
     brand_file: Path | None = None
     for f in reversed(chain):
@@ -322,7 +347,7 @@ def load(
                     f'brand = "{f.name}" and validate that profile (rushes profile validate <profile>)'
                 )
             brand_file = (_home(f)[0] / data["brand"]).expanduser().resolve()
-        _layer(flat, source, data, str(f))
+        _layer(flat, source, data, str(f), entries)
         if f == chain[-1]:  # base.toml: this computer's choices go right above it
             _layer(flat, source, *_settings_layer())
     if brand_file is not None:
@@ -368,7 +393,8 @@ def load(
     if source.get("name") != str(path):
         flat["name"] = path.stem
         source["name"] = str(path)
-    prof = Profile(name=path.stem, path=path, values=flat, source=source, chain=chain)
+    entries = {k: v for k, v in entries.items() if source.get(k) != "--set"}  # --set replaces the whole table
+    prof = Profile(name=path.stem, path=path, values=flat, source=source, chain=chain, entries=entries)
     prof.provenance = {k: note for k, (layer, note) in provenance.items() if source.get(k) == layer}  # not if overridden
     if validate_it:
         errs = validate(prof)
@@ -538,14 +564,18 @@ def warnings(prof: Profile) -> list[str]:
 
 def explain(prof: Profile) -> list[tuple[str, Any, str]]:
     base = str((BUILTIN / "base.toml").resolve())
+
+    def name_of(src: str) -> str:
+        if src == base:
+            return "base (built-in)"
+        return src.replace(str(BUILTIN.resolve()) + os.sep, "built-in:") if src.startswith(str(BUILTIN.resolve())) else src
+
     rows = []
     for k in sorted(prof.values):
-        src = prof.source.get(k, "(derived)")
-        label = (
-            "base (built-in)"
-            if src == base
-            else (src.replace(str(BUILTIN.resolve()) + os.sep, "built-in:") if src.startswith(str(BUILTIN.resolve())) else src)
-        )
+        label = name_of(prof.source.get(k, "(derived)"))
+        per = prof.entries.get(k) or {}
+        if len(set(per.values())) > 1:  # a merged table: each entry names its own file
+            label = "; ".join(f"{e} from {name_of(f)}" for e, f in sorted(per.items()))
         if k in prof.provenance:
             label += f" (imported from {prof.provenance[k]})"
         if k in (prof.values.get("locks") or []):

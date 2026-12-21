@@ -11,7 +11,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 |---|---|---|
 | `name` | string | Profile name (defaults to the file name). |
 | `description` | string | One line: what kind of video this profile is for. |
-| `extends` | string | Profile this one builds on; only differences need to be written. |
+| `extends` | string | Profile this one builds on; only differences need to be written. Tables keyed by entry name (broll.inserts, graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's entry of that name, an empty entry removes it (docs/profiles.md). |
 | `brand` | string | Path to a brand.toml (fonts, colours, logo, links), relative to this profile file. |
 | `platforms` | array | Delivery targets checked by QA and used by package/shorts (youtube, shorts, tiktok, reels, vimeo, linkedin). |
 | `changelog` | array | One line per edit, newest last, so the format's evolution stays readable. |
