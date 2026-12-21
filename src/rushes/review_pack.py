@@ -692,7 +692,7 @@ def _sound(work: Path, inputs: list[str], runtime: float) -> list[dict]:
     if (work / "sfx.json").exists():
         evs = read_artifact(work / "sfx.json", "sfx").get("events") or []
         for e in evs:
-            reason = f"{e['asset']} on the {e['kind']} ({e.get('ref') or 'event'})"
+            reason = f"{e['asset']} on the {e['kind']} ({e.get('reason') or e.get('ref') or 'event'})"
             out.append(
                 {"kind": "sfx", "key": e["key"], "choice": e["asset"], "t0": e["t"], "t1": None, "reason": reason, "ref": e["id"]}
             )

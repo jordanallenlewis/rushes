@@ -231,6 +231,7 @@ ambience = "none"
 ambience_db = -58.0
 sfx = "off"
 sfx_on = ["graphics"]
+sfx_density = "sparse"
 sfx_max_per_min = 1
 sfx_mute = []
 sfx_source = "auto"

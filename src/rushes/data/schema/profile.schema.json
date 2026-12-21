@@ -1410,20 +1410,30 @@
     },
     "sfx_on": {
      "type": "array",
-     "description": "Picture-event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), or moves (punch-ins, push-ins and Ken Burns). The default is graphics only; camera moves stay silent.",
+     "description": "Event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), moves (punch-ins, push-ins and Ken Burns), or jokes (a soft pop in the pause after each punchline, work/salience.json). The default is graphics only; camera moves stay silent.",
      "items": {
       "type": "string",
       "enum": [
        "graphics",
        "transitions",
-       "moves"
+       "moves",
+       "jokes"
       ]
      },
      "uniqueItems": true
     },
+    "sfx_density": {
+     "type": "string",
+     "description": "How many SFX and how close: sparse = sfx_max_per_min per 60 s and 1.5 s apart (the limits before the presets); lively = 6 per 60 s, 1 s apart; energetic = 12 per 60 s, 0.6 s apart (gameplay, comedy, reactions). Sounds stay off the words at every density.",
+     "enum": [
+      "sparse",
+      "lively",
+      "energetic"
+     ]
+    },
     "sfx_max_per_min": {
      "type": "integer",
-     "description": "At most this many SFX in any 60 s (base defaults to 1; 0 = the style's: subtle 4, energetic 8).",
+     "description": "At most this many SFX in any 60 s at sfx_density = sparse (base defaults to 1; 0 = the style's: subtle 4, energetic 8).",
      "minimum": 0,
      "maximum": 30
     },
@@ -2964,8 +2974,16 @@
      "maximum": 1
     },
     "export_timeline": {
-     "type": "boolean",
-     "description": "Also write an editable timeline (OpenTimelineIO .otio when installed, else an EDL) next to the master."
+     "type": [
+      "boolean",
+      "string"
+     ],
+     "description": "Also write an editable timeline next to the master: true writes the cut (out/timeline.otio when OpenTimelineIO is installed, else out/timeline.edl); layered also writes out/timeline-layered.otio once the master is rendered, every decision on its own track (cut, B-roll, inserts, graphics, captions, voice, music, SFX; camera moves as keyframes). `rushes export --format` packs one for an NLE (docs/how-to/nle-export.md).",
+     "enum": [
+      true,
+      false,
+      "layered"
+     ]
     },
     "mezzanine": {
      "type": "string",
