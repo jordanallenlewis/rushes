@@ -478,6 +478,15 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
   /api/takes/{take}/upload/{name}:
+    get:
+      tags: [serve]
+      summary: "How far a resumable upload got: {take, file, offset, done}; send the rest from offset"
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {name: name, in: path, required: true, schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$"}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "409": {$ref: "#/components/responses/Error"}
     put:
       tags: [serve]
       summary: "Upload one video or audio file into a take folder (raw body): {take, file, size}"
@@ -487,6 +496,12 @@ paths:
         its name with a hard link, so an existing file is never replaced (409; Windows and file systems without hard
         links: a checked rename, best effort). A body longer or shorter than Content-Length is 400; the temp file is
         removed on every failure.
+
+        Resumable (capability upload_resume): with Content-Range "bytes S-E/T" the body is bytes S..E of a T-byte
+        file, appended to a kept hidden .<name>.resume (no link followed). It answers 202 {take, file, offset, size}
+        until the last chunk, which publishes the file (201). A chunk that does not start where the upload is gets
+        416 (the message says the byte to send from); what arrived before a dropped connection is kept, so GET of
+        this URL says where to go on from.
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {name: name, in: path, required: true, schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$"}}
@@ -496,6 +511,8 @@ paths:
         content: {application/octet-stream: {schema: {type: string, format: binary}}, "*/*": {schema: {type: string, format: binary}}}
       responses:
         "201": {description: 'envelope, command "serve upload"; data {take, file, size}', content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}
+        "202": {description: 'a chunk of a resumable upload arrived; data {take, file, offset, size}', content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}
+        "416": {description: "the chunk does not start where the resumable upload is", content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Error"}
@@ -713,6 +730,79 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
+  /api/doctor:
+    get:
+      tags: [serve]
+      summary: "rushes doctor --json for the first run: {ok, report (doctor's data), error, warnings}, answered whole even when doctor fails (no ffmpeg); 429 while a check runs"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "429": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/thread:
+    get:
+      tags: [cli]
+      summary: "rushes thread show <take> --json: the take's steering thread {schema, messages: [{id, from, text, at, status, changes, decisions, rerun_from}]} (<take>/thread.json; empty before the first message)"
+      parameters: [{$ref: "#/components/parameters/take"}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [cli]
+      summary: "rushes thread say <take> --text T [--at S] [--id ID] [--propose]: the message applied as feedback and recorded with the answer {message, reply, apply, rerun_from, next, run}; when it changed the edit, the run the studio's Run starts with this body's signoff / no_signoff (run: false starts none). Body at most 64 KB (413)"
+      description: >-
+        A message is a direction (feedback parse) or, when nothing reads it, a note at the playhead; either way a
+        normal feedback.json entry, applied like feedback apply. The run takes no --from: the cache re-runs from
+        rerun_from and keeps every stage before it. Sign-off is never chosen here: without signoff or no_signoff the
+        profile's review.signoff holds.
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: {type: string}
+                at: {type: number}
+                id: {type: string}
+                propose: {type: boolean}
+                signoff: {const: true}
+                no_signoff: {const: true}
+                run: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/versions:
+    get:
+      tags: [cli]
+      summary: "rushes version list <take> --profile P --json: every kept version {versions: [{n, version, at, run, summary, decisions, reverted_to, outputs}]}, oldest first"
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+  /api/takes/{take}/versions/compare:
+    get:
+      tags: [cli]
+      summary: "rushes version compare <take> A B: {a, b, edits_changed} (each side's cards; the edits.json sections that differ). Their media: /media/{take}/{profile}/preview/versions/<n>/out/<file>"
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+        - {name: a, in: query, required: true, schema: {type: integer, minimum: 1}}
+        - {name: b, in: query, required: true, schema: {type: integer, minimum: 1}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/versions/{n}/revert:
+    post:
+      tags: [cli]
+      summary: "rushes version revert <take> N: version N's edits.json and outputs replace the current ones as a new version {turn, restored, edits_before, next}; what is current is kept first and no version is deleted. It starts no run"
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+        - {name: n, in: path, required: true, schema: {type: integer, minimum: 1}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/signoff:
     get:
       tags: [cli]

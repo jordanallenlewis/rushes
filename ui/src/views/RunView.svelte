@@ -14,9 +14,13 @@
   import LiveScrub from '../components/LiveScrub.svelte';
   import SourceList from '../components/SourceList.svelte';
   import StatusStrip from '../components/StatusStrip.svelte';
+  import ProgressChecklist from '../components/ProgressChecklist.svelte';
+  import ResultCards from '../components/ResultCards.svelte';
+  import VersionHistory from '../components/VersionHistory.svelte';
 
   let { s, summary, startRun, master, readOnly = false }: { master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[] }) => Promise<void> } = $props();
   const r = $derived(withSchedStatus(s.run, s.status?.stages, s.status?.schedule?.deps, s.status?.schedule?.mode));
+  const lastTurn = $derived(s.status?.turns?.at(-1) ?? null);
   let selected = $state<string | null>(null);
   let detailsOpen = $state(false);
   const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -109,6 +113,9 @@
       ontoggle={() => (detailsOpen = !detailsOpen)} onremedy={remedy} onsign={signOff}
       onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={() => startRun({ from: summary.stoppedStage ?? undefined })}
     />
+    <ProgressChecklist run={s.run} />
+    {#if !s.active && lastTurn}<ResultCards turn={lastTurn} take={s.take} profile={s.profile} />{/if}
+    {#if !s.active && !readOnly && app.caps.versions && s.status?.versions?.length}<VersionHistory take={s.take} profile={s.profile} versions={s.status.versions} onreverted={() => void s.refresh()} />{/if}
     {#if detailsOpen}<Details {s} run={r} bind:selected {readOnly} onclose={() => (detailsOpen = false)} onrerun={rerun} />{/if}
     </div>
     <div class="preview"><LiveFrame {s} {master} pinned={following ? null : pinned} pinnedStage={scrubStage} /></div>

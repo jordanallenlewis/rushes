@@ -1,6 +1,7 @@
 <script lang="ts">
   import { applies } from '../lib/changes';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import { openRequest } from '../lib/openRequest.svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
@@ -193,6 +194,14 @@
   // The decision the reviewer picked (a click in the list, the arrow keys): what "this" means in a typed direction
   // while the playhead stays on it. Otherwise "this" is what is on screen at the playhead (the server decides).
   let picked = $state<string | null>(null);
+  // a result card asked for this decision (#42): pick it once the list has it
+  $effect(() => {
+    const want = openRequest.decision;
+    const d = want ? list.find((x) => x.id === want) : undefined;
+    if (!d) return;
+    openRequest.take('decision');
+    untrack(() => pick(d, true));
+  });
   function pick(d: Decision, focus = false) {
     seek(d.t0 + 0.001);
     picked = d.id;

@@ -10,6 +10,7 @@
   import AiChoice from '../components/AiChoice.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import HardwareChoice from '../components/HardwareChoice.svelte';
+  import DoctorCheck from '../components/DoctorCheck.svelte';
   import Icon from '../components/Icon.svelte';
 
   let step = $state<SetupStep>('hardware'); let testing = $state(false); // the check of the choices, shown in place of the AI step
@@ -116,6 +117,7 @@
         {:else}
           <div class="skeleton tall" aria-busy="true" aria-label="Looking at this computer's hardware"></div>
         {/if}
+        {#if app.caps.doctor}<DoctorCheck />{/if}
       {:else if step === 'ai' && !testing}
         <h2 tabindex="-1" bind:this={title}>Choose an AI service, or none</h2>
         <p class="lede">Rushes edits without AI. A service can suggest titles, chapters and cuts; Rushes still checks every suggestion.</p>

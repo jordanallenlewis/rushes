@@ -34,7 +34,15 @@ import type {
   KeyValue,
   ProfilePreview,
   SetupCheck,
+  Thread,
+  ThreadSaid,
+  Version,
+  VersionCompare,
+  VersionReverted,
 } from './types';
+import type { ThreadSay } from './thread';
+import { CHUNK, resumeUpload } from './upload';
+import type { DoctorAnswer } from './doctor';
 
 export class ApiError extends Error {
   constructor(
@@ -139,11 +147,15 @@ export class Client {
       draft: !!caps.draft,
       open_folder: !!caps.open_folder,
       frame_history: !!caps.frame_history,
+      thread: caps.thread === true,
+      versions: caps.versions === true,
       outputs: !!caps.outputs,
       cam_corner: !!caps.cam_corner,
       signoff: caps.signoff === true,
       new_take: caps.new_take === true,
       upload: caps.upload === true,
+      upload_resume: caps.upload_resume === true,
+      doctor: caps.doctor === true,
       example: caps.example === true,
       source_media: caps.source_media === true,
       projects: caps.projects === true,
@@ -193,6 +205,29 @@ export class Client {
   /** `rushes feedback parse`: a typed direction as proposed changes in plain words; it writes no feedback or edits. */
   parseDirection(take: string, profile: string, body: { text: string; at?: number; id?: string; propose?: boolean }): Promise<DirectionAnswer> {
     return this.post<DirectionAnswer>(`api/takes/${enc(take)}/feedback/parse`, body, { profile });
+  }
+  /** `rushes doctor` for the first run: answered whole even when it fails (no ffmpeg). */
+  doctor(): Promise<DoctorAnswer> {
+    return this.get<DoctorAnswer>('api/doctor');
+  }
+  /** `rushes thread show`: the take's steering thread (#40), as saved; it survives a reload and a serve restart. */
+  thread(take: string): Promise<Thread> {
+    return this.get<Thread>(`api/takes/${enc(take)}/thread`);
+  }
+  /** `rushes thread say`, then the run it needs (with the body's sign-off choice, never chosen by serve). */
+  say(take: string, body: ThreadSay): Promise<ThreadSaid> {
+    return this.post<ThreadSaid>(`api/takes/${enc(take)}/thread`, body, { profile: body.profile });
+  }
+  /** `rushes version list`: every kept version of the project, oldest first. */
+  versions(take: string, profile: string): Promise<{ versions: Version[] }> {
+    return this.get<{ versions: Version[] }>(`api/takes/${enc(take)}/versions`, { profile });
+  }
+  compareVersions(take: string, profile: string, a: number, b: number): Promise<VersionCompare> {
+    return this.get<VersionCompare>(`api/takes/${enc(take)}/versions/compare`, { profile, a, b });
+  }
+  /** `rushes version revert`: that version's edits and outputs come back as a new version; none is deleted. */
+  revertVersion(take: string, profile: string, n: number): Promise<VersionReverted> {
+    return this.post<VersionReverted>(`api/takes/${enc(take)}/versions/${n}/revert`, { profile }, { profile });
   }
   signoff(take: string, profile: string): Promise<SignoffStatus> {
     return this.get<SignoffStatus>(`api/takes/${enc(take)}/signoff`, { profile });
@@ -305,7 +340,39 @@ export class Client {
   files(take: string): Promise<TakeFiles> { return this.get<TakeFiles>(`api/takes/${enc(take)}/files`); }
   source(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}`, {}, true); }
   poster(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}/poster.jpg`, {}, true); }
-  upload(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<{ file: string; size: number }> {
+  /** A file into the take: one request when small, else chunks that resume where the upload got (`resumeUpload`). */
+  async upload(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<{ file: string; size: number }> {
+    if (file.size <= CHUNK || !this.resumable) return this.uploadWhole(take, file, onProgress, signal);
+    const url = `api/takes/${enc(take)}/upload/${enc(file.name)}`;
+    await resumeUpload(file, {
+      status: () => this.get<{ offset: number; done: boolean }>(url),
+      send: (blob, first, last, total, sent) => this.sendChunk(url, blob, `bytes ${first}-${last}/${total}`, sent, signal),
+      stopped: () => !!signal?.aborted,
+    }, onProgress);
+    return { file: file.name, size: file.size };
+  }
+  /** Set from capabilities.upload_resume: an older serve takes whole files only. */
+  resumable = false;
+  private sendChunk(path: string, blob: Blob, range: string, sent: (n: number) => void, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(new ApiError(0, null));
+      const x = new XMLHttpRequest();
+      x.open('PUT', this.url(path));
+      if (this.token) x.setRequestHeader('Authorization', `Bearer ${this.token}`);
+      x.setRequestHeader('Content-Type', 'application/octet-stream');
+      x.setRequestHeader('Content-Range', range);
+      x.upload.onprogress = (e) => sent(e.loaded);
+      x.onload = () => {
+        let env: Envelope | null = null;
+        try { env = JSON.parse(x.responseText); } catch { env = null; }
+        if (x.status >= 200 && x.status < 300 && env?.ok) resolve();
+        else reject(new ApiError(x.status, env));
+      };
+      x.onerror = () => reject(new ApiError(0, null)); x.onabort = () => reject(new ApiError(0, null));
+      signal?.addEventListener('abort', () => x.abort()); x.send(blob);
+    });
+  }
+  uploadWhole(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<{ file: string; size: number }> {
     return new Promise((resolve, reject) => {
       const x = new XMLHttpRequest();
       x.open('PUT', this.url(`api/takes/${enc(take)}/upload/${enc(file.name)}`));
