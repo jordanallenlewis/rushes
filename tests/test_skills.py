@@ -3,6 +3,7 @@ format, the file stays short, and every `rushes ...` command it names parses wit
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 from pathlib import Path
@@ -61,6 +62,56 @@ def test_a_wrong_command_fails_the_check():
     with pytest.raises((SystemExit, RushesError)):
         build_parser().parse_args(shlex.split("rushes qa ./take --verdict")[1:])
     assert commands("```bash\nrushes run ./t  # note\n```\nthen `rushes qa ./t`") == ["rushes run ./t", "rushes qa ./t"]
+
+
+SCHEMAS = SKILLS.parent / "src" / "rushes" / "data" / "schema"
+
+
+def named_keys(text: str) -> tuple[set[str], set[str]]:
+    """(edits.json top-level fields, dotted profile keys) a skill names in code spans."""
+    spans = re.findall(r"`([^`\n]+)`", text)
+    edits = {m.group(1) for s in spans if (m := re.match(r'"(\w+)":', s))}
+    profile = {f"{a}.{b}" for s in spans for a, b in re.findall(r"\[(\w+)\] (\w+)", s)}
+    files = (".json", ".md", ".txt", ".jpg")
+    envelope = ("data.", "error.")  # fields of the --json envelope, not profile keys
+    profile |= {
+        k
+        for s in spans
+        for k in re.findall(r"\b([a-z_]+\.[a-z_]+)\b(?!/)", s)
+        if not k.endswith(files) and not k.startswith(envelope)
+    }
+    return edits, profile
+
+
+def test_every_key_the_review_skill_names_exists():
+    edits, profile = named_keys((SKILLS / "review-and-apply-notes" / "SKILL.md").read_text())
+    fields = set(json.loads((SCHEMAS / "artifacts" / "edits.json").read_text())["properties"])
+    sections = json.loads((SCHEMAS / "profile.schema.json").read_text())["properties"]
+    assert {"cut", "keep", "captions", "profile"} <= edits and {"cut.max_pause"} <= profile
+    assert edits - {"schema"} <= fields, edits - fields
+    for key in profile:
+        sec, name = key.split(".")
+        assert name in sections.get(sec, {}).get("properties", {}), key
+
+
+def test_a_wrong_key_fails_the_key_check():
+    edits, profile = named_keys('`"cuts": [1]` and `cut.max_pauses` and `[audio] lufs`')
+    assert edits == {"cuts"} and profile == {"cut.max_pauses", "audio.lufs"}
+
+
+def test_review_skill_steps_are_in_order():
+    text = (SKILLS / "review-and-apply-notes" / "SKILL.md").read_text()
+    steps = [
+        "rushes qa",
+        "work/plan.json",
+        "## 2. Map each note",
+        "## 3. Write and check",
+        "rushes run",
+        "notes-after",
+        "## 6. Report",
+    ]
+    at = [text.index(s) for s in steps]
+    assert at == sorted(at)
 
 
 def test_talking_head_says_when_to_use_it_and_stays_private():

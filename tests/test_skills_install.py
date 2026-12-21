@@ -125,7 +125,8 @@ def test_the_wheel_ships_the_skills_where_they_are_looked_for():
 def test_cli_list_and_install(tmp_path, capsys):
     assert main(["skills", "list", "--json"]) == 0
     rows = json.loads(capsys.readouterr().out)["data"]["skills"]
-    assert rows[0] == {"name": "rushes", "description": rows[0]["description"], "vendored": None}
+    ours = next(r for r in rows if r["name"] == "rushes")
+    assert ours == {"name": "rushes", "description": ours["description"], "vendored": None} and rows[0]["vendored"] is None
     dest = tmp_path / "d"
     assert main(["skills", "install", "rushes", "--dest", str(dest), "--dry-run"]) == 0
     assert "would install rushes" in capsys.readouterr().out and not dest.exists()
