@@ -85,6 +85,9 @@
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
+  // #236: a finished run that still waits for sign-off marks the phone's Review tab: the bar's one slot offers a next
+  // step no tab offers, so no two items of the bar share a name.
+  const awaitsReview = $derived(summary.kind === 'done' && !!s.signoff?.groups.length && !s.signoff.groups.every((group) => group.state === 'signed'));
   const modeLive = $derived(!!s.active || summary.kind === 'needs-you');
 
   onMount(() => {
@@ -251,7 +254,7 @@
 <nav class="phone-bar" aria-label="Take controls">
   <div class="phone-tabs" role="tablist" aria-label="Take views">
     <button role="tab" aria-selected={app.route.view === 'run'} aria-current={app.route.view === 'run' ? 'page' : undefined} onclick={() => app.go({ view: 'run' })}><Icon name="gauge" />Run</button>
-    <button role="tab" aria-selected={app.route.view === 'review'} aria-current={app.route.view === 'review' ? 'page' : undefined} onclick={() => app.go({ view: 'review' })}><Icon name="eye" />Review</button>
+    <button role="tab" aria-selected={app.route.view === 'review'} aria-current={app.route.view === 'review' ? 'page' : undefined} class:attention={awaitsReview} aria-label={awaitsReview ? 'Review, waiting for your sign-off' : undefined} onclick={() => app.go({ view: 'review' })}><Icon name="eye" />Review</button>
     <button role="tab" aria-selected={app.route.view === 'outputs'} aria-current={app.route.view === 'outputs' ? 'page' : undefined} onclick={() => app.go({ view: 'outputs' })}><Icon name="film" />Outputs</button>
   </div>
   {#if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
@@ -261,7 +264,7 @@
   {:else if summary.kind === 'failed' && app.route.view !== 'run' && !readOnly}<button class="btn primary primary-control" disabled={busy || summary.finishing} onclick={phoneAction}><Icon name="rerun" />Fix</button>
   {:else if summary.kind === 'stopped' && !readOnly}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="play" />Resume</button>
   {:else if summary.kind === 'done' && app.route.view !== 'outputs'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'outputs' })}><Icon name="play" />Watch</button>
-  {:else if summary.kind === 'idle' && !readOnly}<button class="btn primary primary-control" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Run</button>{/if}
+  {:else if summary.kind === 'idle' && !readOnly}<button class="btn primary primary-control" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Start</button>{/if}
 </nav>
 
 {#if renaming && row}<RenameDialog current={named.name} title={row.title ?? null} manual={named.source === 'manual'} onsave={saveName} oncancel={() => (renaming = false)} />{/if}
@@ -327,6 +330,8 @@
     .phone-bar { position: fixed; z-index: 60; right: 0; bottom: 0; left: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-height: calc(72px + env(safe-area-inset-bottom)); padding: var(--s-4) var(--s-4) env(safe-area-inset-bottom); border-top: 1px solid var(--c-line); background: var(--c-surface); }
     .phone-bar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); min-height: 56px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); font-size: var(--fs-sm); }
     .phone-bar button[aria-current='page'] { color: var(--c-text); }
+    .phone-bar button.attention { position: relative; color: var(--c-text); font-weight: 600; }
+    .phone-bar button.attention::after { content: ''; position: absolute; top: var(--s-3); left: calc(50% + 10px); width: 8px; height: 8px; border-radius: 50%; background: var(--c-accent); }
     .phone-bar .primary-control { background: var(--c-accent); color: var(--c-accent-text); font-weight: 600; }
   }
 </style>

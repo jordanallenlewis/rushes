@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
+import { phoneBarDistinct } from './util';
 
 async function startRun(page: Page) {
   await page.goto('#/take/sample-take/talking-head/run');
@@ -24,6 +25,35 @@ test.describe('phone, finished run', () => {
     await bar.getByRole('button', { name: 'Watch' }).click();
     await expect(page.locator('video')).toBeVisible();
     await expect(bar.getByRole('button', { name: 'Watch' })).toHaveCount(0);
+  });
+
+  // #236: no two items of the bar share a name in any state; a done run that waits for sign-off marks the Review tab
+  // rather than adding a second Review.
+  test('done, not signed: the slot offers the video and the Review tab says it waits', async ({ page }) => {
+    await page.goto('#/take/sample-take/talking-head/run');
+    expect(await phoneBarDistinct(page)).toBe('Watch');
+    const review = page.getByRole('navigation', { name: 'Take controls' }).getByRole('tab', { name: /Review/ });
+    await expect(review).toHaveClass(/attention/);
+    await expect(review).toHaveAccessibleName('Review, waiting for your sign-off');
+  });
+
+  test('done and signed: the slot offers the video and the Review tab is plain', async ({ page }) => {
+    await page.route(/\/api\/takes\/sample-take\/signoff\?/, async (route) => {
+      const res = await route.fetch();
+      const env = await res.json();
+      const groups = env.data.groups.map((g: object) => ({ ...g, state: 'signed', can_sign: true }));
+      await route.fulfill({ response: res, json: { ...env, data: { ...env.data, groups } } });
+    });
+    await page.goto('#/take/sample-take/talking-head/run');
+    await expect(page.locator('.status-strip h1')).toContainText('Finished');
+    expect(await phoneBarDistinct(page)).toBe('Watch');
+    await expect(page.getByRole('navigation', { name: 'Take controls' }).getByRole('tab', { name: 'Review', exact: true })).not.toHaveClass(/attention/);
+  });
+
+  test('idle: the slot starts the run', async ({ page }) => {
+    await page.goto('#/take/obs-take/talking-head/run');
+    await expect(page.getByText('This take has not run yet')).toBeVisible();
+    expect(await phoneBarDistinct(page)).toBe('Start'); // the Run tab is beside it
   });
 });
 
@@ -102,5 +132,15 @@ test.describe('phone', () => {
     await expect(page.locator('header [role="tablist"]')).toBeHidden();
     for (const button of await bottom.locator('button').all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  });
+
+  // #236: the run the test above paused: paused, then running, each with one name per item
+  test('paused and running keep one name per item in the bar', async ({ page }) => {
+    await page.goto('#/take/sample-take/talking-head/run');
+    await expect(page.getByRole('status').filter({ hasText: 'Paused' })).toBeVisible();
+    expect(await phoneBarDistinct(page)).toBe('Resume');
+    await page.getByRole('navigation', { name: 'Take controls' }).getByRole('button', { name: 'Resume' }).click();
+    await expect(page.getByRole('navigation', { name: 'Take controls' }).getByRole('button', { name: 'Pause' })).toBeVisible();
+    expect(await phoneBarDistinct(page)).toBe('Pause');
   });
 });

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { phoneBarDistinct } from './util';
 
 test('both final checks and the video come before details on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -15,8 +16,10 @@ test('both final checks and the video come before details on a phone', async ({ 
   const watch = strip.locator('.actions button').first();
   await expect(watch).toHaveText('Watch the video');
   expect(await strip.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(await phoneBarDistinct(page)).toBe(''); // #236: on the run view the card holds the fixes
   await watch.click();
   await expect(page).toHaveURL(/\/outputs$/);
+  expect(await phoneBarDistinct(page)).toBe('Checks'); // elsewhere, one way back to them
 });
 
 test('a failed check explains the problem and sends the named repair', async ({ page }) => {
