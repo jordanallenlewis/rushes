@@ -4,7 +4,8 @@ Voice bus   pre-gain to a -23 LUFS working level (so every threshold below means
             -> high-pass (``audio.highpass`` Hz, 3rd-order Butterworth, 18 dB/oct) -> de-plosive (the band under 150 Hz
             only, when it bursts 6 dB over its own 95th percentile) -> denoise only when the pause floor at the working
             level is above -62 dBFS (DeepFilterNet when installed, else ffmpeg afftdn; reduction capped 4-12 dB, scaled
-            to the excess) -> downward expander (2:1, at most -8 dB, threshold 12 dB over the measured room tone) ->
+            to the excess) -> breaths, mouth clicks and mic bumps in the word gaps lowered by at most
+            ``audio.breaths_db`` (0: off, the default) -> downward expander (2:1, at most -8 dB, threshold 12 dB over the measured room tone) ->
             static EQ (``audio.eq`` bells, flat by default) -> de-esser (band found from the take's own sibilants,
             acting 6 dB under loud speech or where the band dominates the voice, 3:1, at most -8 dB) -> optional AIR
             shelf above 10 kHz -> slow VAD-gated speech leveller toward ``audio.level_lra`` -> compressor (RMS 2:1 at
@@ -109,6 +110,7 @@ DEFAULTS: dict = {
     "denoise": "auto",
     "deplosive": True,
     "expander": True,
+    "breaths_db": 0.0,
     "eq": [],
     "deesser": True,
     "level_lra": 0.0,
@@ -323,6 +325,88 @@ def expander(
         "max_db": round(float(-g.min()), 2),
         "pct_time_below_-3db": round(float((g < -3).mean() * 100), 1),
     }
+
+
+BREATH_OVER = 10.0  # dB over room tone: a gap sound this loud is a breath, a mouth click or a mic bump
+BREATH_LEAVE = 3.0  # dB: lowered to this far over room tone at most (never to silence: the speech still breathes)
+BREATH_GUARD = 0.04  # s: the gain never changes closer to a word than this (word onsets stay as they are)
+BREATH_FADE = 0.01  # s: fade into and out of each lowered sound
+BREATH_MERGE = 0.04  # s: sounds closer than this are one
+CLICK_MAX_S = 0.03  # s: a sound this short (over the threshold, 10 ms RMS) is a click
+BUMP_HZ = 200.0  # Hz: a sound with more than half its energy under this is a mic bump
+TONAL_SHARE = 0.2  # a longer sound with this share of its 100 Hz-10 kHz power in one spectral bin is tonal (a hum, a
+# voiced "mm", a tone): not a breath, left as it is
+
+
+def tonal(x: np.ndarray, sr: int) -> bool:
+    """``x`` has a strong spectral line: the largest share of its 100 Hz-10 kHz Welch power (1024 points) in one bin
+    is at least ``TONAL_SHARE`` (a Hann-windowed tone puts about half there, breath noise a few per cent)."""
+    f, p = signal.welch(x.astype(np.float64), sr, nperseg=min(1024, len(x)))
+    p = p[(f >= 100) & (f <= 10000)]
+    return bool(p.size) and float(p.max()) >= TONAL_SHARE * (float(p.sum()) or 1e-30)
+
+
+def breaths(x: np.ndarray, sr: int, words: Words | None, floor: float, cap_db: float) -> tuple[np.ndarray, dict]:
+    """Breaths, mouth clicks and mic bumps in the word gaps lowered, not cut (rushes#565): every run of the 10 ms RMS
+    more than ``BREATH_OVER`` dB over the room tone ``floor``, at least ``BREATH_GUARD`` s from any word, comes down to
+    ``BREATH_LEAVE`` dB over the room tone, by at most ``cap_db``, with ``BREATH_FADE`` s fades inside the gap. Words
+    (and the guard around them) are never touched, so word onsets and speech loudness stay. A tonal sound longer than a
+    click (``tonal``: a hum, a voiced sound the words missed, a tone) is not a breath and is left as it is. Without
+    word timings nothing is touched (a gap cannot be told from speech)."""
+    if not words:
+        return x, {"skipped": "no word timings"}
+    step = step_of(sr)
+    lc = ctrl(rms_env_db(x, round(0.01 * sr)), step)
+    low = band(x, sr, None, BUMP_HZ)
+    thr = floor + BREATH_OVER
+    g = np.zeros(len(lc))
+    f = max(1, round(BREATH_FADE / STEP_S))
+    merge = round(BREATH_MERGE / STEP_S)
+    count = {"breath": 0, "click": 0, "bump": 0, "tonal": 0}
+    atts: list[float] = []
+    edges, end = [], 0.0
+    for a, b in sorted((float(a), float(b)) for a, b in words):
+        edges.append((end, a))
+        end = max(end, b)
+    edges.append((end, len(x) / sr))
+    for ga, gb in edges:
+        lo, hi = round((ga + BREATH_GUARD) / STEP_S), min(len(lc), round((gb - BREATH_GUARD) / STEP_S))
+        if hi - lo <= 2 * f:
+            continue
+        over = np.flatnonzero(lc[lo:hi] > thr)
+        if not len(over):
+            continue
+        cut = np.flatnonzero(np.diff(over) > merge)
+        for s, e in zip(over[np.r_[0, cut + 1]] + lo, over[np.r_[cut, len(over) - 1]] + lo + 1):
+            att = float(min(cap_db, lc[s:e].max() - floor - BREATH_LEAVE))
+            i0, i1 = s * step, min(len(x), e * step)
+            energy = float(np.sum(x[i0:i1].astype(np.float64) ** 2)) or 1e-24
+            if float(np.sum(low[i0:i1].astype(np.float64) ** 2)) > 0.5 * energy:
+                kind = "bump"
+            elif (e - s) * STEP_S <= CLICK_MAX_S:
+                kind = "click"
+            elif tonal(x[i0:i1], sr):
+                count["tonal"] += 1
+                continue
+            else:
+                kind = "breath"
+            count[kind] += 1
+            atts.append(att)
+            i = np.arange(lo, hi)
+            shape = np.clip(np.minimum.reduce([i - (s - f), (e - 1 + f) - i, i - lo, hi - 1 - i]) / f, 0.0, 1.0)
+            g[lo:hi] = np.minimum(g[lo:hi], -att * shape)
+    rep = {
+        "cap_db": float(cap_db),
+        "threshold_dbfs": round(thr, 1),
+        "events": len(atts),
+        "breaths": count["breath"],
+        "clicks": count["click"],
+        "bumps": count["bump"],
+        "tonal_left": count["tonal"],
+        "removed_db": round(sum(atts), 1),
+        "max_db": round(max(atts, default=0.0), 2),
+    }
+    return (_gain_curve(x, g, step) if atts else x), rep
 
 
 def eq(x: np.ndarray, sr: int, bells: list) -> np.ndarray:
@@ -1029,6 +1113,16 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
         plan["denoise_db"] = 0.0
     plan["expander_max_db"] = EXPANDER_MAX if C["expander"] else 0.0
     S["floor_plan"] = plan
+    if float(C.get("breaths_db") or 0.0) > 0:
+        x, S["breaths"] = breaths(x, sr, words, floor, float(C["breaths_db"]))
+        x = _finite(x, "breaths", S)
+        b = S["breaths"]
+        steps.append(
+            f"breaths, clicks and bumps: skipped ({b['skipped']})"
+            if "skipped" in b
+            else f"breaths, clicks and bumps: {b['breaths']} / {b['clicks']} / {b['bumps']} lowered, "
+            f"{b['removed_db']:g} dB in all, at most {b['cap_db']:g} dB each"
+        )
     if C["expander"]:
         x, S["expander"] = expander(x, sr, words, floor, range_db=EXPANDER_MAX)
         x = _finite(x, "expander", S)

@@ -54,6 +54,7 @@ position = 0.94
 
 [audio]
 level_lra = 4.0             # steady narration, gain-ridden before the compressor without lifting pauses
+breaths_db = 9.0            # breaths and mouth clicks between sentences lowered, never cut
 
 [package]
 category = "27"

@@ -22,6 +22,7 @@ max_chars = 32
 [audio]
 compress = true             # loudness: the platform's (base: youtube, -14 LUFS / -1.0 dBTP)
 level_lra = 4.0             # slow phrase riding before compression: even, without lifting pauses
+breaths_db = 9.0            # breaths, clicks and bumps between words lowered 9 dB at most, never cut
 
 # Presenter finish defaults: deterministic, gentle, and bounded by the subject matte.
 [matte]
