@@ -89,6 +89,12 @@ music_share = { value = 0.9, tolerance = 0.1 }
 | `sfx_per_min` | sound effects per minute |
 | `music_share` | share of the runtime with music under it, 0-1 |
 | `caption_words_per_cue` | mean words in one caption cue |
+| `median_piece_s` | median length of a kept piece, in output seconds |
+| `lower_thirds_per_min` | lower thirds per minute |
+| `chapters_per_10min` | chapters per 10 minutes of output |
+| `face_share` | share of the runtime in face beats (the speaker full frame over a screen recording), 0-1 |
+| `trim_share` | word-level trims cut (fillers, repeats, false starts) per minute |
+| `caption_chars_per_line` | mean characters in one caption line |
 
 `rushes profile validate my-style` checks the names and values. No stage reads the targets, so adding or changing one
 re-runs nothing.

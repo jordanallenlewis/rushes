@@ -29,6 +29,12 @@ STYLE_METRICS = [
     "sfx_per_min",
     "music_share",
     "caption_words_per_cue",
+    "median_piece_s",
+    "lower_thirds_per_min",
+    "chapters_per_10min",
+    "face_share",
+    "trim_share",
+    "caption_chars_per_line",
 ]
 
 # section -> key -> (type, description, extra JSON-schema keywords)
@@ -2379,7 +2385,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             "target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at "
             "three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, "
             "mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, "
-            "caption_words_per_cue. Read by no stage: it never changes an edit, only how a run is scored. Empty = no "
+            "caption_words_per_cue, median_piece_s, lower_thirds_per_min, chapters_per_10min, face_share, trim_share, "
+            "caption_chars_per_line. Read by no stage: it never changes an edit, only how a run is scored. Empty = no "
             "targets.",
             {
                 "propertyNames": {"enum": STYLE_METRICS},
