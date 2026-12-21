@@ -61,15 +61,25 @@ test('direction box proposes an edit before it is applied', async ({ page }) => 
   await expect(page.getByText('direction: Tighter cut in the intro')).toBeVisible();
 });
 
-test('before / after without the stage pictures shows the server reason, the fix, and the master instead', async ({ page }) => {
+test('before / after offers a stage without pictures as off, with the reason and a re-run that keeps them (#455)', async ({ page }) => {
   await page.getByRole('tab', { name: 'Before / after' }).click();
-  await page.getByLabel('Stage to compare').selectOption('skin');
-  const why = page.getByRole('status').filter({ hasText: 'are removed once the master passes' });
-  await expect(why).toBeVisible();
-  await expect(why).toContainText('render.keep_mezzanine=true');
-  await why.getByRole('button', { name: 'Compare with the master instead' }).click();
-  await expect(page.getByLabel('Stage to compare')).toHaveValue('render');
+  const pick = page.getByLabel('Stage to compare');
+  const skin = pick.locator('option[value="skin"]');
+  await expect(skin).toBeDisabled();
+  await expect(skin).toHaveAttribute('title', /are removed once the master passes QA/);
+  await expect(pick.locator('option[value="bokeh"]')).toBeEnabled();
+  await expect(pick).toHaveValue('render');
   await expect(page.getByRole('slider', { name: 'Before / after wipe' })).toBeVisible();
+  const keep = page.getByRole('button', { name: 'Re-run to keep them' });
+  await expect(keep).toHaveAttribute('title', /render\.keep_mezzanine=true/);
+  // answered here: a run started on the shared mock would hold the take for the tests after this one
+  let body: unknown = null;
+  await page.route(/\/api\/takes\/[^/]+\/run$/, async (route) => {
+    body = route.request().postDataJSON();
+    await route.fulfill({ status: 400, json: { rushes_json: 1, command: 'serve run', ok: false, data: null, error: { kind: 'usage', message: 'not in this test', fix: '' }, warnings: [] } });
+  });
+  await keep.click();
+  await expect.poll(() => body).toMatchObject({ only: ['skin', 'bokeh'], force: true, set: ['render.keep_mezzanine=true'] });
 });
 
 // Typed directions (#453): the parser's proposal shows in plain words before Apply; what it does not understand is

@@ -96,6 +96,7 @@ and `contract`. The HTTP status follows the error kind:
 | `POST /api/takes/{take}/feedback/parse {text, at?, id?, propose?}` | `rushes feedback parse` (a typed direction as proposed changes in plain words; writes no feedback or edits, only the review pack it reads, as `GET review-pack` does; a body over 64 KB is 413, a `text` over 2000 characters or an `at` that is not a finite number of seconds is a usage error) |
 | `GET /api/takes/{take}/outputs?profile=` | the files directly under `out/`: path, size, mtime, kind |
 | `GET /api/takes/{take}/frames?stage=` | the stage's kept live frames (`work/live/<stage>/<k>.jpg`, the `kept` of its `frame` events) |
+| `GET /api/takes/{take}/compare?profile=` | which stages Before / after can show (`stages`: `stage`, `ok`, and for one without pictures `why`, `fix` and, when a re-run brings them back, `run`: the `POST run` body that makes them again and keeps them with `render.keep_mezzanine=true`) |
 | `GET /api/takes/{take}/qa` | `out/qa.json` |
 | `GET /api/takes/{take}/data/{words,edl,peaks}` | `work/words_out.json`, `work/edl.json`, audio peaks of the master, else the draft, else the take's own audio (`from`: master, draft or source; 404 "no audio track") |
 | `POST /api/takes/{take}/open {profile, what}` | open the out, run or take folder in the file manager on the serve host |

@@ -713,6 +713,15 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/compare:
+    get:
+      tags: [serve]
+      summary: "Which stages Before / after can show: {stages: [{stage, ok, why?, fix?, run?}]}; run is a POST run body that makes the stage pictures again and keeps them"
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
   /api/takes/{take}/signoff:
     get:
       tags: [cli]

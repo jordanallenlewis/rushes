@@ -1119,6 +1119,15 @@ route('GET', '/media/{take}/{profile}/live/{file}', (req, res, p) => {
   const k = stream(p.take, p.profile).liveCount[stage] ?? files.length - 1;
   sendFile(req, res, path.join(dir, files[Math.max(0, k) % files.length]), { 'Cache-Control': 'no-store' });
 });
+// Like serve (#455): which stages Before / after can show. The mock's skin stands for a finished run whose passed
+// master removed work/mezz (below), so it is off with the reason and the run that keeps the pictures.
+route('GET', '/api/takes/{take}/compare', (req, res, p, url) => {
+  if (!takeOk(res, p.take, prof(url))) return;
+  const why = 'the stage pictures (work/mezz) are removed once the master passes QA';
+  const fix = `rushes run ${p.take} --profile ${prof(url)} --force --only skin bokeh --set render.keep_mezzanine=true`;
+  const run = { only: ['skin', 'bokeh'], force: true, set: ['render.keep_mezzanine=true'] };
+  send(res, 200, env('serve compare', { stages: [{ stage: 'skin', ok: false, why, fix, run }, { stage: 'bokeh', ok: true }, { stage: 'render', ok: true }] }));
+});
 route('GET', '/media/{take}/{profile}/beforeafter/{stage}', (req, res, p, url) => {
   if (!takeOk(res, p.take, p.profile)) return;
   if (url.searchParams.get('at') === null) return fail(res, 400, 'serve media', 'usage', 'at is required', 'add ?at=<seconds>');
@@ -1127,7 +1136,7 @@ route('GET', '/media/{take}/{profile}/beforeafter/{stage}', (req, res, p, url) =
   const f = path.join(dir, `${p.stage}-${viewName}.png`);
   if (p.stage === 'skin')
     // The mock's skin pictures stand for a real run whose passed master removed work/mezz: answer as the server does.
-    return fail(res, 404, 'serve media', 'usage', 'no skin picture for piece 3: the stage pictures (work/mezz) are removed once the master passes QA', 'rushes run <take> --profile talking-head --force --only skin --set render.keep_mezzanine=true');
+    return fail(res, 404, 'serve media', 'usage', 'no skin picture for piece 3: the stage pictures (work/mezz) are removed once the master passes QA', 'rushes run <take> --profile talking-head --force --only skin bokeh --set render.keep_mezzanine=true');
   if (!exists(f)) return fail(res, 404, 'serve media', 'usage', `no picture for ${p.stage}`, 'stages with a picture: skin, bokeh, render');
   sendFile(req, res, f);
 });

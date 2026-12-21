@@ -636,3 +636,12 @@ export interface FrameIndex {
   stage: string;
   frames: FrameIndexEntry[];
 }
+/** #455: GET /api/takes/{take}/compare?profile=: which stages Before / after can show now. One without pictures has
+ * the reason and the fix; `run`, when a re-run brings them back, is the POST run body that also keeps them. */
+export interface CompareStage {
+  stage: string;
+  ok: boolean;
+  why?: string;
+  fix?: string;
+  run?: RunRequest;
+}

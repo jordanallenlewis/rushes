@@ -9,12 +9,13 @@
   import { filterDecisions, isUnsure, joinAgent, nextOpen, rowState, worthIds, type FilterId } from '../lib/reviewFilters';
   import { flags } from '../lib/timelineFlags';
   import { fmtTime } from '../lib/runModel';
-  import type { Box, ChangeFields, ReviewPack, SignoffStatus } from '../lib/types';
+  import type { Box, ChangeFields, CompareStage, ReviewPack, RunRequest, SignoffStatus } from '../lib/types';
   import Timeline, { type Marker } from '../components/Timeline.svelte';
   import DecisionList from '../components/DecisionList.svelte';
   import DecisionItem from '../components/DecisionItem.svelte';
   import Signoff from '../components/Signoff.svelte';
   import BeforeAfter from '../components/BeforeAfter.svelte';
+  import StagePick from '../components/StagePick.svelte';
   import ShapePanel from '../components/ShapePanel.svelte';
   import Icon from '../components/Icon.svelte';
   import Transport from '../components/Transport.svelte';
@@ -37,6 +38,34 @@
   let draftOk = $state(false);
   let draftN = $state(0); // bumps the draft URL after a new draft render
   let baStage = $state('render');
+  // #455: which stages Before / after can show (a finished run removes the skin and bokeh pictures once QA passes);
+  // asked again when a run starts or ends, so the stages come back after a re-run that keeps them
+  let baStages = $state<CompareStage[] | null>(null);
+  let keeping = $state(false);
+  $effect(() => {
+    if (source !== 'ba') return;
+    const take = s.take;
+    const profile = s.profile;
+    void s.active?.run_id;
+    let dead = false;
+    app.client.compareStages(take, profile).then(
+      (r) => !dead && (baStages = r.stages),
+      () => !dead && (baStages = null), // an older server: every stage, and its own reason when a picture is missing
+    );
+    return () => (dead = true);
+  });
+  async function keepStages(run: RunRequest) {
+    keeping = true;
+    try {
+      await app.client.run(s.take, { ...run, profile: s.profile });
+      app.toast('ok', `Re-running ${(run.only ?? []).join(' and ')} and keeping their pictures for Before / after`);
+      await s.refreshRun();
+    } catch (e) {
+      app.error(e, 'Could not start the re-run');
+    } finally {
+      keeping = false;
+    }
+  }
   let video = $state<HTMLVideoElement | null>(null);
   let t = $state(0);
   let playing = $state(false);
@@ -726,9 +755,7 @@
             <button class="btn sm ghost icon" onclick={() => zoomBy(1.25)} disabled={view.z >= 4 || source === 'ba'} aria-label="Zoom in (+)" title="Zoom in (+)">+</button>
           </div>
           {#if source === 'ba'}
-            <select bind:value={baStage} aria-label="Stage to compare">
-              <option value="skin">skin</option><option value="bokeh">bokeh</option><option value="render">render</option>
-            </select>
+            <StagePick stages={baStages} stage={baStage} onstage={(n) => (baStage = n)} onrerun={keepStages} busy={keeping || !!s.active} />
           {/if}
           <div class="seg" role="tablist" aria-label="Picture">
             <button role="tab" aria-selected={source === 'draft'} disabled={!draftOk} title={app.caps.draft ? (draftOk ? 'The draft render' : 'No draft yet') : 'Draft renders: coming soon (R1)'} onclick={() => (source = 'draft')}>Draft{#if !app.caps.draft}<small>soon</small>{/if}</button>
@@ -828,7 +855,6 @@
   .zoom { display: flex; align-items: center; gap: var(--s-1); }
   .zlabel { min-width: 52px; }
   .seg small { color: var(--c-warning); font-size: var(--fs-micro); }
-  select { height: var(--h-sm); padding: 0 var(--s-3); border: 0; border-radius: var(--r-sm); background: var(--c-raised); color: var(--c-text); font-size: var(--fs-sm); }
   .phone-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); padding: var(--s-4); border-bottom: 1px solid var(--c-line); }
   @media (max-width: 1399px) {
     .top { grid-template-columns: 320px minmax(0, 1fr); }

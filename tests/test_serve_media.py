@@ -93,6 +93,46 @@ def test_before_after_errors(served):
     assert r.status_code == 404 and r.json()["error"]["fix"]
 
 
+def test_compare_says_which_stages_have_pictures_and_the_run_that_keeps_them(served):
+    """#455: Before / after offers only the stages it can show; one without pictures carries the reason and the run
+    request (accepted by POST run) that makes them again and keeps them."""
+    from rushes.setkeys import is_safe_set_key
+
+    c = make_client(served)
+    r = c.get("/api/takes/take/compare", params={"profile": "talking-head"}, headers=AUTH)
+    assert r.status_code == 200
+    by = {s["stage"]: s for s in r.json()["data"]["stages"]}
+    assert list(by) == ["skin", "bokeh", "render"]
+    assert by["render"] == {"stage": "render", "ok": True}
+    for stage in ("skin", "bokeh"):
+        s = by[stage]
+        assert s["ok"] is False and "removed once the master passes QA" in s["why"]
+        assert s["run"] == {"only": ["skin", "bokeh"], "force": True, "set": ["render.keep_mezzanine=true"]}
+        assert all(is_safe_set_key(x.split("=")[0]) for x in s["run"]["set"])  # POST run takes it
+        assert "render.keep_mezzanine=true" in s["fix"]
+    mezz = served / "take" / "_rushes" / "talking-head" / "work" / "mezz"
+    mezz.mkdir()
+    (mezz / "0000.mkv").write_bytes(b"")
+    by = {
+        s["stage"]: s
+        for s in c.get("/api/takes/take/compare", params={"profile": "talking-head"}, headers=AUTH).json()["data"]["stages"]
+    }
+    assert by["skin"] == {"stage": "skin", "ok": True} and by["bokeh"]["ok"] is True
+
+
+def test_compare_on_a_run_without_a_master_says_not_made_yet(served):
+    run = served / "take" / "_rushes" / "talking-head"
+    (run / "out" / "master.mp4").unlink()
+    by = {
+        s["stage"]: s
+        for s in make_client(served)
+        .get("/api/takes/take/compare", params={"profile": "talking-head"}, headers=AUTH)
+        .json()["data"]["stages"]
+    }
+    assert by["render"]["ok"] is False and by["render"]["why"] == "no master yet" and "run" not in by["render"]
+    assert by["skin"]["ok"] is False and by["skin"]["why"] == "no skin picture yet"
+
+
 def test_before_after_refuses_source_outside_root(served, tmp_path):
     run = served / "take" / "_rushes" / "talking-head" / "work"
     edl = json.loads((run / "edl.json").read_text())
