@@ -33,7 +33,13 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    a mid-word open mouth with a hint of a smile is rejected like any open mouth. When no pick shows a smile, every card's
    `notices` says the take offered no engaged expression.
 2. Each selected frame goes through the configured matte engine once. The persistent cache stores its refined
-   head-and-shoulders alpha and foreground, so creative or compositor work never repeats the matte.
+   head-and-shoulders alpha and foreground, so creative or compositor work never repeats the matte. Hair gets an
+   edge-aware pass on a narrow band only (`matte_head.refine_hair`): the model's soft ramp plus 12 px at 1080 lines,
+   above the eye line. There each pixel's colour is unmixed between the local hair colour (from the model's sure
+   foreground) and the local background colour (from its sure background), so thin strands keep their partial cover
+   instead of a smeared ramp. Where the two colours are too alike (an RGB distance under 0.10) or no sure sample is
+   near, the model matte stays. Face, neck, shoulders and clear background are unchanged, and no pixel colour is
+   edited.
 3. Code prepares frames from the edit's own B-roll, privacy-checked main-source screen crops, and an always-available
    deterministic procedural plate. It rejects real plates that fail the dark-edge/wedge gate. Ranked 16:10 screen crops
    are selected before OCR, preferring a tighter region (fewer, larger elements) unless it holds clearly less structure;
