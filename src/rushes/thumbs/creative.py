@@ -256,6 +256,7 @@ class CreativeRequest:
     frames: list[bytes] = field(default_factory=list)
     earlier_candidates: list[dict[str, Any]] = field(default_factory=list)
     frame_repeated: bool = False
+    stat_cards: list[str] = field(default_factory=list)  # the edit's own stat-card text: options built from it rank first
 
 
 @dataclass
@@ -629,7 +630,17 @@ def _option_score(option: dict[str, Any], request: CreativeRequest, index: int) 
     has_result = any(_verb_like(word.upper()) for word in words)
     previous = {str(item.get("headline", "")).upper() for item in request.earlier_candidates}
     repeated_headline = headline.upper() in previous
-    return (int(repeated_headline), -int(has_number_noun), -int(has_contrast), -int(has_result), -int(has_named), index)
+    content = {_stem(word) for word in words if word.upper() not in _CONNECTORS}
+    from_stat_card = bool(content) and any(content <= {_stem(word) for word in _words(card)} for card in request.stat_cards)
+    return (
+        int(repeated_headline),
+        -int(from_stat_card),
+        -int(has_number_noun),
+        -int(has_contrast),
+        -int(has_result),
+        -int(has_named),
+        index,
+    )
 
 
 def select_creative(data: dict[str, Any], request: CreativeRequest) -> dict[str, Any] | None:
@@ -659,24 +670,27 @@ def plain_creative(request: CreativeRequest) -> dict[str, Any]:
         words.append(words[0])
     emphasis_index = max(range(len(words)), key=lambda index: (len(words[index]), -index))
     emphasized = words[emphasis_index]
-    support = words[:emphasis_index] + words[emphasis_index + 1 :]
+    start = emphasis_index
     if emphasis_index > 0 and _is_number(words[emphasis_index - 1]):  # "2 DEGREES": the number stays with its noun
-        emphasized = f"{words[emphasis_index - 1]} {emphasized}"
-        support = words[: emphasis_index - 1] + words[emphasis_index + 1 :]
+        start = emphasis_index - 1
+        emphasized = f"{words[start]} {emphasized}"
+    before, after = words[:start], words[emphasis_index + 1 :]
+
+    def support(part: list[str]) -> str:
+        text = ""
+        for word in part:
+            if len(f"{text} {word}".strip()) > 14:
+                break
+            text = f"{text} {word}".strip()
+        return text
+
+    # one support line before and one after the emphasized line, so the words keep their reading order
     lines: list[dict[str, Any]] = []
-    if support:
-        current = ""
-        for word in support:
-            candidate = f"{current} {word}".strip()
-            if current and len(candidate) > 14 and len(lines) < 1:
-                lines.append({"text": current, "emphasis": False, "color": "white"})
-                current = word
-            elif len(candidate) <= 14:
-                current = candidate
-        if current and len(lines) < 2:
-            lines.append({"text": current, "emphasis": False, "color": "white"})
-    lines.insert(1 if lines else 0, {"text": emphasized, "emphasis": True, "color": "cyan"})
-    lines = lines[:3]
+    if head := support(before):
+        lines.append({"text": head, "emphasis": False, "color": "white"})
+    lines.append({"text": emphasized, "emphasis": True, "color": "cyan"})
+    if tail := support(after):
+        lines.append({"text": tail, "emphasis": False, "color": "white"})
 
     side, mood = "right", "cool"
     if request.frame_repeated and request.earlier_candidates:

@@ -3384,6 +3384,10 @@
      "type": "boolean",
      "description": "Staged scenes and generated plates. When a local image model that follows the prompt can run (even with generate.enabled false) and a concept model answers, thumbnails are staged scenes with the real presenter placed in them; otherwise, with media generation enabled, one background plate per validated generic topic is tried before usable real footage and the deterministic procedural fallback. false turns both off."
     },
+    "broll_plates": {
+     "type": "boolean",
+     "description": "Offer the edit's own B-roll (the strongest frame of each insert, up to three) as background plates of the face-led design. A usable B-roll plate is chosen before screen crops and the procedural plate when no generated plate is used; false leaves B-roll out. The band and poster styles pick their frames themselves."
+    },
     "max_candidates": {
      "type": "integer",
      "description": "Maximum low-resolution candidates sent to face, expression and pose scoring on the first pass. Cheap sharpness, neighbour motion and luma metrics keep the sharpest frame of every equal slice of the take (a smile lasts a second or two), then fill by rank within a per-shot and per-sentence share; later relax steps may score more when the reduced set cannot satisfy the unchanged quality gates.",

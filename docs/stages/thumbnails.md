@@ -71,8 +71,24 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
 7. The stage saves `work/thumbs/brief_N.json` beside its candidate work and records creative attempts, compositor
    metrics, independent gates and human-readable review reasons in `out/thumbnails.json`.
 
-When no creative model answers, the result is deliberately plain: the video's title and selected real frame over the
-procedural plate. It is written successfully and flagged `needs_a_look`. Missing face, landmark, matte, panel, provider,
+**Headline order.** Both styles take the same deterministic order (`band.fallback_headlines`): the edit's own stat
+card (its number and line from `work/graphics.json`), then its title card, then the video title. With the creative
+tier, a grounded option whose words all come from a stat card ranks first among unused options; the stat-card text
+also goes to the tier as on-screen grounding. When no creative model answers, candidate `N` takes entry `N` of that
+order (wrapping), set in reading order, so a take with a stat card gets its first headline from it and a take
+without one falls back to its title card or title.
+
+**Source frames.** Candidate frames are grabbed from the ingest rush (`work/ingest.json` `main`, or the camera rush)
+at its own resolution: a 3840x2160 rush gives 3840x2160 subject frames to the matte and compositor; a draft proxy is
+never read. `thumbnails.work_height` lowers only the picker's scoring resolution.
+
+**B-roll plates.** `thumbnails.broll_plates = true` (default) offers the strongest frame of up to three B-roll
+inserts as background plates; when no generated plate is used, a usable B-roll plate is chosen before screen crops
+and the procedural plate, rotating by candidate. `false` leaves B-roll out of the face-led design. The deprecated
+`thumbnails.broll_backgrounds` stays ignored with a warning.
+
+When no creative model answers, the result is deliberately plain: the first headline of that order and the selected
+real frame over a real or procedural plate. It is written successfully and flagged `needs_a_look`. Missing face, landmark, matte, panel, provider,
 or optional OCR support also degrades without aborting the stage; the item explains the fallback.
 
 ## Staged scenes
@@ -235,6 +251,7 @@ face/matte, or unavailable requested panel/plate makes `needs_a_look` true with 
 | `thumbnails.presenter_source` | `auto` | Prefer a face-bearing camera rush, or explicitly select `main`/`cam`. |
 | `thumbnails.subject_still` | `[]` | Approved stills of the presenter, preferred over take frames when they pass the same gates. A still that passes keeps `style = "auto"` on the face-led design; `style = "band"` does not use them. |
 | `thumbnails.provider_plate` | `true` | Staged scenes when a local scene model can run; else, with generation enabled, one generated plate per distinct safe topic before real footage. `false` turns both off. |
+| `thumbnails.broll_plates` | `true` | Offer the edit's B-roll as background plates of the face-led design. |
 | `thumbnails.max_candidates` | `120` | Cheap frame pool considered by the picker. |
 | `thumbnails.work_height` | `0` | Work resolution in lines (0 = no limit): frames decoded for picking and the distinctness check are at most this tall; a kept frame is extracted again at full resolution for the cut-out and composite. |
 | `thumbnails.min_phash_distance` | `10` | Minimum distance between selected source frames. |

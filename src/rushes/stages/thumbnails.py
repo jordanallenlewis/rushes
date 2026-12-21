@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import shutil
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,7 @@ from ..thumbs import assemble as assemble_module
 from ..thumbs import staged as staged_module
 from ..thumbs import still as subject_still
 from ..thumbs.assemble import AssembleInputs, assemble, choose_panel_crop, detect_landmarks, plain_brief
+from ..thumbs.band import card_texts, fallback_headlines
 from ..thumbs.compositor import render_brief
 from ..thumbs.concept import scene_prompt, word_key, write_concepts
 from ..thumbs.context import broll_frames
@@ -817,7 +819,7 @@ def _band_thumbnails(
 ) -> tuple[list[dict], float]:
     """The headline-band style (`rushes.thumbs.band`): one real frame per candidate, one band, one line; or, with
     ``style = "poster"``, the same frames with one to three big words straight on the picture (`rushes.thumbs.poster`)."""
-    from ..thumbs.band import fallback_headlines, headline_words, render_band  # noqa: PLC0415
+    from ..thumbs.band import headline_words, render_band  # noqa: PLC0415
     from ..thumbs.cutout import detect_faces  # noqa: PLC0415
     from ..thumbs.poster import render_poster, resolve_font, trim_words  # noqa: PLC0415
 
@@ -1416,7 +1418,8 @@ def thumbnails(ctx: Ctx) -> None:
     for path, choice in panel_choices.items():
         if choice.crop is None:
             log(f"INFO: thumbnails: skipped screen panel {path.name}: {choice.reason}")
-    broll = broll_frames(broll_doc, ingest)
+    broll = broll_frames(broll_doc, ingest) if bool(ctx.p("thumbnails.broll_plates", True)) else []
+    fallback_texts = fallback_headlines(list(graphics.get("cues") or []), title)
     face_track = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
     matte, matte_reason = (
         _cutout_engine(ctx)
@@ -1528,10 +1531,16 @@ def thumbnails(ctx: Ctx) -> None:
             frames=[Path(candidate["path"]).read_bytes()] if send_frames else [],
             earlier_candidates=prior_directions,
             frame_repeated=bool(candidate.get("repeated_frame")),
+            stat_cards=card_texts(list(graphics.get("cues") or []), "stat-card"),
         )
         # Mixed sets use the local recipe without another provider call or frame disclosure.
         creative = CreativeResult(None, "fallback") if staged_cards else write_creative(cfg, request)
-        creative_brief = dict(creative.brief or plain_creative(request))
+        if creative.brief is None or creative.source == "fallback":
+            # the band's order (#303): the edit's stat card, then its title card, then the title
+            words = fallback_texts[(index - 1) % len(fallback_texts)][0]
+            creative_brief = plain_creative(replace(request, title=" ".join(words)))
+        else:
+            creative_brief = dict(creative.brief)
         if staged_cards:
             used = [word_key(text) for text in prior_headlines]
             if word_key(" ".join(line["text"] for line in creative_brief["lines"])) in used:

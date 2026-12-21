@@ -2258,6 +2258,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "is tried before usable real footage and the deterministic procedural fallback. false turns both off.",
             {},
         ),
+        "broll_plates": (
+            B,
+            "Offer the edit's own B-roll (the strongest frame of each insert, up to three) as background plates of the "
+            "face-led design. A usable B-roll plate is chosen before screen crops and the procedural plate when no "
+            "generated plate is used; false leaves B-roll out. The band and poster styles pick their frames themselves.",
+            {},
+        ),
         "max_candidates": (
             I,
             "Maximum low-resolution candidates sent to face, expression and pose scoring on the first pass. Cheap "
