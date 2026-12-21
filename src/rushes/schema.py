@@ -2467,9 +2467,16 @@ BRAND: dict[str, tuple] = {
     "accent_color": (S, "Accent colour for highlights and thumbnails, #RRGGBB.", {"pattern": "^#[0-9a-fA-F]{6}$"}),
     "card_color": (
         S,
-        "Surface of the graphics cards (title, lower third, chapter, end card), #RRGGBB; the template keeps its own "
-        "transparency, and its own surface when its text would read under 4.5:1 on this one. Empty = the template's.",
-        {"pattern": "^#[0-9a-fA-F]{6}$"},
+        "Surface of the graphics cards (title, lower third, chapter, end card), #RRGGBB (the template keeps its own "
+        "transparency) or #RRGGBBAA; the template keeps its own surface when its text would read under 4.5:1 on this "
+        "one (a run warning). Empty = the template's.",
+        {"pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"},
+    ),
+    "templates_dir": (
+        S,
+        "Folder of the brand's own graphics templates (<kind>/<style>/index.html + params.json), relative to the brand "
+        "file; a template there shadows the built-in of the same name. Empty = the built-ins only.",
+        {},
     ),
     "logo": (S, "Path to a logo image (thumbnails).", {}),
     "links": (D, "Links listed in descriptions: label -> URL.", {"additionalProperties": {"type": S}}),

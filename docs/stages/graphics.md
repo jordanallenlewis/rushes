@@ -44,11 +44,12 @@ browser never touches camera or screen footage (ADR 0008).
 the brand (`brand_values.font` + `font_dir`) or the bundled Inter (OFL-1.1, `rushes/data/fonts/OFL-inter.txt`); the
 accent colour from `brand_values.accent_color` (kept out of a template that paints text in the accent when it would
 read under 4.5:1 on the surface); the card surface from `brand_values.card_color`, keeping the template's own
-transparency (the template's surface stays when its text would read under 4.5:1 on the brand colour). On a portrait
+transparency unless the colour carries its own alpha byte (`#RRGGBBAA`); the template's surface stays when its text
+would read under 4.5:1 on the brand colour. A brand colour kept out this way is a run warning, never a failure. On a portrait
 frame a card keeps the size and shape it has on a 16:9 frame of the same width (no wider than the title-safe area), and
-its type is scaled by the frame's short side, so a 1080x1920 card reads like a 1920x1080 one. A brand's own template folder (DESIGN `templates_dir`, shadowing built-ins
-by name) is supported by `rushes.templates.resolve(name, extra)` but not wired yet: the brand file has no
-`templates_dir` key in this release, so the stage uses the built-ins. A title starting at frame zero is already
+its type is scaled by the frame's short side, so a 1080x1920 card reads like a 1920x1080 one. A brand's own template folder (`templates_dir` in brand.toml, relative to
+the brand file) is searched first: a `<kind>/<style>` folder there shadows the built-in of the same name, passes the
+same template lint, and editing it re-runs the stage. A title starting at frame zero is already
 settled and readable, including during a held lead-in. On later cards the surface and text start together,
 using `power4.out`, travel 3.5-6.5 % of the frame height by weight, and blur falling from 10 px on text and
 18 px on surfaces. Every built-in card's smallest text is at least 30 px at 1080 lines (the lower third's second line,
