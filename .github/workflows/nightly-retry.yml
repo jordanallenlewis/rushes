@@ -3,7 +3,7 @@ name: Nightly no-runner retry
 # hosted") is re-run once; anything else stays red and routes as before. Logic and tests:
 # .github/scripts/nightly_no_runner_retry.py, tests/test_nightly_retry.py. Undo: delete this file.
 on:
-  workflow_run:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] reviewed: Nightly runs only on schedule/dispatch on main; this checks out the default branch, never PR code, and acts only on scheduled runs
     workflows: [Nightly]
     types: [completed]
 permissions:
