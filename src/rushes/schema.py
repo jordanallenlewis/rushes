@@ -804,7 +804,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "music_mood": (
             S,
-            "The mood the bed is chosen for; auto = an upbeat intro, a calm body and a warm outro.",
+            "The mood the bed is chosen for; auto = an upbeat intro, a calm main section and a warm outro.",
             {"enum": ["auto", "calm", "warm", "upbeat", "focus"]},
         ),
         "music_sections": (

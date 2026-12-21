@@ -153,6 +153,32 @@ def test_choose_scores_mood_and_tempo_and_always_offers_none(pack):
     assert {p["chosen"] for p in one} == {"focus-drone"}
 
 
+def test_a_reason_names_the_section_in_plain_words_and_the_takes_pace_without_repeating_itself(pack):
+    """#460: on a talking-head take "mood calm for a calm body" read as the speaker's body, and said calm twice."""
+    import re
+
+    cat = ss.catalogue(pack, None)
+    words = _words(50)  # under a minute: one section, all of it under the speech
+    (p,) = ss.choose(cat, ss.sections(50.0, words), words=words)
+    assert p["section"] == "body" and p["chosen"] == "calm-pad"  # the data keeps its key; only the words change
+    why = p["reason"]
+    assert "body" not in why
+    wpm = round(len([w for w in words if 0.0 <= w[0] < 50.0]) / (50.0 / 60.0))
+    assert f"speech at {wpm} words a minute" in why and "bpm" in why
+    said = re.findall(r"[a-z]+", why.lower())
+    assert [w for w in said if said.count(w) > 1 and len(w) > 3] == []
+    assert ss.say_section("body") == "the main section" and ss.say_section("intro") == "the intro"
+    # three sections: the intro that keeps the main section's track says so in the same words
+    secs = ss.sections(120.0, _words(120))
+    picks = ss.choose(cat, secs, mood="calm", words=_words(120))
+    assert all("body" not in q["reason"] for q in picks)
+    assert "kept from the main section" in picks[0]["reason"] and "as sound.music_mood asks" in picks[1]["reason"]
+    for q in picks:
+        said = re.findall(r"[a-z]+", q["reason"].lower())
+        assert [w for w in said if said.count(w) > 1 and len(w) > 3] == [], q["reason"]
+    assert "words a minute" not in ss.choose(cat, ss.sections(50.0, []))[0]["reason"]  # no words, no pace
+
+
 def test_forced_track_and_unknown_track(pack):
     cat = ss.catalogue(pack, None)
     secs = ss.sections(30.0, [])

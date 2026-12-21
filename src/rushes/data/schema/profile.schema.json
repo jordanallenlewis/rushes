@@ -1340,7 +1340,7 @@
     },
     "music_mood": {
      "type": "string",
-     "description": "The mood the bed is chosen for; auto = an upbeat intro, a calm body and a warm outro.",
+     "description": "The mood the bed is chosen for; auto = an upbeat intro, a calm main section and a warm outro.",
      "enum": [
       "auto",
       "calm",

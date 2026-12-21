@@ -138,7 +138,10 @@ Every choice is an R2 decision with a stable id and a reason:
 They appear in the review pack's `sound` section and in the agent-mind events:
 
 - `considering` lists the candidates with their scores, for example calm-pad 2.0 / warm-keys 1.5 / none 0.25.
-- `decided` gives the choice, the reason, what was rejected, the confidence and the decision id.
+- `decided` gives the choice, the reason, what was rejected, the confidence and the decision id. Sections read as "the
+  intro", "the main section" and "the outro" ("music under the main section"; the data keeps `section: "body"`). The
+  reason says what the choice weighed and the speech pace under the section, for example "calm track at 72 bpm, inside
+  the 60-95 range, under speech at 148 words a minute".
 
 To change a choice, set a profile key: from the command line with `--set`, or from an agent or the GUI (every `sound.*`
 key except `sound.library` is in the safe-set allowlist). Only `audio` and `sfx` read these keys, so a swap re-runs
@@ -178,7 +181,7 @@ master can end a few tenths of a LU under the target, never with the limiter pum
 |---|---|---|
 | `sound.library` | `""` | Your folder of licensed music, ambience and SFX (not settable by agents: a path). |
 | `sound.music` | `"none"` | `auto`, `none` or a track id. |
-| `sound.music_mood` | `"auto"` | auto (upbeat intro, calm body, warm outro), calm, warm, upbeat, focus. |
+| `sound.music_mood` | `"auto"` | auto (upbeat intro, calm main section, warm outro), calm, warm, upbeat, focus. |
 | `sound.music_sections` | `true` | Allow the intro and outro their own track. |
 | `sound.music_where` | `"all"` | `all` = music under the whole video; `bookends` = under the intro and outro only. |
 | `sound.bookend_max_s` | `20.0` | With bookends, the longest the intro and the outro may be (s, 8-60). |

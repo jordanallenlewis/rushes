@@ -114,18 +114,22 @@ def plan_beds(ctx: Ctx, A: dict, words: list[tuple[float, float]], edl: dict) ->
         book = where == "bookends"
         split = book or bool(S.get("music_sections", True))
         secs = ss.sections(runtime, words, chapters, split=split, max_end=float(S.get("bookend_max_s", 20.0)) if book else None)
-        picks = ss.choose(cat, secs, str(S.get("music_mood", "auto")), None if music == "auto" else music, where=where)
+        picks = ss.choose(
+            cat, secs, str(S.get("music_mood", "auto")), None if music == "auto" else music, where=where, words=words
+        )
+        main = ss.say_section("body")
         for p in picks:
             p["id"] = did("music", p["key"])
             cands = [c["id"] for c in p["candidates"]]
+            under = f"music under {ss.say_section(p['section'])}"
             ctx.events.considering(
-                f"music for the {p['section']} ({p['t0']:.1f}-{p['t1']:.1f} s)",
+                f"{under} ({p['t0']:.1f}-{p['t1']:.1f} s)",
                 cands,
-                criteria=[f"mood {p['mood']}", "tempo for the section", "licence on file", "continuity with the body"],
+                criteria=[f"mood {p['mood']}", "tempo for the section", "licence on file", f"continuity with {main}"],
                 scores=[c["score"] for c in p["candidates"]],
             )
             ctx.events.decided(
-                f"music for the {p['section']}",
+                under,
                 p["reason"],
                 chosen=p["chosen"] or "none",
                 decision_id=p["id"],
