@@ -15,15 +15,15 @@
 </section>
 
 <style>
-  .final { padding: var(--s-16); }
+  .final { padding: var(--s-6); }
   h2 { font-size: var(--fs-lg); line-height: var(--lh-lg); }
-  ul { list-style: none; margin: var(--s-8) 0 0; padding: 0; }
-  li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--s-8); min-height: 40px; }
+  ul { list-style: none; margin: var(--s-4) 0 0; padding: 0; }
+  li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--s-4); min-height: 40px; }
   li.failed { color: var(--c-danger); }
   li.warn { color: var(--c-warning); }
   li span { color: var(--c-text); }
-  li b { color: inherit; margin-right: var(--s-4); }
-  code { color: var(--c-faint); font-size: var(--fs-xs); }
-  details { margin-top: var(--s-8); color: var(--c-success); }
-  summary { display: flex; align-items: center; gap: var(--s-8); cursor: pointer; }
+  li b { color: inherit; margin-right: var(--s-2); }
+  code { color: var(--c-faint); font-size: var(--fs-sm); }
+  details { margin-top: var(--s-4); color: var(--c-success); }
+  summary { display: flex; align-items: center; gap: var(--s-4); }
 </style>

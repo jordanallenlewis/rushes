@@ -2,7 +2,8 @@
   import { onMount, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
-  import { bindKeys } from '../lib/keys';
+  import { commands } from '../lib/commands.svelte';
+  import { shell } from '../lib/shell.svelte';
   import { newestFrame, type KeptFrame } from '../lib/frameStrip';
   import { seek } from '../lib/seek.svelte';
   import { withSchedStatus } from '../lib/runModel';
@@ -57,11 +58,12 @@
     }
   });
 
-  onMount(() => bindKeys([
-    { keys: 'Space', what: 'Play or pause the preview', group: 'Run', run: () => togglePreview() },
-    { keys: 'G', what: 'Show or hide run details', group: 'Run', run: () => (detailsOpen = !detailsOpen) },
-    { keys: 'S', what: 'Sign off when the run needs you', group: 'Run', run: () => summary.kind === 'needs-you' && void signOff() },
-    { keys: 'R', what: 'Re-run the selected stage in Details', group: 'Run', run: () => detailsOpen && void rerun() },
+  onMount(() => commands.register([
+    { id: 'run.preview', title: 'Play or pause the preview', group: 'Run', keys: 'Space', icon: 'play', hint: 'Preview', aliases: ['follow live', 'freeze'], run: () => togglePreview() },
+    { id: 'run.live', title: 'Jump to the live frame', group: 'Run', keys: 'L', icon: 'play', aliases: ['follow', 'newest frame'], when: () => !following && kept.length > 0, run: () => { following = true; pinned = null; } },
+    { id: 'run.details', title: 'Show or hide run details', group: 'Run', keys: 'G', icon: 'list', hint: 'Details', aliases: ['stages', 'pipeline', 'steps'], run: () => (detailsOpen = !detailsOpen) },
+    { id: 'run.sign-off', title: 'Sign off when the run needs you', group: 'Run', keys: 'S', icon: 'check', hint: 'Sign off', when: () => summary.kind === 'needs-you', run: () => void signOff() },
+    { id: 'run.rerun-stage', title: 'Re-run the selected stage in Details', group: 'Run', keys: 'R', icon: 'rerun', when: () => detailsOpen && !!selected, run: () => void rerun() },
   ]));
 
   function togglePreview() {
@@ -79,7 +81,7 @@
   }
   async function signOff() {
     const group = summary.needsYou?.group;
-    if (!group) { app.agentOpen = true; return; }
+    if (!group) { shell.setInspector(true); shell.setTab('agent'); return; }
     busy = true;
     try {
       s.signoff = await app.client.sign(s.take, s.profile, group, '');
@@ -116,11 +118,15 @@
 
 <style>
   .fill { flex: 1; }
-  .sources { width: min(440px, 100%); margin: var(--s-16) auto 0; text-align: left; }
-  .run-view { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--s-16); min-height: 0; height: 100%; overflow-y: auto; }
-  .top { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: var(--s-16); }
-  .preview { min-height: 320px; display: grid; place-items: center; }
-  .preview :global(.frame) { max-width: 100%; max-height: 100%; }
-  @media (max-width: 1099px) { .run-view { height: auto; grid-template-rows: auto auto auto; overflow: visible; } .preview { min-height: 0; } }
-  @media (max-width: 600px) { .run-view { gap: var(--s-16); } }
+  .sources { width: min(440px, 100%); margin: var(--s-6) auto 0; text-align: left; }
+  .run-view { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--s-6); min-height: 0; height: 100%; overflow-y: auto; }
+  .top { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: var(--s-6); }
+  /* the largest 16:9 box that fits what is left between the head and the scrubber */
+  .preview { min-height: 320px; display: grid; place-items: center; container-type: size; }
+  .preview :global(.frame) { width: min(100cqw, calc(100cqh * 16 / 9)); max-height: none; }
+  @media (max-width: 1099px) {
+    .run-view { height: auto; grid-template-rows: auto auto auto; overflow: visible; }
+    .preview { min-height: 0; container-type: normal; }
+    .preview :global(.frame) { width: 100%; }
+  }
 </style>

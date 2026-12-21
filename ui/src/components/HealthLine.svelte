@@ -21,13 +21,13 @@
 
 <style>
   .health { border-top: 1px solid var(--c-line); }
-  button { display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: 48px; align-items: flex-start; padding: var(--s-8) var(--s-16); border: 0; background: transparent; color: var(--c-muted); text-align: left; cursor: pointer; }
+  button { display: flex; align-items: center; gap: var(--s-2); width: 100%; min-height: 48px; align-items: flex-start; padding: var(--s-4) var(--s-6); border: 0; background: transparent; color: var(--c-muted); text-align: left; }
   .line { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   button b { color: var(--c-text); }
   button :global(svg) { flex: none; }
   .dot { margin-top: 6px; width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--c-warning); }
-  ul { margin: 0; padding: 0 var(--s-16) var(--s-16) var(--s-32); color: var(--c-muted); font-size: var(--fs-xs); }
-  li + li { margin-top: var(--s-8); }
-  details { margin-top: var(--s-4); }
-  code { display: block; margin-top: var(--s-4); overflow-wrap: anywhere; }
+  ul { margin: 0; padding: 0 var(--s-6) var(--s-6) var(--s-9); color: var(--c-muted); font-size: var(--fs-sm); }
+  li + li { margin-top: var(--s-4); }
+  details { margin-top: var(--s-2); }
+  code { display: block; margin-top: var(--s-2); overflow-wrap: anywhere; }
 </style>

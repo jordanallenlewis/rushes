@@ -1,74 +1,58 @@
 <script lang="ts">
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
-  import type { Decision } from '../lib/reviewModel';
   import { fmtTime } from '../lib/runModel';
+  import { addNote, removeNote } from '../lib/reviewModel';
   import Icon from './Icon.svelte';
-  import { applies, fromDirection } from '../lib/changes';
+  import { applies } from '../lib/changes';
+  import { proposeDirection } from '../lib/direct';
 
-  // Shaping the video alongside the agent: a direction in plain words, live look sliders and caption timing.
-  // Each control maps to the CLI: sliders are `--set` overrides for a draft run (R1), caption nudges and
-  // directions are feedback entries (R3). Missing capabilities show as "coming soon", never as a dead button.
+  // One bar under the transport for both things you say about the video: a note at the playhead (a pin on the
+  // timeline) and a direction to the agent in plain words (a proposed change, made so on Apply). Under it, what is
+  // pending. The look sliders (`--set` overrides for a draft run, R1) open from the bar. Missing capabilities show as
+  // "coming soon", never as a dead button.
   let {
     s,
-    current,
     selected = null,
     at = 0,
-    fps,
+    mode = $bindable('note'),
     ondraft,
-  }: { s: Session; current: Decision | null; selected?: string | null; at?: number; fps: number; ondraft?: () => void } = $props();
+    onseek,
+  }: { s: Session; selected?: string | null; at?: number; mode?: 'note' | 'direct'; ondraft?: () => void; onseek?: (t: number) => void } = $props();
 
-  let direction = $state('');
+  let text = $state('');
+  let field = $state<HTMLInputElement | null>(null);
   let blur = $state(0.8);
   let skin = $state(0.5);
   let previewing = $state(false);
   let lookOpen = $state(false); // the look sliders live in a drawer so the player keeps its height at 1080p
-
-  // A direction in plain words (#453): `rushes feedback parse` turns the common ones (longer or shorter by N seconds,
-  // remove this, put this back, the camera or the captions to a place) into proposed changes, said in plain words
-  // and applied only on Apply; the profile's language model reads the rest when one is set up. What neither
-  // understands stays a note, and the toast says it was NOT applied.
   let asking = $state(false);
-  const asNote = (text: string) =>
-    s.edit((fb, changes) => ({ fb, changes: [...changes, { id: `direction:${Date.now().toString(36)}`, value: { direction: text }, label: `direction: ${text}` }] }));
-  async function propose() {
-    const text = direction.trim();
-    if (!text) return;
-    if (!app.caps.feedback || s.fbAvailable === false) {
-      app.toast('info', 'Directions in plain words reach the agent with the feedback step (R3); kept as a note for now, NOT applied.');
-      asNote(text);
-      direction = '';
+
+  /** Put the caret in the bar, in the given mode (the N and D keys). */
+  export function focus(next: 'note' | 'direct') {
+    mode = next;
+    field?.focus();
+  }
+  async function submit() {
+    const clean = text.trim();
+    if (!clean || asking) return;
+    if (mode === 'note') {
+      s.edit((fb, changes) => ({ fb: addNote(fb, at, clean), changes }));
+      text = '';
+      field?.blur();
       return;
     }
     asking = true;
-    try {
-      const a = await app.client.parseDirection(s.take, s.profile, { text, at: Math.round(at * 1000) / 1000, ...(selected ? { id: selected } : {}), propose: true });
-      if (a.understood && a.changes.length) {
-        const got = fromDirection(a);
-        const ids = new Set(got.map((c) => c.id));
-        s.edit((fb, changes) => ({ fb, changes: [...changes.filter((c) => !ids.has(c.id)), ...got] }));
-        app.toast('ok', `Proposed: ${a.message}. Press Apply to make it so.`);
-      } else {
-        asNote(text);
-        app.toast('info', a.message);
-      }
-      direction = '';
-    } catch (e) {
-      app.error(e, 'Could not read the direction');
-    } finally {
-      asking = false;
-    }
+    if (await proposeDirection(s, clean, at, selected)) text = '';
+    asking = false;
   }
-  function nudge(d: Decision, frames: number) {
-    const dt = frames / (fps || 30);
-    s.edit((fb, changes) => {
-      const prev = changes.find((c) => c.id === d.id);
-      const shift = ((prev?.value as { shift?: number } | undefined)?.shift ?? 0) + dt;
-      return {
-        fb,
-        changes: [...changes.filter((c) => c.id !== d.id), { id: d.id, rev: d.rev, value: { shift: Math.round(shift * 1000) / 1000 }, t: d.t0, stage: 'captions', label: `move caption ${shift >= 0 ? '+' : ''}${shift.toFixed(2)} s` }],
-      };
-    });
+  function modeKey(e: KeyboardEvent) {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    e.stopPropagation();
+    mode = mode === 'note' ? 'direct' : 'note';
+    const group = (e.currentTarget as HTMLElement).parentElement;
+    requestAnimationFrame(() => group?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus());
   }
   async function previewLook() {
     if (!app.caps.draft) return app.toast('info', 'Live look previews need draft renders (R1), coming soon.');
@@ -92,67 +76,106 @@
       previewing = false;
     }
   }
+  const groups = $derived([
+    { label: 'Proposed · Apply makes them so', list: s.changes.filter(applies), kept: false },
+    { label: 'Not applied · kept as notes', list: s.changes.filter((c) => !applies(c)), kept: true },
+  ]);
 </script>
 
-<section class="shape panel" aria-label="Shape the video">
-  <form class="dir" onsubmit={(e) => (e.preventDefault(), propose())}>
-    <Icon name="spark" />
-    <input bind:value={direction} placeholder="Tell the agent: “hold this 2 seconds longer”, “remove this”, “captions at the top”…" aria-label="Direction for the agent" />
-    <button class="btn sm primary" disabled={!direction.trim() || asking}><Icon name="send" size={14} />Propose</button>
+<section class="shape" aria-label="Shape the video">
+  <form class="bar" onsubmit={(e) => (e.preventDefault(), void submit())}>
+    <div class="seg" role="radiogroup" aria-label="What you are writing">
+      <button type="button" role="radio" aria-checked={mode === 'note'} tabindex={mode === 'note' ? 0 : -1} title="A note at the playhead (N)" onclick={() => focus('note')} onkeydown={modeKey}>Note</button>
+      <button type="button" role="radio" aria-checked={mode === 'direct'} tabindex={mode === 'direct' ? 0 : -1} title="A direction for the agent (D)" onclick={() => focus('direct')} onkeydown={modeKey}>Direct</button>
+    </div>
+    <input
+      bind:this={field}
+      bind:value={text}
+      placeholder={mode === 'note' ? `Note at ${fmtTime(at, true)}…` : 'Tell the agent: “hold this 2 seconds longer”, “remove this”, “captions at the top”…'}
+      aria-label={mode === 'note' ? 'Note at the playhead' : 'Direction for the agent'}
+      onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); field?.blur(); } }}
+    />
+    <span class="kbd" aria-hidden="true">{mode === 'note' ? 'N' : 'D'}</span>
+    <button class="btn sm" disabled={!text.trim() || asking}>{#if mode === 'direct'}<Icon name="send" size={12} />Propose{:else}Add{/if}</button>
     <button type="button" class="btn sm ghost" aria-expanded={lookOpen} aria-controls="look-drawer" onclick={() => (lookOpen = !lookOpen)}>Look<Icon name={lookOpen ? 'up' : 'down'} size={12} /></button>
   </form>
 
-  {#each [{ label: 'Proposed edits · Apply makes them so', list: s.changes.filter(applies), kept: false }, { label: 'Not applied · kept as notes', list: s.changes.filter((c) => !applies(c)), kept: true }] as g (g.label)}
-    {#if g.list.length}
-    <div class="proposed" class:kept={g.kept}>
-      <span class="label">{g.label}</span>
-      <ul>
-        {#each g.list as c (c.id)}<li><span>{c.label}</span><button class="btn ghost icon sm" aria-label="Drop {c.label}" onclick={() => s.edit((fb, ch) => ({ fb, changes: ch.filter((x) => x.id !== c.id) }))}><Icon name="x" size={12} /></button></li>{/each}
-      </ul>
-    </div>
-    {/if}
-  {/each}
-
   {#if lookOpen}
-  <div class="row enter" id="look-drawer">
-    <label class="slider">
-      <span>Background blur <b class="num">{blur.toFixed(2)}</b></span>
-      <input type="range" min="0" max="1.5" step="0.05" bind:value={blur} />
-    </label>
-    <label class="slider">
-      <span>Skin evening <b class="num">{skin.toFixed(2)}</b></span>
-      <input type="range" min="0" max="0.8" step="0.05" bind:value={skin} />
-    </label>
-    <button class="btn sm" disabled={previewing} onclick={previewLook} title={app.caps.draft ? 'Render a draft with these values' : 'Coming soon: needs draft renders (R1)'}>
-      Preview draft{#if !app.caps.draft}<span class="soon">soon</span>{/if}
-    </button>
-  </div>
+    <div class="look enter" id="look-drawer">
+      <label class="slider">
+        <span>Background blur <b class="num">{blur.toFixed(2)}</b></span>
+        <input type="range" min="0" max="1.5" step="0.05" bind:value={blur} />
+      </label>
+      <label class="slider">
+        <span>Skin evening <b class="num">{skin.toFixed(2)}</b></span>
+        <input type="range" min="0" max="0.8" step="0.05" bind:value={skin} />
+      </label>
+      <button class="btn sm" disabled={previewing} onclick={previewLook} title={app.caps.draft ? 'Render a draft with these values' : 'Coming soon: needs draft renders (R1)'}>
+        Preview draft{#if !app.caps.draft}<span class="soon">soon</span>{/if}
+      </button>
+    </div>
   {/if}
 
-  {#if current?.kind === 'caption'}
-    <div class="row nudge">
-      <span>Caption at <span class="mono num">{fmtTime(current.t0, true)}</span></span>
-      <button class="btn sm" onclick={() => nudge(current, -1)} aria-label="Caption one frame earlier">&minus;1 frame</button>
-      <button class="btn sm" onclick={() => nudge(current, 1)} aria-label="Caption one frame later">+1 frame</button>
+  {#if s.changes.length || s.fb.notes.length}
+    <div class="pending">
+      {#each groups as g (g.label)}
+        {#if g.list.length}
+          <div class="proposed" class:kept={g.kept}>
+            <span class="label">{g.label}</span>
+            <ul>
+              {#each g.list as c (c.id)}<li><span>{c.label}</span><button class="x" aria-label="Drop {c.label}" onclick={() => s.edit((fb, ch) => ({ fb, changes: ch.filter((x) => x.id !== c.id) }))}><Icon name="x" size={12} /></button></li>{/each}
+            </ul>
+          </div>
+        {/if}
+      {/each}
+      {#if s.fb.notes.length}
+        <div class="proposed notes">
+          <span class="label">Notes</span>
+          <ul>
+            {#each s.fb.notes as n, i (i)}
+              <li><button class="at mono num" title="Go to this note" onclick={() => onseek?.(n.t)}>{fmtTime(n.t, true)}</button><span>{n.text}</span><button class="x" aria-label="Remove note" onclick={() => s.edit((fb, ch) => ({ fb: removeNote(fb, i), changes: ch }))}><Icon name="x" size={12} /></button></li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
     </div>
   {/if}
 </section>
 
 <style>
-  .shape { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
-  .dir { display: flex; align-items: center; gap: 10px; color: var(--c-text); }
-  .dir input { flex: 1; min-height: 36px; border-radius: var(--r-md); border: 1px solid var(--c-line); background: var(--c-raised); color: var(--c-text); padding: 0 12px; font: inherit; }
-  .dir input::placeholder { color: var(--c-faint); }
-  .row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-  .slider { display: flex; flex-direction: column; gap: 2px; min-width: 200px; flex: 1; font-size: var(--fs-sm); color: var(--c-muted); }
+  .shape { flex: none; display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--c-line); }
+  .bar { flex: none; display: flex; align-items: center; gap: var(--s-4); height: 36px; padding: 0 var(--s-4); }
+  .bar input { flex: 1; min-width: 0; height: var(--h-sm); padding: 0 var(--s-2); border: 0; background: transparent; color: var(--c-text); }
+  .bar input::placeholder { color: var(--c-faint); }
+  .bar input:focus-visible { outline: none; }
+  .bar:focus-within { box-shadow: inset 0 -1px 0 var(--c-accent); }
+  .look { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-6); padding: var(--s-3) var(--s-5) var(--s-4); }
+  .slider { display: flex; flex-direction: column; gap: var(--s-1); min-width: 200px; flex: 1; font-size: var(--fs-sm); color: var(--c-muted); }
   .slider b { color: var(--c-text); font-weight: 600; }
   input[type='range'] { accent-color: var(--c-accent); width: 100%; }
-  .soon { margin-left: 6px; font-size: var(--fs-xs); color: var(--c-warning); }
-  .proposed ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
-  .proposed li { display: inline-flex; align-items: center; gap: 4px; padding-left: 10px; border-radius: var(--r-pill); background: var(--c-info-tint); font-size: var(--fs-sm); }
-  .proposed.kept li { background: transparent; box-shadow: inset 0 0 0 1px var(--c-line-strong); color: var(--c-muted); }
-  .nudge { font-size: var(--fs-sm); color: var(--c-muted); gap: 8px; }
+  .soon { margin-left: var(--s-3); font-size: var(--fs-sm); color: var(--c-warning); }
+  .pending { display: flex; flex-direction: column; gap: var(--s-3); max-height: 84px; overflow: auto; padding: var(--s-2) var(--s-5) var(--s-4); }
+  .proposed { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-3) var(--s-4); }
+  .proposed ul { display: contents; list-style: none; }
+  .proposed li { display: inline-flex; align-items: center; gap: var(--s-2); min-height: var(--h-xs); padding-left: var(--s-4); border-radius: var(--r-xs); background: var(--c-raised); font-size: var(--fs-sm); }
+  .proposed.kept li { color: var(--c-muted); }
+  .proposed.notes li { padding-left: 0; }
+  .at { height: var(--h-xs); padding: 0 var(--s-3); border: 0; border-radius: var(--r-xs); background: transparent; color: var(--c-muted); font-size: var(--fs-sm); }
+  .at:hover { color: var(--c-text); }
+  .x { display: grid; place-items: center; width: var(--h-xs); height: var(--h-xs); padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--c-muted); }
+  .x:hover { background: var(--c-hover); color: var(--c-text); }
   @media (pointer: coarse) {
-    .dir input { min-height: 44px; }
+    .bar { height: auto; padding-top: var(--s-2); padding-bottom: var(--s-2); }
+    .bar input { height: var(--h-touch); }
+    .bar .kbd { display: none; }
+    .pending { max-height: 160px; }
+    .proposed { gap: var(--s-4); }
+    .proposed li { gap: var(--s-4); }
+  }
+  @media (max-width: 1099px) { .pending { max-height: none; } }
+  @media (max-width: 600px) {
+    .bar { flex-wrap: wrap; height: auto; padding: var(--s-3); }
+    .bar input { flex-basis: 160px; }
+    .bar .kbd { display: none; }
   }
 </style>

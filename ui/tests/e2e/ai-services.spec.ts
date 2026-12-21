@@ -6,6 +6,8 @@ test('the AI services screen lists every kind the same way, with what each sends
   await page.goto('');
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings' }).click();
   await expect(page).toHaveURL(/#\/settings$/);
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'AI services' }).click();
+  await expect(page).toHaveURL(/#\/settings\/ai$/);
   await expect(page.getByRole('heading', { name: 'AI services', level: 2 })).toBeVisible();
   const current = page.getByRole('region', { name: /In use for/ });
   await expect(current).toContainText('Local model server');
@@ -20,9 +22,13 @@ test('the AI services screen lists every kind the same way, with what each sends
   await expect(row('agent:demo-agent')).toContainText('Sends text and frames');
   await expect(row('agent:other-agent')).toContainText('Signed out');
   await expect(row('agent:broken-agent')).toContainText('Not working');
-  for (const id of ['none', 'local', 'provider:anthropic', 'provider:openai', 'agent:demo-agent', 'agent:other-agent']) {
-    await expect(row(id).locator('.act button')).toHaveCount(1);
+  // one next step per row; a model service also has its switch
+  for (const id of ['none', 'agent:demo-agent', 'agent:other-agent']) await expect(row(id).locator('.act button')).toHaveCount(1);
+  for (const id of ['local', 'provider:anthropic', 'provider:openai']) {
+    await expect(row(id).locator('.act button:not(.switch)')).toHaveCount(1);
+    await expect(row(id).getByRole('switch')).toHaveCount(1);
   }
+  await expect(row('local').getByRole('switch')).toHaveAttribute('aria-checked', 'true');
   // not installed: behind a disclosure
   await expect(row('agent:absent-agent')).toBeHidden();
   await page.locator('details.missing summary').click();
@@ -36,7 +42,10 @@ test('a test makes one request and says what came back', async ({ page }) => {
   await page.getByRole('button', { name: 'Test Local model server' }).click();
   await expect(page.locator('[data-service="local"]').getByRole('status')).toHaveText('Answered in 0.4 s: “ready”');
   // a profile that names its own service shows the lines for its file, and can be tested from there
-  await page.getByLabel('Profile').selectOption('podcast-2cam');
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('#/profiles/podcast-2cam');
+  await page.getByRole('button', { name: 'AI services for this profile' }).click();
+  await expect(page.locator('#current-title')).toHaveText('In use for Two-camera podcast');
   await page.getByRole('button', { name: 'Use it: OpenAI API' }).click();
   await page.getByRole('button', { name: 'Test OpenAI API' }).click();
   await expect(page.locator('[data-service="provider:openai"]').getByRole('status')).toContainText('Not sent:');

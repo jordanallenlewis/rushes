@@ -29,6 +29,10 @@ import type {
   AiTestResult,
   Hardware,
   HardwareChoice,
+  HardwareLive,
+  WorkerTest,
+  KeyValue,
+  ProfilePreview,
   SetupCheck,
 } from './types';
 
@@ -146,6 +150,10 @@ export class Client {
       ai_services: caps.ai_services === true,
       setup: caps.setup === true,
       stage_devices: caps.stage_devices === true,
+      hardware_live: caps.hardware_live === true,
+      workers: caps.workers === true,
+      profile_keys: caps.profile_keys === true,
+      profile_preview: caps.profile_preview === true,
     };
   }
   takes(): Promise<Take[]> {
@@ -222,6 +230,16 @@ export class Client {
   chooseHardware(choice: Partial<HardwareChoice>): Promise<Hardware> {
     return this.post<Hardware>('api/hardware', choice);
   }
+  hardwareLive(): Promise<HardwareLive> {
+    return this.get<HardwareLive>('api/hardware/live');
+  }
+  workerTest(url: string): Promise<WorkerTest> {
+    return this.post<WorkerTest>('api/hardware/worker/test', { url });
+  }
+  /** Use the worker at this address from now on (it replaces the one before). */
+  addWorker(url: string): Promise<Hardware> {
+    return this.post<Hardware>('api/hardware/worker', { url });
+  }
   /** Give up every GPU reservation on this computer; stops no run. */
   releaseHardware(): Promise<{ released: string[]; kept: string[] }> {
     return this.post('api/hardware/release');
@@ -266,8 +284,14 @@ export class Client {
   }
   profiles(): Promise<ProfileRow[]> { return this.get<ProfileRow[]>('api/profiles'); }
   profileQuestions(): Promise<ProfileQuestion[]> { return this.get<ProfileQuestion[]>('api/profile/questions'); }
-  profileDraft(answers: Record<string, unknown>): Promise<{ toml: string | null; errors: string[] }> { return this.post('api/profile/draft', { answers }); }
-  profileSave(answers: Record<string, unknown>, overwrite = false): Promise<{ path: string; name: string }> { return this.post('api/profile/save', { answers, overwrite }); }
+  /** The profile text the answers would write; `set` (capability profile_keys) adds reviewed keys to it. */
+  profileDraft(answers: Record<string, unknown>, set: Record<string, KeyValue> = {}): Promise<{ toml: string | null; errors: string[] }> { return this.post('api/profile/draft', Object.keys(set).length ? { answers, set } : { answers }); }
+  profileSave(answers: Record<string, unknown>, overwrite = false, set: Record<string, KeyValue> = {}): Promise<{ path: string; name: string }> { return this.post('api/profile/save', Object.keys(set).length ? { answers, overwrite, set } : { answers, overwrite }); }
+  /** Start a draft render of one sample piece (capability profile_preview): a saved profile by name, or choices not saved yet. */
+  profilePreview(what: string | { answers: Record<string, unknown>; set: Record<string, KeyValue> }): Promise<{ id: string; expect_s: number }> {
+    return this.post('api/profile/preview', typeof what === 'string' ? { profile: what } : Object.keys(what.set).length ? what : { answers: what.answers });
+  }
+  profilePreviewState(id: string): Promise<ProfilePreview> { return this.get<ProfilePreview>(`api/profile/preview/${enc(id)}`); }
   newTake(name: string, existOk = false): Promise<NewTake> { return this.post<NewTake>('api/takes', existOk ? { name, exist_ok: true } : { name }); }
   example(): Promise<NewTake> { return this.post<NewTake>('api/takes/example'); }
   /** Name a project; null drops the manual name (the video's title shows again). */

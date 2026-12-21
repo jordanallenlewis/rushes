@@ -64,6 +64,12 @@ Add `redact` to `edits.json` (source seconds, normalised box). `rush` names the 
 
 Only the main rush is blurred (`rush` is `main`, `primary` or the file name); boxes for other rushes are skipped with a note. v1 and v2 edits files both load.
 
+### Painting out a passing element (`patch`)
+
+A box with `"patch": true` is for something that crosses the screen for a moment, such as a tooltip, a notification or a cursor: the box is painted from a clean frame of the same spot instead of being blurred. The scan looks at source frames 0.25 s apart, up to 10 s before `t0` or after `t1` (nearest first, before on a tie). It takes the first one where, against the first, middle and last frame of the span, the box has changed (the element is gone) and the ring around the box has not. The still is written to `work/patches/` and laid over the box for the whole window. The box in `work/redact.json` gets `patch: {file, src_t, reason}`.
+
+The patch is refused, and the box is blurred as before, when the surroundings moved (the page scrolled, or the camera or window moved), or when no frame in reach shows the spot clean. The reason goes into the log and into `patch_refused` on the box. A refused patch never leaves a seam. A patch is a still, so it only suits a static background: check the result by eye.
+
 The render blurs each box per window (see [render](render.md)): the region is shrunk 24 times, scaled back up and Gaussian-blurred, on the source picture before the picture plan and the fit (so pad, crop and the blurred-fill background all carry it), and so before graphics and captions: captions stay the last burned layer. Shorts apply the same boxes on their own frames, before their captions. Redaction boxes are not entries in the overlay manifest: captions may sit over a blurred region.
 
 Limits: on-screen redaction needs `scan.ocr = true`; a secret spoken in the transcript is not blurrable and still follows `scan.on_hit`. A secret split over two OCR lines has no box and still fails. The blur box is the text's place on the sampled frame: text that moves or scrolls (a terminal scrolling, a window being dragged) can leave the box between samples and stay sharp, so check such takes by eye or add manual boxes.

@@ -1,41 +1,50 @@
 import { expect, test } from '@playwright/test';
 
 // #29: everything the run made, in one place (mock with the outputs listing and file endpoint: GUI2 asks A1, A4).
-test('outputs: master, Shorts, thumbnails, title and captions, each with download, open and copy link', async ({ page, context }) => {
+test('outputs: a list of what the run made; the selected one is shown, exported and its link copied', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('#/take/sample-take/talking-head/outputs');
   await expect(page.getByRole('tab', { name: /Outputs/ })).toHaveAttribute('aria-selected', 'true');
-  const video = page.getByRole('region', { name: 'Videos' });
-  await expect(video.getByRole('tab', { name: 'Master' })).toHaveAttribute('aria-selected', 'true');
-  await expect(video.locator('video')).toHaveAttribute('src', /\/media\/sample-take\/talking-head\/master/);
-  await video.getByRole('tab', { name: 'Short 1' }).click();
-  await expect(video.locator('video')).toHaveAttribute('src', /preview\/out\/short_1\.mp4/);
+  const list = page.getByRole('navigation', { name: 'Outputs' });
+  const row = (name: RegExp) => list.getByRole('button', { name });
+  const pane = page.locator('section.pane');
+  await expect(row(/^Master/)).toHaveAttribute('aria-current', 'true');
+  await expect(pane.locator('video')).toHaveAttribute('src', /\/media\/sample-take\/talking-head\/master/);
+  await expect(pane.locator('video[controls]')).toHaveCount(0); // the studio's own transport, not the browser's
+  await expect(pane.getByTestId('timecode')).toBeVisible();
+  await row(/^Short 1/).click();
+  await expect(pane.locator('video')).toHaveAttribute('src', /preview\/out\/short_1\.mp4/);
 
-  const thumbs = page.getByRole('region', { name: 'Thumbnails' });
-  await expect(thumbs.getByRole('img')).toHaveCount(3);
-  await expect(thumbs).toContainText('fails contrast');
+  await row(/^Thumbnails/).click();
+  await expect(pane.locator('.grid3 img')).toHaveCount(3);
+  await expect(pane).toContainText('Fails contrast');
+  await expect(pane).toContainText('Passes checks');
+  await expect(pane.getByText('Best', { exact: true })).toHaveCount(1);
 
-  const words = page.getByRole('region', { name: 'Title, description, tags' });
-  await expect(words.getByRole('heading', { name: 'Welcome to the sample take' })).toBeVisible();
-  await expect(words).toContainText('talking head');
+  await row(/^Title, description, tags/).click();
+  await expect(pane.getByText('Welcome to the sample take')).toBeVisible();
+  await expect(pane).toContainText('talking head');
+  await pane.getByRole('button', { name: 'Copy the title' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Welcome to the sample take');
 
-  const caps = page.getByRole('region', { name: 'Captions' });
-  await expect(caps).toContainText('Welcome to this short sample');
-  const dl = caps.getByRole('link', { name: 'Download captions.srt' });
-  await expect(dl).toHaveAttribute('download', 'captions.srt');
-  const href = (await dl.getAttribute('href'))!;
-  expect(href).toContain('/file/captions.srt');
-  const r = await page.request.get(href);
-  expect(r.status()).toBe(200);
-  expect(r.headers()['content-disposition']).toContain('captions.srt');
-
-  await caps.getByRole('button', { name: 'Copy the link to captions.vtt' }).click();
+  await row(/^Captions/).click();
+  await expect(pane).toContainText('Welcome to this short sample');
+  await pane.getByRole('button', { name: 'Export…' }).click();
+  const menu = page.getByRole('menu', { name: 'Quick export' });
+  await expect(menu.getByRole('menuitem')).toHaveCount(2);
+  const [saved] = await Promise.all([page.waitForEvent('download'), menu.getByRole('menuitem', { name: /Save captions\.srt/ }).click()]);
+  expect(saved.suggestedFilename()).toBe('captions.srt');
+  expect(saved.url()).toContain('/file/captions.srt');
+  // the other format: the link is about the file that is chosen, without the session token
+  await pane.getByRole('radio', { name: 'captions.vtt' }).click();
+  await pane.getByRole('button', { name: 'More for captions.vtt' }).click();
+  await page.getByRole('menuitem', { name: 'Copy link' }).click();
   const link = await page.evaluate(() => navigator.clipboard.readText());
   expect(link).toContain('/file/captions.vtt');
   expect(link).not.toMatch(/[?&]t=/);
 
-  await expect(page.getByRole('region', { name: 'Checks' })).toContainText(/\d+ of \d+ gates passed/);
-  await expect(page.getByRole('region', { name: 'Edit' })).toContainText('timeline.edl');
+  await expect(list.locator('details.checks summary')).toHaveText(/\d+ of \d+ checks passed/);
+  await expect(row(/timeline\.edl/)).toBeVisible();
   await page.keyboard.press('1');
   await expect(page.getByRole('tab', { name: /Run/ })).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('3');

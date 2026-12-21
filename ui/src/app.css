@@ -1,81 +1,164 @@
-@import '@fontsource-variable/inter/wght.css';
+/* The base layer: type, the shared controls and motion. Every value is a token from virtual:tokens.css
+   (src/lib/tokens.ts); tests/unit/token-discipline.test.ts keeps raw colours, radii and font sizes out. */
+@import '@fontsource-variable/inter/opsz.css';
 @import '@fontsource-variable/jetbrains-mono/wght.css';
 
 *, *::before, *::after { box-sizing: border-box; }
+* { scrollbar-width: thin; scrollbar-color: var(--c-line) transparent; }
 html, body { margin: 0; height: 100%; }
 html {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  color-scheme: dark;
   background: var(--c-bg);
 }
-html[data-theme='light'] { color-scheme: light; } /* native radios, checkboxes, selects and scrollbars */
 body {
   font-family: 'Inter Variable', system-ui, sans-serif;
   font-size: var(--fs-md);
   line-height: var(--lh-md);
+  font-weight: var(--fw-md);
+  font-optical-sizing: auto;
   color: var(--c-text);
   background: var(--c-bg);
   overflow: hidden;
 }
 #app { height: 100%; }
-h1, h2, h3, h4 { margin: 0; text-wrap: balance; font-weight: 650; letter-spacing: -0.01em; }
+h1, h2, h3, h4 { margin: 0; text-wrap: balance; font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
 p { margin: 0; text-wrap: pretty; }
-button { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
+a { color: inherit; cursor: pointer; }
+b, strong { font-weight: 600; }
+small { font-size: var(--fs-sm); line-height: var(--lh-sm); }
+::selection { background: color-mix(in oklch, var(--c-text) 24%, transparent); }
 .num, time, .tc { font-variant-numeric: tabular-nums; }
 .mono { font-family: 'JetBrains Mono Variable', ui-monospace, monospace; }
 img, video { outline: 1px solid var(--c-line); outline-offset: -1px; }
-:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; border-radius: 4px; box-shadow: 0 0 0 2px var(--c-bg); }
+:focus-visible { outline: 2px solid var(--c-text); outline-offset: 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* buttons */
+/* type: one ramp. 11 px exists only as the uppercase micro label; the three Display sizes use Inter's optical size. */
+.t-micro, .label { font-size: var(--fs-micro); line-height: var(--lh-micro); font-weight: var(--fw-micro); letter-spacing: 0.02em; text-transform: uppercase; color: var(--c-faint); }
+.t-sm { font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-sm); }
+.t-md { font-size: var(--fs-md); line-height: var(--lh-md); font-weight: var(--fw-md); }
+.t-lg { font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
+.t-xl { font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-xl); font-variation-settings: 'opsz' 32; }
+.t-2xl { font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); font-variation-settings: 'opsz' 32; }
+.t-3xl { font-size: var(--fs-3xl); line-height: var(--lh-3xl); font-weight: var(--fw-3xl); font-variation-settings: 'opsz' 32; letter-spacing: -0.01em; }
+.muted { color: var(--c-muted); }
+.faint { color: var(--c-faint); }
+
+/* buttons: 28 px in panes, 32 px for the primary and in dialogs, 24 px inline; icon buttons are square at the same
+   heights. A secondary button is a fill, not an outline, so panes are not drawn out of boxes. */
 .btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  min-height: 36px; padding: 0 14px; border-radius: var(--r-md); border: 1px solid var(--c-line-strong);
-  background: var(--c-raised); color: var(--c-text); font-weight: 500; cursor: pointer; white-space: nowrap;
-  transition-property: background-color, border-color, transform, box-shadow, opacity;
-  transition-duration: var(--m-fast); transition-timing-function: var(--m-ease);
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s-3); flex: none;
+  height: var(--h-sm); padding: 0 var(--s-5); border: 0; border-radius: var(--r-sm);
+  background: var(--c-hover); color: var(--c-text); font-weight: 500; white-space: nowrap; text-decoration: none;
+  transition-property: background-color, color, transform, opacity;
+  transition-duration: var(--m-fast); transition-timing-function: var(--ease);
 }
-.btn:hover { background: var(--c-hover); }
-.btn:active { transform: scale(0.97); }
-.btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
-.btn.primary { background: var(--c-accent); border-color: transparent; color: var(--c-accent-text); font-weight: 600; }
-.btn.primary:hover { filter: brightness(1.08); }
-.btn.ghost { background: transparent; border-color: transparent; }
-.btn.ghost:hover { background: var(--c-raised); }
-/* Filled danger actions are reserved for destructive confirmation dialogs. */
-.confirm .btn.danger, .btn.danger.confirm { background: var(--c-danger-fill); border-color: var(--c-danger-fill); color: #fff; }
+.btn:hover { background: color-mix(in oklch, var(--c-text) 10%, var(--c-hover)); }
+.btn:active { transform: scale(0.98); }
+.btn:disabled, .btn[aria-disabled='true'] { opacity: 0.45; transform: none; }
+.btn.primary { height: var(--h-md); padding: 0 var(--s-6); background: var(--c-accent); color: var(--c-accent-text); font-weight: 600; }
+.btn.primary:hover { background: color-mix(in oklch, var(--c-accent) 88%, var(--c-accent-text)); }
+.btn.ghost { background: transparent; }
+.btn.ghost:hover, .btn.ghost[aria-expanded='true'], .btn.ghost[aria-pressed='true'] { background: var(--c-hover); }
 .btn.danger { color: var(--c-danger); }
-.btn.icon { width: 36px; padding: 0; }
-.btn.sm { min-height: 30px; padding: 0 10px; font-size: var(--fs-sm); }
-.btn.icon.sm { width: 30px; }
+/* Filled danger actions are reserved for destructive confirmation dialogs. */
+.confirm .btn.danger, .btn.danger.confirm { background: var(--c-danger-fill); color: #fff; }
+.btn.lg { height: var(--h-md); padding: 0 var(--s-6); }
+.btn.sm { height: var(--h-xs); padding: 0 var(--s-4); font-size: var(--fs-sm); }
+.btn.icon { width: var(--h-sm); padding: 0; }
+.btn.icon.lg, .btn.icon.primary { width: var(--h-md); }
+.btn.icon.sm { width: var(--h-xs); }
 
-.panel { background: var(--c-surface); border: 1px solid var(--c-line); border-radius: var(--r-xl); box-shadow: var(--e-1); }
-.label { font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: 600; color: var(--c-faint); }
-.chip {
-  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: var(--r-pill);
-  background: var(--c-raised); border: 1px solid var(--c-line); font-size: var(--fs-sm); color: var(--c-muted); white-space: nowrap;
+/* text fields: filled, 32 px */
+.input {
+  height: var(--h-md); padding: 0 var(--s-4); border: 1px solid transparent; border-radius: var(--r-sm);
+  background: var(--c-raised); color: var(--c-text);
 }
-.kbd { font: 500 var(--fs-xs) / var(--lh-xs) 'JetBrains Mono Variable', monospace; color: var(--c-muted); border: 1px solid var(--c-line); border-radius: 5px; padding: 1px 6px; background: var(--c-raised); }
+.input::placeholder { color: var(--c-faint); }
+.input:hover { border-color: var(--c-line); }
+.input:focus-visible { outline-offset: 0; }
 
-/* motion: enter = fade + rise; off when the user asks for less motion */
+/* a segmented control: one 28 px control, its parts touch */
+.seg { display: inline-flex; align-items: center; flex: none; height: var(--h-sm); padding: var(--s-1); gap: var(--s-1); border-radius: var(--r-sm); background: var(--c-raised); }
+.seg > button, .seg > a {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2); height: var(--h-xs); padding: 0 var(--s-5);
+  border: 0; border-radius: var(--r-xs); background: transparent; color: var(--c-muted); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; text-decoration: none;
+}
+.seg > button:hover:not(:disabled), .seg > a:hover { color: var(--c-text); }
+.seg > [aria-selected='true'], .seg > [aria-checked='true'], .seg > [aria-pressed='true'], .seg > [aria-current='page'], .seg > .on { background: var(--c-hover); color: var(--c-text); }
+.seg > button:disabled { opacity: 0.5; }
+
+/* a switch: role="switch" on a button; the track is 28 x 16 */
+.switch { position: relative; flex: none; width: 28px; height: 16px; padding: 0; border: 0; border-radius: var(--r-md); background: var(--c-line-strong); transition: background-color var(--m-fast) var(--ease); }
+.switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--c-bg); transition: transform var(--m-fast) var(--ease); }
+.switch[aria-checked='true'] { background: var(--c-text); }
+.switch[aria-checked='true']::after { transform: translateX(12px); }
+.switch:disabled, .switch[aria-disabled='true'] { opacity: 0.45; }
+
+/* a row of the settings: 44 px, the label on the left with its help under it, the control on the right */
+.set-rows { display: flex; flex-direction: column; }
+.set-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-6); min-height: var(--h-touch); padding: var(--s-2) 0; }
+.set-row + .set-row { border-top: 1px solid var(--c-line); }
+.set-what { display: flex; flex-direction: column; min-width: 0; }
+.set-what small { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.set-row > .btn, .set-row > .seg, .set-row > .switch { flex: none; }
+
+/* surfaces. A pane has no border radius and no shadow: hairlines and a tonal step separate panes. */
+.panel { background: var(--c-surface); border: 1px solid var(--c-line); border-radius: var(--r-md); }
+.popover { background: var(--c-raised); border-radius: var(--r-md); box-shadow: var(--e-pop); animation: pop-in var(--m-base) var(--ease) both; }
+.dialog { background: var(--c-raised); border-radius: var(--r-md); box-shadow: var(--e-dialog); animation: pop-in var(--m-base) var(--ease) both; }
+.smoke { position: fixed; inset: 0; background: var(--c-smoke); animation: fade-in var(--m-base) var(--ease) both; }
+.closing { animation: pop-out var(--m-exit) var(--ease-exit) both; }
+.chip {
+  display: inline-flex; align-items: center; gap: var(--s-2); height: var(--h-xs); padding: 0 var(--s-4); border-radius: var(--r-xs);
+  background: var(--c-raised); font-size: var(--fs-sm); color: var(--c-muted); white-space: nowrap;
+}
+.kbd { font: 500 var(--fs-sm) / var(--lh-sm) 'JetBrains Mono Variable', monospace; color: var(--c-muted); border-radius: var(--r-xs); padding: 0 var(--s-2); background: var(--c-hover); }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c-faint); }
+
+/* menus: 28 px rows in a popover */
+.menu-list { display: flex; flex-direction: column; padding: var(--s-2); }
+.menu-list [role='menuitem'], .menu-list [role='option'] {
+  display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-sm); padding: 0 var(--s-4);
+  border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; text-decoration: none;
+}
+.menu-list [role='menuitem']:hover, .menu-list [role='menuitem']:focus-visible, .menu-list [role='option']:hover { background: var(--c-hover); outline: none; }
+.menu-list [role='menuitem'].danger { color: var(--c-danger); }
+.menu-list [role='menuitem']:disabled { opacity: 0.45; }
+.menu-list hr { width: 100%; height: 1px; margin: var(--s-2) 0; border: 0; background: var(--c-line); }
+
+/* motion: a popover fades and rises 4 px from 98%; an exit is always shorter than the enter */
+@keyframes pop-in { from { opacity: 0; transform: translateY(4px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes pop-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(4px) scale(0.98); } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes enter { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 @keyframes shimmer { from { background-position: -200% 0; } to { background-position: 200% 0; } }
-.enter { animation: enter var(--m-base) var(--m-ease) both; }
+.enter { animation: enter var(--m-base) var(--ease) both; }
 .skeleton {
   background: linear-gradient(90deg, var(--c-raised) 25%, var(--c-hover) 50%, var(--c-raised) 75%);
-  background-size: 200% 100%; animation: shimmer 1.4s linear infinite; border-radius: var(--r-sm);
+  background-size: 200% 100%; animation: shimmer 1.6s linear infinite; border-radius: var(--r-sm);
 }
+/* Less motion: the OS setting, or the switch in Settings. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+:root[data-motion='reduce'] *, :root[data-motion='reduce'] *::before, :root[data-motion='reduce'] *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 
 /* Touch (iPad and other coarse pointers): every tap target at least 44 x 44 px and 8 px from the next. */
 @media (pointer: coarse) {
-  .btn, .btn.sm { min-height: 44px; }
-  .btn.icon, .btn.icon.sm { width: 44px; min-width: 44px; }
-  button, select, [role='tab'], [role='radio'], [role='slider'] { min-height: 44px; min-width: 44px; }
-  input:not([type='range']):not([type='checkbox']):not([type='radio']), textarea { min-height: 44px; }
+  .btn, .btn.sm, .btn.lg, .btn.primary, .input { height: var(--h-touch); min-height: var(--h-touch); }
+  .btn.icon, .btn.icon.sm, .btn.icon.lg { width: var(--h-touch); min-width: var(--h-touch); }
+  .seg { height: auto; }
+  .seg > button, .seg > a { height: var(--h-touch); min-width: var(--h-touch); }
+  button, select, [role='tab'], [role='radio'], [role='slider'] { min-height: var(--h-touch); min-width: var(--h-touch); }
+  .switch { width: 44px; height: 44px; background: transparent; }
+  .switch::before { content: ''; position: absolute; top: 14px; left: 8px; width: 28px; height: 16px; border-radius: var(--r-md); background: var(--c-line-strong); }
+  .switch::after { top: 16px; left: 10px; }
+  .switch[aria-checked='true'] { background: transparent; }
+  .switch[aria-checked='true']::before { background: var(--c-text); }
+  input:not([type='range']):not([type='checkbox']):not([type='radio']), textarea { min-height: var(--h-touch); }
 }

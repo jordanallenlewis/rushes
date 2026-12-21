@@ -17,7 +17,7 @@
 
 <style>
   .toasts { position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 10px; z-index: 60; max-width: 440px; }
-  .toast { display: flex; gap: 10px; align-items: flex-start; padding: 12px 12px 12px 16px; border-radius: var(--r-lg); background: var(--c-raised); border: 1px solid var(--c-line); box-shadow: var(--e-3); }
+  .toast { display: flex; gap: 10px; align-items: flex-start; padding: 12px 12px 12px 16px; border-radius: var(--r-md); background: var(--c-raised); border: 1px solid var(--c-line); box-shadow: var(--e-dialog); }
   .toast.ok { border-color: var(--c-success); }
   .toast.error { border-color: var(--c-danger); }
   .toast > div { flex: 1; min-width: 0; }

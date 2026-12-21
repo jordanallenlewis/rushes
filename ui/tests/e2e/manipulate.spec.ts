@@ -1,11 +1,11 @@
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
-import { resetFeedback } from './util';
+import { applyButton, resetFeedback } from './util';
 
 // #20 direct manipulation (GUI3): the camera to any corner (camoverlay.corner, the mock runs with --cam-corner), the
 // captions band (captions.position, feedback `profile`), a punch-in's crop (a move: change with params centre /
-// scale), the preview's own pinch zoom, and "Apply and re-run from <stage>". Touch through CDP (iPad), the mouse and
-// the keyboard. The mock's pack carries one lower third, one camera overlay and one punch-in at 8.6-12.4 s
-// (FIXTURE-ONLY, mock/server.mjs arrangeFixture).
+// scale), the preview's own pinch zoom, and Apply, which says the stage it re-runs from. Touch through CDP (iPad),
+// the mouse and the keyboard. The mock's pack carries one lower third, one camera overlay and two punch-ins, the
+// first at 8.6-12.4 s (FIXTURE-ONLY, mock/server.mjs arrangeFixture).
 const CAM = 'overlay:camoverlay:9b3e2d7a41';
 const MOVE = 'move:5d1e7c3a90';
 
@@ -53,7 +53,7 @@ test('the camera snaps to a top corner when dragged up (four corners)', async ({
   await expect(page.getByRole('button', { name: /^Place camera: top right/ })).toBeFocused();
   const body = await savedBody(page);
   expect(body.decisions.find((d) => d.id === CAM)).toMatchObject({ action: 'change', params: { corner: 'top-right' } });
-  await expect(page.getByRole('button', { name: 'Apply and re-run from camoverlay' })).toBeVisible();
+  await expect(applyButton(page)).toHaveAttribute('title', /run the take again from camoverlay/);
 });
 
 test('drag the captions band up; arrow keys nudge it; it is saved as captions.position', async ({ page }) => {
@@ -77,7 +77,7 @@ test('drag the captions band up; arrow keys nudge it; it is saved as captions.po
   await expect(page.getByText(/captions baseline to 7\d/)).toBeVisible();
   const body = await savedBody(page);
   expect(body.profile?.['captions.position']).toBeCloseTo(v, 3);
-  await expect(page.getByRole('button', { name: 'Apply and re-run from captions' })).toBeVisible();
+  await expect(applyButton(page)).toHaveAttribute('title', /run the take again from captions/);
 });
 
 test('the keyboard frames the punch-in and Apply re-runs from moves', async ({ page }) => {
@@ -107,7 +107,8 @@ test('the keyboard frames the punch-in and Apply re-runs from moves', async ({ p
     }, { timeout: 40_000 })
     .toBe(0);
   const applied = page.waitForResponse((r) => r.request().method() === 'POST' && /\/feedback\/apply/.test(r.url()));
-  await page.getByRole('button', { name: 'Apply and re-run from moves' }).click();
+  await expect(applyButton(page)).toHaveAttribute('title', /run the take again from moves/);
+  await applyButton(page).click();
   expect((await applied).status()).toBe(200);
   expect((await run).postDataJSON()).toMatchObject({ profile: 'talking-head' });
 });

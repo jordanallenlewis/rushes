@@ -1,0 +1,457 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// The Hardware screen and the settings, against a mock of their own: these tests turn devices off, make the worker
+// stop answering (POST /mock/hardware, the mock's own switch) and turn AI off. Each puts back what it changed.
+
+const KEEP = 'Keep the GPU reserved while the studio is open';
+const devices = (page: Page) => page.getByRole('list', { name: 'Devices' });
+const device = (page: Page, id: string) => page.locator(`[data-device="${id}"]`);
+const state = (page: Page, id: string) => device(page, id).getByTestId('device-state');
+const details = (page: Page) => page.getByRole('complementary', { name: 'Device' });
+const palette = (page: Page) => page.getByRole('dialog', { name: 'Command palette' });
+const field = (page: Page) => page.getByRole('combobox', { name: 'Command' });
+const worker = (page: Page, to: 'offline' | 'ok') =>
+  page.evaluate((w) => fetch('mock/hardware', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ worker: w }) }).then((r) => r.ok), to);
+/** An older serve: the same contract without some capabilities. */
+const without = (page: Page, ...caps: string[]) =>
+  page.route('**/api/contract', async (route) => {
+    const r = await route.fetch();
+    const body = await r.json();
+    for (const c of caps) body.data.serve.capabilities[c] = false;
+    await route.fulfill({ json: body });
+  });
+const hardware = async (page: Page) => {
+  await page.goto('#/hardware');
+  await expect(device(page, 'nvidia-0').getByRole('meter').first()).toBeVisible();
+};
+const run = async (page: Page, words: string, title: string | RegExp) => {
+  await page.keyboard.press('Control+k');
+  await field(page).fill(words);
+  await expect(palette(page).getByRole('option').first()).toHaveText(title);
+  await page.keyboard.press('Enter');
+  await expect(palette(page)).toBeHidden();
+};
+
+test.describe('hardware', () => {
+  test('one 56 px row per device: its kind, 2 px meters with mono numbers, its state and a switch', async ({ page }) => {
+    await hardware(page);
+    await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Hardware' })).toHaveAttribute('aria-current', 'page');
+    const rows = devices(page).locator('li');
+    await expect(rows).toHaveCount(4);
+    expect(await rows.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))).toEqual([56, 56, 56, 56]);
+    await expect(device(page, 'nvidia-0')).toContainText('Local GPU');
+    await expect(device(page, 'worker')).toContainText('Remote worker');
+    await expect(device(page, 'cpu')).toContainText('CPU');
+    await expect(state(page, 'intel-0')).toHaveText('Not used for models');
+
+    const memory = device(page, 'nvidia-0').getByRole('meter', { name: 'Memory of Example GPU 16' });
+    expect((await memory.boundingBox())!.height).toBe(2);
+    await expect(memory).toHaveAttribute('aria-valuetext', /^\d+\.\d \/ 16 GB$/);
+    const numbers = device(page, 'nvidia-0').locator('.meter .num');
+    await expect(numbers.first()).toHaveText(/^\d+\.\d \/ 16 GB$/);
+    await expect(numbers.nth(1)).toHaveText(/^\d+ %$/);
+    await expect(device(page, 'nvidia-0').locator('.temp')).toHaveText(/^\d+ °C$/);
+    expect(await numbers.first().evaluate((e) => getComputedStyle(e).fontFamily)).toContain('JetBrains Mono');
+
+    // another program on the GPU is one warning line on the row, not a paragraph
+    await expect(state(page, 'nvidia-0')).toHaveText('Ready');
+    const warning = device(page, 'nvidia-0').getByTestId('device-warning');
+    await expect(warning).toHaveText('example-game uses 4.2 GB');
+    const colours = await warning.evaluate((e) => {
+      const probe = document.createElement('i');
+      probe.style.color = 'var(--c-warning)';
+      document.body.append(probe);
+      const want = getComputedStyle(probe).color;
+      probe.remove();
+      return [getComputedStyle(e).color, want];
+    });
+    expect(colours[0]).toBe(colours[1]);
+
+    await expect(page.getByRole('switch', { name: 'Use Example GPU 16 for Rushes' })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('switch', { name: 'Use Example GPU 24 for Rushes' })).toHaveAttribute('aria-checked', 'true');
+    await expect(device(page, 'cpu').getByRole('switch')).toHaveCount(0);
+    // adding a worker is a secondary action: this screen has no primary button
+    await expect(page.getByRole('button', { name: 'Add worker' })).toBeVisible();
+    await expect(page.locator('#app .btn.primary:visible')).toHaveCount(0);
+  });
+
+  test('the meters update once a second and nothing moves', async ({ page }) => {
+    let samples = 0;
+    page.on('response', (r) => { if (r.url().includes('/api/hardware/live')) samples++; });
+    await hardware(page);
+    const boxes = () => devices(page).locator('li, li > *').evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(' '); }));
+    const before = await boxes();
+    const text = await devices(page).innerText();
+    const from = samples;
+    await page.waitForTimeout(3300);
+    expect(samples - from).toBeGreaterThanOrEqual(3);
+    expect(samples - from).toBeLessThanOrEqual(4);
+    expect(await devices(page).innerText()).not.toBe(text);
+    expect(await boxes()).toEqual(before);
+  });
+
+  test('a worker that stops answering is offline on its row within five seconds', async ({ page }) => {
+    await hardware(page);
+    await expect(state(page, 'worker')).toHaveText('Ready');
+    try {
+      expect(await worker(page, 'offline')).toBe(true);
+      await expect(state(page, 'worker')).toHaveText(/^Offline since \d\d:\d\d$/, { timeout: 5000 });
+      await expect(state(page, 'worker')).toHaveClass(/danger/);
+      await expect(device(page, 'worker').getByRole('meter')).toHaveCount(0);
+      await device(page, 'worker').getByRole('button', { name: /^Example GPU 24/ }).click();
+      await expect(details(page)).toContainText('It did not answer: no answer in 2 s');
+    } finally {
+      await worker(page, 'ok');
+    }
+    await expect(state(page, 'worker')).toHaveText('Ready');
+  });
+
+  test('a serve without live numbers still shows the states, and an offline worker within five seconds', async ({ page }) => {
+    await without(page, 'hardware_live');
+    await page.goto('#/hardware');
+    await expect(state(page, 'worker')).toHaveText('Ready');
+    await expect(devices(page).getByRole('meter')).toHaveCount(0);
+    await expect(device(page, 'nvidia-0')).toContainText('Local GPU · 16 GB');
+    await expect(page.getByText('does not report live memory and load')).toBeVisible();
+    await expect(details(page).getByRole('heading', { name: 'Last jobs' })).toHaveCount(0);
+    try {
+      await worker(page, 'offline');
+      await expect(state(page, 'worker')).toHaveText(/^Offline since \d\d:\d\d$/, { timeout: 5000 });
+    } finally {
+      await worker(page, 'ok');
+    }
+  });
+
+  test('selecting a row opens the inspector: the reservation, the last jobs, a worker\'s address and its test', async ({ page }) => {
+    await hardware(page);
+    await expect(details(page)).toBeVisible(); // a wide window starts with it open
+    await page.getByRole('button', { name: 'Hide the inspector' }).click();
+    await expect(details(page)).toBeHidden();
+    await device(page, 'worker').getByRole('button', { name: /^Example GPU 24/ }).click();
+    await expect(details(page).getByRole('heading', { name: 'Example GPU 24' })).toBeVisible();
+    await expect(details(page).getByTestId('worker-url')).toHaveText('http://gpu-box.example:8477');
+    await details(page).getByRole('button', { name: 'Test connection' }).click();
+    await expect(details(page).getByRole('status')).toHaveText('Answered in 12 ms. No footage was sent.');
+    await expect(details(page).locator('.jobs li')).toHaveCount(4);
+
+    // the arrow keys move along the rows, and the inspector follows
+    await device(page, 'worker').locator('.pick').focus();
+    await page.keyboard.press('ArrowUp');
+    await expect(device(page, 'nvidia-0').locator('.pick')).toBeFocused();
+    await expect(details(page).getByRole('heading', { name: 'Example GPU 16' })).toBeVisible();
+    const jobs = details(page).locator('.jobs li');
+    await expect(jobs).toHaveCount(10);
+    for (const t of await jobs.locator('.num').allInnerTexts()) expect(t).toMatch(/^(\d+ s|\d+ min \d\d s)$/);
+    await expect(details(page)).toContainText('Reserved for Rushes while a run is active');
+
+    // the reservation: the switch of the first run is under "More options", and it is saved at once
+    await details(page).getByText('More options').click();
+    const keep = details(page).getByRole('switch', { name: KEEP });
+    await expect(keep).toHaveAttribute('aria-checked', 'false');
+    await keep.click();
+    await expect(details(page).getByText('The GPU is reserved now for the open studio.')).toBeVisible();
+    await expect(keep).toBeFocused();
+    await expect(page.getByText('Saved. It applies to the next run.')).toBeVisible();
+    await details(page).getByRole('button', { name: 'Release the GPU' }).click();
+    await expect(page.getByText('Released. Nothing was stopped.')).toBeVisible();
+    await keep.click();
+    await expect(keep).toHaveAttribute('aria-checked', 'false');
+    await expect(keep).toBeVisible(); // "More options" stays open
+  });
+
+  test('every control is in the palette: "Use GPU…" from another screen, the switches, "Add worker"', async ({ page }) => {
+    await page.goto('');
+    await expect(page.locator('article[data-take]').first()).toBeVisible();
+    await run(page, 'use gpu', 'Use GPU…');
+    await expect(page).toHaveURL(/#\/hardware$/);
+    const gpu = page.getByRole('switch', { name: 'Use Example GPU 16 for Rushes' });
+    await expect(gpu).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(gpu).toHaveAttribute('aria-checked', 'false');
+    await expect(state(page, 'nvidia-0')).toHaveText('Off');
+    await run(page, 'use the gpu', 'Use the GPU for Rushes: turn on');
+    await expect(gpu).toHaveAttribute('aria-checked', 'true');
+    await run(page, 'use the worker', 'Use the worker for Rushes: turn off');
+    await expect(page.getByRole('switch', { name: 'Use Example GPU 24 for Rushes' })).toHaveAttribute('aria-checked', 'false');
+    await run(page, 'use the worker', 'Use the worker for Rushes: turn on');
+    await run(page, 'test the connection', 'Test the connection to the worker');
+    await expect(details(page).getByRole('status')).toHaveText('Answered in 12 ms. No footage was sent.');
+    await run(page, 'keep the gpu reserved', `${KEEP}: turn on`);
+    await expect(details(page).getByRole('heading', { name: 'Example GPU 24' })).toBeVisible();
+    await run(page, 'keep the gpu reserved', `${KEEP}: turn off`);
+
+    await page.goto('#/settings');
+    await run(page, 'add worker', 'Add worker…');
+    await expect(page).toHaveURL(/#\/hardware$/);
+    await expect(page.getByRole('dialog', { name: 'Add worker' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Add worker' })).toBeHidden();
+  });
+
+  test('Add worker is a 480 px dialog: the address, Test, Add', async ({ page }) => {
+    await hardware(page);
+    const open = page.getByRole('button', { name: 'Add worker' });
+    await open.click();
+    const dialog = page.getByRole('dialog', { name: 'Add worker' });
+    expect(await dialog.evaluate((e) => (e as HTMLElement).offsetWidth)).toBe(480);
+    const address = dialog.getByLabel('Address');
+    await expect(address).toBeFocused();
+    await expect(page.locator('.btn.primary:visible')).toHaveCount(1);
+    await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toBeDisabled();
+    // a letter typed here is the address, not a shortcut of the screen under the dialog
+    await address.pressSequentially('gn');
+    await expect(page).toHaveURL(/#\/hardware$/);
+    await address.fill('down.example:8477');
+    await dialog.getByRole('button', { name: 'Test', exact: true }).click();
+    await expect(dialog.getByRole('status')).toContainText('No answer from down.example');
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(dialog.getByRole('status')).toContainText('No answer from down.example');
+    await expect(dialog).toBeVisible();
+    await address.fill('second-box.example:8477');
+    await dialog.getByRole('button', { name: 'Test', exact: true }).click();
+    await expect(dialog.getByRole('status')).toHaveText('Example GPU 12, 12 GB. Answered in 12 ms. No footage was sent.');
+    await address.press('Enter');
+    await expect(dialog).toBeHidden();
+    await expect(device(page, 'worker')).toContainText('Example GPU 12');
+    await expect(page.getByText('Example GPU 12 was added. It applies to the next run.')).toBeVisible();
+    await expect(details(page).getByTestId('worker-url')).toHaveText('http://second-box.example:8477');
+
+    // back to the worker of the fixture; Escape closes the dialog and the focus goes back to its button
+    await open.click();
+    await dialog.getByLabel('Address').fill('http://gpu-box.example:8477');
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(device(page, 'worker')).toContainText('Example GPU 24');
+    await open.click();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(open).toBeFocused();
+  });
+
+  test('a serve that takes the address only at its start gets the setting to copy', async ({ page }) => {
+    await without(page, 'workers');
+    await hardware(page);
+    await page.getByRole('button', { name: 'Add worker' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add worker' });
+    await expect(dialog.locator('pre')).toHaveText('RUSHES_REMOTE_URL=http://computer:8477');
+    await dialog.getByLabel('Address').fill('gpu-box.example:8477');
+    await expect(dialog.locator('pre')).toHaveText('RUSHES_REMOTE_URL=http://gpu-box.example:8477');
+    await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await device(page, 'worker').getByRole('button', { name: /^Example GPU 24/ }).click();
+    await expect(details(page).getByTestId('worker-url')).toBeVisible();
+    await expect(details(page).getByRole('button', { name: 'Test connection' })).toHaveCount(0);
+  });
+
+  test('a 900 px window: no sideways scroll, and the inspector under the rows', async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 640 });
+    await hardware(page);
+    await device(page, 'nvidia-0').locator('.pick').click();
+    await expect(details(page)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.hardware, .pane')].every((e) => e.scrollWidth <= e.clientWidth))).toBe(true);
+    expect((await details(page).boundingBox())!.y).toBeGreaterThan((await devices(page).boundingBox())!.y + 200);
+  });
+});
+
+test.describe('settings', () => {
+  const parts = (page: Page) => page.getByRole('navigation', { name: 'Settings' });
+  const SECTIONS = ['General', 'Appearance', 'AI services', 'Models', 'Shortcuts', 'Advanced'];
+
+  test('the parts in a list on the left, the open part as 44 px rows in a form of at most 640 px', async ({ page }) => {
+    await page.goto('#/settings');
+    await expect(parts(page).getByRole('link')).toHaveText(SECTIONS);
+    await expect(parts(page).getByRole('link', { name: 'General' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('heading', { name: 'General', level: 2 })).toBeVisible();
+    const form = (await page.locator('.form').boundingBox())!;
+    expect(form.width).toBeLessThanOrEqual(640);
+    const rows = page.locator('.set-row');
+    await expect(rows).toHaveCount(4);
+    for (const box of await rows.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); const c = e.lastElementChild!.getBoundingClientRect(); return { h: r.height, left: e.firstElementChild!.getBoundingClientRect().x - r.x, right: r.right - c.right }; }))) {
+      expect(box).toEqual({ h: 44, left: 0, right: 0 }); // the label starts the row, the control ends it
+    }
+    // help is a 12 px muted line under the label
+    const help = await rows.first().locator('small').evaluate((e) => { const s = getComputedStyle(e); const probe = document.createElement('i'); probe.style.color = 'var(--c-muted)'; document.body.append(probe); const muted = getComputedStyle(probe).color; probe.remove(); return [s.fontSize, s.color === muted, e.getBoundingClientRect().y > e.previousElementSibling!.getBoundingClientRect().y]; });
+    expect(help).toEqual(['12px', true, true]);
+    await expect(page.locator('#app .btn.primary:visible')).toHaveCount(0);
+
+    // the arrow keys move along the parts
+    await parts(page).getByRole('link', { name: 'General' }).focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(page).toHaveURL(/#\/settings\/appearance$/);
+    await expect(parts(page).getByRole('link', { name: 'Appearance' })).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'Appearance', level: 2 })).toBeVisible();
+    await page.keyboard.press('End');
+    await expect(page).toHaveURL(/#\/settings\/advanced$/);
+    // the devices have their own screen
+    await page.goto('#/settings');
+    await page.getByRole('link', { name: 'Open Hardware' }).click();
+    await expect(page).toHaveURL(/#\/hardware$/);
+  });
+
+  test('every part fits a 900 x 640 window without a sideways scroll', async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 640 });
+    for (const id of ['', '/appearance', '/ai', '/models', '/shortcuts', '/advanced']) {
+      await page.goto(`#/settings${id}`);
+      await expect(page.locator('.form h2')).toBeVisible();
+      if (id === '/ai') await expect(page.locator('[data-service="local"]')).toBeVisible();
+      if (id === '/shortcuts') await expect(page.locator('[data-shortcut="review.keep"]')).toBeVisible();
+      const fits = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.settings, .pane, .parts')].every((e) => e.scrollWidth <= e.clientWidth));
+      expect(fits, `settings${id}`).toBe(true);
+    }
+  });
+
+  test('Appearance: the theme as three pictures side by side, then density, contrast and motion', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto('#/settings/appearance');
+    const themes = page.getByRole('radiogroup', { name: 'Theme' }).getByRole('radio');
+    await expect(themes).toHaveText(['System', 'Dark', 'Light']);
+    const boxes = await themes.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { y: Math.round(r.y), w: Math.round(r.width), mini: !!e.querySelector('.mini .half') }; }));
+    expect(new Set(boxes.map((b) => b.y)).size).toBe(1);
+    expect(new Set(boxes.map((b) => b.w)).size).toBe(1);
+    expect(boxes.every((b) => b.mini)).toBe(true);
+    // the pictures are in each theme's own colours, whatever the theme of the page
+    const surfaces = await page.locator('.mini .half').evaluateAll((els) => els.map((e) => getComputedStyle(e).backgroundColor));
+    expect(surfaces).toHaveLength(4);
+    expect(surfaces[0]).toBe(surfaces[2]);
+    expect(surfaces[1]).toBe(surfaces[3]);
+    expect(surfaces[0]).not.toBe(surfaces[1]);
+    await expect(page.getByRole('radiogroup', { name: 'Density' }).getByRole('radio')).toHaveText(['Compact', 'Comfortable']);
+    await expect(page.getByRole('switch', { name: 'Higher contrast' })).toHaveAttribute('aria-checked', 'false');
+    await expect(page.getByRole('switch', { name: 'Reduce motion' })).toHaveAttribute('aria-checked', 'false'); // follows the system
+
+    await themes.nth(2).click();
+    await page.getByRole('radiogroup', { name: 'Density' }).getByRole('radio', { name: 'Comfortable' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await page.goto('#/settings/advanced');
+    await page.getByRole('button', { name: 'Reset appearance' }).click();
+    expect(await page.evaluate(() => ['data-theme', 'data-density'].map((a) => document.documentElement.hasAttribute(a)))).toEqual([false, false]);
+    await expect(page.getByRole('button', { name: 'Reset appearance' })).toBeDisabled();
+  });
+
+  test('AI services: a row per service with what it is sent and a switch', async ({ page }) => {
+    await page.goto('#/settings/ai');
+    const row = (id: string) => page.locator(`[data-service="${id}"]`);
+    const sends = row('local').locator('.sends');
+    await expect(sends).toHaveText('Sends text only');
+    expect(await sends.evaluate((e) => [getComputedStyle(e).fontSize, !!e.querySelector('svg')])).toEqual(['12px', true]);
+    const local = page.getByRole('switch', { name: 'Use Local model server' });
+    await expect(local).toHaveAttribute('aria-checked', 'true');
+    // off is "No AI"
+    await local.click();
+    await expect(row('none')).toContainText('In use');
+    await expect(local).toHaveAttribute('aria-checked', 'false');
+    await local.click();
+    await expect(row('local')).toContainText('In use');
+    // a provider asks for its model first
+    const openai = page.getByRole('switch', { name: 'Use OpenAI API' });
+    await openai.click();
+    await expect(page.getByLabel('Model name')).toBeFocused();
+    await page.getByLabel('Model name').fill('demo-large');
+    await page.getByRole('button', { name: 'Use OpenAI API', exact: true }).click();
+    await expect(row('provider:openai')).toContainText('In use');
+    await expect(openai).toHaveAttribute('aria-checked', 'true');
+    await expect(local).toHaveAttribute('aria-checked', 'false');
+    // one that is not ready cannot be turned on: its row says what to do first
+    const missing = page.getByRole('switch', { name: 'Use Anthropic API' });
+    await expect(missing).toHaveAttribute('aria-disabled', 'true');
+    await missing.click({ force: true });
+    await expect(missing).toHaveAttribute('aria-checked', 'false');
+    await expect(row('provider:anthropic').getByRole('button', { name: 'Install: Anthropic API' })).toBeVisible();
+    await local.click();
+    await expect(row('local')).toContainText('In use');
+  });
+
+  test('Models: where they run, and the test of the choices', async ({ page }) => {
+    await page.goto('#/settings/models');
+    await expect(page.locator('.set-row').first()).toContainText('Example GPU 16 and Example GPU 24 (worker)');
+    await expect(page.locator('.set-row').nth(1)).toContainText('Local model server');
+    await page.getByRole('button', { name: 'Run the test' }).click();
+    await expect(page.locator('.check li')).toHaveCount(4);
+    await expect(page.locator('.check li').first()).toContainText('Model calculation');
+    await expect(page.getByText(/exporting a 10-minute 1080p video takes about/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Test again' })).toBeVisible();
+  });
+
+  test('Shortcuts: every screen\'s keys from the registry, a search, and a key changed from the keyboard', async ({ page }) => {
+    await page.goto('#/settings/shortcuts');
+    const row = (id: string) => page.locator(`[data-shortcut="${id}"]`);
+    // the Review screen is not open: its commands are listed all the same
+    await expect(row('review.keep').locator('kbd')).toHaveText(['A']);
+    await expect(row('palette.toggle').locator('kbd')).toHaveText(['Ctrl+K']);
+    await expect(row('review.frame')).toContainText('Fixed');
+    await expect(row('review.frame').getByRole('button')).toHaveCount(0);
+    const all = await page.locator('[data-shortcut]').count();
+    expect(all).toBeGreaterThan(40);
+    await page.getByRole('searchbox', { name: 'Search shortcuts' }).fill('keep dec');
+    await expect(page.locator('[data-shortcut]')).toHaveCount(1);
+    await page.getByRole('searchbox', { name: 'Search shortcuts' }).fill('ctrl+s');
+    await expect(row('review.save')).toBeVisible();
+    await page.getByRole('searchbox', { name: 'Search shortcuts' }).fill('');
+    await expect(page.locator('[data-shortcut]')).toHaveCount(all);
+
+    // change one with the keyboard only: Enter on Change, then the key
+    const change = page.getByRole('button', { name: 'Change the shortcut of Go to projects' });
+    await change.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: /^Press the new keys for Go to projects/ })).toBeFocused();
+    await page.keyboard.press('Escape'); // cancels, and closes nothing else
+    await expect(change).toBeFocused();
+    await expect(row('nav.projects').locator('kbd')).toHaveText(['G']);
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('h');
+    await expect(row('nav.projects').locator('kbd')).toHaveText(['H']);
+    await expect(change).toBeFocused();
+    await expect(page).toHaveURL(/#\/settings\/shortcuts$/); // the key was the answer, not a command
+    await page.keyboard.press('g');
+    await expect(page).toHaveURL(/#\/settings\/shortcuts$/);
+    await page.keyboard.press('h');
+    await expect(page).toHaveURL(/#\/$/);
+
+    // it is kept, and the shortcut sheet says the same
+    await page.goto('#/settings/shortcuts');
+    await page.reload();
+    await expect(row('nav.projects').locator('kbd')).toHaveText(['H']);
+    await page.keyboard.press('Shift+?');
+    await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' }).locator('[data-command="nav.projects"] kbd')).toHaveText(['H']);
+    await page.keyboard.press('Escape');
+
+    // a key another command has is asked about before it is taken
+    await page.getByRole('button', { name: 'Change the shortcut of Keyboard shortcuts' }).click();
+    await page.keyboard.press('h');
+    await expect(row('help.shortcuts').getByRole('alert')).toContainText('is “Go to projects”');
+    await row('help.shortcuts').getByRole('button', { name: 'Use it here' }).click();
+    await expect(row('help.shortcuts').locator('kbd')).toHaveText(['H']);
+    await expect(row('nav.projects')).toContainText('None');
+    await row('nav.projects').getByRole('button', { name: 'Reset the shortcut of Go to projects' }).click();
+    await expect(row('nav.projects').locator('kbd')).toHaveText(['G']);
+    await page.getByRole('button', { name: 'Reset all' }).click();
+    await expect(row('help.shortcuts').locator('kbd')).toHaveText(['?']);
+    expect(await page.evaluate(() => localStorage.getItem('rushes.keys'))).toBeNull();
+    await expect(page.getByRole('button', { name: 'Reset all' })).toBeDisabled();
+  });
+
+  test('a changed key works on its screen, and Advanced puts every key back', async ({ page }) => {
+    await page.goto('#/settings/shortcuts');
+    await page.getByRole('button', { name: 'Change the shortcut of Outputs: everything the run made' }).click();
+    await page.keyboard.press('9');
+    await expect(page.locator('[data-shortcut="view.outputs"] kbd')).toHaveText(['9']);
+    await page.goto('#/take/sample-take/talking-head/run');
+    await expect(page.getByTestId('project-name')).toBeVisible();
+    await page.keyboard.press('3');
+    await expect(page).toHaveURL(/\/run$/);
+    await page.keyboard.press('9');
+    await expect(page).toHaveURL(/\/outputs$/);
+    await page.goto('#/settings/advanced');
+    await expect(page.locator('.set-row').filter({ hasText: 'Shortcuts' })).toContainText('1 changed.');
+    await page.getByRole('button', { name: 'Reset shortcuts' }).click();
+    await expect(page.locator('.set-row').filter({ hasText: 'Shortcuts' })).toContainText('Every shortcut has its own keys.');
+    await expect(page.getByRole('link', { name: 'Run the setup again' })).toHaveAttribute('href', '#/setup');
+  });
+
+  test('a serve without the AI screen or the setup lists the parts it has', async ({ page }) => {
+    await without(page, 'ai_services', 'setup');
+    await page.goto('#/ai');
+    await expect(parts(page).getByRole('link')).toHaveText(['General', 'Appearance', 'Shortcuts', 'Advanced']);
+    await expect(page.getByRole('heading', { name: 'General', level: 2 })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Hardware' })).toHaveCount(0);
+  });
+});

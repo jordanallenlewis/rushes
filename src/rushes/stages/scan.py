@@ -16,11 +16,14 @@ Invariants:
 from __future__ import annotations
 
 import bisect
+import json
 import re
 import shutil
 import subprocess
 from collections.abc import Iterable
 from pathlib import Path
+
+import numpy as np
 
 from .. import disclosure, privacy
 from .. import redact as redact_mod
@@ -329,7 +332,41 @@ def _bad_manual_box(r) -> str | None:
         return "t1 must be after t0 (both >= 0)"
     if not (w > 0 and h > 0 and 0 <= x and 0 <= y and x + w <= 1 + 1e-9 and y + h <= 1 + 1e-9):
         return "the box (x, y, w, h) must lie inside the frame, w and h > 0"
+    if "patch" in r and not isinstance(r["patch"], bool):
+        return "patch must be true or false"
     return None
+
+
+def _patch(ctx: Ctx, r: dict, src: str, offset: float) -> dict:
+    """``{"patch": {file, src_t, reason}}`` for a manual box that asks to paint its region out from a clean frame
+    (#483, ``rushes.patch``), or ``{"patch_refused": why}`` when it cannot be done without a seam (the box is blurred)."""
+    from .. import patch as patch_mod  # noqa: PLC0415
+
+    box = {k: float(r[k]) for k in "xywh"}
+    size = redact_mod.frame_size(src)
+    w = min(480, size[0]) // 2 * 2
+    h = max(2, round(size[1] * w / max(1, size[0]) / 2) * 2)
+
+    def gray_at(t: float):  # noqa: ANN202
+        try:
+            raw = subprocess.run(
+                ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t + offset):.6f}", "-i", src, "-map", "0:v:0", "-frames:v", "1",
+                 "-vf", f"scale={w}:{h}:flags=area,format=gray", "-f", "rawvideo", "-"],
+                capture_output=True, check=True,
+            ).stdout  # fmt: skip
+        except (OSError, subprocess.CalledProcessError):
+            return None
+        return np.frombuffer(raw, np.uint8).reshape(h, w) if len(raw) == w * h else None
+
+    t0, t1 = float(r["t0"]), float(r["t1"])
+    got = patch_mod.find_clean(gray_at, box, t0, t1, 0.0, t1 + patch_mod.REACH_S)
+    if not got["ok"]:
+        log(f"scan: patch at {t0:.2f}-{t1:.2f} s refused ({got['reason']}); the box is blurred instead")
+        return {"patch_refused": got["reason"]}
+    dst = patch_mod.patch_file(ctx.work, src, got["src_t"], box, size)
+    if not dst.is_file():
+        patch_mod.extract(src, got["src_t"] + offset, box, size, dst)
+    return {"patch": {"file": str(dst), "src_t": got["src_t"], "reason": got["reason"]}}
 
 
 def build_redactions(ctx: Ctx, edl: dict, hits: list[dict], blur_hits: bool) -> list[dict]:
@@ -363,7 +400,9 @@ def build_redactions(ctx: Ctx, edl: dict, hits: list[dict], blur_hits: bool) -> 
                 fix=f"name one of: {', '.join(role for role, _, _ in roles)}",
                 detail="Choose a recording in this project for the area to hide.",
             )
-        add((r["t0"], r["t1"]), {k: float(r[k]) for k in "xywh"}, role, origin="edits")
+        src, off = next((f, o) for name, f, o in roles if name == role)
+        extra = _patch(ctx, r, src, off) if r.get("patch") else {}
+        add((r["t0"], r["t1"]), {k: float(r[k]) for k in "xywh"}, role, origin="edits", **extra)
     if blur_hits:
         for h in hits:
             if h.get("box") and h.get("span"):
@@ -381,9 +420,9 @@ def build_redactions(ctx: Ctx, edl: dict, hits: list[dict], blur_hits: bool) -> 
 def _merge(boxes: list[dict]) -> list[dict]:
     """One box per run of overlapping windows of the same box: denser OCR samples read the same text many times."""
     out: list[dict] = []
-    last: dict[tuple, dict] = {}
+    last: dict[str, dict] = {}
     for b in sorted(boxes, key=lambda b: (b["t0"], b["t1"])):
-        key = tuple(sorted((k, v) for k, v in b.items() if k not in ("t0", "t1")))
+        key = json.dumps({k: v for k, v in b.items() if k not in ("t0", "t1")}, sort_keys=True)  # a patch is a dict
         prev = last.get(key)
         if prev is not None and b["t0"] <= prev["t1"]:
             prev["t1"] = max(prev["t1"], b["t1"])
@@ -475,6 +514,7 @@ def transcript_hits(ctx: Ctx, sentences: list[dict]) -> dict[int, list[dict]]:
     writes=[
         "work/edl.json",
         "work/scan_frames/**",
+        "work/patches/**",  # the clean-frame stills of patch boxes (#483)
         "out/timeline.otio",
         "out/timeline.edl",
     ],  # scan drops kept sentences that show a secret: it rewrites the EDL

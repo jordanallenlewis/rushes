@@ -1,12 +1,13 @@
 import { defineConfig } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { tokens } from './vite-tokens.ts';
 
 // Relative base: the built UI is served by `rushes serve` at its root, and works from any host it is reached on.
 export default defineConfig({
   base: './',
   // Worktrees may share a read-only dependency tree; tests can point Vite's generated cache at a writable temp dir.
   cacheDir: process.env.VITE_CACHE_DIR ?? 'node_modules/.vite',
-  plugins: [svelte()],
+  plugins: [tokens(), svelte()],
   build: { outDir: 'dist', assetsInlineLimit: 0, sourcemap: false, target: 'es2022' },
   server: {
     host: '127.0.0.1',

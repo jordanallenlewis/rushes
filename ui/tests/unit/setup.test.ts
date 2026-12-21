@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { hashFor, parseHash } from '../../src/lib/app.svelte';
-import { choiceBody, currentChoice, duration, estimateText, hasGpu, holderText, programsText, workerState } from '../../src/lib/setup';
+import { SETUP_STEPS, choiceBody, currentChoice, duration, estimateText, gpuLine, hasGpu, holderText, programsText, workerState } from '../../src/lib/setup';
 import type { Hardware, HardwareWorker, SetupCheck } from '../../src/lib/types';
 
 const worker = (o: Partial<HardwareWorker> = {}): HardwareWorker => ({ address: 'http://gpu-box.example:8477', name: 'W', memory_gb: 24, state: 'ok', why: '', chosen: true, ...o });
@@ -34,6 +34,17 @@ describe('hardware choice', () => {
     const text = programsText(hardware({ programs: { known: true, big: [{ pid: 1, name: 'example-game', mib: 4300 }] } }));
     expect(text).toContain('example-game (4.2 GB)');
     expect(text).toContain('Rushes never closes another program');
+  });
+
+  it('says in one line what the GPU is doing now', () => {
+    expect(gpuLine(hardware())).toEqual({ text: 'Ready', tone: 'ready' });
+    expect(gpuLine(hardware({ programs: { known: true, big: [{ pid: 1, name: 'example-game', mib: 4300 }] } }))).toEqual({ text: 'In use by example-game (4.2 GB)', tone: 'busy' });
+    expect(gpuLine(hardware({ programs: { known: true, big: [{ pid: 1, name: 'a', mib: 2048 }, { pid: 2, name: 'b', mib: 4096 }] } })).text).toBe('In use by 2 other apps (6.0 GB)');
+    expect(gpuLine(hardware({ gpu: { available: false, chosen: true, missing: 'not found' } })).tone).toBe('warn');
+  });
+
+  it('has three steps: the check is offered from the AI step', () => {
+    expect(SETUP_STEPS.map((s) => s.label)).toEqual(['Hardware', 'AI', 'Footage']);
   });
 
   it('names who holds the GPU in plain words', () => {

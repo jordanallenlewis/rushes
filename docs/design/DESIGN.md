@@ -529,24 +529,39 @@ v0.1's `rushes.llm` stays the only path to a model. Additions:
 
 ### 8.10 Web UI look and components
 
-The studio (`rushes serve`, ADR 0019) is black and white. `ui/src/lib/tokens.ts` is the single source; a unit test
-checks every contrast pair (WCAG AA) and that every colour token is a neutral grey except the two status hues.
+The studio (`rushes serve`, ADR 0019) is monochrome: cool neutral greys, with the accent equal to the text colour, so
+the one primary action of a screen is an inverse fill. Colour is only for success, warning, danger and the playhead.
+`ui/src/lib/tokens.ts` is the single source (computed in OKLCH; the website, the desktop window and the marketing
+pictures use the same palette); unit tests check every contrast pair (WCAG AA, also with higher contrast on) and that
+components use token variables only. The theme is System, Dark or Light; System follows the OS while the page is open.
 
-| Token | Dark (default) | Light | Use |
+| Token | Dark | Light | Use |
 |---|---|---|---|
-| `bg` / `surface` / `raised` / `hover` | `#0a0a0a` / `#111111` / `#1a1a1a` / `#242424` | `#ffffff` / `#fafafa` / `#f2f2f2` / `#e8e8e8` | page, panels, controls, hover |
-| `line` | `#2a2a2a` | `#dcdcdc` | borders |
-| `text` / `muted` / `faint` | `#f5f5f5` / `#a3a3a3` / `#8c8c8c` | `#0a0a0a` / `#4d4d4d` / `#666666` | text by importance |
-| `accent` / `accentText` | `#fafafa` / `#0a0a0a` | `#0a0a0a` / `#fafafa` | primary actions, the current item |
-| `ok` | `#e5e5e5` | `#262626` | done (with an icon and a word, never colour alone) |
-| `warn` | `#d4b06a` | `#7a5a00` | needs attention (muted amber) |
-| `bad` | `#f2726f` | `#c0262d` | errors and destructive actions (restrained red) |
-| pipeline layers | grey ramp `#767676` to `#f5f5f5` | grey ramp `#262626` to `#757575` | stepper and timeline lanes, always labelled |
+| `bg` / `surface` / `raised` / `hover` | `#0b0c0f` / `#121315` / `#18191c` / `#202225` | `#f9fafb` / `#ffffff` / `#f4f5f7` / `#e8e9ee` | sidebar and window, panes, controls and popovers, hover and selection |
+| `line` / `lineStrong` | `#26282b` / `#67696c` | `#dedfe4` / `#85868a` | hairlines between panes, borders that carry meaning |
+| `text` / `muted` / `faint` | `#ecedef` / `#afb1b5` / `#919296` | `#151619` / `#515256` / `#626367` | text by importance |
+| `accent` / `accentText` | `#ecedef` / `#0b0c0f` | `#151619` / `#ffffff` | the primary action, the focus ring |
+| `success` | `#6dc88f` | `#1e7546` | done (with an icon and a word, never colour alone) |
+| `warning` | `#f0ba59` | `#955e00` | needs attention |
+| `danger` / `dangerFill` | `#f2716a` / `#b63132` | `#b63132` / `#b63132` | errors, the playhead, destructive buttons |
 
-Hierarchy comes from contrast, weight, size and spacing, never from hue. Focus is a 2 px ring in the text colour
-(white on dark, black on light). The video area stays black in both themes. Motion is 150 to 200 ms and off under
-`prefers-reduced-motion`. App chrome is not selectable text (no stray caret or selection when clicking around); paths,
-commands and transcripts stay selectable.
+Scales, also from `tokens.ts`: text 11, 12, 13 (body), 15, 18, 22 and 28 px; spacing 2 to 64 px in twelve steps; four
+control heights (24, 28, 32, and 44 for touch); radii 3, 5, 8 and 12 px; motion 120 ms (fast, exit), 180 ms (enter),
+240 ms (panels), all off under `prefers-reduced-motion` or the Reduce motion setting. A Playwright census
+(`ui/tests/e2e/census.facelift.spec.ts`) checks on every screen, in both themes, that sizes, radii, control heights
+and colours are the scale's and that a screen has one primary action.
+
+Hierarchy comes from contrast, weight, size and spacing, never from hue. Panes are separated by hairlines and one
+tonal step, not by cards. Focus is a 2 px ring in the text colour. The video area keeps its colours in both themes.
+App chrome is not selectable text (no stray caret or selection when clicking around); paths, commands and transcripts
+stay selectable.
+
+The window is an inverted L: a sidebar (232 px, or a 52 px rail) with Projects, Profiles, Hardware and Settings, and
+beside it a 44 px toolbar (where you are, the views of the place, its one primary action), the view, a 320 px
+inspector where the view has one, and a 28 px status bar. Every action is a command in one registry
+(`ui/src/lib/commands.svelte.ts`): the command palette, the shortcut sheet, the rebinding in Settings, the status
+bar's hints and a native menu bar all read from it. What differs between a browser tab and a desktop window is in
+`ui/src/lib/platform.ts` alone (`ui/README.md`, "Native shell").
 
 Generic controls come from maintained open-source libraries, not hand-rolled code: shadcn-svelte components (MIT,
 copied into `ui/src/lib/components/ui`) on bits-ui primitives (MIT: dialog, tabs, radio group, select, dropdown menu,

@@ -36,6 +36,29 @@
           },
           "h": {
             "type": "number"
+          },
+          "patch": {
+            "type": "object",
+            "description": "the box is painted from a clean frame instead of blurred (#483): file is the still of the region, src_t its source time",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "src_t": {
+                "type": "number"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "file",
+              "src_t"
+            ]
+          },
+          "patch_refused": {
+            "type": "string",
+            "description": "why a patch was asked for but not done; the box is blurred"
           }
         },
         "required": [

@@ -1,14 +1,38 @@
 import { describe, expect, it } from 'vitest';
-import { CONTRAST_PAIRS, THEMES, contrast, cssVars } from '../../src/lib/tokens';
+import { CONTRAST_PAIRS, CONTRASTS, MODES, THEMES, TYPE, contrast, cssVars, mix, oklch, palette, scale, tokensCss } from '../../src/lib/tokens';
+
+// The one Rushes palette (studio, desktop app, website, marketing). tokens.ts computes it; these are the published
+// values it must come out as, so a change to the generator that moves a colour fails here.
+const PUBLISHED = {
+  dark: { bg: '#0b0c0f', surface: '#121315', raised: '#18191c', hover: '#202225', line: '#26282b', lineStrong: '#67696c', faint: '#919296', muted: '#afb1b5', text: '#ecedef', success: '#6dc88f', warning: '#f0ba59', danger: '#f2716a' },
+  light: { bg: '#f9fafb', surface: '#ffffff', raised: '#f4f5f7', hover: '#e8e9ee', line: '#dedfe4', lineStrong: '#85868a', faint: '#626367', muted: '#515256', text: '#151619', success: '#1e7546', warning: '#955e00', danger: '#b63132' },
+} as const;
 
 describe('design tokens', () => {
-  for (const [name, p] of Object.entries(THEMES)) {
-    it(`${name}: every contrast pair meets WCAG AA`, () => {
-      const value = (key: (typeof CONTRAST_PAIRS)[number][0]) => key.startsWith('#') ? key : p[key as keyof typeof p];
-      const failures = CONTRAST_PAIRS.filter(([fg, bg, min]) => contrast(value(fg), p[bg]) < min).map(
-        ([fg, bg, min]) => `${fg} on ${bg}: ${contrast(value(fg), p[bg]).toFixed(2)} < ${min}`,
-      );
-      expect(failures).toEqual([]);
+  for (const mode of MODES) {
+    it(`${mode}: the generated palette is the published one`, () => {
+      expect(THEMES[mode]).toMatchObject(PUBLISHED[mode]);
+    });
+    for (const level of CONTRASTS) {
+      it(`${mode}, ${level} contrast: every contrast pair meets its WCAG minimum`, () => {
+        const p = palette(mode, level);
+        const value = (key: (typeof CONTRAST_PAIRS)[number][0]) => (key.startsWith('#') ? key : p[key as keyof typeof p]);
+        const failures = CONTRAST_PAIRS.filter(([fg, bg, min]) => contrast(value(fg), p[bg]) < min).map(
+          ([fg, bg, min]) => `${fg} on ${bg}: ${contrast(value(fg), p[bg]).toFixed(2)} < ${min}`,
+        );
+        expect(failures).toEqual([]);
+      });
+    }
+    it(`${mode}: the accent is the text colour and tints are derived, not picked`, () => {
+      const p = THEMES[mode];
+      expect(p.accent).toBe(p.text);
+      for (const tint of [p.successTint, p.warningTint, p.dangerTint]) expect(contrast(tint, p.surface)).toBeLessThan(1.35);
+    });
+    it(`${mode}: higher contrast moves the hairline towards the text and makes tertiary text secondary`, () => {
+      const [normal, more] = [palette(mode), palette(mode, 'more')];
+      expect(contrast(more.line, more.surface)).toBeGreaterThan(contrast(normal.line, normal.surface));
+      expect(more.faint).toBe(normal.muted);
+      expect({ ...more, line: '', faint: '' }).toEqual({ ...normal, line: '', faint: '' });
     });
   }
 
@@ -17,17 +41,55 @@ describe('design tokens', () => {
     expect(contrast('#123456', '#abcdef')).toBeCloseTo(contrast('#abcdef', '#123456'), 10);
   });
 
+  it('oklch converts to sRGB and clips to the gamut', () => {
+    expect(oklch(0, 0)).toBe('#000000');
+    expect(oklch(1, 0)).toBe('#ffffff');
+    expect(oklch(0.7, 0.4, 25)).toMatch(/^#ff[0-9a-f]{4}$/);
+  });
+
+  it('a mix with a neutral keeps the other colour’s hue', () => {
+    expect(mix([1, 0], [0.5, 0.11, 155], 0.14)[2]).toBeCloseTo(155, 6);
+    expect(mix([0.2, 0.1, 350], [0.2, 0.1, 10], 0.5)[2]).toBeCloseTo(0, 6); // the short way round
+  });
+
   it('themes share every variable name', () => {
-    const names = Object.values(THEMES).map((p) => Object.keys(cssVars(p)).sort().join());
+    const names = MODES.flatMap((m) => CONTRASTS.map((c) => Object.keys(cssVars(m, c)).sort().join()));
     expect(new Set(names).size).toBe(1);
   });
-  it('exports the complete type and spacing scales', () => {
-    const vars = cssVars(THEMES.studio);
-    expect(vars['--fs-xs']).toBe('12px');
-    expect(vars['--fs-3xl']).toBe('32px');
-    expect(vars['--lh-xs']).toBe('16px');
-    expect(vars['--lh-3xl']).toBe('40px');
-    expect(vars['--s-8']).toBe('8px');
-    expect(vars['--s-64']).toBe('64px');
+
+  it('has no blue "running" and no purple "info": colour only carries pass, unsure and fail', () => {
+    const names = Object.keys(cssVars('dark'));
+    expect(names.filter((n) => /running|info/.test(n))).toEqual([]);
+    expect(cssVars('dark')['--c-playhead']).toBe('var(--c-danger)');
+  });
+
+  it('exports the type ramp, one spacing scale, four heights and four radii', () => {
+    const vars = cssVars('dark');
+    expect(Object.values(TYPE).map((t) => `${t.size}/${t.line}`)).toEqual(['11/14', '12/16', '13/18', '15/20', '18/24', '22/28', '28/34']);
+    expect(vars['--fs-micro']).toBe('11px');
+    expect(vars['--fs-md']).toBe('13px');
+    expect(vars['--lh-3xl']).toBe('34px');
+    expect(scale.space).toEqual([2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48, 64]);
+    expect(vars['--s-1']).toBe('2px');
+    expect(vars['--s-12']).toBe('64px');
+    expect(Object.keys(vars).filter((n) => /^--s-/.test(n))).toHaveLength(12);
+    expect(Object.values(scale.height)).toEqual([24, 28, 32, 44]);
+    expect(Object.values(scale.radius)).toEqual([3, 5, 8, 12]);
+  });
+
+  it('an exit is never longer than the enter', () => {
+    const ms = (v: string) => Number(v.replace('ms', ''));
+    expect(ms(scale.motion.exit)).toBeLessThan(ms(scale.motion.base));
+    expect(scale.motion.base).toBe('180ms');
+  });
+
+  it('the stylesheet follows the system with no attribute, and each setting is one attribute', () => {
+    const css = tokensCss();
+    expect(css).toContain(`:root { color-scheme: dark;`);
+    expect(css).toContain(`@media (prefers-color-scheme: light) { :root:not([data-theme]) { color-scheme: light;`);
+    expect(css).toContain(`:root[data-theme='light'] { color-scheme: light;`);
+    expect(css).toContain(`:root[data-contrast='more'] { --c-line: ${palette('dark', 'more').line}; --c-faint: ${THEMES.dark.muted}; }`);
+    expect(css).toContain(`:root[data-density='comfortable'] { --fs-sm: 13px; --fs-md: 14px; --fs-lg: 16px; }`);
+    expect(css).toContain(`--c-bg: ${THEMES.light.bg};`);
   });
 });

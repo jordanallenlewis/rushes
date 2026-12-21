@@ -148,6 +148,7 @@ def test_screen_plan_rescores_held_crop_on_sparser_current_page(tmp_path, monkey
     frame = Image.new("RGB", (960, 540), "white")
     draw = ImageDraw.Draw(frame)
     draw.rectangle((80, 80, 400, 300), outline="black", width=3)
+    draw.rectangle((560, 330, 880, 500), outline="black", width=3)  # the second pick holds content too (#468)
     monkeypatch.setattr(moves_stage, "_decode_screen_frame", lambda *_args: frame.copy())
     monkeypatch.setattr(moves_stage, "ocr_boxes", lambda _frame: ([], "heuristic"))
     monkeypatch.setattr(
@@ -373,6 +374,45 @@ def test_jsave_writes_numpy_scalars_and_arrays(tmp_path, monkeypatch):
     monkeypatch.delenv("RUSHES_VALIDATE_ARTIFACTS", raising=False)  # a partial doc: the write path, not the schema
     write_artifact(tmp_path / "screen.json", "screen", {"max_zoom": np.float64(2.5), "source_size": np.array([1920, 1080])})
     assert json.loads((tmp_path / "screen.json").read_text())["source_size"] == [1920, 1080]
+
+
+def ruled_table(glyph_px: int, size=(1280, 720)) -> Image.Image:  # noqa: ANN001
+    """A spreadsheet-like screen: full-height column rules, a row rule under every line, and each cell's text set
+    against its rules (glyphs ``glyph_px`` tall)."""
+    w, h = size
+    im = Image.new("RGB", size, (242, 243, 245))
+    d = ImageDraw.Draw(im)
+    row, col = glyph_px * 3, 160
+    gw, gap = max(1, glyph_px // 2), max(1, glyph_px // 4)
+    for x in range(0, w, col):
+        d.rectangle((x, 0, x + 1, h - 1), fill=(40, 44, 52))
+    for y in range(0, h, row):
+        d.rectangle((0, y, w - 1, y + 1), fill=(40, 44, 52))
+        for x0 in range(0, w, col):
+            for i in range(6):  # a word set just under the row rule, as a label in a cell or a timecode in its box
+                x = x0 + 4 + i * (gw + gap)
+                d.rectangle((x, y + 3, x + gw - 1, y + 2 + glyph_px), fill=(30, 30, 36))
+    return im
+
+
+def test_screen_text_set_against_rules_is_measured_and_stable_under_reencode_noise():
+    """Text beside a long straight edge (a table rule, a column boundary, a timecode's box) joined that edge into one
+    component too big to be text, so only faint fragments were measured and their median, from a single frame of
+    about ten, crossed the readability gate whenever a re-encode moved the noise (the screen/camera smoke flipped on
+    a change to the camera cut-out alone). The rules are left out; the text inside is measured, readable text passes
+    on every noisy copy, and text below the gate still fails."""
+    rng = np.random.default_rng(7)
+
+    def noisy(im: Image.Image) -> Image.Image:
+        a = np.asarray(im, np.float32) + rng.normal(0.0, 1.5, (im.height, im.width, 1))
+        return Image.fromarray(np.clip(np.round(a), 0, 255).astype(np.uint8))
+
+    readable, tiny = ruled_table(12), ruled_table(4)  # 1.7% and 0.6% of 720 lines
+    for frame, ok in ((readable, True), (tiny, False)):
+        gates, info = frame_gates([frame], [[]])
+        assert info["methods"] == ["edge"] and gates["screen_readable"] is ok, info
+        for _ in range(5):
+            assert frame_gates([noisy(frame)], [[]])[0]["screen_readable"] is ok
 
 
 def test_screen_qa_gates_readability_and_os_chrome():

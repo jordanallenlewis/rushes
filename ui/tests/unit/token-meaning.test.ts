@@ -8,11 +8,11 @@ const statusClasses = {
   success: new Set(['ok', 'done', 'pass', 'success', 'signed']),
   danger: new Set(['bad', 'fail', 'failed', 'err', 'error', 'danger']),
   warning: new Set(['warn', 'warning', 'stale', 'unsure']),
-  running: new Set(['running', 'live', 'active']),
-  info: new Set(['needs', 'waiting']),
 } as const;
+// Running and "needs you" are neutral: there is no blue and no purple. Their selectors may use no status colour.
+const neutralClasses = new Set(['running', 'live', 'active', 'needs', 'waiting']);
 const statusNames = Object.keys(statusClasses) as (keyof typeof statusClasses)[];
-const retired = /--c-(?:ok|warn|bad|source|words|safety|picture|gate|derived)\b/g;
+const retired = /--c-(?:ok|warn|bad|source|words|safety|picture|gate|derived|running|info)(?:-tint)?\b/g;
 const dynamicLayer = /var\(\s*--c-\{[^}]+\}\s*\)/g;
 const colourLiteral = /#[\da-fA-F]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)/g;
 
@@ -83,11 +83,15 @@ export function tokenMeaningFindings(source: string, extension = '.svelte'): str
       if (/--c-danger-fill\b/.test(declarations) && !selector.includes('.confirm') && !selector.includes('.btn.danger')) {
         findings.push(`${selector}: danger fill outside a confirmation action`);
       }
-      if (!meanings.length) continue;
-
-      const used = [...declarations.matchAll(/--c-(running|success|warning|danger|info)(?:-tint)?\b/g)].map(
+      const used = [...declarations.matchAll(/--c-(success|warning|danger)(?:-tint)?\b/g)].map(
         (match) => match[1] as keyof typeof statusClasses,
       );
+      // `.x.running.failed` is a failure that happened while running: only a selector that is neutral alone is checked
+      if (!meanings.length && [...neutralClasses].some((word) => classes.has(word))) {
+        for (const token of used) findings.push(`${selector}: neutral state uses --c-${token}`);
+      }
+      if (!meanings.length) continue;
+
       for (const meaning of meanings) {
         for (const token of used) {
           if (token !== meaning) findings.push(`${selector}: ${meaning} selector uses --c-${token}`);
@@ -125,8 +129,10 @@ describe('semantic colour usage', () => {
       <div style="color:var(--c-{layer})"></div>
       <style>
         .done { color: var(--c-danger); background: #123456 }
-        .waiting { color: var(--c-accent) }
+        .signed { color: var(--c-accent) }
+        .running { color: var(--c-warning) }
         .thing { color: var(--c-ok) }
+        .old { color: var(--c-running); background: var(--c-info-tint) }
       </style>
     `);
     expect(findings).toEqual(expect.arrayContaining([
@@ -135,6 +141,9 @@ describe('semantic colour usage', () => {
       expect.stringContaining('hard-coded colour'),
       expect.stringContaining('success selector uses --c-danger'),
       expect.stringContaining('status selector uses accent'),
+      expect.stringContaining('neutral state uses --c-warning'),
+      expect.stringContaining('retired token --c-running'),
+      expect.stringContaining('retired token --c-info-tint'),
     ]));
   });
 });

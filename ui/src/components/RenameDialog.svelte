@@ -47,14 +47,14 @@
 </div>
 
 <style>
-  .backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: var(--s-16); background: color-mix(in srgb, var(--c-bg) 78%, transparent); }
-  .confirm { width: min(500px, 100%); padding: var(--s-24); box-shadow: var(--e-3); }
+  .backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: var(--s-6); background: color-mix(in srgb, var(--c-bg) 78%, transparent); }
+  .confirm { width: min(500px, 100%); padding: var(--s-8); box-shadow: var(--e-dialog); }
   h2 { font-size: var(--fs-xl); line-height: var(--lh-xl); }
-  .field { display: grid; gap: var(--s-4); margin-top: var(--s-16); }
-  input { min-height: 40px; padding: 0 var(--s-8); border: 1px solid var(--c-line); border-radius: var(--r-md); background: var(--c-bg); color: var(--c-text); font: inherit; }
+  .field { display: grid; gap: var(--s-2); margin-top: var(--s-6); }
+  input { min-height: 40px; padding: 0 var(--s-4); border: 1px solid var(--c-line); border-radius: var(--r-sm); background: var(--c-bg); color: var(--c-text); font: inherit; }
   input:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 1px; }
-  p { margin-top: var(--s-8); color: var(--c-muted); font-size: var(--fs-sm); }
+  p { margin-top: var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); }
   p.error { color: var(--c-danger); }
-  .actions { display: flex; justify-content: flex-end; gap: var(--s-8); margin-top: var(--s-24); }
+  .actions { display: flex; justify-content: flex-end; gap: var(--s-4); margin-top: var(--s-8); }
   .reset { margin-right: auto; }
 </style>

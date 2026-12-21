@@ -37,7 +37,8 @@ test('running and paused states keep one clear action', async ({ page }) => {
   const phases = page.getByRole('list', { name: 'Phases' }).getByRole('listitem');
   await expect.poll(() => phases.count()).toBeGreaterThan(0);
   expect(await phases.count()).toBeLessThanOrEqual(4);
-  await expect(page.locator('.status-strip')).toContainText(/left|estimating time|Less than 2 min/);
+  await expect(page.locator('.status-strip')).toContainText(/left|estimating…/);
+  await expect(page.locator('.status-strip .elapsed')).toHaveText(/^\d+:\d\d elapsed$/);
   await expect(page.locator('header').getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0);
   expect(await page.locator('.btn.primary:visible').count()).toBeLessThanOrEqual(1);
   // Live frames from the engine that say their captions are burned in never get the caption layer on top.

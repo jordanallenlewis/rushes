@@ -80,22 +80,17 @@ def test_the_studio_gets_no_access_to_the_app():
     assert files["boot"]["permissions"] == ["allow-boot-state", "allow-boot-action"]
 
 
-def _palette(name: str) -> dict:
-    tokens = (ROOT / "ui" / "src" / "lib" / "tokens.ts").read_text(encoding="utf-8")
-    return dict(
-        re.findall(r"(\w+): '(#[0-9a-f]{6})'", re.search(rf"const {name}: Palette = \{{(.*?)\}};", tokens, re.S).group(1))
-    )
-
-
 def test_the_start_page_has_the_studios_colours():
+    # ui/src/lib/tokens.ts computes the palette (OKLCH), so the values themselves are compared where it runs:
+    # ui/tests/unit/desktop-start-page.test.ts. Here: the page keeps every colour in its two blocks, and that check exists.
     css = (DESKTOP / "shell" / "boot.css").read_text(encoding="utf-8")
     dark, light = re.findall(r":root \{(.*?)\}", css, re.S)
-    for block, name in ((dark, "studio"), (light, "studioLight")):
-        used = dict(re.findall(r"--(\w+): (#[0-9a-f]{6});", block))
-        assert len(used) == 9
-        studio = _palette(name)
-        assert used == {k: studio[k] for k in used}
+    names = [dict(re.findall(r"--(\w+): (#[0-9a-f]{6});", block)).keys() for block in (dark, light)]
+    assert len(names[0]) == 9
+    assert names[0] == names[1]
     assert not re.search(r"#[0-9a-fA-F]{3,8}\b", css.split("* { box-sizing")[1]), "a colour outside the palette"
+    check = (ROOT / "ui" / "tests" / "unit" / "desktop-start-page.test.ts").read_text(encoding="utf-8")
+    assert "desktop/shell/boot.css" in check and "THEMES" in check
 
 
 def test_the_app_opens_the_files_the_engine_takes():

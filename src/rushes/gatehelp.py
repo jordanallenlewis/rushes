@@ -613,6 +613,16 @@ GATE_HELP: dict[str, GateHelp] = {
         "framing steps that get softened.",
         rerun_from="moves",
     ),
+    "moves_region_resolution": GateHelp(
+        "A region punch-in zooms in too far for the source.",
+        "moves.style",
+        'A region punch-in (moves.style = "energetic") leaves fewer than 720 source lines in its crop, or the moves '
+        "artifact does not say the source size, so the zoomed picture is soft; qa.json info.moves.coarse_region_punches "
+        "lists the moves.",
+        "Re-run from the moves stage: it caps the zoom so 720 source lines remain. Reject the move in review, use a "
+        'higher-resolution capture, or set moves.style = "subtle" (no region punch-ins).',
+        rerun_from="moves",
+    ),
     "screen_readable": GateHelp(
         "Text on the recorded screen is hard to read.",
         "screen.reframe",

@@ -40,9 +40,9 @@
 </div>
 
 <style>
-  .backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: var(--s-16); background: color-mix(in srgb, var(--c-bg) 78%, transparent); }
-  .confirm { width: min(460px, 100%); padding: var(--s-24); box-shadow: var(--e-3); }
+  .backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: var(--s-6); background: color-mix(in srgb, var(--c-bg) 78%, transparent); }
+  .confirm { width: min(460px, 100%); padding: var(--s-8); box-shadow: var(--e-dialog); }
   h2 { font-size: var(--fs-xl); line-height: var(--lh-xl); }
-  p { margin-top: var(--s-8); color: var(--c-muted); }
-  .actions { display: flex; justify-content: flex-end; gap: var(--s-8); margin-top: var(--s-24); }
+  p { margin-top: var(--s-4); color: var(--c-muted); }
+  .actions { display: flex; justify-content: flex-end; gap: var(--s-4); margin-top: var(--s-8); }
 </style>

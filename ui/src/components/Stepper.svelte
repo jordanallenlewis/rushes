@@ -27,14 +27,14 @@
   .stepper { padding: 14px 16px 10px; overflow-x: auto; }
   ol { display: flex; list-style: none; margin: 0; padding: 0; min-width: max-content; }
   .node { position: relative; flex: 1; min-width: 64px; display: flex; justify-content: center; }
-  .link { position: absolute; top: 10px; right: calc(50% + 14px); left: calc(-50% + 14px); height: 2px; border-radius: 1px; background: var(--c-line); }
+  .link { position: absolute; top: 10px; right: calc(50% + 14px); left: calc(-50% + 14px); height: 2px; border-radius: var(--r-xs); background: var(--c-line); }
   .link.filled { background: var(--c-success); }
-  button { display: flex; flex-direction: column; align-items: center; gap: 7px; background: none; border: none; cursor: pointer; padding: 0 2px 4px; border-radius: var(--r-sm); min-height: 44px; }
-  .dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; box-shadow: inset 0 0 0 2px var(--c-faint); color: var(--c-bg); transition-property: background-color, box-shadow; transition-duration: var(--m-base); transition-timing-function: var(--m-ease); }
+  button { display: flex; flex-direction: column; align-items: center; gap: 7px; background: none; border: none; padding: 0 2px 4px; border-radius: var(--r-sm); min-height: 44px; }
+  .dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; box-shadow: inset 0 0 0 2px var(--c-faint); color: var(--c-bg); transition-property: background-color, box-shadow; transition-duration: var(--m-base); transition-timing-function: var(--ease); }
   .done .dot { background: var(--c-success); box-shadow: none; }
   .failed .dot { background: var(--c-danger); box-shadow: none; }
-  .running .dot { box-shadow: inset 0 0 0 2px var(--c-running), 0 0 0 5px var(--c-running-tint); }
-  .running .dot::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--c-running); animation: pulse 1.4s ease-in-out infinite; }
+  .running .dot { box-shadow: inset 0 0 0 2px var(--c-text), 0 0 0 5px var(--c-hover); }
+  .running .dot::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--c-text); animation: pulse 1.4s ease-in-out infinite; }
   .nm { font-size: var(--fs-sm); color: var(--c-muted); white-space: nowrap; }
   .waiting .nm { color: var(--c-faint); }
   .running .nm { color: var(--c-text); font-weight: 600; }

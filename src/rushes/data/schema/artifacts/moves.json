@@ -83,6 +83,7 @@
               "punch-in",
               "ken-burns",
               "screen-reframe",
+              "region-punch-in",
               "cut-cover",
               "pull-out",
               "drift"
@@ -207,6 +208,12 @@
               "minimum": 0
             },
             "description": "A flow move that runs across cuts is written as one part per piece: [part, parts]."
+          },
+          "fill": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "A screen-reframe hold: the share of its view that holds content (non-flat pixels, #484); qa notices a long hold under 5%."
           }
         },
         "additionalProperties": true
@@ -251,6 +258,7 @@
               "dissolve",
               "screen-zoom",
               "screen-reframe",
+              "region-punch-in",
               "crossfade"
             ],
             "description": "The visible treatment that prevents this cut from being bare."
@@ -298,6 +306,10 @@
     "flow": {
       "type": "boolean",
       "description": "Flow moves on (moves.flow): slow continuous push-ins, pull-outs and drifts on face pieces."
+    },
+    "source_size": {
+      "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 0},
+      "description": "The main rush as decoded, [width, height]; written only with a region punch-in, whose qa gate moves_region_resolution checks the source lines left after its zoom (#412)."
     },
     "idle_s": {
       "type": "number",

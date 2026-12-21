@@ -1,0 +1,19 @@
+# gitleaks configuration: the default rules, plus narrow allowlists for known false positives.
+# Read by gitleaks-action in CI (secrets job) and by `gitleaks detect` in scripts/scrub_check.sh.
+# Keep every allowlist tied to one rule and to the exact shape of the false positive.
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+# The UI's shortcut catalogue and command registry name key bindings in a `keys:` field, e.g.
+# `keys: 'Shift+ArrowLeft / Shift+ArrowRight'`. The rule reads `keys` as an API key and the binding as its value.
+# Allowed only when the match is a `keys:` field whose value starts with modifier+key.
+description = "key-binding strings in keys: fields"
+regexTarget = "match"
+regexes = [
+  '''^keys\s*:\s*['"`]?(?:(?:Shift|Ctrl|Control|Alt|Option|Meta|Cmd|Mod)\+)+(?:Arrow(?:Left|Right|Up|Down)|Page(?:Up|Down)|Home|End|Enter|Escape|Tab|Space|Backspace|Delete|F[0-9]{1,2}|[A-Za-z0-9])(?:[\s'"`/]|$)''',
+]

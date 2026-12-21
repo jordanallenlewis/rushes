@@ -1,6 +1,13 @@
 <script lang="ts">
-  import type { Decision, DecisionKind, FeedbackState } from '../lib/reviewModel';
-  import { KIND_COLOR, outdated, tally } from '../lib/reviewModel';
+  // The decision list: the primary surface of Review. One 52 px row per decision; the row's state is a 2 px bar on
+  // its left. Keep and reject are keys on the selected row (A, R); the two buttons show on hover, focus and the
+  // selected row, and always on touch.
+  import { flip } from 'svelte/animate';
+  import type { Decided } from '../lib/agentModel';
+  import { reducedMotion } from '../lib/motion';
+  import { FILTERS, filterDecisions, isUnsure, rowState, type FilterId } from '../lib/reviewFilters';
+  import type { Decision, FeedbackState } from '../lib/reviewModel';
+  import { outdated, tally } from '../lib/reviewModel';
   import { fmtTime } from '../lib/runModel';
   import Icon from './Icon.svelte';
 
@@ -8,75 +15,88 @@
     list,
     current,
     fb,
-    kinds = $bindable(null),
+    filter = $bindable('all'),
+    agent = new Map(),
+    worth = new Set(),
     onseek,
     onvote,
   }: {
     list: Decision[];
+    /** Index in `list` of the decision under the playhead; -1 for none. */
     current: number;
     fb: FeedbackState;
-    kinds?: Set<DecisionKind> | null;
+    filter?: FilterId;
+    /** The agent's own account of a decision, by decision id (how sure it was). */
+    agent?: Map<string, Decided>;
+    /** Ids of the decisions the agent would have you look at. */
+    worth?: Set<string>;
     onseek: (d: Decision) => void;
     onvote: (d: Decision, a: 'approve' | 'reject') => void;
   } = $props();
 
-  const FILTERS: { label: string; kinds: DecisionKind[] | null }[] = [
-    { label: 'All', kinds: null },
-    { label: 'Cuts', kinds: ['cut', 'removed', 'trim'] },
-    { label: 'Captions', kinds: ['caption'] },
-    { label: 'Graphics', kinds: ['graphic', 'overlay', 'chapter', 'move'] },
-  ];
-  let fi = $state(0);
-  $effect(() => {
-    const k = FILTERS[fi].kinds;
-    kinds = k ? new Set(k) : null;
-  });
-  const visible = $derived(list.map((d, i) => ({ d, i })).filter(({ d }) => !kinds || kinds.has(d.kind)));
+  const visible = $derived(filterDecisions(list, filter, agent, worth));
   const counts = $derived(tally(fb, list));
+  const badge = $derived<Partial<Record<FilterId, number>>>({ worth: worth.size, unsure: list.filter((d) => isUnsure(agent.get(d.id))).length });
+  const currentId = $derived(current >= 0 ? list[current]?.id : undefined);
 
   let box = $state<HTMLOListElement | null>(null);
   $effect(() => {
-    const i = current;
-    if (i < 0 || !box) return;
-    const el = box.querySelector<HTMLElement>(`[data-i="${i}"]`);
+    const id = currentId;
+    if (!id || !box) return;
+    const el = box.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
     if (!el) return;
     const r = el.getBoundingClientRect();
     const b = box.getBoundingClientRect();
-    if (r.top < b.top || r.bottom > b.bottom) el.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    if (r.top < b.top || r.bottom > b.bottom) el.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
   });
+  function filterKey(e: KeyboardEvent) {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const at = FILTERS.findIndex((f) => f.id === filter);
+    filter = FILTERS[(at + (e.key === 'ArrowRight' ? 1 : -1) + FILTERS.length) % FILTERS.length].id;
+    const tabs = (e.currentTarget as HTMLElement).parentElement;
+    requestAnimationFrame(() => tabs?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
+  }
 </script>
 
-<section class="dl panel" aria-label="Decisions">
+<section class="dl" aria-label="Decisions">
   <header>
-    <h2>Decisions</h2>
-    <span class="muted num">{counts.approved} approved · {counts.rejected} rejected · {counts.open} open</span>
+    <h2 class="label">Decisions</h2>
+    <span class="tally num">{counts.approved} kept · {counts.rejected} rejected · {counts.open} open</span>
   </header>
-  <div class="filters" role="tablist">
-    {#each FILTERS as f, i (f.label)}
-      <button role="tab" aria-selected={fi === i} class:on={fi === i} onclick={() => (fi = i)}>{f.label}</button>
+  <div class="filters" role="tablist" aria-label="Which decisions to list">
+    {#each FILTERS as f (f.id)}
+      <button role="tab" aria-selected={filter === f.id} tabindex={filter === f.id ? 0 : -1} data-filter={f.id} onclick={() => (filter = f.id)} onkeydown={filterKey}>{f.label}{#if badge[f.id] != null}{' '}<span class="n num">{badge[f.id]}</span>{/if}</button>
     {/each}
   </div>
   {#if !list.length}
     <p class="empty">No decisions yet: run at least up to the cut.</p>
+  {:else if !visible.length}
+    <p class="empty">{filter === 'worth' ? 'Nothing stands out: the agent was sure of what it did here.' : filter === 'unsure' ? 'The agent was not unsure about any decision.' : 'No decisions of this kind.'}</p>
   {:else}
     <ol bind:this={box}>
-      {#each visible as { d, i } (d.id)}
+      {#each visible as d (d.id)}
         {@const v = fb.votes[d.id]}
-        <li class="dec" class:current={i === current} data-i={i} data-id={d.id} aria-current={i === current ? 'true' : undefined}>
-          <span class="bar" style="background:{KIND_COLOR[d.kind]}"></span>
-          <button class="body" onclick={() => onseek(d)}>
+        {@const state = rowState(fb, d)}
+        {@const a = agent.get(d.id)}
+        <li class="dec" class:current={d.id === currentId} data-id={d.id} data-state={state} aria-current={d.id === currentId ? 'true' : undefined} animate:flip={{ duration: reducedMotion() ? 0 : 200 }}>
+          <!-- Space plays (a key of the view): it must not also press the row -->
+          <button class="body" title={d.text} onclick={() => onseek(d)} onkeyup={(e) => { if (e.key === ' ') e.preventDefault(); }}>
             <span class="top">
-              <b>{d.label}</b>
+              <span class="kind">{d.label}</span>
               <span class="tc mono num">{fmtTime(d.t0)}</span>
-              {#if d.stale}<span class="badge stale" title="Its stage ran on an older cut; re-run it">stale</span>{/if}
-              {#if outdated(fb, d)}<span class="badge old" title="You voted on an earlier version of this decision">changed since your vote</span>{/if}
+              {#if isUnsure(a)}<span class="unsure" title="The agent was unsure of this one ({Math.round((a?.confidence ?? 0) * 100)}%)"><Icon name="warn" size={12} /><span class="sr-only">unsure</span></span>{/if}
+              {#if d.stale}<span class="tag stale" title="Its stage ran on an older cut; re-run it">stale</span>{/if}
+              {#if outdated(fb, d)}<span class="tag" title="You voted on an earlier version of this decision">changed since your vote</span>{/if}
+              {#if state !== 'open'}<span class="sr-only">{state}</span>{/if}
             </span>
             <span class="text">{d.text}</span>
           </button>
           <span class="acts">
-            {#if !d.votable}<span class="ro" title="Shown for context: feedback cannot approve or reject a word trim">info</span>{:else}
-            <button class="yn" class:yes={v?.action === 'approve'} aria-pressed={v?.action === 'approve'} aria-label="Approve {d.label}" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} /></button>
-            <button class="yn" class:no={v?.action === 'reject'} aria-pressed={v?.action === 'reject'} aria-label="Reject {d.label}" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} /></button>
+            {#if !d.votable}<span class="ro" title="Shown for context: feedback cannot keep or reject a word trim">info</span>{:else}
+              <button class="yn" class:yes={v?.action === 'approve'} aria-pressed={v?.action === 'approve'} aria-label="Keep {d.label}" title="Keep (A)" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} /></button>
+              <button class="yn" class:no={v?.action === 'reject'} aria-pressed={v?.action === 'reject'} aria-label="Reject {d.label}" title="Reject (R)" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} /></button>
             {/if}
           </span>
         </li>
@@ -86,36 +106,51 @@
 </section>
 
 <style>
-  .dl { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-  header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 14px 16px 8px; }
-  h2 { font-size: var(--fs-lg); }
-  .muted { color: var(--c-muted); font-size: var(--fs-sm); }
-  .filters { display: flex; gap: 4px; padding: 0 12px 8px; border-bottom: 1px solid var(--c-line); }
-  .filters button { border: none; background: none; color: var(--c-muted); padding: 5px 10px; border-radius: var(--r-pill); cursor: pointer; font-size: var(--fs-sm); transition-property: background-color, color; transition-duration: var(--m-fast); }
-  .filters button.on { background: var(--c-raised); color: var(--c-text); }
-  ol { list-style: none; margin: 0; padding: 6px 8px 10px; overflow: auto; flex: 1; }
-  .dec { display: grid; grid-template-columns: 3px 1fr auto; gap: 10px; align-items: center; padding: 8px 8px; border-radius: var(--r-md); transition: background-color var(--m-fast) var(--m-ease); }
+  .dl { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--c-surface); }
+  header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); height: var(--h-md); padding: var(--s-2) var(--s-5) 0; }
+  .tally { color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
+  .filters { flex: none; display: flex; flex-wrap: wrap; padding: var(--s-2) var(--s-2) var(--s-4); border-bottom: 1px solid var(--c-line); }
+  .filters button { display: inline-flex; align-items: center; gap: var(--s-1); height: var(--h-xs); padding: 0 var(--s-3); border: 0; border-radius: var(--r-xs); background: transparent; color: var(--c-muted); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; transition: background-color var(--m-fast) var(--ease), color var(--m-fast) var(--ease); }
+  .filters button:hover { color: var(--c-text); }
+  .filters button[aria-selected='true'] { background: var(--c-hover); color: var(--c-text); }
+  .n { color: var(--c-faint); }
+  ol { flex: 1; min-height: 0; margin: 0; padding: var(--s-2) 0; overflow: auto; list-style: none; }
+  .dec { position: relative; display: flex; align-items: stretch; height: 52px; transition: background-color var(--m-fast) var(--ease); }
+  /* the state bar: open, kept, rejected */
+  .dec::before { content: ''; position: absolute; top: var(--s-3); bottom: var(--s-3); left: var(--s-3); width: 2px; background: var(--c-line); }
+  .dec[data-state='kept']::before { background: var(--c-text); }
+  .dec[data-state='rejected']::before { background: var(--c-faint); }
   .dec:hover { background: var(--c-raised); }
-  .dec.current { background: var(--c-accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-accent) 45%, transparent); }
-  .bar { align-self: stretch; border-radius: 2px; }
-  .body { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; background: none; border: none; padding: 0; cursor: pointer; }
-  .top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .top b { font-weight: 600; }
-  .tc { color: var(--c-faint); font-size: var(--fs-xs); }
-  .text { color: var(--c-muted); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .current .text { color: var(--c-text); white-space: normal; text-wrap: pretty; }
-  .badge { font-size: var(--fs-xs); font-weight: 600; padding: 1px 7px; border-radius: var(--r-pill); }
-  .stale { color: var(--c-warning); background: var(--c-warning-tint); }
-  .old { color: var(--c-muted); background: var(--c-raised); }
-  .acts { display: flex; gap: 6px; }
+  .dec.current { background: var(--c-hover); }
+  .body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: var(--s-1); padding: 0 var(--s-5) 0 var(--s-6); border: 0; background: none; color: inherit; text-align: left; }
+  .body:focus-visible { outline-offset: -2px; }
+  .top { display: flex; align-items: center; gap: var(--s-3); min-width: 0; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); white-space: nowrap; }
+  .kind { overflow: hidden; text-overflow: ellipsis; }
+  .tc { color: var(--c-muted); }
+  .unsure { display: inline-grid; color: var(--c-warning); }
+  .tag { padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-micro); font-weight: 600; }
+  .tag.stale { background: var(--c-warning-tint); color: var(--c-warning); }
+  .text { overflow: hidden; color: var(--c-text); font-size: var(--fs-md); font-weight: 450; line-height: var(--lh-md); text-overflow: ellipsis; white-space: nowrap; }
+  .dec[data-state='rejected'] .text { color: var(--c-faint); text-decoration: line-through; }
+  /* keep and reject: on the row you point at, the row you are on, and a row that has an answer */
+  .acts { position: absolute; top: 0; right: var(--s-4); bottom: 0; display: flex; align-items: center; gap: var(--s-2); padding-left: var(--s-6); opacity: 0; background: linear-gradient(to right, transparent, var(--c-raised) var(--s-6)); transition: opacity var(--m-fast) var(--ease); }
+  .dec.current .acts { background: linear-gradient(to right, transparent, var(--c-hover) var(--s-6)); }
+  .dec:hover .acts, .dec:focus-within .acts, .dec.current .acts { opacity: 1; }
+  .yn { display: grid; place-items: center; width: var(--h-xs); height: var(--h-xs); padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--c-muted); transition: background-color var(--m-fast) var(--ease), color var(--m-fast) var(--ease); }
+  .yn:hover { background: color-mix(in oklch, var(--c-text) 12%, transparent); color: var(--c-text); }
+  .yn.yes { color: var(--c-text); background: color-mix(in oklch, var(--c-text) 12%, transparent); }
+  .yn.no { color: var(--c-danger); background: var(--c-danger-tint); }
+  .ro { padding: 0 var(--s-3); color: var(--c-faint); font-size: var(--fs-sm); }
+  .empty { padding: var(--s-6) var(--s-5); color: var(--c-muted); }
   @media (pointer: coarse) {
-    .acts { gap: 8px; }
-    .yn { width: 44px; height: 44px; }
+    header { height: auto; padding-top: var(--s-4); }
+    .filters { gap: var(--s-4); padding-right: var(--s-4); padding-left: var(--s-4); }
+    .filters button { height: var(--h-touch); min-width: var(--h-touch); }
+    .dec { height: auto; gap: var(--s-4); padding: var(--s-2) var(--s-4); }
+    .dec::before { left: var(--s-2); }
+    .body { min-height: var(--h-touch); padding-right: 0; padding-left: var(--s-4); }
+    .acts { position: static; opacity: 1; gap: var(--s-4); padding-left: 0; background: none; }
+    .dec.current .acts { background: none; }
+    .yn { width: var(--h-touch); height: var(--h-touch); }
   }
-  .yn { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; border: 1px solid var(--c-line); background: var(--c-surface); color: var(--c-muted); cursor: pointer; transition-property: background-color, color, transform; transition-duration: var(--m-fast); }
-  .ro { font-size: var(--fs-xs); color: var(--c-faint); padding: 0 6px; }
-  .yn:active { transform: scale(0.94); }
-  .yn.yes { background: var(--c-success-tint); border-color: transparent; color: var(--c-success); }
-  .yn.no { background: var(--c-danger-tint); border-color: transparent; color: var(--c-danger); }
-  .empty { padding: 16px; color: var(--c-muted); }
 </style>

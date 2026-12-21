@@ -129,3 +129,92 @@ export async function loadOutputs(c: Client, take: string, profile: string, f: F
   const found = (await Promise.all(PROBE_MEDIA.map(probe))).filter((x): x is OutputFile => !!x);
   return { files: found, running: false, listed: false, text: false };
 }
+
+// ---- the outputs screen: one row per thing the run made, the selected one previewed beside the list
+
+export type ItemKind = 'video' | 'thumbnails' | 'captions' | 'words' | 'image' | 'file';
+export type ItemGroup = 'Video' | 'Package' | 'Files';
+export interface OutputItem {
+  id: string;
+  kind: ItemKind;
+  label: string;
+  group: ItemGroup;
+  /** The files behind the row; the draft has none of its own in out/. */
+  files: OutputFile[];
+  /** A picture for the row (a path in the run folder), when there is one. */
+  thumb: string | null;
+}
+const FILE_LABEL: Record<string, string> = { 'out/contact.jpg': 'Contact sheet', 'out/qa.json': 'Check results' };
+export const fileName = (path: string): string => path.replace(/^out\//, '');
+
+/** The rows of the outputs list, in order: the videos, what goes with the upload, then every other file. */
+export function outputItems(files: OutputFile[], draft = false): OutputItem[] {
+  const g = grouped(files);
+  const first = g.thumbnails?.[0]?.path ?? null;
+  const items: OutputItem[] = [];
+  const master = g.video?.find((f) => f.path === 'out/master.mp4');
+  if (master) items.push({ id: master.path, kind: 'video', label: 'Master', group: 'Video', files: [master], thumb: first });
+  if (draft) items.push({ id: 'draft', kind: 'video', label: 'Draft', group: 'Video', files: [], thumb: null });
+  (g.shorts ?? []).forEach((f, i) => items.push({ id: f.path, kind: 'video', label: `Short ${i + 1}`, group: 'Video', files: [f], thumb: null }));
+  if (g.thumbnails?.length) items.push({ id: 'thumbnails', kind: 'thumbnails', label: 'Thumbnails', group: 'Package', files: g.thumbnails, thumb: first });
+  if (g.captions?.length) items.push({ id: 'captions', kind: 'captions', label: 'Captions', group: 'Package', files: g.captions, thumb: null });
+  if (g.words?.length) items.push({ id: 'words', kind: 'words', label: GROUP_TITLE.words, group: 'Package', files: g.words, thumb: null });
+  const rest = [...(g.checks ?? []), ...(g.edit ?? []), ...(g.video ?? []).filter((f) => f !== master), ...(g.other ?? [])];
+  for (const f of rest) items.push({ id: f.path, kind: f.kind === 'image' ? 'image' : 'file', label: FILE_LABEL[f.path] ?? fileName(f.path), group: 'Files', files: [f], thumb: f.kind === 'image' ? f.path : null });
+  return items;
+}
+
+/** The right-hand end of a row: the size of one file, or how many there are. */
+export function itemSize(item: OutputItem): string {
+  if (item.kind === 'thumbnails') return `${item.files.length} ${item.files.length === 1 ? 'picture' : 'pictures'}`;
+  if (item.kind === 'captions') return item.files.map((f) => (/\.(\w+)$/.exec(f.path)?.[1] ?? '').toUpperCase()).join(', ');
+  if (item.kind === 'words') return `${item.files.length} ${item.files.length === 1 ? 'file' : 'files'}`;
+  return bytes(item.files[0]?.size);
+}
+
+/** A thumbnail's check result as one line. */
+export function gateLine(info: { pass?: boolean; fails?: string[] } | undefined): { text: string; bad: boolean } | null {
+  if (!info) return null;
+  if (info.pass === false) return { text: `Fails ${(info.fails ?? []).join(', ') || 'a check'}`, bad: true };
+  return { text: 'Passes checks', bad: false };
+}
+
+/** One line of the Quick Export menu. No `files` and not `soon`: nothing in this run fits it. */
+export interface ExportChoice { id: string; label: string; detail: string; files: OutputFile[]; soon: boolean }
+/**
+ * What "Export…" offers for a row. The master gets the presets: the ones a file of this run already satisfies save
+ * it, the ones that need a new encode are marked as coming. Everything else saves its files.
+ */
+export function exportChoices(item: OutputItem, all: OutputFile[]): ExportChoice[] {
+  if (item.id === 'out/master.mp4') {
+    const shorts = grouped(all).shorts ?? [];
+    return [
+      { id: 'youtube', label: 'YouTube', detail: `The master as it is, ${bytes(item.files[0]?.size)}`, files: item.files, soon: false },
+      { id: 'vertical', label: 'Shorts / vertical', detail: shorts.length ? `${shorts.length} ${shorts.length === 1 ? 'clip' : 'clips'}` : 'No Shorts in this run', files: shorts, soon: false },
+      { id: 'prores', label: 'ProRes master', detail: 'Needs a new encode', files: [], soon: true },
+      { id: 'small', label: 'H.264 small', detail: 'Needs a new encode', files: [], soon: true },
+    ];
+  }
+  return item.files.map((f) => ({ id: f.path, label: /^out\/short_/.test(f.path) ? 'Shorts / vertical' : `Save ${fileName(f.path)}`, detail: bytes(f.size), files: [f], soon: false }));
+}
+
+/** Where a file is on disk, when the run's folder is known: the separator follows the folder's own. */
+export function diskPath(outdir: string | null | undefined, path: string): string {
+  if (!outdir) return path;
+  const sep = outdir.includes('\\') && !outdir.includes('/') ? '\\' : '/';
+  return `${outdir.replace(/[\\/]+$/, '')}${sep}${path.split('/').join(sep)}`;
+}
+
+/** The cues of an SRT file as lines with their start time. */
+export function srtCues(text: string, max = 400): { at: string; text: string }[] {
+  return text
+    .split(/\r?\n\s*\r?\n/)
+    .map((block) => {
+      const lines = block.trim().split(/\r?\n/);
+      const when = lines.findIndex((l) => l.includes('-->'));
+      if (when < 0) return null;
+      return { at: lines[when].split('-->')[0].trim().replace(/[,.]\d+$/, ''), text: lines.slice(when + 1).join(' ').trim() };
+    })
+    .filter((c): c is { at: string; text: string } => !!c && !!c.text)
+    .slice(0, max);
+}

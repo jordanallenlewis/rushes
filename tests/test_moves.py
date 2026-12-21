@@ -25,9 +25,11 @@ def make_pieces(durs: list[float], gaps: list[float] | None = None) -> list[dict
     return out
 
 
-def face_track(pieces: list[dict], box=(0.42, 0.2, 0.16, 0.28)) -> list[dict]:
+def face_track(pieces: list[dict], box=(0.42, 0.2, 0.16, 0.28), rate: int = 2) -> list[dict]:
+    """A still face, ``rate`` samples per second (analyze.fps; a join is measured only from samples within 0.25 s of
+    it, so the tests of the joins use the profile default of 5)."""
     end = pieces[-1]["src1"] + 1 if pieces else 1
-    return [{"t": i / 2, "box": list(box), "frontal": True} for i in range(int(end * 2) + 1)]
+    return [{"t": i / rate, "box": list(box), "frontal": True} for i in range(int(end * rate) + 1)]
 
 
 def words_for(pieces: list[dict], first: dict[int, str] | None = None) -> list[dict]:
