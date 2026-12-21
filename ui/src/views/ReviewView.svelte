@@ -725,8 +725,10 @@
               {/if}
               {#each activeBoxes as b (b.id)}
                 {@const bx = live[b.id] ?? b.box}
-                <div class="box" class:edit={arrange} class:held={drag?.id === b.id} class:moved={s.changes.some((c) => c.id === b.id)} style="left:{bx.x * 100}%;top:{bx.y * 100}%;width:{bx.w * 100}%;height:{bx.h * 100}%">
-                  <span>{b.label}{#if arrange && b.ar}{' · '}{placeLabel(placeOf(b) ?? '')}{/if}</span>
+                {@const gone = s.fb.votes[b.id]?.action === 'reject'}
+                <!-- #456: the master shows a rejected item until the re-render lands: its box says it is rejected -->
+                <div class="box" class:edit={arrange} class:held={drag?.id === b.id} class:moved={s.changes.some((c) => c.id === b.id)} class:rejected={gone} data-box={b.id} data-state={gone ? 'rejected' : undefined} title={gone ? `${b.label}: rejected, gone after the re-run` : undefined} style="left:{bx.x * 100}%;top:{bx.y * 100}%;width:{bx.w * 100}%;height:{bx.h * 100}%">
+                  <span>{b.label}{#if gone}{' · rejected'}{/if}{#if arrange && b.ar}{' · '}{placeLabel(placeOf(b) ?? '')}{/if}</span>
                   {#if arrange && b.ar}
                     <button class="move" aria-label="Place {b.label}: {placeLabel(placeOf(b) ?? '')}; drag, or arrow keys" onpointerdown={(e) => boxDown(e, b, 'move')} onkeydown={(e) => boxKey(e, b)}></button>
                     {#if b.ar.kind === 'camera'}
@@ -817,6 +819,9 @@
   .box { position: absolute; border: 1.5px dashed transparent; border-radius: var(--r-sm); pointer-events: none; transition: border-color var(--m-fast) var(--ease); }
   .stage:hover .box, .stage.arranging .box { border-color: var(--edge); }
   .box span { position: absolute; top: 4px; left: 4px; max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-sm); background: var(--c-media-scrim); color: var(--c-on-media); padding: 1px 6px; border-radius: var(--r-xs); font-weight: 600; pointer-events: none; white-space: nowrap; }
+  /* a rejected item, until the re-render takes it out: struck through and dimmed, its label always shown */
+  .box.rejected, .stage:hover .box.rejected { border: 1.5px solid var(--c-on-media); background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c-media-scrim) 70%, transparent) 0 6px, transparent 6px 12px); }
+  .stage .box.rejected span { opacity: 1; text-decoration: line-through; }
   .box.edit { pointer-events: auto; background: color-mix(in srgb, var(--c-on-media) 10%, transparent); }
   .box .move { position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 100%; height: max(100%, 44px); min-width: 44px; min-height: 44px; background: none; border: none; cursor: grab; touch-action: none; }
   .box.held .move { cursor: grabbing; }

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { applyButton, detailX, direct, seekOverview } from './util';
+import { applyButton, detailX, direct, resetFeedback, seekOverview } from './util';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
@@ -26,6 +26,25 @@ test('keep, reject, undo and note at the playhead, then save', async ({ page }) 
   await expect(page.getByText('Trim the breath here')).toBeVisible();
   await page.getByRole('button', { name: /^Save feedback/ }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Feedback saved' })).toBeVisible();
+});
+
+// #456: the master keeps showing a rejected item until the re-render lands, so its box on the picture says so.
+test('a rejected graphic is marked on the picture until the re-render, and undo clears the mark', async ({ page }) => {
+  const LT = 'graphic:lower-third:4a7c19e2b0';
+  const row = page.getByRole('region', { name: 'Decisions', exact: true }).locator(`li.dec[data-id="${LT}"]`);
+  await row.locator('button.body').click(); // seeks into the lower third
+  const box = page.locator(`.stage .box[data-box="${LT}"]`);
+  await expect(box).toBeVisible();
+  await expect(box).not.toHaveAttribute('data-state', 'rejected');
+  await row.getByRole('button', { name: /^Reject/ }).click();
+  await expect(box).toHaveAttribute('data-state', 'rejected');
+  await expect(box).toContainText('rejected');
+  await page.mouse.move(0, 0); // shown without pointing at the picture (other boxes' labels show on hover only)
+  await expect(box.locator('span').first()).toHaveCSS('opacity', '1');
+  await page.keyboard.press('Control+z');
+  await expect(box).not.toHaveAttribute('data-state', 'rejected');
+  await expect(box).not.toContainText('rejected');
+  await resetFeedback(page);
 });
 
 test('clicking a decision seeks the player and marks it current', async ({ page }) => {
