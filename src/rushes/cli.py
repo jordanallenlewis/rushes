@@ -193,7 +193,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             turn = None
             log(f"history: not recorded ({e})")
         if turn is not None:
-            summary["turn"] = turn
+            summary["turn"] = history.public(turn)
         text = f"OK: {ctx.outdir}"
         if util is not None:
             from .utilization import summary as utilization_summary  # noqa: PLC0415
@@ -391,12 +391,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     from .util import log  # noqa: PLC0415
 
     try:
-        # what the newest turns made (#42), newest last; each output's stamp ([size, mtime_ns]) is the record's own change
-        # check, not a result, and its long digit runs read as personal data to the agent gate, so it stays internal
-        st["turns"] = [
-            t | {"outputs": [{k: v for k, v in c.items() if k != "stamp"} for c in t.get("outputs", [])]}
-            for t in history.load(outdir)["turns"][-20:]
-        ]
+        st["turns"] = [history.public(t) for t in history.load(outdir)["turns"][-20:]]  # newest turns (#42), newest last
         st["versions"] = history.versions(outdir)  # every kept version, oldest first (#43)
     except RushesError as e:  # a broken history.json hides the cards, never the status
         st["turns"], st["versions"] = [], []

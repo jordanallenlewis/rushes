@@ -108,7 +108,7 @@ def outputs(run: Path) -> list[dict]:
 
 
 def _events(run: Path) -> tuple[str | None, list[str]]:
-    """The run id of ``work/events.ndjson`` and the stages that ran in it (done, not a cache hit), in order."""
+    """The run id of ``work/events.ndjson`` and the stages that ran in it (done, not a cache hit), in pipeline order."""
     run_id, ran = None, []
     try:
         lines = (Path(run) / "work" / "events.ndjson").read_text().splitlines()
@@ -123,7 +123,11 @@ def _events(run: Path) -> tuple[str | None, list[str]]:
             run_id, ran = ev.get("run"), []
         elif ev.get("type") == "done" and ev.get("cache") == "miss" and ev.get("stage"):
             ran.append(ev["stage"])
-    return run_id, ran
+    # pipeline order, not finish order: stages run concurrently (ADR 0020), and the summary names the first one re-run
+    from .pipeline import STAGE_NAMES  # noqa: PLC0415
+
+    rank = {k: i for i, k in enumerate(STAGE_NAMES)}
+    return run_id, sorted(dict.fromkeys(ran), key=lambda k: rank.get(k, len(rank)))
 
 
 def _counted(n: int, one: str, many: str) -> str:
@@ -205,6 +209,13 @@ def record(run: Path, take: Path | None = None) -> dict | None:
     return turn
 
 
+def public(turn: dict) -> dict:
+    """A turn as shown outside the record (run result, ``rushes status``, compare): each output's ``stamp``
+    ([size, mtime_ns]) is the record's own change check, not a result, and its long digit runs read as personal data
+    to the agent gate, which would withhold the whole result."""
+    return turn | {"outputs": [{k: v for k, v in c.items() if k != "stamp"} for c in turn.get("outputs") or []]}
+
+
 def _same(a: list[dict], b: list[dict]) -> bool:
     return [(c["path"], c["stamp"]) for c in a] == [(c["path"], c["stamp"]) for c in b]
 
@@ -243,7 +254,7 @@ def versions(run: Path) -> list[dict]:
     for t in load(run)["turns"]:
         if t.get("version") and (Path(run) / t["version"]).is_dir():
             row = {k: t.get(k) for k in ("n", "version", "at", "run", "summary", "decisions", "reverted_to")}
-            rows.append(row | {"outputs": [{k: c[k] for k in c if k != "stamp"} for c in t["outputs"]]})
+            rows.append(row | {"outputs": public(t)["outputs"]})
     return rows
 
 
@@ -269,7 +280,7 @@ def compare(run: Path, a: int, b: int) -> dict:
 
     ea, eb = edits(ta), edits(tb)
     changed = sorted(k for k in set(ea) | set(eb) if k != "schema" and ea.get(k) != eb.get(k))
-    side = lambda t: {k: t.get(k) for k in ("n", "version", "at", "run", "summary")} | {"outputs": t["outputs"]}  # noqa: E731
+    side = lambda t: {k: t.get(k) for k in ("n", "version", "at", "run", "summary")} | {"outputs": public(t)["outputs"]}  # noqa: E731
     return {"a": side(ta), "b": side(tb), "edits_changed": changed}
 
 
@@ -320,4 +331,4 @@ def revert(run: Path, take: Path, n: int) -> dict:
             f"Went back to version {n}. Restored its edits and its {_counted(len(turn['outputs']), 'output', 'outputs')}."
         )
         write_artifact(run / FILE, "history", {"turns": [*turns, turn]})
-    return {"turn": turn, "restored": target["version"], "edits_before": str(before) if before.is_file() else None}
+    return {"turn": public(turn), "restored": target["version"], "edits_before": str(before) if before.is_file() else None}

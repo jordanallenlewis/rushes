@@ -148,3 +148,18 @@ def test_rushes_run_records_the_turn_it_made(tmp_path, capsys, monkeypatch):
     assert rc == 0 and env["data"]["turn"]["run"] == "run-9" and env["data"]["turn"]["n"] == 1
     rc, env = _cli(capsys, "run", str(take))  # the same outputs: no second turn
     assert rc == 0 and "turn" not in env["data"] and len(history.load(run)["turns"]) == 1
+
+
+def test_stages_are_in_pipeline_order_not_finish_order(tmp_path):
+    """Stages run concurrently, so they finish in any order; a turn lists them (and its summary names the first) in
+    pipeline order, the same for every run of the same edit."""
+    from rushes.pipeline import STAGE_NAMES
+
+    run = tmp_path / "run"
+    _outputs(run)
+    late, early = STAGE_NAMES[-1], STAGE_NAMES[1]
+    _run_events(run, "run-1", late, early, late)  # finish order: last stage first, and a repeat
+    turn = history.record(run)
+    assert turn["stages"] == [early, late]
+    assert f"Re-ran from {early}." in history.summary(turn | {"decisions": []}, first=False)
+    assert all("stamp" not in c for c in history.public(turn)["outputs"]) and all(c["stamp"] for c in turn["outputs"])
