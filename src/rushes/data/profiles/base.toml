@@ -296,6 +296,11 @@ screen_max_tilt_deg = 8.0
 style = "dissolve"
 min_match = 0.45
 match_frames = 12
+# the house default per join kind: { style = "none" | "dissolve", duration_s }; {} = the older key
+broll_in = {}
+broll_out = {}
+layout = {}
+bumper = {}
 
 [layout]
 enabled = false

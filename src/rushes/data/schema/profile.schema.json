@@ -2215,6 +2215,82 @@
      "description": "material: frames a matched seam takes (6-30; at most a third of the span, and a data visual keeps its read time).",
      "minimum": 6,
      "maximum": 30
+    },
+    "broll_in": {
+     "type": "object",
+     "description": "House default into a B-roll insert: { style, duration_s }; style none (a hard cut) or dissolve; duration_s the dissolve's length. Empty, or a field left out, falls back to broll.transition_s (an insert's own transition_s still wins).",
+     "additionalProperties": false,
+     "properties": {
+      "style": {
+       "type": "string",
+       "enum": [
+        "none",
+        "dissolve"
+       ]
+      },
+      "duration_s": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 2
+      }
+     }
+    },
+    "broll_out": {
+     "type": "object",
+     "description": "House default out of a B-roll insert: { style, duration_s }; style none (a hard cut) or dissolve; duration_s the dissolve's length. Empty, or a field left out, falls back to broll.transition_s (an insert's own transition_s still wins).",
+     "additionalProperties": false,
+     "properties": {
+      "style": {
+       "type": "string",
+       "enum": [
+        "none",
+        "dissolve"
+       ]
+      },
+      "duration_s": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 2
+      }
+     }
+    },
+    "layout": {
+     "type": "object",
+     "description": "House default at the presenter's full-frame appearances (layout.transition): { style, duration_s }; style none (a hard cut) or dissolve; duration_s the dissolve's length. Empty, or a field left out, falls back to layout.transition_s.",
+     "additionalProperties": false,
+     "properties": {
+      "style": {
+       "type": "string",
+       "enum": [
+        "none",
+        "dissolve"
+       ]
+      },
+      "duration_s": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 2
+      }
+     }
+    },
+    "bumper": {
+     "type": "object",
+     "description": "House default at the intro and outro sting edges: { style, duration_s }; style none (a hard cut) or dissolve; duration_s the dissolve's length. Empty, or a field left out, falls back to render.bumper_transition_s.",
+     "additionalProperties": false,
+     "properties": {
+      "style": {
+       "type": "string",
+       "enum": [
+        "none",
+        "dissolve"
+       ]
+      },
+      "duration_s": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1
+      }
+     }
     }
    }
   },

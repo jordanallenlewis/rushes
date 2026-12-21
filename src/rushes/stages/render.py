@@ -18,6 +18,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .. import exposure_match, mezzanine
+from .. import join_style as J
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
@@ -457,7 +458,7 @@ def window_path(
         intro_frames = pad_n
         parts.insert(0, (hold, pad_n))
         audio_segments.insert(0, (None, pad_n))
-    transition_s = 0.0 if selected else max(0.0, float(ctx.p("render.bumper_transition_s", 0.3)))
+    transition_s = 0.0 if selected else J.join_s(ctx.p, "bumper")  # transitions.bumper, else the render key
     insert_edges: list[dict] = []
     if transition_s > 0 and inserts:
         serial = 0
@@ -605,7 +606,7 @@ def in_source_order(pieces: list[dict]) -> bool:
             "captions.mode",
             "brand_values.font_dir",
         ),
-        *("cache.range_max_gb", *MEZZANINE_KEYS),
+        *("cache.range_max_gb", *MEZZANINE_KEYS, "transitions.bumper"),
     ],
     inputs=_inputs,
     outputs=["out/master.mp4"],
