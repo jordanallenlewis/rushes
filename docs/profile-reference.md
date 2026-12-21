@@ -519,6 +519,13 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `intro` | string |  | Path to an intro clip joined before the edit (empty = none). |
 | `outro` | string |  | Path to an outro clip joined after the edit (empty = none). |
 | `bumper_transition_s` | number | 0..1 | Picture dissolve and presenter-tail overlap at intro/outro sting edges (s); 0 explicitly asks for hard cuts. |
+| `watermark` | boolean |  | Lay a brand mark (watermark / corner bug) over the delivered video, after the captions, never over the intro or outro sting. |
+| `watermark_image` | string |  | The mark: a PNG (its own transparency kept) or another still image; empty = the brand file's logo. |
+| `watermark_corner` | string | `top-left`, `top-right`, `bottom-left`, `bottom-right` | Corner of the mark. |
+| `watermark_size` | number | 0.02..0.5 | Width of the mark as a share of the frame's short side (the same mark on portrait and landscape). |
+| `watermark_opacity` | number | 0.05..1 | Opacity of the mark (1 = as the image is). |
+| `watermark_start` | number | 0.. | Second of the delivered video the mark appears at. |
+| `watermark_end` | number | 0.. | Second of the delivered video the mark goes at; 0 = to the end. |
 | `export_timeline` | boolean |  | Also write an editable timeline (OpenTimelineIO .otio when installed, else an EDL) next to the master. |
 | `mezzanine` | string | `ffv1`, `prores` | Codec of the per-piece mezzanine and the composite window parts: ffv1 (lossless, in Matroska) or prores (ProRes 422 HQ, near-lossless, adds one generation). The delivery encode is the only lossy one with ffv1. |
 | `keep_mezzanine` | boolean |  | Keep work/mezz/ and work/render/ (mezzanine pieces, window parts, joined picture) after the master passes QA; false deletes them to bound disk use (the range cache still serves heavy stages on a re-run). |

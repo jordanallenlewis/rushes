@@ -2870,6 +2870,46 @@
      "minimum": 0,
      "maximum": 1
     },
+    "watermark": {
+     "type": "boolean",
+     "description": "Lay a brand mark (watermark / corner bug) over the delivered video, after the captions, never over the intro or outro sting."
+    },
+    "watermark_image": {
+     "type": "string",
+     "description": "The mark: a PNG (its own transparency kept) or another still image; empty = the brand file's logo."
+    },
+    "watermark_corner": {
+     "type": "string",
+     "description": "Corner of the mark.",
+     "enum": [
+      "top-left",
+      "top-right",
+      "bottom-left",
+      "bottom-right"
+     ]
+    },
+    "watermark_size": {
+     "type": "number",
+     "description": "Width of the mark as a share of the frame's short side (the same mark on portrait and landscape).",
+     "minimum": 0.02,
+     "maximum": 0.5
+    },
+    "watermark_opacity": {
+     "type": "number",
+     "description": "Opacity of the mark (1 = as the image is).",
+     "minimum": 0.05,
+     "maximum": 1
+    },
+    "watermark_start": {
+     "type": "number",
+     "description": "Second of the delivered video the mark appears at.",
+     "minimum": 0
+    },
+    "watermark_end": {
+     "type": "number",
+     "description": "Second of the delivered video the mark goes at; 0 = to the end.",
+     "minimum": 0
+    },
     "export_timeline": {
      "type": "boolean",
      "description": "Also write an editable timeline (OpenTimelineIO .otio when installed, else an EDL) next to the master."

@@ -1805,6 +1805,26 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Picture dissolve and presenter-tail overlap at intro/outro sting edges (s); 0 explicitly asks for hard cuts.",
             {"minimum": 0, "maximum": 1},
         ),
+        "watermark": (
+            B,
+            "Lay a brand mark (watermark / corner bug) over the delivered video, after the captions, never over the "
+            "intro or outro sting.",
+            {},
+        ),
+        "watermark_image": (
+            S,
+            "The mark: a PNG (its own transparency kept) or another still image; empty = the brand file's logo.",
+            {},
+        ),
+        "watermark_corner": (S, "Corner of the mark.", {"enum": ["top-left", "top-right", "bottom-left", "bottom-right"]}),
+        "watermark_size": (
+            F,
+            "Width of the mark as a share of the frame's short side (the same mark on portrait and landscape).",
+            {"minimum": 0.02, "maximum": 0.5},
+        ),
+        "watermark_opacity": (F, "Opacity of the mark (1 = as the image is).", {"minimum": 0.05, "maximum": 1}),
+        "watermark_start": (F, "Second of the delivered video the mark appears at.", {"minimum": 0}),
+        "watermark_end": (F, "Second of the delivered video the mark goes at; 0 = to the end.", {"minimum": 0}),
         "export_timeline": (
             B,
             "Also write an editable timeline (OpenTimelineIO .otio when installed, else an EDL) next to the master.",

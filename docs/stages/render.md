@@ -83,6 +83,12 @@ Alternatives:
 | `render.intro` | `""` | Intro clip; joined before the edit unless `intro.place = "after_hook"`. |
 | `render.outro` | `""` | Outro clip joined after the edit. |
 | `render.bumper_transition_s` | `0.3` | In-place picture dissolve and presenter-tail overlap at sting edges; `0` requests hard cuts. |
+| `render.watermark` | `false` | Lay a brand mark (watermark / corner bug) over the delivered video (below). |
+| `render.watermark_image` | `""` | The mark's image (a PNG keeps its transparency); empty = the brand file's `logo`. |
+| `render.watermark_corner` | `"top-right"` | `top-left`, `top-right`, `bottom-left` or `bottom-right`. |
+| `render.watermark_size` | `0.1` | The mark's width as a share of the frame's short side. |
+| `render.watermark_opacity` | `0.8` | Opacity of the mark. |
+| `render.watermark_start` / `render.watermark_end` | `0.0` | Seconds of the delivered video the mark shows between; end `0` = to the end. |
 | `render.export_timeline` | `true` | Read by `cut`, which writes the timeline. |
 | `render.mezzanine` | `"ffv1"` | Mezzanine and window-part codec: `ffv1` (lossless) or `prores` (ProRes 422 HQ, one more near-lossless generation). |
 | `render.keep_mezzanine` | `false` | Keep `work/mezz/` and `work/render/` after the master passes QA. With `false`, window parts go after every render and the mezzanine at the end of a run whose own QA passed and that succeeded (once a reframed Short is done with it); a later render links the pieces back from the range cache (the writer does not run again unless its inputs changed), so only the window render is repeated. |
@@ -101,6 +107,12 @@ It is applied when the run starts, so every stage, the QA `resolution` gate and 
 fixed size sets `render.upscale = true`.
 
 Intro and outro clips are conformed to the master size, frame rate and colour as lossless parts and go through the same single delivery encode.
+
+**Watermark.** With `render.watermark = true` the mark (`render.watermark_image`, else the brand logo) is laid over
+the picture in that same delivery encode (fast path: the single-pass graph), after the captions and before the
+fade-up and fade-down, so it fades with the picture and adds no pass. It sits `3.5 %` of the short side in from its
+corner, never over an intro or outro sting (a sting carries its own branding). Turned on with no image, or a missing
+one, the render fails with the fix. Shorts do not carry it.
 
 Set `intro.place = "after_hook"` to open on speech. The audio stage makes the EDL's sting span part of the mix timeline and replaces that span—not the whole mix—with the conformed intro audio before finishing, so music starts once under the hook and ambience, captions and later cues keep their final output times. Render inserts the conformed intro picture into the same span and muxes the already-finished mix.
 
