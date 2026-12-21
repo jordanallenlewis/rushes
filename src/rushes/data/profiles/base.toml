@@ -482,6 +482,7 @@ height = 720
 presenter_source = "auto"
 subject_still = []
 provider_plate = true
+broll_plates = true            # the edit's own B-roll as background plates (face-led design)
 max_candidates = 120
 work_height = 0                # lines; 0 = no limit. 1080: candidates scored at 1080 lines, the picks re-read at full size
 skin_finish = 0.18
@@ -513,6 +514,11 @@ number = ""                 # a corner badge, e.g. a step number
 provider = "auto"
 send_frames = false
 timeout_s = 300.0
+
+[thumbnails.judge]           # pairwise judge: rules always, a local-first model's verdict as validated advice
+provider = "auto"
+send_frames = false
+timeout_s = 120.0
 
 [thumbnails.score]
 ocr = "auto"

@@ -32,8 +32,21 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    past a narrow gap (teeth showing) count as a grin only with a strong lip-corner lift and the jaw up (`real_smile`), so
    a mid-word open mouth with a hint of a smile is rejected like any open mouth. When no pick shows a smile, every card's
    `notices` says the take offered no engaged expression.
+   The portrait order is a weighted sum of named terms (`pick.RANK_TERMS`: lens contact, open eyes, a real smile, a
+   relaxed mouth, focus, and penalties for a mouth open mid-word, pursed lips, a turned head, a hand over the face).
+   `rushes.thumbs.rank_fit` fits those weights from labelled frames (a `rushes.picker-features/1` cache's good frame
+   over its bad ones, plus synthetic pairs), a deterministic pairwise logistic fit pulled towards the hand weights
+   that keeps every term's sign, and `tests/test_thumbs_rank_fit.py` regression-tests that both orders get every
+   labelled preference right. The live picker still uses the hand weights until a larger labelled set shows the
+   fitted ones rank better.
 2. Each selected frame goes through the configured matte engine once. The persistent cache stores its refined
-   head-and-shoulders alpha and foreground, so creative or compositor work never repeats the matte.
+   head-and-shoulders alpha and foreground, so creative or compositor work never repeats the matte. Hair gets an
+   edge-aware pass on a narrow band only (`matte_head.refine_hair`): the model's soft ramp plus 12 px at 1080 lines,
+   above the eye line. There each pixel's colour is unmixed between the local hair colour (from the model's sure
+   foreground) and the local background colour (from its sure background), so thin strands keep their partial cover
+   instead of a smeared ramp. Where the two colours are too alike (an RGB distance under 0.10) or no sure sample is
+   near, the model matte stays. Face, neck, shoulders and clear background are unchanged, and no pixel colour is
+   edited.
 3. Code prepares frames from the edit's own B-roll, privacy-checked main-source screen crops, and an always-available
    deterministic procedural plate. It rejects real plates that fail the dark-edge/wedge gate. Ranked 16:10 screen crops
    are selected before OCR, preferring a tighter region (fewer, larger elements) unless it holds clearly less structure;
@@ -45,7 +58,12 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    `rushes.thumb-creative/2`; one call proposes six to ten grounded headline/claim/direction options plus a safe generic
    plate topic. Code discards invalid fragments, non-verbatim numerals, topic labels, and conservative word salads, then
    deterministically selects a concrete, unused fact. A number never sits alone on a small support line; it stays on
-   the line with its noun. The model does not choose plates or panels.
+   the line with its noun. A grounded headline must also be complete (`headline_fragment`): never a bare date or
+   number (`1880 TO 2023`, `20TH CENTURY`), never ending on a preposition or auxiliary (`12 SAMPLES FROM`, `2023 WAS`),
+   and a dated headline needs both a subject and a claim (`1980S WE WENT` is a stub). A reply whose options are all
+   fragments goes back to the writer once with the reasons, before the plain fallback. Concept words obey the same
+   check, and when a mixed staged set needs another headline from the transcript, it takes the first phrase that
+   passes every option check rather than a raw chunk. The model does not choose plates or panels.
    Local text models are tried before configured hosted tiers. Frames are included only when
    `thumbnails.creative.send_frames = true`; the CLI tier is always text-only.
 5. With generation and `thumbnails.provider_plate` enabled, the stage generates one plate per distinct validated topic.
@@ -60,8 +78,24 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
 7. The stage saves `work/thumbs/brief_N.json` beside its candidate work and records creative attempts, compositor
    metrics, independent gates and human-readable review reasons in `out/thumbnails.json`.
 
-When no creative model answers, the result is deliberately plain: the video's title and selected real frame over the
-procedural plate. It is written successfully and flagged `needs_a_look`. Missing face, landmark, matte, panel, provider,
+**Headline order.** Both styles take the same deterministic order (`band.fallback_headlines`): the edit's own stat
+card (its number and line from `work/graphics.json`), then its title card, then the video title. With the creative
+tier, a grounded option whose words all come from a stat card ranks first among unused options; the stat-card text
+also goes to the tier as on-screen grounding. When no creative model answers, candidate `N` takes entry `N` of that
+order (wrapping), set in reading order, so a take with a stat card gets its first headline from it and a take
+without one falls back to its title card or title.
+
+**Source frames.** Candidate frames are grabbed from the ingest rush (`work/ingest.json` `main`, or the camera rush)
+at its own resolution: a 3840x2160 rush gives 3840x2160 subject frames to the matte and compositor; a draft proxy is
+never read. `thumbnails.work_height` lowers only the picker's scoring resolution.
+
+**B-roll plates.** `thumbnails.broll_plates = true` (default) offers the strongest frame of up to three B-roll
+inserts as background plates; when no generated plate is used, a usable B-roll plate is chosen before screen crops
+and the procedural plate, rotating by candidate. `false` leaves B-roll out of the face-led design. The deprecated
+`thumbnails.broll_backgrounds` stays ignored with a warning.
+
+When no creative model answers, the result is deliberately plain: the first headline of that order and the selected
+real frame over a real or procedural plate. It is written successfully and flagged `needs_a_look`. Missing face, landmark, matte, panel, provider,
 or optional OCR support also degrades without aborting the stage; the item explains the fallback.
 
 ## Staged scenes
@@ -192,6 +226,52 @@ calibrated on the reference set in `docs/assets/thumbs-target/` (three hand-buil
 for the CC0 sample take); a test fails when a deliberately weak candidate scores as high as any reference, and
 `python scripts/thumb_rank.py out/thumbnails.json` places a run's candidates among the references.
 
+### Appeal score and distinct concepts
+
+The feed-size `total` also counts an **expression** term when the candidate shows the presenter's measured face
+(`score.metrics.expression`, `rushes.thumbs.score.expression_value`): 60 % the picker's smile score, 40 % open eyes,
+less 0.3 for a mouth open mid-word, counting fully at 0.9. It is a term in the score, not a gate; a scene, a faceless
+take or the reference renders leave it out.
+
+Each card's `concept_key` records its source frame time, plate or panel (a staged card's scene prompt), headline and
+layout side. Gate `distinct_concept`: every candidate differs from each earlier one in at least two of the four
+(reordered words count as the same headline). A candidate that does not fails the gate and needs a look, naming the
+candidate it is too close to.
+
+Every run records each candidate's `total`, `rank`, measurements (expression included), gate verdict and whether the
+judge chose it in `work/thumbs/decisions.json` under id `thumbnails:scores`.
+
+Not yet done (#304): weight calibration on the reference set plus a public study set, a test that the references
+outrank the stage's own outputs on the same takes, concept families as a generation rule, the 40-60 % face-scale
+limits, typography presets and fonts, capture help, and text behind the subject.
+
+### Pairwise judge
+
+After ranking, the candidates meet two at a time (`rushes.thumbs.judge`, `rushes.thumb-judge/1`) on the reference
+bar's four criteria: `expression` (smile and open eyes from the picker's landmark scores), `light` (the rendered
+picture's contrast and level, less any clipped skin), `type` (glyph height, contrast and OCR read-back at 168 px) and
+`focal` (saliency on the designed elements and the face's share of the frame). Each is 0 to 1. A criterion goes to the
+candidate ahead by more than 0.05, and the pair to the one with more criteria; a tie on criteria goes to the higher
+feed-size total and is flagged as too close to call. King of the hill: the current best meets the next candidate, so
+`n` candidates need `n - 1` comparisons.
+
+With `thumbnails.judge.provider = "auto"`, each pair is also put to the model tiers (a detected local server first,
+then a configured hosted one) as text: the two headlines, whether each passes its gates, and the measurements. The
+reply must match a strict schema (`winner`, one verdict per criterion, a short `reason`). Code refuses a verdict for a
+candidate that fails its gates over one that passes; a refused or missing reply leaves the rules' verdict. No picture
+goes to any model unless `thumbnails.judge.send_frames = true`, and then the disclosure check still applies.
+
+`out/thumbnails.json` `judge` records every pair (the rules' verdict and measurements, any model verdict, the
+attempts), the `method` that decided, the `best` index and `flags`. Each item's `judged_best` marks the choice. When
+the judged best fails its gates or a pair was too close, the flags are added to its `needs_a_look_reasons`.
+
+**Judge bar (#305).** `python scripts/thumb_study_bar.py STUDY/cards.json out/thumbnails.json ...` measures how
+often a run's judged best beats a private study set of strong thumbnails with the same layout (`judge.study_bar`,
+rules verdicts). The study set is measured locally in the stage's own item shape and is never committed. The script
+prints the win rate, writes it with `--record`, and exits 1 under the 40 % bar. Not yet done for #305: relighting, 12
+to 20 candidates across four concept families with the top three kept, the measured and recorded rate on both public
+benchmark takes, and hero objects.
+
 The compositor's hard gates are clipped skin, clipped text, horizontal or vertical source-frame edges, and bottom contact. Any hard-gate failure, creative fallback, missing
 face/matte, or unavailable requested panel/plate makes `needs_a_look` true with readable reasons.
 
@@ -204,6 +284,7 @@ face/matte, or unavailable requested panel/plate makes `needs_a_look` true with 
 | `thumbnails.presenter_source` | `auto` | Prefer a face-bearing camera rush, or explicitly select `main`/`cam`. |
 | `thumbnails.subject_still` | `[]` | Approved stills of the presenter, preferred over take frames when they pass the same gates. A still that passes keeps `style = "auto"` on the face-led design; `style = "band"` does not use them. |
 | `thumbnails.provider_plate` | `true` | Staged scenes when a local scene model can run; else, with generation enabled, one generated plate per distinct safe topic before real footage. `false` turns both off. |
+| `thumbnails.broll_plates` | `true` | Offer the edit's B-roll as background plates of the face-led design. |
 | `thumbnails.max_candidates` | `120` | Cheap frame pool considered by the picker. |
 | `thumbnails.work_height` | `0` | Work resolution in lines (0 = no limit): frames decoded for picking and the distinctness check are at most this tall; a kept frame is extracted again at full resolution for the cut-out and composite. |
 | `thumbnails.min_phash_distance` | `10` | Minimum distance between selected source frames. |
@@ -215,6 +296,9 @@ face/matte, or unavailable requested panel/plate makes `needs_a_look` true with 
 | `thumbnails.creative.provider` | `auto` | `auto`, `none`, or `cli:codex`. |
 | `thumbnails.creative.send_frames` | `false` | Explicit opt-in for model frame input; text-only by default. |
 | `thumbnails.creative.timeout_s` | `300` | Creative attempt timeout. |
+| `thumbnails.judge.provider` | `auto` | `auto` adds a local-first model verdict to each pair; `none` uses the rules only. |
+| `thumbnails.judge.send_frames` | `false` | Explicit opt-in for the judge's model to see the two candidates. |
+| `thumbnails.judge.timeout_s` | `120` | Seconds shared by all judge model calls. |
 | `thumbnails.score.min_text_px_168`, `min_text_px_320` | `7`, `12` | Smallest headline glyph height in feed-tile pixels. |
 | `thumbnails.score.min_text_contrast` | `3` | WCAG contrast between the glyphs and what is right around them. |
 | `thumbnails.score.ocr` | `auto` | `auto` reads the headline back with Tesseract when installed; `off` skips it. |
