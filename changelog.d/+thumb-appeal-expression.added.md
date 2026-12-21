@@ -1,0 +1,1 @@
+Thumbnail scores count the presenter's expression, every candidate's scores are recorded in `work/decisions.json`, and a new `distinct_concept` gate flags a candidate that differs from an earlier one in fewer than two of frame, plate, headline and layout side.

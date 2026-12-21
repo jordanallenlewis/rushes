@@ -42,6 +42,17 @@
           "needs_a_look": {"type": "boolean"},
           "needs_a_look_reasons": {"type": "array", "items": {"type": "string"}},
           "frame_scores": {"type": "object"},
+          "concept_key": {
+            "description": "What makes this candidate's idea: source frame time, plate or panel (or scene prompt), headline and layout side; gate distinct_concept needs two differences from every earlier candidate.",
+            "type": "object",
+            "properties": {
+              "frame": {"type": ["number", "null"]},
+              "plate": {"type": "string"},
+              "headline": {"type": "string"},
+              "side": {"type": ["string", "null"]}
+            },
+            "additionalProperties": false
+          },
           "judged_best": {"description": "Whether the pairwise judge (rushes.thumb-judge/1) chose this candidate.", "type": "boolean"},
           "staged": {
             "description": "A staged-scene candidate: its concept, each generated scene (provider, model, seed, prompt) and the side the presenter stands on.",

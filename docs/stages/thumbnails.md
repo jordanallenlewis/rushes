@@ -219,6 +219,25 @@ calibrated on the reference set in `docs/assets/thumbs-target/` (three hand-buil
 for the CC0 sample take); a test fails when a deliberately weak candidate scores as high as any reference, and
 `python scripts/thumb_rank.py out/thumbnails.json` places a run's candidates among the references.
 
+### Appeal score and distinct concepts
+
+The feed-size `total` also counts an **expression** term when the candidate shows the presenter's measured face
+(`score.metrics.expression`, `rushes.thumbs.score.expression_value`): 60 % the picker's smile score, 40 % open eyes,
+less 0.3 for a mouth open mid-word, counting fully at 0.9. It is a term in the score, not a gate; a scene, a faceless
+take or the reference renders leave it out.
+
+Each card's `concept_key` records its source frame time, plate or panel (a staged card's scene prompt), headline and
+layout side. Gate `distinct_concept`: every candidate differs from each earlier one in at least two of the four
+(reordered words count as the same headline). A candidate that does not fails the gate and needs a look, naming the
+candidate it is too close to.
+
+Every run records each candidate's `total`, `rank`, measurements (expression included), gate verdict and whether the
+judge chose it in `work/decisions.json` under id `thumbnails:scores`.
+
+Not yet done (#304): weight calibration on the reference set plus a public study set, a test that the references
+outrank the stage's own outputs on the same takes, concept families as a generation rule, the 40-60 % face-scale
+limits, typography presets and fonts, capture help, and text behind the subject.
+
 ### Pairwise judge
 
 After ranking, the candidates meet two at a time (`rushes.thumbs.judge`, `rushes.thumb-judge/1`) on the reference

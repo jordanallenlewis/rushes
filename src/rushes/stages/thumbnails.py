@@ -18,7 +18,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .. import privacy, redact
+from .. import decisions, privacy, redact
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
 from ..damage import hits, take_spans
@@ -54,7 +54,7 @@ from ..thumbs.pick import (
     presenter_faces,
 )
 from ..thumbs.pictures import phash as _phash
-from ..thumbs.score import Layout, layout_from_render, rank, study
+from ..thumbs.score import Layout, expression_value, layout_from_render, rank, study
 from ..thumbs.score import score as score_candidate
 from ..timeline import from_dicts, screen_indices, video_offset_s
 from ..util import log, run
@@ -1114,7 +1114,10 @@ def _staged_card(
         composite.masks.get("subject"),
         composite.masks.get("face"),
     )
-    feed = score_candidate(composite.image, layout, score_limits)
+    shown = person is not None and "before" not in scenes  # the presenter's real face is in the picture
+    feed = score_candidate(
+        composite.image, layout, score_limits, expression=expression_value(candidate.get("score")) if shown else None
+    )
     if not composite.words:  # no words is a choice here, not a failed headline
         for gate in ("readable_at_168", "readable_at_320", "headline_words"):
             feed["gates"][gate] = True
@@ -1166,6 +1169,12 @@ def _staged_card(
         "needs_a_look_reasons": list(dict.fromkeys(reasons)),
         "score": feed,
         "staged": {"concept": concept, "scenes": record["scenes"], "side": composite.side},
+        "concept_key": {
+            "frame": candidate.get("t") if person is not None else None,
+            "plate": " | ".join(record["scenes"][panel]["prompt"] for panel in scenes),
+            "headline": composite.words,
+            "side": composite.side,
+        },
     }
 
 
@@ -1186,6 +1195,71 @@ def _readable_first(cards: list[dict]) -> None:
                 first["file"], card["file"] = card["file"], first["file"]
                 cards[0], cards[index] = card, first
             break
+
+
+CONCEPT_FIELDS = ("frame", "plate", "headline", "side")
+MIN_CONCEPT_DIFFERENCES = 2
+
+
+def concept_differences(a: dict, b: dict) -> int:
+    """In how many of frame, plate or panel, headline and layout side two candidates differ (#304)."""
+    count = 0
+    for field in CONCEPT_FIELDS:
+        left, right = a.get(field), b.get(field)
+        if field == "headline":
+            left, right = word_key(str(left or "")), word_key(str(right or ""))
+        count += left != right
+    return count
+
+
+def _distinct_concepts(cards: list[dict]) -> None:
+    """Gate ``distinct_concept``: every candidate differs from each earlier one in at least two concept fields."""
+    for index, card in enumerate(cards):
+        key = card.get("concept_key")
+        if key is None:
+            continue
+        close = [
+            position
+            for position, other in enumerate(cards[:index], 1)
+            if other.get("concept_key") is not None and concept_differences(key, other["concept_key"]) < MIN_CONCEPT_DIFFERENCES
+        ]
+        card["gates"]["distinct_concept"] = not close
+        if close:
+            card["pass"] = False
+            card["needs_a_look"] = True
+            card["needs_a_look_reasons"] = list(
+                dict.fromkeys(
+                    [
+                        *card["needs_a_look_reasons"],
+                        f"too close to candidate {close[0]}: differs in fewer than two of frame, plate, headline, side",
+                    ]
+                )
+            )
+
+
+def _record_scores(ctx: Ctx, cards: list[dict], verdict: dict) -> None:
+    """Each candidate's scores in ``work/decisions.json``, for review (#304)."""
+    decisions.record(
+        ctx.work,
+        {
+            "id": "thumbnails:scores",
+            "stage": "thumbnails",
+            "kind": "thumbnail_scores",
+            "reason": "feed-size score, its expression term, rank and the pairwise judge's choice",
+            "candidates": [
+                {
+                    "file": Path(card["file"]).name,
+                    "total": (card.get("score") or {}).get("total"),
+                    "rank": (card.get("score") or {}).get("rank"),
+                    "metrics": (card.get("score") or {}).get("metrics"),
+                    "judged_best": card.get("judged_best", False),
+                    "pass": card.get("pass"),
+                }
+                for card in cards
+            ],
+            "judge": {"method": verdict.get("method"), "best": verdict.get("best"), "flags": verdict.get("flags")},
+        },
+    )
 
 
 def _judged(cards: list[dict], cfg: dict) -> dict:
@@ -1641,6 +1715,7 @@ def thumbnails(ctx: Ctx) -> None:
             rendered.image,
             layout_from_render(assembled.brief, rendered, face_present=bool(candidate["face_present"]) and has_matte),
             table(settings, "score") or None,
+            expression=expression_value(candidate["score"]) if candidate["face_present"] else None,
         )
         score_seconds += time.monotonic() - scored_at
         gates.update(feed_score["gates"])
@@ -1706,6 +1781,12 @@ def thumbnails(ctx: Ctx) -> None:
             "needs_a_look_reasons": list(dict.fromkeys(reasons)),
             "frame_scores": candidate["score"],
             "score": feed_score,
+            "concept_key": {
+                "frame": candidate["t"],
+                "plate": " + ".join(str(part) for part in (creative_brief.get("plate"), creative_brief.get("panel")) if part),
+                "headline": headline,
+                "side": creative_brief.get("subject_side"),
+            },
         }
         card["notices"].append(f"frame-and-plate: {staged_why}")
         card["creative"]["attempts"] = [*attempts, *creative.attempts]
@@ -1750,9 +1831,11 @@ def thumbnails(ctx: Ctx) -> None:
 
     if faceless and not still_candidates and manual is None:
         _readable_first(cards)
+    _distinct_concepts(cards)
     for card, position in zip(cards, rank([card["score"] for card in cards]), strict=True):
         card["score"]["rank"] = position
     verdict = _judged(cards, cfg)
+    _record_scores(ctx, cards, verdict)
     lane = ("gpu (scene)" if staged_cards else "cpu") + (" + remote GPU (cut-out)" if remote_cutout else "")
     render_seconds = time.monotonic() - staged_started - score_seconds
     timings = {"pick": pick_seconds, "score": score_seconds, "cutout": cutout_seconds, "render": render_seconds}

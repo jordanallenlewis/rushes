@@ -36,6 +36,7 @@ from PIL import Image
 
 from ..disclosure import FRAMES_KEY
 from ..llm import TierBudget, ask_tiers
+from .score import expression_value
 
 SCHEMA_ID = "rushes.thumb-judge/1"
 CRITERIA = ("expression", "light", "type", "focal")
@@ -91,15 +92,7 @@ def _image_light(path: str | Path | None) -> float | None:
 
 def measure(card: Mapping[str, Any]) -> dict[str, float | None]:
     """The four criteria of one card, each 0..1 (None: not measured, so it never decides a pair)."""
-    frame = card.get("frame_scores") or {}
-    expression_row = frame.get("expression") or {}
-    smile = expression_row.get("smile")
-    eye_open = frame.get("eye_open")
-    expression = None
-    if smile is not None or eye_open is not None:
-        eyes = 1.0 if eye_open is None else float(np.clip(eye_open, 0.0, 1.0))
-        mouth_penalty = 0.3 if expression_row.get("mouth_open") else 0.0
-        expression = _clip(0.6 * float(smile or 0.0) + 0.4 * eyes - mouth_penalty)
+    expression = expression_value(card.get("frame_scores"))
 
     light = _image_light(card.get("file"))
     clipped = float((card.get("compositor") or {}).get("skin_clipped_fraction") or 0.0)
