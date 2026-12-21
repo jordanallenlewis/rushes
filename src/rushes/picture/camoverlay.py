@@ -22,8 +22,7 @@ Pure functions the ``camoverlay`` stage strings together; no profile or run fold
   the luma range of the subject nearby, and where the matte left the subject side too translucent for what the camera
   shows its alpha is raised toward the least value that explains it: the same physics and bounds as the bokeh
   composite. The raise is a smooth, monotonic remap of the matte (`smooth_raise`), so it adds no hard step to the
-  blur of a fast hand (`rushes.picture.alpha_health.added_edge_steps` measures that on every drawn frame); it carries
-  out into the blur's outer half (below 0.5) only beside a raised core and as far as the picture there shows.
+  blur of a fast hand (`rushes.picture.alpha_health.added_edge_steps` measures that on every drawn frame).
 
 Invariants:
 - Screen activity cannot move or hide a pinned corner. Test: tests/test_camoverlay.py::test_explicit_corner_is_never_moved_or_hidden_by_busyness
@@ -59,8 +58,6 @@ RAISE_SIGMA_MIN = 1.5  # ... at least this many px
 RAISE_FADE = 0.25  # ... below this much judged edge nearby the spread lift fades out instead of being extrapolated
 RAISE_MAX_LOGIT = 3.0  # ... largest lift in log-odds (0.5 -> 0.95)
 RAISE_FULL = 0.75  # ... the lift fades in (smoothstep) from none at alpha 0 to all of it at this alpha
-RAISE_TAIL_MAX_LOGIT = 0.9  # ... largest lift of the blur's outer half (below 0.5) in log-odds: e^0.9 < EDGE_STEP_SLOPE
-RAISE_TAIL_REACH = 4.0  # ... that lift only near a raised core: the core's lift spread this many times wider bounds it
 A_RAISE_MAX = 0.999  # ... never makes an edge sample hard subject (bokeh's A_MAX)
 
 # Framing, relative to the median face box (so it fits any person, camera and distance).
@@ -575,7 +572,7 @@ def cutout_edge(img: np.ndarray, matte: np.ndarray) -> tuple[np.ndarray, np.ndar
     I = rgb[box] / 255.0
     ab, bb = a[box], band[box]
     B = push_pull(I, 1.0 - _smoothstep(0.0, EDGE_LO, ab), confidence=1.0)
-    ar = smooth_raise(ab, consistent_alpha_yuv((I @ REC709) * 255.0, ab, (B @ REC709) * 255.0, 0.0, 255.0, low=EDGE_LO))
+    ar = smooth_raise(ab, consistent_alpha_yuv((I @ REC709) * 255.0, ab, (B @ REC709) * 255.0, 0.0, 255.0))
     av = ar[bb][:, None]
     fg = np.clip(I[bb] - (1.0 - av) * B[bb], 0.0, av)
     subject_y = I @ REC709  # the subject's luma, with the near-opaque samples' own edge colour taken out too
@@ -604,43 +601,24 @@ def smooth_raise(alpha: np.ndarray, raised: np.ndarray) -> np.ndarray:
     ``a' = sigmoid(logit(a) + s * w(a))``. ``s`` is each raised sample's own lift, spread by a normalised Gaussian
     over the samples that were judged (``0.5 <= a < 1``) and fading out where none is near, so neighbours share
     nearly the same lift (``d a' / d s <= 1/4``); ``w(a)`` is a smoothstep from 0 at alpha 0 to 1 at 0.5, so the
-    core's lift reaches below 0.5 only gradually.
-
-    The blur's outer half (``EDGE_LO <= a < 0.5``) has its own colour evidence in ``raised`` (the fingertips of a
-    fast hand the matte left too faint, #301). Every sample's own lift there and in the core, at most
-    `RAISE_TAIL_MAX_LOGIT`, spread the same way over the band at or above `bokeh.EDGE_LO` (a sample that explains
-    the picture counts as no lift), is a floor ``t`` under the whole shift, ``max(s * w(a), t)``, never more than
-    the core's lift spread `RAISE_TAIL_REACH` times wider. So only a blur beside a raised core is carried outward,
-    as far as its neighbourhood of the picture shows on average and never a per-sample promotion (block-shaped
-    foreground in bokeh); the room's own samples (below ``EDGE_LO``) give no evidence. A constant ``t`` is at most ``e^t`` as steep as the
-    matte, inside `alpha_health.EDGE_STEP_SLOPE`. For fixed lifts the remap is monotonic in ``a`` (the blur's gradient
-    keeps its direction and order), maps 0 to 0 and 1 to 1, never lowers a sample and never reaches 1. Opaque and
-    clear samples are returned exactly."""
+    lift reaches below 0.5 only gradually and the matte's faint blur tail keeps its own alpha. For a fixed ``s``
+    the remap is monotonic in ``a`` (the blur's gradient keeps its direction and order), maps 0 to 0 and 1 to 1,
+    never lowers a sample and never reaches 1. Opaque and clear samples are returned exactly."""
     from scipy import ndimage as ndi  # noqa: PLC0415
 
-    from .bokeh import EDGE_LO, _smoothstep  # noqa: PLC0415
+    from .bokeh import _smoothstep  # noqa: PLC0415
 
     a = np.asarray(alpha, np.float32)
     band = (a > 0.0) & (a < 1.0)
     judged = band & (a >= 0.5)
-    gap = np.maximum(_logit(np.asarray(raised, np.float32)) - _logit(a), 0.0)
-    need = np.where(judged, gap, 0.0)
+    need = np.where(judged, np.maximum(_logit(np.asarray(raised, np.float32)) - _logit(a), 0.0), 0.0)
     if not (need > 0).any():
         return a.copy()
     need = np.minimum(need, RAISE_MAX_LOGIT)
     sigma = max(RAISE_SIGMA_MIN, RAISE_SIGMA * max(a.shape))
-
-    def spread(values: np.ndarray, where: np.ndarray, s: float = sigma) -> np.ndarray:
-        weight = ndi.gaussian_filter(where.astype(np.float32), s, mode="nearest")
-        return ndi.gaussian_filter(values.astype(np.float32), s, mode="nearest") / np.maximum(weight, RAISE_FADE)
-
-    lift = spread(need, judged)
-    evidence = band & (a >= EDGE_LO)
-    tail_lift = np.minimum(
-        spread(np.where(evidence, np.minimum(gap, RAISE_TAIL_MAX_LOGIT), 0.0), evidence),
-        spread(need, judged, sigma * RAISE_TAIL_REACH),
-    )
-    shift = np.maximum(lift * _smoothstep(0.0, RAISE_FULL, a), tail_lift)
+    weight = ndi.gaussian_filter(judged.astype(np.float32), sigma, mode="nearest")
+    lift = ndi.gaussian_filter(need.astype(np.float32), sigma, mode="nearest") / np.maximum(weight, RAISE_FADE)
+    shift = lift * _smoothstep(0.0, RAISE_FULL, a)
     out = a.copy()
     out[band] = (1.0 / (1.0 + np.exp(-(_logit(a[band]) + shift[band])))).astype(np.float32)
     out[band] = np.maximum(np.minimum(out[band], A_RAISE_MAX), a[band])

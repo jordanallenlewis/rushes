@@ -271,10 +271,8 @@ def composite_yuv(
 A_MAX = 0.999  # consistent_alpha_yuv never makes a band sample hard subject (the splice keeps the matte's own alpha 1)
 
 
-def consistent_alpha_yuv(
-    y: np.ndarray, alpha: np.ndarray, old_y: np.ndarray, black: float, white: float, low: float = 0.5
-) -> np.ndarray:
-    """The matte's subject-side soft band (``low <= a < 1``, ``low`` 0.5) made consistent with luma ``y`` (stored codes).
+def consistent_alpha_yuv(y: np.ndarray, alpha: np.ndarray, old_y: np.ndarray, black: float, white: float) -> np.ndarray:
+    """The matte's subject-side soft band (``0.5 <= a < 1``) made consistent with luma ``y`` (stored codes).
 
     On the band ``I = a F + (1 - a) B``.  The background under a band sample is somewhere in the envelope of the old
     background estimate ``old_y`` and the visible background (alpha below ``EDGE_LO``) within 12 px at 1920 wide (at
@@ -283,11 +281,9 @@ def consistent_alpha_yuv(
     is the local subject luma range (`subject_luma_range`, black / white without one); alpha is raised to that, never
     lowered, at most `A_MAX`. Below 0.5 the matte says background: promoting an unobserved plate mismatch there made
     hard, block-shaped foreground in narrow gaps. The foreground-range clamp still bounds those samples. A dark chair
-    arm the matte left in the band stays background while the same arm is visible beside it. The camera overlay asks
-    for the evidence below 0.5 too (``low`` = `EDGE_LO`) but never applies it per sample: `camoverlay.smooth_raise`
-    turns it into one smooth, bounded lift that only carries a raised core outward."""
+    arm the matte left in the band stays background while the same arm is visible beside it."""
     a = np.asarray(alpha, np.float32)
-    band = (a >= max(float(low), 1e-6)) & (a < 1.0)
+    band = (a >= 0.5) & (a < 1.0)
     if not band.any():
         return a
     H, W = a.shape
