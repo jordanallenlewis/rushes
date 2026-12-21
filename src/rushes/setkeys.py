@@ -99,6 +99,7 @@ SAFE_SET_KEYS: frozenset[str] = frozenset(
         "sound.ambience_db",
         "sound.sfx",
         "sound.sfx_on",
+        "sound.sfx_density",
         "sound.sfx_max_per_min",
         "sound.sfx_mute",
         "sound.sfx_character",

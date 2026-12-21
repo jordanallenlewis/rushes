@@ -865,13 +865,22 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "sfx_on": (
             L,
-            "Picture-event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), or moves "
-            "(punch-ins, push-ins and Ken Burns). The default is graphics only; camera moves stay silent.",
-            {"items": {"type": S, "enum": ["graphics", "transitions", "moves"]}, "uniqueItems": True},
+            "Event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), moves "
+            "(punch-ins, push-ins and Ken Burns), or jokes (a soft pop in the pause after each punchline, "
+            "work/salience.json). The default is graphics only; camera moves stay silent.",
+            {"items": {"type": S, "enum": ["graphics", "transitions", "moves", "jokes"]}, "uniqueItems": True},
+        ),
+        "sfx_density": (
+            S,
+            "How many SFX and how close: sparse = sfx_max_per_min per 60 s and 1.5 s apart (the limits before the "
+            "presets); lively = 6 per 60 s, 1 s apart; energetic = 12 per 60 s, 0.6 s apart (gameplay, comedy, "
+            "reactions). Sounds stay off the words at every density.",
+            {"enum": ["sparse", "lively", "energetic"]},
         ),
         "sfx_max_per_min": (
             I,
-            "At most this many SFX in any 60 s (base defaults to 1; 0 = the style's: subtle 4, energetic 8).",
+            "At most this many SFX in any 60 s at sfx_density = sparse (base defaults to 1; 0 = the style's: subtle "
+            "4, energetic 8).",
             {"minimum": 0, "maximum": 30},
         ),
         "sfx_mute": (
