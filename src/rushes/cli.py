@@ -414,6 +414,8 @@ def cmd_profile(args: argparse.Namespace) -> int:
     prof = P.load(args.name, args.profile_path, args.hardware, args.set, validate_it=(a != "validate"))
     if a == "notes":
         return _profile_notes(args, prof)
+    if a == "learn":
+        return _profile_learn(args, prof)
     if a == "validate":
         errs = P.validate(prof)
         if errs and args.json:
@@ -489,6 +491,30 @@ def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
         path = profile_proposal.write(prof, rows, provenance='style note "{phrase}"', extra=extra)
         d["written"], d["file"] = [r["key"] for r in rows] + [k for k, _v, _p in extra], str(path)
     _out(args, d, style_notes.text_report(d), warnings=d["warnings"])
+    return 0
+
+
+def _profile_learn(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
+    """``rushes profile learn``: a profile diff from corrections repeated across takes; written only with --write."""
+    from . import profile_proposal, style_learn  # noqa: PLC0415
+
+    if args.accept and not args.write:
+        raise RushesError("usage", "--accept picks the rows --write writes", fix="add --write")
+    takes = [Path(t).resolve() for t in args.takes] if args.takes else style_learn.find_takes(Path.cwd(), prof.name)
+    if missing := [str(t) for t in takes if not t.is_dir()]:
+        raise RushesError("usage", f"take folder not found: {', '.join(missing)}", fix="pass take folders to --takes")
+    d = style_learn.propose(prof, takes, min_takes=args.min_takes, min_share=args.min_share)
+    d["profile"] = prof.name
+    if args.reject:
+        drop = profile_proposal.select(d["rows"], args.reject)
+        style_learn.remember_rejected(prof.name, drop)
+        d["rejected"] += drop
+        d["rows"] = [r for r in d["rows"] if r not in drop]
+    if args.write:
+        rows = profile_proposal.select(d["rows"], args.accept)
+        path = profile_proposal.write(prof, rows, provenance="learned from corrections: {why}")
+        d["written"], d["file"] = [r["key"] for r in rows], str(path)
+    _out(args, d, style_learn.text_report(d))
     return 0
 
 
@@ -1785,7 +1811,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_stages)
 
     p = sub.add_parser("profile", help="list, show, explain, diff, validate, create or suggest profiles")
-    p.add_argument("action", choices=["list", "show", "explain", "diff", "validate", "new", "suggest", "schema", "notes"])
+    p.add_argument(
+        "action", choices=["list", "show", "explain", "diff", "validate", "new", "suggest", "schema", "notes", "learn"]
+    )
     p.add_argument("name", nargs="?")
     p.add_argument("other", nargs="?", help="second profile for diff")
     p.add_argument("--profile-path", action="append", default=[])
@@ -1800,8 +1828,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--markdown", action="store_true", help="schema: print the reference as markdown")
     p.add_argument("--text", help="notes: your house style in plain words (default: the profile's style.notes)")
     p.add_argument("--file", help="notes: read the style notes from this file (- reads stdin)")
-    p.add_argument("--write", action="store_true", help="notes: write the proposed values into your profile file")
-    p.add_argument("--accept", help="notes --write: only these keys (comma-separated)")
+    p.add_argument("--write", action="store_true", help="notes, learn: write the proposed values into your profile file")
+    p.add_argument("--accept", help="notes, learn --write: only these keys (comma-separated)")
+    p.add_argument("--reject", help="learn: drop these rows and do not offer them again for the same evidence")
+    p.add_argument("--takes", nargs="+", help="learn: take folders to read (default: ./ and its folders with a run)")
+    p.add_argument("--min-takes", type=int, default=3, help="learn: a rule fires on at least this many takes")
+    p.add_argument("--min-share", type=float, default=0.6, help="learn: ... and at least this share of the takes read")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_profile)
 

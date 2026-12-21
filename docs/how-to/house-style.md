@@ -40,6 +40,28 @@ know are listed as `unmapped`; with an AI service set up (`[llm]`, a local one i
 values for them, and each one is checked against the schema before it is shown. A key in `locks` is never proposed:
 the row is listed as `blocked_by_lock`.
 
+### Learn from your corrections
+
+When you make the same fix take after take (drag the captions up, reject the music, reject every Ken Burns move,
+shorten the lower thirds), `rushes profile learn` reads those corrections from the takes that used the profile and
+proposes the profile change, with its evidence:
+
+```sh
+rushes profile learn my-style --takes take-01 take-02 take-03 take-04
+```
+
+```text
+read 4 take(s); a rule needs 3 takes and 60% of them
+captions.position: 0.915 -> 0.82 (set on 3 of 4 takes; the median; confidence 75%; takes take-01, take-02, take-03)
+moves.max_per_min: 0 -> 4 (ken-burns moves rejected on 3 of 4 takes; confidence 75%; takes ...; decisions move:...)
+nothing written: add --write (and --accept key1,key2 to take only some rows, --reject to drop rows)
+```
+
+It reads each take's applied-feedback log (`_rushes/<profile>/feedback_log.json`) and its `edits.json`. A rule fires
+only on at least 3 takes and 60 % of the takes read (`--min-takes`, `--min-share`). Without `--takes` it reads the
+current folder and the folders in it. `--write --accept captions.position` writes the rows you take;
+`--reject moves.max_per_min` drops a row and does not offer it again until the evidence changes.
+
 ## 3. Write the targets
 
 Add a `[style.targets]` table. Each metric gets a `value`, and optionally a `tolerance` (how far off still counts as
