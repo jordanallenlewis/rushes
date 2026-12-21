@@ -246,6 +246,29 @@ export interface Status {
     mode?: string | null;
     deps: Record<string, string[]>;
   };
+  /** What the newest turns made (<run>/history.json, #42), newest last. */
+  turns?: Turn[];
+}
+/** One output of a turn, with figures the stages measured (never estimated). */
+export interface TurnOutput {
+  kind: 'main' | 'vertical' | 'thumbnail';
+  label: string;
+  path: string;
+  duration_s: number | null;
+  width: number | null;
+  height: number | null;
+  aspect: string | null;
+}
+/** A run that changed the outputs (#42). */
+export interface Turn {
+  n: number;
+  run: string | null;
+  at: string;
+  stages: string[];
+  decisions: string[];
+  /** At most two sentences, past tense. */
+  summary: string;
+  outputs: TurnOutput[];
 }
 
 // ---- rushes.event/1 (docs/reference/events.md), plus the D2 `frame` and `device` events.

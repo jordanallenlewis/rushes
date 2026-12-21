@@ -144,6 +144,15 @@ def cmd_run(args: argparse.Namespace) -> int:
     if util is not None:
         summary["utilization"] = util
     if ok:
+        from . import history  # noqa: PLC0415
+
+        try:
+            turn = history.record(ctx.outdir)  # what this turn made (#42); never fails the run
+        except Exception as e:  # noqa: BLE001
+            turn = None
+            log(f"history: not recorded ({e})")
+        if turn is not None:
+            summary["turn"] = turn
         text = f"OK: {ctx.outdir}"
         if util is not None:
             from .utilization import summary as utilization_summary  # noqa: PLC0415
@@ -335,6 +344,14 @@ def cmd_status(args: argparse.Namespace) -> int:
         )
     if sched:
         st["schedule"] = {"mode": sched.get("mode"), "deps": sched.get("deps") or {}}
+    from . import history  # noqa: PLC0415
+    from .util import log  # noqa: PLC0415
+
+    try:
+        st["turns"] = history.load(outdir)["turns"][-20:]  # what the newest turns made (#42), newest last
+    except RushesError as e:  # a broken history.json hides the cards, never the status
+        st["turns"] = []
+        log(f"history: {e.message}")
     rows = [(k, st["stages"].get(k, {})) for k in STAGE_NAMES]
     _out(
         args,
