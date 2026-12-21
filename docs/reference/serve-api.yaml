@@ -478,6 +478,15 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
   /api/takes/{take}/upload/{name}:
+    get:
+      tags: [serve]
+      summary: "How far a resumable upload got: {take, file, offset, done}; send the rest from offset"
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {name: name, in: path, required: true, schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$"}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "409": {$ref: "#/components/responses/Error"}
     put:
       tags: [serve]
       summary: "Upload one video or audio file into a take folder (raw body): {take, file, size}"
@@ -487,6 +496,12 @@ paths:
         its name with a hard link, so an existing file is never replaced (409; Windows and file systems without hard
         links: a checked rename, best effort). A body longer or shorter than Content-Length is 400; the temp file is
         removed on every failure.
+
+        Resumable (capability upload_resume): with Content-Range "bytes S-E/T" the body is bytes S..E of a T-byte
+        file, appended to a kept hidden .<name>.resume (no link followed). It answers 202 {take, file, offset, size}
+        until the last chunk, which publishes the file (201). A chunk that does not start where the upload is gets
+        416 (the message says the byte to send from); what arrived before a dropped connection is kept, so GET of
+        this URL says where to go on from.
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {name: name, in: path, required: true, schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$"}}
@@ -496,6 +511,8 @@ paths:
         content: {application/octet-stream: {schema: {type: string, format: binary}}, "*/*": {schema: {type: string, format: binary}}}
       responses:
         "201": {description: 'envelope, command "serve upload"; data {take, file, size}', content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}
+        "202": {description: 'a chunk of a resumable upload arrived; data {take, file, offset, size}', content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}
+        "416": {description: "the chunk does not start where the resumable upload is", content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Error"}
@@ -713,6 +730,13 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
+  /api/doctor:
+    get:
+      tags: [serve]
+      summary: "rushes doctor --json for the first run: {ok, report (doctor's data), error, warnings}, answered whole even when doctor fails (no ffmpeg); 429 while a check runs"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "429": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/thread:
     get:
       tags: [cli]

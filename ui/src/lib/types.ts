@@ -35,6 +35,10 @@ export interface Capabilities {
   signoff: boolean;
   new_take?: boolean;
   upload?: boolean;
+  /** PUT with Content-Range and GET of the upload URL: large uploads resume (#44). */
+  upload_resume?: boolean;
+  /** GET /api/doctor: `rushes doctor` in the first run (#44). */
+  doctor?: boolean;
   example?: boolean;
   source_media?: boolean;
   /** Rename, delete (to the trash) and restore projects (#256, #257). */

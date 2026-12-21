@@ -1096,6 +1096,118 @@ def build_app(cfg: Config) -> Starlette:
     uploading = [0]
     reserved: dict[int, int] = {}  # device -> bytes promised to the uploads running on it (their Content-Length)
     admit = threading.Lock()  # check and add happen with no await between: two uploads never see the same free space
+    resuming: set[tuple[str, str]] = set()  # (take, name) of the resumable uploads writing a chunk now
+
+    def _upload_name(name: str) -> None:
+        if not home.new_name_ok(name) or Path(name).suffix.lower() not in VIDEO_EXT | AUDIO_EXT:
+            raise RushesError(
+                "usage",
+                f"{name!r} is not a video or audio file name",
+                fix=f"a plain file name ending in one of {' '.join(sorted(VIDEO_EXT | AUDIO_EXT))}",
+            )
+
+    @handle("serve upload")
+    async def upload_status_ep(request: Request) -> Response:
+        """How far a resumable upload got: ``offset`` bytes have arrived (send the rest from there); ``done`` when the
+        file is in the take already."""
+        take, name = request.path_params["take"], request.path_params["name"]
+        _upload_name(name)
+        with open_take(take) as folder:
+            try:
+                offset = folder.partial_size(name)
+            except Refused:
+                raise RushesError("locked", f"{home.Folder.resume_name(name)} is not a plain file", fix="remove it") from None
+            done = folder.regular(name)
+        return _ok("serve upload", {"take": take, "file": name, "offset": offset, "done": done})
+
+    async def _resume_chunk(request: Request, take: str, name: str, length: int, header: str) -> Response:
+        """One chunk of a resumable upload (#44): ``Content-Range: bytes S-E/T`` appends bytes S..E of a T-byte file
+        to the kept partial; the last chunk publishes it under its name (never over a file). A chunk that does not
+        start where the upload is gets 416 and the offset to send from; what arrived before a dropped connection is
+        kept, so a retry (after GET of the same URL) goes on from there."""
+        import re  # noqa: PLC0415
+
+        m = re.fullmatch(r"bytes (\d{1,15})-(\d{1,15})/(\d{1,15})", header.strip())
+        if not m:
+            raise RushesError(
+                "usage", f"Content-Range {header!r}", fix="bytes <first>-<last>/<total>, e.g. bytes 0-8388607/52428800"
+            )
+        first, last, total = (int(x) for x in m.groups())
+        if last < first or last >= total or length != last - first + 1:
+            raise RushesError(
+                "usage",
+                f"Content-Range {header!r} does not match a {length}-byte body",
+                fix="send bytes first..last of the file, last below the total",
+            )
+        if total > cfg.upload_max:
+            raise _Answer(
+                413, "usage", f"{name} is too large (over {cfg.upload_max} bytes)", "copy it into the take folder instead"
+            )
+        key = (take, name)
+        if key in resuming or uploading[0] >= UPLOADS:
+            raise _Answer(429, "usage", "another upload is running", "wait for it to finish, then send this chunk again")
+        resuming.add(key)
+        uploading[0] += 1
+        try:
+            with open_take(take) as folder:
+                if folder.lexists(name):
+                    raise RushesError(
+                        "locked", f"{name} is already in {take}", fix="rename the file, or remove the one in the take folder"
+                    )
+                free = (await anyio.to_thread.run_sync(shutil.disk_usage, folder.path)).free
+                dev = os.stat(folder.path).st_dev
+                with admit:
+                    if free - reserved.get(dev, 0) - (total - first) < UPLOAD_RESERVE:
+                        raise _Answer(
+                            507, "usage", f"not enough free disk space for {name}", "free some space on the take's disk"
+                        )
+                    reserved[dev] = reserved.get(dev, 0) + length
+                try:
+                    try:
+                        temp, fd = await anyio.to_thread.run_sync(folder.open_resume, name, first)
+                    except home.Mismatch as e:
+                        raise _Answer(
+                            416, "usage", f"the upload of {name} is at byte {e.have}", f"send from byte {e.have}"
+                        ) from None
+                    except Refused:
+                        raise RushesError(
+                            "locked", f"{home.Folder.resume_name(name)} is not a plain file", fix="remove it"
+                        ) from None
+                    got = 0
+                    try:
+                        try:
+                            async for chunk in request.stream():
+                                if got + len(chunk) > length:
+                                    raise _Answer(
+                                        400, "usage", "the body is longer than its Content-Length", "send the chunk as it is"
+                                    )
+                                if chunk:
+                                    await anyio.to_thread.run_sync(home.write_all, fd, chunk)
+                                    got += len(chunk)
+                        except ClientDisconnect:
+                            pass  # what arrived stays: the retry goes on from there
+                        await anyio.to_thread.run_sync(os.fsync, fd)
+                    finally:
+                        os.close(fd)
+                    if got != length:
+                        raise _Answer(
+                            400, "usage", f"the chunk ended after {got} of {length} bytes", f"send from byte {first + got}"
+                        )
+                    if last + 1 < total:
+                        return _ok("serve upload", {"take": take, "file": name, "offset": last + 1, "size": total}, 202)
+                    try:
+                        await anyio.to_thread.run_sync(folder.publish, temp, name)  # removes the partial in every case
+                    except home.Exists:
+                        raise RushesError(
+                            "locked", f"{name} is already in {take}", fix="rename the file, or remove the one in the take folder"
+                        ) from None
+                    return _ok("serve upload", {"take": take, "file": name, "size": total}, 201)
+                finally:
+                    with admit:
+                        reserved[dev] -= length
+        finally:
+            uploading[0] -= 1
+            resuming.discard(key)
 
     @handle("serve upload")
     async def upload_ep(request: Request) -> Response:
@@ -1110,6 +1222,8 @@ def build_app(cfg: Config) -> Starlette:
         if n is None or not n.isascii() or not n.isdigit():
             raise _Answer(411, "usage", "an upload needs a Content-Length", "send the file as the body with its length")
         length = int(n)
+        if request.headers.get("content-range") is not None:
+            return await _resume_chunk(request, take, name, length, request.headers["content-range"])
         if length > cfg.upload_max:
             raise _Answer(
                 413, "usage", f"{name} is too large (over {cfg.upload_max} bytes)", "copy it into the take folder instead"
@@ -1325,6 +1439,24 @@ def build_app(cfg: Config) -> Starlette:
         finally:
             checking.release()
 
+    doctoring = threading.Lock()
+
+    @handle("serve doctor")
+    async def doctor_ep(request: Request) -> Response:
+        """`rushes doctor --json` for the first run (#44): ffmpeg, the encoder the render uses, the models and the
+        tools, each failure with its fix. Answered whole even when doctor fails (no ffmpeg): ``ok``, ``report`` (its
+        data), ``error`` and ``warnings``."""
+        from ..cli import call  # noqa: PLC0415
+
+        if not doctoring.acquire(blocking=False):
+            raise _Answer(429, "usage", "the check is running", "wait for it to finish")
+        try:
+            env, _rc = await anyio.to_thread.run_sync(call, ["doctor"])
+        finally:
+            doctoring.release()
+        data = {"ok": env["ok"], "report": env["data"], "error": env["error"], "warnings": env["warnings"]}
+        return _ok("serve doctor", data)
+
     # -------------------------------------------------------------------------------- UI
 
     async def placeholder(request: Request) -> Response:
@@ -1341,6 +1473,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/setup", setup_ep, methods=["GET"]),
         Route("/api/setup", setup_done_ep, methods=["POST"]),
         Route("/api/setup/check", setup_check_ep, methods=["POST"]),
+        Route("/api/doctor", doctor_ep),
         Route("/api/hardware", hardware_ep, methods=["GET"]),
         Route("/api/hardware", hardware_choose_ep, methods=["POST"]),
         Route("/api/hardware/release", hardware_release_ep, methods=["POST"]),
@@ -1355,6 +1488,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/hide", project_hide_ep, methods=["POST"]),
         Route("/api/trash", trash_ep),
         Route("/api/takes/{take}/upload/{name}", upload_ep, methods=["PUT"]),
+        Route("/api/takes/{take}/upload/{name}", upload_status_ep, methods=["GET"]),
         Route("/api/takes/{take}/status", status_ep),
         Route("/api/takes/{take}/run", run_ep, methods=["POST"]),
         Route("/api/takes/{take}/rerun", rerun_ep, methods=["POST"]),
