@@ -207,6 +207,9 @@ _DICT_KEYS = {
     "graphics.end_screen",
     "graphics.title_card",
     "graphics.callouts",
+    "graphics.quotes",
+    "graphics.type",
+    "graphics.credit",
     "style.targets",
 }
 

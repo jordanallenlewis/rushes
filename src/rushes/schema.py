@@ -1109,6 +1109,47 @@ SPEC: dict[str, dict[str, tuple]] = {
                 }
             },
         ),
+        "phrase_cards": (
+            B,
+            "Spoken-phrase cards: in each section (between chapters) the key phrase (2-5 words) of the most salient kept "
+            "sentence, on one line (phrase-card/<graphics.style>), its word groups arriving as they are spoken (within 2 "
+            "frames), held until the phrase ends, then gone in 7 frames. Off by default; qa gate phrase_cards.",
+            {},
+        ),
+        "type": (
+            D,
+            'How a phrase card\'s words arrive: entrance = "words" (each group as it is spoken, rising and sharpening '
+            'in its final place), "line" (the whole line with its first word) or "none" (settled from the first frame); '
+            'accent = the index of the one word drawn in the accent colour (brand_values.accent_color), or "none".',
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "entrance": {"type": S, "enum": ["words", "line", "none"]},
+                    "accent": {"anyOf": [{"type": I, "minimum": 0, "maximum": 4}, {"type": S, "enum": ["none"]}]},
+                },
+            },
+        ),
+        "quotes": (
+            D,
+            "Spoken phrase -> { title, subtitle, template, hold }: a pulled quote (default quote-card/<graphics.style>: "
+            "the quote in large type, up to three lines, who said it below) from the start of the first kept sentence "
+            "that says the phrase and can show it. title: the quote (empty = that sentence, skipped with the reason when "
+            'it is longer than the card holds); subtitle: who said it; hold: seconds (0 = graphics.hold), e.g. "keep '
+            'looking" = { title = "We keep looking.", subtitle = "Mission team" }. Placed clear of the face and the '
+            "caption band like any card; with no clear box it is skipped with the reason.",
+            {
+                "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "title": {"type": S},
+                        "subtitle": {"type": S},
+                        "template": {"type": S},
+                        "hold": {"type": F, "minimum": 0, "maximum": 60},
+                    },
+                }
+            },
+        ),
         "link_cards": (B, "Show a link card when a phrase in graphics.links is spoken (once per link).", {}),
         "links": (
             D,
@@ -1128,6 +1169,25 @@ SPEC: dict[str, dict[str, tuple]] = {
             B,
             "Show one silent, subtle subscribe-and-bell click animation after value has landed, clear of B-roll and other graphics.",
             {},
+        ),
+        "credit": (
+            D,
+            "On-screen credit line for footage used under attribution terms: text (empty = none), place (top or bottom: "
+            "the right of that title-safe edge, the left when another overlay is there, clear of the caption band), size "
+            "(font px at 1080 lines, scaled), when (with_source = while credited footage is on screen: the B-roll spans "
+            "of an insert with credit = true in broll.inserts, and with main = true the main source whenever a screen "
+            'span does not hide it; always = the whole video), e.g. { text = "Footage: NASA. NASA does not endorse '
+            "this video.\" }. Needs graphics.enabled; qa's credit_shown gate fails when credited footage shows without it.",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "text": {"type": S},
+                    "place": {"type": S, "enum": ["top", "bottom"]},
+                    "size": {"type": F, "minimum": 16, "maximum": 80},
+                    "when": {"type": S, "enum": ["always", "with_source"]},
+                    "main": {"type": B},
+                },
+            },
         ),
         "end_card": (
             D,
@@ -1213,7 +1273,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             'insert\'s entry (default broll.screen); shows: the places and things the clip shows (e.g. ["Greenland", '
             '"Arctic"]): where the words name known places or what another insert shows and none of these, the clip is '
             "left out, and a span stops before such a sentence (empty = not checked); repeat: the clip may show more "
-            "than once per video (default false; playback continue implies it; inserts of one file are one clip).",
+            "than once per video (default false; playback continue implies it; inserts of one file are one clip); "
+            "credit: the clip carries its credit on screen (graphics.credit) while it shows (default false).",
             {
                 "additionalProperties": {
                     "type": "object",
@@ -1221,6 +1282,7 @@ SPEC: dict[str, dict[str, tuple]] = {
                     "required": ["phrases"],
                     "properties": {
                         "file": {"type": S},
+                        "credit": {"type": B},
                         "generate": {"type": S},
                         "generate_s": {"type": F, "minimum": 1, "maximum": 30},
                         "phrases": {"type": L, "items": {"type": S}},
