@@ -211,6 +211,31 @@ test('in Edit cuts a click on a cut handle seeks and proposes nothing', async ({
   expect(await save.getAttribute('aria-label')).toBe(saveName); // not turned "(unsaved)"
 });
 
+// #459: the overview in source time shows what the cut took out of the take, open, with why; back in edit time the
+// gaps close at their joins.
+test('the overview in source time shows the removed spans with their reason, and closes them again', async ({ page }) => {
+  const toggle = page.getByRole('button', { name: 'Source time' });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  const over = page.getByTestId('overview');
+  await expect(over).toHaveAttribute('data-view', 'edit');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(over).toHaveAttribute('data-view', 'source');
+  const gone = over.locator('.blk.gone');
+  // the sample take: two retakes (the second with a filler and an aside to the editor in the same gap) and pauses
+  expect(await gone.evaluateAll((els) => els.map((e) => e.getAttribute('data-reason')))).toEqual(['pause', 'pause', 'retake', 'retake', 'pause', 'pause', 'pause', 'pause', 'pause']);
+  const retake = gone.filter({ hasText: 'retake' }).first();
+  await expect(retake).toHaveAttribute('title', /^retake, \d+\.\d s: “The first thing you need to kn/);
+  expect((await retake.boundingBox())!.width).toBeGreaterThan(10);
+  // a click in a removed span seeks to the join it closes into (piece 3 starts at 7.6 s of the edit)
+  const b = (await retake.boundingBox())!;
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await expect(page.getByRole('slider', { name: 'Playhead' })).toHaveAttribute('aria-valuetext', /^0:07\.6/);
+  await toggle.click();
+  await expect(over).toHaveAttribute('data-view', 'edit');
+  await expect.poll(async () => (await retake.boundingBox())?.width ?? 0).toBeLessThan(1);
+});
+
 test('a cut drag that would change nothing is refused with the reason', async ({ page }) => {
   // piece 5 starts at take 35.23 s, right after piece 4 (34.6 s): no sentence lies between them
   await dragStart(page, 5, 16.4);

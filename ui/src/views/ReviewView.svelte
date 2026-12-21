@@ -28,6 +28,7 @@
   } from '../lib/arrange';
   import type { MoveEntry } from '../lib/types';
   import { alignedCuts, dragEdge } from '../lib/cutEdges';
+  import { sourceLayout } from '../lib/sourceTime';
 
   let { s }: { s: Session } = $props();
 
@@ -105,6 +106,9 @@
         ]
       : [],
   );
+  // #459: the take in source time, for the overview's toggle (null when it cannot be drawn on one line)
+  let srcView = $state(false);
+  const srcLayout = $derived(pack && s.edl ? sourceLayout(s.edl.pieces, pack.removed, pack.trims ?? [], pack.source_duration) : null);
   const activeBoxes = $derived(boxes.filter((b) => (arrange ? !!b.ar : t >= b.t0 && t < b.t1)));
 
   const runId = $derived(s.run.run);
@@ -170,6 +174,7 @@
         { id: 'review.save', title: 'Save feedback', group: 'Review', keys: 'Mod+S', inFields: true, when: () => !!app.caps.feedback && s.fbAvailable !== false, run: () => void save() },
         { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${rerunFrom}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0, run: () => void apply() },
         { id: 'review.arrange', title: 'Arrange: drag graphics, the camera and captions', group: 'Review', aliases: ['move', 'layout', 'position'], when: () => source !== 'ba', run: () => (arrange = !arrange) },
+        { id: 'review.source-time', title: 'Source time: the whole take, with what the cut removed', group: 'Review', aliases: ['take time', 'removed', 'gaps', 'pauses'], when: () => !!srcLayout, run: () => (srcView = !srcView) },
         { id: 'review.edit-cuts', title: 'Edit cuts', group: 'Review', aliases: ['trim', 'drag edges'], when: () => !!cuts, run: () => (editCuts = !editCuts) },
         { id: 'review.zoom-in', title: 'Zoom the picture in', group: 'Review', keys: '+ / =', run: () => zoomBy(1.25) },
         { id: 'review.zoom-out', title: 'Zoom the picture out', group: 'Review', keys: '-', run: () => zoomBy(0.8) },
@@ -778,6 +783,8 @@
     peaks={s.peaks}
     words={s.words}
     pieces={s.edl?.pieces ?? []}
+    source={srcLayout}
+    bind:sourceView={srcView}
     notes={s.fb.notes}
     flags={flagsNow}
     editCuts={editCuts && !!cuts}

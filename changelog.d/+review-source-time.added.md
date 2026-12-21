@@ -1,0 +1,1 @@
+Review: a "Source time" toggle on the timeline's overview shows the whole take, with each span the cut removed as a shaded block named by its reason (pause, retake, filler, false start, aside, or your own cut) and its length. Toggling back animates the gaps closed at their joins in edit time; a click in a removed span seeks to its join.
