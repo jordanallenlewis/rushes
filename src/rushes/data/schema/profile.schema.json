@@ -333,7 +333,7 @@
     },
     "providers": {
      "type": "object",
-     "description": "Settings keyed by provider id. Each provider receives only its own model, endpoint environment names, request fields, supported sizes, and optional timeout override. local:wangp also takes url (the WanGP server, e.g. http://127.0.0.1:8000; or base_url_env), templates (capability -> WanGP template name; unset = the tested defaults), fps (clip frame rate) and voice (a voice description for voice lines). local:lumen takes style, seed, render_height and path (a checkout of your own); local:earshot takes axes (bright, hard, ring, size, space, width, energy, motion, each -1 to 1), character and theme.",
+     "description": "Settings keyed by provider id. Each provider receives only its own model, endpoint environment names, request fields, supported sizes, and optional timeout override. local:wangp also takes url (the WanGP server, e.g. http://127.0.0.1:8000; or base_url_env), templates (capability -> WanGP template name; unset = the tested defaults), fps (clip frame rate) and voice (a voice description for voice lines). local:lumen takes style, seed, render_height and path (a checkout of your own); local:earshot takes axes (bright, hard, ring, size, space, width, energy, motion, each -1 to 1), character and theme. A cli:<name> table with capability = \"voice\" is a text-to-speech program: command (an argument list with {text}, {output} and optional {voice} and {workdir}; no shell), env (extra environment variable names it may see) and timeout_s; it is tried when listed in generate.preference.",
      "additionalProperties": {
       "type": "object",
       "additionalProperties": false,
@@ -456,6 +456,24 @@
        },
        "theme": {
         "type": "string"
+       },
+       "capability": {
+        "enum": [
+         "voice"
+        ]
+       },
+       "command": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        },
+        "minItems": 1
+       },
+       "env": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
        }
       }
      }

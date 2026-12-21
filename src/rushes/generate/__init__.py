@@ -25,7 +25,7 @@ from ..decision_id import decision_key
 from ..decisions import record as record_decision
 from ..llm import is_loopback
 from ..util import user_cache_dir
-from .builtin import install_builtin_providers
+from .builtin import install_builtin_providers, install_configured_providers
 from .providers import (
     Capability,
     Generated,
@@ -128,6 +128,7 @@ def _nested_provider_settings(settings: dict[str, Any]) -> dict[str, Any]:
             node = node.setdefault(part, {})
         node[leaf] = out.pop(key)
     out["providers"] = providers
+    install_configured_providers(providers)
     return out
 
 
@@ -685,6 +686,7 @@ def _generate_media(
                 "size": list(size),
                 "duration_s": round(actual, 3),
                 "requested_duration_s": round(float(duration_s), 3),
+                "licence": provider.output_licence or f"the terms of {provider.id}",
                 "cache_key": digest,
                 "asset": _relative_asset(output, root),
             }

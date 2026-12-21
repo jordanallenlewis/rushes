@@ -186,7 +186,9 @@ SPEC: dict[str, dict[str, tuple]] = {
             "server, e.g. http://127.0.0.1:8000; or base_url_env), templates (capability -> WanGP template name; unset = the tested defaults), fps "
             "(clip frame rate) and voice (a voice description for voice lines). local:lumen takes style, seed, render_height and "
             "path (a checkout of your own); local:earshot takes axes (bright, hard, ring, size, space, width, energy, motion, each "
-            "-1 to 1), character and theme.",
+            '-1 to 1), character and theme. A cli:<name> table with capability = "voice" is a text-to-speech program: '
+            "command (an argument list with {text}, {output} and optional {voice} and {workdir}; no shell), env (extra "
+            "environment variable names it may see) and timeout_s; it is tried when listed in generate.preference.",
             {
                 "additionalProperties": {
                     "type": D,
@@ -216,6 +218,9 @@ SPEC: dict[str, dict[str, tuple]] = {
                         },
                         "character": {"type": S},
                         "theme": {"type": S},
+                        "capability": {"enum": ["voice"]},
+                        "command": {"type": L, "items": {"type": S}, "minItems": 1},
+                        "env": {"type": L, "items": {"type": S}},
                     },
                 }
             },

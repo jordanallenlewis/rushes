@@ -2,8 +2,9 @@
 
 Rushes has a vendor-neutral generation layer. Stages ask for a capability; profiles choose which installed provider may
 answer. Implemented: `image` (every provider, with a deterministic fallback) and `sfx` (sound effects), and
-`video-clip`, `music` and `voice` through providers that have them (today `local:wangp`, see
-[how-to/wangp.md](how-to/wangp.md)). These three have no deterministic fallback: when no provider can make the asset,
+`video-clip`, `music` and `voice` through providers that have them (`local:wangp`, see
+[how-to/wangp.md](how-to/wangp.md); for `voice` also any command-line text-to-speech program, see
+[A text-to-speech program](#a-text-to-speech-program)). These three have no deterministic fallback: when no provider can make the asset,
 the caller leaves it out and the run goes on unchanged. `image-edit` and `image-transparent` are declared but not
 implemented yet.
 
@@ -162,6 +163,40 @@ timeout_s = 600
   `broll.inserts.<name>.generate`, beds by `audio.music_generate`. See [how-to/wangp.md](how-to/wangp.md).
 - CLI providers: loaded from package manifests in `rushes/data/generate`; the core manifest invokes an installed,
   signed-in headless image-capable CLI and verifies the resulting image.
+- `cli:<name>` voice programs: a provider table with `capability = "voice"` and a `command` (below).
+
+## A text-to-speech program
+
+Any program that writes a sound file for a line of text can answer `voice` requests, so voice lines work on a laptop
+without a GPU server. Name it in a provider table of your own choosing and list it in `preference`:
+
+```toml
+[generate]
+enabled = true
+preference = ["cli:espeak"]
+
+[generate.providers."cli:espeak"]
+capability = "voice"
+command = ["espeak-ng", "-v", "en-us", "-w", "{output}", "--", "{text}"]
+timeout_s = 60.0
+```
+
+`command` is an argument list, never a shell string. `{text}` (the line), `{output}` (the file the program must write),
+`{voice}` (the voice description passed to `voice()`, else the table's `voice`) and `{workdir}` are replaced inside one
+argument each; the text is never read as a template, so quotes, braces and spaces stay one argument. A text that starts
+with `-` is still one argument, but the program may read it as an option: put `--` before `{text}` when the program
+accepts it, as above. The program runs in a fresh temporary folder with a minimal environment (`PATH`, `HOME`, `USER`,
+locale, `TMPDIR`, `XDG_*`, plus the names in the table's `env`) and is stopped after `timeout_s` (default
+`generate.timeout_s`). Rushes converts what it writes to a 48 kHz WAV, caches it per text, voice and settings, and
+writes the usual `.wav.json` sidecar (provider, text as `prompt`, licence). A missing program, a non-zero exit, a
+timeout or no output file is a notice and no voice line, never a failed run. `rushes doctor` lists the provider with
+`voice` and whether its program is on `PATH`.
+
+Rushes sends the program only the text and the voice description: no voice sample, no network call of its own. What
+the program does is up to it, so choose one that runs offline. A program under the GPL (espeak-ng is GPL-3.0) is
+fine here because Rushes runs it as a separate program and never imports or bundles it (CONTRIBUTING.md, Licences).
+The GPL covers the program, not the sound it writes; the terms of the voice data or model the program uses may add
+conditions, and those apply to the output, so check them before publishing.
 
 - `local:earshot`: optional sound-effect provider ([Sound effects](#sound-effects)).
 
