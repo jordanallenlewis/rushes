@@ -14,6 +14,7 @@
   import LiveScrub from '../components/LiveScrub.svelte';
   import SourceList from '../components/SourceList.svelte';
   import StatusStrip from '../components/StatusStrip.svelte';
+  import ProgressChecklist from '../components/ProgressChecklist.svelte';
 
   let { s, summary, startRun, master }: { master: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[] }) => Promise<void> } = $props();
   const r = $derived(withSchedStatus(s.run, s.status?.stages, s.status?.schedule?.deps, s.status?.schedule?.mode));
@@ -109,6 +110,7 @@
       ontoggle={() => (detailsOpen = !detailsOpen)} onremedy={remedy} onsign={signOff}
       onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={() => startRun({ from: summary.stoppedStage ?? undefined })}
     />
+    <ProgressChecklist run={s.run} />
     {#if detailsOpen}<Details {s} run={r} bind:selected onclose={() => (detailsOpen = false)} onrerun={rerun} />{/if}
     </div>
     <div class="preview"><LiveFrame {s} pinned={following ? null : pinned} pinnedStage={scrubStage} /></div>

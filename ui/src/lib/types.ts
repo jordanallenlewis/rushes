@@ -284,6 +284,8 @@ export interface ProgressEvent extends EventBase {
   fps?: number;
   eta_s?: number;
   message?: string;
+  /** A runner-made repeat of the last progress of an otherwise silent stage: alive, not moving. */
+  heartbeat?: boolean;
 }
 export interface PreviewEvent extends EventBase {
   type: 'preview';
