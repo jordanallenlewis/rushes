@@ -62,7 +62,7 @@
   let track = $state<HTMLDivElement | null>(null);
   let over = $state<HTMLDivElement | null>(null);
   let laneW = $state(0);
-  let dragging = $state<null | { kind: 'head'; x: number; t: number } | { kind: 'over' } | { kind: 'cut'; i: number; edge: 'in' | 'out'; t: number; x: number; off: number; moved: boolean }>(null);
+  let dragging = $state<null | { kind: 'head'; x: number; t: number } | { kind: 'over' } | { kind: 'cut'; i: number; edge: 'in' | 'out'; t: number; x: number; off: number; moved: boolean; slop: number; at: number }>(null);
   let skimT = $state<number | null>(null);
   const stored = (() => { try { return Number(localStorage.getItem(STORE)) || TIMELINE.base; } catch { return TIMELINE.base; } })();
   const clampH = (v: number) => Math.round(Math.min(TIMELINE.max, Math.max(TIMELINE.min, v)));
@@ -129,16 +129,22 @@
     if (!dragging) return skim(e);
     // the detail slides as the playhead moves: a drag is measured from where it began, at the detail's own scale
     if (dragging.kind === 'head') time = Math.min(dur, Math.max(0, dragging.t + ((e.clientX - dragging.x) / Math.max(1, laneW)) * shown));
-    else if (dragging.kind === 'cut' && (dragging.moved || Math.abs(e.clientX - dragging.x) > 3)) dragging = { ...dragging, moved: true, t: Math.min(dur, Math.max(0, tAt(e.clientX) - dragging.off)) };
+    else if (dragging.kind === 'cut' && (dragging.moved || Math.abs(e.clientX - dragging.x) > dragging.slop)) dragging = { ...dragging, moved: true, t: Math.min(dur, Math.max(0, tAt(e.clientX) - dragging.off)) };
   }
-  function up() {
-    if (dragging?.kind === 'cut' && dragging.moved) oncutdrag?.(dragging.i, dragging.edge, dragging.t);
+  function up(e?: PointerEvent) {
+    if (dragging?.kind === 'cut') {
+      if (dragging.moved) oncutdrag?.(dragging.i, dragging.edge, dragging.t);
+      else if (e?.type === 'pointerup') time = dragging.at; // a click on a handle seeks, as on the rest of the strip
+    }
     dragging = null;
   }
+  /** How far a press on a cut handle must travel before the handle moves (#458): less is a click, which seeks. */
+  const SLOP = { mouse: 4, other: 10 };
   function cutDown(e: PointerEvent, i: number, edge: 'in' | 'out', t: number) {
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    dragging = { kind: 'cut', i, edge, t, x: e.clientX, off: tAt(e.clientX) - t, moved: false }; // a plain click is no drag
+    const slop = e.pointerType === 'mouse' ? SLOP.mouse : SLOP.other; // a finger or a pen wobbles more than a mouse
+    dragging = { kind: 'cut', i, edge, t, x: e.clientX, off: tAt(e.clientX) - t, moved: false, slop, at: tAt(e.clientX) };
   }
   function key(e: KeyboardEvent) {
     const step = e.shiftKey ? 5 : 1;

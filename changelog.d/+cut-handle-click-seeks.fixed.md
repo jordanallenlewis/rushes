@@ -1,0 +1,1 @@
+Review, Edit cuts: a click on a cut handle now seeks the playhead, as a click anywhere else on the voice strip does, and a handle moves only once a press travels past a small threshold (4 px with a mouse, 10 px with a finger or a pen), so a click never proposes an edit.

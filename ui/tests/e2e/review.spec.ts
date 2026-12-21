@@ -186,6 +186,31 @@ test('every cut handle can be grabbed, and a plain click on one is no drag', asy
   await expect(page.getByRole('status').filter({ hasText: 'That edge stays where it is' })).toHaveCount(0);
 });
 
+// #458: a click on the voice strip that lands on a cut handle seeks, as anywhere else on the strip; a press that
+// wobbles less than the drag threshold is a click too. Neither proposes an edit or marks the feedback unsaved.
+test('in Edit cuts a click on a cut handle seeks and proposes nothing', async ({ page }) => {
+  await page.getByRole('button', { name: 'Edit cuts' }).click();
+  const head = page.getByRole('slider', { name: 'Playhead' });
+  const ruler = (await page.locator('.detail .ruler').boundingBox())!;
+  const shape = page.getByRole('region', { name: 'Shape the video' });
+  const save = page.getByRole('button', { name: /^Save feedback/ });
+  // the file's earlier tests leave saved feedback behind: what matters is that the clicks add nothing to it
+  const [proposed, saveName] = [await shape.textContent(), await save.getAttribute('aria-label')];
+  for (const [name, wobble] of [['Drag the end of piece 2', 0], ['Drag the start of piece 3', 4]] as const) {
+    await page.mouse.click(ruler.x + 2, ruler.y + ruler.height / 2); // the playhead to the start of the detail
+    const was = await head.getAttribute('aria-valuetext');
+    const b = (await page.getByRole('button', { name }).boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    if (wobble) await page.mouse.move(b.x + b.width / 2 + wobble, b.y + b.height / 2, { steps: 3 });
+    await page.mouse.up();
+    await expect(head).not.toHaveAttribute('aria-valuetext', was!);
+  }
+  await expect(page.getByRole('status').filter({ hasText: 'That edge stays where it is' })).toHaveCount(0);
+  expect(await shape.textContent()).toBe(proposed);
+  expect(await save.getAttribute('aria-label')).toBe(saveName); // not turned "(unsaved)"
+});
+
 test('a cut drag that would change nothing is refused with the reason', async ({ page }) => {
   // piece 5 starts at take 35.23 s, right after piece 4 (34.6 s): no sentence lies between them
   await dragStart(page, 5, 16.4);
