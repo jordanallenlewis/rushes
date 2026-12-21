@@ -244,6 +244,20 @@ def audio_offset_check(r: QARun, wav: Path) -> None:
 DULL_BELOW = -2.5  # dB: a voice this much darker above 5 kHz than its source gets a notice (never a failure)
 
 
+def bed_dip_info(r: QARun) -> None:
+    """``bed_dip_before_peak_db`` (rushes#665): how much lower the music bed sat in the 1.5 s before the top-salience
+    moment than in the 3 s before that, measured on the bed the audio stage mixed (``work/audio.json``: an explicit
+    ``audio.music`` bed or the soundscape's); the moment and the recovery in ``bed_dip``. Info only, never a gate yet."""
+    aj = r.art("work/audio.json", "audio", {}) or {}
+    dip = ((aj.get("stages") or {}).get("music") or {}).get("dip") or (
+        (((aj.get("sound") or {}).get("levels") or {}).get("music") or {}).get("dip")
+    )
+    if not dip:
+        return
+    r.info["bed_dip_before_peak_db"] = dip.get("measured_db")
+    r.info["bed_dip"] = {k: dip.get(k) for k in ("t", "sid", "reason", "db", "recovered_db")}
+
+
 def voice_dynamics_info(r: QARun) -> None:
     """Report speech-only voice LRA and the spread of p90 speech level across 30 s windows; never add a gate."""
     import soundfile as sf  # noqa: PLC0415
@@ -476,6 +490,7 @@ def sound_gates(r: QARun) -> None:
     audio_offset_check(r, wav)
     harshness_check(r, wav)
     voice_dynamics_info(r)
+    bed_dip_info(r)
     env = trimlib.envelope_file(wav, 0.01)
     delivery_audio_gates(r, wav, env)
     sting_clear_of_speech_gate(r, env)

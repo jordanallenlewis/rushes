@@ -14,7 +14,8 @@ Voice bus   pre-gain to a -23 LUFS working level (so every threshold below means
             -> peak catcher (look-ahead limiter 16 dB over the levelled loudness, or less when the true peak needs it) -> linear gain to the target.
 Music bed   (``audio.music``) set ``music_duck_db - duck_db`` under the voice and ducked ``duck_db`` while the voice speaks
             (speech activity from the words, else from the voice level; pauses under ``duck_hold`` s held ducked),
-            ``duck_attack`` / ``duck_release`` ballistics. Stereo: the bed keeps its image.
+            ``duck_attack`` / ``duck_release`` ballistics; with ``peak_dip`` (``sound.peak_dip_db``) it dips before
+            the top-salience moment (``soundscape.peak_dip``). Stereo: the bed keeps its image.
 SFX bus     each event measured alone (max momentary loudness) and placed ``under_db`` under the voice's 95th-percentile
             momentary loudness.
 Master      stereo bus (voice and SFX centred at -3 dB per channel, beds as they are) -> linear gain re-solved with the limiter in the loop until the integrated loudness is within 0.05 LU ->
@@ -70,6 +71,7 @@ from .dsp import (
     to_samples,
     undb,
 )
+from .soundscape import peak_dip
 
 WORK_LUFS = -23.0  # internal working level of the voice bus
 DENOISE_ABOVE = -62.0  # denoise only when the pause floor at the working level is above this (dBFS)
@@ -1003,6 +1005,13 @@ def music_bed(
     }
 
 
+def dip_bed(bed: np.ndarray, sr: int, dip: dict) -> tuple[np.ndarray, dict]:
+    """``bed`` dipped ``dip["db"]`` before the moment at ``dip["t"]`` (``soundscape.peak_dip``), with its measurement
+    and the moment's other facts (``sid``, ``score``, ``reason``) for the report."""
+    out, info = peak_dip(bed, sr, float(dip["t"]), float(dip["db"]))
+    return out, {**{k: v for k, v in dip.items() if k not in ("t", "db")}, **info}
+
+
 def mix_bus(voice: np.ndarray, beds: list[np.ndarray], fx: np.ndarray | None = None) -> np.ndarray:
     """The stereo master bus ``(n, 2)``: the mono voice (and the mono SFX bus) centred at -3 dB per channel, plus any
     number of stereo beds ``(n, 2)`` as they are."""
@@ -1249,6 +1258,8 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
         bed, S["music"] = music_bed(
             Path(C["music"]).expanduser(), vbus, sr, act, C, pad=SPEECH_PAD if words else 0.0, words=words
         )
+        if dip := C.get("peak_dip"):  # the dip before the top-salience moment (rushes#665)
+            bed, S["music"]["dip"] = dip_bed(bed, sr, dip)
         beds.append(bed)
         steps.append(
             f"music bed {S['music']['file']} (stereo), ducked {S['music']['duck_db']:g} dB under speech, "

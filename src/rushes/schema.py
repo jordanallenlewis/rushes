@@ -864,6 +864,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "pause-floor ceiling).",
             {"minimum": -60, "maximum": -40},
         ),
+        "peak_dip_db": (
+            F,
+            "Dip the music bed (audio.music or the soundscape's) this many dB over the 1.5 s before the top-salience "
+            "moment (the kept sentence with the highest work/salience.json score, at least 0.5), back over 0.5 s once "
+            "it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music profiles use 8).",
+            {"anyOf": [{"const": 0}, {"minimum": 3, "maximum": 15}]},
+        ),
         "sfx": (
             S,
             "Sound design on the picture-event groups allowed by sfx_on. Taste rule: sound supports, never distracts. "

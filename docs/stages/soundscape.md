@@ -18,6 +18,11 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
   - **Duck.** The duck uses the voice chain's `audio.duck_attack` / `duck_release`. It holds through pauses shorter than
     `audio.duck_hold`, and starts four attack constants before each word, so the bed is fully down when the word
     starts.
+  - **Dip before the peak.** With `sound.peak_dip_db` (0 in base; 8 for talking-head, screen-tutorial and
+    voiceover-essay), the bed steps back that many dB over the 1.5 s before the top-salience moment (the kept sentence
+    with the highest `work/salience.json` score, at least 0.5), going down over 0.25 s and back over 0.5 s once the
+    moment lands. It works on an explicit `audio.music` bed too. The audio stage measures the dip on the bed it mixed
+    (`work/audio.json` `dip`); `qa` reports it as `info.bed_dip_before_peak_db`.
   - **Section changes.** A change is an equal-power crossfade inside a word gap of at least 0.5 s (at most 2 s long,
     50 ms clear of the words). The head fade ends at the first word, and the tail fade starts after the last word.
     The bed runs on past the edit through the held last picture under the end card (`edl.json` `tail_pad_s`) and
@@ -187,6 +192,7 @@ master can end a few tenths of a LU under the target, never with the limiter pum
 | `sound.beat_align` | `false` | Section changes on a beat of the incoming track. |
 | `sound.ambience` | `"none"` | auto, roomtone, pack, none. |
 | `sound.ambience_db` | `-58.0` | Ambience level in gaps, dBFS RMS per channel; ducked another 24 dB under speech. |
+| `sound.peak_dip_db` | `0.0` | Dip the music bed this many dB over the 1.5 s before the top-salience moment; 0 off, 3-15 on. Music profiles set 8. |
 | `sound.sfx` | `"off"` | subtle, energetic, off. |
 | `sound.sfx_on` | `["graphics"]` | Event groups allowed to carry sound: graphics, transitions, moves. |
 | `sound.sfx_max_per_min` | `1` | Cap per 60 s (0 = the style's). |
