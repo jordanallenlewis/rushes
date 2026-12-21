@@ -382,6 +382,20 @@ def cmd_profile(args: argparse.Namespace) -> int:
 
         if not args.name:
             raise ProfileBuilderError("Reference video is required: rushes profile suggest <video>")
+        if args.style:
+            from . import style_reference  # noqa: PLC0415
+
+            videos = [v for v in (args.name, args.other, *args.more) if v]
+            try:
+                d = style_reference.suggest(videos)
+            except FileNotFoundError as e:
+                raise RushesError(
+                    "usage", f"reference video not found: {e}", fix="pass local video files you own (nothing is downloaded)"
+                ) from None
+            _out(args, d, style_reference.text_report(d))
+            return 0
+        if args.more or args.other:
+            raise RushesError("usage", "profile suggest reads one video", fix="add --style to measure several")
         proposals = suggest_from_reference(args.name)
         _out(args, proposals, json.dumps(proposals, indent=2))
         return 0
@@ -1816,6 +1830,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("name", nargs="?")
     p.add_argument("other", nargs="?", help="second profile for diff")
+    p.add_argument("more", nargs="*", help="suggest --style: more reference videos")
+    p.add_argument(
+        "--style",
+        action="store_true",
+        help="suggest: measure your own finished videos (shot rhythm) and propose style.targets; local files only",
+    )
     p.add_argument("--profile-path", action="append", default=[])
     p.add_argument("--hardware")
     p.add_argument("--set", action="append", default=[])

@@ -93,6 +93,17 @@ music_share = { value = 0.9, tolerance = 0.1 }
 `rushes profile validate my-style` checks the names and values. No stage reads the targets, so adding or changing one
 re-runs nothing.
 
+Already have finished videos in your style? Measure them:
+
+```sh
+rushes profile suggest my-video-1.mp4 my-video-2.mp4 my-video-3.mp4 --style
+```
+
+It finds the shot changes with FFmpeg's scene detection and proposes `cuts_per_min`, `mean_piece_s` and `runtime_s`:
+with several videos, the median of each and half the spread as the tolerance. It prints a `[style.targets]` block to
+paste into your profile and writes nothing. Use only videos you made or have the rights to: it reads the local files
+you name, never downloads anything, and keeps only the numbers, never a frame or the audio.
+
 Not sure of your numbers? Run `rushes style-match` (step 4) on an edit you already like: the JSON output's `measured`
 holds every metric, so you can copy the values in as targets.
 
