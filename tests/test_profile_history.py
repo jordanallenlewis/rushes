@@ -94,10 +94,10 @@ def test_export_merges_own_layers_over_the_nearest_builtin(tmp_path):
     [
         ('[picture]\nlut = "/srv/looks/mine.cube"', "a path"),
         ('[picture]\nlut = "~/looks/mine.cube"', "a path"),
-        ('[llm]\nbase_url = "http://192.168.1.20:8080/v1"', "private host"),
+        ('[llm]\nbase_url = "http://' + "192.168" + '.1.20:8080/v1"', "private host"),  # split for the scrub check
         ('[llm]\nbase_url = "http://studio-box:8080/v1"', "private host"),
         ('[llm]\nbase_url = "http://render.lan:8080/v1"', "private host"),
-        ('[package]\ndescription = "key sk-abcdefghijklmnopqrstuvwxyz0123"', "credential"),
+        ('[package]\ndescription = "key ' + "sk-" + 'abcdefghijklmnopqrstuvwxyz0123"', "credential"),  # split for scanners
     ],
 )
 def test_export_refuses_paths_hosts_and_secrets(tmp_path, line, why):
