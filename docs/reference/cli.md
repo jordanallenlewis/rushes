@@ -26,6 +26,7 @@ minor release.
 | `showcase` | beta | `run` | `--json` `--layers` `--length` `--out` | build a deterministic layer-by-layer reel from a passed run |
 | `examples` | beta | `action` `slug` `run` | `--json` | reproducible examples: list, fetch public media by hash, or check a run |
 | `tools` | beta | `action` `tool` | `--force` `--json` `--yes` | pinned outside tools (HyperFrames, LUMEN): install (the only network use besides models fetch) or status |
+| `skills` | beta | `action` `names` | `--agent` `--dest` `--dry-run` `--force` `--json` | the bundled agent skills: list them, or install (copy) them into an agent's skills folder; vendored skills only when named, with their LICENSE; never overwrites without --force |
 | `publish` | stable | `take` | `--confirm-public` `--dry-run` `--hardware` `--json` `--out` `--privacy` `--profile` `--profile-path` `--set` `--short` `-p` | upload the passed master (private by default; privacy read back) |
 | `review` | beta | `take` | `--frames` `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | write out/review/: contact sheet, a filmstrip + waveform at each cut, gate table, transcript |
 | `signoff` | beta | `action` `take` | `--hardware` `--json` `--note` `--out` `--profile` `--profile-path` `--sample` `--set` `-p` | sign off cut, look, then package for the current stage keys (the render gate), or show status |

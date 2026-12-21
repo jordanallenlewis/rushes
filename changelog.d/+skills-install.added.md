@@ -1,0 +1,1 @@
+`rushes skills list` and `rushes skills install` copy the agent skills that now ship with Rushes into Claude Code, Codex, Cursor or Gemini CLI's skills folder (or any `--dest`). Vendored skills are installed only when named, with their licence; an existing folder is never replaced without `--force`.

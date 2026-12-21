@@ -15,11 +15,20 @@ Skills are Markdown procedures an AI agent (Claude Code, Codex, Cursor, Gemini C
 
 ## Install
 
-Copy or symlink the folders you want into your agent's skills directory, for example:
+The skills ship with Rushes, so this works from a pip install too:
 
 ```bash
-mkdir -p ~/.claude/skills && cp -r skills/rushes skills/video-use ~/.claude/skills/
+rushes skills list                                   # first-party skills, then the vendored ones
+rushes skills install                                # every first-party skill, into ~/.claude/skills
+rushes skills install rushes title-craft --agent codex
+rushes skills install packaging --dest ./my-skills --dry-run
 ```
+
+Default folders: `claude` `~/.claude/skills`, `codex` `~/.codex/skills`, `cursor` `~/.cursor/skills`, `gemini`
+`~/.gemini/skills`; `--dest` installs anywhere else. A vendored skill is installed only when you name it (or its set,
+such as `packaging`), and its `LICENSE` and `UPSTREAM.md` are copied in with it. An existing folder is never
+replaced without `--force`: on a clash nothing is copied and the command exits 2. `video-use` holds no `SKILL.md`
+(rules and a helper script only), so it is not installable; use it from a checkout.
 
 ## Updating vendored skills
 

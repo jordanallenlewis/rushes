@@ -1,0 +1,135 @@
+"""`rushes skills list | install`: the agent skills bundled with Rushes, copied into an agent's skills folder.
+
+Where the skills come from: the copy packaged in the wheel (``rushes/data/skills``), else the source checkout's
+``skills/``. A skill is a folder holding a ``SKILL.md`` (open agent-skills format: YAML front matter with ``name`` and
+``description``).
+
+- First-party: ``skills/<name>/SKILL.md`` in a folder without ``UPSTREAM.md``. ``install`` with no names installs these.
+- Vendored (third-party): ``skills/<set>/<name>/SKILL.md`` where ``skills/<set>/UPSTREAM.md`` exists. Listed, but
+  installed only when named, by the skill's own name or by its set's name (every skill in the set). Each installed
+  vendored folder gets the set's ``LICENSE`` and ``UPSTREAM.md`` copied in beside its ``SKILL.md``.
+
+Invariants:
+- An existing folder at the destination is never overwritten without ``force``; any clash stops the whole install
+  before anything is copied (exit 2), and the clashes are listed.
+- ``dry_run`` copies nothing and reports the same plan.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+from .contract import RushesError
+
+# Default skills folder per agent (user level); --dest overrides it.
+AGENT_DIRS: dict[str, str] = {
+    "claude": "~/.claude/skills",
+    "codex": "~/.codex/skills",
+    "cursor": "~/.cursor/skills",
+    "gemini": "~/.gemini/skills",
+}
+
+
+@dataclass(frozen=True)
+class Skill:
+    name: str
+    description: str
+    path: Path
+    vendored_from: str | None = None  # the set folder for a vendored skill
+    licence_dir: Path | None = None  # where its LICENSE and UPSTREAM.md live
+
+    def as_dict(self) -> dict:
+        return {"name": self.name, "description": self.description, "vendored": self.vendored_from}
+
+
+def skills_root(*, pkg_dir: Path | None = None) -> Path:
+    """The bundled skills: ``rushes/data/skills`` in an installed wheel, else ``<checkout>/skills``. ``pkg_dir`` (default:
+    this package's folder) is for tests."""
+    pkg = (pkg_dir or Path(__file__).resolve().parent).resolve()
+    for p in (pkg / "data" / "skills", pkg.parents[1] / "skills"):
+        if p.is_dir():
+            return p
+    raise RushesError("missing_tool", "no bundled skills found", fix="reinstall rushes (the wheel ships them)")
+
+
+def _description(skill_md: Path) -> str:
+    m = re.match(r"---\n(.*?)\n---\n", skill_md.read_text(encoding="utf-8"), re.S)
+    front = yaml.safe_load(m.group(1)) if m else None
+    return str((front or {}).get("description") or "").strip() if isinstance(front, dict) else ""
+
+
+def discover(root: Path | None = None) -> list[Skill]:
+    """Every bundled skill: first-party ones first, then vendored ones by set, each sorted by name."""
+    root = root or skills_root()
+    ours, theirs = [], []
+    for d in sorted(p for p in root.iterdir() if p.is_dir()):
+        if (d / "UPSTREAM.md").exists():
+            for s in sorted(d.glob("*/SKILL.md")):
+                theirs.append(Skill(s.parent.name, _description(s), s.parent, vendored_from=d.name, licence_dir=d))
+        elif (d / "SKILL.md").exists():
+            ours.append(Skill(d.name, _description(d / "SKILL.md"), d))
+    return ours + theirs
+
+
+def select(skills: list[Skill], names: list[str]) -> list[Skill]:
+    """The skills ``names`` asks for (a skill's name, or a vendored set's name); no names: the first-party ones."""
+    if not names:
+        return [s for s in skills if s.vendored_from is None]
+    out: list[Skill] = []
+    for n in names:
+        hit = [s for s in skills if s.name == n or s.vendored_from == n]
+        if not hit:
+            known = ", ".join(sorted({s.name for s in skills} | {s.vendored_from for s in skills if s.vendored_from}))
+            raise RushesError("usage", f"no bundled skill {n!r}", fix=f"one of: {known} (see `rushes skills list`)")
+        out += [s for s in hit if s not in out]
+    return out
+
+
+def destination(agent: str = "claude", dest: str | None = None) -> Path:
+    if dest:
+        return Path(dest).expanduser()
+    if agent not in AGENT_DIRS:
+        raise RushesError("usage", f"unknown agent {agent!r}", fix=f"one of: {', '.join(AGENT_DIRS)}, or pass --dest")
+    return Path(AGENT_DIRS[agent]).expanduser()
+
+
+def install(
+    names: list[str],
+    *,
+    agent: str = "claude",
+    dest: str | None = None,
+    force: bool = False,
+    dry_run: bool = False,
+    root: Path | None = None,
+) -> dict:
+    """Copy the selected skill folders into the destination. Returns ``{dest, dry_run, installed: [...]}``, one row per
+    skill with ``name``, ``to``, ``replaced`` and ``licence`` (the files copied in for a vendored skill)."""
+    chosen = select(discover(root), names)
+    to = destination(agent, dest)
+    clashes = [str(to / s.name) for s in chosen if (to / s.name).exists() or (to / s.name).is_symlink()]
+    if clashes and not force:
+        raise RushesError(
+            "bad_input",
+            "already there, not overwritten: " + ", ".join(clashes),
+            fix="pass --force to replace them, or --dest for another folder",
+        )
+    rows = []
+    for s in chosen:
+        target = to / s.name
+        extra = [f for f in ("LICENSE", "UPSTREAM.md") if s.licence_dir and (s.licence_dir / f).exists()]
+        rows.append({"name": s.name, "to": str(target), "replaced": str(target) in clashes, "licence": extra})
+        if dry_run:
+            continue
+        if target.is_symlink() or target.is_file():
+            target.unlink()  # a link is replaced, never followed
+        elif target.exists():
+            shutil.rmtree(target)
+        shutil.copytree(s.path, target, ignore=shutil.ignore_patterns("__pycache__"))
+        for f in extra:
+            shutil.copy2(s.licence_dir / f, target / f)  # type: ignore[operator]
+    return {"dest": str(to), "dry_run": dry_run, "installed": rows}

@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from rushes.cli import build_parser
+from rushes.contract import RushesError
 
 SKILLS = Path(__file__).resolve().parents[1] / "skills"
 OURS = sorted(p.parent.name for p in SKILLS.glob("*/SKILL.md") if not (p.parent / "UPSTREAM.md").exists())
@@ -52,12 +53,12 @@ def test_every_rushes_command_it_names_parses(name):
     for cmd in cmds:
         try:
             parser.parse_args(shlex.split(cmd)[1:])
-        except SystemExit as e:
-            pytest.fail(f"{name}: `{cmd}` does not parse (exit {e.code})")
+        except (SystemExit, RushesError) as e:  # RushesError once a --json main() set the parser's json mode
+            pytest.fail(f"{name}: `{cmd}` does not parse ({e})")
 
 
 def test_a_wrong_command_fails_the_check():
-    with pytest.raises(SystemExit):
+    with pytest.raises((SystemExit, RushesError)):
         build_parser().parse_args(shlex.split("rushes qa ./take --verdict")[1:])
     assert commands("```bash\nrushes run ./t  # note\n```\nthen `rushes qa ./t`") == ["rushes run ./t", "rushes qa ./t"]
 
