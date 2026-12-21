@@ -32,6 +32,13 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    past a narrow gap (teeth showing) count as a grin only with a strong lip-corner lift and the jaw up (`real_smile`), so
    a mid-word open mouth with a hint of a smile is rejected like any open mouth. When no pick shows a smile, every card's
    `notices` says the take offered no engaged expression.
+   The portrait order is a weighted sum of named terms (`pick.RANK_TERMS`: lens contact, open eyes, a real smile, a
+   relaxed mouth, focus, and penalties for a mouth open mid-word, pursed lips, a turned head, a hand over the face).
+   `rushes.thumbs.rank_fit` fits those weights from labelled frames (a `rushes.picker-features/1` cache's good frame
+   over its bad ones, plus synthetic pairs), a deterministic pairwise logistic fit pulled towards the hand weights
+   that keeps every term's sign, and `tests/test_thumbs_rank_fit.py` regression-tests that both orders get every
+   labelled preference right. The live picker still uses the hand weights until a larger labelled set shows the
+   fitted ones rank better.
 2. Each selected frame goes through the configured matte engine once. The persistent cache stores its refined
    head-and-shoulders alpha and foreground, so creative or compositor work never repeats the matte. Hair gets an
    edge-aware pass on a narrow band only (`matte_head.refine_hair`): the model's soft ramp plus 12 px at 1080 lines,
