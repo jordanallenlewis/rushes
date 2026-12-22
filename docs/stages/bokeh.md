@@ -144,15 +144,17 @@ frames in flight, so about 6 of 24 cores worked. `RUSHES_FRAME_THREADS` controls
 ### On a GPU
 
 With PyTorch installed (`pip install "rushes[gpu]"`, or the torch build for your GPU from pytorch.org) and a GPU it
-can use, the static-plate path composites its frames on the GPU (`rushes.picture.bokeh_torch`): the edge-consistent
+can use, the flat-depth path composites its frames on the GPU (`rushes.picture.bokeh_torch`): the edge-consistent
 alpha, the local subject and background ranges, the band composite, the grain and the QA proxies. The plate, the
 working-size background and the QA gates stay on the CPU frame pool, which now feeds the GPU. `hardware.accel` picks the
 device: `auto` takes CUDA (ROCm builds of torch included), Apple MPS or Intel XPU, in that order; `cpu` keeps the numpy
 path, which stays the reference. The record says what composited each piece (`frames_on`: `cpu` or, for example,
 `cuda:NVIDIA L4`). The equations are the numpy path's. Stored codes are within one of it, hard subject samples stay
 bit-exact (`bokeh_subject`), and the grain is the same strength, drawn by torch's generator on the device. A cached
-piece is keyed by the device type, because the grain samples differ. Moving-camera pieces, depth maps and face
-sharpen keep their CPU paths.
+piece is keyed by the device type, because the grain samples differ. A piece without one shared clean plate (its light
+steps, or the camera moves: `plate = "fill"`) fills each frame's background from itself on the frame pool and
+composites it on the GPU the same way, here or on a remote worker; before #318 such a piece ran one frame at a time on
+the CPU, on the worker's CPU too. Depth maps and face sharpen keep their CPU paths.
 
 Measured on the public NASA benchmark (the first 30 s of the take, 3840x2160, 900 frames, BiRefNet alpha): the
 CPU path before #318 ran at 2.31 frames/s on a 28-thread machine. The GPU path on an NVIDIA L4 with 24 threads runs at
