@@ -4,7 +4,8 @@ Each entry is ``{ style, duration_s }`` and is optional. ``style`` is ``none`` (
 render code's existing fade or crossfade at that join); ``duration_s`` is the dissolve's length. A missing entry, or a
 missing field, falls back to the key that held the setting before, so no profile changes behaviour:
 
-- ``broll_in`` / ``broll_out``: into and out of a B-roll insert, ``broll.transition_s``. An insert's own
+- ``broll_in`` / ``broll_out``: into and out of a B-roll insert, ``broll.transition_s``.
+  The side style overrides transitions.style and also supports dip, whip, zoom and slide. An insert's own
   ``broll.inserts.<name>.transition_s`` still wins (it is more specific than the house default).
 - ``layout``: the presenter's full-frame appearances, ``layout.transition_s`` (``layout.transition`` still picks
   crossfade or morph; a ``none`` entry makes either a hard cut).
@@ -21,7 +22,8 @@ from collections.abc import Callable
 from typing import Any
 
 KINDS = ("broll_in", "broll_out", "layout", "bumper")
-STYLES = ("none", "dissolve")  # the styles the render code draws today; dip, whip, zoom and slide come with theirs
+STYLES = ("none", "dissolve")
+BROLL_EFFECTS = ("dip", "whip", "zoom", "slide")
 FALLBACK = {
     "broll_in": ("broll.transition_s", 0.2),
     "broll_out": ("broll.transition_s", 0.2),

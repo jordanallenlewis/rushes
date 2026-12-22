@@ -71,3 +71,33 @@ def test_stages_declare_the_entries_they_read() -> None:
         reads = set(st[name].reads)
         for k in kinds:
             assert "transitions" in reads or f"transitions.{k}" in reads, (name, k)
+
+
+@pytest.mark.parametrize("style", ["dip", "whip", "zoom", "slide"])
+def test_broll_house_effect(tmp_path, style: str) -> None:  # noqa: ANN001
+    import numpy as np
+
+    from rushes.picture.transitions import house_layer
+
+    profile = tmp_path / "house.toml"
+    profile.write_text(f'extends = "base"\n[transitions]\nbroll_in = {{ style = "{style}", duration_s = 0.1 }}\n')
+    assert J.join_s(load(str(profile)).get, "broll_in") == 0.1
+    image = np.zeros((40, 80, 3), dtype=np.uint8)
+    image[:, 10:30] = 255
+    assert not house_layer(image, 0, style)[1].any()
+    rgb, alpha = house_layer(image, 1, style)
+    assert np.array_equal(rgb, image) and np.all(alpha == 255)
+    rgb, alpha = house_layer(image, 0.5, style)
+    if style == "dip":
+        assert not rgb.any() and np.all(alpha == 255)
+    elif style == "zoom":
+        assert not np.array_equal(rgb, image) and np.all((alpha > 0) & (alpha < 255))
+    else:
+        assert not alpha[:, :35].any() and np.all(alpha[:, 45:] == 255)
+        assert bool(np.any((rgb > 0) & (rgb < 255))) == (style == "whip")
+
+
+def test_the_schema_lists_every_broll_join():
+    from rushes import join_style, schema
+
+    assert schema.BROLL_JOINS == [*join_style.STYLES, *join_style.BROLL_EFFECTS]
