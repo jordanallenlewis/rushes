@@ -7,15 +7,15 @@ need no terminal and no Python. Your footage stays where it is and is never uplo
 
 ## Install
 
-Take the file for your computer from the [newest release](https://github.com/jordanallenlewis/rushes/releases/latest)
-(`X` is the version):
+These links always give the newest version. Every version, with its notes and checksums, is on the
+[releases page](https://github.com/jordanallenlewis/rushes/releases).
 
-| Computer | File | How |
+| Computer | Download | How |
 |---|---|---|
-| Windows 10 or 11 | `Rushes-X-windows-x64-setup.exe` | Run it. It installs for you only and asks for no administrator |
-| Mac with Apple silicon, macOS 15 or newer | `Rushes-X-macos-arm64.dmg` | Open it and drag Rushes to Applications |
-| Linux from 2022 or newer (glibc 2.35) | `Rushes-X-linux-x86_64.AppImage` | Allow it to run (see below), then double-click it. Updates itself |
-| Debian, Ubuntu | `Rushes-X-linux-x86_64.deb` | Double-click it. Does not update itself |
+| Windows 10 or 11 | [Rushes-windows-x64-setup.exe](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-windows-x64-setup.exe) | Run it. It installs for you only and asks for no administrator |
+| Mac with Apple silicon, macOS 15 or newer | [Rushes-macos-arm64.dmg](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-macos-arm64.dmg) | Open it and drag Rushes to Applications |
+| Linux from 2022 or newer (glibc 2.35) | [Rushes-linux-x86_64.AppImage](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-linux-x86_64.AppImage) | Allow it to run (see below), then double-click it. Updates itself |
+| Debian, Ubuntu | [Rushes-linux-x86_64.deb](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-linux-x86_64.deb) | Double-click it. Does not update itself |
 
 There is no app for Intel Macs: several packages the engine needs no longer come for them. On Linux older than
 Ubuntu 24.04 or Debian 13 the optional cut engine `auto-editor` is left out; the default one needs nothing extra.

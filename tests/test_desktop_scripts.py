@@ -2,6 +2,7 @@
 
 import base64
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -130,26 +131,40 @@ def files(tmp_path):
             path.write_text(triple)
             if name.endswith("*"):
                 path.with_name(path.name + ".sig").write_text(_minisign(KEY, True))
-        dm.collect(bundle, triple, "1.2.3", out)
+        dm.collect(bundle, triple, out)
     return out
 
 
 def test_the_files_have_one_name_per_platform(files):
     assert sorted(p.name for p in files.iterdir() if p.suffix != ".sig") == [
-        "Rushes-1.2.3-linux-x86_64.AppImage",
-        "Rushes-1.2.3-linux-x86_64.deb",
-        "Rushes-1.2.3-macos-arm64.app.tar.gz",
-        "Rushes-1.2.3-macos-arm64.dmg",
-        "Rushes-1.2.3-windows-x64-setup.exe",
+        "Rushes-linux-x86_64.AppImage",
+        "Rushes-linux-x86_64.deb",
+        "Rushes-macos-arm64.app.tar.gz",
+        "Rushes-macos-arm64.dmg",
+        "Rushes-windows-x64-setup.exe",
     ]
+
+
+def test_every_download_link_names_a_file_of_the_release(files):
+    """The buttons in the docs point at the newest release, so a renamed file would break them for everyone."""
+    links = set()
+    for page in ("README.md", "docs/desktop.md"):
+        links |= set(re.findall(r"releases/latest/download/([\w.-]+)", (dm.ROOT / page).read_text(encoding="utf-8")))
+    assert {n for n in links if n.startswith("Rushes-")} == {
+        "Rushes-windows-x64-setup.exe",
+        "Rushes-macos-arm64.dmg",
+        "Rushes-linux-x86_64.AppImage",
+        "Rushes-linux-x86_64.deb",
+    }
+    assert all((files / n).is_file() for n in links if n.startswith("Rushes-"))
 
 
 def test_an_unsigned_build_has_installers_only(tmp_path):
     (tmp_path / "dmg").mkdir()
     (tmp_path / "dmg" / "Rushes_1.2.3_aarch64.dmg").write_text("x")
-    assert dm.collect(tmp_path, "aarch64-apple-darwin", "1.2.3", tmp_path / "out") == ["Rushes-1.2.3-macos-arm64.dmg"]
+    assert dm.collect(tmp_path, "aarch64-apple-darwin", tmp_path / "out") == ["Rushes-macos-arm64.dmg"]
     with pytest.raises(dm.Refused, match="0 files"):
-        dm.collect(tmp_path, "x86_64-unknown-linux-gnu", "1.2.3", tmp_path / "out")
+        dm.collect(tmp_path, "x86_64-unknown-linux-gnu", tmp_path / "out")
 
 
 def test_the_manifest_is_what_the_updater_reads(files):
@@ -167,7 +182,7 @@ def test_a_manifest_no_app_could_use_is_not_written(files):
         dm.make(files, "v1.2.3", 10, "")
     with pytest.raises(dm.Refused, match="another key"):
         dm.make(files, "v1.2.3", 10, _minisign(OTHER, False))
-    (files / "Rushes-1.2.3-windows-x64-setup.exe.sig").unlink()
+    (files / "Rushes-windows-x64-setup.exe.sig").unlink()
     with pytest.raises(dm.Refused, match="windows-x64-setup.exe or its signature is missing"):
         dm.make(files, "v1.2.3", 10, _minisign(KEY, False))
 
