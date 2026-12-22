@@ -100,7 +100,8 @@ def test_fast_graph_move_runs_on_output_frames():
     """The move after the concat counts output frames: a segment on frames 60-119 is active exactly there."""
     pieces = frame_pieces([(0.0, 2.0), (3.0, 5.0)], 30.0)
     g = fastpath.video_graph(pieces, 30.0, PLAN, None, None, False, moves=[Seg(60, 120, 1.1, 1.1, ease="hold")])
-    assert "between(in-1,60,119)" in g
+    assert "enable='between(n,60,119)'" in g  # the frames that are resampled
+    assert "lt(in-1,60)" in g and "lt(in-1,120)" in g  # and the frames the move's own values apply to
 
 
 def test_shorts_ignore_the_moves():
