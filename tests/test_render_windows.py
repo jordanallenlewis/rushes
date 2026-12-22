@@ -722,3 +722,30 @@ def test_ntsc_overlay_survives_last_frame_of_multi_piece_window(tmp_path):
     src.base = [(392, Source(str(base), 0, 36)), (428, Source(str(base), 0, 42))]
     compose_window(window, src, None, mezzanine_encoder("ffv1", "yuv420p"), dst)
     assert _gray_frames(dst, 320, 180).mean(axis=(1, 2)).min() > 245
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("rate,fps", [("30", 30.0), ("30000/1001", 30000 / 1001)])
+def test_reencoded_speech_window_preserves_every_frame(tmp_path, rate, fps):
+    from rushes.hardware import mezzanine_encoder
+    from rushes.render.compose import compose_window, concat_windows
+
+    base = tmp_path / "counter.mkv"
+    _ff("-f", "lavfi", "-i", f"color=s=320x180:r={rate}:d=3", "-vf", "geq=lum='32+2*N':cb=128:cr=128", "-c:v", "ffv1", base)
+    src = _sources(tmp_path, base, 90, fps, {}, rate)
+    enc = mezzanine_encoder("ffv1", "yuv420p")
+    parts = []
+    for start, end in [(0, 17), (17, 64), (64, 90)]:
+        dst = tmp_path / f"part-{start}.mkv"
+        window = Window(start / fps, end / fps, start, end, ())
+        compose_window(window, src, None, enc, dst)
+        if start == 17:
+            compose_window(window, src, None, enc, dst)
+        parts.append((dst, window.frames))
+    manifest, master = tmp_path / "parts.ffconcat", tmp_path / "master.mkv"
+    concat_windows(parts, fps, manifest)
+    _ff("-safe", "0", "-i", manifest, "-c:v", "ffv1", master)
+    got = _gray_frames(master, 320, 180)
+    assert len(got) == count_frames(master) == 90
+    assert np.all(np.diff(got.mean(axis=(1, 2))) > 0)
+    np.testing.assert_array_equal(got, _gray_frames(base, 320, 180))

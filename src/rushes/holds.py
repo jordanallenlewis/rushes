@@ -211,10 +211,17 @@ def frozen_speech_runs(
     spoken = sorted((float(w[0]), float(w[1])) for w in words)
     cover = sorted((float(a), float(b)) for a, b in exempt)
     out: list[tuple[float, float]] = []
-    keep = None if within is None else sorted((float(a), float(b)) for a, b in within)
+    # Adjacent camera pieces show one continuous camera picture. A cut between them must
+    # not split a freeze into two runs below the threshold. Preserve actual screen gaps.
+    keep: list[tuple[float, float]] = []
+    for a, b in sorted((float(a), float(b)) for a, b in (() if within is None else within)):
+        if keep and a <= keep[-1][1]:
+            keep[-1] = (keep[-1][0], max(keep[-1][1], b))
+        else:
+            keep.append((a, b))
     for f0, f1 in freezes:
         pieces = [(float(f0), float(f1))]
-        if keep is not None:  # only the camera picture counts
+        if within is not None:  # only the camera picture counts
             pieces = [(max(p0, a), min(p1, b)) for p0, p1 in pieces for a, b in keep if min(p1, b) > max(p0, a)]
         for a, b in cover:  # take the exempt stretches out of the still run
             pieces = [q for p0, p1 in pieces for q in ((p0, min(p1, a)), (max(p0, b), p1)) if q[1] > q[0]]

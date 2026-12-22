@@ -304,4 +304,49 @@ def test_frozen_speech_runs_counts_only_the_camera_picture():
     assert holds.frozen_speech_runs(freezes, words, [], 0.5, within=[]) == []  # all screen: never a fault
     assert holds.frozen_speech_runs(freezes, words, [], 0.5, within=[(14.0, 30.0)]) == [(14.0, 15.0)]
     assert holds.frozen_speech_runs(freezes, words, [], 0.5, within=[(14.8, 30.0)]) == []  # 0.2 s on camera
+    assert holds.frozen_speech_runs(freezes, words, [], 0.5, within=[(11.0, 11.4), (11.5, 11.9)]) == []
     assert holds.frozen_speech_runs(freezes, words, [], 0.5) == [(11.0, 15.0)]  # no camera map: whole picture
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("bodies", [[[0, 60]], [[0, 30], [30, 60]]])
+def test_frozen_speech_across_camera_pieces(tmp_path, bodies):
+    """One continuous camera freeze, even if neither piece alone reaches the speech threshold."""
+    from rushes.stages.qa import picture_detector_gates
+
+    master = tmp_path / "freeze.mkv"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=30:duration=2",
+            "-vf",
+            "geq=lum='if(between(N,18,41),90,32+3*N)':cb=128:cr=128",
+            "-frames:v",
+            "60",
+            "-c:v",
+            "ffv1",
+            str(master),
+        ],
+        check=True,
+    )
+    layout = {"appearances": [{"body": body} for body in bodies]}
+    r = SimpleNamespace(
+        Q={"max_black": 0.5, "max_freeze": 0.0, "max_freeze_speech_s": 0.5},
+        master=master,
+        duration=2,
+        fps=30,
+        edl={"runtime": 2},
+        master_json={},
+        speech_words=[[0.6, 1.4, "speech"]],
+        gates={},
+        info={},
+        art=lambda path, *a: layout if path == "work/layout.json" else {},
+    )
+    picture_detector_gates(r)
+    assert r.gates["frozen_under_speech"] is False
+    assert r.info["frozen_under_speech"] == [{"start": 0.6, "end": 1.4, "frames": 24}]
