@@ -1487,7 +1487,8 @@ def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict
         except RushesError as e:  # the stage reports it when it runs
             log(f"{name} preflight: {e.message}")
             continue
-        log(f"{name}: frames on {out[name]['lane']} ({out[name]['why']})")
+        unused = out[name].get("remote_reason")  # a worker is set up and not used: say why, not only that this machine is
+        log(f"{name}: frames on {out[name]['lane']} ({out[name]['why']}{f'; worker not used: {unused}' if unused else ''})")
     if "render" in names and "render" not in skip:  # where the delivery encode runs, once a worker could take it
         encode_api = importlib.import_module("rushes.engines.encode")
         try:
