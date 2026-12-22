@@ -819,6 +819,27 @@ def test_a_plate_that_holds_part_of_the_subject_is_found():
     assert not plate_agrees(frames, alphas, clean_plate(frames, alphas))
 
 
+def test_a_chair_arm_that_shifts_keeps_the_shared_plate():
+    """A seated speaker nudges the chair: a thin part of the background sits a few pixels aside on some samples. That
+    is no duplicate of the speaker (seen on 11 of 29 pieces of a real interview), so the piece keeps its shared plate;
+    the same change in a patch as large as a missed shoulder does not."""
+    from rushes.picture.plate import clean_plate, plate_agrees
+
+    def shot(width: int) -> list[np.ndarray]:
+        frames = []
+        for i in range(24):
+            f = np.full((540, 960, 3), 0.7, np.float32)
+            x = 200 + (width if i >= 18 else 0)
+            f[380:500, x : x + width] = 0.2
+            frames.append(f)
+        return frames
+
+    alphas = [np.zeros((540, 960), np.float32)] * 24
+    arm, shoulder = shot(12), shot(60)
+    assert plate_agrees(arm, alphas, clean_plate(arm, alphas))
+    assert not plate_agrees(shoulder, alphas, clean_plate(shoulder, alphas))
+
+
 def test_lighting_steps_are_found_from_the_background_levels():
     from rushes.picture.plate import lighting_steady
 

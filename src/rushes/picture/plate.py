@@ -48,6 +48,7 @@ BAND_ROWS = 32  # rows per thread job of the plate's median
 LIGHT_SPREAD = 0.08  # background levels of one shot may differ by at most this share of their median
 GHOST_DIFF = 0.08  # a visible background pixel this far (share of full level) from the plate is not the plate's
 GHOST_SHARE = 0.001  # more such pixels than this share of the frame: the plate holds something the frame does not
+GHOST_SIZE = 0.02  # ... in patches at least this share of the frame width across (a chair arm that shifts is thinner)
 GROW_SHARE = 0.004  # the hole grows by this share of the frame width (4 px at 960 wide), at least 2 px
 
 
@@ -199,16 +200,19 @@ def plate_agrees(
 
     The plate is a median: where the matte missed part of a subject that stood still on most samples, that part is in
     the plate, and once the subject moves away it shows there as a duplicate of it. The frame then shows background
-    where the plate shows the subject. A sample disagrees when more than `GHOST_SHARE` of the frame, after an opening
-    that drops single noisy pixels, differs from the plate by more than `GHOST_DIFF` of ``white`` (the unit's full
-    level) in some channel."""
+    where the plate shows the subject. A sample disagrees when more than `GHOST_SHARE` of the frame differs from
+    the plate by more than `GHOST_DIFF` of ``white`` (the unit's full level) in some channel, counting only patches at
+    least `GHOST_SIZE` of the frame width across: a seated speaker nudges the chair all the time, and those slivers
+    are no duplicate of them."""
     plate = np.asarray(plate, np.float32)
+    side = max(3, round(GHOST_SIZE * plate.shape[1])) | 1
+    patch = np.ones((side, side), bool)
     for f, a in zip(frames, alphas, strict=True):
         f = np.asarray(f, np.float32)
         out = ~hole_mask(np.asarray(a, np.float32), grow_for(f.shape[1]) if grow_px is None else int(grow_px))
         diff = np.abs(f - plate)
         far = (diff.max(-1) if diff.ndim == 3 else diff) > GHOST_DIFF * white
-        if ndi.binary_opening(far & out).mean() > GHOST_SHARE:
+        if ndi.binary_opening(far & out, patch).mean() > GHOST_SHARE:
             return False
     return True
 
