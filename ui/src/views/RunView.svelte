@@ -117,7 +117,7 @@
     />
     <!-- Details lists every step itself: while it is open, the closed rows make room so the video stays whole -->
     {#if !detailsOpen}<ProgressChecklist run={s.run} />{/if}
-    {@render choice?.()}
+    <div hidden={detailsOpen}>{@render choice?.()}</div>
     {#if !s.active && lastTurn}<ResultCards turn={lastTurn} take={s.take} profile={s.profile} />{/if}
     {#if !detailsOpen && !s.active && !readOnly && app.caps.versions && s.status?.versions?.length}<VersionHistory take={s.take} profile={s.profile} versions={s.status.versions} onreverted={() => void s.refresh()} />{/if}
     {#if detailsOpen}<Details {s} run={r} bind:selected {readOnly} onclose={() => (detailsOpen = false)} onrerun={rerun} />{/if}
