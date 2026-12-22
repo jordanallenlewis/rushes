@@ -50,7 +50,7 @@ CORE_BAND_AT_1080P = 24  # px inside the solid core used as the fringe's replace
 MIN_COVERAGE = 0.01  # a matte with less subject than this is "no subject"
 THUMB_SKIN_MAX = 0.20  # thumbnails stay far below the skin stage's already-conservative 0.8 maximum
 RIM_BAND_AT_2160P = 40.0  # px inside the matte edge where a light rim (backlight, wall spill) is pulled to the subject
-THUMB_MATTE_ALGO = "full-frame-refine-v7-hair-band"
+THUMB_MATTE_ALGO = "full-frame-refine-v8-hair-band"
 FULL_MATTE_HEIGHT = 960
 _LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)
 
