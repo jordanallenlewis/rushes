@@ -45,6 +45,7 @@ import sys
 import tempfile
 import traceback
 from pathlib import Path
+from typing import Any
 
 from . import __version__
 from .contract import EXIT, RushesError, contract, emit, envelope
@@ -120,6 +121,23 @@ def _load_to_read(args: argparse.Namespace, take: Path):  # noqa: ANN202
     return prof, note
 
 
+def _ran_where(ctx: Any, prof: Any, summary: dict) -> str:
+    """Per device, the steps this run ran there and for how long, and one hint (#778): ``summary["devices"]`` and the
+    text after "OK:". Named as the Hardware page names the devices. A summary never fails finished work."""
+    from . import devices  # noqa: PLC0415
+    from .util import log  # noqa: PLC0415
+
+    try:
+        accel = str(prof.get("hardware.accel", "auto") or "auto")
+        encode = str(prof.get("hardware.encode", "auto") or "auto")
+        usable = devices.usable_gpu() if accel != "cpu" else None
+        summary["devices"] = ran = devices.ran(ctx.outdir, devices.describe(ctx.caps, accel=accel, encode=encode, usable=usable))
+    except Exception as e:  # noqa: BLE001
+        log(f"devices: the run summary has no devices ({type(e).__name__}: {e})")
+        return ""
+    return "".join(f"\n  {x}" for x in devices.ran_lines(ran))
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     from .pipeline import STAGE_NAMES, Ctx, load_state, run  # noqa: PLC0415
 
@@ -184,6 +202,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     util = ctx._shared.get("utilization")
     if util is not None:
         summary["utilization"] = util
+    ran_text = _ran_where(ctx, prof, summary)
     if ok:
         from . import history  # noqa: PLC0415
 
@@ -194,7 +213,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             log(f"history: not recorded ({e})")
         if turn is not None:
             summary["turn"] = history.public(turn)
-        text = f"OK: {ctx.outdir}"
+        text = f"OK: {ctx.outdir}" + ran_text
         if util is not None:
             from .utilization import summary as utilization_summary  # noqa: PLC0415
 
@@ -1098,6 +1117,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     from . import devices, lease  # noqa: PLC0415
 
     gone = devices.missing(prof.get, ask_worker=False)[0] if prof is not None else []  # devices chosen by name (rushes setup)
+    data["devices"] = devices.describe(caps, accel=accel, encode=encode, usable=devices.usable_gpu())  # as the Hardware page
     gpu_warn += [f"{w}; choose again with rushes setup, or bring it back" for w in gone]
     by = lease.holder(lease.LEASE) if lease.busy(lease.LEASE) else None
     data["reservation"] = {"held_by": by, "reserve": prof.get("hardware.reserve", "run") if prof is not None else "run"}
@@ -1114,6 +1134,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         return 0
     L = [f"rushes {__version__} on {caps['os']} {caps['machine']}, {caps['cpu_count']} CPUs"]
     L.append("GPUs: " + (", ".join(f"{k}: {'; '.join(v['devices'])}" for k, v in caps["gpus"].items()) or "none (CPU baseline)"))
+    L.append("devices (what each does):")
+    L.extend(f"  {x}" for x in devices.lines(data["devices"]))
     L.append(f"Vulkan: {'yes' if caps['vulkan'] else 'no'}   VAAPI device: {caps['vaapi_device'] or 'none'}")
     L.extend(f"  warning: {h}" for h in [*(caps.get("device_hints") or []), *gpu_warn])
     if by:

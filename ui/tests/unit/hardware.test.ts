@@ -2,15 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { hashFor, parseHash } from '../../src/lib/app.svelte';
 import { clock, deviceRows, gb, jobTime, lastJobs, otherApps, workerUrl } from '../../src/lib/hardware';
 import { modelsRunOn, sectionOf, sectionShown, SETTINGS_SECTIONS } from '../../src/lib/settings';
-import type { DeviceLive, Hardware, HardwareChoice, HardwareLive } from '../../src/lib/types';
+import type { DeviceLive, Hardware, HardwareChoice, HardwareGpu, HardwareLive } from '../../src/lib/types';
 
 const hw = (more: Partial<Hardware> = {}): Hardware => ({
   gpus: [
-    { id: 'nvidia-0', name: 'Example GPU 16', memory_gb: 16, backend: 'cuda', usable: true, why: '' },
-    { id: 'intel-0', name: 'Intel GPU', memory_gb: null, backend: null, usable: false, why: 'No model runtime for it.' },
+    { id: 'nvidia-0', name: 'Example GPU 16', kind: 'GPU', builtin: false, memory_gb: 16, backend: 'cuda', usable: true, does: 'models_and_export', does_text: 'Runs models and exports video', why: '' },
+    { id: 'intel-0', name: 'Built-in graphics', kind: 'Built-in graphics', builtin: true, memory_gb: null, backend: null, usable: false, does: 'none', does_text: 'Not used', why: 'Rushes runs models on one GPU at a time and uses Example GPU 16. Video export runs on Example GPU 16.' },
   ],
   gpu: { available: true, chosen: true, missing: null },
-  cpu: { cores: 16 },
+  cpu: { cores: 16, name: null, does_text: 'Always used' },
   worker: { address: 'http://gpu-box.example:8477', name: 'Example GPU 24', memory_gb: 24, state: 'ok', why: '', chosen: true },
   reserve: 'run',
   reserved: { studio: false, run: null },
@@ -26,11 +26,59 @@ const row = (rows: ReturnType<typeof deviceRows>, id: string) => rows.find((r) =
 describe('the devices as rows', () => {
   it('lists the GPU, the worker, the CPU and a GPU Rushes cannot use, each with its kind and its switch', () => {
     const rows = deviceRows(hw(), null, on);
-    expect(rows.map((r) => [r.id, r.kind, r.toggles])).toEqual([['nvidia-0', 'Local GPU', 'gpu'], ['worker', 'Remote worker', 'worker'], ['cpu', 'CPU', null], ['intel-0', 'GPU', null]]);
-    expect(row(rows, 'nvidia-0')).toMatchObject({ name: 'Example GPU 16', on: true, size: '16 GB', state: { text: 'Ready', tone: 'ready' }, memory: null, util: null, temp: null });
-    expect(row(rows, 'cpu')).toMatchObject({ size: '16 cores', state: { text: 'Always used' } });
-    expect(row(rows, 'intel-0').state.text).toBe('Not used for models');
+    expect(rows.map((r) => [r.id, r.kind, r.toggles])).toEqual([['nvidia-0', 'Local GPU', 'gpu'], ['worker', 'Remote worker', 'worker'], ['cpu', 'CPU', null], ['intel-0', 'Built-in graphics', null]]);
+    expect(row(rows, 'nvidia-0')).toMatchObject({ name: 'Example GPU 16', on: true, size: '16 GB', state: { text: 'Ready', tone: 'ready' }, does: 'Runs models and exports video', memory: null, util: null, temp: null });
+    expect(row(rows, 'cpu')).toMatchObject({ name: 'Processor', size: '16 cores', state: { text: 'Always used' } });
+    expect(row(rows, 'intel-0')).toMatchObject({ state: { text: 'Not used', tone: 'muted' }, about: expect.stringContaining('uses Example GPU 16') });
   });
+});
+
+// #778: a GPU Rushes runs no models on says what it does instead of "not used"; the processor row has its name
+const ryzen = 'AMD Ryzen 7 7840HS w/ Radeon 780M Graphics';
+const amd = (more: Partial<HardwareGpu>): HardwareGpu => ({
+  id: 'amd-0', name: 'AMD Radeon 780M Graphics', kind: 'Built-in graphics', builtin: true, memory_gb: null, backend: null, usable: false,
+  does: 'export', does_text: 'Exports video', why: 'No model runtime for it is installed, so models run on the processor. To use it: pip install "rushes[rocm]".', ...more,
+});
+const builtinOnly = (g: HardwareGpu, available = false): Hardware => hw({
+  gpus: [g], gpu: { available, chosen: true, missing: null }, cpu: { cores: 16, name: ryzen, does_text: 'Always used' }, worker: null, programs: { known: false, big: [] },
+});
+
+describe('what each device does', () => {
+  it('AMD built-in graphics without a model runtime: "Exports video", the reason and the next step', () => {
+    const rows = deviceRows(builtinOnly(amd({})), null, on);
+    expect(rows.map((r) => [r.id, r.name, r.kind])).toEqual([['cpu', ryzen, 'CPU'], ['amd-0', 'AMD Radeon 780M Graphics', 'Built-in graphics']]);
+    expect(row(rows, 'amd-0')).toMatchObject({ state: { text: 'Exports video', tone: 'ready' }, does: 'Exports video', about: expect.stringContaining('rushes[rocm]') });
+    expect(rows.some((r) => /not used for models/i.test(r.state.text))).toBe(false);
+  });
+
+  it('AMD built-in graphics with a model runtime: the GPU row, labelled built-in, runs models and exports', () => {
+    const g = amd({ usable: true, backend: 'rocm', does: 'models_and_export', does_text: 'Runs models and exports video', why: '' });
+    const rows = deviceRows(builtinOnly(g, true), null, on);
+    expect(row(rows, 'amd-0')).toMatchObject({ kind: 'Built-in graphics', toggles: 'gpu', state: { text: 'Ready' }, does: 'Runs models and exports video' });
+    expect(row(deviceRows(builtinOnly(g, true), null, { ...on, gpu: false }), 'amd-0')).toMatchObject({ state: { text: 'Off' }, does: '' });
+  });
+
+  it('Intel built-in graphics, with and without a model runtime', () => {
+    const intel = amd({ id: 'intel-0', name: 'Intel(R) Iris(R) Xe Graphics', why: 'Rushes has no model runtime for Intel graphics on Linux, so models run on the processor.' });
+    expect(row(deviceRows(builtinOnly(intel), null, on), 'intel-0')).toMatchObject({ kind: 'Built-in graphics', state: { text: 'Exports video' }, about: expect.stringContaining('Intel graphics') });
+    const ready = { ...intel, usable: true, backend: 'directml', does: 'models_and_export' as const, does_text: 'Runs models and exports video', why: '' };
+    expect(row(deviceRows(builtinOnly(ready, true), null, on), 'intel-0')).toMatchObject({ kind: 'Built-in graphics', does: 'Runs models and exports video' });
+  });
+
+  it('Apple graphics, with and without a model runtime', () => {
+    const apple = amd({ id: 'apple-0', name: 'Apple M2', why: 'No model runtime for it is installed, so models run on the processor. To use it: pip install "rushes[apple]".' });
+    expect(row(deviceRows(builtinOnly(apple), null, on), 'apple-0')).toMatchObject({ kind: 'Built-in graphics', state: { text: 'Exports video' }, about: expect.stringContaining('rushes[apple]') });
+    const ready = { ...apple, usable: true, backend: 'coreml', does: 'models_and_export' as const, does_text: 'Runs models and exports video', why: '' };
+    expect(row(deviceRows(builtinOnly(ready, true), null, on), 'apple-0')).toMatchObject({ name: 'Apple M2', kind: 'Built-in graphics', toggles: 'gpu' });
+  });
+
+  it('a GPU that does nothing says "Not used" and why', () => {
+    const idle = amd({ does: 'none', does_text: 'Not used', why: 'No model runtime for it is installed. Video export runs on the processor.' });
+    expect(row(deviceRows(builtinOnly(idle), null, on), 'amd-0')).toMatchObject({ state: { text: 'Not used', tone: 'muted' }, about: expect.stringContaining('Video export runs on the processor') });
+  });
+});
+
+describe('the devices as rows, live', () => {
 
   it('turns a live sample into meters: memory used of the total, load and temperature', () => {
     const rows = deviceRows(hw(), live([dev('nvidia-0', { used_mib: 5017, total_mib: 16384, util: 30.4, temp_c: 52.2 }), dev('cpu', { util: 7 })]), on);

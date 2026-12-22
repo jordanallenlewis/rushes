@@ -31,7 +31,7 @@
       <p class="about" id="{uid}-gpu-about">
         {#if hw.gpu.missing}<span class="warn"><Icon name="warn" size={12} />{hw.gpu.missing} Runs stop at the start until it is back or you turn it off here.</span>
         {:else if !choice.gpu}Off: the models and the export run on the CPU, which takes longer.
-        {:else}Runs the models and the export. Reserved for Rushes while a run is active; other programs can still use it.{#if gpu.tone === 'busy'}{' '}Rushes never closes another program, so close it yourself if you want the room.{:else if hw.gpu.available && !hw.programs.known}{' '}This GPU's driver does not say which other programs use its memory.{/if}{/if}
+        {:else}{used?.does_text ?? 'Runs models and exports video'}. Reserved for Rushes while a run is active; other programs can still use it.{#if gpu.tone === 'busy'}{' '}Rushes never closes another program, so close it yourself if you want the room.{:else if hw.gpu.available && !hw.programs.known}{' '}This GPU's driver does not say which other programs use its memory.{/if}{/if}
       </p>
     </li>
   {/if}
@@ -49,11 +49,11 @@
     </li>
   {/if}
   <li class="device" data-device="cpu">
-    <div class="row"><span class="name">CPU</span><span class="dim num">{hw.cpu.cores} cores</span><span class="live">Always used</span><span class="noswitch"></span></div>
+    <div class="row"><span class="name">{hw.cpu.name || 'CPU'}</span><span class="dim num">{hw.cpu.cores} cores</span><span class="live">{hw.cpu.does_text}</span><span class="noswitch"></span></div>
   </li>
   {#each others as g (g.id)}
     <li class="device" data-device={g.id}>
-      <div class="row"><span class="name">{g.name}</span>{#if g.memory_gb}<span class="dim num">{g.memory_gb} GB</span>{/if}<span class="live">Not used for models</span><span class="noswitch"></span></div>
+      <div class="row"><span class="name">{g.name}</span>{#if g.builtin && g.name !== g.kind}<span class="dim">{g.kind}</span>{/if}{#if g.memory_gb}<span class="dim num">{g.memory_gb} GB</span>{/if}<span class="live">{g.does_text}</span><span class="noswitch"></span></div>
       {#if g.why}<p class="about">{g.why}</p>{/if}
     </li>
   {/each}
