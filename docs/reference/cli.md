@@ -14,7 +14,7 @@ minor release.
 | `run` | stable | `take` | `--events` `--force` `--from` `--hardware` `--height` `--json` `--no-signoff` `--only` `--out` `--profile` `--profile-path` `--replay` `--serial` `--set` `--tier` `--to` `-p` | run the pipeline on a take folder |
 | `draft` | beta | `take` | `--force` `--hardware` `--height` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | fast review proxy (480p/720p, no matte/skin/bokeh, placeholder graphics) in work/draft/, never out/ |
 | `eval` | beta | `corpus` | `--force` `--json` `--only` `--out` `--replay` | run a corpus of takes and report each clip's quality criteria (today: the QA gates) |
-| `style` | beta | `action` `folder` | `--classes` `--extends` `--force` `--json` `--name` `--out` | import a brand kit (fonts, colours, logo, .cube LUT) or tag an audio library |
+| `style` | beta | `action` `folder` | `--classes` `--extends` `--force` `--hardware` `--json` `--kind` `--name` `--out` `--profile` `--profile-path` `--seconds` `--set` `-p` | import a brand kit (fonts, colours, logo, .cube LUT) or tag an audio library |
 | `select` | beta | `action` `take` | `--hardware` `--height` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | the earned-value selector: compare writes a blinded A/B pair of cut proxies |
 | `status` | stable | `take` | `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | stage table for a take |
 | `stages` | beta | - | `--json` | list stages |

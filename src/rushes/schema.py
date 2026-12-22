@@ -712,6 +712,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "vowels, whose fundamental lives in that band too, are not touched.",
             {},
         ),
+        "breaths_db": (
+            F,
+            "voice chain: lower loud breaths, mouth clicks and mic bumps in the word gaps (10 dB or more over the room "
+            "tone, at least 40 ms from a word) to 3 dB over the room tone, by at most this many dB, with 10 ms fades; "
+            "never cut, words untouched. Needs word timings. 0 = off; 6-12 = on (spoken formats use 9).",
+            {"anyOf": [{"const": 0}, {"minimum": 6, "maximum": 12}]},
+        ),
         "expander": (
             B,
             "voice chain: downward expander (2:1, at most -8 dB) below 12 dB over the measured room tone; quieter "
@@ -862,6 +869,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Level of the ambience bed in gaps (dBFS RMS per channel; base defaults to -58, just below the -55 "
             "pause-floor ceiling).",
             {"minimum": -60, "maximum": -40},
+        ),
+        "peak_dip_db": (
+            F,
+            "Dip the music bed (audio.music or the soundscape's) this many dB over the 1.5 s before the top-salience "
+            "moment (the kept sentence with the highest work/salience.json score, at least 0.5), back over 0.5 s once "
+            "it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music profiles use 8).",
+            {"anyOf": [{"const": 0}, {"minimum": 3, "maximum": 15}]},
         ),
         "sfx": (
             S,
@@ -1882,6 +1896,26 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Picture dissolve and presenter-tail overlap at intro/outro sting edges (s); 0 explicitly asks for hard cuts.",
             {"minimum": 0, "maximum": 1},
         ),
+        "watermark": (
+            B,
+            "Lay a brand mark (watermark / corner bug) over the delivered video, after the captions, never over the "
+            "intro or outro sting.",
+            {},
+        ),
+        "watermark_image": (
+            S,
+            "The mark: a PNG (its own transparency kept) or another still image; empty = the brand file's logo.",
+            {},
+        ),
+        "watermark_corner": (S, "Corner of the mark.", {"enum": ["top-left", "top-right", "bottom-left", "bottom-right"]}),
+        "watermark_size": (
+            F,
+            "Width of the mark as a share of the frame's short side (the same mark on portrait and landscape).",
+            {"minimum": 0.02, "maximum": 0.5},
+        ),
+        "watermark_opacity": (F, "Opacity of the mark (1 = as the image is).", {"minimum": 0.05, "maximum": 1}),
+        "watermark_start": (F, "Second of the delivered video the mark appears at.", {"minimum": 0}),
+        "watermark_end": (F, "Second of the delivered video the mark goes at; 0 = to the end.", {"minimum": 0}),
         "export_timeline": (
             [B, S],
             "Also write an editable timeline next to the master: true writes the cut (out/timeline.otio when "
@@ -2610,9 +2644,16 @@ BRAND: dict[str, tuple] = {
     "accent_color": (S, "Accent colour for highlights and thumbnails, #RRGGBB.", {"pattern": "^#[0-9a-fA-F]{6}$"}),
     "card_color": (
         S,
-        "Surface of the graphics cards (title, lower third, chapter, end card), #RRGGBB; the template keeps its own "
-        "transparency, and its own surface when its text would read under 4.5:1 on this one. Empty = the template's.",
-        {"pattern": "^#[0-9a-fA-F]{6}$"},
+        "Surface of the graphics cards (title, lower third, chapter, end card), #RRGGBB (the template keeps its own "
+        "transparency) or #RRGGBBAA; the template keeps its own surface when its text would read under 4.5:1 on this "
+        "one (a run warning). Empty = the template's.",
+        {"pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"},
+    ),
+    "templates_dir": (
+        S,
+        "Folder of the brand's own graphics templates (<kind>/<style>/index.html + params.json), relative to the brand "
+        "file; a template there shadows the built-in of the same name. Empty = the built-ins only.",
+        {},
     ),
     "logo": (S, "Path to a logo image (thumbnails).", {}),
     "links": (D, "Links listed in descriptions: label -> URL.", {"additionalProperties": {"type": S}}),

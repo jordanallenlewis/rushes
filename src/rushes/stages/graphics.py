@@ -63,6 +63,8 @@ Invariants:
 - Show the credit line over credited footage, clear of the caption band. Test: tests/test_credit.py::test_the_credit_shows_over_credited_footage_clear_of_the_caption_band
 - Lift lower thirds clear of the reserved caption band and record the move. Test: tests/test_graphics.py::test_graphics_stage_keeps_the_band_and_records_the_move
 - Warn with an install command when an old Node version prevents rendering. Test: tests/test_graphics.py::test_graphics_on_without_hyperframes_is_a_loud_notice_not_silence
+- Search the brand's ``templates_dir`` before the built-ins, and hash its files. Test: tests/test_graphics.py::test_the_brand_templates_dir_shadows_a_builtin_template
+- Keep a brand colour a template's text cannot read on out with a warning, never a failure. Test: tests/test_graphics.py::test_a_brand_colour_the_template_cannot_take_is_a_run_warning_not_a_silent_drop
 """
 
 from __future__ import annotations
@@ -72,7 +74,7 @@ import math
 import re
 import shutil
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -355,6 +357,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
     ow = words_in_pieces(_read(ctx, "words", []), pieces)
     sents = _read(ctx, "sentences", [])
     lead = int(ctx.p("cut.voice_lead_frames", 0))
+    brand_templates = _brand_templates(ctx)
 
     def add(
         kind: str,
@@ -377,7 +380,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
             skipped.append({"kind": kind, "reason": f"{why}: hidden by edits.json", "t": round(t0, 3)})
             return True
         params = {**params, **(ov.get("params") or {})}
-        tdir = resolve(template)
+        tdir = resolve(template, brand_templates)
         spec = load_spec(tdir)
         voice = None
         if "time" in ov:
@@ -822,12 +825,19 @@ def _overlay_boxes(ctx: Ctx, out0: float, out1: float) -> list[tuple]:
     return overlays.boxes_between(ctx, out0, out1, owners=_PRIOR_OVERLAY_OWNERS)
 
 
+def _brand_templates(ctx: Ctx) -> list[str]:
+    """The brand's own template folder (``brand_values.templates_dir``), searched before the built-ins."""
+    d = ctx.p("brand_values.templates_dir")
+    return [str(d)] if d else []
+
+
 def _inputs(ctx: Ctx) -> list[Path]:
     names = ("edl", "words", "sentences", "analysis", "ingest", "plan", "salience", "broll")
     tpl = sorted(p for p in BUILTIN_DIR.rglob("*") if p.is_file()) + sorted(p for p in FONTS_DIR.rglob("*") if p.is_file())
     others = _overlay_files(ctx)
     fd = ctx.p("brand_values.font_dir")
     brand_fonts = sorted(p for p in Path(fd).iterdir() if p.is_file()) if fd and Path(fd).is_dir() else []
+    tpl += [p for d in _brand_templates(ctx) for p in sorted(Path(d).rglob("*")) if p.is_file()]
     edits = [ctx.take / TAKE_EDITS.removeprefix("<take>/")]
     return [ctx.w(f"{n}.json") for n in names] + [ctx.w("qa-heal.json")] + moves_input(ctx) + edits + others + tpl + brand_fonts
 
@@ -873,13 +883,13 @@ def _trim_clip(clip: Path, head: int, tail: int, frames: int, fps: float) -> int
     return end - head
 
 
-def _extra_for(c: dict, extra: dict) -> dict:
+def _extra_for(c: dict, extra: dict, warn: Callable[[str], None] = log) -> dict:
     """``extra`` for one cue, its brand colours checked against the template like the template lint does.
 
-    The brand card colour (``colors.card``) becomes the template's surface, keeping the template's own transparency,
-    unless the template's text reads under the lint's contrast on it (the template's surface is kept). The brand accent
-    is dropped (the template's own kept) when the template paints text in the accent and it reads under that contrast
-    against the surface in use."""
+    The brand card colour (``colors.card``) becomes the template's surface, keeping the template's own transparency
+    when it has no alpha byte of its own, unless the template's text reads under the lint's contrast on it (the
+    template's surface is kept). The brand accent is dropped (the template's own kept) when the template paints text in
+    the accent and it reads under that contrast against the surface in use. Each colour kept out is passed to ``warn``."""
     brand = extra.get("colors") or {}
     if not brand:
         return extra
@@ -889,12 +899,12 @@ def _extra_for(c: dict, extra: dict) -> dict:
     colors: dict[str, str] = {}
     card = brand.get("card")
     if card:
-        alpha = surface[7:9] if len(surface) == 9 else ""
+        alpha = surface[7:9] if len(surface) == 9 and len(card) == 7 else ""
         worst = surface_contrast(spec.get("text", "#ffffff"), card + alpha)
         if worst is not None and worst >= MIN_CONTRAST:
             surface = colors["surface"] = card + alpha
         else:
-            log(
+            warn(
                 f"graphics: {c['id']}: brand card colour {card} leaves the text of {c['template']} too faint; template surface kept"
             )
     accent = brand.get("accent")
@@ -903,7 +913,7 @@ def _extra_for(c: dict, extra: dict) -> dict:
         if not accent_is_text((tdir / "index.html").read_text()) or (worst is not None and worst >= MIN_CONTRAST):
             colors["accent"] = accent
         else:
-            log(
+            warn(
                 f"graphics: {c['id']}: brand accent {accent} is too faint as text on {c['template']} ({worst or 0:.2f}); "
                 "template accent kept"
             )
@@ -1215,6 +1225,15 @@ def _cards(ctx: Ctx) -> dict:
     builtin: Any = None  # the built-in renderer, picked on the first card the chosen engine does not draw
     face = face_problem(extra) if eng.manifest.id == "graphics/cinetic" else ""
     told: set[str] = set()
+    colour_told: set[str] = set()
+
+    def warn(msg: str) -> None:  # a brand colour a template cannot take: shown in the run, not only in the log
+        log(f"WARNING: {msg}")
+        if (what := msg.split(": ", 2)[-1]) in colour_told:  # once per template and colour, not once per card
+            return
+        colour_told.add(what)
+        ctx.events.notice("warning", msg, fix="pick a brand colour the card's text reads on (4.5:1), or a brand template")
+
     text = _BrollText(ctx) if any(not full_frame(c) for c in todo) else None  # B-roll text under floating cards
     for c in todo:
         fix = heal.get(c["id"]) or {}
@@ -1247,7 +1266,7 @@ def _cards(ctx: Ctx) -> dict:
             moved(ctx, f"{c['kind']} {c['id']} ({n['anchor']})", n["how"], n["from"], n["to"], band)
         n = c["f1"] - c["f0"]
         settled = c["f1"] >= edit_frames  # the last picture of the video: it holds, never exits mid-motion
-        params = {**c["params"], **_extra_for(c, extra)}
+        params = {**c["params"], **_extra_for(c, extra, warn)}
         screen = None
         if c.get("end_screen"):
             screen, bd = _end_screen(ctx, c, faces, fps, W, H, backdrops)
