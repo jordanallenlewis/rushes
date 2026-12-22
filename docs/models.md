@@ -199,6 +199,14 @@ Write that result to another file with `--output`. A small benchmark can check b
 The co-pilot is off by default. Off starts no co-pilot program and sends no data for these jobs.
 Other stage settings still apply. Try a full run with a local model first.
 
+In Studio, choose **Off**, **Advise** or **Run it** on the last step of a new project or on the **Run**
+tab. Studio remembers the choice for that project. If the control is unavailable, check the profile’s
+allowed services and local model under **Settings → AI services**.
+
+After the run, open **Review → Co-pilot**. Expand **Edit brief** for the full plan. Select a critic’s
+time to jump to that moment in the player. **Apply** and **Undo** change one edit at a time and leave
+your pending feedback alone. Run again with the co-pilot off to update the video.
+
 ```sh
 rushes run examples/sample-take --profile talking-head --copilot advise
 rushes run examples/sample-take --profile talking-head --copilot run-it

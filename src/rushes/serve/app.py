@@ -568,6 +568,23 @@ def build_app(cfg: Config) -> Starlette:
         # edits.json is the take's: a run of any profile this server accepted holds it from the moment it is
         # registered (before its process takes its locks), and no run of the take starts while apply holds it
         with runs.hold(take):
+            if "copilot" in body or "action" in body:
+                from .. import feedback  # noqa: PLC0415
+                from ..pipeline import Ctx  # noqa: PLC0415
+                from ..profiles import load  # noqa: PLC0415
+
+                decision = body.get("copilot")
+                action = body.get("action")
+                if not isinstance(decision, dict) or action not in ("apply", "undo") or body.keys() - {"copilot", "action"}:
+                    raise RushesError("usage", "invalid co-pilot feedback", fix="choose Apply or Undo on one suggestion")
+                in_run(run, "out/qa.json")
+                in_run(run, feedback.LOG_FILE)
+
+                def scoped() -> dict:
+                    profile = load(prof, profile_dirs())
+                    return feedback.apply_to_run(Ctx(t, run, profile), profile, decisions=[decision], copilot_action=action)
+
+                return _ok("feedback apply", await anyio.to_thread.run_sync(scoped))
             return await cli([*argv, *profile_flags()])
 
     @handle("feedback parse")
@@ -760,6 +777,13 @@ def build_app(cfg: Config) -> Starlette:
         tier = body.get("tier") or "full"
         if tier not in ("full", "draft"):
             raise RushesError("usage", f"tier {tier!r}", fix='"tier": "full" or "draft"')
+        level = body.get("copilot", "off")
+        if level not in ("off", "advise", "run-it"):
+            raise RushesError("usage", "unknown co-pilot level", fix="choose off, advise or run-it")
+        if level != "off":
+            if tier != "full" or any(body.get(k) for k in ("from", "to", "only")):
+                raise RushesError("usage", "the co-pilot needs a full run", fix="drop partial stage and draft flags")
+            argv += ["--copilot", level]
         if tier == "draft":
             from ..cli import build_parser  # noqa: PLC0415
 
@@ -898,7 +922,15 @@ def build_app(cfg: Config) -> Starlette:
         p = in_run(run, "out/qa.json", f"{rerun_cmd(take, prof)} --to qa")
         if not p.is_file():
             raise _NotFound("out/qa.json", f"{rerun_cmd(take, prof)} --to qa")
-        return _ok("serve qa", jload(p))
+        qa = jload(p)
+        if report := qa.get("copilot"):
+            from .. import feedback  # noqa: PLC0415
+
+            log = in_run(run, feedback.LOG_FILE)
+            applied = {row["entry"] for row in jload(log)["applied"] if "previous" in row} if log.is_file() else set()
+            for decision in feedback.copilot_items(report):
+                decision["active"] = feedback.entry_fp(decision["decision"]) in applied
+        return _ok("serve qa", qa)
 
     def ingest_settings(prof: str) -> dict:
         """The profile's [ingest] main / audio globs and audio_track, as a run of this server would read them (the
@@ -1425,6 +1457,8 @@ def build_app(cfg: Config) -> Starlette:
         from . import ai  # noqa: PLC0415
 
         prof, llm_cfg, own = await anyio.to_thread.run_sync(llm_section, request.query_params.get("profile"))
+        if request.query_params.get("job") == "copilot":
+            return _ok("serve ai", {"copilot": await anyio.to_thread.run_sync(ai.copilot_available, llm_cfg)})
         return _ok("serve ai", {**await anyio.to_thread.run_sync(ai.services, llm_cfg, prof), "own": own})
 
     @handle("serve ai choose")

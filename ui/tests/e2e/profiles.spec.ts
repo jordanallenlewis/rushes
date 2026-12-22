@@ -277,9 +277,12 @@ test('the screen is reachable and usable from the keyboard', async ({ page }) =>
   await page.keyboard.press('Home');
   await expect(entry(page, 'talking-head').getByRole('button')).toBeFocused();
   await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Screen tutorial');  // a copy stops when the selection moves
   // duplicate from the palette, move a slider, wipe the sample, save and cancel
   await page.keyboard.press('Control+k');
   await page.getByRole('combobox', { name: 'Command' }).fill('duplicate profile');
+  // offered once the profile just selected has loaded
+  await expect(page.getByRole('dialog', { name: 'Command palette' }).getByRole('option').first()).toHaveText(/Duplicate this profile/);
   await page.keyboard.press('Enter');
   await expect(status(page)).toContainText('Not saved yet');
   await slider(page, 'Graphics').focus();

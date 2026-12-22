@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { onMount, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
@@ -18,7 +19,7 @@
   import ResultCards from '../components/ResultCards.svelte';
   import VersionHistory from '../components/VersionHistory.svelte';
 
-  let { s, summary, startRun, master, readOnly = false }: { master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[] }) => Promise<void> } = $props();
+  let { s, summary, startRun, master, readOnly = false, choice }: { choice?: Snippet; master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[] }) => Promise<void> } = $props();
   const r = $derived(withSchedStatus(s.run, s.status?.stages, s.status?.schedule?.deps, s.status?.schedule?.mode));
   const lastTurn = $derived(s.status?.turns?.at(-1) ?? null);
   let selected = $state<string | null>(null);
@@ -103,6 +104,7 @@
 
 {#if !r.run && (s.conn === 'live' || s.conn === 'norun') && !s.status}
   <div class="panel fill"><EmptyState icon="play" title="This take has not run yet"><p>Press <b>Run</b> at the top right. Progress and choices appear here while it works.</p>{#if s.sources.length}<div class="sources" aria-label="Sources of this take"><SourceList sources={s.sources} /></div>{/if}</EmptyState></div>
+{@render choice?.()}
 {:else}
   <div class="run-view">
     <div class="top">
@@ -115,6 +117,7 @@
     />
     <!-- Details lists every step itself: while it is open, the closed rows make room so the video stays whole -->
     {#if !detailsOpen}<ProgressChecklist run={s.run} />{/if}
+    <div hidden={detailsOpen}>{@render choice?.()}</div>
     {#if !s.active && lastTurn}<ResultCards turn={lastTurn} take={s.take} profile={s.profile} />{/if}
     {#if !detailsOpen && !s.active && !readOnly && app.caps.versions && s.status?.versions?.length}<VersionHistory take={s.take} profile={s.profile} versions={s.status.versions} onreverted={() => void s.refresh()} />{/if}
     {#if detailsOpen}<Details {s} run={r} bind:selected {readOnly} onclose={() => (detailsOpen = false)} onrerun={rerun} />{/if}

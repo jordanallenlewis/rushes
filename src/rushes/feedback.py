@@ -630,6 +630,165 @@ def _superseded(fp: str, decisions: list[dict], log: dict | None) -> bool:
     return False
 
 
+def copilot_items(report: dict) -> list[dict]:
+    """Direction and both critic rounds, including advisory corrections after a recut."""
+    items = [*report["suggestions"], *(item for group in report["rounds"] for item in group)]
+    return [item for item in items if item.get("decision")]
+
+
+def _previous(ed: dict, after: dict, changes: list[dict], pack: dict) -> dict:
+    """Save only the values displaced by scoped decisions. A recut can remove the review id entirely."""
+    previous = {}
+    for change in changes:
+        key = change["path"]
+        if key.startswith("profile."):
+            previous[key] = (ed.get("profile") or {}).get(key[8:])
+        elif key == "cold_open":
+            previous[key] = ed.get(key)
+        elif key == "chapters":
+            previous[key] = [{"id": c["plan_sid"], "title": c["title"]} for c in pack[key]]
+        elif key in ("cut", "keep"):
+            previous[key] = sorted(set(ed.get(key, [])) & set(change["value"]))
+        else:
+            previous[key] = [item for item in ed.get(key, []) if item not in after.get(key, [])]
+    return previous
+
+
+def _remaining_chapters(pack: dict, log: dict) -> list[dict]:
+    """Only continue a series of chapter removals while the list matches the scoped edits exactly."""
+    removed = {
+        change["value"]["id"]
+        for row in log["applied"]
+        if "chapters" in row.get("previous", {})
+        for change in row["changes"]
+        if change["path"] == "chapters"
+    }
+    if not removed:
+        return []
+    return [{"id": c["plan_sid"], "title": c["title"]} for c in pack["chapters"] if c["plan_sid"] not in removed]
+
+
+def _undo_scoped(ed: dict, log: dict, decision: dict, locks: set) -> list[dict]:
+    """Reverse one logged edit, preserving other anchors and refusing later replacements."""
+    fingerprint = entry_fp(decision)
+    row = next((r for r in log["applied"] if r["entry"] == fingerprint and "previous" in r), None)
+    conflict = _usage("This change is no longer in place.", "Review the current edit before changing it.")
+    if not row:
+        raise conflict
+    changes = list(row["changes"])
+    # Removing the last chapter also switches chapters off. The first restore reverses
+    # that switch, regardless of which chapter the reviewer restores first.
+    switch = "profile.plan.chapters"
+    if row["section"] == "chapters" and not ed.get("chapters") and switch not in row["previous"]:
+        for other in reversed(log["applied"]):
+            if switch in other.get("previous", {}):
+                row["previous"][switch] = other["previous"].pop(switch)
+                changes.extend(c for c in other["changes"] if c["path"] == switch)
+                other["changes"] = [c for c in other["changes"] if c["path"] != switch]
+                break
+    for change in changes:
+        key, value = change["path"], change["value"]
+        old = row["previous"][key]
+        if key in ("cut", "keep"):
+            current = set(ed.get(key, [])) & set(value)
+            if current != (set(value) if change["op"] == "add" else set()):
+                raise conflict
+            _set(ed, key, add=set(old), drop=current - set(old))
+        elif key == "chapters":
+            chapters = ed.get(key, [])
+            if any(c["id"] == value["id"] for c in chapters):
+                raise conflict
+            restored = [*chapters, *(c for c in old if c["id"] == value["id"])]
+            restored.sort(key=lambda c: c["id"])
+            if restored == old:
+                ed.pop(key, None)
+            else:
+                ed[key] = restored
+        elif key.startswith("profile.") or key == "cold_open":
+            target, field = (ed, key) if key == "cold_open" else (ed.get("profile", {}), key[8:])
+            if field in locks:
+                raise conflict
+            if field == "sound.sfx_mute":
+                current = target.get(field, [])
+                if row["id"] not in current:
+                    raise conflict
+                if row["id"] not in (old or []):
+                    target[field] = [item for item in current if item != row["id"]]
+                continue
+            if target.get(field) != value:
+                raise conflict
+            if old is None:
+                target.pop(field)
+            else:
+                target[field] = old
+        else:
+            # A graphic veto merges hide into the existing placement. Other vetoes replace their row.
+            expected = {**old[0], **value} if key == "graphics" and old else value
+            if expected not in ed.get(key, []):
+                raise conflict
+            ed[key].remove(expected)
+            ed[key].extend(old)
+            ed[key].sort(key=lambda item: (item.get("t", item.get("t0", 0)), canon(item)))
+    log["applied"].remove(row)
+    # A recut can drop the decision from the review, so the row is what a second Apply works from.
+    log["undone"] = [r for r in log.get("undone", []) if r["entry"] != fingerprint] + [{**row, "changes": changes}]
+    return changes
+
+
+def _redo_scoped(ed: dict, log: dict, decision: dict, locks: set) -> list[dict] | None:
+    """Put one undone edit back from its log row. None without such a row; refuses when the edit changed since."""
+    fingerprint = entry_fp(decision)
+    row = next((r for r in log.get("undone", []) if r["entry"] == fingerprint), None)
+    if not row:
+        return None
+    conflict = _usage("The edit has changed since this was undone.", "Review the current edit before changing it.")
+    switch = "profile.plan.chapters"
+    done, previous = [], dict(row["previous"])
+    for change in row["changes"]:
+        key, value = change["path"], change["value"]
+        old = previous.get(key)
+        if row["section"] == "chapters" and key == switch:
+            previous.pop(key, None)  # set again below, only when this removes the last chapter
+            continue
+        if key in ("cut", "keep"):
+            if set(ed.get(key, [])) & set(value) != set(old):
+                raise conflict
+            _set(ed, key, **{"add" if change["op"] == "add" else "drop": set(value)})
+        elif key == "chapters":
+            chapters = ed.get(key, old)
+            if not any(c["id"] == value["id"] for c in chapters):
+                raise conflict
+            ed[key] = [c for c in chapters if c["id"] != value["id"]]
+        elif key.startswith("profile.") or key == "cold_open":
+            target, field = (ed, key) if key == "cold_open" else (ed.setdefault("profile", {}), key[8:])
+            if field in locks:
+                raise conflict
+            if field == "sound.sfx_mute":
+                target[field] = sorted({*(target.get(field) or []), row["id"]})
+            elif target.get(field) != old:
+                raise conflict
+            else:
+                target[field] = value
+        else:
+            rows = ed.setdefault(key, [])
+            if any(item not in rows for item in old):
+                raise conflict
+            ed[key] = [item for item in rows if item not in old]
+            ed[key].append({**old[0], **value} if key == "graphics" and old else value)
+            ed[key].sort(key=lambda item: (item.get("t", item.get("t0", 0)), canon(item)))
+        done.append(change)
+    if row["section"] == "chapters" and ed.get("chapters") == []:
+        profile = ed.setdefault("profile", {})
+        if "plan.chapters" in locks:
+            raise conflict
+        previous[switch] = profile.get("plan.chapters")
+        profile["plan.chapters"] = False
+        done.append({"path": switch, "op": "set", "value": False, "source": row["id"]})
+    log["undone"].remove(row)
+    log["applied"].append({**row, "changes": done, "previous": previous})
+    return done
+
+
 def apply(
     pack: dict,
     feedback: dict,
@@ -643,6 +802,7 @@ def apply(
     base: Any = None,
     bounds: Any = None,
     locks: set[str] | frozenset[str] = frozenset(),
+    scoped: bool = False,
 ) -> dict:
     """Map ``feedback`` (``rushes.feedback/1``) onto ``edits`` (pure). ``graphics_anchors``: the graphics stage's
     anchor per cue ``ref`` (``graphics.json``); ``log``: the applied-log, whose entries are skipped as ``already``.
@@ -724,6 +884,7 @@ def apply(
         if entry["action"] == "approve":
             approved.append({**rec, "changes": []})
             continue
+        before = copy.deepcopy(ed) if scoped else None
         if sec == "cuts" and entry["action"] == "change":
             ch, why, warn = _edges(e, entry, ed, pack)
             warnings += [f"{i}: {w}" for w in warn]
@@ -734,6 +895,10 @@ def apply(
             continue
         for c in ch:
             c["source"] = i
+        if before is not None:
+            if before == ed:
+                continue
+            rec["previous"] = _previous(before, ed, ch, pack)
         applied.append({**rec, "changes": ch})
         changes += ch
     for k in sorted(set(feedback.get("profile") or {}) & set(locks)):
@@ -966,6 +1131,7 @@ def apply_to_run(
     dry_run: bool = False,
     llm: bool = False,
     decisions: list[dict] | None = None,
+    copilot_action: str | None = None,
 ) -> dict:
     """``rushes feedback apply``: read ``<take>/feedback.json``, build the current review pack of the run, apply,
     check the per-take profile values, then write ``<take>/edits.json`` (only when it changed) and append the
@@ -998,13 +1164,20 @@ def apply_to_run(
                 live=lambda owner: live(ctx, owner),
             )
 
+        if copilot_action:
+            qa = run / "out/qa.json"
+            report = read_artifact(qa, "qa").get("copilot") if qa.exists() else None
+            if not report or not decisions or decisions[0] not in [r["decision"] for r in copilot_items(report)]:
+                raise _usage("Unknown co-pilot suggestion.", "Open the latest review.")
         pack = build()
         anchors = graphics_anchors(run / "work" / "draft" if "work/draft/work/graphics.json" in pack["inputs"] else run)
         lp = run / LOG_FILE
         log = read_artifact(lp, "feedback_log") if lp.exists() else {"applied": []}
         ep = take / "edits.json"
         edits = read_artifact(ep, "edits") if ep.exists() else {}
-        if decisions is not None:
+        if copilot_action == "undo":
+            doc["decisions"] = []
+        elif decisions is not None:
             reserved = {d["id"] for d in read_doc(take).get("decisions", [])}
             index = _index(pack)
             doc["decisions"] = []
@@ -1018,7 +1191,8 @@ def apply_to_run(
                 if section == "removed" and item["sid"] in edits.get("cut", []):
                     continue
                 if section == "chapters" and edits.get("chapters"):
-                    continue
+                    if not copilot_action or edits["chapters"] != _remaining_chapters(pack, log):
+                        continue
                 if section == "captions" and any(c["t"] == item.get("src") for c in edits.get("captions", [])):
                     continue
                 doc["decisions"].append(decision)
@@ -1027,8 +1201,18 @@ def apply_to_run(
         locks = set(base_profile.get("locks") or [])
         res = apply(
             pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)),
-            sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks,
+            sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks, scoped=decisions is not None,
         )  # fmt: skip
+        redone = None
+        if copilot_action == "undo" and decisions:
+            res["changes"] = _undo_scoped(res["edits"], log, decisions[0], locks)
+        elif copilot_action == "apply" and decisions:
+            fingerprint = entry_fp(decisions[0])
+            if res["applied"]:  # the review still lists it: the ordinary apply wins over the undone row
+                log["undone"] = [r for r in log.get("undone", []) if r["entry"] != fingerprint]
+            elif not res["conflicts"] and decisions[0]["id"] not in reserved:
+                redone = _redo_scoped(res["edits"], log, decisions[0], locks)
+                res["changes"] = redone or res["changes"]
         new = {"schema": schema_id("edits"), **{k: v for k, v in res["edits"].items() if k != "schema"}}
         changed = {k: v for k, v in new.items() if k != "schema"} != {k: v for k, v in edits.items() if k != "schema"}
         if changed:
@@ -1047,10 +1231,9 @@ def apply_to_run(
                 proposals, profile_proposal, pwarn = propose(
                     Provider(base_profile.section("llm")), pack, res["for_agent"], take_prof
                 )
-        recs = [
-            {k: r[k] for k in ("entry", "id", "action", "rev", "section", "changes")} | {"at": now()}
-            for r in res["applied"] + res["approved"]
-        ]
+        recs = [{**r, "at": now()} for r in res["applied"] + res["approved"]]
+        for applied in res["applied"]:
+            applied.pop("previous", None)
         recs += [
             {"entry": n["entry"], "id": f"note@{n['t']:g}", "action": "change", "rev": "", "section": "notes"}
             | {"changes": n.get("changes") or [], "at": now()}
@@ -1068,11 +1251,13 @@ def apply_to_run(
                 if changed:
                     write_artifact(ep, "edits", new)
                     build()  # the run's review.json follows the edits just written, so a second apply changes nothing
-                if recs or res["unresolved"]:
+                if recs or res["unresolved"] or copilot_action == "undo" or redone:
                     new_log: dict[str, Any] = {"applied": [*(log.get("applied") or []), *recs]}
                     missed = [*(log.get("unresolved") or []), *({**u, "at": now()} for u in res["unresolved"])]
                     if missed:
                         new_log["unresolved"] = missed
+                    if log.get("undone"):
+                        new_log["undone"] = log["undone"]
                     write_artifact(lp, "feedback_log", new_log)
                 if not agent and doc.get("notes") and nlog_new["videos"] != nlog["videos"]:
                     np_.parent.mkdir(parents=True, exist_ok=True)

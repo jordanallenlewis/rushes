@@ -44,6 +44,7 @@ export interface Capabilities {
   /** Rename, delete (to the trash) and restore projects (#256, #257). */
   projects?: boolean;
   /** GET /api/ai and POST /api/ai/test: the AI services screen. */
+  copilot?: boolean;
   ai_services?: boolean;
   /** The first run and the settings page: /api/setup, /api/hardware and POST /api/ai/choose. */
   setup?: boolean;
@@ -252,7 +253,19 @@ export interface Run {
   stderr_tail?: string;
 }
 
+export type CopilotLevel = 'off' | 'advise' | 'run-it';
+export interface CopilotDecision { id: string; rev: string; action: 'reject' | 'change'; text?: string }
+export interface CopilotItem {
+  reason: string; text?: string; time?: number; kind?: string; decision?: CopilotDecision; active?: boolean;
+}
+export interface CopilotReport {
+  level: 'advise' | 'run-it'; brief?: Record<string, string>; stopped?: string;
+  suggestions: CopilotItem[]; rounds: CopilotItem[][]; applied: { id: string; rev: string; reason: string }[];
+  calls?: number; seconds?: number; warnings?: string[];
+}
+
 export interface RunRequest {
+  copilot?: CopilotLevel;
   profile?: string;
   tier?: 'full' | 'draft';
   /** Draft proxy height (tier draft only; from/to/only/no_signoff are refused with a draft). */

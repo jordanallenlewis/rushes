@@ -4,6 +4,7 @@
 // media and WebSocket URLs (serve sets a per-port session cookie and redirects the first load to drop ?t=, which covers those as well).
 import type {
   Capabilities,
+  CopilotDecision,
   Edl,
   Envelope,
   Feedback,
@@ -169,6 +170,7 @@ export class Client {
       example: caps.example === true,
       source_media: caps.source_media === true,
       projects: caps.projects === true,
+      copilot: caps.copilot === true,
       ai_services: caps.ai_services === true,
       setup: caps.setup === true,
       stage_devices: caps.stage_devices === true,
@@ -211,8 +213,8 @@ export class Client {
     return this.post(`api/takes/${enc(take)}/feedback`, fb, { profile });
   }
   /** `rushes feedback apply`: writes edits.json; it starts no run (the studio re-runs from the earliest stage). */
-  applyFeedback(take: string, profile: string): Promise<FeedbackApplied> {
-    return this.post<FeedbackApplied>(`api/takes/${enc(take)}/feedback/apply`, {}, { profile });
+  applyFeedback(take: string, profile: string, choice?: { copilot: CopilotDecision; action: 'apply' | 'undo' }): Promise<FeedbackApplied> {
+    return this.post<FeedbackApplied>(`api/takes/${enc(take)}/feedback/apply`, choice ?? {}, { profile });
   }
   /** `rushes feedback parse`: a typed direction as proposed changes in plain words; it writes no feedback or edits. */
   parseDirection(take: string, profile: string, body: { text: string; at?: number; id?: string; propose?: boolean }): Promise<DirectionAnswer> {
@@ -258,6 +260,9 @@ export class Client {
   }
   peaks(take: string, profile: string, n = 1200): Promise<Peaks> {
     return this.get<Peaks>(`api/takes/${enc(take)}/data/peaks`, { profile, n });
+  }
+  copilotAvailable(profile: string) {
+    return this.get<{ copilot: boolean }>('api/ai', { profile, job: 'copilot' });
   }
   /** The AI services a profile's [llm] could use (report only). */
   aiServices(profile?: string): Promise<AiServices> {

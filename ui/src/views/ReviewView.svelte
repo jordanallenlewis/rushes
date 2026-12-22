@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CopilotPanel from '../components/CopilotPanel.svelte';
   import { applies, draftCorrection } from '../lib/changes';
   import { onMount, tick, untrack } from 'svelte';
   import { openRequest } from '../lib/openRequest.svelte';
@@ -51,6 +52,7 @@
     dismissed = [...dismissed, f];
   }
   let pack = $state<ReviewPack | null>(null);
+  let hasCopilot = $state(false);
   let packError = $state<string | null>(null);
   let signoff = $state<SignoffStatus | null>(null);
   let source = $state<'draft' | 'master' | 'ba'>('master');
@@ -713,7 +715,11 @@
     </div>
   {:else}
     {#if learnAsk && s.profile}<StyleOffer profile={s.profile} client={app.client} ask={learnAsk} />{/if}
-    {#if pack?.findings?.length && source === 'draft'}
+    {#if app.caps.copilot && !s.active}
+      <CopilotPanel take={s.take} profile={s.profile} {list} {seek} bind:hasCopilot
+        readOnly={!!s.profileMissing || !app.caps.feedback || s.fb.dirty || saving} />
+    {/if}
+    {#if !hasCopilot && pack?.findings?.length && source === 'draft'}
       <details class="findings">
         <summary>Draft suggestions ({pack.findings.length - dismissed.length})</summary>
         {#each pack.findings.filter(f => !dismissed.includes(f)) as f}

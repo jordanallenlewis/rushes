@@ -7,7 +7,7 @@
 // Per-gate overrides (sign a group automatically) are kept here for the R4/R6 auto-sign endpoint; until it exists
 // they are shown as coming soon.
 import { readPref, writePref } from './prefs';
-import type { RunRequest } from './types';
+import type { CopilotLevel, RunRequest } from './types';
 
 export type Autonomy = 'hands-off' | 'guided' | 'hands-on';
 
@@ -25,8 +25,9 @@ export const autonomy = new AutonomyState();
 
 /** `canSignoff`: the serve advertises `capabilities.signoff`; without it hands-on runs as guided (an older serve
  * would ignore the field or refuse it). */
-export function runRequestFor(profile: string, level: Autonomy = autonomy.level, canSignoff = true): RunRequest {
-  if (level === 'hands-off') return { profile, no_signoff: true };
-  if (level === 'hands-on' && canSignoff) return { profile, signoff: true };
-  return { profile };
+export function runRequestFor(profile: string, level: Autonomy = autonomy.level, canSignoff = true, copilot: CopilotLevel = 'off'): RunRequest {
+  const request: RunRequest = copilot === 'off' ? { profile } : { profile, copilot };
+  if (level === 'hands-off') return { ...request, no_signoff: true };
+  if (level === 'hands-on' && canSignoff) return { ...request, signoff: true };
+  return request;
 }
