@@ -318,3 +318,16 @@ def test_repair_keeps_a_narrow_soft_gap_that_shows_the_wall():
     picture[gap] = [150, 130, 95]
     alpha[gap] = np.where(xx == 200, 0.2, 0.7)[gap]  # too thin to have a thick core
     np.testing.assert_array_equal(repair_interior(alpha, picture), alpha)
+
+
+def test_lit_wall_with_the_hue_of_the_shirt_is_a_gap_only_where_the_core_is_open():
+    def dips(gap: int, low: float) -> dict:  # 4K, so that the edge itself is a small part of the ring around the slot
+        alpha, picture = np.ones((2160, 2160), np.float32), np.full((2160, 2160, 3), 38, np.uint8)
+        slot = np.s_[900:1300, 1000:1060]
+        alpha[slot], picture[slot] = low, gap
+        return interior_dips(alpha, picture)
+
+    wall = dips(125, 0.0)
+    assert wall["dip_pixels"] == 0 and wall["holes"] == 1
+    assert dips(125, 0.6)["dip_pixels"] == 24000  # mostly subject: a weak matte on a lit fold
+    assert dips(75, 0.0)["dip_pixels"] == 24000  # a fold, somewhat lighter than the cloth: a fault in the matte

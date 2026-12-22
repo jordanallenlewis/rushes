@@ -28,6 +28,7 @@ CHROMA_STEP = 0.03
 BRIGHTNESS_STEP = 0.08
 MIN_CHROMA_SHIFT = 0.015
 NEAR_BLACK = 0.05
+OPEN_BRIGHTNESS_STEPS = 3.0  # in a core below 0.5, this much brighter or darker than the subject is a gap at any hue
 CLEAR_ALPHA = 0.05  # below this the matte shows the room: an enclosed component reaching it may be a real hole
 THIN_UNLIKE_SHARE = 0.05  # a thin contour is filled when at most this share of it looks like none of its sides
 EDGE_STEP = 0.25  # added_edge_steps: a jump between neighbouring soft-edge samples at least this big is a hard step
@@ -241,23 +242,22 @@ def _looks_like_gap(component: np.ndarray, alpha: np.ndarray, picture: np.ndarra
     must then differ from the nearby solid subject in chroma and brightness, or in texture. The caller excludes the
     component as a whole, including its antialiased edge. This deliberately uses no learned labels: the alpha proposes
     a region and the picture only answers whether that region really shows different material.
+
+    Where the core is below 0.5, a large difference in brightness is enough: a lit grey wall behind a grey shirt has its hue.
     """
+    radius = max(2, round(0.006 * min(alpha.shape)))
     core_sample = _opening_core(component, alpha, alpha.shape)
     if core_sample is None:
         return False
-    radius = max(2, round(0.006 * min(alpha.shape)))
     ring = binary_dilation(component, iterations=radius) & ~component & (alpha >= 0.95)
     if np.count_nonzero(ring) < max(9, round(alpha.size * 0.00001)):
         return False
 
-    return bool(
-        _different_material(
-            np.median(picture[core_sample], axis=0),
-            np.median(texture[core_sample]),
-            np.median(picture[ring], axis=0),
-            np.median(texture[ring]),
-        )
-    )
+    inside, around = np.median(picture[core_sample], axis=0), np.median(picture[ring], axis=0)
+    if float(alpha[core_sample].min()) < 0.5:
+        if abs(float(inside.mean() - around.mean())) >= OPEN_BRIGHTNESS_STEPS * BRIGHTNESS_STEP:
+            return True
+    return bool(_different_material(inside, np.median(texture[core_sample]), around, np.median(texture[ring])))
 
 
 def interior_dips(

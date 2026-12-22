@@ -56,6 +56,7 @@ qa.json also lists every engine and external program each stage used (backend, v
 with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a contact sheet.
 
 Invariants:
+- Check every stored matte frame for possible interior dips. Test: tests/test_qa_v2.py::test_matte_dips_do_not_depend_on_piece_boundaries
 - Check running caption text at cue start. Test: tests/test_master_speech.py::test_running_caption_uses_displayed_text_at_cue_start
 - Fail the caption clearance gate when an overlay overlaps a caption in space and time. Test: tests/test_qa_v2.py::test_overlay_over_a_caption_fails
 - Report below-threshold VMAF scores without creating a gate. Test: tests/test_qa_v2.py::test_vmaf_is_informational_never_a_gate
@@ -63,15 +64,18 @@ Invariants:
 
 from __future__ import annotations
 
+import collections
 import functools
 import importlib
 import io
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
 from collections.abc import Callable, Collection
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -2317,6 +2321,8 @@ def _overlay_alphas(path: Path):  # noqa: ANN202 - iterator of HxW float arrays
         "0:v:0",
         "-vf",
         "alphaextract",
+        "-fps_mode",
+        "passthrough",  # every stored frame once, whatever rate the file states
         "-f",
         "rawvideo",
         "-pix_fmt",
@@ -2344,6 +2350,8 @@ def _alpha_health_pictures(path: Path):  # noqa: ANN202 - iterator of HxWx3 uint
         str(path),
         "-map",
         "0:v:0",
+        "-fps_mode",
+        "passthrough",  # every stored frame once, whatever rate the file states
         "-f",
         "rawvideo",
         "-pix_fmt",
@@ -2354,6 +2362,39 @@ def _alpha_health_pictures(path: Path):  # noqa: ANN202 - iterator of HxWx3 uint
         yield np.frombuffer(buf, np.uint8).reshape(h, w, 3)
 
 
+def _dip_bound(alpha: np.ndarray, visible: np.ndarray | None = None) -> float:
+    """The largest ``dip_fraction`` that ``interior_dips`` can give for this frame, whatever its picture shows; about
+    a twelfth of its cost. It takes the same silhouette and margin, counts every soft pixel inside, and leaves out only
+    the regions that reach the frame edge through a pixel below 0.5: those are openings for certain."""
+    import cv2  # noqa: PLC0415
+
+    h, w = alpha.shape
+    outside = np.ones((h + 2, w + 2), np.uint8)
+    np.less_equal(alpha, 0.5, out=outside[1:-1, 1:-1])
+    cv2.floodFill(outside, None, (0, 0), 2)
+    filled = (outside[1:-1, 1:-1] != 2).astype(np.uint8)
+    margin = max(1.0, 0.015 * min(h, w)) - 0.01  # the distances here are single precision: never a smaller interior
+    interior = cv2.distanceTransform(filled, cv2.DIST_L2, cv2.DIST_MASK_PRECISE) > margin
+    if visible is not None:
+        interior &= visible
+    soft = np.ones((h + 4, w + 4), np.uint8)
+    np.less(alpha, 0.9, out=soft[2:-2, 2:-2])
+    low = interior & (soft[2:-2, 2:-2] > 0)
+    count = int(np.count_nonzero(low))
+    if not count:
+        return 0.0
+    solid = int(np.count_nonzero(interior)) - count
+    # flood from outside the frame through the edge pixels below 0.5
+    soft[1, 1:-1] = soft[-2, 1:-1] = 0
+    soft[1:-1, 1] = soft[1:-1, -2] = 0
+    soft[1, 2:-2] = alpha[0] < 0.5
+    soft[-2, 2:-2] = alpha[-1] < 0.5
+    soft[2:-2, 1] = alpha[:, 0] < 0.5
+    soft[2:-2, -2] = alpha[:, -1] < 0.5
+    cv2.floodFill(soft, None, (0, 0), 0)
+    return int(np.count_nonzero(low & (soft[2:-2, 2:-2] > 0))) / max(solid, 1)
+
+
 def _alpha_health_rows(  # noqa: ANN001
     name: str,
     frames,
@@ -2362,29 +2403,47 @@ def _alpha_health_rows(  # noqa: ANN001
     picture_filter=None,
     samples: list[np.ndarray] | None = None,
     visible=None,
-    strands: bool = False,
+    source_start: int | None = None,
 ) -> list[dict]:
-    """Health records for at most 12 evenly spaced frames from one alpha stream; ``samples`` collects those alphas.
-    ``strands`` adds the unsupported low-alpha strand residue (`rushes.picture.strands.strand_residue`) where the
-    camera picture is known."""
-    from ..picture.alpha_health import interior_dips  # noqa: PLC0415
+    """Twelve evenly spaced frames of a final overlay; ``samples`` collects their alphas. With ``source_start`` every
+    frame of a stored matte: the full measurement runs where the frame could fail or is one of the twelve, and only
+    those twelve get the strand residue. Frames are measured side by side, a few in memory at a time."""
+    from ..picture.alpha_health import DIP_FRACTION_LIMIT, interior_dips  # noqa: PLC0415
 
     wanted = _sample_indices(total)
-    rows = []
-    paired = zip(frames, pictures) if pictures is not None else ((alpha, None) for alpha in frames)
-    for i, (alpha, picture) in enumerate(paired):
-        if i in wanted:
+
+    def measure(i: int, alpha: np.ndarray, picture: np.ndarray | None) -> dict:
+        row: dict = {"file": name, "frame": i}
+        if source_start is not None:
+            row["source_frame"] = source_start + i
+            row["between"] = i not in wanted
+        mask = visible(i, alpha.shape) if visible else None
+        if source_start is not None and i not in wanted and _dip_bound(alpha, mask) <= DIP_FRACTION_LIMIT:
+            return {**row, "dip_fraction": 0.0, "dip_pixels": 0, "largest_dip_component": 0}
+        if picture is not None and picture_filter is not None:
+            picture = picture_filter(alpha, picture)
+        row.update(interior_dips(alpha, picture, visible=mask))
+        if source_start is not None and i in wanted and picture is not None:
+            from ..picture.strands import strand_residue  # noqa: PLC0415
+
+            row.update(strand_residue(alpha, picture))
+        return row
+
+    rows: list[dict] = []
+    waiting: collections.deque = collections.deque()
+    workers = min(6, os.cpu_count() or 1)  # a 4K frame, its picture and its measurement hold about 0.5 GB
+    camera = iter(pictures) if pictures is not None else iter(())
+    with ThreadPoolExecutor(workers) as pool:
+        for i, alpha in enumerate(frames):
+            picture = next(camera, None)
+            if source_start is None and i not in wanted:
+                continue
             if samples is not None:
                 samples.append(np.asarray(alpha, np.float32).copy())
-            if picture is not None and picture_filter is not None:
-                picture = picture_filter(alpha, picture)
-            mask = visible(i, alpha.shape) if visible else None
-            row = {"file": name, "frame": i, **interior_dips(alpha, picture, visible=mask)}
-            if strands and picture is not None:
-                from ..picture.strands import strand_residue  # noqa: PLC0415
-
-                row.update(strand_residue(alpha, picture))
-            rows.append(row)
+            waiting.append(pool.submit(measure, i, alpha, picture))
+            if len(waiting) > workers:
+                rows.append(waiting.popleft().result())
+        rows += [f.result() for f in waiting]
     return rows
 
 
@@ -2401,7 +2460,17 @@ def _overlay_picture(alpha: np.ndarray, picture: np.ndarray) -> np.ndarray:
 def _alpha_health_result(rows: list[dict], gate: str) -> tuple[bool, dict]:
     from ..picture.alpha_health import DIP_FRACTION_LIMIT  # noqa: PLC0415
 
-    bad = [row for row in rows if float(row["dip_fraction"]) > DIP_FRACTION_LIMIT]
+    over = [row for row in rows if float(row["dip_fraction"]) > DIP_FRACTION_LIMIT]
+    # Where every frame was measured, a slight excess (up to twice the limit) counts when it lasts: nobody sees a spot
+    # that small for one frame. The evenly spaced frames keep the plain limit.
+    at = {(row["file"], row["frame"]) for row in over}
+    bad = [
+        row
+        for row in over
+        if not row.get("between")
+        or float(row["dip_fraction"]) > 2 * DIP_FRACTION_LIMIT
+        or {(row["file"], row["frame"] - 1), (row["file"], row["frame"] + 1)} & at
+    ]
     worst = max(rows, key=lambda row: float(row["dip_fraction"])) if rows else None
     info = {"samples": len(rows), "limit": DIP_FRACTION_LIMIT, "worst": worst, "failures": bad[:30]}
     outside = [
@@ -2421,7 +2490,7 @@ def _alpha_health_result(rows: list[dict], gate: str) -> tuple[bool, dict]:
 
 
 def interior_alpha_family(r: QARun) -> None:
-    """Sample stored mattes and final cut-out clips for low-alpha contours inside the subject."""
+    """Check stored mattes and sample final cut-out clips for low-alpha contours inside the subject."""
     from ..engines.matte import read_alpha  # noqa: PLC0415
     from .skin import piece_file  # noqa: PLC0415
 
@@ -2442,7 +2511,7 @@ def interior_alpha_family(r: QARun) -> None:
                 int(rec.get("frames") or 0),
                 pictures,
                 visible=functools.partial(visible, rec),
-                strands=True,
+                source_start=(rec.get("src") or [0])[0],
             )
     if matte_rows:
         ok, info = _alpha_health_result(matte_rows, "matte_interior_dips")
@@ -3800,7 +3869,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 
 @stage(
     "qa",
-    version=5,
+    version=6,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "captions.max_chars", "lint", "platforms"),
         *("captions.min_duration", "captions.max_duration", "captions.max_cps", "captions.min_gap_frames"),
