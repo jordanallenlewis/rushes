@@ -20,6 +20,8 @@ test('the profile editor sets reviewed keys on a copy (capability profile_keys, 
   const style = page.getByRole('complementary', { name: 'Style' });
   const camera = style.getByRole('slider', { name: 'Camera motion', exact: true });
   await expect(camera).toBeEnabled();
+  // Vlog has a custom pause and post-roll. Check the untouched draft before editing the camera.
+  await expect.poll(() => drafts[0]?.set).toMatchObject({ 'cut.max_pause': 1.1, 'cut.post_roll': 0.5, 'cut.max_cuts_per_min': 12 });
   await expect(page.locator('[data-macro="camera"]')).not.toContainText('takes this from the profile’s file');
   await camera.focus();
   await page.keyboard.press('Home');
