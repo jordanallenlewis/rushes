@@ -1,0 +1,1 @@
+`rushes style-match` measures six more house-style metrics from the review pack: `median_piece_s`, `lower_thirds_per_min`, `chapters_per_10min`, `face_share`, `trim_share` (fillers, repeats and false starts cut per minute) and `caption_chars_per_line`, each usable in `style.targets`.

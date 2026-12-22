@@ -1403,3 +1403,12 @@ def test_closing_stdout_does_not_cancel_the_agent_timeout(tmp_path, monkeypatch)
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
     res = get_adapter("claude-code").run(AgentSession(prompt="x", cwd=tmp_path, timeout_s=0.3))
     assert not res.ok and "did not finish within" in res.error
+
+
+def test_read_only_profile_tools_expose_only_name_hardware_set():
+    """New `rushes profile` arguments (writes, files, confirmations) must never reach the read-only agent tools: a
+    CLI flag added for notes/learn/history/import shows up here unless it is listed in _OMIT["profile"]."""
+    from rushes.agent.tools import TOOLS
+
+    for tool in ("rushes_profile_show", "rushes_profile_validate"):
+        assert set(TOOLS[tool].schema["properties"]) == {"name", "hardware", "set"}, tool

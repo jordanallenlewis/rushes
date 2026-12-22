@@ -275,7 +275,8 @@ def test_save_profile_windows_branch_uses_path_operations(tmp_path, monkeypatch)
 
     builder.save_profile(answers(description="replacement"), overwrite=True, directory=profiles_dir)
     assert 'description = "replacement"' in saved.read_text()
-    assert sorted(path.suffix for path in profiles_dir.iterdir()) == [".toml", ".toml"]
+    assert sorted(path.suffix for path in profiles_dir.iterdir() if path.name != ".history") == [".toml", ".toml"]
+    assert [p.suffix for p in (profiles_dir / ".history" / saved.stem).iterdir() if p.suffix == ".toml"] == [".toml"]
 
 
 def test_save_profile_path_fallback_uses_rename_noreplace(tmp_path, monkeypatch):
@@ -391,7 +392,8 @@ def test_concurrent_overwrites_publish_only_complete_drafts(tmp_path, monkeypatc
 
     assert not errors
     assert (profiles_dir / "my-channel.toml").read_text() in expected
-    assert sorted(path.name for path in profiles_dir.iterdir()) == ["my-channel.toml"]
+    assert sorted(path.name for path in profiles_dir.iterdir() if path.name != ".history") == ["my-channel.toml"]
+    assert len(list((profiles_dir / ".history" / "my-channel").glob("*.toml"))) == 2  # both replaced files kept
 
 
 @pytest.mark.parametrize("dir_fd", [True, False])

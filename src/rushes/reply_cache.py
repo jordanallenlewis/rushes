@@ -315,7 +315,8 @@ def cached_ask_tiers(fn: Callable[..., Any]) -> Callable[..., Any]:
             ans = fn(cfg, system, user, schema, check, **kw)
         if ans.data is not None:
             reply = {"data": ans.data, "tier": ans.tier, "why": ans.why, "attempts": ans.attempts, "url": ans.url}
-            store.put(key, "ask_tiers", fp, req, {**reply, "model": ans.model})
+            reply |= {"model": ans.model, "provider": ans.provider, "seed": ans.seed, "prompt": ans.prompt}
+            store.put(key, "ask_tiers", fp, req, reply)
         return ans
 
     return ask_tiers

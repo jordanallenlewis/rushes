@@ -354,6 +354,64 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/profiles/{profile}/explain:
+    get:
+      tags: [cli]
+      summary: "rushes profile explain <profile> --json: [{key, value, from}] (from ends in [locked] for a key in locks); the style panel's settings"
+      parameters: [{$ref: "#/components/parameters/profile_path"}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+  /api/profiles/{profile}/history:
+    get:
+      tags: [cli]
+      summary: "rushes profile history <profile> --json: {profile, file, versions: [{n, file, at, reason, path}]}, oldest first"
+      parameters: [{$ref: "#/components/parameters/profile_path"}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+  /api/profiles/{profile}/learn:
+    get:
+      tags: [cli]
+      summary: "rushes profile learn <profile> --takes <the takes under this server's root with a run of it> --json: {rows: [{key, current, proposed, why, rule, evidence, confidence}], blocked_by_lock, rejected, invalid, takes}; writes nothing"
+      parameters: [{$ref: "#/components/parameters/profile_path"}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [cli]
+      summary: "rushes profile learn <profile> [--reject K,...] [--write --accept K,...]: reject rows (not offered again for the same evidence) or write the accepted ones into your own profile (a built-in is refused)"
+      parameters: [{$ref: "#/components/parameters/profile_path"}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                accept: {type: array, items: {type: string}}
+                reject: {type: array, items: {type: string}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+  /api/profiles/{profile}/notes:
+    post:
+      tags: [cli]
+      summary: "rushes profile notes <profile> [--text T] [--write [--accept K,...]] --json: style notes mapped onto profile values {phrases, rows: [{phrase, key, current, proposed, why, source}], unmapped, unchanged, conflicts, blocked_by_lock, warnings}; without text the profile's style.notes. Writes only with write: true, into your own profile (a built-in is refused). Body at most 64 KB (413), text at most 8000 characters"
+      parameters: [{$ref: "#/components/parameters/profile_path"}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                text: {type: string, maxLength: 8000}
+                write: {type: boolean, default: false}
+                accept: {type: array, items: {type: string}, description: "keys to write (empty: every row)"}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/files:
     get:
       tags: [serve]
@@ -649,6 +707,14 @@ paths:
     get:
       tags: [cli]
       summary: rushes review-pack <take> --profile P --json (R2; writes work/draft/review.json + review.md)
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/style-match:
+    get:
+      tags: [cli]
+      summary: "rushes style-match <take> --profile P --json: {score, targets: [{metric, value, tolerance, measured, direction, keys}], measured, unmeasured, pack} (rebuilds the review pack it measures)"
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}

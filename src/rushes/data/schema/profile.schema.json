@@ -29,7 +29,7 @@
   },
   "extends": {
    "type": "string",
-   "description": "Profile this one builds on; only differences need to be written."
+   "description": "Profile this one builds on; only differences need to be written. Tables keyed by entry name (broll.inserts, graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's entry of that name, an empty entry removes it (docs/profiles.md)."
   },
   "brand": {
    "type": "string",
@@ -1410,20 +1410,30 @@
     },
     "sfx_on": {
      "type": "array",
-     "description": "Picture-event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), or moves (punch-ins, push-ins and Ken Burns). The default is graphics only; camera moves stay silent.",
+     "description": "Event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), moves (punch-ins, push-ins and Ken Burns), or jokes (a soft pop in the pause after each punchline, work/salience.json). The default is graphics only; camera moves stay silent.",
      "items": {
       "type": "string",
       "enum": [
        "graphics",
        "transitions",
-       "moves"
+       "moves",
+       "jokes"
       ]
      },
      "uniqueItems": true
     },
+    "sfx_density": {
+     "type": "string",
+     "description": "How many SFX and how close: sparse = sfx_max_per_min per 60 s and 1.5 s apart (the limits before the presets); lively = 6 per 60 s, 1 s apart; energetic = 12 per 60 s, 0.6 s apart (gameplay, comedy, reactions). Sounds stay off the words at every density.",
+     "enum": [
+      "sparse",
+      "lively",
+      "energetic"
+     ]
+    },
     "sfx_max_per_min": {
      "type": "integer",
-     "description": "At most this many SFX in any 60 s (base defaults to 1; 0 = the style's: subtle 4, energetic 8).",
+     "description": "At most this many SFX in any 60 s at sfx_density = sparse (base defaults to 1; 0 = the style's: subtle 4, energetic 8).",
      "minimum": 0,
      "maximum": 30
     },
@@ -2964,8 +2974,16 @@
      "maximum": 1
     },
     "export_timeline": {
-     "type": "boolean",
-     "description": "Also write an editable timeline (OpenTimelineIO .otio when installed, else an EDL) next to the master."
+     "type": [
+      "boolean",
+      "string"
+     ],
+     "description": "Also write an editable timeline next to the master: true writes the cut (out/timeline.otio when OpenTimelineIO is installed, else out/timeline.edl); layered also writes out/timeline-layered.otio once the master is rendered, every decision on its own track (cut, B-roll, inserts, graphics, captions, voice, music, SFX; camera moves as keyframes). `rushes export --format` packs one for an NLE (docs/how-to/nle-export.md).",
+     "enum": [
+      true,
+      false,
+      "layered"
+     ]
     },
     "mezzanine": {
      "type": "string",
@@ -3698,9 +3716,21 @@
    "type": "object",
    "additionalProperties": false,
    "properties": {
+    "notes": {
+     "type": "string",
+     "description": "Your house style in plain words (\"tight cuts, big bold captions, no music\"). `rushes profile notes <profile>` maps it onto profile values and shows each mapping (docs/how-to/house-style.md); kept with the profile so it can be mapped again after an upgrade. Read by no stage. Empty = none.",
+     "maxLength": 8000
+    },
+    "choose": {
+     "type": "array",
+     "description": "Profile keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; every other key stays as the profile sets it. Keys in locks never. Empty = every key a take may set (rushes.setkeys.SAFE_SET_KEYS).",
+     "items": {
+      "type": "string"
+     }
+    },
     "targets": {
      "type": "object",
-     "description": "Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, caption_words_per_cue. Read by no stage: it never changes an edit, only how a run is scored. Empty = no targets.",
+     "description": "Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, caption_words_per_cue, median_piece_s, lower_thirds_per_min, chapters_per_10min, face_share, trim_share, caption_chars_per_line. Read by no stage: it never changes an edit, only how a run is scored. Empty = no targets.",
      "propertyNames": {
       "enum": [
        "runtime_s",
@@ -3712,7 +3742,13 @@
        "graphics_per_min",
        "sfx_per_min",
        "music_share",
-       "caption_words_per_cue"
+       "caption_words_per_cue",
+       "median_piece_s",
+       "lower_thirds_per_min",
+       "chapters_per_10min",
+       "face_share",
+       "trim_share",
+       "caption_chars_per_line"
       ]
      },
      "additionalProperties": {
@@ -3800,6 +3836,11 @@
      "type": "integer",
      "description": "Maximum tokens per reply.",
      "minimum": 64
+    },
+    "seed": {
+     "type": "integer",
+     "description": "Seed sent with every model request whose provider takes one (openai-compatible, openai), so a run asks the same way each time; temperature stays as it is. Decided events record the provider, model, seed and a prompt digest of each model choice (docs/explanation/house-style.md).",
+     "minimum": 0
     },
     "structured_output": {
      "type": "string",

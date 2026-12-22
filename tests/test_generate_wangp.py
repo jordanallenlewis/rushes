@@ -313,8 +313,16 @@ def test_failed_job_is_a_notice(server, tmp_path):
 @ffmpeg_only
 def test_timeout_cancels_the_job(server, tmp_path, monkeypatch):
     server.ending = "running"
-    clock = iter(range(0, 10_000))
-    monkeypatch.setattr(wangp.time, "monotonic", lambda: float(next(clock)))
+    # A fake clock that stands still until the job is being polled, then ticks a second per read: the handshake, the
+    # submit and any retry after a refused connection on a busy runner no longer use up the deadline before the poll
+    # (the test then failed at random with "did not answer" instead of "did not finish").
+    ticks = iter(range(0, 10_000))
+
+    def clock() -> float:
+        polling = any(n == "wangp_session" and a.get("action") == "get_job" for n, a in server.calls)
+        return float(next(ticks)) if polling else 0.0
+
+    monkeypatch.setattr(wangp.time, "monotonic", clock)
     res = generate.video_clip("waves", (1280, 720), 2, ctx=_ctx(server.url, timeout_s=60), cache_dir=tmp_path / "g")
     assert res.path is None and any("did not finish" in n for n in res.notices)
     assert ("wangp_session", {"action": "cancel_job", "arguments": {"job_id": "job-1"}}) in server.calls
