@@ -7,6 +7,7 @@ lossless FFV1 parts joined with explicit durations, one delivery encode. Both ar
 ``sum(f1 - f0) = round(runtime * fps)`` frames, checked here (a mismatch fails the stage with ``gate_failed``).
 
 Invariants:
+- Record the mix and overlays carried by the master. Test: tests/test_toolreport.py::test_master_must_carry_the_result
 - Fail rendering if the recorded effects mix is missing. Test: tests/test_sound_stage.py::test_sfx_master_missing_means_a_rerun_and_render_never_falls_back
 - Exclude the effects record from cache inputs when effects are off. Test: tests/test_sound_stage.py::test_render_key_ignores_sfx_record_and_code_when_sfx_is_off
 """
@@ -555,6 +556,8 @@ def window_path(
         "encoder": used,
         "path": "windows",
         "windows": len(windows),
+        "overlay_ids": sorted({oid for w in windows for oid in w.overlays}),
+        "mix": f"work/{mix.name}",
         "mezzanine": enc.encoder,
         "mezzanine_writer": writer,
         "mezzanine_pieces": mezz_used,
@@ -638,10 +641,19 @@ def fast_path(ctx: Ctx, ing: dict, edl: dict, plan: dict, ass: Path | None, colo
     )
     frames = sum(p.frames for p in pieces if p.frames > 0)
     with ctx.events.piece(piece=None, pieces=None, before=0, frames=frames, total=frames):  # one long encode
-        audio = fill_tail(master_audio(ctx), ctx.w(RENDER_DIR) / "tail.wav")
+        mix = master_audio(ctx)
+        audio = fill_tail(mix, ctx.w(RENDER_DIR) / "tail.wav")
         used = fastpath.encode(ctx, graph, inputs, audio, fps, frames, ctx.o("master.mp4"), colour)
     ctx.events.progress(fraction=1.0, frames=frames, message="single-pass encode")
-    return {"encoder": used, "path": "fast", "frames": frames, "bumper_frames": 0, "intro_frames": 0}
+    return {
+        "encoder": used,
+        "path": "fast",
+        "mix": f"work/{mix.name}",
+        "overlay_ids": [],
+        "frames": frames,
+        "bumper_frames": 0,
+        "intro_frames": 0,
+    }
 
 
 def in_source_order(pieces: list[dict]) -> bool:
@@ -651,7 +663,7 @@ def in_source_order(pieces: list[dict]) -> bool:
 
 @stage(
     "render",
-    version=4,
+    version=5,
     reads=[
         *(
             "render",

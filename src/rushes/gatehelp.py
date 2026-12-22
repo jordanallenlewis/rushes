@@ -519,6 +519,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "A jump cut keeps the same framing on both sides, so the cut shows as a jump.",
         "Keep moves.style on (subtle or energetic) so punch-ins alternate; check moves.max_upscale leaves room to zoom.",
     ),
+    "first_choice": GateHelp(
+        "An available first-choice tool did not deliver its result.",
+        None,
+        "The master missed the first choice for {tool_jobs}.",
+        "For {tool_jobs}, {tool_fix}. Check the choice in the profile and the result in out/qa.json.",
+    ),
     "expect_features": GateHelp(
         "Check the video for a missing effect.",
         None,

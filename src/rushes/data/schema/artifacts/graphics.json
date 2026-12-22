@@ -70,7 +70,10 @@
           },
           "clip": {"type": "string"},
           "reason": {"type": "string", "description": "Why this graphic was placed at this time."},
+          "cinetic_status": {"type": "string"},
+          "engine_reason": {"type": "string"},
           "engine": {"type": "string", "description": "The engine that drew this card (a card kind the chosen engine does not draw goes to another)."},
+          "version": {"type": ["string", "null"], "description": "Version of the rendering engine for this cue."},
           "text_px": {"type": "number", "exclusiveMinimum": 0, "description": "The card's smallest text (font size in output pixels, from its template at the output height)."},
           "text_overlap": {"type": "number", "minimum": 0, "maximum": 1, "description": "Share of the card's box over text read inside the B-roll under it while it shows (rushes.broll_text). qa's card_broll_text gate fails above 0."},
           "text_trimmed": {"type": "boolean", "description": "The card was shortened to the stretch with no text-carrying B-roll on screen (graphics.avoid_text)."},
@@ -185,7 +188,7 @@
       "items": {
         "type": "object",
         "required": ["kind", "reason"],
-        "properties": {"kind": {"type": "string"}, "reason": {"type": "string"}, "t": {"type": "number"}},
+        "properties": {"cinetic_status": {"type": "string"}, "kind": {"type": "string"}, "reason": {"type": "string"}, "t": {"type": "number"}},
         "additionalProperties": false
       }
     }

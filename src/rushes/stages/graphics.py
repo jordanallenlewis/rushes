@@ -1081,7 +1081,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
 
 @stage(
     "graphics",
-    version=9,
+    version=10,
     reads=[
         *("graphics", "brand_values", "render.width", "render.height", "generate.providers", "cut.voice_lead_frames"),
         *("qa.overlay_min_variance", "qa.overlay_min_edge_density", "qa.card_reading_margin_s", "captions.max_cps"),
@@ -1202,6 +1202,16 @@ def _cards(ctx: Ctx) -> dict:
                 fix="fix the template",
                 detail="Check the selected graphics template.",
             )
+
+    def card_type(c: dict) -> tuple[str, bool]:
+        grouped = (
+            ctx.p("graphics.phrase_cards", False)
+            and c["kind"] in {"lower-third", "chapter-card", "stat-card"}
+            and Path(c["template_dir"]).is_relative_to(BUILTIN_DIR)
+        )
+        return str(load_spec(Path(c["template_dir"])).get("kind") or ""), grouped
+
+    cinetic_kinds = SUPPORTED_KINDS["graphics/cinetic"]
     eng = None
     try:
         eng = ctx.engines.select("graphics")
@@ -1227,7 +1237,12 @@ def _cards(ctx: Ctx) -> dict:
             msg = f"graphics: off, {g['reason']}; {len(todo)} card(s) not drawn"
             log(f"WARNING: {msg}; run: {g['fix']}")
             ctx.events.notice("warning", msg, fix=g["fix"])
-            skipped += [{"kind": c["kind"], "reason": f"{c['why']}: {g['reason']}", "t": c["out0"]} for c in todo]
+            for c in todo:
+                kind, grouped = card_type(c)
+                status = "unsupported" if grouped or kind not in cinetic_kinds else "unavailable"
+                skipped.append(
+                    {"kind": c["kind"], "cinetic_status": status, "reason": f"{c['why']}: {g['reason']}", "t": c["out0"]}
+                )
             return {"engine": None, "reason": msg, "cues": [], "skipped": skipped}
     named = (ctx.p("graphics.engine", "auto") or "auto") != "auto"
     brand = ctx.profile.section("brand_values")
@@ -1257,9 +1272,18 @@ def _cards(ctx: Ctx) -> dict:
 
     text = _BrollText(ctx) if any(not full_frame(c) for c in todo) else None  # B-roll text under floating cards
     for c in todo:
+        kind, grouped = card_type(c)
+        unsupported = bool(face) or grouped or kind not in cinetic_kinds
         fix = heal.get(c["id"]) or {}
         if fix.get("drop"):
-            skipped.append({"kind": c["kind"], "reason": f"{c['why']}: QA removed a blank cue", "t": c["out0"]})
+            skipped.append(
+                {
+                    "kind": c["kind"],
+                    "cinetic_status": "unsupported" if unsupported else "blank",
+                    "reason": f"{c['why']}: QA removed a blank cue",
+                    "t": c["out0"],
+                }
+            )
             continue
         others = _overlay_boxes(ctx, c["out0"], c["out1"])
         notes: list[dict] = []
@@ -1287,11 +1311,6 @@ def _cards(ctx: Ctx) -> dict:
             moved(ctx, f"{c['kind']} {c['id']} ({n['anchor']})", n["how"], n["from"], n["to"], band)
         n = c["f1"] - c["f0"]
         settled = c["f1"] >= edit_frames  # the last picture of the video: it holds, never exits mid-motion
-        grouped = (
-            ctx.p("graphics.phrase_cards", False)
-            and c["kind"] in {"lower-third", "chapter-card", "stat-card"}
-            and Path(c["template_dir"]).is_relative_to(BUILTIN_DIR)
-        )
         typography = (ctx.p("graphics.type") or {}) if grouped else None
         accent_text = isinstance((typography or {}).get("accent"), int)
         params = {**c["params"], **_extra_for(c, extra, warn, accent_text=accent_text)}
@@ -1343,10 +1362,17 @@ def _cards(ctx: Ctx) -> dict:
             typography=typography,
         )
         use = eng
-        kind = str(load_spec(Path(c["template_dir"])).get("kind") or "")
+        what = f"the brand font ({face})" if face else "grouped word entrances" if grouped else f"{kind} cards"
+        if unsupported:
+            status, reason = "unsupported", f"Cinetic does not draw {what}"
+        elif eng.manifest.id == "graphics/cinetic":
+            status, reason = "selected", "Cinetic selected"
+        elif named and ctx.p("graphics.engine") not in CINETIC_CHOICES:
+            status, reason = "profile", "profile choice"
+        else:
+            status, reason = "unavailable", "Cinetic unavailable"
         if face or (eng.manifest.id in SUPPORTED_KINDS and (grouped or kind not in SUPPORTED_KINDS[eng.manifest.id])):
             # The chosen engine does not draw this card kind or font: the built-in renderer does, and the run goes on.
-            what = f"the brand font ({face})" if face else "grouped word entrances" if grouped else f"{kind} cards"
             if builtin is None:
                 try:
                     builtin = ctx.engines.select("graphics", choice="graphics/hyperframes")
@@ -1356,6 +1382,7 @@ def _cards(ctx: Ctx) -> dict:
                 skipped.append(
                     {
                         "kind": c["kind"],
+                        "cinetic_status": status,
                         "reason": f"{c['why']}: {eng.manifest.id} does not draw {what} and {builtin}",
                         "t": c["out0"],
                     }
@@ -1370,7 +1397,34 @@ def _cards(ctx: Ctx) -> dict:
                     ctx.events.notice("warning", msg)
                 else:
                     log(msg)
-        res, _backend, scratch = use.attempt(req, ctx)
+        try:
+            res, _backend, scratch = use.attempt(req, ctx)
+            if use.manifest.id == "graphics/cinetic" and (
+                not getattr(res, "clip", None) or not res.clip.is_file() or not res.clip.stat().st_size
+            ):
+                if scratch is not None:
+                    shutil.rmtree(scratch, ignore_errors=True)
+                raise EngineError("failed", "empty clip")
+        except Exception as exc:  # noqa: BLE001 - a failed optional renderer must leave per-card evidence
+            if use.manifest.id != "graphics/cinetic" or ctx._shared.get("cancelled") or not getattr(exc, "fallback", True):
+                raise
+            if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)):
+                why = "timeout"
+            elif isinstance(exc, EngineError):
+                why = f"{exc.kind}: {exc.message}"
+            else:
+                why = f"crash ({type(exc).__name__})"
+            status, reason = "failed", f"Cinetic failed: {why}"
+            if builtin is None:
+                try:
+                    builtin = ctx.engines.select("graphics", choice="graphics/hyperframes")
+                except EngineError as err:
+                    builtin = err
+            if isinstance(builtin, EngineError):
+                skipped.append({"kind": c["kind"], "cinetic_status": status, "reason": f"{c['id']}: {reason}", "t": c["out0"]})
+                continue
+            use = builtin
+            res, _backend, scratch = use.attempt(req, ctx)
         clip = gdir / f"{c['id']}.mov"
         shutil.copyfile(res.clip, clip)
         if scratch is not None:
@@ -1402,7 +1456,14 @@ def _cards(ctx: Ctx) -> dict:
             trimmed = _trim_clip(clip, head, tail, n, fps)
             if trimmed <= 0:
                 clip.unlink(missing_ok=True)
-                skipped.append({"kind": c["kind"], "reason": f"{c['why']}: QA found no non-blank frames", "t": c["out0"]})
+                skipped.append(
+                    {
+                        "kind": c["kind"],
+                        "cinetic_status": "unsupported" if unsupported else "blank",
+                        "reason": f"{c['why']}: QA found no non-blank frames",
+                        "t": c["out0"],
+                    }
+                )
                 continue
             got = count_frames(clip)
             if got != trimmed:
@@ -1438,6 +1499,9 @@ def _cards(ctx: Ctx) -> dict:
                 **{k: c[k] for k in keep if k in c},
                 "reason": c["why"],
                 "engine": use.manifest.id,
+                "cinetic_status": status,
+                "engine_reason": reason,
+                "version": getattr(use.manifest, "version", None),
                 "frames": n,
                 "box": bx,
                 "clip": str(clip),
