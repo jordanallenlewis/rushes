@@ -1,7 +1,10 @@
 """Nightly and Fresh install re-run only runner-less hosted cancels, a few times (.github/scripts/no_runner_retry.py)."""
 
 import importlib.util
+import subprocess
 from pathlib import Path
+
+import pytest
 
 _p = Path(__file__).resolve().parents[1] / ".github/scripts/no_runner_retry.py"
 _spec = importlib.util.spec_from_file_location("no_runner_retry", _p)
@@ -33,6 +36,8 @@ def test_the_first_rerun_is_at_once_and_later_ones_wait(monkeypatch):
         if "-X" in args:
             posted.append(args[-1])
             return ""
+        if args[0].endswith("/runs/7"):
+            return '{"run_attempt": 1}'
         return (
             '[{"message": "%s"}]' % NO_RUNNER
             if "annotations" in args[0]
@@ -46,6 +51,34 @@ def test_the_first_rerun_is_at_once_and_later_ones_wait(monkeypatch):
     assert R.main(["7", "3"]) == 0 and slept == [R.WAIT_S]
     assert R.main(["7", "5"]) == 0 and slept == [R.WAIT_S]
     assert posted == ["repos/o/r/actions/runs/7/rerun-failed-jobs"] * 2
+
+
+def test_a_run_someone_else_restarted_is_no_failure(monkeypatch):
+    def run(attempts, refuse):
+        seen, posted = iter(attempts), []
+
+        def gh(*args):
+            if "-X" in args:
+                posted.append(1)
+                if refuse:
+                    raise subprocess.CalledProcessError(1, "gh", stderr="already running")
+                return ""
+            if args[0].endswith("/runs/7"):
+                return '{"run_attempt": %d}' % next(seen)
+            return (
+                '[{"message": "%s"}]' % NO_RUNNER
+                if "annotations" in args[0]
+                else '{"jobs": [{"id": 2, "name": "m", "conclusion": "cancelled"}]}'
+            )
+
+        monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+        monkeypatch.setattr(R, "gh", gh)
+        return R.main(["7", "1"]), len(posted)
+
+    assert run([2], refuse=False) == (0, 0)  # restarted before we got to it
+    assert run([1, 2], refuse=True) == (0, 1)  # restarted at the same moment
+    with pytest.raises(subprocess.CalledProcessError):  # refused for another reason
+        run([1, 1], refuse=True)
 
 
 def test_the_workflow_covers_both_and_never_a_pull_request():
