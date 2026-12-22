@@ -2,7 +2,7 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-12 of 40 components that Rushes calls have an invocation contract (30%). See [invocation contracts](../explanation/invocation-contracts.md).
+12 of 41 components that Rushes calls have an invocation contract (29%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
@@ -34,6 +34,7 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | lumen | pending | graphics |
 | node | pending | graphics |
 | ffprobe-start-time-offsets-ffmpeg-axcorr | pending | ingest |
+| open-clip-siglip-2 | pending | log |
 | onnxconverter-common | pending | matte |
 | colour-science-ffmpeg-lut3d | pending | picture-filters |
 | ffmpeg-detectors | pending | qa |
@@ -75,7 +76,6 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | matanyone-2 | none | not called by Rushes: only generic plugin adapter and bench mentions; no call in tree |
 | microsoft-presidio | none | not called by Rushes: no import; PII scan is own regex (scan.py) |
 | mlt-melt | none | not called by Rushes: no call |
-| open-clip-siglip-2 | none | not called by Rushes: no call |
 | openmontage | none | not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes |
 | openscreen | none | not called by Rushes: no call |
 | openshorts | none | not called by Rushes: no call |

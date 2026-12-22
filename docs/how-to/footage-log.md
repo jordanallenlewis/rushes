@@ -38,6 +38,17 @@ Each clip's entry is kept in `_rushes/log/clips/<clip>/`. A second run measures 
 transcript changed, or all of them when a transcribe or retakes setting changed. `--find` reads `log.json` only, so it
 answers in well under a second; run `rushes log <folder>` again after adding clips.
 
-## Not yet
+## Find a shot by what it shows
 
-Finding a shot by what it shows (a local vision model describing frames) is not part of the log yet.
+```bash
+rushes log ./rushes --shot "a red car on a bridge" --limit 5
+```
+
+Install the optional `rushes[generate-local]` extra and put a local copy of the
+`google/siglip2-base-patch16-224` checkpoint (including its processor, tokenizer and safetensors)
+in `$RUSHES_MODELS/siglip2-base-patch16-224`. Set `RUSHES_MODELS` to the directory holding your models.
+
+Each search looks at one frame every two seconds and joins neighbouring matches into one range, best match first. A shot
+shorter than that can be missed, and a description that nothing matches returns nothing. It reads the videos directly, so it
+needs no transcript and no earlier log, runs offline, and takes about three minutes per hour of footage on a processor.
+Ordinary logging and `--find` never load the vision model.

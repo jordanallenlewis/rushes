@@ -207,6 +207,27 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/studio/choices:
+    post:
+      tags: [serve]
+      summary: Read or update project devices for this root or saved profiles for this user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [store]
+              properties:
+                store: {enum: [devices, profiles]}
+                values: {type: object, description: Stage devices by project or saved drafts by profile}
+                migrate: {type: boolean, description: Only fill missing names}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "413": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
   /api/setup:
     get:
       tags: [serve]
