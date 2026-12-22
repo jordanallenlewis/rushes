@@ -27,7 +27,7 @@ from ..engines.ports import BoundEngine
 from ..exposure_match import grade, source_filter
 from ..generate import image as generate_image
 from ..generate import image_ready
-from ..hardware import decoder_args
+from ..hardware import decoder_args, max_memory_gb
 from ..models import degraded
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..screen import main_role
@@ -40,7 +40,7 @@ from ..thumbs.compositor import render_brief
 from ..thumbs.concept import scene_prompt, word_key, write_concepts
 from ..thumbs.context import broll_frames
 from ..thumbs.creative import CreativeRequest, CreativeResult, plain_creative, transcript_headline, write_creative
-from ..thumbs.cutout import cached_cutout, detect_faces
+from ..thumbs.cutout import cached_cutouts, cutout_lane, detect_faces, picture_map, picture_workers
 from ..thumbs.judge import judge as judge_candidates
 from ..thumbs.pick import (
     EXPRESSION_DISTANCE,
@@ -352,31 +352,25 @@ def expression_note(candidates: list[dict]) -> str | None:
 def _distinct_frames(
     rows: list[dict], rush: Path, work: Path, count: int, minimum: int, exposure: str | dict = "", work_height: int = 0
 ) -> list[dict]:
-    """Up to ``count`` picked frames that differ in time and picture. With ``work_height`` (``thumbnails.work_height``)
-    the distinctness check reads each frame at most that tall and only a kept frame is extracted again at the source's
-    full resolution (its cut-out and composite need every pixel)."""
+    """Check distinctness on a small preview. Extract only the winners at full resolution."""
     selected: list[dict] = []
     for row in flattering_first(rows):
         at = float(row["t"])
-        path = _grab(str(rush), at, work / f"candidate-{len(selected) + 1}-{at:.3f}.png", exposure, work_height)
-        value = _phash(Image.open(path))
-        # Pictures already passed both hash directions and the colour comparison at scoring size.
-        if (
-            "shot" not in row
-            and selected
-            and (
-                any(abs(at - old["t"]) < 0.45 for old in selected)
-                or any(
-                    _hash_distance(value, old["phash"]) < minimum
-                    for old in selected
-                    if not _expressions_distinct(row, old["score"])
-                )
-            )
-        ):
-            path.unlink(missing_ok=True)
+        if "shot" not in row and any(abs(at - old["t"]) < 0.45 for old in selected):
             continue
-        if work_height > 0:
-            _grab(str(rush), at, path, exposure)
+        path = work / f"candidate-{len(selected) + 1}-{at:.3f}.png"
+        value = None
+        if minimum > 0 and "shot" not in row:
+            _grab(str(rush), at, path, exposure, min(work_height or 180, 180))
+            value = _phash(Image.open(path))
+            if any(
+                old["phash"] is not None and _hash_distance(value, old["phash"]) < minimum
+                for old in selected
+                if not _expressions_distinct(row, old["score"])
+            ):
+                path.unlink(missing_ok=True)
+                continue
+        _grab(str(rush), at, path, exposure)
         selected.append({"t": at, "path": path, "phash": value, "score": row})
         if len(selected) >= count:
             break
@@ -1284,9 +1278,19 @@ def _judged(cards: list[dict], cfg: dict, timings: dict[str, float]) -> dict:
     return verdict
 
 
+def _elapsed(intervals: list[tuple[float, float]]) -> float:
+    """Wall time spent in a step, counting overlapping slots once."""
+    total = end = 0.0
+    for start, stop in sorted(intervals):
+        total += max(0.0, stop - max(start, end))
+        end = max(end, stop)
+    return total
+
+
 @stage(
     "thumbnails",
-    version=14,
+    version=15,
+    mem_gb=4.0,
     reads=[
         "thumbnails",
         "scan.secrets",
@@ -1306,6 +1310,7 @@ def _judged(cards: list[dict], cfg: dict, timings: dict[str, float]) -> dict:
         "matte.params",
         "plugins.allow",
         "hardware.accel",
+        "hardware.max_memory_gb",
         "hardware.remote",
         "hardware.remote_families",
         "models.auto_fetch_core",
@@ -1391,6 +1396,7 @@ def thumbnails(ctx: Ctx) -> None:
     frames_wanted = count - len(still_candidates)
 
     report(0.0, "picking candidate frames")
+    steps_s = dict.fromkeys(("cheap", "measure", "matte", "finish", "compose"), 0.0)
     pick_started = time.monotonic()
     moments = list(ctx.p("cut.include", []) or [])
     for callout in (ctx.p("graphics.callouts") or {}).values():
@@ -1414,6 +1420,7 @@ def thumbnails(ctx: Ctx) -> None:
             words=words,
             limits=limits,
             need=frames_wanted,
+            steps_s=steps_s,
             threads=threads,
             on_progress=lambda fraction, message: report(PICK_SHARE * fraction, message),
             max_candidates=int(settings.get("max_candidates", 120)),
@@ -1515,7 +1522,7 @@ def thumbnails(ctx: Ctx) -> None:
     )
     matte_params = _thumbnail_matte_params(ctx, matte) if matte is not None else {}
     cutout_seconds = 0.0
-    remote_cutout = False
+    lanes = ["cpu"]
 
     if not candidates:
         procedural = _procedural_plate(ctx, title, (width, height), work, 0)
@@ -1524,7 +1531,12 @@ def thumbnails(ctx: Ctx) -> None:
             {**candidates[0], "score": dict(candidates[0]["score"]), "repeated_frame": True} for _ in range(count - 1)
         )
 
+    subjects: list[dict] = []
+    boxes: list[list[float]] = []
+    pixels = width * height
     for candidate in candidates:
+        with Image.open(candidate["path"]) as source:
+            pixels = max(pixels, source.width * source.height)
         candidate["cutout"] = None
         candidate["cutout_reason"] = matte_reason
         candidate["face_present"] = False
@@ -1541,13 +1553,25 @@ def thumbnails(ctx: Ctx) -> None:
             candidate["face_present"] = True
             image = Image.open(candidate["path"])
             face_box = [face[0] * image.width, face[1] * image.height, face[2] * image.width, face[3] * image.height]
+        subjects.append(candidate)
+        boxes.append(face_box)
+    budget = min(4.0, max_memory_gb(ctx.p("hardware.max_memory_gb", 0)))
+    workers = picture_workers(threads, budget, pixels)
+    if subjects and matte is not None:
+
+        def announce(backend: str) -> None:
+            lane = cutout_lane(backend)
+            ctx.events.set_lane(" + ".join([*lanes, lane] if lane else lanes))
+            ctx.events.device(backend, matte.manifest.id)
+            report(PICK_SHARE, f"cutting out thumbnail subjects on {backend}")
+
         cut_started = time.monotonic()
         try:
-            candidate["cutout"] = cached_cutout(
-                candidate["path"],
+            results = cached_cutouts(
+                [row["path"] for row in subjects],
                 matte,
                 work / "matte-cache",
-                face_box=face_box,
+                face_boxes=boxes,
                 # The compositor owns thumbnail retouch so the profile setting
                 # is applied once, after assembly has established the face zone.
                 skin_strength=0.0,
@@ -1556,14 +1580,23 @@ def thumbnails(ctx: Ctx) -> None:
                 defringe_px=float(settings.get("defringe_px", 40.0)),
                 threads=threads,
                 head_crop=True,
+                workers=workers,
+                on_backend=announce,
+                steps_s=steps_s,
             )
-            candidate["cutout_reason"] = candidate["cutout"][1].get("reason")
-            remote_cutout |= str(candidate["cutout"][1].get("backend") or "").startswith("remote:")
+            for candidate, result in zip(subjects, results, strict=True):
+                candidate["cutout"] = result
+                info = result[1]
+                candidate["cutout_reason"] = info.get("reason")
+                if info["cache"] == "miss":
+                    lane = cutout_lane(str(info.get("backend") or ""))
+                    if lane and lane not in lanes:
+                        lanes.append(lane)
         except (RushesError, OSError, ValueError) as error:
-            candidate["cutout_reason"] = str(getattr(error, "message", error))
+            for candidate in subjects:
+                candidate["cutout_reason"] = str(getattr(error, "message", error))
         cutout_seconds += time.monotonic() - cut_started
-    if remote_cutout:
-        ctx.events.set_lane("cpu + remote GPU (cut-out)")
+    ctx.events.set_lane(" + ".join(lanes))
 
     report(PICK_SHARE, "staging scenes")
     staged_started = time.monotonic()
@@ -1587,15 +1620,28 @@ def thumbnails(ctx: Ctx) -> None:
     prior_directions = [{"headline": headline} for headline in prior_headlines]
     provider_cache: dict[str, Any] = {}
     output_hashes = [_phash(Image.open(card["file"])) for card in cards] if len(cards) < count else []
-    score_seconds = 0.0
     cfg = ctx.profile.tree()
 
-    def plate_card(index: int, candidate: dict) -> dict:
-        nonlocal score_seconds
-        report(PICK_SHARE + (1 - PICK_SHARE) * ((index - 1) / max(1, len(candidates[:count]))), f"thumbnail {index}: directing")
+    # Provider prompts, repeated frames and staged fallbacks depend on the preceding direction.
+    slots = list(enumerate(candidates[len(cards) : count], len(cards) + 1))
+    independent = (
+        workers > 1
+        and len(slots) > 1
+        and not staged_cards
+        and ctx.p("thumbnails.creative.provider") == "none"
+        and not any(row.get("repeated_frame") for _, row in slots)
+    )
+    compose_intervals: list[tuple[float, float]] = []
+    score_intervals: list[tuple[float, float]] = []
+
+    def plate_card(slot: tuple[int, dict]) -> tuple[dict, int, tuple[float, float], tuple[float, float]]:
+        index, candidate = slot
+        if not independent:
+            report(
+                PICK_SHARE + (1 - PICK_SHARE) * ((index - 1) / max(1, len(candidates[:count]))), f"thumbnail {index}: directing"
+            )
         candidate_work = work / f"candidate-{index}"
         candidate_work.mkdir(parents=True, exist_ok=True)
-        original = np.asarray(Image.open(candidate["path"]).convert("RGB"), np.uint8)
         cutout_info = None
         has_matte = candidate["cutout"] is not None and not candidate["cutout_reason"]
         if has_matte:
@@ -1603,6 +1649,7 @@ def thumbnails(ctx: Ctx) -> None:
             rgba = np.asarray(Image.open(cutout_path).convert("RGBA"), np.uint8)
             frame_rgb, alpha = rgba[..., :3], rgba[..., 3].astype(np.float32) / 255.0
         else:
+            original = np.asarray(Image.open(candidate["path"]).convert("RGB"), np.uint8)
             frame_rgb, alpha = original, _plain_alpha(original)
 
         plates, panels, offered_plates, offered_panels, asset_notes = _offered_assets(
@@ -1684,6 +1731,7 @@ def thumbnails(ctx: Ctx) -> None:
             creative_brief["subject_side"] = "left" if side == "right" else "right"
         if candidate["score"].get("head_cropped"):
             creative_brief["head_cropped"] = True
+        compose_started = time.monotonic()
         inputs = AssembleInputs(
             frame_rgb=frame_rgb,
             alpha=alpha,
@@ -1704,14 +1752,14 @@ def thumbnails(ctx: Ctx) -> None:
             headline = headline if fixed_text else title
             assembled = plain_brief(headline, inputs)
         rendered = render_brief(assembled.brief, base_dir=candidate_work, strict=False)
+        composed = time.monotonic()
         brief_file = work / f"brief_{index}.json"
         brief_file.write_text(json.dumps(assembled.brief, indent=2, sort_keys=True) + "\n")
         output = ctx.o(f"thumbnail_{index}.jpg")
         output.parent.mkdir(parents=True, exist_ok=True)
         rendered.image.save(output, quality=94, subsampling=0)
         output_hash = _phash(rendered.image)
-        duplicate_distance = min((_hash_distance(output_hash, old) for old in output_hashes), default=None)
-        output_hashes.append(output_hash)
+        duplicate_distance = None  # decided in slot order, after rendering
         picked_redacted = candidate["t"] is not None and any(start <= float(candidate["t"]) <= end for start, end in redacted)
         gates = _gate_results(
             rendered.metrics,
@@ -1733,7 +1781,7 @@ def thumbnails(ctx: Ctx) -> None:
             table(settings, "score") or None,
             expression=expression_value(candidate["score"]) if candidate["face_present"] else None,
         )
-        score_seconds += time.monotonic() - scored_at
+        scored = time.monotonic()
         gates.update(feed_score["gates"])
         hard_failures = [name for name in ("skin_not_clipped", "subject_vertical_edge", "text_not_clipped") if not gates[name]]
         reasons: list[str] = []
@@ -1757,7 +1805,7 @@ def thumbnails(ctx: Ctx) -> None:
         if "source edge visible: needs a look" in assembled.notes:
             reasons.append("source edge visible: needs a look")
         reasons.extend(note for note in asset_notes if note.startswith("provider plate unavailable"))
-        if headline:
+        if headline and not independent:
             prior_headlines.append(headline)
             prior_directions.append(
                 {
@@ -1806,11 +1854,19 @@ def thumbnails(ctx: Ctx) -> None:
         }
         card["notices"].append(f"frame-and-plate: {staged_why}")
         card["creative"]["attempts"] = [*attempts, *creative.attempts]
-        return card
+        return card, output_hash, (compose_started, composed), (scored_at, scored)
 
-    for index, candidate in enumerate(candidates[len(cards) : count], len(cards) + 1):
+    rendered_slots = iter(picture_map(plate_card, slots, workers)) if independent else None
+    for index, candidate in slots:
         try:
-            card = plate_card(index, candidate)
+            card, value, compose_span, score_span = next(rendered_slots) if rendered_slots else plate_card((index, candidate))
+            compose_intervals.append(compose_span)
+            score_intervals.append(score_span)
+            distance = min((_hash_distance(value, old) for old in output_hashes), default=None)
+            output_hashes.append(value)
+            card["gate_results"]["duplicate_distance"] = distance
+            card["gates"]["distinct_candidate"] = distance is None or distance >= int(settings.get("min_phash_distance", 10))
+            card["pass"] = all(card["gates"].values())
         except (RushesError, OSError, ValueError, RuntimeError) as error:
             if not staged_cards:
                 raise
@@ -1853,10 +1909,15 @@ def thumbnails(ctx: Ctx) -> None:
     judge_timing = {"score": 0.0}
     verdict = _judged(cards, cfg, judge_timing)
     _record_scores(ctx, cards, verdict)
-    lane = ("gpu (scene)" if staged_cards else "cpu") + (" + remote GPU (cut-out)" if remote_cutout else "")
-    score_seconds += judge_timing["score"]
+    if staged_cards:
+        lanes.append("gpu (scene)")
+    lane = " + ".join(lanes)
+    ctx.events.set_lane(lane)
+    steps_s["compose"] = _elapsed(compose_intervals)
+    score_seconds = _elapsed(score_intervals) + judge_timing["score"]
     render_seconds = time.monotonic() - staged_started - score_seconds
     timings = {"pick": pick_seconds, "score": score_seconds, "cutout": cutout_seconds, "render": render_seconds}
+    log("thumbnails: " + ", ".join(f"{k} {v:.2f}s" for k, v in {**timings, **steps_s}.items()))
     write_artifact(
         ctx.o("thumbnails.json"),
         "thumbnails",
@@ -1864,6 +1925,7 @@ def thumbnails(ctx: Ctx) -> None:
             "items": cards,
             "lane": lane,
             "timings": timings,
+            "steps": steps_s,
             "subject_stills": still_records,
             "staged": staged_record,
             "judge": verdict,

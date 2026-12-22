@@ -86,7 +86,7 @@ def test_public_nasa_cached_features_rank_smile_over_mid_speech_and_hands():
     assert positions["good"] < positions["bad_hand"]
 
 
-def _stage_ctx(ctx_factory, tmp_path: Path, face: bool, **values):  # noqa: ANN001, ANN202
+def _stage_ctx(ctx_factory, tmp_path: Path, face: bool, *, runtime=12.0, size=(960, 540), **values):  # noqa: ANN001, ANN202
     from rushes.stages.cut import timeline
 
     defaults = {
@@ -100,9 +100,10 @@ def _stage_ctx(ctx_factory, tmp_path: Path, face: bool, **values):  # noqa: ANN0
     }
     ctx = ctx_factory(**{**defaults, **values})
     main = ctx.take / "take.mp4"
-    runtime = 12.0
+    width, height = size
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size=960x540:rate=10:duration={runtime}"]
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size={width}x{height}:rate=10:duration={runtime}"]
+        + (["-preset", "ultrafast"] if width >= 3840 else [])
         + ["-pix_fmt", "yuv420p", main],
         check=True,
     )
@@ -111,8 +112,8 @@ def _stage_ctx(ctx_factory, tmp_path: Path, face: bool, **values):  # noqa: ANN0
         "cam": None,
         "audio_file": None,
         "duration": runtime,
-        "width": 960,
-        "height": 540,
+        "width": width,
+        "height": height,
         "fps": 10.0,
         "codec": "h264",
         "rotation": 0,
