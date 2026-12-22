@@ -109,6 +109,9 @@ more than 18 screen pieces. Up to seven usable targets spread across the screen 
 content rectangle. With only one usable target, its detected bands alone determine the crop, as before.
 Camera pieces neither contribute to the rectangle nor receive the crop. Only visible screen intervals are sampled for readability and OS chrome in QA.
 The main source file is a stage input, so a changed screen recording invalidates this analysis.
+Screen classification and framing share one ffmpeg pass. On screens at least 1280 pixels wide, framing reuses
+RapidOCR lines from matching privacy scan frames, including frames with no text. Other targets use optional
+Tesseract word boxes. The `ocr_engine` field reports `mixed` when both contribute.
 
 - With `screen.crop_chrome = true`, the shared thumbnail/screen detector removes stable browser tab, address and
   bookmark bars, window title bars, and bottom or side OS taskbars. Optional OCR recognises browser words and clocks;

@@ -71,11 +71,11 @@ def plan(ctx, monkeypatch, frames, cam=None):
     source.touch()
     calls = []
 
-    def decode(path, times, size, d=None, proxy=False):  # every frame of one pass, each counted
-        calls.extend(times)
-        return [frames[int(t / 2)] for t in times]
+    def decode(_path, t, _size, proxy=False):  # each frame read from the shared pass, counted
+        calls.append(t)
+        return frames[int(t / 2)]
 
-    monkeypatch.setattr(moves, "_screen_frames", decode)
+    monkeypatch.setattr(moves, "_screen_batch", lambda *_: (decode, {}, {}))
     pieces = [
         dict(src0=2 * i, src1=2 * i + 2, out0=2 * i, out1=2 * i + 2, f0=60 * i, f1=60 * i + 60, rush="main")
         for i in range(len(frames))

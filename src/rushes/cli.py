@@ -690,16 +690,19 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
         incoming = P.load(str(src.resolve()), args.profile_path)
     except P.ProfileError as e:
         raise RushesError("profile_invalid", f"{src.name} is not a valid profile: {e}", fix="ask for a new export") from None
-    supplied = P.flatten(tomllib.loads(src.read_text()))
-    # An imported profile may also select a program through its parent. Exclude this computer's settings.
-    for key in ("llm.provider", "thumbnails.creative.provider"):
-        if incoming.source.get(key) in {str(f) for f in incoming.chain}:
-            supplied[key] = incoming.get(key)
-    if refused := H.refusals(supplied):
+    text = src.read_text()
+    data = tomllib.loads(text)
+    flat = P.flatten(data)
+    # Check the exact text we will install and any inherited user layers, excluding machine settings.
+    parents = {str(f) for f in incoming.chain[1:] if not f.is_relative_to(P.BUILTIN.resolve())}
+    inherited = {k: v for k, v in incoming.values.items() if incoming.source[k] in parents}
+    # A parent may also name a signed-in program: check that value as if the file held it.
+    programs = {k: inherited[k] for k in ("llm.provider", "thumbnails.creative.provider") if k in inherited}
+    if refused := H.refusals(programs | flat, inherited=inherited):
         raise RushesError(
             "usage", f"{src.name} holds values that do not travel: " + "; ".join(refused), fix="ask for a new export"
         )
-    name = str(tomllib.loads(src.read_text()).get("name") or src.name.removesuffix(H.EXPORT_SUFFIX).removesuffix(".toml"))
+    name = str(data.get("name") or src.name.removesuffix(H.EXPORT_SUFFIX).removesuffix(".toml"))
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name):
         raise RushesError("usage", f"{src.name}: profile name {name!r} is not a plain file name", fix="fix name in the file")
     from .profile_builder import user_profiles_dir  # noqa: PLC0415
@@ -724,7 +727,7 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
     from .cache import atomic_write  # noqa: PLC0415
 
     with atomic_write(dest) as tmp:
-        Path(tmp).write_text(src.read_text())
+        Path(tmp).write_text(text)
     d = {"profile": name, "file": str(dest), "written": True, "diff": [list(r) for r in rows]}
     _out(args, d, f"imported {name} into {dest}")
     return 0
@@ -2507,7 +2510,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("export", help="a layered timeline for an NLE (every decision on its own track) as a zip with the media")
     p.add_argument("take")
     common(p)
-    p.add_argument("--format", required=True, choices=["premiere", "resolve", "kdenlive"], help="the NLE to open it in")
+    p.add_argument("--format", required=True, choices=["premiere", "resolve", "fcp", "kdenlive"], help="the NLE to open it in")
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
     p.add_argument("--zip", help="where to write the zip (default <run>/out/timeline-<format>.zip)")
     p.set_defaults(fn=cmd_export)

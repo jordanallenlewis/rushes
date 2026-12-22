@@ -923,19 +923,20 @@ def fits(c: list[list], max_chars: int, lines: int) -> bool:
     return len(rows) <= lines and all(len(_txt(row)) <= max_chars for row in rows)
 
 
-def _speech_split(c: list[list], r: Reading, end_f: int | None) -> int | None:
-    """Prefer a breath or repeated phrase opener when a cue gives away later words. ``end_f`` is the frame the last part
-    must be shown by (the next cue's first word, or the edit's last frame)."""
+def _readable(part: list[list], until: float | None, r: Reading) -> bool:
+    """Round the available duration once. Rounding absolute endpoints separately can gain or lose a
+    frame when a trim shifts both words and their timestamps are stored to the millisecond (#732)."""
+    frames = _need_f(len(_txt(part)), r) + r.gap_frames
+    return until is None or round((until - part[0][0]) * r.fps) >= frames
+
+
+def _speech_split(c: list[list], r: Reading, end: float | None) -> int | None:
+    """Prefer a breath or repeated phrase opener when a cue gives away later words. The last part must
+    fit before the next cue's first word or the end of the edit, in seconds."""
     early = c[-1][0] - c[0][0] > 1.0 + EPS_T
 
     def pause(j: int) -> float:
         return c[j][0] - c[j - 1][1]
-
-    def readable(part: list[list], until_f: int | None) -> bool:
-        # whole frames, like ``cue_frames``: output times are stored to the millisecond, so a window of exactly the
-        # frames a cue needs, measured in seconds, tips on a shift of a frame (the grouping then moves far from the cut)
-        frames = _need_f(len(_txt(part)), r) + r.gap_frames
-        return until_f is None or until_f - round(part[0][0] * r.fps) >= frames
 
     def list_part(j: int) -> bool:
         return bool(_opener_rank(c[j])) and any(bare(w[2]) == bare(c[j][2]) for w in c[:j])
@@ -951,8 +952,8 @@ def _speech_split(c: list[list], r: Reading, end_f: int | None) -> int | None:
         if ((early and list_part(j)) or pause(j) > r.pause_s + EPS_T)  # never inside a phrase said in one go
         and _clean_break(c, j)
         and (j < len(c) - 1 or pause(j) > SOFT_PAUSE_S + EPS_T)
-        and readable(c[:j], round(c[j][0] * r.fps))
-        and readable(c[j:], end_f)
+        and _readable(c[:j], c[j][0], r)
+        and _readable(c[j:], end, r)
     )
     return max(choices, key=rank, default=None)
 
@@ -1021,9 +1022,8 @@ def fit_reading(
     def short(i: int) -> bool:
         if i + 1 >= len(out) or across(i) or spans(i):
             return False  # the last cue extends freely; a cue before or over a cut gives way rather than merges
-        # whole frames, like `_speech_split`'s readable(): a split it judged readable is never undone here as short
-        room_f = round(out[i + 1][0][0] * r.fps) - round(out[i][0][0] * r.fps) - r.gap_frames
-        return room_f < _need_f(len(_txt(out[i])), r)
+        # Use the same window as _speech_split so a readable split is never undone here.
+        return not _readable(out[i], out[i + 1][0][0], r)
 
     def can_merge(a: int) -> bool:
         m = out[a] + out[a + 1]
@@ -1045,11 +1045,8 @@ def fit_reading(
                 out[parts[0] : parts[0] + 2] = parts[1]
                 i = max(parts[0] - 1, 0)
                 continue
-        if i + 1 < len(out):
-            end_f: int | None = round(out[i + 1][0][0] * r.fps)
-        else:
-            end_f = math.floor(runtime * r.fps + 1e-6) if runtime is not None else None
-        if j := _speech_split(out[i], r, end_f):
+        end = out[i + 1][0][0] if i + 1 < len(out) else runtime
+        if j := _speech_split(out[i], r, end):
             out[i : i + 1] = [out[i][:j], out[i][j:]]
             continue
         i += 1

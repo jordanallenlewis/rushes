@@ -39,7 +39,7 @@ to look things up, explanations for the reasons.
 | [how-to/card-template.md](how-to/card-template.md) | Write a card template of your own from a built-in one, and make the template lint pass |
 | [how-to/credit-footage.md](how-to/credit-footage.md) | Burn a credit line on screen while credited footage is visible (`graphics.credit`) |
 | [how-to/draft.md](how-to/draft.md) | Review a fast 480p/720p draft (placeholder graphics, final captions) before the full render |
-| [how-to/nle-export.md](how-to/nle-export.md) | Finish an edit in Premiere Pro, Resolve or Kdenlive: every decision on its own track (`rushes export`) |
+| [how-to/nle-export.md](how-to/nle-export.md) | Finish an edit in Premiere Pro, Resolve, Final Cut Pro or Kdenlive: every decision on its own track (`rushes export`) |
 | [how-to/write-an-engine.md](how-to/write-an-engine.md) | Add an engine: in process (permissive) or as an opt-in plugin executable |
 | [remote-workers.md](remote-workers.md) | Run heavy engines on another machine's GPU over the LAN |
 | [agents.md](agents.md) | Drive Rushes from an AI agent |

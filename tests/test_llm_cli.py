@@ -214,3 +214,22 @@ esac""",
         assert seen[-2]["chosen"]["provider_version"] == "2.1.100"
         picks = read_artifact(ctx.w("salience.json"), "salience")
         assert picks["source"] == "hosted" and picks["sentences"][3]["score"] == 0.9
+
+
+def test_the_schema_lists_the_programs_rushes_can_run():
+    """The schema writes the names out, so a stage's cache key does not carry the AI code."""
+    from rushes.agent import detect
+    from rushes.cache import fingerprint_modules
+    from rushes.schema import TEXT_PROGRAM_NAMES
+
+    assert sorted(TEXT_PROGRAM_NAMES) == sorted(detect.TEXT_PROGRAMS)
+    assert not [m for m in fingerprint_modules("rushes.schema") if m.startswith("rushes.agent")]
+
+
+def test_agent_code_is_in_no_stage_key():
+    """Editing how a program is started must not make a run matte or render again."""
+    from rushes.cache import fingerprint_modules
+    from rushes.pipeline import load_stages
+
+    for stage in load_stages():
+        assert not [m for m in fingerprint_modules(f"rushes.stages.{stage}") if m.startswith("rushes.agent")], stage

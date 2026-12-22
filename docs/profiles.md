@@ -83,6 +83,16 @@ addresses, `localhost`, one-word and `.local` / `.lan` / `.internal` names) and 
 of the same name and asks before replacing it (`--yes` replaces without asking; the replaced file goes into the
 history).
 
+Program settings stay local. Export omits them and import refuses them even with `--yes`, naming each key.
+This prevents a shared style from authorizing a program to run or giving it access to environment variables.
+The rule covers `plugins.allow`, generation providers’ `command`, `env` and `path` (a local LUMEN checkout),
+and `cli:` selections in `generate.provider`, `generate.preference`, `sound.sfx_source` and
+`thumbnails.creative.provider`. If a preference list includes a CLI provider, export omits the whole list.
+
+Server addresses and the names of variables that hold keys stay local the same way: `llm.base_url`, `llm.api_key_env`,
+and a generation provider's `url`, `base_url_env` and `api_key_env`. A sender who set both could have your key and your
+transcript sent to their server.
+
 ## Validation
 
 `rushes profile validate <name>` checks types, ranges, enums and unknown keys against the schema

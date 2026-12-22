@@ -148,8 +148,10 @@ def _migrate_edits_v1(doc: dict) -> dict:
     return out
 
 
-def read_artifact(path: Path, name: str) -> Any:
-    """Load, check the schema id, migrate older versions, validate. Raises FileNotFoundError when missing."""
+def read_artifact(path: Path, name: str, *, unwrap: bool = True) -> Any:
+    """Load, check the schema id, migrate older versions, validate. Raises FileNotFoundError when missing.
+    Use ``unwrap=False`` to retain sibling fields such as the script plan beside the flags.
+    """
     path = Path(path)
     user = name in USER_FILES
     try:
@@ -198,7 +200,7 @@ def read_artifact(path: Path, name: str) -> Any:
     _check(name, doc, path.name)
     if name == "edits":
         _edits_ranges(doc, path.name)
-    return doc[WRAP[name]] if name in WRAP else doc
+    return doc[WRAP[name]] if unwrap and name in WRAP else doc
 
 
 def stale_reason(path: Path) -> str | None:
