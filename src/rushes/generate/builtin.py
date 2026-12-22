@@ -25,6 +25,7 @@ from PIL import Image
 from ..hardware import detect, model_backend
 from ..llm import is_loopback
 from ..procs import run_group
+from .cli_voice import install_configured as install_cli_voices
 from .earshot_sfx import EarshotProvider
 from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request, register
 
@@ -348,3 +349,8 @@ def install_builtin_providers() -> None:
     register(SceneProvider(), replace=True)
     for manifest in _manifests():
         register(ManifestCliProvider(manifest), replace=True)
+
+
+def install_configured_providers(providers: dict[str, Any]) -> None:
+    """Providers a profile defines by itself: each ``cli:<name>`` voice table (``rushes.generate.cli_voice``)."""
+    install_cli_voices(providers)

@@ -29,7 +29,7 @@ def _plan(tmp_path, monkeypatch, frames, content: list[int], seconds: float = 28
     source = tmp_path / "screen.mkv"
     source.touch()
     at = frames if callable(frames) else lambda _t: frames
-    monkeypatch.setattr(moves_stage, "_decode_screen_frame", lambda _p, t, *_a: at(t).copy())
+    monkeypatch.setattr(moves_stage, "_screen_frames", lambda _p, ts, *_a, **_k: [at(t).copy() for t in ts])
     monkeypatch.setattr(moves_stage, "ocr_boxes", lambda _frame: ([], "heuristic"))
     monkeypatch.setattr(moves_stage, "median_chrome_bounds", lambda _f, _b: {"content": content, "detected": True})
     ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=load("screen-tutorial", overrides=["camoverlay.enabled=false"]))

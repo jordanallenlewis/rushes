@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass, field
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -1167,6 +1168,22 @@ def build_app(cfg: Config) -> Starlette:
     admit = threading.Lock()  # check and add happen with no await between: two uploads never see the same free space
     resuming: set[tuple[str, str]] = set()  # (take, name) of the resumable uploads writing a chunk now
 
+    def expire_uploads(folder: home.Folder, take: str) -> None:
+        """Only remove stale, regular media partials outside an active transfer."""
+        cutoff = time.time() - 7 * 86400
+        with os.scandir(folder.fd if folder.fd is not None else folder.path) as entries:
+            for entry in entries:
+                if not entry.name.startswith(".") or not entry.name.endswith(".resume"):
+                    continue
+                name = entry.name[1:].removesuffix(".resume")
+                if not home.new_name_ok(name):
+                    continue
+                if (take, name) in resuming or Path(name).suffix.lower() not in VIDEO_EXT | AUDIO_EXT:
+                    continue
+                with contextlib.suppress(OSError):
+                    if entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime < cutoff:
+                        folder.remove(entry.name)
+
     def _upload_name(name: str) -> None:
         if not home.new_name_ok(name) or Path(name).suffix.lower() not in VIDEO_EXT | AUDIO_EXT:
             raise RushesError(
@@ -1183,6 +1200,7 @@ def build_app(cfg: Config) -> Starlette:
         _upload_name(name)
         with open_take(take) as folder:
             try:
+                expire_uploads(folder, take)
                 offset = folder.partial_size(name)
             except Refused:
                 raise RushesError("locked", f"{home.Folder.resume_name(name)} is not a plain file", fix="remove it") from None
@@ -1291,6 +1309,9 @@ def build_app(cfg: Config) -> Starlette:
         if n is None or not n.isascii() or not n.isdigit():
             raise _Answer(411, "usage", "an upload needs a Content-Length", "send the file as the body with its length")
         length = int(n)
+        if not request.headers.get("content-range") or request.headers["content-range"].startswith("bytes 0-"):
+            with open_take(take) as folder:
+                expire_uploads(folder, take)
         if request.headers.get("content-range") is not None:
             return await _resume_chunk(request, take, name, length, request.headers["content-range"])
         if length > cfg.upload_max:
@@ -1606,6 +1627,21 @@ def build_app(cfg: Config) -> Starlette:
     else:
         routes.append(Route("/", placeholder))
 
+    def cleanup() -> None:
+        empty_trash(root)
+        # A new take can have a partial upload before it has a _rushes folder.
+        with contextlib.suppress(OSError):
+            for entry in root.iterdir():
+                if not safe_name(entry.name, spaces=True):
+                    continue
+                with contextlib.suppress(OSError, Refused), home.Folder(root, entry.name) as folder:
+                    expire_uploads(folder, entry.name)
+
+    async def periodic_cleanup() -> None:
+        while True:
+            await anyio.sleep(TRASH_EVERY_S)
+            await anyio.to_thread.run_sync(cleanup)
+
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette):  # noqa: ANN202
         from .. import devices, lease  # noqa: PLC0415
@@ -1614,9 +1650,9 @@ def build_app(cfg: Config) -> Starlette:
             await anyio.to_thread.run_sync(devices.hold_for_studio)
         except ProfileError as e:
             log(f"WARNING: {e}; the GPU is not reserved for the studio")
-        await anyio.to_thread.run_sync(empty_trash, root)  # trashed projects past their undo window go now ...
+        await anyio.to_thread.run_sync(cleanup)
         async with anyio.create_task_group() as tg:
-            tg.start_soon(_empty_trash, root)  # ... and every hour
+            tg.start_soon(periodic_cleanup)
             yield
             tg.cancel_scope.cancel()
         lease.release_all_of(lease.STUDIO)
@@ -1643,12 +1679,6 @@ def empty_trash(root: Path) -> int:
         except OSError as e:
             print(f"rushes serve: could not empty the trash of {t.name}: {e}", file=sys.stderr)
     return freed
-
-
-async def _empty_trash(root: Path, every_s: float = TRASH_EVERY_S) -> None:
-    while True:
-        await anyio.sleep(every_s)
-        await anyio.to_thread.run_sync(empty_trash, root)
 
 
 async def _follow(ws: WebSocket, path: Path) -> None:

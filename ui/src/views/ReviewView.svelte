@@ -18,6 +18,7 @@
   import BeforeAfter from '../components/BeforeAfter.svelte';
   import StagePick from '../components/StagePick.svelte';
   import ShapePanel from '../components/ShapePanel.svelte';
+  import StyleOffer from '../components/StyleOffer.svelte';
   import Icon from '../components/Icon.svelte';
   import Transport from '../components/Transport.svelte';
   import EmptyState from '../components/EmptyState.svelte';
@@ -323,6 +324,7 @@
       : rejects ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the take again from the stage it touches`
       : `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit`,
   );
+  let learnAsk = $state(0); // counts the applies that may make a learn rule fire (StyleOffer asks again on each)
   async function apply() {
     if (!app.caps.feedback || !pending) return;
     saving = true;
@@ -334,6 +336,7 @@
       if (unmapped.length) app.toast('info', `Not applied: ${unmapped.map((u) => u.reason).join('; ')}`);
       // what was applied leaves the pending list and the feedback file (a re-run renames the pieces it touched)
       await s.dropApplied([...(r?.applied ?? []), ...(r?.already ?? [])].map((a) => a.id), r?.changes ?? []);
+      if (r?.applied?.length && app.caps.style) learnAsk++; // corrections repeated across takes: offer them as the style (#392)
       // re-run only when edits.json changed (a reject or a restore too, #454), with no --from: the cache re-runs every
       // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
       if (r?.edits_changed) {
@@ -694,6 +697,7 @@
       </EmptyState>
     </div>
   {:else}
+    {#if learnAsk && s.profile}<StyleOffer profile={s.profile} client={app.client} ask={learnAsk} />{/if}
     <div class="top">
       <DecisionList {list} current={cur} fb={s.fb} bind:filter agent={joined} {worth} onseek={pick} {onvote} />
 

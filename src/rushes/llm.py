@@ -88,6 +88,8 @@ class Provider:
         self.cfg = cfg
         # how the last call was constrained: {"mode": ..., "why": ...}; "why" names any fallback to free text
         self.constraint: dict[str, str] = {"mode": "none", "why": "no call yet"}
+        # who answered the last call: {provider, model, seed} (a detected local server under provider auto)
+        self.answered: dict[str, Any] = {}
 
     @property
     def enabled(self) -> bool:
@@ -119,16 +121,29 @@ class Provider:
             try:
                 return local.complete(system, user, schema)
             finally:
-                self.constraint = local.constraint
+                self.constraint, self.answered = local.constraint, local.answered
         mode, why = structured_mode(self.cfg) if schema is not None else ("none", "free-text call")
         if mode == "tool" and (schema or {}).get("type") != "object":
             mode, why = "none", "a tool call needs an object schema; free text"
         self.constraint = {"mode": mode, "why": why}
+        model_sent = self.cfg.get("model") or ("local" if p == "openai-compatible" else None)
+        self.answered = {"provider": p, "model": model_sent, "seed": self.cfg.get("seed") if p in SEEDED else None}
         if p in ("openai-compatible", "openai"):
             return self._openai(system, user, p, schema if mode != "none" else None, mode)
         if p == "anthropic":
             return self._anthropic(system, user, schema if mode == "tool" else None)
         raise LLMError(f"unknown provider {p}")
+
+    def choice(self, system: str, user: str, schema: dict | None = None) -> dict[str, Any]:
+        """What a decided event records of the last answer (``chosen_by: "model"``, provider, model, seed, prompt
+        digest), as ``TierAnswer.choice`` does for a tier answer. A replayed answer (``reply_cache``) made no call:
+        the settings stand in for who answered."""
+        a = self.answered or {
+            "provider": self.cfg.get("provider"),
+            "model": self.cfg.get("model"),
+            "seed": self.cfg.get("seed") if self.cfg.get("provider") in SEEDED else None,
+        }
+        return {"chosen_by": "model", **a, "prompt": prompt_digest(system, user, schema)}
 
     def _key(self) -> str | None:
         env = self.cfg.get("api_key_env") or ""

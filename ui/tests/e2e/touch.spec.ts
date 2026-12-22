@@ -69,6 +69,13 @@ for (const [label, path] of views) {
   });
 }
 
+test('iPad touch: open version list targets are 44 px and 8 px apart', async ({ page }) => {
+  await page.goto('#/take/sample-take/talking-head/run');
+  await page.getByRole('button', { name: /^Versions/ }).click();
+  await expect(page.getByLabel('Pick version 1 to compare')).toBeVisible();
+  expect(await small(page)).toEqual([]);
+});
+
 test('iPad touch: arrange mode targets are 44 px and 8 px apart', async ({ page }) => {
   await resetFeedback(page);
   await page.goto('#/take/sample-take/talking-head/review');

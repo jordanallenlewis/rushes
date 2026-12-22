@@ -112,6 +112,11 @@ def _agent_refused(flat: dict[str, Any]) -> list[str]:
     )
 
 
+def _locked(values: dict[str, Any], locks: list[str]) -> list[str]:
+    """The keys of ``values`` a lock holds: a locked key itself, or a key inside a locked table."""
+    return sorted(k for k in values if any(k == lock or k.startswith(f"{lock}.") for lock in locks))
+
+
 def _settings_layer() -> tuple[dict[str, Any], str]:
     """This computer's choices (`rushes.settings`) and their file; none when the search path leaves the user's files
     out. An agent session goes on without the ones it may not take, instead of refusing every profile because an AI
@@ -215,6 +220,10 @@ _DICT_KEYS = {
     "graphics.type",
     "graphics.credit",
     "style.targets",
+    "transitions.broll_in",
+    "transitions.broll_out",
+    "transitions.layout",
+    "transitions.bumper",
 }
 
 # Resource and cache-capacity settings alter how work runs, never the bytes a stage produces. Keep this one central
@@ -382,6 +391,11 @@ def load(
         except tomllib.TOMLDecodeError:
             val = v
         cli_values[k.strip()] = val
+    if os.environ.get("RUSHES_AGENT_GUARD") == "1" and (blocked := _locked(cli_values, flat.get("locks") or [])):
+        # an agent's --set is a proposal, and no proposal changes a key the creator owns (style.lock); theirs may
+        raise ProfileError(
+            f"blocked_by_lock: {', '.join(blocked)} locked in profile '{path.stem}' (locks); an agent may not change it"
+        )
     _merge_values(flat, source, cli_values, "--set")
     if (
         flat.get("llm.provider") == "openai-compatible"

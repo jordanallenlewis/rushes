@@ -169,6 +169,30 @@ def test_broll_seams_gate() -> None:
     assert not gates["broll_seams"] and info["broll_bad_seams"][0]["side"] == "in"
 
 
+def test_seams_clear_of_words() -> None:
+    """No matched seam starts (way in) or finishes (way out) inside a spoken word; the audio cut is never moved."""
+    from rushes.stages.broll import seam_speech_check
+
+    span = {"id": "broll:a", "f0": 30, "f1": 120, "seams": {"in": {"frames": 12}, "out": {"frames": 12}}}
+    words = [(0.2, 0.9, "we"), (1.1, 3.8, "launch"), (4.2, 4.6, "now")]  # edit time; 30 fps
+    assert seam_speech_check([span], words, 30.0) == (True, {"seams": 2, "in_word": []})
+    assert seam_speech_check([{"id": "b", "f0": 0, "f1": 30}], words, 30.0) == (None, {})  # no seam: not judged
+    mid = span | {"f0": 15}  # the way in starts at 0.5 s, inside "we"
+    ok, info = seam_speech_check([mid], words, 30.0)
+    assert not ok and info["in_word"] == [{"id": "broll:a", "side": "in", "t": 0.5, "word": "we"}]
+    late = span | {"f1": 129}  # the way out finishes at 4.3 s, inside "now"
+    ok, info = seam_speech_check([late], words, 30.0)
+    assert not ok and info["in_word"][0]["side"] == "out"
+    edge = span | {"f0": 27}  # 0.9 s: exactly where "we" ends is not inside it
+    assert seam_speech_check([edge], words, 30.0)[0]
+
+
+def test_qa_runs_the_seam_word_gate() -> None:
+    from rushes.stages import qa
+
+    assert qa.broll_seams_speech_gate in qa.GATE_FAMILIES
+
+
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="no ffmpeg")
 def test_bake_seams_writes_alpha_and_keeps_frames(tmp_path) -> None:  # noqa: ANN001
     from rushes.media import output_colour

@@ -71,11 +71,11 @@ def plan(ctx, monkeypatch, frames, cam=None):
     source.touch()
     calls = []
 
-    def decode(path, t, size, proxy=False):
-        calls.append(t)
-        return frames[int(t / 2)]
+    def decode(path, times, size, d=None, proxy=False):  # every frame of one pass, each counted
+        calls.extend(times)
+        return [frames[int(t / 2)] for t in times]
 
-    monkeypatch.setattr(moves, "_decode_screen_frame", decode)
+    monkeypatch.setattr(moves, "_screen_frames", decode)
     pieces = [
         dict(src0=2 * i, src1=2 * i + 2, out0=2 * i, out1=2 * i + 2, f0=60 * i, f1=60 * i + 60, rush="main")
         for i in range(len(frames))
@@ -218,7 +218,7 @@ def test_stale_screen_decisions_are_ignored(ctx_factory, monkeypatch, index, con
         assert captions._screen_spans(ctx, from_dicts(pieces)) == []
     else:
         monkeypatch.setattr(thumbnails, "read_artifact", lambda *_: doc)
-        monkeypatch.setattr(moves, "classify_piece", lambda *_: ({"source": "camera"}, None))
+        monkeypatch.setattr(moves, "classify_pieces", lambda _p, _o, _s, ps, *_: [({"source": "camera"}, None) for _ in ps])
         assert thumbnails._screen_pieces(ctx, {"pieces": pieces}, {"main": "take.mp4"}) == []
 
 

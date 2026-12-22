@@ -2041,7 +2041,8 @@ def test_two_pieces_at_the_worker_results_in_order_and_its_duty_cycle(ctx_factor
     spans = [(i * 0.3, i * 0.3 + 0.2) for i in range(6)]
     ctx, _ = _ctx(ctx_factory, main, 2, spans, **{"cache.range_max_gb": 0})
     lock, gpu = threading.Lock(), threading.Lock()
-    live, peak, done = 0, 0, []
+    live, peak, done, inside = 0, 0, [], []
+    overtaken = threading.Event()
 
     class Fake:
         manifest = Manifest("matte/test", "matte", "1", "MIT", "inproc", ("cuda", "cpu"), {}, unit="range")
@@ -2050,9 +2051,11 @@ def test_two_pieces_at_the_worker_results_in_order_and_its_duty_cycle(ctx_factor
         def _transfer(self, req, ctx, wait_s, timings, *, recheck):
             nonlocal live, peak
             with lock:
+                inside.append(time.monotonic())
                 live += 1
                 peak = max(peak, live)
-            time.sleep(0.15 if req.f0 == 0 else 0.02)  # the first upload is slow: the second piece overtakes it
+            if req.f0 == 0:
+                assert overtaken.wait(60)  # the first upload is slow: the second piece overtakes it
             with gpu:
                 time.sleep(0.1)
                 self._on_diagnostics({"inference_seconds": 0.1})
@@ -2061,6 +2064,8 @@ def test_two_pieces_at_the_worker_results_in_order_and_its_duty_cycle(ctx_factor
             with lock:
                 live -= 1
                 done.append(req.f0)
+                inside.append(time.monotonic())
+            overtaken.set()
             return MatteRes(alpha, req.f1 - req.f0)
 
     client = rm.Client(rm.RemoteConfig("fake:", trusted=True))
@@ -2068,13 +2073,17 @@ def test_two_pieces_at_the_worker_results_in_order_and_its_duty_cycle(ctx_factor
     monkeypatch.setattr(client, "ping", lambda: None)
     engine = BoundEngine(FakeWorker(Fake(), client), ("remote:cuda",))
     monkeypatch.setattr(Engines, "select", lambda *a, **k: engine)
+    t0 = time.monotonic()
     stage.matte(ctx)
+    whole = time.monotonic() - t0
     assert peak == rm.IN_FLIGHT == 2 and done[0] != 0 and sorted(done) == [0, 9, 18, 27, 36, 45]
     pieces = sorted(ctx.w("matte").glob("0*.mkv"))
     got = [float(next(iter(read_alpha(p))).mean()) for p in pieces]
     assert got == pytest.approx([(f0 + 10) / 100 for f0 in sorted(done)], abs=0.01)
     entry = ctx.state["stages"]["matte"]["engines"][0]
-    assert 0.3 < entry["worker_gpu_busy"] <= 1.0
+    # Six jobs of 0.1 s over first upload .. last download: longer than the time inside the transfers, shorter than the
+    # stage. Measured here, so a slow machine moves both bounds with it.
+    assert 0.6 / whole - 0.001 <= entry["worker_gpu_busy"] <= 0.6 / (max(inside) - min(inside)) + 0.001
 
 
 def test_matte_keep_alive_stops_on_cancel(monkeypatch):
