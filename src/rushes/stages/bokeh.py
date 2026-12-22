@@ -68,6 +68,7 @@ from ..contract import RushesError
 from ..damage import frame_ranges, piece_offsets
 from ..engines.depth import DepthReq, read_depth, release_models
 from ..engines.matte import PREROLL_S, TAIL_CLONE, read_alpha
+from ..engines.ports import device_label as ports_label
 from ..events import tick
 from ..ffpipe import Pipe
 from ..frame_pool import frame_pool_pending, frame_workers, ordered_frame_pool
@@ -953,10 +954,14 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
         lane = _worker_lane(ctx, probe=True)
     except RushesError:  # no depth engine: reported by the stage itself
         lane = None
-    if lane is not None:
-        return {**values, "frames_on": importlib.import_module("rushes.engines.frames").torch_name(lane)}
     device = _planned_device(ctx)
-    return {**values, "frames_on": f"torch:{device.type}" if device is not None else "cpu"}
+    here = f"torch:{device.type}" if device is not None else "cpu"
+    if lane is not None:
+        frames_api = importlib.import_module("rushes.engines.frames")
+        there = frames_api.torch_name(lane)
+        # pieces split by measured speed: both lanes make some
+        return {**values, "frames_on": f"{there} + {here}" if frames_api.shared(ctx, "bokeh") is not None else there}
+    return {**values, "frames_on": here}
 
 
 @stage(
@@ -1052,8 +1057,11 @@ def bokeh(ctx: Ctx) -> None:
 
     global_reason = _matte_reason(matte_doc, role)
     lane = None if global_reason else _worker_lane(ctx)  # the configured worker's GPU, or None: the pieces run here
-    device = local_device() if lane is None else None
-    device_type = frames_api.torch_name(lane).split(":")[1] if lane is not None else device.type if device is not None else None
+    # measured speeds of both lanes: the worker and this machine each make a share of the pieces at once
+    both = frames_api.shared(ctx, "bokeh") if lane is not None else None
+    device = local_device() if lane is None or both is not None else None
+    there_type = frames_api.torch_name(lane).split(":")[1] if lane is not None else None
+    device_type = device.type if device is not None else None  # this machine's lane (None: numpy)
     if global_reason:
         log(f"bokeh: {global_reason}; every piece passes through")
     shutil.rmtree(out_dir, ignore_errors=True)
@@ -1068,11 +1076,13 @@ def bokeh(ctx: Ctx) -> None:
     visible_ranges = output_ranges(ctx)
     starts = [sum(q.frames for q, _, _ in placed[:k]) for k in range(len(placed))]
     remote = frames_api.Remote(ctx, lane) if lane is not None else None
-    waiting: deque[dict] = deque()  # pieces at the worker, oldest first; a piece made here never waits
+    jobs: list[dict] = []  # with a worker: every piece to make, then shared out and finished
 
-    def look_up(job: dict) -> None:
-        """The piece's range-cache key for the device in use, and its cached result when there is one."""
+    def look_up(job: dict, there: bool = False) -> bool:
+        """The piece's range-cache key when the worker (``there``) or this machine makes it, and its cached result when
+        there is one (True)."""
         assert bound is not None
+        on = there_type if there else device_type
         job["material"] = material = {
             "algo": ALGO,
             **params,
@@ -1081,7 +1091,7 @@ def bokeh(ctx: Ctx) -> None:
             "alpha": _sha(job["alpha"]),
             "depth": [bound.manifest.id, _sha(job["depth"]) if job["depth"] is not None else None],
             **({"damaged": job["damaged"]} if job["damaged"] else {}),
-            **({"frames_on": device_type} if device_type is not None else {}),  # grain draws differ by device
+            **({"frames_on": on} if on is not None else {}),  # grain draws differ by device
             **{k_: str(v) for k_, v in fmt.items()},
         }
         job["ckey"] = cache.key(rhash or "", job["s0"], job["s1"], ALGO, material, engine="bokeh")
@@ -1089,6 +1099,7 @@ def bokeh(ctx: Ctx) -> None:
         meta = (cache.record(job["ckey"]) or {}).get("meta") if hit else None
         job["hit"] = hit if meta else None
         job["meta"] = meta
+        return job["hit"] is not None
 
     def piece_events(job: dict) -> dict:
         p = job["p"]
@@ -1129,11 +1140,13 @@ def bokeh(ctx: Ctx) -> None:
                     remote = None
                     if not frames_api.may_fall_back(ctx, e):
                         raise
-                    device = local_device()  # this piece and the rest run here, under this machine's keys
-                    device_type = device.type if device is not None else None
+                    if both is None:  # this piece and the rest run here, under this machine's keys
+                        device = local_device()
+                        device_type = device.type if device is not None else None
                     name = f"torch:{device_type}" if device_type else "cpu"
                     lane.record(ctx)["frames_on"] = name
-                    frames_api.fell_back(ctx, lane, e, name, len(placed) - k)
+                    left = sum(1 for j in jobs if j.get("future") is not None and "made" not in j)
+                    frames_api.fell_back(ctx, lane, e, name, left, relane=both is None)
                 elif not isinstance(e, Exception):  # an interruption, not a job cancelled with the others above
                     raise
                 look_up(job)
@@ -1142,6 +1155,7 @@ def bokeh(ctx: Ctx) -> None:
         if role == "cam":
             rec["output"] = job["shown"]
         rec |= {"depth": bound.manifest.id, "backend": bound.backend}
+        job["made"] = True
         if made is None and job["hit"] is not None:
             _link(job["hit"], dst)
             rec |= job["meta"]
@@ -1256,20 +1270,37 @@ def bokeh(ctx: Ctx) -> None:
             base, b0 = (skin_file, 0) if skin_file is not None else (rush_path, s0)
             job = {"k": k, "p": p, "key": key, "s0": s0, "s1": s1, "dst": dst, "shown": shown, "alpha": alpha, "depth": depth}
             job |= {"base": base, "b0": b0, "skin": skin_file is not None, "damaged": piece_offsets(damaged, s0, p.frames)}
-            look_up(job)
             if remote is None:
+                look_up(job)
                 finish(job)
                 continue
-            if job["hit"] is None:
-                send(job)
-            waiting.append(job)
-            while len(waiting) > frames_api.IN_FLIGHT:
-                finish(waiting.popleft())
-        while waiting:
-            finish(waiting.popleft())
+            # a piece either lane made earlier is kept: both make the same picture within the tolerance checks
+            if not (look_up(job, True) or (both is not None and look_up(job, False))):
+                look_up(job, True)
+            jobs.append(job)
+        todo = [j for j in jobs if j["hit"] is None]
+        mine = [True] * len(todo)
+        if both is not None and todo:
+            mine = frames_api.share_pieces(ctx, lane, [(j["p"].frames, [j["base"], j["alpha"]]) for j in todo], both)
+            if any(mine) and not all(mine):
+                here = f"torch:{device_type}" if device_type else "cpu"
+                ctx.events.set_lane(f"{ports_label(lane.engine, lane.backend)} + {here}")
+        for j, w in zip(todo, mine, strict=True):
+            if w:
+                send(j)
+            else:
+                look_up(j, False)
+        # this machine's share first, finishing what the worker returned in between; then the rest of the worker's
+        for job in [j for j in jobs if j.get("future") is None]:
+            for back in [j for j in jobs if j.get("future") is not None and "made" not in j and j["future"].done()]:
+                finish(back)
+            finish(job)
+        for job in jobs:
+            if "made" not in job:
+                finish(job)
     finally:
         if remote is not None:
-            remote.close(abandon=bool(waiting))
+            remote.close(abandon=any("made" not in j for j in jobs))
         release_models()
     recs, mezz = dict(sorted(recs.items())), dict(sorted(mezz.items()))  # skipped pieces passed the ones at the worker
     for f in out_dir.rglob("*.mkv"):

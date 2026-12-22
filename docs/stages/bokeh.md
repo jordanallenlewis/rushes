@@ -102,7 +102,7 @@ each one's scale and shift is fitted to the previous one, so a piece has one rel
 | `stages.skip`, `skin.enabled`, `bokeh.enabled` | | Whether bokeh writes the mezzanine (it does whenever it runs). |
 | `render.mezzanine` | `ffv1` | Codec of the pieces written (the bit-exact subject holds for FFV1). |
 | `cache.range_max_gb` | `20` | Range cache cap (blurred pieces and depth ranges are cached). |
-| `plugins.allow`, `hardware.accel`, `hardware.remote`, `hardware.remote_families` | | Depth engine selection and backend, and whether a [remote worker](../remote-workers.md)'s GPU composites the frames (flat depth, no face sharpening). |
+| `plugins.allow`, `hardware.accel`, `hardware.remote`, `hardware.remote_families` | | Depth engine selection and backend, and whether a [remote worker](../remote-workers.md)'s GPU composites the frames (flat depth, no face sharpening), alone or sharing the pieces with this machine by measured speed. |
 
 ## Reads and writes
 

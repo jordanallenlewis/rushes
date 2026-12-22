@@ -121,7 +121,8 @@ def test_a_failing_worker_falls_back_here_and_says_so(ctx_factory, tmp_path, mon
     monkeypatch.setattr(ctx.events, "notice", lambda level, msg, **k: said.append((level, msg)))
     assert run_stage(ctx, load_stages()["skin"])
     doc = read_artifact(ctx.w("skin.json"), "skin")
-    assert doc["device"] == "cpu" and len(list(ctx.w("skin").glob("*.mkv"))) == 3
+    assert doc["device"] == "torch:cuda + cpu" and len(list(ctx.w("skin").glob("*.mkv"))) == 3
+    assert [p["frames_on"] for p in doc["pieces"].values()] == ["cpu", "torch:cuda", "cpu"]
     rec = load_state(ctx)["stages"]["skin"]
     assert rec["frames_on"] == "cpu"
     assert [(f["from"], f["to"]) for f in rec["fallbacks"]] == [("remote:cuda", "cpu")]
@@ -232,11 +233,11 @@ def test_the_run_plan_says_where_the_frames_go_and_why(ctx_factory, worker):
     for name in ("skin", "bokeh"):
         assert plan[name]["backend"] == "remote:cuda" and plan[name]["decision"] == "remote" and plan[name]["why"]
         assert placement(ctx, stages[name]).lane == plan[name]["lane"] == "remote:remote worker"
-    # a bench found this machine faster at skin: its numbers decide, and the plan quotes them
-    frames.save_speeds("skin", {"cpu": 9.0, "remote:remote worker": 4.0})
-    frames.save_speeds("bokeh", {"cpu": 2.0, "remote:remote worker": 30.0})
+    # a bench found one lane far faster (the other under frames.SHARE_MIN of it): its numbers decide, the plan quotes them
+    frames.save_speeds("skin", {"cpu": 9.0, "remote:remote worker": 0.4})
+    frames.save_speeds("bokeh", {"cpu": 1.0, "remote:remote worker": 30.0})
     plan = preflight_plan(ctx, stages, ["skin", "bokeh"])
-    assert plan["skin"]["backend"] == "cpu" and "4 frames/s on remote" in plan["skin"]["why"]
+    assert plan["skin"]["backend"] == "cpu" and "0.4 frames/s on remote" in plan["skin"]["why"]
     assert plan["bokeh"]["backend"] == "remote:cuda" and "measured 30 frames/s" in plan["bokeh"]["why"]
     assert preflight_plan(ctx_factory(**values, **{"hardware.remote": "on"}), stages, ["skin"])["skin"]["decision"] == "remote"
 

@@ -7,13 +7,15 @@ the numbers for the run plan.
 ``cpu`` is the NumPy path of this machine, ``gpu`` its GPU through PyTorch, ``remote`` the worker named by
 ``RUSHES_REMOTE_URL``. Each device runs the same piece once, start to finish: decode, the frame work, the lossless
 encode, and for the worker the upload and the download too. The rush is uploaded before the clock starts: a run sends it
-once, however many pieces it has. ``render`` encodes a lossless copy of the frames as render's window path does; on the
-worker the clock includes their upload and the master's download, because a run sends every frame of the edit. A device
-that cannot run is listed with the reason.
+once, however many pieces it has. That upload is timed on its own (``upload_mb_s``): a run counts it when it shares the
+pieces between the worker and this machine. ``render`` encodes a lossless copy of the frames as render's window path does;
+on the worker the clock includes their upload and the master's download, because a run sends every frame of the edit. A
+device that cannot run is listed with the reason.
 
 Without ``--matte`` bokeh gets a still ellipse as its matte: the work per frame is the same. ``--save`` keeps the numbers
-in the user cache; from then on a run sends skin, bokeh and the encode to the device that measured faster, and the run
-plan says so.
+in the user cache; from then on a run shares the pieces of skin and bokeh between the worker and this machine by these
+speeds (or sends them all to one when the other is far slower), sends the encode to the device that measured faster, and
+the run plan says so.
 """
 
 from __future__ import annotations
@@ -110,7 +112,9 @@ def measure(stage: str, device: str, req: Any, work: Path) -> dict:
         for f in [getattr(req, sent_once)] if sent_once else []:
             sha = rm.sha256_file(f)
             if not engine.client.has_blob(sha):
+                t0 = time.perf_counter()
                 engine.client.put_blob(sha, f)
+                row["upload_mb_s"] = round(f.stat().st_size / max(1e-6, time.perf_counter() - t0) / 1e6, 2)
     elif device == "gpu":
         gpus = en.GPU_ENCODERS if stage == "render" else fr.GPU_BACKENDS
         backend = next((b for b in gpus if engine.probe(b)), "")
@@ -130,6 +134,13 @@ def measure(stage: str, device: str, req: Any, work: Path) -> dict:
     n = req.frames if stage == "render" else res.frames
     row |= {"name": name, "frames": n, "secs": round(secs, 2), "fps": round(n / secs, 2)}
     return {**row, "cpu_share": round(min(1.0, busy), 2)}
+
+
+def _said(row: dict) -> str:
+    if "fps" not in row:
+        return f"       -  {row.get('reason')}"
+    up = f"  upload {row['upload_mb_s']:g} MB/s" if "upload_mb_s" in row else ""
+    return f"{row['fps']:8.2f} frames/s  {row['cpu_share']:4.0%} of this machine's CPU  {row['name']}{up}"
 
 
 def _cpu_seconds() -> float:
@@ -163,16 +174,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 row = measure(stage, device, reqs[stage], Path(tmp))
                 rows.append(row)
                 if not a.json:
-                    said = f"       -  {row.get('reason')}"
-                    if "fps" in row:
-                        said = f"{row['fps']:8.2f} frames/s  {row['cpu_share']:4.0%} of this machine's CPU  {row['name']}"
-                    print(f"{stage:<6} {device:<7} {said}", flush=True)
+                    print(f"{stage:<6} {device:<7} {_said(row)}", flush=True)
             if a.save and (got := {r["name"]: r["fps"] for r in rows if r["stage"] == stage and "fps" in r}):
                 fr.save_speeds("encode" if stage == "render" else stage, got)
+        for r in rows if a.save else []:
+            if "upload_mb_s" in r and "fps" in r:
+                fr.save_transfer(r["name"], r["upload_mb_s"] * 1e6)
     if a.json:
         print(json.dumps(rows, indent=2))
     elif a.save:
-        print("saved: runs now send each stage to the faster device", file=sys.stderr)
+        print("saved: runs now share each stage's pieces between the devices by these speeds", file=sys.stderr)
     return 0
 
 
