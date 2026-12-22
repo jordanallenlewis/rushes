@@ -87,6 +87,7 @@ from ..artifacts import read_artifact, write_artifact
 from ..broll_text import card_blocks, clear_window, text_overlap
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import Band, clear_of, moved, reserved
+from ..captions_place import font_file
 from ..endscreen import MAX_S as END_SCREEN_MAX_S
 from ..endscreen import MIN_S as END_SCREEN_MIN_S
 from ..endscreen import MIN_VIDEO_S, fit_signoff
@@ -96,6 +97,7 @@ from ..endscreen_place import norm as slot_norm
 from ..engines.graphics import LOSSLESS, SCRIM_S, SUPPORTED_KINDS, GraphicsReq, fps_arg
 from ..engines.graphics_cinetic import cinetic_status, face_problem
 from ..engines.ports import EngineError
+from ..fonts import BOLD
 from ..generate import lumen
 from ..media import cfr_filter, count_frames
 from ..phrases import frequencies
@@ -661,7 +663,21 @@ def _phrase_cards(
     salient kept sentence, its word groups timed to the spoken words. A phrase whose window meets another card waits for
     the section's next sentence; a section without one records why."""
     fps = output_fps(edl)
-    spec = load_spec(resolve(template))
+    from PIL import ImageFont  # noqa: PLC0415
+
+    tdir = resolve(template, _brand_templates(ctx))
+    spec = load_spec(tdir)
+    face = None
+    available = 0.0
+    if tdir == BUILTIN_DIR / "phrase-card" / "clean":
+        # Match the single-line template at its 1080 design scale, including both 30 px insets.
+        width, height = int(ctx.p("render.width")), int(ctx.p("render.height"))
+        box = spec["box"]
+        pixels, _ = box_pixels((box["w"], box["h"]), width, height)
+        available = pixels * 1080 / min(width, height) - 60
+        family, folder = ctx.p("brand_values.font"), ctx.p("brand_values.font_dir")
+        path = font_file(family, True, str(folder)) if family and folder else None
+        face = ImageFont.truetype(path or str(BOLD), 50)
     max_chars = int(((spec.get("params") or {}).get("title") or {}).get("maxLength") or 36)
     m = spec.get("motion") or {}
     arrive_s = max((float((w or {}).get("duration", 0.0)) for w in (m.get("weights") or {}).values()), default=0.3)
@@ -684,7 +700,10 @@ def _phrase_cards(
         for t0, t1, s in here:
             sid = int(s["id"])
             ws = [w for w in ow if t0 - 1e-3 <= float(w[0]) <= t1 + 1e-3]
-            ph = PC.candidate(str(s.get("text", "")), max_chars, tf)
+            sentence = str(s.get("text", ""))
+            ph = PC.candidate(sentence, max_chars, tf)
+            while ph and face and face.getlength(ph.text) > available:
+                ph = PC.candidate(sentence, len(ph.text) - 1, tf)
             idx = PC.locate(ws, ph.words) if ph else None
             if idx is None:
                 continue
@@ -696,7 +715,7 @@ def _phrase_cards(
                 why = f"the phrase {text!r} would meet the {clash['kind']}" if clash else f"{text!r} is too long"
                 continue
             acc = str(accent) if str(accent).isdigit() and int(accent) < len(said) else ""
-            params = {"title": text, "onsets": ",".join(f"{o / fps:.4f}" for o in ons), "accent": acc, "entrance": entrance}
+            params = {"title": text, "onsets": ",".join(str(o / fps) for o in ons), "accent": acc, "entrance": entrance}
             src = to_take(pieces, float(said[0][0]))
             why_cue = f"section {n}: key phrase of sentence {sid}"
             why_cue += f" (salience {scores[sid]:.2f})" if sid in scores else " (no salience: the first sentence with one)"
@@ -883,7 +902,7 @@ def _trim_clip(clip: Path, head: int, tail: int, frames: int, fps: float) -> int
     return end - head
 
 
-def _extra_for(c: dict, extra: dict, warn: Callable[[str], None] = log) -> dict:
+def _extra_for(c: dict, extra: dict, warn: Callable[[str], None] = log, *, accent_text: bool = False) -> dict:
     """``extra`` for one cue, its brand colours checked against the template like the template lint does.
 
     The brand card colour (``colors.card``) becomes the template's surface, keeping the template's own transparency
@@ -910,7 +929,9 @@ def _extra_for(c: dict, extra: dict, warn: Callable[[str], None] = log) -> dict:
     accent = brand.get("accent")
     if accent:
         worst = surface_contrast(accent, surface)
-        if not accent_is_text((tdir / "index.html").read_text()) or (worst is not None and worst >= MIN_CONTRAST):
+        if not (accent_text or accent_is_text((tdir / "index.html").read_text())) or (
+            worst is not None and worst >= MIN_CONTRAST
+        ):
             colors["accent"] = accent
         else:
             warn(
@@ -1060,7 +1081,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
 
 @stage(
     "graphics",
-    version=8,
+    version=9,
     reads=[
         *("graphics", "brand_values", "render.width", "render.height", "generate.providers", "cut.voice_lead_frames"),
         *("qa.overlay_min_variance", "qa.overlay_min_edge_density", "qa.card_reading_margin_s", "captions.max_cps"),
@@ -1266,7 +1287,14 @@ def _cards(ctx: Ctx) -> dict:
             moved(ctx, f"{c['kind']} {c['id']} ({n['anchor']})", n["how"], n["from"], n["to"], band)
         n = c["f1"] - c["f0"]
         settled = c["f1"] >= edit_frames  # the last picture of the video: it holds, never exits mid-motion
-        params = {**c["params"], **_extra_for(c, extra, warn)}
+        grouped = (
+            ctx.p("graphics.phrase_cards", False)
+            and c["kind"] in {"lower-third", "chapter-card", "stat-card"}
+            and Path(c["template_dir"]).is_relative_to(BUILTIN_DIR)
+        )
+        typography = (ctx.p("graphics.type") or {}) if grouped else None
+        accent_text = isinstance((typography or {}).get("accent"), int)
+        params = {**c["params"], **_extra_for(c, extra, warn, accent_text=accent_text)}
         screen = None
         if c.get("end_screen"):
             screen, bd = _end_screen(ctx, c, faces, fps, W, H, backdrops)
@@ -1312,12 +1340,13 @@ def _cards(ctx: Ctx) -> dict:
             round(box[3] * H),
             start_settled=c["kind"] == "title-card" and c["f0"] == 0,
             end_settled=settled,
+            typography=typography,
         )
         use = eng
         kind = str(load_spec(Path(c["template_dir"])).get("kind") or "")
-        if face or (eng.manifest.id in SUPPORTED_KINDS and kind not in SUPPORTED_KINDS[eng.manifest.id]):
+        if face or (eng.manifest.id in SUPPORTED_KINDS and (grouped or kind not in SUPPORTED_KINDS[eng.manifest.id])):
             # The chosen engine does not draw this card kind or font: the built-in renderer does, and the run goes on.
-            what = f"the brand font ({face})" if face else f"{kind} cards"
+            what = f"the brand font ({face})" if face else "grouped word entrances" if grouped else f"{kind} cards"
             if builtin is None:
                 try:
                     builtin = ctx.engines.select("graphics", choice="graphics/hyperframes")
