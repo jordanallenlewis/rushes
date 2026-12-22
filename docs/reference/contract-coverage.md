@@ -2,12 +2,13 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-23 of 42 components that Rushes calls have an invocation contract (55%). See [invocation contracts](../explanation/invocation-contracts.md).
+27 of 42 components that Rushes calls have an invocation contract (64%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
 | auto-editor | contract | rushes.stages.cut:auto_editor_pieces |
 | birefnet | contract | rushes.engines.matte_birefnet:_new_session |
+| cinetic | contract | rushes.engines.graphics_cinetic:render_brief |
 | claude-code-cli | contract | rushes.agent.claude_code:build_argv |
 | codex-cli | contract | rushes.agent.codex:build_argv |
 | ctranslate2 | contract | rushes.engines.asr:faster_whisper |
@@ -19,9 +20,12 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | ffmpeg-voice-chain | contract | rushes.stages.audio:audio |
 | ffprobe-start-time-offsets-ffmpeg-axcorr | contract | rushes.stages.ingest:ingest |
 | google-api-python-client | contract | rushes.publish.youtube:upload |
+| hyperframes | contract | rushes.engines.graphics:hyperframes_command |
 | libass | contract | rushes.render.compose:ass_filter |
 | local-llm-via-llama-cpp-server | contract | rushes.llm:Provider.complete |
+| lumen | contract | rushes.generate.lumen:_child |
 | mediapipe | contract | rushes.engines.face:mediapipe |
+| node | contract | rushes.tools:find_node |
 | opentimelineio | contract | rushes.stages.cut:write_otio |
 | playwright | contract | rushes.cards_browser:_capture |
 | pysubs2-libass | contract | rushes.stages.captions:build_subs |
@@ -34,10 +38,6 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | zeroconf | pending | foundation |
 | flux2-klein | pending | generate |
 | wangp | pending | generate |
-| cinetic | pending | graphics |
-| hyperframes | pending | graphics |
-| lumen | pending | graphics |
-| node | pending | graphics |
 | open-clip-siglip-2 | pending | log |
 | onnxconverter-common | pending | matte |
 | colour-science-ffmpeg-lut3d | pending | picture-filters |

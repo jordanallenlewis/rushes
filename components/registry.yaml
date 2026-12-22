@@ -1240,7 +1240,17 @@ components:
   hardware_profiles:
   - cpu
   notes: 'Never vendored: graphics/cinetic imports kinetic.py and lettering.py from the user''s install at run time ($RUSHES_CINETIC_DIR or an agent skills folder). Its Python tools make no network calls; its Remotion kit (not used) fetches sounds and logos only when asked. Credit Cinetic (MIT) when it draws your cards.'
-  contract: {pending: graphics}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_graphics.py; kinetic.py and its lettering.py
+    entry: rushes.engines.graphics_cinetic:render_brief
+    checked: "2026-12-22"
+    # each line is shaped, placed with its visible ink centred on the point, and its words read into their slots
+    shape: [file, text]
+    place: {align: 0.5, center_ink: true}
+    read: {half_frames: 2.4}  # the arrival motion halves every 2.4 frames (passed in seconds)
+    draw: [start_color, blur]
+    # Skia's premultiplied pixels go in unpremultiplied; the card keeps its alpha in ProRes 4444
+    frames_in: {"-f": rawvideo, "-pix_fmt": rgba, "-s": "{size}", "-r": "{fps}"}
+    frames_out: {"-c:v": prores_ks, "-profile:v": "4444", "-pix_fmt": yuva444p10le}
 - id: lumen
   stage: motion
   name: LUMEN (generative shader backdrops)
@@ -1266,7 +1276,18 @@ components:
   - vulkan
   notes: Optional local:lumen provider (docs/generate.md). Its own page is driven headless (Playwright Chromium, network
     refused, seeded); SwiftShader on CPU, about 0.2 s per 960x540 frame. Nothing vendored.
-  contract: {pending: graphics}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_graphics.py
+    entry: rushes.generate.lumen:_child
+    checked: "2026-12-22"
+    # without a GPU, Chromium gives WebGL2 through SwiftShader only with the unsafe flag
+    launch: {headless: true, args: [--enable-unsafe-swiftshader, --mute-audio]}
+    # file: URLs load; every other request is aborted and every WebSocket closed
+    network: {pattern: "**/*"}
+    # the studio's own controls: stop its loop and resize handling, lock the style, then draw each phase
+    page: [detachStageResize(), Engine.setPlaying(false), Engine.suspend(), P.lockStyle = true, P.synthOn = false,
+           P.genomeOn = false, randomizeAll(), Engine.setSize(job.width, Engine.renderAt(phase), 'toDataURL("image/png")']
+    frames_in: {"-f": image2pipe, "-c:v": png, "-framerate": "{fps}"}
+    frames_out: {"-frames:v": "{frames}", "-c:v": ffv1, "-pix_fmt": yuv444p, "-f": matroska}
 - id: hyperframes
   stage: motion
   name: HyperFrames
@@ -1295,7 +1316,21 @@ components:
   - cpu
   notes: 'HTML/CSS/GSAP seeked in headless Chrome + ffmpeg. ~450 blocks; Apache skills. Corporate open-core (HeyGen); media-use skill has PostHog telemetry and provider hooks: disable. Needs Node >= 22.19 (check with
     rushes doctor). Not yet benchmarked inside Rushes.'
-  contract: {pending: graphics}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_graphics.py
+    entry: rushes.engines.graphics:hyperframes_command
+    checked: "2026-12-22"
+    # mov is the format with alpha (ProRes 4444); --fps takes integers or NTSC rationals; one worker, software Chrome
+    subcommand: render
+    argv: {"--format": mov, "--fps": "{fps}", "--output": "{out}", "--workers": "1", "--quiet": true,
+           "--no-browser-gpu": true}
+    # every call: no telemetry, update check, self-install, optional download, skills sync or preview discovery, and the
+    # page reaches only the local render server
+    env: {HYPERFRAMES_NO_TELEMETRY: "1", DO_NOT_TRACK: "1", HYPERFRAMES_NO_UPDATE_CHECK: "1",
+          HYPERFRAMES_NO_AUTO_INSTALL: "1", HYPERFRAMES_NO_OPTIONAL_INSTALL: "1", HYPERFRAMES_SKIP_SKILLS: "1",
+          HYPERFRAMES_NO_PREVIEW_DISCOVERY: "1", PRODUCER_RESTRICT_PAGE_NETWORK: "true"}
+    folders: {HYPERFRAMES_CONFIG_DIR: config, HYPERFRAMES_CACHE_DIR: cache, HYPERFRAMES_HISTORY_ROOT: cache/history}
+    # at install: the pinned headless Chrome, through the @puppeteer/browsers that the lock file brings
+    browser: {install: "chrome-headless-shell@{chrome}", --path: "{dir}"}
 - id: node
   stage: motion
   name: Node.js (a private runtime for HyperFrames)
@@ -1340,7 +1375,15 @@ components:
   notes: HyperFrames needs Node >= 22.19 and Debian 13 ships Node 20, so `rushes tools install hyperframes` offers this
     pinned build, verified against the sha256 above and unpacked into the user data folder (~/.local/share/rushes/node/<version>).
     RUSHES_NODE always wins; then the node recorded at install, this private build, node on PATH.
-  contract: {pending: graphics}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_graphics.py
+    entry: rushes.tools:find_node
+    checked: "2026-12-22"
+    # RUSHES_NODE, the node recorded at install, the private build, node on PATH: the first that is new enough
+    version: [--version]
+    minimum: "22.19.0"
+    # its npm installs exactly the shipped lock file: no install scripts, no development dependencies
+    npm: {ci: true, --ignore-scripts: true, --no-audit: true, --no-fund: true, --omit=dev: true}
+    env: {NPM_CONFIG_UPDATE_NOTIFIER: "false", NPM_CONFIG_FUND: "false", NPM_CONFIG_AUDIT: "false"}
 - id: remotion
   stage: motion
   name: Remotion
