@@ -1489,7 +1489,7 @@ def _check_sideways_move(ctx_factory, tmp_path, monkeypatch, sharpen, remote="of
     _check_vacated_background(ctx.w("mezz") / "0000.mkv")
     if not sharpen:
         write_alpha(ctx.w("matte") / "0000.mkv", (scene(i)[1] for i in range(3, 36)), (W, H), FPS)
-        assert run_stage(ctx, load_stages()["bokeh"])
+        assert run_stage(ctx, load_stages()["bokeh"], force=True)  # no matte stage ran, so its key did not change
         dark = tmp_path / "dark.mkv"
         _ff("-i", ctx.w("mezz") / "0000.mkv", "-vf", "eq=brightness=-0.2:enable=between(n\\,4\\,11)", "-c:v", "ffv1", dark)
         _check_vacated_background(dark)
