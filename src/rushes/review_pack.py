@@ -909,6 +909,12 @@ def build(
         master=jload(run / "out" / "master.json") if (run / "out" / "master.json").exists() else None,
         layout=(lay or {}).get("appearances") or None,
     )
+    if draft and record.is_file() and record.stat().st_mtime_ns >= edl_path.stat().st_mtime_ns:
+        if findings := jload(record).get("findings"):
+            from .draft_review import suggestions  # noqa: PLC0415
+
+            p["findings"] = suggestions(findings, p["captions"])
+            warnings.extend(f"{f['time']:.3f} s — {f['reason']}" for f in p["findings"])
     # QA measures the finished edit. A draft can have different picture events even with the same cuts.
     qa_path = run / "out/qa.json"
     if not draft and qa_path.exists() and not stale_against_edl(run, "out/qa.json", state)[0]:

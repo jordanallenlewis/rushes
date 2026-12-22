@@ -72,7 +72,11 @@ export interface AiAgent {
   id: string; command: string; installed: boolean; version: string | null; problem: string | null;
   login: 'signed-in' | 'signed-out' | 'unknown'; adapter: boolean; sends: AiSends;
 }
+export interface JobChoice {
+  mode: string; frames: boolean; services: string[]; pins: Record<string,string>;
+}
 export interface AiServices {
+  routing?: JobChoice & { available: string[]; jobs: {id:string;label:string;sends:string[];default:string;hard?:boolean;services:string[]}[] };
   profile: string; provider: string;
   none: { sends: AiSends; in_use: boolean };
   local: AiLocal; providers: AiProvider[]; agents: AiAgent[]; agent_terms_issue: number;
@@ -547,7 +551,11 @@ export interface OverlayEntry extends EntryBase {
   box?: Box;
   ref?: string;
 }
+export interface DraftFinding {
+  kind: string; time: number; reason: string; decision?: FeedbackDecision;
+}
 export interface ReviewPack {
+  findings?: DraftFinding[];
   schema?: string;
   id_scheme: string;
   out_fps: number;

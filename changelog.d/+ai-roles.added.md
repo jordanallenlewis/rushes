@@ -1,0 +1,1 @@
+Choose in Settings → AI services which service helps with each editing job: this computer only, this computer first, or the best one you allow. An optional draft review lists caption, picture, cut and sound problems with their times. Each report lists what was asked and what was sent.

@@ -27,6 +27,7 @@ import type {
   DeleteResult,
   TrashEntry,
   AiServices,
+  JobChoice,
   AiTestResult,
   Hardware,
   HardwareChoice,
@@ -263,8 +264,8 @@ export class Client {
     return this.post<AiTestResult>('api/ai/test', profile ? { service, profile } : { service });
   }
   /** Use "none", "local" or a provider (with a model name) from now on; a key is never sent. */
-  aiChoose(service: string, model?: string): Promise<{ service: string }> {
-    return this.post('api/ai/choose', model ? { service, model } : { service });
+  aiChoose(service: string, model?: string, jobs?: JobChoice): Promise<{ service: string }> {
+    return this.post('api/ai/choose', jobs ? {service, jobs} : model ? { service, model } : { service });
   }
   hardware(): Promise<Hardware> {
     return this.get<Hardware>('api/hardware');

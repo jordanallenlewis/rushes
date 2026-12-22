@@ -741,6 +741,8 @@ def _llm_settings(cfg: dict[str, Any], timeout_s: float) -> dict[str, Any]:
     for key, value in cfg.items():
         if str(key).startswith("llm."):
             llm[str(key).removeprefix("llm.")] = value
+    if llm.get("routing"):
+        llm["job"] = "concept"
     llm["timeout"] = timeout_s
     return llm
 
@@ -785,8 +787,11 @@ def write_creative(cfg: dict[str, Any], request: CreativeRequest) -> CreativeRes
     started = time.monotonic()
     settings = _creative_settings(cfg)
     provider = str(settings.get("provider", "auto"))
+    routed = _llm_settings(cfg, 0).get("routing")
+    if routed and provider != "none":
+        provider = "auto"
     timeout_s = max(1.0, float(settings.get("timeout_s", 300.0)))
-    include_frames = bool(settings.get("send_frames", False)) and request.send_frames
+    include_frames = not routed and bool(settings.get("send_frames", False)) and request.send_frames
     system, user = build_prompt(request, include_frames=include_frames and provider != "cli:codex")
 
     if provider == "cli:codex":

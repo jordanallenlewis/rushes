@@ -93,6 +93,7 @@ class Provider:
     def __init__(self, cfg: dict[str, Any]):
         self.cfg = cfg
         self.version: str | None = None
+        self.sent = False
         # how the last call was constrained: {"mode": ..., "why": ...}; "why" names any fallback to free text
         self.constraint: dict[str, str] = {"mode": "none", "why": "no call yet"}
         # who answered the last call: {provider, model, seed} (a detected local server under provider auto)
@@ -101,6 +102,8 @@ class Provider:
     @property
     def enabled(self) -> bool:
         p = self.cfg.get("provider", "none")
+        if self.cfg.get("routing"):
+            return p != "none"
         if p == "auto":
             return detect_local(self.cfg)[0] is not None
         return p != "none"
@@ -110,15 +113,24 @@ class Provider:
         ``structured_mode``); ``self.constraint`` records the mode used and why. ``take_free``: the payload is a fixed
         sentence holding nothing from any take (the studio's connection test), so there is no take to check it against."""
         p = self.cfg.get("provider", "none")
+        if (
+            self.cfg.get("routing") == "local"
+            and p not in ("none", "auto")
+            and not (p == "openai-compatible" and is_loopback(self.cfg.get("base_url", "")))
+        ):
+            raise LLMError("local only")
+        if self.cfg.get("images") and (not self.cfg.get("frames") or p in TEXT_PROGRAMS):
+            raise LLMError("frames not allowed")
         if not take_free and (
             p in TEXT_PROGRAMS
             or p in ("openai", "anthropic")
             or (p == "openai-compatible" and not is_loopback(self.cfg.get("base_url") or ""))
         ):
-            from .disclosure import refusal  # noqa: PLC0415
+            from .disclosure import FRAMES_KEY, refusal  # noqa: PLC0415
 
             target = "hosted model" if p != "openai-compatible" else "model endpoint off loopback"
-            if why := refusal(target, text=f"{system}\n{user}"):
+            marker = "\n" + FRAMES_KEY if self.cfg.get("images") else ""
+            if why := refusal(target, text=f"{system}\n{user}{marker}"):
                 raise LLMError(f"refused before any outbound call: {why}")
         if p == "none":
             raise LLMError('no LLM provider configured ([llm] provider = "none")')
@@ -146,6 +158,7 @@ class Provider:
             prompt = f"{system}\n\n{user}"
             if FRAMES_KEY in prompt:
                 raise LLMError("the signed-in program accepts text only")
+            self.sent = True
             reply, self.version = complete(p, prompt, float(self.cfg.get("timeout", 300)), self.cfg.get("model") or "")
             return reply
         if p == "anthropic":
@@ -163,6 +176,17 @@ class Provider:
         }
         return {"chosen_by": "model", **a, "prompt": prompt_digest(system, user, schema)}
 
+    def _content(self, user: str, *, anthropic: bool = False) -> str | list[dict]:
+        if not self.cfg.get("images"):
+            return user
+        parts: list[dict] = [{"type": "text", "text": user}]
+        for image in self.cfg["images"]:
+            if anthropic:
+                parts.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image}})
+            else:
+                parts.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + image}})
+        return parts
+
     def _key(self) -> str | None:
         env = self.cfg.get("api_key_env") or ""
         return os.environ.get(env) if env else None
@@ -175,7 +199,7 @@ class Provider:
             "model": self.cfg.get("model") or "local",
             "temperature": 0.1,
             "max_tokens": int(self.cfg.get("max_tokens", 1500)),
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": self._content(user)}],
         }
         if p == "openai-compatible":
             # reasoning models (Qwen3 and the like on llama.cpp / vLLM) otherwise spend max_tokens thinking and return an
@@ -197,6 +221,7 @@ class Provider:
 
         def post(doc: dict) -> dict:
             req = urllib.request.Request(f"{base}/chat/completions", data=json.dumps(doc).encode(), headers=headers)
+            self.sent = True
             with opener.open(req, timeout=float(self.cfg.get("timeout", 300))) as r:
                 return json.loads(r.read())["choices"][0]
 
@@ -246,11 +271,12 @@ class Provider:
                 "tool_choice": {"type": "tool", "name": REPLY_TOOL},
             }
         try:
+            self.sent = True
             msg = client.messages.create(
                 model=self.cfg["model"],
                 max_tokens=int(self.cfg.get("max_tokens", 1500)),
                 system=system,
-                messages=[{"role": "user", "content": user}],
+                messages=[{"role": "user", "content": self._content(user, anthropic=True)}],
                 **extra,
             )
         except anthropic.APIError as e:
@@ -317,10 +343,12 @@ def ask_json(
     """Ask for JSON constrained to (and validated against) a JSON Schema and an optional code check; on failure one
     repair round that shows the model its previous reply and the failed rules. Raises LLMError when the output never
     validates (callers then use their deterministic fallback)."""
-    if isinstance(provider, Provider) and provider.cfg.get("provider") in TEXT_PROGRAMS:
+    if isinstance(provider, Provider) and (provider.cfg.get("provider") in TEXT_PROGRAMS or provider.cfg.get("routing")):
         answer = ask_tiers(provider.cfg, system, user, schema, check, retries=retries)
         if answer.data is None:
             raise LLMError(answer.why)
+        if provider.cfg.get("routing"):
+            provider.answered = answer.choice()
         return answer.data
     return ask_json_detail(provider, system, user, schema, check, retries).data
 
@@ -362,7 +390,16 @@ def ask_json_detail(
 # ------------------------------------------------------------------------------------------------------- text tiers
 DETECT_ENV = "RUSHES_LLM_DETECT"  # "0" turns loopback detection off for the process (the test suite sets it)
 DEFAULT_LOCAL_URLS = ("http://127.0.0.1:8080/v1", "http://127.0.0.1:11434/v1", "http://127.0.0.1:1234/v1")
-_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # loopback never goes through a proxy
+
+
+class _LoopbackRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201
+        if not is_loopback(newurl):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}), _LoopbackRedirect())  # loopback never goes through a proxy
 PROBE_TTL_S = 300.0  # a cached answer is reused for this long: one run sees one answer, a long-lived server re-checks
 _PROBES: dict[tuple[str, bool], tuple[float, bool, str | None]] = {}
 _ANNOUNCED: set[tuple[str, str | None]] = set()
@@ -480,6 +517,10 @@ def tiers(cfg: dict[str, Any]) -> tuple[list[Tier], str]:
     p = cfg.get("provider", "auto")
     if p == "none":
         return [], "llm.provider = none"
+    if cfg.get("routing"):
+        from .roles import tiers as job_tiers  # noqa: PLC0415
+
+        return job_tiers(cfg)
     out: list[Tier] = []
     note = ""
     if p == "openai-compatible":
@@ -580,11 +621,14 @@ def ask_tiers(
 ) -> TierAnswer:
     """Ask each tier in order for a proposal that passes ``schema`` and ``check`` (one repair round each); the first
     valid one wins. No tier, every tier down or every reply rejected: ``data`` is None and ``why`` says so."""
+    from .roles import record  # noqa: PLC0415
+
     ts, note = tiers(cfg)
-    if prefer_hosted:
+    if prefer_hosted and not cfg.get("routing"):
         ts.sort(key=lambda t: t.name != "hosted")
     attempts: list[dict] = []
     if not ts:
+        record(cfg, "rules", "fallback")
         return TierAnswer(None, None, f"no model tier ({note})", attempts)
     for t in ts:
         if budget and (budget.remaining <= 0 or time.monotonic() >= budget.deadline):
@@ -593,6 +637,7 @@ def ask_tiers(
             up, model = probe(t.url, detect_timeout(cfg), strict=False)
             if not up:
                 attempts.append({"tier": t.name, "why": t.why, "ok": False, "error": f"endpoint down at {t.url}"})
+                record(cfg, t.why, "unavailable")
                 log(f"{label}: {t.name} tier skipped (endpoint down at {t.url})")
                 continue
             if model and not t.provider.cfg.get("model"):
@@ -606,8 +651,11 @@ def ask_tiers(
         model = t.provider.cfg.get("model") or None
         try:
             got = ask_json_detail(t.provider, system, user, schema, check, retries=0 if budget else retries)
-        except LLMError as e:
-            msg = str(e)[:300]
+        except (LLMError, TimeoutError, OSError, ValueError, TypeError, AttributeError, KeyError) as e:
+            if not isinstance(e, LLMError) and not cfg.get("routing"):
+                raise
+            record(cfg, t.why, "failed", t.provider.sent and not isinstance(e, ProviderUnavailable), t.provider.version or model)
+            msg = str(e)[:300] if isinstance(e, LLMError) else type(e).__name__
             attempts.append(
                 {
                     "tier": t.name,
@@ -632,6 +680,7 @@ def ask_tiers(
                 "constraint": got.constraint,
             }  # fmt: skip
         )
+        record(cfg, t.why, "accepted", t.provider.sent, t.provider.version or model)
         why = f"{t.name} tier proposal passed validation ({t.why}; constraint {got.constraint['mode']}: {got.constraint['why']})"
         provider = str(t.provider.cfg.get("provider") or "")
         seed = t.provider.cfg.get("seed") if provider in SEEDED else None
@@ -648,6 +697,7 @@ def ask_tiers(
             prompt=digest,
             provider_version=t.provider.version,
         )
+    record(cfg, "rules", "fallback")
     fails = "; ".join(f"{a['tier']}: {a['error']}" for a in attempts)
     return TierAnswer(None, None, f"no valid model proposal ({fails})" + (f"; {note}" if note else ""), attempts)
 

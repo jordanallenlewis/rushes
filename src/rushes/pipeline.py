@@ -760,6 +760,10 @@ def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: s
     values = ctx.profile.subset(st.reads)
     if st.key_values:
         values = st.key_values(ctx, values)
+    if values.get("llm.routing"):
+        from .roles import recommendations  # noqa: PLC0415
+
+        values["llm.job_order"] = recommendations()
     if frames_on is not None:  # direct torch stages can fall back independently of their engine
         values["frames_on"] = frames_on
     return stage_key(
@@ -1114,6 +1118,7 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             from .draft_held import promote_held  # noqa: PLC0415 - out/ files a draft held back (v0.3 R1)
 
             promote_held(ctx)
+            ctx._shared.pop("ai_jobs", None)
             ctx._shared.pop("qa_heal", None)
             ok = _run(ctx, start, stop, force, only)
             heal = ctx._shared.pop("qa_heal", None)
@@ -1729,6 +1734,10 @@ def _run(
         out = ex.run()
         ctx.failed = out.failed
         ok = out.ok
+        if "qa" in names and (ok or ctx.failed == "qa") and "qa" not in (ctx.p("stages.skip") or []):
+            from .roles import finish_report  # noqa: PLC0415
+
+            finish_report(ctx)
         if ok and "qa" in names:
             write_features(ctx)
         # the mezzanine goes once nothing in this run reads it any more (render, qa, a reframed Short): the runner owns

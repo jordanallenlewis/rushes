@@ -635,6 +635,11 @@ route('GET', '/api/takes', (req, res) => send(res, 200, env('serve takes', listT
 CAPS.ai_services = !argv.includes('--no-ai-services');
 const agent = (id, o) => ({ id, command: id, installed: true, version: '1.0.0', problem: null, login: 'unknown', adapter: false, sends: 'text and frames', ...o });
 let aiChoice = { service: 'local', model: null }; // what POST /api/ai/choose last wrote
+let aiJobs = { mode: '', frames: false, services: [], pins: {} };
+const AI_JOBS = [
+  ['plan', 'Content plan', false, true], ['retakes', 'Best takes'], ['package', 'Titles and description'], ['shorts', 'Shorts picks'],
+  ['ideas', 'Cards and B-roll ideas'], ['concept', 'Thumbnail concepts', false, true], ['judge', 'Thumbnail judging', true, true], ['review', 'Draft review', true, true],
+];
 function aiServices(profile) {
   const on = (id) => aiChoice.service === id;
   return {
@@ -652,6 +657,10 @@ function aiServices(profile) {
       agent('absent-agent', { installed: false, version: null }),
     ],
     agent_terms_issue: 589,
+    routing: {
+      ...aiJobs, available: ['local', 'cli:claude', 'cli:codex'],
+      jobs: AI_JOBS.map(([id, label, frames = false, hard = false]) => ({ id, label, hard, sends: frames ? ['text', 'frames'] : ['text'], default: id === 'review' ? 'off' : 'auto', services: frames ? ['local'] : ['local', 'cli:claude', 'cli:codex'] })),
+    },
   };
 }
 route('GET', '/api/ai', (req, res, p, url) => {
@@ -672,9 +681,16 @@ route('POST', '/api/ai/test', async (req, res) => {
 });
 route('POST', '/api/ai/choose', async (req, res) => {
   const b = await body(req);
+  if (b?.service === 'jobs') {
+    const j = b.jobs;
+    if (!j || Object.keys(j).sort().join() !== 'frames,mode,pins,services') return fail(res, 400, 'serve ai choose', 'usage', 'Invalid job choices', 'Choose a routing mode, allowed services, frame permission and compatible job preferences.');
+    aiJobs = j;
+    return send(res, 200, env('serve ai choose', { service: 'jobs' }));
+  }
   if (!b || !['none', 'local', 'openai'].includes(b.service)) return fail(res, 400, 'serve ai choose', 'usage', `service ${JSON.stringify(b?.service)}`, 'none, local or openai');
   if (b.service === 'openai' && !b.model) return fail(res, 400, 'serve ai choose', 'usage', 'OpenAI API needs a model name', 'send the model you want to use');
   aiChoice = { service: b.service, model: b.model ?? null };
+  aiJobs = { mode: '', frames: false, services: [], pins: {} };
   send(res, 200, env('serve ai choose', { service: b.service }));
 });
 

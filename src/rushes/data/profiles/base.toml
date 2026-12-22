@@ -606,6 +606,10 @@ choose = []  # keys a model may set per take (feedback --propose); empty = every
 [style.targets]  # metric = { value, tolerance, weight }; scored by rushes style-match, read by no stage
 
 [llm]
+routing = ""
+services = []
+pins = []
+frames = false
 provider = "auto"  # local OpenAI-compatible server on loopback if one answers, else deterministic; "none" to opt out
 base_url = "http://127.0.0.1:8080/v1"
 model = ""

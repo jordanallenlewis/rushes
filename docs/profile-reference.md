@@ -691,6 +691,10 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
+| `routing` | string | ``, `local`, `first`, `best` | Per-job routing. Empty keeps the single provider. Local only, local first for hard jobs, or best available. |
+| `services` | array |  | Approved external services for routed jobs. Only the configured endpoint and signed-in text programs are eligible. |
+| `pins` | array |  | Per-job preferences as job=service, job=auto or job=off. Draft review defaults to off. |
+| `frames` | boolean |  | Allow frame jobs in per-job routing. Sending frames outside this computer also requires complete OCR coverage. |
 | `provider` | string | `auto`, `none`, `openai-compatible`, `openai`, `anthropic`, `cli:claude-code`, `cli:codex` | auto = a local OpenAI-compatible server when one answers on loopback (llm.base_url, then llm.local_urls), else deterministic only; none = deterministic only; openai-compatible = the server at llm.base_url (llama.cpp, Ollama, vLLM, LM Studio); openai; anthropic; cli:claude-code or cli:codex for signed-in text requests. A detected local server is still asked first. |
 | `base_url` | string |  | Base URL for openai-compatible servers, e.g. http://127.0.0.1:8080/v1 (llama.cpp) or http://127.0.0.1:11434/v1 (Ollama). |
 | `model` | string |  | Model name sent to the provider. |
