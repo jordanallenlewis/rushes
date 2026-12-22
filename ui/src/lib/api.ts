@@ -231,7 +231,7 @@ export class Client {
   compareVersions(take: string, profile: string, a: number, b: number): Promise<VersionCompare> {
     return this.get<VersionCompare>(`api/takes/${enc(take)}/versions/compare`, { profile, a, b });
   }
-  /** `rushes version revert`: that version's edits and outputs come back as a new version; none is deleted. */
+  /** `rushes version revert`: that version's edits and outputs come back as a new version subject to retention. */
   revertVersion(take: string, profile: string, n: number): Promise<VersionReverted> {
     return this.post<VersionReverted>(`api/takes/${enc(take)}/versions/${n}/revert`, { profile }, { profile });
   }
