@@ -140,7 +140,8 @@ impl Shared {
     pub fn path(&self) -> OsString {
         let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
         let home = self.home.clone().unwrap_or_default();
-        let folders = environment::program_folders(Os::current(), &home, local.as_deref());
+        let mut folders = environment::program_folders(Os::current(), &home, local.as_deref());
+        folders.push(self.engines.ffmpeg_folder()); // last: an FFmpeg of the user's own comes first
         let mut path = std::env::var_os("PATH").unwrap_or_default();
         for (key, value) in self.appimage_changes() {
             if key == "PATH" {
