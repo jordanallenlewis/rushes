@@ -1438,6 +1438,54 @@ SPEC: dict[str, dict[str, tuple]] = {
             "material: frames a matched seam takes (6-30; at most a third of the span, and a data visual keeps its read time).",
             {"minimum": 6, "maximum": 30},
         ),
+        "broll_in": (
+            D,
+            "House default into a B-roll insert: { style, duration_s }; style none (a hard cut) or dissolve; duration_s "
+            "the dissolve's length. Empty, or a field left out, falls back to broll.transition_s (an insert's own transition_s still wins).",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "style": {"type": S, "enum": ["none", "dissolve"]},
+                    "duration_s": {"type": F, "minimum": 0, "maximum": 2},
+                },
+            },
+        ),
+        "broll_out": (
+            D,
+            "House default out of a B-roll insert: { style, duration_s }; style none (a hard cut) or dissolve; duration_s "
+            "the dissolve's length. Empty, or a field left out, falls back to broll.transition_s (an insert's own transition_s still wins).",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "style": {"type": S, "enum": ["none", "dissolve"]},
+                    "duration_s": {"type": F, "minimum": 0, "maximum": 2},
+                },
+            },
+        ),
+        "layout": (
+            D,
+            "House default at the presenter's full-frame appearances (layout.transition): { style, duration_s }; style none (a hard cut) or dissolve; duration_s "
+            "the dissolve's length. Empty, or a field left out, falls back to layout.transition_s.",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "style": {"type": S, "enum": ["none", "dissolve"]},
+                    "duration_s": {"type": F, "minimum": 0, "maximum": 2},
+                },
+            },
+        ),
+        "bumper": (
+            D,
+            "House default at the intro and outro sting edges: { style, duration_s }; style none (a hard cut) or dissolve; duration_s "
+            "the dissolve's length. Empty, or a field left out, falls back to render.bumper_transition_s.",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "style": {"type": S, "enum": ["none", "dissolve"]},
+                    "duration_s": {"type": F, "minimum": 0, "maximum": 1},
+                },
+            },
+        ),
     },
     "layout": {
         "enabled": (
@@ -2490,6 +2538,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "retouch kept) cropped 9:16 on the face, overlays and captions re-placed for vertical; blur = the source "
             "letterboxed on a blurred fill; crop = a centre crop; pad = bars.",
             {"enum": ["reframe", "blur", "crop", "pad"]},
+        ),
+        "base": (
+            S,
+            "reframe: the rush the Short crops. auto = on a take with a separate camera rush that has a face track, the "
+            "camera (the speaker, with skin's retouch when on), else the main rush; main = always the main rush (on a "
+            "screen + camera take the screen, the picture-in-picture left out); cam = the camera rush when there is one.",
+            {"enum": ["auto", "main", "cam"]},
         ),
         "group_s": (
             F,

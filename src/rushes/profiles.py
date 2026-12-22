@@ -215,6 +215,10 @@ _DICT_KEYS = {
     "graphics.type",
     "graphics.credit",
     "style.targets",
+    "transitions.broll_in",
+    "transitions.broll_out",
+    "transitions.layout",
+    "transitions.bumper",
 }
 
 # Resource and cache-capacity settings alter how work runs, never the bytes a stage produces. Keep this one central

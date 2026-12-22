@@ -234,6 +234,20 @@ def test_long_damage_drops_its_sentence_and_a_flash_does_not(tmp_path):
     assert sum(b - a for p in edl["pieces"] for a, b in p.get("hold") or ()) == 3
 
 
+@pytest.mark.parametrize("engine", ["words", "silence", "none"])
+def test_a_black_stretch_under_speech_never_freezes_the_picture(tmp_path, engine):
+    """#690: 1.57 s of black frames inside an answer (47 frames, the stretch the 8:19 interview froze over). Before
+    damage was known, the cut held the last good picture over it while the voice ran on. Now no held stretch is longer
+    than qa's frozen_under_speech limit (max_freeze_speech_s): the picture advances wherever a kept word is heard."""
+    from rushes.profiles import load
+
+    edl = cut_with_damage(tmp_path, [(150, 197)], **{"cut.engine": engine})
+    limit = float(load("talking-head").values["qa.max_freeze_speech_s"]) * CUT_FPS
+    assert edl["pieces"] and limit > 0
+    assert all(b - a <= limit for p in edl["pieces"] for a, b in p.get("hold") or ())
+    assert not shown(edl) & set(range(150, 197))
+
+
 def test_a_keep_holds_the_last_good_picture_over_damage(tmp_path):
     edl = cut_with_damage(tmp_path, [(165, 190)], edits={"keep": [1]})
     assert 1 in edl["kept_sentences"] and not shown(edl) & set(range(165, 190))

@@ -289,11 +289,13 @@ def _boundary_after(kept: list[Kept], k: int, t: float, sent_of: dict[int, int])
     return None
 
 
-def fades_s(ic: dict, xfade: float) -> float:
-    """The fade in plus the fade out a span of insert settings ``ic`` gets (``xfade``: ``broll.transition_s``), plus
-    the two frames' margin ``opaque_frames`` keeps after a fade-in: none of it counts as read time."""
-    t = xfade if ic.get("transition_s") is None else float(ic["transition_s"])
-    return 2 * max(0.0, t)
+def fades_s(ic: dict, xfade: float, xfade_out: float | None = None) -> float:
+    """The fade in plus the fade out a span of insert settings ``ic`` gets (``xfade`` in, ``xfade_out`` out, default
+    the same: ``rushes.join_style.join_s`` of ``broll_in`` / ``broll_out``; the insert's own ``transition_s`` wins on
+    both sides): none of it counts as read time."""
+    if ic.get("transition_s") is not None:
+        return 2 * max(0.0, float(ic["transition_s"]))
+    return max(0.0, xfade) + max(0.0, xfade if xfade_out is None else xfade_out)
 
 
 def clause_start(kept: list[Kept], k: int, sent_of: dict[int, int]) -> int:
@@ -388,14 +390,15 @@ def plan(
     details: dict[str, float] | None = None,
     clip_ids: dict[str, str] | None = None,
     voice_lead: int = 0,
+    xfade_out: float | None = None,
 ) -> Plan:
     """Place the B-roll spans of ``inserts`` (name -> settings) on the output of ``pieces`` (see the module rules).
 
     ``words``: words.json (take time, ``i``); ``sentences``: ``{id, w0, w1}`` word-index ranges; ``chapters``: the
     EDL's (output ``t``); ``vetoes``: edits.json ``broll`` entries ``{insert, t, hide}`` (or ``hold`` s / ``time`` take s); ``clip_frames``: each insert
     clip's length in output frames (``continue`` playback carries the position across spans); ``reads``: each insert's
-    measured read time (``read_time``, from its picture); ``xfade``: ``broll.transition_s``, the fade a span without its
-    own ``transition_s`` gets (fades never count as read time); ``details``: each insert's measured picture detail
+    measured read time (``read_time``, from its picture); ``xfade`` / ``xfade_out``: the fade in and out a span without
+    its own ``transition_s`` gets (``xfade_out`` defaults to ``xfade``) (fades never count as read time); ``details``: each insert's measured picture detail
     (``detail``), which lengthens its on-screen floor; ``clip_ids``: the clip file each insert shows (inserts of one
     file are one clip, shown once per video unless ``repeat``; by default each insert is its own clip); ``voice_lead``:
     ``cut.voice_lead_frames``, which then places a span's start instead of ``lead_s`` and ``join_guard_s``
@@ -428,7 +431,7 @@ def plan(
     cands: list[dict] = []
     for name in sorted(inserts):
         ic = insert_cfg(inserts[name], (reads or {}).get(name))
-        fade_s = fades_s(ic, xfade) + 2 / fps if ic["min_read_s"] > 0 else 0.0
+        fade_s = fades_s(ic, xfade, xfade_out) + 2 / fps if ic["min_read_s"] > 0 else 0.0
         screen = on_screen_floor(on_screen, (details or {}).get(name))
         floor = max(ic["min_s"], screen)  # the stricter of the profile floor and the insert's own min_s
         floor_note = f"min_on_screen_s ({screen:g} s)" if screen > ic["min_s"] else f"min_s ({ic['min_s']:g} s)"

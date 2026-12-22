@@ -193,21 +193,22 @@ def _seek_time(seek: float, start_us: int, tb: tuple[int, int]) -> float:
     return ticks * num / den - 1e-7
 
 
-def decode_frames(src: str, wanted: list[tuple[float, Path]], d: Path) -> None:
+def decode_frames(src: str, wanted: list[tuple[float, Path]], d: Path, vf: str = "", who: str = "scan") -> None:
     """Every ``(video seconds, png)`` in ``wanted`` written with the frame ``ffmpeg -ss <seconds> -i src -frames:v 1``
-    reads, scaled to `OCR_WIDTH`, in ONE ffmpeg pass over the rush (#387): a ``select`` keeps only the sampled frames,
-    ``showinfo`` tells their times. A time past the last frame writes nothing (the caller records the coverage as
-    failed)."""
+    reads, through the filters ``vf`` (default: scaled to `OCR_WIDTH`), in ONE ffmpeg pass over the rush (#387): a
+    ``select`` keeps only the sampled frames, ``showinfo`` tells their times. A time past the last frame writes nothing
+    (the caller records the coverage as failed). ``who``: the stage, for the log."""
     from ..util import filter_script_flag  # noqa: PLC0415
 
     if not wanted:
         return
+    vf = vf or f"scale={OCR_WIDTH}:-2"
     info = probe(src)
     num, den = (int(x) for x in str((video_stream(info) or {}).get("time_base") or "1/1000000").split("/"))
     start_us = round(float((info.get("format") or {}).get("start_time") or 0.0) * 1_000_000)
     at = [_seek_time(s, start_us, (num, den)) for s, _ in wanted]
     gf, err, tmp = d / "select.txt", d / "select.log", d / "pass"
-    gf.write_text(f"[0:v:0]select='{_first_at_or_after(sorted(set(at)))}',scale={OCR_WIDTH}:-2,showinfo[v]")
+    gf.write_text(f"[0:v:0]select='{_first_at_or_after(sorted(set(at)))}',{vf},showinfo[v]")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir()
     first = min(s for s, _ in wanted)  # decoding starts at the earliest sample; -copyts keeps the file's own times
@@ -224,7 +225,7 @@ def decode_frames(src: str, wanted: list[tuple[float, Path]], d: Path) -> None:
         ln, ld = (int(link.group(1)), int(link.group(2))) if link else (num, den)
         times = [int(m.group(1)) * ln / ld for m in re.finditer(r"showinfo.*? n:\s*\d+ pts:\s*(-?\d+)", text)]
         if code or len(times) != n:
-            log(f"scan: one-pass decode of {Path(src).name} failed (ffmpeg exit {code}); OCR coverage failed")
+            log(f"{who}: one-pass decode of {Path(src).name} failed (ffmpeg exit {code}); its samples are missing")
             return
         for a, (_s, f) in zip(at, wanted, strict=True):
             k = bisect.bisect_left(times, a)

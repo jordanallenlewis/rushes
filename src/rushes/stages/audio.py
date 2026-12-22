@@ -21,6 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import join_style as J
 from .. import privacy
 from ..artifacts import read_artifact, write_artifact
 from ..audio import chain as voice_chain
@@ -569,7 +570,7 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
             "sound.peak_dip_db",
             "plugins.allow",
         ),
-        *("intro.place", "render.intro", "render.bumper_transition_s"),
+        *("intro.place", "render.intro", *J.reads("bumper")),
         "generate",
     ],
     key_values=lambda ctx, values: _key_values(values),
@@ -613,7 +614,7 @@ def audio(ctx: Ctx) -> None:
             Path(intro_file).expanduser(),
             edl,
             output_fps(edl),
-            float(ctx.p("render.bumper_transition_s", 0.3)),
+            J.join_s(ctx.p, "bumper"),
             ctx.w("voice.wav"),
             privacy.prohibited_spans(ctx),
         )

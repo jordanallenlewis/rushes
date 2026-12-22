@@ -536,6 +536,15 @@ GATE_HELP: dict[str, GateHelp] = {
         "re-run from the broll stage.",
         rerun_from="broll",
     ),
+    "broll_seams_clear_of_words": GateHelp(
+        "An extra clip starts or ends in the middle of a spoken word.",
+        "transitions.style",
+        'A matched B-roll seam (transitions.style = "material") starts its way in or finishes its way out inside a '
+        "spoken word; qa.json info.broll_seams_clear_of_words lists the spans, sides, times and words.",
+        "Move the span's start or end to a pause in review (the start set in review is used as given), or set "
+        'transitions.style = "dissolve" for this video, and re-run from the broll stage.',
+        rerun_from="broll",
+    ),
     "broll_readable": GateHelp(
         "A chart or map is hard to read.",
         "broll.inserts",
