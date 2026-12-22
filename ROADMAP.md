@@ -5,7 +5,7 @@ for every milestone; to take one, see [Get involved](docs/get-involved.md) and t
 released changes.
 
 Ways to use Rushes: on your computer (free and open source, available now), Rushes Cloud (hosted, opening soon at
-[rushes.cloud](https://rushes.cloud)) and a [desktop app](docs/desktop.md) (coming soon: in development, no download yet). See
+[rushes.cloud](https://rushes.cloud)) and a [desktop app](docs/desktop.md) (comes with Rushes 0.4). See
 [which one to use](docs/explanation/surfaces.md).
 
 ## Roadmap by version
