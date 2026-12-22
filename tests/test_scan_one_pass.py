@@ -13,8 +13,6 @@ from rushes.artifacts import read_artifact, write_artifact
 from rushes.stages import scan as scan_mod
 from tests.test_redact import ff, has_ffmpeg, make_scan_inputs
 
-from .test_moves_one_pass import _seek_frame as seek_screen_frame
-
 pytestmark = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 
 
@@ -71,6 +69,8 @@ def test_moves_reuses_scan_samples_after_a_recut(ctx_factory, monkeypatch, tmp_p
 
     from rushes.stages import moves
 
+    from .test_moves_one_pass import _seek_frame as seek_screen_frame  # that module imports this one
+
     ctx = ctx_factory(**{"scan.ocr": True, "scan.ocr_step": step, "scan.ocr_scene": 0, "screen.source": "screen"})
     src = tmp_path / "screen.mkv"
     ff("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=5:d=8", "-c:v", "ffv1", src)
@@ -115,6 +115,8 @@ def test_moves_reuses_scan_samples_after_a_recut(ctx_factory, monkeypatch, tmp_p
 
 def test_auto_classification_and_framing_share_a_pass(ctx_factory, monkeypatch, tmp_path):
     from rushes.stages import moves
+
+    from .test_moves_one_pass import _seek_frame as seek_screen_frame  # that module imports this one
 
     ctx = ctx_factory()
     src = tmp_path / "auto.mkv"
