@@ -109,8 +109,11 @@ Already have finished videos in your style? Measure them:
 rushes profile suggest my-video-1.mp4 my-video-2.mp4 my-video-3.mp4 --style
 ```
 
-It finds the shot changes with FFmpeg's scene detection and proposes `cuts_per_min`, `mean_piece_s` and `runtime_s`:
-with several videos, the median of each and half the spread as the tolerance. It prints a `[style.targets]` block to
+It finds the shot changes with FFmpeg's scene detection and proposes `cuts_per_min`, `mean_piece_s` and `runtime_s`.
+At each shot change it also compares the frames either side (feature matching in OpenCV): two shots of the same scene
+at a different size are a punch-in or a punch-out, which gives `zooms_per_min` (a slow push-in within one shot has no
+shot change, so it is not counted). With several videos, each target is the median and half the spread is the
+tolerance. It prints a `[style.targets]` block to
 paste into your profile and writes nothing. Use only videos you made or have the rights to: it reads the local files
 you name, never downloads anything, and keeps only the numbers, never a frame or the audio.
 

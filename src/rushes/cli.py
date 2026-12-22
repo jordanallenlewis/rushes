@@ -2119,7 +2119,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--style",
         action="store_true",
-        help="suggest: measure your own finished videos (shot rhythm) and propose style.targets; local files only",
+        help="suggest: measure your own finished videos (shot rhythm, zooms) and propose style.targets; local files only",
     )
     p.add_argument("--profile-path", action="append", default=[])
     p.add_argument("--hardware")
