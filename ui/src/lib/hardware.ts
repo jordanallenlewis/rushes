@@ -1,5 +1,6 @@
 // The Hardware screen as rows: every device (the GPU Rushes uses, a worker, the CPU, a GPU it cannot use) becomes the
-// same shape, with its meters and one state. Pure, so each state is unit tested.
+// same shape, with its meters, one state and what it does (the server's words, as `rushes doctor` says them). Pure, so
+// each state is unit tested.
 import type { DeviceJob, DeviceLive, Hardware, HardwareChoice, HardwareLive } from './types';
 
 export type Tone = 'ready' | 'busy' | 'muted' | 'danger';
@@ -18,6 +19,9 @@ export interface DeviceRow {
   toggles: 'gpu' | 'worker' | null;
   on: boolean;
   state: { text: string; tone: Tone };
+  /** What it does for Rushes ("Exports video"), and why it does no more with the next step; '' when nothing to say. */
+  does: string;
+  about: string;
   /** Another program on the device: "example-game uses 4.2 GB". */
   warning: string | null;
   memory: Meter | null;
@@ -76,7 +80,8 @@ export function deviceRows(hw: Hardware, live: HardwareLive | null, choice: Hard
     const l = of(id);
     const state: DeviceRow['state'] = hw.gpu.missing !== null ? { text: 'Not found', tone: 'danger' } : !choice.gpu ? { text: 'Off', tone: 'muted' } : (busy(l) ?? { text: 'Ready', tone: 'ready' });
     rows.push({
-      id, name: used?.name ?? 'The GPU you chose', kind: 'Local GPU', toggles: 'gpu', on: choice.gpu, state,
+      id, name: used?.name ?? 'The GPU you chose', kind: used?.builtin ? used.kind : 'Local GPU', toggles: 'gpu', on: choice.gpu, state,
+      does: choice.gpu && used ? used.does_text : '', about: '',
       warning: hw.gpu.missing === null ? otherApps(hw) : null, ...meters(l), size: used?.memory_gb ? `${used.memory_gb} GB` : '',
     });
   }
@@ -88,13 +93,20 @@ export function deviceRows(hw: Hardware, live: HardwareLive | null, choice: Hard
       : !choice.worker ? { text: 'Off', tone: 'muted' }
       : (busy(l) ?? (hw.worker.state === 'busy' && !l ? { text: 'Busy', tone: 'busy' } : { text: 'Ready', tone: 'ready' }));
     rows.push({
-      id: 'worker', name: hw.worker.name || 'Worker', kind: 'Remote worker', toggles: 'worker', on: choice.worker, state, warning: null,
+      id: 'worker', name: hw.worker.name || 'Worker', kind: 'Remote worker', toggles: 'worker', on: choice.worker, state, warning: null, does: '', about: '',
       ...meters(l), size: hw.worker.memory_gb ? `${hw.worker.memory_gb} GB` : '',
     });
   }
-  rows.push({ id: 'cpu', name: 'Processor', kind: 'CPU', toggles: null, on: true, state: { text: 'Always used', tone: 'muted' }, warning: null, ...meters(of('cpu')), size: `${hw.cpu.cores} cores` });
+  rows.push({
+    id: 'cpu', name: hw.cpu.name || 'Processor', kind: 'CPU', toggles: null, on: true, state: { text: hw.cpu.does_text, tone: 'muted' },
+    does: '', about: '', warning: null, ...meters(of('cpu')), size: `${hw.cpu.cores} cores`,
+  });
+  // a GPU Rushes runs no models on still says what it does: "Exports video", or "Not used" and why
   for (const g of hw.gpus.filter((x) => !x.usable)) {
-    rows.push({ id: g.id, name: g.name, kind: 'GPU', toggles: null, on: false, state: { text: 'Not used for models', tone: 'muted' }, warning: null, ...meters(of(g.id)), size: g.memory_gb ? `${g.memory_gb} GB` : '' });
+    rows.push({
+      id: g.id, name: g.name, kind: g.kind, toggles: null, on: false, state: { text: g.does_text, tone: g.does === 'none' ? 'muted' : 'ready' },
+      does: g.does_text, about: g.why, warning: null, ...meters(of(g.id)), size: g.memory_gb ? `${g.memory_gb} GB` : '',
+    });
   }
   return rows;
 }

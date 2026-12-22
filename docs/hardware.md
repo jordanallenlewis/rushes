@@ -12,6 +12,14 @@ rushes run ./take --hardware nvidia      # overlay a hardware preset
 rushes run ./take --set hardware.accel=\"cpu\"
 ```
 
+What each device does is said the same way on the studio's Hardware page, in `rushes setup`, in `rushes doctor`
+("devices (what each does)", `data.devices` in `--json`) and after a run: a GPU "Runs models and exports video",
+"Runs models", "Exports video" (its video encoder works but no model runtime for it is installed), or is "Not used",
+with the reason and the next step. Graphics built into the processor are labelled "Built-in graphics", with the
+driver's full name where Vulkan or ROCm gives one. After a run, `rushes run` lists per device the steps that ran there
+and for how long (`data.devices` in `--json`), and gives one hint when a step that can use a GPU ran a minute or more
+on the processor while the chosen GPU was free.
+
 ## Settings
 
 | Key | Values |

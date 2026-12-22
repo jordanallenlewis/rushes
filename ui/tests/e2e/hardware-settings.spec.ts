@@ -42,7 +42,9 @@ test.describe('hardware', () => {
     await expect(device(page, 'nvidia-0')).toContainText('Local GPU');
     await expect(device(page, 'worker')).toContainText('Remote worker');
     await expect(device(page, 'cpu')).toContainText('CPU');
-    await expect(state(page, 'intel-0')).toHaveText('Not used for models');
+    await expect(state(page, 'intel-0')).toHaveText('Not used');
+    await expect(device(page, 'intel-0')).toContainText('Built-in graphics');
+    await expect(device(page, 'cpu')).toContainText('Example CPU 16');
 
     const memory = device(page, 'nvidia-0').getByRole('meter', { name: 'Memory of Example GPU 16' });
     expect((await memory.boundingBox())!.height).toBe(2);

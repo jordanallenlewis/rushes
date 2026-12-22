@@ -5,7 +5,7 @@ import type { Hardware, HardwareWorker, SetupCheck } from '../../src/lib/types';
 
 const worker = (o: Partial<HardwareWorker> = {}): HardwareWorker => ({ address: 'http://gpu-box.example:8477', name: 'W', memory_gb: 24, state: 'ok', why: '', chosen: true, ...o });
 const hardware = (o: Partial<Hardware> = {}): Hardware => ({
-  gpus: [], gpu: { available: true, chosen: true, missing: null }, cpu: { cores: 8 }, worker: null,
+  gpus: [], gpu: { available: true, chosen: true, missing: null }, cpu: { cores: 8, name: null, does_text: 'Always used' }, worker: null,
   reserve: 'run', reserved: { studio: false, run: null }, programs: { known: true, big: [] }, ...o,
 });
 const check = (estimate: SetupCheck['estimate']): SetupCheck => ({ rows: [], estimate, ok: true });

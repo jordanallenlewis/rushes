@@ -9,6 +9,7 @@ A GPU is named by its model backend (``cuda``, ``rocm`` ...), the value ``hardwa
 
 from __future__ import annotations
 
+import calendar
 import json
 import os
 import platform
@@ -64,36 +65,255 @@ def named_gpu(accel: str | None) -> str | None:
     return b if b in hardware.MODEL_BACKENDS and b not in NOT_GPU else None
 
 
-def _gpu_rows(caps: dict, usable: str | None) -> list[dict[str, Any]]:
-    """Every GPU found, the one Rushes uses first. Rushes runs models on one GPU at a time."""
+BUILTIN = "Built-in graphics"
+DOES = {
+    "models_and_export": "Runs models and exports video",
+    "models": "Runs models",
+    "export": "Exports video",
+    "none": "Not used",
+}
+CPU_DOES = "Always used"
+ENCODER_VENDOR = {"cuda": "nvidia", "qsv": "intel", "amf": "amd", "videotoolbox": "apple"}  # vaapi: the render node's
+PLACEHOLDERS = ("AMD GPU", "Intel GPU", "NVIDIA GPU (driver tools not found)")  # `hardware.detect` without a name
+# AMD graphics built into a Ryzen: "AMD Radeon(TM) Graphics", "AMD Radeon 780M", "Radeon Vega 8 Graphics"
+_AMD_BUILTIN = re.compile(r"Radeon(?:\(TM\)|™)?\s+(?:Vega\s+\d+\s+|\d{3}M\s+)?Graphics|Radeon\s+\d{3}M\b", re.I)
+
+
+def _vulkan_for(caps: dict, kind: str, name: str, i: int, count: int) -> dict | None:
+    """What Vulkan says about the ``i``-th of ``count`` GPUs of vendor ``kind``: by name, else by place."""
+    vks = [d for d in caps.get("vulkan_devices") or [] if d.get("vendor") == kind]
+    same = [d for d in vks if name.lower() in d["name"].lower() or d["name"].lower() in name.lower()]
+    return same[0] if same and name not in PLACEHOLDERS else (vks[i] if len(vks) == count else None)
+
+
+def _builtin(kind: str, name: str, vk: dict | None, cpu: str) -> bool:
+    """Graphics built into the processor (sharing its memory), not a card of its own."""
+    if kind == "apple":
+        return True
+    if vk is not None:
+        return vk["type"] == "integrated"
+    if kind == "intel":  # Intel's own cards are all called Arc (or Data Center GPU)
+        return not re.search(r"\bArc\b|Data Center", name)
+    if kind == "amd":
+        return bool(_AMD_BUILTIN.search(name)) or (name == "AMD GPU" and "radeon" in cpu.lower())
+    return False
+
+
+def export_vendor(accel: str, caps: dict) -> str | None:
+    """The `detect` gpus key of the GPU an encoder ``accel`` runs on; None for the processor (or no such GPU)."""
+    if accel != "vaapi":
+        return ENCODER_VENDOR.get(accel)
+    kinds = list(caps.get("gpus") or {})  # the render node's vendor; else the one GPU there is, unless NVIDIA's
+    return caps.get("vaapi_vendor") or (kinds[0] if len(kinds) == 1 and kinds[0] != "nvidia" else None)
+
+
+def _no_runtime(kind: str, os_name: str) -> str:
+    """Why models do not run on a GPU of vendor ``kind`` that has no runtime here, with the next step."""
+    install = {"nvidia": "rushes[cuda]", "apple": "rushes[apple]"}.get(kind)
+    if kind in ("amd", "intel") and os_name == "Windows":
+        install = "rushes[directml]"
+    elif kind == "amd" and os_name == "Linux":
+        install = "rushes[rocm]"
+    if install:
+        return f'No model runtime for it is installed, so models run on the processor. To use it: pip install "{install}".'
+    vendor = {"amd": "AMD", "intel": "Intel"}.get(kind, "these")
+    return f"Rushes has no model runtime for {vendor} graphics on {os_name or 'this system'}, so models run on the processor."
+
+
+def _gpu_rows(caps: dict, usable: str | None, *, models: bool = True, export: str | None = None) -> list[dict[str, Any]]:
+    """Every GPU found, the one Rushes uses first, each with what it does (#778): ``does`` (a `DOES` key) and
+    ``does_text``, and ``why`` it does not run models (the reason and the next step). Rushes runs models on one GPU at a
+    time (``usable``) unless ``models`` is off (``hardware.accel = cpu``); ``export`` is the vendor whose first GPU the
+    video encoder uses (None: the processor)."""
     rows = []
     vendor = VENDOR.get(usable or "")
     index = hardware.ort_device(usable) if usable else "0"
+    cpu = str(caps.get("cpu_name") or "")
     for kind, info in (caps.get("gpus") or {}).items():
-        for i, text in enumerate(info.get("devices") or []):
+        found = info.get("devices") or []
+        for i, text in enumerate(found):
             name, *rest = [x.strip() for x in str(text).split(",")]
             mem = re.match(r"(\d+)\s*MiB", rest[-1]) if rest else None
+            vk = _vulkan_for(caps, kind, name, i, len(found))
+            builtin = _builtin(kind, name, vk, cpu)
+            if vk is not None and (name in PLACEHOLDERS or builtin):
+                name = vk["name"]
+            elif kind == "apple" and cpu.startswith("Apple"):
+                name = cpu  # the chip: its graphics have no other name
+            if name in PLACEHOLDERS and builtin:
+                name = BUILTIN
             mine = usable is not None and (kind == vendor or vendor is None)
             used = mine and str(i) == (index if index.isdigit() else "0") and not any(r["usable"] for r in rows)
-            if used:
-                why = ""
-            elif mine:
-                why = "Rushes runs models on one GPU at a time and uses the other one."
-            else:
-                why = "Found, but no model runtime for it is installed. Video export can still use it."
             rows.append(
                 {
                     "id": f"{kind}-{i}",
                     "name": name,
+                    "kind": BUILTIN if builtin else "GPU",
+                    "builtin": builtin,
                     "memory_gb": round(int(mem[1]) / 1024) if mem else None,
                     "backend": usable if used else None,
                     "usable": used,
-                    "why": why,
+                    "mine": mine,
+                    "exports": kind == export and i == 0,
                 }
             )
     if usable is not None and not any(r["usable"] for r in rows):  # a runtime sees a GPU that detection has no name for
-        rows.append({"id": usable, "name": "GPU", "memory_gb": None, "backend": usable, "usable": True, "why": ""})
-    return sorted(rows, key=lambda r: not r["usable"])
+        rows.append(
+            {"id": usable, "name": "GPU", "kind": "GPU", "builtin": False, "memory_gb": None, "backend": usable}
+            | {"usable": True, "mine": True, "exports": False}
+        )
+    rows.sort(key=lambda r: not r["usable"])
+    by_models = next((r["name"] for r in rows if r["usable"]), "")
+    by_export = next((r["name"] for r in rows if r["exports"]), "the processor")
+    for r in rows:
+        runs = r["usable"] and models
+        r["does"] = "models_and_export" if runs and r["exports"] else "models" if runs else "export" if r["exports"] else "none"
+        r["does_text"] = DOES[r["does"]]
+        del r["exports"]
+        mine = r.pop("mine")
+        if runs:
+            why = ""
+        elif r["usable"] or (mine and not models):
+            why = "Turned off: models run on the processor."
+        elif models and by_models:
+            why = f"Rushes runs models on one GPU at a time and uses {by_models}."
+        else:
+            why = _no_runtime(r["id"].split("-")[0], str(caps.get("os") or ""))
+        if r["does"] == "none":
+            why += f" Video export runs on {by_export}."
+        r["why"] = why.strip()
+    return rows
+
+
+def describe(caps: dict, *, accel: str, encode: str, usable: str | None) -> dict[str, Any]:
+    """What each device does with these ``hardware.accel`` and ``hardware.encode`` values: the GPUs (`_gpu_rows`) and
+    the processor. The Hardware page, `rushes setup`, `rushes doctor` and the run summary all say this."""
+    enc_accel, _ = hardware.delivery_encoder(encode or "auto", accel or "auto", "h264", caps)
+    gpus = _gpu_rows(caps, usable, models=accel != "cpu", export=export_vendor(enc_accel, caps))
+    cpu = {"cores": caps.get("cpu_count"), "name": caps.get("cpu_name") or None, "does_text": CPU_DOES}
+    return {"gpus": gpus, "cpu": cpu}
+
+
+def cpu_label(cpu: dict) -> str:
+    return f"CPU: {cpu.get('name') or 'Processor'}"
+
+
+def gpu_label(g: dict) -> str:
+    return f"{g['kind']}: {g['name']}"
+
+
+def lines(desc: dict) -> list[str]:
+    """What each device does, one line each: the words of the Hardware page."""
+    cpu = desc["cpu"]
+    out = [f"{cpu_label(cpu)}, {cpu['cores']} cores: {cpu['does_text']}"]
+    for g in desc["gpus"]:
+        size = f", {g['memory_gb']} GB" if g.get("memory_gb") else ""
+        out.append(f"{gpu_label(g)}{size}: {g['does_text']}" + (f". {g['why']}" if g.get("why") else ""))
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ after a run
+LONG_ON_CPU_S = 60.0  # a step that may use a GPU and took longer than this on the processor gets the hint
+EXPORT_STEPS = ("render", "shorts")  # their device is the video encoder's, whatever their lane
+
+
+def _read(path: Any) -> Any:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _encoder_accel(doc: Any) -> str | None:
+    items = doc if isinstance(doc, list) else [doc] if isinstance(doc, dict) else []
+    found = [str((x.get("encoder") or {}).get("accel")) for x in items if isinstance(x, dict) and x.get("encoder")]
+    return next((a for a in found if a != "cpu"), found[0] if found else None)
+
+
+def _encoder_device(accel: str, gpus: list[dict]) -> str | None:
+    """The device label of the GPU an encoder ``accel`` ran on; None for the processor."""
+    if accel == "cpu":
+        return None
+    vendor = ENCODER_VENDOR.get(accel)
+    mine = [g for g in gpus if g["id"].split("-")[0] == vendor] if vendor else []
+    if accel == "vaapi":  # the render node's GPU: the one that exports, else the one GPU that is not NVIDIA's
+        mine = [g for g in gpus if g["does"] in ("export", "models_and_export")] or [
+            g for g in gpus if not g["id"].startswith("nvidia")
+        ]
+    return gpu_label(mine[0]) if mine else f"GPU: {accel}"
+
+
+def jobtime(seconds: float) -> str:
+    """A step's time as the Hardware page writes a job's: "41 s", "1 min 36 s", "1 h 04 min"."""
+    s = max(0, round(seconds))
+    if s < 60:
+        return f"{s} s"
+    if s < 3600:
+        return f"{s // 60} min {s % 60:02d} s"
+    return f"{s // 3600} h {(s % 3600) // 60:02d} min"
+
+
+def ran(outdir: Any, desc: dict) -> dict[str, Any]:
+    """Per device, the steps that ran there in the last run of ``outdir`` and for how long (cached steps left out), and
+    one ``hint`` when a step that can use a GPU ran long on the processor while the chosen GPU was free."""
+    from pathlib import Path  # noqa: PLC0415
+
+    out = Path(outdir)
+    sched = ((_read(out / "work" / "schedule.json") or {}).get("stages")) or {}
+    state = ((_read(out / "state.json") or {}).get("stages")) or {}
+    cpu = cpu_label(desc["cpu"])
+    models = next((g for g in desc["gpus"] if g["does"] in ("models", "models_and_export")), None)
+    steps: list[dict[str, Any]] = []
+    for name, s in sched.items():
+        rec = state.get(name) or {}
+        if s.get("state") != "done" or s.get("start") is None or rec.get("status") != "done":
+            continue
+        try:
+            at = calendar.timegm(time.strptime(str(rec.get("at")), "%Y-%m-%dT%H:%M:%SZ"))
+        except ValueError:
+            continue
+        if at < float(s["start"]) - 1:  # its record is older than this run: it was cached
+            continue
+        lane = str(s.get("lane") or "cpu")
+        device = cpu
+        if lane.startswith("gpu:"):
+            device = gpu_label(models) if models else f"GPU: {lane[4:]}"
+        elif lane.startswith("remote:"):
+            device = f"Worker: {lane[7:]}"
+        if name in EXPORT_STEPS:
+            acc = _encoder_accel(_read(out / "out" / ("master.json" if name == "render" else "shorts.json"))) or "cpu"
+            device = _encoder_device(acc, desc["gpus"]) or cpu
+        secs = float(rec.get("secs") or (float(s.get("end") or s["start"]) - float(s["start"])))
+        steps.append({"step": name, "seconds": round(secs, 1), "device": device, "lane": lane, "start": float(s["start"])})
+        steps[-1]["end"] = float(s.get("end") or steps[-1]["start"] + secs)
+    devices_: dict[str, list[dict]] = {}
+    for s in steps:
+        devices_.setdefault(s["device"], []).append({"step": s["step"], "seconds": s["seconds"]})
+    rows = [{"device": d, "steps": st, "seconds": round(sum(x["seconds"] for x in st), 1)} for d, st in devices_.items()]
+    hint = None
+    if models is not None:
+        on_gpu = [s for s in steps if s["lane"].startswith("gpu:")]
+        long_ = [
+            s
+            for s in steps
+            if s["lane"] == "cpu"
+            and s["step"] in hardware.WHERE_STAGES
+            and s["seconds"] >= LONG_ON_CPU_S
+            and not any(g["start"] < s["end"] and s["start"] < g["end"] for g in on_gpu)
+        ]
+        if long_:
+            s = max(long_, key=lambda x: x["seconds"])
+            hint = (
+                f"{s['step']} ran {jobtime(s['seconds'])} on the processor while {models['name']} was free. "
+                f'`rushes doctor` says why it did not use the GPU; hardware.where.{s["step"]} = "gpu" asks for it.'
+            )
+    return {"devices": rows, "hint": hint}
+
+
+def ran_lines(r: dict) -> list[str]:
+    """`ran` as text: one line per device, then the hint."""
+    out = [f"{d['device']}: " + ", ".join(f"{s['step']} {jobtime(s['seconds'])}" for s in d["steps"]) for d in r["devices"]]
+    return out + ([f"hint: {r['hint']}"] if r.get("hint") else [])
 
 
 def _programs(usable: str | None) -> dict[str, Any]:
@@ -129,20 +349,21 @@ def report() -> dict[str, Any]:
     """What the hardware step shows: the devices, what is chosen, who holds the GPU and what else is using it."""
     chosen = settings.read()
     accel, remote = chosen.get("hardware.accel", "auto"), chosen.get("hardware.remote", "auto")
-    caps = hardware.detect(probe_encoders=False, accel=str(accel))
+    caps = hardware.detect(probe_encoders=True, accel=str(accel))  # which encoder works says what exports (cached)
     usable = usable_gpu()
     named = named_gpu(accel)
     gone = named is not None and not gpu_ready(named)
     studio = lease.studio_held() or lease.reserved_by_studio()
     run = lease.busy(lease.LEASE) and not lease.reserved_by_studio()
+    desc = describe(caps, accel=str(accel), encode=str(chosen.get("hardware.encode") or "auto"), usable=usable)
     return {
-        "gpus": _gpu_rows(caps, usable),
+        "gpus": desc["gpus"],
         "gpu": {
             "available": usable is not None,
             "chosen": accel != "cpu",
             "missing": f"The GPU you chose ({named}) is not found on this computer now." if gone else None,
         },
-        "cpu": {"cores": caps.get("cpu_count")},
+        "cpu": desc["cpu"],
         "worker": _worker_row(remote),
         "reserve": chosen.get("hardware.reserve", "run"),
         "reserved": {"studio": studio, "run": lease.holder(lease.LEASE) if run else None},
