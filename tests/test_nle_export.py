@@ -305,3 +305,125 @@ def test_cli_export_offers_final_cut(ctx_factory, capsys):
     from rushes import privacy
 
     assert "timeline-fcp.zip" in privacy.EXPORTS  # a restricted project removes it with the others
+
+
+@pytest.mark.parametrize("fps", [29.97, 30.0])
+@pytest.mark.parametrize("fmt", list(nle.FORMATS))
+def test_finished_master_round_trip(ctx_factory, tmp_path, fps, fmt):
+    from fractions import Fraction
+
+    rate = Fraction(30000, 1001) if fps == 29.97 else Fraction(30)
+    outro = tmp_path / "end.mov"
+    outro.touch()
+    ctx = _run(ctx_factory, **{"render.outro": str(outro)})
+    edl = json.loads(ctx.w("edl.json").read_text())
+    edl.update(out_fps=fps, runtime=float(1200 / rate))
+    write_artifact(ctx.w("edl.json"), "edl", edl)
+    master = ctx.o("master.mp4")
+    master.touch()
+    frames = 17 + 1200 + 9 + 51
+    write_artifact(
+        ctx.o("master.json"),
+        "master",
+        {
+            "file": str(master),
+            "runtime": float(frames / rate),
+            "frames": frames,
+            "intro_frames": 17,
+            "tail_pad_frames": 9,
+        },
+    )
+    audio = json.loads(ctx.w("audio.json").read_text())
+    music = audio["sound"]["levels"]["music"]
+    music["runs"] = [{"track": "calm-pad", "t0": a, "t1": b} for a, b in [(0, 4), (3, 7)]]
+    music["fades"] = [{"kind": "crossfade", "t0": 3, "t1": 4}]
+    write_artifact(ctx.w("audio.json"), "audio", audio)
+    info = nle.export_zip(ctx, fmt, tmp_path / "edit.zip")
+    with zipfile.ZipFile(info["file"]) as z:
+        data = z.read(info["timeline"])
+        assert b"media/master.mp4" in data and b"media/end.mov" in data
+        assert str(tmp_path).encode() not in data
+    expected = _spans(nle.build(ctx))
+    if fmt in ("resolve", "kdenlive"):
+        expected["V5 baked moves"] = [(317, 60)]
+    assert expected["V1 cut"] == [(0, 17), (17, 600), (617, 600), (1217, 9), (1226, 51)]
+    assert expected["A1 voice"] == [(17, 1200), (1226, 51)]
+    assert expected["A2 music"] == [(17, 120)]
+    assert expected["A2 music 2"] == [(107, 120)]
+    assert info["frames"] == frames
+    if fmt == "fcp":
+        root = ET.fromstring(data)
+        assert Fraction(root.find("resources/format").get("frameDuration")[:-1]) == 1 / rate
+        got = _fcpxml_spans(root, rate)
+    elif fmt == "premiere":
+        seq = ET.fromstring(data).find("sequence")
+        assert seq.findtext("rate/ntsc") == ("TRUE" if fps == 29.97 else "FALSE")
+        expected.pop("Captions")
+        got = {
+            t.findtext("name"): [
+                (int(c.findtext("start")), int(c.findtext("end")) - int(c.findtext("start"))) for c in t.findall("clipitem")
+            ]
+            for t in seq.findall("media/*/track")
+        }
+    else:
+        doc = json.loads(data)
+        assert doc["metadata"]["rushes"]["fps"] == float(rate)
+        got = _otio_spans(doc)
+    assert got == expected
+
+
+def test_missing_media_stays_relative(ctx_factory, tmp_path):
+    ctx = _run(ctx_factory)
+    src = ctx.take / "take.mp4"
+    src.unlink()
+    for fmt in nle.FORMATS:
+        info = nle.export_zip(ctx, fmt, tmp_path / "edit.zip")
+        assert str(src) in info["missing"]
+        with zipfile.ZipFile(info["file"]) as z:
+            assert str(tmp_path).encode() not in z.read(info["timeline"])
+    assert str(tmp_path) not in nle.write_layered(ctx).read_text()
+
+
+def test_otio_move_fallback_is_a_disabled_master_slice(ctx_factory, tmp_path):
+    ctx = _run(ctx_factory)
+    master = ctx.o("master.mp4")
+    master.touch()
+    write_artifact(ctx.o("master.json"), "master", {"file": str(master), "runtime": 40.5, "intro_frames": 15, "frames": 1215})
+    info = nle.export_zip(ctx, "resolve", tmp_path / "edit.zip")
+    with zipfile.ZipFile(info["file"]) as z:
+        doc = json.loads(z.read("timeline.otio"))
+    assert _otio_spans(doc)["V5 baked moves"] == [(315, 60)]
+    track = next(t for t in doc["tracks"]["children"] if t["name"] == "V5 baked moves")
+    clip = track["children"][-1]
+    assert not track["enabled"]
+    assert clip["source_range"]["start_time"]["value"] == 315
+    assert clip["media_references"]["DEFAULT_MEDIA"]["target_url"] == "media/master.mp4"
+
+
+def test_layered_preserves_default_cut_bytes(tmp_path):
+    from rushes.stages.cut import build_edl
+
+    from .test_edges import TAKE, VOICE, _cut_ctx
+
+    ctx = _cut_ctx(tmp_path, TAKE, VOICE, 9.02)
+    build_edl(ctx)
+    cut = ctx.o("timeline.otio") if ctx.o("timeline.otio").exists() else ctx.o("timeline.edl")
+    original = cut.read_bytes()
+    assert original and nle.write_layered(ctx) is None
+    ctx.profile.values["render.export_timeline"] = "layered"
+    build_edl(ctx)
+    assert nle.write_layered(ctx).is_file()
+    assert cut.read_bytes() == original
+
+
+def test_media_on_another_drive_has_no_relative_path(tmp_path, monkeypatch):
+    from rushes import nle
+
+    media = tmp_path / "raw" / "take.mp4"
+    assert nle._relative(str(media), tmp_path / "out") == "../raw/take.mp4"
+
+    def other_drive(*_):
+        raise ValueError("path is on mount 'D:', start on mount 'C:'")
+
+    monkeypatch.setattr(nle.os.path, "relpath", other_drive)
+    assert nle._relative(str(media), tmp_path / "out") is None

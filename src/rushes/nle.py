@@ -22,6 +22,8 @@ one of them with every media file under ``media/`` (relative paths) and the capt
 sidecar. What each format keeps is listed in docs/how-to/nle-export.md.
 
 Invariants:
+- Delivery holds, bumpers and overlapping beds retain master frames across formats. Test: tests/test_nle_export.py::test_finished_master_round_trip
+- Offline media keep relative relink targets. Test: tests/test_nle_export.py::test_missing_media_stays_relative
 - Every clip sits at the frame the plan gives it (master time), and a re-read gives the plan's clip counts back. Test: tests/test_nle_export.py::test_otio_round_trip_matches_the_plan
 - In FCPXML every connected clip sits at its plan frame through its parent's local time, on a frame boundary. Test: tests/test_nle_export.py::test_fcp_zip_fcpxml_round_trip_with_relative_media
 - A restricted project (a scan drop, a redaction) is never exported: the files point at the original media. Test: tests/test_nle_export.py::test_a_restricted_project_is_not_exported
@@ -30,6 +32,7 @@ Invariants:
 from __future__ import annotations
 
 import json
+import os
 import zipfile
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -77,6 +80,7 @@ class Track:
     name: str
     kind: str  # video, audio, caption
     clips: list[Clip] = field(default_factory=list)
+    enabled: bool = True
 
 
 @dataclass
@@ -268,28 +272,57 @@ def _sfx(ctx: Ctx, fps: float, off: int, assets: dict) -> list[Clip]:
     return out
 
 
-def build(ctx: Ctx) -> Layered:
+def build(ctx: Ctx, *, bake_moves: bool = False) -> Layered:
     """The run's decisions as tracks, every clip at its master-time frame."""
     edl, ing = _read(ctx, "edl.json"), _read(ctx, "ingest.json")
     master = read_artifact(ctx.o("master.json"), "master") if ctx.o("master.json").exists() else None
-    fps = output_fps(edl, ing)
+    fps = float(fps_rational(output_fps(edl, ing)))
     off = round(master_offset_s(edl, master) * fps)
     W = int((master or {}).get("width") or ctx.p("render.width") or 1920)
     H = int((master or {}).get("height") or ctx.p("render.height") or 1080)
     cut = _cut(ctx, edl, ing, fps, off)
+    runtime = round(float(edl["runtime"]) * fps)
+    if master and master.get("frames"):
+        # The renderer holds a composited picture. Reuse exactly those frames, without its mixed audio.
+        picture = str(ctx.o("master.mp4"))
+        if off and not any(c.start == 0 for c in cut):
+            cut.insert(0, Clip("Lead hold", picture, 0, off, 0, {"hold": "lead"}))
+        at = off + runtime
+        tail = int(master.get("tail_pad_frames", 0))
+        if tail:
+            cut.append(Clip("Tail hold", picture, at, tail, at, {"hold": "tail"}))
+            at += tail
+        outro = ctx.p("render.outro")
+        if outro and master["frames"] > at:
+            path = Path(outro).expanduser()
+            cut.append(Clip(path.name, str(path), at, master["frames"] - at, 0, {"outro": True}))
     notes = []
     if n := _moves(ctx, cut, off):
         notes.append(f"{n} camera move(s) as scale/centre keyframes on V1")
     tracks = [Track("V1 cut", "video", cut), *_overlays(ctx, fps, off)]
+    if bake_moves and master and n and ctx.o("master.mp4").is_file():
+        # OTIO has no standard transform keys. These master slices include all layers, so start disabled.
+        baked = []
+        for move in _read(ctx, "moves.json")["moves"]:
+            start = off + int(move["f0"])
+            frames = int(move["f1"]) - int(move["f0"])
+            baked.append(Clip(move["kind"], str(ctx.o("master.mp4")), start, frames, start, {"id": move["id"]}))
+        for lane in _lanes(baked, 5, "baked moves"):
+            lane.enabled = False
+            tracks.append(lane)
     cap, srt = _captions(ctx, fps)
     if cap is not None:
         tracks.append(cap)
     voice = ctx.w("voice_bus.wav")
-    if voice.exists():
-        n = round(float(edl.get("runtime") or 0) * fps)
-        tracks.append(Track("A1 voice", "audio", [Clip(voice.name, str(voice), off, n, 0, {"bus": "voice"})]))
-    else:
-        tracks.append(Track("A1 voice", "audio", [Clip(c.name, c.media, c.start, c.frames, c.src_in, dict(c.meta)) for c in cut]))
+    bus = voice.exists()
+    dialogue = [
+        Clip(c.name, c.media, c.start, c.frames, c.src_in, dict(c.meta))
+        for c in cut
+        if "hold" not in c.meta and (not bus or c.meta.get("intro") == "start" or c.meta.get("outro"))
+    ]
+    if bus:
+        dialogue.append(Clip(voice.name, str(voice), off, runtime, 0, {"bus": "voice"}))
+    tracks.append(Track("A1 voice", "audio", sorted(dialogue, key=lambda c: c.start)))
     assets = {}
     if _read(ctx, "audio.json") or _read(ctx, "sfx.json"):
         from .audio import soundrun  # noqa: PLC0415
@@ -297,7 +330,7 @@ def build(ctx: Ctx) -> Layered:
         assets = {a.id: a for a in soundrun.catalogue(ctx)}
     music = _music(ctx, edl, fps, off, assets)
     if music:
-        tracks.append(Track("A2 music", "audio", music))
+        tracks += _lanes(music, 2, "music", "audio")
     sfx = _sfx(ctx, fps, off, assets)
     if sfx:
         tracks += _lanes(sfx, 3, "SFX", "audio")
@@ -381,6 +414,7 @@ def otio_json(tl: Layered, urls: dict[str, str] | None = None) -> str:
             at = c.end
         tr = _item("Track.1", t.name, None, {"rushes": {"family": t.kind}})
         tr["children"], tr["kind"] = items, kinds[t.kind]
+        tr["enabled"] = t.enabled
         tracks.append(tr)
     stack = _item("Stack.1", "tracks", None, {})
     stack["children"] = tracks
@@ -680,6 +714,14 @@ def restricted(ctx: Ctx) -> str | None:
     return privacy.restricted(ctx)
 
 
+def _relative(media: str, base: Path) -> str | None:
+    """``media`` relative to ``base``; None on another Windows drive, which has no relative path (kept absolute)."""
+    try:
+        return Path(os.path.relpath(media, base)).as_posix()
+    except ValueError:
+        return None
+
+
 def write_layered(ctx: Ctx) -> Path | None:
     """``out/timeline-layered.otio`` with the media where they are, when ``render.export_timeline = "layered"`` (the
     render calls this once the master is made); None, and an earlier file removed, otherwise or when restricted."""
@@ -687,7 +729,8 @@ def write_layered(ctx: Ctx) -> Path | None:
     if ctx.p("render.export_timeline", True) != "layered" or restricted(ctx):
         dst.unlink(missing_ok=True)
         return None
-    dst.write_text(otio_json(build(ctx)))
+    tl = build(ctx, bake_moves=True)
+    dst.write_text(otio_json(tl, {m: r for m in tl.media() if (r := _relative(m, dst.parent))}))
     return dst
 
 
@@ -699,19 +742,18 @@ def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
         from . import privacy  # noqa: PLC0415
 
         raise RushesError("usage", f"no editable-timeline export: the project is restricted ({why})", fix=privacy.EXPORT_FIX)
-    tl = build(ctx)
+    tl = build(ctx, bake_moves=kind == "otio")
     urls, names, missing = {}, set(), []
     for m in tl.media():
         p = Path(m)
         if not p.is_file():
             missing.append(m)
-            continue
         name = p.name
         i = 1
-        while name in names:
+        while name.casefold() in names:
             i += 1
             name = f"{p.stem}-{i}{p.suffix}"
-        names.add(name)
+        names.add(name.casefold())
         urls[m] = f"media/{name}"
     if kind == "fcpxml":
         lang = str(ctx.p("transcribe.language", "en") or "en").split("-")[0].lower()
@@ -727,7 +769,8 @@ def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
         if tl.captions is not None:
             z.write(tl.captions, "captions.srt")
         for m, rel in urls.items():
-            z.write(m, rel, compress_type=zipfile.ZIP_STORED)
+            if m not in missing:
+                z.write(m, rel, compress_type=zipfile.ZIP_STORED)
     part.replace(dst)
     return {
         "file": str(dst),
@@ -736,7 +779,7 @@ def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
         "tracks": {t.name: len(t.clips) for t in tl.tracks},
         "frames": tl.frames,
         "fps": tl.fps,
-        "media": len(urls),
+        "media": len(urls) - len(missing),
         "missing": missing,
         "captions": tl.captions is not None,
         "notes": tl.notes,
