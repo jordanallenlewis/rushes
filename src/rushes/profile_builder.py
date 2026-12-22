@@ -256,8 +256,27 @@ def _shown(value: Any) -> str:
     return "".join(f"\\u{ord(char):04x}" if ord(char) < 32 or ord(char) == 127 else char for char in str(value))
 
 
-def build_profile(given: dict[str, Any]) -> str:
-    """Build a validated TOML layer, containing only settings that differ from its selected base."""
+def _reviewed(keys: object) -> dict[str, Any]:
+    """Keys set beside the answers (serve's ``set``, the studio's profile editor): only the reviewed keys of
+    ``rushes.setkeys``, each a plain value. The profile validator then checks each against the schema."""
+    from .setkeys import is_safe_set_key  # noqa: PLC0415
+
+    if keys is None:
+        return {}
+    if not isinstance(keys, dict):
+        raise ProfileBuilderError("set must be an object of profile keys")
+    for key, value in keys.items():
+        if not isinstance(key, str) or not is_safe_set_key(key):
+            raise ProfileBuilderError(f"'{key}' is not a key the studio may set")
+        if not isinstance(value, (str, int, float)):  # bool is an int
+            raise ProfileBuilderError(f"{key} must be text, a number, or true or false")
+    return dict(keys)
+
+
+def build_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> str:
+    """Build a validated TOML layer, containing only settings that differ from its selected base. ``keys`` are
+    reviewed keys (``_reviewed``) written after the answers' own, so a key both set wins."""
+    extra = _reviewed(keys)
     answer = _normalise(given)
     try:
         base = profiles.load(
@@ -266,7 +285,7 @@ def build_profile(given: dict[str, Any]) -> str:
         )
     except profiles.ProfileError as e:
         raise ProfileBuilderError(f"Base profile: {e}") from e
-    changed = {key: value for key, value in _overrides(answer).items() if base.values.get(key) != value}
+    changed = {key: value for key, value in {**_overrides(answer), **extra}.items() if base.values.get(key) != value}
     description = answer["description"] or f"Profile for {answer['name']}"
     flat = {**base.values, **changed, "name": answer["name"], "description": description}
     source = {
@@ -289,7 +308,8 @@ def build_profile(given: dict[str, Any]) -> str:
         f"description = {_toml_value(description)}",
         f"extends = {_toml_value(builtin_base)}",
     ]
-    for section in _SECTIONS:
+    others = sorted({key.split(".", 1)[0] for key in changed} - set(_SECTIONS))
+    for section in (*_SECTIONS, *others):
         values = [(key.split(".", 1)[1], value) for key, value in changed.items() if key.startswith(section + ".")]
         if not values:
             continue
@@ -472,9 +492,11 @@ def _publish_no_replace_by_dir_fd(temporary: str, filename: str, slug: str, dire
         raise ProfileExistsError(f"Profile '{slug}' already exists") from e
 
 
-def save_profile(given: dict[str, Any], *, overwrite: bool = False, directory: Path | None = None) -> Path:
-    """Atomically publish a validated draft with mode 0644 in the profiles directory."""
-    text = build_profile(given)
+def save_profile(
+    given: dict[str, Any], *, overwrite: bool = False, directory: Path | None = None, keys: dict[str, Any] | None = None
+) -> Path:
+    """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory."""
+    text = build_profile(given, keys)
     slug = profile_slug(given.get("name"))
     root = (directory or user_profiles_dir()).expanduser()
     root.mkdir(parents=True, exist_ok=True)

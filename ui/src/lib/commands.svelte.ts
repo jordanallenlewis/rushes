@@ -2,6 +2,7 @@
 // the status-bar hints and a native menu bar all read from it. A view registers its commands when it mounts and
 // takes them back when it leaves; nothing binds a key by hand.
 import { isMac } from './platform';
+import { readJsonPref, writeJsonPref } from './prefs';
 
 /** The menus of a native menu bar (macOS); a command without one is reachable from the palette only. */
 export type Menu = 'File' | 'Edit' | 'View' | 'Run' | 'Window' | 'Help';
@@ -74,13 +75,10 @@ export function overlap(a: Where, b: Where): boolean {
 
 export const KEYS_STORE = 'rushes.keys';
 function readBound(): Record<string, string> {
-  try {
-    const v: unknown = JSON.parse(localStorage.getItem(KEYS_STORE) ?? '{}');
-    if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
-    return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string'));
-  } catch {
-    return {}; // storage blocked or not JSON: every command keeps its own keys
-  }
+  // Not saved, blocked or not JSON: every command keeps its own keys.
+  const v = readJsonPref<unknown>(KEYS_STORE, {});
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string'));
 }
 const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock'];
 /** The registry's name for a key press that can be a shortcut; '' for a modifier alone and for Tab and Escape. */
@@ -303,12 +301,8 @@ class Registry {
   }
   private setBound(next: Record<string, string>): void {
     this.bound = next;
-    try {
-      if (Object.keys(next).length) localStorage.setItem(KEYS_STORE, JSON.stringify(next));
-      else localStorage.removeItem(KEYS_STORE);
-    } catch {
-      /* not saved: it still applies to this page */
-    }
+    // Saved even when empty: a reset removed outright would bring back a binding an older launch left in its storage.
+    writeJsonPref(KEYS_STORE, next);
   }
 
   /** Handle a key press: the newest command bound to it that can run now. */

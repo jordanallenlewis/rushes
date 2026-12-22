@@ -11,7 +11,9 @@ _FORBIDDEN_SECTIONS = {"llm", "hardware", "publish", "plugins", "cache", "ingest
 _REVIEWED_EXCEPTIONS = {"ingest.audio_track", "ingest.cam_as_main_when_alone"}
 # the device of one stage (#93): an enum of auto/cpu/gpu/remote; remote never overrides the user's hardware.remote = off
 # (tests/test_where.py::test_a_stage_set_to_the_worker_uses_it_and_never_overrides_remote_off)
-_REVIEWED_EXCEPTIONS |= {f"hardware.where.{s}" for s in ("transcribe", "analyze", "matte", "skin", "bokeh", "thumbnails")}
+_REVIEWED_EXCEPTIONS |= {
+    f"hardware.where.{s}" for s in ("transcribe", "analyze", "matte", "skin", "bokeh", "thumbnails", "render")
+}
 _TEXT_KEYS = {"package.title", "package.tags", "package.hashtags", "retakes.filler_words"}
 # phrases matched against the transcript (like retakes.filler_words), never shown or executed
 _TEXT_KEYS |= {f"layout.{k}" for k in ("opinion", "address", "demo", "cta", "visual")}

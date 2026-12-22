@@ -518,6 +518,16 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 |---|---|---|---|
 | `place` | string | `start`, `after_hook` | Where the intro sting plays: start keeps the existing head placement; after_hook opens on a complete spoken hook, then inserts the sting at a sentence and word boundary (falling back to start for a short edit). |
 
+## [montage]
+
+| Key | Type | Allowed | What it does |
+|---|---|---|---|
+| `source` | string |  | What `rushes montage` builds its wall of outputs from (an opener or closer for render.intro / render.outro): a folder of clips and stills (relative to the take folder), or runs = the outputs of the take's earlier runs (<take>/_rushes/*/out). Only those files are used, each listed with its hash in the clip's manifest. Empty = off. |
+| `max_tiles` | integer | 1..1024 | Most tiles on the wall: the grid multiplies 1, 4, 16, 64, ... (on the beat grid when one is given) up to this. A mark needs a fine enough wall, often 1024: its lit cells must match the mask's area within 2 % and hold 92 % of its ink (gates montage_mark_coverage, montage_mark_shape). |
+| `resolve_to` | string |  | An SVG or PNG mask (a logo: a PNG's alpha, or dark on light) the wall resolves into: the cells it covers keep their tiles, the others fade, and the mark holds still for 1.25 s. Empty or none = the last wall holds. |
+| `tilt` | boolean |  | Tip the last wall back like a floor over 24 frames before it holds or resolves. |
+| `seed` | integer | 0.. | Seed of the tile layout: one seed always gives the same wall. |
+
 ## [render]
 
 | Key | Type | Allowed | What it does |

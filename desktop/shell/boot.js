@@ -7,6 +7,10 @@ const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, arg
 let drawn = '';
 
 function draw(screen) {
+  // The studio's theme, as the app last read it from the studio: System leaves the page to the system's setting.
+  const root = document.documentElement;
+  if (screen.theme === 'dark' || screen.theme === 'light') root.dataset.theme = screen.theme;
+  else delete root.dataset.theme;
   const now = JSON.stringify(screen);
   if (now === drawn) return;
   const before = drawn ? JSON.parse(drawn) : null;

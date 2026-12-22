@@ -768,6 +768,27 @@ def test_a_lighting_step_inside_a_piece_never_shares_one_plate(ctx_factory, tmp_
     assert abs(out[:, 110:].mean() - base[:, 110:].mean()) < 6.0  # the right side is background on every frame
 
 
+@ffmpeg_only
+def test_a_filled_piece_runs_its_frames_on_the_frame_pool(ctx_factory, tmp_path, monkeypatch):
+    """#318: a piece filled per frame (no shared plate) composites on every frame worker, not one frame at a time."""
+    from rushes.stages import bokeh as stage
+
+    pools, real = [], stage.ordered_frame_pool
+
+    def spy(source, fn, **k):  # noqa: ANN001, ANN003, ANN202
+        pools.append(k.get("thread_name_prefix"))
+        return real(source, fn, **k)
+
+    monkeypatch.setattr(stage, "ordered_frame_pool", spy)
+    main = _clip(tmp_path / "take.mkv", 40)
+    stepped = tmp_path / "stepped.mkv"
+    _ff("-i", main, "-vf", "lutyuv=y=val+50:enable='gte(n,24)'", "-c:v", "ffv1", stepped)
+    ctx, _ = _ctx(ctx_factory, main, 1.3, [(0.1, 1.2)], skin=lambda k: stepped)
+    assert run_stage(ctx, load_stages()["bokeh"])
+    assert read_artifact(ctx.w("bokeh.json"), "bokeh")["pieces"]["0000"]["plate"] == "fill"
+    assert pools[:2] == ["rushes-bokeh-scan", "rushes-bokeh"]  # the analysis pass, then the composite (then the check)
+
+
 def _stand_then_walk(i: int) -> tuple[float, float]:
     """Issue 689's subject: stands still for 26 frames, then moves sideways out of where he stood."""
     return (40.0 if i < 26 else 40.0 + 5.0 * (i - 25)), H / 2

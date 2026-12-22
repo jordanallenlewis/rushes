@@ -169,6 +169,10 @@ def failed_checks(
         elif gate == "crest":
             value = min((x for x in (number("loudness.crest"), number("loudness.crest_med")) if x is not None), default=None)
             limit = number("qa.min_crest")
+        elif gate in ("master_speech", "master_speech_timing"):
+            fields = ("joins", "kept_removed") if gate == "master_speech" else ("shifted", "caption_mismatch")
+            times = (number(f"master_speech.{field}.0.t") for field in fields)
+            edit = min((t for t in times if t is not None), default=None)
         elif gate == "word_endings":
             for row in info.get("word_end_drops") or []:
                 if (_number(row.get("drop_db")) or 0) > 15:
