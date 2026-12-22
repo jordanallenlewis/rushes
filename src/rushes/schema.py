@@ -712,6 +712,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "vowels, whose fundamental lives in that band too, are not touched.",
             {},
         ),
+        "breaths_db": (
+            F,
+            "voice chain: lower loud breaths, mouth clicks and mic bumps in the word gaps (10 dB or more over the room "
+            "tone, at least 40 ms from a word) to 3 dB over the room tone, by at most this many dB, with 10 ms fades; "
+            "never cut, words untouched. Needs word timings. 0 = off; 6-12 = on (spoken formats use 9).",
+            {"anyOf": [{"const": 0}, {"minimum": 6, "maximum": 12}]},
+        ),
         "expander": (
             B,
             "voice chain: downward expander (2:1, at most -8 dB) below 12 dB over the measured room tone; quieter "
@@ -862,6 +869,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Level of the ambience bed in gaps (dBFS RMS per channel; base defaults to -58, just below the -55 "
             "pause-floor ceiling).",
             {"minimum": -60, "maximum": -40},
+        ),
+        "peak_dip_db": (
+            F,
+            "Dip the music bed (audio.music or the soundscape's) this many dB over the 1.5 s before the top-salience "
+            "moment (the kept sentence with the highest work/salience.json score, at least 0.5), back over 0.5 s once "
+            "it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music profiles use 8).",
+            {"anyOf": [{"const": 0}, {"minimum": 3, "maximum": 15}]},
         ),
         "sfx": (
             S,

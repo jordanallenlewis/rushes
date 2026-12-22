@@ -19,6 +19,7 @@ post_roll = 0.4
 [audio]
 deess = true                # loudness: the platform's (base: youtube, -14 LUFS / -1.0 dBTP)
 level_lra = 4.0             # conversation stays even across turns; the dynamics gates remain authoritative
+breaths_db = 9.0            # breaths and clicks between turns lowered, never cut
 
 [shorts]
 count = 3
