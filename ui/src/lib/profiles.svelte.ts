@@ -3,7 +3,7 @@
 // tab's own storage), so leaving the screen or loading it again never loses them and never saves them.
 import type { Client } from './api';
 import { NamedChoices, readJsonPref, writeJsonPref } from './prefs';
-import type { ProfileDraft } from './profileStyle';
+import { withWritten, type ProfileDraft } from './profileStyle';
 
 const MADE = 'rushes.profiles.made';
 const KEYS = 'rushes.profiles.keys';
@@ -76,6 +76,14 @@ class ProfileStore {
     this.choices.save(name, this.made);
     this.drop(id);
     if (id !== name) this.drop(name);
+  }
+  /** Values written into the saved profile `name` outside the sliders: its saved choices and open edits take them over. */
+  wrote(name: string, values: Record<string, unknown>): void {
+    if (this.made[name]) {
+      this.made = { ...this.made, [name]: withWritten(this.made[name], values) };
+      this.choices.save(name, this.made);
+    }
+    if (this.edits[name]) this.edit(name, withWritten(this.edits[name], values));
   }
   setShowKeys(on: boolean): void {
     this.showKeys = on;

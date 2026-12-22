@@ -1,0 +1,1 @@
+Describing your style in the studio answers in seconds instead of minutes, shows how long it has worked and can be cancelled. The values you approve are the values saved, the AI's suggestions are never ticked for you, and wishes without a matching setting are listed as not set.

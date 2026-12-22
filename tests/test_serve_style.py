@@ -38,6 +38,17 @@ def test_notes_propose_then_write_into_the_users_profile(root):
     assert len(hist) == 1 and hist[0]["reason"].startswith("rushes profile notes --write")
 
 
+def test_approved_rows_are_saved_exactly_and_only_with_write(root):
+    c = make_client(root)
+    rows = [{"key": "moves.max_per_min", "value": 3, "phrase": "a few zooms"}]
+    post = lambda body: c.post("/api/profiles/mine/notes", headers=POST, content=json.dumps(body)).json()  # noqa: E731
+    assert not post({"text": "a few zooms", "rows": rows})["ok"]
+    r = post({"text": "a few zooms", "write": True, "rows": rows})
+    assert r["ok"] and r["data"]["saved"]["moves.max_per_min"] == 3
+    assert tomllib.loads((root / "profiles" / "mine.toml").read_text())["moves"]["max_per_min"] == 3
+    assert not post({"text": "x", "write": True, "rows": [{"key": "plugins.allow", "value": True}]})["ok"]
+
+
 def test_notes_text_is_never_read_as_a_flag_and_bad_bodies_are_refused(root):
     c = make_client(root)
     r = c.post("/api/profiles/mine/notes", headers=POST, content=json.dumps({"text": "--write"})).json()

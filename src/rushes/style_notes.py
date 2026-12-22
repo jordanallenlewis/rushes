@@ -7,36 +7,65 @@ layers:
 1. The phrasebook (``data/style_phrases.toml``) runs first and needs no model: every pattern that matches a phrase
    proposes its key (``set``, ``at_most``, ``at_least``, ``mul``, ``add`` or ``fewer`` on the current value, kept
    inside the schema's bounds).
-2. The LLM port (``[llm]``, any provider, local first) maps the phrases the phrasebook missed, given the keys a take
-   may set and their current values. ``[llm] provider = "none"`` skips it; those phrases stay ``unmapped``.
+2. The LLM port (``[llm]``, any provider, local first) maps the phrases the phrasebook missed onto ``MODEL_KEYS``,
+   given what each key does and its current value. ``[llm] provider = "none"`` skips it; those phrases stay
+   ``unmapped``. The reply is small on purpose (a phrase number, a key, a value) and has ``MODEL_SECONDS`` in all, so a
+   slow local model can neither run into its token limit in the middle of the JSON nor keep a person waiting.
 
 Invariants:
 
-- ``propose`` is read-only: it returns rows ``{phrase, key, current, proposed, why, source}`` and writes nothing.
+- ``propose`` is read-only: it returns rows ``{phrase, key, label, current, proposed, why, source, sure}`` and writes
+  nothing. ``sure`` is False for every model row: the person ticks it, it is never taken for granted.
+- ``approved`` turns the rows a person approved back into rows to write: the values they saw, never asked for again.
 - Every proposed value passes ``profiles.value_errors``; a model value that does not is dropped with a warning.
 - A key in ``locks`` is never proposed; the row goes to ``blocked_by_lock``.
 - One row per key: the first phrase that moves a key wins; a later phrase moving it elsewhere is a ``conflict``.
 - A value equal to the current one is listed under ``unchanged``, not as a row.
 - A match right after a negation ("don't", "not", "never") that the pattern does not hold itself is no match: such a
-  phrase is ``unmapped``, never guessed the wrong way round.
+  phrase is ``unmapped``, never guessed the wrong way round. Nor is one right after "almost" ("almost no music").
+- Every phrase ends up in a row, ``unchanged``, ``conflicts``, ``blocked_by_lock`` or ``unmapped``: none is dropped.
 """
 
 from __future__ import annotations
 
 import re
+import shlex
+import time
 import tomllib
 from functools import cache
 from pathlib import Path
 from typing import Any
 
+from .contract import RushesError
 from .notes import normal, style_value
 
 PHRASEBOOK = Path(__file__).resolve().parent / "data" / "style_phrases.toml"
 OPS = ("set", "at_most", "at_least", "mul", "add", "fewer")
 MAX_NOTES_CHARS = 8000  # notes are a few sentences; a longer file is refused, not truncated
+MAX_ASK = 80  # phrases one model call is asked about; the rest are listed as unmapped, with a warning
+MODEL_ROWS = 20  # rows one reply may hold (about 25 tokens each, so MODEL_TOKENS always holds the whole reply)
+MODEL_TOKENS = 800
+MODEL_SECONDS = 60.0  # for the whole question, every tier included
+ABOUT_CHARS = 160
+_WRAPPED = 60  # characters: a line this long that goes on in lower case was wrapped, it is not the end of a phrase
 _SPLIT = re.compile(r"[.;,!?\n]+|\s+(?:and|but|plus|also)\s+")
+_ALMOST = re.compile(r"\b(?:almost|nearly|practically|hardly|barely)\s+$")
 _NEGATION = re.compile(r"\b(?:no|not|don'?t|never|without|zero)\b")
 NEGATION_REACH = 24  # characters: a negation ending this close before a match negates it ("i don't want big captions")
+
+# What a model may propose from a description of a style: the creative choices of SAFE_SET_KEYS a person would name in
+# words (never fades, thresholds or work sizes, which only made the question long and the answers odd).
+MODEL_KEYS = (
+    *("cut.max_pause", "cut.key_pause", "cut.lead_in", "cut.tail", "retakes.enabled"),
+    *("captions.mode", "captions.size", "captions.bold", "captions.lines", "captions.max_chars", "captions.position"),
+    *("captions.highlight", "captions.box", "captions.clean_repeats"),
+    *("moves.style", "moves.max_per_min", "intro.place", "chapters.strip", "plan.chapters"),
+    *("sound.music", "sound.music_mood", "sound.music_under_db", "sound.music_where", "sound.ambience"),
+    *("sound.sfx", "sound.sfx_max_per_min", "audio.warmth", "audio.denoise"),
+    *("graphics.enabled", "graphics.chapter_cards", "graphics.link_cards", "graphics.subscribe", "graphics.hold"),
+    *("bokeh.enabled", "bokeh.strength", "skin.enabled", "skin.strength", "picture.exposure", "picture.denoise"),
+    *("transitions.style", "shorts.count", "shorts.min_s", "shorts.max_s", "thumbnails.count"),
+)
 
 
 @cache
@@ -45,6 +74,9 @@ def phrasebook() -> tuple[dict, ...]:
     raw = tomllib.loads(PHRASEBOOK.read_text())["phrase"]
     out = []
     for i, e in enumerate(raw):
+        if e.get("op") == "none" and "pattern" in e:
+            out.append({**e, "key": "", "re": re.compile(e["pattern"])})
+            continue
         if e.get("op") not in OPS or not all(k in e for k in ("pattern", "key", "value", "why")):
             raise ValueError(f"{PHRASEBOOK.name}: phrase {i + 1} needs pattern, key, op ({'/'.join(OPS)}), value and why")
         out.append({**e, "re": re.compile(e["pattern"])})
@@ -52,9 +84,51 @@ def phrasebook() -> tuple[dict, ...]:
 
 
 def phrases(text: str) -> list[str]:
-    """The notes split into phrases, lower-cased, in order, without empty ones or repeats."""
-    parts = (p.strip(" -*\t\"'()") for p in _SPLIT.split(normal(text)))
+    """The notes split into phrases, lower-cased, in order, without headings, empty ones or repeats. A line end ends a
+    phrase, except where a long line was only wrapped."""
+    lines: list[str] = []
+    wrapped = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("#"):  # a heading names a part of the notes, it wishes nothing
+            line = ""
+        if line and wrapped and line[0].islower():
+            lines[-1] += " " + line
+        else:
+            lines.append(line)
+        wrapped = len(line) >= _WRAPPED and line[-1] not in ".;,!?:"
+    parts = (p.strip(" -*\t\"'()") for ln in lines for p in _SPLIT.split(normal(ln)))
     return list(dict.fromkeys(p for p in parts if p))
+
+
+def about(key: str) -> str:
+    """What a key does, for a person: the first sentence of its schema description, without the section's name in front
+    ("" for a key the schema does not describe)."""
+    from .schema import SPEC  # noqa: PLC0415
+
+    sec, _, name = key.rpartition(".")
+    text = str((SPEC.get(sec) or {}).get(name, (None, "", {}))[1] or "")
+    text = re.sub(r"^[a-z_ ]{2,24}: ", "", text)
+    text = re.sub(r"\s*\([^()]*\)", "", re.sub(r"\([^()]*\)", "", text))  # the asides, nested once
+    text = re.sub(r"\s+([;,.:])", r"\1", text)
+    text = " ".join(re.split(r"(?<=[^.]{3})(?<!e\.g)(?<!i\.e)\. ", text, maxsplit=1)[0].split()).rstrip(".")
+    if len(text) > ABOUT_CHARS:
+        text = text[: ABOUT_CHARS - 1].rsplit(" ", 1)[0].rstrip(",;:") + "\u2026"
+    return text[:1].upper() + text[1:]
+
+
+def label(key: str) -> str:
+    """The key in plain words: the phrasebook's own name for it, else its section and name ("Captions: max chars")."""
+    if key in _labels():
+        return _labels()[key]
+    sec, _, name = key.rpartition(".")
+    words = lambda s: s.replace("_", " ").replace(".", " ")  # noqa: E731
+    return f"{words(sec).capitalize()}: {words(name)}" if sec else words(name).capitalize()
+
+
+@cache
+def _labels() -> dict[str, str]:
+    return dict(tomllib.loads(PHRASEBOOK.read_text())["labels"])
 
 
 def _bounds(key: str) -> tuple[float | None, float | None]:
@@ -81,7 +155,9 @@ def map_phrase(phrase: str) -> list[dict]:
     negs = [n.span() for n in _NEGATION.finditer(phrase)]
     seen: dict[str, dict] = {}
     for e in phrasebook():
-        if e["key"] in seen or not (m := e["re"].search(phrase)):
+        if e["op"] == "none" or e["key"] in seen or not (m := e["re"].search(phrase)):
+            continue
+        if _ALMOST.search(phrase[: m.start()]):  # "almost no music" is some music
             continue
         if any(m.start() - NEGATION_REACH <= b <= m.start() for _a, b in negs):  # "not" just before the match
             continue
@@ -89,9 +165,15 @@ def map_phrase(phrase: str) -> list[dict]:
     return list(seen.values())
 
 
+def no_setting(phrase: str) -> bool:
+    """The phrasebook knows this wish and knows that no setting does it, so no model is asked to guess one."""
+    return any(e["op"] == "none" and e["re"].search(phrase) for e in phrasebook())
+
+
 def propose(prof: Any, text: str, provider: Any = None) -> dict:
     """Map style notes onto ``prof``. Returns ``{rows, unmapped, unchanged, conflicts, blocked_by_lock, warnings,
-    phrases}``; writes nothing."""
+    phrases, ai}``; writes nothing. ``ai``: ``{state, message}`` with state ``unused`` (every phrase was known), ``off``,
+    ``used`` or ``failed``."""
     from .profile_proposal import locked  # noqa: PLC0415
     from .profiles import value_errors  # noqa: PLC0415
 
@@ -103,6 +185,7 @@ def propose(prof: Any, text: str, provider: Any = None) -> dict:
     conflicts: list[dict] = []
     unmapped: list[str] = []
     warnings: list[str] = []
+    ai = {"state": "unused", "message": ""}
 
     def add(row: dict) -> None:
         key = row["key"]
@@ -130,10 +213,11 @@ def propose(prof: Any, text: str, provider: Any = None) -> dict:
             if errs := value_errors(prof, {e["key"]: new}):
                 warnings.append(f'"{p}": {e["key"]} = {new!r} does not validate ({"; ".join(errs)})')
                 continue
-            add({"phrase": p, "key": e["key"], "current": cur, "proposed": new, "why": e["why"], "source": "phrasebook"})
-    if unmapped and provider is not None:
-        got, warn = _ask_model(prof, unmapped, provider)
-        warnings += warn
+            row = {"phrase": p, "key": e["key"], "current": cur, "proposed": new, "why": e["why"], "source": "phrasebook"}
+            add({**row, "label": label(e["key"]), "sure": True})
+    if provider is not None and (ask := [p for p in unmapped if not no_setting(p)]):
+        got, ai = _ask_model(prof, ask, provider)
+        warnings += [ai["message"]] if ai["message"] else []
         for row in got:
             add(row)
         mapped = {r["phrase"] for r in got}
@@ -147,68 +231,132 @@ def propose(prof: Any, text: str, provider: Any = None) -> dict:
         "conflicts": conflicts,
         "blocked_by_lock": blocked,
         "warnings": warnings,
+        "ai": ai,
     }
 
 
-def _schema(phrases_: list[str]) -> dict:
+def approved(prof: Any, rows: Any) -> list[dict]:
+    """The rows a person approved (``[{key, value, phrase?}]``), as rows to write: exactly those values, with no phrase
+    mapped and no model asked again (a second answer can differ from the one they saw). Only keys a proposal can hold."""
+    from .profile_proposal import locked  # noqa: PLC0415
+
+    def usage(what: str) -> RushesError:
+        return RushesError("usage", what, fix='send the rows of the proposal: [{"key": "cut.max_pause", "value": 0.5}]')
+
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
+        raise usage("the approved rows must be a list of {key, value}")
+    out = {}
+    for r in rows:
+        if set(r) - {"key", "value", "phrase"} or "value" not in r or not isinstance(r.get("phrase", ""), str):
+            raise usage("an approved row holds key, value and, if known, phrase")
+        key = r.get("key")
+        if key not in proposable():
+            raise usage(f"{key!r} is not a setting style notes can change")
+        if not isinstance(r["value"], (str, int, float)):  # bool is an int
+            raise usage(f"{key}: the value must be text, a number, or true or false")
+        phrase = " ".join(r.get("phrase", "").split())[:200]
+        out[key] = {"phrase": phrase, "key": key, "current": prof.get(key), "proposed": r["value"]}
+    _open, blocked = locked(prof, list(out.values()))
+    if blocked:
+        raise RushesError(
+            "usage", f"locked: {', '.join(r['key'] for r in blocked)}", fix="take it out of the profile's locks, or untick it"
+        )
+    return list(out.values())
+
+
+@cache
+def proposable() -> frozenset[str]:
+    """Every key a style-notes row can name: the phrasebook's and the model's."""
+    return frozenset({*(e["key"] for e in phrasebook() if e["key"]), *MODEL_KEYS})
+
+
+def _value_schema(key: str) -> dict:
+    from .schema import SPEC  # noqa: PLC0415
+
+    sec, _, name = key.rpartition(".")
+    kind, _text, extra = SPEC[sec][name]
+    if "enum" in extra:
+        return {"enum": extra["enum"]}
+    return {"type": kind}  # the bounds are checked by code: not every server's grammar holds them
+
+
+def _schema(n: int) -> dict:
+    """One row: a phrase by its number, and a key with a value of that key's own kind. A server that decodes under the
+    schema cannot name a key or an option that does not exist."""
+
+    def row(key: str) -> dict:
+        props = {"n": {"type": "integer", "minimum": 1, "maximum": n}, "key": {"const": key}, "value": _value_schema(key)}
+        return {"type": "object", "additionalProperties": False, "required": list(props), "properties": props}
+
     return {
         "type": "object",
+        "additionalProperties": False,
         "required": ["rows"],
-        "properties": {
-            "rows": {
-                "type": "array",
-                "maxItems": 40,
-                "items": {
-                    "type": "object",
-                    "required": ["phrase", "key", "value", "why"],
-                    "properties": {
-                        "phrase": {"type": "string", "enum": phrases_},
-                        "key": {"type": "string"},
-                        "value": {},
-                        "why": {"type": "string", "maxLength": 200},
-                    },
-                },
-            }
-        },
+        "properties": {"rows": {"type": "array", "maxItems": MODEL_ROWS, "items": {"anyOf": [row(k) for k in MODEL_KEYS]}}},
     }
 
 
-def _ask_model(prof: Any, unmapped: list[str], provider: Any) -> tuple[list[dict], list[str]]:
-    """Rows for the phrases the phrasebook missed, from the LLM port; each value checked against the schema."""
+SYSTEM = (
+    "You match a video creator's wishes to the settings of a video editor. Use only the settings listed. Give a row only "
+    "when the setting does what the wish asks, in the direction it asks. Many wishes have no matching setting: leave "
+    "those out, and never pick a setting that is only related. Reply with JSON only: "
+    '{"rows": [{"n": wish number, "key": "...", "value": ...}]}'
+)
+
+
+def _ask_model(prof: Any, phrases_: list[str], provider: Any) -> tuple[list[dict], dict]:
+    """Rows for the phrases the phrasebook missed, from the LLM port, and how it went (``ai``); each value is checked
+    against the schema on its own, so one bad row never costs the others."""
     from .feedback import _short  # noqa: PLC0415
-    from .llm import LLMError, ask_json  # noqa: PLC0415
+    from .llm import LLMError, Provider, TierBudget, ask_json, ask_tiers, log  # noqa: PLC0415
     from .profiles import value_errors  # noqa: PLC0415
-    from .setkeys import SAFE_SET_KEYS  # noqa: PLC0415
+    from .roles import for_job  # noqa: PLC0415
 
     if not getattr(provider, "enabled", False):
-        return [], ['no LLM provider ([llm] provider = "none"): phrases the phrasebook misses stay unmapped']
-    system = (
-        "You map a video creator's description of their house style onto profile keys of a video editor. Use only "
-        "keys from the list, with a value of the same type as the current one. A phrase that names no setting maps to "
-        'nothing: leave it out. Reply with JSON only: {"rows": [{"phrase": "...", "key": "...", "value": ..., '
-        '"why": "one line"}]}'
-    )
-    user = "Profile keys (key=current value):\n" + "\n".join(f"{k}={_short(prof.get(k))}" for k in sorted(SAFE_SET_KEYS))
-    user += "\n\nPhrases:\n" + "\n".join(f"- {p}" for p in unmapped)
+        return [], {"state": "off", "message": "no AI service (llm.provider): only the phrases Rushes knows were matched"}
+    ask = phrases_[:MAX_ASK]
 
-    def check(d: dict) -> list[str]:
-        errs = []
-        for r in d["rows"]:
-            if r["key"] not in SAFE_SET_KEYS:
-                errs.append(f"{r['key']}: not in the key list")
-            else:
-                errs += value_errors(prof, {r["key"]: r["value"]})
-        return errs
+    def line(key: str) -> str:
+        options = _value_schema(key).get("enum")
+        return f"{key} = {_short(prof.get(key))}: {about(key)}" + (f" (one of {', '.join(options)})" if options else "")
 
+    user = "Settings (key = current value: what it does):\n" + "\n".join(line(k) for k in MODEL_KEYS)
+    user += "\n\nWishes:\n" + "\n".join(f"{i}. {p}" for i, p in enumerate(ask, 1))
+    start = time.monotonic()
     try:
-        r = ask_json(provider, system, user, _schema(unmapped), check)
+        if isinstance(provider, Provider):
+            cfg = for_job({**provider.cfg, "max_tokens": MODEL_TOKENS}, "copilot")
+            budget = TierBudget(2, start + MODEL_SECONDS)
+            answer = ask_tiers(cfg, SYSTEM, user, _schema(len(ask)), label="style notes", budget=budget)
+            if answer.data is None:
+                raise LLMError(answer.why)
+            reply = answer.data
+        else:
+            reply = ask_json(provider, SYSTEM, user, _schema(len(ask)), retries=0)
     except LLMError as e:
-        return [], [f"the model gave no valid mapping ({e}); those phrases stay unmapped"]
-    return [
-        {"phrase": x["phrase"], "key": x["key"], "current": prof.get(x["key"]), "proposed": x["value"], "why": x["why"]}
-        | {"source": "model"}
-        for x in r["rows"]
-    ], []
+        log(f"style notes: {e}")
+        slow = time.monotonic() - start >= MODEL_SECONDS * 0.95
+        what = f"the AI did not finish within {MODEL_SECONDS:g} seconds" if slow else "the AI gave no usable answer"
+        return [], {"state": "failed", "message": f"{what}: only the phrases Rushes knows were matched"}
+    rows = []
+    for x in reply["rows"]:
+        key, new, phrase = x["key"], x["value"], ask[x["n"] - 1]
+        if errs := value_errors(prof, {key: new}):
+            log(f"style notes: dropped {key} = {new!r} for {phrase!r}: {'; '.join(errs)}")
+            continue  # the phrase stays unmapped
+        row = {
+            "phrase": phrase,
+            "key": key,
+            "current": prof.get(key),
+            "proposed": new,
+            "why": re.split(r"[:;] ", about(key))[0],
+            "source": "model",
+        }
+        rows.append({**row, "label": label(key), "sure": False})
+    message = ""
+    if len(phrases_) > len(ask) or len(reply["rows"]) >= MODEL_ROWS:
+        message = "the notes are long and not every phrase was looked at: write these settings, then describe the rest"
+    return rows, {"state": "used", "message": message}
 
 
 def text_report(d: dict) -> str:
@@ -226,10 +374,15 @@ def text_report(d: dict) -> str:
         f'blocked_by_lock: "{r["phrase"]}" would set {r["key"]} to {j(r["proposed"])} (locked)' for r in d["blocked_by_lock"]
     ]
     lines += [f'unmapped: "{p}"' for p in d["unmapped"]]
+    guessed = [r for r in d["rows"] if not r.get("sure", True)]
     if not lines:
         lines = ["no phrases in the notes"]
     if "written" in d:
         lines.append(f"wrote {len(d['written'])} key(s) into {d['file']}" if d["written"] else "wrote nothing")
+    elif guessed:  # asking again may answer differently: write the very rows shown here
+        rows = json.dumps([{"key": r["key"], "value": r["proposed"], "phrase": r["phrase"]} for r in d["rows"]])
+        lines.append(f"nothing written: the AI suggested {len(guessed)} of these, so check them. To write exactly these rows")
+        lines.append(f"(take out the ones you do not want): --write --rows {shlex.quote(rows)}")
     elif d["rows"]:
         lines.append("nothing written: add --write (and --accept key1,key2 to take only some rows)")
     return "\n".join(lines)

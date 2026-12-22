@@ -37,7 +37,9 @@ in `style.notes`, so they travel with the profile; `--accept cut.max_pause,sound
 
 A built-in phrasebook (`src/rushes/data/style_phrases.toml`) maps the common phrases with no model. Phrases it does not
 know are listed as `unmapped`; with an AI service set up (`[llm]`, a local one is asked first) the model proposes
-values for them, and each one is checked against the schema before it is shown. A key in `locks` is never proposed:
+values for them within 60 seconds, and each one is checked against the schema before it is shown. A model's proposals
+are guesses: the studio leaves them unticked, and the command prints a `--write --rows '...'` line that writes exactly
+the rows you saw, without asking the model again. A wish no setting fits stays listed as not set. A key in `locks` is never proposed:
 the row is listed as `blocked_by_lock`.
 
 ### Learn from your corrections

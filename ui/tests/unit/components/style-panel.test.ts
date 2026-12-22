@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../../src/lib/api';
 import StylePanel from '../../../src/components/StylePanel.svelte';
-import type { StyleMatch, StyleNotes, Take } from '../../../src/lib/types';
+import type { NotesBody, StyleMatch, StyleNotes, Take } from '../../../src/lib/types';
 
 const match: StyleMatch = {
   score: 72, profile: 'mine', measured: {}, unmeasured: [],
@@ -13,8 +14,8 @@ const match: StyleMatch = {
 const notes: StyleNotes = {
   phrases: ['tight cuts', 'no music'], unmapped: [], unchanged: [], conflicts: [], blocked_by_lock: [], warnings: [],
   rows: [
-    { phrase: 'tight cuts', key: 'cut.max_pause', current: 0.6, proposed: 0.35, why: '', source: 'phrasebook' },
-    { phrase: 'no music', key: 'sound.music', current: 'auto', proposed: 'none', why: '', source: 'phrasebook' },
+    { phrase: 'tight cuts', key: 'cut.max_pause', current: 0.6, proposed: 0.35, why: '', source: 'phrasebook', sure: true, label: 'Longest pause kept (s)' },
+    { phrase: 'no music', key: 'sound.music', current: 'auto', proposed: 'none', why: '', source: 'phrasebook', sure: true, label: 'Music' },
   ],
 };
 
@@ -29,7 +30,7 @@ function client(over: Record<string, unknown> = {}) {
     profileHistory: vi.fn(async () => ({ profile: 'mine', versions: [] })),
     profileLearn: vi.fn(async () => ({ rows: [], blocked_by_lock: [], rejected: [], takes: [] })),
     profileLearnAnswer: vi.fn(async () => ({ rows: [], blocked_by_lock: [], rejected: [], takes: [], written: [] })),
-    profileNotes: vi.fn(async (_p: string, b: { write?: boolean; accept?: string[] }) => (b.write ? { ...notes, written: b.accept } : notes)),
+    profileNotes: vi.fn(async (_p: string, b: NotesBody) => (b.write ? { ...notes, saved: Object.fromEntries(b.rows!.map((r) => [r.key, r.value])) } : notes)),
     ...over,
   };
 }
@@ -58,7 +59,64 @@ describe('StylePanel', () => {
     expect(boxes).toHaveLength(2);
     await fireEvent.click(boxes[0]); // leave cut.max_pause alone
     await fireEvent.click(screen.getByRole('button', { name: 'Write the checked settings' }));
-    await waitFor(() => expect(c.profileNotes).toHaveBeenLastCalledWith('mine', { text: 'tight cuts, no music', write: true, accept: ['sound.music'] }));
+    await waitFor(() => expect(c.profileNotes).toHaveBeenLastCalledWith('mine', { text: 'tight cuts, no music', write: true, rows: [{ key: 'sound.music', value: 'none', phrase: 'no music' }] }));
+    expect(await screen.findByText(/Saved in mine\. Music: none/)).toBeInTheDocument();
+  });
+
+  const type = async (text: string) => {
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Describe your style' }), { target: { value: text } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Show the settings' }));
+  };
+
+  it('saves the values on the screen for the words they came from, also when the field changed since', async () => {
+    const onwrote = vi.fn();
+    const zooms = { ...notes, rows: [{ phrase: 'a few zooms', key: 'moves.max_per_min', current: 0, proposed: 3, why: '', source: 'model' as const, sure: false, label: 'Most camera moves a minute' }] };
+    const c = client({ profileNotes: vi.fn(async (_p: string, b: NotesBody) => (b.write ? { ...zooms, saved: { 'moves.max_per_min': 3 } } : zooms)) });
+    render(StylePanel, { profile: 'mine', own: true, client: c, onwrote });
+    await type('a few zooms');
+    const box = await screen.findByRole('checkbox', { name: /Most camera moves a minute/ });
+    expect(box).not.toBeChecked(); // the AI's idea: the person ticks it
+    expect(screen.getByRole('button', { name: 'Write the checked settings' })).toBeDisabled();
+    await fireEvent.click(box);
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Describe your style' }), { target: { value: 'something else' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Write the checked settings' }));
+    await waitFor(() => expect(c.profileNotes).toHaveBeenLastCalledWith('mine', { text: 'a few zooms', write: true, rows: [{ key: 'moves.max_per_min', value: 3, phrase: 'a few zooms' }] }));
+    await waitFor(() => expect(onwrote).toHaveBeenCalledWith({ 'moves.max_per_min': 3 }));
+  });
+
+  it('lists every wish that sets nothing, with why', async () => {
+    const c = client({ profileNotes: vi.fn(async () => ({ ...notes, unmapped: ['keep my jokes'], unchanged: [{ ...notes.rows[0], phrase: 'relaxed pace' }], conflicts: [{ ...notes.rows[0], phrase: 'slow cuts', kept: 'tight cuts' }], ai: { state: 'used', message: '' } })) });
+    render(StylePanel, { profile: 'mine', own: true, client: c });
+    await type('keep my jokes');
+    expect(await screen.findByRole('list', { name: 'Not set, no sure match. Look in All settings' })).toHaveTextContent('keep my jokes');
+    const same = screen.getByRole('list', { name: 'Left as it is' });
+    expect(same).toHaveTextContent('relaxed pace');
+    expect(same).toHaveTextContent('“tight cuts” already sets Longest pause kept (s)');
+  });
+
+  it('shows that it works and for how long, and Cancel ends the wait at once', async () => {
+    let signal: AbortSignal | undefined;
+    const c = client({ profileNotes: vi.fn((_p: string, _b: NotesBody, s?: AbortSignal) => new Promise<never>((_ok, no) => { signal = s; s?.addEventListener('abort', () => no(new ApiError(0, null))); })) });
+    render(StylePanel, { profile: 'mine', own: true, client: c });
+    await type('no music');
+    expect(await screen.findByTestId('notes-wait')).toHaveTextContent('Matching your words to settings');
+    await waitFor(() => expect(screen.getByTestId('notes-wait')).toHaveTextContent('1 s'), { timeout: 2500 });
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(signal?.aborted).toBe(true);
+    expect(screen.queryByTestId('notes-wait')).toBeNull();
+    expect(screen.getByTestId('notes-status')).toHaveTextContent('Cancelled. Nothing was changed.');
+    expect(screen.getByRole('button', { name: 'Show the settings' })).toHaveFocus();
+  });
+
+  it('says a failure in a plain sentence with the next step', async () => {
+    render(StylePanel, { profile: 'mine', own: true, client: client({ profileNotes: vi.fn(async () => { throw new ApiError(0, null); }) }) });
+    await type('no music');
+    expect(await screen.findByText(/Rushes is not reachable\. Check that it is still running, then try again\./)).toBeInTheDocument();
+  });
+
+  it('names each setting in words, with its key beside it', async () => {
+    render(StylePanel, { profile: 'mine', own: true, client: client({ profileExplain: vi.fn(async () => [{ key: 'captions.halo_above', label: 'Captions: halo above', about: 'How bright the picture is before captions get a halo', value: 150, from: 'base' }]) }) });
+    expect((await screen.findByText('Captions: halo above')).closest('dt')).toHaveTextContent('How bright the picture is before captions get a halo');
   });
 
   it('never offers to write a built-in profile', async () => {

@@ -111,6 +111,10 @@
         {#if s.run.ok}
           <button class="btn primary" onclick={() => app.go({ view: 'outputs' })}><Icon name="play" />Watch the video</button>
         {/if}
+      {:else if s.active}
+        <div class="spinner" aria-hidden="true"></div>
+        <p class="h">{s.active.state === 'paused' ? 'Paused' : s.run.order.length ? 'Getting the next step ready' : 'Getting your files ready'}</p>
+        <p class="sub">The picture appears here when a stage that works on frames starts.</p>
       {:else}
         <p class="h">Nothing running</p>
         <p class="sub">Start a run to watch it here.</p>

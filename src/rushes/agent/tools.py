@@ -70,6 +70,7 @@ _OMIT = {
         "description",
         "ask",
         "answers",
+        "rows",
         "markdown",
         "more",
         "text",
