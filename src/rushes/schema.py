@@ -1149,16 +1149,17 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "phrase_cards": (
             B,
-            "Spoken-phrase cards: in each section (between chapters) the key phrase (2-5 words) of the most salient kept "
+            "Spoken-phrase cards: in each section (between chapters) the key phrase (1-5 words) of the most salient kept "
             "sentence, on one line (phrase-card/<graphics.style>), its word groups arriving as they are spoken (within 2 "
             "frames), held until the phrase ends, then gone in 7 frames. Off by default; qa gate phrase_cards.",
             {},
         ),
         "type": (
             D,
-            'How a phrase card\'s words arrive: entrance = "words" (each group as it is spoken, rising and sharpening '
-            'in its final place), "line" (the whole line with its first word) or "none" (settled from the first frame); '
-            'accent = the index of the one word drawn in the accent colour (brand_values.accent_color), or "none".',
+            "With phrase cards enabled, phrases, built-in lower thirds, stats and chapters share these settings. "
+            'Use entrance = "words" for spoken timing on phrases and 0.1 s between groups on other cards, '
+            '"line" for simultaneous arrival or "none" for settled text from the first frame. '
+            'Set accent to one zero-based word index for the brand accent colour, or "none".',
             {
                 "additionalProperties": False,
                 "properties": {
@@ -1937,6 +1938,31 @@ SPEC: dict[str, dict[str, tuple]] = {
             "spoken hook, then inserts the sting at a sentence and word boundary (falling back to start for a short edit).",
             {"enum": ["start", "after_hook"]},
         ),
+    },
+    "montage": {
+        "source": (
+            S,
+            "What `rushes montage` builds its wall of outputs from (an opener or closer for render.intro / "
+            "render.outro): a folder of clips and stills (relative to the take folder), or runs = the outputs of the "
+            "take's earlier runs (<take>/_rushes/*/out). Only those files are used, each listed with its hash in the "
+            "clip's manifest. Empty = off.",
+            {},
+        ),
+        "max_tiles": (
+            I,
+            "Most tiles on the wall: the grid multiplies 1, 4, 16, 64, ... (on the beat grid when one is given) up to "
+            "this. A mark needs a fine enough wall, often 1024: its lit cells must match the mask's area within 2 % "
+            "and hold 92 % of its ink (gates montage_mark_coverage, montage_mark_shape).",
+            {"minimum": 1, "maximum": 1024},
+        ),
+        "resolve_to": (
+            S,
+            "An SVG or PNG mask (a logo: a PNG's alpha, or dark on light) the wall resolves into: the cells it covers "
+            "keep their tiles, the others fade, and the mark holds still for 1.25 s. Empty or none = the last wall holds.",
+            {},
+        ),
+        "tilt": (B, "Tip the last wall back like a floor over 24 frames before it holds or resolves.", {}),
+        "seed": (I, "Seed of the tile layout: one seed always gives the same wall.", {"minimum": 0}),
     },
     "render": {
         "width": (I, "Master width in pixels.", {"minimum": 16, "maximum": 7680}),
