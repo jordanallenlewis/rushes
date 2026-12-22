@@ -63,8 +63,9 @@ test('steps open from the keyboard and name the program or variable, never a key
   const step = page.locator('#step-agent-other-agent');
   await expect(step).toContainText('never asks for your password');
   await expect(step.locator('pre')).toHaveText('other-agent');
-  // a signed-in agent program is listed, not driven: no test, the terms check is named
+  // a signed-in agent program: its test is inside the step, which says what text steps send and names the terms check
   await expect(page.getByRole('button', { name: 'Test demo-agent' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Use it: demo-agent' }).click();
+  await expect(page.locator('#step-agent-demo-agent')).toContainText('never pictures');
   await expect(page.locator('#step-agent-demo-agent')).toContainText('#589');
 });

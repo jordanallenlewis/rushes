@@ -114,13 +114,13 @@ function agentRow(d: AiServices, a: AiAgent): ServiceRow {
   const selected = d.provider === service;
   const instructions = !selected && !canChoose(d) ? ` Put these lines in ${d.profile}.` : '';
   return {
-    ...base, sends: 'text', tone: selected ? 'on' : 'ready', state: selected ? 'In use' : 'Signed in',
+    ...base, tone: selected ? 'on' : 'ready', state: selected ? 'In use' : 'Signed in',
     detail: selected ? `Signed in · ${named}` : named, test: service,
     step: {
       kind: 'use', label: 'Use it',
-      text: `For text steps, Rushes sends transcript excerpts and titles after trying a local server.${instructions} ${session}`,
+      text: `For text steps, Rushes sends it transcript excerpts and titles, never pictures.${instructions} ${session}`,
       choose: !selected && canChoose(d) ? service : undefined,
-      copy: instructions ? llmLines(`provider = "${service}"`) : undefined,
+      copy: instructions ? llmLines(`provider = "${service}"`, 'detect = false') : undefined,
     },
   };
 }
@@ -139,7 +139,9 @@ export function serviceGroups(d: AiServices): ServiceGroups {
   const none = noneRow(d, all.some((r) => r.tone === 'on'));
   const models = [none, localRow(d), ...d.providers.map((p) => providerRow(d, p))];
   // With llm.provider = auto and no local server, the deterministic rules are what runs.
-  const current = [...models, ...all].find((r) => r.state === 'In use') ?? { ...models[0], state: 'In use', tone: 'on' as const };
+  // An agent program in use here answers the text steps only; its row also covers sessions, which can share frames.
+  const agent = all.find((r) => r.state === 'In use');
+  const current = models.find((r) => r.state === 'In use') ?? (agent && { ...agent, sends: 'text' as const }) ?? { ...models[0], state: 'In use', tone: 'on' as const };
   return { current, models, agents: all.filter((r) => r.state !== 'Not installed'), missing: all.filter((r) => r.state === 'Not installed') };
 }
 

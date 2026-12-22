@@ -113,6 +113,9 @@ it.each(['claude-code', 'codex'])('offers text and agent sessions for %s', (id) 
   expect(row.step.text).toContain('agent session');
   expect(serviceGroups({...d, own:true}).agents[0].step.copy).toContain(`provider = "cli:${id}"`);
   expect(serviceGroups({...d, provider:`cli:${id}`}).current).toMatchObject({name:id, sends:'text', tone:'on'});
+  // the row covers agent sessions too: it must not promise that no frame is ever shared
+  expect(serviceGroups({...d, provider:`cli:${id}`}).agents[0].sends).toBe('text and frames');
+  expect(serviceGroups({...d, own:true}).agents[0].step.copy).toContain('detect = false');
   for (const login of ['unknown','signed-out'] as const) {
     expect(serviceGroups({...d, agents:[{...a,login}]}).agents[0].step.choose).toBeUndefined();
   }
