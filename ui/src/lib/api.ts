@@ -171,6 +171,7 @@ export class Client {
       workers: caps.workers === true,
       profile_keys: caps.profile_keys === true,
       profile_preview: caps.profile_preview === true,
+      style: caps.style === true,
     };
   }
   takes(): Promise<Take[]> {
