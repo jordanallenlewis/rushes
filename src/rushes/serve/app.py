@@ -689,6 +689,16 @@ def build_app(cfg: Config) -> Starlette:
         frames = await anyio.to_thread.run_sync(_kept_frames, run, ev, stage)
         return _ok("serve frames", {"stage": stage, "frames": frames})
 
+    @handle("serve compare")
+    async def compare_ep(request: Request) -> Response:
+        from . import media  # noqa: PLC0415
+
+        take = request.path_params["take"]
+        prof = profile_of(request.query_params.get("profile"))
+        _, run = run_dir(take, prof)
+        stages = await anyio.to_thread.run_sync(media.compare_stages, run, rerun_cmd(take, prof))
+        return _ok("serve compare", {"stages": stages})
+
     @handle("serve media")
     async def kept_frame_ep(request: Request) -> Response:
         take, prof, run = _media(request)
@@ -1570,6 +1580,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/versions/{n}/revert", versions_revert_ep, methods=["POST"]),
         Route("/api/takes/{take}/outputs", outputs_ep),
         Route("/api/takes/{take}/frames", frames_ep),
+        Route("/api/takes/{take}/compare", compare_ep),
         Route("/api/takes/{take}/signoff", signoff_status_ep),
         Route("/api/takes/{take}/signoff/{group}", signoff_ep, methods=["POST"]),
         Route("/api/takes/{take}/qa", qa_ep),

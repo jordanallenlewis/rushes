@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { applyButton, detailX, direct, seekOverview } from './util';
+import { applyButton, detailX, direct, resetFeedback, seekOverview } from './util';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
@@ -26,6 +26,91 @@ test('keep, reject, undo and note at the playhead, then save', async ({ page }) 
   await expect(page.getByText('Trim the breath here')).toBeVisible();
   await page.getByRole('button', { name: /^Save feedback/ }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Feedback saved' })).toBeVisible();
+});
+
+// #457: undoing the only pending change leaves nothing to save.
+test('undoing the only pending change clears the unsaved mark on Save feedback', async ({ page }) => {
+  const save = page.getByRole('button', { name: /^Save feedback/ });
+  await expect(save).toHaveAccessibleName('Save feedback');
+  await expect(save).toBeDisabled();
+  const list = page.getByRole('region', { name: 'Decisions', exact: true });
+  await list.locator('li.dec').nth(1).getByRole('button', { name: /^Reject/ }).click();
+  await expect(list).toContainText('1 rejected');
+  await expect(save).toHaveAccessibleName('Save feedback (unsaved)');
+  await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
+  await page.getByRole('menuitem', { name: /^Undo/ }).click();
+  await expect(list).toContainText('0 rejected');
+  await expect(save).toHaveAccessibleName('Save feedback');
+  await expect(save).toBeDisabled();
+  await expect(save.locator('i.dirty')).toHaveCount(0);
+});
+
+// #456: the master keeps showing a rejected item until the re-render lands, so its box on the picture says so.
+test('a rejected graphic is marked on the picture until the re-render, and undo clears the mark', async ({ page }) => {
+  const LT = 'graphic:lower-third:4a7c19e2b0';
+  const row = page.getByRole('region', { name: 'Decisions', exact: true }).locator(`li.dec[data-id="${LT}"]`);
+  await row.locator('button.body').click(); // seeks into the lower third
+  const box = page.locator(`.stage .box[data-box="${LT}"]`);
+  await expect(box).toBeVisible();
+  await expect(box).not.toHaveAttribute('data-state', 'rejected');
+  await row.getByRole('button', { name: /^Reject/ }).click();
+  await expect(box).toHaveAttribute('data-state', 'rejected');
+  await expect(box).toContainText('rejected');
+  await page.mouse.move(0, 0); // shown without pointing at the picture (other boxes' labels show on hover only)
+  await expect(box.locator('span').first()).toHaveCSS('opacity', '1');
+  await page.keyboard.press('Control+z');
+  await expect(box).not.toHaveAttribute('data-state', 'rejected');
+  await expect(box).not.toContainText('rejected');
+  await resetFeedback(page);
+});
+
+// #601: a note drawn on the paused frame keeps what it points at; it round-trips and shows again on that frame.
+test('a circle drawn on the lower third becomes the note mark, saved, and shown again after a reload', async ({ page }) => {
+  const LT = 'graphic:lower-third:4a7c19e2b0';
+  const row = page.getByRole('region', { name: 'Decisions', exact: true }).locator(`li.dec[data-id="${LT}"]`);
+  await row.locator('button.body').click(); // the playhead into the lower third, paused
+  await page.getByLabel('Note at the playhead').click();
+  await page.getByRole('button', { name: 'Mark' }).click();
+  await expect(page.getByRole('radiogroup', { name: 'Shape to draw' })).toBeVisible();
+  const layer = page.getByTestId('marks');
+  const r = (await layer.boundingBox())!;
+  await page.mouse.move(r.x + r.width * 0.06, r.y + r.height * 0.75);
+  await page.mouse.down();
+  await page.mouse.move(r.x + r.width * 0.36, r.y + r.height * 0.86, { steps: 6 });
+  await page.mouse.up();
+  await expect(layer.locator('ellipse.draft')).toHaveCount(1);
+  await page.getByLabel('Note at the playhead').fill('hold this two seconds longer');
+  await page.keyboard.press('Enter');
+  const sent = page.waitForRequest((q) => q.method() === 'POST' && /\/feedback\?/.test(q.url()));
+  await page.getByRole('button', { name: /^Save feedback/ }).click();
+  const note = ((await sent).postDataJSON() as { notes: { text: string; mark?: Record<string, unknown> }[] }).notes.find((n) => n.text === 'hold this two seconds longer')!;
+  expect(note.mark).toMatchObject({ shape: 'circle', version: 'master' });
+  expect((note.mark!.decisions as string[])[0]).toBe(LT); // the one it circles first, then the rest on screen
+  expect(note.mark!.x0 as number).toBeCloseTo(0.06, 1);
+  expect(note.mark!.y1 as number).toBeCloseTo(0.86, 1);
+  expect(typeof note.mark!.src).toBe('number');
+  await page.reload();
+  await row.locator('button.body').click();
+  await expect(layer.locator('ellipse.saved')).toHaveCount(1);
+  await expect(layer).toContainText('hold this two seconds longer');
+  await resetFeedback(page);
+});
+
+test('with the keyboard, a marked note points at the decision picked in the list', async ({ page }) => {
+  const LT = 'graphic:lower-third:4a7c19e2b0';
+  const row = page.getByRole('region', { name: 'Decisions', exact: true }).locator(`li.dec[data-id="${LT}"]`);
+  await row.locator('button.body').focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Mark' }).focus();
+  await page.keyboard.press('Enter');
+  await page.getByLabel('Note at the playhead').fill('remove this graphic');
+  await page.keyboard.press('Enter');
+  const sent = page.waitForRequest((q) => q.method() === 'POST' && /\/feedback\?/.test(q.url()));
+  await page.keyboard.press('Control+s');
+  const note = ((await sent).postDataJSON() as { notes: { text: string; mark?: Record<string, unknown> }[] }).notes.find((n) => n.text === 'remove this graphic')!;
+  expect(note.mark).toMatchObject({ shape: 'box', x0: 0.04, y0: 0.74, x1: 0.4, y1: 0.88 });
+  expect((note.mark!.decisions as string[])[0]).toBe(LT);
+  await resetFeedback(page);
 });
 
 test('clicking a decision seeks the player and marks it current', async ({ page }) => {
@@ -61,15 +146,25 @@ test('direction box proposes an edit before it is applied', async ({ page }) => 
   await expect(page.getByText('direction: Tighter cut in the intro')).toBeVisible();
 });
 
-test('before / after without the stage pictures shows the server reason, the fix, and the master instead', async ({ page }) => {
+test('before / after offers a stage without pictures as off, with the reason and a re-run that keeps them (#455)', async ({ page }) => {
   await page.getByRole('tab', { name: 'Before / after' }).click();
-  await page.getByLabel('Stage to compare').selectOption('skin');
-  const why = page.getByRole('status').filter({ hasText: 'are removed once the master passes' });
-  await expect(why).toBeVisible();
-  await expect(why).toContainText('render.keep_mezzanine=true');
-  await why.getByRole('button', { name: 'Compare with the master instead' }).click();
-  await expect(page.getByLabel('Stage to compare')).toHaveValue('render');
+  const pick = page.getByLabel('Stage to compare');
+  const skin = pick.locator('option[value="skin"]');
+  await expect(skin).toBeDisabled();
+  await expect(skin).toHaveAttribute('title', /are removed once the master passes QA/);
+  await expect(pick.locator('option[value="bokeh"]')).toBeEnabled();
+  await expect(pick).toHaveValue('render');
   await expect(page.getByRole('slider', { name: 'Before / after wipe' })).toBeVisible();
+  const keep = page.getByRole('button', { name: 'Re-run to keep them' });
+  await expect(keep).toHaveAttribute('title', /render\.keep_mezzanine=true/);
+  // answered here: a run started on the shared mock would hold the take for the tests after this one
+  let body: unknown = null;
+  await page.route(/\/api\/takes\/[^/]+\/run$/, async (route) => {
+    body = route.request().postDataJSON();
+    await route.fulfill({ status: 400, json: { rushes_json: 1, command: 'serve run', ok: false, data: null, error: { kind: 'usage', message: 'not in this test', fix: '' }, warnings: [] } });
+  });
+  await keep.click();
+  await expect.poll(() => body).toMatchObject({ only: ['skin', 'bokeh'], force: true, set: ['render.keep_mezzanine=true'] });
 });
 
 // Typed directions (#453): the parser's proposal shows in plain words before Apply; what it does not understand is
@@ -155,6 +250,56 @@ test('every cut handle can be grabbed, and a plain click on one is no drag', asy
   expect(covered).toEqual([]);
   await page.getByRole('button', { name: 'Drag the end of piece 2' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'That edge stays where it is' })).toHaveCount(0);
+});
+
+// #458: a click on the voice strip that lands on a cut handle seeks, as anywhere else on the strip; a press that
+// wobbles less than the drag threshold is a click too. Neither proposes an edit or marks the feedback unsaved.
+test('in Edit cuts a click on a cut handle seeks and proposes nothing', async ({ page }) => {
+  await page.getByRole('button', { name: 'Edit cuts' }).click();
+  const head = page.getByRole('slider', { name: 'Playhead' });
+  const ruler = (await page.locator('.detail .ruler').boundingBox())!;
+  const shape = page.getByRole('region', { name: 'Shape the video' });
+  const save = page.getByRole('button', { name: /^Save feedback/ });
+  // the file's earlier tests leave saved feedback behind: what matters is that the clicks add nothing to it
+  const [proposed, saveName] = [await shape.textContent(), await save.getAttribute('aria-label')];
+  for (const [name, wobble] of [['Drag the end of piece 2', 0], ['Drag the start of piece 3', 4]] as const) {
+    await page.mouse.click(ruler.x + 2, ruler.y + ruler.height / 2); // the playhead to the start of the detail
+    const was = await head.getAttribute('aria-valuetext');
+    const b = (await page.getByRole('button', { name }).boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    if (wobble) await page.mouse.move(b.x + b.width / 2 + wobble, b.y + b.height / 2, { steps: 3 });
+    await page.mouse.up();
+    await expect(head).not.toHaveAttribute('aria-valuetext', was!);
+  }
+  await expect(page.getByRole('status').filter({ hasText: 'That edge stays where it is' })).toHaveCount(0);
+  expect(await shape.textContent()).toBe(proposed);
+  expect(await save.getAttribute('aria-label')).toBe(saveName); // not turned "(unsaved)"
+});
+
+// #459: the overview in source time shows what the cut took out of the take, open, with why; back in edit time the
+// gaps close at their joins.
+test('the overview in source time shows the removed spans with their reason, and closes them again', async ({ page }) => {
+  const toggle = page.getByRole('button', { name: 'Source time' });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  const over = page.getByTestId('overview');
+  await expect(over).toHaveAttribute('data-view', 'edit');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(over).toHaveAttribute('data-view', 'source');
+  const gone = over.locator('.blk.gone');
+  // the sample take: two retakes (the second with a filler and an aside to the editor in the same gap) and pauses
+  expect(await gone.evaluateAll((els) => els.map((e) => e.getAttribute('data-reason')))).toEqual(['pause', 'pause', 'retake', 'retake', 'pause', 'pause', 'pause', 'pause', 'pause']);
+  const retake = gone.filter({ hasText: 'retake' }).first();
+  await expect(retake).toHaveAttribute('title', /^retake, \d+\.\d s: “The first thing you need to kn/);
+  expect((await retake.boundingBox())!.width).toBeGreaterThan(10);
+  // a click in a removed span seeks to the join it closes into (piece 3 starts at 7.6 s of the edit)
+  const b = (await retake.boundingBox())!;
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await expect(page.getByRole('slider', { name: 'Playhead' })).toHaveAttribute('aria-valuetext', /^0:07\.6/);
+  await toggle.click();
+  await expect(over).toHaveAttribute('data-view', 'edit');
+  await expect.poll(async () => (await retake.boundingBox())?.width ?? 0).toBeLessThan(1);
 });
 
 test('a cut drag that would change nothing is refused with the reason', async ({ page }) => {

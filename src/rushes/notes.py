@@ -5,7 +5,8 @@ A note is ``{t, text, scope}``: ``t`` in output seconds, ``scope`` ``video`` (th
 The first phrase that matches names the note's **intent**:
 
 - **local** intents act on what is at ``t``: cut the sentence there, keep the removed sentence at the cut there, hide
-  the caption, zoom, graphic or b-roll there. They patch ``edits.json`` for this video only.
+  the caption, zoom, graphic or b-roll there, hold the b-roll insert or graphic there longer or shorter. They patch
+  ``edits.json`` for this video only. A note drawn on the frame (``mark``, #601) goes to the decision it marks.
 - **style** intents change one profile key from the value the profile gives it (so applying a note twice sets the
   same value): ``video`` writes a per-take value into ``edits.json`` ``profile``; ``always`` writes a locked key with
   provenance into the profile file (``rushes.profile_edit``).
@@ -40,6 +41,8 @@ PHRASES: tuple[tuple[str, str], ...] = (
     ("no_zoom", r"\b(no|don'?t|remove|drop|lose|kill)\b.*\b(zoom|punch[- ]in)\b"),
     ("no_broll", r"\b(no|remove|drop|lose|kill)\b.*\bb[- ]?roll\b"),
     ("no_graphic", r"\b(no|remove|drop|lose|kill|hide)\b.*\b(graphic|lower third|title card|card)\b"),
+    ("hold_longer", r"\b(hold|keep|leave|show|stay)s?\b.*\blonger\b"),
+    ("hold_shorter", r"\b(hold|keep|leave|show|stay)s?\b.*\bshorter\b"),
     ("keep_this", r"\b(put|bring) (this|that|it) back\b|\bkeep (this|that|it)\b|\brestore\b|\bdon'?t cut\b"),
     ("tighter", r"\btoo slow\b|\bpauses? (are |is )?too long\b|\btighter\b|\bspeed (it |this )?up\b|\bdrags\b"),
     ("looser", r"\btoo (fast|tight|rushed)\b|\brushed\b|\bbreathing room\b|\bpauses? (are |is )?too short\b"),
@@ -76,6 +79,14 @@ STYLE: dict[str, tuple[str, str, Any]] = {
     "fewer_sfx": ("sound.sfx_max_per_min", "fewer", 2),
     "no_sfx": ("sound.sfx", "set", "off"),
 }
+# hold intents -> the sign of the change to the length on screen of the b-roll insert or graphic at t
+HOLD = {"hold_longer": 1, "hold_shorter": -1}
+HOLD_SECTIONS = ("broll", "graphics")
+HOLD_DEFAULT_S = 1.0  # s: "a little longer", with no number
+HOLD_MIN_S = 0.5  # s: the shortest length a note sets
+_NUMBER = {"a": 1.0, "an": 1.0, "one": 1.0, "two": 2.0, "three": 3.0, "four": 4.0, "five": 5.0, "half a": 0.5}
+_NUMBER |= {"six": 6.0, "seven": 7.0, "eight": 8.0, "nine": 9.0, "ten": 10.0}
+_SECONDS = re.compile(r"\b(\d+(?:\.\d+)?|half a|an?|one|two|three|four|five|six|seven|eight|nine|ten) ?(?:s|secs?|seconds?)\b")
 EDGE_S = 1.5  # s: how far from a cut a "keep this" note may be
 
 
@@ -114,6 +125,20 @@ def style_value(key: str, op: str, amount: Any, base: Any, bounds: tuple[float |
     v = min(hi, v) if hi is not None else v
     v = max(lo, v) if lo is not None else v
     return v if isinstance(base, float) or op == "mul" else type(base)(v)
+
+
+def seconds_in(text: str) -> float:
+    """The seconds a note names ("two seconds longer", "2.5 s"), else ``HOLD_DEFAULT_S``."""
+    m = _SECONDS.search(normal(text))
+    if not m:
+        return HOLD_DEFAULT_S
+    w = m.group(1)
+    return _NUMBER[w] if w in _NUMBER else float(w)
+
+
+def marked_ids(note: dict) -> list[str]:
+    """The decision ids a note drawn on the frame points at (its ``mark``), the one it was drawn on first."""
+    return [str(d) for d in ((note.get("mark") or {}).get("decisions") or [])]
 
 
 def _at(entries: list[dict], t: float, sec: str) -> list[dict]:
@@ -193,13 +218,24 @@ def resolve(
         if not cands:
             return out | {"status": "no_target", "why": f"no removed sentence at a cut within {EDGE_S} s"}
         return out | {"status": "needs_pick", "options": [{"keep": [int(c["sid"])], "text": c.get("text", "")} for c in cands]}
-    sec = LOCAL[i]
-    cands = _at(pack.get(sec) or [], t, sec)
+    secs = HOLD_SECTIONS if i in HOLD else (LOCAL[i],)
+    cands = [c for sec in secs for c in _at(pack.get(sec) or [], t, sec)]
+    # a note drawn on the frame names what it points at (#601): of the candidates, the first one it marks
+    marked = [c for m in marked_ids(note) for c in cands if c["id"] == m]
+    if marked:
+        cands = marked[:1]
+
+    def act(c: dict) -> dict:
+        if i not in HOLD:
+            return {"reject": c["id"]}
+        length = float(c["out1"]) - float(c["out0"])
+        return {"change": c["id"], "hold": round(max(HOLD_MIN_S, length + HOLD[i] * seconds_in(note["text"])), 3)}
+
     if len(cands) == 1:
-        return out | {"status": "applied", "reject": cands[0]["id"]}
+        return out | {"status": "applied", **act(cands[0])}
     if not cands:
-        return out | {"status": "no_target", "why": f"nothing in {sec} is on screen there"}
-    return out | {"status": "needs_pick", "options": [{"reject": c["id"]} for c in cands]}
+        return out | {"status": "no_target", "why": f"nothing in {' or '.join(secs)} is on screen there"}
+    return out | {"status": "needs_pick", "options": [act(c) for c in cands]}
 
 
 # --------------------------------------------------------------------------------------------------- repeats

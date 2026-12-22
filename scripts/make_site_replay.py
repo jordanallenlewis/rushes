@@ -51,7 +51,8 @@ def main() -> int:
     for t in trims["items"]:
         dec.append({"group": "Cuts", "title": f"Trimmed {t['reason']}: “{' '.join(t['words']).strip(' ,.')}”", "why": "Word-level trim on aligned word times", "at": round(t["t0"], 1)})
     for e in ev:
-        if e["type"] == "decided" and e.get("message") in ("music for the body", "room ambience"):
+        # "music for the body" is how runs before #460 said "music under the main section"
+        if e["type"] == "decided" and e.get("message") in ("music under the main section", "music for the body", "room ambience"):
             ch = e["chosen"]
             dec.append({"group": "Sound", "title": (f"Music bed: {ch}" if "music" in e["message"] else f"Ambience: {ch}"), "why": e.get("reason", "")})
     au = json.load(open(work / "audio.json"))["out"]
