@@ -45,7 +45,7 @@ test('the built-in profiles are listed and are never changed in place', async ({
   await expect(entry(page, 'talking-head').getByRole('button')).toHaveAttribute('aria-current', 'true');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Talking head');
   // nothing of a built-in profile can be moved, typed or saved: its one action makes a copy
-  for (const label of ['Pacing', 'Camera motion', 'Captions', 'Look', 'Sound', 'Graphics']) await expect(slider(page, label)).toBeDisabled();
+  for (const label of ['Pacing', 'Camera motion', 'Captions', 'Look', 'Room sound', 'Graphics']) await expect(slider(page, label)).toBeDisabled();
   await expect(word(page, 'pacing')).toHaveText('As built in');
   await expect(page.getByRole('button', { name: 'Save as…' })).toHaveCount(0);
   await expect(page.getByRole('tab')).toHaveCount(0);
@@ -91,9 +91,9 @@ test('moving a slider writes the keys the profile builder writes', async ({ page
   await duplicate(page, 'talking-head');
   await slider(page, 'Pacing').press('ArrowRight');
   await slider(page, 'Captions').press('End');
-  await slider(page, 'Sound').press('Home');
-  await expect(word(page, 'captions')).toHaveText('Bold');
-  await expect(word(page, 'sound')).toHaveText('Raw');
+  await slider(page, 'Room sound').press('Home');
+  await expect(word(page, 'captions')).toHaveText('Highlighted');
+  await expect(word(page, 'sound')).toHaveText('Off');
   await page.getByRole('tab', { name: 'File' }).click();
   const file = page.getByTestId('profile-file');
   await expect(file).toContainText('extends = "builtin:talking-head"');
@@ -209,7 +209,7 @@ test('build from questions: the answers and the sliders are one profile, and sav
   await form.getByLabel('Base profile', { exact: true }).selectOption('screen-tutorial');
   await form.getByLabel('Pacing', { exact: true }).selectOption('tight');
   await expect(word(page, 'pacing')).toHaveText('Tight');
-  await slider(page, 'Sound').press('Home');
+  await slider(page, 'Room sound').press('Home');
   await expect(form.getByRole('switch', { name: 'Room ambience' })).toHaveAttribute('aria-checked', 'false');
   // a wrong answer is said in the builder's own words, and nothing is saved meanwhile
   await form.getByLabel('Accent colour', { exact: true }).fill('yellow');
@@ -287,8 +287,8 @@ test('the screen is reachable and usable from the keyboard', async ({ page }) =>
   await expect(status(page)).toContainText('Not saved yet');
   await slider(page, 'Graphics').focus();
   await page.keyboard.press('ArrowRight');
-  await expect(word(page, 'graphics')).toHaveText('Rich');
-  await expect(slider(page, 'Graphics')).toHaveAttribute('aria-valuetext', 'Rich');
+  await expect(word(page, 'graphics')).toHaveText('All cards');
+  await expect(slider(page, 'Graphics')).toHaveAttribute('aria-valuetext', 'All cards');
   await page.getByRole('tab', { name: 'Preview' }).focus();
   await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('tab', { name: 'Questions' })).toBeFocused();
@@ -316,7 +316,7 @@ test('an older Rushes: answers only, no sample, and the keys to write by hand', 
   await duplicate(page, 'vlog');
   await expect(page.getByRole('tab')).toHaveText(['Questions', 'File']);
   await expect(page.getByTestId('profile-sample')).toHaveCount(0);
-  for (const label of ['Pacing', 'Captions', 'Sound']) await expect(slider(page, label)).toBeEnabled();
+  for (const label of ['Pacing', 'Captions', 'Room sound']) await expect(slider(page, label)).toBeEnabled();
   for (const label of ['Camera motion', 'Look', 'Graphics']) await expect(slider(page, label)).toBeDisabled();
   await expect(macro(page, 'camera')).toContainText('takes this from the profile’s file');
   const keys = style(page).getByRole('switch', { name: /^Show keys/ });
@@ -359,11 +359,21 @@ test('duplicate starts with typed values from the selected profile', async ({ pa
   const draft = page.waitForRequest((r) => r.url().includes('/api/profile/draft'));
   await duplicate(page, 'gameplay');
   await expect(word(page, 'pacing')).toHaveText('Custom');
-  await expect(word(page, 'sound')).toHaveText('Raw');
+  await expect(word(page, 'sound')).toHaveText('Off');
   await expect(word(page, 'camera')).toHaveText('Lively');
-  await expect(word(page, 'captions')).toHaveText('Bold');
+  await expect(word(page, 'captions')).toHaveText('Highlighted');
   expect((await draft).postDataJSON()).toMatchObject({
     answers: { base_profile: 'gameplay', ambience: false, audio_track: 0, render_width: 720, render_height: 1280 },
     set: { 'cut.max_pause': 0.41, 'captions.position': 0.72, 'skin.enabled': false },
   });
+});
+
+test('on a phone the profile sits under the list, at the full width', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, 'vlog');
+  const at = await page.getByRole('heading', { name: 'Vlog', exact: true }).boundingBox();
+  const above = await list(page).boundingBox();
+  expect(at!.y).toBeGreaterThanOrEqual(above!.y + above!.height);
+  expect(at!.x + at!.width).toBeLessThanOrEqual(390);
+  expect(at!.width).toBeGreaterThan(20);
 });

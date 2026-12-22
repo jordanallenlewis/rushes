@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { plainChoice, plainRejected, plainTimes } from '../../src/lib/decisionText';
+import { plainChoice, plainRejected, plainTimes, overlayName, plainOverlay, plainReasons, plainTrim } from '../../src/lib/decisionText';
 
 describe('decision text in plain words', () => {
   it('turns a punch-in record into a sentence', () => {
@@ -14,5 +14,23 @@ describe('decision text in plain words', () => {
     expect(plainTimes('shorter than 0.6 s')).toBe('shorter than 0.6 s');
     expect(plainRejected('scale 1')).toBe('No push-in');
     expect(plainRejected('First attempt')).toBe('First attempt');
+  });
+});
+
+describe('reasons a creator understands', () => {
+  it('names every reason a word trim can be kept for, never the code word', () => {
+    // src/rushes/trims.py NO_ROOM, plus the two it writes for a person's or a profile's choice
+    for (const why of ['tight', 'unaligned', 'min_trim', 'min_piece', 'veto', 'profile']) {
+      const said = plainTrim({ reason: 'filler', text: 'um,', action: 'keep', why });
+      expect(said).toMatch(/^Kept “um”: \w+ .{8,}$/);
+      expect(said).not.toMatch(/tight|unaligned|min_|veto|filler/);
+    }
+    expect(plainTrim({ reason: 'filler', text: 'um,', action: 'keep', why: 'tight' })).toBe('Kept “um”: too close to the next word to cut cleanly');
+    expect(plainTrim({ reason: 'false_start', text: 'if you', action: 'cut', why: null })).toBe('Cut false start “if you”');
+  });
+  it('says why a sentence went and what an overlay is', () => {
+    expect(plainReasons(['other_take', 'editor', 'aside_to_editor'])).toBe('another take was chosen, said to the editor, not the viewer');
+    expect(['camoverlay', 'chapterstrip', 'b_roll'].map(overlayName)).toEqual(['Camera picture', 'Chapter name', 'B roll overlay']);
+    expect(plainOverlay('chapterstrip')).toBe('The name of the chapter, for a few seconds');
   });
 });

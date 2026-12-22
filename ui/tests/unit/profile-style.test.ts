@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PROFILE_QUESTIONS, profileDraft } from '../../mock/profile-builder.mjs';
-import { defaultAnswers, duplicateOf, keysOf, macroKeys, MACROS, moveTo, nameProblem, profileSlug, sameDraft, setKey, shownValue, stopOf, tomlKeys, wordOf, type ProfileDraft } from '../../src/lib/profileStyle';
+import { defaultAnswers, duplicateOf, keysOf, macroKeys, MACROS, moveTo, nameProblem, profileSlug, sameDraft, setKey, saysOf, shownValue, stopOf, tomlKeys, withWritten, wordOf, type ProfileDraft } from '../../src/lib/profileStyle';
 import type { ProfileQuestion } from '../../src/lib/types';
 
 // mock/profile-builder.mjs is the profile builder of `rushes profile new --ask` (kept equal to it by the repo's tests):
@@ -20,8 +20,8 @@ const written = (draft: ProfileDraft) => {
 describe('the sliders', () => {
   it('are the six of the style, each with its two end words and a word per stop', () => {
     expect(MACROS.map((m) => [m.label, ...m.ends])).toEqual([
-      ['Pacing', 'Relaxed', 'Tight'], ['Camera motion', 'Still', 'Lively'], ['Captions', 'Minimal', 'Bold'],
-      ['Look', 'Natural', 'Graded'], ['Sound', 'Raw', 'Polished'], ['Graphics', 'None', 'Rich'],
+      ['Pacing', 'Relaxed', 'Tight'], ['Camera motion', 'Still', 'Lively'], ['Captions', 'Minimal', 'Highlighted'],
+      ['Look', 'As filmed', 'Blurred background'], ['Room sound', 'Off', 'On'], ['Graphics', 'None', 'All cards'],
     ]);
     for (const m of MACROS) {
       expect(m.stops.length).toBeGreaterThanOrEqual(2);
@@ -56,6 +56,24 @@ describe('the sliders', () => {
         for (const key of Object.keys(stop.keys)) expect(SAFE.has(key), key).toBe(true);
       }
     }
+  });
+
+  it('every stop says what it changes, and names what it switches on', () => {
+    for (const m of MACROS) for (const s of m.stops) {
+      expect(s.says, `${m.label} ${s.word}`).toMatch(/^[A-Z].{12,}\.$/);
+      if (s.keys['bokeh.enabled'] === true) expect(s.word + s.says).toMatch(/background.*blurred/i);
+      if (s.keys['graphics.subscribe'] === true) expect(s.says).toMatch(/subscribe/);
+      if (s.keys['sound.ambience'] === 'auto') expect(m.label + s.says).toMatch(/room sound/i);
+    }
+    expect(saysOf(MACROS[0], fresh())).toBe('Pauses longer than 0.75 s are shortened.');
+    expect(saysOf(MACROS[0], setKey(fresh(), 'cut.max_pause', 0.9))).toBe(''); // typed by hand: no stop's words fit
+  });
+
+  it('values written beside the sliders reach them, so saving the profile again keeps them', () => {
+    const d = withWritten(moveTo(MACROS[1], fresh(), 1), { 'moves.max_per_min': 3, 'cut.max_pause': 1.2, 'moves.style': 'off', 'captions.highlight': 'both', 'sound.ambience': 'none', 'sound.sfx_on': ['graphics'] });
+    expect(d.set).toEqual({ 'moves.max_per_min': 3, 'cut.max_pause': 1.2, 'moves.style': 'off' });
+    expect(d.answers).toMatchObject({ caption_highlight: 'both', ambience: false });
+    expect(wordOf(MACROS[1], d)).toBe('Still');
   });
 
   it('starts on the builder\'s defaults, and a key slider starts unset', () => {
@@ -132,7 +150,7 @@ describe('profile texts', () => {
     expect(sameDraft(setKey(typed, 'cut.max_pause', null), d)).toBe(true);
 
     const graded = moveTo(by('look'), d, 2);
-    expect(wordOf(by('look'), graded)).toBe('Graded');
+    expect(wordOf(by('look'), graded)).toBe('Blurred background');
     expect(wordOf(by('look'), setKey(graded, 'bokeh.strength', 0.5))).toBe('Custom');
     expect(wordOf(by('look'), setKey(d, 'skin.enabled', true))).toBe('Custom');
     expect(moveTo(by('look'), setKey(graded, 'bokeh.strength', 0.5), null).set).toEqual({});
@@ -157,6 +175,6 @@ it('copies typed profile answers, including custom timing, without forwarding ar
   expect(draft.set).toMatchObject({ 'captions.position': 0.72, 'cut.max_pause': 0.41, 'moves.style': 'energetic', 'skin.enabled': false });
   expect(draft.set).not.toHaveProperty('plugins.allow');
   expect(wordOf(MACROS[0], draft)).toBe('Custom');
-  expect(wordOf(MACROS[2], draft)).toBe('Bold');
+  expect(wordOf(MACROS[2], draft)).toBe('Highlighted');
   expect(moveTo(MACROS[0], draft, 2).set['cut.max_pause']).toBeUndefined();
 });

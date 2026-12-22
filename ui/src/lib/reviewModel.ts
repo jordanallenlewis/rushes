@@ -1,6 +1,7 @@
 // The review pack (R2) as one decision list in output time, plus the feedback a person gives on it. Pure.
 import type { Feedback, FeedbackDecision, FeedbackNote, NoteMark, ReviewPack, SignoffGroup } from './types';
 import { DECISION_ID, PROPOSED } from './changes';
+import { overlayName, plainOverlay, plainReasons, plainTrim } from './decisionText';
 
 export type DecisionKind = 'chapter' | 'cut' | 'removed' | 'trim' | 'graphic' | 'overlay' | 'move' | 'caption';
 
@@ -39,7 +40,7 @@ export function decisions(pack: ReviewPack): Decision[] {
     // Where it was cut out: the output start of the first kept piece after it (the end of the video otherwise).
     const after = cuts.find((c) => c.src0 >= r.src1 - 1e-6);
     const t = after ? after.out0 : pack.runtime;
-    out.push({ id: r.id, rev: r.rev, kind: 'removed', t0: t, t1: t, label: 'Removed', text: `${trim(r.text)}${r.reasons.length ? ` — ${r.reasons.join(', ')}` : ''}`, stale: r.stale, votable: true });
+    out.push({ id: r.id, rev: r.rev, kind: 'removed', t0: t, t1: t, label: 'Removed', text: `${trim(r.text)}${r.reasons.length ? ` · ${plainReasons(r.reasons)}` : ''}`, stale: r.stale, votable: true });
   }
   // Trims are in take time: placed where that source time plays in the output (a cut trim, at its junction).
   const outAt = (src: number): number => {
@@ -49,13 +50,12 @@ export function decisions(pack: ReviewPack): Decision[] {
   for (const tr of Array.isArray(pack.trims) ? pack.trims : []) {
     if (typeof tr?.src0 !== 'number') continue;
     const t = outAt(tr.src0);
-    const what = `${tr.action === 'cut' ? 'Cut' : 'Kept'} ${tr.reason || 'trim'}`;
-    out.push({ id: tr.id, rev: tr.rev, kind: 'trim', t0: t, t1: t, label: 'Trim', text: trim(`${what}: “${tr.text}”${tr.why ? ` (${tr.why})` : ''}`), stale: !!tr.stale, votable: false });
+    out.push({ id: tr.id, rev: tr.rev, kind: 'trim', t0: t, t1: t, label: 'Trim', text: trim(plainTrim(tr)), stale: !!tr.stale, votable: false });
   }
   for (const m of Array.isArray(pack.moves) ? pack.moves : []) {
     if (typeof m?.out0 !== 'number') continue;
-    const zoom = typeof m.scale0 === 'number' && typeof m.scale1 === 'number' ? ` ${m.scale0.toFixed(2)}→${m.scale1.toFixed(2)}x` : '';
-    out.push({ id: m.id, rev: m.rev, kind: 'move', t0: m.out0, t1: typeof m.out1 === 'number' ? m.out1 : m.out0, label: `Camera ${String(m.kind).replace(/[-_]+/g, ' ')}`, text: trim(`${zoom.trim()}${m.reason ? `${zoom ? ' · ' : ''}${m.reason}` : ''}`), stale: !!m.stale, votable: true });
+    const zoom = typeof m.scale0 === 'number' && typeof m.scale1 === 'number' ? `Zoom ${Math.round(m.scale0 * 100)}% to ${Math.round(m.scale1 * 100)}%` : '';
+    out.push({ id: m.id, rev: m.rev, kind: 'move', t0: m.out0, t1: typeof m.out1 === 'number' ? m.out1 : m.out0, label: `Camera ${String(m.kind).replace(/[-_]+/g, ' ')}`, text: trim(`${zoom}${m.reason ? `${zoom ? ' · ' : ''}${m.reason}` : ''}`), stale: !!m.stale, votable: true });
   }
   for (const c of pack.chapters)
     out.push({ id: c.id, rev: c.rev, kind: 'chapter', t0: c.t, t1: c.t, label: 'Chapter', text: c.title, stale: c.stale, votable: true });
@@ -64,7 +64,7 @@ export function decisions(pack: ReviewPack): Decision[] {
     out.push({ id: g.id, rev: g.rev, kind: 'graphic', t0: g.out0, t1: g.out1, label: titleCase(g.kind), text: trim(p || g.template), stale: g.stale, votable: true });
   }
   for (const o of pack.overlays)
-    out.push({ id: o.id, rev: o.rev, kind: 'overlay', t0: o.out0, t1: o.out1, label: `${titleCase(o.kind)} overlay`, text: `${o.owner}`, stale: o.stale, votable: true });
+    out.push({ id: o.id, rev: o.rev, kind: 'overlay', t0: o.out0, t1: o.out1, label: overlayName(String(o.kind)), text: plainOverlay(String(o.owner)), stale: o.stale, votable: true });
   for (const c of pack.captions)
     out.push({ id: c.id, rev: c.rev, kind: 'caption', t0: c.t0, t1: c.t1, label: 'Caption', text: trim(c.text), stale: c.stale, votable: true });
   for (const d of out) if (d.votable) d.votable = DECISION_ID.test(d.id);

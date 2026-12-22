@@ -674,6 +674,8 @@ def cmd_profile(args: argparse.Namespace) -> int:
         _out(args, prof.tree(), "\n".join(f"{k} = {json.dumps(v)}" for k, v in sorted(prof.values.items())))
         return 0
     if a == "explain":
+        from .style_notes import about, label  # noqa: PLC0415
+
         rows = P.explain(prof)
         if args.keys:
             selected = set()
@@ -689,7 +691,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
             rows = [r for r in rows if r[0] in selected]
         _out(
             args,
-            [{"key": k, "value": v, "from": s} for k, v, s in rows],
+            [{"key": k, "label": label(k), "about": about(k), "value": v, "from": s} for k, v, s in rows],
             "\n".join(f"{k:<32} {json.dumps(v)[:60]:<62} {s}" for k, v, s in rows),
         )
         return 0
@@ -699,6 +701,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
 def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
     """``rushes profile notes``: style notes to profile values, shown as a mapping; written only with --write."""
     from . import profile_proposal, style_notes  # noqa: PLC0415
+    from . import profiles as P  # noqa: PLC0415
     from .llm import Provider  # noqa: PLC0415
 
     if args.text is not None and args.file:
@@ -715,13 +718,23 @@ def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
         )
     if args.accept and not args.write:
         raise RushesError("usage", "--accept picks the rows --write writes", fix="add --write")
-    try:
-        d = style_notes.propose(prof, text, Provider(prof.section("llm")))
-    except ValueError as e:
-        raise RushesError("usage", str(e), fix="shorten the notes") from None
+    if args.rows is not None and (args.accept or not args.write):
+        raise RushesError("usage", "--rows is the whole choice", fix="use --write --rows, without --accept")
+    if args.rows is not None:  # approved already: written as they were shown, nothing is mapped or asked again
+        try:
+            chosen = json.loads(args.rows)
+        except ValueError:
+            raise RushesError("usage", "--rows is not JSON", fix="copy it from what rushes profile notes printed") from None
+        rows = style_notes.approved(prof, chosen)
+        d = {"rows": rows, "warnings": []}
+    else:
+        try:
+            d = style_notes.propose(prof, text, Provider(prof.section("llm")))
+        except ValueError as e:
+            raise RushesError("usage", str(e), fix="shorten the notes") from None
+        rows = profile_proposal.select(d["rows"], args.accept)
     d["profile"] = prof.name
     if args.write:
-        rows = profile_proposal.select(d["rows"], args.accept)
         extra = (
             [("style.notes", text.strip(), "style notes")]
             if given is not None and text.strip() != prof.get("style.notes")
@@ -731,6 +744,12 @@ def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
             prof, rows, provenance='style note "{phrase}"', extra=extra, reason="rushes profile notes --write"
         )
         d["written"], d["file"] = [r["key"] for r in rows] + [k for k, _v, _p in extra], str(path)
+        now = P.load(str(path), args.profile_path)  # what is saved, read back: never a repeat of what was asked for
+        d["saved"] = {k: now.get(k) for k in d["written"]}
+    if args.rows is not None:
+        said = [f"{k} = {json.dumps(v)}" for k, v in d["saved"].items()]
+        _out(args, d, "\n".join([*said, f"wrote {len(said)} key(s) into {d['file']}"]))
+        return 0
     _out(args, d, style_notes.text_report(d), warnings=d["warnings"])
     return 0
 
@@ -2466,6 +2485,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--file", help="notes: read the style notes from this file (- reads stdin)")
     p.add_argument("--write", action="store_true", help="notes, learn: write the proposed values into your profile file")
     p.add_argument("--accept", help="notes, learn --write: only these keys (comma-separated)")
+    p.add_argument(
+        "--rows", help="notes --write: exactly these rows, as shown (JSON list of {key, value, phrase}); asks no model"
+    )
     p.add_argument("--reject", help="learn: drop these rows and do not offer them again for the same evidence")
     p.add_argument("--takes", nargs="+", help="learn: take folders to read (default: ./ and its folders with a run)")
     p.add_argument("--min-takes", type=int, default=3, help="learn: a rule fires on at least this many takes")

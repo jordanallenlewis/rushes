@@ -258,15 +258,18 @@ def _shown(value: Any) -> str:
 
 def _reviewed(keys: object) -> dict[str, Any]:
     """Keys set beside the answers (serve's ``set``, the studio's profile editor): only the reviewed keys of
-    ``rushes.setkeys``, each a plain value. The profile validator then checks each against the schema."""
+    ``rushes.setkeys`` and what style notes can write into a profile (``rushes.style_notes``: without them, saving a
+    profile again from the studio would quietly undo approved notes), each a plain value. The profile validator then
+    checks each against the schema."""
     from .setkeys import is_safe_set_key  # noqa: PLC0415
+    from .style_notes import proposable  # noqa: PLC0415
 
     if keys is None:
         return {}
     if not isinstance(keys, dict):
         raise ProfileBuilderError("set must be an object of profile keys")
     for key, value in keys.items():
-        if not isinstance(key, str) or not is_safe_set_key(key):
+        if not isinstance(key, str) or not (is_safe_set_key(key) or key in proposable() or key == "style.notes"):
             raise ProfileBuilderError(f"'{key}' is not a key the studio may set")
         if not isinstance(value, (str, int, float)):  # bool is an int
             raise ProfileBuilderError(f"{key} must be text, a number, or true or false")

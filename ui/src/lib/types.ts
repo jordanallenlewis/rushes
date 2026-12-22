@@ -805,11 +805,17 @@ export interface StyleTarget {
 }
 export interface StyleMatch { score: number | null; targets: StyleTarget[]; measured: Record<string, number | null>; unmeasured: string[]; profile: string }
 /** `rushes profile explain --json`: from names the file (ends in " [locked]" for a key in locks). */
-export interface ExplainRow { key: string; value: unknown; from: string }
-export interface NoteRow { phrase: string; key: string; current: unknown; proposed: unknown; why: string; source: 'phrasebook' | 'model' }
+export interface ExplainRow { key: string; value: unknown; from: string; /** The key in plain words, and what it does (servers since 0.4). */ label?: string; about?: string }
+/** sure: the phrase says exactly this; false for what the AI suggested. */
+export interface NoteRow { phrase: string; key: string; label?: string; current: unknown; proposed: unknown; why: string; source: 'phrasebook' | 'model'; sure?: boolean }
+export interface NotesBody { text?: string; write?: boolean; rows?: { key: string; value: unknown; phrase: string }[] }
 export interface StyleNotes {
   phrases: string[]; rows: NoteRow[]; unmapped: string[]; unchanged: NoteRow[]; conflicts: (NoteRow & { kept: string })[];
   blocked_by_lock: NoteRow[]; warnings: string[]; written?: string[]; file?: string;
+  /** How the AI did with the phrases Rushes does not know itself. */
+  ai?: { state: 'unused' | 'off' | 'used' | 'failed'; message: string };
+  /** After a write: the values read back from the profile. */
+  saved?: Record<string, unknown>;
 }
 export interface LearnRow {
   key: string; current: unknown; proposed: unknown; why: string; rule: string; confidence: number;
