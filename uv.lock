@@ -2516,7 +2516,7 @@ dependencies = [
     { name = "nvidia-cuda-runtime" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d6/f1/d52651d86e9a230a30a4e98d54788afa25848178cadc24851389797bbf7b/nvidia_curand-10.4.5.76-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:0cc963029bcf44703a51f7b5fc63f34bf2b158a754e17c1a06d985e46fde1d61", size = 77707210, upload-time = "2026-12-07T17:09:09.170Z" },
+    { url = "https://files.pythonhosted.org/packages/d6/f1/d52651d86e9a230a30a4e98d54788afa25848178cadc24851389797bbf7b/nvidia_curand-10.4.5.76-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:0cc963029bcf44703a51f7b5fc63f34bf2b158a754e17c1a06d985e46fde1d61", size = 77707210, upload-time = "2026-12-07T17:09:09.17Z" },
     { url = "https://files.pythonhosted.org/packages/ba/87/2019ee052c035e2e7d41bfd2c9eee424972b547113d6f2583d5ffb52dd95/nvidia_curand-10.4.5.76-py3-none-manylinux_2_27_x86_64.whl", hash = "sha256:7a1dc0a6779b2a2f16822b420f36b2c6b1e67efb9f498af913cd21a8acfda16b", size = 77289393, upload-time = "2026-12-07T17:09:19.926Z" },
 ]
 
@@ -2572,6 +2572,7 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/b6/09/fe593f429d7ebd80c48f62c2f15b8d73020dff8323e7894aa6daec09653a/nvidia_nvjitlink-13.5.79-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl", hash = "sha256:a5921ccc7a3b110952e60bfac6b4886d296f526d51c07beeef7e51113651dcf0", size = 47296552, upload-time = "2026-12-07T17:12:23.274Z" },
     { url = "https://files.pythonhosted.org/packages/69/57/9be4751dc799ad3ef9a21b8da87a6885b309941b3e87e84123688b546efb/nvidia_nvjitlink-13.5.79-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:65e301e7ebdad11a93179582067b56fda847f6c180471d2078817ecd6c7fbfe9", size = 46357649, upload-time = "2026-12-07T17:12:14.046Z" },
     { url = "https://files.pythonhosted.org/packages/8c/e0/386cbba6ed9cf24475c44c4e85275c5e3c07fdc7a398c5dc6468cacadb39/nvidia_nvjitlink-13.5.79-py3-none-win_amd64.whl", hash = "sha256:999db16f69b485ca0ce1c81fbdd28a308137662d8f6585790ab75b49510c83b8", size = 42267627, upload-time = "2026-12-07T17:17:07.146Z" },
+    { url = "https://files.pythonhosted.org/packages/9e/35/65a0a2bca25b4bc261d1a21b9212aa533dcb9a206b937b82fbb0ebf042f4/nvidia_nvjitlink-13.5.79-py3-none-win_arm64.whl", hash = "sha256:a534ef0c7cc0fc58f682468b30e18ee4b2f91a42df1fd7d10f317df6621a9d63", size = 38552753, upload-time = "2026-12-07T17:21:45.508Z" },
 ]
 
 [[package]]
@@ -4058,7 +4059,7 @@ provides-extras = ["asr", "cut", "audio", "cinetic", "matte", "ocr", "audiotag",
 [package.metadata.requires-dev]
 desktop-cuda = [
     { name = "nvidia-cublas", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
-    { name = "nvidia-cublas-cu12", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+    { name = "nvidia-cublas-cu12", marker = "sys_platform == 'linux' or sys_platform == 'win32'", specifier = "<12.9.3" },
     { name = "nvidia-cuda-nvrtc", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
     { name = "nvidia-cuda-runtime", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
     { name = "nvidia-cudnn-cu13", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },

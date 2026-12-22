@@ -42,7 +42,7 @@ ASWF project. The edit decision list exported as OTIO lets a human open any auto
 
 - **Tier:** plugin (flags: proprietary)
 - **Licence:** NVIDIA proprietary (CUDA Toolkit EULA)
-- **Pinned:** `9.29.0.40`  **Update source:** `pypi:nvidia-cudnn-cu13`
+- **Pinned:** `9.26.0.51`  **Update source:** `pypi:nvidia-cudnn-cu13`
 - **Repo:** https://pypi.org/project/nvidia-cudnn-cu13/  **Home:** https://docs.nvidia.com/cuda/
 - **Install:** `optional: the desktop app downloads them from PyPI after the person agrees, or the desktop-cuda extra`
 - **Used by:** transcribe, matte  **Formats:** talking-head, podcast, screen-tutorial  **Hardware:** cuda

@@ -294,7 +294,7 @@ components:
   licence_flags:
   - proprietary
   licence_fit_for_core: plugin
-  pinned_version: "9.29.0.40"
+  pinned_version: "9.26.0.51"
   update_source:
     type: pypi
     id: nvidia-cudnn-cu13
