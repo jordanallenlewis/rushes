@@ -66,7 +66,7 @@ def find(worker_id: str) -> dict[str, Any] | None:
     return next((w for w in entries() if w["id"] == worker_id), None)
 
 
-ADDRESS_HELP = "type the other computer's address, for example 192.168.1.20 or gpu-box.local:8792"
+ADDRESS_HELP = "type the other computer's address: the one it shows, or its name such as gpu-box.local"
 
 
 def address(text: str) -> str:

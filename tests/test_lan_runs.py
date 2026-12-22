@@ -20,7 +20,7 @@ from rushes.stages import transcribe as tr
 
 from .test_remote_preflight import _health, _matte_ctx, _matte_stage
 
-PAIRED = "https://192.168.1.21:8792"
+PAIRED = "https://127.0.0.21:8792"
 
 
 def _pair(url: str = PAIRED, wid: str = "w1") -> None:
@@ -78,7 +78,7 @@ def test_preflight_waits_for_a_paired_worker_as_for_the_one_named_by_address(ctx
 
 def test_every_member_of_a_pool_is_checked_for_the_model(ctx_factory, monkeypatch):
     engine = _matte_engine(monkeypatch)
-    env = "http://192.168.1.20:8477"
+    env = "http://127.0.0.20:8477"
     monkeypatch.setenv("RUSHES_REMOTE_URL", env)
     _pair()
     has = _health(engine, models=["birefnet-general-lite"])
@@ -105,7 +105,7 @@ def test_remote_on_counts_a_paired_worker(monkeypatch):
     assert devices._worker_row("on") is None  # noqa: SLF001 - the Hardware screen lists it as a paired row
     _fakes(monkeypatch, {PAIRED: [rm.EngineError("unavailable", "no answer in 2 s")]})
     gone, _ = devices.missing(get)
-    assert gone == ["the worker you chose, https://192.168.1.21:8792, does not answer (no answer in 2 s)"]
+    assert gone == ["the worker you chose, https://127.0.0.21:8792, does not answer (no answer in 2 s)"]
 
 
 def test_transcription_without_local_faster_whisper_uses_a_paired_worker(ctx_factory, monkeypatch):
@@ -140,7 +140,7 @@ def test_a_paired_worker_on_another_rushes_version_gets_no_pieces(monkeypatch):
     assert kind == "version_mismatch" and "runs Rushes 0.0.1" in why and "update the worker" in why
     monkeypatch.setattr(paired, "health_or_known", lambda: {**other, "version": __version__})
     assert rm.all_remote_backends(engine, paired) == ("remote:cuda",)
-    named = rm.Client(rm.RemoteConfig("http://192.168.1.20:8477"))  # RUSHES_REMOTE_URL: engine versions only, as before
+    named = rm.Client(rm.RemoteConfig("http://127.0.0.20:8477"))  # RUSHES_REMOTE_URL: engine versions only, as before
     monkeypatch.setattr(named, "health_or_known", lambda: other)
     assert rm.all_remote_backends(engine, named) == ("remote:cuda",)
 

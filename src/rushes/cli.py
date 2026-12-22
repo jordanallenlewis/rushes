@@ -2400,7 +2400,7 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--host", help="the address to listen on (default: this computer's LAN address)")
     w.add_argument("--port", type=int, default=8792)
     w = wsub.add_parser("pair", help="pair with a computer that shares itself, using the code shown on its screen")
-    w.add_argument("address", help="its address, e.g. 192.168.1.20 or gpu-box.local:8792")
+    w.add_argument("address", help="the address it shows, or its name such as gpu-box.local")
     w.add_argument("--code", required=True, help="the code it shows (Show a code there, or rushes worker share)")
     w.add_argument("--json", action="store_true")
     w = wsub.add_parser("pairs", help="the computers paired with this one, which may use it while it is shared")

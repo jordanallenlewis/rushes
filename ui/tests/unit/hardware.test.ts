@@ -24,17 +24,17 @@ const on: HardwareChoice = { gpu: true, worker: true, reserve: 'run' };
 const row = (rows: ReturnType<typeof deviceRows>, id: string) => rows.find((r) => r.id === id)!;
 
 const paired = (more: Partial<PairedWorker> = {}): PairedWorker => ({
-  id: 'abc123', address: 'https://192.168.1.20:8792', name: 'Example GPU 12', source: 'paired', version: '0.4.0', state: 'ok',
+  id: 'abc123', address: 'https://gpu-box.local:8792', name: 'Example GPU 12', source: 'paired', version: '0.4.0', state: 'ok',
   why: '', update: null, devices: [{ backend: 'cuda', memory_gb: 12, on: true }], ...more,
 });
 
 describe('paired workers as rows', () => {
   it('puts each device of each paired worker after the worker of the hardware choice, with its own switch', () => {
-    const two = [paired(), paired({ id: 'def456', name: '', address: 'https://192.168.1.21:8792', devices: [{ backend: 'cuda', memory_gb: 8, on: false }, { backend: 'rocm', memory_gb: null, on: true }] })];
+    const two = [paired(), paired({ id: 'def456', name: '', address: 'https://gpu-box-2.local:8792', devices: [{ backend: 'cuda', memory_gb: 8, on: false }, { backend: 'rocm', memory_gb: null, on: true }] })];
     const rows = deviceRows(hw(), null, on, null, two);
     expect(rows.map((r) => r.id)).toEqual(['nvidia-0', 'worker', 'paired-abc123-cuda', 'paired-def456-cuda', 'paired-def456-rocm', 'cpu', 'intel-0']);
     expect(row(rows, 'paired-abc123-cuda')).toMatchObject({ name: 'Example GPU 12', kind: 'Worker · CUDA', toggles: 'device', on: true, worker: 'abc123', backend: 'cuda', size: '12 GB', state: { text: 'Ready', tone: 'ready' } });
-    expect(row(rows, 'paired-def456-cuda')).toMatchObject({ name: '192.168.1.21:8792', on: false, state: { text: 'Off', tone: 'muted' } });
+    expect(row(rows, 'paired-def456-cuda')).toMatchObject({ name: 'gpu-box-2.local:8792', on: false, state: { text: 'Off', tone: 'muted' } });
     expect(row(rows, 'paired-def456-rocm').size).toBe('');
   });
 

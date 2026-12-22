@@ -394,7 +394,7 @@ def test_pairing_refuses_a_public_address():
         workers.pair("8.8.8.8", "123456")
 
 
-@pytest.mark.parametrize("typed", ["host:99999", "[::1", "192.168.1.20/path", "host:0"])
+@pytest.mark.parametrize("typed", ["host:99999", "[::1", "127.0.0.20/path", "host:0"])
 def test_a_bad_address_is_a_pair_error(typed):
     with pytest.raises(workers.PairError, match="address"):
         workers.address(typed)

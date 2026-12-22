@@ -97,7 +97,7 @@ def test_bad_bodies_are_refused(studio):
     assert r.status_code == 400 and "own network" in r.json()["error"]["message"]
     r = studio.post("/api/workers", json={"address": "host:99999", "code": "123456"}, headers=AUTH)
     assert r.status_code == 400 and "address" in r.json()["error"]["message"]
-    assert studio.post("/api/workers/pair", json={"address": "192.168.1.20"}, headers=AUTH).status_code in (404, 405)
+    assert studio.post("/api/workers/pair", json={"address": "127.0.0.20"}, headers=AUTH).status_code in (404, 405)
     assert studio.post("/api/sharing/code", json={}, headers=AUTH).status_code == 400  # sharing is off
     assert studio.post("/api/sharing", json={"on": "yes"}, headers=AUTH).status_code == 400
     assert studio.post("/api/workers/nope/remove", json={}, headers=AUTH).status_code == 404

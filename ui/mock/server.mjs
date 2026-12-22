@@ -767,7 +767,7 @@ const workerById = (id) => (id === 'env' ? envRow() : paired.find((w) => w.id ==
 liveRoute('GET', '/api/workers', 'workers', 'serve workers', () => ({ workers: workerRows(), sharing }));
 liveRoute('POST', '/api/workers', 'workers', 'serve workers pair', (b) => {
   const host = hostOf(b.address);
-  if (!host) return { refused: "type the other computer's address, for example 192.168.1.20 or gpu-box.local:8792" };
+  if (!host) return { refused: "type the other computer's address: the one it shows, or its name such as gpu-box.local" };
   if (!host.endsWith('.example') || host.startsWith('down.')) return { refused: `the other computer does not answer at https://${host}:8792: is sharing on there?` };
   if (String(b.code).replace(/\D/g, '') !== PAIR_CODE) return { refused: 'wrong code (2 tries left), or that address is not the computer showing it: check the code shown on that computer' };
   const address = `https://${host}:8792`;
@@ -797,7 +797,7 @@ liveRoute('POST', '/api/workers/{worker}/remove', 'workers', 'serve workers remo
 CAPS.sharing = CAPS.workers;
 liveRoute('GET', '/api/sharing', 'sharing', 'serve sharing', () => sharing);
 liveRoute('POST', '/api/sharing', 'sharing', 'serve sharing', (b) => Object.assign(sharing, b.on === true
-  ? { on: true, address: 'https://192.168.1.10:8792' }
+  ? { on: true, address: 'https://studio-pc.local:8792' }
   : { on: false, address: null, code: null, code_s: null }));
 // Show a code: the mock's other computer then pairs at once (as if someone typed it there), so the list and the
 // announcement show.

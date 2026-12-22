@@ -53,7 +53,7 @@
     <p class="about">A worker is Rushes on another computer of this network with <b>Share this computer</b> on. It gets the footage its models need, over an encrypted connection.</p>
     <label class="field">
       <span class="label">Address</span>
-      <input class="input mono" bind:this={input} bind:value type="text" inputmode="url" autocomplete="off" spellcheck="false" maxlength="300" placeholder="192.168.1.20" aria-describedby="aw-result" oninput={() => (problem = '')} />
+      <input class="input mono" bind:this={input} bind:value type="text" inputmode="url" autocomplete="off" spellcheck="false" maxlength="300" placeholder="gpu-box.local" aria-describedby="aw-result" oninput={() => (problem = '')} />
     </label>
     {#if app.caps.workers}
       <label class="field">

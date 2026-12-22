@@ -249,7 +249,7 @@ test.describe('hardware', () => {
     await expect(share).toContainText('Computers on this network that you pair with can send footage here');
     await sw.click();
     await expect(sw).toHaveAttribute('aria-checked', 'true');
-    await expect(share.getByTestId('sharing-address')).toHaveText('https://192.168.1.10:8792');
+    await expect(share.getByTestId('sharing-address')).toHaveText('https://studio-pc.local:8792');
     await expect(share.getByTestId('sharing-code')).toHaveCount(0); // no code until the person here asks for one
     await share.getByRole('button', { name: 'Show a code' }).click();
     await expect(share.getByTestId('sharing-code')).toContainText('135 790');
