@@ -66,7 +66,11 @@ the AI and stay in control: every decision is yours to change, or you let it run
 |---|---|---|
 | **On your computer** (command line and studio) | Available now, free and open source | Anyone: it runs on a CPU and is faster with a GPU; start at the [quick start](#quick-start-60-seconds) |
 | **Rushes Cloud** ([rushes.cloud](https://rushes.cloud)) | Hosted, opening soon | People without a GPU, or who want to try it first |
-| **Desktop app** (Windows, macOS, Linux) | Coming soon: in development, no download yet | The studio without a terminal; see [the desktop app](docs/desktop.md) and [which one to use](docs/explanation/surfaces.md) |
+| **Desktop app** (Windows, macOS, Linux) | Comes with Rushes 0.4 | The studio without a terminal; see [the desktop app](docs/desktop.md) and [which one to use](docs/explanation/surfaces.md) |
+
+The desktop installers carry no paid certificate, so Windows and macOS warn at first start. Windows shows "Windows
+protected your PC": press More info, then Run anyway. macOS says Apple could not check Rushes: open System Settings,
+Privacy & Security, and press Open Anyway ([the steps](docs/desktop.md#the-first-time-you-open-it)).
 
 ## Why Rushes
 
@@ -171,9 +175,10 @@ Heavy engines can run on another machine's GPU over the LAN ([remote workers](do
 matte` measures speed, memory, stability and halo per engine and backend
 ([benchmark](docs/explanation/matting-benchmark.md)).
 
-The full registry (88 components with licence tier, hardware backends and update source) is
+The full registry (105 entries with licence tier, hardware backends and update source) is
 [components/registry.yaml](components/registry.yaml), rendered as [docs/components/](docs/components/README.md).
-`rushes deps check` reports pinned vs latest for every one of them.
+Rushes calls 41 of them today ([coverage](docs/reference/contract-coverage.md)); the others are roadmap or reference
+entries, Rushes' own code or vendored text. `rushes deps check` reports pinned vs latest.
 
 </details>
 
@@ -256,11 +261,14 @@ flowchart LR
   subgraph PIC[picture]
     PX[picture] --> A[audio] --> CA[captions] --> RE[render]
   end
-  PIC --> Q{QA gates} --> D
+  PIC --> Q{QA gates}
+  PIC --> D
   subgraph D[derived]
-    PK[package] --> TH[thumbnails] --> SH[shorts]
+    PK[package] --> TH[thumbnails]
+    SH[shorts]
   end
-  D -.-> PUB[publish: explicit, private by default]
+  Q -. must pass .-> PUB[publish: explicit, private by default]
+  D -.-> PUB
 ```
 
 Stages run in layers, most fundamental first. Each stage's cache key is its code, the files it reads and exactly the

@@ -44,8 +44,8 @@ Being honest about this is the point of the page.
   optional and only proposes, and code validates.
 - **Quality gates before anything ships:** loudness, true peak, A/V sync, black frames, leftover pauses, caption reading
   speed, platform limits and secrets on screen.
-- **Inspectable and open.** Every stage writes its artifacts, and the edit can be exported as an editable timeline
-  (`.otio` or `.edl`) for Resolve, Premiere or Kdenlive.
+- **Inspectable and open.** Every stage writes its artifacts, and `rushes export` writes editable timelines for
+  Premiere Pro, DaVinci Resolve, Final Cut Pro and Kdenlive ([how to](../how-to/nle-export.md)).
 - **Local by default,** on CPU with faster paths on NVIDIA, AMD, Intel and Apple hardware ([hardware](../hardware.md)).
 
 ## Choosing

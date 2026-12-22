@@ -36,7 +36,7 @@ each of them off:
 | What | When | What is sent |
 |---|---|---|
 | A hosted AI service | you name one in the profile (`[llm]`, `[generate]`, `thumbnails.creative`) | parts of the transcript, checked for secrets and private passages first; frames only with `send_frames` |
-| A remote worker | you set `RUSHES_REMOTE_URL` | the engine's inputs, **whole rush files** included (see below) |
+| A remote worker | you set `RUSHES_REMOTE_URL`, or you pair a computer | the engine's inputs, **whole rush files** included (see below) |
 | Source cards | you turn on `[cards]` | a request to the page you list, or whose address is spoken in the recording |
 | An AI agent you connect (`rushes agent`, `rushes mcp`) | you start it | what the Rushes tools return, after the same check; files the agent opens by itself are not covered |
 | Publishing | you run `rushes publish` | the finished video and its text |
@@ -52,7 +52,9 @@ kept); MediaPipe reports usage to Google from 0.10.34 on and has no off switch, 
 To check it yourself on Linux: `strace -f -e trace=connect rushes run my-take --profile talking-head` lists every
 connection, and `unshare -rn rushes run ...` runs with no network at all.
 
-**Remote workers.** A remote worker receives the engine's inputs, and the shared token is sent as a bearer header over
-**plain HTTP** unless you put a TLS proxy in front of the worker. Run it only on your own machine on a trusted local
-network: bind a LAN address, restrict `--allow-ip`, scope a firewall rule to the client, never forward the port.
+**Remote workers.** A remote worker receives the engine's inputs. A computer you paired
+([two computers](docs/how-to/two-computers.md)) gets them, and the token for that pair, only over an encrypted
+connection to its pinned certificate. The worker named by `RUSHES_REMOTE_URL` is different: the shared token is sent as
+a bearer header over **plain HTTP** unless you put a TLS proxy in front of it. Run that one only on your own machine on
+a trusted local network: bind a LAN address, restrict `--allow-ip`, scope a firewall rule to the client, never forward the port.
 `hardware.remote = "off"` in a profile overrides the variable. See docs/remote-workers.md.
