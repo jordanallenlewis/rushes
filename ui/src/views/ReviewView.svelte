@@ -7,7 +7,7 @@
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
   import { shell } from '../lib/shell.svelte';
-  import { addNote, currentIndex, decisions, vote, type Decision } from '../lib/reviewModel';
+  import { addNote, currentIndex, decisions, vote, type Decision, openRejects } from '../lib/reviewModel';
   import { filterDecisions, isUnsure, joinAgent, nextOpen, rowState, worthIds, type FilterId } from '../lib/reviewFilters';
   import { flags } from '../lib/timelineFlags';
   import { fmtTime } from '../lib/runModel';
@@ -331,7 +331,7 @@
   // "Re-run from <stage>": the earliest stage the proposed changes touch (rushes.pipeline order).
   const rerunFrom = $derived(earliestStage(s.changes.filter(applies).map((c) => c.stage)));
   // a reject or a restore carries no stage here: apply names it, so the button only says that a re-run follows
-  const rejectCount = $derived(Object.values(s.fb.votes).filter((v) => v.action === 'reject').length);
+  const rejectCount = $derived(openRejects(s.fb, list));
   const rejects = $derived(rejectCount > 0);
   // what Apply will act on: the proposed changes and the rejects (keeps and notes are saved, and change nothing)
   const pending = $derived(s.changes.filter(applies).length + rejectCount);

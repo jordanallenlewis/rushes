@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import pack from '../../mock/fixtures/root/sample-take/_rushes/talking-head/work/draft/review.json';
-import {
-  addNote, currentIndex, decisions, emptyFeedback, fromFeedback, nextToSign, outdated, removeNote, signoffView,
-  tally, toFeedback, vote,
-} from '../../src/lib/reviewModel';
+import { addNote, currentIndex, decisions, emptyFeedback, fromFeedback, nextToSign, outdated, removeNote, signoffView, tally, toFeedback, vote, openRejects } from '../../src/lib/reviewModel';
 import type { ReviewPack, SignoffGroup } from '../../src/lib/types';
 
 const P = pack as unknown as ReviewPack;
@@ -25,6 +22,13 @@ describe('decision list', () => {
     const after = [...P.cuts].sort((a, b) => a.out0 - b.out0).find((c) => c.src0 >= r.src1 - 1e-6);
     expect(d.t0).toBe(after ? after.out0 : P.runtime);
     expect(d.t1).toBe(d.t0);
+  });
+
+  it('a reject for a decision that is gone is not offered again', () => {
+    const [d] = list;
+    const fb = { ...fromFeedback(null), votes: { [d.id]: { action: 'reject' as const, rev: d.rev }, gone: { action: 'reject' as const, rev: 'x' } } };
+    expect(openRejects(fb, list)).toBe(1);
+    expect(openRejects(fb, list.slice(1))).toBe(0);
   });
 
   it('of two removed lines at one cut, the one that was clicked is the current one', () => {

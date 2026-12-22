@@ -149,6 +149,12 @@ export function fromFeedback(fb: Feedback | null | undefined): FeedbackState {
   return s;
 }
 
+/** How many rejects Apply would act on. One for a decision the edit no longer has was applied already, from the command
+ *  line or by an agent, which leave feedback.json as it was. */
+export function openRejects(s: FeedbackState, list: Decision[]): number {
+  return list.filter((d) => s.votes[d.id]?.action === 'reject').length;
+}
+
 /** A vote given on an earlier rev of the decision: the decision changed since. */
 export function outdated(s: FeedbackState, d: Decision): boolean {
   const v = s.votes[d.id];
