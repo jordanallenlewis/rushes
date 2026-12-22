@@ -1451,7 +1451,13 @@ components:
   hardware_profiles:
   - cpu
   notes: Burn ASS with ffmpeg ass=; always also export SRT/VTT for platform caption tracks. Per-word highlight = one Dialogue per word-state, \kt needs libass >= 0.17.0.
-  contract: {pending: captions}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_captions.py. The burn itself is the libass entry.
+    entry: rushes.stages.captions:build_subs
+    checked: "2026-12-22"
+    # PlayRes = the output size, so sizes are output pixels; WrapStyle 2: only Rushes' own line breaks; outlines and
+    # shadows scale with PlayRes
+    script_info: {PlayResX: "{width}", PlayResY: "{height}", WrapStyle: "2", ScaledBorderAndShadow: "yes"}
+    save: {captions.srt: {}, captions.vtt: {format_: vtt}}  # .ass and .srt come from the file name
 - id: pycaps
   stage: captions
   name: pycaps
@@ -2732,8 +2738,14 @@ components:
   - all
   hardware_profiles:
   - cpu
-  notes: Burns the ASS captions pysubs2 writes; used through FFmpeg's subtitles filter.
-  contract: {pending: captions}  # no test yet that the subtitles filter gets the ASS file as stated
+  notes: Burns the ASS captions pysubs2 writes; used through FFmpeg's ass filter.
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_captions.py
+    entry: rushes.render.compose:ass_filter
+    checked: "2026-12-22"
+    options: {ass: "{ass}", fontsdir: "{fonts}"}
+    # libass takes one font folder, so it holds the brand's faces and the bundled Inter the layout was measured with
+    # (rushes.stages.render:burn_fontsdir), in the master, the drafts and the Shorts alike
+    fonts: [Inter-400.ttf, Inter-700.ttf]
 - id: codex-cli
   stage: thumbnails
   name: Codex CLI (optional generate and creative-thumbnail provider)
