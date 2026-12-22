@@ -3,6 +3,7 @@
 Invariants:
 - Automatic track selection prefers the raw edit microphone over the mix. Test: tests/test_ingest_tracks.py::test_auto_prefers_the_raw_edit_mic_track_over_the_mix
 - Record an explicit picture delay without looking up a probe model. Test: tests/test_ingest_tracks.py::test_picture_delay_override_wins_and_is_recorded_without_a_probe
+- Clips of different formats are joined on the first clip's size, rate and sound, each on whole frames. Test: tests/test_script_takes.py::test_clips_of_different_formats_are_conformed_to_the_first
 - Record where each picture ends and warn when the sound runs past it (the render holds the last frame). Test: tests/test_render_timing.py::test_last_picture_held_while_the_sound_runs_past_the_video
 """
 
@@ -406,20 +407,90 @@ def _format_of(pr: dict) -> dict:
     return out
 
 
+def _shown_size(v: dict) -> tuple[int, int]:
+    """A video stream's size as it is shown: width and height swapped when it is stored a quarter turn round."""
+    w, h = int(v.get("width") or 0), int(v.get("height") or 0)
+    turn = (v.get("tags") or {}).get("rotate") or next((d.get("rotation") for d in v.get("side_data_list") or []), 0)
+    return (h, w) if round(float(turn or 0)) % 180 else (w, h)
+
+
+def _layout(a: dict) -> str:
+    """An audio stream's channel layout as ``aformat`` names it."""
+    n = int(a.get("channels") or 1)
+    return str(a.get("channel_layout") or {1: "mono", 2: "stereo"}.get(n, f"{n}c"))
+
+
+def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[float]:
+    """Encode ``clips`` one after the other into ``dst`` (lossless FFV1 and float PCM in Matroska) on the first clip's
+    picture: its shown size (others scaled to fit and padded black), its frame rate (constant), pixel format and
+    colour; every sound at 48 kHz in the first clip's channel layouts, a clip without sound as silence. Each clip lasts
+    its own duration rounded to whole frames (its last frame held, its sound padded or cut to that length), so clips
+    meet on frame boundaries and sound and picture stay in step. Returns each clip's length in seconds."""
+    from ..hardware import mezzanine_encoder, mezzanine_pix_fmt  # noqa: PLC0415
+    from ..media import cfr_filter, fps_rational, output_colour  # noqa: PLC0415
+
+    v0 = video_stream(probes[0]) or {}
+    w, h = _shown_size(v0)
+    rate = fps_rational(fps_of(v0))
+    colour = output_colour(v0)
+    enc = mezzanine_encoder("ffv1", mezzanine_pix_fmt(v0.get("pix_fmt")))
+    tracks = max(len(audio_streams(pr)) for pr in probes)
+    voice = next((audio_streams(pr) for pr in probes if audio_streams(pr)), [])
+    most = next(c for c, pr in zip(clips, probes) if len(audio_streams(pr)) == tracks)
+    for c, pr in zip(clips, probes):
+        if (n := len(audio_streams(pr))) not in (0, tracks):
+            raise StageFailed(
+                f"ingest.clips: {c.name} has {n} audio track(s) but {most.name} has {tracks}, so they cannot be paired",
+                kind="bad_input",
+                fix="export every clip with the same audio tracks",
+                detail="Record or export all clips with the same audio tracks.",
+            )
+    graph, legs, lengths = [], [], []
+    for i, (c, pr) in enumerate(zip(clips, probes)):
+        frames = max(1, round(format_duration(pr, c) * rate))
+        d = float(frames / rate)
+        lengths.append(d)
+        graph.append(
+            f"[{i}:v:0]{cfr_filter(float(rate))},scale={w}:{h}:force_original_aspect_ratio=decrease:"
+            f"out_color_matrix={colour.matrix},pad={w}:{h}:-1:-1,setsar=1,format={enc.pix_fmt},"
+            f"tpad=stop_mode=clone:stop_duration={d},trim=end_frame={frames},setpts=PTS-STARTPTS[v{i}]"
+        )
+        legs.append(f"[v{i}]")
+        for j in range(tracks):
+            lay = _layout(voice[j])
+            src = f"[{i}:a:{j}]" if audio_streams(pr) else f"anullsrc=r=48000:cl={lay}[s{i}_{j}];[s{i}_{j}]"
+            graph.append(
+                f"{src}aresample=48000,aformat=sample_rates=48000:channel_layouts={lay},apad,"
+                f"atrim=end_sample={round(d * 48000)},asetpts=N/SR/TB[a{i}_{j}]"
+            )
+            legs.append(f"[a{i}_{j}]")
+    outs = "".join(f"[a{j}]" for j in range(tracks))
+    graph.append(f"{''.join(legs)}concat=n={len(clips)}:v=1:a={tracks}[v]{outs}")
+    titles = [x for j, a in enumerate(voice) if (t := track_label(a)) for x in (f"-metadata:s:a:{j}", f"title={t}")]
+    cmd = ["ffmpeg", "-v", "error", "-y", *[x for c in clips for x in ("-i", c)], "-filter_complex", ";".join(graph)]
+    cmd += ["-map", "[v]", *[x for j in range(tracks) for x in ("-map", f"[a{j}]")], *enc.cargs, *colour.args()]
+    run([*cmd, *(["-c:a", "pcm_f32le", *titles] if tracks else []), dst])
+    return lengths
+
+
 def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict]]:
-    """``clips`` one after the other in one file, streams copied, and where each lies in it (``{file, t0, t1}``)."""
+    """``clips`` one after the other in one file, and where each lies in it (``{file, t0, t1}``). Clips of one format
+    are joined with their streams copied; when any differs (size, frame rate, codecs, sound format, no sound) they are
+    conformed to the first clip and encoded losslessly instead (``conform_clips``)."""
     probes = [probe(c) for c in clips]
     first = _format_of(probes[0])
+    differ = {}
     for c, pr in zip(clips[1:], probes[1:]):
         if bad := [k for k, v in _format_of(pr).items() if v != first[k]]:
-            raise StageFailed(
-                f"ingest.clips: {c.name} differs from {clips[0].name} ({', '.join(bad)}), so they cannot be joined as they are",
-                kind="bad_input",
-                fix="export every clip with the same size, frame rate, codec and audio format",
-                detail="Record or export all clips with the same settings.",
-            )
+            differ[c.name] = bad
     out_dir = ctx.w(CLIPS_DIR)
     out_dir.mkdir(parents=True, exist_ok=True)
+    if differ:
+        why = "; ".join(f"{n}: {', '.join(bad)}" for n, bad in differ.items())
+        log(f"ingest: clips differ from {clips[0].name} ({why}); conforming them to it")
+        dst = out_dir / "joined.mkv"
+        lengths = conform_clips(clips, probes, dst)
+        return dst, clip_spans(clips, lengths)
     listing, dst = out_dir / "clips.txt", out_dir / f"joined{clips[0].suffix.lower()}"
     listing.write_text("".join("file '" + str(c.resolve()).replace("'", "'\\''") + "'\n" for c in clips), encoding="utf-8")
     run(
@@ -443,13 +514,17 @@ def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict]]:
             dst,
         ]
     )
+    return dst, clip_spans(clips, [format_duration(pr, c) for c, pr in zip(clips, probes)])
+
+
+def clip_spans(clips: list[Path], lengths: list[float]) -> list[dict]:
+    """Where each clip lies in the joined file (``{file, t0, t1}``, seconds), given each clip's length in it."""
     spans, t = [], 0.0
-    for c, pr in zip(clips, probes):
-        d = format_duration(pr, c)
+    for c, d in zip(clips, lengths):
         spans.append({"file": c.name, "t0": round(t, 6), "t1": round(t + d, 6)})
         t += d
     log(f"ingest: joined {len(clips)} clips ({', '.join(c.name for c in clips)})")
-    return dst, spans
+    return spans
 
 
 def choose_rushes(ctx: Ctx, files: list[Path]) -> tuple[Path, Path | None, dict[str, Path | None]]:

@@ -231,11 +231,13 @@ def test_the_stage_waits_for_the_transcript_and_reruns_on_a_choice(tmp_path):
 # --- several files --------------------------------------------------------------------------------------------------
 
 
-def clip(path, seconds, tone, size="320x180"):
+def clip(path, seconds, tone, size="320x180", rate=30, sample_rate=48000, tracks=1):
+    """A test clip: a test picture and ``tracks`` sine tracks of ``tone`` Hz (0 tracks = no sound)."""
+    sound = [x for _ in range(tracks) for x in ("-f", "lavfi", "-i", f"sine=f={tone}:sample_rate={sample_rate}:d={seconds}")]
+    maps = [x for i in range(tracks + 1) for x in ("-map", f"{i}:0")]
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s={size}:r=30:d={seconds}", "-f", "lavfi", "-i"]
-        + [f"sine=f={tone}:sample_rate=48000:d={seconds}", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]
-        + ["-c:a", "aac", "-shortest", str(path)],
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s={size}:r={rate}:d={seconds}", *sound, *maps]
+        + ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(path)],
         check=True,
         capture_output=True,
     )
@@ -275,11 +277,42 @@ def test_clips_are_joined_in_name_order(tmp_path):
         assert np.argmax(np.abs(np.fft.rfft(part))) * 4 == pytest.approx(tone, abs=8)
 
 
+def tone_at(x, sr, t):
+    part = x[round(t * sr) - sr // 8 : round(t * sr) + sr // 8]
+    return np.argmax(np.abs(np.fft.rfft(part))) * 4
+
+
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
-def test_clips_that_do_not_match_are_refused(tmp_path):
+def test_clips_of_different_formats_are_conformed_to_the_first(tmp_path):
+    """#466: clips from different devices (size, frame rate, sample rate, no sound) join on the first clip's format."""
+    import soundfile as sf
+
+    from rushes.media import audio_streams, count_frames, probe, video_stream
+
+    clip(tmp_path / "line1.mp4", 1, 300)
+    clip(tmp_path / "line2.mp4", 2, 600, size="640x480", rate=25, sample_rate=44100)
+    clip(tmp_path / "line3.mp4", 1, 0, tracks=0)
+    clip(tmp_path / "line4.mp4", 1, 1200)
+    ctx, ing = ingest_of(tmp_path)
+    assert [c["file"] for c in ing["clips"]] == ["line1.mp4", "line2.mp4", "line3.mp4", "line4.mp4"]
+    assert [(c["t0"], c["t1"]) for c in ing["clips"]] == [(0.0, 1.0), (1.0, 3.0), (3.0, 4.0), (4.0, 5.0)]
+    assert (ing["width"], ing["height"], ing["fps"]) == (320, 180, 30.0)
+    assert ing["duration"] == pytest.approx(5.0, abs=0.05)
+    assert count_frames(ing["main"]) == 150
+    pr = probe(ing["main"])
+    assert video_stream(pr)["r_frame_rate"] == "30/1"
+    assert [a["sample_rate"] for a in audio_streams(pr)] == ["48000"]
+    x, sr = sf.read(ctx.w("voice.wav"))
+    assert len(x) / sr == pytest.approx(5.0, abs=0.05)
+    assert [tone_at(x, sr, t) for t in (0.5, 2.0, 4.5)] == [pytest.approx(f, abs=8) for f in (300, 600, 1200)]
+    assert np.abs(x[round(3.2 * sr) : round(3.8 * sr)]).max() < 1e-3  # the clip without sound is silence
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_clips_with_different_track_counts_are_refused(tmp_path):
     from rushes.pipeline import StageFailed
 
     clip(tmp_path / "line1.mp4", 1, 300)
-    clip(tmp_path / "line2.mp4", 1, 300, size="640x360")
+    clip(tmp_path / "line2.mp4", 1, 300, size="640x360", tracks=2)
     with pytest.raises(StageFailed, match="line2.mp4"):
         ingest_of(tmp_path)
