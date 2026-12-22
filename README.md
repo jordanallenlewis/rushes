@@ -74,8 +74,8 @@ the AI and stay in control: every decision is yours to change, or you let it run
    caption, a card) by clicking, by a note, from the command line or through your own AI agent, and only what changed
    re-renders. Or hand it the whole run and come back to a checked master.
 2. **Local-first and vendor-neutral.** It runs on your CPU or your own GPU (NVIDIA, AMD, Intel, Apple), with open
-   models picked per stage. A language model is optional: any local server (llama.cpp, Ollama, vLLM) or any API you
-   choose. Nothing leaves your machine unless you point it somewhere, and nothing is locked to one vendor.
+   models picked per stage. For optional text suggestions, choose a local server, an API or your signed-in
+   Claude Code or Codex program. Nothing leaves your machine unless you point it somewhere, and nothing is locked to one vendor.
 3. **Real output, checked.** Cuts, captions, B-roll, motion graphics, sound, end screen, Shorts and thumbnails, with
    quality gates (loudness, true peak, A/V sync, leftover pauses, caption reading speed, secrets on screen) before
    anything is called done.
@@ -121,7 +121,7 @@ If Rushes saved you an edit, a star helps others find it.
 | **Sound** | De-plosive, de-ess, compression, noise reduction, loudness to the platform's target | FFmpeg, DeepFilterNet, ffmpeg-normalize |
 | **Captions** | Burned-in captions placed clear of faces and cards, plus SRT and VTT files | pysubs2, libass |
 | **Picture** | Subject matte, background blur, subtle skin evening, push-ins and punch-ins driven by what is said, camera overlay on screen recordings | BiRefNet, MediaPipe, Video Depth Anything |
-| **B-roll and graphics** | Inserts cut in when they are spoken about; lower thirds, link, chapter, stat and end cards | HyperFrames or the built-in renderer |
+| **B-roll and graphics** | Inserts cut in on spoken cues. Key phrases appear word by word, with grouped entrances for lower thirds, chapters and stats. Link and end cards are also available. | HyperFrames or the built-in renderer |
 | **Shorts and packaging** | Vertical Shorts, thumbnail candidates with a scorecard, title, description, chapters | Rushes packager |
 | **Quality gates** | Loudness, true peak, A/V sync, black frames, leftover pauses, caption reading speed, platform limits, secrets on screen | FFmpeg, RapidOCR, gitleaks |
 | **Steering** | Web studio, `--set` overrides, `edits.json`, sign-off, an MCP server for your own agent; editable `.otio` / `.edl` timeline | Rushes |
@@ -385,7 +385,7 @@ to Microsoft by default.
 
 No. Cuts, retake detection, captions, loudness and the quality gates are code. A language model is optional and only
 proposes (titles, some edit choices); code validates. Use a local server (llama.cpp, Ollama, vLLM, LM Studio) or any
-OpenAI-compatible API.
+OpenAI-compatible API. In **Settings → AI services**, you can also [choose a signed-in program for text](docs/agents.md#using-a-model-inside-the-pipeline).
 
 ### What kinds of video does it edit?
 

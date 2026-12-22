@@ -12,6 +12,9 @@ LIBRARY_TELEMETRY_OFF = {"ORT_DISABLE_TELEMETRY": "1", "HF_HUB_DISABLE_TELEMETRY
 for _name, _value in LIBRARY_TELEMETRY_OFF.items():
     os.environ.setdefault(_name, _value)
 
+# Once PyTorch is loaded, MediaPipe prints its debug lines (thousands in one run) unless the shared logger's level is given.
+os.environ.setdefault("GLOG_v", "0")
+
 # glibc can raise its mmap threshold to 32 MiB, stranding freed 4K frames in thread arenas.
 # Fix it before loading numeric libraries. Respect any allocator tuning supplied by the caller.
 if (

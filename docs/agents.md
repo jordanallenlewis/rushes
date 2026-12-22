@@ -56,6 +56,26 @@ Optional. Set `[llm] provider` to `openai-compatible` (llama.cpp server, Ollama,
 `openai` / `anthropic` with `model` and `api_key_env`. Then enable `retakes.llm`, `plan.llm` or `package.llm`. Every
 reply is validated by code; on a bad reply the stage asks once with the reasons, then falls back to its rules.
 
+### Using a signed-in program for text
+
+Sign in with Claude Code or Codex itself. In **Settings → AI services**, expand **Use it** on the signed-in
+program and choose **Use for text steps**. That choice applies to profiles that leave the provider to this
+computer. For one profile, set `provider = "cli:claude-code"` or `provider = "cli:codex"` under `[llm]`.
+Profile imports cannot enable a program. Claude Code versions before 2.1.41 only show as installed.
+
+The default stays local. When you opt in, Rushes tries the local server first unless detection is off.
+The program can send transcript excerpts, chapter and title suggestions, editing notes, and thumbnail
+headlines and measurements to its vendor. Text requests exclude frames. The vendor's own terms and
+plan limits apply. **Test** sends a fixed sentence. Rushes checks sign-in by exit status and never reads
+or stores the login.
+
+A text request runs in a temporary folder with no Rushes tools. Rushes disables Claude's built-in tools
+and MCP servers. For Codex it disables shell execution and search and requests filesystem permissions
+limited to the temporary folder. Use a current program that supports these controls. These settings
+depend on the installed program. A separate agent session can use Rushes tools and see review frames.
+When the program is unavailable, times out, reaches a limit or gives unusable text, Rushes reports why
+and keeps the rules result.
+
 ## Skills
 
 `skills/rushes/SKILL.md` is the procedure. The vendored skills (auto-editor, HyperFrames, video-use rules, packaging

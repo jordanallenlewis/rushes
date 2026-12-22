@@ -33,7 +33,8 @@ def test_seed_goes_with_every_request_and_the_choice_is_recorded(fake):
     rec = ans.record()
     assert rec["chosen_by"] == "model" and rec["provider"] == "openai-compatible" and rec["seed"] == 7
     assert rec["model"] == "m" and rec["prompt"] == llm.prompt_digest("sys", "user", SCHEMA)
-    assert llm.choice_of(rec) == {k: rec[k] for k in llm.CHOICE_KEYS}
+    assert "provider_version" not in rec  # only a program's answer has one
+    assert llm.choice_of(rec) == {k: rec[k] for k in llm.CHOICE_KEYS if k in rec}
 
 
 def test_rules_result_records_no_model_choice():

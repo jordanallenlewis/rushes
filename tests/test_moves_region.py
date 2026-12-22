@@ -122,3 +122,53 @@ def test_the_stage_finds_a_blinking_box_on_a_synthetic_clip_and_zooms_onto_it(tm
     _lands_on_the_box(m, [piece], box, 2.75)
     assert doc["source_size"] == [1920, 1080]
     assert all(M.gates(doc)[0].values())
+
+
+def test_loud_reaction_targets_the_face_at_the_peak_and_is_reviewable():
+    import numpy as np
+
+    from rushes.picture.prosody import sentence_prosody
+
+    from .test_moves import face_track
+
+    pieces = make_pieces([8.0])
+    sentences = [{"id": k, "t0": k + 1, "t1": k + 2, "text": "A point"} for k in range(7)]
+    env = np.full(900, -30.0)
+    env[440:465] = -10
+    env[450] = -5
+    pro = sentence_prosody(sentences, [], env, None)
+    faces = face_track(pieces, rate=5)
+    for f in faces:
+        if 4.2 <= f["t"] <= 4.8:
+            f["box"] = BOX
+
+    def plan(style="energetic", **kw):
+        options = cfg(style=style, source_size=[1920, 1080], screen_pieces=[]) | kw
+        return M.plan(pieces, [], faces, FPS, options, sentences=sentences, salience=[], prosody=pro)
+
+    (move,) = plan().moves
+    assert move["kind"] == "reaction-punch-in" and "loudness peak" in move["reason"]
+    _lands_on_the_box(move, pieces, BOX, 4.5)
+    assert move["f0"] == round((4.5 - 1 - M.REGION_EASE_S) * FPS)
+    assert all(M.gates(plan().doc())[0].values())
+    assert not plan("subtle").moves
+    assert not plan(source_size=[1280, 720]).moves
+    assert not plan(screen_pieces=[0]).moves
+    anchor = {"kind": move["kind"], "t": move["src0"]}
+    assert not plan(vetoes=[anchor | {"hide": True}]).moves
+    (changed,) = plan(vetoes=[anchor | {"scale": 1.2, "centre": [0.5, 0.5]}]).moves
+    assert max(q[1] for q in changed["path"]) == pytest.approx(1.2)
+    assert changed["id"] == move["id"] and changed["rev"] != move["rev"]
+    assert all(M.gates(plan(vetoes=[anchor | {"scale": 1.2}]).doc())[0].values())
+
+
+@pytest.mark.parametrize(("fps", "height"), [(24, 1080), (30, 1000)])
+def test_box_zoom_respects_the_rate_and_resolution_at_stored_precision(fps, height):
+    pieces = make_pieces([6.0])
+    pieces[0]["f1"] = 6 * fps
+    event = {"t0": 3.0, "t1": 4.0, "box": BOX}
+    options = cfg(style="energetic", screen_pieces=[], region_events=[event], source_size=[1920, height])
+    plan = M.plan(pieces, [], [], fps, options, salience=[])
+    (move,) = _region(plan)
+    assert height / max(q[1] for q in move["path"]) >= M.MIN_CROP_LINES
+    assert all(M.gates(plan.doc())[0].values())

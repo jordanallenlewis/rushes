@@ -20,6 +20,10 @@ S, I, F, B, L, D = "string", "integer", "number", "boolean", "array", "object"
 # imported, so that code stays out of every stage's code fingerprint.
 BROLL_JOINS = ["none", "dissolve", "dip", "whip", "zoom", "slide"]
 
+# The agent programs `llm.provider` can name; rushes.agent.detect.TEXT_PROGRAMS runs them (a test keeps the two equal).
+# Listed here, not imported, so the AI code stays out of every stage's code fingerprint.
+TEXT_PROGRAM_NAMES = ["cli:claude-code", "cli:codex"]
+
 # style.targets metrics; rushes.style_match.METRICS measures them (a test keeps the two equal). Listed here, not imported,
 # so the scoring code stays out of every stage's code fingerprint.
 STYLE_METRICS = [
@@ -1153,16 +1157,17 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "phrase_cards": (
             B,
-            "Spoken-phrase cards: in each section (between chapters) the key phrase (2-5 words) of the most salient kept "
+            "Spoken-phrase cards: in each section (between chapters) the key phrase (1-5 words) of the most salient kept "
             "sentence, on one line (phrase-card/<graphics.style>), its word groups arriving as they are spoken (within 2 "
             "frames), held until the phrase ends, then gone in 7 frames. Off by default; qa gate phrase_cards.",
             {},
         ),
         "type": (
             D,
-            'How a phrase card\'s words arrive: entrance = "words" (each group as it is spoken, rising and sharpening '
-            'in its final place), "line" (the whole line with its first word) or "none" (settled from the first frame); '
-            'accent = the index of the one word drawn in the accent colour (brand_values.accent_color), or "none".',
+            "With phrase cards enabled, phrases, built-in lower thirds, stats and chapters share these settings. "
+            'Use entrance = "words" for spoken timing on phrases and 0.1 s between groups on other cards, '
+            '"line" for simultaneous arrival or "none" for settled text from the first frame. '
+            'Set accent to one zero-based word index for the brand accent colour, or "none".',
             {
                 "additionalProperties": False,
                 "properties": {
@@ -2648,9 +2653,9 @@ SPEC: dict[str, dict[str, tuple]] = {
             S,
             "auto = a local OpenAI-compatible server when one answers on loopback (llm.base_url, then llm.local_urls), "
             "else deterministic only; none = deterministic only; openai-compatible = the server at llm.base_url "
-            "(llama.cpp, Ollama, vLLM, LM Studio); openai; anthropic. With openai or anthropic a detected local server "
+            "(llama.cpp, Ollama, vLLM, LM Studio); openai; anthropic; cli:claude-code or cli:codex for signed-in text requests. A detected local server "
             "is still asked first.",
-            {"enum": ["auto", "none", "openai-compatible", "openai", "anthropic"]},
+            {"enum": ["auto", "none", "openai-compatible", "openai", "anthropic", *TEXT_PROGRAM_NAMES]},
         ),
         "base_url": (
             S,

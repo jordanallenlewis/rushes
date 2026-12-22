@@ -4,6 +4,7 @@ Every model output is parsed and validated by code before it is used (see ask_js
   auto               (default) a local OpenAI-compatible server when one answers on the loopback interface, else none
   openai-compatible  any server with /v1/chat/completions: llama.cpp server, Ollama, vLLM, LM Studio
   openai             api.openai.com with the key in [llm] api_key_env
+  cli:<adapter>      an installed, signed-in text program (no Rushes tools)
   anthropic          the official Anthropic SDK (pip install "rushes[llm-anthropic]"), key in api_key_env or the SDK's own auth
 
 Constrained decoding (``llm.structured_output``): a structured call sends its JSON Schema through the capability the
@@ -37,11 +38,16 @@ from typing import Any, Callable
 
 import jsonschema
 
+from .agent.detect import TEXT_PROGRAMS
 from .util import extract_json, is_loopback, log
 
 
 class LLMError(Exception):
     pass
+
+
+class ProviderUnavailable(LLMError):
+    """The request could not be sent."""
 
 
 STRUCTURED_MODES = ("auto", "json_schema", "grammar", "tool", "none")
@@ -86,6 +92,7 @@ def _strict_ok(schema: Any) -> bool:
 class Provider:
     def __init__(self, cfg: dict[str, Any]):
         self.cfg = cfg
+        self.version: str | None = None
         # how the last call was constrained: {"mode": ..., "why": ...}; "why" names any fallback to free text
         self.constraint: dict[str, str] = {"mode": "none", "why": "no call yet"}
         # who answered the last call: {provider, model, seed} (a detected local server under provider auto)
@@ -104,7 +111,9 @@ class Provider:
         sentence holding nothing from any take (the studio's connection test), so there is no take to check it against."""
         p = self.cfg.get("provider", "none")
         if not take_free and (
-            p in ("openai", "anthropic") or (p == "openai-compatible" and not is_loopback(self.cfg.get("base_url") or ""))
+            p in TEXT_PROGRAMS
+            or p in ("openai", "anthropic")
+            or (p == "openai-compatible" and not is_loopback(self.cfg.get("base_url") or ""))
         ):
             from .disclosure import refusal  # noqa: PLC0415
 
@@ -130,6 +139,15 @@ class Provider:
         self.answered = {"provider": p, "model": model_sent, "seed": self.cfg.get("seed") if p in SEEDED else None}
         if p in ("openai-compatible", "openai"):
             return self._openai(system, user, p, schema if mode != "none" else None, mode)
+        if p in TEXT_PROGRAMS:
+            from .agent.text import complete  # noqa: PLC0415
+            from .disclosure import FRAMES_KEY  # noqa: PLC0415
+
+            prompt = f"{system}\n\n{user}"
+            if FRAMES_KEY in prompt:
+                raise LLMError("the signed-in program accepts text only")
+            reply, self.version = complete(p, prompt, float(self.cfg.get("timeout", 300)), self.cfg.get("model") or "")
+            return reply
         if p == "anthropic":
             return self._anthropic(system, user, schema if mode == "tool" else None)
         raise LLMError(f"unknown provider {p}")
@@ -299,6 +317,11 @@ def ask_json(
     """Ask for JSON constrained to (and validated against) a JSON Schema and an optional code check; on failure one
     repair round that shows the model its previous reply and the failed rules. Raises LLMError when the output never
     validates (callers then use their deterministic fallback)."""
+    if isinstance(provider, Provider) and provider.cfg.get("provider") in TEXT_PROGRAMS:
+        answer = ask_tiers(provider.cfg, system, user, schema, check, retries=retries)
+        if answer.data is None:
+            raise LLMError(answer.why)
+        return answer.data
     return ask_json_detail(provider, system, user, schema, check, retries).data
 
 
@@ -468,7 +491,7 @@ def tiers(cfg: dict[str, Any]) -> tuple[list[Tier], str]:
             out.append(Tier("local", Provider(local_cfg(cfg, url, model)), why, url))
         else:
             note = why
-        if p in ("openai", "anthropic"):
+        if p in TEXT_PROGRAMS or p in ("openai", "anthropic"):
             out.append(Tier("hosted", Provider(cfg), f"llm.provider = {p}"))
     return out, note
 
@@ -484,7 +507,7 @@ def prompt_digest(system: str, user: str, schema: dict | None = None) -> str:
     return hashlib.sha256(doc.encode()).hexdigest()[:16]
 
 
-CHOICE_KEYS = ("chosen_by", "provider", "model", "seed", "prompt")
+CHOICE_KEYS = ("provider_version", "chosen_by", "provider", "model", "seed", "prompt")
 
 
 def choice_of(record: dict) -> dict:
@@ -503,6 +526,7 @@ class TierAnswer:
     provider: str | None = None  # the provider that answered (openai-compatible, openai, anthropic)
     seed: int | None = None  # llm.seed sent with the request (None: the provider takes no seed)
     prompt: str | None = None  # prompt digest: the first 16 hex digits of sha256(system, user, schema)
+    provider_version: str | None = None  # installed program version for CLI answers
 
     def record(self) -> dict:
         return {
@@ -518,7 +542,15 @@ class TierAnswer:
         """What a decided event records of a model's choice: provider, model, seed and prompt digest ({} for rules)."""
         if self.tier is None:
             return {}
-        return {"chosen_by": "model", "provider": self.provider, "model": self.model, "seed": self.seed, "prompt": self.prompt}
+        version = {"provider_version": self.provider_version} if self.provider_version else {}
+        return {
+            **version,
+            "chosen_by": "model",
+            "provider": self.provider,
+            "model": self.model,
+            "seed": self.seed,
+            "prompt": self.prompt,
+        }
 
     def where(self) -> str:
         """Human text: "the local tier at <url> (model <m>)"."""
@@ -604,7 +636,18 @@ def ask_tiers(
         provider = str(t.provider.cfg.get("provider") or "")
         seed = t.provider.cfg.get("seed") if provider in SEEDED else None
         digest = prompt_digest(system, user, schema)
-        return TierAnswer(got.data, t.name, why, attempts, url=t.url, model=model, provider=provider, seed=seed, prompt=digest)
+        return TierAnswer(
+            got.data,
+            t.name,
+            why,
+            attempts,
+            url=t.url,
+            model=model,
+            provider=provider,
+            seed=seed,
+            prompt=digest,
+            provider_version=t.provider.version,
+        )
     fails = "; ".join(f"{a['tier']}: {a['error']}" for a in attempts)
     return TierAnswer(None, None, f"no valid model proposal ({fails})" + (f"; {note}" if note else ""), attempts)
 

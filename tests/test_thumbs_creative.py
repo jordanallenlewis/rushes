@@ -187,13 +187,16 @@ def test_codex_tier_is_text_only(monkeypatch, tmp_path, creative_request, cleare
     frame = b"never-send-this-frame"
     creative_request.send_frames = True
     creative_request.frames = [frame]
+    monkeypatch.delenv("RUSHES_AGENT_DETECT", raising=False)
     executable = tmp_path / "codex"
     capture = tmp_path / "captured.txt"
     reply = json.dumps(_response())
     executable.write_text(
         "#!/usr/bin/env python3\n"
         "import pathlib, sys\n"
-        f"pathlib.Path({str(capture)!r}).write_text(sys.argv[-1])\n"
+        "if sys.argv[1] == '--version': print('1.2.3'); sys.exit()\n"
+        "if sys.argv[1] == 'login': sys.exit()\n"
+        f"pathlib.Path({str(capture)!r}).write_text(sys.stdin.read())\n"
         "out = pathlib.Path(sys.argv[sys.argv.index('-o') + 1])\n"
         f"out.write_text({reply!r})\n"
     )

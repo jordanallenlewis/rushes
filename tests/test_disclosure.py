@@ -113,14 +113,17 @@ def test_every_stage_runs_bound_to_its_run(ctx_factory, monkeypatch):
 
 
 def test_the_codex_cli_tier_is_refused_without_running(ctx_factory, monkeypatch):
+    import shutil
+
+    from rushes import procs
     from rushes.thumbs import creative
 
     ran = []
-    real = creative.shutil.which
-    monkeypatch.setattr(
-        creative.shutil, "which", lambda name, *a, **k: "/usr/bin/codex" if name == "codex" else real(name, *a, **k)
-    )
-    monkeypatch.setattr(creative.subprocess, "run", lambda *a, **k: ran.append(a))
+    monkeypatch.delenv("RUSHES_AGENT_DETECT", raising=False)
+
+    real = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: "/usr/bin/codex" if name == "codex" else real(name, *a, **k))
+    monkeypatch.setattr(procs, "run_group", lambda *a, **k: ran.append(a))
     ctx = _take(ctx_factory, [f"the key is {SECRET}"])
     with disclosure.bound(ctx):
         brief, attempts = creative._ask_codex("s", "u", None, 5.0)

@@ -30,6 +30,27 @@ def mcp_config(session: AgentSession) -> dict[str, Any]:
     return {"mcpServers": {SERVER: {"type": "stdio", "command": cmd[0], "args": list(cmd[1:])}}}
 
 
+def isolated_argv(exe: str) -> list[str]:
+    """Print one text response without built-ins, MCP servers, project settings or saved sessions."""
+    return [
+        exe,
+        "-p",
+        "--output-format",
+        "text",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--mcp-config",
+        '{"mcpServers":{}}',
+        "--setting-sources",
+        "",
+        "--no-session-persistence",
+        "--disable-slash-commands",
+        "--max-turns",
+        "1",
+    ]
+
+
 def build_argv(session: AgentSession, exe: str = "claude") -> list[str]:
     argv = [exe, "-p", "--output-format", "stream-json", "--verbose"]
     argv += ["--mcp-config", json.dumps(mcp_config(session)), "--strict-mcp-config", "--setting-sources", "user"]

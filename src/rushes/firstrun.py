@@ -38,14 +38,9 @@ def _yes(ask: Ask, text: str, default: bool) -> bool:
 
 def hardware_lines(r: dict[str, Any]) -> list[str]:
     """The hardware report as text: the devices, then what needs attention."""
-    out = []
-    for g in r["gpus"]:
-        out.append(
-            f"  GPU: {g['name']}" + (f", {g['memory_gb']} GB" if g["memory_gb"] else "") + (f". {g['why']}" if g["why"] else "")
-        )
+    out = [f"  {x}" for x in devices.lines(r)]  # the words of the Hardware page and `rushes doctor`
     if not r["gpus"]:
         out.append("  GPU: none found. Rushes works on the CPU, more slowly.")
-    out.append(f"  CPU: {r['cpu']['cores']} cores, always used")
     w = r["worker"]
     if w is None:
         out.append(f"  {WORKER_HINT}")

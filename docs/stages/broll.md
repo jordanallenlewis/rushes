@@ -21,6 +21,12 @@ Layer: picture. Runs after `picture`, before `audio`, `matte`, `skin`, `bokeh`, 
 |---|---|
 | `work/ingest.json` (`broll`: each insert's file, probed), `work/edl.json`, `work/words.json`, `work/sentences.json`, the B-roll files and their `.focus.json` sidecars, `work/edits_broll.json` (vetoes) | `work/broll.json` (`rushes.broll/1`), `work/broll/span-NNNN.mkv`, `work/overlays/broll.json` |
 
+When B-roll is enabled, the stage logs a suggestion for each full minute without an insert, including
+the opening and tail. `work/broll.json` stores these under `suggestions`. Each gives an output window
+(`out0`, `out1`), a time in seconds (`at`) and either a footage search query from kept speech or a crop
+suggestion when the window has no usable phrase. Suggestions also work with an empty library.
+They leave the rendered picture and review decisions unchanged.
+
 Profile keys: `broll.*` (see the profile reference), plus `render.width`, `render.height`, `picture.fit` and the caption band's keys (`rushes.caption_band.KEYS`).
 
 The take folder holds the A-roll and the B-roll files. Clips shared by many takes can live in one folder instead,
