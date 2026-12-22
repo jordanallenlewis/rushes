@@ -909,6 +909,13 @@ def build(
         master=jload(run / "out" / "master.json") if (run / "out" / "master.json").exists() else None,
         layout=(lay or {}).get("appearances") or None,
     )
+    # QA measures the finished edit. A draft can have different picture events even with the same cuts.
+    qa_path = run / "out/qa.json"
+    if not draft and qa_path.exists() and not stale_against_edl(run, "out/qa.json", state)[0]:
+        info = read_artifact(qa_path, "qa").get("info") or {}
+        if spans := (info.get("static_stretch") or {}).get("stretches"):
+            inputs.append("out/qa.json")
+            warnings.extend(f"No picture change from {s['t0']:.3f}–{s['t1']:.3f} s ({s['s']:g} s)" for s in spans)
     sj = run / "out" / "shorts.json"
     if sj.exists():  # derived from a passed master: listed when the shorts stage ran
         p["shorts"] = shorts_entries(read_artifact(sj, "shorts"))
