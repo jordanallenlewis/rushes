@@ -17,6 +17,17 @@ and allow only the client with ``--allow-ip`` and the host firewall. Request and
 ``--busy-cmd`` is how the machine's owner keeps the GPU: it runs before every job; a non-zero exit refuses the job as
 ``unavailable`` (its first output line is the reason), and the client falls back to its own backends. ``--idle-exit``
 stops the worker after that many seconds without a request, so a supervisor can start it on demand.
+
+``python -m rushes.worker share`` (``rushes worker share``, Share this computer in the studio) is the same worker over
+TLS for computers paired with a code (`Sharing`, `rushes.lan`, docs/how-to/two-computers.md). It holds its work folder
+with a lock and binds its port before it cleans anything; it gives a caller without a token `UNAUTHENTICATED_S` seconds
+per request and caps connections in total and per address; removing a pair or switching sharing off cancels that pair's
+jobs, closes its connections and starts no new GPU process.
+
+Invariants:
+- A second start fails and touches nothing. Test: tests/test_lan_sharing.py::test_a_second_start_fails_and_touches_nothing
+- A silent caller is cut; a paired upload is not. Test: tests/test_lan_sharing.py::test_a_silent_caller_is_cut_but_a_paired_upload_is_not
+- Removing a pair or switching sharing off ends its work. Test: tests/test_lan_sharing.py::test_removing_a_pair_or_switching_sharing_off_ends_its_work
 """
 
 from __future__ import annotations
@@ -33,6 +44,7 @@ import queue
 import re
 import shlex
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
@@ -41,7 +53,7 @@ import time
 import typing
 import urllib.parse
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, is_dataclass
+from dataclasses import dataclass, field, is_dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -63,6 +75,12 @@ MAX_CHUNK = 256 << 20
 MAX_RUN_BODY = 8 << 20  # a run request is JSON with blob references, never file data: a few KB in practice
 JOB_RE = re.compile(r"^[0-9a-f]{32}$")
 PAIR_PATHS = ("/v1/pair", "/v1/pair/confirm")  # a shared computer's code exchange (`rushes.lan`): no token yet
+# A shared computer (`Sharing`) answers on the local network, in the studio's own process: a caller that has not shown a
+# token gets `UNAUTHENTICATED_S` seconds per request (the TLS handshake included), and connections are capped in total
+# and per address. Once a request carries a pair's token it has no time limit, so a long upload or run is never cut.
+UNAUTHENTICATED_S = 15.0
+MAX_CONNECTIONS = 64
+MAX_CONNECTIONS_PER_ADDRESS = 16
 
 
 # Lists of other files (HLS, concat, DASH, XSPF), refused early with a clear message. This is not the guard: ffmpeg also
@@ -573,9 +591,14 @@ def _run_engine_child_loop(  # noqa: PLR0913
     backend: str,
     params: dict[str, Any],
     stderr_path: Path,
+    gpu_runtime: bool = False,
 ) -> None:
-    """Spawn target for a warm isolated child: one engine configuration, any number of sequential jobs."""
+    """Spawn target for a warm isolated child: one engine configuration, any number of sequential jobs. With
+    ``gpu_runtime`` it loads the GPU runtime first (`preload_gpu_runtime`): a spawned process starts without the one
+    its parent loaded."""
     _child_stderr_to_path(stderr_path)
+    if gpu_runtime and backend != "cpu":
+        preload_gpu_runtime()
     try:
         eng = None
         while True:
@@ -715,6 +738,8 @@ class Worker:
         vram_probe: Callable[[str], dict | None] | None = None,
         pairing: Any = None,
         lan_only: bool = False,
+        clean: bool = True,
+        gpu_runtime: bool = False,
     ):
         if len(token) < 16:
             raise ValueError("the worker token must be at least 16 characters")
@@ -724,11 +749,8 @@ class Worker:
         self.jobs = self.root / "jobs"
         for d in (self.blobs, self.jobs):
             d.mkdir(parents=True, exist_ok=True)
-        for old in self.jobs.iterdir():  # jobs of an earlier run are never collected now
-            with contextlib.suppress(OSError):
-                _rmtree(old)
-        for part in self.blobs.glob("*.part"):
-            part.unlink(missing_ok=True)
+        if clean:  # a shared computer cleans only once it holds the folder and its port (`Sharing.start`)
+            self.clean()
         self.engine_ids = list(engines) if engines is not None else None
         self.busy_check = busy_check or (lambda: "")
         self.idle_exit_s = idle_exit_s
@@ -737,6 +759,8 @@ class Worker:
         self.allow_ips = set(allow_ips)
         self.pairing = pairing  # a shared computer (`rushes.lan.Pairing`): its pairs' tokens are accepted too
         self.lan_only = lan_only  # a shared computer answers only addresses on the user's own network
+        self.gpu_runtime = gpu_runtime  # its GPU children load the GPU runtime first (`preload_gpu_runtime`)
+        self.owners: dict[str, str] = {}  # job id -> the pair that sent it (a shared computer)
         self.job_ttl_s = job_ttl_s
         self.keep_awake = keep_awake
         self.device_memory = device_memory  # backend -> total GB (None: unknown); default `hardware.gpu_vram_gb`
@@ -766,6 +790,21 @@ class Worker:
         threading.Thread(target=self._watch_leases, daemon=True, name="rushes-worker-leases").start()
         threading.Thread(target=self._reap_warm_children, daemon=True, name="rushes-worker-child-reaper").start()
         atexit.register(self.close)
+
+    def clean(self) -> None:
+        """Remove the jobs and partial uploads of an earlier run in ``root`` (never collected now)."""
+        for old in self.jobs.iterdir():
+            with contextlib.suppress(OSError):
+                _rmtree(old)
+        for part in self.blobs.glob("*.part"):
+            part.unlink(missing_ok=True)
+
+    def cancel_pair(self, pair_id: str | None, reason: str) -> int:
+        """Cancel the jobs one pair sent (every job when ``pair_id`` is None); how many were cancelled."""
+        with self.active_lock:
+            jids = [j for j, owner in self.owners.items() if pair_id is None or owner == pair_id]
+            jids += [j for j in self.active if pair_id is None and j not in jids]
+        return sum(self.cancel_job(j, reason) for j in jids)
 
     # ---- engines
     def engines(self) -> dict[str, Any]:
@@ -1010,12 +1049,14 @@ class Worker:
         return (tuple(self.engine_ids or ()), eid, backend, json.dumps(params, sort_keys=True, default=str))
 
     def _new_warm_child(self, key: tuple, eid: str, backend: str, params: dict[str, Any]) -> WarmChild:
+        if self._closed:  # a queued job after `close` (sharing off, a removed pair) starts no new GPU process
+            raise EngineError("unavailable", "the worker is stopping")
         parent, child_conn = self.mp.Pipe(duplex=True)
         cancel = self.mp.Event()
         stderr_path = self.root / f"child-stderr-{time.monotonic_ns()}-{threading.get_ident()}.txt"
         process = self.mp.Process(
             target=_run_engine_child_loop,
-            args=(child_conn, cancel, self.gpu, self.engine_ids, eid, backend, params, stderr_path),
+            args=(child_conn, cancel, self.gpu, self.engine_ids, eid, backend, params, stderr_path, self.gpu_runtime),
             name=f"rushes-{eid.replace('/', '-')}",
         )
         process.start()
@@ -1080,7 +1121,12 @@ class Worker:
             return chosen, True
         child = self._new_warm_child(key, eid, backend, params)
         with self._warm_lock:
-            self._warm_children.append(child)
+            closed = self._closed
+            if not closed:
+                self._warm_children.append(child)
+        if closed:  # closed while it started: it never takes the job
+            self._stop_warm_child(child, graceful=False)
+            raise EngineError("unavailable", "the worker is stopping")
         return child, False
 
     def _release_warm_child(self, child: WarmChild) -> None:
@@ -1577,11 +1623,32 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
     """The worker behind HTTP, or HTTPS with ``tls`` (a shared computer: `rushes.lan.server_context`). The TLS
     handshake happens in the request's own thread, so a client that never finishes it holds up no other."""
 
+    shared = worker.pairing is not None
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "rushes-worker"
+        timeout = UNAUTHENTICATED_S if shared else None
+        pair_id: str | None = None
+        bearer = ""
 
         def log_message(self, format: str, *args: Any) -> None:
             _log(f"{self.client_address[0]} {format % args}")
+
+        def handle_one_request(self) -> None:
+            if shared:  # every request on a kept-alive connection starts unauthenticated again
+                self.pair_id = None
+                with contextlib.suppress(OSError):
+                    self.connection.settimeout(UNAUTHENTICATED_S)
+            super().handle_one_request()
+
+        def _authenticated(self, pair_id: str | None) -> bool:
+            if shared:
+                self.pair_id = pair_id
+                with contextlib.suppress(OSError):
+                    self.connection.settimeout(None)
+                if pair_id is not None:
+                    srv.tag(self.connection, pair_id)
+            return True
 
         def _json(self, code: int, obj: dict) -> None:
             body = json.dumps(obj).encode()
@@ -1608,9 +1675,10 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                 return True
             got = self.headers.get("Authorization", "")
             if hmac.compare_digest(got.encode(), f"Bearer {worker.token}".encode()):
-                return True
-            if worker.pairing is not None and got.startswith("Bearer ") and worker.pairing.check(got[7:]):
-                return True
+                return self._authenticated(None)
+            if worker.pairing is not None and got.startswith("Bearer ") and (pid := worker.pairing.check(got[7:])):
+                self.bearer = got[7:]
+                return self._authenticated(pid)
             self._json(401, {"ok": False, "error": {"kind": "unavailable", "message": "bad or missing token"}})
             return False
 
@@ -1735,6 +1803,13 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                 msg = None
             if not isinstance(msg, dict):
                 return self._json(400, {"ok": False, "error": {"kind": "protocol", "message": "body is not a JSON object"}})
+            jid = str(msg.get("job") or "")
+            if self.pair_id is not None and JOB_RE.match(jid):
+                with worker.active_lock:
+                    worker.owners[jid] = self.pair_id
+                if worker.pairing.check(self.bearer) != self.pair_id:  # removed while this request came in
+                    worker.owners.pop(jid, None)
+                    return self._json(401, {"ok": False, "error": {"kind": "unavailable", "message": "bad or missing token"}})
             self.send_response(200)
             self.send_header("Content-Type", "application/x-ndjson")
             self.send_header("Connection", "close")
@@ -1750,12 +1825,61 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                 _stream_run(worker, msg, write)
             finally:
                 worker.running -= 1
+                if self.pair_id is not None:
+                    with worker.active_lock:
+                        worker.owners.pop(jid, None)
 
-    srv = ThreadingHTTPServer((host, port), Handler)
+    srv: ThreadingHTTPServer = (_SharedServer if shared else ThreadingHTTPServer)((host, port), Handler)
     srv.daemon_threads = True
     if tls is not None:
         srv.socket = tls.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
     return srv
+
+
+class _SharedServer(ThreadingHTTPServer):
+    """A shared computer's server: at most `MAX_CONNECTIONS` connections, `MAX_CONNECTIONS_PER_ADDRESS` from one
+    address (more are closed at once), each tagged with the pair whose token it showed, so removing a pair or switching
+    sharing off closes its connections (`close_connections`). IPv6 when the address is one."""
+
+    def __init__(self, addr: tuple[str, int], handler: Any):
+        if ":" in addr[0]:
+            self.address_family = socket.AF_INET6
+        self._conns: dict[Any, tuple[str, str | None]] = {}  # socket -> (address, pair id)
+        self._conns_lock = threading.Lock()
+        super().__init__(addr, handler)
+
+    def verify_request(self, request: Any, client_address: Any) -> bool:
+        ip = str(client_address[0])
+        with self._conns_lock:
+            if (
+                len(self._conns) >= MAX_CONNECTIONS
+                or sum(a == ip for a, _ in self._conns.values()) >= MAX_CONNECTIONS_PER_ADDRESS
+            ):
+                return False
+            self._conns[request] = (ip, None)
+        return True
+
+    def shutdown_request(self, request: Any) -> None:
+        with self._conns_lock:
+            self._conns.pop(request, None)
+        super().shutdown_request(request)
+
+    def tag(self, conn: Any, pair_id: str) -> None:
+        with self._conns_lock:
+            if conn in self._conns:
+                self._conns[conn] = (self._conns[conn][0], pair_id)
+
+    def pairs_connected(self) -> set[str]:
+        with self._conns_lock:
+            return {pid for _, pid in self._conns.values() if pid is not None}
+
+    def close_connections(self, pair_id: str | None = None) -> None:
+        """End the connections of one pair (every connection when None): their handlers see the socket closed."""
+        with self._conns_lock:
+            conns = [c for c, (_, pid) in self._conns.items() if pair_id is None or pid == pair_id]
+        for c in conns:
+            with contextlib.suppress(OSError):
+                c.shutdown(socket.SHUT_RDWR)
 
 
 def share_folder() -> Path:
@@ -1776,17 +1900,45 @@ SHARE_ABOUT = (
 )
 
 
+def _share_host(host: str | None) -> str:
+    """The address a shared computer listens on: this computer's LAN address by default; an IP address on the user's
+    own network otherwise. Never every interface (0.0.0.0, ::): that would also listen on a public one."""
+    import ipaddress  # noqa: PLC0415
+
+    host = host or lan.lan_address()
+    if host is None:
+        raise RuntimeError("this computer has no address on a private network to share on")
+    try:
+        ip = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        raise RuntimeError(f"{host} is not an IP address: give this computer's address on your network") from None
+    if ip.is_unspecified:
+        raise RuntimeError(f"{host} would listen on every network of this computer: give its address on your network")
+    if not lan.private(str(ip)):
+        raise RuntimeError(f"{host} is not on a private network: Rushes shares only on your own network")
+    return str(ip)
+
+
 @dataclass
 class Sharing:
     """This computer shared on the local network (`start`): a worker over TLS that takes pairs (`rushes.lan`) and
     answers only private addresses. A code is opened here only (`show_code`); `pairs` lists the computers paired with
-    this one and `remove_pair` removes one. `stop` closes the listener; the pairs stay until removed."""
+    this one and `remove_pair` removes one, which also cancels that pair's jobs and closes its connections (a pair
+    removed by another process, ``rushes worker pairs --remove``, within `WATCH_S`). `stop` does that for every pair,
+    starts no new GPU process and closes the listener; the pairs stay until removed.
+
+    The work folder is held with an exclusive lock and the port is bound before anything in it is cleaned, so a second
+    start (the studio switch beside ``rushes worker share``) fails with a clear message and touches nothing."""
 
     worker: Worker
     server: ThreadingHTTPServer
     thread: threading.Thread
     url: str
     pairing: lan.Pairing
+    hold: Any = None  # the work folder's lock (`rushes.cache.RunLock`)
+    watching: threading.Event = field(default_factory=threading.Event)
+
+    WATCH_S: typing.ClassVar[float] = 1.0
 
     @classmethod
     def start(
@@ -1799,39 +1951,60 @@ class Sharing:
         show: Callable[[str], None] = lambda s: None,
         **worker_kw: Any,
     ) -> Sharing:
-        """RuntimeError when there is no private address to share on or no way to make a certificate. ``show`` gets
-        what the person at this computer should read: the address, each code, each new pair."""
+        """RuntimeError when there is no private address to share on, no way to make a certificate, or another worker
+        holds the work folder or the port. ``show`` gets what the person at this computer should read: the address,
+        each code, each new pair."""
         import secrets  # noqa: PLC0415
 
+        from .cache import RunLock  # noqa: PLC0415
+        from .contract import RushesError  # noqa: PLC0415
         from .range_cache import user_cache_dir  # noqa: PLC0415
 
-        host = host or lan.lan_address()
-        if host is None:
-            raise RuntimeError("this computer has no address on a private network to share on")
-        if not lan.private(host):
-            raise RuntimeError(f"{host} is not on a private network: Rushes shares only on your own network")
+        host = _share_host(host)
         folder = folder or share_folder()
         pem, fp, note = lan.ensure_cert(folder)
-        pairing = lan.Pairing(folder / "pairs.json", fp)
+        root = Path(root or user_cache_dir() / "worker-share")
+        hold = RunLock(root)
+        try:
+            hold.__enter__()
+        except RushesError:
+            raise RuntimeError(
+                f"this computer is already shared (another Rushes worker uses {root}): switch that one off first"
+            ) from None
+        try:
+            pairing = lan.Pairing(folder / "pairs.json", fp)
+            worker = Worker(
+                token=secrets.token_urlsafe(32),  # never shown: a shared computer takes pairs only
+                root=root,
+                pairing=pairing,
+                lan_only=True,
+                clean=False,
+                gpu_runtime=True,
+                **worker_kw,
+            )
+            try:
+                srv = make_server(worker, host, port, lan.server_context(pem))
+            except OSError as e:
+                worker.close()
+                raise RuntimeError(f"cannot listen on {host}:{port} ({e.strerror or e}): is this computer already shared?") from e
+            worker.clean()  # this process holds the folder and the port now
+        except BaseException:
+            hold.__exit__(None, None, None)
+            raise
+        preload_gpu_runtime()  # as `serve` does: without it sessions can quietly run on the CPU
         if note:
             pairing.forget_all()  # every client pinned the old certificate
             show(note)
         pairing.on_code = lambda c: show(f"Pairing code: {lan.shown(c)} (for {lan.CODE_S / 60:.0f} minutes)") if c else None
         pairing.on_pair = lambda row: show(f"Paired with {row.get('name') or 'a computer'} ({row['id']})")
-        worker = Worker(
-            token=secrets.token_urlsafe(32),  # never shown: a shared computer takes pairs only
-            root=root or user_cache_dir() / "worker",
-            pairing=pairing,
-            lan_only=True,
-            **worker_kw,
-        )
-        srv = make_server(worker, host, port, lan.server_context(pem))
         shown_host = f"[{host}]" if ":" in host else host
         url = f"https://{shown_host}:{srv.server_address[1]}"
         thread = threading.Thread(target=worker.serve, args=(srv,), daemon=True, name="rushes-share")
         thread.start()
+        sharing = cls(worker, srv, thread, url, pairing, hold)
+        threading.Thread(target=sharing._watch, daemon=True, name="rushes-share-pairs").start()
         show(f"Sharing this computer at {url}. {SHARE_ABOUT}")
-        return cls(worker, srv, thread, url, pairing)
+        return sharing
 
     def show_code(self) -> str:
         """Open a new pairing code (the one before it closes): only the person at this computer does this."""
@@ -1841,12 +2014,37 @@ class Sharing:
         return self.pairing.pairs()
 
     def remove_pair(self, pair_id: str) -> bool:
-        return self.pairing.remove(pair_id)
+        """Remove a pair: its token is refused from now on, its jobs here are cancelled and its connections close."""
+        removed = self.pairing.remove(pair_id)
+        self._end(pair_id, "that computer's pair was removed here")
+        return removed
+
+    def _end(self, pair_id: str | None, reason: str) -> None:
+        self.worker.cancel_pair(pair_id, reason)
+        self.server.close_connections(pair_id)  # type: ignore[attr-defined]
+
+    def _watch(self) -> None:
+        """End the work of a pair that disappeared from the pairs file (removed by another process)."""
+        while not self.watching.wait(self.WATCH_S):
+            with self.worker.active_lock:
+                working = set(self.worker.owners.values())
+            working |= self.server.pairs_connected()  # type: ignore[attr-defined]
+            if gone := working - {p["id"] for p in self.pairing.pairs()}:
+                for pid in gone:
+                    self._end(pid, "that computer's pair was removed here")
 
     def stop(self) -> None:
+        """Switch sharing off: no new code, no new GPU process, every paired computer's job cancelled and its
+        connection closed, then the listener closed and the work folder let go."""
+        self.watching.set()
         self.pairing.close()
+        self.worker.close()
+        self._end(None, "sharing was switched off on that computer")
         self.server.shutdown()
         self.thread.join(timeout=10)
+        if self.hold is not None:
+            self.hold.__exit__(None, None, None)
+            self.hold = None
 
 
 def preload_gpu_runtime() -> None:
@@ -1898,7 +2096,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     sh = sub.add_parser("share", help="share this computer with others on the local network (pair with a code)")
     sh.add_argument("--host", default=None, help="the address to listen on (default: this computer's LAN address)")
     sh.add_argument("--port", type=int, default=lan.SHARE_PORT)
-    sh.add_argument("--root", default=None, help="work folder (default: <user cache>/rushes/worker)")
+    sh.add_argument("--root", default=None, help="work folder (default: <user cache>/rushes/worker-share)")
     a = ap.parse_args(argv)
     if a.cmd == "share":
         try:

@@ -32,7 +32,8 @@ On the computer with the GPU, either:
 Sharing is off until you switch it on. It listens on this computer's LAN address (port 8792) and says the address,
 for example `https://192.168.1.20:8792`. It answers only computers on your own network, and only those you pair with
 can send it work. Switching it off (or Ctrl+C) closes the listener, stops the paired computers' jobs that are running
-here and starts no new one; the pairs stay until you remove them.
+here and starts no new one; the pairs stay until you remove them. One sharing runs at a time: switching it on in the
+studio while `rushes worker share` runs (or the other way round) says so and changes nothing.
 
 ## 3. Pair from the computer you edit on
 

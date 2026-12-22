@@ -86,19 +86,29 @@ def address(text: str) -> str:
     return f"https://{host}:{port or lan.SHARE_PORT}"
 
 
-def _checked(url: str) -> str:
-    """``url`` with its host replaced by the one address it resolves to now, once that address is on the user's own
-    network: pairing connects to the address it checked, never to a second lookup's answer."""
+def _checked(url: str) -> list[str]:
+    """``url`` with its host replaced by each address it resolves to now, once every one is on the user's own network:
+    pairing connects to an address it checked, never to a second lookup's answer."""
     p = urllib.parse.urlsplit(url)
     try:
         infos = socket.getaddrinfo(p.hostname, p.port, proto=socket.IPPROTO_TCP)
     except (OSError, UnicodeError) as e:
         raise PairError(f"the other computer does not answer at {url}: its name is not found ({e})") from e
-    addrs = [str(i[4][0]) for i in infos]
+    addrs = list(dict.fromkeys(str(i[4][0]) for i in infos))
     if not addrs or not all(lan.private(a) for a in addrs):
         raise PairError("Rushes pairs only with computers on your own network; that address is a public one")
-    host = f"[{addrs[0]}]" if ":" in addrs[0] else addrs[0]
-    return f"https://{host}:{p.port}"
+    return [f"https://{f'[{a}]' if ':' in a else a}:{p.port}" for a in addrs]
+
+
+def _reach(url: str) -> tuple[str, str]:
+    """``(checked URL, certificate sha256)`` of the first address of ``url`` that answers."""
+    err: Exception | None = None
+    for at in _checked(url):
+        try:
+            return at, lan.peer_fingerprint(at, TIMEOUT_S)
+        except (OSError, ValueError) as e:
+            err = e
+    raise PairError(f"the other computer does not answer at {url}: is sharing on there? ({err})")
 
 
 def _post(url: str, path_: str, body: dict, pin: str, token: str = "", method: str = "POST") -> dict:
@@ -127,11 +137,7 @@ def pair(text: str, code: str, name: str | None = None) -> dict[str, Any]:
     url = address(text)
     if len(lan.normal_code(code)) != lan.CODE_DIGITS:
         raise PairError(f"the code has {lan.CODE_DIGITS} digits")
-    at = _checked(url)
-    try:
-        pin = lan.peer_fingerprint(at, TIMEOUT_S)
-    except (OSError, ValueError) as e:
-        raise PairError(f"the other computer does not answer at {url}: is sharing on there? ({e})") from e
+    at, pin = _reach(url)
     try:
         exchange = lan.ClientExchange(code, pin)
     except RuntimeError as e:
