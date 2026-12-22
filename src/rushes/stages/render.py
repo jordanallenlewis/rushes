@@ -13,6 +13,7 @@ Invariants:
 
 from __future__ import annotations
 
+import importlib
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -463,7 +464,8 @@ def window_path(
         parts.insert(0, (hold, pad_n))
         audio_segments.insert(0, (None, pad_n))
     mark = watermark.from_ctx(ctx)  # the stings' spans before the soft joins below rename their parts
-    mark_chain = watermark.chain(mark, sources.width, sources.height, watermark.skip_ranges(parts, inserts, f)) if mark else None
+    mark_skip = watermark.skip_ranges(parts, inserts, f) if mark else []
+    mark_chain = watermark.chain(mark, sources.width, sources.height, mark_skip) if mark else None
     transition_s = 0.0 if selected else max(0.0, float(ctx.p("render.bumper_transition_s", 0.3)))
     insert_edges: list[dict] = []
     if transition_s > 0 and inserts:
@@ -507,10 +509,22 @@ def window_path(
         fade_in = 0.0 if intro_before else fade_in
         fade_out = 0.0 if "outro" in roles else fade_out
     dst, used, last = master, None, None
+    fades = edge_fades(
+        fade_in,
+        fade_out,
+        intro_frames / f,
+        (edit_frames if selected else timeline_frames) / f,
+        intro=intro_before,
+        outro="outro" in roles,
+    )
+    bitrate = audio_bitrate or ctx.p("render.audio_bitrate", "384k")
+    tries = choices or _delivery_choices(ctx)
     # one piece over every attempt: a GPU encode that falls back to CPU starts its count again, which the piece (and
     # the stage's high-water mark) keeps from running the fraction backwards
     with ctx.events.piece(piece=None, pieces=None, before=0, frames=frames, total=frames, span=(0.8, 1.0)):
-        for choice in choices or _delivery_choices(ctx):
+        if choices is None:  # the run's own master (not a draft proxy): the worker's encoder when it is faster (#702)
+            used = _remote_delivery(ctx, parts, audio, dst, fps, frames, bitrate, colour, fades, mark, mark_skip, sources, tries)
+        for choice in [] if used is not None else tries:
             log(f"render: delivery encode with {choice.encoder} ({choice.accel})")
             try:
                 encode_delivery(
@@ -520,16 +534,9 @@ def window_path(
                     dst,
                     fps=fps,
                     frames=frames,
-                    audio_bitrate=audio_bitrate or ctx.p("render.audio_bitrate", "384k"),
+                    audio_bitrate=bitrate,
                     colour=colour,
-                    fades=edge_fades(
-                        fade_in,
-                        fade_out,
-                        intro_frames / f,
-                        (edit_frames if selected else timeline_frames) / f,
-                        intro=intro_before,
-                        outro="outro" in roles,
-                    ),
+                    fades=fades,
                     mark=mark_chain,
                 )
                 used = {"accel": choice.accel, "encoder": choice.encoder, "args": list(choice.cargs)}  # what ran
@@ -562,6 +569,47 @@ def window_path(
     if selected:
         result["frame_range"] = list(selected)
     return result
+
+
+def _remote_delivery(
+    ctx: Ctx,
+    parts: list[tuple[Path, int]],
+    audio: Path,
+    dst: Path,
+    fps: float,
+    frames: int,
+    bitrate: str,
+    colour: Colour,
+    fades: list[str],
+    mark: watermark.Mark | None,
+    mark_skip: list[tuple[float, float]],
+    sources: WindowSources,
+    tries: list[EncoderChoice],
+) -> dict | None:
+    """The delivery encode on the remote worker's encoder when `rushes.engines.encode.lane` sends it there: the encoder
+    that ran, or None (this machine encodes). A worker that fails hands the encode back here, said in the run (#84)."""
+    encode_api = importlib.import_module("rushes.engines.encode")  # transport code: outside render's code key
+    frames_api = importlib.import_module("rushes.engines.frames")
+    bound, why = encode_api.lane(ctx)
+    if bound is None:
+        if str(ctx.profile.get("hardware.where.render", "auto") or "auto") == "remote":  # chosen, not possible: said
+            msg = f"render: the remote worker was chosen for the delivery encode, but {why}; it encodes here"
+            log(f"WARNING: {msg}")
+            ctx.events.notice("warning", msg, stage=ctx.stage)
+        return None
+    req = encode_api.request(
+        parts, audio, fps=fps, frames=frames, codec=str(ctx.p("hardware.codec", "h264")),
+        quality=int(ctx.p("hardware.quality", 20)), audio_bitrate=bitrate, colour=colour, fades=fades, mark=mark,
+        size=(sources.width, sources.height), skip=mark_skip,
+    )  # fmt: skip
+    log(f"render: delivery encode on the remote worker ({why})")
+    try:
+        return encode_api.run_remote(bound, req, ctx, dst)
+    except RushesError as e:
+        if not frames_api.may_fall_back(ctx, e):
+            raise
+        frames_api.fell_back(ctx, bound, e, tries[0].accel, 1)
+        return None
 
 
 def fast_path(ctx: Ctx, ing: dict, edl: dict, plan: dict, ass: Path | None, colour: Colour) -> dict:
@@ -610,6 +658,7 @@ def in_source_order(pieces: list[dict]) -> bool:
             "hardware.encode",
             "hardware.codec",
             "hardware.quality",
+            "hardware.where.render",  # the remote worker's encoder, when chosen for it (#702)
             "captions.burn",
             "captions.mode",
             "brand_values.font_dir",

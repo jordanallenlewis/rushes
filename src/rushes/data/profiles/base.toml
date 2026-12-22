@@ -34,6 +34,7 @@ matte = "auto"
 skin = "auto"
 bokeh = "auto"
 thumbnails = "auto"
+render = "auto"
 
 [plugins]
 allow = []

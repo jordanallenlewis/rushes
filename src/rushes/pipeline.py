@@ -1215,6 +1215,13 @@ def placement(ctx: Ctx, st: Stage):  # noqa: ANN201 - rushes.sched.Placement
         # a busy or unreachable worker hands the stage to a local backend (or another local engine) at run time: the
         # engine layer reports the backend it is about to use (ctx.on_backend) and the runner re-admits the stage there
         return backend_placement(ctx, bound, bound.backend, cost=st.cpu_cost)
+    if st.name == "render":  # the delivery encode on a worker's encoder, when chosen or measured faster (#702)
+        try:
+            lane, _ = importlib.import_module("rushes.engines.encode").lane(ctx.for_stage("render"))
+        except RushesError:
+            lane = None
+        if lane is not None:
+            return backend_placement(ctx, lane, lane.backend, cost=st.cpu_cost)
     if st.name in ("render", "shorts"):
         from .hardware import delivery_encoder  # noqa: PLC0415
 
@@ -1450,6 +1457,14 @@ def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict
             log(f"{name} preflight: {e.message}")
             continue
         log(f"{name}: frames on {out[name]['lane']} ({out[name]['why']})")
+    if "render" in names and "render" not in skip:  # where the delivery encode runs, once a worker could take it
+        encode_api = importlib.import_module("rushes.engines.encode")
+        try:
+            if encode_api.worker_configured():
+                out["render"] = row = encode_api.plan(ctx.for_stage("render"))
+                log(f"render: delivery encode on {row['lane']} ({row['why']})")
+        except RushesError as e:
+            log(f"render preflight: {e.message}")
     return out
 
 
