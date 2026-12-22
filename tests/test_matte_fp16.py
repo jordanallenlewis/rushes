@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import weakref
 from types import SimpleNamespace
 
 import numpy as np
@@ -559,7 +560,6 @@ def test_birefnet_records_fp32_fallback(tmp_path, monkeypatch, failure):
 def test_dropping_the_fp16_session_frees_it():
     """ONNX Runtime's input and output objects keep their session alive; the fp32 comparison needs its GPU memory."""
     import gc
-    import weakref
 
     from rushes.engines import matte_birefnet as mb
 
@@ -640,3 +640,43 @@ def test_the_fp16_recipe_names_native_operators(monkeypatch):
     assert mb._precision_material("fp16", "cuda") != old and mb._fp16_recipe_version() == "1.16.0+native"
     monkeypatch.setattr(mb, "_converter_version", lambda: "")
     assert mb._fp16_recipe_version() == ""
+
+
+@pytest.mark.parametrize("message", ["BFCArena: Available memory of 1 is smaller than requested bytes of 2", "bad model"])
+def test_a_comparison_that_does_not_fit_the_gpu_keeps_fp16(message):
+    from rushes.engines import matte_birefnet as mb
+
+    class Dipped(_ArraySession):
+        def run(self, outputs, feeds):  # noqa: ANN001
+            self.calls += 1
+            y = np.full((1, 1, 128, 128), 8.0, np.float32)
+            y[:, :, 48:56, 24:104] = 0.0
+            return [y]
+
+    class Full(_ArraySession):
+        def run(self, outputs, feeds):  # noqa: ANN001
+            self.calls += 1
+            raise RuntimeError(message)
+
+    fp16, logs, sessions, alive_at_reload = Dipped(0.0), [], [], []
+
+    def fallback():
+        fp32 = Full(0.0)
+        sessions.append(weakref.ref(fp32))
+        return fp32
+
+    def reload_fp16():
+        alive_at_reload.append(sessions[0]() is not None)
+        return fp16
+
+    guarded = mb._GuardedFp16Session(fp16, None, fallback, None, reload_fp16=reload_fp16)
+    x = np.zeros((1, 3, 128, 128), np.float32)
+    if message == "bad model":  # any other failure is still an error
+        with pytest.raises(RuntimeError, match="bad model"):
+            guarded.run_array("x", "y", x, logs.append)
+        return
+    for _ in range(3):
+        assert guarded.run_array("x", "y", x, logs.append).shape == (1, 1, 128, 128)
+    assert len(sessions) == 1 and fp16.calls == 3 and guarded._fp32 is None
+    assert alive_at_reload == [False]  # its memory is free before fp16 is loaded again
+    assert len(logs) == 1 and "no GPU memory to compare" in logs[0]

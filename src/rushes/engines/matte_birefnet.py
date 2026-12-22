@@ -469,6 +469,11 @@ def _cannot_dip(alpha: np.ndarray) -> bool:
         return False
 
 
+def _gpu_memory_full(error: Exception) -> bool:
+    text = str(error).lower()
+    return any(t in text for t in ("available memory of", "failed to allocate memory", "out of memory"))
+
+
 class _GuardedFp16Session:
     """An fp16 CUDA session with one-time numerics and per-batch interior-alpha guards."""
 
@@ -542,8 +547,20 @@ class _GuardedFp16Session:
             return raw
 
         self._health_comparisons += 1
-        fp32 = self._fp32_fallback()
-        fp32_raw = _ort_run(fp32, inp, out, x[worst_i : worst_i + 1], io_binding=True)
+        try:
+            fp32_raw = _ort_run(self._fp32_fallback(), inp, out, x[worst_i : worst_i + 1], io_binding=True)
+        except Exception as e:  # noqa: BLE001 - onnxruntime raises its own types; only a full GPU is handled here
+            if not _gpu_memory_full(e):
+                raise
+            fp32_raw = None
+        if fp32_raw is None:
+            # A 2048 px frame in fp32 does not fit a 16 GB card. No comparison is no evidence against this alpha: keep
+            # it, and leave the verdict on the finished matte to the interior-dip gate, which measures every frame.
+            # Outside the handler: until it ends, the error's traceback keeps the fp32 session and its memory alive.
+            self._health_comparisons = MAX_HEALTH_COMPARISONS
+            self._restore_fp16()
+            log(f"matte: no GPU memory to compare fp16 with fp32, keeping fp16 (dip_fraction {worst['dip_fraction']:.7f})")
+            return raw
         fp32_alpha = 1.0 / (1.0 + np.exp(-fp32_raw[0, 0].astype(np.float32)))
         fp32_health = interior_dips(fp32_alpha, _input_picture(x, worst_i))
         if self._clearly_healthier(worst, fp32_health):
