@@ -35,7 +35,9 @@ browser never touches camera or screen footage (ADR 0008).
    `overlay_text_size` gate. The full-frame closing card fades in an 88% dark layer over 0.4 s before the text
    appears. With `graphics.backdrop = "lumen"`, a seamless LUMEN shader loop in the brand colours plays underneath
    and the cue records `backdrop`. Without LUMEN the card stays plain, with a notice
-   ([generate.md](../generate.md#shader-backdrops-lumen)).
+   ([generate.md](../generate.md#shader-backdrops-lumen)). What Rushes does to a rendered clip afterwards (padding a
+   render one frame short, the backdrop, the trim of blank edge frames) is lossless: FFV1 at 12-bit 4:4:4 with alpha,
+   in the same `.mov`, so the engine's render is the clip's only lossy generation before the composite.
 
 ## Templates
 

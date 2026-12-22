@@ -148,7 +148,7 @@ The audit behind this page ([#383](https://github.com/jordanallenlewis/rushes/is
 
 - Shorts wait for the render and `qa`, although they never read the master. The only reason is when the mezzanine is
   deleted ([#384](https://github.com/jordanallenlewis/rushes/issues/384)).
-- Graphics and card clips can go through up to three ProRes passes before the composite, and overlays are
-  chroma-subsampled before blending ([#386](https://github.com/jordanallenlewis/rushes/issues/386)).
+- Overlays are chroma-subsampled before blending ([#386](https://github.com/jordanallenlewis/rushes/issues/386)).
+  (The extra ProRes passes on graphics and card clips are gone: the pad, backdrop and trim are lossless.)
 - `moves` and `scan` start one ffmpeg per sampled frame and can OCR the same frames twice
   ([#387](https://github.com/jordanallenlewis/rushes/issues/387)).

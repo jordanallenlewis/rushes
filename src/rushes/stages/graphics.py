@@ -43,7 +43,8 @@ earlier cue (``rushes.overlays``: a camera picture-in-picture, another card), an
 (``rushes.caption_band``: an anchor whose box would reach into it is slid beside it or lifted just above it, a
 ``decided`` event; the captions never move for a card). A cue with no clear box is skipped with the reason. Each clip is
 rendered by the ``graphics`` port at the box's pixel size (ProRes 4444 with alpha, exactly the cue's frames at the
-output rate), copied to ``work/graphics/<id>.mov`` and registered in ``work/overlays/graphics.json`` (z 20) so the
+output rate; the passes on it here, backdrop and trim, are lossless: ``LOSSLESS_ALPHA``), copied to
+``work/graphics/<id>.mov`` and registered in ``work/overlays/graphics.json`` (z 20) so the
 render composites it, with the card's smallest text size (``text_px``, `rushes.templates.text_px` at the output height)
 for qa's ``overlay_text_size`` gate. Every template used passes the template lint first. Off by default (``graphics.enabled = false``):
 then only an empty record is written. On, with cues, but HyperFrames not ready (no Node 22.19+, not installed): a
@@ -79,7 +80,7 @@ from ..endscreen import MIN_VIDEO_S, fit_signoff
 from ..endscreen_place import band as end_screen_band
 from ..endscreen_place import choose as end_screen_slots
 from ..endscreen_place import norm as slot_norm
-from ..engines.graphics import SCRIM_S, SUPPORTED_KINDS, GraphicsReq, fps_arg
+from ..engines.graphics import LOSSLESS_ALPHA, LOSSLESS_ALPHA_PIX, SCRIM_S, SUPPORTED_KINDS, GraphicsReq, fps_arg
 from ..engines.graphics_cinetic import cinetic_status, face_problem
 from ..engines.ports import EngineError
 from ..generate import lumen
@@ -739,8 +740,9 @@ def _blank_head(clip: Path, frames: int, fps: float, min_variance: float, min_ed
 
 
 def _trim_clip(clip: Path, head: int, tail: int, frames: int, fps: float) -> int:
-    """Remove blank edge frames while preserving the alpha clip. The output is conformed to the exact rate: without it
-    the container ends at the start of the last frame, and at many lengths readers drop that frame."""
+    """Remove blank edge frames while preserving the alpha clip, every kept frame exactly (``LOSSLESS_ALPHA``: no
+    generation of its own). The output is conformed to the exact rate: without it the container ends at the start of
+    the last frame, and at many lengths readers drop that frame."""
     end = frames - tail
     if head < 0 or tail < 0 or end <= head:
         return 0
@@ -756,12 +758,7 @@ def _trim_clip(clip: Path, head: int, tail: int, frames: int, fps: float) -> int
             "-vf",
             f"trim=start_frame={head}:end_frame={end},setpts=PTS-STARTPTS,{cfr_filter(fps)}",
             "-an",
-            "-c:v",
-            "prores_ks",
-            "-profile:v",
-            "4444",
-            "-pix_fmt",
-            "yuva444p10le",
+            *LOSSLESS_ALPHA,
             tmp,
         ]
     )
@@ -927,16 +924,15 @@ def _slot_alpha(clip: Path, frame: int, slots: list[dict], W: int, H: int) -> fl
 
 def _over_backdrop(clip: Path, loop: Path, frames: int, fps: float, W: int, H: int) -> None:
     """Composite the card clip over the LUMEN loop (scaled to the frame, repeated from its first frame as often as the
-    cue needs: the loop is seamless) into the same ProRes 4444 clip, exactly ``frames`` long."""
+    cue needs: the loop is seamless) into the same clip, exactly ``frames`` long, losslessly (``LOSSLESS_ALPHA``)."""
     tmp = clip.with_name(f"{clip.stem}.backdrop.mov")
     graph = (
-        f"[0:v]scale={W}:{H}:flags=lanczos,setsar=1,format=yuva444p10le[b];"
-        "[1:v]setsar=1[c];[b][c]overlay=format=auto,format=yuva444p10le"
+        f"[0:v]scale={W}:{H}:flags=lanczos,setsar=1,format={LOSSLESS_ALPHA_PIX}[b];"
+        f"[1:v]setsar=1[c];[b][c]overlay=format=auto,format={LOSSLESS_ALPHA_PIX}"
     )
     run(
         ["ffmpeg", "-v", "error", "-y", "-stream_loop", "-1", "-r", fps_arg(fps), "-i", loop, "-i", clip]
-        + ["-filter_complex", graph, "-frames:v", str(frames), "-an", "-c:v", "prores_ks", "-profile:v", "4444"]
-        + ["-pix_fmt", "yuva444p10le", tmp]
+        + ["-filter_complex", graph, "-frames:v", str(frames), "-an", *LOSSLESS_ALPHA, tmp]
     )
     tmp.replace(clip)
 
@@ -947,7 +943,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
 
 @stage(
     "graphics",
-    version=7,
+    version=8,
     reads=[
         *("graphics", "brand_values", "render.width", "render.height", "generate.providers", "cut.voice_lead_frames"),
         *("qa.overlay_min_variance", "qa.overlay_min_edge_density"),
