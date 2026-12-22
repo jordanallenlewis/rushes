@@ -101,7 +101,7 @@ test('moving a slider writes the keys the profile builder writes', async ({ page
   await expect(file).toContainText('[captions]\nstyle = "highlight"\nhighlight = "both"');
   await expect(file).toContainText('[sound]\nambience = "none"');
   // the same text the builder gives for these answers (what `rushes profile new --json` prints)
-  const built = await page.evaluate(() => fetch('api/profile/draft', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ answers: { name: 'Talking head copy', base_profile: 'talking-head', pacing: 'tight', caption_style: 'highlight', caption_highlight: 'both', ambience: false } }) }).then((r) => r.json()).then((b: { data: { toml: string } }) => b.data.toml));
+  const built = await page.evaluate(() => fetch('api/profile/draft', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ answers: { name: 'Talking head copy', base_profile: 'talking-head', render_width: 1920, render_height: 1080, accent_colour: '', pacing: 'tight', caption_style: 'highlight', caption_highlight: 'both', ambience: false } }) }).then((r) => r.json()).then((b: { data: { toml: string } }) => b.data.toml));
   expect(await file.textContent()).toBe(built);
 
   // a slider with keys of its own sends them beside the answers, and they land in their sections
@@ -128,8 +128,10 @@ test('each slider shows its keys on demand, and a key can be typed', async ({ pa
   await keys.press('Space');
   await expect(style(page).getByTestId('macro-keys')).toHaveCount(6);
   const pacing = style(page).getByRole('group', { name: 'Keys of Pacing' });
+  await expect(word(page, 'pacing')).toHaveText('Custom');
+  await expect(pacing.getByLabel('cut.max_cuts_per_min')).toHaveValue('12');
   await expect(pacing.locator('[data-key]')).toHaveCount(4);
-  await expect(pacing.getByLabel('cut.max_pause')).toHaveValue('0.75');
+  await expect(pacing.getByLabel('cut.max_pause')).toHaveValue('1.1');
   await slider(page, 'Pacing').press('Home');
   await expect(pacing.getByLabel('cut.max_pause')).toHaveValue('1.1');
   await expect(pacing.getByLabel('cut.max_cuts_per_min')).toHaveValue('8');
@@ -339,4 +341,26 @@ test('a profile says which AI service it uses, and opens the settings for it', a
   await page.getByRole('link', { name: 'Open the profile' }).click();
   await expect(page).toHaveURL(/#\/profiles\/podcast-2cam$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Two-camera podcast');
+});
+
+test('duplicate starts with typed values from the selected profile', async ({ page }) => {
+  const values = {
+    'cut.max_pause': 0.41, 'cut.pre_roll': 0.11, 'cut.post_roll': 0.17, 'cut.max_cuts_per_min': 19,
+    'captions.position': 0.72, 'captions.style': 'highlight', 'captions.highlight': 'both',
+    'sound.ambience': 'none', 'moves.style': 'energetic', 'skin.enabled': false, 'bokeh.enabled': false,
+    'render.width': 720, 'render.height': 1280, 'ingest.audio_track': 0,
+  };
+  await page.route('**/api/profiles/gameplay/explain', (route) => route.fulfill({ json: {
+    ok: true, data: Object.entries(values).map(([key, value]) => ({ key, value, from: 'base' })),
+  } }));
+  const draft = page.waitForRequest((r) => r.url().includes('/api/profile/draft'));
+  await duplicate(page, 'gameplay');
+  await expect(word(page, 'pacing')).toHaveText('Custom');
+  await expect(word(page, 'sound')).toHaveText('Raw');
+  await expect(word(page, 'camera')).toHaveText('Lively');
+  await expect(word(page, 'captions')).toHaveText('Bold');
+  expect((await draft).postDataJSON()).toMatchObject({
+    answers: { base_profile: 'gameplay', ambience: false, audio_track: 0, render_width: 720, render_height: 1280 },
+    set: { 'cut.max_pause': 0.41, 'captions.position': 0.72, 'skin.enabled': false },
+  });
 });

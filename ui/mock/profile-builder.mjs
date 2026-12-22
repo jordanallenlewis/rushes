@@ -35,6 +35,7 @@ const BASE_KEYS = [
   'render.width',
   'render.height',
 ];
+export const profileExplain = (name) => BASE_KEYS.map((key, index) => ({ key, value: BASES[name][index], from: name }));
 const SECTIONS = ['brand_values', 'ingest', 'cut', 'camoverlay', 'sound', 'captions', 'render'];
 
 const fail = (message) => ({ answer: null, error: message });

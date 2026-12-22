@@ -23,6 +23,8 @@ def _copy(tmp_path: Path) -> tuple[Path, Path]:
     for name in ("edl.json", "decisions.json", "chapters.json"):
         shutil.copy(expected / name, run / "work" / name)
     shutil.copy(expected / "qa.json", run / "out" / "qa.json")
+    items = [{"gates": dict.fromkeys(FEED, True)} for _ in range(2)]
+    (run / "out/thumbnails.json").write_text(json.dumps({"items": items}))
     words = [[i / 10, (i + 1) / 10, f"token-{i:03d}"] for i in range(100)]
     (expected / "words_out.json").write_text(json.dumps({"words": words}))
     (run / "work" / "words_out.json").write_text(json.dumps({"words": words}))
@@ -136,3 +138,52 @@ def test_check_rejects_an_unregistered_slug_before_reading_an_expected_path(tmp_
     assert main(["examples", "check", "../outside", str(outside), "--json"]) == 2
     env = json.loads(capsys.readouterr().out)
     assert env["error"]["kind"] == "usage" and "invalid example slug" in env["error"]["message"]
+
+
+INTERVIEW = """caption_broll_text captions_no_fillers edit_no_repeats edit_no_doubles caption_sentences
+end_card_full_frame end_screen_clear end_card_clear_of_speech tail_continuity overlay_text_size
+soft_insert_edges insert_start_jump moves_jump_cuts moves_cut_step broll_not_static""".split()
+FEED = "readable_at_168 readable_at_320 subject_contrast face_share saliency_on_focus headline_words edge_halo".split()
+
+
+@pytest.mark.parametrize("gate", INTERVIEW)
+@pytest.mark.parametrize("defect", ["missing", "false", "warned"])
+def test_required_interview_gate(tmp_path, gate, defect):
+    expected, run = _copy(tmp_path)
+    path = run / "out/qa.json"
+    report = json.loads(path.read_text())
+    assert report["gates"][gate] is True
+    if defect == "missing":
+        del report["gates"][gate]
+    elif defect == "false":
+        report["gates"][gate] = False
+    else:
+        report["warned"] = [gate]
+    path.write_text(json.dumps(report))
+    result = _by_stage(compare(expected, run))["qa"]
+    assert result.status == "differs" and gate in result.delta["failed"]
+
+
+@pytest.mark.parametrize("gate", FEED)
+@pytest.mark.parametrize("missing", [False, True])
+def test_every_thumbnail_must_pass(tmp_path, gate, missing):
+    expected, run = _copy(tmp_path)
+    path = run / "out/thumbnails.json"
+    report = json.loads(path.read_text())
+    gates = report["items"][1]["gates"]
+    if missing:
+        del gates[gate]
+    else:
+        gates[gate] = False
+    path.write_text(json.dumps(report))
+    result = _by_stage(compare(expected, run))["thumbnails"]
+    assert result.status == "differs" and gate in str(result.delta)
+
+
+def test_missing_or_empty_thumbnail_run(tmp_path):
+    expected, run = _copy(tmp_path)
+    path = run / "out/thumbnails.json"
+    path.unlink()
+    assert _by_stage(compare(expected, run))["thumbnails"].status == "differs"
+    path.write_text('{"items":[]}')
+    assert _by_stage(compare(expected, run))["thumbnails"].status == "differs"

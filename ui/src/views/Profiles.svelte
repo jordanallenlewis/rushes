@@ -8,7 +8,7 @@
   import { commands } from '../lib/commands.svelte';
   import { cleanProfileDescription, profileName } from '../lib/home';
   import { profileStore as store } from '../lib/profiles.svelte';
-  import { MACROS, defaultAnswers, duplicateOf, keysOf, moveTo, profileSlug, sameDraft, setKey, shownValue, stopOf, wordOf, type Macro, type MacroKey, type ProfileDraft } from '../lib/profileStyle';
+  import { MACROS, defaultAnswers, duplicateOf, keysOf, macroKeys, moveTo, profileSlug, sameDraft, setKey, shownValue, stopOf, wordOf, type Macro, type MacroKey, type ProfileDraft } from '../lib/profileStyle';
   import { shell } from '../lib/shell.svelte';
   import type { AiServices, KeyValue, ProfilePreview, ProfileQuestion, ProfileRow } from '../lib/types';
   import BeforeAfter from '../components/BeforeAfter.svelte';
@@ -89,11 +89,16 @@
     list?.querySelectorAll<HTMLElement>('.pick')[to]?.focus();
   }
   const taken = () => [...(rows ?? []).map((r) => r.name), ...Object.values(store.edits).map((d) => profileSlug(String(d.answers.name ?? '')))];
-  function duplicate() {
+  async function duplicate() {
     if (!current || current.kind !== 'builtin' || !questions?.length) return;
-    const id = store.add(duplicateOf(current.id, current.label, questions, taken()));
-    select(id);
-    said = `A copy of ${current.label}. It starts from the profile builder’s defaults on top of ${current.label}.`;
+    const source = current;
+    try {
+      const values = canSet ? await app.client.profileExplain(source.id) : undefined;
+      if (current.id !== source.id) return;
+      const id = store.add(duplicateOf(source.id, source.label, questions, taken(), values));
+      select(id);
+      said = values ? `A copy of ${source.label}.` : `This server uses builder defaults on top of ${source.label}.`;
+    } catch (e) { app.error(e, 'Could not copy the profile'); }
   }
   function fromQuestions() {
     if (!questions?.length) return;
@@ -130,7 +135,19 @@
     select(name);
     said = `Saved as ${name}. Choose it when you start a project.`;
   }
-  const answer = (id: string, value: unknown) => work && change({ answers: { ...work.answers, [id]: value }, set: work.set });
+  const pacingKeys = macroKeys(MACROS.find((m) => m.id === 'pacing')!);
+  function customChoice(id: string, draft: ProfileDraft) {
+    if (id === 'caption_position' && 'captions.position' in draft.set) return `Custom (${draft.set['captions.position']})`;
+    if (id === 'pacing' && pacingKeys.some((key) => key in draft.set)) return 'Custom';
+    return '';
+  }
+  function answer(id: string, value: unknown) {
+    if (!work) return;
+    const set = { ...work.set };
+    if (id === 'caption_position') delete set['captions.position'];
+    if (id === 'pacing') for (const key of pacingKeys) delete set[key];
+    change({ answers: { ...work.answers, [id]: value }, set });
+  }
   function slide(m: Macro, value: string) { if (work) change(moveTo(m, work, Number(value))); }
   function typed(k: MacroKey, text: string) {
     if (!work) return;
@@ -345,7 +362,11 @@
               <div class="set-row" data-question={q.id}>
                 <div class="set-what"><label id="pql-{q.id}" for="pq-{q.id}">{q.label}</label><small id="pqh-{q.id}">{q.help}</small></div>
                 {#if q.kind === 'choice'}
-                  <select class="input" id="pq-{q.id}" aria-describedby="pqh-{q.id}" value={String(v)} onchange={(e) => answer(q.id, e.currentTarget.value)}>{#each q.choices as c (String(c))}<option value={String(c)}>{choiceWord(q, c)}</option>{/each}</select>
+                  {@const custom = customChoice(q.id, work)}
+                  <select class="input" id="pq-{q.id}" aria-describedby="pqh-{q.id}" value={custom ? '' : String(v)} onchange={(e) => answer(q.id, e.currentTarget.value)}>
+                    {#if custom}<option value="" disabled>{custom}</option>{/if}
+                    {#each q.choices as c (String(c))}<option value={String(c)}>{choiceWord(q, c)}</option>{/each}
+                  </select>
                 {:else if q.kind === 'boolean'}
                   <button type="button" class="switch" role="switch" id="pq-{q.id}" aria-describedby="pqh-{q.id}" aria-labelledby="pql-{q.id}" aria-checked={v === true} onclick={() => answer(q.id, v !== true)}></button>
                 {:else if q.kind === 'number' || q.kind === 'integer'}

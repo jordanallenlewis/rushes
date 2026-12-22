@@ -219,3 +219,92 @@ def test_installing_whisper_invalidates_skipped_qa(ctx_factory, monkeypatch, tmp
     before = key(ctx, {})
     model.touch()
     assert key(ctx, {}) != before
+
+
+def test_full_speech_report_over_fifty(ctx_factory, monkeypatch):
+    cues = [{"t0": 0, "t1": 3, "text": " ".join(f"wrong{i}" for i in range(61))}]
+    r, _ = _run(ctx_factory, heard_as_planned(), monkeypatch, cues=cues)
+    info = r.info["master_speech"]
+    assert info["counts"]["caption_mismatch"] == len(info["caption_mismatch"]) == 61
+    assert info["caption_mismatch"][-1]["word"] == "wrong60"
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(
+    not os.getenv("RUSHES_WHISPER_MODEL") and os.getenv("RUSHES_ASR_SMOKE") != "1",
+    reason="needs whisper-cli with RUSHES_WHISPER_MODEL or faster-whisper with RUSHES_ASR_SMOKE=1",
+)
+def test_damaged_master_and_join_pictures(tmp_path):
+    import json
+
+    from PIL import Image
+
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+    from rushes.util import run
+
+    from .conftest import SAMPLE
+
+    engine = "whisper.cpp" if os.getenv("RUSHES_WHISPER_MODEL") else "faster-whisper"
+    profile = load(
+        "talking-head", hardware="cpu", overrides=[f"transcribe.engine={engine}"]
+    )  # the default model: tiny hears the doubled word once
+    ctx = Ctx(take=SAMPLE, outdir=tmp_path, profile=profile, stage="qa")
+    if not S.speech_engine(ctx):
+        pytest.skip("speech engine unavailable")
+    ctx.work.mkdir(exist_ok=True)
+    master = ctx.o("master.mp4")
+    master.parent.mkdir(exist_ok=True)
+    # Replay "Welcome" across the first join and cut "Today" off the next sentence.
+    # Black/white transitions at the planned joins identify both frames of each sheet.
+    run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            SAMPLE / "take.mp4",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=320x180:r=30:d=9",
+            "-filter_complex",
+            "[0:a]atrim=end=1.3[a];[0:a]atrim=start=0.2:end=2.9,asetpts=PTS-STARTPTS[b];"
+            "[0:a]atrim=start=4.67:end=9,asetpts=PTS-STARTPTS[c];[a][b][c]concat=n=3:v=0:a=1[audio];"
+            "[1:v]drawbox=color=white:t=fill:enable='between(t,1.3,4)'[video]",
+            "-map",
+            "[video]",
+            "-map",
+            "[audio]",
+            master,
+        ]
+    )
+    words = json.loads((SAMPLE / "transcript.json").read_text())["words"][:20]
+    # Align the first word to the sound (the sidecar's first few timestamps overlap).
+    words[0].update(t0=0.88, t1=1.27)
+    words[1].update(t0=1.31, t1=1.4)
+    words[2].update(t0=1.4, t1=1.42)
+    pieces = [
+        {"rush": "main", "src0": a, "src1": b, "out0": start, "out1": start + b - a}
+        for a, b, start in [(0, 1.3, 0), (1.3, 4, 1.3), (4, 9, 4)]
+    ]
+    words[6].update(t0=4.2, t1=4.63)
+    words[7].update(t0=4.68, t1=4.77)
+    words[8].update(t0=4.78, t1=4.93)
+    words[9].update(t0=4.94, t1=5.0)
+    write_artifact(ctx.w("words.json"), "words", words)
+    r = qa.QARun(ctx=ctx, Q={"retranscribe": True}, master=master, probe={})
+    r._arts["work/edl.json"] = {"out_fps": FPS, "fps": FPS, "pieces": pieces}
+    qa.master_speech_family(r)
+    info = r.info["master_speech"]
+    assert not r.gates["master_speech"]
+    findings = {(j["t"], S.token(j["word"])): j["kind"] for j in info["joins"]}
+    assert findings[1.3, "welcome"] == "doubled", info
+    assert findings[4, "today"] in ("missing", "changed"), info  # a model may hear the clipped end as another word
+    assert len(info["sheets"]) == 2
+    for index, path in enumerate(info["sheets"]):
+        with Image.open(tmp_path / path) as sheet:
+            assert sheet.size == (960, 270)
+            gray = sheet.convert("L")
+            assert (gray.getpixel((240, 135)) > 128) == bool(index)
+            assert (gray.getpixel((720, 135)) > 128) != bool(index)
