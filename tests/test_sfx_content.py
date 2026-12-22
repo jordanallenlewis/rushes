@@ -103,3 +103,24 @@ def test_review_pack_names_the_punchline(ctx_factory):
     assert run_stage(ctx, load_stages()["sfx"])
     rows = [r for r in _sound(ctx.work, [], 40.0) if r["kind"] == "sfx"]
     assert len(rows) == 2 and all("punchline: and" in r["reason"] for r in rows)
+
+
+def test_one_punchline_sound_can_be_removed_and_the_other_stays(ctx_factory):
+    """The studio's remove on a sound (feedback: its id into sound.sfx_mute) takes out that punchline's pop only."""
+    from rushes.feedback import _map
+
+    over = {"sound.sfx": "subtle", "sound.sfx_on": ["jokes"], "sound.sfx_max_per_min": 4}
+    ctx = _sfx_ctx(ctx_factory, events_at=(), **over)
+    _talk(ctx)
+    assert run_stage(ctx, load_stages()["sfx"])
+    first, second = read_artifact(ctx.w("sfx.json"), "sfx")["events"]
+    ed: dict = {}
+    _map("sound", {"kind": "sfx", "id": first["id"]}, {"action": "reject"}, ed, {}, {})
+    assert ed["profile"] == {"sound.sfx_mute": [first["id"]]}
+    ctx = _sfx_ctx(ctx_factory, events_at=(), **(over | ed["profile"]))
+    _talk(ctx)
+    assert run_stage(ctx, load_stages()["sfx"])
+    doc = read_artifact(ctx.w("sfx.json"), "sfx")
+    assert [e["id"] for e in doc["events"]] == [second["id"]]  # the other keeps its id and its frame
+    assert doc["events"][0]["span"] == second["span"]
+    assert any(s["id"] == first["id"] and s["reason"].startswith("muted") for s in doc["skipped"])
