@@ -4,7 +4,8 @@
 of the table, or adds the table), records ``"captions.size" = "<provenance>"`` in ``[provenance]`` and, with
 ``lock``, adds the key to the top-level ``locks`` list. The result is parsed back: every other value must be
 unchanged and the three written ones must read back exactly, or nothing is written (a profile laid out in a way
-this line editor cannot follow, such as the key inside an inline table, is a usage error with the fix).
+this line editor cannot follow, such as the key inside an inline table, is a usage error with the fix). Before the
+file is replaced, the old one goes into the profile's history (``rushes.profile_history``).
 """
 
 from __future__ import annotations
@@ -76,15 +77,23 @@ def set_key(path: Path, key: str, value: Any, *, provenance: str, lock: bool = T
 
 
 def set_keys(
-    path: Path, changes: list[tuple[str, Any, str]], *, lock: bool = True, effective_locks: tuple[str, ...] = ()
+    path: Path,
+    changes: list[tuple[str, Any, str]],
+    *,
+    lock: bool = True,
+    effective_locks: tuple[str, ...] = (),
+    reason: str = "a Rushes edit",
 ) -> None:
-    """Verify the entire batch in memory before replacing the profile once."""
+    """Verify the entire batch in memory before replacing the profile once; the old file goes into the profile's
+    history first (``rushes.profile_history``, with ``reason``)."""
     from .cache import atomic_write  # noqa: PLC0415
+    from .profile_history import snapshot  # noqa: PLC0415
 
     path = Path(path)
     text = path.read_text()
     for key, value, provenance in changes:
         text = _edit(path, text, key, value, provenance, lock, effective_locks)
+    snapshot(path, reason)
     with atomic_write(path) as tmp:
         Path(tmp).write_text(text)
 

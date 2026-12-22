@@ -29,6 +29,12 @@ STYLE_METRICS = [
     "sfx_per_min",
     "music_share",
     "caption_words_per_cue",
+    "median_piece_s",
+    "lower_thirds_per_min",
+    "chapters_per_10min",
+    "face_share",
+    "trim_share",
+    "caption_chars_per_line",
 ]
 
 # section -> key -> (type, description, extra JSON-schema keywords)
@@ -870,13 +876,22 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "sfx_on": (
             L,
-            "Picture-event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), or moves "
-            "(punch-ins, push-ins and Ken Burns). The default is graphics only; camera moves stay silent.",
-            {"items": {"type": S, "enum": ["graphics", "transitions", "moves"]}, "uniqueItems": True},
+            "Event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), moves "
+            "(punch-ins, push-ins and Ken Burns), or jokes (a soft pop in the pause after each punchline, "
+            "work/salience.json). The default is graphics only; camera moves stay silent.",
+            {"items": {"type": S, "enum": ["graphics", "transitions", "moves", "jokes"]}, "uniqueItems": True},
+        ),
+        "sfx_density": (
+            S,
+            "How many SFX and how close: sparse = sfx_max_per_min per 60 s and 1.5 s apart (the limits before the "
+            "presets); lively = 6 per 60 s, 1 s apart; energetic = 12 per 60 s, 0.6 s apart (gameplay, comedy, "
+            "reactions). Sounds stay off the words at every density.",
+            {"enum": ["sparse", "lively", "energetic"]},
         ),
         "sfx_max_per_min": (
             I,
-            "At most this many SFX in any 60 s (base defaults to 1; 0 = the style's: subtle 4, energetic 8).",
+            "At most this many SFX in any 60 s at sfx_density = sparse (base defaults to 1; 0 = the style's: subtle "
+            "4, energetic 8).",
             {"minimum": 0, "maximum": 30},
         ),
         "sfx_mute": (
@@ -1876,9 +1891,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"minimum": 0, "maximum": 1},
         ),
         "export_timeline": (
-            B,
-            "Also write an editable timeline (OpenTimelineIO .otio when installed, else an EDL) next to the master.",
-            {},
+            [B, S],
+            "Also write an editable timeline next to the master: true writes the cut (out/timeline.otio when "
+            "OpenTimelineIO is installed, else out/timeline.edl); layered also writes out/timeline-layered.otio once "
+            "the master is rendered, every decision on its own track (cut, B-roll, inserts, graphics, captions, voice, "
+            "music, SFX; camera moves as keyframes). `rushes export --format` packs one for an NLE "
+            "(docs/how-to/nle-export.md).",
+            {"enum": [True, False, "layered"]},
         ),
         "mezzanine": (
             S,
@@ -2462,6 +2481,20 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
     },
     "style": {
+        "notes": (
+            S,
+            'Your house style in plain words ("tight cuts, big bold captions, no music"). `rushes profile notes '
+            "<profile>` maps it onto profile values and shows each mapping (docs/how-to/house-style.md); kept with the "
+            "profile so it can be mapped again after an upgrade. Read by no stage. Empty = none.",
+            {"maxLength": 8000},
+        ),
+        "choose": (
+            L,
+            "Profile keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; "
+            "every other key stays as the profile sets it. Keys in locks never. Empty = every key a take may set "
+            "(rushes.setkeys.SAFE_SET_KEYS).",
+            {"items": {"type": S}},
+        ),
         "targets": (
             D,
             "Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). "
@@ -2469,7 +2502,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             "target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at "
             "three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, "
             "mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, "
-            "caption_words_per_cue. Read by no stage: it never changes an edit, only how a run is scored. Empty = no "
+            "caption_words_per_cue, median_piece_s, lower_thirds_per_min, chapters_per_10min, face_share, trim_share, "
+            "caption_chars_per_line. Read by no stage: it never changes an edit, only how a run is scored. Empty = no "
             "targets.",
             {
                 "propertyNames": {"enum": STYLE_METRICS},
@@ -2528,6 +2562,13 @@ SPEC: dict[str, dict[str, tuple]] = {
         "api_key_env": (S, "Environment variable holding the API key (never put keys in profiles).", {}),
         "timeout": (I, "Request timeout in seconds.", {"minimum": 1}),
         "max_tokens": (I, "Maximum tokens per reply.", {"minimum": 64}),
+        "seed": (
+            I,
+            "Seed sent with every model request whose provider takes one (openai-compatible, openai), so a run asks "
+            "the same way each time; temperature stays as it is. Decided events record the provider, model, seed and "
+            "a prompt digest of each model choice (docs/explanation/house-style.md).",
+            {"minimum": 0},
+        ),
         "structured_output": (
             S,
             "How a structured call constrains the reply to its JSON Schema: auto = by provider (openai-compatible and "
@@ -2542,7 +2583,13 @@ SPEC: dict[str, dict[str, tuple]] = {
 TOP: dict[str, tuple] = {
     "name": (S, "Profile name (defaults to the file name).", {}),
     "description": (S, "One line: what kind of video this profile is for.", {}),
-    "extends": (S, "Profile this one builds on; only differences need to be written.", {}),
+    "extends": (
+        S,
+        "Profile this one builds on; only differences need to be written. Tables keyed by entry name (broll.inserts, "
+        "graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's "
+        "entry of that name, an empty entry removes it (docs/profiles.md).",
+        {},
+    ),
     "brand": (S, "Path to a brand.toml (fonts, colours, logo, links), relative to this profile file.", {}),
     "platforms": (
         L,
@@ -2662,7 +2709,7 @@ def reference_markdown(ports: list[Port] | None = None) -> str:
     for sec, keys in SPEC.items():
         lines += ["", f"## [{sec}]", "", "| Key | Type | Allowed | What it does |", "|---|---|---|---|"]
         for k, (t, d, extra) in keys.items():
-            allowed = ", ".join(f"`{e}`" for e in extra.get("enum", [])) or (
+            allowed = ", ".join(f"`{str(e).lower() if isinstance(e, bool) else e}`" for e in extra.get("enum", [])) or (
                 f"{extra.get('minimum', '')}..{extra.get('maximum', '')}" if "minimum" in extra or "maximum" in extra else ""
             )
             if "pattern" in extra and isinstance(t, list):

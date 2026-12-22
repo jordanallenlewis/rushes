@@ -1642,6 +1642,14 @@ def build_edl(
     return edl
 
 
+def _cut_key_values(ctx: Ctx, values: dict) -> dict:
+    """``render.export_timeline = "layered"`` is the render's (it writes the layered timeline after the master); the
+    cut exports its own timeline either way, so layered keys the cut as true does."""
+    if values.get("render.export_timeline") == "layered":
+        return {**values, "render.export_timeline": True}
+    return values
+
+
 def _cut_inputs(ctx: Ctx) -> list[Path]:
     files = [
         ctx.w(f)
@@ -1722,6 +1730,7 @@ def end_card_hold(ctx: Ctx) -> float:
     ],
     tool="ffmpeg",
     writes=["work/auto-editor.v3", "work/selection.json", "work/highlights.json", "out/timeline.edl", "out/timeline.otio"],
+    key_values=_cut_key_values,
 )
 def cut(ctx: Ctx) -> None:
     """Build the EDL (word-boundary, silence or auto-editor engine), validate it, place chapters, export an editable timeline."""

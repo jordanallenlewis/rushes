@@ -19,6 +19,14 @@ platforms = ["youtube", "shorts"] loads platform specs used by QA, captions safe
 
 Only write what differs. `rushes profile explain <name>` prints every effective value and the file it came from.
 
+Tables keyed by entry name merge across layers: `broll.inserts`, `graphics.callouts`, `graphics.links`,
+`lint.proper` and `style.targets`. A child that adds `[broll.inserts.extra]` keeps every insert its parent defines;
+an entry of the same name replaces the parent's entry whole (it is not merged key by key), and an empty entry
+(`[broll.inserts.old]` with nothing under it, or `old = {}`) removes the parent's one. `profile explain` names the
+file of each entry. The single-setting tables (`graphics.lower_third`, `graphics.title_card`, `graphics.end_card`,
+`graphics.end_screen`) are one value each: a layer that sets one replaces it whole. `--set` always replaces a table
+whole, so `--set 'broll.inserts={}'` turns every insert off for one run.
+
 Prefix an inheritance target with `builtin:` when it must resolve to the profile shipped with Rushes, regardless of
 same-named files earlier on the search path. For example, `extends = "builtin:talking-head"` always inherits the
 built-in talking-head profile. First-run profile drafts use this qualified form so their minimized settings remain
@@ -53,6 +61,27 @@ rushes run ./take --profile my-show            # only affected stages re-run
 ```
 
 Add a line to `changelog = [...]` in the profile for each change so the format's evolution stays readable.
+
+## History, export and import
+
+Every write by a Rushes command (`profile notes --write`, `profile learn --write`, an "always" note, the studio's
+profile builder, `profile restore`, `profile import`) first keeps the old file in
+`<profiles folder>/.history/<name>/<UTC time>.toml`, with a one-line reason beside it. Your own edits in an editor are
+not tracked; keep the folder in git for that.
+
+```bash
+rushes profile history my-show                 # @1, @2 ... oldest first, with the reason
+rushes profile diff my-show@2 my-show          # what changed since version 2
+rushes profile restore my-show@2               # put it back (the current file is kept first)
+```
+
+`rushes profile export my-show [-o my-show.rushes-profile.toml]` writes one file to share: your own layers merged
+over the built-in profile they extend (`extends = "builtin:talking-head"`). A brand file is named, never embedded:
+share it and its fonts and logo yourself. The export refuses absolute and home paths, private host names (IP
+addresses, `localhost`, one-word and `.local` / `.lan` / `.internal` names) and credential-shaped values.
+`rushes profile import my-show.rushes-profile.toml [--dir DIR]` validates the file, shows the diff against a profile
+of the same name and asks before replacing it (`--yes` replaces without asking; the replaced file goes into the
+history).
 
 ## Validation
 
