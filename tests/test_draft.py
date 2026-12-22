@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import wave
 from pathlib import Path
@@ -261,6 +262,7 @@ def test_cold_draft_is_fast_never_writes_out_and_full_run_reuses_it(sample_take,
     tests left running in that process (the gate once measured a 9.8 CPU s draft as 68 s)."""
     import sys
 
+    shutil.copy(sample_run.take / "take.mp4", sample_take / "take.mp4")  # the same recording, so the keys can be equal
     ctx = _ctx(sample_take, tmp_path / "run")
     p = subprocess.run(  # noqa: S603 - this interpreter
         [sys.executable, "-c", _TIMED, str(sample_take), str(ctx.outdir), json.dumps(SAMPLE_SET)],
