@@ -7,11 +7,27 @@
   import type { Hardware, HardwareChoice as Choice, SetupCheck } from '../lib/types';
   import { SETUP_STEPS, choiceBody, currentChoice, estimateText, hasGpu, type SetupStep } from '../lib/setup';
   import { projectFromFiles } from '../lib/dropped';
+  import AddWorker from '../components/AddWorker.svelte';
   import AiChoice from '../components/AiChoice.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import HardwareChoice from '../components/HardwareChoice.svelte';
   import DoctorCheck from '../components/DoctorCheck.svelte';
   import Icon from '../components/Icon.svelte';
+
+  let adding = $state(false);
+  let paired = $state('');
+  async function useWorker(address: string) {
+    adding = false;
+    paired = `Paired with ${address}.`;
+    busy = true;
+    check = null;
+    try {
+      hw = await app.client.chooseHardware({ worker: true });
+      choice.worker = true;
+      paired += ' Runs stop if no chosen worker answers.';
+    } catch (e) { app.error(e, 'Paired, but could not save the worker choice'); }
+    finally { busy = false; }
+  }
 
   let step = $state<SetupStep>('hardware'); let testing = $state(false); // the check of the choices, shown in place of the AI step
   let sheet = $state<HTMLElement | null>(null); let title = $state<HTMLHeadingElement | null>(null); let go = $state<HTMLButtonElement | null>(null);
@@ -19,7 +35,7 @@
   let ai = $state<string | null>(null); let busy = $state(false); let check = $state<SetupCheck | null>(null);
   let files = $state<File[]>([]); let over = $state(false); let picker = $state<HTMLInputElement | null>(null);
   const at = $derived(SETUP_STEPS.findIndex((s) => s.id === step));
-  const cpuOnly = $derived(hw !== null && !hasGpu(hw) && !hw.worker); // nothing to choose
+  const cpuOnly = $derived(hw !== null && !hasGpu(hw) && !hw.worker && !paired); // nothing to choose
   const changed = $derived(hw !== null && JSON.stringify(choiceBody(hw, choice)) !== JSON.stringify(choiceBody(hw, currentChoice(hw))));
   const estimate = $derived(check ? estimateText(check) : null);
   const canUpload = $derived(!!app.caps.new_take && !!app.caps.upload);
@@ -90,7 +106,7 @@
 </script>
 
 <div class="smoke scrim" role="presentation" onmousedown={projects}></div>
-<div class="sheet dialog" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="setup-name" bind:this={sheet} onkeydown={key}>
+<div inert={adding} class="sheet dialog" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="setup-name" bind:this={sheet} onkeydown={key}>
   <aside class="side">
     <h1 id="setup-name">Set up Rushes</h1>
     <nav aria-label="Setup steps">
@@ -117,6 +133,10 @@
         {:else}
           <div class="skeleton tall" aria-busy="true" aria-label="Looking at this computer's hardware"></div>
         {/if}
+        {#if app.caps.workers}
+          <p class="note"><button class="btn" disabled={busy} onclick={() => (adding = true)}>Add worker</button> Find computers on this network or type an address.</p>
+          <p role="status">{paired}</p>
+        {/if}
         {#if app.caps.doctor}<DoctorCheck />{/if}
       {:else if step === 'ai' && !testing}
         <h2 tabindex="-1" bind:this={title}>Choose an AI service, or none</h2>
@@ -125,9 +145,10 @@
         <AiChoice setup bind:current={ai} />
       {:else if step === 'ai'}
         <h2 tabindex="-1" bind:this={title}>Check that it works</h2>
-        <p class="lede">A short test of your choices. It uses a test picture, not your footage.</p>
+        <p class="lede">Try a first cut on the sample take with its transcript, then check export speed separately.</p>
         <div aria-live="polite" aria-busy={busy}>
           {#if check}
+            {#if check.edit}<p><strong>Sample edit · {check.edit.where}</strong> {check.edit.text}</p>{/if}
             <ul class="rows">
               {#each check.rows as r (r.what)}
                 <li data-check={r.state}><span class="mark"><Icon name={STATE[r.state].icon} size={16} /><span class="sr-only">{STATE[r.state].text}:</span></span><div><p><strong>{r.what}</strong><span class="dim">{' · '}{r.where}</span></p><p class="dim">{r.text.replace(/`([^`]+)`/g, '“$1”')}</p></div></li>
@@ -167,7 +188,14 @@
   </section>
 </div>
 
+{#if adding}
+  <div class="pairing">
+    <AddWorker onclose={() => (adding = false)} onadded={(worker) => void useWorker(worker.address)} />
+  </div>
+{/if}
+
 <style>
+  .pairing { position: relative; z-index: 72; }
   .scrim { z-index: 70; }
   .sheet { position: fixed; z-index: 71; top: 50%; left: 50%; translate: -50% -50%; display: grid; grid-template-columns: 240px minmax(0, 1fr); width: min(720px, calc(100vw - 2 * var(--s-6))); height: min(520px, calc(100dvh - 2 * var(--s-6))); overflow: hidden; border-radius: var(--r-lg); outline: none; }
   .side { display: flex; flex-direction: column; min-height: 0; padding: var(--s-7) var(--s-5) var(--s-5); border-right: 1px solid var(--c-line); background: var(--c-surface); }

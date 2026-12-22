@@ -13,8 +13,14 @@ skips a step. Skipping everything is fine: Rushes then uses what it finds and ed
 The choices go to `~/.config/rushes/settings.toml` as profile keys. Run `rushes setup` again, or open Settings in the
 studio, to change them.
 
-To use a GPU in another computer, start a worker there and set `RUSHES_REMOTE_URL` here before you start Rushes
-([remote-workers.md](../remote-workers.md)). `rushes setup` then lists it.
+To use another computer, [switch on sharing there](two-computers.md). In Hardware, choose **Add worker** and
+**Find computers**, or enter `find` at the terminal prompt. Choose a result or type an address and enter the code
+shown there. You can also [set the worker address in the environment](../remote-workers.md).
+
+**Test these choices** runs the bundled sample through the first cut on the CPU, using its timed transcript and
+built-in rules. The estimate for ten minutes of similar footage covers ingest through cutting. Speech recognition,
+effects and finishing can add time. Rushes times a separate short 1080p encode to estimate export time.
+The sample stays on this computer. The check also asks paired workers whether they are available.
 
 ## Make a profile
 

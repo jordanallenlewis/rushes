@@ -58,7 +58,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import __version__, lan
+from . import __version__, discovery, lan
 from .engines.ports import PORTS, EngineCtx, EngineError, ProviderCreationError
 from .engines.remote import PROTOCOL, PROTOCOL_MINOR, SHA_RE, decode_value, encode_value, safe_relpath, type_name
 from .events import relay
@@ -1955,7 +1955,7 @@ def share_pairs(folder: Path | None = None) -> lan.Pairing:
 
 SHARE_ABOUT = (
     "Computers on this network that you pair with can send footage here and run Rushes' models on this computer's GPU "
-    "and processor."
+    "and processor. With discovery installed, sharing announces the GPU, memory and Rushes version on this network."
 )
 
 
@@ -1995,6 +1995,7 @@ class Sharing:
     url: str
     pairing: lan.Pairing
     hold: Any = None  # the work folder's lock (`rushes.cache.RunLock`)
+    announcement: Any = None
     watching: threading.Event = field(default_factory=threading.Event)
 
     WATCH_S: typing.ClassVar[float] = 1.0
@@ -2063,6 +2064,7 @@ class Sharing:
         threading.Thread(target=worker._probe_engines, daemon=True, name="rushes-probe").start()  # ready when asked
         sharing = cls(worker, srv, thread, url, pairing, hold)
         threading.Thread(target=sharing._watch, daemon=True, name="rushes-share-pairs").start()
+        sharing.announcement = discovery.announce(host, srv.server_address[1])
         show(f"Sharing this computer at {url}. {SHARE_ABOUT}")
         return sharing
 
@@ -2097,6 +2099,10 @@ class Sharing:
         """Switch sharing off: no new code, no new GPU process, every paired computer's job cancelled and its
         connection closed, then the listener closed and the work folder let go."""
         self.watching.set()
+        if self.announcement is not None:
+            with contextlib.suppress(Exception):
+                self.announcement.close()
+            self.announcement = None
         self.pairing.close()
         self.worker.close()
         self._end(None, "sharing was switched off on that computer")

@@ -1006,7 +1006,13 @@ def cmd_worker(args: argparse.Namespace) -> int:
 
         return worker_main(["share", "--port", str(args.port), *(["--host", args.host] if args.host else [])])
     try:
-        if args.worker_cmd == "list":
+        if args.worker_cmd == "search":
+            from . import discovery  # noqa: PLC0415
+
+            result = discovery.search()
+            lines = [discovery.describe(row) for row in result["workers"]]
+            _out(args, result, "\n".join(lines) or result["note"])
+        elif args.worker_cmd == "list":
             rows = workers.rows()
             lines = [
                 f"{r['id']}  {r['address']}  {r['name'] or '-'}  {r['state']}{'  ' + r['why'] if r['why'] else ''}" for r in rows
@@ -2444,6 +2450,8 @@ def build_parser() -> argparse.ArgumentParser:
     w = wsub.add_parser("share", help="share this computer's GPU and processor with computers you pair (off: Ctrl+C)")
     w.add_argument("--host", help="the address to listen on (default: this computer's LAN address)")
     w.add_argument("--port", type=int, default=8792)
+    w = wsub.add_parser("search", help="find computers sharing Rushes on this network")
+    w.add_argument("--json", action="store_true")
     w = wsub.add_parser("pair", help="pair with a computer that shares itself, using the code shown on its screen")
     w.add_argument("address", help="the address it shows, or its name such as gpu-box.local")
     w.add_argument("--code", required=True, help="the code it shows (Show a code there, or rushes worker share)")

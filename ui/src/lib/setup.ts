@@ -65,6 +65,7 @@ export function duration(seconds: number): string {
 
 /** Only ever from a speed measured by this check; null when there is none. */
 export function estimateText(c: SetupCheck): string | null {
-  if (!c.estimate || !(c.estimate.speed > 0)) return null;
-  return `At the speed just measured, exporting a 10-minute 1080p video takes about ${duration(600 / c.estimate.speed)}. The editing steps before it are not included.`;
+  const edit = c.edit?.seconds ? `For 10 minutes of similar footage with a transcript, the first cut takes about ${duration(c.edit.seconds)}.` : '';
+  if (!c.estimate || !(c.estimate.speed > 0)) return edit || null;
+  return [edit, `At the speed just measured, exporting a 10-minute 1080p video takes about ${duration(600 / c.estimate.speed)}.`].filter(Boolean).join(' ');
 }

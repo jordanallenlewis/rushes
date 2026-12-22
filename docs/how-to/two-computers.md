@@ -18,6 +18,9 @@ and the pairing exchange):
 pip install 'rushes[serve,lan]'
 ```
 
+To find computers automatically when you ask, install the optional `discovery` extra on both computers
+(`pip install 'rushes[serve,lan,discovery]'`). Without it you can still type the address.
+
 On the shared computer, also install its GPU runtime and fetch the models its steps need, as for any GPU
 ([../hardware.md](../hardware.md)). A paired worker with another Rushes version, or with other engine versions, is
 listed with the side to update ("Update the worker" or "Update this computer") and gets no pieces until both match. (The
@@ -43,13 +46,21 @@ On the computer you share, open a code: in the studio choose **Show a code** und
 terminal, `rushes worker share` prints one when it starts and a new one each time you press Enter. The code lasts two
 minutes. Only the person at that computer opens a code: nothing on the network can open, replace or close one.
 
-On the computer you edit on, in the studio: **Hardware**, **Add worker**. Type the other computer's address and the
-code it shows, then choose **Pair**. From a terminal instead:
+On the computer you edit on, in the studio: **Hardware**, **Add worker**, **Find computers**. Select a computer
+or type its address. Check the address against the sharing screen, enter the code it shows, then choose **Pair**. From a terminal instead:
 
 ```bash
+rushes worker search
 rushes worker pair ADDRESS --code 123456
 rushes worker list
 ```
+
+**Discovery and security.** Only while sharing, Rushes announces a random name, local address and port, GPU,
+memory when known and Rushes version over mDNS on the listener's IPv4 interface. It omits the computer's system
+name, personal details, footage, code and credentials. Search browses only `_rushes._tcp.local.` on the default
+local IPv4 network. It never scans ports or contacts a listed worker. Anyone on the link can fake a listing.
+Selecting one only fills in the address. Pairing checks the address again and still requires the code.
+For IPv6, another interface or networks that block multicast, type the address.
 
 How pairing works: both computers run SPAKE2 with the code, bound to the certificate this computer sees. The other
 computer first proves that it knows the code, and only then does this computer store anything or pin its certificate;
@@ -99,6 +110,5 @@ as with one worker.
 
 ## Not yet
 
-- Finding computers that share themselves without typing the address (mDNS) is not there yet.
 - A shared computer's processor (CPU) is not offered: only its GPU.
 - The desktop app has no switch of its own: use the studio inside it.
