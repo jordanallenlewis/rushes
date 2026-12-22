@@ -550,3 +550,60 @@ def test_birefnet_records_fp32_fallback(tmp_path, monkeypatch, failure):
     mb.birefnet.fn(MatteReq(tmp_path / "clip", 0, 1, 30), ctx)
     assert records[-1]["ran"]["precision"] == "fp32"
     assert "effective precision on cuda: fp32" in logs
+
+
+def test_dropping_the_fp16_session_frees_it():
+    """ONNX Runtime's input and output objects keep their session alive; the fp32 comparison needs its GPU memory."""
+    import gc
+    import weakref
+
+    from rushes.engines import matte_birefnet as mb
+
+    class Session(_ArraySession):
+        def get_inputs(self):
+            return [SimpleNamespace(name="x", shape=[1, 3, 128, 128], session=self)]
+
+        def get_outputs(self):
+            return [SimpleNamespace(name="y", shape=[1, 1, 128, 128], session=self)]
+
+    fp16 = Session(0.0)
+    alive = weakref.ref(fp16)
+    guarded = mb._GuardedFp16Session(fp16, None, lambda: alive() is None, None)
+    del fp16
+    model, size = mb.birefnet_model(guarded)
+    gc.collect()
+    assert size == 128 and model.batch is not None and alive() is not None
+    assert guarded._fp32_fallback() is True  # the fp32 session is created only after the fp16 one is gone
+
+
+def test_health_check_measures_only_frames_that_could_fail(monkeypatch):
+    from rushes.engines import matte_birefnet as mb
+
+    pytest.importorskip("cv2")
+    measured = []
+    original = mb.interior_dips
+    monkeypatch.setattr(mb, "interior_dips", lambda a, p: measured.append(1) or original(a, p))
+    guarded = mb._GuardedFp16Session(None, None, lambda: None, None)
+    guarded._health_comparisons = mb.MAX_HEALTH_COMPARISONS  # report only
+    x = np.zeros((1, 3, 128, 128), np.float32)
+    solid = np.full((1, 1, 128, 128), 8.0, np.float32)
+    assert guarded._health_fallback("x", "y", x, solid, print, None) is solid and not measured
+    dipped = solid.copy()
+    dipped[:, :, 48:56, 24:104] = 0.0
+    assert guarded._health_fallback("x", "y", x, dipped, print, None) is dipped and len(measured) == 1
+
+
+def test_gpu_memory_is_kept_between_the_calls_of_one_job(monkeypatch):
+    from rushes import hardware
+
+    class Session:
+        def run(self, outputs, feeds, options=None):  # noqa: ANN001
+            return options
+
+    monkeypatch.setattr(hardware._ArenaShrinkSession, "_options", lambda self: "shrink")
+    sess = hardware._ArenaShrinkSession(Session())
+    assert sess.run(None, {}) == "shrink"
+    sess.hold_arena(True)
+    assert sess.run(None, {}) is None
+    sess.hold_arena(False)
+    assert sess.run(None, {}) == "shrink"

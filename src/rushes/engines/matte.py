@@ -506,6 +506,7 @@ class Model:
     batch: Callable[[list[object]], list[object]] | None = None  # one model call for an ordered frame batch
     frame_mib: float = 0.0  # device memory one more frame in a batch costs (0: unknown, the batch is not planned)
     vram_limit_mib: int | None = None  # the CUDA provider arena ceiling chosen when the session was created
+    hold: Callable[[bool], None] | None = None  # before a call: True when another follows at once (keep GPU memory)
 
 
 def _model(infer: Infer | Model) -> Model:
@@ -1563,7 +1564,7 @@ def _run_matte_low_many(
             slow_since: float | None = None  # when the current run of too-slow batches began (the model's own time)
             warm = False  # the first call at a width is warm-up (cuDNN algorithm search, an fp16 check): not counted
 
-            def inferred(xs: list[object]) -> Iterator[object]:
+            def inferred(xs: list[object], more: bool) -> Iterator[object]:
                 nonlocal width, slow_since, warm
                 batched = model.batch is not None and len(xs) > 1
                 widths.add(len(xs) if batched else 1)  # the call shapes the model actually ran (tail batches too)
@@ -1573,6 +1574,8 @@ def _run_matte_low_many(
                 with gate:
                     _cancelled(ctx)
                     c0 = _clock()  # inside the gate: waiting for another job's batch is not slowness
+                    if model.hold is not None:  # in the gate too: jobs share the session
+                        model.hold(more)
                     ys = model.batch(xs) if model.batch is not None and len(xs) > 1 else [model.run(x) for x in xs]
                     c1 = _clock()
                 t.add("infer", time.perf_counter() - s)
@@ -1596,12 +1599,12 @@ def _run_matte_low_many(
             xs: list[object] = []
             for next_piece, x in pres:
                 if xs and (next_piece != piece or len(xs) >= width):
-                    yield from inferred(xs)
+                    yield from inferred(xs, True)
                     xs = []
                 piece = next_piece
                 xs.append(x)
             if xs:
-                yield from inferred(xs)
+                yield from inferred(xs, False)
 
         gen = prefetch(omap(pool, lifted, ran(), n_lift), n_out)
 

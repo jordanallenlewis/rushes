@@ -41,7 +41,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..picture.alpha_health import DIP_FRACTION_LIMIT, interior_dips, repair_interior, solidify_shallow_interior
+from ..picture.alpha_health import DIP_FRACTION_LIMIT, dip_bound, interior_dips, repair_interior, solidify_shallow_interior
 from .face import display_size
 from .matte import (
     MATTE,
@@ -439,6 +439,15 @@ def _input_picture(x: np.ndarray, i: int) -> np.ndarray:
     return np.clip(rgb, 0.0, 1.0).astype(np.float32)
 
 
+def _cannot_dip(alpha: np.ndarray) -> bool:
+    """Whether no picture could make `interior_dips` fail this alpha (`dip_bound`). The full measurement takes about
+    0.1 s and runs between two model calls, so the GPU waits for it; most frames do not need it."""
+    try:
+        return dip_bound(alpha) <= DIP_FRACTION_LIMIT
+    except ImportError:  # no OpenCV here: measure
+        return False
+
+
 class _GuardedFp16Session:
     """An fp16 CUDA session with one-time numerics and per-batch interior-alpha guards."""
 
@@ -499,6 +508,8 @@ class _GuardedFp16Session:
             if not np.isfinite(alpha).all() or float(alpha.max(initial=0.0)) <= 0.05:
                 why = "matte: fp16 output was non-finite or all black, using fp32"
                 return self._switch(inp, out, x, why, log, warn)
+            if _cannot_dip(alpha):
+                continue
             health = interior_dips(alpha, _input_picture(x, i))
             if health["dip_fraction"] > DIP_FRACTION_LIMIT:
                 bad.append((i, health))
@@ -636,9 +647,11 @@ def birefnet_model(sess, default_size: int = 1024, log=lambda s: None, warn=None
     it (ImageNet), ``run`` is one inference, ``post`` the sigmoid: the CPU steps run on the matte pool, so the session
     (the GPU) never waits for them. Dynamic-batch exports use one call for several frames; fixed-batch exports keep
     their one-frame calls."""
-    inp = sess.get_inputs()[0]
-    output = sess.get_outputs()[0]
-    size = int(inp.shape[-1]) if isinstance(inp.shape[-1], int) else int(default_size)
+    # Only names and sizes stay here: ONNX Runtime's input and output objects keep their session alive, and with it the
+    # GPU memory that the fp32 comparison needs after the fp16 session is dropped.
+    inp, output = sess.get_inputs()[0].name, sess.get_outputs()[0].name
+    shape = list(sess.get_inputs()[0].shape)
+    size = int(shape[-1]) if isinstance(shape[-1], int) else int(default_size)
     get_providers = getattr(sess, "get_providers", None)
     providers = list(get_providers() or []) if callable(get_providers) else []
     use_io_binding = any(p in providers for p in ("CUDAExecutionProvider", "TensorrtExecutionProvider"))
@@ -649,12 +662,12 @@ def birefnet_model(sess, default_size: int = 1024, log=lambda s: None, warn=None
 
     def run(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         if isinstance(sess, _GuardedFp16Session):
-            result = sess.run_array(inp.name, output.name, x, log, warn)
+            result = sess.run_array(inp, output, x, log, warn)
         else:
-            result = _ort_run(sess, inp.name, output.name, x, io_binding=use_io_binding)
+            result = _ort_run(sess, inp, output, x, io_binding=use_io_binding)
         return result[0, 0], x
 
-    can_batch = not (isinstance(inp.shape[0], int) and inp.shape[0] == 1)
+    can_batch = not (isinstance(shape[0], int) and shape[0] == 1)
 
     def batch(xs: list[object]) -> list[object]:
         """Use one ONNX call when this export accepts a batch; remember fixed-batch exports and keep their bytes."""
@@ -665,9 +678,9 @@ def birefnet_model(sess, default_size: int = 1024, log=lambda s: None, warn=None
         try:
             joined = np.concatenate(arrays, axis=0)
             if isinstance(sess, _GuardedFp16Session):
-                result = sess.run_array(inp.name, output.name, joined, log, warn)
+                result = sess.run_array(inp, output, joined, log, warn)
             else:
-                result = _ort_run(sess, inp.name, output.name, joined, io_binding=use_io_binding)
+                result = _ort_run(sess, inp, output, joined, io_binding=use_io_binding)
         except Exception as e:  # fixed-batch ONNX exports reject N > 1; do not pay that exception again
             if "dimension" not in str(e).lower() and "shape" not in str(e).lower():
                 raise
@@ -683,7 +696,12 @@ def birefnet_model(sess, default_size: int = 1024, log=lambda s: None, warn=None
             return solidify_shallow_interior(alpha)
         return repair_interior(alpha, _input_picture(x, 0))
 
-    return Model(run=run, pre=pre, post=post, batch=batch), size
+    def hold(more: bool) -> None:
+        keep = getattr(sess, "hold_arena", None)
+        if callable(keep):
+            keep(more)
+
+    return Model(run=run, pre=pre, post=post, batch=batch, hold=hold), size
 
 
 def birefnet_infer(sess, default_size: int = 1024) -> tuple[Infer, int]:  # noqa: ANN001

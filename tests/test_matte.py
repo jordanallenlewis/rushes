@@ -2448,3 +2448,23 @@ def test_scan_samples_before_float_conversion(monkeypatch):
     assert stats == {"area": 0.5, "stability": 0.5}
     assert np.array_equal(grids, frames.astype(np.float32) / 65535)
     assert np.array_equal(samples[0], grids[0])
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("batched", [False, True])
+def test_only_the_last_model_call_of_a_worker_job_gives_the_memory_back(tmp_path, batched):
+    from rushes.engines import matte as mt
+    from rushes.engines.ports import EngineCtx
+
+    proxy = tmp_path / "proxy.mkv"
+    n, _ = mt.write_rgb(proxy, [np.zeros((32, 32, 3), np.uint8)] * 7, 30.0, 1)
+    held = []
+
+    def run(x):
+        return np.zeros((32, 32), np.float32)
+
+    model = mt.Model(run=run, batch=(lambda xs: [run(x) for x in xs]) if batched else None, hold=held.append)
+    req = mt.MatteLowReq(proxy=proxy, width=32, height=18, fps=30.0, batch=3 if batched else 0)
+    res = mt.run_matte_low(req, EngineCtx("cpu", tmp_path, {}, lambda s: None), model)
+    assert n == res.frames == 7 and len(held) >= 2
+    assert held == [True] * (len(held) - 1) + [False]

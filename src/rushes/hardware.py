@@ -862,13 +862,22 @@ def cuda_arena_limit_mib(memory: tuple[int, int] | dict | None) -> int | None:
 
 
 class _ArenaShrinkSession:
-    """Add ORT's CUDA arena-shrink request to every run, falling back once if this ORT build lacks it."""
+    """Add ORT's CUDA arena-shrink request to every run, falling back once if this ORT build lacks it.
+
+    With ``kSameAsRequested`` a shrink gives all of a run's memory back to the driver, and the next run allocates it
+    again: 48 of 225 ms a frame for BiRefNet on an RTX 5080. A caller that knows more calls follow at once says so
+    before each one (`hold_arena`); its last call then releases the memory."""
 
     _warned = False
 
     def __init__(self, sess) -> None:  # noqa: ANN001
         self._sess = sess
         self._enabled = True
+        self._hold = False
+
+    def hold_arena(self, more: bool) -> None:
+        """Keep the memory of the next run for the one after it (``more``), or give it back as usual."""
+        self._hold = more
 
     def __getattr__(self, name: str):  # noqa: ANN204
         return getattr(self._sess, name)
@@ -889,7 +898,7 @@ class _ArenaShrinkSession:
     def run(self, outputs, inputs, run_options=None):  # noqa: ANN001, ANN201
         if run_options is not None:
             return self._sess.run(outputs, inputs, run_options)
-        if not self._enabled:
+        if self._hold or not self._enabled:
             return self._sess.run(outputs, inputs)
         try:
             return self._sess.run(outputs, inputs, self._options())
@@ -904,7 +913,7 @@ class _ArenaShrinkSession:
     def run_with_iobinding(self, binding, run_options=None):  # noqa: ANN001, ANN201
         if run_options is not None:
             return self._sess.run_with_iobinding(binding, run_options)
-        if not self._enabled:
+        if self._hold or not self._enabled:
             return self._sess.run_with_iobinding(binding)
         try:
             return self._sess.run_with_iobinding(binding, self._options())
