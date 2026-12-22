@@ -21,20 +21,21 @@ and open the timeline in the editor; every path in it is relative to the zip's f
 | `captions.srt` | the captions, in master time |
 
 To get a layered timeline with every run, set `render.export_timeline = "layered"`: the render then also writes
-`out/timeline-layered.otio`, pointing at the media where they are. `true` (the default) keeps writing only the cut
+`out/timeline-layered.otio`, using paths relative to the timeline. `true` (the default) keeps writing only the cut
 (`out/timeline.otio` or `out/timeline.edl`).
 
 ## Tracks
 
 | Track | Holds |
 | --- | --- |
-| `V1 cut` | each kept piece of the source, plus a joined intro; camera moves as scale and centre keyframes |
+| `V1 cut` | each kept piece of the source, plus a joined intro, holds and outro; camera moves as scale and centre keyframes |
 | `V2 B-roll` | the B-roll inserts, with their fades (an overlapping insert goes on `V2 B-roll 2`) |
 | `V3 inserts` | the camera picture-in-picture and layout clips |
 | `V4 graphics` | graphics, cards and the chapter strip, as rendered clips with alpha, at their box |
+| `V5 baked moves` | OTIO only, with a finished master. Enable this track for the rendered camera moves. |
 | `Captions` | (OTIO and FCPXML) one text clip or caption per cue; `captions.srt` is the same captions as a subtitle file |
 | `A1 voice` | the cleaned, levelled voice |
-| `A2 music` | each music section with its gain and fades; a looped bed is several clips back to back |
+| `A2 music` | each music section with its gain and fades; loops sit back to back and crossfades overlap on a second lane |
 | `A3 SFX` | each placed sound at its frame, with its gain |
 
 Every clip carries what Rushes knows about it (decision id, reason, kind, box) in its metadata: in OTIO under
@@ -61,16 +62,25 @@ paths are relative to the file: keep `timeline.fcpxml` next to `media/`, or reli
 
 **Kdenlive.** Use Kdenlive's OpenTimelineIO import on `timeline.otio` (it needs the `opentimelineio` Python module). Clips and positions come in; moves and fades are in the metadata only.
 
+The XML writers follow Apple's [Final Cut Pro 7 XML element catalog](https://developer.apple.com/library/archive/documentation/AppleApplications/Reference/FinalCutPro_XML/Elements/Elements.html)
+and [FCPXML reference](https://developer.apple.com/documentation/professional-video-applications/fcpxml-reference).
+
 ## Known limits
 
-- The files are checked by reading them back (OpenTimelineIO, an XML parser); screenshots of each editor are still to come.
+- Tests read back JSON and XML at 30 and 30000/1001 fps. The native OpenTimelineIO check requires its optional Python package. Editor screenshots are still to come.
 - The FCPXML is checked against the public format description and read back, not yet opened in Final Cut Pro;
   Final Cut's support for relative media paths in a plain `.fcpxml` is to be confirmed (relink to `media/` if needed).
 - Captions are a subtitle file and (OTIO) text clips, not a rendered alpha track with the burned-in look.
-- The held lead-in picture is a gap at the head of `V1`, and an outro clip is not on the timeline.
+- After rendering, lead and tail holds use video from the finished master. The zip includes the full master
+  when needed for these frames. Its composited holds cannot be separated into layers. Intro and outro clips
+  use the original media, without the bumper transition. Before rendering, the lead hold is a gap and the
+  tail hold and outro are unavailable.
+- Missing media retain relative targets for relinking. Check the export's `missing` list before moving the zip.
 - An overlay smaller than the frame is shown at 100 % with its centre on its box: Rushes renders it at the box's size.
 - OpenTimelineIO has no keyframe or fade schema: in `timeline.otio` they are clip metadata
   (`metadata.rushes.keyframes`, `fade_in_frames`, `fade_out_frames`, `gain_db`), which Resolve and Kdenlive do not
-  apply. Use the Premiere or Final Cut zip where you need them applied.
+  apply. The disabled baked moves track points to the corresponding video frames in the full master, which
+  the zip includes. Those frames also contain any graphics and burned captions. Check track visibility after
+  import and hide duplicate layers when using the baked picture. Use the Premiere or Final Cut zip for editable keys.
 - Music under speech is ducked in the master; on `A2 music` it plays at its section level (the ducking is not keyframed).
 - A project with a redaction or a scan drop is not exported: the timeline would point at the original media.

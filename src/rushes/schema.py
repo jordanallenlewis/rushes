@@ -896,16 +896,17 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "sfx": (
             S,
-            "Sound design on the picture-event groups allowed by sfx_on. Taste rule: sound supports, never distracts. "
+            "Sound design on the event groups allowed by sfx_on. Taste rule: sound supports, never distracts. "
             "subtle uses soft whooshes and clicks; energetic also supports push-ins and Ken Burns moves; off.",
             {"enum": ["subtle", "energetic", "off"]},
         ),
         "sfx_on": (
             L,
             "Event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), moves "
-            "(punch-ins, push-ins and Ken Burns), or jokes (a soft pop in the pause after each punchline, "
-            "work/salience.json). The default is graphics only; camera moves stay silent.",
-            {"items": {"type": S, "enum": ["graphics", "transitions", "moves", "jokes"]}, "uniqueItems": True},
+            "(punch-ins, push-ins and Ken Burns), moments (hits, fails, wins, reveals and scene changes in "
+            "work/moments.json), or jokes (punchlines from work/salience.json and laughter from work/moments.json). "
+            "The default is graphics only; camera moves stay silent.",
+            {"items": {"type": S, "enum": ["graphics", "transitions", "moves", "jokes", "moments"]}, "uniqueItems": True},
         ),
         "sfx_density": (
             S,

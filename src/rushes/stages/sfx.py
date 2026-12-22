@@ -21,6 +21,7 @@ its sound lands in the pause after it. ``sound.sfx_density`` sets the cap and th
 (``soundscape.SFX_DENSITY``); ``sparse`` keeps ``sound.sfx_max_per_min`` and the 1.5 s gap and writes the same record.
 
 Invariants:
+- Kept moments peak on their output frame or are dropped for speech. Test: tests/test_sfx_content.py::test_moment_peaks_follow_kept_frames_and_skip_words
 - A punchline's sound starts on the frame after the line, off the words. Test: tests/test_sfx_content.py::test_a_pop_lands_in_the_pause_right_after_each_punchline
 - The sparse density keeps the record and the mix from before the presets. Test: tests/test_sfx_content.py::test_sparse_is_the_record_from_before_the_presets
 - Disabled effects leave the original mix selected and create no effects mix. Test: tests/test_sound_stage.py::test_sfx_off_leaves_the_mix_untouched
@@ -64,6 +65,8 @@ JOKES = ("salience.json", "sentences.json")  # read only with sound.sfx_on "joke
 def _inputs(ctx: Ctx) -> list[Path]:
     fixed = ["mix.wav", "audio.json", "words.json", "edl.json", "graphics.json", "camoverlay.json", "moves.json"]
     fixed += list(JOKES) if "jokes" in (ctx.p("sound.sfx_on") or []) else []
+    if {"moments", "jokes"}.intersection(ctx.p("sound.sfx_on") or []):
+        fixed.append("moments.json")
     return [ctx.w(f) for f in fixed] + soundrun.library_files(ctx, kinds=("sfx",))
 
 
@@ -86,6 +89,30 @@ def _jokes(ctx: Ctx, pieces: list) -> list[dict]:
     return out
 
 
+def _moments(ctx: Ctx, pieces: list, on: set[str]) -> list[dict]:
+    """Map optional take-time marks through the kept edit once. Laughter belongs to jokes."""
+    events = []
+    for m in _opt(ctx, "moments", "moments"):
+        kind = str(m.get("kind", ""))
+        if kind not in ss.MOMENT_SOUNDS or ("jokes" if kind == "laughter" else "moments") not in on:
+            continue
+        at = m.get("t", m.get("t0"))
+        if not isinstance(at, (float, int)):
+            continue
+        t = to_output(pieces, at)
+        if t is None:
+            continue
+        events.append(
+            {
+                "kind": kind,
+                "t": t,
+                "ref": str(m.get("id", f"{kind}-{ms(at)}")),
+                "reason": str(m.get("reason") or kind),
+            }
+        )
+    return events
+
+
 def _anchor(pieces: list, t: float) -> tuple[str, int] | None:
     for i, p in enumerate(pieces):
         last = i == len(pieces) - 1
@@ -96,7 +123,7 @@ def _anchor(pieces: list, t: float) -> tuple[str, int] | None:
 
 @stage(
     "sfx",
-    version=3,
+    version=4,
     reads=[
         "sound.sfx",
         "sound.sfx_on",
@@ -115,7 +142,17 @@ def _anchor(pieces: list, t: float) -> tuple[str, int] | None:
     outputs=["work/sfx.json"],  # and work/mix_sfx.wav when SFX are placed (state "made": missing = re-run)
     needs=[
         f"work/{f}"
-        for f in ("mix.wav", "audio.json", "words.json", "edl.json", "graphics.json", "camoverlay.json", "moves.json", *JOKES)
+        for f in (
+            "mix.wav",
+            "audio.json",
+            "words.json",
+            "edl.json",
+            "graphics.json",
+            "camoverlay.json",
+            "moves.json",
+            "moments.json",
+            *JOKES,
+        )
     ],
     writes=["work/mix_sfx.wav"],
 )
@@ -136,14 +173,20 @@ def sfx(ctx: Ctx) -> None:
     if density != "sparse":  # sparse writes the record it always did
         doc |= {"density": density, "min_gap_s": gap}
     edl = read_artifact(ctx.w("edl.json"), "edl")
-    pieces = from_dicts(edl["pieces"], output_fps(edl))
+    fps = output_fps(edl)
+    pieces = from_dicts(edl["pieces"], fps)
     cams = [o for o in _opt(ctx, "camoverlay", "overlays") if float(o["out0"]) > 0.05]  # an entrance, not the opening
     on = {str(x) for x in (ctx.p("sound.sfx_on") or [])}
     jokes = _jokes(ctx, pieces) if "jokes" in on else []
     cands = ss.sfx_candidates(_opt(ctx, "graphics", "cues"), cams, _opt(ctx, "moves", "moves"), style, on, jokes)
+    if on & {"jokes", "moments"}:
+        cands += _moments(ctx, pieces, on)
     for e in cands:
         at = _anchor(pieces, e["t"])
         e["key"] = [e["kind"], at[0], at[1]] if at else [e["kind"], "out", ms(e["t"])]
+        if e["kind"] in ss.MOMENT_SOUNDS:
+            # Anchor Studio mutes to the mark before snapping playback to the output frame grid.
+            e["t"] = round(e["t"] * fps) / fps
         e["rev"] = rev_of([e["kind"], e["ref"]])
         e["_ord"] = [e["t"], e["ref"]]
     assign_ids(cands, lambda e: "sfx")
@@ -152,11 +195,11 @@ def sfx(ctx: Ctx) -> None:
     kept, dropped = ss.cap_events(live, cap, gap)
     dropped += [{**e, "reason": "muted (sound.sfx_mute)"} for e in cands if e["id"] in mute]
     ctx.events.considering(
-        f"sounds on {len(cands)} picture event(s), at most {cap} a minute",
+        f"sounds on {len(cands)} event(s), at most {cap} a minute",
         [{"id": e["id"], "kind": e["kind"], "t": round(e["t"], 3)} for e in cands],
         criteria=[
-            "a picture event (never a plain cut)",
-            "priority graphic > transition > punch-in > move",
+            "an enabled picture or content event (never a plain cut)",
+            "priority graphic > content or transition > punch-in > move",
             f"{gap:g} s apart",
         ],
     )
@@ -186,6 +229,13 @@ def sfx(ctx: Ctx) -> None:
     words = _words_out(ctx, edl["pieces"], set(edl.get("trimmed_words") or []))
     made = _generated(ctx, clean, sounds, sr, words, len(mix) / sr)
     clean, off_speech = ss.clear_of_speech(clean, sounds, sr, words, len(mix) / sr)  # never on the dialogue
+    if density != "sparse" or "moments" in on or any(e["kind"] == "laughter" for e in clean):
+        # Sliding a picture accent into a pause can close the gap to the next accent.
+        clean, crowded = ss.cap_events(clean, cap, gap)
+        off_speech += crowded
+        for e in clean:
+            e["frame"] = round(e["t"] * fps)
+            e.setdefault("reason", f"{e['kind']} ({e['ref']})")
     doc["skipped"] = sorted([*doc["skipped"], *off_speech], key=lambda e: e["t"])
     if not clean:
         doc["reason"] = "every sound would land on speech"
@@ -251,7 +301,7 @@ def _generated(ctx: Ctx, placed: list[dict], sounds: dict, sr: int, words: list[
         key = f"{aid}@{res.record['cache_key'][:12]}"
         y = sf.read(str(res.path), dtype="float32", always_2d=True)[0]
         sounds[key] = y
-        if gap is not None:
+        if gap is not None and e["kind"] not in ss.MOMENT_SOUNDS:
             t = ss.place_in(float(e["t"]), y, sr, gap)
             if abs(t - float(e["t"])) > 1e-6:
                 e["moved_s"] = round(t - float(e["t"]), 4)

@@ -57,8 +57,8 @@ the AI and stay in control: every decision is yours to change, or you let it run
   burned in, B-roll and cards where they are spoken about.
 - **More from the same footage:** vertical Shorts, thumbnail candidates with a scorecard, a title, a description with
   chapters, and caption files.
-- **The edit itself:** every cut has a reason you can read and overrule, and the timeline opens in Resolve, Premiere or
-  Kdenlive.
+- **The edit itself:** every cut has a reason you can read and overrule, and you can [export editable layers](docs/how-to/nle-export.md)
+  for Resolve, Premiere, Final Cut Pro or Kdenlive.
 
 ## Ways to use Rushes
 
@@ -128,7 +128,7 @@ If Rushes saved you an edit, a star helps others find it.
 | **B-roll and graphics** | Inserts cut in on spoken cues. Key phrases appear word by word, with grouped entrances for lower thirds, chapters and stats. Link and end cards are also available. | HyperFrames or the built-in renderer |
 | **Shorts and packaging** | Vertical Shorts, thumbnail candidates with a scorecard, title, description, chapters | Rushes packager |
 | **Quality gates** | Loudness, true peak, A/V sync, black frames, leftover pauses, caption reading speed, platform limits, secrets on screen | FFmpeg, RapidOCR, gitleaks |
-| **Steering** | Web studio, `--set` overrides, `edits.json`, sign-off, an MCP server for your own agent; editable `.otio` / `.edl` timeline | Rushes |
+| **Steering** | Web studio, `--set` overrides, `edits.json`, sign-off, an MCP server for your own agent; editable OTIO, EDL, Premiere XML and FCPXML timelines | Rushes |
 | **Publishing** | YouTube upload, private by default, privacy read back | google-api-python-client |
 
 **Optional add-ons**, each pulled from its upstream project when you install it (Rushes contains none of their code):
@@ -400,8 +400,8 @@ explainer and voice-over essay are built in, and `rushes profile new` starts you
 
 ### Can I edit by hand afterwards?
 
-Yes. Override any decision with `edits.json` or in the studio and re-run, or open the exported `.otio` / `.edl`
-timeline in DaVinci Resolve, Premiere Pro or Kdenlive.
+Yes. Override any decision with `edits.json` or in the studio and re-run, or use the [timeline export](docs/how-to/nle-export.md)
+for DaVinci Resolve, Premiere Pro, Final Cut Pro or Kdenlive.
 
 ## For AI agents
 

@@ -44,16 +44,32 @@ ROOMTONE_MAX_GAIN = 12.0  # dB: the most the take's own room tone may be raised 
 ROOMTONE_MIN_POOL = 1.0  # s: less unique room tone than this loops with an audible cycle: the pack's air instead
 AMBIENCE_DUCK_DB = 24.0  # fully under speech; the top of the documented normal voice-to-bed margin
 
+MOMENT_SOUNDS = {
+    "impact": "click-soft",
+    "hit": "click-soft",
+    "fail": "whoosh-low",
+    "win": "pop-soft",
+    "reveal": "whoosh-soft",
+    "scene-change": "swish-soft",
+    "laughter": "pop-soft",
+}
 SFX_STYLES = {
     "subtle": {
         "cap": 4,
         "under_db": 16.0,
-        "kinds": {"graphic": "whoosh-soft", "transition": "swish-soft", "punch-in": "click-soft", "punchline": "pop-soft"},
+        "kinds": {
+            **MOMENT_SOUNDS,
+            "graphic": "whoosh-soft",
+            "transition": "swish-soft",
+            "punch-in": "click-soft",
+            "punchline": "pop-soft",
+        },
     },
     "energetic": {
         "cap": 8,
         "under_db": 11.0,
         "kinds": {
+            **MOMENT_SOUNDS,
             "graphic": "whoosh-soft",
             "transition": "swish-soft",
             "punch-in": "click-soft",
@@ -63,7 +79,15 @@ SFX_STYLES = {
         },
     },
 }
-PRIORITY = {"graphic": 0, "transition": 1, "punchline": 1, "punch-in": 2, "push-in": 3, "ken-burns": 3}
+PRIORITY = {
+    **dict.fromkeys(MOMENT_SOUNDS, 1),
+    "graphic": 0,
+    "transition": 1,
+    "punchline": 1,
+    "punch-in": 2,
+    "push-in": 3,
+    "ken-burns": 3,
+}
 SFX_SPACING = 1.5  # s: two SFX never closer than this
 # sound.sfx_density: (SFX per minute, minimum gap in s). sparse is None: sound.sfx_max_per_min (or the style's cap)
 # and SFX_SPACING, the limits from before the presets.
@@ -905,11 +929,12 @@ def clear_of_speech(
             # 1 us slack: a sound fitted flush to a pause (``fit_length``, ``place_in``) is whole samples long
             return a >= -1e-6 and a + length <= end + 1e-6 and not any(x < a + length - 1e-6 and a + 1e-6 < y_ for x, y_ in busy)
 
+        limit = 0.0 if e["kind"] in MOMENT_SOUNDS else slide
         starts = [a0] + [y_ for _, y_ in busy] + [x - length for x, _ in busy]  # flush against a word, either side
-        ok = sorted((abs(a - a0), a) for a in starts if abs(a - a0) <= slide + 1e-9 and clear(a))
+        ok = sorted((abs(a - a0), a) for a in starts if abs(a - a0) <= limit + 1e-9 and clear(a))
         if not ok:
             why = "would land on speech" if a0 >= 0.0 and b0 <= end + 1e-9 else "would run outside the edit's audio"
-            dropped.append({**e, "reason": f"{why} (no pause within {slide:g} s of the event)"})
+            dropped.append({**e, "reason": f"{why} (no pause within {limit:g} s of the event)"})
             continue
         a = ok[0][1]
         moved = round(a - a0, 4)
