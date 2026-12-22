@@ -65,7 +65,9 @@ flowchart TD
     shorts
   end
   graphics --> package
-  qa --> shorts
+  bokeh --> shorts
+  captions --> shorts
+  audio --> shorts
 ```
 
 In words:
@@ -135,7 +137,8 @@ without a corrected copy of the take on disk.
 ## How the rule is kept
 
 - `tests/test_stage_graph.py` derives the graph for several profiles and asserts that no stage except `qa` declares the
-  composite as an input, and that `package` and `thumbnails` never wait for the render.
+  composite as an input, and that no stage but `qa` waits for the render (`package`, `thumbnails` and `shorts` run
+  beside it).
 - `test_recorded_access_matches_declarations` runs the sample take under an audit hook that records every file each
   stage opens, and fails when a stage reads something it did not declare. A stage that quietly started reading the
   master would fail it.
@@ -150,5 +153,6 @@ The audit behind this page ([#383](https://github.com/jordanallenlewis/rushes/is
   deleted ([#384](https://github.com/jordanallenlewis/rushes/issues/384)).
 - Overlays are chroma-subsampled before blending ([#386](https://github.com/jordanallenlewis/rushes/issues/386)).
   (The extra ProRes passes on graphics and card clips are gone: the pad, backdrop and trim are lossless.)
-- `moves` and `scan` start one ffmpeg per sampled frame and can OCR the same frames twice
-  ([#387](https://github.com/jordanallenlewis/rushes/issues/387)).
+- `moves` and `scan` can OCR the same screen frames twice
+  ([#387](https://github.com/jordanallenlewis/rushes/issues/387)). (Both now decode their sampled frames in one
+  ffmpeg pass per rush instead of one per frame.)
