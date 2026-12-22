@@ -4,8 +4,8 @@ over loopback: a relay in the middle with its own certificate, a fake server, a 
 from __future__ import annotations
 
 import json
-import os
 import multiprocessing
+import os
 import socket
 import threading
 import urllib.error
@@ -104,7 +104,8 @@ def test_pairing_gives_a_token_that_works_over_the_pinned_connection(share):
     assert entry["pin"] == lan.ensure_cert(s.pairing.store.parent)[1]
     assert _health(entry)["rushes_worker"] == rm.PROTOCOL
     assert workers.entries()[0]["url"] == s.url
-    assert (workers.path().stat().st_mode & 0o777) == 0o600  # it holds the token
+    if os.name != "nt":  # Windows: the user profile folder keeps others out
+        assert (workers.path().stat().st_mode & 0o777) == 0o600  # it holds the token
     stored = s.pairing.store.read_text()
     assert entry["token"] not in stored  # the worker keeps only the token's sha256
 
@@ -364,7 +365,8 @@ def test_the_certificate_is_one_file_made_once_and_made_again_when_damaged(tmp_p
     assert len(fps) == 1  # four first starts at once made one certificate
     pem, fp, note = lan.ensure_cert(tmp_path / "w")
     assert fps == {fp} and note is None and [f.name for f in (tmp_path / "w").glob("*.pem")] == ["worker.pem"]
-    assert (pem.stat().st_mode & 0o777) == 0o600
+    if os.name != "nt":  # Windows: the user profile folder keeps others out
+        assert (pem.stat().st_mode & 0o777) == 0o600
 
     other = lan.ensure_cert(tmp_path / "other")[0].read_text()
     key = pem.read_text().split("-----BEGIN CERTIFICATE-----")[0]
