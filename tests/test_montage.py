@@ -73,6 +73,37 @@ def test_each_step_has_the_planned_tile_count(tmp_path):
     assert {t.cell[1] for t in guarded.steps[2].tiles} == {0, 1, 2}  # the bottom row (0.75-1) is mostly read band
 
 
+def test_touching_tiles_show_different_files(tmp_path):
+    _stills(tmp_path / "src", 5)  # 5 files; 4 of them lined up with the grid used to give one file per column
+    for n in (4, 5):
+        if n == 4:
+            (tmp_path / "src" / "out_4.png").rename(tmp_path / "spare.png")
+        else:
+            (tmp_path / "spare.png").rename(tmp_path / "src" / "out_4.png")
+        p = _plan(tmp_path, max_tiles=256, protect=[BAND])
+        for s in p.steps[1:]:
+            at = {t.cell: t.source for t in s.tiles}
+            assert not [c for c in at if at[c] in (at.get((c[0] + 1, c[1])), at.get((c[0], c[1] + 1)))], (n, s.side)
+        uses = [sum(t.source == x["path"] for t in p.steps[-1].tiles) for x in p.sources]
+        assert min(uses) >= 0.6 * max(uses)  # no file crowds the others out
+    one = tmp_path / "one"
+    _stills(one, 1)
+    files, roots = M.collect(str(one), None)
+    assert len(M.plan(files, roots, width=W, height=H, fps=FPS, max_tiles=16).steps[-1].tiles) == 16  # one file still fills it
+
+
+def test_a_wall_too_coarse_for_the_mark_fails_the_shape_gate(tmp_path):
+    _stills(tmp_path / "src")
+    im = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+    ImageDraw.Draw(im).line((40, 470, 470, 40), fill=(0, 0, 0, 255), width=70)  # a diagonal bar: hard for square cells
+    im.save(tmp_path / "bar.png")
+    coarse = _plan(tmp_path, max_tiles=256, mask=tmp_path / "bar.png")
+    fine = _plan(tmp_path, max_tiles=4096, mask=tmp_path / "bar.png")
+    assert M.gates(coarse)["montage_mark_shape"] is False
+    assert M.gates(fine)["montage_mark_shape"] is True
+    assert coarse.coverage["ink_inside"] < fine.coverage["ink_inside"] <= 1
+
+
 def test_tiles_are_cut_from_the_frame_at_its_native_aspect(tmp_path):
     src = tmp_path / "short.png"
     im = Image.new("RGB", (90, 160), (200, 200, 200))  # a vertical Short with a square in the middle
@@ -191,7 +222,7 @@ def test_the_clip_ends_on_a_still_hold_of_the_mark(tmp_path):
         check=True,
     )
     _circle_mask(tmp_path / "mask.png")
-    p = _plan(tmp_path, max_tiles=256, mask=tmp_path / "mask.png", tilt=True, protect=[BAND])
+    p = _plan(tmp_path, max_tiles=1024, mask=tmp_path / "mask.png", tilt=True, protect=[BAND])
     assert any(t.at > 0 for s in p.steps for t in s.tiles if t.source == str(clip))  # a clip gives real frames of itself
     assert p.tilt_frames == 24 and p.steps[-1].frames >= 24  # the floor tilt eases in over 20-30 frames
     assert 1.0 <= p.hold_frames / FPS <= 1.5
@@ -202,6 +233,7 @@ def test_the_clip_ends_on_a_still_hold_of_the_mark(tmp_path):
         "montage_read_clear": True,
         "montage_sources_supplied": True,
         "montage_mark_coverage": True,
+        "montage_mark_shape": True,
         "montage_hold_still": True,
     }
     f = _decoded(out)
@@ -227,11 +259,11 @@ def test_rushes_montage_builds_a_bumper_from_the_profile(tmp_path, capsys):
     _stills(take / "outputs")
     _circle_mask(take / "mark.png")
     (tmp_path / "promo.toml").write_text(
-        'extends = "talking-head"\n[montage]\nsource = "outputs"\nmax_tiles = 256\nresolve_to = "mark.png"\nseed = 7\n'
+        'extends = "talking-head"\n[montage]\nsource = "outputs"\nmax_tiles = 1024\nresolve_to = "mark.png"\nseed = 7\n'
     )
     out = tmp_path / "opener.mp4"
     argv = ["montage", str(take), "--profile", "promo", "--profile-path", str(tmp_path), "--set", f"render.width={W}"]
-    argv += ["--set", f"render.height={H}", "--set", f"render.fps={FPS}", "--bpm", "120", "--protect", "0.6,0.1,0.3,0.5"]
+    argv += ["--set", f"render.height={H}", "--set", f"render.fps={FPS}", "--bpm", "120", "--protect", "0.8,0.05,0.15,0.3"]
     argv += ["--out", str(out), "--contact-sheet", str(tmp_path / "sheet.png"), "--json"]
     assert main(argv) == 0
     data = json.loads(capsys.readouterr().out)["data"]

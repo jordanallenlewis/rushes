@@ -18,7 +18,8 @@ out, and the mark holds still for ``HOLD_S``. Without a mask the last wall holds
 
 Gates (``gates``), written to the manifest: ``montage_read_clear`` (no tile in any step touches a protected box),
 ``montage_sources_supplied`` (every tile's file is in the manifest and inside the supplied inputs),
-``montage_mark_coverage`` (the lit cells' area is the mask's ink area within ``COVERAGE_TOL``) and
+``montage_mark_coverage`` (the lit cells' area is the mask's ink area within ``COVERAGE_TOL``), ``montage_mark_shape``
+(the lit cells hold at least ``SHAPE_MIN`` of the mask's ink: the area alone says nothing about the shape) and
 ``montage_hold_still`` (the final hold has no picture change).
 
 Invariants:
@@ -26,6 +27,8 @@ Invariants:
 - A tile is never stretched. Test: tests/test_montage.py::test_tiles_are_cut_from_the_frame_at_its_native_aspect
 - Each step shows the planned number of tiles. Test: tests/test_montage.py::test_each_step_has_the_planned_tile_count
 - The mark's lit area is the mask's within 2 %. Test: tests/test_montage.py::test_the_mark_covers_the_mask_within_two_percent
+- The lit cells follow the mask's shape. Test: tests/test_montage.py::test_a_wall_too_coarse_for_the_mark_fails_the_shape_gate
+- Touching tiles show different files. Test: tests/test_montage.py::test_touching_tiles_show_different_files
 - The final hold never changes. Test: tests/test_montage.py::test_the_clip_ends_on_a_still_hold_of_the_mark
 - No tile over a protected box. Test: tests/test_montage.py::test_no_tile_touches_the_protected_read
 - Only supplied files, each listed. Test: tests/test_montage.py::test_a_file_from_outside_the_supplied_folder_is_refused
@@ -57,6 +60,7 @@ TILT_FRAMES = 24  # the floor tilt eases in over this many frames (20-30)
 RESOLVE_FRAMES = 18  # unused cells fade and the wall flattens
 HOLD_S = 1.25  # the resolved mark (or the last wall) holds still (1.0-1.5 s)
 COVERAGE_TOL = 0.02
+SHAPE_MIN = 0.92  # share of the mask's ink the lit cells hold: under it the wall is too coarse to read as the mark
 MIN_CELL_SHARE = 0.5  # a cell cut back clear of a protected box keeps its tile while this much of it is left
 GUTTER = 0.06  # empty margin round each tile, a share of the cell's short side
 FRAMES_PER_CLIP = 4  # distinct frames taken from one clip
@@ -157,7 +161,7 @@ def collect(source: str, take: Path | None, *, skip: list[Path] = ()) -> tuple[l
         )
     if src == "runs":
         if take is None:
-            raise RushesError("usage", "montage.source = runs needs the take folder", fix="pass --take")
+            raise RushesError("usage", "montage.source = runs needs the take folder", fix="pass the take folder")
         roots = sorted(d for d in (Path(take) / "_rushes").glob("*/out") if d.is_dir())
     else:
         root = Path(src).expanduser()
@@ -248,6 +252,22 @@ def _cells(side: int, protect: list[Box]) -> list[tuple[tuple[int, int], Box]]:
     return out
 
 
+def _deal(cells: list[tuple[int, int]], pool: list[tuple[str, float]], rng: random.Random) -> list[tuple[str, float]]:
+    """The (source, second) of each cell, in reading order: the least used picture whose file is not already in a
+    touching cell (left, above, both upper diagonals), ties by ``rng``. A fixed cycle would line up with the grid and
+    show as stripes. With too few files for that, the fewest touching repeats win."""
+    used = dict.fromkeys(pool, 0)
+    at: dict[tuple[int, int], str] = {}
+    out = []
+    for c, r in cells:
+        near = [at.get(n) for n in ((c - 1, r), (c, r - 1), (c - 1, r - 1), (c + 1, r - 1))]
+        pick = min(pool, key=lambda q: (near[:2].count(q[0]), near[2:].count(q[0]), used[q], rng.random()))
+        used[pick] += 1
+        at[(c, r)] = pick[0]
+        out.append(pick)
+    return out
+
+
 def _hits(a: Box, b: Box) -> bool:
     return min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]) > 1e-9 and min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]) > 1e-9
 
@@ -324,7 +344,8 @@ def _mark_cells(
     order = sorted(free, key=lambda c: (-share[c[1], c[0]], c[1], c[0]))
     keep = sorted(order[: min(max(1, round(total)), len(order))], key=lambda c: (c[1], c[0]))
     err = abs(len(keep) - total) / total if total > 0 else 1.0
-    return keep, {"ink_cells": round(total, 4), "lit_cells": len(keep), "error": round(err, 6)}
+    inside = float(sum(share[r, c] for c, r in keep)) / total if total > 0 else 0.0
+    return keep, {"ink_cells": round(total, 4), "lit_cells": len(keep), "error": round(err, 6), "ink_inside": round(inside, 6)}
 
 
 def plan(
@@ -371,9 +392,7 @@ def plan(
     steps = []
     for i, side in enumerate(ss):
         cells = _cells(side, protect)
-        order = pool[:]
-        rng.shuffle(order)
-        tiles = [Tile(c, b, *order[j % len(order)]) for j, (c, b) in enumerate(cells)]
+        tiles = [Tile(c, b, *pick) for (c, b), pick in zip(cells, _deal([c for c, _ in cells], pool, rng))]
         steps.append(Step(side, bounds[i], bounds[i + 1] - bounds[i], tiles))
     tilt_frames = TILT_FRAMES if tilt else 0
     if tilt_frames and steps[-1].frames < tilt_frames:  # the floor tilt plays out on the last wall
@@ -568,6 +587,8 @@ def gates(plan: Plan, held: list[str] | None = None) -> dict:
     if plan.coverage is not None:
         res["montage_mark_coverage"] = plan.coverage["error"] <= COVERAGE_TOL
         info["montage_mark_coverage"] = plan.coverage
+        res["montage_mark_shape"] = plan.coverage["ink_inside"] >= SHAPE_MIN
+        info["montage_mark_shape"] = {"ink_inside": plan.coverage["ink_inside"], "min": SHAPE_MIN}
     if held is not None:
         changes = sum(1 for a, b in zip(held, held[1:]) if a != b)
         res["montage_hold_still"] = len(held) == plan.hold_frames and changes == 0

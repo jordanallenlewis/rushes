@@ -114,11 +114,12 @@ Intro and outro clips are conformed to the master size, frame rate and colour as
 supplies (a folder of clips and stills, or `runs`, the take's earlier outputs), each listed with its sha256 in the
 manifest beside the clip (`<clip>.json`). The grid multiplies 1, 4, 16, 64, ... tiles up to `montage.max_tiles`, one
 step per beat on the given beat grid (else every 0.5 s); each tile is cut from the middle of a real frame at its own
-aspect, and `montage.seed` fixes the layout. `montage.tilt` tips the last wall back like a floor over 24 frames.
+aspect, touching tiles come from different files, and `montage.seed` fixes the layout. `montage.tilt` tips the last wall back like a floor over 24 frames.
 `montage.resolve_to` (an SVG or PNG logo) resolves the wall into the mark: the cells it covers keep their tiles, the
 others fade, and the mark holds 1.25 s with no picture change. No tile covers the profile's one-line caption read or a
 `--protect` box (a face). The manifest's gates: `montage_read_clear`, `montage_sources_supplied`,
-`montage_mark_coverage` (lit cells within 2 % of the mask's area; raise `montage.max_tiles` when it fails) and
+`montage_mark_coverage` (lit cells within 2 % of the mask's area), `montage_mark_shape` (they hold at least 92 % of
+the mask's ink, so the wall reads as the mark; raise `montage.max_tiles`, often to 1024, when either fails) and
 `montage_hold_still`; the command fails when one does. Off by default (`montage.source = ""`).
 
 **Watermark.** With `render.watermark = true` the mark (`render.watermark_image`, else the brand logo) is laid over

@@ -362,8 +362,8 @@ def cmd_montage(args: argparse.Namespace) -> int:
         raise RushesError(
             "gate_failed",
             f"montage gate failed: {', '.join(failed)} (see {data['manifest']})",
-            fix="raise montage.max_tiles for a finer mark"
-            if "montage_mark_coverage" in failed
+            fix="raise montage.max_tiles for a finer mark (1024), and keep --protect boxes off the middle, where the mark sits"
+            if {"montage_mark_coverage", "montage_mark_shape"} & set(failed)
             else "see the manifest's gates.info",
         )
     steps = " -> ".join(str(n) for n in data["steps"])
