@@ -27,6 +27,7 @@ from pathlib import Path
 
 from .. import broll as B
 from .. import broll_focus as F
+from .. import join_style as J
 from .. import overlays
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..caption_band import KEYS as BAND_KEYS
@@ -505,7 +506,8 @@ def broll(ctx: Ctx) -> None:
         k: ctx.p(f"broll.{k}") for k in ("max_per_min", "min_gap_s", "lead_s", "merge_gap_s", "join_guard_s", "min_on_screen_s")
     }
     pieces = from_dicts(edl["pieces"], fps)
-    xfade = float(ctx.p("broll.transition_s", 0.2) or 0.0)
+    xfade = float(ctx.p("broll.transition_s", 0.2) or 0.0)  # an overrun loop's crossfade inside the clip
+    x_in, x_out = J.join_s(ctx.p, "broll_in"), J.join_s(ctx.p, "broll_out")  # the joins to the A-roll (rushes#394)
     # what each insert's picture holds to read: a dense chart or map is a data visual whatever its declared kind
     dense = {k: B.detail(sample_frames(found[k]["file"], float(found[k]["duration"]))) for k in usable}
     reads = {k: B.read_time(d) for k, d in dense.items()}
@@ -526,10 +528,11 @@ def broll(ctx: Ctx) -> None:
         vetoes,
         clip_frames,
         reads,
-        xfade,
+        x_in,
         details=dense,
         clip_ids={k: str(Path(found[k]["file"]).resolve()) for k in usable},  # two inserts of one file are one clip
         voice_lead=int(ctx.p("cut.voice_lead_frames", 0)),
+        xfade_out=x_out,
     )
     for k, c in enumerate(p.considered):  # agent mind: one considering + decided pair per span (placed or not)
         ctx.events.considering(c["subject"], c["candidates"], c["criteria"], c["scores"])
@@ -622,10 +625,12 @@ def broll(ctx: Ctx) -> None:
         dst = out_dir / f"span-{n:04d}.mkv"
         render_clip(sp, clip_frames[sp["insert"]], fps, fit, (W, H), colour, xfade, dst)
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
-        want = xfade if sp.get("transition_s") is None else float(sp["transition_s"])
-        fade = 0.0 if style == "cut" else min(want, dur / 3)
-        fin = 0.0 if sp.get("join_in") else fade  # a butt join with another span cuts shot to shot: no fade to A-roll
-        fout = 0.0 if sp.get("join_out") else fade
+        own = sp.get("transition_s")
+        want_in, want_out = (x_in, x_out) if own is None else (float(own), float(own))
+        fade_in, fade_out = (0.0, 0.0) if style == "cut" else (min(want_in, dur / 3), min(want_out, dur / 3))
+        fade = max(fade_in, fade_out)
+        fin = 0.0 if sp.get("join_in") else fade_in  # a butt join with another span cuts shot to shot: no fade to A-roll
+        fout = 0.0 if sp.get("join_out") else fade_out
         ease = sp.get("ease") or "linear"
         seams = {}
         if style == "material":
@@ -761,3 +766,19 @@ def broll_gates(doc: dict) -> tuple[dict, dict]:
         if bad:
             info["broll_flashes"] = bad
     return gates, info
+
+
+def seam_speech_check(spans: list[dict], words: list, fps: float, tol: float = 1e-3) -> tuple[bool | None, dict]:
+    """``broll_seams_clear_of_words``: no matched seam (``transitions.style = "material"``) starts its way in (the
+    span's first frame) or finishes its way out (its end) inside a spoken word (``words``: ``(start, end, text)`` in
+    edit time). The seam is picture only; the audio cut is never moved. ``(None, {})`` without matched seams."""
+    edges = [(s, side) for s in spans for side in sorted(s.get("seams") or {})]
+    if not edges:
+        return None, {}
+    hits = []
+    for s, side in edges:
+        t = int(s["f0"] if side == "in" else s["f1"]) / float(fps)
+        w = next((w for w in words if float(w[0]) + tol < t < float(w[1]) - tol), None)
+        if w is not None:
+            hits.append({"id": s.get("id"), "side": side, "t": round(t, 3), "word": str(w[2]) if len(w) > 2 else ""})
+    return not hits, {"seams": len(edges), "in_word": hits}

@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -176,7 +178,7 @@ def load(run: Path) -> dict:
     return read_artifact(p, "history")
 
 
-def record(run: Path, take: Path | None = None) -> dict | None:
+def record(run: Path, take: Path | None = None, *, prune: bool = True) -> dict | None:
     """Append the turn the last run made, when its outputs differ from the last turn's, and keep it as a version
     (``keep``) when the take folder is given. Returns the turn, else None."""
     from .artifacts import read_artifact, write_artifact  # noqa: PLC0415
@@ -206,6 +208,8 @@ def record(run: Path, take: Path | None = None) -> dict | None:
     if take is not None:
         turn["version"] = keep(run, Path(take), n)
     write_artifact(run / FILE, "history", {"turns": [*turns, turn]})
+    if take is not None and prune:
+        _prune(run, [*turns, turn])
     return turn
 
 
@@ -231,7 +235,6 @@ def _out_files(folder: Path) -> list[Path]:
 def keep(run: Path, take: Path, n: int) -> str:
     """Copy ``out/`` and ``<take>/edits.json`` into ``<run>/versions/<n>`` (made beside it, then renamed in whole).
     Copies, never links: a stage may write an output in place, which would change a linked version too."""
-    import shutil  # noqa: PLC0415
 
     dest = Path(run) / VERSIONS / str(n)
     if dest.is_dir():
@@ -248,12 +251,43 @@ def keep(run: Path, take: Path, n: int) -> str:
     return f"{VERSIONS}/{n}"
 
 
+def _prune(run: Path, turns: list[dict]) -> None:
+    """Count each snapshot once, even when a revert references it again. Only prune recorded copies."""
+    try:
+        limit = int(os.getenv("RUSHES_VERSION_LIMIT", "10"))
+    except ValueError:
+        return
+    root = run / VERSIONS
+    if limit <= 0 or root.is_symlink():
+        return
+    current = turns[-1]["version"]
+    copies = [run / t["version"] for t in turns if t.get("version") == f"{VERSIONS}/{t['n']}" and (run / t["version"]).is_dir()]
+    remaining = len(copies)
+    for folder in copies:
+        if remaining <= limit:
+            break
+        if folder == run / current or folder.is_symlink() or (folder / ".pinned").exists():
+            continue
+        try:
+            shutil.rmtree(folder)
+        except OSError:
+            continue
+        remaining -= 1
+
+
 def versions(run: Path) -> list[dict]:
-    """Every kept version, oldest first: ``{n, version, at, run, summary, outputs, reverted_to}`` (``rushes status``)."""
+    """Every kept version, oldest first, with its pin and snapshot size in bytes."""
     rows = []
     for t in load(run)["turns"]:
         if t.get("version") and (Path(run) / t["version"]).is_dir():
             row = {k: t.get(k) for k in ("n", "version", "at", "run", "summary", "decisions", "reverted_to")}
+            folder = Path(run) / t["version"]
+            row["pinned"] = (folder / ".pinned").is_file()
+            try:
+                files = _out_files(folder) + _out_files(folder / "out")
+                row["size_bytes"] = sum(f.stat().st_size for f in files)
+            except OSError:
+                row["size_bytes"] = None
             rows.append(row | {"outputs": public(t)["outputs"]})
     return rows
 
@@ -286,10 +320,8 @@ def compare(run: Path, a: int, b: int) -> dict:
 
 def revert(run: Path, take: Path, n: int) -> dict:
     """Go back to version ``n``: its ``edits.json`` and its outputs replace the current ones, as a new turn that points
-    at the version. What is current is kept first (a version of its own when it is not one yet), and no version is
-    ever deleted, so going forward again is a revert too. A re-run afterwards re-keys the stages the restored edits
-    touch and makes the same outputs again."""
-    import shutil  # noqa: PLC0415
+    at the version. Save current outputs first and apply retention only after the restore. A re-run afterwards
+    re-keys the stages the restored edits touch and makes the same outputs again."""
 
     from .artifacts import write_artifact  # noqa: PLC0415
     from .cache import EditsLock, RunLock  # noqa: PLC0415
@@ -298,7 +330,7 @@ def revert(run: Path, take: Path, n: int) -> dict:
     run, take = Path(run), Path(take)
     with RunLock(run), EditsLock(take, shared=False):
         target = _turn(run, n)
-        record(run, take)  # the current outputs, when no turn has them yet
+        record(run, take, prune=False)  # protect the target until the restore commits
         turns = list(load(run)["turns"])
         last = turns[-1]
         if not last.get("version"):  # an older turn recorded without its files: keep what is there now
@@ -331,4 +363,5 @@ def revert(run: Path, take: Path, n: int) -> dict:
             f"Went back to version {n}. Restored its edits and its {_counted(len(turn['outputs']), 'output', 'outputs')}."
         )
         write_artifact(run / FILE, "history", {"turns": [*turns, turn]})
+        _prune(run, [*turns, turn])
     return {"turn": public(turn), "restored": target["version"], "edits_before": str(before) if before.is_file() else None}

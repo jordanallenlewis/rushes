@@ -15,7 +15,7 @@ def _plan(tmp_path, monkeypatch, src: tuple[int, int], head: float, overrides=()
     source = tmp_path / "screen.mkv"
     source.touch()
     frame = card_canvas()  # small text on cards: wants more zoom than screen.max_zoom gives
-    monkeypatch.setattr(moves_stage, "_decode_screen_frame", lambda *_args: frame.copy())
+    monkeypatch.setattr(moves_stage, "_screen_frames", lambda _p, ts, *_a, **_k: [frame.copy() for _ in ts])
     monkeypatch.setattr(moves_stage, "ocr_boxes", lambda _frame: ([], "heuristic"))
     monkeypatch.setattr(moves_stage, "median_chrome_bounds", lambda _f, _b: {"content": [0, 0, 960, 540], "detected": True})
 

@@ -198,7 +198,9 @@ for 3.5 s.
 Each clip is registered as a **base-layer overlay** (`layer = "base"`, the full frame, z 5). The render composites it
 like any overlay (the window path), with an alpha crossfade at both ends (at most a third of the span). A data insert
 eases in and out over 0.2 s, about six frames (`transition_s` per insert; a smoothstep curve, `fade.ease = "smooth"`
-in the overlay manifest, drawn as six linear alpha pieces). Footage uses `broll.transition_s` (0.2 s), linear. (Until
+in the overlay manifest, drawn as six linear alpha pieces). Footage uses `broll.transition_s` (0.2 s), linear; a house style sets the way in and the way out apart
+(`transitions.broll_in` / `transitions.broll_out` = `{ style = "none" | "dissolve", duration_s }`, empty = this
+key; an insert's own `transition_s` still wins). (Until
 0.3 these were 1 s and 0.4 s: a review found the long dissolves between the speaker and a saturated map read as
 muddy double exposures, the map's colours washing over his face.) It sits under the camera card (z 10), the graphics and the captions. Captions, graphics placement and qa's
 overlay gates ignore base-layer overlays, so they do not keep clear of the whole frame.
@@ -227,7 +229,8 @@ from the frames themselves (`rushes.picture.transitions`, pure functions of two 
 The seams are baked into the span clip's alpha (lossless FFV1 `yuva420p`), so the overlay itself gets no fade on a
 matched side; broll.json records each one under the span's `seams` (`in` / `out`: frames, score, both regions) and its
 frames count as fade for the opaque part below. qa's `broll_seams` gate checks every matched seam lies in 6-30 frames
-and leaves its span a fully visible middle. Butt joins between two spans stay straight cuts. The audio is never
+and leaves its span a fully visible middle; `broll_seams_clear_of_words` checks no matched seam starts its way in
+or finishes its way out inside a spoken word. Butt joins between two spans stay straight cuts. The audio is never
 moved.
 
 What happens to the A-roll frames under a span. The opaque part is the same frames everywhere

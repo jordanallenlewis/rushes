@@ -77,6 +77,7 @@ class WindowSources:
     colour: Colour | None = None  # decided once per render; None: untagged default for the output height
     redact: dict[str, dict] = field(default_factory=dict)  # id -> blur box (redact.as_windows), box in source coordinates
     src_size: tuple[int, int] | None = None  # source frame size the redaction boxes are normalised to
+    base_rush: str = "main"  # the rush the base runs read (a Short of a screen + camera take: "cam"), whose boxes blur it
     cam_size: tuple[int, int] | None = None  # the camera rush's frame size, for its own redaction boxes
     # a derived picture (a Short): the fit makes the base ``base_size`` (default width x height), then ``post`` (filters
     # on the assembled base, frames stamped in output time) makes it width x height before overlays and captions
@@ -344,7 +345,7 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
         return which
 
     pre = "".join("," + f for f in S.pre)
-    blurs = [i for i in w.overlays if i in S.redact and S.redact[i].get("rush", "main") == "main"]
+    blurs = [i for i in w.overlays if i in S.redact and S.redact[i].get("rush", "main") == S.base_rush]
     head, last = [], "in"  # redaction blurs run on the source picture, before the plan and the fit
     if blurs:
         if not S.src_size:

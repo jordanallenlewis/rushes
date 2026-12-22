@@ -55,10 +55,10 @@ def _frame(i: int) -> tuple[np.ndarray, np.ndarray]:
     return np.clip(np.rint(img), 0, 255).astype(np.uint8), a
 
 
-def _clip(path: Path, n: int) -> Path:
+def _clip(path: Path, n: int, frame=_frame) -> Path:  # noqa: ANN001
     from rushes.picture.skin import rgb_out_filter
 
-    frames = b"".join(_frame(i)[0].tobytes() for i in range(n))
+    frames = b"".join(frame(i)[0].tobytes() for i in range(n))
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", "30"]
     cmd += ["-i", "-", "-vf", rgb_out_filter("bt709", "tv", "yuv420p"), "-c:v", "ffv1", "-colorspace", "bt709"]
     cmd += ["-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", str(path)]
@@ -766,6 +766,78 @@ def test_a_lighting_step_inside_a_piece_never_shares_one_plate(ctx_factory, tmp_
     out = _yuv(ctx.w("mezz") / "0000.mkv", 1, start=31)[0][0].astype(np.float64)
     base = _yuv(stepped, 1, start=34)[0][0].astype(np.float64)
     assert abs(out[:, 110:].mean() - base[:, 110:].mean()) < 6.0  # the right side is background on every frame
+
+
+def _stand_then_walk(i: int) -> tuple[float, float]:
+    """Issue 689's subject: stands still for 26 frames, then moves sideways out of where he stood."""
+    return (40.0 if i < 26 else 40.0 + 5.0 * (i - 25)), H / 2
+
+
+def _stand_then_walk_frame(i: int) -> tuple[np.ndarray, np.ndarray]:
+    a = _disc_alpha(*_stand_then_walk(i))
+    img = a[..., None] * RED + (1 - a[..., None]) * _background(i)
+    return np.clip(np.rint(img), 0, 255).astype(np.uint8), a
+
+
+@ffmpeg_only
+def test_the_background_layer_never_shows_the_subject_where_he_is_not(ctx_factory, tmp_path):
+    """Issue 689: the matte missed the lower half of the speaker while he stood still (most of the piece), then he
+    moved sideways. The shared clean plate is the median of the samples, so it kept his missed half where he stood,
+    and once he moved a duplicate of him sat in the blurred background, apart from him. Away from where the subject
+    really is (the picture, not the matte), the background layer holds none of his colour on any frame."""
+    from scipy import ndimage as ndi
+
+    n, s0 = 40, 3
+    main = _clip(tmp_path / "take.mkv", n, _stand_then_walk_frame)
+    ctx, _ = _ctx(ctx_factory, main, 1.3, [(0.1, 1.2)], **{"bokeh.grain": False})
+    yy = np.mgrid[0:H, 0:W][0]
+    missed = (_stand_then_walk_frame(i)[1] * (yy < H / 2) if i < 26 else _stand_then_walk_frame(i)[1] for i in range(s0, 36))
+    write_alpha(ctx.w("matte") / "0000.mkv", missed, (W, H), FPS)
+    assert run_stage(ctx, load_stages()["bokeh"])
+    frames = read_artifact(ctx.w("bokeh.json"), "bokeh")["pieces"]["0000"]["frames"]
+    out = _yuv(ctx.w("mezz") / "0000.mkv", frames)
+    assert len(out) == frames == 33
+    for i, (_y, _u, v) in enumerate(out):
+        there = ndi.binary_dilation(_stand_then_walk_frame(s0 + i)[1] > 0, iterations=6)
+        away = ~there.reshape(H // 2, 2, W // 2, 2).any(axis=(1, 3))
+        red = np.abs(v.astype(int) - 128)[away]  # the background is grey: any red there is the subject's
+        assert red.max() <= 3, f"frame {i}: the subject's colour shows {red.max()} codes away from him"
+
+
+def test_a_plate_that_holds_part_of_the_subject_is_found():
+    """A plate from good mattes agrees with every sample (camera noise and texture are no ghost); one whose matte
+    missed half of the subject while it stood still does not, on the samples after it moved away."""
+    from rushes.picture.plate import clean_plate, plate_agrees
+
+    frames, alphas = zip(*(_frame(i) for i in range(24)))
+    frames = [f.astype(np.float32) / 255.0 for f in frames]
+    assert plate_agrees(frames, alphas, clean_plate(frames, list(alphas)))
+    walk = [_stand_then_walk_frame(i) for i in range(40)]
+    frames = [f.astype(np.float32) / 255.0 for f, _ in walk]
+    top = np.mgrid[0:H, 0:W][0] < H / 2
+    alphas = [a * top if i < 26 else a for i, (_, a) in enumerate(walk)]
+    assert not plate_agrees(frames, alphas, clean_plate(frames, alphas))
+
+
+def test_a_chair_arm_that_shifts_keeps_the_shared_plate():
+    """A seated speaker nudges the chair: a thin part of the background sits a few pixels aside on some samples. That
+    is no duplicate of the speaker (seen on 11 of 29 pieces of a real interview), so the piece keeps its shared plate;
+    the same change in a patch as large as a missed shoulder does not."""
+    from rushes.picture.plate import clean_plate, plate_agrees
+
+    def shot(width: int, shift: int) -> list[np.ndarray]:
+        frames = []
+        for i in range(24):
+            f = np.full((540, 960, 3), 0.7, np.float32)
+            x = 200 + (shift if i >= 18 else 0)
+            f[380:500, x : x + width] = 0.2
+            frames.append(f)
+        return frames
+
+    alphas = [np.zeros((540, 960), np.float32)] * 24
+    arm, shoulder = shot(12, 6), shot(60, 60)
+    assert plate_agrees(arm, alphas, clean_plate(arm, alphas))
+    assert not plate_agrees(shoulder, alphas, clean_plate(shoulder, alphas))
 
 
 def test_lighting_steps_are_found_from_the_background_levels():
