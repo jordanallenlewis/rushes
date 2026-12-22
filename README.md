@@ -78,7 +78,8 @@ the AI and stay in control: every decision is yours to change, or you let it run
 2. **Local-first and vendor-neutral.** It runs on your CPU or your own GPU (NVIDIA, AMD, Intel, Apple), with open
    models picked per stage. For optional text suggestions, choose a local server, an API or your signed-in
    Claude Code or Codex program. [Choose services by job](docs/models.md#choosing-services-by-job) or keep everything
-   local. Draft review can flag caption, picture, cut and sound issues. Sharing frames needs separate permission.
+   local. Rushes loads the bundled editing skills for each job. Studio lists the versions used under Outputs.
+   Draft review can flag caption, picture, cut and sound issues. Sharing frames needs separate permission.
 3. **Real output, checked.** Cuts, captions, B-roll, motion graphics, sound, end screen, Shorts and thumbnails, with
    quality gates (loudness, true peak, A/V sync, leftover pauses, caption reading speed, secrets on screen) before
    anything is called done.

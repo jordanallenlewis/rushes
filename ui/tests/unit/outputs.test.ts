@@ -95,3 +95,10 @@ describe('outputs', () => {
     expect(l.files.map((f) => [f.path, f.size])).toEqual([['out/master.mp4', 1234], ['out/thumbnail_1.jpg', 1234]]);
   });
 });
+
+it('shows the version and form of each skill with its job, once across retries', async () => {
+  const { jobSkills } = await import('../../src/lib/outputs');
+  const row = { job: 'plan', skills: [{ name: 'hook-writing', form: 'short', sha256: '123456789abcdef' }] };
+  expect(jobSkills([row, row, { job: 'review' }])).toEqual(['Content plan: hook writing (short version)']);
+  expect(jobSkills([{ job: "plan", skills: [{ ...row.skills[0], form: "none", reason: "insufficient context" }] }])[0]).toBe("Content plan: no skills used, the local model's context is too small");
+});

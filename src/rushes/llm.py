@@ -94,6 +94,8 @@ class Provider:
         self.cfg = cfg
         self.version: str | None = None
         self.sent = False
+        self.skills: list[dict] = []
+        self.system = ""
         # how the last call was constrained: {"mode": ..., "why": ...}; "why" names any fallback to free text
         self.constraint: dict[str, str] = {"mode": "none", "why": "no call yet"}
         # who answered the last call: {provider, model, seed} (a detected local server under provider auto)
@@ -121,6 +123,12 @@ class Provider:
             raise LLMError("local only")
         if self.cfg.get("images") and (not self.cfg.get("frames") or p in TEXT_PROGRAMS):
             raise LLMError("frames not allowed")
+        if p not in ("none", "auto") and self.cfg.get("job") and not take_free:
+            from .skill_guides import select  # noqa: PLC0415
+
+            block, self.skills = select(self.cfg, system, user, schema)
+            system = f"{system}\n\n{block}" if block else system
+            self.system = system
         if not take_free and (
             p in TEXT_PROGRAMS
             or p in ("openai", "anthropic")
@@ -143,6 +151,22 @@ class Provider:
                 return local.complete(system, user, schema)
             finally:
                 self.constraint, self.answered = local.constraint, local.answered
+                self.system, self.skills = local.system, local.skills
+        if self.skills and not self.cfg.get("routing"):
+            from .disclosure import FRAMES_KEY  # noqa: PLC0415
+            from .roles import record  # noqa: PLC0415
+
+            # Direct calls (including legacy retakes and thumbnail requests) have no routing audit.
+            self.sent = False
+            try:
+                return self._send(p, system, user, schema)
+            finally:
+                if self.sent:
+                    audit = {**self.cfg, "images": bool(self.cfg.get("images")) or FRAMES_KEY in user}
+                    record(audit, p, "sent", True, self.version or self.cfg.get("model"), self.skills)
+        return self._send(p, system, user, schema)
+
+    def _send(self, p: str, system: str, user: str, schema: dict | None) -> str:
         mode, why = structured_mode(self.cfg) if schema is not None else ("none", "free-text call")
         if mode == "tool" and (schema or {}).get("type") != "object":
             mode, why = "none", "a tool call needs an object schema; free text"
@@ -174,7 +198,7 @@ class Provider:
             "model": self.cfg.get("model"),
             "seed": self.cfg.get("seed") if self.cfg.get("provider") in SEEDED else None,
         }
-        return {"chosen_by": "model", **a, "prompt": prompt_digest(system, user, schema)}
+        return {"chosen_by": "model", **a, "prompt": a.get("prompt") or prompt_digest(self.system or system, user, schema)}
 
     def _content(self, user: str, *, anthropic: bool = False) -> str | list[dict]:
         if not self.cfg.get("images"):
@@ -402,6 +426,7 @@ class _LoopbackRedirect(urllib.request.HTTPRedirectHandler):
 _DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}), _LoopbackRedirect())  # loopback never goes through a proxy
 PROBE_TTL_S = 300.0  # a cached answer is reused for this long: one run sees one answer, a long-lived server re-checks
 _PROBES: dict[tuple[str, bool], tuple[float, bool, str | None]] = {}
+_MODEL_WINDOWS: dict[str, dict[str, int]] = {}
 _ANNOUNCED: set[tuple[str, str | None]] = set()
 _PROBE_LOCK = threading.Lock()
 
@@ -410,6 +435,7 @@ def reset_probes() -> None:
     """Forget cached endpoint answers and announcements (tests; a server process after an endpoint comes up)."""
     with _PROBE_LOCK:
         _PROBES.clear()
+        _MODEL_WINDOWS.clear()
         _ANNOUNCED.clear()
         _REFUSED.clear()
 
@@ -428,6 +454,7 @@ def probe(base_url: str, timeout: float, *, strict: bool) -> tuple[bool, str | N
             return hit[1], hit[2]
     opener = _DIRECT if is_loopback(base) else urllib.request.build_opener()
     up, model = False, None
+    windows = {}
     try:
         req = urllib.request.Request(f"{base}/models", headers={"accept": "application/json"})
         with opener.open(req, timeout=timeout) as r:
@@ -437,6 +464,13 @@ def probe(base_url: str, timeout: float, *, strict: bool) -> tuple[bool, str | N
             data = doc.get("data") if isinstance(doc, dict) else None
             items = data if isinstance(data, list) else []
             ids = [m["id"] for m in items if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]]
+            for item in items:
+                if isinstance(item, dict) and isinstance(item.get("id"), str):
+                    for attr in ("max_model_len", "context_length", "n_ctx"):
+                        size = item.get(attr)
+                        if type(size) is int and size > 0:
+                            windows[item["id"]] = size
+                            break
             well_formed = bool(items) and len(ids) == len(items)
             up, model = (well_formed or not strict), (ids[0] if ids else None)
         except ValueError:
@@ -447,7 +481,16 @@ def probe(base_url: str, timeout: float, *, strict: bool) -> tuple[bool, str | N
         up = False
     with _PROBE_LOCK:
         _PROBES[key] = (now, up, model)
+        _MODEL_WINDOWS[base] = windows
     return up, model
+
+
+def model_window(cfg: dict) -> int:
+    """The selected model's advertised capacity, if included in the detection response."""
+    base = cfg["base_url"].rstrip("/")
+    _, first = probe(base, detect_timeout(cfg), strict=False)
+    with _PROBE_LOCK:
+        return _MODEL_WINDOWS.get(base, {}).get(cfg.get("model") or first, 0)
 
 
 def detect_timeout(cfg: dict[str, Any]) -> float:
@@ -569,6 +612,8 @@ class TierAnswer:
     prompt: str | None = None  # prompt digest: the first 16 hex digits of sha256(system, user, schema)
     provider_version: str | None = None  # installed program version for CLI answers
 
+    skills: list[dict] = field(default_factory=list)
+
     def record(self) -> dict:
         return {
             "tier": self.tier or "rules",
@@ -654,7 +699,14 @@ def ask_tiers(
         except (LLMError, TimeoutError, OSError, ValueError, TypeError, AttributeError, KeyError) as e:
             if not isinstance(e, LLMError) and not cfg.get("routing"):
                 raise
-            record(cfg, t.why, "failed", t.provider.sent and not isinstance(e, ProviderUnavailable), t.provider.version or model)
+            record(
+                cfg,
+                t.why,
+                "failed",
+                t.provider.sent and not isinstance(e, ProviderUnavailable),
+                t.provider.version or model,
+                t.provider.skills,
+            )
             msg = str(e)[:300] if isinstance(e, LLMError) else type(e).__name__
             attempts.append(
                 {
@@ -680,11 +732,11 @@ def ask_tiers(
                 "constraint": got.constraint,
             }  # fmt: skip
         )
-        record(cfg, t.why, "accepted", t.provider.sent, t.provider.version or model)
+        record(cfg, t.why, "accepted", t.provider.sent, t.provider.version or model, t.provider.skills)
         why = f"{t.name} tier proposal passed validation ({t.why}; constraint {got.constraint['mode']}: {got.constraint['why']})"
         provider = str(t.provider.cfg.get("provider") or "")
         seed = t.provider.cfg.get("seed") if provider in SEEDED else None
-        digest = prompt_digest(system, user, schema)
+        digest = prompt_digest(t.provider.system or system, user, schema)
         return TierAnswer(
             got.data,
             t.name,
@@ -696,6 +748,7 @@ def ask_tiers(
             seed=seed,
             prompt=digest,
             provider_version=t.provider.version,
+            skills=t.provider.skills,
         )
     record(cfg, "rules", "fallback")
     fails = "; ".join(f"{a['tier']}: {a['error']}" for a in attempts)

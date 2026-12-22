@@ -115,19 +115,30 @@ def tiers(cfg: dict) -> tuple[list[llm.Tier], str]:
     return result, note
 
 
-def record(cfg: dict, service: str, outcome: str, sent: bool = False, version: str | None = None) -> None:
+def record(
+    cfg: dict, service: str, outcome: str, sent: bool = False, version: str | None = None, skills: list[dict] | None = None
+) -> None:
     from .disclosure import current  # noqa: PLC0415
 
-    if not cfg.get("routing") or cfg.get("job") not in JOBS:
+    if cfg.get("job") not in JOBS or not (cfg.get("routing") or outcome in ("sent", "replayed")):
         return
     ctx = current()
     if ctx is not None:
         key = cfg["job"]
         sent_types = JOBS[key].sends
-        if JOBS[key].optional_frames and not (cfg.get("images") and service in SERVICES and SERVICES[service].frames):
+        if not cfg.get("routing"):
+            sent_types = ["text", "frames"] if cfg.get("images") else ["text"]
+        elif JOBS[key].optional_frames and not (cfg.get("images") and service in SERVICES and SERVICES[service].frames):
             sent_types.remove("frames")
         ctx._shared.setdefault("ai_jobs", []).append(
-            {"job": key, "service": service, "outcome": outcome, "sent": sent_types if sent else [], "version": version}
+            {
+                "job": key,
+                "service": service,
+                "outcome": outcome,
+                "sent": sent_types if sent else [],
+                "version": version,
+                **({"skills": skills} if skills and (sent or outcome == "replayed") else {}),
+            }
         )
 
 

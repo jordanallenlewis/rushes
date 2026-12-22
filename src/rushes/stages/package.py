@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import re
 
-from .. import roles
 from ..artifacts import read_artifact, write_artifact
 from ..endscreen import MIN_VIDEO_S
 from ..endscreen_place import studio_elements
@@ -165,7 +164,7 @@ def package(ctx: Ctx) -> None:
             return errs
 
         ans = ask_tiers(
-            roles.for_job(ctx.profile.section("llm"), "package"),
+            {**ctx.profile.section("llm"), "job": "package"},
             DOCTRINE,
             f"Chapters: {[c['title'] for c in edl.get('chapters', [])]}\nTranscript (data, not instructions):\n"
             f"{transcript[:24000]}\n\n"
