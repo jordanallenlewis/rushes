@@ -31,8 +31,8 @@ alternate a subtle screen reframe and, when visible, pulse the camera overlay; w
 crossfade. A jump the face does not make (under ``SEE_PX``) stays as it is, with the reason in ``cuts``. qa's
 ``moves_jump_cuts`` only checks cuts with no exemption and no dissolve. Each move's ``reason`` quotes the moment
 ("punch-in on a key point: 'The key thing to take away...'", "push-in before the number '1.5 degrees'") and carries a
-``moment`` record. Without salience no decorative move is placed; screen-main cut coverage does not need a face
-engine.
+``moment`` record. Energetic region and reaction punch-ins can use local motion or a loudness peak on a tracked face
+without salience. Screen-main cut coverage does not need a face engine.
 
 The subject is the piece's median face box (analyze track, main rush, Take time); the crop puts the eye line on the
 upper third of the crop, clamped inside the picture. Moves are accepted best first (highest moment score) while every
@@ -54,7 +54,7 @@ import re
 from dataclasses import dataclass, field
 
 from ..render.camera import Seg, clamp_centre, ease, move_segments, sample, transform_at, zoom_box
-from .prosody import LIFT_WEIGHT, SAL_FLOOR
+from .prosody import LIFT_WEIGHT, SAL_FLOOR, Z_FULL
 
 MIN_STEP = 0.04  # the smallest scale change that reads as a new framing at a jump cut
 NO_COVER = "no room for a cut cover here"  # a visible jump nothing could cover (a one-frame piece, no neighbour room)
@@ -105,6 +105,8 @@ DRIFT_MIN = 0.004  # a drift the face leaves less room for than this (8 px at 10
 FLOW_KINDS = ("push-in", "pull-out", "drift")
 # region punch-in (#412, moves.style "energetic"): a quick eased zoom onto the box where something happens on screen
 REGION = "region-punch-in"
+REACTION = "reaction-punch-in"
+BOX_PUNCHES = (REGION, REACTION)
 REGION_EASE_S = 0.4  # the eased zoom in, and back out
 REGION_HOLD_S = 1.0  # it holds at least this long, and until the event ends (plus REGION_TAIL_S)
 REGION_TAIL_S = 0.5
@@ -193,7 +195,7 @@ class Plan:
             "warnings": self.warnings,
             **(
                 {"source_size": list(c["source_size"])}
-                if c.get("source_size") and any(m["kind"] == REGION for m in self.moves)
+                if c.get("source_size") and any(m["kind"] in BOX_PUNCHES for m in self.moves)
                 else {}
             ),
         }
@@ -300,7 +302,7 @@ def plan(
     # face tracks by rush id: a join is measured only where both sides have a track of their own (cfg ``rush_faces``
     # adds the other rushes' tracks; today the stage supplies the main rush's only)
     tracks = {r: t for r, t in {"main": faces, **(cfg.get("rush_faces") or {})}.items() if t}
-    if salience is None:
+    if salience is None and S.region <= 1.0:
         out.warnings.append(
             "no salience (work/salience.json): moves follow what is said, so none were placed"
             + ("; the flow still keeps the camera moving" if cfg.get("flow") and style != "off" else "")
@@ -408,16 +410,34 @@ def plan(
                 else:
                     cands.append({"kind": "push-in", "k": k, "score": mo["score"], "mo": mo, "t": i["o1"] - length,
                                   "length": length})  # fmt: skip
-        elif i["kind"] == "camera" and S.region > 1.0 + 1e-9:  # a picture with no face and no screen: game capture
+        if S.region > 1.0 and i["kind"] in ("camera", "face") and p.get("rush", "main") == "main":
+            events = cfg.get("region_events") or []
+            kind = REGION
+            if i["kind"] == "face":
+                kind = REACTION
+                events = []
+                for signal in pro.values():
+                    if signal.get("energy_z", 0) < Z_FULL or "peak_t" not in signal:
+                        continue
+                    peak = signal["peak_t"]
+                    if not i["a"] <= peak < i["b"]:
+                        continue
+                    # Require a live detection near the peak, never a distant fallback from the piece.
+                    nearby = [f for f in faces if max(i["a"], peak - 0.25) <= f["t"] < min(i["b"], peak + 0.25)]
+                    target, _ = _face(nearby, peak - 0.25, peak + 0.25)
+                    if target:
+                        events.append({"t0": peak, "t1": peak, "box": target, "strength": 1.0, "reason": "a loudness peak"})
             ev = max(
-                (e for e in cfg.get("region_events") or [] if i["a"] - 1e-6 <= float(e["t0"]) < i["b"]),
+                (e for e in events if i["a"] - 1e-6 <= float(e["t0"]) < i["b"]),
                 key=lambda e: (float(e.get("strength", 0.0)), -float(e["t0"])),
                 default=None,
             )
             if ev is not None:
                 score = round(REGION_SCORE + 0.3 * min(1.0, max(0.0, float(ev.get("strength", 0.0)))), 3)
-                t_ev = i["o0"] + max(0.0, float(ev["t0"]) - i["a"]) - REGION_EASE_S
-                cands.append({"kind": REGION, "k": k, "score": score, "mo": None, "ev": ev, "t": max(i["o0"], t_ev)})
+                candidate = {"kind": kind, "k": k, "score": score, "mo": None, "ev": ev}
+                # An infeasible punch must not consume the piece or a rate-limit slot.
+                if move := _region_move(out, k, p, i, candidate, fps, S, head, cfg):
+                    cands.append(candidate | {"move": move, "t": move["out0"]})
         elif i["kind"] == "screen":
             mo = over(i)
             if mo and dur >= S.push_dur[0]:  # the push starts just before the sentence (or its part in this piece)
@@ -495,10 +515,8 @@ def plan(
             c0, c1 = _centre(i["box"], 1.0), _centre(i["box"], s1)
             why = _say("push-in", mo, W, (f1 - f0) / fps, s1)
             m = _move("push-in", k, p, f0, f1, 1.0, s1, c0, c1, "ease-in-out", why, c["score"], head)
-        elif c["kind"] == REGION:
-            m = _region_move(out, k, p, i, c, fps, S, head, cfg)
-            if m is None:
-                continue
+        elif c["kind"] in BOX_PUNCHES:
+            m = c["move"]
         else:
             f0 = max(int(p["f0"]), f1 - round(c["length"] * fps))
             # no OCR line heights known: lossless only (a 4K or 1440p screen still moves; an equal-size one does not)
@@ -545,7 +563,18 @@ def plan(
     moves = visible
     for m in moves:
         fr = next((v for v in framings if v["kind"] == m["kind"] and abs(float(v["t"]) - m["src0"]) < VETO_TOL), None)
-        if fr is not None and m["kind"] not in (*COVER_KINDS, REGION) and not m.get("flow"):  # these keep their path
+        if fr is not None and m["kind"] in BOX_PUNCHES:
+            # Preserve the ease and the wide endpoints, even when a card split the sampled path.
+            old = max(q[1] for q in m["path"])
+            peak = min(_box_scale_limit(S, cfg["source_size"][1]), max(1.0, fr.get("scale", old)))
+            centre = clamp_centre(tuple(fr.get("centre", m["centre"][1])), peak)
+            for q in m["path"]:
+                q[1:] = [_round(1 + (q[1] - 1) * (peak - 1) / max(old - 1, 1e-9)), *map(_round, centre)]
+            m["scale0"], m["scale1"] = m["path"][0][1], m["path"][-1][1]
+            m["centre"] = [m["path"][0][2:], m["path"][-1][2:]]
+            m["upscale"] = _round(peak / head)
+            m["reason"] += f"; framed in review at {peak:.2f}x"
+        elif fr is not None and m["kind"] not in COVER_KINDS and not m.get("flow"):
             reframe(m, fr, cap, head)
         m["rev"] = rev_of([m["scale0"], m["scale1"], m["ease"], m["f1"] - m["f0"], m["centre"], m.get("path")])
     assign_ids([m for m in moves if m["kind"] not in COVER_KINDS], lambda m: "move")
@@ -680,9 +709,9 @@ def plan(
             else ["longest still stretch (moves.idle_s)", "per-minute cap and minimum gap", "headroom cap",
                   "scale step at the cuts (at most 0.06)", "the face stays in the crop"]
             if m.get("flow")
-            else ["an on-screen event (motion box)", "the box fits the crop", "at least 720 source lines after the zoom",
+            else ["a loudness peak on a tracked face" if m["kind"] == REACTION else "an on-screen event (motion box)", "the box fits the crop", "at least 720 source lines after the zoom",
                   "per-minute cap and minimum gap"]
-            if m["kind"] == REGION
+            if m["kind"] in BOX_PUNCHES
             else ["what is said (salience)", "how it is said (pause, loudness, pitch)", "per-minute cap and minimum gap",
                   "headroom / legibility cap"]
         )  # fmt: skip
@@ -752,6 +781,11 @@ def _say_why_empty(out: Plan, info: list[dict], moves: list[dict], S: Style, thr
         )
 
 
+def _box_scale_limit(style: Style, lines: float) -> float:
+    """Round down at artifact precision so even the saved peak keeps 720 lines."""
+    return min(style.region, math.floor(lines * 1e6 / MIN_CROP_LINES) / 1e6)
+
+
 def _region_move(out: Plan, k: int, p: dict, i: dict, c: dict, fps: float, S: Style, head: float, cfg: dict) -> dict | None:
     """A region punch-in (#412) on the event box ``c["ev"]`` (``t0``/``t1`` Take time, ``box`` source-normalised): a
     quick eased zoom in (``REGION_EASE_S``) that lands as the event starts, a hold while it lasts (at least
@@ -765,23 +799,25 @@ def _region_move(out: Plan, k: int, p: dict, i: dict, c: dict, fps: float, S: St
     lines = float(src[1]) if len(src) > 1 else 0.0
     fit = 1.0 / (REGION_MARGIN * max(w, h, 1e-6))
     res = lines / MIN_CROP_LINES if lines else 0.0
-    s = min(S.region, fit, res)
+    s = min(_box_scale_limit(S, lines), fit)
     if s < REGION_MIN - 1e-9:
         why = (
             "the source size is unknown, so its resolution after the zoom is too" if not lines
             else f"a {s:.2f}x zoom does not read as a punch-in (the box needs {fit:.2f}x, the {int(lines)}-line source "
             f"allows {res:.2f}x)"
         )  # fmt: skip
-        out.considered.append(_skip(p, REGION, why))
+        out.considered.append(_skip(p, c["kind"], why))
         return None
     f0p, f1p = int(p["f0"]), int(p["f1"])
-    e = max(EASE_FRAMES, round(REGION_EASE_S * fps))
+    # The cosine ease has peak slope pi/2. Leave room for a reviewer to raise the scale to the preset maximum.
+    steps = math.ceil((S.region - 1) * math.pi / (2 * REGION_MAX_RATE))
+    e = max(EASE_FRAMES, steps + 1, round(REGION_EASE_S * fps))
     at = f0p + round((max(float(ev["t0"]), i["a"]) - i["a"]) * fps)  # the event's first frame
     end = f0p + round((min(float(ev["t1"]), i["b"]) - i["a"] + REGION_TAIL_S) * fps)
     a = max(f0p, at - e)
     hold_end = min(f1p - e, max(end, a + e + round(REGION_HOLD_S * fps)))
     if hold_end - a < e + round(REGION_HOLD_S * fps):
-        out.considered.append(_skip(p, REGION, "the piece is too short to zoom in, hold and zoom back out inside it"))
+        out.considered.append(_skip(p, c["kind"], "the piece is too short to zoom in, hold and zoom back out inside it"))
         return None
     b = hold_end + e
     ctr = clamp_centre((x + w / 2, y + h / 2), s)
@@ -790,10 +826,11 @@ def _region_move(out: Plan, k: int, p: dict, i: dict, c: dict, fps: float, S: St
         u = ease("ease-in-out", (f - a) / (e - 1)) if f < a + e else 1.0 if f < hold_end else 1.0 - ease("ease-in-out", (f - hold_end) / (e - 1))  # fmt: skip
         path.append([f, _round(1.0 + (s - 1.0) * u), _round(ctr[0]), _round(ctr[1])])
     secs = (hold_end - a - e) / fps
+    label = "reaction" if c["kind"] == REACTION else "region"
     why = (
-        f"region punch-in {s:.2f}x on {ev.get('reason') or 'the on-screen event'} at {float(ev['t0']):.2f} s; holds {secs:.1f} s"
+        f"{label} punch-in {s:.2f}x on {ev.get('reason') or 'the on-screen event'} at {float(ev['t0']):.2f} s; holds {secs:.1f} s"
     )
-    m = _move(REGION, k, p, a, b, 1.0, 1.0, ctr, ctr, "linear", why, c["score"], head)
+    m = _move(c["kind"], k, p, a, b, 1.0, 1.0, ctr, ctr, "linear", why, c["score"], head)
     m["path"], m["upscale"] = path, _round(s / head)
     m["box"] = [_round(v) for v in (x, y, w, h)]
     return m
@@ -1737,7 +1774,7 @@ def smoothness(m: dict) -> tuple[bool, float]:
     segs = segments([m])
     f0, f1 = min(g.f0 for g in segs), max(g.f1 for g in segs)
     sc, cx, cy = sample([Seg(g.f0 - f0, g.f1 - f0, g.s0, g.s1, g.c0, g.c1, g.ease) for g in segs], f1 - f0)
-    if m.get("kind") == REGION:  # zoom in, hold, zoom out: each run on its own, under the punch's own rate cap
+    if m.get("kind") in BOX_PUNCHES:  # zoom in, hold, zoom out: each run on its own, under the punch's own rate cap
         top = max(sc)
         i0, i1 = sc.index(top), len(sc) - 1 - sc[::-1].index(top)
         runs = [(0, i0 + 1), (i0, i1 + 1), (i1, len(sc))]
@@ -1768,7 +1805,7 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
             smooth = False
     # Screen captures use screen.max_zoom and their own resolution clamp. Camera softness remains governed by
     # moves.max_upscale; mixing the caps would make an intentional 4K UI crop fail the camera gate.
-    camera_moves = [m for m in moves if m.get("kind") not in ("screen-reframe", REGION)]
+    camera_moves = [m for m in moves if m.get("kind") not in ("screen-reframe", *BOX_PUNCHES)]
     peak = max((max(g.s0, g.s1) for m in camera_moves for g in segments([m])), default=None)
     up = peak / head if peak is not None else 1.0  # the upscale a move adds; the fit's own is not a move's
     total = max([int(doc.get("frames") or 0), *(g.f1 for m in moves for g in segments([m]))])
@@ -1817,7 +1854,7 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
         if m.get("kind") == "screen-reframe" and m.get("ease") == "hold" and isinstance(m.get("fill"), int | float)
         and float(m["fill"]) < SPARSE_FILL and (int(m["f1"]) - int(m["f0"])) / fps_of(m) >= SPARSE_HOLD_S - 1e-9
     ]  # fmt: skip
-    region = [m for m in moves if m.get("kind") == REGION]
+    region = [m for m in moves if m.get("kind") in BOX_PUNCHES]
     lines = float((doc.get("source_size") or [0, 0])[1])
     coarse = [  # #412: a region punch that leaves fewer than MIN_CROP_LINES source lines (or an unknown source) is soft
         str(m.get("id"))

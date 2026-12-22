@@ -53,6 +53,7 @@ from dataclasses import dataclass, field
 
 from . import voice_lead as VL
 from .decision_id import decision_key, ms
+from .phrases import pick_phrase, tokens
 from .timeline import Piece, words_in_pieces
 
 WINDOW_S = 60.0
@@ -189,9 +190,47 @@ def kept_words(words: list[dict], pieces: list[Piece]) -> list[Kept]:
 @dataclass
 class Plan:
     spans: list[dict] = field(default_factory=list)
+    suggestions: list[dict] = field(default_factory=list)
     dropped: list[dict] = field(default_factory=list)
     considered: list[dict] = field(default_factory=list)  # agent-mind records (``considering`` / ``decided``)
     warnings: list[str] = field(default_factory=list)  # review changes that could not be placed as set
+
+
+def gap_suggestions(kept: list[Kept], spans: list[dict], runtime: float, fps: float) -> list[dict]:
+    """Suggest footage for each bare minute, in output time. Never offer a rejected clip or place a span."""
+    suggestions = []
+    start = 0.0
+    for span in [*spans, {"f0": round(runtime * fps), "f1": round(runtime * fps)}]:
+        end = span["f0"] / fps
+        count = int((end - start + 1e-6) / WINDOW_S)
+        for i in range(count):
+            width = (end - start) / count
+            a, b = start + i * width, start + (i + 1) * width
+            mid = (a + b) / 2
+            window = {"out0": round(a, 6), "out1": round(b, 6)}
+            # Keep a query inside one uninterrupted utterance, even across cuts in the transcript.
+            runs: list[list[Kept]] = []
+            for w in kept:
+                if w.out0 < a or w.out1 > b:
+                    continue
+                prev = runs[-1][-1] if runs else None
+                if not prev or w.i != prev.i + 1 or w.out0 - prev.out1 > PAUSE_S or prev.raw.endswith((".", "!", "?")):
+                    runs.append([])
+                runs[-1].append(w)
+            runs.sort(key=lambda run: abs((run[0].out0 + run[-1].out1) / 2 - mid))
+            for run in runs:
+                text = " ".join(w.raw for w in run)
+                phrase = pick_phrase([text], max_words=5) or pick_phrase([text], min_words=2, max_words=2)
+                if phrase:
+                    timed = [(token, w.out0) for w in run for token in tokens(w.raw)]
+                    copy = tuple(token for token, _ in timed)
+                    at = next(t for k, (_, t) in enumerate(timed) if copy[k : k + len(phrase.words)] == phrase.words)
+                    suggestions.append(window | {"kind": "search", "at": round(at, 6), "query": phrase.text})
+                    break
+            else:
+                suggestions.append(window | {"kind": "crop", "at": round(mid, 6)})
+        start = max(start, span["f1"] / fps)
+    return suggestions
 
 
 def insert_cfg(raw: dict | None, measured: float | None = None) -> dict:
@@ -409,9 +448,12 @@ def plan(
     on_screen = float(c["min_on_screen_s"])
     total = round(float(runtime) * fps)
     out = Plan()
-    if total <= 0 or not inserts:
+    if total <= 0 or (not inserts and runtime < WINDOW_S):
         return out
     kept = kept_words(words, pieces)
+    if not inserts:
+        out.suggestions = gap_suggestions(kept, [], runtime, fps)
+        return out
     toks = [w.tok for w in kept]
     sent_of = {}
     for s in sentences or []:
@@ -760,6 +802,7 @@ def plan(
         for k in ("max_f", "own_f", "need_f", "floor_f"):
             x.pop(k, None)
     out.spans = spans
+    out.suggestions = gap_suggestions(kept, spans, runtime, fps)
     for x in spans:
         out.considered.append(
             _record(f"B-roll {x['insert']} at {x['out0']:.2f} s", {"insert": x["insert"]}, x["reason"], x["id"], x)

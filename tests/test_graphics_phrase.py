@@ -25,25 +25,34 @@ class El {
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   hasAttribute(k) { return k in this.attrs; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
+  removeAttribute(k) { delete this.attrs[k]; }
   appendChild(c) { this.children.push(c); return c; }
   querySelector() { return null; }
 }
 const card = new El({"data-part": "normal", "data-surface": "", "data-onset": "first"});
-const title = new El({"data-var": "title", "data-split": "light"});
+const labels = (typeof LABELS === "undefined" ? ["title"] : LABELS).map(key => {
+  const el = new El({"data-var": key});
+  if (typeof LABELS === "undefined") el.setAttribute("data-split", "light");
+  el.parentElement = new El({"data-part": "heavy"});
+  if (typeof WIDTHS !== "undefined") [el.parentElement.scrollWidth, el.parentElement.clientWidth] = WIDTHS;
+  return el;
+});
+const wordParts = () => labels.flatMap(el => el.children).filter(c => c.attrs && c.attrs["data-part"]);
 const group = new El({"data-exit": ""});
 global.document = {
   documentElement: {style: {setProperty() {}}},
   createElement: () => new El(),
   createTextNode: t => ({text: t}),
   querySelector: s => s === "[data-exit]" ? group : null,
-  querySelectorAll: s => s === "[data-var]" ? [title]
-    : s === "[data-part]" ? [card, ...title.children.filter(c => c.attrs && c.attrs["data-part"])] : [],
+  querySelectorAll: s => s === "[data-var]" ? labels
+    : s === "[data-part]" ? [card, ...wordParts()] : [],
 };
 require("./vars.js");
 require("./rushes-motion.js");
-const words = title.children.filter(c => c.attrs && c.attrs["data-word"] !== undefined);
+const words = wordParts().filter(c => c.attrs["data-word"] !== undefined);
 const at = t => { window.__rushesRenderAt(t);
-  return {card: {...card.style}, words: words.map(w => ({...w.style, text: w.textContent, cls: w.className}))}; };
+  return {card: {...card.style}, words: words.map(w => ({...w.style, text: w.textContent, cls: w.className})),
+    lines: labels.map(l => ({...l.parentElement.style}))}; };
 console.log(JSON.stringify(TIMES.map(at)));
 """
 
@@ -258,3 +267,95 @@ def test_hyperframes_settled_phrase_card_equals_the_static_render_pixel_for_pixe
     assert (settled == still).all()
     assert (_rgba(clips["none"], 0) == still).all()
     assert early[..., 3].sum() < settled[..., 3].sum()
+
+
+def test_fractional_word_start_does_not_group_more_than_two_frames_early():
+    from rushes.phrase_cards import timing
+
+    words = [[1, 1.06, "ice"], [1.08, 1.3, "cap"]]
+    first, starts, _ = timing(words, FPS, 0.3, 0.233)
+    assert starts[1] >= 3
+    assert abs(first + starts[1] - words[1][0] * FPS) <= 2
+
+
+@needs_node
+@pytest.mark.parametrize("template", ["lower-third/clean", "lower-third/bar", "stat-card/clean", "chapter-card/clean"])
+def test_grouped_card_copy_has_fixed_slots_and_one_accent(tmp_path, template):
+    labels = ["eyebrow", "title"] if template.startswith("chapter") else ["title", "subtitle"]
+    script = f"const LABELS = {json.dumps(labels)};\n" + _DOM.replace("TIMES", "[0,0.1,0.2,1]")
+
+    def frames(entrance):
+        copy = dict(zip(labels, ["Ice cap", "Sea level"], strict=True))
+        req = GraphicsReq(resolve(template), copy, 2, FPS, 800, 220, typography={"entrance": entrance, "accent": 1})
+        project = tmp_path / entrance
+        prepare_project(req, project)
+        return json.loads(subprocess.check_output(["node", "-e", script], cwd=project))
+
+    moving = frames("words")
+    assert [w["cls"] for w in moving[0]["words"]] == ["", "accent", "", ""]
+    for i, row in enumerate(moving):
+        assert [w["visibility"] for w in row["words"]] == ["visible"] * (i + 1) + ["hidden"] * (3 - i)
+    assert moving[-1] == frames("none")[0]
+    assert all(w["visibility"] == "visible" for w in frames("line")[0]["words"])
+
+
+@needs_node
+@pytest.mark.parametrize(("widths", "overflow"), [([500, 700], "visible"), ([900, 700], "clip visible")])
+def test_a_rising_word_is_not_cut_off_by_its_line(tmp_path, widths, overflow):
+    """A line that fits is not clipped while its words rise; one too long is clipped sideways only (its ellipsis)."""
+    req = GraphicsReq(resolve("lower-third/clean"), {"title": "Ice cap"}, 2, FPS, 800, 220, typography={"entrance": "words"})
+    prepare_project(req, tmp_path / "p")
+    script = f"const WIDTHS = {widths};\n" + _DOM.replace("TIMES", "[0,1]")
+    rows = json.loads(subprocess.check_output(["node", "-e", script], cwd=tmp_path / "p"))
+    assert [row["lines"][0]["overflow"] for row in rows] == [overflow] * 2
+
+
+def test_single_content_word_can_carry_a_section(ctx_factory):
+    from rushes.stages.graphics import _cues
+
+    from .test_graphics import _said
+
+    words = _said("Liftoff!", 8.0)
+    cards, _ = _cues(_phrase_ctx(ctx_factory, words, [_sent(1, words)]))
+    assert [c["params"]["title"] for c in cards if c["kind"] == "phrase-card"] == ["Liftoff"]
+
+
+@needs_node
+def test_generated_onsets_do_not_round_into_the_next_frame(ctx_factory, tmp_path):
+    from rushes.stages.graphics import _cues
+
+    from .test_graphics import _said
+
+    words = _said("Mountain glaciers", 8, step=5 / FPS)
+    cues, _ = _cues(_phrase_ctx(ctx_factory, words, [_sent(0, words)]))
+    (card,) = [c for c in cues if c["kind"] == "phrase-card"]
+    before, at = _run(tmp_path, card["params"], [4 / FPS, 5 / FPS])
+    assert before["words"][1]["visibility"] == "hidden"
+    assert at["words"][1]["visibility"] == "visible"
+
+
+def test_wide_phrase_shortens_to_whole_words_before_timing(ctx_factory):
+    from PIL import ImageFont
+
+    from rushes.fonts import BOLD
+    from rushes.stages.graphics import _cues
+
+    from .test_graphics import _said
+
+    words = _said("WIDESPREAD WARMING WORLDWIDE", 8)
+    ctx = _phrase_ctx(ctx_factory, words, [_sent(1, words)], **{"render.width": 1080, "render.height": 1080})
+    cues, _ = _cues(ctx)
+    (card,) = [c for c in cues if c["kind"] == "phrase-card"]
+    title = card["params"]["title"]
+    assert ImageFont.truetype(str(BOLD), 50).getlength(title) <= 1080 * 0.6 - 60
+    assert len(title.split()) == len(card["params"]["onsets"].split(","))
+    assert title in _sent(1, words)["text"]
+
+
+def test_grouped_word_accent_must_read_against_the_surface():
+    from rushes.stages.graphics import _extra_for
+
+    cue = {"id": "card", "template": "lower-third/clean", "template_dir": resolve("lower-third/clean")}
+    extra = {"colors": {"accent": "#15181d"}}
+    assert _extra_for(cue, extra, accent_text=True).get("colors", {}).get("accent") is None
+    assert _extra_for(cue, extra) == extra

@@ -23,9 +23,9 @@ browser never touches camera or screen footage (ADR 0008).
    to the first clear sentence end or pause. Its whole window stays outside the first and last 15 seconds; a video too
    short to do that records a skip reason. The on-screen clicks are always silent and never become SFX events.
    With `graphics.phrase_cards = true` each section (the stretch between two chapters, the whole video without
-   them) gets one spoken-phrase card (`phrase-card/<style>`, `rushes.phrase_cards`): the best 2-5 word transcript span
+   them) gets one spoken-phrase card (`phrase-card/<style>`, `rushes.phrase_cards`): the best 1-5 word transcript span
    of its most salient kept sentence (`work/salience.json`; time order without it), never wrapped or cut, shorter copy
-   instead. Each word arrives at the frame it is spoken; a word under 3 frames after its group's onset joins that
+   instead. Each word arrives at the frame it is spoken; a word at most 2 frames after its group's onset joins that
    group, so every word shows within 2 frames of being said. The words rise 1.5 % of the frame height into their final
    places (the line is laid out once, so it never re-centres) and sharpen from a 6 px blur (half of it gone in about
    2.5 frames). `graphics.type.entrance = "line"` brings the whole line with its first word, `"none"` shows it settled;
@@ -118,7 +118,7 @@ Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (t
 | `graphics.links` | `{}` | Spoken phrase -> `{ label, url }`. |
 | `graphics.chapter_cards` | `true` | A card at each chapter after the first. |
 | `graphics.phrase_cards` | `false` | One spoken-phrase card per section, its words arriving as they are spoken. |
-| `graphics.type` | `{ entrance = "words", accent = "none" }` | How a phrase card's words arrive (`words`, `line`, `none`) and the index of its one accent word. |
+| `graphics.type` | `{ entrance = "words", accent = "none" }` | With phrase cards enabled, HyperFrames draws phrases, built-in lower thirds, stats and chapters with the same entrance (`words`, `line`, `none`) and one zero-based accent index. Untimed groups arrive 0.1 s apart. |
 | `graphics.subscribe` | `false` | One silent three-second subscribe-and-bell click after value has landed. |
 | `graphics.end_card` | `{ template = "", title = "", subtitle = "" }` | End card (off while template or title is empty): `end-card/clean` covers the whole frame for the last `graphics.hold` seconds, starting after the last word and the cut's tail beat (`cut.tail`); the cut holds the last picture so its 3 s minimum always fits there and the card runs on over that hold; the background darkens over 0.4 s; the subtitle carries a credit line. |
 | `graphics.end_screen` | `{ layout = "none", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }` | YouTube end screen in place of the end card (`layout = "video+subscribe"` or `"2videos+subscribe"`): `end-screen/clean` over the end card's window (after the last word and the cut's tail beat, over the held last picture the cut reserves for `hold`), 5-20 s, the last shot under a soft grade (or a LUMEN backdrop, or an opaque surface when a face would sit under the elements) with the element areas of `rushes.endscreen` left clear, the video element on the side clear of the face, an optional sign-off line above them. The positions go to `out/meta.json` `end_screen` for YouTube Studio; qa gate `end_screen_clear`. |
