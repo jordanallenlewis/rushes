@@ -5,6 +5,7 @@ import json
 import shutil
 import subprocess
 import sys
+import tomllib
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -203,3 +204,26 @@ def test_a_system_without_the_packages_is_refused(tmp_path, monkeypatch):
     with pytest.raises(desktop_stage.Refused, match=r"aarch64-apple-darwin 15\.0: no wheels for av"):
         desktop_stage.check_platforms(tmp_path / "requirements.txt")
     assert seen == list(desktop_stage.SUPPORTED)
+
+
+def test_graphics_downloads_are_separate_and_locked(tmp_path):
+    out = tmp_path / "engine"
+    about = desktop_stage.stage_engine(_wheel(tmp_path), out, "1.2.3")
+    cpu = (out / about["requirements"]).read_text()
+    assert "onnxruntime==" in cpu and "faster-whisper==" in cpu
+    assert "nvidia-" not in cpu and "onnxruntime-gpu" not in cpu
+    packages = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]
+    wheels = {w["hash"]: w for p in packages for w in p.get("wheels", [])}
+    for system in ("linux", "windows"):
+        cuda = about["graphics"][system]
+        assert cuda["mb"] > 500
+        lines = (out / cuda["requirements"]).read_text().splitlines()
+        assert all("==" in line and "--hash=sha256:" in line for line in lines)
+        selected = [wheels[line.split("--hash=")[1]] for line in lines]
+        assert all(("win_amd64" if system == "windows" else "manylinux") in w["url"] for w in selected)
+        assert cuda["mb"] == (sum(w["size"] for w in selected) + 999_999) // 1_000_000
+        names = {line.split("==")[0] for line in lines}
+        assert {"onnxruntime-gpu", "nvidia-cuda-runtime", "nvidia-cublas", "nvidia-cudnn-cu13", "nvidia-cufft"} <= names
+        assert "onnxruntime" not in names
+        assert "nvidia-cublas-cu12" in names
+        assert ("nvidia-curand" in names) == (system == "linux")

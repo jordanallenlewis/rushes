@@ -106,6 +106,12 @@ export function detectChrome(w: WithShell | undefined = typeof window === 'undef
 }
 
 export const chrome: Chrome = detectChrome();
+
+/** Only the current studio origin is accepted. The app confirms the download before restarting. */
+export function requestGraphicsInstall() {
+  window.location.assign('/desktop/install-graphics');
+}
+
 /** The native shell's hooks; null in a browser. */
 export const nativeShell: ShellGlobal | null = typeof window === 'undefined' ? null : ((window as unknown as WithShell).__RUSHES_SHELL__ ?? null);
 

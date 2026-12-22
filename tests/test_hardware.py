@@ -698,3 +698,15 @@ def test_pick_encoder_unknown_codec_returns_cpu_h264():
 )
 def test_mezzanine_pix_fmt_keeps_only_more_than_8_bit_formats(source, expected):
     assert hardware.mezzanine_pix_fmt(source) == expected
+
+
+def test_desktop_preloads_nvidia_wheels_before_the_cuda_session(monkeypatch, tmp_path):
+    calls = []
+    last = _fake_ort(monkeypatch, ["CUDAExecutionProvider", "CPUExecutionProvider"], None)
+    monkeypatch.setattr(
+        sys.modules["onnxruntime"], "preload_dlls", lambda directory: calls.append((directory, "sess" in last)), raising=False
+    )
+    monkeypatch.setenv("RUSHES_DESKTOP", "cuda")
+    hardware.ort_session(tmp_path / "m.onnx", ["cuda"])
+    hardware._preload_cuda.cache_clear()
+    assert calls == [("", False)]

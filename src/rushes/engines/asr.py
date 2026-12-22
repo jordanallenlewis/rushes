@@ -313,6 +313,8 @@ def _aligned_model_class(base: type) -> type:
 
 @faster_whisper.prober
 def _probe(backend: str) -> bool:
+    if backend == "cuda" and os.getenv("RUSHES_DESKTOP") == "cpu":
+        return False
     if importlib.util.find_spec("faster_whisper") is None:
         return False
     return backend == "cpu" or (backend == "cuda" and cuda_devices() > 0 and not cuda_libs_missing())

@@ -5,7 +5,9 @@
 //! one path through, however often it is interrupted.
 
 use rushes_desktop_core::compat::{python_version, Old};
-use rushes_desktop_core::engine::{version_of, Engine, Launcher, StartError, START_TIMEOUT};
+use rushes_desktop_core::engine::{
+    output, version_of, Engine, Invocation, Launcher, StartError, START_TIMEOUT,
+};
 use rushes_desktop_core::environment::find_program;
 use rushes_desktop_core::http;
 use rushes_desktop_core::managed::Bundle;
@@ -136,13 +138,21 @@ pub fn boot_action(app: AppHandle, shared: State<'_, Shared>, id: String, ticked
         return;
     }
     match id.as_str() {
-        "welcome" => {
+        "skip-graphics" => {} // clearing the button above cancels the running step
+        "welcome" | "welcome-nvidia" | "welcome-cpu" => {
             shared.change(|s| {
                 s.welcomed = true;
                 s.auto_update = ticked.unwrap_or(s.auto_update);
             });
             crate::menu::show_auto_update(&app);
-            launch(&app);
+            launch_with(
+                &app,
+                match id.as_str() {
+                    "welcome-nvidia" => Some(true),
+                    "welcome-cpu" => Some(false),
+                    _ => None,
+                },
+            );
         }
         "ffmpeg-skip" => {
             shared.change(|s| s.without_ffmpeg = true);
@@ -184,6 +194,10 @@ pub fn show_logs(app: &AppHandle) {
 
 /// Start, or start again, in the background.
 pub fn launch(app: &AppHandle) {
+    launch_with(app, None);
+}
+
+fn launch_with(app: &AppHandle, graphics_choice: Option<bool>) {
     let app = app.clone();
     thread::spawn(move || {
         let shared = app.state::<Shared>();
@@ -194,11 +208,11 @@ pub fn launch(app: &AppHandle) {
         show(&shared, Screen::busy("Opening Rushes", ""));
         window::show_start_page(&app);
         shared.stop_engine();
-        start(&app, &shared);
+        start(&app, &shared, graphics_choice);
     });
 }
 
-fn start(app: &AppHandle, shared: &Shared) {
+fn start(app: &AppHandle, shared: &Shared, graphics_choice: Option<bool>) {
     let state = lock(&shared.state).clone();
     if let Some(before) = state.rollback(&shared.version) {
         shared.failed.store(true, Ordering::SeqCst);
@@ -221,7 +235,15 @@ fn start(app: &AppHandle, shared: &Shared) {
         } else {
             "Rushes edits on this computer: your footage is not uploaded."
         };
-        let mut screen = Screen::new("Welcome to Rushes", installs).button("welcome", "Continue");
+        let mut screen = Screen::new("Welcome to Rushes", installs);
+        screen = if let Some(mb) = choice.is_none().then(|| nvidia_download(shared)).flatten() {
+            screen.detail.push_str(&format!("\n\nNVIDIA support adds a download of about {mb} MB. If it fails, Rushes still opens on the processor."));
+            screen
+                .button("welcome-nvidia", "Continue with NVIDIA")
+                .button("welcome-cpu", "Use processor")
+        } else {
+            screen.button("welcome", "Continue")
+        };
         screen.tick = Some(Tick {
             label: "Look for updates automatically. Rushes asks GitHub for the newest version and sends nothing about you or your videos.".into(),
             on: state.auto_update,
@@ -259,7 +281,7 @@ fn start(app: &AppHandle, shared: &Shared) {
 
     let mut error = None;
     if let Some(choice) = choice {
-        match open_studio(app, shared, &choice, &root) {
+        match open_current(app, shared, &choice, &root, graphics_choice) {
             Ok(()) => return,
             // the one on the PATH may lack the studio's packages: the app brings its own
             Err(_) if choice.source == Source::Path => {}
@@ -280,7 +302,7 @@ fn start(app: &AppHandle, shared: &Shared) {
         match install(shared, bundle) {
             Ok(()) => {
                 let choice = managed(shared, &bundle.version);
-                match open_studio(app, shared, &choice, &root) {
+                match open_current(app, shared, &choice, &root, graphics_choice) {
                     Ok(()) => return,
                     Err(e) => error = Some((Source::Managed, e)),
                 }
@@ -323,7 +345,7 @@ fn explain(shared: &Shared, source: Source, error: &StartError) {
         .button_if(own, "builtin", "Use the app's own engine"),
         StartError::Incompatible { old: Old::Engine, .. } if own => Screen::new(
             "Your engine needs an update",
-            "The rushes program you chose is older than this app can show. Update it the way you installed it, for example with pipx upgrade rushes, or use the engine that came with the app.",
+            "The rushes program you chose is older than this app can show. Update it the way you installed it, or use the engine that came with the app.",
         )
         .button("builtin", "Use the app's own engine")
         .button("retry", "I updated it"),
@@ -387,12 +409,195 @@ fn choose(shared: &Shared, own: &Option<PathBuf>) -> Option<Choice> {
     })
 }
 
+/// A broken driver must not keep the welcome page waiting.
+fn nvidia_download(shared: &Shared) -> Option<u32> {
+    let bundle = shared.bundle.as_ref()?;
+    let system = std::env::consts::OS;
+    bundle.graphics.get(system)?;
+    if std::env::var("CUDA_VISIBLE_DEVICES").is_ok_and(|v| matches!(v.trim(), "" | "-1")) {
+        return None;
+    }
+    let smi = find_program("nvidia-smi", &shared.path())?;
+    let query = shared.outside(Invocation::new(smi).arg("-L"));
+    let (tx, rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(output(&query, Duration::from_secs(4)));
+    });
+    let cards = rx.recv_timeout(Duration::from_secs(5)).ok()??;
+    bundle.nvidia_mb(system, &cards)
+}
+
+/// Only the current managed installation may be changed. Old engines, PATH and custom engines stay as supplied.
+fn open_current(
+    app: &AppHandle,
+    shared: &Shared,
+    choice: &Choice,
+    root: &std::path::Path,
+    graphics_choice: Option<bool>,
+) -> Result<(), StartError> {
+    let base = shared.outside(choice.launcher.serve(root));
+    let Some(bundle) = shared
+        .bundle
+        .as_ref()
+        .filter(|_| choice.source == Source::Managed)
+    else {
+        return open_studio(app, shared, choice, base.env("RUSHES_DESKTOP", "external"));
+    };
+    let engines = &shared.engines;
+    let version = &bundle.version;
+    let mut cpu = base.clone().env("RUSHES_DESKTOP", "cpu");
+    if cfg!(target_os = "macos") && engines.graphics(version) == "cpu" {
+        let check = shared.outside(Invocation::new(engines.python(version)).args([
+            "-P", "-c",
+            "from rushes.hardware import ort_backend_available; raise SystemExit(not ort_backend_available('coreml'))",
+        ]));
+        let set = if output(&check, Duration::from_secs(30)).is_some() {
+            "coreml"
+        } else {
+            "failed"
+        };
+        let _ = engines.mark_graphics(bundle, set);
+    }
+    if engines.graphics(version) == "coreml" {
+        return open_studio(app, shared, choice, base.env("RUSHES_DESKTOP", "coreml"));
+    }
+    if let Some(mb) = nvidia_download(shared) {
+        if engines.graphics(version) == "cpu" {
+            if graphics_choice.unwrap_or_else(|| window::ask(
+                app, "Use your NVIDIA card?",
+                &format!("NVIDIA support downloads about {mb} MB. You can also install it later in Hardware."),
+                "Install", "Use processor",
+            )) {
+                install_graphics(shared, bundle, mb);
+            } else {
+                let _ = engines.mark_graphics(bundle, "skipped");
+            }
+        }
+        if engines.graphics(version) == "cuda" {
+            let gpu = engines.graphics_env(version, base);
+            match open_studio(app, shared, choice, gpu) {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    shared.log(&format!("NVIDIA engine did not start: {e}"));
+                    engines.discard_graphics(bundle);
+                }
+            }
+        }
+        cpu = cpu.env("RUSHES_GRAPHICS_MB", mb.to_string());
+    }
+    open_studio(app, shared, choice, cpu)
+}
+
+fn install_graphics(shared: &Shared, bundle: &Bundle, mb: u32) {
+    let engines = &shared.engines;
+    engines.install_graphics(
+        bundle,
+        std::env::consts::OS,
+        &shared.resources,
+        &shared.uv,
+        |step| {
+            let check = step.program == engines.python(&bundle.version);
+            let step = shared.outside(step);
+            let (step, screen, seconds) = if check {
+                (
+                    engines.graphics_env(&bundle.version, step),
+                    Screen::busy(
+                        "Checking NVIDIA support",
+                        "Running a small model on the graphics card.",
+                    ),
+                    90,
+                )
+            } else {
+                (
+                    step,
+                    Screen::busy(
+                        "Installing NVIDIA support",
+                        format!("Downloading about {mb} MB."),
+                    ),
+                    3600, // 2 GB on a slow line; the button above ends it at any time
+                )
+            };
+            show(
+                shared,
+                screen.button("skip-graphics", "Continue on the processor"),
+            );
+            let Ok(mut child) = step
+                .command()
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            else {
+                return false;
+            };
+            let end = Instant::now() + Duration::from_secs(seconds);
+            while Instant::now() < end && !lock(&shared.screen).buttons.is_empty() {
+                match child.try_wait() {
+                    Ok(Some(status)) => return status.success(),
+                    Ok(None) => thread::sleep(Duration::from_millis(100)),
+                    Err(_) => break,
+                }
+            }
+            let _ = child.kill();
+            thread::spawn(move || child.wait());
+            false
+        },
+    );
+    if engines.graphics(&bundle.version) != "cuda" {
+        shared.log("NVIDIA installation or model check failed. Using the processor.");
+    }
+}
+
+/// The Hardware link never receives a Tauri capability. Confirm locally before stopping the studio.
+pub fn retry_graphics(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || {
+        let shared = app.state::<Shared>();
+        let Ok(_only_one) = shared.starting.try_lock() else {
+            return;
+        };
+        let Some(bundle) = &shared.bundle else { return };
+        if !shared.engines.is_installed(&bundle.version, Some(bundle))
+            || !matches!(
+                shared.engines.graphics(&bundle.version).as_str(),
+                "failed" | "skipped"
+            )
+            || !choose(&shared, &lock(&shared.state).engine)
+                .is_some_and(|c| c.source == Source::Managed)
+        {
+            return;
+        }
+        let Some(mb) = nvidia_download(&shared) else {
+            return window::say(
+                &app,
+                "NVIDIA card unavailable",
+                "Check the driver and reopen Rushes.",
+            );
+        };
+        if !window::ask(
+            &app,
+            "Install NVIDIA support?",
+            &format!("Download about {mb} MB and restart the studio?"),
+            "Install",
+            "Cancel",
+        ) || !window::may_stop_runs(&app, "Stop and install", "Installing restarts the studio.")
+        {
+            return;
+        }
+        *lock(&shared.route) = window::current_route(&app);
+        window::show_start_page(&app);
+        shared.stop_engine();
+        install_graphics(&shared, bundle, mb);
+        start(&app, &shared, None);
+    });
+}
+
 /// Start the engine and point the window at it.
 fn open_studio(
     app: &AppHandle,
     shared: &Shared,
     choice: &Choice,
-    root: &std::path::Path,
+    invocation: Invocation,
 ) -> Result<(), StartError> {
     show(
         shared,
@@ -404,7 +609,6 @@ fn open_studio(
     let log = shared
         .engine_log()
         .map_err(|e| StartError::Spawn(e.to_string()))?;
-    let invocation = shared.outside(choice.launcher.serve(root));
     let engine = Engine::start(&invocation, log, START_TIMEOUT)?;
     let ready = engine.ready.clone();
     // the page, not only the port: an engine without its studio must not count as a good start
@@ -455,7 +659,11 @@ fn with_engine_before(app: &AppHandle, shared: &Shared, root: &std::path::Path) 
     let Some(before) = before.filter(|v| shared.engines.is_installed(v, None)) else {
         return false;
     };
-    if open_studio(app, shared, &managed(shared, &before), root).is_err() {
+    let choice = managed(shared, &before);
+    let invocation = shared
+        .outside(choice.launcher.serve(root))
+        .env("RUSHES_DESKTOP", "cpu");
+    if open_studio(app, shared, &choice, invocation).is_err() {
         return false;
     }
     notify(

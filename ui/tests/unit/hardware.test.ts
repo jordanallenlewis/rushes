@@ -1,8 +1,13 @@
-import { describe, expect, it } from 'vitest';
-import { hashFor, parseHash } from '../../src/lib/app.svelte';
+import { describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import HardwareView from '../../src/views/Hardware.svelte';
+import * as platform from '../../src/lib/platform';
+import { app, hashFor, parseHash } from '../../src/lib/app.svelte';
 import { clock, deviceRows, gb, jobTime, lastJobs, otherApps, workerUrl } from '../../src/lib/hardware';
 import { modelsRunOn, sectionOf, sectionShown, SETTINGS_SECTIONS } from '../../src/lib/settings';
 import type { DeviceLive, Hardware, HardwareChoice, HardwareGpu, HardwareLive, PairedWorker } from '../../src/lib/types';
+
+vi.mock('../../src/lib/platform', async (original) => ({ ...await original<typeof platform>(), chrome: 'native', requestGraphicsInstall: vi.fn() }));
 
 const hw = (more: Partial<Hardware> = {}): Hardware => ({
   gpus: [
@@ -208,4 +213,34 @@ describe('the parts of the settings', () => {
     expect(modelsRunOn(hw({ gpu: { available: true, chosen: false, missing: null }, worker: null }))).toBe('CPU');
     expect(modelsRunOn(hw({ gpu: { available: false, chosen: true, missing: 'gone' } }))).toBe('Example GPU 24 (worker)');
   });
+});
+
+it('asks the app to install from the Hardware button', async () => {
+  const before = app.caps.setup;
+  app.caps.setup = true;
+  vi.spyOn(app.client, 'hardware').mockResolvedValue(hw({ graphics_mb: 1500 }));
+  try {
+    render(HardwareView);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Install NVIDIA support (1500 MB)' }));
+    expect(platform.requestGraphicsInstall).toHaveBeenCalledOnce();
+  } finally {
+    cleanup();
+    app.caps.setup = before;
+    vi.restoreAllMocks();
+  }
+});
+
+it('explains the processor fallback without an install button when no graphics packages apply', async () => {
+  const before = app.caps.setup;
+  app.caps.setup = true;
+  vi.spyOn(app.client, 'hardware').mockResolvedValue(hw({ gpus: [], gpu: { available: false, chosen: true, missing: null } }));
+  try {
+    render(HardwareView);
+    expect(await screen.findByText(/No supported graphics card was found/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Install NVIDIA/ })).toBeNull();
+  } finally {
+    cleanup();
+    app.caps.setup = before;
+    vi.restoreAllMocks();
+  }
 });

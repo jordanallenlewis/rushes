@@ -40,6 +40,12 @@ Then the app does this by itself, each once:
    builds are from [BtbN](https://github.com/BtbN/FFmpeg-Builds) (Windows, Linux) and
    [Martin Riedl](https://ffmpeg.martin-riedl.de) (Mac), under the GPL. The app checks the SHA-256 of what it gets.
 3. It downloads the engine: Python, the tools it uses, and Rushes itself. About 2 GB on disk.
+4. On Windows and Linux, if the NVIDIA driver reports a card, the welcome page offers NVIDIA support and shows
+   its download size (about 1.8 GB on Windows or 2.2 GB on Linux). You can skip it even while it downloads.
+   Rushes checks the speech libraries and runs a small model before using the card. If either fails, it removes
+   the extra packages and opens on the processor. To try again, open Hardware and choose **Install NVIDIA support**.
+   The app checks for a newly added card when it starts. On a Mac it checks the built-in CoreML provider.
+   Other graphics cards need no download. Models run on the processor, and video export can still use the card.
 
 Then the studio opens. Projects go to a folder `Rushes` in your videos folder until you open another one.
 

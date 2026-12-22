@@ -89,3 +89,9 @@ def test_every_installer_is_installed_and_started_before_it_is_released():
     start = next(s for s in JOBS["app"]["steps"] if s.get("name") == "The first start shows the studio")
     assert "scripts/desktop_smoke.py" in start["run"] and "if" not in start and "continue-on-error" not in start
     assert "app" in JOBS["publish"]["needs"]
+
+
+def test_staging_has_tomllib_on_the_linux_builder():
+    ci = (WORKFLOWS / "desktop-ci.yml").read_text(encoding="utf-8")
+    for workflow in (ci, RELEASE):
+        assert "uv run --no-project --python 3.13 python scripts/desktop_stage.py" in workflow
