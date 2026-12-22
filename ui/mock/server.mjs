@@ -577,13 +577,37 @@ route('GET', '/api/takes/{take}/files', (req, res, p) => {
   if (NO_NEW) return fail(res, 404, 'serve', 'usage', 'not found', 'update the server');
   if (!takeOk(res, p.take)) return; send(res, 200, env('serve take files', { take: p.take, path: path.join(SHOWN, p.take), files: filesOf(p.take).sort((a, b) => a.name.localeCompare(b.name)), other: 0 }));
 });
+Object.assign(CAPS, { thread: true, versions: !NO_OUTPUTS, doctor: true, upload_resume: CAPS.upload });
+const partials = new Map();
+route('GET', '/api/takes/{take}/upload/{name}', (req, res, { take, name }) => {
+  if (!CAPS.upload) return fail(res, 404, 'serve', 'usage', 'not found', 'copy footage into the folder');
+  if (!takeOk(res, take)) return;
+  const done = filesOf(take).some((file) => file.name === name);
+  send(res, 200, env('serve upload', { take, file: name, offset: partials.get(`${take}/${name}`) ?? 0, done }));
+});
 route('PUT', '/api/takes/{take}/upload/{name}', async (req, res, p) => {
   if (!CAPS.upload) return fail(res, 404, 'serve', 'usage', 'not found', 'copy footage into the folder');
   if (!takeOk(res, p.take)) return; if (nameProblem(p.name) || !MEDIA_RE.test(p.name)) return fail(res, 400, 'serve upload', 'usage', `file name ${JSON.stringify(p.name)}`, 'upload a video or audio file');
   let size = 0; for await (const chunk of req) size += chunk.length;
+  if (filesOf(p.take).some((f) => f.name === p.name)) return fail(res, 409, 'serve upload', 'locked', 'file exists', 'rename the file');
+  const key = `${p.take}/${p.name}`;
+  const range = req.headers['content-range'];
+  if (range) {
+    const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(range);
+    if (!match) return fail(res, 400, 'serve upload', 'usage', 'bad range', 'send bytes first-last/total');
+    const [first, last, total] = match.slice(1).map(Number);
+    if (last >= total || last - first + 1 !== size) return fail(res, 400, 'serve upload', 'usage', 'wrong size', 'check range');
+    if (first !== (partials.get(key) ?? 0)) return fail(res, 416, 'serve upload', 'usage', 'wrong offset', 'check upload status');
+    if (last + 1 < total) {
+      partials.set(key, last + 1);
+      return send(res, 202, env('serve upload', { take: p.take, file: p.name, offset: last + 1, size: total }));
+    }
+    size = total;
+  }
+  partials.delete(key);
   const file = { name: p.name, size, mtime: Date.now() / 1000, kind: kindOf(p.name) };
   if (created.has(p.take)) created.get(p.take).files.set(p.name, file); else overlay.set(p.take, [...(overlay.get(p.take) ?? []), file]);
-  send(res, 201, env('serve upload', { file: p.name, size }));
+  send(res, 201, env('serve upload', { take: p.take, file: p.name, size }));
 });
 route('POST', '/__mock/drop', async (req, res) => {
   const b = (await body(req)) ?? {}; if (!created.has(b.take)) return fail(res, 404, 'mock', 'usage', 'no such created take', 'create it first');
@@ -848,11 +872,67 @@ function takeOk(res, take, profile = 'talking-head') {
 }
 const prof = (url) => url.searchParams.get('profile') ?? 'talking-head';
 
+route('GET', '/api/doctor', (req, res) => {
+  const report = { caps: { tools: { ffmpeg: true, ffprobe: true } }, plan: { 'render/shorts encode': 'libx264' }, core_models: { missing: [] } };
+  send(res, 200, env('serve doctor', { ok: true, report, error: null, warnings: [] }));
+});
+
+const threads = new Map();
+route('GET', '/api/takes/{take}/thread', (req, res, { take }) => {
+  if (takeOk(res, take)) send(res, 200, env('thread show', { messages: threads.get(take) ?? [] }));
+});
+route('POST', '/api/takes/{take}/thread', async (req, res, { take }) => {
+  if (!takeOk(res, take)) return;
+  const input = await body(req);
+  if (typeof input?.text !== 'string' || !input.text.trim()) return fail(res, 400, 'thread say', 'usage', 'empty message', 'enter a note');
+  const messages = threads.get(take) ?? [];
+  const at = new Date().toISOString();
+  const message = { id: String(messages.length + 1), from: 'you', text: input.text.trim(), at, profile: input.profile };
+  const reply = { id: String(messages.length + 2), from: 'rushes', reply_to: message.id, text: 'Noted for review.', status: 'noted', at };
+  threads.set(take, [...messages, message, reply]);
+  send(res, 200, env('thread say', { message, reply, rerun_from: null, next: null, run: null }));
+});
+
+// The recorded fixture has one playable master. Both example versions preview that same media.
+const histories = new Map();
+function historyOf(take, profile) {
+  const key = runDir(take, profile);
+  if (!histories.has(key)) {
+    const file = mockOutput(take, profile, 'out/master.mp4') ?? path.join(key, 'out/master.mp4');
+    const outputs = [{ kind: 'main', label: 'Main cut', path: 'out/master.mp4', duration_s: 60, width: 1920, height: 1080, aspect: '16:9' }];
+    histories.set(key, exists(file) ? [1, 2].map((n) => ({
+      n, version: `versions/${n}`, at: new Date().toISOString(), run: `run-${n}`, stages: ['render'], decisions: [],
+      summary: n === 1 ? 'Rendered the main cut.' : 'Rendered a shorter cut.', outputs, size_bytes: fs.statSync(file).size, pinned: false,
+    })) : []);
+  }
+  return histories.get(key);
+}
+route('GET', '/api/takes/{take}/versions', (req, res, { take }, url) => {
+  if (takeOk(res, take, prof(url))) send(res, 200, env('version list', { versions: historyOf(take, prof(url)) }));
+});
+route('GET', '/api/takes/{take}/versions/compare', (req, res, { take }, url) => {
+  if (!takeOk(res, take, prof(url))) return;
+  const versions = historyOf(take, prof(url));
+  const [a, b] = ['a', 'b'].map((key) => versions.find((v) => v.n === Number(url.searchParams.get(key))));
+  if (!a || !b) return fail(res, 400, 'version compare', 'usage', 'unknown version', 'choose two versions');
+  send(res, 200, env('version compare', { a, b, edits_changed: a.version === b.version ? [] : ['cut'] }));
+});
+route('POST', '/api/takes/{take}/versions/{n}/revert', (req, res, { take, n }, url) => {
+  if (!takeOk(res, take, prof(url))) return;
+  const versions = historyOf(take, prof(url));
+  const target = versions.find((v) => v.n === Number(n));
+  if (!target) return fail(res, 400, 'version revert', 'usage', 'unknown version', 'choose a kept version');
+  const turn = { ...target, n: versions.length + 1, at: new Date().toISOString(), run: null, stages: [], reverted_to: target.n, summary: `Went back to version ${n}.` };
+  versions.push(turn);
+  send(res, 200, env('version revert', { turn, restored: target.version, edits_before: null, next: 'status' }));
+});
+
 route('GET', '/api/takes/{take}/status', (req, res, p, url) => {
   const profile = statusProfile(ROOT, runs, p.take, url);
   if (!takeOk(res, p.take, profile)) return;
   const f = path.join(runDir(p.take, profile), 'state.json');
-  return exists(f) ? send(res, 200, env('status', schedStatus(readJson(f)))) : fail(res, 404, 'status', 'usage', 'no run yet', `rushes run ${p.take}`);
+  const turns = CAPS.versions ? historyOf(p.take, profile) : [];
+  return exists(f) ? send(res, 200, env('status', { ...schedStatus(readJson(f)), turns, versions: turns })) : fail(res, 404, 'status', 'usage', 'no run yet', `rushes run ${p.take}`);
 });
 // The same reviewed keys as serve (rushes.setkeys.SAFE_SET_KEYS; tests/test_ui_mock_keys.py keeps them equal).
 const MOCK_SAFE_SET = new Set([...readJson(path.join(HERE, 'safe-set-keys.json')), ...(CAPS.cam_corner ? ['camoverlay.corner'] : [])]);
@@ -962,8 +1042,19 @@ function feedbackErrors(b, pack = null) {
     } else if (given.length) errs.push(`decision ${i}: ${given.join(',')} only go with change`);
   }
   for (const [i, n] of (b.notes ?? []).entries()) {
-    for (const k of Object.keys(n)) if (!['t', 'text'].includes(k)) errs.push(`note ${i}: unknown key ${k}`);
+    for (const k of Object.keys(n)) if (!['t', 'text', 'scope', 'mark'].includes(k)) errs.push(`note ${i}: unknown key ${k}`);
     if (typeof n.t !== 'number' || n.t < 0 || typeof n.text !== 'string') errs.push(`note ${i}: needs t and text`);
+    if (n.scope !== undefined && !['video', 'always'].includes(n.scope)) errs.push(`note ${i}: scope video or always`);
+    // like the schema (feedback.json notes.mark, #601): a shape in fractions of the picture, what it points at
+    if (n.mark !== undefined) {
+      const m = n.mark;
+      const frac = (v) => typeof v === 'number' && v >= 0 && v <= 1;
+      if (!m || typeof m !== 'object' || !['circle', 'box', 'arrow'].includes(m.shape) || !['x0', 'y0', 'x1', 'y1'].every((k) => frac(m[k]))) errs.push(`note ${i}: mark needs a shape and x0, y0, x1, y1 in 0..1`);
+      else {
+        for (const k of Object.keys(m)) if (!['shape', 'x0', 'y0', 'x1', 'y1', 'src', 'version', 'decisions'].includes(k)) errs.push(`note ${i}: mark: unknown key ${k}`);
+        if (m.decisions !== undefined && (!Array.isArray(m.decisions) || m.decisions.length > 16 || !m.decisions.every((d) => typeof d === 'string'))) errs.push(`note ${i}: mark decisions: at most 16 ids`);
+      }
+    }
   }
   if (b.text !== undefined && typeof b.text !== 'string') errs.push('text must be a string');
   return errs;
@@ -1119,6 +1210,15 @@ route('GET', '/media/{take}/{profile}/live/{file}', (req, res, p) => {
   const k = stream(p.take, p.profile).liveCount[stage] ?? files.length - 1;
   sendFile(req, res, path.join(dir, files[Math.max(0, k) % files.length]), { 'Cache-Control': 'no-store' });
 });
+// Like serve (#455): which stages Before / after can show. The mock's skin stands for a finished run whose passed
+// master removed work/mezz (below), so it is off with the reason and the run that keeps the pictures.
+route('GET', '/api/takes/{take}/compare', (req, res, p, url) => {
+  if (!takeOk(res, p.take, prof(url))) return;
+  const why = 'the stage pictures (work/mezz) are removed once the master passes QA';
+  const fix = `rushes run ${p.take} --profile ${prof(url)} --force --only skin bokeh --set render.keep_mezzanine=true`;
+  const run = { only: ['skin', 'bokeh'], force: true, set: ['render.keep_mezzanine=true'] };
+  send(res, 200, env('serve compare', { stages: [{ stage: 'skin', ok: false, why, fix, run }, { stage: 'bokeh', ok: true }, { stage: 'render', ok: true }] }));
+});
 route('GET', '/media/{take}/{profile}/beforeafter/{stage}', (req, res, p, url) => {
   if (!takeOk(res, p.take, p.profile)) return;
   if (url.searchParams.get('at') === null) return fail(res, 400, 'serve media', 'usage', 'at is required', 'add ?at=<seconds>');
@@ -1127,7 +1227,7 @@ route('GET', '/media/{take}/{profile}/beforeafter/{stage}', (req, res, p, url) =
   const f = path.join(dir, `${p.stage}-${viewName}.png`);
   if (p.stage === 'skin')
     // The mock's skin pictures stand for a real run whose passed master removed work/mezz: answer as the server does.
-    return fail(res, 404, 'serve media', 'usage', 'no skin picture for piece 3: the stage pictures (work/mezz) are removed once the master passes QA', 'rushes run <take> --profile talking-head --force --only skin --set render.keep_mezzanine=true');
+    return fail(res, 404, 'serve media', 'usage', 'no skin picture for piece 3: the stage pictures (work/mezz) are removed once the master passes QA', 'rushes run <take> --profile talking-head --force --only skin bokeh --set render.keep_mezzanine=true');
   if (!exists(f)) return fail(res, 404, 'serve media', 'usage', `no picture for ${p.stage}`, 'stages with a picture: skin, bokeh, render');
   sendFile(req, res, f);
 });
@@ -1135,6 +1235,8 @@ route('GET', '/media/{take}/{profile}/beforeafter/{stage}', (req, res, p, url) =
 function preview(req, res, take, profile, rel) {
   if (!takeOk(res, take, profile)) return;
   const rd = runDir(take, profile);
+  const version = /^(versions\/\d+)\/out\/master\.mp4$/.exec(rel);
+  if (version && historyOf(take, profile).some((v) => v.version === version[1])) rel = 'out/master.mp4';
   if (!/^(out|work)\//.test(rel)) return fail(res, 404, 'serve media', 'usage', 'not found', 'a path under out/ or work/');
   // Like serve: previews are images and videos only (MEDIA_EXT); text outputs need the file endpoint (GUI2 ask A4).
   if (!/\.(mp4|mov|mkv|m4v|webm|jpe?g|png|webp|gif|wav|m4a|mp3)$/i.test(rel)) return fail(res, 404, 'serve media', 'usage', `preview ${JSON.stringify(rel)}`, 'previews are images and videos under out/ or work/');

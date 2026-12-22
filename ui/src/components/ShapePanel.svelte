@@ -4,6 +4,7 @@
   import { fmtTime } from '../lib/runModel';
   import { addNote, removeNote } from '../lib/reviewModel';
   import Icon from './Icon.svelte';
+  import type { NoteMark } from '../lib/types';
   import { applies } from '../lib/changes';
   import { proposeDirection } from '../lib/direct';
 
@@ -18,7 +19,19 @@
     mode = $bindable('note'),
     ondraft,
     onseek,
-  }: { s: Session; selected?: string | null; at?: number; mode?: 'note' | 'direct'; ondraft?: () => void; onseek?: (t: number) => void } = $props();
+    marking = $bindable(false),
+    takeMark,
+  }: {
+    s: Session;
+    selected?: string | null;
+    at?: number;
+    mode?: 'note' | 'direct';
+    ondraft?: () => void;
+    onseek?: (t: number) => void;
+    /** #601: the note is drawn on the paused frame; `takeMark` gives what was drawn (or the decision picked). */
+    marking?: boolean;
+    takeMark?: () => NoteMark | null;
+  } = $props();
 
   let text = $state('');
   let field = $state<HTMLInputElement | null>(null);
@@ -37,7 +50,9 @@
     const clean = text.trim();
     if (!clean || asking) return;
     if (mode === 'note') {
-      s.edit((fb, changes) => ({ fb: addNote(fb, at, clean), changes }));
+      const mark = marking ? (takeMark?.() ?? null) : null;
+      s.edit((fb, changes) => ({ fb: addNote(fb, at, clean, mark), changes }));
+      marking = false;
       text = '';
       field?.blur();
       return;
@@ -96,6 +111,9 @@
       onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); field?.blur(); } }}
     />
     <span class="kbd" aria-hidden="true">{mode === 'note' ? 'N' : 'D'}</span>
+    {#if mode === 'note' && takeMark}
+      <button type="button" class="btn sm ghost" aria-pressed={marking} data-command="review.mark" title="Point the note at a spot: draw a circle, box or arrow on the paused frame; with nothing drawn it points at the decision picked in the list" onclick={() => (marking = !marking)}><Icon name="pencil" size={12} />Mark</button>
+    {/if}
     <button class="btn sm" disabled={!text.trim() || asking}>{#if mode === 'direct'}<Icon name="send" size={12} />Propose{:else}Add{/if}</button>
     <button type="button" class="btn sm ghost" aria-expanded={lookOpen} aria-controls="look-drawer" onclick={() => (lookOpen = !lookOpen)}>Look<Icon name={lookOpen ? 'up' : 'down'} size={12} /></button>
   </form>

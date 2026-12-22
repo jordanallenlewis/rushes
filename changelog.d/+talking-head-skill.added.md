@@ -1,0 +1,1 @@
+A new agent skill, `skills/talking-head/`, walks an agent through one talking-head take: check the machine, run, read the QA verdict, fix with `edits.json` or a profile key, ask the person to approve, and upload privately.

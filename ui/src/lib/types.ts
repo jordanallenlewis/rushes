@@ -269,6 +269,8 @@ export interface Status {
 }
 /** A kept version (<run>/versions/<n>): its out/ files and the take's edits.json of that turn. */
 export interface Version {
+  size_bytes?: number | null;
+  pinned?: boolean;
   n: number;
   version: string;
   at: string;
@@ -653,9 +655,25 @@ export interface FeedbackApplied {
   for_agent?: { unmapped?: { id: string; reason: string }[] };
   warnings: string[];
 }
+export type NoteShape = 'circle' | 'box' | 'arrow';
+/** #601: where a note points on the frame. Fractions of the picture (top left 0, 0); circle and box: the corners of
+ * the bounding box; arrow: from (x0, y0) to its head at (x1, y1). `src`: take seconds of the frame; `version`: the
+ * picture it was drawn on; `decisions`: on screen there, the one it points at first. */
+export interface NoteMark {
+  shape: NoteShape;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  src?: number;
+  version?: string;
+  decisions?: string[];
+}
 export interface FeedbackNote {
   t: number;
   text: string;
+  scope?: 'video' | 'always';
+  mark?: NoteMark;
 }
 export interface Feedback {
   schema?: 'rushes.feedback/1';
@@ -719,6 +737,15 @@ export interface FrameIndexEntry {
 export interface FrameIndex {
   stage: string;
   frames: FrameIndexEntry[];
+}
+/** #455: GET /api/takes/{take}/compare?profile=: which stages Before / after can show now. One without pictures has
+ * the reason and the fix; `run`, when a re-run brings them back, is the POST run body that also keeps them. */
+export interface CompareStage {
+  stage: string;
+  ok: boolean;
+  why?: string;
+  fix?: string;
+  run?: RunRequest;
 }
 
 // ---- the style panel (#397): the CLI's own answers (rushes style-match, profile explain | notes | learn | history)

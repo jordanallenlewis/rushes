@@ -272,6 +272,41 @@ def cmd_draft(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_voiceover(args: argparse.Namespace) -> int:
+    from .voiceover import build  # noqa: PLC0415
+
+    recording, script = Path(args.recording).resolve(), Path(args.script).resolve()
+    for f, what in ((recording, "recording"), (script, "script")):
+        if not f.is_file():
+            raise RushesError("usage", f"{what} not found: {f}", fix=f"pass the {what} file")
+    out = Path(args.out).resolve()
+    if out == recording.parent:
+        raise RushesError(
+            "usage", "--out must be a new folder, not the recording's", fix="pass an empty folder for the narrated take"
+        )
+    prof = _load(args)
+    try:
+        doc = build(recording, script.read_text(), out, ctx=prof, voice_description=args.voice or "", gap_s=args.gap)
+    except ValueError as e:
+        raise RushesError("bad_input", str(e), fix="fix the script: one '<m:ss> text' line per section, cues in order") from None
+    except RuntimeError as e:
+        raise RushesError(
+            "engine_unavailable",
+            str(e),
+            fix='configure a voice provider: [generate] enabled = true and a [generate.providers."cli:<name>"] '
+            'table with capability = "voice" (docs/generate.md), listed in generate.preference',
+        ) from None
+    holds = sum(h["hold_s"] for h in doc["holds"])
+    data = {"take": str(out), "duration_s": doc["duration_s"], "lines": len(doc["lines"]), "holds": doc["holds"]}
+    _out(
+        args,
+        data,
+        f"VOICEOVER: {out} ({len(doc['lines'])} lines, {doc['duration_s']:.1f} s, {len(doc['holds'])} picture holds "
+        f"{holds:.1f} s); edit it with: rushes run {out}",
+    )
+    return 0
+
+
 def cmd_style(args: argparse.Namespace) -> int:
     from .style import import_kit  # noqa: PLC0415
     from .util import log  # noqa: PLC0415
@@ -284,6 +319,27 @@ def cmd_style(args: argparse.Namespace) -> int:
     for b in data["backups"]:
         log(f"style import: kept the replaced file as {b}")
     _out(args, data, f"PROFILE: {data['profile']} (brand: {data['brand']}); see it with: rushes profile explain {name}")
+    return 0
+
+
+def cmd_style_sting(args: argparse.Namespace) -> int:
+    from .sting import render  # noqa: PLC0415
+
+    if not 0.5 <= args.seconds <= 10:
+        raise RushesError("usage", f"--seconds {args.seconds} is out of range", fix="a sting lasts 0.5 to 10 seconds")
+    prof = _load(args)
+    fps = float(prof.get("render.fps", 0) or 0) or 30.0
+    out = Path(args.out or f"{args.kind}-sting.mp4").expanduser().resolve()
+    data = render(
+        prof.section("brand_values"),
+        out,
+        width=int(prof.get("render.width")),
+        height=int(prof.get("render.height")),
+        fps=fps,
+        seconds=args.seconds,
+    )
+    data["key"] = f"render.{args.kind}"
+    _out(args, data, f"STING: {out} ({data['frames']} frames); use it with: --set {data['key']}={out}")
     return 0
 
 
@@ -1199,6 +1255,29 @@ def cmd_tools(args: argparse.Namespace) -> int:
     return 0 if st["ok"] or args.action == "status" else EXIT["missing_tool"]
 
 
+def cmd_skills(args: argparse.Namespace) -> int:
+    from . import skills_install as si  # noqa: PLC0415
+
+    if args.action == "list":
+        skills = si.discover()
+        rows = [s.as_dict() for s in skills]
+        text = [f"{s.name:<24} {s.description}" for s in skills if not s.vendored_from]
+        text += ["", "vendored (installed only when named; LICENSE copied with them):"]
+        text += [f"{s.name:<24} [{s.vendored_from}] {s.description}" for s in skills if s.vendored_from]
+        _out(args, {"skills": rows, "agents": si.AGENT_DIRS}, "\n".join(text))
+        return 0
+    d = si.install(args.names, agent=args.agent, dest=args.dest, force=args.force, dry_run=args.dry_run)
+    verb = "would install" if d["dry_run"] else "installed"
+    lines = [
+        f"{verb} {r['name']} -> {r['to']}"
+        + (" (replaced)" if r["replaced"] else "")
+        + (f" with {', '.join(r['licence'])}" if r["licence"] else "")
+        for r in d["installed"]
+    ]
+    _out(args, d, "\n".join(lines))
+    return 0
+
+
 def cmd_models(args: argparse.Namespace) -> int:
     from . import models  # noqa: PLC0415
 
@@ -1544,6 +1623,24 @@ def cmd_review(args: argparse.Namespace) -> int:
     ix = review.build(_outdir(take, prof.name, args.out), set(prof.get("qa.warn_only") or []), args.frames)
     verdict = {True: "pass", False: "FAIL", None: "not run"}[ix["pass"]]
     _out(args, ix, f"review pack: {ix['dir']} ({len(ix['cuts'])} cut strips, qa {verdict})")
+    return 0
+
+
+def cmd_log(args: argparse.Namespace) -> int:
+    from . import footage_log  # noqa: PLC0415
+
+    folder = Path(args.folder).resolve()
+    if not folder.is_dir():
+        raise RushesError("usage", f"folder not found: {folder}", fix="pass the folder that holds the rushes")
+    if args.find:
+        hits = footage_log.find(footage_log.load(folder), args.find, limit=args.limit)
+        text = "\n".join(f"{h['file']} {h['t0']:.2f}-{h['t1']:.2f} s: {h['text']} ({h['score']:g})" for h in hits)
+        _out(args, {"phrase": args.find, "hits": hits}, text or f"not found: {args.find}")
+        return 0
+    doc = footage_log.build(folder, _load(args))
+    page = folder / footage_log.LOG_DIR / "log.md"
+    clips = [{k: v for k, v in e.items() if k not in ("words", "unheard")} for e in doc["clips"]]
+    _out(args, {"page": str(page), "index": str(page.with_suffix(".json")), "clips": clips}, f"log: {len(clips)} clips, {page}")
     return 0
 
 
@@ -1920,7 +2017,13 @@ def cmd_version(args: argparse.Namespace) -> int:
     run = _outdir(take, prof.name, args.out)
     if args.action == "list":
         rows = history.versions(run)
-        lines = [f"{v['n']:>3} {v['at']} {v['summary']}" for v in rows] or ["no versions yet: a run that renders keeps one"]
+        lines = []
+        for v in rows:
+            size = f"{v['size_bytes']:,} bytes" if v["size_bytes"] is not None else "size unknown"
+            pin = " pinned" if v["pinned"] else ""
+            lines.append(f"{v['n']:>3} {v['at']} {size}{pin} {v['summary']}")
+        if not lines:
+            lines.append("no versions yet: a run that renders keeps one")
         _out(args, {"versions": rows}, "\n".join(lines))
         return 0
     nums = args.n or []
@@ -2029,6 +2132,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="ignore the cache")
     p.set_defaults(fn=cmd_draft)
 
+    p = sub.add_parser(
+        "voiceover", help="speak a written script, place it at its cue times over a recording and write a narrated take"
+    )
+    p.add_argument("recording", help="the screen recording")
+    p.add_argument("--script", required=True, help="one '<m:ss> text' line per section (docs/how-to/voiceover.md)")
+    p.add_argument("--out", required=True, help="the narrated take folder to write")
+    p.add_argument("--voice", help="a description of the synthetic voice (no voice sample is ever used)")
+    p.add_argument("--gap", type=float, default=0.3, help="seconds between lines and before the next section (default 0.3)")
+    common(p)
+    p.set_defaults(fn=cmd_voiceover)
+
     p = sub.add_parser("eval", help="run a corpus of takes and report each clip's quality criteria (today: the QA gates)")
     p.add_argument("corpus", help="a rushes.corpus/1 TOML file (examples/corpus/public.toml)")
     common(p, profile=False)
@@ -2055,6 +2169,14 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--classes", default="auto", help="audiotag engine for sound classes: auto (default), an engine id, or off")
     q.add_argument("--json", action="store_true")
     q.set_defaults(fn=cmd_style_audio)
+    q = style_commands.add_parser(
+        "sting", help="render a short branded intro or outro from the profile's brand file, to use as render.intro/outro"
+    )
+    common(q)
+    q.add_argument("--kind", choices=["intro", "outro"], default="intro", help="which bumper it is for (default intro)")
+    q.add_argument("--seconds", type=float, default=2.5, help="length in seconds (default 2.5)")
+    q.add_argument("--out", help="the .mp4 to write (default ./<kind>-sting.mp4)")
+    q.set_defaults(fn=cmd_style_sting)
 
     p = sub.add_parser("select", help="the earned-value selector: compare writes a blinded A/B pair of cut proxies")
     select_commands = p.add_subparsers(dest="action", required=True)
@@ -2198,6 +2320,29 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_tools)
 
+    p = sub.add_parser(
+        "skills",
+        help="the bundled agent skills: list them, or install (copy) them into an agent's skills folder; vendored skills "
+        "only when named, with their LICENSE; never overwrites without --force",
+    )
+    skill_commands = p.add_subparsers(dest="action", required=True)
+    q = skill_commands.add_parser("list", help="first-party skills (name and description), then the vendored ones")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(fn=cmd_skills)
+    q = skill_commands.add_parser("install", help="copy skill folders (default: every first-party skill)")
+    q.add_argument("names", nargs="*", metavar="NAME", help="a skill, or a vendored set (all its skills)")
+    q.add_argument(
+        "--agent",
+        choices=["claude", "codex", "cursor", "gemini"],
+        default="claude",
+        help="default folder: ~/.claude/skills, ~/.codex/skills, ~/.cursor/skills or ~/.gemini/skills",
+    )
+    q.add_argument("--dest", help="install into this folder instead of the agent's")
+    q.add_argument("--force", action="store_true", help="replace a skill folder that is already there")
+    q.add_argument("--dry-run", action="store_true", help="print what would be copied; copy nothing")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(fn=cmd_skills)
+
     p = sub.add_parser("publish", help="upload the passed master (private by default; privacy read back)")
     p.add_argument("take")
     common(p)
@@ -2293,8 +2438,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "version",
-        help="every rendered version of a take's project, kept in <run>/versions/<n> (out/ and edits.json): list, "
-        "compare two, or revert to one (its edits and outputs come back as a new version; none is ever deleted)",
+        help="kept copies of out/ and edits.json in <run>/versions/<n>: list, compare two, or revert to one. "
+        "RUSHES_VERSION_LIMIT defaults to 10 copies (0 keeps all). Add .pinned inside a copy to keep it.",
     )
     p.add_argument("action", choices=["list", "compare", "revert"])
     p.add_argument("take")
@@ -2363,6 +2508,17 @@ def build_parser() -> argparse.ArgumentParser:
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
     p.set_defaults(fn=cmd_qa)
+
+    p = sub.add_parser(
+        "log",
+        help="footage log of a folder of rushes (_rushes/log/log.md: per clip length, speech, pauses, repeated attempts, "
+        "shake, tilt, probable mishearings, first and last line); --find searches its words",
+    )
+    p.add_argument("folder")
+    common(p)
+    p.add_argument("--find", metavar="PHRASE", help="where a spoken phrase is: clip and time range, from the last log")
+    p.add_argument("--limit", type=int, default=10, help="--find: at most this many hits (default 10)")
+    p.set_defaults(fn=cmd_log)
 
     p = sub.add_parser("mcp", help="serve the Rushes tools to an agent over MCP on stdio (spike; needs rushes[agent])")
     p.add_argument("--list", action="store_true", help="print the tool table instead of serving")

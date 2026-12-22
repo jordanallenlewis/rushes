@@ -83,7 +83,7 @@ and `contract`. The HTTP status follows the error kind:
 | `POST /api/takes {name, exist_ok?}` | make a new take folder under the root (201; 409 when it exists, unless `exist_ok`) |
 | `GET /api/takes/{take}/files` | the take's video and audio files (also for an empty folder) and a count of the rest |
 | `PUT /api/takes/{take}/upload/{name}` | upload one video or audio file (raw body with `Content-Length`); never overwrites |
-| `PUT /api/takes/{take}/upload/{name}` with `Content-Range: bytes S-E/T`, `GET` of the same URL | a large upload in chunks that resumes: each chunk is appended to a kept hidden `.<name>.resume` (202 until the last chunk publishes the file, 201); a chunk out of place is 416; `GET` answers `{offset, done}`, where to go on from after a dropped connection, a reload or a restart |
+| `PUT /api/takes/{take}/upload/{name}` with `Content-Range: bytes S-E/T`, `GET` of the same URL | a large upload in chunks that resumes: each chunk is appended to a kept hidden `.<name>.resume` (202 until the last chunk publishes the file, 201); a chunk out of place is 416; `GET` answers `{offset, done}`, where to go on from after a dropped connection, a reload or a restart. Partials expire after seven days without writes. Studio checks at startup, hourly and when uploads start or resume |
 | `GET /api/doctor` | `rushes doctor` for the first run: `{ok, report, error, warnings}`, whole even when doctor fails (no ffmpeg) |
 | `POST /api/takes/example {}` | copy the bundled CC0 sample take to `<root>/sample-take` (501 when the install has none) |
 | `GET /api/takes/{take}/status?profile=` | `rushes status`; without `profile`, the take's running run, newest run folder, then `talking-head` |
@@ -97,9 +97,10 @@ and `contract`. The HTTP status follows the error kind:
 | `GET, POST /api/takes/{take}/feedback`, `POST .../feedback/apply {force?, dry_run?}` | `rushes feedback show`, `rushes feedback save` (checked, then written to `<take>/feedback.json`), `rushes feedback apply` (starts no run; `rerun_from` names the stage to re-run from) |
 | `POST /api/takes/{take}/feedback/parse {text, at?, id?, propose?}` | `rushes feedback parse` (a typed direction as proposed changes in plain words; writes no feedback or edits, only the review pack it reads, as `GET review-pack` does; a body over 64 KB is 413, a `text` over 2000 characters or an `at` that is not a finite number of seconds is a usage error) |
 | `GET, POST /api/takes/{take}/thread {text, at?, id?, propose?, signoff?, no_signoff?, run?}` | `rushes thread show`, `rushes thread say` (the message applied as feedback and recorded with the answer in `<take>/thread.json`; when it changed the edit, the run starts with the body's own `signoff` / `no_signoff`, never one serve picks; `run: false` starts none) |
-| `GET /api/takes/{take}/versions`, `GET .../versions/compare?a=&b=`, `POST .../versions/{n}/revert` | `rushes version list`, `rushes version compare`, `rushes version revert` (every rendered version is kept in `<run>/versions/<n>`; a revert restores that version's `edits.json` and outputs as a new version, deletes none and starts no run; the kept media are served under `/media/.../preview/versions/<n>/out/`) |
+| `GET /api/takes/{take}/versions`, `GET .../versions/compare?a=&b=`, `POST .../versions/{n}/revert` | `rushes version list`, `rushes version compare`, `rushes version revert` (versions list `size_bytes` and `pinned`; a revert restores the saved edits and outputs as a new turn without starting a run; the kept media are served under `/media/.../preview/versions/<n>/out/`) |
 | `GET /api/takes/{take}/outputs?profile=` | the files directly under `out/`: path, size, mtime, kind |
 | `GET /api/takes/{take}/frames?stage=` | the stage's kept live frames (`work/live/<stage>/<k>.jpg`, the `kept` of its `frame` events) |
+| `GET /api/takes/{take}/compare?profile=` | which stages Before / after can show (`stages`: `stage`, `ok`, and for one without pictures `why`, `fix` and, when a re-run brings them back, `run`: the `POST run` body that makes them again and keeps them with `render.keep_mezzanine=true`) |
 | `GET /api/takes/{take}/qa` | `out/qa.json` |
 | `GET /api/takes/{take}/data/{words,edl,peaks}` | `work/words_out.json`, `work/edl.json`, audio peaks of the master, else the draft, else the take's own audio (`from`: master, draft or source; 404 "no audio track") |
 | `POST /api/takes/{take}/open {profile, what}` | open the out, run or take folder in the file manager on the serve host |
@@ -111,6 +112,12 @@ and `contract`. The HTTP status follows the error kind:
 | `GET /media/{take}/{profile}/live/{stage}/{k}.jpg` | a kept live frame, for scrubbing a running stage |
 | `GET /media/{take}/{profile}/file/{name}` | a file directly under `out/`; text as `text/plain`, JSON as `application/json`, `?download=1` to save it |
 | `GET /media/{take}/{profile}/beforeafter/{stage}?at=&view=&h=` | PNG: the source frame against the stage's picture at output time `at` |
+
+After a render or revert, Rushes keeps up to ten distinct output copies per project under `<run>/versions/<n>`.
+Set `RUSHES_VERSION_LIMIT` in the environment of Rushes to change the count. Use `0` to keep all copies.
+Create an empty `.pinned` file inside a version folder to keep it and remove that file to unpin it.
+Rushes removes the oldest eligible copies first. The current and pinned copies stay even if they exceed the limit.
+A revert reuses its target's copy, so both entries share the pin and the bytes on disk.
 
 A run started over the API is `rushes run` itself, in its own process group. Its output goes to the run folder as
 always, and its envelope is in `GET /api/runs/{id}` when it ends. A cancelled run still writes its `error`

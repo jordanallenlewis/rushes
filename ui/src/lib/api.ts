@@ -17,6 +17,7 @@ import type {
   Take,
   WordsOut,
   FrameIndex,
+  CompareStage,
   FeedbackApplied,
   DirectionAnswer,
   NewTake,
@@ -230,7 +231,7 @@ export class Client {
   compareVersions(take: string, profile: string, a: number, b: number): Promise<VersionCompare> {
     return this.get<VersionCompare>(`api/takes/${enc(take)}/versions/compare`, { profile, a, b });
   }
-  /** `rushes version revert`: that version's edits and outputs come back as a new version; none is deleted. */
+  /** `rushes version revert`: that version's edits and outputs come back as a new version subject to retention. */
   revertVersion(take: string, profile: string, n: number): Promise<VersionReverted> {
     return this.post<VersionReverted>(`api/takes/${enc(take)}/versions/${n}/revert`, { profile }, { profile });
   }
@@ -318,6 +319,10 @@ export class Client {
   /** Capability `frame_history`: kept live frame k of a stage. */
   keptFrame(take: string, profile: string, stage: string, k: number): string {
     return this.media(take, profile, `live/${enc(stage)}/${k}.jpg`);
+  }
+  /** #455: which stages Before / after can show, and the run that brings back the ones it cannot. */
+  compareStages(take: string, profile: string): Promise<{ stages: CompareStage[] }> {
+    return this.get<{ stages: CompareStage[] }>(`api/takes/${enc(take)}/compare`, { profile });
   }
   beforeAfter(take: string, profile: string, stage: string, at: number, view: 'side' | 'before' | 'after' = 'side', h = 720): string {
     return this.media(take, profile, `beforeafter/${enc(stage)}`, { at: at.toFixed(3), view, h });

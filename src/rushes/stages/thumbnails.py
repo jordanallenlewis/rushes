@@ -815,6 +815,7 @@ def _band_thumbnails(
     canvas: tuple[int, int],
     work: Path,
     count: int,
+    fixed_text: str = "",
     style: str = "band",
 ) -> tuple[list[dict], float]:
     """The headline-band style (`rushes.thumbs.band`): one real frame per candidate, one band, one line; or, with
@@ -900,7 +901,7 @@ def _band_thumbnails(
             frame_repeated=any(frame is item for frame in frames[: index - 1]),
         )
         creative = write_creative(cfg, request)
-        series = str(band.get("series_text") or "")
+        series = fixed_text or str(band.get("series_text") or "")
         if series or (creative.brief and creative.source != "fallback"):
             lines = list((creative.brief or {}).get("lines") or [])
             line_words, accent = headline_words(lines, series, title)
@@ -1007,6 +1008,7 @@ def _staged_thumbnails(
     work: Path,
     count: int,
     attempts: list[dict],
+    fixed_text: str = "",
 ) -> tuple[list[dict] | None, str]:
     """The default when this machine can run it: concept, generated scene, the real presenter placed in it, a few
     words, checks, then rank. ``(None, why)`` when it cannot, so the stage keeps the frame-and-plate recipe."""
@@ -1026,6 +1028,8 @@ def _staged_thumbnails(
         index = len(cards)
         if index >= count:
             break
+        if fixed_text:
+            concept = {**concept, "words": fixed_text}
         if not _cleared(ctx, concept["words"]):
             concept = {**concept, "words": ""}
         panels = ("before", "scene") if concept["layout"] == "before_after" else ("scene",)
@@ -1281,7 +1285,7 @@ def _judged(cards: list[dict], cfg: dict, timings: dict[str, float]) -> dict:
 
 @stage(
     "thumbnails",
-    version=13,
+    version=14,
     reads=[
         "thumbnails",
         "scan.secrets",
@@ -1421,7 +1425,9 @@ def thumbnails(ctx: Ctx) -> None:
             minimum=int(settings.get("min_phash_distance", 10)),
         )
     )
-    manual = (ctx.edits().get("thumbnail") or {}).get("frame") if (ctx.take / "edits.json").exists() else None
+    edit = ctx.edits().get("thumbnail") or {}
+    manual = edit.get("frame")
+    fixed_text = (edit.get("text") or "").strip()
     if manual is not None and frames_wanted > 0 and not any(start <= float(manual) <= end for start, end in redacted):
         rows.insert(0, {"t": float(manual) + offset, "manual": True, "limits": limits})
     # A supplied still that passed is a flattering face, so auto keeps the face-led design.
@@ -1444,6 +1450,7 @@ def thumbnails(ctx: Ctx) -> None:
             work=work,
             count=count,
             style=style,
+            fixed_text=fixed_text,
         )
         timings = {
             "pick": band_started - pick_started + (time.monotonic() - band_started - render_seconds),
@@ -1570,6 +1577,7 @@ def thumbnails(ctx: Ctx) -> None:
         work=work,
         count=count,
         attempts=attempts,
+        fixed_text=fixed_text,
     )
     staged_record = {"used": bool(staged_cards), "reason": staged_why}
     log(f"INFO: thumbnails: {staged_why}")
@@ -1620,7 +1628,9 @@ def thumbnails(ctx: Ctx) -> None:
             creative_brief = plain_creative(replace(request, title=" ".join(words)))
         else:
             creative_brief = dict(creative.brief)
-        if staged_cards:
+        if fixed_text:
+            creative_brief["lines"] = [{"text": fixed_text, "emphasis": True, "color": "white"}]
+        elif staged_cards:
             used = [word_key(text) for text in prior_headlines]
             if word_key(" ".join(line["text"] for line in creative_brief["lines"])) in used:
                 # another complete phrase from the transcript, never a raw three-word chunk (#115)
@@ -1690,8 +1700,8 @@ def thumbnails(ctx: Ctx) -> None:
         except (ValueError, OSError) as error:
             fallback_used = True
             asset_notes.append(f"creative assembly fell back: {error}")
-            headline = title
-            assembled = plain_brief(title, inputs)
+            headline = headline if fixed_text else title
+            assembled = plain_brief(headline, inputs)
         rendered = render_brief(assembled.brief, base_dir=candidate_work, strict=False)
         brief_file = work / f"brief_{index}.json"
         brief_file.write_text(json.dumps(assembled.brief, indent=2, sort_keys=True) + "\n")

@@ -192,7 +192,9 @@ SPEC: dict[str, dict[str, tuple]] = {
             "server, e.g. http://127.0.0.1:8000; or base_url_env), templates (capability -> WanGP template name; unset = the tested defaults), fps "
             "(clip frame rate) and voice (a voice description for voice lines). local:lumen takes style, seed, render_height and "
             "path (a checkout of your own); local:earshot takes axes (bright, hard, ring, size, space, width, energy, motion, each "
-            "-1 to 1), character and theme.",
+            '-1 to 1), character and theme. A cli:<name> table with capability = "voice" is a text-to-speech program: '
+            "command (an argument list with {text}, {output} and optional {voice} and {workdir}; no shell), env (extra "
+            "environment variable names it may see) and timeout_s; it is tried when listed in generate.preference.",
             {
                 "additionalProperties": {
                     "type": D,
@@ -222,6 +224,9 @@ SPEC: dict[str, dict[str, tuple]] = {
                         },
                         "character": {"type": S},
                         "theme": {"type": S},
+                        "capability": {"enum": ["voice"]},
+                        "command": {"type": L, "items": {"type": S}, "minItems": 1},
+                        "env": {"type": L, "items": {"type": S}},
                     },
                 }
             },
@@ -245,8 +250,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "clips": (
             S,
-            "Glob for several recordings to join, in name order, into the main one (all with the same size, rate and "
-            "codecs; not with ingest.cam or ingest.audio); empty = one recording.",
+            "Glob for several recordings to join, in name order, into the main one (clips that differ in size, rate or "
+            "sound are conformed to the first; not with ingest.cam or ingest.audio); empty = one recording.",
             {},
         ),
         "cam": (S, "Glob for a separate camera file (picture-in-picture layouts); empty = none.", {}),
@@ -712,6 +717,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "vowels, whose fundamental lives in that band too, are not touched.",
             {},
         ),
+        "breaths_db": (
+            F,
+            "voice chain: lower loud breaths, mouth clicks and mic bumps in the word gaps (10 dB or more over the room "
+            "tone, at least 40 ms from a word) to 3 dB over the room tone, by at most this many dB, with 10 ms fades; "
+            "never cut, words untouched. Needs word timings. 0 = off; 6-12 = on (spoken formats use 9).",
+            {"anyOf": [{"const": 0}, {"minimum": 6, "maximum": 12}]},
+        ),
         "expander": (
             B,
             "voice chain: downward expander (2:1, at most -8 dB) below 12 dB over the measured room tone; quieter "
@@ -810,7 +822,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "music_mood": (
             S,
-            "The mood the bed is chosen for; auto = an upbeat intro, a calm body and a warm outro.",
+            "The mood the bed is chosen for; auto = an upbeat intro, a calm main section and a warm outro.",
             {"enum": ["auto", "calm", "warm", "upbeat", "focus"]},
         ),
         "music_sections": (
@@ -862,6 +874,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Level of the ambience bed in gaps (dBFS RMS per channel; base defaults to -58, just below the -55 "
             "pause-floor ceiling).",
             {"minimum": -60, "maximum": -40},
+        ),
+        "peak_dip_db": (
+            F,
+            "Dip the music bed (audio.music or the soundscape's) this many dB over the 1.5 s before the top-salience "
+            "moment (the kept sentence with the highest work/salience.json score, at least 0.5), back over 0.5 s once "
+            "it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music profiles use 8).",
+            {"anyOf": [{"const": 0}, {"minimum": 3, "maximum": 15}]},
         ),
         "sfx": (
             S,
@@ -1282,7 +1301,9 @@ SPEC: dict[str, dict[str, tuple]] = {
             "(B-roll only); transition_s: this insert's crossfade (data: 0.2 s eased; -1 = default); generate: a prompt "
             "for a clip made by the generation provider (generate.enabled) when file matches nothing (or is unset), "
             "generate_s long (default 5 s): kind footage, always screen+cam, labelled generated in broll.json, left "
-            "out when no provider can make it. focus: [x, y, w, h] in clip pixels, the part of a screen recording "
+            "out when no provider can make it; generate_as: clip (default) or still (an image from an image provider "
+            "that draws the prompt, held generate_s, for a spoken idea that has no footage; the deterministic plate "
+            "never stands in). focus: [x, y, w, h] in clip pixels, the part of a screen recording "
             "that matters; the picture pushes in on it (broll.focus_fill) clear of the caption band (a <clip>.focus.json "
             "sidecar of {t, x, y, w, h} entries gives a track instead; this box wins); screen: flat, tilt or fan, this "
             'insert\'s entry (default broll.screen); shows: the places and things the clip shows (e.g. ["Greenland", '
@@ -1300,6 +1321,7 @@ SPEC: dict[str, dict[str, tuple]] = {
                         "credit": {"type": B},
                         "generate": {"type": S},
                         "generate_s": {"type": F, "minimum": 1, "maximum": 30},
+                        "generate_as": {"type": S, "enum": ["clip", "still"]},
                         "phrases": {"type": L, "items": {"type": S}},
                         "min_s": {"type": F, "minimum": 0.5},
                         "max_s": {"type": F, "minimum": 0.5},
@@ -1882,6 +1904,26 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Picture dissolve and presenter-tail overlap at intro/outro sting edges (s); 0 explicitly asks for hard cuts.",
             {"minimum": 0, "maximum": 1},
         ),
+        "watermark": (
+            B,
+            "Lay a brand mark (watermark / corner bug) over the delivered video, after the captions, never over the "
+            "intro or outro sting.",
+            {},
+        ),
+        "watermark_image": (
+            S,
+            "The mark: a PNG (its own transparency kept) or another still image; empty = the brand file's logo.",
+            {},
+        ),
+        "watermark_corner": (S, "Corner of the mark.", {"enum": ["top-left", "top-right", "bottom-left", "bottom-right"]}),
+        "watermark_size": (
+            F,
+            "Width of the mark as a share of the frame's short side (the same mark on portrait and landscape).",
+            {"minimum": 0.02, "maximum": 0.5},
+        ),
+        "watermark_opacity": (F, "Opacity of the mark (1 = as the image is).", {"minimum": 0.05, "maximum": 1}),
+        "watermark_start": (F, "Second of the delivered video the mark appears at.", {"minimum": 0}),
+        "watermark_end": (F, "Second of the delivered video the mark goes at; 0 = to the end.", {"minimum": 0}),
         "export_timeline": (
             [B, S],
             "Also write an editable timeline next to the master: true writes the cut (out/timeline.otio when "
@@ -2610,9 +2652,16 @@ BRAND: dict[str, tuple] = {
     "accent_color": (S, "Accent colour for highlights and thumbnails, #RRGGBB.", {"pattern": "^#[0-9a-fA-F]{6}$"}),
     "card_color": (
         S,
-        "Surface of the graphics cards (title, lower third, chapter, end card), #RRGGBB; the template keeps its own "
-        "transparency, and its own surface when its text would read under 4.5:1 on this one. Empty = the template's.",
-        {"pattern": "^#[0-9a-fA-F]{6}$"},
+        "Surface of the graphics cards (title, lower third, chapter, end card), #RRGGBB (the template keeps its own "
+        "transparency) or #RRGGBBAA; the template keeps its own surface when its text would read under 4.5:1 on this "
+        "one (a run warning). Empty = the template's.",
+        {"pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"},
+    ),
+    "templates_dir": (
+        S,
+        "Folder of the brand's own graphics templates (<kind>/<style>/index.html + params.json), relative to the brand "
+        "file; a template there shadows the built-in of the same name. Empty = the built-ins only.",
+        {},
     ),
     "logo": (S, "Path to a logo image (thumbnails).", {}),
     "links": (D, "Links listed in descriptions: label -> URL.", {"additionalProperties": {"type": S}}),

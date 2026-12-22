@@ -258,6 +258,15 @@ def test_brand_file(tmp_path):
     assert prof.get("brand_values.links") == {"Site": "https://example.org"}
 
 
+def test_a_brand_templates_dir_is_relative_to_the_brand_file(tmp_path):
+    (tmp_path / "kit").mkdir()
+    (tmp_path / "kit" / "brand.toml").write_text('[brand]\ntemplates_dir = "templates"\ncard_color = "#1B2230CC"\n')
+    (tmp_path / "show.toml").write_text('extends = "talking-head"\nbrand = "kit/brand.toml"\n')
+    prof = P.load("show", [str(tmp_path)])
+    assert prof.get("brand_values.templates_dir") == str((tmp_path / "kit" / "templates").resolve())
+    assert not P.validate(prof)
+
+
 def test_loading_a_brand_file_as_a_profile_explains_instead_of_crashing(tmp_path):
     (tmp_path / "brand.toml").write_text('[brand]\nname = "Example Show"\n')
     with pytest.raises(P.ProfileError, match="brand file, not a profile"):

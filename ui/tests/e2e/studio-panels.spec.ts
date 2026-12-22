@@ -1,0 +1,82 @@
+import { expect, test } from '@playwright/test';
+import { waitIdle } from './util';
+
+const run = '#/take/sample-take/talking-head/run';
+
+test('thread keeps a note across reloads', async ({ page }) => {
+  await page.goto(run);
+  const message = page.getByLabel('Message to Rushes');
+  await expect(message).toBeVisible();
+  await message.fill('Remember the opening shot');
+  await message.press('Enter');
+  await expect(page.getByTestId('thread-message').last()).toContainText('Noted');
+  await page.reload();
+  await expect(page.getByLabel('Thread', { exact: true })).toContainText('Remember the opening shot');
+});
+
+test('setup opens the doctor checklist', async ({ page }) => {
+  await page.goto('#/setup');
+  const check = page.getByRole('button', { name: 'Check this computer' });
+  await expect(check).toBeVisible();
+  await check.press('Enter');
+  await expect(page.getByTestId('doctor-row')).toHaveCount(3);
+});
+
+test('the completed run expands into a progress checklist', async ({ page }) => {
+  await waitIdle(page);
+  await page.goto(run);
+  await page.getByTestId('checklist-summary').click();
+  await expect(page.getByTestId('checklist-row').first()).toBeVisible();
+});
+
+test('result card opens the main cut', async ({ page }) => {
+  await waitIdle(page);
+  await page.goto(run);
+  await expect(page.getByTestId('turn-summary')).toContainText('Rendered');
+  await page.getByRole('button', { name: 'Open Main cut in the preview' }).click();
+  await expect(page).toHaveURL(/\/outputs$/);
+});
+
+test('versions show sizes and compare the selected cuts', async ({ page }) => {
+  await waitIdle(page);
+  await page.goto(run);
+  await page.getByRole('button', { name: /^Versions/ }).click();
+  await expect(page.getByRole('region', { name: 'Versions' })).toContainText(/\d+ (KB|MB)/);
+  for (const n of [1, 2]) await page.getByLabel(`Pick version ${n} to compare`).check();
+  await page.getByRole('button', { name: 'Compare the two picked' }).click();
+  const compare = page.getByRole('region', { name: 'Version 1 beside version 2' });
+  await expect(compare).toContainText('Edits that differ: cut');
+  await expect(compare.locator('video')).toHaveCount(2);
+});
+
+test('keyboard upload recovers from a listing error and resumes a partial file', async ({ page }) => {
+  const take = `footage-${Date.now()}`;
+  await page.goto('#/new');
+  const name = page.getByLabel('Project name');
+  await name.fill(take);
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(`**/takes/${take}/files*`, async (route) => {
+    await pending;
+    await route.fulfill({ status: 503, body: 'Unavailable' });
+  });
+  await name.press('Enter');
+  await expect(page.getByText('Loading footage…')).toBeVisible();
+  release();
+  await expect(page.getByText(/Could not list footage/)).toBeVisible();
+  await page.unrouteAll();
+  await page.getByRole('button', { name: 'Try again' }).press('Enter');
+  await expect(page.getByText('Waiting for footage…')).toBeVisible();
+  const size = 8 * 1024 * 1024 + 1;
+  const url = `api/takes/${take}/upload/clip.mp4`;
+  const partial = await page.request.put(url, {
+    headers: { Authorization: 'Bearer e2e', 'Content-Range': `bytes 0-9/${size}` }, data: Buffer.alloc(10),
+  });
+  expect(partial.status()).toBe(202);
+  const picker = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Choose files' }).press('Space');
+  const chunk = page.waitForRequest((r) => r.method() === 'PUT' && r.url().includes(url));
+  await (await picker).setFiles({ name: 'clip.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(size) });
+  expect((await chunk).headers()['content-range']).toMatch(/^bytes 10-/);
+  await expect(page.getByTestId('take-files')).toContainText('clip.mp4');
+});

@@ -7,7 +7,9 @@ The base is decoded as its stored YUV planes (`rushes.picture.yuv`), never throu
 
 1. **Plate** (`rushes.picture.plate`): up to `PLATE_SAMPLES` frames spread over the piece, at most `WORK_WIDTH` px
    wide, give one clean plate (temporal median where the subject moved, push-pull fill elsewhere). A piece whose
-   camera moves (analyze activity) gets no shared plate: each frame's hole is push-pull filled from that frame.
+   camera moves (analyze activity) gets no shared plate: each frame's hole is push-pull filled from that frame. Nor
+   does a piece whose light steps (`lighting_steady`) or whose plate a sample's visible background contradicts
+   (`plate_agrees`: the plate kept part of the subject, a duplicate of it once it moves).
    Damaged source frames (``rushes.damage``) are never sampled.
 2. **Depth** (``depth.engine``, the ``depth`` port): ``depth/flat`` (default) blurs the whole plate at one strength;
    ``depth/vda-small`` gives relative disparity, turned into per-pixel defocus behind the subject's plane, with objects
@@ -89,6 +91,7 @@ from ..picture.plate import (
     grow_for,
     hole_mask,
     lighting_steady,
+    plate_agrees,
     recover_unseen_background,
     resize,
 )
@@ -112,8 +115,8 @@ from .broll import broll_input, load_spans
 from .matte import _coverage, _frame_flags, _has_face, matte_asset, rush_frames
 
 DIR = "bokeh"
-# bokeh/7 + unseen plate parts recovered from visible background, low alpha kept as background; bump when its pixels change (range cache key)
-ALGO = "bokeh/8"
+# bokeh/8 + no shared plate that disagrees with a sample's visible background; bump when its pixels change (range cache key)
+ALGO = "bokeh/9"
 WORK_WIDTH = 960  # plate, depth, blur and the flicker measurements at most this wide (the blur hides the resolution)
 PLATE_SAMPLES = 48  # frames spread over a piece that build its clean plate
 MAX_COC_SHARE = 0.025  # the largest blur disc's diameter at strength 1, as a share of the frame width
@@ -493,6 +496,9 @@ def _bokeh_piece(
         still = False  # the light steps inside the piece: one shared plate would show the subject's ghost (issue 689)
         log(f"bokeh: {dst.stem} changes light inside the piece; each frame's background is filled from itself")
     plate, unseen = clean_plate(samples, sample_a, grow, return_unseen=True) if still and samples else (None, None)
+    if plate is not None and not plate_agrees(samples, sample_a, plate, grow):
+        plate = unseen = None  # the plate kept part of the subject: it would show a duplicate of it (issue 689)
+        log(f"bokeh: {dst.stem}'s clean plate holds part of the subject; each frame's background is filled from itself")
     del samples, sample_a
     sigma = float(np.median(sigmas)) if sigmas else 0.0
     max_coc = p["strength"] * MAX_COC_SHARE * work[0] / 2.0  # radius at working size

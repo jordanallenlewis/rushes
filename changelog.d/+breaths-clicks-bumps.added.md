@@ -1,0 +1,1 @@
+The voice chain can lower loud breaths, mouth clicks and mic bumps in the word gaps instead of cutting them (`audio.breaths_db`, 6-12 dB at most, with short fades; words untouched). It is off in base and on at 9 dB in talking-head, podcast-2cam and screen-tutorial; `work/audio.json` reports the counts and the total dB removed.

@@ -391,7 +391,13 @@ components:
   - cuda
   - apple
   notes: Rushes calls one OpenAI-compatible endpoint; the user picks local or cloud. Validation of every model output is code.
-  contract: {pending: llm}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_llm.py
+    entry: rushes.llm:Provider.complete
+    checked: "2026-12-21"
+    endpoint: /chat/completions
+    body: {temperature: 0.1, chat_template_kwargs: {enable_thinking: false}}
+    grammar: json_schema  # llama.cpp's own request field for a reply schema, compiled to a GBNF grammar
+    context: [max_tokens from llm.max_tokens (1500), model from llm.model or "local", no proxy on loopback]
 - id: video-use-packed-transcript-hard-rules
   stage: plan
   name: video-use packed transcript + hard rules
@@ -1770,7 +1776,16 @@ components:
   notes: 'As of Nov 2026 privacyStatus defaults to PUBLIC if omitted and unverified projects are no longer forced private: always send privacyStatus=private explicitly and read it back. videos.insert has
     its own 100/day bucket; thumbnails.set 50, captions.insert 400, playlistItems.insert 50; status.publishAt for scheduling (private only); containsSyntheticMedia write-only; hasPaidProductPlacement must
     be set. End screens, cards and Test & Compare are Studio-only (no API).'
-  contract: {pending: publish}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_publish.py
+    entry: rushes.publish.youtube:upload
+    checked: "2026-12-21"
+    insert:
+      part: snippet,status,paidProductPlacementDetails
+      status: {privacyStatus: private, selfDeclaredMadeForKids: false, containsSyntheticMedia: false}
+      paidProductPlacementDetails: {hasPaidProductPlacement: false}
+    media: {chunksize: 8388608, resumable: true}
+    read_back: {method: videos.list, part: status}  # the stored privacy must equal the requested one
+    scopes: [https://www.googleapis.com/auth/youtube.upload, https://www.googleapis.com/auth/youtube.readonly]
 - id: postiz
   stage: publish
   name: Postiz (multi-platform scheduler)
@@ -2648,7 +2663,17 @@ components:
   hardware_profiles:
   - cpu
   notes: Opt-in provider (data/generate/cli.toml); needs the user's own account. Never required.
-  contract: {pending: llm}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_llm.py
+    entry: rushes.agent.codex:build_argv
+    checked: "2026-12-21"
+    argv: {exec: true, "--json": true, "--ephemeral": true, "--ignore-user-config": true, "--ignore-rules": true,
+           "--skip-git-repo-check": true, "--sandbox": read-only, "--color": never}
+    disable: [shell_tool, unified_exec]
+    config: {approval_policy: '"never"', web_search: '"disabled"', project_doc_max_bytes: "0",
+             mcp_servers.rushes.default_tools_approval_mode: '"approve"'}
+    stdin_prompt: true  # the last argument is "-"
+    generate:  # the image provider in data/generate/cli.toml (rushes.generate.builtin:ManifestCliProvider)
+      argv: {exec: true, "--skip-git-repo-check": true, "-s": workspace-write, "-o": out.md, "-c": model_reasoning_effort=low}
 - id: claude-code-cli
   stage: plan
   name: Claude Code CLI (optional agent adapter)
@@ -2671,7 +2696,14 @@ components:
   hardware_profiles:
   - cpu
   notes: Opt-in agent adapter (rushes/agent/claude_code.py), one of several; needs the user's own account.
-  contract: {pending: llm}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_llm.py
+    entry: rushes.agent.claude_code:build_argv
+    checked: "2026-12-21"
+    argv: {"-p": true, "--output-format": stream-json, "--verbose": true, "--strict-mcp-config": true,
+           "--setting-sources": user, "--tools": "", "--allowedTools": mcp__rushes, "--max-turns": "{max_turns}",
+           "--no-session-persistence": true}
+    mcp_server: {name: rushes, type: stdio}
+    stdin_prompt: true  # no positional prompt: the variadic flags would swallow it
 models:
 - id: mediapipe-selfie-multiclass
   name: MediaPipe selfie multiclass segmenter (256x256, float32)

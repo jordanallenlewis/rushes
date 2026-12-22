@@ -114,6 +114,7 @@ eq = [[200, 1.0, -1.0], [3500, 0.9, 1.5], [9000, 0.7, 1.0]]
 
 [sound]
 music = "auto"
+peak_dip_db = 8.0           # the bed steps back 1.5 s before the main reveal, then the moment lands
 music_mood = "calm"
 music_sections = true
 music_where = "all"

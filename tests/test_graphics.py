@@ -439,6 +439,42 @@ def test_the_brand_card_colour_becomes_the_card_surface_when_the_text_reads_on_i
     assert _extra_for(cue, {"scale": 1.0}) == {"scale": 1.0}
 
 
+def test_a_brand_card_colour_with_an_alpha_byte_sets_the_cards_transparency_too():
+    from rushes import templates
+    from rushes.stages.graphics import _extra_for
+
+    tdir = templates.resolve("lower-third/clean")  # a see-through surface (#15181de6)
+    cue = {"id": "gfx-001-lower-third", "template": "lower-third/clean", "template_dir": str(tdir)}
+    assert _extra_for(cue, {"colors": {"card": "#2A0E3DCC"}})["colors"] == {"surface": "#2A0E3DCC"}
+    assert _extra_for(cue, {"colors": {"card": "#2A0E3D"}})["colors"] == {"surface": "#2A0E3De6"}  # the template's alpha
+
+
+def test_a_brand_colour_the_template_cannot_take_is_a_run_warning_not_a_silent_drop():
+    from rushes import templates
+    from rushes.stages.graphics import _extra_for
+
+    tdir = templates.resolve("end-card/clean")
+    cue = {"id": "gfx-001-end-card", "template": "end-card/clean", "template_dir": str(tdir)}
+    warned: list[str] = []
+    assert "colors" not in _extra_for(cue, {"colors": {"card": "#F4F1E8"}}, warn=warned.append)
+    assert len(warned) == 1 and "template surface kept" in warned[0]
+
+
+def test_the_brand_templates_dir_shadows_a_builtin_template(ctx_factory, tmp_path):
+    from rushes.stages.graphics import _inputs, cues
+
+    own = tmp_path / "brand-templates"
+    d = _copy("lower-third/clean", own / "lower-third")
+    d.rename(own / "lower-third" / "clean")
+    sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}, {"id": 1, "t0": 4.5, "t1": 9.0, "text": "More."}]
+    lt = {"template": "lower-third/clean", "at": "first_sentence", "title": "Lower third title", "subtitle": ""}
+    vals = {"graphics.lower_third": lt, "brand_values.templates_dir": str(own)}
+    ctx = _ctx(ctx_factory, sentences=sents, runtime=12.0, **vals)
+    (c,) = [c for c in cues(ctx) if c["kind"] == "lower-third"]
+    assert Path(c["template_dir"]) == own / "lower-third" / "clean"
+    assert own / "lower-third" / "clean" / "index.html" in _inputs(ctx)  # editing the brand's template re-runs the stage
+
+
 def test_graphic_avoids_face_and_camoverlay(ctx_factory, fake_graphics):
     from rushes.stages.graphics import place
 

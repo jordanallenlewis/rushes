@@ -687,14 +687,18 @@ def encode_delivery(
     audio_bitrate: str = "384k",
     colour: Colour | None = None,
     fades: list[str] | None = None,
+    mark: str | None = None,
 ) -> None:
     """The single lossy encode: the lossless picture (an ffconcat list of parts, or one file), re-stamped on the
     exact CFR grid, plus the finished audio padded or cut to the picture's duration; colour tags on the output.
-    ``fades``: ``edge_fades`` filters, applied on the re-stamped picture. Runs under the stall watchdog
+    ``fades``: ``edge_fades`` filters, applied on the re-stamped picture. ``mark``: a `rushes.render.watermark.chain`
+    (``[wm_in]`` to ``[wm_out]``) laid over the re-stamped picture before the fades. Runs under the stall watchdog
     (`rushes.render.ff.delivery_encode`): a stuck encode is retried or fails, it never hangs the run."""
     r = fps_rational(fps)
     rate = f"{r.numerator}/{r.denominator}"
     vf = [output_pts(rate, 0), *(fades or []), "format=yuv420p", *enc.vf_tail]
+    if mark:
+        vf = [f"{output_pts(rate, 0)}[wm_in];{mark};[wm_out]{vf[1]}", *vf[2:]]
     tmp = dst.with_name(dst.stem + ".part" + dst.suffix)
     demux = ["-f", "concat", "-safe", "0"] if Path(src).suffix == ".ffconcat" else []
     cmd = ["ffmpeg", "-v", "error", "-y", *enc.pre, *demux, "-i", str(src), "-i", str(audio), "-map", "0:v", "-map", "1:a"]
