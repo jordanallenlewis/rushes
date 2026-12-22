@@ -1,0 +1,1 @@
+The music bed can step back before the main reveal: `sound.peak_dip_db` lowers it over the 1.5 s before the top-salience moment and brings it back within 0.5 s once the moment lands (8 dB in talking-head, screen-tutorial and voiceover-essay; off in base). `qa` reports the measured dip as `info.bed_dip_before_peak_db`.

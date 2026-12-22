@@ -54,12 +54,14 @@ position = 0.94
 
 [audio]
 level_lra = 4.0             # steady narration, gain-ridden before the compressor without lifting pauses
+breaths_db = 9.0            # breaths and mouth clicks between sentences lowered, never cut
 
 [package]
 category = "27"
 
 [sound]                     # sound supports, never distracts: quiet beds and at most one graphic SFX per minute
 music = "auto"
+peak_dip_db = 8.0           # the bed steps back 1.5 s before the main reveal, then the moment lands
 music_mood = "focus"
 music_sections = false
 music_under_db = 24.0
