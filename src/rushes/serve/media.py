@@ -104,6 +104,50 @@ def _master_offset(run: Path, edl: dict) -> float:
     return master_offset_s(edl, jload(mj) if mj.exists() else None)
 
 
+COMPARE_STAGES = ("skin", "bokeh", "render")  # what Before / after offers, in the picker's order
+MEZZ_GONE = "the stage pictures (work/mezz) are removed once the master passes QA"
+
+
+KEEP_MEZZ = {"only": ["skin", "bokeh"], "force": True, "set": ["render.keep_mezzanine=true"]}  # a POST run body
+
+
+def _keep_mezz(rerun: str) -> str:
+    """The fix when the stage pictures are gone. Skin and bokeh share them (the last enabled one writes work/mezz,
+    ``pipeline.mezzanine_writer``), so both re-run; a stage the profile leaves off is skipped as in any run."""
+    return f"{rerun} --force --only skin bokeh --set render.keep_mezzanine=true"
+
+
+def compare_stages(run: Path, rerun: str) -> list[dict]:
+    """Which stages Before / after can show now: ``{stage, ok}``, and for one without pictures ``why`` and ``fix``,
+    plus ``run`` (a POST run body) when a re-run brings them back and keeps them. File checks only, no ffmpeg."""
+
+    def there(rel: str) -> bool:
+        try:
+            return confine(run, rel).is_file()
+        except Refused:
+            return False
+
+    master = there("out/master.mp4")
+    try:
+        mezz = confine(run, "work/mezz")
+        pieces = mezz.is_dir() and any(p.suffix == ".mkv" and p.is_file() for p in mezz.iterdir())
+    except Refused:
+        pieces = False
+    out: list[dict] = []
+    for stage in COMPARE_STAGES:
+        if stage == "render":
+            out.append(
+                {"stage": stage, "ok": True} if master else {"stage": stage, "ok": False, "why": "no master yet", "fix": rerun}
+            )
+        elif pieces:
+            out.append({"stage": stage, "ok": True})
+        elif master:  # a finished run: the pictures were released after QA passed
+            out.append({"stage": stage, "ok": False, "why": MEZZ_GONE, "fix": _keep_mezz(rerun), "run": dict(KEEP_MEZZ)})
+        else:
+            out.append({"stage": stage, "ok": False, "why": f"no {stage} picture yet", "fix": rerun})
+    return out
+
+
 def before_after(root: Path, run: Path, stage: str, at: float, view: str, height: int, rerun: str) -> bytes:
     """PNG of the source frame (before) and ``stage``'s picture (after) at output time ``at``; ``view`` side / before /
     after. ``rerun`` is the command that makes the run's files (for fixes)."""
@@ -120,13 +164,7 @@ def before_after(root: Path, run: Path, stage: str, at: float, view: str, height
     elif stage == "draft":
         after, t_after = _need(run, "work/draft/draft.mp4", "draft", f"{rerun} --tier draft"), at + _master_offset(run, edl)
     else:
-        after = _need(
-            run,
-            f"work/mezz/{k:04d}.mkv",
-            f"{stage} picture for piece {k}",
-            f"{rerun} --force --only {stage} --set render.keep_mezzanine=true",
-            why="the stage pictures (work/mezz) are removed once the master passes QA",
-        )
+        after = _need(run, f"work/mezz/{k:04d}.mkv", f"{stage} picture for piece {k}", _keep_mezz(rerun), MEZZ_GONE)
         t_after = (round(at * fps) - int(piece["f0"])) / fps
     if view == "before":
         return frame_png(src, t_src, height)

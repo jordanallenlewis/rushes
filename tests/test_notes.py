@@ -206,6 +206,33 @@ def test_feedback_apply_writes_an_always_note_as_a_locked_key_explain_shows(tmp_
     assert env["data"]["always"] == [] and env["data"]["notes"][0]["status"] == "already"
 
 
+def test_applying_the_same_notes_twice_gives_the_same_files(tmp_path, capsys):
+    """#548: the second apply of the same feedback leaves every file (profile, edits, logs) byte for byte the same."""
+    take, run, _p = _synthetic_run(tmp_path)
+    pdir = tmp_path / "profiles"
+    pdir.mkdir()
+    (pdir / "mine.toml").write_text(PROFILE)
+    doc = _doc(
+        notes=[
+            {"t": 1.0, "text": "captions are too big", "scope": "always"},
+            {"t": 1.2, "text": "pauses are too long"},
+            {"t": 1.5, "text": "what"},
+        ]
+    )
+    (take / "feedback.json").write_text(json.dumps(doc))
+
+    def files():
+        return {str(f.relative_to(tmp_path)): f.read_bytes() for f in sorted(tmp_path.rglob("*")) if f.is_file()}
+
+    argv = ("feedback", "apply", str(take), "--out", str(run), "-p", "mine", "--profile-path", str(pdir))
+    assert _cli(capsys, *argv)[0] == 0
+    once = files()
+    assert _cli(capsys, *argv)[0] == 0
+    twice = files()
+    assert twice.keys() == once.keys()
+    assert [k for k in once if once[k] != twice[k]] == []
+
+
 def test_an_always_note_never_edits_a_built_in_profile(tmp_path, capsys):
     take, run, _p = _synthetic_run(tmp_path)
     (take / "feedback.json").write_text(json.dumps(_doc(notes=[{"t": 1.0, "text": "bigger captions", "scope": "always"}])))

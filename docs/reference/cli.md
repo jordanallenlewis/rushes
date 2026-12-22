@@ -27,6 +27,7 @@ minor release.
 | `showcase` | beta | `run` | `--json` `--layers` `--length` `--out` | build a deterministic layer-by-layer reel from a passed run |
 | `examples` | beta | `action` `slug` `run` | `--json` | reproducible examples: list, fetch public media by hash, or check a run |
 | `tools` | beta | `action` `tool` | `--force` `--json` `--yes` | pinned outside tools (HyperFrames, LUMEN): install (the only network use besides models fetch) or status |
+| `skills` | beta | `action` `names` | `--agent` `--dest` `--dry-run` `--force` `--json` | the bundled agent skills: list them, or install (copy) them into an agent's skills folder; vendored skills only when named, with their LICENSE; never overwrites without --force |
 | `publish` | stable | `take` | `--confirm-public` `--dry-run` `--hardware` `--json` `--out` `--privacy` `--profile` `--profile-path` `--set` `--short` `-p` | upload the passed master (private by default; privacy read back) |
 | `review` | beta | `take` | `--frames` `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | write out/review/: contact sheet, a filmstrip + waveform at each cut, gate table, transcript |
 | `signoff` | beta | `action` `take` | `--hardware` `--json` `--note` `--out` `--profile` `--profile-path` `--sample` `--set` `-p` | sign off cut, look, then package for the current stage keys (the render gate), or show status |
@@ -40,6 +41,7 @@ minor release.
 | `bench` | beta | `stage` | `--backend` `--clip` `--crop` `--engines` `--frame` `--json` `--no-remote` `--out` `--runs` `--seconds` `--seed-mask` `--sheet` `--start` `--utilization` | benchmark every engine and backend of a stage on a clip (matte: speed, memory, stability, halo), or structured LLM calls over finished runs (llm: share valid on the first try per tier) |
 | `export` | beta | `take` | `--format` `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `--zip` `-p` | a layered timeline for an NLE (every decision on its own track) as a zip with the media |
 | `qa` | beta | `take` | `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | the QA verdict of a take's run (out/qa.json): pass, failed and warned gates |
+| `log` | beta | `folder` | `--find` `--hardware` `--json` `--limit` `--profile` `--profile-path` `--set` `-p` | footage log of a folder of rushes (_rushes/log/log.md: per clip length, speech, pauses, repeated attempts, shake, tilt, probable mishearings, first and last line); --find searches its words |
 | `mcp` | beta | - | `--json` `--list` `--root` | serve the Rushes tools to an agent over MCP on stdio (spike; needs rushes[agent]) |
 | `agent` | beta | - | `--adapter` `--cwd` `--json` `--max-turns` `--model` `--prompt` `--script` `--timeout` | run your own logged-in agent CLI with the Rushes tools (spike) |
 | `serve` | beta | - | `--host` `--json` `--new-token` `--open` `--port` `--profile-path` `--root` `--supervised` `--ui` | local API and web UI for a folder of takes: 127.0.0.1 (or a private LAN address), session token |

@@ -72,6 +72,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/takes/{take}/open", None),
     ("GET", "/api/takes/{take}/outputs", None),
     ("GET", "/api/takes/{take}/frames", None),
+    ("GET", "/api/takes/{take}/compare", None),
     ("GET", "/media/{take}/source/{name}", None),
     ("GET", "/media/{take}/source/{name}/poster.jpg", None),
     ("GET", "/media/{take}/{profile}/master", None),

@@ -82,7 +82,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `main` | string |  | Glob (relative to the take folder) for the main video; empty = the largest video file (B-roll files of broll.inserts never count). |
-| `clips` | string |  | Glob for several recordings to join, in name order, into the main one (all with the same size, rate and codecs; not with ingest.cam or ingest.audio); empty = one recording. |
+| `clips` | string |  | Glob for several recordings to join, in name order, into the main one (clips that differ in size, rate or sound are conformed to the first; not with ingest.cam or ingest.audio); empty = one recording. |
 | `cam` | string |  | Glob for a separate camera file (picture-in-picture layouts); empty = none. |
 | `cam_as_main_when_alone` | boolean |  | Use a file matched by ingest.cam as the main video when it is the take's only non-B-roll video. Off by default so profiles that require gameplay or screen footage still fail when only a camera file exists. |
 | `audio` | string |  | Glob for a separate audio recorder file to use as the master audio; empty = the main file's audio. |
@@ -276,7 +276,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 |---|---|---|---|
 | `library` | string |  | Folder of your own music, ambience and SFX (searched recursively); each audio needs a <name>.licence.json next to it (licence, source, author, title, kind, optional mood, bpm, beat0) or a licence.json in its folder; rushes style audio tags the folder into rushes-tags.csv. Empty = the bundled CC0 starter pack only. |
 | `music` | string |  | The music bed: "auto" = chosen per section (intro / body / outro) by mood and tempo from the library and the starter pack; "none" = no music; or a track id (a licence file's id, else the name without its extension) for the whole video. |
-| `music_mood` | string | `auto`, `calm`, `warm`, `upbeat`, `focus` | The mood the bed is chosen for; auto = an upbeat intro, a calm body and a warm outro. |
+| `music_mood` | string | `auto`, `calm`, `warm`, `upbeat`, `focus` | The mood the bed is chosen for; auto = an upbeat intro, a calm main section and a warm outro. |
 | `music_sections` | boolean |  | Let the intro and outro have their own track (they change only when another track clearly fits better); false = one track for the whole video. |
 | `music_where` | string | `all`, `bookends` | Where the music plays: all = the whole video; bookends = under the intro and the outro only (the body gets none; the bed fades out in the first word gap after the intro and back in for the outro; an edit under 60 s gets no music). |
 | `bookend_max_s` | number | 8..60 | With music_where = bookends: the intro and the outro last at most this long (s). |

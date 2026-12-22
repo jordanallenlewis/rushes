@@ -34,6 +34,7 @@ to look things up, explanations for the reasons.
 | [how-to/broll-interview.md](how-to/broll-interview.md) | Keep the interview audio while B-roll fills the frame and the speaker moves to a corner |
 | [how-to/wangp.md](how-to/wangp.md) | Generated B-roll clips, music beds, stills and voice lines from a WanGP you run yourself |
 | [how-to/graphics.md](how-to/graphics.md) | Lower third, link cards, chapter and end cards, in your brand |
+| [how-to/footage-log.md](how-to/footage-log.md) | Log a folder of rushes (length, speech, pauses, repeated attempts, shake, tilt) and find a spoken line (`rushes log`) |
 | [how-to/card-template.md](how-to/card-template.md) | Write a card template of your own from a built-in one, and make the template lint pass |
 | [how-to/credit-footage.md](how-to/credit-footage.md) | Burn a credit line on screen while credited footage is visible (`graphics.credit`) |
 | [how-to/draft.md](how-to/draft.md) | Review a fast 480p/720p draft (placeholder graphics, final captions) before the full render |
