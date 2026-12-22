@@ -19,7 +19,7 @@ NAMES = sorted(rushes.LIBRARY_TELEMETRY_OFF)
 
 
 def _env_seen(code: str, **env: str) -> dict:
-    clean = {k: v for k, v in os.environ.items() if k not in NAMES}
+    clean = {k: v for k, v in os.environ.items() if k not in (*NAMES, "GLOG_v")}
     out = subprocess.run(
         [sys.executable, "-c", code], env={**clean, **env}, capture_output=True, text=True, check=True, timeout=120
     )
@@ -43,6 +43,13 @@ def test_a_child_process_inherits_it():
         timeout=120,
     )
     assert json.loads(out.stdout.strip()) == rushes.LIBRARY_TELEMETRY_OFF
+
+
+def test_the_shared_logger_level_is_set_before_pytorch_and_kept_when_given():
+    """PyTorch loaded first made MediaPipe print about 14,000 debug lines into the log of a one-minute take."""
+    show = "import json, os; print(json.dumps({'v': os.environ.get('GLOG_v')}))"
+    assert _env_seen(f"import rushes; {show}")["v"] == "0"
+    assert _env_seen(f"import rushes; {show}", GLOG_v="2")["v"] == "2"
 
 
 def test_a_value_the_user_set_is_kept():
