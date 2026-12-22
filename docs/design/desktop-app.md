@@ -11,7 +11,9 @@ desktop shell, or a native toolkit. The second was built. The questions the expl
 
 1. **One studio.** The app and the browser show the same interface at all times, without anybody keeping them alike.
 2. **Nothing to install first.** No terminal, no Python. Somebody who edits videos opens it and it works.
-3. **No warning on install, no chore on update.** Signed, notarized, updated by itself, and a way back.
+3. **No warning on install, no chore on update.** Signed, notarized, updated by itself, and a way back. (2026-12-22:
+   the installers ship without paid certificates, so the system asks once at first start:
+   [desktop.md](../desktop.md#the-first-time-you-open-it).)
 4. **The engine stays headless.** The app has no editing capability that the command line lacks.
 
 ## Shape

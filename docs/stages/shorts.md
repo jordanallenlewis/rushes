@@ -4,7 +4,7 @@
 
 ## What it does
 
-Finds stand-alone moments in the passed master and renders each as a vertical 9:16 clip. A window is a run of whole kept sentences that starts on a strong opener and ends on a full stop, so a clip never starts or ends mid-thought.
+Finds stand-alone moments in the kept speech and renders each as a vertical 9:16 clip. A window is a run of whole kept sentences that starts on a strong opener and ends on a full stop, so a clip never starts or ends mid-thought.
 
 With `shorts.fit = "reframe"` (the default), each Short is built from the master's own picture, not from the raw source:
 

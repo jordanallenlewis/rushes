@@ -14,6 +14,7 @@ tangent detection) still benefits from a language model.
 
 ## Decision
 - Every **Stage** works with `[llm] provider = "none"`; that is the default and what CI runs.
+  (Note, 2026-12-22: the default is now `auto`; see the amendment below.)
 - A model may only make a **Proposal**. It picks ids (sentence ids, template ids), never timestamps, file paths or
   numbers code can compute. `rushes.llm.ask_json` validates each reply against a JSON Schema and a code **Validator**,
   asks once more with the reasons, then falls back to the rule-based result and records that in the stage's

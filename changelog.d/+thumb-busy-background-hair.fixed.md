@@ -1,0 +1,1 @@
+Thumbnail cut-outs no longer get torn hair edges and loose specks in front of leaves, sky or a post: the hair refinement keeps the model's own edge where the background or the subject beside it is not one colour.

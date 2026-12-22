@@ -163,10 +163,11 @@ def transcribe_master(ctx, master: Path, eng: str) -> list[list]:  # noqa: ANN00
     run(["ffmpeg", "-v", "error", "-y", "-i", master, "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav])
     try:
         prompt = T.verbatim_prompt(ctx)
+        context = prompt or T.style_prompt(ctx)  # as the take was read
         if eng == "whisper.cpp":
-            words = T.whisper_cpp(ctx, wav, prompt, dtw=True, stem="qa_whisper")
+            words = T.whisper_cpp(ctx, wav, prompt, context=context, dtw=True, stem="qa_whisper")
         else:
-            words = T.join_words(T.faster_whisper(ctx, wav, prompt))
+            words = T.join_words(T.faster_whisper(ctx, wav, prompt, context=context))
     finally:
         wav.unlink(missing_ok=True)
     return [[float(w["t0"]), float(w["t1"]), str(w["w"])] for w in sorted(words, key=lambda w: w["t0"])]
