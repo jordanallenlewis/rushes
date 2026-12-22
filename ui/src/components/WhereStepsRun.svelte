@@ -44,7 +44,7 @@
               {#each DEVICE_CHOICES as c (c.value)}<option value={c.value}>{c.label}</option>{/each}
             </select></label>
           {:else}
-            <label>Device<select aria-label="Device for {row.name}" disabled title={live ? 'This step picks its encoder in Settings' : 'This server cannot choose a device per step yet'}><option>Auto</option></select></label>
+            <label>Device<select aria-label="Device for {row.name}" disabled title="This server cannot choose a device per step yet"><option>Auto</option></select></label>
           {/if}
         </li>
       {/each}

@@ -51,6 +51,8 @@ The whole `[scan]` section.
 - `work/scan.json` also has `redacted`: the blurred hits with their rule and a masked match (the fixed placeholder `[masked]`: neither text nor length); the secret text is not written for them. `qa` lists them under `info.redactions`.
 - `work/scan.json` `coverage`: `{transcript: "complete", ocr: {<rush>: "off" | "sampled" | "failed"}}`. `failed` means OCR was on but no engine is installed: that rush was not checked, which is never the same as "nothing found".
 - `work/scan_frames/` holds the frames used for OCR (`cam-` in front for the camera rush).
+  The same pass also saves area-scaled framing proxies for main samples. The `main.json` index lets screen framing reuse the main recording's samples by presentation time.
+  It stores line boxes and text, omitting the text for any frame with a privacy hit. Treat this folder as sensitive.
 
 `qa` fails the `scan_clean` gate when `review` is not empty. Matched secrets are written to `work/scan.json`, so treat the work folder as sensitive.
 

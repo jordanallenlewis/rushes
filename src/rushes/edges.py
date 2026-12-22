@@ -594,7 +594,7 @@ def fit_edges(
                 p0["src0"] = after
     clean_start, clean_reason, needs_fade = clean_inpoint(p0["src0"], onset, min_lead_s, face_samples)
     p0["src0"] = clean_start
-    wl = kw[-1]
+    wl = next((w for w in reversed(kw) if w["t0"] < pn["src1"]), kw[-1])
     ve = voice_end(env, wl["t1"], floor, hi=duration, hop=hop)
     nx = next((w for w in words[wl["i"] + 1 :] if sent_of.get(w["i"]) not in kept), None)
     if nx is not None and nx["t0"] - wl["t1"] < 0.15 and nx["t0"] < ve:

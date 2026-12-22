@@ -334,3 +334,71 @@ def test_clips_with_different_track_counts_are_refused(tmp_path):
     clip(tmp_path / "line2.mp4", 1, 300, size="640x360", tracks=2)
     with pytest.raises(StageFailed, match="line2.mp4"):
         ingest_of(tmp_path)
+
+
+def test_cut_plays_the_five_chosen_takes_in_script_order(tmp_path):
+    from rushes.stages.cut import build_edl
+
+    ctx, at = ctx_of(tmp_path)
+    run_stage(ctx)
+    ctx.stage = "cut"
+    edl = build_edl(ctx)
+    assert not edl["reject"]
+    assert [sid for p in edl["pieces"] for sid in p["sids"]] == [at[c][0] for c in LAST.values()]
+
+
+@pytest.mark.parametrize("repeat", [None, 0, 1])
+def test_two_lines_in_one_sentence_can_be_chosen_independently(tmp_path, repeat):
+    from rushes.stages.captions import caption_stream, output_words, source_indices
+    from rushes.stages.cut import build_edl
+
+    ctx, _ = ctx_of(tmp_path, **{"cut.max_pause": 3})
+    attempts = [[LINES[1].rstrip(".") + " " + LINES[0]]]
+    if repeat is not None:
+        attempts.append([LINES[repeat]])
+    words, sents, _, _ = recording({"a.mp4": attempts})
+    write_artifact(ctx.w("words.json"), "words", words)
+    write_artifact(ctx.w("sentences.json"), "sentences", sents)
+    _, plan = run_stage(ctx)
+    picks = chosen(plan)
+    assert set(picks) == {1, 2}
+    assert all(a["complete"] for a in picks.values())
+    if repeat is not None:
+        assert picks[repeat + 1]["sids"] == [1]
+    ctx.stage = "cut"
+    edl = build_edl(ctx)
+    assert not edl["reject"]
+    shown = output_words(words, edl["pieces"])
+    assert " ".join(w[2] for w in shown) == " ".join(LINES[:2])
+    assert [w[0] for w in shown] == sorted(w[0] for w in shown)
+    expected = [i for a in picks.values() for i in range(a["w0"], a["w1"] + 1)]
+    assert source_indices(words, edl["pieces"]) == expected
+    assert caption_stream(words, edl, [])[:2] == (shown, expected)
+
+
+def test_script_override_moves_the_audio_edges_with_the_selected_words(tmp_path):
+    import soundfile as sf
+
+    from rushes.stages.cut import build_edl
+
+    ctx, _ = ctx_of(tmp_path, edits={"takes": [{"line": 1, "t": 5.0}]})
+    words, sents, clips, _ = recording({"a.mp4": [[LINES[1] + " " + LINES[0]], [LINES[0]]]})
+    write_artifact(ctx.w("words.json"), "words", words)
+    write_artifact(ctx.w("sentences.json"), "sentences", sents)
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    write_artifact(ctx.w("ingest.json"), "ingest", ing | {"duration": clips[-1]["t1"], "clips": clips})
+    t = np.arange(round(clips[-1]["t1"] * 16000)) / 16000
+    audio = np.zeros_like(t)
+    for w in words:
+        mask = (t >= w["t0"]) & (t < w["t1"])
+        audio[mask] = 0.3 * np.sin(2 * np.pi * 140 * t[mask])
+    sf.write(ctx.w("voice.wav"), audio, 16000)
+    for _ in range(2):
+        _, plan = run_stage(ctx)
+        assert plan["lines"][0]["by"] == "edits"
+        ctx.stage = "cut"
+        edl = build_edl(ctx)
+        assert not edl["reject"]
+        assert edl["edges"]["first_word_t0"] == chosen(plan)[1]["t"]
+        assert edl["edges"]["last_word_t1"] == chosen(plan)[2]["t1"]
+        assert edl["pieces"][0]["src0"] >= edl["pieces"][-1]["src1"]

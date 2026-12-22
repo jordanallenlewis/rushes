@@ -113,6 +113,7 @@ SAFE_SET_KEYS: frozenset[str] = frozenset(
         "hardware.where.skin",
         "hardware.where.bokeh",
         "hardware.where.thumbnails",
+        "hardware.where.render",
         # matte, skin, bokeh
         "matte.enabled",
         "skin.enabled",

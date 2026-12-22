@@ -102,6 +102,7 @@
  "hardware.where.analyze",
  "hardware.where.bokeh",
  "hardware.where.matte",
+ "hardware.where.render",
  "hardware.where.skin",
  "hardware.where.thumbnails",
  "hardware.where.transcribe",

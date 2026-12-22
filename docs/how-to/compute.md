@@ -33,8 +33,18 @@ Or for one run: `rushes run take --set hardware.where.matte=cpu`. In the studio,
 device per step; the next run you start uses it. A step whose chosen device cannot run it says so in the run, with the
 device it runs on instead. `remote` never overrides `hardware.remote = "off"`.
 
+## The final encode
+
+`hardware.where.render` places render's one delivery encode: `cpu` (the CPU encoder), `gpu` (this computer's hardware
+encoder, the default under `auto`) or `remote` (the worker's encoder, NVENC on an NVIDIA card). On the worker, every
+lossless frame of the edit is uploaded first and the finished video comes back, so `auto` uses the worker only when a
+bench measured it faster with that transfer counted; a run-wide `hardware.remote = "on"` does not send it there. A worker
+that fails hands the encode back to this computer, with a warning. Only the window path (a pixel stage, overlays,
+bumpers or redactions) can encode on a worker; the single-pass fast path always encodes here.
+
 ## Measured speed
 
-`python -m rushes.stage_bench TAKE.mp4 --stages skin,bokeh --save` measures frames per second on every device for skin
-and blur. With the numbers saved, `auto` shares each of those steps between a remote worker and this computer by
-those speeds (all of it to one side when the other is far slower), and the run plan quotes the numbers.
+`python -m rushes.stage_bench TAKE.mp4 --stages skin,bokeh,render --save` measures frames per second on every device for
+skin, blur and the final encode (on the worker: with the upload and the download). With the numbers saved, `auto` shares
+skin and blur between a remote worker and this computer by those speeds (all of it to one side when the other is far
+slower), sends the encode to the device that was faster, and the run plan quotes the numbers.

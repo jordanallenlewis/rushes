@@ -28,7 +28,8 @@ describe('WhereStepsRun (#93)', () => {
     render(WhereStepsRun, { run: run(), lastSecs: {}, onclose: vi.fn(), live: true });
     const matte = screen.getByRole('combobox', { name: 'Device for Matting' });
     expect(matte).toBeEnabled();
-    expect(screen.getByRole('combobox', { name: 'Device for Render' })).toBeDisabled();  // its encoder is in Settings
+    // render's delivery encode can go to the remote worker's encoder (#702)
+    expect(screen.getByRole('combobox', { name: 'Device for Render' })).toBeEnabled();
     await fireEvent.change(matte, { target: { value: 'cpu' } });
     expect(deviceSet('take1')).toEqual(['hardware.where.matte=cpu']);
     expect(deviceSet('other')).toEqual([]);

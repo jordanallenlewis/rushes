@@ -74,5 +74,5 @@ def test_the_run_endpoint_takes_a_device_per_stage(tmp_path, monkeypatch):
     from rushes.cli import build_parser
 
     assert capabilities(build_parser())["stage_devices"] is True
-    for bad in (["hardware.where.render=cpu"], ["hardware.remote=on"]):
+    for bad in (["hardware.where.shorts=cpu"], ["hardware.remote=on"]):  # shorts has no device choice
         assert c.post("/api/takes/take1/run", json={"set": bad}, headers=AUTH).status_code == 400, bad

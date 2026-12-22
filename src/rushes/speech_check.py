@@ -6,6 +6,7 @@ The comparison is pure: words in edit (output) time on both sides, lined up toke
 family ``master_speech_family`` (``rushes.stages.qa``) runs the recogniser and writes the result.
 
 Invariants:
+- Both edges of one join share a line. Test: tests/test_master_speech.py::test_both_clipped_edges_share_one_line
 - A planned word right at a join that is not heard fails. Test: tests/test_master_speech.py::test_a_clipped_first_word_after_a_join_is_flagged
 - Heard words that match words the plan removed fail. Test: tests/test_master_speech.py::test_a_kept_false_start_is_flagged
 """
@@ -13,6 +14,7 @@ Invariants:
 from __future__ import annotations
 
 import difflib
+import itertools
 import math
 import re
 from pathlib import Path
@@ -118,7 +120,10 @@ def compare(
         if op in ("delete", "replace"):
             mismatch += [{"t": round(float(cap[k][0]), 3), "word": str(cap[k][2])} for k in range(i1, i2)]
     found_joins.sort(key=lambda j: j["t"])
-    lines = [_join_line(j) for j in found_joins]
+    lines = [
+        f"{t:.2f} s join: " + ", ".join(_join_detail(j) for j in group)
+        for t, group in itertools.groupby(found_joins, key=lambda j: j["t"])
+    ]
     lines += [f"{k['t']:.2f} s kept words the plan removed: '{k['words']}'" for k in kept]
     return {
         "planned": len(planned),
@@ -131,13 +136,13 @@ def compare(
     }
 
 
-def _join_line(j: dict) -> str:
+def _join_detail(j: dict) -> str:
     why = {
         "missing": "is missing (a clipped word)",
         "changed": "is heard as another word (clipped?)",
         "doubled": "is heard twice",
     }
-    return f"{j['t']:.2f} s join: '{j['word']}' {why[j['kind']]}"
+    return f"'{j['word']}' {why[j['kind']]}"
 
 
 def speech_engine(ctx) -> str | None:  # noqa: ANN001

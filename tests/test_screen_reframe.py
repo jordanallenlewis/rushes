@@ -118,7 +118,7 @@ def test_screen_plan_copies_max_zoom_readability_warning_to_artifact(tmp_path, m
     source = tmp_path / "screen.mkv"
     source.touch()
     frame = card_canvas()
-    monkeypatch.setattr(moves_stage, "_screen_frames", lambda _p, ts, *_a, **_k: [frame.copy() for _ in ts])
+    monkeypatch.setattr(moves_stage, "_screen_batch", lambda *_: (lambda *_args: frame.copy(), {}, {}))
     monkeypatch.setattr(moves_stage, "ocr_boxes", lambda _frame: ([], "heuristic"))
     monkeypatch.setattr(
         moves_stage,
@@ -149,7 +149,7 @@ def test_screen_plan_rescores_held_crop_on_sparser_current_page(tmp_path, monkey
     draw = ImageDraw.Draw(frame)
     draw.rectangle((80, 80, 400, 300), outline="black", width=3)
     draw.rectangle((560, 330, 880, 500), outline="black", width=3)  # the second pick holds content too (#468)
-    monkeypatch.setattr(moves_stage, "_screen_frames", lambda _p, ts, *_a, **_k: [frame.copy() for _ in ts])
+    monkeypatch.setattr(moves_stage, "_screen_batch", lambda *_: (lambda *_args: frame.copy(), {}, {}))
     monkeypatch.setattr(moves_stage, "ocr_boxes", lambda _frame: ([], "heuristic"))
     monkeypatch.setattr(
         moves_stage,

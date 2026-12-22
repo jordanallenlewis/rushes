@@ -61,15 +61,23 @@ def frame_pieces(spans: list[tuple[float, float]], fps: float, rush: str = "main
 
 
 def runs(pieces: list[Piece]) -> list[list[Piece]]:
-    """The pieces as runs that each play the take once, in output order: the cold open's copies, then the body."""
-    copies = [p for p in pieces if p.copy]
-    return [copies, [p for p in pieces if not p.copy]] if copies else [pieces]
+    """Source-ordered runs in playback order. Start fresh after a cold open or a jump back in the script."""
+    out: list[list[Piece]] = [[]]
+    for p in pieces:
+        if out[-1]:
+            prev = out[-1][-1]
+            if p.copy != prev.copy or p.src0 < prev.src0:
+                out.append([])
+        out[-1].append(p)
+    return out
 
 
 def to_output(pieces: list[Piece], t_take: float) -> float | None:
     """Take time -> output time in the body; None when the instant was cut. At a source instant shared by two pieces,
     the first."""
-    for p in runs(pieces)[-1]:
+    for p in pieces:
+        if p.copy:
+            continue
         if p.src0 - _EPS <= t_take <= p.src1 + _EPS:
             return min(p.out1, max(p.out0, p.out0 + (t_take - p.src0)))
     return None
