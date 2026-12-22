@@ -141,6 +141,7 @@ export interface Workers { workers: PairedWorker[]; sharing: Sharing; }
 export interface HardwareChoice { gpu: boolean; worker: boolean; reserve: 'run' | 'studio'; }
 /** POST /api/setup/check: what ran where. `estimate` holds only a speed measured by this check. */
 export interface SetupCheck {
+  edit?: { state: 'ok' | 'failed'; where: string; text: string; seconds?: number; cuts?: number };
   rows: { what: string; where: string; state: 'ok' | 'failed' | 'skipped'; text: string }[];
   estimate: { speed: number; encoder: string } | null;
   ok: boolean;

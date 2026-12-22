@@ -125,7 +125,7 @@
             </div>
           {/if}
           <div class="set-row">
-            <div class="set-what"><span id="st-test">Test these choices</span><small>A short calculation, a two-second export and one request to the service in use. No footage leaves this computer.</small></div>
+            <div class="set-what"><span id="st-test">Test these choices</span><small>A sample edit, a short calculation, a two-second export and one request to the service in use. No footage leaves this computer.</small></div>
             <button class="btn" disabled={testing} aria-describedby="st-test" onclick={runCheck}>{testing ? 'Testing…' : check ? 'Test again' : 'Run the test'}</button>
           </div>
         </div>
@@ -136,6 +136,7 @@
                 <li data-check={r.state}><span class="mark"><Icon name={STATE[r.state].icon} size={16} /><span class="sr-only">{STATE[r.state].text}:</span></span><div><p><strong>{r.what}</strong><span class="dim">{' · '}{r.where}</span></p><p class="dim">{r.text.replace(/`([^`]+)`/g, '“$1”')}</p></div></li>
               {/each}
             </ul>
+            {#if check.edit}<p class="dim est">Sample edit · {check.edit.where}. {check.edit.text}</p>{/if}
             {#if estimate}<p class="dim est">{estimate}</p>{/if}
           {/if}
         </div>
