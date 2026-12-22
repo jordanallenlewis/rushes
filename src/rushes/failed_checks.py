@@ -23,6 +23,7 @@ _EDIT_TIMES = {
     "captions_no_fillers": "disfluency.fillers.0.t",
     "edit_no_doubles": "disfluency.doubles.0.t",
     "sfx_clear_of_speech": "sfx_clear_of_speech.on_speech.0.span.0",
+    "broll_seams_clear_of_words": "broll_seams_clear_of_words.in_word.0.t",
     "end_card_clear_of_speech": "end_card_clear_of_speech.card_s",
     "card_reading_time": "card_reading_time.short.0.t0",
     "broll_overlays_fade": "broll_overlay_fades.0.t",

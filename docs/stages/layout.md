@@ -98,7 +98,9 @@ captions). The voice is the take's audio throughout.
 
 Transitions:
 
-- `transition = "crossfade"`: the beat fades in and out over `transition_s` (inside the beat).
+- `transition = "crossfade"`: the beat fades in and out over `transition_s` (inside the beat). A house style can
+  set it as `transitions.layout = { style, duration_s }` (empty = `transition_s`); `style = "none"` makes either
+  transition a hard cut.
 - `transition = "morph"` with camoverlay on: camoverlay renders the first and last `transition_s` of the beat. The
   card it drew just before grows into the full frame (eased; its corners square off, ring and shadow fade), and
   shrinks back into the card after. Where no card shows (hidden over a busy corner, or the cut-out style), the face

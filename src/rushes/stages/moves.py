@@ -28,6 +28,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .. import join_style as J
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..decision_id import assign_ids, ms, rev_of
 from ..picture import moves as M
@@ -832,7 +833,7 @@ def screen_plan(
         "camoverlay.style",
         "camoverlay.size",
         "camoverlay.margin",
-        "layout.transition_s",
+        *J.reads("layout"),
     ],
     inputs=_inputs,
     outputs=["work/moves.json", "work/screen.json"],
@@ -872,7 +873,7 @@ def moves(ctx: Ctx) -> None:
     main = (an.get("rushes") or {}).get("main") or {}
     faces = main.get("faces") if main.get("face_engine") else None
     cfg["cover_screen_cuts"] = bool(ctx.p("moves.cover_screen_cuts", True))
-    cfg["transition_s"] = float(ctx.p("layout.transition_s", 0.25) or 0.0)
+    cfg["transition_s"] = J.join_s(ctx.p, "layout")
     words, sentences = _read(ctx, "words") or [], _read(ctx, "sentences") or []
     screen_doc, screen_moves, screen_pieces = screen_plan(ctx, ing, edl, an, words, head, src, fps, edits=cfg["vetoes"])
     cfg["screen_main"] = bool(screen_pieces)
