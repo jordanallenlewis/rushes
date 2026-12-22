@@ -2,8 +2,9 @@
 
 Rushes has a vendor-neutral generation layer. Stages ask for a capability; profiles choose which installed provider may
 answer. Implemented: `image` (every provider, with a deterministic fallback) and `sfx` (sound effects), and
-`video-clip`, `music` and `voice` through providers that have them (today `local:wangp`, see
-[how-to/wangp.md](how-to/wangp.md)). These three have no deterministic fallback: when no provider can make the asset,
+`video-clip`, `music` and `voice` through providers that have them (`local:wangp`, see
+[how-to/wangp.md](how-to/wangp.md); for `voice` also any command-line text-to-speech program, see
+[A text-to-speech program](#a-text-to-speech-program)). These three have no deterministic fallback: when no provider can make the asset,
 the caller leaves it out and the run goes on unchanged. `image-edit` and `image-transparent` are declared but not
 implemented yet.
 
@@ -51,6 +52,29 @@ result = image(prompt, (1280, 720), ctx=ctx, seed=7)
 
 `plate_prompt()` makes a no-people, no-text, no-logo cinematic background request. The caller remains responsible for
 the plate anchor: place its bright content away from the face or subject cutout that will be composited later.
+
+## B-roll stills for spoken ideas
+
+A sentence about an idea that has no footage (a concept, a process, a feeling) can show a generated still. Name the
+words that place it and the picture to make, and ask for a still:
+
+```toml
+[generate]
+enabled = true
+
+[broll.inserts.compound-growth]
+phrases = ["compound growth"]
+generate = "a small sapling becoming a tall tree in stages, soft daylight, simple illustration"
+generate_as = "still"   # default "clip": a video-clip provider
+generate_s = 4.0        # how long the still is held
+```
+
+When no file matches the insert, ingest asks for an image from the first provider that draws the prompt (the
+deterministic plate and `local:lumen` do not count: neither illustrates the idea), holds it `generate_s` seconds as an
+H.264 clip in `work/generate/broll`, and places it like footage, always `screen+cam` so the speaker stays on screen.
+`ingest.json` and `broll.json` record it as `generated` (provider, model, prompt, `capability = "image"`, the clip as
+`asset` and the image as `image`), the image keeps its usual sidecar, and `work/decisions.json` lists it. With no such
+provider, or with `generate.enabled = false`, the insert is left out with a warning and the run is otherwise the same.
 
 ## Selection and fallback
 
@@ -162,6 +186,42 @@ timeout_s = 600
   `broll.inserts.<name>.generate`, beds by `audio.music_generate`. See [how-to/wangp.md](how-to/wangp.md).
 - CLI providers: loaded from package manifests in `rushes/data/generate`; the core manifest invokes an installed,
   signed-in headless image-capable CLI and verifies the resulting image.
+- `cli:<name>` voice programs: a provider table with `capability = "voice"` and a `command` (below).
+
+## A text-to-speech program
+
+Any program that writes a sound file for a line of text can answer `voice` requests, so voice lines work on a laptop
+without a GPU server. Name it in a provider table of your own choosing and list it in `preference`:
+
+```toml
+[generate]
+enabled = true
+preference = ["cli:espeak"]
+
+[generate.providers."cli:espeak"]
+capability = "voice"
+command = ["espeak-ng", "-v", "en-us", "-w", "{output}", "--", "{text}"]
+timeout_s = 60.0
+```
+
+`command` is an argument list, never a shell string. `{text}` (the line), `{output}` (the file the program must write),
+`{voice}` (the voice description passed to `voice()`, else the table's `voice`) and `{workdir}` are replaced inside one
+argument each; the text is never read as a template, so quotes, braces and spaces stay one argument. A text that starts
+with `-` is still one argument, but the program may read it as an option: put `--` before `{text}` when the program
+accepts it, as above. The program runs in a fresh temporary folder with a minimal environment (`PATH`, `HOME`, `USER`,
+locale, `TMPDIR`, `XDG_*`, plus the names in the table's `env`) and is stopped after `timeout_s` (default
+`generate.timeout_s`). Rushes converts what it writes to a 48 kHz WAV, caches it per text, voice and settings, and
+writes the usual `.wav.json` sidecar (provider, text as `prompt`, licence). A missing program, a non-zero exit, a
+timeout or no output file is a notice and no voice line, never a failed run. `rushes doctor` lists the provider with
+`voice` and whether its program is on `PATH`.
+
+To narrate a whole screen recording from a script with these lines, see [how-to/voiceover.md](how-to/voiceover.md).
+
+Rushes sends the program only the text and the voice description: no voice sample, no network call of its own. What
+the program does is up to it, so choose one that runs offline. A program under the GPL (espeak-ng is GPL-3.0) is
+fine here because Rushes runs it as a separate program and never imports or bundles it (CONTRIBUTING.md, Licences).
+The GPL covers the program, not the sound it writes; the terms of the voice data or model the program uses may add
+conditions, and those apply to the output, so check them before publishing.
 
 - `local:earshot`: optional sound-effect provider ([Sound effects](#sound-effects)).
 
