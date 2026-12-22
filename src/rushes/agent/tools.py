@@ -19,7 +19,8 @@ result) and so must be treated as untrusted:
   ``..`` escapes and absolute paths elsewhere are refused. A profile or hardware preset is a bare name only, and the
   child (``rushes.agent.child``) searches only the built-in and the user's config profile folders, with a guard that
   refuses network and credential keys from any profile layer that is not built in. No ``profile_path`` argument.
-- ``set`` values must be finite (no nan or inf).
+- ``set`` values must be finite (no nan or inf), and a key in the profile's ``locks`` is refused as
+  ``blocked_by_lock`` by the child's profile load (``profiles.load`` under ``RUSHES_AGENT_GUARD``).
 - Each child runs in its own process group with a timeout (``RUSHES_AGENT_TOOL_TIMEOUT`` seconds, default 7200);
   on timeout or cancel the group gets SIGTERM, then SIGKILL after a grace period (``procs``).
 """

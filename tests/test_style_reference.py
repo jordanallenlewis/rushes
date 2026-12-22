@@ -67,3 +67,64 @@ def test_cli_measures_a_video_and_writes_nothing(tmp_path, capsys):
     assert d["videos"][0]["shots"] == 3 and d["videos"][0]["cuts_per_min"] == pytest.approx(20.0, abs=0.5)
     assert d["targets"]["mean_piece_s"]["value"] == pytest.approx(2.0, abs=0.1)
     assert "[style.targets]" in d["toml"] and sorted(p.name for p in tmp_path.iterdir()) == before
+    assert d["videos"][0]["zooms"] == 0 and d["targets"]["zooms_per_min"]["value"] == 0.0  # flat shots: no zoom
+
+
+def _texture(seed: int = 1):
+    """A 320x180 grey picture with plenty of corners: random blocks, smoothed a little."""
+    import cv2
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    small = rng.integers(0, 256, (18, 32), dtype=np.uint8)
+    return cv2.GaussianBlur(cv2.resize(small, (320, 180), interpolation=cv2.INTER_NEAREST), (3, 3), 0)
+
+
+def _punch(img, scale: float):
+    """``img`` punched in by ``scale`` about its centre (the crop scaled back to the full frame)."""
+    import cv2
+
+    h, w = img.shape
+    cw, ch = round(w / scale), round(h / scale)
+    x, y = (w - cw) // 2, (h - ch) // 2
+    return cv2.resize(img[y : y + ch, x : x + cw], (w, h), interpolation=cv2.INTER_LINEAR)
+
+
+def test_zoom_scale_reads_a_punch_in_and_out_and_nothing_between_unrelated_shots():
+    a = _texture()
+    assert sr.zoom_scale(a, _punch(a, 1.3)) == pytest.approx(1.3, abs=0.03)
+    assert sr.zoom_scale(_punch(a, 1.3), a) == pytest.approx(1 / 1.3, abs=0.03)
+    assert sr.zoom_scale(a, a) == pytest.approx(1.0, abs=0.01)
+    assert sr.zoom_scale(a, _texture(seed=2)) is None  # another scene: no match, no scale
+    assert sr.zoom_scale(a, a * 0) is None  # a flat frame has no features
+
+
+def test_a_zoom_is_a_scale_change_past_the_threshold():
+    assert sr.is_zoom(1.3) and sr.is_zoom(1 / 1.3) and not sr.is_zoom(1.02) and not sr.is_zoom(None)
+
+
+def test_zooms_per_min_is_a_measured_metric_with_its_keys():
+    assert "zooms_per_min" in sr.METRICS
+    t = sr.targets([{"runtime_s": 60.0, "cuts_per_min": 9.0, "mean_piece_s": 6.0, "zooms_per_min": 2.0}])
+    assert t["zooms_per_min"]["value"] == 2.0 and "feature matching" in t["zooms_per_min"]["reason"]
+    assert t["zooms_per_min"]["keys"] == list(style_match.METRICS["zooms_per_min"][1])
+    assert "scene detection" in t["cuts_per_min"]["reason"]
+
+
+@ffmpeg_only
+def test_a_punch_in_between_shots_of_one_scene_counts_as_a_zoom(tmp_path):
+    import cv2
+
+    a = _texture()
+    frames = [a] * 20 + [_punch(a, 1.3)] * 20 + [_texture(seed=3)] * 20  # 2 s each at 10 fps
+    for i, f in enumerate(frames):
+        cv2.imwrite(str(tmp_path / f"f{i:03d}.png"), f)
+    v = tmp_path / "punch.mp4"
+    subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-framerate", "10", "-i", str(tmp_path / "f%03d.png")]
+        + ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "12", str(v)],
+        check=True,
+    )
+    m = sr.measure(v)
+    assert m["shots"] == 3 and m["zooms"] == 1
+    assert m["zooms_per_min"] == pytest.approx(10.0, abs=0.5)  # one zoom in 6 s

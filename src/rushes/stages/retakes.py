@@ -4,6 +4,8 @@ Invariants:
 - Flag the earlier of two matching takes as a retake. Test: tests/test_cut.py::test_retake_last_take_wins
 - Flag a short unmarked aside immediately before editor talk as editor talk. Test: tests/test_retakes_split.py::test_a_short_aside_before_editor_talk_goes_with_it
 - Preserve an existing filler flag when the next sentence addresses the editor. Test: tests/test_retakes_split.py::test_an_aside_already_flagged_keeps_its_own_flag_and_a_long_sentence_is_not_an_aside
+- The labels a model added go to flags.json ``model`` and a decided event with the model choice (provider, model,
+  seed, prompt digest). Test: tests/test_style_determinism.py::test_retake_labels_a_model_added_are_recorded_with_the_choice
 """
 
 from __future__ import annotations
@@ -157,6 +159,7 @@ def retakes(ctx: Ctx) -> None:
         bool(ctx.p("retakes.cut_fragments")),
     )
     prov = Provider(ctx.profile.section("llm"))
+    by_model: dict[str, list[str]] = {}  # the labels the model added (flags.json model): chosen_by model in the pack
     if ctx.p("retakes.llm") and prov.enabled and sents:
         ids = {s["id"] for s in sents}
         system = (
@@ -168,24 +171,36 @@ def retakes(ctx: Ctx) -> None:
         schema = {"type": "object", "additionalProperties": {"type": "array", "items": {"enum": list(LLM_LABELS)}}}
         for k in range(0, len(sents), 30):
             batch = sents[k : k + 30]
+            user = "\n".join(f"{s['id']}: {s['text']}" for s in batch)
             try:
                 r = ask_json(
                     prov,
                     system,
-                    "\n".join(f"{s['id']}: {s['text']}" for s in batch),
+                    user,
                     schema,
                     check=lambda d: [f"unknown id {x}" for x in d if not str(x).isdigit() or int(x) not in ids],
                 )
-                for sid, labs in r.items():
-                    for lab in labs:
-                        if lab not in flags[int(sid)]:
-                            flags[int(sid)].append(lab)
             except LLMError as e:
                 log(f"retakes: LLM batch skipped ({e}); deterministic flags kept")
+                continue
+            added: dict[str, list[str]] = {}
+            for sid, labs in r.items():
+                for lab in labs:
+                    if lab not in flags[int(sid)]:
+                        flags[int(sid)].append(lab)
+                        added.setdefault(str(int(sid)), []).append(lab)
+            by_model |= added
+            ctx.events.decided(
+                f"retake labels (sentences {batch[0]['id']}-{batch[-1]['id']})",
+                f"the model labelled {len(added)} of {len(batch)} sentences; the rules' flags are kept",
+                chosen={"tier": "llm", "labels": added, **prov.choice(system, user, schema)},
+            )
     script = script_file(ctx)
     plan = pick_takes(ctx, script, sents, flags) if script is not None else None
     out = {str(k): v for k, v in flags.items() if v}
-    write_artifact(ctx.w("flags.json"), "flags", {"flags": out, "script": plan} if plan else out)
+    model = {k: kept for k, labs in by_model.items() if (kept := [x for x in labs if x in out.get(k, [])])}
+    doc = {"flags": out} | ({"script": plan} if plan else {}) | ({"model": model} if model else {})
+    write_artifact(ctx.w("flags.json"), "flags", doc)
     counts: dict[str, int] = {}
     for v in out.values():
         for f in v:
