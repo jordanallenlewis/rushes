@@ -1512,7 +1512,7 @@ def _composed(shown) -> np.ndarray:  # noqa: ANN001 - a frame, or (frame, retouc
     return composed
 
 
-_IDLE_STREAMS: dict[str, list] = {}  # device -> CUDA streams no piece uses now
+_IDLE_STREAMS: dict[int, list] = {}  # GPU number -> CUDA streams no piece uses now
 _STREAMS_LOCK = threading.Lock()
 
 
@@ -1526,7 +1526,8 @@ def torch_stream(device):  # noqa: ANN001, ANN201
     if device.type != "cuda":
         return None
     with _STREAMS_LOCK:
-        idle = _IDLE_STREAMS.get(str(device))
+        # "cuda" is the current GPU; a stream always says which one it is on ("cuda:0")
+        idle = _IDLE_STREAMS.get(torch.cuda.current_device() if device.index is None else device.index)
         if idle:
             return idle.pop()
     return torch.cuda.Stream(device)
@@ -1548,7 +1549,7 @@ def stream_scope(stream):  # noqa: ANN001, ANN201
             yield
     finally:
         with _STREAMS_LOCK:
-            _IDLE_STREAMS.setdefault(str(stream.device), []).append(stream)
+            _IDLE_STREAMS.setdefault(stream.device.index, []).append(stream)
 
 
 def _segment(segmenter, frame: np.ndarray, pts: np.ndarray, prev: np.ndarray | None) -> np.ndarray:  # noqa: ANN001
