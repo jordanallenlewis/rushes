@@ -124,3 +124,92 @@ def test_one_punchline_sound_can_be_removed_and_the_other_stays(ctx_factory):
     assert [e["id"] for e in doc["events"]] == [second["id"]]  # the other keeps its id and its frame
     assert doc["events"][0]["span"] == second["span"]
     assert any(s["id"] == first["id"] and s["reason"].startswith("muted") for s in doc["skipped"])
+
+
+@pytest.mark.parametrize("fps", [29.97, 30.0])
+def test_moment_peaks_follow_kept_frames_and_skip_words(ctx_factory, fps):
+    import json
+
+    from rushes.review_pack import _sound
+
+    ctx = _sfx_ctx(
+        ctx_factory,
+        events_at=(),
+        **{
+            "sound.sfx": "subtle",
+            "sound.sfx_on": ["moments", "jokes"],
+            "sound.sfx_density": "energetic",
+        },
+    )
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    write_artifact(ctx.w("edl.json"), "edl", edl | {"out_fps": fps})
+    write_artifact(ctx.w("words.json"), "words", [{"w": "important", "t0": 5.0, "t1": 6.0}])
+    moments = [
+        {"kind": "impact", "t": 3.015, "id": "ball", "reason": "hit the target"},
+        {"kind": "fail", "t": 5.99},
+        {"kind": "win", "t": 21.0},
+        {"kind": "reveal", "t": 25.2},
+        {"kind": "laughter", "t": 29.0},
+        {"kind": "fail", "t": 32.0},
+        {"kind": "win", "t": 36.0},
+    ]
+    stage = load_stages()["sfx"]
+    assert run_stage(ctx, stage)
+    ctx.w("moments.json").write_text(json.dumps({"moments": moments}))
+    assert run_stage(ctx, stage)
+    doc = read_artifact(ctx.w("sfx.json"), "sfx")
+    events = doc["events"]
+    assert [e["kind"] for e in events] == ["impact", "reveal", "laughter", "fail", "win"]
+    assert events[0]["ref"] == "ball" and events[0]["reason"] == "hit the target"
+    assert len({e["asset"] for e in events}) >= 3
+    assert any("speech" in e["reason"] for e in doc["skipped"])
+    base, sr = sf.read(ctx.w("mix.wav"), dtype="float32")
+    mixed, _ = sf.read(ctx.w("mix_sfx.wav"), dtype="float32")
+    effects = (mixed - base).mean(axis=1)
+    for e, t in zip(events, [3.015, 23.2, 27, 30, 34], strict=True):
+        assert e["frame"] == round(t * fps)
+        assert abs(e["t"] * fps - e["frame"]) < 0.01
+        assert e["reason"] and e["asset"]
+        start = round((t - 1) * sr)
+        peak = start + ss.accent_peak(effects[start : start + 2 * sr], sr)
+        assert abs(peak * fps / sr - e["frame"]) <= 1
+    assert events[0]["key"] == ["impact", "main", 3015]
+    assert events[1]["key"] == ["reveal", "main", 25200]
+    assert "hit the target" in _sound(ctx.work, [], 40)[0]["reason"]
+
+
+@pytest.mark.parametrize(("group", "want"), [("jokes", ["laughter"]), ("moments", ["impact"])])
+def test_content_groups_are_independent(ctx_factory, group, want):
+    ctx = _sfx_ctx(ctx_factory, events_at=(), **{"sound.sfx": "subtle", "sound.sfx_on": [group]})
+    ctx.w("moments.json").write_text('{"moments":[{"kind":"impact","t":3},{"kind":"laughter","t":9}]}')
+    assert run_stage(ctx, load_stages()["sfx"])
+    assert [e["kind"] for e in read_artifact(ctx.w("sfx.json"), "sfx")["events"]] == want
+
+
+def test_lively_records_frame_and_reason_after_avoiding_speech(ctx_factory):
+    ctx = _sfx_ctx(ctx_factory, events_at=(3.0,), **{"sound.sfx": "subtle", "sound.sfx_density": "lively"})
+    write_artifact(ctx.w("words.json"), "words", [{"w": "word", "t0": 2, "t1": 3}])
+    assert run_stage(ctx, load_stages()["sfx"])
+    e = read_artifact(ctx.w("sfx.json"), "sfx")["events"][0]
+    assert e["reason"] and e["frame"] == round(e["t"] * 30) > 90
+
+
+@pytest.mark.parametrize(("hz", "passes"), [(1000, False), (9000, True)])
+def test_speech_band_gate_checks_the_mix_even_when_spans_are_clear(ctx_factory, hz, passes):
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from rushes.stages.qa import sfx_clear_of_speech_gate
+
+    ctx = ctx_factory()
+    sr = 48000
+    t = np.arange(sr) / sr
+    voice = 0.1 * np.sin(2 * np.pi * 500 * t)
+    sf.write(ctx.w("mix.wav"), voice, sr)
+    sf.write(ctx.w("mix_sfx.wav"), voice + 0.1 * np.sin(2 * np.pi * hz * t), sr)
+    doc = {"events": [{"id": "sfx:0123456789", "span": [0.6, 0.8], "frame": 21}]}
+    r = SimpleNamespace(ctx=ctx, art=lambda *_: doc, speech_words=[(0.1, 0.55, "word")], gates={}, info={})
+    sfx_clear_of_speech_gate(r)
+    assert r.gates["sfx_clear_of_speech"]
+    assert r.gates["sfx_speech_band"] is passes

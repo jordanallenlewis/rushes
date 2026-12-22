@@ -46,8 +46,22 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
   permits punch-ins with `subtle`; `energetic` also permits push-ins and Ken Burns moves, a little louder.
   Opt-in `jokes` puts a soft pop in the pause right after each punchline (`work/salience.json` reason `punchline`):
   the sound starts on the frame after the line's last word, and the event records the line as its `reason`.
+  Opt-in `moments` reads `impact`, `hit`, `fail`, `win`, `reveal` and `scene-change` from an optional
+  `work/moments.json`. The `jokes` group reads `laughter` from the same file. Supply marks before running
+  the SFX stage. This version has no automatic detector.
+
+  ```json
+  {"moments": [{"id": "goal", "kind": "win", "t": 12.4, "reason": "winning point"}]}
+  ```
+
+  Use take seconds for `t` (or `t0`). Rushes ignores marks in removed footage and snaps each remaining peak to
+  the nearest edit frame. If the sound cannot fit there clear of words, it is skipped. With moments or laughter
+  and at lively or energetic density, `work/sfx.json` records the zero-based peak `frame`, event `ref`, `kind`,
+  `reason` and `asset`. Legacy sparse runs keep their existing records. QA checks frame-tagged effects for changes
+  between the pre-effects and effects mixes during words within 300 ms of a sound. In the 300–3400 Hz band,
+  changes above −60 dBFS must be at least 12 dB below the pre-effects audio for that word.
   - **Limits.** The shipped profiles allow at most one sound in any 60 s, and never two within 1.5 s. Priority is
-    graphic, then transition, then punch-in, then move. A plain cut never gets a sound.
+    graphic, then transition or content, then punch-in, then move. A plain cut never gets a sound.
     `sound.sfx_density` raises the limits for energetic formats: `lively` 6 a minute and 1 s apart, `energetic` 12
     a minute and 0.6 s apart. `sparse` (the default) keeps the limits above and the same output. At every density a
     sound stays off the words.
@@ -202,7 +216,7 @@ master can end a few tenths of a LU under the target, never with the limiter pum
 | `sound.ambience_db` | `-58.0` | Ambience level in gaps, dBFS RMS per channel; ducked another 24 dB under speech. |
 | `sound.peak_dip_db` | `0.0` | Dip the music bed this many dB over the 1.5 s before the top-salience moment; 0 off, 3-15 on. Music profiles set 8. |
 | `sound.sfx` | `"off"` | subtle, energetic, off. |
-| `sound.sfx_on` | `["graphics"]` | Event groups allowed to carry sound: graphics, transitions, moves, jokes. |
+| `sound.sfx_on` | `["graphics"]` | Event groups allowed to carry sound: graphics, transitions, moves, jokes, moments. |
 | `sound.sfx_density` | `"sparse"` | sparse, lively, energetic: the cap per 60 s and the minimum gap. |
 | `sound.sfx_max_per_min` | `1` | Cap per 60 s at sparse density (0 = the style's). |
 | `sound.sfx_mute` | `[]` | SFX decision ids to leave out. |

@@ -852,6 +852,13 @@ GATE_HELP: dict[str, GateHelp] = {
         "music (sound.music = none) if the video should end without it.",
         rerun_from="audio",
     ),
+    "sfx_speech_band": GateHelp(
+        "A sound effect may make a nearby word hard to hear.",
+        "sound.sfx",
+        "During a word, the change in speech-band audio came within 12 dB of the original mix.",
+        'Remove the nearby sound in Studio or set sound.sfx = "off" and run the sfx stage again.',
+        rerun_from="sfx",
+    ),
     "sfx_clear_of_speech": GateHelp(
         "A sound effect may cover a spoken word.",
         "sound.sfx",

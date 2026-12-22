@@ -56,6 +56,7 @@ qa.json also lists every engine and external program each stage used (backend, v
 with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a contact sheet.
 
 Invariants:
+- Check speech-band changes around effects even when recorded spans are clear. Test: tests/test_sfx_content.py::test_speech_band_gate_checks_the_mix_even_when_spans_are_clear
 - Check every stored matte frame for possible interior dips. Test: tests/test_qa_v2.py::test_matte_dips_do_not_depend_on_piece_boundaries
 
 
@@ -724,6 +725,37 @@ def sfx_speech_check(events: list[dict], words: list, tol: float = 1e-3) -> tupl
     return not on, {"sounds": len(spans), "on_speech": on[:10]}
 
 
+def _sfx_band_change(ctx: Ctx, events: list[dict], words: list) -> float | None:
+    """Worst speech-band residual relative to the pre-effects mix during words near an accent."""
+    import soundfile as sf
+    from scipy import signal
+
+    spans = [e["span"] for e in events if e.get("span")]
+    nearby = [(a, b) for a, b, *_ in words if any(a < end + 0.3 and b > start - 0.3 for start, end in spans)]
+    base, mixed = ctx.w("mix.wav"), ctx.w("mix_sfx.wav")
+    if not nearby or not base.exists() or not mixed.exists():
+        return None  # accent_sync handles missing mixes
+    worst = -120.0
+    with sf.SoundFile(base) as before, sf.SoundFile(mixed) as after:
+        sr = before.samplerate
+        band = signal.butter(4, [300, 3400], btype="bandpass", fs=sr, output="sos")
+        for a, b in nearby:
+            start = max(0, round(a * sr))
+            n = min(round(b * sr), len(before), len(after)) - start
+            if n <= 0:
+                continue
+            before.seek(start)
+            after.seek(start)
+            x = before.read(n, always_2d=True).mean(axis=1)
+            delta = after.read(n, always_2d=True).mean(axis=1) - x
+            ref, diff = signal.sosfilt(band, np.stack([x, delta]))
+            # Ignore inaudible changes below -60 dBFS.
+            power = np.mean(diff**2)
+            if power > 1e-6:
+                worst = max(worst, 10 * math.log10(power / max(1e-12, np.mean(ref**2))))
+    return worst
+
+
 def sfx_clear_of_speech_gate(r: QARun) -> None:
     """``sfx_clear_of_speech`` (`sfx_speech_check`) on ``work/sfx.json``."""
     doc = r.art("work/sfx.json", "sfx", {}) or {}
@@ -734,6 +766,11 @@ def sfx_clear_of_speech_gate(r: QARun) -> None:
         return
     r.gates["sfx_clear_of_speech"] = ok
     r.info["sfx_clear_of_speech"] = info
+    if any("frame" in e for e in doc["events"]):
+        change = _sfx_band_change(r.ctx, doc["events"], r.speech_words)
+        if change is not None:
+            r.gates["sfx_speech_band"] = change <= -12
+            r.info["sfx_speech_band_db"] = round(change, 2)
 
 
 def broll_seams_speech_gate(r: QARun) -> None:
@@ -3916,7 +3953,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 
 @stage(
     "qa",
-    version=6,
+    version=7,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "captions.max_chars", "lint", "platforms"),
         *("captions.min_duration", "captions.max_duration", "captions.max_cps", "captions.min_gap_frames"),

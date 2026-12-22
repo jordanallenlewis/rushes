@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "rushes.sfx/1",
   "title": "Sound design (work/sfx.json)",
-  "description": "The sfx stage's record: the style and cap, every SFX placed on a picture event or a punchline with its R2 decision id (sfx:<h>), the events left out with the reason, the assets used with their licence (the provenance), and mix: the master audio the render muxes (work/mix.wav when nothing was placed).",
+  "description": "The sfx stage's record: the style and cap, every SFX placed on a picture or content event with its R2 decision id (sfx:<h>), the events left out with the reason, the assets used with their licence (the provenance), and mix: the master audio the render muxes (work/mix.wav when nothing was placed).",
   "type": "object",
   "required": ["schema", "style", "cap", "mix", "events", "skipped", "assets"],
   "properties": {
@@ -20,7 +20,8 @@
         "required": ["id", "kind", "t", "ref", "key", "asset", "gain_db"],
         "properties": {
           "id": {"type": "string", "pattern": "^sfx:[0-9a-f]{10,64}(-[0-9]+)?$"},
-          "kind": {"enum": ["graphic", "transition", "punch-in", "push-in", "ken-burns", "punchline"]},
+          "kind": {"enum": ["graphic", "transition", "punch-in", "push-in", "ken-burns", "punchline", "impact", "hit", "fail", "win", "reveal", "scene-change", "laughter"]},
+          "frame": {"type": "integer", "minimum": 0, "description": "Peak frame in edit time for content marks and non-sparse presets"},
           "reason": {"type": "string", "description": "why a sound is on a content event (a punchline: the line)"},
           "t": {"type": "number", "minimum": 0, "description": "output time of the event (s)"},
           "ref": {"type": "string", "description": "the event's id in its own artifact"},
