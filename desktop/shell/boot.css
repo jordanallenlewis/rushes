@@ -57,7 +57,7 @@ main { width: min(520px, 100vw - 48px); padding: 32px 0; display: grid; gap: 16p
 h1 { margin: 8px 0 0; font-size: 24px; line-height: 32px; font-weight: 650; letter-spacing: -0.01em; text-wrap: balance; outline: none; }
 p { margin: 0; color: var(--muted); white-space: pre-line; text-wrap: pretty; -webkit-user-select: text; user-select: text; }
 p:empty, #buttons:empty { display: none; }
-code, pre { width: 100%; margin: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); font: 12px/18px ui-monospace, Consolas, monospace; -webkit-user-select: text; user-select: text; }
+pre { width: 100%; margin: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); font: 12px/18px ui-monospace, Consolas, monospace; -webkit-user-select: text; user-select: text; }
 pre { min-height: 96px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
 label { display: flex; gap: 8px; align-items: start; cursor: pointer; color: var(--muted); }
 input { accent-color: var(--accent); margin: 3px 0 0; }
