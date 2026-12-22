@@ -57,7 +57,7 @@ def test_one_pass_reads_the_frames_one_seek_per_frame_read(tmp_path, proxy, suff
     assert not list((tmp_path / "frames").glob("*.png"))  # the decoded files are gone once read
 
 
-def test_screen_plan_decodes_once_to_classify_and_once_for_the_targets(ctx_factory, monkeypatch, tmp_path):
+def test_screen_plan_classifies_and_reads_the_targets_in_one_decode(ctx_factory, monkeypatch, tmp_path):
     ctx = ctx_factory()
     src = _rush(tmp_path)
     monkeypatch.setattr(moves, "ocr_boxes", lambda _f: ([], "heuristic"))
@@ -66,7 +66,7 @@ def test_screen_plan_decodes_once_to_classify_and_once_for_the_targets(ctx_facto
     analysis = {"rushes": {"main": {"faces": []}}}
     doc, _moves, screens = moves.screen_plan(ctx, {"main": str(src)}, edl, analysis, [], 1.0, (640, 360), 30)
     assert len(doc["decisions"]) == 4 and all(d["reason"] == "measured" for d in doc["decisions"])
-    assert screens and len(calls) <= 2, [c[:8] for c in calls]  # was two per piece, then one per target
+    assert screens and len(calls) == 1, [c[:8] for c in calls]  # was two per piece, then one per target
 
 
 def test_join_motion_decodes_every_join_in_one_pass(monkeypatch, tmp_path):

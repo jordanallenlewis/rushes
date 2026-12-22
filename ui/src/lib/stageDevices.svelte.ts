@@ -2,7 +2,7 @@
 // `hardware.where.<stage>=<choice>` (a reviewed set key, live once serve advertises capabilities.stage_devices).
 // Kept per project in this browser; Auto sends nothing.
 
-export const DEVICE_STAGES = ['transcribe', 'matte', 'skin', 'bokeh', 'thumbnails'] as const;
+export const DEVICE_STAGES = ['transcribe', 'matte', 'skin', 'bokeh', 'thumbnails', 'render'] as const;
 export type DeviceChoice = 'auto' | 'cpu' | 'gpu' | 'remote';
 export const DEVICE_CHOICES: { value: DeviceChoice; label: string }[] = [
   { value: 'auto', label: 'Auto (fastest measured)' },

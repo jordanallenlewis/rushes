@@ -522,8 +522,10 @@ def _bokeh_piece(
     )
     gpu = None
     try:
-        fast_static = static_blurred is not None and p["face_sharpen"] <= 0
-        if fast_static:
+        # The flat blur without face sharpening runs on the frame pool, the composite on the GPU when there is one:
+        # with the piece's shared clean plate, or (``fill``: the light steps, the camera moves) each frame's own.
+        pooled = maps is None and p["face_sharpen"] <= 0
+        if pooled:
             try:
                 import cv2  # type: ignore[import-not-found]  # noqa: PLC0415
 
@@ -533,26 +535,36 @@ def _bokeh_piece(
             scale = float(1 << (lay.bits - 8))
             span = float((1 << lay.bits) - 1) if colour.src_range == "pc" else 219.0 * scale
             workers, pending = _pool_limits(size, work, lay, pool_threads)
-            assert static_backgrounds is not None
             if device is not None:
                 from ..picture.bokeh_torch import TorchFrames  # noqa: PLC0415
 
                 gpu = TorchFrames(device, lay, colour.matrix, colour.src_range, size, work, static_backgrounds, sigma)
 
+            def halos_of(i, a, a_s, out_y, src_y, qa_out, qa_src):  # noqa: ANN001, ANN202
+                """Every `HALO_EVERY`-th frame's halo pair: a filled frame measures it at full size, as it always has."""
+                if i % HALO_EVERY:
+                    return None
+                if plate is None:
+                    return halo_deviations(a, y_of(out_y)), halo_deviations(a, y_of(src_y))
+                return halo_deviations(a_s, qa_out), halo_deviations(a_s, qa_src)
+
             def prepare(item):  # noqa: ANN001, ANN202
                 i, (pl, raw) = item
                 a = _alpha_float(raw)
                 a_s = resize(a, work)
-                assert plate is not None and unseen is not None
-                bg, recovered = recover_unseen_background(small_of(pl), a_s, plate, unseen, grow)
+                if plate is None:  # no shared plate: this frame's background is filled from itself
+                    bg, recovered = fill_background(small_of(pl), a_s, None, grow), True
+                    seen = ~hole_mask(a_s, grow)
+                else:
+                    assert unseen is not None
+                    bg, recovered = recover_unseen_background(small_of(pl), a_s, plate, unseen, grow)
+                    seen = a_s < HOLE_ALPHA
                 blurred = layered_blur(bg, None, max_coc) if recovered else static_blurred
+                assert blurred is not None
                 if gpu is not None:  # composite, grain and QA proxies on the GPU; the gates' measurements here
                     planes, (qa_out, qa_src, qa_blur, qa_clipped) = gpu.frame(pl, a, s0 + i, (blurred, bg) if recovered else None)
                     bad = band_range_luma(qa_out, a_s, qa_blur, qa_src, quantum=1.0 / span, clipped=qa_clipped)
-                    halo = None
-                    if i % HALO_EVERY == 0:
-                        halo = halo_deviations(a_s, qa_out), halo_deviations(a_s, qa_src)
-                    return i, planes, a_s, bad, halo, blurred
+                    return i, planes, seen, bad, halos_of(i, a, a_s, planes[0], pl[0], qa_out, qa_src), blurred
                 backgrounds = (
                     composite_yuv_backgrounds(blurred, bg, size, colour.matrix, colour.src_range, lay)
                     if recovered
@@ -589,14 +601,11 @@ def _bokeh_piece(
                     planes[0], pl[0], backgrounds[0][0], a, clipped, work, colour.src_range, lay
                 )
                 bad = band_range_luma(qa_out, a_s, qa_blur, qa_src, quantum=1.0 / span, clipped=qa_clipped)
-                halo = None
-                if i % HALO_EVERY == 0:
-                    halo = halo_deviations(a_s, qa_out), halo_deviations(a_s, qa_src)
-                return i, planes, a_s, bad, halo, blurred
+                return i, planes, seen, bad, halos_of(i, a, a_s, planes[0], pl[0], qa_out, qa_src), blurred
 
             base_frames = _planes(base, b0, b0 + frames, fps, lay, size, base_threads, tail_clone=tail_clone)
             source = enumerate(zip(base_frames, read_alpha(alpha, raw=True, threads_=alpha_threads)))
-            for i, planes, a_s, counts, halo, blurred in ordered_frame_pool(
+            for i, planes, seen, counts, halo, blurred in ordered_frame_pool(
                 source,
                 prepare,
                 workers=workers,
@@ -605,7 +614,7 @@ def _bokeh_piece(
             ):
                 bad, nb, clipped = counts
                 band_bad, band_px, band_clipped = band_bad + bad, band_px + nb, band_clipped + clipped
-                plate_flicker.add(blurred, a_s < HOLE_ALPHA, bool(static[i]) if i < len(static) else True)
+                plate_flicker.add(blurred, seen, bool(static[i]) if i < len(static) else True)
                 if halo is not None and halo[0] is not None and halo[1] is not None:
                     halos.append(halo[0])
                     halos_src.append(halo[1])
@@ -618,7 +627,7 @@ def _bokeh_piece(
                 n += 1
 
         base_frames = _planes(base, b0, b0 + frames, fps, lay, size, base_threads, tail_clone=tail_clone)
-        source = [] if fast_static else enumerate(zip(base_frames, read_alpha(alpha, threads_=alpha_threads)))
+        source = [] if pooled else enumerate(zip(base_frames, read_alpha(alpha, threads_=alpha_threads)))
         for i, (pl, a) in source:
             a_s = resize(a, work)
             small = small_of(pl)

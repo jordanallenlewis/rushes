@@ -4,6 +4,9 @@ and words that moved more than ``qa.max_word_shift_frames`` are reported (a warn
 
 from __future__ import annotations
 
+import os
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -91,7 +94,7 @@ def test_moved_words_and_caption_mismatch_are_reported():
 # ------------------------------------------------------------------------------------------------ the qa family
 
 
-def _run(ctx_factory, heard, monkeypatch, engine="faster-whisper"):
+def _run(ctx_factory, heard, monkeypatch, engine="faster-whisper", cues=()):
     ctx = ctx_factory()
     ctx.work.mkdir(parents=True, exist_ok=True)
     write_artifact(ctx.w("words.json"), "words", WORDS)
@@ -103,6 +106,7 @@ def _run(ctx_factory, heard, monkeypatch, engine="faster-whisper"):
     monkeypatch.setattr(qa, "join_sheet", lambda master, t, dst: sheets.append((t, Path(dst).name)))
     r = qa.QARun(ctx=ctx, Q={"retranscribe": True, "max_word_shift_frames": 6}, master=Path("unused.mp4"), probe={})
     r._arts["work/edl.json"] = edl
+    r._arts["work/captions.json"] = {"cues": cues}
     qa.master_speech_family(r)
     return r, sheets
 
@@ -132,3 +136,86 @@ def test_the_gate_is_off_by_default(ctx_factory):
     r = qa.QARun(ctx=ctx_factory(), Q={}, master=Path("unused.mp4"), probe={})
     qa.master_speech_family(r)
     assert not r.gates and "master_speech" not in r.info
+
+
+@pytest.mark.parametrize("engine", ["whisper.cpp", "faster-whisper"])
+def test_selected_but_missing_engine_skips(ctx_factory, monkeypatch, engine):
+    import importlib.util
+
+    monkeypatch.delenv("RUSHES_REMOTE_URL", raising=False)
+    monkeypatch.delenv("RUSHES_WHISPER_MODEL", raising=False)
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
+    ctx = ctx_factory(**{"transcribe.engine": engine})
+    r = qa.QARun(ctx=ctx, Q={"retranscribe": True}, master=Path("unused.mp4"), probe={})
+    qa.master_speech_family(r)
+    assert not r.gates and r.info["master_speech"]["state"] == "skipped" and r.notices
+
+
+@pytest.mark.parametrize(
+    ("gate", "field"),
+    [
+        ("master_speech", "joins"),
+        ("master_speech", "kept_removed"),
+        ("master_speech_timing", "caption_mismatch"),
+        ("master_speech_timing", "shifted"),
+    ],
+)
+def test_failed_speech_check_points_to_first_master_time(gate, field):
+    from rushes.failed_checks import failed_checks
+
+    fields = ("joins", "kept_removed") if gate == "master_speech" else ("shifted", "caption_mismatch")
+    info = {"master_speech": {k: [{"t": 0.0 if k == field else 2.2}] for k in fields}}
+    (check,) = failed_checks([gate], info, offset=0.5)
+    assert check["time"] == 0.5
+
+
+def test_both_clipped_edges_share_one_line():
+    res = check([w for w in heard_as_planned() if w[2] not in ("shop", "and")])
+    assert len(res["joins"]) == 2
+    assert len(res["lines"]) == 1 and all(w in res["lines"][0] for w in ("shop", "and"))
+
+
+@pytest.mark.budget
+@pytest.mark.e2e
+@pytest.mark.skipif(
+    not os.getenv("RUSHES_WHISPER_MODEL") and os.getenv("RUSHES_ASR_SMOKE") != "1",
+    reason="needs whisper-cli with RUSHES_WHISPER_MODEL or faster-whisper with RUSHES_ASR_SMOKE=1",
+)
+def test_real_master_speech_budget(sample_run):
+    """Time the extra gate alone against the clean sample edit's wall time, including audio extraction and model load."""
+    from rushes.pipeline import Ctx
+    from rushes.profiles import load
+
+    from .conftest import SAMPLE_SET
+
+    assert sample_run.rc == 0
+    engine = "whisper.cpp" if os.getenv("RUSHES_WHISPER_MODEL") else "faster-whisper"
+    settings = [*SAMPLE_SET, f"transcribe.engine={engine}", "transcribe.model=tiny", "qa.retranscribe=true"]
+    profile = load("talking-head", hardware="cpu", overrides=settings)
+    ctx = Ctx(take=sample_run.take, outdir=sample_run.out, profile=profile, stage="qa")
+    r = qa.QARun(ctx=ctx, Q=profile.section("qa"), master=ctx.o("master.mp4"), probe={})
+    start = time.perf_counter()
+    qa.master_speech_family(r)
+    elapsed = time.perf_counter() - start
+    assert r.info["master_speech"]["heard"] > 0 and r.gates["master_speech"], r.info["master_speech"]
+    assert elapsed < 0.10 * sample_run.seconds, (elapsed, sample_run.seconds)
+
+
+def test_running_caption_uses_displayed_text_at_cue_start(ctx_factory, monkeypatch):
+    cues = [{"t0": 2.2, "t1": 3.7, "text": "and then\nhouse.", "w0": 9, "w1": 11}]
+    r, _ = _run(ctx_factory, heard_as_planned(), monkeypatch, cues=cues)
+    assert not r.gates["master_speech_timing"]
+    assert r.info["master_speech"]["caption_mismatch"] == [{"t": 2.2, "word": "house."}]
+
+
+def test_installing_whisper_invalidates_skipped_qa(ctx_factory, monkeypatch, tmp_path):
+    from rushes.pipeline import REGISTRY
+
+    model = tmp_path / "ggml-small.bin"
+    monkeypatch.setenv("RUSHES_WHISPER_MODEL", str(model))
+    monkeypatch.setenv("RUSHES_WHISPER_BIN", sys.executable)
+    ctx = ctx_factory(**{"qa.retranscribe": True, "transcribe.engine": "whisper.cpp"})
+    key = REGISTRY["qa"].key_values
+    before = key(ctx, {})
+    model.touch()
+    assert key(ctx, {}) != before

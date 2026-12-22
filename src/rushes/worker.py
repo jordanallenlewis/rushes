@@ -1710,6 +1710,14 @@ def make_server(worker: Worker, host: str, port: int) -> ThreadingHTTPServer:
     return srv
 
 
+def _torch_holds_cuda() -> bool:
+    """PyTorch is installed and its lib folder has the CUDA files (older Windows builds)."""
+    import importlib.util  # noqa: PLC0415
+
+    spec = importlib.util.find_spec("torch")
+    return any(next(Path(d, "lib").glob("cublas64_*.dll"), None) for d in (spec and spec.submodule_search_locations) or ())
+
+
 def preload_gpu_runtime() -> None:
     """Load CUDA/cuDNN from the NVIDIA pip wheels (``onnxruntime-gpu[cuda,cudnn]``) before any session exists.
 
@@ -1723,7 +1731,9 @@ def preload_gpu_runtime() -> None:
 
     if "CUDAExecutionProvider" in ort.get_available_providers() and hasattr(ort, "preload_dlls"):
         try:
-            ort.preload_dlls()
+            # "" = the NVIDIA wheels. The default looks in PyTorch's lib folder alone once PyTorch is installed, and newer
+            # Windows builds of it no longer hold the CUDA files: nothing loads, and matte runs on the CPU.
+            ort.preload_dlls(**({} if _torch_holds_cuda() else {"directory": ""}))
         except Exception as e:  # noqa: BLE001 - the provider check at run time reports the real problem
             _log(f"onnxruntime.preload_dlls failed: {type(e).__name__}: {e}")
 

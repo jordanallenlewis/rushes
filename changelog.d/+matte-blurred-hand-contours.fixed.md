@@ -1,0 +1,1 @@
+The matte no longer leaves thin see-through lines inside a fast, motion-blurred hand that crosses a busy object: a thin low-alpha contour inside solid subject is filled, while a real slit or a narrow gap that shows the room stays open.

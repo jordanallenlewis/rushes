@@ -3,6 +3,7 @@
 Invariants:
 - A clean soft silhouette must score zero interior dips. Test: tests/test_alpha_health.py::test_clean_soft_silhouette_has_no_interior_dips
 - Repair weak alpha on dark clothing while preserving visible background inside it. Test: tests/test_alpha_health.py::test_repair_preserves_background_inside_black_pocket
+- Fill a thin enclosed contour that never reaches clear alpha when it shows the solid subject on any side of it. Test: tests/test_alpha_health.py::test_repair_fills_thin_contours_inside_a_hand_blurred_over_a_busy_object
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ CHROMA_STEP = 0.03
 BRIGHTNESS_STEP = 0.08
 MIN_CHROMA_SHIFT = 0.015
 NEAR_BLACK = 0.05
+CLEAR_ALPHA = 0.05  # below this the matte shows the room: an enclosed component reaching it may be a real hole
+THIN_UNLIKE_SHARE = 0.05  # a thin contour is filled when at most this share of it looks like none of its sides
 EDGE_STEP = 0.25  # added_edge_steps: a jump between neighbouring soft-edge samples at least this big is a hard step
 EDGE_STEP_GAIN = 0.10  # ... counted only where it is this much steeper than the same neighbours in the matte given
 # ... after scaling the matte's own jump by the steepest slope a smooth, monotonic alpha remap may have: the cut-out's
@@ -142,7 +145,13 @@ def _different_material(
 
 
 def repair_interior(alpha: np.ndarray, picture: np.ndarray) -> np.ndarray:
-    """Solidify only subject material inside soft pockets, preserving openings and visible background."""
+    """Solidify only subject material inside soft pockets, preserving openings and visible background.
+
+    Each pixel is compared with the nearest solid subject. In a pocket that never reaches clear alpha (`CLEAR_ALPHA`) and
+    has no core thick enough to be an opening (`_opening_core`, the test `interior_dips` uses), it is compared with the
+    solid subject on every side and filled whole when nearly all of it matches one: in a hand motion-blurred over a busy object a contour lies on an edge of the picture,
+    so its nearest neighbour may show the other side of that edge (#301). A narrow gap between an arm and the body looks
+    like neither side and stays open."""
     a = np.asarray(alpha, np.float32)
     out = a.copy()
     labels, opening = _soft_components(a, max(1.0, 0.015 * min(a.shape)))
@@ -170,8 +179,59 @@ def repair_interior(alpha: np.ndarray, picture: np.ndarray) -> np.ndarray:
         colour = p[box][component]
         solid = p[box][nearest]
         different = _different_material(colour, texture[box][component], solid, texture[box][nearest], background)
+        if different.any() and float(a[box][component].min()) >= CLEAR_ALPHA:
+            if _opening_core(component, a[box], a.shape) is None:
+                unlike = _unlike_every_side(component, a[box] >= 0.95, p[box], texture[box], radius, background)
+                if np.count_nonzero(unlike) <= THIN_UNLIKE_SHARE * len(unlike):  # whole or not at all: no speckles
+                    different[:] = False
         out[box][component] = np.where(different, a[box][component], 1.0)
     return out
+
+
+def _unlike_every_side(
+    component: np.ndarray,
+    solid: np.ndarray,
+    picture: np.ndarray,
+    texture: np.ndarray,
+    reach: int,
+    background: np.ndarray | None,
+) -> np.ndarray:
+    """For each pixel of ``component``: it shows other material than the first solid pixel in each of the eight
+    directions, at most ``reach`` beyond the pocket's own width."""
+    y, x = np.nonzero(component)
+    colour, own = picture[y, x], texture[y, x]
+    unlike = np.ones(len(y), bool)
+    steps = reach + int(np.ceil(2.0 * float(distance_transform_edt(component).max(initial=0.0))))
+    for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+        todo = np.arange(len(y))
+        for step in range(1, steps + 1):
+            ny, nx = y[todo] + dy * step, x[todo] + dx * step
+            inside = (ny >= 0) & (nx >= 0) & (ny < solid.shape[0]) & (nx < solid.shape[1])
+            todo, ny, nx = todo[inside], ny[inside], nx[inside]
+            hit = solid[ny, nx]
+            at, ny, nx = todo[hit], ny[hit], nx[hit]
+            if len(at):
+                unlike[at] &= _different_material(colour[at], own[at], picture[ny, nx], texture[ny, nx], background)
+            todo = todo[~hit]
+            if not len(todo):
+                break
+    return unlike
+
+
+def _opening_core(component: np.ndarray, alpha: np.ndarray, shape: tuple[int, ...]) -> np.ndarray | None:
+    """The deepest half of one enclosed soft region, sampled away from its rim, when it is thick enough to be an
+    opening; None for a contour or scattered model noise. ``component`` and ``alpha`` may be a crop of a frame of
+    ``shape``: the size limits follow the whole frame."""
+    minimum = float(alpha[component].min(initial=1.0))
+    core = component & (alpha < (minimum + 1.0) / 2.0)
+    if np.count_nonzero(core) < max(9, round(math.prod(shape) * 0.00001)):
+        return None
+    depth = distance_transform_edt(core)
+    thickest = float(depth.max(initial=0.0))
+    if thickest < max(2.0, 0.0032 * min(shape)):
+        return None
+    sample = core & (depth >= max(1.0, min(3.0, thickest / 2.0)))
+    return sample if sample.any() else core
 
 
 def _looks_like_gap(component: np.ndarray, alpha: np.ndarray, picture: np.ndarray, texture: np.ndarray) -> bool:
@@ -182,25 +242,13 @@ def _looks_like_gap(component: np.ndarray, alpha: np.ndarray, picture: np.ndarra
     component as a whole, including its antialiased edge. This deliberately uses no learned labels: the alpha proposes
     a region and the picture only answers whether that region really shows different material.
     """
-    minimum = float(alpha[component].min(initial=1.0))
-    core = component & (alpha < (minimum + 1.0) / 2.0)
-    core_pixels = int(np.count_nonzero(core))
-    minimum_pixels = max(9, round(alpha.size * 0.00001))
-    if core_pixels < minimum_pixels:
+    core_sample = _opening_core(component, alpha, alpha.shape)
+    if core_sample is None:
         return False
-    depth = distance_transform_edt(core)
-    minimum_radius = max(2.0, 0.0032 * min(alpha.shape))
-    thickest = float(depth.max(initial=0.0))
-    if thickest < minimum_radius:
-        return False
-
     radius = max(2, round(0.006 * min(alpha.shape)))
     ring = binary_dilation(component, iterations=radius) & ~component & (alpha >= 0.95)
-    if np.count_nonzero(ring) < minimum_pixels:
+    if np.count_nonzero(ring) < max(9, round(alpha.size * 0.00001)):
         return False
-    core_sample = core & (depth >= max(1.0, min(3.0, thickest / 2.0)))
-    if not core_sample.any():
-        core_sample = core
 
     return bool(
         _different_material(
@@ -258,7 +306,7 @@ def interior_dips(
             assert texture is not None
             is_gap = _looks_like_gap(component, a, p, texture)
         else:
-            is_gap = bool(np.any(component & (a < 0.05)))
+            is_gap = bool(np.any(component & (a < CLEAR_ALPHA)))
         if is_gap:
             gap_labels.append(int(k))
     holes_mask = interior & np.isin(low_labels, gap_labels)

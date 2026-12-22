@@ -131,6 +131,7 @@ paths:
               required: [answers]
               properties:
                 answers: {type: object, additionalProperties: true}
+                set: {type: object, description: "capability profile_keys: reviewed keys (rushes.setkeys) written after the answers, each text, a number or a boolean", additionalProperties: {oneOf: [{type: string}, {type: number}, {type: boolean}]}}
       responses:
         "200": {description: "envelope; data has toml and errors", content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -148,6 +149,7 @@ paths:
               required: [answers]
               properties:
                 answers: {type: object, additionalProperties: true}
+                set: {type: object, description: "capability profile_keys: reviewed keys (rushes.setkeys) written after the answers, each text, a number or a boolean", additionalProperties: {oneOf: [{type: string}, {type: number}, {type: boolean}]}}
                 overwrite: {type: boolean, default: false}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}

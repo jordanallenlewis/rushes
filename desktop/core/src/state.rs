@@ -23,6 +23,53 @@ pub struct Starting {
     pub tries: u32,
 }
 
+/// The studio's theme setting. The title bar and the start page follow it: the start page cannot read the studio's
+/// cookie, and shows before the studio does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub enum Theme {
+    /// The system's light or dark setting.
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+impl Theme {
+    /// The cookie the studio keeps its theme in (ui/src/lib/prefs.ts names `rushes.theme` so).
+    pub const COOKIE: &'static str = "rushes_theme";
+
+    /// A theme as the studio saves it (ui/src/lib/theme.svelte.ts `parseTheme`): `studio` was the dark theme's name,
+    /// and any other word is System.
+    pub fn from_studio(saved: &str) -> Theme {
+        match saved {
+            "dark" | "studio" => Theme::Dark,
+            "light" => Theme::Light,
+            _ => Theme::System,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Theme::System => "system",
+            Theme::Dark => "dark",
+            Theme::Light => "light",
+        }
+    }
+}
+
+impl From<String> for Theme {
+    fn from(saved: String) -> Self {
+        Theme::from_studio(&saved)
+    }
+}
+
+impl From<Theme> for String {
+    fn from(theme: Theme) -> Self {
+        theme.as_str().into()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
@@ -44,6 +91,8 @@ pub struct State {
     pub starting: Option<Starting>,
     /// Versions the user went back from; they are not offered again.
     pub skip: Vec<String>,
+    /// The studio's theme the last time it was on screen.
+    pub theme: Theme,
 }
 
 impl Default for State {
@@ -58,6 +107,7 @@ impl Default for State {
             good: None,
             starting: None,
             skip: Vec::new(),
+            theme: Theme::System,
         }
     }
 }
@@ -159,6 +209,34 @@ pub(crate) mod tests {
         state.studio_shown("0.4.0", "0.4.0");
         state.save(&path).unwrap();
         assert_eq!(State::load(&path), state);
+    }
+
+    #[test]
+    fn the_studios_theme_survives_a_restart() {
+        let path = folder("theme").join("state.json");
+        let state = State {
+            theme: Theme::from_studio("light"),
+            ..State::default()
+        };
+        state.save(&path).unwrap();
+        assert_eq!(State::load(&path).theme, Theme::Light);
+        assert!(fs::read_to_string(&path)
+            .unwrap()
+            .contains(r#""theme": "light""#));
+    }
+
+    #[test]
+    fn a_theme_is_read_as_the_studio_reads_it() {
+        assert_eq!(Theme::from_studio("dark"), Theme::Dark);
+        assert_eq!(Theme::from_studio("studio"), Theme::Dark);
+        assert_eq!(Theme::from_studio("light"), Theme::Light);
+        assert_eq!(Theme::from_studio("system"), Theme::System);
+        // a word from a newer studio is System, and never sets the whole file aside
+        let path = folder("newer-theme").join("state.json");
+        fs::write(&path, r#"{"welcomed": true, "theme": "sepia"}"#).unwrap();
+        let state = State::load(&path);
+        assert!(state.welcomed);
+        assert_eq!(state.theme, Theme::System);
     }
 
     #[test]

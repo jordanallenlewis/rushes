@@ -2,6 +2,7 @@
 // its width), what the status bar says, and the lists the sidebar shows (recent projects, runs that are going).
 import type { Snippet } from 'svelte';
 import { app, type View } from './app.svelte';
+import { readJsonPref, writeJsonPref } from './prefs';
 import { scale } from './tokens';
 import type { Run, Take } from './types';
 
@@ -26,17 +27,8 @@ export interface StatusLine {
 }
 
 const STORE = { sidebar: 'rushes.sidebar', inspector: 'rushes.inspector', width: 'rushes.inspector.width', tab: 'rushes.inspector.tab' };
-const read = <T>(key: string, fallback: T): T => {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw === null ? fallback : (JSON.parse(raw) as T);
-  } catch {
-    return fallback;
-  }
-};
-const write = (key: string, value: unknown) => {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode: the choice lasts for this page */ }
-};
+const read = readJsonPref;
+const write = writeJsonPref;
 export const clampWidth = (w: number) => Math.round(Math.min(INSPECTOR.max, Math.max(INSPECTOR.min, w)));
 
 class Shell {

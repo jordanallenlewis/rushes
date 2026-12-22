@@ -721,7 +721,7 @@ def _name(ctx: EngineCtx) -> str:
 )
 def birefnet(req: MatteReq | MatteLowReq | MatteLowBatchReq, ctx: EngineCtx) -> MatteRes | MatteLowRes | MatteLowBatchRes:
     # source-version boundary: this function's text is the engine version (cache key, remote match); it covers the per-piece
-    # remote-batch contract and the post-processing of `birefnet_model` (picture-guided interior repair).
+    # remote-batch contract and the post-processing of `birefnet_model` (picture-guided interior repair, thin contours filled).
     name = _name(ctx)
     from dataclasses import replace  # noqa: PLC0415
 

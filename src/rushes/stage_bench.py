@@ -1,15 +1,19 @@
-"""Measure skin and bokeh in frames per second on every device that can run them, and keep the numbers for the run plan.
+"""Measure skin, bokeh and render's delivery encode in frames per second on every device that can run them, and keep
+the numbers for the run plan.
 
-    python -m rushes.stage_bench RUSH [--stages skin,bokeh] [--devices cpu,gpu,remote]
+    python -m rushes.stage_bench RUSH [--stages skin,bokeh,render] [--devices cpu,gpu,remote]
                                       [--f0 0] [--frames 60] [--matte FILE] [--save] [--json]
 
 ``cpu`` is the NumPy path of this machine, ``gpu`` its GPU through PyTorch, ``remote`` the worker named by
 ``RUSHES_REMOTE_URL``. Each device runs the same piece once, start to finish: decode, the frame work, the lossless
 encode, and for the worker the upload and the download too. The rush is uploaded before the clock starts: a run sends it
-once, however many pieces it has. A device that cannot run is listed with the reason.
+once, however many pieces it has. ``render`` encodes a lossless copy of the frames as render's window path does; on the
+worker the clock includes their upload and the master's download, because a run sends every frame of the edit. A device
+that cannot run is listed with the reason.
 
 Without ``--matte`` bokeh gets a still ellipse as its matte: the work per frame is the same. ``--save`` keeps the numbers
-in the user cache; from then on a run sends skin and bokeh to the device that measured faster, and the run plan says so.
+in the user cache; from then on a run sends skin, bokeh and the encode to the device that measured faster, and the run
+plan says so.
 """
 
 from __future__ import annotations
@@ -25,10 +29,11 @@ from pathlib import Path
 from typing import Any
 
 DEVICES = ("cpu", "gpu", "remote")
+STAGES = ("skin", "bokeh", "render")
 
 
 def requests(rush: Path, f0: int, frames: int, matte: Path | None, work: Path) -> dict[str, Any]:
-    """The skin and the bokeh request for frames ``[f0, f0 + frames)`` at the default strengths."""
+    """The skin, bokeh and render request for frames ``[f0, f0 + frames)`` at the default strengths."""
     import numpy as np  # noqa: PLC0415
 
     from .engines import frames as fr  # noqa: PLC0415
@@ -61,7 +66,26 @@ def requests(rush: Path, f0: int, frames: int, matte: Path | None, work: Path) -
     return {
         "skin": fr.SkinReq(rush, f0, f1, fps, matte, skin_set, skin_fmt, TAIL_CLONE),
         "bokeh": fr.BokehReq(rush, f0, f0, f1, fps, alpha, bokeh_set, bokeh_fmt, still, TAIL_CLONE),
+        "render": _encode_request(rush, f0, frames, fps, pix, base["colour"], work),
     }
+
+
+def _encode_request(rush: Path, f0: int, frames: int, fps: float, pix: str, colour: Any, work: Path) -> Any:
+    """Render's delivery encode of frames ``[f0, f0 + frames)``: one lossless FFV1 part as the window path writes it,
+    silence as the sound."""
+    from .engines import encode  # noqa: PLC0415
+    from .hardware import mezzanine_encoder  # noqa: PLC0415
+    from .media import cfr_filter  # noqa: PLC0415
+    from .util import run  # noqa: PLC0415
+
+    part, audio, enc = work / "part.mkv", work / "silence.wav", mezzanine_encoder("ffv1", pix)
+    vf = f"{cfr_filter(fps)},trim=start_frame={f0}:end_frame={f0 + frames},setpts=PTS-STARTPTS"
+    run(["ffmpeg", "-v", "error", "-y", "-i", str(rush), "-vf", vf, "-an", *enc.cargs, "-pix_fmt", enc.pix_fmt or pix, str(part)])
+    silence = f"anullsrc=r=48000:cl=stereo:d={frames / fps:.6f}"
+    run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", silence, str(audio)])
+    return encode.request(
+        [(part, frames)], audio, fps=fps, frames=frames, codec="h264", quality=20, audio_bitrate="384k", colour=colour, fades=[]
+    )
 
 
 def measure(stage: str, device: str, req: Any, work: Path) -> dict:
@@ -69,11 +93,12 @@ def measure(stage: str, device: str, req: Any, work: Path) -> dict:
     from .compute import thread_count  # noqa: PLC0415
     from .contract import RushesError  # noqa: PLC0415
     from .engines import EngineCtx  # noqa: PLC0415
+    from .engines import encode as en  # noqa: PLC0415
     from .engines import frames as fr  # noqa: PLC0415
     from .engines import remote as rm  # noqa: PLC0415
 
     row: dict[str, Any] = {"stage": stage, "device": device}
-    engine: Any = {"skin": fr.skin_piece, "bokeh": fr.bokeh_piece}[stage]
+    engine: Any = {"skin": fr.skin_piece, "bokeh": fr.bokeh_piece, "render": en.delivery}[stage]
     name = device
     if device == "remote":
         found = rm.worker_for(engine)
@@ -81,12 +106,14 @@ def measure(stage: str, device: str, req: Any, work: Path) -> dict:
             return {**row, "reason": "no worker is configured, it did not answer, or it does not offer this stage"}
         engine, backends, machine = found
         backend, name = backends[0], f"remote:{machine}"
-        for f in {req.rush} if stage == "skin" else {req.base}:
+        sent_once = {"skin": "rush", "bokeh": "base"}.get(stage)  # render's upload is part of what it costs: measured
+        for f in [getattr(req, sent_once)] if sent_once else []:
             sha = rm.sha256_file(f)
             if not engine.client.has_blob(sha):
                 engine.client.put_blob(sha, f)
     elif device == "gpu":
-        backend = next((b for b in fr.GPU_BACKENDS if engine.probe(b)), "")
+        gpus = en.GPU_ENCODERS if stage == "render" else fr.GPU_BACKENDS
+        backend = next((b for b in gpus if engine.probe(b)), "")
         if not backend:
             return {**row, "reason": "no GPU here that PyTorch can use for this stage"}
     else:
@@ -100,7 +127,8 @@ def measure(stage: str, device: str, req: Any, work: Path) -> dict:
         return {**row, "reason": e.message}
     secs = time.perf_counter() - t0
     busy = (_cpu_seconds() - cpu0) / (secs * ctx.threads)
-    row |= {"name": name, "frames": res.frames, "secs": round(secs, 2), "fps": round(res.frames / secs, 2)}
+    n = req.frames if stage == "render" else res.frames
+    row |= {"name": name, "frames": n, "secs": round(secs, 2), "fps": round(n / secs, 2)}
     return {**row, "cpu_share": round(min(1.0, busy), 2)}
 
 
@@ -113,7 +141,7 @@ def _cpu_seconds() -> float:
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m rushes.stage_bench", description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("rush", type=Path)
-    ap.add_argument("--stages", default="skin,bokeh")
+    ap.add_argument("--stages", default=",".join(STAGES))
     ap.add_argument("--devices", default=",".join(DEVICES))
     ap.add_argument("--f0", type=int, default=0, help="first frame (at the rush's own rate)")
     ap.add_argument("--frames", type=int, default=60)
@@ -122,8 +150,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     stages, devices = a.stages.split(","), a.devices.split(",")
-    if set(stages) - {"skin", "bokeh"} or set(devices) - set(DEVICES):
-        ap.error(f"stages are skin, bokeh; devices are {', '.join(DEVICES)}")
+    if set(stages) - set(STAGES) or set(devices) - set(DEVICES):
+        ap.error(f"stages are {', '.join(STAGES)}; devices are {', '.join(DEVICES)}")
 
     from .engines import frames as fr  # noqa: PLC0415
 
@@ -140,7 +168,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         said = f"{row['fps']:8.2f} frames/s  {row['cpu_share']:4.0%} of this machine's CPU  {row['name']}"
                     print(f"{stage:<6} {device:<7} {said}", flush=True)
             if a.save and (got := {r["name"]: r["fps"] for r in rows if r["stage"] == stage and "fps" in r}):
-                fr.save_speeds(stage, got)
+                fr.save_speeds("encode" if stage == "render" else stage, got)
     if a.json:
         print(json.dumps(rows, indent=2))
     elif a.save:
