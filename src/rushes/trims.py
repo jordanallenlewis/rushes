@@ -108,6 +108,7 @@ def detect(
     repeats: bool = True,
     false_starts: bool = True,
     extra_fillers: tuple[str, ...] | list[str] = (),
+    include_lists: bool = False,
     max_fs_words: int = 5,
     max_restart_words: int = 8,
     sent_of: dict[int, int] | None = None,
@@ -128,7 +129,7 @@ def detect(
     doubled before a function word ("and so so these are") is a repeat; "so-so" elsewhere is a word.
 
     Speech that repeats on purpose stays: emphasis of any length ("very, very, very"), "again and again and again", a
-    list of three or more items with the same opening ("we saw heat, we saw rain, we saw wind": ``_list_items``), and
+    list with different content ("we saw heat, we saw rain", reported only with ``include_lists``), and
     "the year before, and the year before that" (``_parallel``). A word the speaker broke off ("New- uh, Washington",
     "cli- climate") is a false start of its own.
     """
@@ -141,7 +142,8 @@ def detect(
     doubles = _DOUBLES.get(lng, set())
     found: list[dict] = []
     covered: set[int] = set()
-    listed: set[int] = set()  # positions in ``content`` where an item of a spoken list starts
+    listed_until = 0  # report a parallel phrase once, even when shorter prefixes also match
+    search = max(max_fs_words, max_restart_words) if include_lists else max_fs_words
 
     def brk(prev: int, nxt: int) -> bool:
         if _BREAK.search(words[prev]["w"]):
@@ -155,7 +157,7 @@ def detect(
         best = None
         on = a + 1  # where the search goes on when nothing is found here
         for k in (3, 2, 1):
-            for L in range(k, max_fs_words + 1):
+            for L in range(k, search + 1):
                 j = a + L
                 if j + k > len(content):
                     break
@@ -174,19 +176,25 @@ def detect(
                     ):
                         continue
                 if L == k:  # the same word(s) twice in a row
+                    if L > max_fs_words:
+                        continue
                     if k == 2 and said[1] == "and" and j + k < len(content) and nw[content[j + k]] == said[0]:
                         on = j + k  # "again and again and again"
                         break
                     kind = "repeat"
                 else:
-                    if k == 1 and (L > 2 or (said[1] == "and" and said[0] not in FUNCTION_WORDS)):
-                        continue
                     if not brk(content[j - 1], ij):
                         continue
-                    if a in listed or _parallel(said[:L], nw[content[j + L]] if j + L < len(content) else ""):
+                    if _parallel(said[:L], nw[content[j + L]] if j + L < len(content) else ""):
                         continue
-                    if items := _list_items(words, nw, content, a, j, min(k, 2), max_fs_words + 1, same_sent):
-                        listed.update(items)
+                    tail = content[a + k : j]
+                    after = content[j + k : j + L + 2]
+                    if _new_content(words, nw, tail, after, same_sent):
+                        if include_lists and a >= listed_until:
+                            found.append({**_cand(words, "false_start", ia, content[j - 1]), "why": "parallel_list"})
+                            listed_until = j
+                        break
+                    if L > max_fs_words or (k == 1 and (L > 2 or (said[1] == "and" and said[0] not in FUNCTION_WORDS))):
                         continue
                     kind = "false_start"
                 best = (kind, ia, content[j - 1], j)
@@ -273,32 +281,27 @@ def _parallel(run: list[str], after: str) -> bool:
     return run[0] == "and" and run[-1] in {"before", "after"} and after in {"that", "it"}
 
 
-def _list_items(
-    words: list[dict],
-    nw: list[str],
-    content: list[int],
-    a: int,
-    j: int,
-    k: int,
-    max_words: int,
-    same_sent,  # noqa: ANN001
-) -> list[int]:
-    """The starts (positions in ``content``) of a spoken list's items when the runs at ``a`` and ``j`` are its first two:
-    the same ``k`` opening words come a third time, and both runs close on a comma with a content word and say
-    different things ("we saw heat, we saw rain, and we saw wind"). Else []: a restart that ends in the air ("we saw
-    the, we saw a, we saw the first") is none."""
-    opening = [nw[x] for x in content[a : a + k]]
-    for m in range(j + k + 1, min(j + max_words, len(content) - k) + 1):
-        if not same_sent(content[a], content[m + k - 1]):
+def _new_content(words: list[dict], nw: list[str], tail: list[int], after: list[int], same_sent) -> bool:
+    """A break alone cannot discard a distinct item. Stop at the next clause, even if a later item repeats it. A phrase
+    that trails off on a function word ("we can use the, we can build the model") was abandoned: only a number or a name
+    in it counts as an item."""
+    trails_off = bool(tail) and nw[tail[-1]] in FUNCTION_WORDS
+    repeated = set()
+    for i in after:
+        if not same_sent(tail[0], i):
             break
-        if [nw[x] for x in content[m : m + k]] != opening:
+        repeated.add(nw[i])
+        if _BREAK.search(words[i]["w"]):
+            break
+    for i in tail:
+        if nw[i] in repeated:
             continue
-        runs = [content[a + k : j], content[j + k : m]]
-        while runs[1] and nw[runs[1][-1]] in ("and", "or"):
-            runs[1].pop()
-        ok = all(r and words[r[-1]]["w"].endswith((",", ";")) and nw[r[-1]] not in FUNCTION_WORDS for r in runs)
-        return [a, j, m] if ok and [nw[x] for x in runs[0]] != [nw[x] for x in runs[1]] else []
-    return []
+        if nw[i] == "one" or words[i]["w"][:1].isupper() or any(c.isdigit() for c in nw[i]):
+            return True
+        # A singular corrected to its irregular plural still refers to the same thing.
+        if not trails_off and nw[i] not in FUNCTION_WORDS and not (nw[i] == "person" and "people" in repeated):
+            return True
+    return False
 
 
 def _broken_off(words: list[dict], nw: list[str], k: int, nxt: int) -> bool:
@@ -345,7 +348,11 @@ def _restarts(
                     break
                 tail = set(toks[p + m : q]) - FUNCTION_WORDS
                 after = toks[q + m : q + m + (q - p) + 2]
-                if tail and tail.issubset(after):
+                if (
+                    tail
+                    and tail.issubset(after)
+                    and not _new_content(words, nw, owner[p + m : q], owner[q + m : q + m + (q - p) + 2], same_sent)
+                ):
                     hit = (owner[p], owner[q] - 1, q)
                 break  # the nearest restart of this prefix decides
         if hit:
@@ -608,6 +615,9 @@ def annotate(
         t["rush"] = rush
         t["anchor"] = anchor(rush, t["t0"], t["t1"])
         t["id"] = decision_id(rush, t["t0"], t["t1"])
+        if t.get("why") == "parallel_list":
+            t["action"] = "keep"
+            continue
         t["action"], t["why"] = "cut", None
         if kinds is not None and t["reason"] not in kinds:
             t["action"], t["why"] = "keep", "profile"

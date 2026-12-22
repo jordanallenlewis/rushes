@@ -1,6 +1,6 @@
 """The best take of each scripted line (``retakes.script``), over one recording or several joined clips.
 
-Pure: words, sentences and clip spans in, a plan out. Each sentence goes to the script line it shares most words with;
+Pure: words, sentences and clip spans in, a plan out. Split pairs of complete lines first. Each remaining sentence goes to the script line it shares most words with;
 neighbouring sentences of one clip that carry the line on are one attempt, and a line started again is the next one. An
 attempt is complete when it has nearly all of the line's words and reaches its end. ``mode``:
 
@@ -12,6 +12,7 @@ With no complete attempt the fullest one is taken, and ``why`` says so. A choice
 (``{line, t}``: a moment inside the attempt) wins. Speech that matches no line is left to the other rules.
 
 Invariants:
+- A sentence can carry two independently chosen lines. Test: tests/test_script_takes.py::test_two_lines_in_one_sentence_can_be_chosen_independently
 - One attempt per line is chosen, by the rule or by the edits. Test: tests/test_script_takes.py::test_the_expected_take_of_every_line
 - A choice in edits.json holds on every run. Test: tests/test_script_takes.py::test_a_take_set_in_edits_survives_a_new_run
 """
@@ -65,8 +66,7 @@ def _line_of(said: list[str], lines: list[list[str]]) -> tuple[int, list[int]] |
     return None if best is None else (best[1], best[2])
 
 
-def _measure(sids: list[int], S: dict[int, dict], words: list[dict], line: list[str], env: np.ndarray | None, lang: str) -> dict:
-    ws = words[int(S[sids[0]]["w0"]) : int(S[sids[-1]]["w1"]) + 1]
+def _measure(ws: list[dict], line: list[str], env: np.ndarray | None, lang: str) -> dict:
     said = _tokens(" ".join(w["w"] for w in ws), lang)
     hits = _hits(said, line)
     coverage = len(hits) / len(line)
@@ -92,6 +92,38 @@ def _measure(sids: list[int], S: dict[int, dict], words: list[dict], line: list[
     return out
 
 
+def _parts(s: dict, words: list[dict], lines: list[list[str]], lang: str):
+    """Split only when two complete lines explain more words than one. Keep the original sentence id."""
+    ids = [i for i in range(s["w0"], s["w1"] + 1) if _tokens(words[i]["w"], lang)]
+    said = [norm(words[i]["w"]) for i in ids]
+    if not said:
+        return
+    whole = _line_of(said, lines)
+    best = len(whole[1]) if whole else 0
+    if best == len(said):
+        yield s, whole
+        return
+    pair = None
+    # Either half can supply the boundary when the recogniser missed a word in the other.
+    for i in sorted({len(line) for line in lines} | {len(said) - len(line) for line in lines}):
+        if not 0 < i < len(said):
+            continue
+        left, right = _line_of(said[:i], lines), _line_of(said[i:], lines)
+        if not left or not right or left[0] == right[0]:
+            continue
+        if any(len(h) < COMPLETE * len(lines[n]) or h[-1] < len(lines[n]) - END_WORDS for n, h in (left, right)):
+            continue
+        score = len(left[1]) + len(right[1])
+        if score > best:
+            pair, best = (ids[i], left, right), score
+    if not pair:
+        yield s, whole
+        return
+    mid, left, right = pair
+    yield s | {"w1": mid - 1, "t1": words[mid - 1]["t1"]}, left
+    yield s | {"w0": mid, "t0": words[mid]["t0"]}, right
+
+
 def _attempts(
     sents: list[dict], words: list[dict], lines: list[list[str]], clips: list[dict], lang: str
 ) -> tuple[list[dict], list[int]]:
@@ -103,11 +135,8 @@ def _attempts(
 
     out: list[dict] = []
     other: list[int] = []
-    for s in sents:
-        said = _tokens(" ".join(w["w"] for w in words[int(s["w0"]) : int(s["w1"]) + 1]), lang)
-        if not said:
-            continue  # only fillers: the filler rule's
-        got = _line_of(said, lines)
+    parts = (part for sent in sents for part in _parts(sent, words, lines, lang))
+    for s, got in parts:
         if got is None:
             other.append(int(s["id"]))
             out.append({"line": None, "sids": []})  # something else was said: the line is not carried on after it
@@ -117,8 +146,9 @@ def _attempts(
         if last is not None and last["line"] == n and last["clip"] == clip and hits[0] > last["end"]:
             last["sids"].append(int(s["id"]))
             last["end"] = hits[-1]
+            last["w1"] = s["w1"]
         else:
-            out.append({"line": n, "clip": clip, "sids": [int(s["id"])], "end": hits[-1]})
+            out.append({"line": n, "clip": clip, "sids": [int(s["id"])], "end": hits[-1], "w0": s["w0"], "w1": s["w1"]})
     return [a for a in out if a["line"] is not None], other
 
 
@@ -156,7 +186,6 @@ def match(
     ``chosen`` and ``runner_up`` indices into its attempts (None: there is none). ``clips``: ``{file, t0, t1}`` of the
     joined files; ``takes``: edits.json's choices; ``env``: the voice's level per 10 ms (dB)."""
     lines = [_tokens(x, lang) for x in script]
-    S = {int(s["id"]): s for s in sents}
     found, other = _attempts(sents, words, lines, clips or [], lang)
     rows, starts = [], []
     for n, text in enumerate(script):
@@ -164,15 +193,17 @@ def match(
         for a in found:
             if a["line"] != n:
                 continue
-            first, last = S[a["sids"][0]], S[a["sids"][-1]]
+            ws = words[a["w0"] : a["w1"] + 1]
             attempts.append(
                 {
                     "clip": clips[a["clip"]]["file"] if clips else None,
-                    "t": round(float(first["t0"]), 3),
-                    "t1": round(float(last["t1"]), 3),
+                    "t": round(float(ws[0]["t0"]), 3),
+                    "t1": round(float(ws[-1]["t1"]), 3),
                     "sids": a["sids"],
-                    "text": " ".join(str(S[i]["text"]).strip() for i in a["sids"]),
-                    **_measure(a["sids"], S, words, lines[n], env, lang),
+                    "w0": a["w0"],
+                    "w1": a["w1"],
+                    "text": " ".join(w["w"] for w in ws),
+                    **_measure(ws, lines[n], env, lang),
                 }
             )
 
@@ -204,13 +235,15 @@ def match(
 def apply(flags: dict[int, list[str]], doc: dict) -> None:
     """The plan as sentence flags, in place: every attempt not chosen is an ``other_take``, and a chosen one is no
     ``retake``, whatever was said after it."""
+    chosen, rejected = set(), set()
     for row in doc["lines"]:
         for k, a in enumerate(row["attempts"]):
-            for sid in a["sids"]:
-                if k != row["chosen"]:
-                    flags[sid].append("other_take")
-                elif "retake" in flags[sid]:
-                    flags[sid].remove("retake")
+            (chosen if k == row["chosen"] else rejected).update(a["sids"])
+    for sid in rejected - chosen:
+        flags[sid].append("other_take")
+    for sid in chosen:
+        if "retake" in flags[sid]:
+            flags[sid].remove("retake")
 
 
 def table(doc: dict) -> list[str]:

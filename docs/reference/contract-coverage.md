@@ -2,7 +2,7 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-11 of 40 components that Rushes calls have an invocation contract (28%). See [invocation contracts](../explanation/invocation-contracts.md).
+12 of 40 components that Rushes calls have an invocation contract (30%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
@@ -13,6 +13,7 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | ffmpeg | contract | rushes.hardware:encoder_args |
 | google-api-python-client | contract | rushes.publish.youtube:upload |
 | local-llm-via-llama-cpp-server | contract | rushes.llm:Provider.complete |
+| mediapipe | contract | rushes.engines.face:mediapipe |
 | video-depth-anything | contract | rushes.engines.depth:vda_small |
 | whisper-cpp | contract | rushes.stages.transcribe:whisper_cpp |
 | hardware-encoder-auto-select | covered by | ffmpeg |
@@ -24,7 +25,6 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | pysubs2-libass | pending | captions |
 | playwright | pending | cards |
 | auto-editor | pending | cut |
-| mediapipe | pending | face |
 | onnxruntime | pending | foundation |
 | opencv-python-headless | pending | foundation |
 | flux2-klein | pending | generate |
