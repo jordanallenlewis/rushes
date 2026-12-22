@@ -5,9 +5,7 @@
 //! one path through, however often it is interrupted.
 
 use rushes_desktop_core::compat::{python_version, Old};
-use rushes_desktop_core::engine::{
-    version_of, Engine, Invocation, Launcher, StartError, START_TIMEOUT,
-};
+use rushes_desktop_core::engine::{version_of, Engine, Launcher, StartError, START_TIMEOUT};
 use rushes_desktop_core::environment::find_program;
 use rushes_desktop_core::http;
 use rushes_desktop_core::managed::Bundle;
