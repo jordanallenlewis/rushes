@@ -202,3 +202,14 @@ class _Ctx:
 
     def log(self, s: str) -> None:
         pass
+
+
+def test_a_worker_offers_only_the_devices_it_has(monkeypatch):
+    """The sound tagger said yes to every backend: a PC with an NVIDIA card was listed with Apple and AMD devices too."""
+    from types import SimpleNamespace
+
+    ort = SimpleNamespace(get_available_providers=lambda: ["CUDAExecutionProvider", "CPUExecutionProvider"])
+    monkeypatch.setitem(__import__("sys").modules, "onnxruntime", ort)
+    port = next(p for p in builtin_ports() if "audiotag/ced-base" in p.engines())
+    eng = port.engines()["audiotag/ced-base"]
+    assert [b for b in eng.manifest.backends if eng.probe(b)] == ["cuda", "cpu"]

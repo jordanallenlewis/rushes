@@ -126,3 +126,12 @@ def ced_base(req: AudiotagReq, ctx: EngineCtx) -> AudiotagRes:
         raise
     except Exception as e:
         raise EngineError("unavailable", f"CED on {ctx.backend}: {e}") from e
+
+
+@ced_base.prober
+def _runs_on(backend: str) -> bool:
+    """A GPU only when the installed onnxruntime has it: a shared computer offers these as its devices. The CPU always,
+    so that a missing onnxruntime is a clear error when the engine runs."""
+    from ..hardware import ort_backend_available  # noqa: PLC0415
+
+    return backend == "cpu" or ort_backend_available(backend)
