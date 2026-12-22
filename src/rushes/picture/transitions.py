@@ -13,7 +13,7 @@ Everything here is pure (numpy and OpenCV on frames, no file access) and determi
 - ``focus_region(frame, box)``: an author-given focus box (the clip's focus track, read by ``rushes.broll_focus``:
   its profile ``focus`` box, else its ``.focus.json``) as a region.
 - ``choose(a, b, min_match)``: the seam for regions ``a`` (A-roll) and ``b`` (the insert), or None when the match
-  scores below ``min_match`` (the seam then keeps its plain transition). Two focus boxes always map box to box.
+  scores below ``min_match`` (the side then cuts directly). Two focus boxes always map box to box.
 - ``layer(b, u, seam)``: the insert's frame as an RGBA overlay at progress ``u`` (0 = on the A region, invisible;
   1 = at rest, opaque). ``enter(a, b, t, seam)`` / ``leave(b, a, t, seam)`` composite it over the A-roll frame:
   ``enter`` is exactly ``a`` at ``t = 0`` and exactly ``b`` at ``t = 1``, ``leave`` the reverse.
@@ -157,7 +157,7 @@ def match_score(a: Region, b: Region) -> float:
 
 
 def choose(a: Region | None, b: Region | None, min_match: float) -> Seam | None:
-    """The matched seam for A-roll region ``a`` and insert region ``b``, or None (keep the plain transition). Two
+    """The matched seam for A-roll region ``a`` and insert region ``b``, or None (cut directly). Two
     focus boxes map box to box whatever their colours (the author placed them), within ``MAX_SCALE``."""
     if a is None or b is None:
         return None
@@ -176,6 +176,29 @@ def transform(u: float, seam: Seam, size: tuple[int, int]) -> np.ndarray:
     (ax, ay), (bx, by) = seam.a.centre, seam.b.centre
     cx, cy = (ax + (bx - ax) * u) * W, (ay + (by - ay) * u) * H
     return np.array([[s, 0.0, cx - s * bx * W], [0.0, s, cy - s * by * H]], dtype=np.float64)
+
+
+def house_layer(b: np.ndarray, u: float, style: str) -> tuple[np.ndarray, np.ndarray]:
+    """Insert over live A-roll, from transparent to opaque. Reverse progress on exit."""
+    h, w = b.shape[:2]
+    g = ease(EASE, u)
+    if style == "dip":
+        # Fade the background to black, then brighten the opaque insert.
+        rgb = cv2.convertScaleAbs(b, alpha=max(0.0, 2 * g - 1))
+        return rgb, np.full((h, w), round(255 * min(1.0, 2 * g)), np.uint8)
+    if style == "zoom":
+        matrix = cv2.getRotationMatrix2D((w / 2, h / 2), 0, 1 + 0.25 * (1 - g))
+        return cv2.warpAffine(b, matrix, (w, h)), np.full((h, w), round(255 * g), np.uint8)
+    if style not in ("slide", "whip"):
+        raise ValueError(f"Unknown B-roll effect {style!r}")
+    offset = round(w * (1 - g))
+    if style == "whip":
+        # Horizontal shutter blur peaks at maximum speed and vanishes at rest.
+        radius = round(w * 0.06 * math.sin(math.pi * u))
+        b = cv2.blur(b, (2 * radius + 1, 1))
+    alpha = np.zeros((h, w), np.uint8)
+    alpha[:, offset:] = 255
+    return np.roll(b, offset, axis=1), alpha
 
 
 def layer(b: np.ndarray, u: float, seam: Seam) -> tuple[np.ndarray, np.ndarray]:

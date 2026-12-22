@@ -2370,7 +2370,7 @@
    "properties": {
     "style": {
      "type": "string",
-     "description": "How a B-roll insert joins the A-roll: dissolve (the opacity fade of broll.transition_s), cut (no fade), or material (a matched seam chosen from the frames: the insert's key region starts on the A-roll's key region, a focus box (the insert's focus, else <clip>.focus.json) or the most salient blob, in its colour, and eases to rest while it fades up; the way out is the same move backwards). A side whose frames do not match keeps the dissolve.",
+     "description": "How a B-roll insert joins the A-roll: dissolve (the opacity fade of broll.transition_s), cut (no fade), or material (a matched seam chosen from the frames: the insert's key region starts on the A-roll's key region, a focus box (the insert's focus, else <clip>.focus.json) or the most salient blob, in its colour, and eases to rest while it fades up; the way out is the same move backwards). A side whose frames do not match cuts directly.",
      "enum": [
       "dissolve",
       "cut",
@@ -2379,7 +2379,7 @@
     },
     "min_match": {
      "type": "number",
-     "description": "material: the lowest match score (0..1: how clearly both regions stand out, times shape, size and colour similarity) that gets a matched seam; below it the side keeps the dissolve. Two focus boxes always match.",
+     "description": "material: the lowest match score (0..1: how clearly both regions stand out, times shape, size and colour similarity) that gets a matched seam; below it the side cuts directly. Two focus boxes always match.",
      "minimum": 0,
      "maximum": 1
     },
@@ -2391,14 +2391,18 @@
     },
     "broll_in": {
      "type": "object",
-     "description": "House default into a B-roll insert: { style, duration_s }; style none (a hard cut) or dissolve; duration_s the dissolve's length. Empty, or a field left out, falls back to broll.transition_s (an insert's own transition_s still wins).",
+     "description": "House default into a B-roll insert. Style (none, dissolve, dip, whip, zoom or slide) overrides transitions.style. For timed effects the insert's transition_s wins over duration_s, then broll.transition_s. None always cuts.",
      "additionalProperties": false,
      "properties": {
       "style": {
        "type": "string",
        "enum": [
         "none",
-        "dissolve"
+        "dissolve",
+        "dip",
+        "whip",
+        "zoom",
+        "slide"
        ]
       },
       "duration_s": {
@@ -2410,14 +2414,18 @@
     },
     "broll_out": {
      "type": "object",
-     "description": "House default out of a B-roll insert: { style, duration_s }; style none (a hard cut) or dissolve; duration_s the dissolve's length. Empty, or a field left out, falls back to broll.transition_s (an insert's own transition_s still wins).",
+     "description": "House default out of a B-roll insert. Style (none, dissolve, dip, whip, zoom or slide) overrides transitions.style. For timed effects the insert's transition_s wins over duration_s, then broll.transition_s. None always cuts.",
      "additionalProperties": false,
      "properties": {
       "style": {
        "type": "string",
        "enum": [
         "none",
-        "dissolve"
+        "dissolve",
+        "dip",
+        "whip",
+        "zoom",
+        "slide"
        ]
       },
       "duration_s": {
@@ -3295,7 +3303,7 @@
     },
     "caption_min_contrast": {
      "type": "number",
-     "description": "captions_render gate: minimum measured contrast of an emphasis card's glyphs against its backing plate.",
+     "description": "Minimum measured caption contrast on emphasis cards and on every captioned frame of a matched B-roll seam.",
      "minimum": 1,
      "maximum": 21
     },
