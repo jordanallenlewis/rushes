@@ -1220,6 +1220,29 @@ def cmd_tools(args: argparse.Namespace) -> int:
     return 0 if st["ok"] or args.action == "status" else EXIT["missing_tool"]
 
 
+def cmd_skills(args: argparse.Namespace) -> int:
+    from . import skills_install as si  # noqa: PLC0415
+
+    if args.action == "list":
+        skills = si.discover()
+        rows = [s.as_dict() for s in skills]
+        text = [f"{s.name:<24} {s.description}" for s in skills if not s.vendored_from]
+        text += ["", "vendored (installed only when named; LICENSE copied with them):"]
+        text += [f"{s.name:<24} [{s.vendored_from}] {s.description}" for s in skills if s.vendored_from]
+        _out(args, {"skills": rows, "agents": si.AGENT_DIRS}, "\n".join(text))
+        return 0
+    d = si.install(args.names, agent=args.agent, dest=args.dest, force=args.force, dry_run=args.dry_run)
+    verb = "would install" if d["dry_run"] else "installed"
+    lines = [
+        f"{verb} {r['name']} -> {r['to']}"
+        + (" (replaced)" if r["replaced"] else "")
+        + (f" with {', '.join(r['licence'])}" if r["licence"] else "")
+        for r in d["installed"]
+    ]
+    _out(args, d, "\n".join(lines))
+    return 0
+
+
 def cmd_models(args: argparse.Namespace) -> int:
     from . import models  # noqa: PLC0415
 
@@ -2226,6 +2249,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_tools)
+
+    p = sub.add_parser(
+        "skills",
+        help="the bundled agent skills: list them, or install (copy) them into an agent's skills folder; vendored skills "
+        "only when named, with their LICENSE; never overwrites without --force",
+    )
+    skill_commands = p.add_subparsers(dest="action", required=True)
+    q = skill_commands.add_parser("list", help="first-party skills (name and description), then the vendored ones")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(fn=cmd_skills)
+    q = skill_commands.add_parser("install", help="copy skill folders (default: every first-party skill)")
+    q.add_argument("names", nargs="*", metavar="NAME", help="a skill, or a vendored set (all its skills)")
+    q.add_argument(
+        "--agent",
+        choices=["claude", "codex", "cursor", "gemini"],
+        default="claude",
+        help="default folder: ~/.claude/skills, ~/.codex/skills, ~/.cursor/skills or ~/.gemini/skills",
+    )
+    q.add_argument("--dest", help="install into this folder instead of the agent's")
+    q.add_argument("--force", action="store_true", help="replace a skill folder that is already there")
+    q.add_argument("--dry-run", action="store_true", help="print what would be copied; copy nothing")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(fn=cmd_skills)
 
     p = sub.add_parser("publish", help="upload the passed master (private by default; privacy read back)")
     p.add_argument("take")

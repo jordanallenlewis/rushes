@@ -2,13 +2,17 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-7 of 40 components that Rushes calls have an invocation contract (18%). See [invocation contracts](../explanation/invocation-contracts.md).
+11 of 40 components that Rushes calls have an invocation contract (28%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
 | birefnet | contract | rushes.engines.matte_birefnet:_new_session |
+| claude-code-cli | contract | rushes.agent.claude_code:build_argv |
+| codex-cli | contract | rushes.agent.codex:build_argv |
 | faster-whisper | contract | rushes.engines.asr:faster_whisper |
 | ffmpeg | contract | rushes.hardware:encoder_args |
+| google-api-python-client | contract | rushes.publish.youtube:upload |
+| local-llm-via-llama-cpp-server | contract | rushes.llm:Provider.complete |
 | video-depth-anything | contract | rushes.engines.depth:vda_small |
 | whisper-cpp | contract | rushes.stages.transcribe:whisper_cpp |
 | hardware-encoder-auto-select | covered by | ffmpeg |
@@ -30,12 +34,8 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | lumen | pending | graphics |
 | node | pending | graphics |
 | ffprobe-start-time-offsets-ffmpeg-axcorr | pending | ingest |
-| claude-code-cli | pending | llm |
-| codex-cli | pending | llm |
-| local-llm-via-llama-cpp-server | pending | llm |
 | onnxconverter-common | pending | matte |
 | colour-science-ffmpeg-lut3d | pending | picture-filters |
-| google-api-python-client | pending | publish |
 | ffmpeg-detectors | pending | qa |
 | tesseract | pending | qa |
 | vmaf-ffmpeg-quality-metrics | pending | qa |
