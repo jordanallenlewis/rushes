@@ -281,6 +281,7 @@ def protect_joins(
     gap: float,
     scenes: list[float] | None = None,
     notes: list[dict] | None = None,
+    releases: dict[int, float] | None = None,
 ) -> None:
     """Choose quiet source frames after the release. Never borrow time from discarded speech.
 
@@ -292,6 +293,8 @@ def protect_joins(
     sound. Where even the floor does not fit, the next piece starts later if that stays clear of its first word's
     onset (``kind: "start"``); else the removed words in between are kept (``kind: "untrim"``, their indices in
     ``untrimmed``, taken out of ``removed``); only a scene cut or discarded speech of a dropped sentence still fails.
+    ``releases`` (index of a removal's first word -> time): where a word-level trim measured that the kept word before it
+    has already sunk into the background (``rushes.trims.refine``); there the floor is that instant when it is sooner.
     Each fallback, and a release shorter than the one measured, leaves a note (``kind: "release"``)."""
     floor = edgelib.speech_relative_floor(env)
 
@@ -361,9 +364,12 @@ def protect_joins(
             if scene is not None:
                 limit = min(limit, scene)
             # Preserve the requested post-roll where possible, with up to 80 ms to find a quieter frame.
-            release = max(end + trimlib.TAIL, edgelib.voice_end(env, end, floor, hi=limit, max_fwd=0.16))
+            post = trimlib.TAIL
+            if between and between[0]["i"] in removed and (over := (releases or {}).get(between[0]["i"])) is not None:
+                post = min(post, over - end)
+            release = max(end + post, edgelib.voice_end(env, end, floor, hi=limit, max_fwd=0.16))
             # The ending's floor: never cut before the word's aligned end plus the post-roll (see the docstring).
-            floor_f = math.ceil((end + trimlib.TAIL) * fps - 1e-6)
+            floor_f = math.ceil((end + post) * fps - 1e-6)
             want_f = math.ceil(release * fps - 1e-6)
             # Piece times are stored to 0.1 ms: a bound on frame k may read up to 50 us below it, not a frame less (#420).
             if math.floor(limit * fps + SRC_ROUND * fps + 1e-6) < floor_f:
@@ -379,7 +385,7 @@ def protect_joins(
                     between
                     and scene is None
                     and all(w["i"] in removed and sent_of.get(w["i"]) in kept for w in between)
-                    and q["src0"] >= (end + trimlib.TAIL) - SRC_ROUND
+                    and q["src0"] >= (end + post) - SRC_ROUND
                 ):
                     # 2. Keep the removed words in between: the join runs on through them to the next piece's start.
                     removed.difference_update(w["i"] for w in between)
@@ -411,7 +417,9 @@ def protect_joins(
             first = min(hi, max(lo, math.ceil(max(need, p["src1"] - 0.03) * fps - 1e-6)))
             p["src1"] = round(min(range(first, hi + 1), key=level) / fps, 4)
             # A join that runs on in the source (the next piece starts where this one ends) loses no release.
+            # Nor does one a word-level trim measured (``releases``) that only the frame grid shortens.
             cut_short = hi < want_f and q["src0"] - p["src1"] > 0.5 / fps
+            cut_short = cut_short and not (post < trimlib.TAIL and release - p["src1"] < 1 / fps)
             if notes is not None and (kind == "start" or cut_short):
                 notes.append(
                     {
@@ -923,17 +931,27 @@ def word_trims(
         unaligned_notice(ctx, {**tr, "timing": timing})
     if not any(t["action"] == "cut" for t in found):
         return found, set(), timing, unmatched
+    env = None
     if timing == "aligned":  # per word: a trim is cut only when its words and both neighbours aligned
         for t in found:
             near = range(max(0, t["w0"] - 1), min(len(words), t["w1"] + 2))
-            if t["action"] == "cut" and not all(words[k].get("aligned", True) for k in near):
-                t["action"], t["why"] = "keep", "unaligned"
+            off = [k for k in near if not words[k].get("aligned", True)]
+            if t["action"] != "cut" or not off:
+                continue
+            # a lone filler between two placed words, standing free in the quiet: its sound says where it is
+            if t["reason"] == "filler" and off == [t["w0"]] == [t["w1"]] and 0 < t["w0"] < len(words) - 1:
+                env = trimlib.envelope_file(ctx.w("voice.wav"), 0.01) if env is None else env
+                before, after = trimlib.sound_span(words[t["w0"] - 1])[1], trimlib.sound_span(words[t["w1"] + 1])[0]
+                if (sound := trimlib.filler_island(env, 0.01, before, after)) is not None:
+                    t["sound"] = sound
+                    continue
+            t["action"], t["why"] = "keep", "unaligned"
     if timing not in ("aligned", "sidecar"):  # told above
         for t in found:
             if t["action"] == "cut":
                 t["action"], t["why"] = "keep", "unaligned"
         return found, set(), timing, unmatched
-    env = trimlib.envelope_file(ctx.w("voice.wav"), 0.01)
+    env = trimlib.envelope_file(ctx.w("voice.wav"), 0.01) if env is None else env
     trimlib.refine(
         found,
         words,
@@ -1449,7 +1467,8 @@ def build_edl(
         protected.update(i for t in found if t.get("why") == "veto" for i in range(t["w0"], t["w1"] + 1))
         gap = min(0.15, float(ctx.p("cut.min_gap", 0.2)))
         short_breaths: list[dict] = []
-        protect_joins(pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes, short_breaths)
+        over = {t["w0"]: t["release"] for t in found if t["action"] == "cut" and "release" in t}
+        protect_joins(pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes, short_breaths, over)
         tighten_joins(pieces, words, kept, sent_of, removed, env, ing["fps"], E)
         for b in short_breaths:
             kind = b.get("kind", "breath")

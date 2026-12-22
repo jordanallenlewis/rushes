@@ -200,6 +200,12 @@ removed instead of kept as `tight`. When the speech runs on with no quiet frame 
 at the deepest dip between it and the next kept word, if that dip lies at least 6 dB under both words. The cut then
 stays out of the kept word's onset. With no such dip (a flat level), the removal runs to the kept word's onset.
 
+A kept word keeps 80 ms after its last letter, unless its sound is over sooner: it has sunk into the quiet, or it ended
+in a stop's closure whose burst already belongs to the filler ("at, uh"). Where no such cut exists, a second try judges
+the voice against the background around it, not against the quietest part of the take: the word is over at the deepest
+dip when that lies at least 10 dB under it and under the removed sound. So street noise in a pause no longer counts as
+the word's own ending. A word that runs straight into the filler still stays, with it (`why: tight`).
+
 A repeat whose first copy has no clean cut (glued to the word before it: "and so, so these") moves the removal: to the
 first copy with the connector before it ("and so", when that is and, so or a filler sound), else to the second copy.
 The trim keeps its anchor and id, so a veto still names it, and `trims.json` records the words actually removed
@@ -207,6 +213,9 @@ The trim keeps its anchor and id, so a veto still names it, and `trims.json` rec
 
 A dangling "and" / "so" / filler suffix the cut drops before a section break ends its piece at the quiet frame before
 the suffix's sound, which can start well before its aligned time (an unwritten "uh" run into "and").
+
+A filler the aligner could not place is cut when both neighbours are placed and one sound of at most a second stands
+between them with quiet on both sides; else it stays (`why: unaligned`).
 
 Touching trims are one removal. Its cut points are put on frames (the removal widens to the next frame, so snapping
 leaves them be), and no removed word may stay half or more outside it, beyond a slack of two frames that is never
@@ -222,7 +231,8 @@ pieces, beyond the same slack (two frames, at most a quarter of the word): what 
 An English “and” or “so,” alone in a piece under one second immediately before a removed false start goes with the
 restart. The connector gets its own vetoable `false_start` decision sharing the removal span. Adjacent filler trims
 already share that span when enabled. Answers, contrasts such as “but”, and openers that continue without a cut
-stay. A chapter whose first word was trimmed starts at the first surviving piece of that sentence.
+stay. The same goes for a sentence-opening “and” or “so,” that a removed filler would leave alone in a piece shorter than
+`cut.min_piece` (its decision is then a `filler`). A chapter whose first word was trimmed starts at the first surviving piece of that sentence.
 
 **Every trim is a review decision.** `work/trims.json` (`rushes.trims/1`) lists every candidate, cut or not:
 
