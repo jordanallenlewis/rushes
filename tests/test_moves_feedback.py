@@ -186,3 +186,19 @@ def test_a_flow_move_can_be_vetoed_in_edits(tmp_path, kind):
     em = tmp_path / "edits_moves.json"
     write_artifact(em, "edits_moves", {"moves": [veto]})
     assert read_artifact(em, "edits_moves")["moves"] == [veto]
+
+
+def test_energetic_reaction_reaches_review_and_accepts_a_veto(tmp_path, monkeypatch):
+    ctx = _run_folder(tmp_path, ["moves.style=energetic", "screen.source=camera"])
+    monkeypatch.setattr("rushes.stages.moves.delivery", lambda *_: {0: {"peak_t": 4.5, "energy_z": 3}})
+    sal = read_artifact(ctx.w("salience.json"), "salience")
+    sal["sentences"][0]["score"] = 0
+    write_artifact(ctx.w("salience.json"), "salience", sal)
+    _events(ctx)
+    pack = _pack(ctx, tmp_path)
+    reaction = next(m for m in pack["moves"] if m["kind"] == "reaction-punch-in")
+    assert "loudness peak" in reaction["reason"]
+    doc = {"schema": "rushes.feedback/1", "decisions": [{"id": reaction["id"], "action": "reject"}]}
+    assert fb.apply(pack, doc, {}, graphics_anchors={})["edits"]["moves"] == [
+        {"kind": reaction["kind"], "t": round(reaction["src"], 3), "hide": True}
+    ]

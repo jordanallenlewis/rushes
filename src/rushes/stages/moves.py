@@ -839,7 +839,7 @@ def screen_plan(
     outputs=["work/moves.json", "work/screen.json"],
     needs=[*(f"work/{n}.json" for n in (*INPUTS, "broll", "cards", "layout")), "work/voice.wav"],
     writes=["work/edits_moves.json", "work/moves_frames/**"],
-    version=5,
+    version=6,
     tool="ffmpeg",
 )
 def moves(ctx: Ctx) -> None:
@@ -885,7 +885,11 @@ def moves(ctx: Ctx) -> None:
     if faces is not None:  # the body across each face cut picks cut, dissolve or punch-in (#695)
         cfg["join_motion"] = join_motion(ing, edl["pieces"], fps, src, set(screen_pieces), ctx.w("moves_frames"))
     sal = _read(ctx, "salience")
-    pro = delivery(ctx, sentences, words) if style != "off" and faces is not None and sal is not None else None
+    pro = (
+        delivery(ctx, sentences, words)
+        if style != "off" and faces is not None and (sal is not None or M.STYLES[style].region > 1)
+        else None
+    )
     plan = M.plan(
         edl["pieces"],
         words,
