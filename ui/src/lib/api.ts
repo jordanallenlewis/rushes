@@ -34,6 +34,9 @@ import type {
   HardwareChoice,
   HardwareLive,
   WorkerTest,
+  Workers,
+  PairedWorker,
+  Sharing,
   KeyValue,
   ProfilePreview,
   SetupCheck,
@@ -173,6 +176,7 @@ export class Client {
       stage_devices: caps.stage_devices === true,
       hardware_live: caps.hardware_live === true,
       workers: caps.workers === true,
+      sharing: caps.sharing === true,
       profile_keys: caps.profile_keys === true,
       profile_preview: caps.profile_preview === true,
       style: caps.style === true,
@@ -281,12 +285,36 @@ export class Client {
   hardwareLive(): Promise<HardwareLive> {
     return this.get<HardwareLive>('api/hardware/live');
   }
-  workerTest(url: string): Promise<WorkerTest> {
-    return this.post<WorkerTest>('api/hardware/worker/test', { url });
+  /** Every worker this computer may use, asked now, and whether this computer is shared. */
+  workers(): Promise<Workers> {
+    return this.get<Workers>('api/workers');
   }
-  /** Use the worker at this address from now on (it replaces the one before). */
-  addWorker(url: string): Promise<Hardware> {
-    return this.post<Hardware>('api/hardware/worker', { url });
+  /** Pair with the code read from that computer's screen: a token for this pair only, and its certificate pinned. */
+  pair(address: string, code: string): Promise<{ worker: PairedWorker; workers: PairedWorker[] }> {
+    return this.post('api/workers', { address, code });
+  }
+  workerTest(id: string): Promise<WorkerTest & { worker: PairedWorker }> {
+    return this.post(`api/workers/${encodeURIComponent(id)}/test`, {});
+  }
+  setWorkerDevice(id: string, backend: string, on: boolean): Promise<{ workers: PairedWorker[] }> {
+    return this.post(`api/workers/${encodeURIComponent(id)}/device`, { backend, on });
+  }
+  removeWorker(id: string): Promise<{ workers: PairedWorker[] }> {
+    return this.post(`api/workers/${encodeURIComponent(id)}/remove`, {});
+  }
+  sharing(): Promise<Sharing> {
+    return this.get<Sharing>('api/sharing');
+  }
+  setSharing(on: boolean): Promise<Sharing> {
+    return this.post<Sharing>('api/sharing', { on });
+  }
+  /** Open a new pairing code on this computer (the one before it closes). */
+  showSharingCode(): Promise<Sharing> {
+    return this.post<Sharing>('api/sharing/code', {});
+  }
+  /** Remove a computer paired with this one. */
+  removeSharingPair(id: string): Promise<Sharing> {
+    return this.post<Sharing>(`api/sharing/pairs/${encodeURIComponent(id)}/remove`, {});
   }
   /** Give up every GPU reservation on this computer; stops no run. */
   releaseHardware(): Promise<{ released: string[]; kept: string[] }> {

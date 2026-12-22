@@ -221,3 +221,55 @@ def test_bake_seams_writes_alpha_and_keeps_frames(tmp_path) -> None:  # noqa: AN
     assert alpha[0].max() == 0  # the first frame is all A-roll
     assert alpha[n // 2].min() >= 250  # the middle is the insert, opaque
     assert alpha[-1].max() == 0  # and the last frame is back on the A-roll
+
+
+def test_qa_checks_each_caption_frame_of_a_seam(monkeypatch) -> None:  # noqa: ANN001
+    from types import SimpleNamespace
+
+    from rushes.stages import qa
+
+    span = {"id": "broll:a", "f0": 30, "f1": 120, "seams": {"in": {"frames": 12}, "out": {"frames": 12}}}
+    cue = {"t0": 1.1, "t1": 1.3, "box": [0.25, 0.25, 0.5, 0.5]}
+    docs = {"broll": {"spans": [span]}, "captions": {"placement": {"cues": [cue]}}}
+    run = SimpleNamespace(
+        art=lambda path, name, default: docs.get(name, default),
+        speech_words=[(0.9, 1.3, "one"), (3.5, 3.7, "two")],
+        fps=30,
+        gates={},
+        info={},
+        master=None,
+        master_json={"captions_burned": True, "intro_frames": 15},
+        Q={"caption_min_contrast": 5},
+        edl={"fps": 30},
+    )
+    sampled = []
+
+    def sample(master, t):  # noqa: ANN001, ANN202
+        i = round(t * 30)
+        sampled.append(i)
+        rgb = np.zeros((40, 40, 3), np.uint8)
+        rgb[:, 20:] = 255
+        if i == 51:
+            rgb[10:30, 10:30] = 128
+        return rgb
+
+    monkeypatch.setattr(qa, "_master_frame", sample)
+    qa.broll_seams_speech_gate(run)
+    assert not run.gates["broll_seams_clear_of_words"]
+    assert [h["word"] for h in run.info["broll_seams_clear_of_words"]["in_word"]] == ["one"]  # "two" is under the seam only
+    assert sampled == list(range(48, 54))
+    assert not run.gates["broll_seams_caption_contrast"]
+    assert run.info["broll_seams_caption_contrast"]["failed"] == [{"id": "broll:a", "side": "in", "frame": 36, "contrast": 1.0}]
+    run.speech_words = [(0.8, 1.0), (1.4, 3.6), (4.0, 4.3)]
+    cue["t1"] = 1.2
+    qa.broll_seams_speech_gate(run)
+    assert run.gates["broll_seams_clear_of_words"] and run.gates["broll_seams_caption_contrast"]
+    # Caption times are frame boundaries rounded to milliseconds. 1.167 is frame 35, excluded.
+    sampled.clear()
+    cue["t1"] = 1.167
+    qa.broll_seams_speech_gate(run)
+    assert sampled == [48, 49]
+    del cue["box"]  # a caption whose place is not known is neither measured nor failed
+    run.gates.pop("broll_seams_caption_contrast")
+    qa.broll_seams_speech_gate(run)
+    assert sampled == [48, 49] and "broll_seams_caption_contrast" not in run.gates

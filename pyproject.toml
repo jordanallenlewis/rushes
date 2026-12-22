@@ -80,6 +80,7 @@ llm-anthropic = ["anthropic>=2.20.0"]                 # MIT
 generate-local = ["diffusers>=0.43", "torch>=2.2", "transformers>=4.56", "accelerate>=1.10"]  # Apache-2.0, BSD-3-Clause, Apache-2.0 x2
 gpu = ["torch>=2.2"]                                # BSD-3-Clause; skin and bokeh frames on a GPU (CUDA, ROCm, MPS, XPU builds from pytorch.org)
 agent = ["mcp>=2.3,<3"]                             # MIT (tree: MIT/BSD/Apache-2.0); `rushes mcp`, agent adapters (spike)
+lan = ["cryptography>=42", "spake2>=0.9"]           # Apache-2.0 OR BSD-3-Clause, MIT; share and pair: the TLS certificate, the code exchange
 cuda = ["faster-whisper>=1.2", "requests>=2.32", "onnxruntime-gpu>=1.18"]   # NVIDIA: CTranslate2 CUDA + ONNX Runtime CUDA EP
 rocm = ["onnxruntime-rocm>=1.18; platform_system == 'Linux'"]  # AMD ROCm EP (wheels from AMD's index; see docs/hardware.md)
 directml = ["onnxruntime-directml>=1.18; platform_system == 'Windows'"]

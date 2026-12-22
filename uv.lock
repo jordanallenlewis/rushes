@@ -3911,6 +3911,10 @@ graphics = [
     { name = "pytesseract" },
     { name = "rapidocr" },
 ]
+lan = [
+    { name = "cryptography" },
+    { name = "spake2" },
+]
 llm-anthropic = [
     { name = "anthropic" },
 ]
@@ -3960,6 +3964,7 @@ requires-dist = [
     { name = "accelerate", marker = "extra == 'generate-local'", specifier = ">=1.10" },
     { name = "anthropic", marker = "extra == 'llm-anthropic'", specifier = ">=2.20.0" },
     { name = "auto-editor", marker = "extra == 'cut'", specifier = ">=29" },
+    { name = "cryptography", marker = "extra == 'lan'", specifier = ">=42" },
     { name = "diffusers", marker = "extra == 'generate-local'", specifier = ">=0.43" },
     { name = "faster-whisper", marker = "extra == 'asr'", specifier = ">=1.2" },
     { name = "faster-whisper", marker = "extra == 'cuda'", specifier = ">=1.2" },
@@ -4001,6 +4006,7 @@ requires-dist = [
     { name = "segno", marker = "extra == 'serve'", specifier = ">=1.6" },
     { name = "skia-python", marker = "extra == 'cinetic'", specifier = ">=87.6" },
     { name = "soundfile", specifier = ">=0.12" },
+    { name = "spake2", marker = "extra == 'lan'", specifier = ">=0.9" },
     { name = "starlette", marker = "extra == 'serve'", specifier = ">=0.46" },
     { name = "torch", marker = "extra == 'generate-local'", specifier = ">=2.2" },
     { name = "torch", marker = "extra == 'gpu'", specifier = ">=2.2" },
@@ -4009,7 +4015,7 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'serve'", specifier = ">=0.34" },
     { name = "websockets", marker = "extra == 'serve'", specifier = ">=14" },
 ]
-provides-extras = ["asr", "cut", "audio", "cinetic", "matte", "ocr", "audiotag", "align", "face", "thumbs", "graphics", "cards", "publish", "llm-anthropic", "generate-local", "gpu", "agent", "cuda", "rocm", "directml", "apple", "all", "serve"]
+provides-extras = ["asr", "cut", "audio", "cinetic", "matte", "ocr", "audiotag", "align", "face", "thumbs", "graphics", "cards", "publish", "llm-anthropic", "generate-local", "gpu", "agent", "lan", "cuda", "rocm", "directml", "apple", "all", "serve"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -4450,6 +4456,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/21/2f/f09a5a31f09c00628ed85b2410d366f492a344fe738ff80ca3ee76a353e3/soxr-1.2.0-cp315-cp315t-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:96baded90dd652e0e0257bc8838044d3806f74a1b9573868c67ccc40894c7bda", size = 225510, upload-time = "2026-11-29T11:56:09.928Z" },
     { url = "https://files.pythonhosted.org/packages/44/8c/3b8bd244afe27ffe3458e35393e92ca0c247531c8ae064d0469c9e253dec/soxr-1.2.0-cp315-cp315t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:057148b26f9dd7f98b53016f7d659fb529ce234484664a28540afc63a4d4aac5", size = 259230, upload-time = "2026-11-29T11:56:11.059Z" },
     { url = "https://files.pythonhosted.org/packages/a9/76/c4db8b9953eb2dc5b1e0d1ccdb469a4f31eeac2de422c64fa5e7c5fb61e5/soxr-1.2.0-cp315-cp315t-win_amd64.whl", hash = "sha256:0e5f53f30360746596532df1fecc738263726b1b118a3f908e33a0fdbbe78c62", size = 410952, upload-time = "2026-11-29T11:56:12.162Z" },
+]
+
+[[package]]
+name = "spake2"
+version = "0.9"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cryptography" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/c5/4b/32ad65f8ff5c49254e218ccaae8fc16900cfc289954fb372686159ebe315/spake2-0.9.tar.gz", hash = "sha256:421fc4a8d5ac395af7af0206ffd9e6cdf188c105cb1b883d9d683312bb5a9334", size = 55092, upload-time = "2024-09-25T00:24:07.372Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d2/42/a4e93badf46c20d862ce298d8873451e19f18141c6811ae7fdfaef0ea107/spake2-0.9-py3-none-any.whl", hash = "sha256:2d7cbe936519c4172866649ddceefdec08e3d9b3ce4c8a75bbf84d6bdd07a2fb", size = 31748, upload-time = "2024-09-25T00:24:05.513Z" },
 ]
 
 [[package]]

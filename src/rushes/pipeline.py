@@ -1270,7 +1270,8 @@ FRAME_STAGES = ("skin", "bokeh")  # full-resolution frame work on a worker's GPU
 
 
 def _cold_start_remote(ctx: Ctx, stages: dict[str, Stage], names: list[str]):  # noqa: ANN201 - remote.Client | None
-    """Give one configured worker its bounded cold-start window before any heavy stage chooses a lane."""
+    """Give every configured worker (``RUSHES_REMOTE_URL`` and each paired one) its bounded cold-start window, all at
+    once, before any heavy stage chooses a lane; the first one's client (its answer names the plan's decision)."""
     heavy = [st.engine for n in names if (st := stages[n]).engine in HEAVY_ENGINE_FAMILIES and engine_in_use(ctx, st)]
     heavy += [n for n in names if n in FRAME_STAGES and stage_enabled(ctx, stages[n])]
     remote = ctx.p("hardware.remote", "auto")
@@ -1278,19 +1279,21 @@ def _cold_start_remote(ctx: Ctx, stages: dict[str, Stage], names: list[str]):  #
         return None
     remote_api = importlib.import_module("rushes.engines.remote")
     try:
-        cfg = remote_api.config_from_env()
+        cfgs = remote_api.configs_from_env()
     except (OSError, ValueError) as e:
         log(f"remote: invalid configuration during preflight ({e})")
         return None
-    if cfg is None:
+    if not cfgs:
         return None
     allowed = set(ctx.p("hardware.remote_families") or ())
     if allowed and not allowed.intersection(heavy):
         return None
-    if cfg.families is not None and not cfg.families.intersection(heavy):
+    cfgs = [c for c in cfgs if c.families is None or c.families.intersection(heavy)]
+    if not cfgs:
         return None
-    client = remote_api.shared_client(cfg)
-    client.blocked_engines.clear()  # a later run rechecks a worker on which models may have been fetched meanwhile
+    clients = [remote_api.shared_client(c) for c in cfgs]
+    for client in clients:
+        client.blocked_engines.clear()  # a later run rechecks a worker on which models may have been fetched meanwhile
 
     def waiting(e: RushesError, pause: float, elapsed: float) -> None:
         log(
@@ -1298,11 +1301,23 @@ def _cold_start_remote(ctx: Ctx, stages: dict[str, Stage], names: list[str]):  #
             f"({elapsed:g}s elapsed, hardware.remote_cold_start_s)"
         )
 
-    try:
-        client.wait_for_cold_start(float(ctx.p("hardware.remote_cold_start_s", 90) or 0), waiting)
-    except RushesError:
-        pass  # the shared client's final unavailable answer makes all following selections local
-    return client
+    window = float(ctx.p("hardware.remote_cold_start_s", 90) or 0)
+
+    def wait(client) -> None:  # noqa: ANN001
+        try:
+            client.wait_for_cold_start(window, waiting)
+        except RushesError:
+            pass  # the shared client's final unavailable answer makes all following selections local
+
+    if len(clients) == 1:
+        wait(clients[0])
+    else:  # several workers: one window for all of them, not one after the other
+        threads = [threading.Thread(target=wait, args=(c,), daemon=True, name="rushes-cold-start") for c in clients]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    return clients[0]
 
 
 def _plan_model(ctx: Ctx, bound: Any, backend: str) -> tuple[str, tuple[str, ...], dict]:
@@ -1414,24 +1429,31 @@ def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict
         rejected: list[dict] = []
 
         # The worker advertises fetched registry models per engine. An absent field is an older/test manifest whose
-        # availability is unknown; an explicit list is authoritative.
+        # availability is unknown; an explicit list is authoritative. Every worker of a pool is asked: one that lacks
+        # the model leaves the pool (the others keep its pieces); when none is left the plan is local.
         remote_engine = getattr(bound.engine, "client", None)
         if remote_engine is not None:
+            members = list(getattr(bound.engine, "members", None) or [remote_engine])
             for backend in [b for b in bound.backends if b.startswith("remote:")]:
                 candidate, ids = _plan_candidate(sctx, bound, backend)
-                try:
-                    info = (remote_engine.health_or_known().get("engines") or {}).get(bound.manifest.id) or {}
-                except RushesError:
-                    info = {}
-                advertised = info.get("models")
-                missing = [model for model in ids if isinstance(advertised, list) and model not in advertised]
-                if missing:
+                lacking = []
+                for member in members:
+                    try:
+                        info = (member.health_or_known().get("engines") or {}).get(bound.manifest.id) or {}
+                    except RushesError:
+                        info = {}
+                    advertised = info.get("models")
+                    if missing := [model for model in ids if isinstance(advertised, list) and model not in advertised]:
+                        lacking.append((member, missing))
+                for member, missing in lacking:
                     fix = "; ".join(f"rushes models fetch {model}" for model in missing)
                     reason = f"remote worker lacks model {', '.join(missing)}"
-                    candidate.update(available=False, reason=reason, fix=f"run on the worker: {fix}")
-                    rejected.append(candidate)
-                    remote_engine.blocked_engines[bound.manifest.id] = reason
-                    log(f"{name} preflight: {reason}; planning a local lane ({candidate['fix']})")
+                    shown = dict(candidate, available=False, reason=reason, fix=f"run on the worker: {fix}")
+                    rejected.append(shown)
+                    member.blocked_engines[bound.manifest.id] = reason
+                    where = "planning a local lane" if len(lacking) == len(members) else "the other workers take its pieces"
+                    log(f"{name} preflight: {reason}; {where} ({shown['fix']})")
+                if lacking:
                     bound = sctx.engines.select(st.engine)
                     break
 
@@ -1441,7 +1463,7 @@ def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict
         primary = candidates[0][0]
         decision = "remote" if primary["backend"].startswith("remote:") else "local"
         unused = next((n for n in getattr(bound, "notices", None) or () if n.get("kind") == "remote_unused"), None)
-        if rejected:
+        if rejected and decision == "local":
             decision = "local_remote_model_missing"
         elif cold.get("decision") == "local":
             decision = "local_after_cold_start"
@@ -1471,7 +1493,8 @@ def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict
         except RushesError as e:  # the stage reports it when it runs
             log(f"{name} preflight: {e.message}")
             continue
-        log(f"{name}: frames on {out[name]['lane']} ({out[name]['why']})")
+        unused = out[name].get("remote_reason")  # a worker is set up and not used: say why, not only that this machine is
+        log(f"{name}: frames on {out[name]['lane']} ({out[name]['why']}{f'; worker not used: {unused}' if unused else ''})")
     if "render" in names and "render" not in skip:  # where the delivery encode runs, once a worker could take it
         encode_api = importlib.import_module("rushes.engines.encode")
         try:

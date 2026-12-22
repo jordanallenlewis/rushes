@@ -310,6 +310,140 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/workers:
+    get:
+      tags: [serve]
+      summary: "Every worker this computer may use (RUSHES_REMOTE_URL first, then the paired ones), asked now: {workers: [{id, address, name, source, version, state (ok, busy, missing, update), why, update, devices: [{backend, memory_gb, on}]}], sharing}. Never a token"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [serve]
+      summary: "Pair with the computer at address using the code read from its screen (it opens there: Show a code, POST /api/sharing/code on that computer): {worker, workers}. Stored only after that computer proved it knows the code (SPAKE2 bound to its certificate). A wrong, expired or used code, a public address or a changed certificate is a 400 that says which"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [address, code]
+              properties:
+                address: {type: string}
+                code: {type: string}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/workers/{worker}/test:
+    post:
+      tags: [serve]
+      summary: "Ask the worker now, sending no footage: {ok, name, memory_gb, message, worker}"
+      parameters: [{name: worker, in: path, required: true, schema: {type: string}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/workers/{worker}/device:
+    post:
+      tags: [serve]
+      summary: "Switch one of a paired worker's devices on or off for Rushes: {workers}. It applies to the next run"
+      parameters: [{name: worker, in: path, required: true, schema: {type: string}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [backend, on]
+              properties:
+                backend: {type: string}
+                on: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/workers/{worker}/remove:
+    post:
+      tags: [serve]
+      summary: "Forget a paired worker here and ask it to forget this pair (when it answers): {workers}"
+      parameters: [{name: worker, in: path, required: true, schema: {type: string}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/sharing:
+    get:
+      tags: [serve]
+      summary: "Share this computer: {on, address, code, code_s, about, error, pairs: [{id, name, added, used}], paired}. code is the pairing code to read out while one is open; pairs the computers paired with this one; paired the last new pair, announced"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [serve]
+      summary: "Switch sharing on (a TLS worker on this computer's LAN address that takes pairs) or off (the listener closes): the new state"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [on]
+              properties:
+                on: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/sharing/code:
+    post:
+      tags: [serve]
+      summary: "Open a new pairing code on this computer while it is shared (the one before closes): the new sharing state. The only way a code opens; nothing on the network can open, replace or close one"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/sharing/pairs/{pair}/remove:
+    post:
+      tags: [serve]
+      summary: "Remove a computer paired with this one: its jobs here stop, its connections close, its token is refused. The new sharing state"
+      parameters: [{name: pair, in: path, required: true, schema: {type: string}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
   /api/takes:
     get:
       tags: [serve]

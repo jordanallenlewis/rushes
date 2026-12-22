@@ -301,6 +301,7 @@ style = "dissolve"
 min_match = 0.45
 match_frames = 12
 # the house default per join kind: { style = "none" | "dissolve", duration_s }; {} = the older key
+# B-roll also supports dip, whip, zoom and slide. An omitted style inherits transitions.style.
 broll_in = {}
 broll_out = {}
 layout = {}

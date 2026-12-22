@@ -1,0 +1,104 @@
+# Two computers: make one video with both
+
+Use a second computer on your local network, for example a desktop with a GPU, from the one you edit on. Both run
+Rushes. You pair them once with a short code. After that, every run sends pieces of its heavy steps (matting, skin,
+background blur and other model work) to each worker you chose, and to more than one at a time when you pair several.
+
+What crosses the network: the footage each piece needs (for matting, a lossless proxy of the range) and the results.
+Pairing checks that the computer at the address you typed is the one showing the code, and pins its own certificate:
+after that, footage and the token always travel encrypted, and only to that computer. Rushes lists and accepts only
+addresses on your own network (private, link-local, loopback or an overlay VPN range).
+
+## 1. Install Rushes on both computers
+
+Install the **same Rushes version** on both ([install.md](install.md)), with the `lan` extra on both (the certificate,
+and the pairing exchange):
+
+```bash
+pip install 'rushes[serve,lan]'
+```
+
+On the shared computer, also install its GPU runtime and fetch the models its steps need, as for any GPU
+([../hardware.md](../hardware.md)). A paired worker with another Rushes version, or with other engine versions, is
+listed with the side to update ("Update the worker" or "Update this computer") and gets no pieces until both match. (The
+worker `RUSHES_REMOTE_URL` names is compared by its engine versions only, as [../remote-workers.md](../remote-workers.md)
+says.)
+
+## 2. Share the computer with the GPU
+
+On the computer with the GPU, either:
+
+- in the studio (`rushes serve --open`): **Hardware**, then switch on **Share this computer**, or
+- in a terminal: `rushes worker share`
+
+Sharing is off until you switch it on. It listens on this computer's LAN address (port 8792) and says the address,
+such as `https://ADDRESS:8792`. It answers only computers on your own network, and only those you pair with
+can send it work. Switching it off (or Ctrl+C) closes the listener, stops the paired computers' jobs that are running
+here and starts no new one; the pairs stay until you remove them. One sharing runs at a time: switching it on in the
+studio while `rushes worker share` runs (or the other way round) says so and changes nothing.
+
+## 3. Pair from the computer you edit on
+
+On the computer you share, open a code: in the studio choose **Show a code** under Share this computer; in the
+terminal, `rushes worker share` prints one when it starts and a new one each time you press Enter. The code lasts two
+minutes. Only the person at that computer opens a code: nothing on the network can open, replace or close one.
+
+On the computer you edit on, in the studio: **Hardware**, **Add worker**. Type the other computer's address and the
+code it shows, then choose **Pair**. From a terminal instead:
+
+```bash
+rushes worker pair ADDRESS --code 123456
+rushes worker list
+```
+
+How pairing works: both computers run SPAKE2 with the code, bound to the certificate this computer sees. The other
+computer first proves that it knows the code, and only then does this computer store anything or pin its certificate;
+then this computer proves it, and only then does the other one send the token for this pair. So a computer in the
+middle with its own certificate, or one that only pretends to share, cannot pair, and nothing it sees lets it try codes
+on its own. Each try is one guess at the other computer: three tries use a code up, and a wrong, expired or already
+used code is refused: open a new one. Each pair has its own token. If the other computer is set up again, its
+certificate changes and this computer refuses it until you remove it and pair again.
+
+On the computer you share, the computers paired with it are listed under Share this computer, with when each was
+added and last used, and each new pair is announced there (and in the terminal of `rushes worker share`). **Remove**
+ends that pair: its jobs here stop, its connections close, and it can no longer use this computer. In a terminal:
+
+```bash
+rushes worker pairs                 # id, name, added, last used
+rushes worker pairs --remove ID
+```
+
+## 4. Choose the devices
+
+Each device of each worker is one row on the Hardware screen, with its own switch, its memory and its state (Ready,
+Busy, Off, Offline, Update ...). **Test connection** asks it now and sends no footage. A switch applies to the next
+run. **Remove this worker** forgets the pair here and asks the other computer to forget it too.
+
+A worker set with `RUSHES_REMOTE_URL` ([../remote-workers.md](../remote-workers.md)) keeps working and is one more row.
+
+## 5. Make the video
+
+Run as usual, from the studio or with `rushes run`. Before the first heavy step, the run gives every chosen worker
+(paired or named by `RUSHES_REMOTE_URL`) the same cold-start wait (`hardware.remote_cold_start_s`), all at once, and
+asks each one whether it has the models the run needs: one that lacks a model is left out with the command to fetch it,
+and the others take its pieces. `hardware.remote = "on"` and transcription without faster-whisper on this computer
+count paired workers too. A stage's pieces go to every chosen worker that can run it: each worker takes the next piece
+as soon as it has room, and the faster one is offered pieces first, so it does more of them. The stage record lists how
+many pieces each worker made (`worker_pieces`).
+
+If a worker stops answering, its pieces go to the other workers: at once when its connection breaks (its owner closed
+Rushes), and after about 45 seconds of silence when it just stops (a computer that went to sleep sends nothing); a busy
+worker sends a line every few seconds, so it never looks silent. With only one worker the run waits for it as before.
+When no worker is left, the run goes on on this computer as before.
+
+The result does not depend on which computer made a piece: workers join a stage only when they run the same engine
+version with the same output choices, so the cache keys, the pictures and the checks are the same as with one worker,
+and a finished stage stays cached when one of the workers is switched off. Devices of another kind (CUDA beside
+ROCm, say) are not mixed in one stage: the first worker's kind decides, and the tolerance checks between devices apply
+as with one worker.
+
+## Not yet
+
+- Finding computers that share themselves without typing the address (mDNS) is not there yet.
+- A shared computer's processor (CPU) is not offered: only its GPU.
+- The desktop app has no switch of its own: use the studio inside it.
