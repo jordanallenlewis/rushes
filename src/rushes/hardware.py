@@ -446,7 +446,7 @@ def pick_encoder(pref: str, codec: str = "h264", caps: dict | None = None) -> tu
 
 ENCODES = ["auto", "cpu", "cuda", "vaapi", "qsv", "amf", "videotoolbox"]  # hardware.encode values
 WHERE = ("auto", "cpu", "gpu", "remote")  # hardware.where.<stage> values
-WHERE_STAGES = ("transcribe", "analyze", "matte", "skin", "bokeh", "thumbnails")  # stages a device can be chosen for
+WHERE_STAGES = ("transcribe", "analyze", "matte", "skin", "bokeh", "thumbnails", "render")  # stages a device can be chosen for
 
 
 def where_value(key: str, where: str, value: object) -> object:
