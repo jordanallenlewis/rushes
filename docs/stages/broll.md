@@ -204,9 +204,20 @@ for 3.5 s.
 Each clip is registered as a **base-layer overlay** (`layer = "base"`, the full frame, z 5). The render composites it
 like any overlay (the window path), with an alpha crossfade at both ends (at most a third of the span). A data insert
 eases in and out over 0.2 s, about six frames (`transition_s` per insert; a smoothstep curve, `fade.ease = "smooth"`
-in the overlay manifest, drawn as six linear alpha pieces). Footage uses `broll.transition_s` (0.2 s), linear; a house style sets the way in and the way out apart
-(`transitions.broll_in` / `transitions.broll_out` = `{ style = "none" | "dissolve", duration_s }`, empty = this
-key; an insert's own `transition_s` still wins). (Until
+in the overlay manifest, drawn as six linear alpha pieces). Footage uses `broll.transition_s` (0.2 s), linear; a house style
+sets each side separately. For example, to cut everywhere in B-roll except for a quick whip on the way in, use
+
+```toml
+[transitions]
+style = "cut"
+broll_in = { style = "whip", duration_s = 0.2 }
+```
+
+The style in `broll_in` or `broll_out` overrides `transitions.style`. Choose `none` for a hard cut,
+`dissolve` for the usual opacity fade, `dip` to pass through black, `zoom` to settle from a closer crop,
+`slide` to move in from the right or `whip` for a slide with horizontal motion blur. Exits reverse the motion.
+The insert's `transition_s` sets the length of timed effects, followed by the side's `duration_s`, then
+`broll.transition_s`. (Until
 0.3 these were 1 s and 0.4 s: a review found the long dissolves between the speaker and a saturated map read as
 muddy double exposures, the map's colours washing over his face.) It sits under the camera card (z 10), the graphics and the captions. Captions, graphics placement and qa's
 overlay gates ignore base-layer overlays, so they do not keep clear of the whole frame.
@@ -225,7 +236,7 @@ from the frames themselves (`rushes.picture.transitions`, pure functions of two 
    standout mass alone and is not most of the frame).
 2. **Match.** The score is the two clarities times shape (aspect), size and colour similarity, 0..1; a move that
    would scale the insert by more than 4x is never matched. A side scoring below `transitions.min_match` (0.45)
-   keeps its dissolve. Two focus boxes always map box to box.
+   cuts directly. Two focus boxes always map box to box.
 3. **Move.** Over `transitions.match_frames` (12; 6-30, at most a third of the span, and a data visual keeps its
    read time) the insert starts scaled and moved so its region sits on the A-roll region, its colour shifted to the
    A-roll region's, and eases (ease-in-out, scale geometric) to rest; it is fully opaque after half the seam, so the
@@ -236,7 +247,9 @@ The seams are baked into the span clip's alpha (lossless FFV1 `yuva420p`), so th
 matched side; broll.json records each one under the span's `seams` (`in` / `out`: frames, score, both regions) and its
 frames count as fade for the opaque part below. qa's `broll_seams` gate checks every matched seam lies in 6-30 frames
 and leaves its span a fully visible middle; `broll_seams_clear_of_words` checks no matched seam starts its way in
-or finishes its way out inside a spoken word. Butt joins between two spans stay straight cuts. The audio is never
+or finishes its way out inside a spoken word (the picture may move under continuing speech).
+`broll_seams_caption_contrast` checks the rendered box of each burned caption on every matched frame
+against `qa.caption_min_contrast`. Butt joins between two spans stay straight cuts. The audio is never
 moved.
 
 What happens to the A-roll frames under a span. The opaque part is the same frames everywhere

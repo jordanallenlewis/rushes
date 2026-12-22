@@ -39,10 +39,13 @@ def finish_report(ctx) -> None:
     if not path.exists():
         return
     report = read_artifact(path, "qa")
-    if ctx.p("llm.routing"):
+    previous = report.pop("copilot", None)
+    if "copilot" in ctx._shared:
+        report["copilot"] = ctx._shared["copilot"]
+    if ctx.p("llm.routing") or "copilot" in report:
         report["ai_jobs"] = attempts(ctx)
     else:
         ctx.w("ai_jobs.json").unlink(missing_ok=True)
-        if report.pop("ai_jobs", None) is None:
+        if report.pop("ai_jobs", None) is None and previous is None:
             return
     write_artifact(path, "qa", report)

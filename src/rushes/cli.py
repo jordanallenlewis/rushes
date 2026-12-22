@@ -142,6 +142,9 @@ def _ran_where(ctx: Any, prof: Any, summary: dict) -> str:
 def cmd_run(args: argparse.Namespace) -> int:
     from .pipeline import STAGE_NAMES, Ctx, load_state, run  # noqa: PLC0415
 
+    mode = getattr(args, "copilot", "off")
+    if mode != "off" and (args.tier != "full" or args.only or args.from_ or args.to or args.replay):
+        raise RushesError("usage", "the co-pilot needs a complete run", fix="drop partial stage, draft and replay flags")
     if getattr(args, "tier", "full") == "draft":
         if args.from_ or args.to or args.only or args.events or args.no_signoff or getattr(args, "replay", None):
             raise RushesError(
@@ -183,6 +186,10 @@ def cmd_run(args: argparse.Namespace) -> int:
 
         ctx.events = Events(sinks=[open_target(args.events)])
     try:
+        if mode != "off":
+            from .copilot import prepare  # noqa: PLC0415
+
+            prepare(ctx, prof, mode, force=args.force)
         ok = run(ctx, args.from_, args.to, args.force, args.only)
     except KeyboardInterrupt:
         raise RushesError(
@@ -197,6 +204,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         "stages": {k: v.get("status") for k, v in st["stages"].items()},
         "master": str(ctx.outdir / "out" / "master.mp4") if (ctx.outdir / "out" / "master.mp4").exists() else None,
     }
+    if "copilot" in ctx._shared:
+        summary["copilot"] = ctx._shared["copilot"]
     if replay != "record":
         summary["replay"] = store.summary()
         log(f"replay: {summary['replay']['hits']} recorded model replies used, {summary['replay']['misses']} misses")
@@ -2267,6 +2276,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--events",
         metavar="TARGET",
         help="stream progress events (rushes.event/1) as JSON lines: - (stdout, envelope last), fd:N or a file path",
+    )
+    p.add_argument(
+        "--copilot",
+        choices=["off", "advise", "run-it"],
+        default="off",
+        help="review a draft before the full run, optionally applying feedback (default off)",
     )
     p.add_argument("--no-signoff", action="store_true", help="render without the sign-offs review.signoff asks for")
     p.add_argument(

@@ -83,7 +83,7 @@ _OMIT = {
         "file",
         "output",
     },
-    "run": {"events", "no_signoff"},
+    "run": {"events", "no_signoff", "copilot"},
     "feedback": {"action", "file", "text", "at", "id", "propose"},  # propose asks a second model; the agent is one
 }
 
@@ -395,3 +395,27 @@ def _run_child(argv: list[str], root: Path, timeout: float | None, on_start: Cal
         fix="run the command by hand to see its log",
     )
     return envelope(argv[0], False, {}, err)
+
+
+def draft_tool(name: str, ctx, profile, *, decisions: list[dict] | None = None) -> dict:
+    """Two MCP commands in process for a draft already held by Rushes.
+
+    Supply the take and profile ourselves. Only a scoped batch can be applied, so pending
+    feedback never has to be swapped out on disk. The caller releases the draft lock before apply.
+    """
+    from .. import feedback, review_pack  # noqa: PLC0415
+    from ..overlays import live  # noqa: PLC0415
+
+    args = checked_args(name, {"take": ".", "out": str(ctx.outdir), "profile": profile.name}, ctx.take)
+    if name == "rushes_review_pack":
+        return review_pack.build(
+            Path(args["out"]),
+            take=Path(args["take"]),
+            draft=True,
+            max_chars=int(ctx.p("captions.max_chars", 32)),
+            lines=int(ctx.p("captions.lines", 1)),
+            live=lambda owner: live(ctx, owner),
+        )
+    if name == "rushes_feedback_apply" and decisions:
+        return feedback.apply_to_run(ctx, profile, decisions=decisions)
+    raise _refuse("unexpected draft tool", "use the review pack or scoped feedback")
