@@ -10,7 +10,7 @@
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import { bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem } from '../lib/outputs';
+  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut } from '../lib/motion';
@@ -26,7 +26,7 @@
   let out = $state<Loaded | null>(null);
   let failed = $state(false);
   let texts = $state<Record<string, string>>({});
-  let qa = $state<{ gates: [string, boolean][]; ok: boolean } | null>(null);
+  let qa = $state<{ gates: [string, boolean][]; ok: boolean; skills: string[] } | null>(null);
 
   const TEXT_LIMIT = 256 * 1024; // a text file up to this size is shown; a larger one is named
   const wanted = (f: OutputFile) => /(description\.txt|meta\.json|thumbnails\.json|captions\.srt)$/.test(f.path);
@@ -51,9 +51,9 @@
     for (const f of out.files) if (wanted(f)) await read(f);
     try {
       // out/qa.json (rushes.qa): gates {name: true | false}, pass, failed [names], warned [names].
-      const q = (await app.client.qa(take, profile)) as { gates?: Record<string, boolean>; pass?: boolean };
+      const q = (await app.client.qa(take, profile)) as { gates?: Record<string, boolean>; pass?: boolean; ai_jobs?: JobAttempt[] };
       const gates = Object.entries(q.gates ?? {});
-      qa = { gates, ok: q.pass ?? gates.every(([, pass]) => pass) };
+      qa = { gates, skills: jobSkills(q.ai_jobs), ok: q.pass ?? gates.every(([, pass]) => pass) };
     } catch {
       qa = null;
     }
@@ -308,6 +308,12 @@
         {/if}
       </div>
       {#if qa}
+        {#if qa.skills.length}
+          <details class="checks">
+            <summary>Editing skills by job</summary>
+            <ul>{#each qa.skills as skill}<li>{skill}</li>{/each}</ul>
+          </details>
+        {/if}
         <details class="checks" class:bad={!qa.ok} open={!qa.ok}>
           <summary><Icon name={qa.ok ? 'check' : 'warn'} size={14} /><span>{passed} of {qa.gates.length} checks passed</span></summary>
           <ul>{#each qa.gates as [name, pass] (name)}<li class:failed={!pass}><Icon name={pass ? 'check' : 'x'} size={12} /><span class="mono">{name}</span>{#if !pass}<span class="sr-only">failed</span>{/if}</li>{/each}</ul>

@@ -92,6 +92,7 @@ P999_FP16_ALPHA_DIFF = 4 / 255
 MAX_FP16_ALPHA_DIFF = 64 / 255
 ALPHA_HEALTH_VERSION = 4
 MAX_HEALTH_COMPARISONS = 2
+BLACK_ALPHA = 0.05  # an alpha that nowhere exceeds this is all black
 _FP16_LOCK = threading.Lock()
 _NUMERIC_LOCK = threading.Lock()
 _NUMERIC_CHECKS: dict[tuple[str, str, str, bool], bool] = {}
@@ -482,6 +483,7 @@ class _GuardedFp16Session:
         self._reload_fp16 = reload_fp16
         self._fp32 = None
         self._health_comparisons = 0
+        self._black_comparisons = 0
         self._accepted_dips: set[tuple[int, int]] = set()
 
     def __getattr__(self, name: str):  # noqa: ANN204
@@ -496,9 +498,15 @@ class _GuardedFp16Session:
             self._fp32 = self._fallback()
         return self._fp32
 
-    def _fallback_batch(self, inp: str, out: str, x: np.ndarray) -> np.ndarray:
-        session = self._fp32_fallback()
-        return np.concatenate([_ort_run(session, inp, out, frame, io_binding=True) for frame in np.split(x, len(x))])
+    def _fallback_batch(self, inp: str, out: str, x: np.ndarray, done: dict[int, np.ndarray] | None = None) -> np.ndarray:
+        """``x`` in fp32, one frame a call; ``done`` holds frames fp32 has already made."""
+        session, done = self._fp32_fallback(), done or {}
+        return np.concatenate(
+            [
+                done[i] if i in done else _ort_run(session, inp, out, frame, io_binding=True)
+                for i, frame in enumerate(np.split(x, len(x)))
+            ]
+        )
 
     @staticmethod
     def _health_signature(health: dict) -> tuple[int, int]:  # noqa: ANN001
@@ -511,13 +519,13 @@ class _GuardedFp16Session:
         before, after = float(fp16["dip_fraction"]), float(fp32["dip_fraction"])
         return after <= DIP_FRACTION_LIMIT or after <= before * 0.5
 
-    def _switch(self, inp: str, out: str, x: np.ndarray, why: str, log, warn) -> np.ndarray:  # noqa: ANN001
+    def _switch(self, inp: str, out: str, x: np.ndarray, why: str, log, warn, done=None) -> np.ndarray:  # noqa: ANN001
         if self._source:
             _FP16_FALLBACKS[self._source] = why
         log(why)
         if warn is not None:
             warn(why)
-        return self._fallback_batch(inp, out, x)
+        return self._fallback_batch(inp, out, x, done)
 
     def _restore_fp16(self) -> None:
         fp32, self._fp32 = self._fp32, None
@@ -527,14 +535,40 @@ class _GuardedFp16Session:
             raise RuntimeError("fp16 health comparison cannot restore its session")
         self._fp16 = self._reload_fp16()
 
+    def _fp32_frame(self, inp: str, out: str, frame: np.ndarray) -> np.ndarray | None:
+        """One frame in fp32 to compare with, or None when the GPU has no room for it. The caller restores fp16 after
+        this returns: until the handler ends, the error's traceback keeps the fp32 session and its memory alive."""
+        try:
+            return _ort_run(self._fp32_fallback(), inp, out, frame, io_binding=True)
+        except Exception as e:  # noqa: BLE001 - onnxruntime raises its own types; only a full GPU is handled here
+            if not _gpu_memory_full(e):
+                raise
+            return None
+
     def _health_fallback(self, inp: str, out: str, x: np.ndarray, raw: np.ndarray, log, warn) -> np.ndarray:  # noqa: ANN001
+        why = "matte: fp16 output was non-finite or all black, using fp32"
+        alphas = [1.0 / (1.0 + np.exp(-raw[i, 0].astype(np.float32))) for i in range(len(raw))]
+        if not all(np.isfinite(a).all() for a in alphas):
+            return self._switch(inp, out, x, why, log, warn)
+        black = [i for i, a in enumerate(alphas) if float(a.max(initial=0.0)) <= BLACK_ALPHA]
+        # All black is also the right answer for a frame with nobody in it: fp32 decides, on a few such frames only.
+        if black and self._black_comparisons < MAX_HEALTH_COMPARISONS:
+            self._black_comparisons += 1
+            i = black[0]
+            checked = self._fp32_frame(inp, out, x[i : i + 1])
+            if checked is None:
+                self._black_comparisons = MAX_HEALTH_COMPARISONS
+                self._restore_fp16()
+                log(f"matte: no GPU memory to check the empty frame {i} with fp32, keeping fp16")
+            else:
+                alpha32 = 1.0 / (1.0 + np.exp(-checked[0, 0].astype(np.float32)))
+                if float(alpha32.max(initial=0.0)) > BLACK_ALPHA:
+                    return self._switch(inp, out, x, why, log, warn, done={i: checked})
+                self._restore_fp16()
+                log(f"matte: fp16 and fp32 both see nothing in frame {i}; keeping fp16")
         bad = []
-        for i in range(len(raw)):
-            alpha = 1.0 / (1.0 + np.exp(-raw[i, 0].astype(np.float32)))
-            if not np.isfinite(alpha).all() or float(alpha.max(initial=0.0)) <= 0.05:
-                why = "matte: fp16 output was non-finite or all black, using fp32"
-                return self._switch(inp, out, x, why, log, warn)
-            if _cannot_dip(alpha):
+        for i, alpha in enumerate(alphas):
+            if i in black or _cannot_dip(alpha):
                 continue
             health = interior_dips(alpha, _input_picture(x, i))
             if health["dip_fraction"] > DIP_FRACTION_LIMIT:
@@ -547,16 +581,10 @@ class _GuardedFp16Session:
             return raw
 
         self._health_comparisons += 1
-        try:
-            fp32_raw = _ort_run(self._fp32_fallback(), inp, out, x[worst_i : worst_i + 1], io_binding=True)
-        except Exception as e:  # noqa: BLE001 - onnxruntime raises its own types; only a full GPU is handled here
-            if not _gpu_memory_full(e):
-                raise
-            fp32_raw = None
+        fp32_raw = self._fp32_frame(inp, out, x[worst_i : worst_i + 1])
         if fp32_raw is None:
             # A 2048 px frame in fp32 does not fit a 16 GB card. No comparison is no evidence against this alpha: keep
             # it, and leave the verdict on the finished matte to the interior-dip gate, which measures every frame.
-            # Outside the handler: until it ends, the error's traceback keeps the fp32 session and its memory alive.
             self._health_comparisons = MAX_HEALTH_COMPARISONS
             self._restore_fp16()
             log(f"matte: no GPU memory to compare fp16 with fp32, keeping fp16 (dip_fraction {worst['dip_fraction']:.7f})")

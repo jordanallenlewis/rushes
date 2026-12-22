@@ -1296,7 +1296,7 @@ class Worker:
                 provider_error = ProviderCreationError(error.get("kind", "unavailable"), message)
                 if not provider_retry:
                     control.check()
-                    job_log("model provider creation failed; retrying once in a fresh child")
+                    job_log(f"model provider creation failed ({message}); retrying once in a fresh child")
                     job_diagnostics({"provider_retry": {"attempt": 2, "reason": str(message)[:300]}})
                     _rmtree(out)
                     out.mkdir()
@@ -1321,6 +1321,7 @@ class Worker:
                         vram,
                         provider_retry=True,
                     )
+                job_log(f"model provider creation failed again ({message})")
                 raise provider_error
             raise EngineError(error.get("kind", "failed"), message)
         if result is None:
@@ -1604,6 +1605,8 @@ def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> Non
             result.append(worker.run(msg, lines.put, controls.append))
         except EngineError as e:
             err = {"kind": e.kind, "message": e.message, "fix": e.fix}
+            if isinstance(e, ProviderCreationError):
+                err["provider_creation_failed"] = True  # optional field: the client may ask again after a pause
             if controls and controls[0].event.is_set() and controls[0].reason.startswith("lease expired"):
                 err["lease_expired"] = True  # optional field: the client may re-lease (older clients ignore it)
             result.append({"ok": False, "error": err})
@@ -1745,11 +1748,20 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
         def do_GET(self) -> None:  # noqa: N802
             if not self._gate():
                 return
-            path, _ = self._route()
+            path, query = self._route()
             if path == "/v1/ping":
                 return self._json(200, {"ok": True})
             if path == "/v1/health":
-                return self._json(200, worker.health())
+                health = worker.health()
+                if query.get("live") == ["1"]:
+                    from .devices import meter_id  # noqa: PLC0415
+                    from .utilization import meters  # noqa: PLC0415
+
+                    health["busy"] = health["busy"] or worker.running > 0
+                    sample = meters()
+                    backends = {b for e in health["engines"].values() for b in e.get("backends", [])}
+                    health["meters"] = {b: sample.get(meter_id(b), {}) for b in backends | {"cpu"}}
+                return self._json(200, health)
             m = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})/files/(.+)", path)
             if not m:
                 return self._json(404, {"ok": False, "error": {"kind": "bad_input", "message": "not found"}})
@@ -2204,6 +2216,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         allow_ips=a.allow_ip,
         max_inflight=a.max_inflight,
         vram_policy=policy,
+        gpu_runtime=True,
     )
     preload_gpu_runtime()
     srv = make_server(worker, a.host, a.port)

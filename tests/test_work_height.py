@@ -198,7 +198,10 @@ def test_kept_candidates_are_extracted_again_at_full_resolution(tmp_path, monkey
 
     monkeypatch.setattr(stage, "_grab", grab)
     rows = [{"t": t, "expression_distinct": True} for t in (0.5, 2.0, 3.5)]
-    picked = stage._distinct_frames(rows, clip, tmp_path, 3, 0, "", 240)
+    picked = stage._distinct_frames(rows, clip, tmp_path, 3, 1, "", 240)
     assert [row["t"] for row in picked] == [0.5, 2.0, 3.5]
     assert all(Image.open(row["path"]).size == (160, 480) for row in picked)  # the composite gets every pixel
-    assert sorted(set(heights)) == [240, 480]  # the distinctness check read the 240-line copy
+    assert sorted(set(heights)) == [180, 480]  # the distinctness check read a 180-line copy
+    heights.clear()
+    stage._distinct_frames(rows, clip, tmp_path, 3, 0, "", 240)
+    assert set(heights) == {480}  # nothing to compare: no copy is made

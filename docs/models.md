@@ -182,11 +182,33 @@ Each routed run records `ai_jobs` in `out/qa.json` or, for a draft, `work/draft/
 Each attempt lists job, service, data types sent, outcome and version when available. A cached stage makes no calls and
 keeps the attempts of the run that did its work.
 
+### Editing skills
+
+Rushes puts the bundled instructions for each job in the system message. The transcript and images stay
+in the user message. The job instructions, output format and profile take priority over a skill. No example
+authorizes an unsupported claim.
+
+Signed-in programs and hosted APIs receive full skill texts with interactive steps and response templates
+removed. For a local server Rushes checks the context window, budgets the request and reply, then tries
+the full set followed by the short set. It uses the local tokenizer when available and otherwise budgets
+one token per UTF-8 byte. It reserves 128 tokens for chat formatting and 1,024 per attached image.
+An unknown window defaults to short. If neither set fits a reported window, the job runs without guidance
+and the report records the reason. Rushes never clips a skill to fit.
+
+In Studio, open **Outputs → Editing skills by job** to see the form and abbreviated source hash.
+The job report includes the complete hashes. If a bundled file is missing or stale, restore the skills
+directory or reinstall Rushes.
+
 ### Measuring the order
 
-From the source tree, run `uv run python scripts/bench_jobs.py --profile talking-head` to test the services
-allowed by that profile. This can use account credit. Each job gets a fixed two-choice question in both orders.
-The command uses synthetic inputs and the normal disclosure gate. It writes the date, versions, scores and
+Run `uv run python scripts/bench_jobs.py --profile talking-head` from the source tree. Substitute a profile
+with routing enabled to test its permitted services. External calls can use account credit. With routing
+unset the benchmark uses only a detected local server and synthetic inputs, including test pictures.
+Each job table compares correct answers in both choice orders, mean seconds and mean text bytes per
+request without skills, with short forms and with full texts. Additional trials omit one skill at a time.
+Check `variants` and `regressions` in the output. When omission improves the total correct answers across
+services, the report excludes that version for that form and job. The normal disclosure gate still applies.
+The command writes the date, versions, scores and
 recommended order to `src/rushes/data/job-order.json`. Pass one or more QA report paths instead of
 `--profile` to rank by the fraction of submitted proposals that passed validation. Use `--output FILE` to
 inspect a result without changing the order used by this checkout.

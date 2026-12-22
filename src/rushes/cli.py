@@ -1165,6 +1165,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     from .toolreport import machine  # noqa: PLC0415
 
     best = machine(prof.get if prof is not None else lambda key, default=None: default)
+    from .skills_install import check_installed  # noqa: PLC0415
+
+    data["skills"] = check_installed()
     data["best_tools"] = {name: {"ready": ok, "fix": "" if ok else how} for name, (ok, how) in best.items()}
     from .hardware import gpu_programs  # noqa: PLC0415
     from .lease import gpu_program_lines  # noqa: PLC0415
@@ -1234,6 +1237,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         "first-choice tools: " + ", ".join(f"{n}{'' if t['ready'] else ' (not ready)'}" for n, t in data["best_tools"].items())
     )
     L.extend(f"  {n}: {t['fix']}" for n, t in data["best_tools"].items() if not t["ready"])
+    for agent, status in data["skills"].items():
+        for state, names in status.items():
+            if names:
+                L.append(f"{agent} skills {state}: {', '.join(names)}")
     L.extend(core_warn or ["core models: all fetched"])
     L.append("opencv: " + (", ".join(opencv) or "not installed"))
     L.extend(f"  warning: {w}" for w in opencv_warn)
@@ -1442,6 +1449,11 @@ def cmd_skills(args: argparse.Namespace) -> int:
         + (f" with {', '.join(r['licence'])}" if r["licence"] else "")
         for r in d["installed"]
     ]
+    if d["offered"]:
+        import shlex  # noqa: PLC0415
+
+        where = ["--dest", args.dest] if args.dest else ["--agent", args.agent]
+        lines.append("Optional editing skills: " + shlex.join(["rushes", "skills", "install", *d["offered"], *where]))
     _out(args, d, "\n".join(lines))
     return 0
 

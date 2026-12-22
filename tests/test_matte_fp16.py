@@ -680,3 +680,83 @@ def test_a_comparison_that_does_not_fit_the_gpu_keeps_fp16(message):
     assert len(sessions) == 1 and fp16.calls == 3 and guarded._fp32 is None
     assert alive_at_reload == [False]  # its memory is free before fp16 is loaded again
     assert len(logs) == 1 and "no GPU memory to compare" in logs[0]
+
+
+class _FrameSession(_ArraySession):
+    """Logits per frame from the frame's first input value: 0 = nobody (black), 1 = a person."""
+
+    def __init__(self, black: float, person: float):
+        super().__init__(person)
+        self.black = black
+
+    def run(self, outputs, feeds):  # noqa: ANN001
+        self.calls += 1
+        x = next(iter(feeds.values()))
+        return [np.stack([np.full((1, 2, 2), self.value if f[0, 0, 0] else self.black, np.float32) for f in x])]
+
+
+def _frames(*person: int):
+    return np.stack([np.full((3, 2, 2), p, np.float32) for p in person])
+
+
+def test_an_empty_frame_that_fp32_also_sees_empty_keeps_fp16():
+    from rushes.engines import matte_birefnet as mb
+
+    mb._FP16_FALLBACKS.clear()
+    fp16, fp32 = _FrameSession(-20.0, 8.0), _FrameSession(-20.0, 8.0)
+    reloads = []
+    guarded = mb._GuardedFp16Session(fp16, None, lambda: fp32, None, "m.onnx", lambda: reloads.append(1) or fp16)
+    warnings: list[str] = []
+
+    got = guarded.run_array("x", "y", _frames(0, 0), lambda _s: None, warnings.append)
+
+    assert np.all(got == -20.0) and fp32.calls == 1 and reloads == [1]
+    assert guarded._fp16 is fp16 and warnings == [] and mb._FP16_FALLBACKS == {}
+
+
+def test_empty_frames_are_compared_with_fp32_only_a_few_times():
+    from rushes.engines import matte_birefnet as mb
+
+    fp16, fp32 = _FrameSession(-20.0, 8.0), _FrameSession(-20.0, 8.0)
+    guarded = mb._GuardedFp16Session(fp16, None, lambda: fp32, None, reload_fp16=lambda: fp16)
+
+    for _ in range(10):
+        guarded.run_array("x", "y", _frames(0), lambda _s: None)
+
+    assert fp32.calls == mb.MAX_HEALTH_COMPARISONS and guarded._fp16 is fp16
+
+
+def test_an_empty_frame_that_cannot_be_checked_on_a_full_gpu_keeps_fp16():
+    from rushes.engines import matte_birefnet as mb
+
+    class Full(_FrameSession):
+        def run(self, outputs, feeds):  # noqa: ANN001
+            self.calls += 1
+            raise RuntimeError("BFCArena: Available memory of 1 is smaller than requested bytes of 2")
+
+    fp16, fp32, logs = _FrameSession(-20.0, 8.0), Full(0.0, 0.0), []
+    guarded = mb._GuardedFp16Session(fp16, None, lambda: fp32, None, reload_fp16=lambda: fp16)
+
+    for _ in range(3):
+        assert np.all(guarded.run_array("x", "y", _frames(0), logs.append) == -20.0)
+
+    assert fp32.calls == 1 and guarded._fp16 is fp16 and guarded._fp32 is None
+    assert len(logs) == 1 and "no GPU memory" in logs[0]
+
+
+def test_non_finite_output_after_an_empty_frame_still_switches():
+    from rushes.engines import matte_birefnet as mb
+
+    class Broken(_FrameSession):
+        def run(self, outputs, feeds):  # noqa: ANN001
+            got = super().run(outputs, feeds)[0]
+            got[-1] = np.nan
+            return [got]
+
+    fp16, fp32 = Broken(-20.0, 8.0), _FrameSession(-20.0, 8.0)
+    guarded = mb._GuardedFp16Session(fp16, None, lambda: fp32, None, reload_fp16=lambda: fp16)
+    warnings: list[str] = []
+
+    got = guarded.run_array("x", "y", _frames(0, 1), lambda _s: None, warnings.append)
+
+    assert got[1].max() == 8.0 and guarded._fp16 is None and len(warnings) == 1

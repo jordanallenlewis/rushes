@@ -38,3 +38,27 @@ def test_the_cuda_files_come_from_where_they_are(tmp_path, monkeypatch, torch, a
     )
     worker.preload_gpu_runtime()
     assert calls == [asked]
+
+
+def test_a_served_workers_gpu_children_load_the_cuda_files_too(tmp_path, monkeypatch):
+    """A spawned child starts without the runtime its parent loaded: ``serve`` must have its children load it."""
+    made = {}
+
+    class Fake:
+        def __init__(self, **kw):
+            made.update(kw)
+
+        def engines(self):
+            return {}
+
+        def serve(self, _server):
+            return None
+
+    monkeypatch.setattr(worker, "Worker", Fake)
+    monkeypatch.setattr(worker, "make_server", lambda *a: None)
+    monkeypatch.setattr(worker, "preload_gpu_runtime", lambda: None)
+    token = tmp_path / "token"
+    token.write_text("test-token-0123456789")
+
+    assert worker.main(["serve", "--token-file", str(token), "--root", str(tmp_path / "root")]) == 0
+    assert made["gpu_runtime"] is True

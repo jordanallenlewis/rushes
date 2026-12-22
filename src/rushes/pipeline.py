@@ -760,6 +760,12 @@ def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: s
     values = ctx.profile.subset(st.reads)
     if st.key_values:
         values = st.key_values(ctx, values)
+    if "llm.provider" in values:
+        from .skill_guides import stage_keys  # noqa: PLC0415
+
+        guides = stage_keys(st.name, values)
+        if guides:
+            values["llm.guidance"] = guides
     if values.get("llm.routing"):
         from .job_report import recommendations  # noqa: PLC0415
 

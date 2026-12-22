@@ -141,6 +141,10 @@
         "additionalProperties": false
       }
     },
+    "steps": {
+      "type": "object",
+      "additionalProperties": {"type": "number", "minimum": 0}
+    },
     "timings": {
       "type": "object",
       "properties": {

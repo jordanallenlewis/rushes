@@ -17,7 +17,7 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from . import hardware, lease, settings
@@ -314,6 +314,31 @@ def _worker_reason(rec: dict) -> str | None:
     return None
 
 
+def meter_id(backend: str) -> str:
+    """The device row of a local backend, respecting the worker's visible GPU selection."""
+    backend = hardware.model_backend(backend)
+    if backend in NOT_GPU:
+        return "cpu"
+    vendor = hardware.render_node_vendor() if backend == "vaapi" else VENDOR.get(backend) or ENCODER_VENDOR.get(backend)
+    index = hardware.ort_device(backend)
+    return f"{vendor}-{index if index.isdigit() else '0'}" if vendor else backend
+
+
+def completed(sched: dict, state: dict) -> Iterator[tuple[str, dict, dict]]:
+    """Stages which ran to completion in this schedule, excluding cache hits."""
+    for name, s in sched.items():
+        rec = state.get(name) or {}
+        if s.get("state") != "done" or s.get("start") is None or rec.get("status") != "done":
+            continue
+        try:
+            at = calendar.timegm(time.strptime(str(rec.get("at")), "%Y-%m-%dT%H:%M:%SZ"))
+        except ValueError:
+            continue
+        if at < float(s["start"]) - 1:  # its record is older than this run: it was cached
+            continue
+        yield name, s, rec
+
+
 def ran(outdir: Any, desc: dict) -> dict[str, Any]:
     """Per device, the steps that ran there in the last run of ``outdir`` and for how long (cached steps left out), and
     one ``hint`` when a step that can use a GPU ran long on the processor while the chosen GPU was free."""
@@ -325,16 +350,7 @@ def ran(outdir: Any, desc: dict) -> dict[str, Any]:
     cpu = cpu_label(desc["cpu"])
     models = next((g for g in desc["gpus"] if g["does"] in ("models", "models_and_export")), None)
     steps: list[dict[str, Any]] = []
-    for name, s in sched.items():
-        rec = state.get(name) or {}
-        if s.get("state") != "done" or s.get("start") is None or rec.get("status") != "done":
-            continue
-        try:
-            at = calendar.timegm(time.strptime(str(rec.get("at")), "%Y-%m-%dT%H:%M:%SZ"))
-        except ValueError:
-            continue
-        if at < float(s["start"]) - 1:  # its record is older than this run: it was cached
-            continue
+    for name, s, rec in completed(sched, state):
         lane = str(s.get("lane") or "cpu")
         device = cpu
         if lane.startswith("gpu:"):

@@ -1,0 +1,1 @@
+A remote worker that fails to start a model, as after a restart, is asked again before the run falls back to this computer; if it does, the warning gives the reason, progress names the device really used, and an old waiting message is cleared. A served worker's GPU processes now load the CUDA files themselves.

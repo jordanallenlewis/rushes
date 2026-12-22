@@ -6,12 +6,14 @@ import argparse
 import base64
 import json
 import tempfile
+import time
 from io import BytesIO
+from itertools import product
 from pathlib import Path
 
 from PIL import Image
 
-from rushes import disclosure, job_report, llm, roles
+from rushes import disclosure, job_report, llm, roles, skill_guides
 from rushes.artifacts import write_artifact
 from rushes.pipeline import Ctx
 from rushes.profiles import load
@@ -47,28 +49,87 @@ def pictures() -> list[str]:
 def trials(ctx: Ctx, offline: bool):
     """Offline controls exercise scoring without attributing a synthetic result to a vendor."""
     for key, (question, good, bad) in CASES.items():
-        cfg = roles.for_job(ctx.profile.section("llm"), key)
+        settings = ctx.profile.section("llm")
+        # Unrouted profiles can still benchmark the local server on synthetic inputs.
+        if not settings.get("routing"):
+            settings = {**settings, "routing": "local", "frames": True, "pins": ["review=auto", *settings.get("pins", [])]}
+        cfg = roles.for_job(settings, key)
         if roles.JOBS[key].frames:
             cfg["images"] = pictures()
         candidates = (
             [("fixture-short", None), ("fixture-first", None)] if offline else [(t.why, t.provider) for t in roles.tiers(cfg)[0]]
         )
         for name, provider in candidates:
-            for expected, choices in [("A", (good, bad)), ("B", (bad, good))]:
+            variants = (
+                "baseline",
+                "short",
+                "full",
+                *(f"{form}/{skill}" for form in ("short", "full") for skill in skill_guides.JOBS[key]),
+            )
+            for variant, (expected, choices) in product(variants, [("A", (good, bad)), ("B", (bad, good))]):
+                system = 'Reply with JSON only, {"pick":"A"} or {"pick":"B"}.'
+                if provider is not None:
+                    # Keep the same endpoint, model and frames for each control.
+                    trial = llm.Provider({k: v for k, v in provider.cfg.items() if k != "job"})
+                if variant != "baseline":
+                    form, _, omit = variant.partition("/")
+                    system += "\n\n" + skill_guides.guidance(key, form, omit=omit)[0]
                 prompt = f"{question}\nA. {choices[0]}\nB. {choices[1]}"
                 version = "shortest/1" if name == "fixture-short" else "first/1"
+                started = time.perf_counter()
                 if provider is None:
                     pick = "B" if name == "fixture-short" and len(choices[1]) < len(choices[0]) else "A"
                 else:
                     try:
-                        answer = llm.ask_json_detail(
-                            provider, 'Reply with JSON only, {"pick":"A"} or {"pick":"B"}.', prompt, SCHEMA, retries=0
-                        )
+                        answer = llm.ask_json_detail(trial, system, prompt, SCHEMA, retries=0)
                         pick = answer.data["pick"]
                     except llm.LLMError:
                         pick = None
-                    version = provider.version or provider.cfg.get("model")
-                yield {"service": name, "job": key, "outcome": "accepted" if pick == expected else "failed", "version": version}
+                    version = trial.version or trial.cfg.get("model")
+                yield {
+                    "variant": variant,
+                    "seconds": time.perf_counter() - started,
+                    "bytes": len((system + prompt).encode()),
+                    "service": name,
+                    "job": key,
+                    "outcome": "accepted" if pick == expected else "failed",
+                    "version": version,
+                }
+
+
+def compare(records: list[dict], result: dict, live: bool) -> None:
+    """Print paired means and retain leave-one-out evidence separately for each form."""
+    if not live:
+        print("Offline fixtures only. Times measure the fixture, no services were called.")
+    scores = {
+        v: roles.benchmark([r for r in records if r["variant"] == v])["scores"] for v in sorted({r["variant"] for r in records})
+    }
+    result["variants"] = scores
+    for job, services in result["scores"].items():
+        print(f"\nJob {job}\nservice             guidance         score   seconds   prompt bytes")
+        for service in services:
+            for variant in ("baseline", "short", "full"):
+                rows = [r for r in records if (r["job"], r["service"], r["variant"]) == (job, service, variant)]
+                row = scores[variant][job][service]
+                seconds = sum(r.get("seconds", 0) for r in rows) / len(rows)
+                size = sum(r.get("bytes", 0) for r in rows) / len(rows)
+                label = "without skills" if variant == "baseline" else variant
+                print(f"{service:<20}{label:<17}{row['valid']}/{row['calls']} {seconds:10.3f} {size:12.0f}")
+    result["regressions"] = []
+    for variant, jobs in scores.items():
+        form, sep, name = variant.partition("/")
+        if not sep:
+            continue
+        for job, services in jobs.items():
+            gain = 0
+            for service, row in services.items():
+                delta = row["valid"] - scores[form][job][service]["valid"]
+                gain += delta
+                if delta > 0:
+                    result["regressions"].append({"job": job, "service": service, "form": form, "without": name})
+            if live and gain > 0:
+                read = skill_guides.full_form if form == "full" else skill_guides.short_form
+                result.setdefault("excluded", {}).setdefault(job, {}).setdefault(form, {})[name] = read(name)[1][form + "_sha256"]
 
 
 def main():
@@ -87,12 +148,15 @@ def main():
             with disclosure.bound(ctx):
                 records = list(trials(ctx, args.profile is None))
         source = "editing questions/1" if args.profile else "offline scoring controls only, no live services"
-    result = roles.benchmark(records)
+    result = roles.benchmark([r for r in records if r.get("variant", "full") == "full"])
+    if not args.reports:
+        compare(records, result, bool(args.profile))
     if not result["order"]:
         parser.error("No measured jobs. Enable routing and check the available services.")
     result["source"] = source
     args.output.write_text(json.dumps(result, indent=2) + "\n")
-    print(json.dumps(result["order"], indent=2))
+    if args.reports:
+        print(json.dumps(result["order"], indent=2))
 
 
 if __name__ == "__main__":

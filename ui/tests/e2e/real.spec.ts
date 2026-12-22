@@ -91,3 +91,37 @@ test('review lists decisions and the master seeks with HTTP 206', async ({ page 
   await list.locator('li.dec').nth(3).locator('button.body').click();
   await expect.poll(() => ranges.includes(206), { timeout: 10_000 }).toBe(true);
 });
+
+test('hardware samples arrive only while Hardware is open', async ({ page }) => {
+  let samples = 0;
+  page.on('request', (r) => { if (r.url().includes('/api/hardware/live')) samples++; });
+  await page.goto('#/hardware');
+  await page.locator('[data-device="cpu"] .pick').click();
+  await expect(page.getByRole('heading', { name: 'Last jobs' })).toBeVisible();
+  await expect.poll(() => samples).toBeGreaterThan(1);
+  await page.evaluate(() => { location.hash = '#/profiles/vlog'; });
+  await expect(page.getByTestId('profile-sample')).toBeVisible();
+  await expect(page.locator('[data-device="cpu"]')).toHaveCount(0);
+  const count = samples;
+  await page.waitForTimeout(1250);
+  expect(samples).toBe(count);
+});
+
+test('the real sample wipe renders a saved profile and changes with a draft', async ({ page }) => {
+  await page.goto('#/profiles/vlog');
+  const sample = page.getByTestId('profile-sample');
+  const ready = sample.locator('.stack.ready');
+  await expect(ready).toBeVisible();
+  await page.getByRole('button', { name: 'Duplicate to edit' }).click();
+  const slider = page.getByRole('slider', { name: 'Camera motion', exact: true });
+  async function frame(key: string) {
+    const previous = await sample.getAttribute('data-preview');
+    await slider.press(key);
+    await expect(sample).not.toHaveAttribute('data-preview', previous!);
+    await expect(page.getByRole('progressbar', { name: 'Rendering the sample' })).toHaveCount(0);
+    await expect(ready).toBeVisible();
+    return ready.screenshot({ animations: 'disabled' });
+  }
+  const still = await frame('Home');
+  expect(await frame('End')).not.toEqual(still);
+});

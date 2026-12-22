@@ -75,7 +75,7 @@ from ..engines.matte import (
     release_models,
     write_alpha,
 )
-from ..engines.ports import FALLBACK_KINDS
+from ..engines.ports import FALLBACK_KINDS, ProviderCreationError, device_label
 from ..engines.remote import RemoteEngine, WorkerDisconnected
 from ..media import fps_rational, probe, video_stream
 from ..picture import dropout
@@ -1060,13 +1060,14 @@ def matte(ctx: Ctx) -> None:
     def request(s0: int, s1: int, stride: int) -> MatteReq:
         return MatteReq(rush=rush_path, f0=s0, f1=s1, fps=out_fps, seed_mask=None, stride=stride, tail_clone=tail_clone)
 
-    def warn_fallback(backend: str) -> None:
+    def warn_fallback(backend: str, why: str = "") -> None:
         frames = sum(item[3].frames for item in runnable)
         minutes = frames / 0.17 / 60  # observed CPU throughput on a 4K interview
         estimate = f"{math.ceil(minutes)} min" if minutes < 120 else f"{minutes / 60:.1f} hours"
         ctx.events.notice(
             "warning",
-            f"Running the matte locally on {backend}. Estimated CPU time for {frames} frames at 0.17 frames/s is {estimate}.",
+            f"Running the matte locally on {backend}. Estimated CPU time for {frames} frames at 0.17 frames/s is {estimate}."
+            + (f" The worker was not used: {why}" if why else ""),
         )
 
     def has_remote_work(active: BoundEngine) -> bool:
@@ -1388,7 +1389,10 @@ def matte(ctx: Ctx) -> None:
                     stage_rec = bound.record(ctx)
                     stage_rec.clear()  # completed peers are discarded; the finished record names one backend only
                     dest = f"{local.manifest.id}:{local.backend}"
-                    stage_rec["fallbacks"] = [{"from": f"{bound.manifest.id}:{bound.backend}", "to": dest, "kind": error.kind}]
+                    fallback = {"from": f"{bound.manifest.id}:{bound.backend}", "to": dest, "kind": error.kind}
+                    if isinstance(error, ProviderCreationError):
+                        fallback["error"] = error.message
+                    stage_rec["fallbacks"] = [fallback]
                     notice = error.renotice(local.manifest.id, local.backend) if error.renotice is not None else error.notice
                     if notice is not None:
                         stage_rec["notices"] = [{**notice, "to": dest}]
@@ -1396,11 +1400,13 @@ def matte(ctx: Ctx) -> None:
                         f"{bound.manifest.id}: {error.kind} on {bound.backend} ({error.message}); "
                         f"re-running every matte piece with {local.manifest.id} on {local.backend}"
                     )
-                    warn_fallback(local.backend)
+                    ctx.events.set_lane(device_label(local.engine, local.backend))
+                    warn_fallback(local.backend, error.message)
                     bound = local
                     run_all(bound)
         else:
             if any(n["kind"] in ("remote_busy", "remote_unused") for n in getattr(bound, "notices", ())):
+                ctx.events.set_lane(device_label(bound.engine, bound.backend))  # planned on the worker, computed here
                 warn_fallback(bound.backend)
             run_all(bound)
     finally:

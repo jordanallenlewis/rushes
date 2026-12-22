@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
+import platform
+import re
 import shutil
 import subprocess
 import threading
@@ -271,3 +274,118 @@ def summary(doc: dict) -> str:
             values.append(f"remote GPU {remote:g}%")
         lines.append(f"  {name}: {', '.join(values) if values else 'no steady-state samples'}")
     return "utilization (steady-state mean):\n" + "\n".join(lines)
+
+
+def _output(cmd: list[str]) -> str:
+    if shutil.which(cmd[0]):
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired, UnicodeError):
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=0.6, check=False)
+            if not result.returncode:
+                return result.stdout
+    return ""
+
+
+def _reading(value: str, scale: int = 1) -> float | None:
+    with contextlib.suppress(ValueError):
+        n = float(value) / scale
+        if math.isfinite(n) and n >= 0:
+            return round(n, 2)
+    return None
+
+
+def _sensor(path: Path, scale: int = 1) -> float | None:
+    try:
+        return _reading(path.read_text(), scale)
+    except OSError:
+        return None
+
+
+def _temperature(root: Path) -> float | None:
+    for p in sorted(root.glob("hwmon*/temp1_input")):
+        if (v := _sensor(p, 1000)) is not None:
+            return v
+    return None
+
+
+def _rocm(out: dict[str, dict]) -> None:
+    raw = _output(["rocm-smi", "--showuse", "--showmeminfo", "vram", "--showtemp", "--json"])
+    if not raw:
+        return
+    try:
+        cards = json.loads(raw)
+    except ValueError:
+        return
+    if not isinstance(cards, dict):
+        return
+    for card, fields in cards.items():
+        if not re.fullmatch(r"card[0-9]+", card) or not isinstance(fields, dict):
+            continue
+        row = out.setdefault(f"amd-{card[4:]}", {})
+        for k, field, scale in (
+            ("util", "GPU use (%)", 1),
+            ("temp_c", "Temperature (Sensor edge) (C)", 1),
+            ("used_mib", "VRAM Total Used Memory (B)", 1 << 20),
+            ("total_mib", "VRAM Total Memory (B)", 1 << 20),
+        ):
+            if row.get(k) is None:
+                row[k] = _reading(str(fields.get(field, "")), scale)
+
+
+def meters(drm: Path = Path("/sys/class/drm")) -> dict[str, dict]:
+    """One on-demand reading. Keep partial readings and never substitute system RAM for dedicated VRAM."""
+    cpu = CpuSampler()
+    host: dict = {}
+    out = {"cpu": host}
+    with contextlib.suppress(OSError, KeyError):
+        mem = dict(re.findall(r"^(MemTotal|MemAvailable):\s+(\d+)", Path("/proc/meminfo").read_text(), re.M))
+        host["total_mib"] = int(mem["MemTotal"]) // 1024
+        host["used_mib"] = host["total_mib"] - int(mem["MemAvailable"]) // 1024
+    for name in Path("/sys/class/hwmon").glob("hwmon*/name"):
+        with contextlib.suppress(OSError):
+            if name.read_text().strip() in ("coretemp", "k10temp", "zenpower"):
+                host["temp_c"] = _sensor(name.parent / "temp1_input", 1000)
+                break
+    vendors = {"0x1002": "amd", "0x8086": "intel", "0x10de": "nvidia"}
+    counts: dict[str, int] = {}
+    for p in sorted(drm.glob("card*/device"), key=lambda p: p.resolve().name):
+        if not p.parent.name[4:].isdigit():
+            continue
+        try:
+            vendor = vendors[(p / "vendor").read_text().strip()]
+        except (KeyError, OSError):
+            continue
+        i = counts.get(vendor, 0)
+        counts[vendor] = i + 1
+        out[f"{vendor}-{i}"] = {
+            "util": _sensor(p / "gpu_busy_percent"),
+            "temp_c": _temperature(p / "hwmon"),
+            "used_mib": _sensor(p / "mem_info_vram_used", 1 << 20),
+            "total_mib": _sensor(p / "mem_info_vram_total", 1 << 20),
+        }
+    if "amd-0" not in out or any(None in v.values() for k, v in out.items() if k.startswith("amd-")):
+        _rocm(out)
+    query = "--query-gpu=memory.used,memory.total,utilization.gpu,temperature.gpu"
+    for i, line in enumerate(_output(["nvidia-smi", query, "--format=csv,noheader,nounits"]).splitlines()):
+        cols = line.split(",")
+        if len(cols) == 4:
+            row = out.setdefault(f"nvidia-{i}", {})
+            for k, v in zip(("used_mib", "total_mib", "util", "temp_c"), cols, strict=True):
+                if row.get(k) is None:
+                    row[k] = _reading(v)
+    if platform.system() == "Darwin":
+        total = _reading(_output(["sysctl", "-n", "hw.memsize"]), 1 << 20)
+        vm = _output(["vm_stat"])
+        page = re.search(r"page size of (\d+) bytes", vm)
+        free = re.search(r"Pages free:\s*(\d+)", vm)
+        if total and page and free:
+            host["total_mib"] = total
+            host["used_mib"] = total - int(page[1]) * int(free[1]) // (1 << 20)
+        stats = _output(["ioreg", "-r", "-c", "IOAccelerator", "-l"])
+        match = re.search(r'"Device Utilization %"\s*=\s*(\d+)', stats)
+        out["apple-0"] = {"util": int(match[1]) if match else None}
+    if cpu.previous is not None:
+        time.sleep(0.05)
+        busy = cpu.sample()
+        if busy is not None:
+            host["util"] = round(100 * busy / len(cpu.cpus), 1)
+    return out

@@ -29,6 +29,7 @@ or rewrite one.
 | [0020](0020-stage-graph-and-placement.md) | Stage graph from declared data dependencies; a DAG scheduler places stages on lanes | Proposed |
 | [0021](0021-presenter-appearances-layout-stage.md) | Presenter appearances: a `layout` stage solves face spans on whole sentences | Proposed |
 | [0022](0022-desktop-app-tauri-engine-from-one-commit.md) | The desktop app is a Tauri shell around the engine's own studio, with the engine of the same commit | Proposed |
+| [0023](0023-agent-programs-and-vendor-terms.md) | Signed-in agent programs are the user's own choice; a key or a local model is the documented route | Accepted |
 
 "Accepted" records what v0.1 already does. "Proposed" becomes "Accepted" when the maintainer approves
 [DESIGN.md](../DESIGN.md).

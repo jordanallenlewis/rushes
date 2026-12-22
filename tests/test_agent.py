@@ -478,7 +478,7 @@ def test_mcp_list_prints_the_tool_table(capsys):
     env = json.loads(capsys.readouterr().out)
     assert env["ok"] and env["command"] == "mcp"
     names = [t["name"] for t in env["data"]["tools"]]
-    assert names == sorted(TOOLS)
+    assert names == sorted([*TOOLS, "rushes_guide"])
     assert {"rushes_run", "rushes_run_stage", "rushes_contract", "rushes_qa_result", "rushes_review_pack"} <= set(names)
     assert not any("signoff" in n for n in names)
     assert all(t["inputSchema"]["type"] == "object" and t["description"] for t in env["data"]["tools"])
@@ -494,6 +494,14 @@ def test_mcp_schemas_match_cli_contract(capsys):
     assert main(["mcp", "--list", "--json"]) == 0
     for tool in json.loads(capsys.readouterr().out)["data"]["tools"]:
         name, schema = tool["name"], tool["inputSchema"]
+        if name == "rushes_guide":
+            assert schema == {
+                "type": "object",
+                "properties": {"task": {"type": "string", "enum": ["edit", "feedback", "export"]}, "skill": {"type": "string"}},
+                "required": ["task"],
+                "additionalProperties": False,
+            }
+            continue
         spec = TOOLS[name]
         cmd = commands[spec.command]
         cli = cmd["inputSchema"]
@@ -564,7 +572,11 @@ def test_mcp_server_over_stdio(tmp_path):
         async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
             await client.initialize()
             listed = await client.list_tools()
-            assert {t.name: t.input_schema for t in listed.tools} == {n: t.schema for n, t in TOOLS.items()}
+            from rushes.agent.tools import GUIDE_TOOL
+
+            assert {t.name: t.input_schema for t in listed.tools} == {n: t.schema for n, t in TOOLS.items()} | {
+                "rushes_guide": GUIDE_TOOL["inputSchema"]
+            }
             qa = await client.call_tool("rushes_qa_result", args)
             assert not qa.is_error and qa.structured_content["data"]["failed"] == ["true_peak"]
             preview = await client.call_tool("rushes_feedback_apply", args | {"dry_run": True})
@@ -984,6 +996,7 @@ def _normalise(p: Path, subs: dict[str, str]) -> bytes:
             # the stage's phase timings (pick/score/cutout/render seconds) are wall-clock observations, like utilization
             th = json.loads(t)
             th.pop("timings", None)
+            th["steps"] = sorted(th.get("steps", {}))  # which steps ran; their seconds are observations too
             t = json.dumps(th, sort_keys=True)
         if p.name == "utilization.json":
             # Host load and elapsed time are observations of the run, not rendered results. Keep the report shape,
@@ -1020,9 +1033,12 @@ def test_fake_agent_matches_headless_run(sample_run, tmp_path):
         shutil.copy2(sample_run.take / f, take / f)
     sets = [SAMPLE_ARGS[i + 1] for i, a in enumerate(SAMPLE_ARGS) if a == "--set"]
     args = {"take": str(take), "profile": "talking-head", "hardware": "cpu", "set": sets, "out": str(base / "out")}
-    res = FakeAgent([("rushes_run", args)]).run_session(cwd=base)
+    from .test_mcp_guides import edit_reads
+
+    res = FakeAgent([*edit_reads(), ("rushes_run", args)]).run_session(cwd=base)
     assert res.ok, res.error
-    env = next(e for e in res.events if e.kind == "tool_result").data["envelope"]
+    *guides, env = [e.data["envelope"] for e in res.events if e.kind == "tool_result"]
+    assert all(g["ok"] for g in guides) and "rushes" in guides[0]["data"]["skills"]
     assert env["ok"] and env["data"]["stages"] == sample_run.envelope["data"]["stages"]
 
     head = Path(sample_run.envelope["data"]["outdir"]).parent  # where the session's run was made (files name it)

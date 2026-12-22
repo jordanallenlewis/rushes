@@ -1,0 +1,1 @@
+The AI services screen can start Claude Code or Codex sign-in on the computer running Rushes and refresh the status when the program finishes. Missing programs link to their installation instructions.

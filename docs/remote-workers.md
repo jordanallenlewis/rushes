@@ -90,6 +90,11 @@ rushes run ./take
 `state.json` records the backend each stage used (`remote:cuda`) and any fallback (`{"from": "remote:cuda", "to":
 "cpu", "kind": "unavailable"}`).
 
+A worker whose model does not start (the runtime cannot create its GPU provider, seen on the first jobs after a
+restart) is asked again for the same piece after 5, 15 and 45 seconds. Only then does the run fall back; the worker's
+log, the run's messages and the fallback warning give the provider's own reason, and progress events name the device
+that computes from then on.
+
 At run start, before ingest, Rushes plans matte, depth and faster-whisper ASR completely. A configured worker gets a
 bounded cold-start window (`hardware.remote_cold_start_s`, 90 seconds by default) with exponential-backoff health
 retries. If it answers inside that window, its GPU lane is used. The worker health manifest advertises which
@@ -236,6 +241,10 @@ is in the key already). Changing it never re-runs a finished stage. A busy worke
 `RUSHES_WORKER_CHILD_IDLE_S` sets how long an idle isolated GPU child remains warm (default 180 seconds). `0` ends it
 after every job and disables reuse.
 
+The Hardware screen requests `GET /v1/health?live=1` for a fresh sample. The optional `meters` object maps
+each backend to `used_mib`, `total_mib`, `util` (percent) and `temp_c`. Missing readings stay blank. Ordinary
+health requests skip sampling, and live samples never enter the worker health cache.
+
 `GET /v1/health` includes `machine`, the GPU's name when `nvidia-smi` can read it; `rushes bench` uses it to label
 `remote:<backend>` rows (never a host name or address). It also includes `device_memory_gb`, the total memory of the
 GPU per backend it offers (`null` when unknown), which the client uses to resolve `"auto"` parameters (below).
@@ -288,7 +297,9 @@ GPU per backend it offers (`null` when unknown), which the client uses to resolv
   99.9th-percentile drift exceeds 4/255, any pixel drifts more than 64/255, or fp16 is not finite. If a later fp16
   batch has suspicious interior alpha, the worker frees fp16, checks only the worst frame with fp32 CUDA, and keeps
   fp32 only when that frame is clearly healthier. Otherwise it reloads fp16, remembers that dip shape, and makes at
-  most two such comparisons per session. Non-finite or all-black fp16 output still switches immediately.
+  most two such comparisons per session. Non-finite fp16 output switches immediately. An all-black frame can be right
+  (nobody is in it), so fp32 runs on that frame first and the worker switches only when fp32 finds something there (at
+  most two such checks per session). The run passes each of the worker's warnings on once.
   `matte.params.cuda_algo` selects exhaustive or heuristic cuDNN search.
   `matte.params.trt = true` opts into TensorRT and its models-cache engine cache; leave it off unless minutes of
   first-build latency are acceptable. Verify the worker stream contains `onnxruntime providers`, `effective precision`,

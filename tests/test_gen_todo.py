@@ -1,7 +1,11 @@
 """scripts/gen_todo.py: ordering, markers and summaries of the generated to-do list (no network)."""
 
 import importlib.util
+import io
+import urllib.error
 from pathlib import Path
+
+import pytest
 
 _spec = importlib.util.spec_from_file_location("gen_todo", Path(__file__).resolve().parent.parent / "scripts" / "gen_todo.py")
 gen_todo = importlib.util.module_from_spec(_spec)
@@ -52,3 +56,22 @@ def test_render_marks_in_progress_and_summarises():
 def test_summary_is_truncated():
     s = gen_todo.summary(item(1, "t", body="word " * 100))
     assert len(s) <= gen_todo.SUMMARY_MAX and s.endswith("…")
+
+
+def test_a_busy_github_is_asked_again_but_a_write_is_not_repeated(monkeypatch):
+    calls, waits = [], []
+
+    def answer(req, timeout):
+        calls.append(req.method)
+        if len(calls) < 3:
+            raise urllib.error.HTTPError(req.full_url, 503, "Service Unavailable", {}, None)
+        return io.BytesIO(b"[1]")
+
+    monkeypatch.setattr(gen_todo.urllib.request, "urlopen", answer)
+    monkeypatch.setattr(gen_todo.time, "sleep", waits.append)
+    assert gen_todo.api("/x", None) == [1]
+    assert (len(calls), waits) == (3, [2, 5])
+    calls.clear()
+    with pytest.raises(urllib.error.HTTPError):
+        gen_todo.api("/x", None, method="PATCH", body={})
+    assert calls == ["PATCH"]
