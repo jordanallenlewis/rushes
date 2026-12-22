@@ -279,3 +279,125 @@ def test_failed_critic_is_not_restarted_after_valid_direction(take, tmp_path):
     qa = run_cli(take, tmp_path, "run-it", "exit 4")
     assert len(qa["copilot"]["applied"]) == 3
     assert (tmp_path / "calls").read_text().splitlines() == ["review"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="shell stand-in")
+@pytest.mark.parametrize("level", ["advise", "run-it"])
+def test_studio_scoped_feedback(take, tmp_path, level):
+    from .test_serve_api import AUTH, make_client
+
+    folder, _, _ = take
+    pending = folder / "feedback.json"
+    pending.write_text(json.dumps({"schema": "rushes.feedback/1", "notes": [{"t": 0, "text": "hold"}]}))
+    before = pending.read_bytes()
+    report = run_cli(take, tmp_path, level)["copilot"]
+    client = make_client(tmp_path)
+    url = "/api/takes/take/feedback/apply?profile=talking-head"
+
+    def change(i, action):
+        decision = report["suggestions"][i]["decision"]
+        return client.post(url, headers=AUTH, json={"copilot": decision, "action": action})
+
+    if level == "advise":
+        for i in range(3):
+            assert change(i, "apply").json()["data"]["edits_changed"]
+
+    def active():
+        qa = client.get("/api/takes/take/qa?profile=talking-head", headers=AUTH).json()["data"]
+        return [item["active"] for item in qa["copilot"]["suggestions"]]
+
+    assert active() == [True, True, True]
+    assert change(2, "undo").json()["data"]["edits_changed"]
+    assert active() == [True, True, False]
+    edits = read_artifact(folder / "edits.json", "edits")
+    assert not edits.get("graphics") and edits["cut"] and len(edits["chapters"]) == 1
+    assert change(1, "undo").json()["data"]["edits_changed"]
+    assert change(0, "undo").json()["data"]["edits_changed"]
+    edits = read_artifact(folder / "edits.json", "edits")
+    assert not edits.get("cut") and not edits.get("chapters")
+    assert pending.read_bytes() == before
+    assert change(2, "undo").status_code == 400
+    assert client.post(url, headers=AUTH, json={"copilot": {}, "action": "apply"}).status_code == 400
+
+
+def test_studio_run_choices(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from rushes.serve.runs import Runs
+
+    from .test_serve_api import AUTH, make_client
+
+    monkeypatch.setenv("RUSHES_SETTINGS", str(tmp_path / "settings.toml"))
+    (tmp_path / "take").mkdir()
+    client = make_client(tmp_path)
+    monkeypatch.setattr(Runs, "start", lambda self, take, prof, out, argv, events: SimpleNamespace(view=lambda: argv))
+    for level in ("off", "advise", "run-it"):
+        body = {"store": "devices", "values": {"take": {"copilot": level, "render": "cpu"}}}
+        assert client.post("/api/studio/choices", headers=AUTH, json=body).json()["data"] == body["values"]
+        argv = client.post("/api/takes/take/run", headers=AUTH, json={"copilot": level}).json()["data"]
+        if level == "off":
+            assert "--copilot" not in argv
+        else:
+            assert argv[-2:] == ["--copilot", level]
+    for body in ({"copilot": "bad"}, {"copilot": "run-it", "only": ["cut"]}):
+        assert client.post("/api/takes/take/run", headers=AUTH, json=body).status_code == 400
+
+
+def test_studio_permission(monkeypatch):
+    from rushes.serve import ai
+
+    cfg = {"provider": "auto", "routing": "best", "services": [CLI]}
+    assert ai.copilot_available(cfg)
+    assert not ai.copilot_available({**cfg, "pins": ["copilot=off"]})
+    assert not ai.copilot_available({**cfg, "routing": "local"})
+    monkeypatch.setattr(llm, "detect_local", lambda *args, **kw: ("local", "model", "ready"))
+    assert ai.copilot_available({"provider": "auto"})
+    assert not ai.copilot_available({"provider": "none"})
+
+
+def test_undo_one_of_all_chapters_restores_chapter_display(take):
+    _, _, pack = take
+    decisions = [{"id": chapter["id"], "rev": chapter["rev"], "action": "reject"} for chapter in pack["chapters"]]
+    result = feedback.apply(pack, {"decisions": decisions}, {}, scoped=True)
+    edits = result["edits"]
+    assert edits["profile"]["plan.chapters"] is False
+    log = {"applied": result["applied"]}
+    for decision in decisions:
+        feedback._undo_scoped(edits, log, decision, set())
+        assert "plan.chapters" not in edits.get("profile", {})
+    assert "chapters" not in edits
+
+
+def test_studio_can_apply_separate_chapters(take):
+    from rushes import profiles
+
+    folder, run, pack = take
+    profile = profiles.load("talking-head")
+    ctx = pipeline.Ctx(folder, run, profile)
+    decisions = [{"id": c["id"], "rev": c["rev"], "action": "reject"} for c in pack["chapters"]]
+    report = {"suggestions": [{"decision": d, "reason": "Combine sections"} for d in decisions], "rounds": []}
+    write_artifact(ctx.o("qa.json"), "qa", {"pass": True, "failed": [], "gates": {}, "copilot": report})
+    for decision in decisions:
+        assert feedback.apply_to_run(ctx, profile, decisions=[decision], copilot_action="apply")["edits_changed"]
+    assert read_artifact(folder / "edits.json", "edits")["chapters"] == []
+
+
+def test_studio_undo_protects_later_caption_edit(take):
+    from rushes import profiles
+    from rushes.contract import RushesError
+
+    folder, run, pack = take
+    profile = profiles.load("talking-head")
+    ctx = pipeline.Ctx(folder, run, profile)
+    cue = pack["captions"][0]
+    decision = {"id": cue["id"], "rev": cue["rev"], "action": "change", "text": "Bread"}
+    report = {"suggestions": [], "rounds": [[], [{"decision": decision, "reason": "Capital letter"}]]}
+    write_artifact(ctx.o("qa.json"), "qa", {"pass": True, "failed": [], "gates": {}, "copilot": report})
+    assert feedback.apply_to_run(ctx, profile, decisions=[decision], copilot_action="apply")["edits_changed"]
+    path = folder / "edits.json"
+    edits = read_artifact(path, "edits")
+    edits["captions"][0]["text"] = "Fresh bread"
+    write_artifact(path, "edits", edits)
+    with pytest.raises(RushesError, match="no longer in place"):
+        feedback.apply_to_run(ctx, profile, decisions=[decision], copilot_action="undo")
+    assert read_artifact(path, "edits") == edits

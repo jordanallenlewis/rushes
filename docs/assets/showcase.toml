@@ -33,7 +33,7 @@ watch = ["ui/src"]
 spokes = { "site" = 1 }
 
 [example.features]
-what = "The list of features, including per-job service choices, draft review and the co-pilot"
-rev = 4
+what = "The list of features, including per-job service choices, draft review and Studio co-pilot controls"
+rev = 5
 watch = ["version"]
-spokes = { "README.md" = 4, "site" = 1 }
+spokes = { "README.md" = 5, "site" = 1 }

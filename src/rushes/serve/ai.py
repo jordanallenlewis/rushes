@@ -67,6 +67,18 @@ def _provider_row(p: APIProvider, cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def copilot_available(cfg: dict) -> bool:
+    """Check the run's routing without launching any signed-in programs."""
+    order = roles.order({**cfg, "routing": cfg.get("routing") or "local", "job": "copilot"})
+    if any(service != "local" for service in order):
+        return True
+    if "local" not in order:
+        return False
+    if cfg.get("provider") == "openai-compatible" and is_loopback(cfg.get("base_url", "")):
+        return True
+    return bool(llm.detect_local(cfg, announce=False)[0])
+
+
 def services(cfg: dict[str, Any], profile: str) -> dict[str, Any]:
     """Everything the screen lists, for the ``[llm]`` section ``cfg`` of ``profile``."""
     provider = cfg.get("provider", "auto")

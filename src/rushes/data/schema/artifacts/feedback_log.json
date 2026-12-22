@@ -77,6 +77,10 @@
               "additionalProperties": false
             }
           },
+          "previous": {
+            "type": "object",
+            "description": "Only for scoped feedback. Prior values at the affected anchors for individual undo."
+          },
           "at": {
             "type": "string"
           }

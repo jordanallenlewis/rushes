@@ -162,6 +162,7 @@ paths:
       tags: [serve]
       summary: "AI services for a profile's [llm], report only: {profile, provider, none, local: {url, model, why, sends, in_use}, providers: [{id, label, sends, key_env, key_set, installed, install, model, in_use}], agents: [rushes doctor agents rows + sends], agent_terms_issue}. key_set says whether the variable is set, never its value"
       parameters:
+        - {name: job, in: query, schema: {enum: [copilot]}, description: "Return only {copilot: boolean} for the permitted services and local model. No program is started."}
         - {name: profile, in: query, required: false, schema: {type: string, default: talking-head}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -220,7 +221,7 @@ paths:
               required: [store]
               properties:
                 store: {enum: [devices, profiles]}
-                values: {type: object, description: Stage devices by project or saved drafts by profile}
+                values: {type: object, description: Stage devices and optional copilot level by project or saved drafts by profile}
                 migrate: {type: boolean, description: Only fill missing names}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -774,7 +775,18 @@ paths:
       requestBody:
         content:
           application/json:
-            schema: {type: object, properties: {force: {type: boolean}, dry_run: {type: boolean}}}
+            schema:
+              oneOf:
+                - type: object
+                  properties: {force: {type: boolean}, dry_run: {type: boolean}, profile: {type: string}}
+                  additionalProperties: false
+                - type: object
+                  description: Apply or undo one decision from the current co-pilot report without applying the pending feedback file.
+                  required: [copilot, action]
+                  properties:
+                    copilot: {type: object, required: [id, rev, action]}
+                    action: {enum: [apply, undo]}
+                  additionalProperties: false
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -931,7 +943,7 @@ paths:
   /api/takes/{take}/qa:
     get:
       tags: [serve]
-      summary: out/qa.json (the qa stage's report); 404 with a fix before qa ran
+      summary: QA report with active flags for co-pilot decisions from the feedback log. Returns 404 before QA runs.
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -1211,6 +1223,7 @@ components:
       type: object
       properties:
         profile: {type: string, default: talking-head}
+        copilot: {enum: [off, advise, run-it], default: off, description: Only full runs can use Advise or Run it.}
         tier: {enum: [full, draft], default: full, description: "draft: rushes run --tier draft (R1; 501 when not in the build). A draft takes no from / to / only / no_signoff and streams no events"}
         height: {enum: [480, 720], description: "draft only: the proxy height (default 480)"}
         from: {type: string}

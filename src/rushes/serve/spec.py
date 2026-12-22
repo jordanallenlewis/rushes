@@ -115,6 +115,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "upload_resume": True,  # PUT with Content-Range (chunks) and GET of the same URL: how far it got (#44)
         "source_media": True,  # GET /media/{take}/source/{name} (Range) and .../poster.jpg: the take before any run
         "projects": True,  # POST /api/takes/{take}/name, /delete, /restore, /hide and GET /api/trash (#256, #257, #268)
+        "copilot": "--copilot" in run_flags and FEEDBACK_LIVE,
         "ai_services": True,  # GET /api/ai and POST /api/ai/test: the AI services screen
         "doctor": True,  # GET /api/doctor: rushes doctor for the first run, each failure with its fix (#44)
         "setup": True,  # GET/POST /api/setup, /api/hardware and POST /api/ai/choose: the first run and the settings page

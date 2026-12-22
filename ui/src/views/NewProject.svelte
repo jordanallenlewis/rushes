@@ -1,4 +1,7 @@
 <script lang="ts">
+  import CopilotChoice from '../components/CopilotChoice.svelte';
+  import type { CopilotLevel } from '../lib/types';
+  let copilot = $state<CopilotLevel>('off');
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { ApiError } from '../lib/api';
@@ -96,7 +99,7 @@
     } catch { profileError = true; }
   }
   $effect(() => { if (step === 'profile' && profiles === null && !profileError) void loadProfiles(); });
-  async function startRun() { if (!take) return; startingRun = true; try { await app.client.run(take, runRequestFor(profile, autonomy.level, app.caps.signoff)); app.go({ view: 'run', take, profile }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { startingRun = false; } }
+  async function startRun() { if (!take) return; startingRun = true; try { await app.client.run(take, runRequestFor(profile, autonomy.level, app.caps.signoff, copilot)); app.go({ view: 'run', take, profile }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { startingRun = false; } }
   const profileDescriptions: Record<string, string> = {
     'talking-head': 'One person to camera with clean cuts and captions.',
     'screen-tutorial': 'Screen recording, voice and optional camera.',
@@ -144,7 +147,7 @@
           <div class="nav"><button class="btn ghost" onclick={() => (step = 'footage')}><Icon name="back" />Footage</button><button class="btn primary" disabled={!profiles?.length} onclick={() => (step = 'start')}>Continue<Icon name="next" /></button></div>
         </section>
       {:else}
-        <section class="panel step" aria-labelledby="h-start"><h2 id="h-start" tabindex="-1">Ready to start</h2><dl class="summary"><div><dt>Project</dt><dd>{take}</dd></div><div><dt>Footage</dt><dd>{files.length} file{files.length === 1 ? '' : 's'}</dd></div><div><dt>Profile</dt><dd title={profile}>{profileName(profile)}</dd></div><div><dt>Review</dt><dd>{autonomyName}<small>{autonomyText}</small></dd></div></dl><p class="help">The run opens as soon as it starts, so you can watch its progress and decisions.</p><div class="nav"><button class="btn ghost" onclick={() => (step = 'profile')}><Icon name="back" />Choices</button><button class="btn primary" disabled={startingRun || !files.length} onclick={startRun}><Icon name="play" />Start run</button></div></section>
+        <section class="panel step" aria-labelledby="h-start"><h2 id="h-start" tabindex="-1">Ready to start</h2><dl class="summary"><div><dt>Project</dt><dd>{take}</dd></div><div><dt>Footage</dt><dd>{files.length} file{files.length === 1 ? '' : 's'}</dd></div><div><dt>Profile</dt><dd title={profile}>{profileName(profile)}</dd></div><div><dt>Review</dt><dd>{autonomyName}<small>{autonomyText}</small></dd></div></dl>{#if take && app.caps.copilot}<CopilotChoice {take} {profile} bind:level={copilot} />{/if}<p class="help">The run opens as soon as it starts, so you can watch its progress and decisions.</p><div class="nav"><button class="btn ghost" onclick={() => (step = 'profile')}><Icon name="back" />Choices</button><button class="btn primary" disabled={startingRun || !files.length} onclick={startRun}><Icon name="play" />Start run</button></div></section>
       {/if}
     </div>
   {/if}

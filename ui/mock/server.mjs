@@ -633,12 +633,14 @@ route('GET', '/api/takes', (req, res) => send(res, 200, env('serve takes', listT
 
 // Like serve: the AI services screen (GET /api/ai, POST /api/ai/test). One of each state, with stand-in agent programs
 // and a pretend local server; the test answers from here and sends nothing anywhere. `--no-ai-services`: an older serve.
+CAPS.copilot = CAPS.feedback;
 CAPS.ai_services = !argv.includes('--no-ai-services');
 const agent = (id, o) => ({ id, command: id, installed: true, version: '1.0.0', problem: null, login: 'unknown', adapter: false, sends: 'text and frames', ...o });
-let aiChoice = { service: 'local', model: null }; // what POST /api/ai/choose last wrote
+let aiChoice = { service: argv.includes('--no-service') ? 'none' : 'local', model: null }; // what POST /api/ai/choose last wrote
 let aiJobs = { mode: '', frames: false, services: [], pins: {} };
 const AI_JOBS = [
   ['plan', 'Content plan', false, true], ['retakes', 'Best takes'], ['package', 'Titles and description'], ['shorts', 'Shorts picks'],
+  ['copilot', 'Edit brief and direction', false, true], ['critic', 'Co-pilot draft critic', false, true],
   ['ideas', 'Cards and B-roll ideas'], ['concept', 'Thumbnail concepts', false, true], ['judge', 'Thumbnail judging', true, true], ['review', 'Draft review', true, true],
 ];
 function aiServices(profile) {
@@ -666,6 +668,10 @@ function aiServices(profile) {
 }
 route('GET', '/api/ai', (req, res, p, url) => {
   if (!CAPS.ai_services) return fail(res, 404, 'serve', 'usage', 'not found: /api/ai', 'update rushes');
+  if (url.searchParams.get('job') === 'copilot') {
+    const copilot = aiChoice.service !== 'none' && aiJobs.pins.copilot !== 'off';
+    return send(res, 200, env('serve ai', { copilot }));
+  }
   send(res, 200, env('serve ai', aiServices(url.searchParams.get('profile') || 'talking-head')));
 });
 route('POST', '/api/ai/test', async (req, res) => {
@@ -953,9 +959,26 @@ route('GET', '/api/takes/{take}/status', (req, res, p, url) => {
 });
 // The same reviewed keys as serve (rushes.setkeys.SAFE_SET_KEYS; tests/test_ui_mock_keys.py keeps them equal).
 const MOCK_SAFE_SET = new Set([...readJson(path.join(HERE, 'safe-set-keys.json')), ...(CAPS.cam_corner ? ['camoverlay.corner'] : [])]);
-// Run / rerun bodies take these keys and nothing else: an unknown key is a 400, never silently dropped (the
-// behaviour asked of serve, so an older serve cannot quietly ignore `signoff`).
-const RUN_KEYS = ['profile', 'from', 'to', 'only', 'set', 'force', 'no_signoff', 'tier', 'height'];
+// Use --no-service for a disabled choice or --copilot-failed to exercise a service failure after a permitted start.
+function copilotReport(level) {
+  if (!level || level === 'off') return;
+  const report = { level, suggestions: [], applied: [], rounds: [], calls: 1, seconds: 2 };
+  if (argv.includes('--copilot-failed')) return { ...report, stopped: 'TimeoutError' };
+  const decision = { id: 'cut:0123456789', rev: '12345678', action: 'reject' };
+  const reason = 'The next line repeats this introduction more clearly.';
+  const active = level === 'run-it';
+  return {
+    ...report, calls: 3, brief: { topic: 'An introduction to the sample take', audience: 'New viewers', hook: 'Start with the result.', pace: 'Keep the opening short.' },
+    suggestions: [{ decision, reason, active }],
+    applied: active ? [{ ...decision, reason }] : [],
+    rounds: [[{ time: 5.2, kind: 'sound', reason: 'Check the pause before the next sentence.' }]],
+  };
+}
+function lastCopilot(take, profile) {
+  return [...runs.values()].findLast(r => r.take === take && r.profile === profile && '_copilot' in r)?._copilot;
+}
+
+const RUN_KEYS = ['copilot', 'profile', 'from', 'to', 'only', 'set', 'force', 'no_signoff', 'tier', 'height'];
 async function startFrom(req, res, p, filterFn) {
   const b = await body(req);
   if (!b) return fail(res, 400, 'serve run', 'usage', 'bad JSON', 'send a JSON body');
@@ -966,6 +989,10 @@ async function startFrom(req, res, p, filterFn) {
   if (b.signoff && b.no_signoff) return fail(res, 400, 'serve run', 'usage', 'signoff and no_signoff together', 'send one of them');
   const profile = b.profile ?? 'talking-head';
   if (!takeOk(res, p.take, profile)) return;
+  const level = b.copilot ?? 'off';
+  if (!['off', 'advise', 'run-it'].includes(level) || (level !== 'off' && (b.tier === 'draft' || filterFn(b) || b.from || b.to))) {
+    return fail(res, 400, 'serve run', 'usage', 'Invalid co-pilot choice', 'Choose Off, Advise or Run it on a full run.');
+  }
   if (b.tier === 'draft' && !CAPS.draft) return fail(res, 501, 'serve run', 'usage', 'draft renders are not available yet (R1)', 'run the full tier');
   const busy = [...runs.values()].find((x) => x.take === p.take && x.profile === profile && ['running', 'paused'].includes(x.state));
   if (busy) return fail(res, 409, 'run', 'locked', 'another run holds the run folder', `wait for run ${busy.run_id} or cancel it`);
@@ -981,8 +1008,10 @@ async function startFrom(req, res, p, filterFn) {
     setTimeout(() => finish(d, 'done', true), 2000 / Math.max(1, SPEED / 4));
     return send(res, 202, env('serve run', view(d)));
   }
-  const r = startRun(p.take, profile, ['run', p.take, '--profile', profile], filterFn(b));
+  const flags = level === 'off' ? [] : ['--copilot', level];
+  const r = startRun(p.take, profile, ['run', p.take, '--profile', profile, ...flags], filterFn(b));
   if (!r) return fail(res, 400, 'serve run', 'usage', 'this fixture has no events to replay', 'build it with make-fixture.mjs');
+  r._copilot = copilotReport(level);
   send(res, 202, env('serve run', view(r)));
 }
 route('POST', '/api/takes/{take}/run', (req, res, p) => startFrom(req, res, p, (b) => b.only ?? null));
@@ -1099,14 +1128,24 @@ route('POST', '/api/takes/{take}/feedback', async (req, res, p, url) => {
 });
 // Like serve (`rushes feedback apply`): maps the saved feedback onto edits.json and answers what changed; it starts
 // no run (the studio re-runs the take when edits.json changed; the cache picks the stages).
-route('POST', '/api/takes/{take}/feedback/apply', (req, res, p, url) => {
+route('POST', '/api/takes/{take}/feedback/apply', async (req, res, p, url) => {
   if (!CAPS.feedback) return notYet(res, 'feedback apply');
   if (!takeOk(res, p.take, prof(url))) return;
-  const fb = feedback.get(fbKey(p));
-  if (!fb) return fail(res, 400, 'feedback apply', 'usage', `no feedback to apply: ${path.join(ROOT, p.take, 'feedback.json')} not found`, 'save feedback first');
   // like serve: edits.json is the take's, so a live run of ANY profile of the take refuses apply
   const busy = [...runs.values()].find((x) => x.take === p.take && ['running', 'paused'].includes(x.state));
   if (busy) return fail(res, 409, 'feedback apply', 'locked', `run ${busy.run_id} (${busy.take}, ${busy.profile}) is using the take's edits.json`, `wait for run ${busy.run_id} or cancel it`);
+  const request = await body(req);
+  if (request?.copilot) {
+    const report = lastCopilot(p.take, prof(url));
+    const item = report?.suggestions.find(s => s.decision.id === request.copilot.id && s.decision.rev === request.copilot.rev);
+    if (!item || !['apply', 'undo'].includes(request.action)) return fail(res, 400, 'feedback apply', 'usage', 'Unknown suggestion', 'Review the latest run.');
+    const active = request.action === 'apply';
+    const changed = active !== item.active;
+    item.active = active;
+    return send(res, 200, env('feedback apply', { edits_changed: changed, applied: active ? [item.decision] : [], conflicts: [], warnings: [] }));
+  }
+  const fb = feedback.get(fbKey(p));
+  if (!fb) return fail(res, 400, 'feedback apply', 'usage', `no feedback to apply: ${path.join(ROOT, p.take, 'feedback.json')} not found`, 'save feedback first');
   const changes = [];
   const applied = [];
   // like serve: an overlay's profile section is its pack entry's owner, not a part of its id
@@ -1185,7 +1224,8 @@ route('POST', '/api/takes/{take}/signoff/{group}', async (req, res, p) => {
 route('GET', '/api/takes/{take}/qa', (req, res, p, url) => {
   if (!takeOk(res, p.take, prof(url))) return;
   const f = path.join(runDir(p.take, prof(url)), 'out', 'qa.json');
-  return exists(f) ? send(res, 200, env('serve qa', readJson(f))) : fail(res, 404, 'serve qa', 'usage', 'no out/qa.json yet', `rushes run ${p.take}`);
+  const copilot = lastCopilot(p.take, prof(url));
+  return exists(f) || copilot ? send(res, 200, env('serve qa', { ...(exists(f) ? readJson(f) : {}), copilot })) : fail(res, 404, 'serve qa', 'usage', 'no out/qa.json yet', `rushes run ${p.take}`);
 });
 route('GET', '/api/takes/{take}/data/{name}', (req, res, p, url) => {
   if (!takeOk(res, p.take, prof(url))) return;

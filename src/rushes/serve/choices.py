@@ -16,7 +16,10 @@ def _valid(store: str, value: object) -> bool:
     if not isinstance(value, dict):
         return False
     if store == "devices":
-        return all(stage in WHERE_STAGES and device in WHERE for stage, device in value.items())
+        return all(
+            device in ("off", "advise", "run-it") if stage == "copilot" else stage in WHERE_STAGES and device in WHERE
+            for stage, device in value.items()
+        )
     return all(isinstance(value.get(key), dict) for key in ("answers", "set"))
 
 

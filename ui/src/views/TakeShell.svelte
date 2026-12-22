@@ -1,4 +1,7 @@
 <script lang="ts">
+  import CopilotChoice from '../components/CopilotChoice.svelte';
+  import type { CopilotLevel } from '../lib/types';
+  let copilot = $state<CopilotLevel>('off');
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { deviceSet } from '../lib/stageDevices.svelte';
@@ -113,14 +116,14 @@
     try {
       startedMode = autonomy.level;
       const set = [...(app.caps.stage_devices ? deviceSet(take) : []), ...(opts?.set ?? [])];  // the devices chosen per step (#93)
-      await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(set.length ? { set } : {}) });
+      await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff, opts?.from ? 'off' : copilot), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(set.length ? { set } : {}) });
       await s.refreshRun(); void runs.refresh(); void shell.refresh(); app.go({ view: 'run' });
     } catch (error) { app.error(error, 'Could not start the run'); }
     finally { busy = false; }
   }
   async function startFromHeader() {
     if (hasRun) {
-      confirmState = { title: 'Run from the start?', message: `Run ${take} again? A new full run may replace outputs for ${profile}.`, confirmLabel: 'Run again', cancelLabel: 'Cancel', action: () => void startRun() };
+      confirmState = { title: 'Run from the start?', message: `Run ${take} again? A new full run may replace outputs for ${profile}.${copilot === 'off' ? '' : copilot === 'advise' ? ' The co-pilot will suggest changes.' : ' The co-pilot will apply changes automatically.'}`, confirmLabel: 'Run again', cancelLabel: 'Cancel', action: () => void startRun() };
       return;
     }
     await startRun();
@@ -234,11 +237,15 @@
 
 <div class="body" class:agent={inspectorOpen}>
   <div class="view" class:flush={onReview || onOutputs}>
+    {#if app.caps.copilot && !s.loadError && !readOnly && !live}
+      <div hidden={onReview || onOutputs}><CopilotChoice {take} {profile} bind:level={copilot} /></div>
+    {/if}
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.status === 404 ? `No take called ${take}` : `No profile called ${profile}`}><p>{s.loadError.message}</p>{#if s.loadError.fix}<p class="fix">{s.loadError.fix}</p>{/if}<button class="btn" onclick={() => app.go({ view: 'takes', take: null })}>Back to all takes</button></EmptyState></div>
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} />
-    {:else}<RunView {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
+    {:else}
+      <RunView {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
   </div>
   <div class="side" class:open={inspectorOpen}>
     <Inspector label="Run assistant" fallback={onReview || onOutputs ? 'item' : 'agent'} item={onReview || onOutputs ? shell.slots.item : undefined}>
