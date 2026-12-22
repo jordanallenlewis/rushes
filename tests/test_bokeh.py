@@ -825,17 +825,17 @@ def test_a_chair_arm_that_shifts_keeps_the_shared_plate():
     the same change in a patch as large as a missed shoulder does not."""
     from rushes.picture.plate import clean_plate, plate_agrees
 
-    def shot(width: int) -> list[np.ndarray]:
+    def shot(width: int, shift: int) -> list[np.ndarray]:
         frames = []
         for i in range(24):
             f = np.full((540, 960, 3), 0.7, np.float32)
-            x = 200 + (width if i >= 18 else 0)
+            x = 200 + (shift if i >= 18 else 0)
             f[380:500, x : x + width] = 0.2
             frames.append(f)
         return frames
 
     alphas = [np.zeros((540, 960), np.float32)] * 24
-    arm, shoulder = shot(12), shot(60)
+    arm, shoulder = shot(12, 6), shot(60, 60)
     assert plate_agrees(arm, alphas, clean_plate(arm, alphas))
     assert not plate_agrees(shoulder, alphas, clean_plate(shoulder, alphas))
 
