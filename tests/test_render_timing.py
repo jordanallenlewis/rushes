@@ -93,9 +93,11 @@ def _render(
     values: dict | None = None,
     sound_s: float | None = None,
     pieces: list[dict] | None = None,
+    mezz: bool = False,
 ) -> tuple[dict, dict, Path]:
     """Render the numbered take cut into ``pieces``. ``sound_s``: the take's sound runs on this long past its 6 s picture,
-    and the real ingest stage probes it (otherwise ingest.json is written by hand)."""
+    and the real ingest stage probes it (otherwise ingest.json is written by hand). ``mezz``: every piece comes from a
+    re-encoded mezzanine file instead of the take."""
     import soundfile as sf
 
     from rushes import overlays
@@ -149,6 +151,21 @@ def _render(
     for c in (*CLICKS, *((runtime - 0.2,) if sound_s else ())):  # and the last word's sound, past the picture
         mix[round(c * sr) : round(c * sr) + 48] = 0.9
     sf.write(ctx.w("mix.wav"), mix, sr, subtype="FLOAT")
+    if mezz:  # a pixel stage re-encoded every piece (skin as the writer): the render reads work/mezz, not the take
+        from rushes import mezzanine
+        from rushes.media import cfr_filter
+        from rushes.timeline import from_dicts
+
+        prof.values["skin.enabled"] = True
+        ctx.stage = "skin"
+        entries = {}
+        for k, p in enumerate(from_dicts(pieces, fps)):
+            a = round(p.src0 * fps)
+            part = tmp_path / f"piece{k}.mkv"
+            vf = f"{cfr_filter(fps)},trim=start_frame={a}:end_frame={a + p.frames},setpts=PTS-STARTPTS"
+            _ff("-i", take / "take.mp4", "-vf", vf, "-an", "-c:v", "ffv1", part)
+            entries[mezzanine.piece_name(k)] = mezzanine.write_piece(ctx, k, part, p.frames, fps, {"piece": k})
+        mezzanine.write_manifest(ctx, fps, entries)
     if windows:  # a small graphic in a corner (away from the bars) takes the window path
         still = tmp_path / "g.png"
         _ff("-f", "lavfi", "-i", "color=c=red:s=16x16", "-frames:v", "1", still)
@@ -251,3 +268,25 @@ def test_last_picture_held_while_the_sound_runs_past_the_video(tmp_path, windows
     end = edl["runtime"] - 0.2
     (got,) = _clicks_at(mp4, tmp_path, [end])
     assert abs(got - end) * fps <= 0.5  # the sound past the picture is in the master, where the EDL puts it
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("windows", [False, True], ids=["mezzanine", "mezzanine+overlay"])
+def test_re_encoded_pieces_never_hold_a_frame_under_speech(tmp_path, monkeypatch, windows):
+    """#690: the picture froze for 1.5 s while the voice ran on. Every piece here comes from a re-encoded file (the
+    mezzanine a pixel stage writes, as bokeh or skin after a repair); the master has exactly the edit's frames, each
+    shows the source frame the EDL places there, and within a piece every frame differs from the one before it (no
+    frame is duplicated while the sound runs on)."""
+    from rushes.timeline import from_dicts, output_fps
+
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "cache"))
+    edl, master, mp4 = _render(tmp_path, windows=windows, mezz=True)
+    assert master["path"] == "windows" and master["mezzanine_writer"] == "skin"
+    fps = output_fps(edl)
+    placed = from_dicts(edl["pieces"], fps)
+    numbers = _frame_numbers(mp4)
+    assert master["frames"] == len(numbers) == sum(p.frames for p in placed)
+    for p in placed:
+        shown = numbers[p.f0 : p.f1]
+        assert shown == list(range(round(p.src0 * fps), round(p.src0 * fps) + p.frames)), f"piece at {p.f0}"
+        assert all(b != a for a, b in zip(shown, shown[1:]))  # the picture moves on every frame
