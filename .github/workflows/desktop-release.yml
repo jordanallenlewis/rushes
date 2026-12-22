@@ -1,5 +1,5 @@
 name: Desktop release
-# The desktop app (desktop/) for macOS, Windows and Linux, signed, with the update manifest (docs/desktop.md).
+# The desktop app (desktop/) for macOS, Windows and Linux, with the update manifest (docs/desktop.md).
 #
 # release.yml starts this for its tag once the GitHub Release exists. It runs by itself, so a problem here never holds
 # back PyPI, and it can be run again alone: `gh workflow run desktop-release.yml --ref vX.Y.Z`. The engine inside the
@@ -8,8 +8,8 @@ name: Desktop release
 # On a branch the same jobs build everything from that commit and publish nothing.
 #
 # Signing uses the secrets of the GitHub environment `desktop-signing`, which only v* tags can use. They are named here
-# and nowhere else. Without them every step that signs is skipped and the installers stay with the run: an unsigned
-# installer is never put on a release. With only some of them the run fails (scripts/desktop_signing.py).
+# and nowhere else. Apple's and Microsoft's are optional: without them those steps are skipped. Without the update key
+# the installers stay with the run. With only some of a group the run fails (scripts/desktop_signing.py).
 on:
   workflow_dispatch:
     inputs:
@@ -32,7 +32,6 @@ jobs:
       apple: ${{ steps.signing.outputs.apple }}
       windows: ${{ steps.signing.outputs.windows }}
       updates: ${{ steps.signing.outputs.updates }}
-      all: ${{ steps.signing.outputs.all }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false, fetch-depth: 0}
@@ -214,8 +213,8 @@ jobs:
 
   publish:
     name: Put it on the release
-    # All of it or nothing: no unsigned installer, and no release that only some computers can update to.
-    if: github.ref_type == 'tag' && needs.plan.outputs.all == 'true'
+    # All three systems or nothing, and never without the update key: that app could not be updated.
+    if: github.ref_type == 'tag' && needs.plan.outputs.updates == 'true'
     needs: [plan, app]
     runs-on: ubuntu-latest
     permissions: {contents: write, id-token: write, attestations: write}  # the release's files; build provenance

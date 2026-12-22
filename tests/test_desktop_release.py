@@ -1,4 +1,4 @@
-"""The desktop workflows: what is signed, where the secrets are, and that nothing unsigned is published (docs/desktop.md)."""
+"""The desktop workflows: what is signed, where the secrets are, and what is published (docs/desktop.md)."""
 
 import re
 import sys
@@ -21,7 +21,7 @@ EVERYTHING = {f"HAS_{n}": "true" for names in signing.GROUPS.values() for n in n
 def test_without_secrets_everything_is_skipped_and_nothing_is_wrong():
     absent = dict.fromkeys(EVERYTHING, "false")
     for env in ({}, absent):
-        assert signing.plan(env, "") == ({"apple": False, "windows": False, "updates": False, "all": False}, [])
+        assert signing.plan(env, "") == ({"apple": False, "windows": False, "updates": False}, [])
 
 
 def test_with_every_secret_everything_is_signed():
@@ -33,14 +33,19 @@ def test_with_every_secret_everything_is_signed():
 def test_half_a_setup_is_an_error(group):
     name = signing.GROUPS[group][-1]
     signs, problems = signing.plan({**EVERYTHING, f"HAS_{name}": "false"}, "a public key")
-    assert not signs["all"] and not signs[group]
+    assert not signs[group]
     assert any(name in p for p in problems)
 
 
 def test_the_two_halves_of_the_update_key_belong_together():
     assert any("pubkey" in p for p in signing.plan(EVERYTHING, "")[1])
-    no_private = {k: v for k, v in EVERYTHING.items() if "TAURI" not in k}
-    assert any("private key is not set" in p for p in signing.plan(no_private, "a public key")[1])
+    # a fork or a branch has the public key of this repository and no private one: it builds and does not publish
+    assert signing.plan({}, "a public key") == ({"apple": False, "windows": False, "updates": False}, [])
+
+
+def test_the_update_key_alone_is_a_complete_setup():
+    only = {k: v for k, v in EVERYTHING.items() if "TAURI" in k}
+    assert signing.plan(only, "a public key") == ({"apple": False, "windows": False, "updates": True}, [])
 
 
 def test_the_workflow_and_the_docs_name_the_same_secrets():
@@ -56,8 +61,8 @@ def test_no_other_desktop_workflow_has_a_secret():
         assert "secrets." not in (WORKFLOWS / name).read_text(encoding="utf-8")
 
 
-def test_only_a_fully_signed_tag_is_published():
-    assert JOBS["publish"]["if"] == "github.ref_type == 'tag' && needs.plan.outputs.all == 'true'"
+def test_only_a_tag_with_the_update_key_is_published():
+    assert JOBS["publish"]["if"] == "github.ref_type == 'tag' && needs.plan.outputs.updates == 'true'"
     assert [j for j, job in JOBS.items() if job["permissions"].get("contents") == "write"] == ["publish"]
     # the secrets are in an environment that only tags use
     for job in ("plan", "app"):
