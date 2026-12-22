@@ -76,3 +76,24 @@ it('the first run has its own address', () => {
   expect(parseHash('#/setup')).toMatchObject({ view: 'setup', take: null });
   expect(hashFor({ view: 'setup' })).toBe('#/setup');
 });
+
+it('shows sizes and licences before starting one install and reports the job failure', async () => {
+  const { cleanup, render, screen, fireEvent } = await import('@testing-library/svelte');
+  const { vi } = await import('vitest');
+  const { app } = await import('../../src/lib/app.svelte');
+  const { default: Setup } = await import('../../src/views/Setup.svelte');
+  try {
+    vi.spyOn(app.client, 'hardware').mockResolvedValue(hardware());
+    vi.spyOn(app.client, 'setupTools').mockResolvedValue({ items: [{ id: 'deepfilternet', name: 'DeepFilterNet', size: '36 MB', licence: 'MIT' }], guides: ['WanGP guide'] });
+    const job = { run_id: 'install', take: 'setup', profile: 'tools' };
+    const start = vi.spyOn(app.client, 'installBest').mockResolvedValue({ ...job, state: 'running' });
+    vi.spyOn(app.client, 'runInfo').mockResolvedValue({ ...job, state: 'failed', stderr_tail: 'DeepFilterNet failed' });
+    render(Setup);
+    expect(await screen.findByText(/DeepFilterNet.*36 MB.*MIT/)).toBeVisible();
+    expect(screen.getByText('WanGP guide')).toBeVisible();
+    expect(start).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole('button', {name: 'Install first-choice tools'}));
+    expect(await screen.findByText('DeepFilterNet failed')).toBeVisible();
+    expect(start).toHaveBeenCalledTimes(1);
+  } finally { cleanup(); vi.restoreAllMocks(); }
+});

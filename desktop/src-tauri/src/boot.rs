@@ -5,10 +5,8 @@
 //! one path through, however often it is interrupted.
 
 use rushes_desktop_core::compat::{python_version, Old};
-use rushes_desktop_core::engine::{
-    version_of, Engine, Invocation, Launcher, StartError, START_TIMEOUT,
-};
-use rushes_desktop_core::environment::{ffmpeg_help, find_program, Os};
+use rushes_desktop_core::engine::{version_of, Engine, Launcher, StartError, START_TIMEOUT};
+use rushes_desktop_core::environment::find_program;
 use rushes_desktop_core::http;
 use rushes_desktop_core::managed::Bundle;
 use rushes_desktop_core::runs::{self, Watcher};
@@ -33,8 +31,6 @@ use crate::{update, window};
 pub struct Screen {
     title: String,
     detail: String,
-    /// A command for a terminal.
-    command: Option<String>,
     log: Vec<String>,
     busy: bool,
     buttons: Vec<Button>,
@@ -148,12 +144,6 @@ pub fn boot_action(app: AppHandle, shared: State<'_, Shared>, id: String, ticked
             crate::menu::show_auto_update(&app);
             launch(&app);
         }
-        "ffmpeg-install" => {
-            thread::spawn(move || {
-                install_ffmpeg(&app);
-                launch(&app);
-            });
-        }
         "ffmpeg-skip" => {
             shared.change(|s| s.without_ffmpeg = true);
             launch(&app);
@@ -227,7 +217,7 @@ fn start(app: &AppHandle, shared: &Shared) {
     let choice = choose(shared, &state.engine);
     if !state.welcomed {
         let installs = if choice.is_none() {
-            "Rushes edits on this computer: your footage is not uploaded.\n\nNow it downloads its engine and the AI tools it uses (about 2 GB on disk), once. That takes a few minutes."
+            "Rushes edits on this computer: your footage is not uploaded.\n\nNow it downloads its engine and the tools it uses (about 2 GB on disk), once. That takes a few minutes."
         } else {
             "Rushes edits on this computer: your footage is not uploaded."
         };
@@ -241,16 +231,19 @@ fn start(app: &AppHandle, shared: &Shared) {
 
     let path = shared.path();
     if !state.without_ffmpeg && find_program("ffmpeg", &path).is_none() {
-        let help = ffmpeg_help(Os::current(), &path);
-        let mut screen = Screen::new(
-            "Rushes needs FFmpeg",
-            "FFmpeg is the free program that reads and writes the video files. It is not on this computer yet.",
-        )
-        .button_if(help.run.is_some(), "ffmpeg-install", "Install FFmpeg")
-        .button("retry", "I installed it")
-        .button("ffmpeg-skip", "Continue without it");
-        screen.command = Some(help.command);
-        return show(shared, screen);
+        if let Err(why) = get_ffmpeg(shared) {
+            return fail(
+                shared,
+                Screen::new(
+                    "FFmpeg could not be downloaded",
+                    format!(
+                        "Rushes reads and writes the video files with this free program.\n\n{why}"
+                    ),
+                )
+                .button("retry", "Try again")
+                .button("ffmpeg-skip", "Continue without it"),
+            );
+        }
     }
 
     let root = match library(shared) {
@@ -532,21 +525,18 @@ fn run_shown(shared: &Shared, command: &mut std::process::Command) -> Result<(),
     }
 }
 
-/// The button "Install FFmpeg": winget or Homebrew, never anything that asks for a password.
-fn install_ffmpeg(app: &AppHandle) {
-    let shared = app.state::<Shared>();
-    let path = shared.path();
-    let Some((program, args)) = ffmpeg_help(Os::current(), &path).run else {
-        return;
+/// Download FFmpeg on a computer that has none. The error is what the download said.
+fn get_ffmpeg(shared: &Shared) -> Result<(), String> {
+    let title = "Setting up Rushes";
+    show(shared, Screen::busy(title, ""));
+    let Some(bundle) = &shared.bundle else {
+        return Err("This build brings no download. Install FFmpeg and try again.".into());
     };
-    show(
-        &shared,
-        Screen::busy("Installing FFmpeg", "This can take a few minutes."),
-    );
-    let invocation = shared.outside(Invocation::new(program).args(args));
-    if let Err(e) = run_shown(&shared, &mut invocation.command()) {
-        shared.log(&format!("FFmpeg was not installed: {e}")); // the next screen still says it is missing
-    }
+    let step = shared
+        .engines
+        .ffmpeg_step(bundle, &shared.resources, &shared.uv);
+    show(shared, Screen::busy(title, step.says));
+    run_shown(shared, &mut shared.outside(step.invocation).command())
 }
 
 // ------------------------------------------------------------------------------------------------ while it runs

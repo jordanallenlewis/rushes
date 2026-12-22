@@ -173,7 +173,8 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
         return values
     if ctx.p("thumbnails.provider_plate", True):
         provider, _ = image_ready(ctx, local_only=True, prompted=True)
-        return {**values, "scene_provider": provider}
+        ready = ctx._shared.get("tool_ready", {}).get("a local scene model")
+        return {**values, "scene_provider": provider, "scene_ready": ready}
     return values
 
 
@@ -1289,10 +1290,11 @@ def _elapsed(intervals: list[tuple[float, float]]) -> float:
 
 @stage(
     "thumbnails",
-    version=15,
+    version=16,
     mem_gb=4.0,
     reads=[
         "thumbnails",
+        "qa.warn_only",
         "scan.secrets",
         "scan.pii",
         "scan.words",
@@ -1931,3 +1933,21 @@ def thumbnails(ctx: Ctx) -> None:
             "judge": verdict,
         },
     )
+
+    _check_scene(ctx)
+
+
+def _check_scene(ctx: Ctx) -> None:
+    """Thumbnails run concurrently with master QA. Check their own finished artifact here."""
+    from .. import toolreport  # noqa: PLC0415
+
+    ready = ctx._shared.get("tool_ready")
+    if not ready or not ready["a local scene model"][0]:
+        return
+    row = toolreport.thumbnail_row(ctx.outdir, ctx.p, ready)
+    if row["status"] == "fallback":
+        message = f"first_choice: {row['best']}: {toolreport.line(row)}"
+        fix = "check the scene generator and re-run thumbnails"
+        ctx.events.notice("warning", message, fix=fix)
+        if "first_choice" not in (ctx.p("qa.warn_only") or []):
+            raise StageFailed(message, kind="gate_failed", fix=fix)

@@ -451,3 +451,37 @@ def test_concurrent_settings_writes_do_not_lose_each_other():
     finally:
         settings.read = orig
     assert orig() == {"hardware.accel": "cuda", "llm.provider": "none"}
+
+
+def test_install_best_is_a_fixed_studio_job(client, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    import anyio
+    import httpx
+
+    from rushes.serve.runs import Runs
+
+    seen = []
+
+    def start(self, take, profile, outdir, argv, events):
+        seen.append((argv, events))
+        return SimpleNamespace(view=lambda: {"run_id": "install"})
+
+    monkeypatch.setattr(Runs, "start", start)
+
+    async def inline(fn, *args):
+        return fn(*args)
+
+    monkeypatch.setattr(anyio.to_thread, "run_sync", inline)
+
+    async def check():
+        transport = httpx.ASGITransport(app=client.app)
+        async with httpx.AsyncClient(transport=transport, base_url=str(client.base_url), headers=dict(client.headers)) as api:
+            assert (await api.get("/api/setup/tools")).json()["data"]["guides"]
+            assert (await api.head("/api/setup/tools")).status_code == 200 and not seen
+            assert (await api.post("/api/setup/tools", json={"tool": "other"})).status_code == 400
+            assert (await api.post("/api/setup/tools", json={})).status_code == 202
+
+    asyncio.run(check())
+    assert seen == [(["tools", "install", "best", "--yes"], False)]

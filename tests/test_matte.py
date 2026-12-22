@@ -196,7 +196,7 @@ def test_remote_piece_pipeline_overlaps_post_and_respects_its_byte_budget(ctx_fa
     class Bound:
         backend = "remote:cuda"
         engine = SimpleNamespace(client=Client())
-        manifest = SimpleNamespace(id="matte/pipeline-fake", overlap_s=0.0)
+        manifest = SimpleNamespace(id="matte/pipeline-fake", version="1", overlap_s=0.0)
 
         def run(self, req, run_ctx):
             nonlocal live, peak

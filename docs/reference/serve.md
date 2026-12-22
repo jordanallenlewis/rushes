@@ -75,6 +75,7 @@ and `contract`. The HTTP status follows the error kind:
 | `POST /api/ai/test {service, profile?}` | one short text request to `local` (up to three minutes), an API provider, `cli:claude-code` or `cli:codex`; nothing is sent when it is not set up; one at a time (429) |
 | `POST /api/ai/choose {service, model?}` | use `none`, `local`, an API provider, `cli:claude-code` or `cli:codex` on this computer from now on (`llm.*` in `settings.toml`); never a key |
 | `GET /api/setup`, `POST /api/setup {}` | whether the first run is done; finish or skip it |
+| `GET /api/setup/tools`, `POST /api/setup/tools {}` | list missing tools with download sizes and licences, or start the confirmed installation. Poll `GET /api/runs/{run_id}` for its result |
 | `POST /api/setup/check {}` | a short test that says what ran where, with measured times only; one at a time (429) |
 | `GET /api/hardware` | this computer's GPUs and CPU, the worker set up by address, who has the GPU reserved and other programs using a lot of its memory |
 | `GET /api/hardware/live` | one sample per request, with memory in MiB, load in percent and temperature in °C. Unavailable readings are null. The last ten completed stages per device come from run schedules. |

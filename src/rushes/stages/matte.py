@@ -1423,6 +1423,7 @@ def matte(ctx: Ctx) -> None:
         "rush": rush_path.name,
         "role": role,
         "engine": bound.manifest.id,
+        "version": bound.manifest.version,
         "reason": None,
         "face_track": face_track,
         "scope_version": 1,

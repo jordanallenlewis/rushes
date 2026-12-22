@@ -35,19 +35,36 @@ def _graphics(out, *engines):
 
 
 def test_the_first_choice_did_the_job(tmp_path):
-    _graphics(tmp_path, "graphics/cinetic", "graphics/hyperframes")
+    _put(
+        tmp_path,
+        "work/graphics.json",
+        {
+            "cues": [
+                {"engine": "graphics/cinetic"},
+                {"engine": "graphics/hyperframes", "cinetic_status": "unsupported", "engine_reason": "subscribe"},
+            ]
+        },
+    )
     _put(tmp_path, "work/sfx.json", {"events": [{"id": "a", "generated": {"provider": "earshot"}}]})
     _put(tmp_path, "work/audio.json", {"stages": {"denoise": "denoise: DeepFilterNet, at most 9 dB"}})
     _put(tmp_path, "work/matte.json", {"engine": "matte/birefnet"})
     _put(tmp_path, "work/bokeh.json", {"pieces": {"0": {"frames": 3}}})
     _put(tmp_path, "work/ingest.json", {"broll": {"sea": {"generated": {"asset": "x"}}}})
-    _put(tmp_path, "out/thumbnails.json", {"items": [{}], "staged": {"used": True, "reason": ""}})
+    _put(
+        tmp_path,
+        "out/thumbnails.json",
+        {
+            "items": [{"staged": {"scenes": {"scene": {"provider": "local:flux2-klein", "model": "Klein"}}}}],
+            "staged": {"used": True, "reason": ""},
+        },
+    )
     rows = _rows(
         tmp_path, ALL, graphics__enabled=True, sound__sfx="subtle", bokeh__enabled=True, matte__enabled=True,
         broll__inserts={"sea": {"generate": "waves"}},
     )  # fmt: skip
     assert {r["status"] for r in rows.values()} == {"best"}
     assert rows["motion graphics"]["used"] == "Cinetic and HyperFrames"
+    assert rows["thumbnails"]["used"] == "local:flux2-klein"
     assert toolreport.attention(list(rows.values())) == []
 
 
@@ -129,3 +146,300 @@ def test_the_machine_reads_the_generate_section_of_a_flat_profile(monkeypatch):
     toolreport.machine(prof.get, section=prof.section)
     assert seen == [{"enabled": True, "prefer": "local"}]
     toolreport.collect(Path("."), prof.get, dict.fromkeys(NAMES, (True, "")), section=prof.section)  # accepted here too
+
+
+@pytest.mark.parametrize(
+    "tool,job,settings,artifact,doc",
+    [
+        ("Cinetic", "motion graphics", {"graphics.enabled": True}, "graphics", {"cues": [{"engine": "graphics/hyperframes"}]}),
+        ("earshot", "sound effects", {"sound.sfx": "subtle"}, "sfx", {"events": [{"id": "a"}]}),
+        ("DeepFilterNet", "voice clean-up", {}, "audio", {"steps": ["denoise: ffmpeg afftdn"]}),
+        (
+            "BiRefNet cut-out",
+            "background blur",
+            {"bokeh.enabled": True, "matte.enabled": True},
+            "bokeh",
+            {"pieces": {"0": {"skipped": "no matte for this piece: engine failed"}}},
+        ),
+        ("a video generator", "generated B-roll", {"broll.inserts": {"sea": {"generate": "waves"}}}, "broll", {"spans": []}),
+    ],
+)
+@pytest.mark.parametrize("ready", [True, False])
+def test_first_choice_gate(ctx_factory, tool, job, settings, artifact, doc, ready):
+    from rushes.stages import qa
+
+    ctx = ctx_factory(**settings)
+    ctx._shared["tool_ready"] = ALL if ready else NONE
+    _put(ctx.outdir, f"work/{artifact}.json", doc)
+    r = qa.QARun(ctx=ctx, Q={}, master=ctx.o("master.mp4"), probe={})
+    assert qa.tools_family in qa.GATE_FAMILIES
+    qa.tools_family(r)
+    assert r.gates["first_choice"] is (not ready)
+    assert any(tool in msg and job in msg for msg in r.notices)
+    assert next(row for row in r.info["tools"] if row["job"] == job)["fix"]
+
+
+def test_chosen_alternatives_and_off_are_quiet(ctx_factory):
+    from rushes.stages import qa
+
+    ctx = ctx_factory(
+        **{
+            "audio.denoise": "afftdn",
+            "graphics.enabled": True,
+            "graphics.engine": "graphics/hyperframes",
+            "sound.sfx": "subtle",
+            "sound.sfx_source": "pack",
+            "bokeh.enabled": True,
+            "matte.enabled": False,
+        }
+    )
+    ctx._shared["tool_ready"] = ALL
+    _graphics(ctx.outdir, "graphics/hyperframes")
+    _put(ctx.outdir, "work/audio.json", {"steps": ["denoise: ffmpeg afftdn"]})
+    _put(ctx.outdir, "work/sfx.json", {"events": [{"id": "a"}]})
+    r = qa.QARun(ctx=ctx, Q={}, master=ctx.o("master.mp4"), probe={})
+    qa.tools_family(r)
+    assert r.gates["first_choice"] and not r.notices
+    assert not toolreport.preflight(ctx.p, NONE, ["audio", "graphics", "sfx", "bokeh"])
+
+
+def test_master_must_carry_the_result(tmp_path):
+    _put(tmp_path, "out/master.json", {"overlay_ids": [], "mix": "work/mix.wav"})
+    _put(tmp_path, "work/graphics.json", {"cues": [{"id": "g", "engine": "graphics/cinetic"}]})
+    _put(tmp_path, "work/sfx.json", {"mix": "work/mix_sfx.wav", "events": [{"generated": {"provider": "earshot"}}]})
+    _put(tmp_path, "work/ingest.json", {"broll": {"sea": {"generated": {"asset": "x"}}}})
+    _put(tmp_path, "work/broll.json", {"spans": [{"insert": "sea", "overlay": "b", "generated": {"provider": "wangp"}}]})
+    rows = _rows(tmp_path, ALL, graphics__enabled=True, sound__sfx="subtle", broll__inserts={"sea": {"generate": "waves"}})
+    for name in ("motion graphics", "sound effects", "generated B-roll"):
+        assert rows[name]["status"] == "fallback" and rows[name]["used"] is None
+
+
+def test_preflight_only_for_jobs_in_this_run():
+    messages = toolreport.preflight(_cfg(audio__denoise="auto", graphics__enabled=True), NONE, ["audio"])
+    assert len(messages) == 1 and "voice clean-up" in messages[0] and "get DeepFilterNet" in messages[0]
+
+
+def test_actual_provider_and_version(tmp_path):
+    _put(tmp_path, "work/sfx.json", {"events": [{"generated": {"provider": "local/other", "version": "2"}}]})
+    row = _rows(tmp_path, ALL, sound__sfx="subtle")["sound effects"]
+    assert row["status"] == "fallback" and row["used"] == "local/other" and row["version"] == "2"
+
+
+def test_producer_versions_survive_a_cache_hit(tmp_path):
+    _put(
+        tmp_path,
+        "work/audio.json",
+        {
+            "steps": ["denoise: ffmpeg afftdn", "loudness: ffmpeg loudnorm two-pass (linear)"],
+            "denoise_version": "7.1",
+            "loudness_version": "7.1",
+        },
+    )
+    _put(tmp_path, "work/graphics.json", {"cues": [{"engine": "graphics/cinetic", "version": "3"}]})
+    rows = _rows(
+        tmp_path, ALL | {"ffmpeg-normalize": (True, "install ffmpeg-normalize")}, audio__chain="simple", graphics__enabled=True
+    )
+    assert rows["motion graphics"]["version"] == "3"
+    assert rows["voice clean-up"]["version"] == "7.1"
+    assert rows["loudness"]["status"] == "fallback" and rows["loudness"]["version"] == "7.1"
+
+
+def test_install_invalidates_cached_fallback(monkeypatch):
+    from rushes.stages import audio
+
+    monkeypatch.setattr(audio, "find_deep_filter", lambda: None)
+    before = audio._key_values({"audio.denoise": "auto"})
+    monkeypatch.setattr(audio, "find_deep_filter", lambda: "deep-filter")
+    assert audio._key_values({"audio.denoise": "auto"}) != before
+
+
+@pytest.mark.parametrize("reason", ["QA found no non-blank frames", "QA removed a blank cue"])
+def test_discarded_cards_are_not_idle(tmp_path, reason):
+    _put(tmp_path, "work/graphics.json", {"engine": "graphics/cinetic", "skipped": [{"reason": reason}], "cues": []})
+    assert _rows(tmp_path, ALL, graphics__enabled=True)["motion graphics"]["status"] == "fallback"
+
+
+def test_only_a_delivered_generated_span_counts(tmp_path):
+    _put(tmp_path, "work/ingest.json", {"broll": {"sea": {"generated": {"asset": "x"}}}})
+    _put(tmp_path, "out/master.json", {"overlay_ids": ["wave"]})
+    settings = {"broll__inserts": {"sea": {"generate": "waves"}}}
+    assert _rows(tmp_path, ALL, **settings)["generated B-roll"]["status"] == "fallback"
+    _put(tmp_path, "work/broll.json", {"spans": [{"insert": "sea", "overlay": "wave", "generated": {"provider": "local:wangp"}}]})
+    assert _rows(tmp_path, ALL, **settings)["generated B-roll"]["used"] == "local:wangp"
+
+
+def test_gate_repair_names_the_job_in_the_structured_check():
+    from rushes.failed_checks import failed_checks
+
+    info = {"first_choice": {"jobs": "voice clean-up (DeepFilterNet)", "fix": "check deep-filter and re-run audio"}}
+    check = failed_checks(["first_choice"], info)[0]
+    assert "deep-filter" in check["fix"] and "voice clean-up" in check["fix"]
+
+
+@pytest.mark.e2e
+def test_sample_gate_and_preflight_are_in_the_run_record(sample_run, monkeypatch):
+    from rushes.pipeline import Ctx, run
+    from rushes.profiles import load
+
+    from .conftest import SAMPLE_SET
+
+    ctx = Ctx(take=sample_run.take, outdir=sample_run.out, profile=load("talking-head", hardware="cpu", overrides=SAMPLE_SET))
+    events = [json.loads(line) for line in ctx.w("events.ndjson").read_text().splitlines()]
+    audio_events = [e for e in events if e.get("stage") == "audio" and e["type"] != "waiting"]
+    report = json.loads(ctx.o("qa.json").read_text())
+    assert report["gates"]["first_choice"] and not sample_run.network
+    denoise = next(r for r in report["info"]["tools"] if r["best"] == "DeepFilterNet")
+    if not denoise["ready"]:
+        assert audio_events[1]["type"] == "notice" and "DeepFilterNet" in audio_events[1]["message"]
+    audio = json.loads(ctx.w("audio.json").read_text())
+    audio["stages"]["denoise"] = "denoise: ffmpeg afftdn"
+    ctx.w("audio.json").write_text(json.dumps(audio))
+    ready = NONE.copy()
+    monkeypatch.setattr(toolreport, "machine", lambda *_: ready.copy())
+    assert run(ctx, only=["qa"])
+    ready["DeepFilterNet"] = ALL["DeepFilterNet"]
+    assert not run(ctx, only=["qa"])
+    report = json.loads(ctx.o("qa.json").read_text())
+    assert "first_choice" in report["failed"]
+    assert any("voice clean-up" in n and "DeepFilterNet" in n for n in report["notices"])
+
+
+def test_stage_emits_missing_tool_before_processing(ctx_factory, monkeypatch):
+    from rushes.pipeline import load_stages, run_stage
+
+    ctx = ctx_factory(**{"audio.denoise": "auto"})
+    ctx._shared["tool_ready"] = NONE
+    seen = []
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **kw: seen.append(message))
+    stage = load_stages()["audio"]
+    monkeypatch.setattr(stage, "fn", lambda ctx: seen.append("processed"))
+    run_stage(ctx, stage, force=True)
+    assert "get DeepFilterNet" in seen[0] and "processed" in seen[1:]
+
+
+def test_disabled_generation_and_skipped_jobs_do_not_warn():
+    cfg = _cfg(broll__inserts={"sea": {"generate": "waves"}}, generate__provider="none", stages__skip=["audio", "sfx"])
+    assert not toolreport.preflight(cfg, NONE, ["audio", "broll", "thumbnails", "sfx"])
+
+
+def test_simple_chain_loudness_gate(ctx_factory):
+    from rushes.stages import qa
+
+    ctx = ctx_factory(**{"audio.chain": "simple"})
+    ctx._shared["tool_ready"] = ALL | {"ffmpeg-normalize": (True, "install ffmpeg-normalize")}
+    _put(ctx.outdir, "work/audio.json", {"steps": ["loudness: ffmpeg loudnorm two-pass (linear)"]})
+    r = qa.QARun(ctx=ctx, Q={}, master=ctx.o("master.mp4"), probe={})
+    qa.tools_family(r)
+    assert not r.gates["first_choice"] and "ffmpeg-normalize" in r.info["first_choice"]["jobs"]
+
+
+@pytest.mark.parametrize("reason", ["unsupported", "crash", "blank", "timeout", "unavailable", None])
+def test_every_card_needs_proof(tmp_path, reason):
+    other = {"id": "b", "engine": "graphics/hyperframes", "cinetic_status": reason, "engine_reason": "subscribe"}
+    cues = [{"id": "a", "engine": "graphics/cinetic"}, other]
+    for cards in (cues, [other]):
+        _put(tmp_path, "work/graphics.json", {"cues": cards})
+        row = _rows(tmp_path, ALL, graphics__enabled=True)["motion graphics"]
+        assert (row["status"] == "fallback") == (reason != "unsupported")
+        assert "subscribe" in row["why"]
+
+
+def test_dropped_card_among_successes(tmp_path):
+    _put(tmp_path, "work/graphics.json", {"cues": [{"id": i, "engine": "graphics/cinetic"} for i in "ab"]})
+    _put(tmp_path, "out/master.json", {"overlay_ids": ["a"]})
+    assert _rows(tmp_path, ALL, graphics__enabled=True)["motion graphics"]["status"] == "fallback"
+
+
+def test_sound_needs_evidence(tmp_path):
+    good = {"generated": {"provider": "earshot"}}
+    for events in ([good, {}], [{}]):
+        _put(tmp_path, "work/sfx.json", {"events": events})
+        row = _rows(tmp_path, ALL, sound__sfx="subtle")["sound effects"]
+        assert row["status"] == "fallback" and "fits" not in row["why"]
+    _put(tmp_path, "work/sfx.json", {"skipped": [good | {"reason": "would land on speech"}]})
+    row = _rows(tmp_path, ALL, sound__sfx="subtle")["sound effects"]
+    assert row["status"] == "idle" and "speech" in row["why"]
+
+
+@pytest.mark.parametrize("fault", ["missing", "crash", "empty"])
+@pytest.mark.parametrize(
+    "tool,job,settings,artifact",
+    [
+        ("Cinetic", "motion graphics", {"graphics.enabled": True}, "graphics"),
+        ("earshot", "sound effects", {"sound.sfx": "subtle"}, "sfx"),
+        ("DeepFilterNet", "voice clean-up", {"audio.denoise": "deepfilternet"}, "audio"),
+        ("ffmpeg-normalize", "loudness", {"audio.chain": "simple"}, "audio"),
+        ("BiRefNet cut-out", "background blur", {"bokeh.enabled": True, "matte.enabled": True}, "bokeh"),
+        ("a video generator", "generated B-roll", {"broll.inserts": {"sea": {"generate": "waves"}}}, "broll"),
+        ("a local scene model", "thumbnails", {"thumbnails.style": "face", "thumbnails.provider_plate": True}, "thumbnails"),
+    ],
+)
+def test_tool_failure_matrix(ctx_factory, tool, job, settings, artifact, fault):
+    from rushes.pipeline import StageFailed
+    from rushes.stages import qa, thumbnails
+
+    ctx = ctx_factory(**settings)
+    ready = fault != "missing"
+    ctx._shared["tool_ready"] = ALL | {tool: (ready, f"repair {tool}")}
+    if tool == "ffmpeg-normalize":
+        doc = {"steps": ["loudness: ffmpeg loudnorm"] if fault != "empty" else []}
+    elif tool == "DeepFilterNet":
+        doc = {"steps": ["denoise: ffmpeg afftdn"] if fault != "empty" else []}
+    elif artifact == "graphics":
+        doc = {
+            "cues": [
+                {"id": "good", "engine": "graphics/cinetic"},
+                {"id": "bad", "engine": "graphics/hyperframes", "cinetic_status": fault, "engine_reason": fault},
+            ]
+        }
+    elif artifact == "sfx":
+        doc = {"events": [{"generated": {"provider": "earshot"}}, {"generation_failure": fault}]}
+    elif artifact == "bokeh":
+        doc = {"pieces": {"0": {"frames": 0} if fault == "empty" else {"skipped": "no matte for this piece: " + fault}}}
+    elif artifact == "broll":
+        doc = {"spans": [], "reason": fault}
+    else:
+        doc = {"items": [{}], "staged": {"used": False, "reason": fault}}
+        _put(ctx.outdir, "out/thumbnails.json", doc)
+        if ready:
+            with pytest.raises(StageFailed, match=tool):
+                thumbnails._check_scene(ctx)
+        else:
+            assert any(tool in m for m in toolreport.preflight(ctx.p, ctx._shared["tool_ready"], ["thumbnails"]))
+        return
+    _put(ctx.outdir, f"work/{artifact}.json", doc)
+    r = qa.QARun(ctx=ctx, Q={}, master=ctx.o("master.mp4"), probe={})
+    qa.tools_family(r)
+    assert r.gates["first_choice"] is (not ready)
+    assert any(tool in n and job in n for n in r.notices)
+    if ready:
+        assert tool in r.info["first_choice"]["jobs"] and r.info["first_choice"]["fix"]
+
+
+def test_a_blank_unsupported_card_does_not_blame_cinetic(tmp_path):
+    _put(tmp_path, "work/graphics.json", {"skipped": [{"cinetic_status": "unsupported", "reason": "QA removed a blank cue"}]})
+    row = _rows(tmp_path, ALL, graphics__enabled=True)["motion graphics"]
+    assert row["status"] == "idle"
+
+
+def test_a_successful_effect_cannot_hide_a_skip_without_provider_evidence(tmp_path):
+    good = {"generated": {"provider": "earshot"}}
+    skipped = {"asset": "whoosh-soft", "reason": "would land on speech"}
+    _put(tmp_path, "work/sfx.json", {"events": [good], "skipped": [skipped]})
+    assert _rows(tmp_path, ALL, sound__sfx="subtle")["sound effects"]["status"] == "fallback"
+
+
+def test_thumbnail_gate_needs_a_delivered_scene_even_before_master(ctx_factory):
+    from rushes.pipeline import StageFailed
+    from rushes.stages import thumbnails
+
+    ctx = ctx_factory()
+    ctx._shared["tool_ready"] = ALL
+    _put(ctx.outdir, "out/thumbnails.json", {"items": [{}], "staged": {"used": True}})
+    with pytest.raises(StageFailed, match="first_choice"):
+        thumbnails._check_scene(ctx)
+
+
+def test_explicit_generator_stays_quiet():
+    cfg = _cfg(generate__enabled=True, generate__provider="other", broll__inserts={"sea": {"generate": "waves"}})
+    assert not toolreport.preflight(cfg, NONE, ["broll", "thumbnails"])

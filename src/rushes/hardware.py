@@ -22,7 +22,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from .util import log, user_cache_dir, which
+from .util import find_deep_filter, log, user_cache_dir, which
 
 # The backend vocabulary, in one place.
 # Model-runtime backends (ONNX Runtime execution providers, torch devices) an engine may list, best first, CPU last.
@@ -195,7 +195,7 @@ def detect(probe_encoders: bool = True, accel: str = "auto") -> dict:
 
     tools = {}
     for t in ("ffmpeg", "ffprobe", "whisper-cli", "auto-editor", "deep-filter", "gitleaks", "node", "npx", "ffmpeg-normalize"):
-        tools[t] = which(t)
+        tools[t] = find_deep_filter() if t == "deep-filter" else which(t)
     node_v = _cmd(["node", "--version"]).strip() if tools["node"] else ""
     py = {}
     for mod in ("faster_whisper", "onnxruntime", "mediapipe", "torch", "rapidocr", "googleapiclient", "anthropic", "pyloudnorm"):

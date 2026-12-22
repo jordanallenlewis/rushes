@@ -6,6 +6,7 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
 ``PICTURE_LAYER_GATES``). Every family reads what it needs through a shared ``QARun`` and adds to its ``gates`` and
 ``info``:
 
+- ``tools_family``: first-choice tools for the master, checked against availability at run start.
 - ``master_gates``: resolution, frame count (master frames == sum of piece frames + intro/outro frames), A/V duration.
 - ``sound_gates``: integrated loudness and true peak (measured on the delivered AAC), no clipping, ``audio_offset`` (the
   delivered audio against the spliced source voice, within half a frame; measured after the intro when one is joined),
@@ -56,6 +57,7 @@ qa.json also lists every engine and external program each stage used (backend, v
 with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a contact sheet.
 
 Invariants:
+- Fail unexpected ready-tool fallbacks and report missing tools. Test: tests/test_toolreport.py::test_first_choice_gate
 - Check speech-band changes around effects even when recorded spans are clear. Test: tests/test_sfx_content.py::test_speech_band_gate_checks_the_mix_even_when_spans_are_clear
 - Check every stored matte frame for possible interior dips. Test: tests/test_qa_v2.py::test_matte_dips_do_not_depend_on_piece_boundaries
 
@@ -3526,6 +3528,28 @@ def sound_licence_gates(r: QARun) -> None:
         }
 
 
+def tools_family(r: QARun) -> None:
+    """Check the master against the first choices available before any stage ran."""
+    from .. import toolreport  # noqa: PLC0415
+
+    ctx = r.ctx
+    rows = toolreport.collect(ctx.outdir, ctx.p, ctx._shared.get("tool_ready"), ctx.profile.section, after_qa=False)
+    r.info["tools"] = rows
+    unexpected = toolreport.unexpected(rows, ctx.p)
+    failures = [row for row in unexpected if row["ready"]]
+    r.gates["first_choice"] = not failures
+    for row in unexpected:
+        message = f"{row['best']}: {toolreport.line(row)}"
+        r.notices.append(message)
+        ctx.events.notice("warning", message, fix=row["fix"])
+        log(f"qa: {message}")
+    if failures:
+        r.info["first_choice"] = {
+            "jobs": ", ".join(f"{row['job']} ({row['best']})" for row in failures),
+            "fix": ". ".join(dict.fromkeys(row["fix"] for row in failures)),
+        }
+
+
 def features_family(r: QARun) -> None:
     """``expect_features`` (warn-only, always): every ``qa.expect_features`` name made before qa (``rushes.features``)
     was used. Each missing one is a notice in qa.json and a notice event; the names made after qa (thumbnails,
@@ -3576,6 +3600,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     interior_alpha_family,
     notice_family,
     engine_notice_family,
+    tools_family,
     features_family,
     overlay_family,
     overlay_text_family,
@@ -3833,6 +3858,8 @@ def _facts(r: QARun) -> dict:
     ing = r.ctx.w("ingest.json")
     return {
         **{k: v for k, v in lo.items() if not isinstance(v, (dict, list))},
+        "tool_jobs": r.info.get("first_choice", {}).get("jobs"),
+        "tool_fix": r.info.get("first_choice", {}).get("fix"),
         "min_crest": r.Q.get("min_crest"),
         "edges_problem": edges_problem(r.info.get("edges")),
         "delta_db": h.get("delta_db"),
@@ -3905,7 +3932,8 @@ def cleanup_after_pass(ctx: Ctx) -> None:
 
 
 def _qa_key_values(ctx: Ctx, values: dict) -> dict:
-    """A skipped speech check expires when a recogniser becomes available."""
+    """Recheck the master when tool readiness changes or a recogniser becomes available."""
+    values = {**values, "tool_ready": ctx._shared.get("tool_ready")}
     if not ctx.p("qa.retranscribe"):
         return values
     from ..speech_check import speech_engine  # noqa: PLC0415
@@ -3924,7 +3952,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 
 @stage(
     "qa",
-    version=7,
+    version=8,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "captions.max_chars", "lint", "platforms"),
         *("captions.min_duration", "captions.max_duration", "captions.max_cps", "captions.min_gap_frames"),
@@ -3935,6 +3963,8 @@ def _uses_asr(ctx: Ctx) -> bool:
         "audio.chain",
         "picture.layout",
         "graphics.credit",
+        *("graphics.enabled", "graphics.engine", "audio.denoise", "sound.sfx", "sound.sfx_source"),
+        *("matte.enabled", "matte.engine", "bokeh.enabled", "broll.enabled", "broll.inserts", "generate"),
         *("broll.fit", "broll.max_static_s", "broll.static_motion"),
         *("cut.fillers", "cut.repeats", "cut.false_starts", "cut.filler_words", "cut.max_false_start_words"),
         *("cut.max_restart_words", "cut.voice_lead_frames", "transcribe"),

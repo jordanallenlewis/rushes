@@ -124,54 +124,6 @@ fn is_program(p: &Path) -> bool {
     p.is_file()
 }
 
-/// How FFmpeg is installed on this system: a command the app may run when the user presses the button, or one to copy.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FfmpegHelp {
-    /// Program and arguments that need no administrator password, or `None`.
-    pub run: Option<(PathBuf, Vec<String>)>,
-    /// The same, or the command for a terminal, as text.
-    pub command: String,
-}
-
-pub fn ffmpeg_help(os: Os, path: &OsStr) -> FfmpegHelp {
-    let runnable = |program: &str, args: &[&str]| {
-        find_program(program, path).map(|p| (p, args.iter().map(|a| a.to_string()).collect()))
-    };
-    match os {
-        Os::Windows => FfmpegHelp {
-            run: runnable(
-                "winget",
-                &[
-                    "install",
-                    "--id",
-                    "Gyan.FFmpeg",
-                    "--exact",
-                    "--accept-source-agreements",
-                    "--accept-package-agreements",
-                ],
-            ),
-            command: "winget install Gyan.FFmpeg".into(),
-        },
-        Os::Mac => FfmpegHelp {
-            run: runnable("brew", &["install", "ffmpeg-full"]),
-            command: "brew install ffmpeg-full".into(),
-        },
-        // needs an administrator password, so it is for a terminal
-        Os::Linux => FfmpegHelp {
-            run: None,
-            command: if find_program("apt", path).is_some() {
-                "sudo apt install ffmpeg".into()
-            } else if find_program("dnf", path).is_some() {
-                "sudo dnf install ffmpeg".into()
-            } else if find_program("pacman", path).is_some() {
-                "sudo pacman -S ffmpeg".into()
-            } else {
-                "Install the package \"ffmpeg\" with your package manager".into()
-            },
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,13 +185,5 @@ mod tests {
             ]
         );
         assert!(without_appimage([("A".to_string(), "b".to_string())], "").is_empty());
-    }
-
-    #[test]
-    fn linux_never_runs_a_command_that_needs_a_password() {
-        assert_eq!(ffmpeg_help(Os::Linux, OsStr::new("")).run, None);
-        assert!(ffmpeg_help(Os::Mac, OsStr::new(""))
-            .command
-            .contains("ffmpeg-full"));
     }
 }
