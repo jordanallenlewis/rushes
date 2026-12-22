@@ -1,6 +1,7 @@
 """Properties of the temporal alpha filter and the guided upsample (V1)."""
 
 import numpy as np
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from hypothesis.extra import numpy as hnp
@@ -287,5 +288,28 @@ def test_isolated_luma_change_uses_local_mean_motion():
     dark = np.zeros((32, 32), np.float32)
     flash = dark.copy()
     flash[16, 16] = 1
-    out = list(temporal_filter([dark, np.ones_like(dark)], [dark, flash], 1))
-    np.testing.assert_allclose(out[1][16, 16], 0.5 + 8 / 81)
+    small = np.full_like(dark, 0.2)  # a step still small enough to be smoothed
+    out = list(temporal_filter([dark, small], [dark, flash], 1))
+    np.testing.assert_allclose(out[1][16, 16], 0.2 * (0.5 + 8 / 81), rtol=1e-5)
+
+
+def test_a_hand_passing_a_wall_of_its_own_brightness_leaves_no_see_through_patch():
+    """#301: the wall seen a frame ago was averaged into the hand that now covers it."""
+    luma = np.full((64, 64), 0.3, np.float32)
+    lumas = [luma, luma + np.float32(0.01)]  # a hand hardly brighter than what it covers: almost no motion measured
+    before, after = np.zeros((64, 64), np.float32), np.zeros((64, 64), np.float32)
+    after[16:48, 16:48] = 1.0
+    out = list(temporal_filter([before, after], lumas, 0.6))[-1]
+    assert out[16:48, 16:48].min() == 1.0
+    left = list(temporal_filter([after, before], lumas, 0.6))[-1]
+    assert left.max() == 0.0  # and nothing of the hand stays behind when it leaves
+
+
+@pytest.mark.parametrize("boil", [0.02, 0.1, 0.19])
+def test_small_model_flicker_is_still_smoothed(boil):
+    rng = np.random.default_rng(3)
+    raw = [np.clip(0.5 + rng.uniform(-boil / 2, boil / 2, (48, 48)), 0, 1).astype(np.float32) for _ in range(12)]
+    lumas = [np.full((48, 48), 0.3 + 0.002 * (i % 2), np.float32) for i in range(12)]
+    out = list(temporal_filter(raw, lumas, 0.6))
+    moved = lambda xs: float(np.mean([np.abs(b - a).mean() for a, b in zip(xs[2:], xs[3:])]))  # noqa: E731
+    assert moved(out) < 0.75 * moved(raw)

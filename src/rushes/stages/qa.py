@@ -1211,12 +1211,16 @@ def broll_picture_gate(r: QARun) -> None:
         # A dark continuation can look like bars. Inspect the picture inside just
         # the planned margins, so actual bars in the picture still fail the gate.
         fill = pic.get("fill") or {}
+        cut = False
         if fill.get("mode") == "solid" and fill["yuv"][0] < 16 + B.BAR_LUMA:
             horizontal = fill["axis"] == "x"
             margin = round(frames.shape[2 if horizontal else 1] * fill["share"])
             if margin:
                 frames = frames[:, :, margin:-margin] if horizontal else frames[:, margin:-margin]
+                cut = True
         bars = B.bar_shares(frames)
+        if cut:  # without its own margins a round subject reaches the cut edges; only a straight edge is a bar
+            bars = B.straight_bars(frames, bars)
         row = {
             "id": sp.get("id"),
             "insert": sp.get("insert"),

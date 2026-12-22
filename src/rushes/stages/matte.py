@@ -108,6 +108,22 @@ def _pipeline_bytes(frames: int, width: int, height: int, overlap: int = 0) -> i
     return queued * max(1, width) * max(1, height) * 3
 
 
+def _pipeline_budget(pieces: int, width: int, height: int) -> int:
+    """Bytes the pieces of a remote matte may hold together: room for ``pieces`` of this frame size while that is at
+    most a quarter of the memory free now, never less than one piece's own budget (`matte_budget`).
+
+    The fixed budget of one matte was also the budget of all of them: a 4K piece alone took 379 of its 384 MiB, so no
+    second piece ever started and the remote GPU waited while each piece was finished here (#315). A budget set by
+    hand (``RUSHES_MATTE_BUDGET_MB``) stays the limit for all pieces together."""
+    base = matte_budget()
+    if os.environ.get("RUSHES_MATTE_BUDGET_MB"):
+        return base
+    from .. import hardware  # noqa: PLC0415
+
+    wanted = pieces * _pipeline_bytes(PIPELINE_FRAMES, width, height)
+    return max(base, min(wanted, hardware.mem_headroom_bytes() // 4))
+
+
 def _inputs(ctx: Ctx) -> list[Path]:
     paths = [ctx.w(f"{n}.json") for n in ("ingest", "edl", "analysis", "broll", "layout", "moves")]
     try:
@@ -1144,7 +1160,7 @@ def matte(ctx: Ctx) -> None:
             nonlocal submit_at, used
             if executor is None:
                 return
-            budget = matte_budget()
+            budget = _pipeline_budget(1 + ahead, width, height)
             while submit_at < len(runnable) and len(futures) < 1 + ahead and not failed.is_set():
                 item = runnable[submit_at]
                 ordinal, p = item[0], item[3]

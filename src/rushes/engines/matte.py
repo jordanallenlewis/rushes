@@ -66,10 +66,11 @@ OVERLAP_S = 0.5  # context on each side of a cached piece; temporal state resets
 # the subject, so exact constancy alone computes about 3/4 of every 4K frame. Invisible: a 10-bit picture step is 64.
 FILL_NEAR = 4 / 65535
 PREROLL_S = 1.0  # decode starts this long before a range, so the conform grid is settled at its first frame
-RECONSTRUCT_VERSION = 3  # 2: disagreement is a share of the subject; 3: one coherent disagreeing region is enough
+RECONSTRUCT_VERSION = 4  # 2: disagreement is a share of the subject; 3: one coherent disagreeing region is enough; 4: or a pocket
 WARP_DISAGREEMENT = 0.12  # refine when the 90th percentile (over the subject) of the two warped key alphas differs by more
 WARP_DISAGREEMENT_SHARE = 0.10  # equivalent guard: more than this share of the subject differs by WARP_DISAGREEMENT
 WARP_BLOB_SHARE = 0.004  # ... or one connected disagreeing region, thin edges opened away, covers this share of the frame
+WARP_POCKET_SHARE = 0.0002  # ... or see-through pockets inside the subject cover this share of it (the qa limit is 0.0005)
 WARP_OPEN_PX = 2  # the opening's iterations at 1024 px wide (scaled): moving edges disagree in bands thinner than this
 
 TEMPORAL = {
@@ -799,7 +800,9 @@ def _flow_reconstruct(
     the larger of (a) the share of the subject's pixels (either warped alpha >= 0.5) whose two warped alphas lie
     farther apart than `WARP_DISAGREEMENT`, over `WARP_DISAGREEMENT_SHARE`, and (b) the largest connected region of
     such pixels after an opening of `WARP_OPEN_PX` (a moving edge disagrees in a thin band, an object present in one
-    key only in a solid blob), as a share of the frame over `WARP_BLOB_SHARE`. Counted against the whole frame, a hand
+    key only in a solid blob), as a share of the frame over `WARP_BLOB_SHARE`; and (c) half see-through pockets inside
+    the subject over `WARP_POCKET_SHARE`: two keys that nearly agree can still blend to a small hole in a moving hand,
+    where the model itself sees none (#301). Counted against the whole frame, a hand
     that appears between two keyframes (4.96 % of a 4K frame, 16 % of the subject) passed; counted against the
     subject, a hand a few % of a large subject still passed in a reviewed fixture, and the blend drew it at half opacity.
     """
@@ -840,7 +843,26 @@ def _flow_reconstruct(
             labels, n = ndi.label(solid)
             largest = int(np.bincount(labels.ravel())[1:].max()) if n else 0
             score = max(score, largest / mask.size / WARP_BLOB_SHARE)
-    return _quant_lo((1.0 - weight) * a + weight * b), score
+    blend = (1.0 - weight) * a + weight * b
+    if score <= 1.0:
+        score = max(score, _pocket_share(blend) / WARP_POCKET_SHARE)
+    return _quant_lo(blend), score
+
+
+def _pocket_share(alpha: np.ndarray) -> float:
+    """Half see-through pixels enclosed by the subject, as a share of the subject. An enclosed region with a clear core
+    (the room seen through a bent arm) is a real opening and does not count."""
+    from scipy import ndimage as ndi  # noqa: PLC0415
+
+    from ..picture.alpha_health import CLEAR_ALPHA, soft_components  # noqa: PLC0415
+
+    labels, opening = soft_components(alpha, max(1.0, 0.015 * min(alpha.shape)))
+    if len(opening) < 2:
+        return 0.0
+    index = np.arange(1, len(opening))
+    pocket = ~opening[1:] & (ndi.minimum(alpha, labels, index) >= CLEAR_ALPHA)
+    sizes = np.bincount(labels.ravel(), minlength=len(opening))[1:]
+    return float(sizes[pocket].sum()) / max(1, np.count_nonzero(alpha >= 0.5))
 
 
 def _dis_flow() -> object:
