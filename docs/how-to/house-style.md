@@ -149,13 +149,15 @@ the edit.
 
 - **Locks.** List the keys you own in the profile's top-level `locks` (an "always" note adds one). No proposal
   (style notes, corrections, reference videos, a model) changes a locked key; such rows are listed as
-  `blocked_by_lock`.
+  `blocked_by_lock`. An agent's `set` on a locked key is refused with `blocked_by_lock` (your own `--set` still
+  applies).
 - **What the AI may choose.** `style.choose` lists the keys a model may set per take when you ask it to
   (`rushes feedback apply --propose`); every other key stays as the profile sets it. Empty means every key a take may
   set.
 - **Seed.** `llm.seed` (default 0) goes with every request to a provider that takes a seed (openai-compatible,
   openai). Each model choice in the run's `decided` events and in `plan.json` / `copy.json` records `chosen_by:
   "model"`, the provider, model, seed and a prompt digest, and chapters a model chose carry `chosen_by: "model"` in
-  the review pack.
+  the review pack. So do retake labels (`retakes.llm`): each batch the model labelled is a `decided` event, the
+  labels it added are `model` in `flags.json`, and a sentence it cut is `chosen_by: "model"` in the pack.
 - **Stability.** Run the same take twice and compare: `rushes style-match my-take --out run-1 --compare run-2`
   reports both scores and whether they are within 5 points.
