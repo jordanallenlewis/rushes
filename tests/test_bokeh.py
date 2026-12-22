@@ -861,6 +861,64 @@ def test_a_chair_arm_that_shifts_keeps_the_shared_plate():
     assert not plate_agrees(shoulder, alphas, clean_plate(shoulder, alphas))
 
 
+def test_the_patch_filter_is_a_binary_opening():
+    """One axis at a time gives scipy's opening with a square to the pixel, also at the frame's borders."""
+    from scipy import ndimage as ndi
+
+    from rushes.picture.plate import _patches
+
+    rng = np.random.default_rng(3)
+    for side in (3, 5, 19):
+        on = ndi.gaussian_filter(rng.random((97, 143)), side / 3) > 0.5
+        want = ndi.binary_opening(on, np.ones((side, side), bool))
+        assert want.any() and not want.all()
+        assert np.array_equal(_patches(on, side), want), side
+
+
+@pytest.mark.parametrize("place", [(40, 60, 50, 90), (0, 9, 0, 30), (100, 120, 170, 200)])  # inside, two corners
+def test_recovering_a_plate_reads_only_the_candidates_surroundings(place):
+    """The colour test over the box around the candidates is the one over the whole frame, also at its borders."""
+    from scipy import ndimage as ndi
+
+    from rushes.picture.plate import HOLE_ALPHA, recover_unseen_background
+
+    rng = np.random.default_rng(5)
+    H, W = 120, 200
+    frame = ndi.gaussian_filter(rng.random((H, W, 3)), (4, 4, 0)).astype(np.float32) * 3 - 1
+    alpha = (rng.random((H, W)) * 0.03).astype(np.float32)  # scattered hidden pixels, so few neighbours are visible
+    y0, y1, x0, x1 = place
+    alpha[y0:y1, x0:x1] = 0.3
+    unseen = np.zeros((H, W), bool)
+    unseen[y0:y1, x0:x1] = True
+    plate = np.zeros_like(frame)
+    got, used = recover_unseen_background(frame, alpha, plate, unseen, grow_px=2)
+
+    seen = (alpha < HOLE_ALPHA)[..., None]
+    size = (13, 13, 1)  # reach 6 at this width
+    lo, hi = ndi.minimum_filter(np.where(seen, frame, np.inf), size), ndi.maximum_filter(np.where(seen, frame, -np.inf), size)
+    safe = unseen & np.all((frame >= lo - 0.05) & (frame <= hi + 0.05), axis=-1)
+    assert used and 0 < safe.sum() < unseen.sum()
+    weight, support = (ndi.gaussian_filter(m.astype(np.float32), 1.0, mode="nearest") for m in (safe, unseen))
+    weight = np.clip(np.divide(weight, support, out=np.zeros_like(weight), where=support > 1e-4), 0.0, 1.0)[..., None]
+    assert np.array_equal(got, (weight * frame + (1.0 - weight) * plate).astype(np.float32))
+
+
+@pytest.mark.parametrize("dy, dx", [(0, 6), (0, -6), (6, 0), (-6, 0), (6, 6), (-6, -6)])
+def test_the_farthest_visible_pixel_in_reach_still_counts(dy, dx):
+    """One hidden pixel, one visible pixel of its colour exactly at the reach (6 px at this width): recovered. One
+    pixel farther: not."""
+    from rushes.picture.plate import recover_unseen_background
+
+    def used(step: float) -> bool:
+        frame, alpha = np.full((60, 80, 3), 0.5, np.float32), np.ones((60, 80), np.float32)
+        unseen = np.zeros((60, 80), bool)
+        unseen[30, 40], alpha[30, 40] = True, 0.3
+        alpha[30 + int(dy * step), 40 + int(dx * step)] = 0.0
+        return recover_unseen_background(frame, alpha, np.zeros_like(frame), unseen, grow_px=2)[1]
+
+    assert used(1) and not used(7 / 6)
+
+
 def test_lighting_steps_are_found_from_the_background_levels():
     from rushes.picture.plate import lighting_steady
 

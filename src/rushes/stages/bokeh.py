@@ -465,7 +465,7 @@ def _bokeh_piece(
     # pass 1: plate samples, grain, the source's background flicker. The per-frame work (working-size picture and
     # alpha, the hole) runs on the frame pool; the order-dependent sums run here in frame order.
     samples, sample_a, sigmas = [], [], []
-    measure = ThreadPoolExecutor(2, thread_name_prefix="rushes-bokeh-flicker")  # the flicker pairs, in order
+    measure = ThreadPoolExecutor(2, thread_name_prefix="rushes-bokeh-flicker")  # the flicker pairs and the grain samples
     src_flicker = _Flicker(measure)
     prev_y = None
     workers, pending = _pool_limits(size, work, lay, pool_threads)
@@ -488,7 +488,7 @@ def _bokeh_piece(
             sample_a.append(a_s)
         if i in gpicks and p["grain"]:
             pair = prev_y is not None and i < len(static) and static[i] and static[i - 1]
-            sigmas.append(grain_sigma_luma(now_y, a, prev_y if pair else None))
+            sigmas.append(measure.submit(grain_sigma_luma, now_y, a, prev_y if pair else None))
         prev_y = now_y if p["grain"] and (i + 1) in gpicks else None
         src_flicker.add(small, background, bool(static[i]) if i < len(static) else True)
         tick(PASS1_SHARE * (i + 1))  # progress inside the piece: the analysis pass is the first quarter
@@ -501,7 +501,7 @@ def _bokeh_piece(
         plate = unseen = None  # the plate kept part of the subject: it would show a duplicate of it (issue 689)
         log(f"bokeh: {dst.stem}'s clean plate holds part of the subject; each frame's background is filled from itself")
     del samples, sample_a
-    sigma = float(np.median(sigmas)) if sigmas else 0.0
+    sigma = float(np.median([s.result() for s in sigmas])) if sigmas else 0.0
     max_coc = p["strength"] * MAX_COC_SHARE * work[0] / 2.0  # radius at working size
 
     # pass 2: blur, composite, splice, encode

@@ -152,7 +152,8 @@ def clean_plate(
     if len(A) != len(F) or not len(F):
         raise ValueError(f"clean_plate needs as many alphas as frames ({len(A)} vs {len(F)}), at least one")
     grow = grow_for(F.shape[2]) if grow_px is None else int(grow_px)
-    holes = np.stack([hole_mask(a, grow) for a in A])
+    with ThreadPoolExecutor(thread_count(), thread_name_prefix="rushes-plate") as pool:
+        holes = np.stack(list(pool.map(lambda a: hole_mask(a, grow), A)))
     seen = (~holes).sum(0)
     need = 2 if len(F) >= 4 else 1
     # a pixel never seen keeps its own values (no all-NaN column, so no warning: stages overlap, ADR 0020, and the
@@ -174,13 +175,14 @@ def lighting_steady(
     ramps (an exposure jump, a light switched on, black or damaged frames) has a plate that mixes the lightings: the
     dominant one everywhere and the other where the subject uncovered the background, which shows as a ghost of the
     subject. Levels spread over more than ``spread`` of their median are not steady."""
-    levels = []
-    for f, a in zip(frames, alphas, strict=True):
-        f = np.asarray(f, np.float32)
-        a = np.asarray(a, np.float32)
+
+    def level(sample: tuple[np.ndarray, np.ndarray]) -> float | None:
+        f, a = (np.asarray(v, np.float32) for v in sample)
         out = ~hole_mask(a, grow_for(f.shape[1]) if grow_px is None else int(grow_px))
-        if out.any():
-            levels.append(float((f[out].mean(-1) if f.ndim == 3 else f[out]).mean()))
+        return float((f[out].mean(-1) if f.ndim == 3 else f[out]).mean()) if out.any() else None
+
+    with ThreadPoolExecutor(thread_count(), thread_name_prefix="rushes-plate") as pool:
+        levels = [v for v in pool.map(level, zip(frames, alphas, strict=True)) if v is not None]
     if len(levels) < 2:
         return True
     med = max(float(np.median(levels)), 1e-3)
@@ -206,15 +208,24 @@ def plate_agrees(
     are no duplicate of them."""
     plate = np.asarray(plate, np.float32)
     side = max(3, round(GHOST_SIZE * plate.shape[1])) | 1
-    patch = np.ones((side, side), bool)
-    for f, a in zip(frames, alphas, strict=True):
-        f = np.asarray(f, np.float32)
+
+    def agrees(sample: tuple[np.ndarray, np.ndarray]) -> bool:
+        f, a = np.asarray(sample[0], np.float32), sample[1]
         out = ~hole_mask(np.asarray(a, np.float32), grow_for(f.shape[1]) if grow_px is None else int(grow_px))
         diff = np.abs(f - plate)
-        far = (diff.max(-1) if diff.ndim == 3 else diff) > GHOST_DIFF * white
-        if ndi.binary_opening(far & out, patch).mean() > GHOST_SHARE:
-            return False
-    return True
+        far = ((diff.max(-1) if diff.ndim == 3 else diff) > GHOST_DIFF * white) & out
+        # the patches are a part of these pixels: too few of them, and no patch filter is needed
+        return far.mean() <= GHOST_SHARE or _patches(far, side).mean() <= GHOST_SHARE
+
+    with ThreadPoolExecutor(thread_count(), thread_name_prefix="rushes-plate") as pool:
+        return all(pool.map(agrees, zip(frames, alphas, strict=True)))
+
+
+def _patches(on: np.ndarray, side: int) -> np.ndarray:
+    """``ndi.binary_opening(on, np.ones((side, side)))`` for an odd ``side``, one axis at a time: the same mask, with
+    work per pixel that does not grow with ``side``."""
+    kept = ndi.minimum_filter(on.astype(np.uint8), side, mode="constant")
+    return ndi.maximum_filter(kept, side, mode="constant") > 0
 
 
 def recover_unseen_background(
@@ -246,10 +257,14 @@ def recover_unseen_background(
     visible = a < HOLE_ALPHA
     reach = max(6, round(24 * I.shape[1] / 1920))
     size = (2 * reach + 1, 2 * reach + 1, 1)
-    lo = ndi.minimum_filter(np.where(visible[..., None], I, np.inf), size)
-    hi = ndi.maximum_filter(np.where(visible[..., None], I, -np.inf), size)
-    colour_matches = np.all((I >= lo - 0.05) & (I <= hi + 0.05), axis=-1)
-    safe = candidate & colour_matches
+    # only the candidates' surroundings: a filter's value there reads no pixel farther away than ``reach``
+    ys, xs = (np.flatnonzero(candidate.any(ax)) for ax in (1, 0))
+    box = tuple(slice(max(0, int(k[0]) - reach), int(k[-1]) + reach + 1) for k in (ys, xs))
+    I_box, seen = I[box], visible[box][..., None]
+    lo = ndi.minimum_filter(np.where(seen, I_box, np.inf), size)
+    hi = ndi.maximum_filter(np.where(seen, I_box, -np.inf), size)
+    safe = candidate.copy()
+    safe[box] &= np.all((I_box >= lo - 0.05) & (I_box <= hi + 0.05), axis=-1)
     if not safe.any():
         return p, False
     sigma = max(1.0, grow / 2.0)
