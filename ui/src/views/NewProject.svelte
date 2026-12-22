@@ -22,12 +22,14 @@
   // svelte-ignore state_referenced_locally
   let name = $state(take ?? ''); let touched = $state(false); let creating = $state(false); let exists = $state(false);
   let folder = $state(''); let files = $state<TakeFile[]>([]); let other = $state(0); let growing = $state<Set<string>>(new Set()); let loadedFiles = $state(false);
+  let fileError = $state(false);
+  let profileError = $state(false);
   let profiles = $state<ProfileRow[] | null>(null); let profile = $state('talking-head'); let startingRun = $state(false); let copied = $state(false); let nameInput = $state<HTMLInputElement | null>(null);
   interface Upload { name: string; size: number; sent: number; state: 'waiting' | 'sending' | 'done' | 'failed'; error?: string; }
   let uploads = $state<Upload[]>([]); let announce = $state(''); let dragging = $state(false); let fileInput = $state<HTMLInputElement | null>(null);
   let advancedOpen = $state(false);
   const problem = $derived(takeNameProblem(name.trim())); const idx = $derived(STEPS.findIndex((s) => s.id === step));
-  const ready = $derived(files.length > 0 && growing.size === 0 && uploads.every((u) => u.state !== 'sending'));
+  const ready = $derived(!fileError && files.length > 0 && growing.size === 0 && uploads.every((u) => u.state !== 'sending' && u.state !== 'waiting'));
   const autonomyText = $derived(describeAutonomy(autonomy.level, null).text);
   const autonomyName = $derived(({ 'hands-off': 'Hands-off', guided: 'Guided', 'hands-on': 'Hands-on' } as const)[autonomy.level]);
   const choiceSummary = $derived(`${autonomyName} review, all steps on`);
@@ -42,11 +44,11 @@
   async function poll() {
     if (!take) return;
     try {
-      const r = await app.client.files(take); folder = r.path; other = r.other; const nextGrowing = new Set<string>(); const ours = new Set(uploads.filter((u) => u.state === 'done').map((u) => u.name));
+      const r = await app.client.files(take); fileError = false; folder = r.path; other = r.other; const nextGrowing = new Set<string>(); const ours = new Set(uploads.filter((u) => u.state === 'done').map((u) => u.name));
       const sig = (f: TakeFile) => `${f.size}:${f.mtime}`; for (const f of r.files) if (!ours.has(f.name) && last.get(f.name) !== sig(f)) nextGrowing.add(f.name);
       last = new Map(r.files.map((f) => [f.name, sig(f)])); growing = nextGrowing; files = r.files;
       if (!loadedFiles && r.files.length && step === 'footage' && !uploads.length) step = 'profile'; loadedFiles = true;
-    } catch (e) { if (e instanceof ApiError && e.status === 404) { app.error(e, `No project called ${take}`); app.go({ view: 'new', take: null }); } }
+    } catch (e) { fileError = true; if (e instanceof ApiError && e.status === 404) { app.error(e, `No project called ${take}`); app.go({ view: 'new', take: null }); } }
   }
   onMount(() => {
     if (!take) { if (!name) name = suggestTakeName(); queueMicrotask(() => nameInput?.select()); return; }
@@ -58,13 +60,42 @@
   });
   const MEDIA = /\.(mp4|mov|mkv|webm|m4v|avi|mts|wav|flac|m4a|mp3|aac|ogg|opus)$/i;
   async function send(list: FileList | File[]) {
-    if (!take || !app.caps.upload) return; const add = [...list];
-    for (const f of add) { if (!MEDIA.test(f.name)) { app.toast('error', `${f.name} is not a video or audio file`); continue; } uploads = [...uploads, { name: f.name, size: f.size, sent: 0, state: 'waiting' }]; }
-    for (const f of add) { const u = uploads.find((x) => x.name === f.name && x.state === 'waiting'); if (!u) continue; u.state = 'sending'; try { await app.client.upload(take, f, (sent) => (u.sent = sent)); u.sent = u.size; u.state = 'done'; announce = `${u.name} uploaded`; } catch (e) { u.state = 'failed'; u.error = e instanceof ApiError ? e.message : String(e); announce = `${u.name} did not upload`; } await poll(); }
+    if (!take || !app.caps.upload) return;
+    const queue: File[] = [];
+    for (const file of list) {
+      if (!MEDIA.test(file.name)) {
+        app.toast('error', `${file.name} is not a video or audio file`);
+        continue;
+      }
+      if (uploads.some((u) => u.name === file.name && (u.state === 'waiting' || u.state === 'sending'))) continue;
+      uploads = [...uploads.filter((u) => u.name !== file.name), { name: file.name, size: file.size, sent: 0, state: 'waiting' }];
+      queue.push(file);
+    }
+    for (const file of queue) {
+      const row = uploads.find((u) => u.name === file.name)!;
+      row.state = 'sending';
+      try {
+        await app.client.upload(take, file, (sent) => (row.sent = sent));
+        row.sent = row.size;
+        row.state = 'done';
+        announce = `${row.name} uploaded`;
+      } catch (e) {
+        row.state = 'failed';
+        row.error = e instanceof Error ? e.message : String(e);
+        announce = `${row.name} did not upload`;
+      }
+      await poll();
+    }
   }
   function drop(e: DragEvent) { e.preventDefault(); dragging = false; if (e.dataTransfer?.files.length) void send(e.dataTransfer.files); }
   async function copyPath() { try { await navigator.clipboard.writeText(folder); copied = true; setTimeout(() => (copied = false), 1600); } catch { const el = document.getElementById('folder-path'); if (el) getSelection()?.selectAllChildren(el); app.toast('info', 'Path selected: press Ctrl+C or Cmd+C to copy it'); } }
-  $effect(() => { if (step !== 'profile' || profiles) return; app.client.profiles().then((p) => (profiles = p)).catch(() => (profiles = [{ name: 'talking-head', description: 'A person talking to the camera' }])); });
+  async function loadProfiles() {
+    try {
+      profiles = (await app.client.profiles()).filter((p) => p.name !== 'base').sort((a, b) => compareProfiles(a.name, b.name));
+      if (!profiles.some((p) => p.name === profile)) profile = profiles[0]?.name ?? '';
+    } catch { profileError = true; }
+  }
+  $effect(() => { if (step === 'profile' && profiles === null && !profileError) void loadProfiles(); });
   async function startRun() { if (!take) return; startingRun = true; try { await app.client.run(take, runRequestFor(profile, autonomy.level, app.caps.signoff)); app.go({ view: 'run', take, profile }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { startingRun = false; } }
   const profileDescriptions: Record<string, string> = {
     'talking-head': 'One person to camera with clean cuts and captions.',
@@ -88,25 +119,29 @@
       <ol class="stepper" aria-label="Steps">{#each STEPS as item, i (item.id)}<li class:done={i < idx} class:current={i === idx} aria-current={i === idx ? 'step' : undefined}><span class="dot">{#if i < idx}<Icon name="check" />{:else}{i + 1}{/if}</span><span>{item.label}</span></li>{/each}</ol>
       {#if step === 'name'}
         <section class="panel step" aria-labelledby="h-name"><h2 id="h-name" tabindex="-1">Name your project</h2><p class="help">This becomes the folder for your footage and everything the edit produces.</p>
-          <form class="name-row" onsubmit={(e) => { e.preventDefault(); void create(); }}><label>Project name<input bind:this={nameInput} bind:value={name} maxlength="128" autocomplete="off" spellcheck={false} aria-invalid={touched && !!problem} aria-describedby="name-msg" oninput={() => (exists = false)} /></label><button class="btn primary" type="submit" disabled={creating}>Create folder<Icon name="next" /></button></form>
+          <form class="name-row" onsubmit={(e) => { e.preventDefault(); void create(); }}><label>Project name<input bind:this={nameInput} bind:value={name} maxlength="128" autocomplete="off" spellcheck={false} aria-invalid={touched && !!problem} aria-describedby="name-msg" oninput={() => (exists = false)} /></label><button class="btn primary" type="submit" disabled={creating}>{creating ? 'Creating folder…' : 'Create folder'}<Icon name="next" /></button></form>
           <p id="name-msg" class="message" class:error={touched && !!problem}>{touched && problem ? problem : 'Letters, digits, spaces, dots, dashes and underscores.'}</p>
           {#if exists}<div class="exists" role="alert"><p>A folder called <b>{name.trim()}</b> already exists.</p><button class="btn" onclick={() => create(true)}>Use it</button></div>{/if}
         </section>
       {:else if step === 'footage'}
         <section class="panel step" aria-labelledby="h-footage"><h2 id="h-footage" tabindex="-1">Add footage</h2><p class="help">Use one recording, or camera, screen and audio files from the same take.</p>
           <div class="footage-grid">
-            {#if app.caps.upload}<div class="drop" class:dragging role="group" aria-label="Upload footage" ondragover={(e) => { e.preventDefault(); dragging = true; }} ondragleave={() => (dragging = false)} ondrop={drop}><Icon name="upload" size={28} /><strong>Drop video or audio here</strong><span>or</span><button class="btn" onclick={() => fileInput?.click()}>Choose files</button><input bind:this={fileInput} class="sr-only" type="file" multiple accept="video/*,audio/*,.mkv,.mts" onchange={(e) => { const f = e.currentTarget.files; if (f?.length) void send(f); }} /></div>{:else}<p class="capability">Uploading is not available on this server. Copy footage into the project folder instead.</p>{/if}
+            {#if app.caps.upload}<div class="drop" class:dragging role="group" aria-label="Upload footage" ondragover={(e) => { e.preventDefault(); dragging = true; }} ondragleave={() => (dragging = false)} ondrop={drop}><Icon name="upload" size={28} /><strong>Drop video or audio here</strong><span>or</span><button class="btn" onclick={() => fileInput?.click()}>Choose files</button><input bind:this={fileInput} hidden type="file" aria-label="Footage files" multiple accept="video/*,audio/*,.mkv,.mts" onchange={(e) => { const f = e.currentTarget.files; if (f?.length) void send([...f]); e.currentTarget.value = ''; }} /></div>{:else}<p class="capability">Uploading is not available on this server. Copy footage into the project folder instead.</p>{/if}
             <div class="folder"><strong>Or copy files into the project folder</strong><div class="path"><code id="folder-path" class="mono" title={folder}>{folder || '…'}</code><button class="btn" disabled={!folder} onclick={copyPath}><Icon name={copied ? 'check' : 'copy'} />{copied ? 'Copied' : 'Copy'}</button></div><p>Files copied here appear below when they are ready.</p></div>
           </div>
-          <div class="file-list"><h3>In this project</h3>{#each uploads.filter((u) => u.state !== 'done') as u (u.name)}<div class="file"><span>{u.name}</span>{#if u.state === 'failed'}<span class="error">{u.error}</span>{:else}<span>{fmtBytes(u.sent)} of {fmtBytes(u.size)}</span><progress max={u.size} value={u.sent} aria-label="Upload of {u.name}"></progress>{/if}</div>{/each}
-            {#if files.length}<ul data-testid="take-files">{#each files as file (file.name)}<li><Icon name={file.kind === 'audio' ? 'note' : 'film'} /><span>{file.name}</span><small>{fmtBytes(file.size)}</small><small>{growing.has(file.name) ? 'copying' : 'ready'}</small></li>{/each}</ul>{:else if loadedFiles}<p class="waiting">Waiting for footage…</p>{/if}{#if other}<p class="help">{other} other file{other === 1 ? '' : 's'} ignored.</p>{/if}
+          <div class="file-list"><h3>In this project</h3>{#each uploads.filter((u) => u.state !== 'done') as u (u.name)}<div class="file"><span>{u.name}</span>{#if u.state === 'failed'}<span class="error" role="alert">{u.error} Choose the file again to retry.</span>{:else}<span>{fmtBytes(u.sent)} of {fmtBytes(u.size)}</span><progress max={u.size} value={u.sent} aria-label="Upload of {u.name}"></progress>{/if}</div>{/each}
+            {#if fileError}<div role="alert">Could not list footage. <button class="btn" onclick={poll}>Try again</button></div>
+            {:else if !loadedFiles}<p role="status">Loading footage…</p>
+            {:else if files.length}<ul data-testid="take-files">{#each files as file (file.name)}<li><Icon name={file.kind === 'audio' ? 'note' : 'film'} /><span>{file.name}</span><small>{fmtBytes(file.size)}</small><small>{growing.has(file.name) ? 'copying' : 'ready'}</small></li>{/each}</ul>{:else if !uploads.length}<p class="waiting" role="status">Waiting for footage…</p>{/if}{#if other}<p class="help">{other} other file{other === 1 ? '' : 's'} ignored.</p>{/if}
           </div><div class="nav"><a class="btn ghost" href="#/">Finish later</a><button class="btn primary" disabled={!ready} onclick={() => (step = 'profile')}>Continue<Icon name="next" /></button></div>
         </section>
       {:else if step === 'profile'}
         <section class="panel step" aria-labelledby="h-profile"><h2 id="h-profile" tabindex="-1">Choose how this project runs</h2><p class="help">Pick a profile first. Review choices and the pipeline are available below.</p>
-          {#if profiles === null}<div class="profile-grid" aria-busy="true">{#each [1,2,3] as n}<div class="choice skeleton" aria-hidden="true">{n}</div>{/each}</div>{:else}<fieldset class="profile-grid"><legend>Profile</legend>{#each profiles.filter((p) => p.name !== 'base').sort((a, b) => compareProfiles(a.name, b.name)) as item (item.name)}<label class="profile" title={item.name}><input type="radio" name="profile" value={item.name} bind:group={profile} /><span class="choice"><span class="profile-title"><b>{profileName(item.name)}</b>{#if basic(item.name)}<span class="basic-tag">Basic</span>{/if}</span><small>{description(item)}</small><small class="profile-id">{item.name}</small></span></label>{/each}</fieldset>{/if}
+          {#if profileError || profiles?.length === 0}
+            <div role="alert">{profileError ? 'Could not load profiles.' : 'No profiles available.'} <button class="btn" onclick={() => { profiles = null; profileError = false; }}>Try again</button></div>
+          {:else if profiles === null}<div class="profile-grid" aria-busy="true">{#each [1,2,3] as n}<div class="choice skeleton" aria-hidden="true">{n}</div>{/each}</div>{:else}<fieldset class="profile-grid"><legend>Profile</legend>{#each profiles as item (item.name)}<label class="profile" title={item.name}><input type="radio" name="profile" value={item.name} bind:group={profile} /><span class="choice"><span class="profile-title"><b>{profileName(item.name)}</b>{#if basic(item.name)}<span class="basic-tag">Basic</span>{/if}</span><small>{description(item)}</small><small class="profile-id">{item.name}</small></span></label>{/each}</fieldset>{/if}
           <details class="advanced" bind:open={advancedOpen}><summary aria-expanded={advancedOpen}><span class="advanced-title"><span class="advanced-chevron"><Icon name="chevron-down" /></span>Review and pipeline choices</span><small>{choiceSummary}</small></summary><div class="advanced-body"><div class="mode-row"><div><h3>Autonomy</h3><p data-testid="autonomy-says">{autonomyText}</p></div><ModeChip /></div><div><h3>Pipeline preview</h3><div class="pipeline" aria-label="Pipeline preview">{#each graph.levels as level, i}<div class="level">{#each level.stages as stage}<span class="chip">{stage}</span>{/each}</div>{#if i < graph.levels.length - 1}<Icon name="next" />{/if}{/each}</div></div></div></details>
-          <div class="nav"><button class="btn ghost" onclick={() => (step = 'footage')}><Icon name="back" />Footage</button><button class="btn primary" onclick={() => (step = 'start')}>Continue<Icon name="next" /></button></div>
+          <div class="nav"><button class="btn ghost" onclick={() => (step = 'footage')}><Icon name="back" />Footage</button><button class="btn primary" disabled={!profiles?.length} onclick={() => (step = 'start')}>Continue<Icon name="next" /></button></div>
         </section>
       {:else}
         <section class="panel step" aria-labelledby="h-start"><h2 id="h-start" tabindex="-1">Ready to start</h2><dl class="summary"><div><dt>Project</dt><dd>{take}</dd></div><div><dt>Footage</dt><dd>{files.length} file{files.length === 1 ? '' : 's'}</dd></div><div><dt>Profile</dt><dd title={profile}>{profileName(profile)}</dd></div><div><dt>Review</dt><dd>{autonomyName}<small>{autonomyText}</small></dd></div></dl><p class="help">The run opens as soon as it starts, so you can watch its progress and decisions.</p><div class="nav"><button class="btn ghost" onclick={() => (step = 'profile')}><Icon name="back" />Choices</button><button class="btn primary" disabled={startingRun || !files.length} onclick={startRun}><Icon name="play" />Start run</button></div></section>

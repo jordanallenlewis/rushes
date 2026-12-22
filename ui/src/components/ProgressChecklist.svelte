@@ -61,5 +61,6 @@
   .mark i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; box-sizing: border-box; }
   .rows li.running .mark i { background: currentColor; }
   .figs { color: var(--c-faint); }
+  @media (pointer: coarse) { .summary { min-height: var(--h-touch); } }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>

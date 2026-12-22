@@ -269,6 +269,8 @@ export interface Status {
 }
 /** A kept version (<run>/versions/<n>): its out/ files and the take's edits.json of that turn. */
 export interface Version {
+  size_bytes?: number | null;
+  pinned?: boolean;
   n: number;
   version: string;
   at: string;
