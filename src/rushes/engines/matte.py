@@ -35,6 +35,7 @@ import contextlib
 import contextvars
 import itertools
 import os
+import re
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -375,11 +376,16 @@ def _frames_from(cmd: list[str], size: int, what: str, *, reuse: bool = False) -
     _finish_proc(proc, what)
 
 
+# what ffmpeg prints for ENOMEM, on every system
+_NO_MEMORY = re.compile(r"Cannot allocate memory|Not enough memory|Error code: -12\b", re.I)
+
+
 def _finish_proc(proc: Pipe, what: str) -> None:
     """Wait for the process (stderr went to a file, never a pipe); a failure raises with its stderr's tail."""
     code, err = proc.finish()
     if code != 0:
-        raise EngineError("failed", f"{what}: {err[-400:]}")
+        kind = "oom" if _NO_MEMORY.search(err) else "failed"  # no memory left: another backend or computer may have some
+        raise EngineError(kind, f"{what}: {err[-400:]}")
 
 
 # ------------------------------------------------------------------------------------------------- shared pipeline
