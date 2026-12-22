@@ -13,6 +13,8 @@ from rushes.artifacts import read_artifact, write_artifact
 from rushes.stages import scan as scan_mod
 from tests.test_redact import ff, has_ffmpeg, make_scan_inputs
 
+from .test_moves_one_pass import _seek_frame as seek_screen_frame
+
 pytestmark = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 
 
@@ -76,7 +78,7 @@ def test_moves_reuses_scan_samples_after_a_recut(ctx_factory, monkeypatch, tmp_p
     edl = read_artifact(ctx.w("edl.json"), "edl")
     edl["fps"] = 5
     seen, extra, votes, images = [], [], [], []
-    expected = [moves._decode_screen_frame(src, t, (1280, 720), True) for t in (1, 3, 5, 7)]
+    expected = [seek_screen_frame(src, t, (1280, 720), True) for t in (1, 3, 5, 7)]
 
     def read(path):
         seen.append(path)
@@ -119,7 +121,7 @@ def test_auto_classification_and_framing_share_a_pass(ctx_factory, monkeypatch, 
     ff("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=5:d=10", "-c:v", "ffv1", src)
     make_scan_inputs(ctx, src=str(src), pieces=((0, 2), (2, 10)))
     edl = read_artifact(ctx.w("edl.json"), "edl")
-    expected = [moves._decode_screen_frame(src, t, (1280, 720), True) for t in (1, 3, 7)]
+    expected = [seek_screen_frame(src, t, (1280, 720), True) for t in (1, 3, 7)]
     native, proxies = [], []
     monkeypatch.setattr(moves, "screen_evidence", lambda a, b: native.append((a.size, b.size)) or {"screen": True})
     monkeypatch.setattr(moves, "ocr_boxes", lambda im: (proxies.append(im) or [], "tesseract"))

@@ -272,6 +272,41 @@ def cmd_draft(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_voiceover(args: argparse.Namespace) -> int:
+    from .voiceover import build  # noqa: PLC0415
+
+    recording, script = Path(args.recording).resolve(), Path(args.script).resolve()
+    for f, what in ((recording, "recording"), (script, "script")):
+        if not f.is_file():
+            raise RushesError("usage", f"{what} not found: {f}", fix=f"pass the {what} file")
+    out = Path(args.out).resolve()
+    if out == recording.parent:
+        raise RushesError(
+            "usage", "--out must be a new folder, not the recording's", fix="pass an empty folder for the narrated take"
+        )
+    prof = _load(args)
+    try:
+        doc = build(recording, script.read_text(), out, ctx=prof, voice_description=args.voice or "", gap_s=args.gap)
+    except ValueError as e:
+        raise RushesError("bad_input", str(e), fix="fix the script: one '<m:ss> text' line per section, cues in order") from None
+    except RuntimeError as e:
+        raise RushesError(
+            "engine_unavailable",
+            str(e),
+            fix='configure a voice provider: [generate] enabled = true and a [generate.providers."cli:<name>"] '
+            'table with capability = "voice" (docs/generate.md), listed in generate.preference',
+        ) from None
+    holds = sum(h["hold_s"] for h in doc["holds"])
+    data = {"take": str(out), "duration_s": doc["duration_s"], "lines": len(doc["lines"]), "holds": doc["holds"]}
+    _out(
+        args,
+        data,
+        f"VOICEOVER: {out} ({len(doc['lines'])} lines, {doc['duration_s']:.1f} s, {len(doc['holds'])} picture holds "
+        f"{holds:.1f} s); edit it with: rushes run {out}",
+    )
+    return 0
+
+
 def cmd_style(args: argparse.Namespace) -> int:
     from .style import import_kit  # noqa: PLC0415
     from .util import log  # noqa: PLC0415
@@ -1591,6 +1626,24 @@ def cmd_review(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_log(args: argparse.Namespace) -> int:
+    from . import footage_log  # noqa: PLC0415
+
+    folder = Path(args.folder).resolve()
+    if not folder.is_dir():
+        raise RushesError("usage", f"folder not found: {folder}", fix="pass the folder that holds the rushes")
+    if args.find:
+        hits = footage_log.find(footage_log.load(folder), args.find, limit=args.limit)
+        text = "\n".join(f"{h['file']} {h['t0']:.2f}-{h['t1']:.2f} s: {h['text']} ({h['score']:g})" for h in hits)
+        _out(args, {"phrase": args.find, "hits": hits}, text or f"not found: {args.find}")
+        return 0
+    doc = footage_log.build(folder, _load(args))
+    page = folder / footage_log.LOG_DIR / "log.md"
+    clips = [{k: v for k, v in e.items() if k not in ("words", "unheard")} for e in doc["clips"]]
+    _out(args, {"page": str(page), "index": str(page.with_suffix(".json")), "clips": clips}, f"log: {len(clips)} clips, {page}")
+    return 0
+
+
 def cmd_export(args: argparse.Namespace) -> int:
     from . import nle  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
@@ -1964,7 +2017,13 @@ def cmd_version(args: argparse.Namespace) -> int:
     run = _outdir(take, prof.name, args.out)
     if args.action == "list":
         rows = history.versions(run)
-        lines = [f"{v['n']:>3} {v['at']} {v['summary']}" for v in rows] or ["no versions yet: a run that renders keeps one"]
+        lines = []
+        for v in rows:
+            size = f"{v['size_bytes']:,} bytes" if v["size_bytes"] is not None else "size unknown"
+            pin = " pinned" if v["pinned"] else ""
+            lines.append(f"{v['n']:>3} {v['at']} {size}{pin} {v['summary']}")
+        if not lines:
+            lines.append("no versions yet: a run that renders keeps one")
         _out(args, {"versions": rows}, "\n".join(lines))
         return 0
     nums = args.n or []
@@ -2072,6 +2131,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--height", type=int, choices=[480, 720], default=480, help="proxy height (default 480)")
     p.add_argument("--force", action="store_true", help="ignore the cache")
     p.set_defaults(fn=cmd_draft)
+
+    p = sub.add_parser(
+        "voiceover", help="speak a written script, place it at its cue times over a recording and write a narrated take"
+    )
+    p.add_argument("recording", help="the screen recording")
+    p.add_argument("--script", required=True, help="one '<m:ss> text' line per section (docs/how-to/voiceover.md)")
+    p.add_argument("--out", required=True, help="the narrated take folder to write")
+    p.add_argument("--voice", help="a description of the synthetic voice (no voice sample is ever used)")
+    p.add_argument("--gap", type=float, default=0.3, help="seconds between lines and before the next section (default 0.3)")
+    common(p)
+    p.set_defaults(fn=cmd_voiceover)
 
     p = sub.add_parser("eval", help="run a corpus of takes and report each clip's quality criteria (today: the QA gates)")
     p.add_argument("corpus", help="a rushes.corpus/1 TOML file (examples/corpus/public.toml)")
@@ -2368,8 +2438,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "version",
-        help="every rendered version of a take's project, kept in <run>/versions/<n> (out/ and edits.json): list, "
-        "compare two, or revert to one (its edits and outputs come back as a new version; none is ever deleted)",
+        help="kept copies of out/ and edits.json in <run>/versions/<n>: list, compare two, or revert to one. "
+        "RUSHES_VERSION_LIMIT defaults to 10 copies (0 keeps all). Add .pinned inside a copy to keep it.",
     )
     p.add_argument("action", choices=["list", "compare", "revert"])
     p.add_argument("take")
@@ -2438,6 +2508,17 @@ def build_parser() -> argparse.ArgumentParser:
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
     p.set_defaults(fn=cmd_qa)
+
+    p = sub.add_parser(
+        "log",
+        help="footage log of a folder of rushes (_rushes/log/log.md: per clip length, speech, pauses, repeated attempts, "
+        "shake, tilt, probable mishearings, first and last line); --find searches its words",
+    )
+    p.add_argument("folder")
+    common(p)
+    p.add_argument("--find", metavar="PHRASE", help="where a spoken phrase is: clip and time range, from the last log")
+    p.add_argument("--limit", type=int, default=10, help="--find: at most this many hits (default 10)")
+    p.set_defaults(fn=cmd_log)
 
     p = sub.add_parser("mcp", help="serve the Rushes tools to an agent over MCP on stdio (spike; needs rushes[agent])")
     p.add_argument("--list", action="store_true", help="print the tool table instead of serving")

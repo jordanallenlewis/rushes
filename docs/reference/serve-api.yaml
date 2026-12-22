@@ -556,7 +556,7 @@ paths:
         removed on every failure.
 
         Resumable (capability upload_resume): with Content-Range "bytes S-E/T" the body is bytes S..E of a T-byte
-        file, appended to a kept hidden .<name>.resume (no link followed). It answers 202 {take, file, offset, size}
+        file, appended to a hidden .<name>.resume (no link followed, expires after seven days without writes). It answers 202 {take, file, offset, size}
         until the last chunk, which publishes the file (201). A chunk that does not start where the upload is gets
         416 (the message says the byte to send from); what arrived before a dropped connection is kept, so GET of
         this URL says where to go on from.
@@ -850,7 +850,7 @@ paths:
   /api/takes/{take}/versions:
     get:
       tags: [cli]
-      summary: "rushes version list <take> --profile P --json: every kept version {versions: [{n, version, at, run, summary, decisions, reverted_to, outputs}]}, oldest first"
+      summary: "rushes version list <take> --profile P --json: every kept version {versions: [{n, version, at, run, summary, decisions, reverted_to, outputs, size_bytes, pinned}]}, oldest first"
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -869,7 +869,7 @@ paths:
   /api/takes/{take}/versions/{n}/revert:
     post:
       tags: [cli]
-      summary: "rushes version revert <take> N: version N's edits.json and outputs replace the current ones as a new version {turn, restored, edits_before, next}; what is current is kept first and no version is deleted. It starts no run"
+      summary: "rushes version revert <take> N: version N's edits.json and outputs replace the current ones as a new version {turn, restored, edits_before, next}; the version limit applies after the restore. It starts no run"
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {$ref: "#/components/parameters/profile"}

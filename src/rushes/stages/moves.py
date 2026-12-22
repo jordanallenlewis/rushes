@@ -21,11 +21,13 @@ Invariants:
 
 from __future__ import annotations
 
+import shutil
 import subprocess
+import tempfile
 from bisect import bisect_left
+from collections.abc import Callable, Iterator
 from math import ceil
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import numpy as np
 from PIL import Image
@@ -248,72 +250,84 @@ def _inputs(ctx: Ctx) -> list:
     )
 
 
-def _decode_screen_frame(path: Path, t: float, size: tuple[int, int], proxy: bool = False) -> Image.Image | None:
-    """Decode native pixels for classification or an area-scaled proxy for framing."""
+def _screen_frames(
+    path: Path, times: list[float], size: tuple[int, int], d: Path | None = None, proxy: bool = False
+) -> Iterator[Image.Image | None]:
+    """Screen samples: the frame ``ffmpeg -ss <t> -i path`` reads at each of ``times`` (file seconds), at the rush's
+    own size for classification or an area-scaled proxy (``proxy``, `SCREEN_SAMPLE_W` wide) for framing, in RGB, in
+    order, all from ONE ffmpeg pass over the rush (`rushes.screen_samples.decode_frames`, #387; it replaced one ffmpeg per
+    frame); None where none was read. Each frame is loaded as it is
+    consumed and its file removed, so a long take never holds every full-size frame in memory. ``d``: the folder for
+    the decoded files (default: a temporary one)."""
+    if not times:
+        return
     w, h = size
-    if not w or not h:
-        return None
-    filters = []
+    if not w or not h or not Path(path).is_file():
+        yield from (None for _ in times)
+        return
+    vf = "format=rgb24"
     if proxy:
-        w = min(SCREEN_SAMPLE_W, w)
-        h = max(2, round(h * w / size[0] / 2) * 2)
-        filters = ["-vf", f"scale={w}:{h}:flags=area"]
+        w, h = min(SCREEN_SAMPLE_W, w), max(2, round(h * min(SCREEN_SAMPLE_W, w) / w / 2) * 2)
+        vf = f"scale={w}:{h}:flags=area,format=rgb24"
+    own = d is None
+    d = Path(tempfile.mkdtemp(prefix="rushes-moves-")) if d is None else d
+    d.mkdir(parents=True, exist_ok=True)
     try:
-        raw = run(
-            [
-                "ffmpeg",
-                "-v",
-                "error",
-                "-ss",
-                f"{max(0.0, t):.6f}",
-                "-i",
-                path,
-                "-map",
-                "0:v:0",
-                "-an",
-                *filters,
-                "-frames:v",
-                "1",
-                "-pix_fmt",
-                "rgb24",
-                "-f",
-                "rawvideo",
-                "-",
-            ],
-            capture_output=True,
-        ).stdout
-    except Exception as e:  # noqa: BLE001 - individual screen samples degrade to the remaining evidence
-        log(f"moves: screen sample at {t:.2f}s failed ({type(e).__name__}); skipped")
-        return None
-    return Image.frombytes("RGB", (w, h), raw) if len(raw) == w * h * 3 else None
+        for f in d.glob("moves*.png"):  # left by a stopped run: the decode counts its files
+            f.unlink(missing_ok=True)
+        seeks = [max(0.0, t) for t in times]
+        got = decode_frames(str(path), {"moves": (set(seeks), vf)}, d, clock(str(path)))["moves"]
+        last = {got[t][1]: k for k, t in enumerate(seeks) if t in got}  # samples may share a frame: remove it after the last
+        for k, t in enumerate(seeks):
+            img = None
+            if t in got:
+                f = got[t][1]
+                with Image.open(f) as im:
+                    img = im.convert("RGB") if im.size == (w, h) else None
+                if last[f] == k:
+                    f.unlink(missing_ok=True)
+            yield img
+    finally:
+        for f in (*d.glob("moves*.png"), d / "select.txt", d / "select.log"):
+            f.unlink(missing_ok=True)
+        if own:
+            shutil.rmtree(d, ignore_errors=True)
 
 
 POSE_W = 160  # the frames either side of a join are compared this wide, in gray (#695)
 
 
-def join_motion(ing: dict, pieces: list[dict], fps: float, src: tuple[int, int], skip: set[int]) -> dict[int, float]:
+def join_motion(
+    ing: dict, pieces: list[dict], fps: float, src: tuple[int, int], skip: set[int], d: Path | None = None
+) -> dict[int, float]:
     """``{piece k: pose distance at the cut into k}`` (``rushes.picture.moves.pose_distance``) for every join of two
     main-rush pieces, the screen pieces ``skip`` aside: the last frame before the cut against the first after it, so
     the planner never dissolves across a moved body and covers a big pose jump. A frame that cannot be read leaves
-    its join unmeasured."""
+    its join unmeasured. Every join's frames come from one decode (``d``: the folder for it, `_screen_frames`)."""
     path = Path(str(ing.get("main") or ""))
     if not path.is_file():
         return {}
     off = video_offset_s(ing, "main")
 
-    def gray(t: float):  # noqa: ANN202
-        img = _decode_screen_frame(path, t + off, src, True)
+    def gray(img: Image.Image | None):  # noqa: ANN202
         if img is None:
             return None
         h = max(2, round(img.height * POSE_W / img.width / 2) * 2)
         return np.asarray(img.convert("L").resize((POSE_W, h), Image.Resampling.BOX))
 
-    out: dict[int, float] = {}
-    for k in range(1, len(pieces)):
+    joins = [
+        k
+        for k in range(1, len(pieces))
+        if not {k - 1, k} & skip and all(str(q.get("rush", "main")) == "main" for q in pieces[k - 1 : k + 1])
+    ]
+    times = []
+    for k in joins:  # the last frame before the cut, the first after it: every join from one decode
         a, b = pieces[k - 1], pieces[k]
-        if {k - 1, k} & skip or str(a.get("rush", "main")) != "main" or str(b.get("rush", "main")) != "main":
-            continue
-        fa, fb = gray(max(float(a["src0"]), float(a["src1"]) - 1 / fps)), gray(float(b["src0"]))
+        times += [max(float(a["src0"]), float(a["src1"]) - 1 / fps) + off, float(b["src0"]) + off]
+    frames = iter(_screen_frames(path, times, src, d, proxy=True))
+    out: dict[int, float] = {}
+    for k in joins:
+        fa, fb = gray(next(frames)), gray(next(frames))
         d = M.pose_distance(fa, fb) if fa is not None and fb is not None else None
         if d is not None:
             out[k] = d
@@ -607,25 +621,38 @@ def _screen_batch(ctx: Ctx, path: Path, src: tuple[int, int], native: set[float]
     return read, {t: pts for t, (pts, _) in frames["proxy"].items()}, {t: row[2] for t, row in records.items()}
 
 
-def classify_piece(
-    path: Path, offset: float, src: tuple[int, int], p: dict, role: str, *, decode=_decode_screen_frame
-) -> tuple[dict, Image.Image | None]:
-    """Return the source decision and the first sampled frame for reuse by the reframer."""
+def classify_pieces(
+    path: Path,
+    offset: float,
+    src: tuple[int, int],
+    pieces: list[dict],
+    role: str,
+    d: Path | None = None,
+    read: Callable | None = None,
+) -> list[tuple[dict, Image.Image | None]]:
+    """Per piece, the source decision and the first sampled frame for reuse by the reframer (only when it is already
+    proxy-sized: full-size frames are never kept). The two frames each piece is measured on come from one decode of
+    the rush for all pieces: ``read`` when the caller already holds them (`_screen_batch`), else `_screen_frames`
+    (#387)."""
     if role != "auto":
-        return {"source": role, "reason": "explicit", "measures": {}}, None
-    unknown = {"source": "camera", "reason": "insufficient samples", "measures": {}}
-    if float(p["src1"]) <= float(p["src0"]) or not path.is_file():
-        return unknown, None
-    t, dt = _classification_times(p)
-    first = decode(path, t + offset, src)
-    if first is None:
-        return unknown, None
-    second = decode(path, t + dt + offset, src)
-    evidence = screen_evidence(first, second) if second is not None else {}
-    if not evidence:
-        return unknown, None
-    source = "screen" if evidence["screen"] else "camera"
-    return {"source": source, "reason": "measured", "measures": evidence, "src_t": t, "interval_s": dt}, first
+        return [({"source": role, "reason": "explicit", "measures": {}}, None) for _ in pieces]
+    when: list[tuple[float, float] | None] = []
+    for p in pieces:
+        ok = float(p["src1"]) > float(p["src0"]) and path.is_file()
+        when.append(_classification_times(p) if ok else None)
+    times = [x for q in when if q for x in (q[0] + offset, q[0] + q[1] + offset)]
+    frames = (read(path, x, src) for x in times) if read else iter(_screen_frames(path, times, src, d))
+    out: list[tuple[dict, Image.Image | None]] = []
+    for q in when:
+        first, second = (next(frames), next(frames)) if q else (None, None)
+        evidence = screen_evidence(first, second) if first is not None and second is not None else {}
+        if q is None or not evidence:
+            out.append(({"source": "camera", "reason": "insufficient samples", "measures": {}}, None))
+            continue
+        source = "screen" if evidence["screen"] else "camera"
+        keep = first if first.width <= SCREEN_SAMPLE_W and first.height % 2 == 0 else None  # a full-size frame is not
+        out.append(({"source": source, "reason": "measured", "measures": evidence, "src_t": q[0], "interval_s": q[1]}, keep))
+    return out
 
 
 def screen_plan(
@@ -671,20 +698,21 @@ def screen_plan(
                 native.update((t + off, t + dt + off))
         points = _candidate_points(pieces, set(range(len(pieces))), possible=role == "auto" and len(pieces) > 1)
         proxies = {q["src"] + off for q in points}
-    with TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp:
         decode, timestamps, scan_lines = _screen_batch(ctx, path, src, native, proxies, Path(tmp))
+        classified = classify_pieces(path, off, src, pieces, role, read=decode) if mode != "off" else []
         for k, p in enumerate(pieces):
             span = {"piece": k, "f0": p["f0"], "f1": p["f1"], "src0": p["src0"], "src1": p["src1"]}
             if mode == "off":
                 base["decisions"].append({**span, "source": role, "reason": "disabled", "measures": {}})
                 continue
-            decision, first = classify_piece(path, off, src, p, role, decode=decode)
+            decision, first = classified[k]
             decision.update(span)
             base["decisions"].append(decision)
             if decision["source"] != "screen":
                 continue
             screen_pieces.add(k)
-            if first is not None and first.width <= SCREEN_SAMPLE_W and first.height % 2 == 0:
+            if first is not None:
                 first_frames[k] = first
 
         if not screen_pieces or not path.is_file():
@@ -899,7 +927,7 @@ def screen_plan(
     inputs=_inputs,
     outputs=["work/moves.json", "work/screen.json"],
     needs=["work/scan_frames/**", *(f"work/{n}.json" for n in (*INPUTS, "broll", "cards", "layout")), "work/voice.wav"],
-    writes=["work/edits_moves.json"],
+    writes=["work/edits_moves.json", "work/moves_frames/**"],
     version=5,
     tool="ffmpeg",
 )
@@ -944,7 +972,7 @@ def moves(ctx: Ctx) -> None:
         faced = {k for k, p in enumerate(edl["pieces"]) if faces and M._face(faces, float(p["src0"]), float(p["src1"]))[0]}
         cfg["region_events"] = region_events(ing, edl["pieces"], set(screen_pieces) | faced, src)  # no face, no screen
     if faces is not None:  # the body across each face cut picks cut, dissolve or punch-in (#695)
-        cfg["join_motion"] = join_motion(ing, edl["pieces"], fps, src, set(screen_pieces))
+        cfg["join_motion"] = join_motion(ing, edl["pieces"], fps, src, set(screen_pieces), ctx.w("moves_frames"))
     sal = _read(ctx, "salience")
     pro = delivery(ctx, sentences, words) if style != "off" and faces is not None and sal is not None else None
     plan = M.plan(

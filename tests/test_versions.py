@@ -139,3 +139,25 @@ def test_serve_lists_compares_reverts_and_previews_versions(take, capsys):
     r = c.post("/api/takes/take/versions/1/revert", json={"profile": "talking-head"}, headers=AUTH)
     assert r.status_code == 200 and r.json()["data"]["turn"]["reverted_to"] == 1
     assert c.post("/api/takes/take/versions/7/revert", json={}, headers=AUTH).status_code == 400
+
+
+def test_version_limit_counts_copies_and_protects_pins_and_revert_target(take, capsys, monkeypatch):
+    from rushes import history
+
+    run = take / "_rushes" / "talking-head"
+    copies = run / "versions"
+    monkeypatch.setenv("RUSHES_VERSION_LIMIT", "3")
+    _run(capsys, take)
+    (copies / "1" / ".pinned").touch()
+    for i in range(2, 5):
+        write_artifact(take / "edits.json", "edits", {"cut": [i]})
+        _run(capsys, take)
+    rows = history.versions(run)
+    assert [v["n"] for v in rows] == [1, 3, 4]
+    assert not (copies / "2").exists() and rows[0]["pinned"]
+    assert rows[-1]["size_bytes"] == sum(p.stat().st_size for p in (copies / "4").rglob("*") if p.is_file())
+    monkeypatch.setenv("RUSHES_VERSION_LIMIT", "1")
+    (run / "out" / "master.mp4").write_text("new edit")
+    history.revert(run, take, 3)
+    assert (run / "out" / "master.mp4").read_bytes() == (copies / "3/out/master.mp4").read_bytes()
+    assert [v["n"] for v in history.versions(run)] == [1, 3, 6]

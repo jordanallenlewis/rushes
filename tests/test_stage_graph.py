@@ -86,13 +86,13 @@ def test_render_waits_for_source_cards_when_enabled(stages):
 
 # The final composite and its partial file (docs/explanation/pipeline-order.md): render writes it, qa gates it.
 COMPOSITE = ("out/master.mp4", "out/master.part.mp4")
-# Stages allowed to wait for the render: qa (the gate) and, until #384 moves the mezzanine cleanup out of qa, shorts.
-WAIT_FOR_RENDER = {"qa", "shorts"}
+# The only stage allowed to wait for the render: qa, the gate (shorts run beside it since #384).
+WAIT_FOR_RENDER = {"qa"}
 
 
 def test_the_final_composite_is_a_leaf(stages):
-    """Derived outputs compose from the layers; no stage but qa reads the master, and only the gate (and shorts, #384)
-    waits for the render. A new output that needs the master needs a layer instead (pipeline-order.md)."""
+    """Derived outputs compose from the layers; no stage but qa reads the master, and only the gate waits for the
+    render. A new output that needs the master needs a layer instead (pipeline-order.md)."""
     for name, over in PROFILES.items():
         prof = _profile(*over)
         g = stage_graph(prof, stages)

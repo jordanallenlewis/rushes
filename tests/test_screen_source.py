@@ -71,7 +71,7 @@ def plan(ctx, monkeypatch, frames, cam=None):
     source.touch()
     calls = []
 
-    def decode(path, t, size, proxy=False):
+    def decode(_path, t, _size, proxy=False):  # each frame read from the shared pass, counted
         calls.append(t)
         return frames[int(t / 2)]
 
@@ -218,7 +218,7 @@ def test_stale_screen_decisions_are_ignored(ctx_factory, monkeypatch, index, con
         assert captions._screen_spans(ctx, from_dicts(pieces)) == []
     else:
         monkeypatch.setattr(thumbnails, "read_artifact", lambda *_: doc)
-        monkeypatch.setattr(moves, "classify_piece", lambda *_: ({"source": "camera"}, None))
+        monkeypatch.setattr(moves, "classify_pieces", lambda _p, _o, _s, ps, *_: [({"source": "camera"}, None) for _ in ps])
         assert thumbnails._screen_pieces(ctx, {"pieces": pieces}, {"main": "take.mp4"}) == []
 
 

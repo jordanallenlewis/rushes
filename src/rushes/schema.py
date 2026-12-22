@@ -192,7 +192,9 @@ SPEC: dict[str, dict[str, tuple]] = {
             "server, e.g. http://127.0.0.1:8000; or base_url_env), templates (capability -> WanGP template name; unset = the tested defaults), fps "
             "(clip frame rate) and voice (a voice description for voice lines). local:lumen takes style, seed, render_height and "
             "path (a checkout of your own); local:earshot takes axes (bright, hard, ring, size, space, width, energy, motion, each "
-            "-1 to 1), character and theme.",
+            '-1 to 1), character and theme. A cli:<name> table with capability = "voice" is a text-to-speech program: '
+            "command (an argument list with {text}, {output} and optional {voice} and {workdir}; no shell), env (extra "
+            "environment variable names it may see) and timeout_s; it is tried when listed in generate.preference.",
             {
                 "additionalProperties": {
                     "type": D,
@@ -222,6 +224,9 @@ SPEC: dict[str, dict[str, tuple]] = {
                         },
                         "character": {"type": S},
                         "theme": {"type": S},
+                        "capability": {"enum": ["voice"]},
+                        "command": {"type": L, "items": {"type": S}, "minItems": 1},
+                        "env": {"type": L, "items": {"type": S}},
                     },
                 }
             },
@@ -245,8 +250,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "clips": (
             S,
-            "Glob for several recordings to join, in name order, into the main one (all with the same size, rate and "
-            "codecs; not with ingest.cam or ingest.audio); empty = one recording.",
+            "Glob for several recordings to join, in name order, into the main one (clips that differ in size, rate or "
+            "sound are conformed to the first; not with ingest.cam or ingest.audio); empty = one recording.",
             {},
         ),
         "cam": (S, "Glob for a separate camera file (picture-in-picture layouts); empty = none.", {}),
@@ -1296,7 +1301,9 @@ SPEC: dict[str, dict[str, tuple]] = {
             "(B-roll only); transition_s: this insert's crossfade (data: 0.2 s eased; -1 = default); generate: a prompt "
             "for a clip made by the generation provider (generate.enabled) when file matches nothing (or is unset), "
             "generate_s long (default 5 s): kind footage, always screen+cam, labelled generated in broll.json, left "
-            "out when no provider can make it. focus: [x, y, w, h] in clip pixels, the part of a screen recording "
+            "out when no provider can make it; generate_as: clip (default) or still (an image from an image provider "
+            "that draws the prompt, held generate_s, for a spoken idea that has no footage; the deterministic plate "
+            "never stands in). focus: [x, y, w, h] in clip pixels, the part of a screen recording "
             "that matters; the picture pushes in on it (broll.focus_fill) clear of the caption band (a <clip>.focus.json "
             "sidecar of {t, x, y, w, h} entries gives a track instead; this box wins); screen: flat, tilt or fan, this "
             'insert\'s entry (default broll.screen); shows: the places and things the clip shows (e.g. ["Greenland", '
@@ -1314,6 +1321,7 @@ SPEC: dict[str, dict[str, tuple]] = {
                         "credit": {"type": B},
                         "generate": {"type": S},
                         "generate_s": {"type": F, "minimum": 1, "maximum": 30},
+                        "generate_as": {"type": S, "enum": ["clip", "still"]},
                         "phrases": {"type": L, "items": {"type": S}},
                         "min_s": {"type": F, "minimum": 0.5},
                         "max_s": {"type": F, "minimum": 0.5},
@@ -2457,6 +2465,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "retouch kept) cropped 9:16 on the face, overlays and captions re-placed for vertical; blur = the source "
             "letterboxed on a blurred fill; crop = a centre crop; pad = bars.",
             {"enum": ["reframe", "blur", "crop", "pad"]},
+        ),
+        "base": (
+            S,
+            "reframe: the rush the Short crops. auto = on a take with a separate camera rush that has a face track, the "
+            "camera (the speaker, with skin's retouch when on), else the main rush; main = always the main rush (on a "
+            "screen + camera take the screen, the picture-in-picture left out); cam = the camera rush when there is one.",
+            {"enum": ["auto", "main", "cam"]},
         ),
         "group_s": (
             F,

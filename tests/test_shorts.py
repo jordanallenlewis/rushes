@@ -988,3 +988,108 @@ def test_fit_short_inside_hold_clones_original_donor(tmp_path, monkeypatch):
     monkeypatch.setattr(shorts_mod, "_check", lambda *_: None)
     shorts_mod.render_fit(ctx, 1, 2.0, 3.0, ctx.w("mix.wav"))
     assert "trim=start_pts=44:end_pts=45,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop=29" in graphs[0]
+
+
+# ---- screen + camera takes (#385): the speaker layer is the Short's base, not a crop of the screen ---------------------
+
+SCREEN = (20, 40, 200)  # the screen recording: flat blue, no face
+
+
+def _screen_cam_ctx(tmp_path: Path):
+    """The synthetic take as a screen + camera take: ``main`` is a blue screen recording, ``cam`` the face rush (its
+    face track under ``rushes.cam``), laid out as a picture-in-picture in the master."""
+    from rushes.artifacts import read_artifact, write_artifact
+
+    ctx = _take_ctx(tmp_path)
+    take = ctx.take
+    _ff(
+        *("-f", "lavfi", "-i", f"color=c=0x{SCREEN[0]:02x}{SCREEN[1]:02x}{SCREEN[2]:02x}:s={MW}x{MH}:r=30:d=12"),
+        *("-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-g", "30"),
+        take / "screen.mp4",
+    )
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    ing |= {"main": str(take / "screen.mp4"), "cam": str(take / "take.mp4")}
+    write_artifact(ctx.w("ingest.json"), "ingest", ing)
+    an = read_artifact(ctx.w("analysis.json"), "analysis")
+    cam = an["rushes"].pop("main")
+    an["rushes"] = {"cam": cam, "main": {**cam, "rush": "screen.mp4", "faces": []}}
+    write_artifact(ctx.w("analysis.json"), "analysis", an)
+    plan = read_artifact(ctx.w("picture.json"), "picture")
+    plan |= {"layout": "pip", "pip": {"corner": "bottom-right", "size": 0.25, "margin": 0.03, "offset": 0.0}}
+    write_artifact(ctx.w("picture.json"), "picture", plan)
+    return ctx
+
+
+@ffmpeg_only
+def test_a_screen_and_camera_short_reframes_the_speaker_not_the_screen(tmp_path):
+    ctx = _screen_cam_ctx(tmp_path)
+    it = _run_shorts(ctx)[0]
+    assert it["base"] == "cam" and "pip" not in it  # nothing is dropped: the camera is the picture
+    assert it["crop"]["faces"] > 0 and it["crop"]["size"] == [304, 540]
+    fr = _frames(Path(it["file"]), SW, SH)
+    gray = fr.astype(int).mean(3)
+    fy0, fy1 = round(200 * SH / MH), round((200 + FACE) * SH / MH)
+    for k, g in enumerate(gray):  # the speaker's face, whole on every frame
+        cols = np.flatnonzero((g[fy0 + 4 : fy1 - 4] > 200).any(0))
+        assert cols.size and cols[0] > 0 and cols[-1] < SW - 1, k
+    corner = fr[60, 100:140, 40:80].reshape(-1, 3).mean(0)  # the camera's background, not the blue screen
+    assert np.abs(corner - BG).max() < 12, corner
+
+
+@ffmpeg_only
+@pytest.mark.parametrize(("rush", "hidden"), [("cam", True), ("main", False)])
+def test_a_camera_short_blurs_the_cameras_redaction_boxes_not_the_screens(tmp_path, rush, hidden):
+    """A redaction box belongs to one rush: with the camera as the base, the camera's box still hides what it covers,
+    and a box drawn on the screen recording does not land on the speaker."""
+    from rushes.artifacts import write_artifact
+
+    ctx = _screen_cam_ctx(tmp_path)
+    box = {"rush": rush, "t0": 0.0, "t1": 1000.0, "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
+    write_artifact(ctx.w("redact.json"), "redact", {"boxes": [box]})
+    it = _run_shorts(ctx)[0]
+    assert it["base"] == "cam"
+    y = round((200 + FACE / 2) * SH / MH)  # a row through the face: a sharp edge unless the box blurs it
+    rows = _frames(Path(it["file"]), SW, SH).astype(int).mean(3)[:, y]
+    steps = np.abs(np.diff(rows, axis=1)).max(1)
+    assert (steps.max() < 40) if hidden else (steps.min() > 80), (steps.min(), steps.max())
+
+
+@ffmpeg_only
+def test_shorts_base_main_keeps_the_screen_and_says_the_pip_is_dropped(tmp_path):
+    ctx = _screen_cam_ctx(tmp_path)
+    ctx.profile.values["shorts.base"] = "main"
+    it = _run_shorts(ctx)[0]
+    assert it["base"] == "main" and it["pip"]
+    corner = _frames(Path(it["file"]), SW, SH)[60, 100:140, 40:80].reshape(-1, 3).mean(0)
+    assert np.abs(corner - np.array(SCREEN)).max() < 20, corner
+
+
+@ffmpeg_only
+def test_a_camera_short_shows_skins_retouched_camera_piece(tmp_path):
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.stages.skin import piece_file
+
+    ctx = _screen_cam_ctx(tmp_path)
+    ctx.profile.values["skin.enabled"] = True
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    recs = {}
+    for k, p in enumerate(edl["pieces"]):
+        n, key = int(p["f1"]) - int(p["f0"]), f"{k:04d}"
+        dst = piece_file(ctx, "cam", key)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        x = f"240+20*(t+{p['src0']})"
+        _ff(
+            *("-f", "lavfi", "-i", f"color=c=0x{MZ[0]:02x}{MZ[1]:02x}{MZ[2]:02x}:s={MW}x{MH}:r=30"),
+            *("-f", "lavfi", "-i", f"color=c=white:s={FACE}x{FACE}:r=30"),
+            *("-filter_complex", f"[0][1]overlay=x='{x}':y=200:eval=frame,format=yuv420p[v]"),
+            *("-map", "[v]", "-frames:v", n, "-c:v", "ffv1", dst),
+        )
+        recs[key] = {"frames": n, "src": [0, n], "face_frames": n, "change_mean": 0.001}
+        recs[key] |= {"texture": 1.0, "shimmer": 0.0, "outside_changed": 0}
+    params = {"strength": 0.5, "redness": 0.7, "protect_beard": False}
+    doc = {"rush": "take.mp4", "role": "cam", "reason": None, "params": params, "pieces": recs}
+    write_artifact(ctx.w("skin.json"), "skin", doc)
+    it = _run_shorts(ctx)[0]
+    assert it["base"] == "cam"
+    corner = _frames(Path(it["file"]), SW, SH)[60, 100:140, 40:80].reshape(-1, 3).mean(0)
+    assert np.abs(corner - np.array(MZ)).max() < 20, corner  # skin's camera, as the camera card shows it

@@ -15,7 +15,12 @@ describe('VersionHistory', () => {
 
   it('lists every version newest first and compares two side by side', async () => {
     const compare = vi.spyOn(app.client, 'compareVersions').mockResolvedValue({ a: v(1), b: v(3), edits_changed: ['cut'] });
-    render(VersionHistory, { take: 't', profile: 'p', versions: [v(1), v(2), v(3)] });
+    render(VersionHistory, { take: 't', profile: 'p', versions: [v(1, { size_bytes: 2048, pinned: true }), v(2), v(3)] });
+    const row = screen.getByRole('button', { name: 'Versions 3' });
+    expect(row).toHaveAttribute('aria-expanded', 'false'); // closed first: the video matters most on this screen
+    expect(screen.queryByRole('button', { name: 'Compare the two picked' })).toBeNull();
+    await fireEvent.click(row);
+    expect(screen.getByText(/2.0 KB/)).toHaveTextContent('pinned');
     expect(screen.getAllByText(/^Version \d$/).map((e) => e.textContent)).toEqual(['Version 3', 'Version 2', 'Version 1']);
     const button = screen.getByRole('button', { name: 'Compare the two picked' });
     expect(button).toBeDisabled();
@@ -36,6 +41,7 @@ describe('VersionHistory', () => {
     const revert = vi.spyOn(app.client, 'revertVersion').mockResolvedValue({ turn: { summary: 'Went back to version 1.' } as never, restored: 'versions/1', edits_before: null, next: '' });
     const done = vi.fn();
     render(VersionHistory, { take: 't', profile: 'p', versions: [v(1), v(2)], onreverted: done });
+    await fireEvent.click(screen.getByRole('button', { name: 'Versions 2' }));
     expect(screen.getAllByRole('button', { name: 'Go back to this' })).toHaveLength(1); // version 2 is current
     await fireEvent.click(screen.getByRole('button', { name: 'Go back to this' }));
     expect(revert).not.toHaveBeenCalled();
