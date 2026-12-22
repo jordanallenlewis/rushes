@@ -34,6 +34,7 @@ const labels = (typeof LABELS === "undefined" ? ["title"] : LABELS).map(key => {
   const el = new El({"data-var": key});
   if (typeof LABELS === "undefined") el.setAttribute("data-split", "light");
   el.parentElement = new El({"data-part": "heavy"});
+  if (typeof WIDTHS !== "undefined") [el.parentElement.scrollWidth, el.parentElement.clientWidth] = WIDTHS;
   return el;
 });
 const wordParts = () => labels.flatMap(el => el.children).filter(c => c.attrs && c.attrs["data-part"]);
@@ -50,7 +51,8 @@ require("./vars.js");
 require("./rushes-motion.js");
 const words = wordParts().filter(c => c.attrs["data-word"] !== undefined);
 const at = t => { window.__rushesRenderAt(t);
-  return {card: {...card.style}, words: words.map(w => ({...w.style, text: w.textContent, cls: w.className}))}; };
+  return {card: {...card.style}, words: words.map(w => ({...w.style, text: w.textContent, cls: w.className})),
+    lines: labels.map(l => ({...l.parentElement.style}))}; };
 console.log(JSON.stringify(TIMES.map(at)));
 """
 
@@ -295,6 +297,17 @@ def test_grouped_card_copy_has_fixed_slots_and_one_accent(tmp_path, template):
         assert [w["visibility"] for w in row["words"]] == ["visible"] * (i + 1) + ["hidden"] * (3 - i)
     assert moving[-1] == frames("none")[0]
     assert all(w["visibility"] == "visible" for w in frames("line")[0]["words"])
+
+
+@needs_node
+@pytest.mark.parametrize(("widths", "overflow"), [([500, 700], "visible"), ([900, 700], "clip visible")])
+def test_a_rising_word_is_not_cut_off_by_its_line(tmp_path, widths, overflow):
+    """A line that fits is not clipped while its words rise; one too long is clipped sideways only (its ellipsis)."""
+    req = GraphicsReq(resolve("lower-third/clean"), {"title": "Ice cap"}, 2, FPS, 800, 220, typography={"entrance": "words"})
+    prepare_project(req, tmp_path / "p")
+    script = f"const WIDTHS = {widths};\n" + _DOM.replace("TIMES", "[0,1]")
+    rows = json.loads(subprocess.check_output(["node", "-e", script], cwd=tmp_path / "p"))
+    assert [row["lines"][0]["overflow"] for row in rows] == [overflow] * 2
 
 
 def test_single_content_word_can_carry_a_section(ctx_factory):

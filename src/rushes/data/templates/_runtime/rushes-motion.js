@@ -35,6 +35,7 @@
   // it fills. The word at V.accent carries the class "accent".
   var type = V.typography || V;
   var wordCount = 0;
+  var grouped = [];
   function split(el, s, weight) {
     el.textContent = "";
     s.split(/\s+/).filter(Boolean).forEach(function (w, i) {
@@ -62,6 +63,7 @@
       // The word spans own the motion. Moving their line as well would displace the final slots.
       el.parentElement.removeAttribute("data-part");
       split(el, s, "light");
+      grouped.push(el.parentElement); // the line (.title, .subtitle): it is what clips
     }
     else if (el.hasAttribute("data-split")) split(el, s, el.getAttribute("data-split"));
   });
@@ -125,6 +127,12 @@
   }
 
   function renderAt(time) {
+    // A rising, blurred word reaches past its line box, so a line that fits is not clipped at all; only copy too long
+    // for the card keeps its ellipsis (clipped sideways). Measured per frame: the font may load after this script.
+    grouped.forEach(function (line) {
+      line.style.minWidth = "0";
+      line.style.overflow = line.scrollWidth > line.clientWidth ? "clip visible" : "visible";
+    });
     if (scrim) scrim.style.opacity = V.startSettled ? "1" : String(1 - Math.pow(1 - clamp(time / V.scrim), 3));
     var exiting = time >= exitAt;
     var q = exiting ? easeOut(clamp((time - exitAt) / exitDur)) : 0;
