@@ -6,7 +6,9 @@ import io
 import re
 import sys
 import tarfile
+import threading
 import zipfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -64,6 +66,28 @@ def test_a_wrong_download_leaves_what_was_there(tmp_path, monkeypatch, change, s
     with pytest.raises(gf.Refused, match=says):
         gf.install([change(build)], to)
     assert sorted(p.name for p in to.iterdir()) == ["ffmpeg", "ffprobe"]
+
+
+def test_the_download_names_the_app(tmp_path):
+    """The server of the Mac builds answers 403 to Python's default name."""
+    names = []
+
+    class Server(BaseHTTPRequestHandler):
+        def do_GET(self):
+            names.append(self.headers["User-Agent"])
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(WORKS)))
+            self.end_headers()
+            self.wfile.write(WORKS)
+
+        def log_message(self, *args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Server) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        gf.download(f"http://127.0.0.1:{server.server_port}/f", hashlib.sha256(WORKS).hexdigest(), tmp_path / "f")
+        server.shutdown()
+    assert names == ["rushes-desktop"]
 
 
 @unix

@@ -27,6 +27,7 @@ from pathlib import Path
 
 PINS = Path(__file__).resolve().with_name("ffmpeg.json")
 TRIES = 3
+CLIENT = {"User-Agent": "rushes-desktop"}  # the Mac builds' server refuses Python's default name with a 403
 # Where Linux systems keep their certificates: uv's Python knows only some of these places.
 CERTIFICATES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem")
 
@@ -52,7 +53,8 @@ def download(url: str, sha256: str, to: Path) -> None:
         digest, done, said = hashlib.sha256(), 0, -1
         try:
             tls = context() if url.startswith("https:") else None
-            with urllib.request.urlopen(url, timeout=60, context=tls) as answer, to.open("wb") as out:
+            request = urllib.request.Request(url, headers=CLIENT)
+            with urllib.request.urlopen(request, timeout=60, context=tls) as answer, to.open("wb") as out:
                 size = int(answer.headers.get("Content-Length") or 0)
                 while block := answer.read(1 << 20):
                     out.write(block)
