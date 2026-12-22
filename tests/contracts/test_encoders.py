@@ -52,6 +52,7 @@ def test_every_contract_has_its_test():
     names |= dict.fromkeys(("libass", "pysubs2-libass"), "captions")
     names["ffprobe-start-time-offsets-ffmpeg-axcorr"] = "ingest"
     names["auto-editor"] = "cut"
+    names["opentimelineio"] = "timeline"
     for cid in contracts.covered():
         assert (root / "tests" / "contracts" / f"test_{names.get(cid, cid.replace('-', '_'))}.py").exists(), cid
     assert set(names) <= set(contracts.covered())

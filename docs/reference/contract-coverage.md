@@ -2,7 +2,7 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-19 of 42 components that Rushes calls have an invocation contract (45%). See [invocation contracts](../explanation/invocation-contracts.md).
+20 of 42 components that Rushes calls have an invocation contract (48%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
@@ -20,6 +20,7 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | libass | contract | rushes.render.compose:ass_filter |
 | local-llm-via-llama-cpp-server | contract | rushes.llm:Provider.complete |
 | mediapipe | contract | rushes.engines.face:mediapipe |
+| opentimelineio | contract | rushes.stages.cut:write_otio |
 | pysubs2-libass | contract | rushes.stages.captions:build_subs |
 | video-depth-anything | contract | rushes.engines.depth:vda_small |
 | whisper-cpp | contract | rushes.stages.transcribe:whisper_cpp |
@@ -46,7 +47,6 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | earshot | pending | sfx |
 | pytorch | pending | skin |
 | pytesseract | pending | thumbnails |
-| opentimelineio | pending | timeline |
 | ctranslate2 | pending | transcribe |
 | ace-step-1-5 | none | not called by Rushes: no call |
 | animation-sfx-skills | none | not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes |

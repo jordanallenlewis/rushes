@@ -141,7 +141,14 @@ components:
   hardware_profiles:
   - cpu
   notes: ASWF project. The edit decision list exported as OTIO lets a human open any auto-edit in Resolve/Kdenlive/Premiere.
-  contract: {pending: timeline}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_timeline.py
+    entry: rushes.stages.cut:write_otio
+    checked: "2026-12-22"
+    # one video track; every time is a RationalTime at the output frame rate; write_to_file picks the otio_json
+    # adapter from the suffix
+    timeline: {name: rushes edit}
+    track: {name: V1}
+    suffix: .otio
 - id: ffprobe-start-time-offsets-ffmpeg-axcorr
   stage: ingest
   name: ffprobe start_time offsets + ffmpeg axcorrelate
