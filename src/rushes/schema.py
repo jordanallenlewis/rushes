@@ -245,8 +245,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "clips": (
             S,
-            "Glob for several recordings to join, in name order, into the main one (all with the same size, rate and "
-            "codecs; not with ingest.cam or ingest.audio); empty = one recording.",
+            "Glob for several recordings to join, in name order, into the main one (clips that differ in size, rate or "
+            "sound are conformed to the first; not with ingest.cam or ingest.audio); empty = one recording.",
             {},
         ),
         "cam": (S, "Glob for a separate camera file (picture-in-picture layouts); empty = none.", {}),

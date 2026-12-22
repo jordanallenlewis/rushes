@@ -55,6 +55,10 @@ Exit code 0 means every stage passed, including the QA gate. Every `--json` outp
 (do the `fix`). Exit codes: 1 stage/gate failed, 2 usage or profile error, 4 publish refused, 127 missing tool.
 `rushes contract --json` lists all commands, flags, error kinds and exit codes.
 
+For a folder of many clips, read `rushes log ./rushes --json` (per clip: length, speech, pauses, repeated attempts,
+shake, tilt, first and last line) instead of every transcript; `rushes log ./rushes --find "phrase" --json` gives the
+clip and time range of a line. Join the clips of one story into one take with `ingest.clips`.
+
 ## 4. Review cheaply (text first, images second)
 
 | Look at | For |

@@ -82,7 +82,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `main` | string |  | Glob (relative to the take folder) for the main video; empty = the largest video file (B-roll files of broll.inserts never count). |
-| `clips` | string |  | Glob for several recordings to join, in name order, into the main one (all with the same size, rate and codecs; not with ingest.cam or ingest.audio); empty = one recording. |
+| `clips` | string |  | Glob for several recordings to join, in name order, into the main one (clips that differ in size, rate or sound are conformed to the first; not with ingest.cam or ingest.audio); empty = one recording. |
 | `cam` | string |  | Glob for a separate camera file (picture-in-picture layouts); empty = none. |
 | `cam_as_main_when_alone` | boolean |  | Use a file matched by ingest.cam as the main video when it is the take's only non-B-roll video. Off by default so profiles that require gameplay or screen footage still fail when only a camera file exists. |
 | `audio` | string |  | Glob for a separate audio recorder file to use as the master audio; empty = the main file's audio. |

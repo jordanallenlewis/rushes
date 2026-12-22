@@ -482,7 +482,7 @@
     },
     "clips": {
      "type": "string",
-     "description": "Glob for several recordings to join, in name order, into the main one (all with the same size, rate and codecs; not with ingest.cam or ingest.audio); empty = one recording."
+     "description": "Glob for several recordings to join, in name order, into the main one (clips that differ in size, rate or sound are conformed to the first; not with ingest.cam or ingest.audio); empty = one recording."
     },
     "cam": {
      "type": "string",
