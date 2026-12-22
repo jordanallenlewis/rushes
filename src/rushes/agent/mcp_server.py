@@ -1,6 +1,6 @@
 """`rushes mcp`: the Rushes tools over MCP on stdio (needs the optional extra: pip install "rushes[agent]").
 
-stdio only: the server opens no port and serves exactly the agent process that started it. Each tool call runs its
+stdio only: the server opens no port and serves exactly the agent process that started it. Each CLI tool runs its
 `rushes ... --json` command line in a worker thread (``tools.call_tool``) and returns the envelope as JSON text and as
 structured content; a failed command is an MCP tool error carrying the same envelope, and so is a result the privacy
 check withholds (``rushes.agent.gate``).
@@ -20,13 +20,13 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from .. import __version__
-from ..contract import RushesError
+from .. import __version__, skill_guides
+from ..contract import RushesError, envelope
 from . import procs
-from .tools import call_tool, tool_table
+from .tools import GUIDE_TASKS, call_tool, checked_args, required_guide, tool_table
 
 INSTRUCTIONS = (
-    "Rushes turns raw footage into a finished video. Every tool is one `rushes ... --json` command and returns its JSON "
+    "Rushes turns raw footage into a finished video. Read rushes_guide for each task before editing. Each tool returns a JSON "
     "envelope {rushes_json, command, ok, data, error, warnings}; on failure error.fix says what to do; "
     "data.withheld means the command ran but its result stays on the user's machine. Start with rushes_contract or rushes_stages, run with rushes_run (cached), check rushes_qa_result."
 )
@@ -49,6 +49,39 @@ def build_server(root: Path | None = None) -> Any:
     anyio, types, Server, _ = _sdk()
     root = (root or Path.cwd()).resolve()
 
+    resources = {f"rushes://guide/{task}": (task, parts[0]) for task, parts in GUIDE_TASKS.items()}
+    resources.update({f"rushes://guide/{task}/{part}": (task, part) for task, parts in GUIDE_TASKS.items() for part in parts})
+
+    def remaining(ctx: Any, task: str) -> str | None:
+        read = ctx.lifespan_context.get("guides", set())
+        return next((part for part in GUIDE_TASKS[task] if (task, part) not in read), None)
+
+    def guide(ctx: Any, task: str, skill: str) -> dict:
+        parts = GUIDE_TASKS[task]
+        if skill not in parts:
+            raise RushesError("usage", "Unknown guide skill", fix="Choose a skill from " + ", ".join(parts))
+        text, version = skill_guides.full_form(skill)
+        # Each Server.run creates a fresh lifespan. Failed reads earn no credit.
+        ctx.lifespan_context.setdefault("guides", set()).add((task, skill))
+        return {"task": task, "skills": {skill: text}, "version": version, "parts": list(parts), "next": remaining(ctx, task)}
+
+    async def list_resources(ctx: Any, params: Any) -> Any:
+        return types.ListResourcesResult(
+            resources=[
+                types.Resource(uri=uri, name=f"Rushes {task} guide ({skill})", mime_type="application/json")
+                for uri, (task, skill) in resources.items()
+            ]
+        )
+
+    async def read_resource(ctx: Any, params: Any) -> Any:
+        task = resources.get(str(params.uri))
+        if task is None:
+            raise ValueError("Unknown Rushes guide")
+        data = guide(ctx, *task)
+        return types.ReadResourceResult(
+            contents=[types.TextResourceContents(uri=params.uri, mime_type="application/json", text=json.dumps(data))]
+        )
+
     async def list_tools(ctx: Any, params: Any) -> Any:
         return types.ListToolsResult(
             tools=[types.Tool(name=t["name"], description=t["description"], input_schema=t["inputSchema"]) for t in tool_table()]
@@ -56,12 +89,29 @@ def build_server(root: Path | None = None) -> Any:
 
     async def call(ctx: Any, params: Any) -> Any:
         started: list[Any] = []
+        args = dict(params.arguments or {})
+        task = required_guide(params.name, args)
 
         def work() -> dict:
-            return call_tool(params.name, dict(params.arguments or {}), root=root, on_start=started.append)
+            return call_tool(params.name, args, root=root, on_start=started.append)
 
         try:
-            env = await anyio.to_thread.run_sync(work, abandon_on_cancel=True)
+            if params.name == "rushes_guide":
+                name = args.get("task")
+                if set(args) - {"task", "skill"} or not isinstance(name, str) or name not in GUIDE_TASKS:
+                    raise RushesError("usage", "Unknown guide task", fix="Choose a task from " + ", ".join(GUIDE_TASKS))
+                env = envelope(params.name, True, guide(ctx, name, args.get("skill", GUIDE_TASKS[name][0])))
+            elif task and (part := remaining(ctx, task)):
+                checked_args(params.name, args, root)
+                raise RushesError(
+                    "usage",
+                    f"Read the {task} guide in this session first",
+                    fix=f'Call rushes_guide({{"task":"{task}","skill":"{part}"}}) and follow next until null, then retry.',
+                )
+            else:
+                env = await anyio.to_thread.run_sync(work, abandon_on_cancel=True)
+        except RushesError as exc:
+            env = envelope(params.name, False, {}, exc)
         except anyio.get_cancelled_exc_class():
             for p in started:  # the client cancelled the call: stop that child's group, not the server
                 threading.Thread(target=procs.stop_group, args=(p,), daemon=True).start()
@@ -72,7 +122,15 @@ def build_server(root: Path | None = None) -> Any:
             is_error=not env.get("ok", False),
         )
 
-    return Server("rushes", version=__version__, instructions=INSTRUCTIONS, on_list_tools=list_tools, on_call_tool=call)
+    return Server(
+        "rushes",
+        version=__version__,
+        instructions=INSTRUCTIONS,
+        on_list_tools=list_tools,
+        on_call_tool=call,
+        on_list_resources=list_resources,
+        on_read_resource=read_resource,
+    )
 
 
 def serve(root: Path | None = None) -> None:
