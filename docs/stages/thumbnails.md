@@ -44,8 +44,9 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    edge-aware pass on a narrow band only (`matte_head.refine_hair`): the model's soft ramp plus 12 px at 1080 lines,
    above the eye line. There each pixel's colour is unmixed between the local hair colour (from the model's sure
    foreground) and the local background colour (from its sure background), so thin strands keep their partial cover
-   instead of a smeared ramp. Where the two colours are too alike (an RGB distance under 0.10) or no sure sample is
-   near, the model matte stays. Face, neck, shoulders and clear background are unchanged, and no pixel colour is
+   instead of a smeared ramp. Where the two colours are too alike (an RGB distance under 0.10), no sure sample is
+   near, or a sample is not one colour (it spreads over more than 15 to 35 % of that distance: leaves and sky, a post
+   behind the head), the model matte stays. Face, neck, shoulders and clear background are unchanged, and no pixel colour is
    edited.
 3. Code prepares frames from the edit's own B-roll, privacy-checked main-source screen crops, and an always-available
    deterministic procedural plate. It rejects real plates that fail the dark-edge/wedge gate. Ranked 16:10 screen crops

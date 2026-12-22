@@ -1,6 +1,6 @@
 # bokeh
 
-**Layer:** picture (after matte and skin, before captions). Off in `base`; on in `talking-head` and `screen-tutorial`.
+**Layer:** picture (after matte and skin, before captions). Off by default: turn on `bokeh.enabled` and `matte.enabled` together.
 
 ## What it does
 

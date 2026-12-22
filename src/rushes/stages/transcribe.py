@@ -2,6 +2,7 @@
 
 Invariants:
 - Master QA skips an unavailable selected engine. Test: tests/test_master_speech.py::test_selected_but_missing_engine_skips
+- Ask every recogniser window for written sentences. Test: tests/test_asr_context.py::test_every_window_is_asked_for_written_sentences
 - Tied DTW starts keep token order without overlaps. Test: tests/test_asr_context.py::test_equal_dtw_starts_keep_word_order
 - Deduplicate vocabulary case-insensitively in first-seen order and count excess terms. Test: tests/test_asr_context.py::test_vocabulary_pack_dedupes_caps_and_keeps_order
 - A multi-token whisper.cpp word starts at its first DTW timestamp and ends by the next word. Test: tests/test_asr_context.py::test_whisper_cli_dtw_words_of_several_tokens_stay_ordered
@@ -41,6 +42,18 @@ VERBATIM_PROMPTS = {
     "pt": "Então, hum, a gente, é, usa os, hum, dados, e, ahn, é, hum, é basicamente, hum, o mesmo.",
     "nl": "Dus, eh, we, ehm, we gebruiken de, eh, data, en, ehm, het is, eh, het is eigenlijk, eh, hetzelfde.",
 }
+# Clean initial prompts, for a run without a verbatim one. Whisper writes each 30 s window in the style of the text
+# before it; with none it picks one, so a window could come back without capitals and full stops beside one with them
+# (one endless sentence for the plan, the cut, the captions and Shorts). Greetings only: nothing a take is about.
+STYLE_PROMPTS = {
+    "en": "Hello, and welcome. Today we're here, and I'll show you what we do.",
+    "de": "Hallo und willkommen. Heute sind wir hier, und ich zeige euch, was wir machen.",
+    "fr": "Bonjour, et bienvenue. Aujourd'hui, nous sommes ici, et je vous montre ce que nous faisons.",
+    "es": "Hola, y bienvenidos. Hoy estamos aquí, y os enseño lo que hacemos.",
+    "it": "Ciao, e benvenuti. Oggi siamo qui, e vi mostro quello che facciamo.",
+    "pt": "Olá, e bem-vindos. Hoje estamos aqui, e vou mostrar o que fazemos.",
+    "nl": "Hallo, en welkom. Vandaag zijn we hier, en ik laat zien wat we doen.",
+}
 TRIM_KEYS = ("cut.fillers", "cut.repeats", "cut.false_starts")
 
 
@@ -55,8 +68,12 @@ def verbatim_prompt(ctx: Ctx, align: str = "none") -> str | None:
     mode = str(ctx.p("transcribe.verbatim", "auto"))
     if mode == "off" or (mode == "auto" and (not trims_wanted(ctx) or align != "ctc")):
         return None
-    lang = str(ctx.p("transcribe.language", "en")).split("-")[0].lower()
-    return VERBATIM_PROMPTS.get(lang)  # none for auto: a prompt in one language would steer the detection
+    return VERBATIM_PROMPTS.get(_lang(ctx))  # none for auto: a prompt in one language would steer the detection
+
+
+def style_prompt(ctx: Ctx) -> str | None:
+    """The clean prompt that asks for capitals and punctuation, or None (``auto``, or a language without one)."""
+    return STYLE_PROMPTS.get(_lang(ctx))
 
 
 VOCAB_MAX = 40  # terms sent to the recogniser; faster-whisper keeps at most ~223 hotword tokens anyway
@@ -93,7 +110,7 @@ def asr_vocabulary(ctx: Ctx) -> tuple[list[str], int]:
 
 
 def asr_context(primer: str | None, vocabulary: list[str]) -> str | None:
-    """The text that conditions every recogniser window: the verbatim primer, then the vocabulary as a list."""
+    """The text that conditions every recogniser window: the primer (verbatim or clean), then the vocabulary as a list."""
     parts = [primer] if primer else []
     if vocabulary:
         parts.append(", ".join(vocabulary) + ".")
@@ -638,8 +655,8 @@ def _check_transcript(
 
     def decode(start: float, end: float) -> list[dict]:
         log(f"transcribe: checking speech again from {start:.2f}s to {end:.2f}s")
-        # Fresh window, no disfluency primer. Preserve user vocabulary and the take's time base.
-        context = asr_context(None, vocabulary)
+        # Fresh window, no disfluency primer. Preserve the written style, user vocabulary and the take's time base.
+        context = asr_context(style_prompt(ctx), vocabulary)
         with tempfile.TemporaryDirectory(dir=wav.parent) as tmp:
             clip = Path(tmp) / "voice.wav"
             samples, rate = sf.read(wav, start=round(start * 16000), stop=round(end * 16000), dtype="int16")
@@ -724,6 +741,7 @@ def _a_worker() -> bool:
     ],
     inputs=_inputs,
     key_values=_key_values,
+    version=2,  # 2: every window is asked for capitals and punctuation
     outputs=["work/words.json", "work/sentences.json"],
     tool="ffmpeg",
     engine="asr",
@@ -746,7 +764,7 @@ def transcribe(ctx: Ctx) -> None:
     vocabulary, vocab_dropped = asr_vocabulary(ctx)
     if vocab_dropped:
         log(f"transcribe: vocabulary has {vocab_dropped} more terms than the {VOCAB_MAX} sent to the recogniser")
-    context = asr_context(prompt, vocabulary)
+    context = asr_context(prompt or style_prompt(ctx), vocabulary)
     configured_language = str(ctx.p("transcribe.language", "en"))
     language_record: dict[str, str] = {}
     ran: dict[str, Any] = {}

@@ -26,7 +26,7 @@ breaths_db = 9.0            # breaths, clicks and bumps between words lowered 9 
 
 # Presenter finish defaults: deterministic, gentle, and bounded by the subject matte.
 [matte]
-enabled = false            # subject matte (BiRefNet; needs the model and is slow on CPU): turn on for background blur
+enabled = false            # subject matte (BiRefNet; needs the model, slow without a graphics card)
 
 [skin]
 enabled = true             # gentle skin evening, never generative (strength is capped at 0.8)
@@ -34,7 +34,7 @@ strength = 0.21
 protect_beard = true
 
 [bokeh]
-enabled = true             # background blur from the matte; skips with "needs matte" if matte is switched off
+enabled = false            # background blur: needs the subject matte, so turn on both
 strength = 0.45
 
 [sound]                     # sound supports, never distracts: quiet beds and at most one graphic SFX per minute

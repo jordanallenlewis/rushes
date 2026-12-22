@@ -89,6 +89,53 @@ def test_context_text():
     assert tr.asr_context(PRIMER, ["A"]) == PRIMER + " A."
 
 
+def _stage_context(ctx, monkeypatch, tmp_path):
+    """The text every recogniser window of the transcribe stage is given: the first pass, then a second look."""
+    sf.write(ctx.w("voice.wav"), np.zeros(16000, np.float32), 16000)
+    sf.write(ctx.w("voice16.wav"), np.zeros(16000, np.float32), 16000)
+    seen = []
+
+    def recognise(_ctx, _wav, _prompt=None, *, context=None, **_k):
+        seen.append(context)
+        return [{"w": "Hi.", "t0": 0.1, "t1": 0.3}]
+
+    def second_look(words, _speech, _duration, decode):
+        decode(0.0, 0.5)
+        return words, []
+
+    monkeypatch.setattr(tr, "asr_engine", lambda _ctx: "faster-whisper")
+    monkeypatch.setattr(tr, "faster_whisper", recognise)
+    monkeypatch.setattr(tr, "run", lambda *a, **k: None)
+    monkeypatch.setattr("rushes.transcript_fit.repair", second_look)
+    monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda _wav: [])
+    tr.transcribe(ctx)
+    return seen, json.loads(ctx.w("transcribe.json").read_text())
+
+
+def test_every_window_is_asked_for_written_sentences(ctx_factory, monkeypatch, tmp_path):
+    """Whisper picks a style per 30 s window: without a text to follow, one window came back without capitals and full
+    stops and the next with them, so the first half of a take was one endless sentence."""
+    ctx = ctx_factory(**{"transcribe.language": "en-US", "transcribe.vocabulary": ["GISTEMP"]})
+    seen, record = _stage_context(ctx, monkeypatch, tmp_path)
+    assert seen == [tr.STYLE_PROMPTS["en"] + " GISTEMP."] * 2
+    assert record["verbatim"] is False  # a style, not the fillers
+
+
+def test_the_verbatim_primer_sets_the_style_itself(ctx_factory, monkeypatch, tmp_path):
+    ctx = ctx_factory(**{"transcribe.language": "en", "transcribe.verbatim": "on"})
+    seen, record = _stage_context(ctx, monkeypatch, tmp_path)
+    assert seen == [PRIMER, tr.STYLE_PROMPTS["en"]]  # the second look is never asked for fillers
+    assert record["verbatim"] is True
+
+
+def test_style_prompts_show_capitals_and_marks_and_never_steer_the_language(ctx_factory):
+    assert set(tr.STYLE_PROMPTS) == set(tr.VERBATIM_PROMPTS)
+    for text in tr.STYLE_PROMPTS.values():
+        assert text[0].isupper() and text.endswith(".") and text.count(".") >= 2 and "," in text
+    assert tr.style_prompt(ctx_factory(**{"transcribe.language": "auto"})) is None
+    assert tr.style_prompt(ctx_factory(**{"transcribe.language": "ja"})) is None
+
+
 def test_whisper_cli_carries_the_context_and_uses_the_stage_share(ctx_factory, monkeypatch, tmp_path):
     model = tmp_path / "ggml-small.bin"
     model.write_bytes(b"x")

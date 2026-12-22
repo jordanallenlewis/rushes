@@ -128,6 +128,9 @@ def smooth_crown(alpha: np.ndarray, face: list[float] | None = None) -> np.ndarr
 HAIR_SIGMA_SHARE = 0.025  # colour-sample radius of the hair band, as a share of the frame height
 HAIR_REACH_AT_1080P = 12  # how far (px at 1080 lines) the band reaches beyond the model's own soft ramp
 HAIR_MIN_CONTRAST = 0.10  # RGB distance between local hair and background colour below which the band is left alone
+# How far the colours in one local sample may spread, as a share of the hair-to-background distance: up to the first the
+# unmixing is trusted, from the second on the model matte stays (leaves and sky, a trunk, a lamp post behind the head).
+HAIR_SPREAD = (0.15, 0.35)
 HAIR_EYE_SHARE = 0.40  # the band stops at the eye line (face top + 40 % of its height): face edges keep the model matte
 
 
@@ -145,8 +148,9 @@ def refine_hair(rgb: np.ndarray, base: np.ndarray, raw: np.ndarray, face: list[f
     A model matte computed at about 1 MP smears thin strands into a wide, pale ramp, so hair reads soft at 100 %.
     Inside the band, each pixel's colour is unmixed between the local hair colour (sampled from the model's sure
     foreground) and the local background colour (from its sure background): ``alpha = (I - B).(F - B) / |F - B|^2``.
-    Where the two colours are too alike to tell apart, or no sure sample is near, the model matte stays. Outside the
-    band (face, shoulders, clear background) nothing changes, so the refinement adds no halo and no new cut edge, and
+    Where the two colours are too alike to tell apart, no sure sample is near, or either sample is not one colour (a
+    background of leaves and sky: their average is neither, so leaves would count as hair), the model matte stays.
+    Outside the band (face, shoulders, clear background) nothing changes, so the refinement adds no halo and no new cut edge, and
     it never edits a pixel's colour."""
     a = np.asarray(base, np.float32)
     height = a.shape[0]
@@ -168,23 +172,32 @@ def refine_hair(rgb: np.ndarray, base: np.ndarray, raw: np.ndarray, face: list[f
     step = max(1, int(sigma // 6))
     shape = (f.shape[1], f.shape[0])
 
-    def local(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        small = cv2.resize(np.dstack([f * mask[..., None], mask]), None, fx=1 / step, fy=1 / step, interpolation=cv2.INTER_AREA)
-        blurred = np.dstack([ndi.gaussian_filter(small[..., c], sigma / step) for c in range(4)])
-        blurred = cv2.resize(blurred, shape, interpolation=cv2.INTER_LINEAR)
-        weight = blurred[..., 3]
-        return blurred[..., :3] / np.maximum(weight, 1e-4)[..., None], weight
+    power = (f * f).sum(-1)
 
-    fg, fg_weight = local((r > 0.95).astype(np.float32))
-    bg, bg_weight = local((r < 0.05).astype(np.float32))
+    def local(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The mean colour of the masked pixels near each pixel, how many there are, and the variance of their colour."""
+        planes = np.dstack([f * mask[..., None], power * mask, mask])
+        small = cv2.resize(planes, None, fx=1 / step, fy=1 / step, interpolation=cv2.INTER_AREA)
+        blurred = np.dstack([ndi.gaussian_filter(small[..., c], sigma / step) for c in range(5)])
+        blurred = cv2.resize(blurred, shape, interpolation=cv2.INTER_LINEAR)
+        weight = blurred[..., 4]
+        blurred = blurred[..., :4] / np.maximum(weight, 1e-4)[..., None]
+        mean = blurred[..., :3]
+        return mean, weight, np.maximum(blurred[..., 3] - (mean * mean).sum(-1), 0)
+
+    fg, fg_weight, fg_var = local((r > 0.95).astype(np.float32))
+    bg, bg_weight, bg_var = local((r < 0.05).astype(np.float32))
     diff = fg - bg
     norm2 = (diff * diff).sum(-1)
     unmixed = np.clip(((f - bg) * diff).sum(-1) / np.maximum(norm2, 1e-4), 0, 1)
     unmixed = np.clip((unmixed - 0.04) / 0.92, 0, 1)  # sensor noise on the background stays clear, not a faint veil
+    spread = np.sqrt((fg_var + bg_var) / np.maximum(norm2, 1e-4))
+    low, high = HAIR_SPREAD
     confidence = (
         np.clip((np.sqrt(norm2) - HAIR_MIN_CONTRAST) / 0.15, 0, 1)
         * np.clip(fg_weight / 0.02, 0, 1)
         * np.clip(bg_weight / 0.02, 0, 1)
+        * np.clip((high - spread) / (high - low), 0, 1)
     )
     weight = np.clip(ndi.gaussian_filter(band[y0:y1, x0:x1].astype(np.float32), 1.0), 0, 1)
     weight *= band[y0:y1, x0:x1] | (weight > 0.5)
