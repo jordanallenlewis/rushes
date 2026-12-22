@@ -811,3 +811,52 @@ def test_a_clip_shows_once_per_video_unless_repeat_is_asked():
     assert [x["insert"] for x in apart.spans] == ["a", "b"]
     same = B.plan(w2, s2, pieces, [], 60.0, FPS, two, cfg, clip_ids={"a": "jupiter.mp4", "b": "jupiter.mp4"})
     assert len(same.spans) == 1 and any("already shown" in d["reason"] for d in same.dropped)
+
+
+def test_bare_stretches_use_kept_speech_and_the_final_output_gaps():
+    words = _words("Arctic sea ice", 4) + _words("Alpine glacier retreat", 53)
+    for i, w in enumerate(words):
+        w["i"] = i
+    pieces = frame_pieces([(20.0, 180.0)], FPS)
+    kept = B.kept_words(words, pieces)
+    spans = [{"f0": 77 * FPS, "f1": 81 * FPS}, {"f0": 141 * FPS, "f1": 145 * FPS}]
+    suggestions = B.gap_suggestions(kept, spans, 160, FPS)
+    assert [(s["out0"], s["out1"]) for s in suggestions] == [(0, 77), (81, 141)]
+    assert suggestions[0]["query"] == "Alpine glacier retreat"
+    assert suggestions[0]["at"] == 33
+    assert suggestions[1]["kind"] == "crop" and suggestions[1]["at"] == 111
+    assert B.gap_suggestions(kept, [], 59.9, FPS) == []
+
+
+def test_gap_suggestions_include_the_tail_without_reusing_a_clip():
+    words = _words("temperature anomalies", 2) + _words("Antarctic ice sheets", 45)
+    for i, w in enumerate(words):
+        w["i"] = i
+    result = _plan(words, _sents(words, [1, 4]), [(0, 85)])
+    assert len(result.spans) == 1
+    (suggestion,) = result.suggestions
+    assert suggestion["out0"] == result.spans[0]["out1"]
+    assert suggestion["out1"] == 85 and suggestion["query"] == "Antarctic ice sheets"
+    assert suggestion["kind"] == "search"
+
+
+def test_no_insert_inventory_still_suggests_footage_without_placing_it(ctx_factory, monkeypatch):
+    from rushes.artifacts import read_artifact
+    from rushes.stages.broll import broll, broll_input
+
+    from .test_graphics import _ctx
+
+    monkeypatch.setenv("RUSHES_VALIDATE_ARTIFACTS", "1")
+    ctx = _ctx(ctx_factory, runtime=77, words=_words("Mountain glaciers", 38), **{"broll.inserts": {}, "broll.enabled": True})
+    broll(ctx)
+    doc = read_artifact(ctx.w("broll.json"), "broll")
+    assert not doc["spans"] and not broll_input(ctx)
+    assert doc["suggestions"][0]["query"] == "Mountain glaciers"
+
+
+def test_suggested_time_matches_the_full_query_in_each_bare_minute():
+    words = _words("ice, and then ice shelf collapse", 30)
+    plan = B.plan(words, [], frame_pieces([(0, 120)], FPS), [], 120, FPS, {})
+    first, second = plan.suggestions
+    assert first["query"] == "ice shelf collapse" and first["at"] == words[3]["t0"]
+    assert second["kind"] == "crop"
