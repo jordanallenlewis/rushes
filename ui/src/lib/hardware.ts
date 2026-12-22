@@ -101,7 +101,7 @@ export function deviceRows(hw: Hardware, live: HardwareLive | null, choice: Hard
       ...meters(l), size: hw.worker.memory_gb ? `${hw.worker.memory_gb} GB` : '',
     });
   }
-  rows.push(...pairedRows(paired));
+  rows.push(...pairedRows(paired, live));
   rows.push({
     id: 'cpu', name: hw.cpu.name || 'Processor', kind: 'CPU', toggles: null, on: true, state: { text: hw.cpu.does_text, tone: 'muted' },
     does: '', about: '', warning: null, ...meters(of('cpu')), size: `${hw.cpu.cores} cores`,
@@ -126,19 +126,24 @@ function pairedState(w: PairedWorker, on: boolean): DeviceRow['state'] {
 
 /** The rows of the paired workers (not the one RUSHES_REMOTE_URL names: the hardware choice has that one): one per
  * device with its own switch, or one row without a switch for a worker that lists none (offline, another version). */
-export function pairedRows(paired: PairedWorker[]): DeviceRow[] {
+export function pairedRows(paired: PairedWorker[], live: HardwareLive | null = null): DeviceRow[] {
   const rows: DeviceRow[] = [];
   for (const w of paired.filter((x) => x.source === 'paired')) {
     const name = w.name || w.address.replace(/^https?:\/\//, '');
-    const base = { name, does: '', about: '', warning: null, memory: null, util: null, temp: null, worker: w.id };
+    const base = { name, does: '', about: '', warning: null, worker: w.id };
+    function sample(id: string, on: boolean) {
+      const reading = live?.devices.find((d) => d.id === id) ?? live?.devices.find((d) => d.id === `paired-${w.id}`);
+      const state = reading?.state === 'offline' ? 'missing' : reading?.state === 'busy' ? 'busy' : w.state;
+      return { id, ...meters(reading), state: pairedState({ ...w, state }, on) };
+    }
     if (!w.devices.length) {
-      rows.push({ ...base, id: `paired-${w.id}`, kind: 'Worker', toggles: null, on: false, state: pairedState(w, false), size: '' });
+      rows.push({ ...base, ...sample(`paired-${w.id}`, false), kind: 'Worker', toggles: null, on: false, size: '' });
       continue;
     }
     for (const d of w.devices) {
       rows.push({
-        ...base, id: `paired-${w.id}-${d.backend}`, kind: `Worker · ${d.backend.toUpperCase()}`, toggles: 'device', on: d.on,
-        backend: d.backend, state: pairedState(w, d.on), size: d.memory_gb ? `${d.memory_gb} GB` : '',
+        ...base, ...sample(`paired-${w.id}-${d.backend}`, d.on), kind: `Worker · ${d.backend.toUpperCase()}`, toggles: 'device', on: d.on,
+        backend: d.backend, size: d.memory_gb ? `${d.memory_gb} GB` : '',
       });
     }
   }

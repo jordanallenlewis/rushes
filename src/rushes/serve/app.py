@@ -12,6 +12,7 @@ import json
 import math
 import mimetypes
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -34,7 +35,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from .. import hidden as hidden_mod
 from .. import projects
 from ..contract import RushesError, envelope
-from ..profiles import ProfileError
+from ..profiles import ProfileError, ProfileNotFound
 from ..setkeys import is_safe_set_key
 from ..util import jload, log
 from . import guard, home, spec
@@ -375,6 +376,45 @@ def build_app(cfg: Config) -> Starlette:
         except ProfileBuilderError as e:
             return _ok("profile draft", {"toml": None, "errors": [str(e)]})
         return _ok("profile draft", {"toml": text, "errors": []})
+
+    previews = media_mod._LRU(12)
+
+    @handle("profile preview")
+    async def profile_preview_ep(request: Request) -> Response:
+        from . import preview  # noqa: PLC0415
+
+        body = await _body(request)
+        if set(body) == {"profile"} and body["profile"]:
+            profile_of(_text(body["profile"], "profile"))
+        elif "answers" not in body or set(body) - {"answers", "set"}:
+            raise RushesError("usage", "invalid profile preview", fix="send a profile name or answers with optional set")
+        try:
+            async with heavy:
+                seconds, frames = await anyio.to_thread.run_sync(preview.render, body, profile_dirs())
+        except ProfileNotFound as e:
+            raise _NotFound(str(e), "choose a profile from GET /api/profiles", plain=True) from e
+        key = secrets.token_hex(12)
+        picture = {"take": spec.PREVIEW_TAKE, "profile": key, "stage": "render", "at": 0}
+        status = {
+            "id": key,
+            "state": "done",
+            "progress": 1,
+            "piece": "Sample frame · framing, blur and captions",
+            "seconds": seconds,
+            "picture": picture,
+        }
+        previews.put(key, (status, frames))
+        return _ok("profile preview", {"id": key, "expect_s": seconds})
+
+    def preview_of(key: str) -> tuple:
+        entry = previews.get(key)
+        if not entry:
+            raise _NotFound("profile preview", "request a new preview")
+        return entry
+
+    @handle("profile preview")
+    async def profile_preview_state_ep(request: Request) -> Response:
+        return _ok("profile preview", preview_of(request.path_params["id"])[0])
 
     @handle("profile save")
     async def profile_save_ep(request: Request) -> Response:
@@ -1029,8 +1069,14 @@ def build_app(cfg: Config) -> Starlette:
     async def beforeafter_ep(request: Request) -> Response:
         from . import media  # noqa: PLC0415
 
-        take, prof, run = _media(request)
         stage = request.path_params["stage"]
+        if request.path_params["take"] == spec.PREVIEW_TAKE:
+            _, frames = preview_of(request.path_params["profile"])
+            view = request.query_params.get("view")
+            if stage != "render" or view not in ("before", "after"):
+                raise _NotFound("preview frame", "choose before or after")
+            return Response(frames[view], media_type="image/png", headers={"Cache-Control": "no-store"})
+        take, prof, run = _media(request)
         at = _float(request.query_params.get("at"), "at")
         view = request.query_params.get("view") or "side"
         if view not in ("side", "before", "after"):
@@ -1553,6 +1599,12 @@ def build_app(cfg: Config) -> Starlette:
 
         return _ok("serve hardware", await anyio.to_thread.run_sync(save))
 
+    @handle("serve hardware live")
+    async def hardware_live_ep(request: Request) -> Response:
+        from . import live  # noqa: PLC0415
+
+        return _ok("serve hardware live", await anyio.to_thread.run_sync(live.sample, root))
+
     @handle("serve hardware release")
     async def hardware_release_ep(request: Request) -> Response:
         from .. import lease  # noqa: PLC0415
@@ -1771,6 +1823,9 @@ def build_app(cfg: Config) -> Starlette:
     routes = [
         Route("/api/contract", contract_ep),
         Route("/api/profile/questions", profile_questions_ep),
+        Route("/api/profile/preview", profile_preview_ep, methods=["POST"]),
+        Route("/api/profile/preview/{id}", profile_preview_state_ep, methods=["GET"]),
+        Route("/api/hardware/live", hardware_live_ep, methods=["GET"]),
         Route("/api/profile/draft", profile_draft_ep, methods=["POST"]),
         Route("/api/profile/save", profile_save_ep, methods=["POST"]),
         Route("/api/ai", ai_ep),
