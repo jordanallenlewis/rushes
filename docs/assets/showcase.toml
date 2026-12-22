@@ -11,9 +11,9 @@ spokes = { "README.md" = 2 }
 
 [example.social_card]
 what = "The link preview card"
-rev = 1
+rev = 2
 file = "docs/assets/brand/og-image-1200x630.png"
-spokes = { "docs/assets/brand/README.md" = 1, "site" = 1 }
+spokes = { "docs/assets/brand/README.md" = 2, "site" = 1 }
 
 [example.edited_video]
 what = "The full edit of the public NASA interview"
