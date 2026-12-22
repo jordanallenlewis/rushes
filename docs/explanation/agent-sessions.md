@@ -235,12 +235,14 @@ event names in the program, not against a recorded session.
   No credential file is opened and no credential variable is read. A static check keeps credential names out of
   `rushes.agent`.
 
-## Open item before any public release
+## What the vendors' terms say
 
-**Check the agent vendors' current consumer and SDK terms for third-party apps that drive a user's own
-subscription, and record the outcome.** This spike does not decide it. Until it is checked, `rushes agent` stays a
-beta command documented as a spike, and no release, README or launch material presents it as a supported way to use a
-consumer subscription.
+Checked for Claude Code and Codex in December 2026 and recorded in
+[ADR 0023](../design/adr/0023-agent-programs-and-vendor-terms.md). Anthropic allows
+products to run the unmodified Claude Code, with each person signed in to their own account through Anthropic's own
+sign-in. OpenAI describes scripts that use your saved Codex sign-in, but not other applications. Both recommend an API key
+for automation. So a key or a local model is the documented route, and a signed-in program is your own choice. `rushes agent` stays a beta command, and no release or
+README presents it as a supported way to use a consumer plan.
 
 ## Limits of the spike
 
