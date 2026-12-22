@@ -60,6 +60,13 @@ def rename_noreplace(dfd: int, old: str, new: str) -> bool:
 _PUBLISH_LOCK = threading.Lock()  # the check-then-rename publish where the file system has no atomic no-replace
 
 
+class Mismatch(Exception):
+    """A resumable upload's chunk does not start where the upload is: ``have`` bytes have arrived."""
+
+    def __init__(self, have: int):
+        self.have = have
+
+
 class Exists(Exception):
     """The name is already taken (a file, a folder or a link): nothing was written."""
 
@@ -152,6 +159,38 @@ class Folder:
             fd = os.open(temp, flags, 0o644, dir_fd=self.fd)
         else:
             fd = os.open(self.path / temp, flags, 0o644)
+        return temp, fd
+
+    @staticmethod
+    def resume_name(name: str) -> str:
+        """Where a resumable upload of ``name`` keeps what has arrived so far (hidden, never listed)."""
+        return f".{name}.resume"
+
+    def partial_size(self, name: str) -> int:
+        """Bytes of ``name``'s resumable upload that have arrived (0: none). ``Refused`` when it is not a plain file."""
+        temp = self.resume_name(name)
+        try:
+            st = os.stat(temp, dir_fd=self.fd, follow_symlinks=False) if self.fd is not None else os.lstat(self.path / temp)
+        except FileNotFoundError:
+            return 0
+        if not stat.S_ISREG(st.st_mode):
+            raise Refused(temp)
+        return st.st_size
+
+    def open_resume(self, name: str, offset: int) -> tuple[str, int]:
+        """``name``'s resumable upload opened to write at ``offset`` (made when missing, never through a link).
+        ``Mismatch`` with what has arrived when that is not ``offset``: a chunk must follow the last one."""
+        temp = self.resume_name(name)
+        flags = os.O_CREAT | os.O_WRONLY | guard._NOFOLLOW | _BINARY  # noqa: SLF001
+        try:
+            fd = os.open(temp, flags, 0o644, dir_fd=self.fd) if self.fd is not None else os.open(self.path / temp, flags, 0o644)
+        except OSError:
+            raise Refused(temp) from None
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size != offset:
+            os.close(fd)
+            raise Mismatch(st.st_size if stat.S_ISREG(st.st_mode) else 0)
+        os.lseek(fd, offset, os.SEEK_SET)
         return temp, fd
 
     def remove(self, name: str) -> None:

@@ -237,3 +237,26 @@ def test_fallback_headline_ending_on_a_function_word_is_skipped():
     assert not _usable_headline(["WE", "RE", "WE", "RIGHT"])
     assert _usable_headline(["TREE", "RINGS"])
     assert _usable_headline(["EARLY", "CLIMATE", "MEASUREMENTS"])
+
+
+@ffmpeg_only
+def test_band_settings_from_a_profile_file_reach_the_render(ctx_factory, tmp_path):
+    """#472: colour and position set under [thumbnails.band] in a profile file are used, not the defaults."""
+    from rushes.pipeline import load_stages, run_stage
+    from rushes.profiles import load
+
+    profile = tmp_path / "channel.toml"
+    profile.write_text(
+        'extends = "talking-head"\n\n[thumbnails]\nstyle = "band"\n\n[thumbnails.band]\naccent = "#00ff00"\nposition = "top"\n'
+    )
+    values = {key: value for key, value in load(str(profile)).values.items() if key.startswith("thumbnails.band.")}
+    assert values == {"thumbnails.band.accent": "#00ff00", "thumbnails.band.position": "top", "thumbnails.band.series_text": ""}
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **{"thumbnails.style": "band", **values})
+    assert run_stage(ctx, load_stages()["thumbnails"])
+    cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
+    assert cards
+    for card in cards:
+        brief = json.loads(Path(card["brief"]).read_text())
+        assert brief["band"]["position"] == "top"
+        rgb = tuple(int(brief["text"]["accent"][i : i + 2], 16) for i in (1, 3, 5))
+        assert rgb[1] >= 0xF0 and rgb[1] > rgb[0] and rgb[1] > rgb[2], brief["text"]["accent"]  # green, lifted to 7:1

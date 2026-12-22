@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- Rushes built-in template phrase-card/clean (Apache-2.0). The spoken key phrase on one line, word by word. -->
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="fonts.css">
+<style>
+  html, body { margin: 0; background: transparent; }
+  #root { position: absolute; inset: 0; overflow: hidden; font-family: var(--font); }
+  .stack { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  .inner { position: relative; width: max-content; max-width: 100%; text-align: center; }
+  .card { position: absolute; inset: 0; background: var(--surface); border-radius: calc(10px * var(--s)); }
+  .text { position: relative; padding: calc(16px * var(--s)) calc(30px * var(--s)) calc(19px * var(--s)) calc(30px * var(--s)); }
+  .title { display: block; white-space: nowrap; color: var(--text); font-weight: 700; font-size: calc(50px * var(--s)); line-height: 1.15; letter-spacing: -0.01em; }
+  .title [data-word] { display: inline-block; }
+  .title .accent { color: var(--accent); }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="2" data-width="1152" data-height="118">
+  <div class="stack" data-exit>
+  <div class="inner">
+    <div class="card" data-part="normal" data-surface data-onset="first"></div>
+    <div class="text">
+      <span class="title"><span data-var="title" data-split="light"></span></span>
+    </div>
+  </div>
+  </div>
+</div>
+<script src="vars.js"></script>
+<script src="rushes-motion.js"></script>
+</body>
+</html>

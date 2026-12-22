@@ -46,7 +46,7 @@ SFX_STYLES = {
     "subtle": {
         "cap": 4,
         "under_db": 16.0,
-        "kinds": {"graphic": "whoosh-soft", "transition": "swish-soft", "punch-in": "click-soft"},
+        "kinds": {"graphic": "whoosh-soft", "transition": "swish-soft", "punch-in": "click-soft", "punchline": "pop-soft"},
     },
     "energetic": {
         "cap": 8,
@@ -57,11 +57,15 @@ SFX_STYLES = {
             "punch-in": "click-soft",
             "push-in": "whoosh-low",
             "ken-burns": "whoosh-low",
+            "punchline": "pop-soft",
         },
     },
 }
-PRIORITY = {"graphic": 0, "transition": 1, "punch-in": 2, "push-in": 3, "ken-burns": 3}
+PRIORITY = {"graphic": 0, "transition": 1, "punchline": 1, "punch-in": 2, "push-in": 3, "ken-burns": 3}
 SFX_SPACING = 1.5  # s: two SFX never closer than this
+# sound.sfx_density: (SFX per minute, minimum gap in s). sparse is None: sound.sfx_max_per_min (or the style's cap)
+# and SFX_SPACING, the limits from before the presets.
+SFX_DENSITY: dict[str, tuple[int, float] | None] = {"sparse": None, "lively": (6, 1.0), "energetic": (12, 0.6)}
 # What a sound-effect generator is asked for in place of each pack sound (sound.sfx_source, rushes.generate.sound).
 SFX_PROMPTS = {
     "whoosh-soft": "a soft whoosh",
@@ -583,6 +587,72 @@ def music_bed(
     return bed, info
 
 
+# ------------------------------------------------------------------------------------------------ the dip before the peak
+DIP_S = 1.5  # s: the bed is down over this long before the top-salience moment (the rule: 1-2 s)
+DIP_FADE = 0.25  # s: it goes down over this, ending DIP_S before the moment
+DIP_RELEASE = 0.5  # s: and comes back over this once the moment lands (recovered well within 1 s)
+DIP_REF_S = 3.0  # s: the measurement compares the dip with this long before it
+DIP_MIN_SALIENCE = 0.5  # the top sentence needs at least this salience to be a moment worth a dip
+
+
+def peak_moment(sentences: list[dict], salience: list[dict] | None, pieces: list[dict]) -> dict | None:
+    """The top-salience kept sentence (``work/salience.json``; ties: the earlier) with its start in output time:
+    ``{sid, t, score, reason}``; None without salience, without a kept sentence or under ``DIP_MIN_SALIENCE``."""
+    from ..timeline import from_dicts, to_output  # noqa: PLC0415
+
+    ps = from_dicts(pieces)
+    sal = {int(r["id"]): r for r in salience or []}
+    best: dict | None = None
+    for s in sorted(sentences or [], key=lambda s: float(s["t0"])):
+        r = sal.get(int(s["id"]))
+        if r is None or float(r.get("score") or 0.0) < DIP_MIN_SALIENCE:
+            continue
+        t = to_output(ps, float(s["t0"]))
+        if t is None:  # cut from the edit
+            continue
+        if best is None or float(r["score"]) > best["score"]:
+            best = {"sid": int(s["id"]), "t": round(t, 4), "score": float(r["score"]), "reason": str(r.get("reason") or "")}
+    return best
+
+
+def _median_db(x: np.ndarray, sr: int, a: float, b: float) -> float | None:
+    """The median 50 ms RMS level of ``x`` (mono) over [a, b]; None when the span holds no whole block."""
+    w = round(0.05 * sr)
+    seg = x[max(0, round(a * sr)) : max(0, round(b * sr))]
+    k = len(seg) // w
+    if k == 0:
+        return None
+    return float(np.median(10 * np.log10(np.mean(seg[: k * w].astype(np.float64).reshape(k, w) ** 2, 1) + 1e-20)))
+
+
+def dip_measure(bed: np.ndarray, sr: int, t: float) -> dict:
+    """What the bed did around the moment at ``t`` (median 50 ms levels): ``measured_db``, how much lower it sat in the
+    ``DIP_S`` before ``t`` than in the ``DIP_REF_S`` before that; ``recovered_db``, its level 1-2 s after ``t`` against
+    that reference (0: fully back; speech under the moment ducks it, so it is a fact, not a target)."""
+    x = bed.mean(1) if bed.ndim > 1 else bed
+    ref = _median_db(x, sr, t - DIP_S - DIP_REF_S, t - DIP_S)
+    dip = _median_db(x, sr, t - DIP_S, t)
+    after = _median_db(x, sr, t + 1.0, t + 2.0)
+    return {
+        "measured_db": None if ref is None or dip is None else round(ref - dip, 2),
+        "recovered_db": None if ref is None or after is None else round(after - ref, 2),
+    }
+
+
+def peak_dip(bed: np.ndarray, sr: int, t: float, db: float) -> tuple[np.ndarray, dict]:
+    """The bed ``db`` lower over the ``DIP_S`` before the moment at ``t`` (going down over ``DIP_FADE`` before that,
+    back over ``DIP_RELEASE`` after ``t``), then measured (``dip_measure``). ``db`` 0 leaves the bed as it is."""
+    out = bed
+    if db > 0:
+        n = len(bed)
+        s = np.arange(n) / sr
+        down = np.clip((s - (t - DIP_S - DIP_FADE)) / DIP_FADE, 0.0, 1.0)
+        up = np.clip((t + DIP_RELEASE - s) / DIP_RELEASE, 0.0, 1.0)
+        g = undb(-db * np.minimum(down, up)).astype(np.float32)
+        out = (bed * (g[:, None] if bed.ndim > 1 else g)).astype(np.float32)
+    return out, {"t": round(float(t), 4), "db": float(db), "s": DIP_S, **dip_measure(out, sr, t)}
+
+
 def rms_db(y: np.ndarray) -> float:
     p = float(np.mean(np.asarray(y, np.float64) ** 2))
     return 10 * np.log10(p + 1e-20)
@@ -657,15 +727,24 @@ def ambience_bed(
 
 
 # ------------------------------------------------------------------------------------------------ sfx
+def sfx_limits(density: str, cap: int) -> tuple[int, float]:
+    """``(per minute, minimum gap s)`` for ``sound.sfx_density``; ``cap`` is sparse's (``sound.sfx_max_per_min`` or
+    the style's)."""
+    preset = SFX_DENSITY.get(density)
+    return (cap, SFX_SPACING) if preset is None else preset
+
+
 def sfx_candidates(
     graphics: list[dict],
     transitions: list[dict],
     moves: list[dict],
     style: str,
     on: set[str] | None = None,
+    jokes: list[dict] | None = None,
 ) -> list[dict]:
-    """Picture events that may carry a sound: graphic entrances, screen transitions (camera overlay entrances) and
-    moves, each ``{kind, t, ref}`` in output time. Plain cuts are never events."""
+    """Events that may carry a sound: graphic entrances, screen transitions (camera overlay entrances) and moves on the
+    picture, and punchlines in what is said (``jokes``: ``{t, ref, reason}``, ``t`` the end of the line), each
+    ``{kind, t, ref}`` in output time (a punchline with its ``reason``). Plain cuts are never events."""
     kinds = SFX_STYLES.get(style, {}).get("kinds", {})
     on = {"graphics", "transitions", "moves"} if on is None else on
     ev = []
@@ -682,6 +761,9 @@ def sfx_candidates(
             k = str(m.get("kind", ""))
             if k in PRIORITY and not m.get("flow"):  # the flow's slow continuous motion never carries a sound
                 ev.append({"kind": k, "t": float(m["out0"]), "ref": str(m.get("id", ""))})
+    if "jokes" in on:
+        for j in jokes or []:
+            ev.append({"kind": "punchline", "t": float(j["t"]), "ref": str(j["ref"]), "reason": str(j["reason"])})
     return sorted((e for e in ev if e["kind"] in kinds), key=lambda e: (e["t"], PRIORITY[e["kind"]], e["ref"]))
 
 

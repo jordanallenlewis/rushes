@@ -48,6 +48,9 @@ FIX = (
 )
 # Cache keys and digests: 16 or 64 hex digits with a letter. Their digit runs would read as phone numbers.
 _DIGEST = re.compile(r"(?=[0-9]*[a-f])(?:[0-9a-f]{64}|[0-9a-f]{16})")
+# A run id (rushes.events: local time, "-", 8 hex digits). Its time and a hex part that starts with digits read as a
+# phone or card number (20261221T152738-04717cc9 holds "152738-0471"), so it is not text the take could leak.
+_RUN_ID = re.compile(r"\d{8}T\d{6}-(?:[0-9a-f]{8}|unknown)")
 _ENV_LOCK = threading.Lock()
 
 
@@ -76,6 +79,8 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
             else:
                 yield str(k)
             if isinstance(v, str):
+                if _RUN_ID.fullmatch(v):
+                    continue
                 if (
                     field == "inputs" or k in {"key", "planned_key", "qa_inputs", "rev", "digest", "sha256"}
                 ) and _DIGEST.fullmatch(v):
@@ -89,7 +94,7 @@ def _strings(value: Any, field: str = "") -> Iterator[str]:
     elif isinstance(value, (list, tuple)):
         for v in value:
             yield from _strings(v)
-    elif isinstance(value, str):
+    elif isinstance(value, str) and not _RUN_ID.fullmatch(value):
         yield value
 
 

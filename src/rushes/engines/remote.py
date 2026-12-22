@@ -853,7 +853,14 @@ class Client:
             return self._health[1]
         with self._req("GET", "/v1/health", timeout=self.cfg.probe_timeout, wait_s=wait_s) as r:
             try:
-                h = json.loads(r.read())
+                raw = r.read()
+            except (OSError, http.client.HTTPException) as e:
+                raise WorkerDisconnected(
+                    "unavailable",
+                    redact_url(f"remote worker connection broke during health check: {type(e).__name__}: {e}"),
+                ) from e
+            try:
+                h = json.loads(raw)
             except ValueError as e:
                 raise EngineError("protocol", "remote worker health is not JSON") from e
         if not isinstance(h, dict) or h.get("rushes_worker") != PROTOCOL:
@@ -1061,7 +1068,13 @@ class Client:
 
     def heartbeat_job(self, job: str) -> None:
         with self._req("POST", f"/v1/jobs/{job}/heartbeat", b"", timeout=10) as r:
-            r.read()
+            try:
+                r.read()
+            except (OSError, http.client.HTTPException) as e:
+                raise WorkerDisconnected(
+                    "unavailable",
+                    redact_url(f"remote worker connection broke during heartbeat: {type(e).__name__}: {e}"),
+                ) from e
 
     def cancel_job(self, job: str) -> None:
         """Best-effort explicit cancel; safe for a job that has already finished or never reached the worker."""

@@ -18,6 +18,11 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
   - **Duck.** The duck uses the voice chain's `audio.duck_attack` / `duck_release`. It holds through pauses shorter than
     `audio.duck_hold`, and starts four attack constants before each word, so the bed is fully down when the word
     starts.
+  - **Dip before the peak.** With `sound.peak_dip_db` (0 in base; 8 for talking-head, screen-tutorial and
+    voiceover-essay), the bed steps back that many dB over the 1.5 s before the top-salience moment (the kept sentence
+    with the highest `work/salience.json` score, at least 0.5), going down over 0.25 s and back over 0.5 s once the
+    moment lands. It works on an explicit `audio.music` bed too. The audio stage measures the dip on the bed it mixed
+    (`work/audio.json` `dip`); `qa` reports it as `info.bed_dip_before_peak_db`.
   - **Section changes.** A change is an equal-power crossfade inside a word gap of at least 0.5 s (at most 2 s long,
     50 ms clear of the words). The head fade ends at the first word, and the tail fade starts after the last word.
     The bed runs on past the edit through the held last picture under the end card (`edl.json` `tail_pad_s`) and
@@ -39,8 +44,13 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
 - **Sound design** (the `sfx` stage, after `captions`). `sound.sfx_on` chooses which event groups may carry sound.
   The shipped default is `["graphics"]`: camera moves and camera-overlay transitions are silent. Opt-in `moves`
   permits punch-ins with `subtle`; `energetic` also permits push-ins and Ken Burns moves, a little louder.
+  Opt-in `jokes` puts a soft pop in the pause right after each punchline (`work/salience.json` reason `punchline`):
+  the sound starts on the frame after the line's last word, and the event records the line as its `reason`.
   - **Limits.** The shipped profiles allow at most one sound in any 60 s, and never two within 1.5 s. Priority is
     graphic, then transition, then punch-in, then move. A plain cut never gets a sound.
+    `sound.sfx_density` raises the limits for energetic formats: `lively` 6 a minute and 1 s apart, `energetic` 12
+    a minute and 0.6 s apart. `sparse` (the default) keeps the limits above and the same output. At every density a
+    sound stays off the words.
   - **Mix.** The sounds go in centred, then the master true-peak limiter runs again. The result is `work/mix_sfx.wav`,
     which the render muxes. With nothing placed, the render keeps `work/mix.wav` itself.
   - **Generated sounds (optional).** With a sound-effect provider installed, such as the optional earshot provider
@@ -187,9 +197,11 @@ master can end a few tenths of a LU under the target, never with the limiter pum
 | `sound.beat_align` | `false` | Section changes on a beat of the incoming track. |
 | `sound.ambience` | `"none"` | auto, roomtone, pack, none. |
 | `sound.ambience_db` | `-58.0` | Ambience level in gaps, dBFS RMS per channel; ducked another 24 dB under speech. |
+| `sound.peak_dip_db` | `0.0` | Dip the music bed this many dB over the 1.5 s before the top-salience moment; 0 off, 3-15 on. Music profiles set 8. |
 | `sound.sfx` | `"off"` | subtle, energetic, off. |
-| `sound.sfx_on` | `["graphics"]` | Event groups allowed to carry sound: graphics, transitions, moves. |
-| `sound.sfx_max_per_min` | `1` | Cap per 60 s (0 = the style's). |
+| `sound.sfx_on` | `["graphics"]` | Event groups allowed to carry sound: graphics, transitions, moves, jokes. |
+| `sound.sfx_density` | `"sparse"` | sparse, lively, energetic: the cap per 60 s and the minimum gap. |
+| `sound.sfx_max_per_min` | `1` | Cap per 60 s at sparse density (0 = the style's). |
 | `sound.sfx_mute` | `[]` | SFX decision ids to leave out. |
 
 ## Inputs and outputs

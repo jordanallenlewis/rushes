@@ -37,7 +37,8 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
   under ``notices``, never a failure.
 - ``overlay_text_family``: ``overlay_text_size``, every card and chapter label at least ``qa.min_text_px`` (px at 1080
   lines, scaled). ``broll_overlay_fade_family``: ``broll_overlays_fade``, an overlay tied to a fading B-roll shot is at
-  its opacity on every frame of the fade. The graphics stage adds ``end_card_full_frame`` and, for a YouTube end screen, ``end_screen_clear`` (``PICTURE_LAYER_GATES``).
+  its opacity on every frame of the fade. ``credit_gate``: ``credit_shown``, credited footage (`rushes.credit`) is never
+  on screen without a credit overlay. The graphics stage adds ``end_card_full_frame`` and, for a YouTube end screen, ``end_screen_clear`` (``PICTURE_LAYER_GATES``).
 - ``final_picture_family``: ``final_picture_settled``, the video never ends on a half-finished animation: a graphic that
   reaches the end is rendered settled, and a full-frame end card's last frame is as sharp as a second before.
 - ``overlay_gates``: no overlay over a burned caption, no two overlays over each other at the same time, every overlay
@@ -242,6 +243,20 @@ def audio_offset_check(r: QARun, wav: Path) -> None:
 
 
 DULL_BELOW = -2.5  # dB: a voice this much darker above 5 kHz than its source gets a notice (never a failure)
+
+
+def bed_dip_info(r: QARun) -> None:
+    """``bed_dip_before_peak_db`` (rushes#665): how much lower the music bed sat in the 1.5 s before the top-salience
+    moment than in the 3 s before that, measured on the bed the audio stage mixed (``work/audio.json``: an explicit
+    ``audio.music`` bed or the soundscape's); the moment and the recovery in ``bed_dip``. Info only, never a gate yet."""
+    aj = r.art("work/audio.json", "audio", {}) or {}
+    dip = ((aj.get("stages") or {}).get("music") or {}).get("dip") or (
+        (((aj.get("sound") or {}).get("levels") or {}).get("music") or {}).get("dip")
+    )
+    if not dip:
+        return
+    r.info["bed_dip_before_peak_db"] = dip.get("measured_db")
+    r.info["bed_dip"] = {k: dip.get(k) for k in ("t", "sid", "reason", "db", "recovered_db")}
 
 
 def voice_dynamics_info(r: QARun) -> None:
@@ -476,6 +491,7 @@ def sound_gates(r: QARun) -> None:
     audio_offset_check(r, wav)
     harshness_check(r, wav)
     voice_dynamics_info(r)
+    bed_dip_info(r)
     env = trimlib.envelope_file(wav, 0.01)
     delivery_audio_gates(r, wav, env)
     sting_clear_of_speech_gate(r, env)
@@ -586,6 +602,26 @@ def card_reading_gate(r: QARun) -> None:
         r.warn_only.add("card_reading_time")
     r.gates["card_reading_time"] = not short
     r.info["card_reading_time"] = {"max_cps": cps, "margin_s": margin, "short": short[:20]}
+
+
+def credit_gate(r: QARun) -> None:
+    """``credit_shown`` (`rushes.credit`): wherever credited footage is on screen (the B-roll spans of an insert with
+    ``credit = true``, and the main source with ``graphics.credit.main``), a credit overlay shows, within a frame.
+    Recomputed from work/broll.json and the registered overlays, so a credit the graphics stage could not place, an
+    empty ``graphics.credit.text`` or graphics turned off all fail. No credited footage: no gate."""
+    from .. import credit as CR  # noqa: PLC0415
+    from .. import overlays as overlays_mod  # noqa: PLC0415
+
+    cfg = CR.config(r.ctx.p("graphics.credit", {}))
+    broll = r.art("work/broll.json", "broll", {}) or {}
+    fps = r.fps or 30.0
+    need = CR.needed(broll.get("spans") or [], broll.get("inserts") or {}, float(r.edl["runtime"]), bool(cfg["main"]))
+    if not need:
+        return
+    shown = [(float(o["out0"]), float(o["out1"])) for o in overlays_mod.load(r.ctx) if o.get("kind") == CR.KIND]
+    bare = CR.uncovered(need, shown, 1.0 / fps + 1e-6)
+    r.gates["credit_shown"] = not bare
+    r.info["credit"] = {"text": cfg["text"], "needed": [[a, b, list(s)] for a, b, s in need][:50], "uncovered": bare[:50]}
 
 
 def end_card_clear_of_speech_gate(r: QARun) -> None:
@@ -3342,6 +3378,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     privacy_reocr_gate,
     end_card_clear_of_speech_gate,
     card_reading_gate,
+    credit_gate,
     sfx_clear_of_speech_gate,
     disfluency_family,
     align_family,
@@ -3701,6 +3738,7 @@ def _uses_asr(ctx: Ctx) -> bool:
         "stages.skip",
         "audio.chain",
         "picture.layout",
+        "graphics.credit",
         *("broll.fit", "broll.max_static_s", "broll.static_motion"),
         *("cut.fillers", "cut.repeats", "cut.false_starts", "cut.filler_words", "cut.max_false_start_words"),
         *("cut.max_restart_words", "cut.voice_lead_frames", "transcribe"),

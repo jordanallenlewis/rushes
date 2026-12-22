@@ -27,6 +27,20 @@ def test_builtin_profiles_valid(name):
     assert prof.get("publish.privacy") == "private"
 
 
+def test_table_valued_graphics_keys_reach_the_stage_whole(tmp_path):
+    """graphics.type and graphics.quotes are read as one table (``ctx.p("graphics.quotes")``): a profile that sets
+    them must not have them split into dotted keys the stage never reads."""
+    p = tmp_path / "show.toml"
+    p.write_text(
+        'extends = "talking-head"\n[graphics]\ntype = { entrance = "line", accent = "none" }\n'
+        '[graphics.quotes]\n"keep looking" = { title = "We keep looking.", subtitle = "Mission team" }\n'
+    )
+    prof = P.load(str(p))
+    assert prof.get("graphics.type") == {"entrance": "line", "accent": "none"}
+    assert prof.get("graphics.quotes") == {"keep looking": {"title": "We keep looking.", "subtitle": "Mission team"}}
+    assert not P.validate(prof)
+
+
 def test_every_builtin_profile_has_no_unknown_keys():
     names = sorted(p.stem for p in P.BUILTIN.glob("*.toml"))
     for name in names:
@@ -244,6 +258,15 @@ def test_brand_file(tmp_path):
     assert prof.get("brand_values.links") == {"Site": "https://example.org"}
 
 
+def test_a_brand_templates_dir_is_relative_to_the_brand_file(tmp_path):
+    (tmp_path / "kit").mkdir()
+    (tmp_path / "kit" / "brand.toml").write_text('[brand]\ntemplates_dir = "templates"\ncard_color = "#1B2230CC"\n')
+    (tmp_path / "show.toml").write_text('extends = "talking-head"\nbrand = "kit/brand.toml"\n')
+    prof = P.load("show", [str(tmp_path)])
+    assert prof.get("brand_values.templates_dir") == str((tmp_path / "kit" / "templates").resolve())
+    assert not P.validate(prof)
+
+
 def test_loading_a_brand_file_as_a_profile_explains_instead_of_crashing(tmp_path):
     (tmp_path / "brand.toml").write_text('[brand]\nname = "Example Show"\n')
     with pytest.raises(P.ProfileError, match="brand file, not a profile"):
@@ -449,3 +472,52 @@ def test_llm_credential_layer(tmp_path, monkeypatch, override):
     assert P.load(str(path)).get("llm.api_key_env") == ""
     path.write_text(path.read_text() + 'api_key_env = "OTHER_KEY"\n')
     assert P.load(str(path)).get("llm.api_key_env") == "OTHER_KEY"
+
+
+# ------------------------------------------------------------------------------------------- keyed tables (#314)
+KEYED = {
+    "broll.inserts": (
+        '[broll.inserts.a]\nphrases = ["alpha"]\n',
+        '[broll.inserts.b]\nphrases = ["beta"]\n',
+        {"phrases": ["alpha"]},
+    ),
+    "graphics.callouts": ('[graphics.callouts.a]\ntitle = "A"\n', '[graphics.callouts.b]\ntitle = "B"\n', {"title": "A"}),
+    "graphics.links": (
+        '[graphics.links.a]\nurl = "https://example.org/a"\n',
+        '[graphics.links.b]\nurl = "https://example.org/b"\n',
+        {"url": "https://example.org/a"},
+    ),
+}
+
+
+@pytest.mark.parametrize("key", sorted(KEYED))
+def test_extends_merges_keyed_tables_by_entry_name(tmp_path, key):
+    parent, child, a = KEYED[key]
+    (tmp_path / "parent.toml").write_text('extends = "talking-head"\n' + parent)
+    (tmp_path / "child.toml").write_text('extends = "parent"\n' + child)
+    prof = P.load("child", [str(tmp_path)])
+    assert sorted(prof.get(key)) == ["a", "b"] and prof.get(key)["a"] == a
+    rows = {k: s for k, _v, s in P.explain(prof)}
+    assert rows[key] == f"a from {(tmp_path / 'parent.toml').resolve()}; b from {(tmp_path / 'child.toml').resolve()}"
+
+
+def test_a_child_entry_replaces_the_parents_entry_and_an_empty_one_removes_it(tmp_path):
+    (tmp_path / "parent.toml").write_text(
+        'extends = "talking-head"\n[graphics.callouts.a]\ntitle = "A"\nsubtitle = "old"\n[graphics.callouts.b]\ntitle = "B"\n'
+    )
+    (tmp_path / "child.toml").write_text('extends = "parent"\n[graphics.callouts]\na = { title = "A2" }\nb = {}\n')
+    prof = P.load("child", [str(tmp_path)])
+    assert prof.get("graphics.callouts") == {"a": {"title": "A2"}}  # the whole entry replaced, not deep-merged
+
+
+def test_set_still_replaces_a_keyed_table(tmp_path):
+    (tmp_path / "parent.toml").write_text('extends = "talking-head"\n[graphics.callouts.a]\ntitle = "A"\n')
+    prof = P.load("parent", [str(tmp_path)], overrides=['graphics.callouts={b = {title = "B"}}'])
+    assert prof.get("graphics.callouts") == {"b": {"title": "B"}}
+
+
+def test_builtin_profiles_resolve_as_they_did_before_keyed_tables_merged(monkeypatch):
+    names = [n for n, p, _d in P.list_profiles() if P.BUILTIN.resolve() in p.resolve().parents]
+    merged = {n: P.load(n).values for n in names}
+    monkeypatch.setattr(P, "MERGED_KEYS", frozenset())
+    assert {n: P.load(n).values for n in names} == merged and len(names) > 5

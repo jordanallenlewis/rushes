@@ -17,7 +17,7 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 
-from .. import exposure_match, mezzanine
+from .. import exposure_match, mezzanine, nle
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
@@ -27,7 +27,7 @@ from ..fonts import BOLD, INTER_DIR, REGULAR
 from ..hardware import EncoderChoice, mezzanine_encoder, mezzanine_pix_fmt
 from ..media import Colour, audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
-from ..render import fastpath
+from ..render import fastpath, watermark
 from ..render.camera import Seg
 from ..render.compose import (
     Source,
@@ -164,8 +164,13 @@ def _inputs(ctx: Ctx) -> list[Path]:
     except Exception:  # noqa: BLE001 - a broken manifest is reported by the stage itself
         clips = []
     bumpers = [Path(v).expanduser() for v in (ctx.p("render.intro"), ctx.p("render.outro")) if v]
+    try:
+        mark = watermark.from_ctx(ctx)
+    except StageFailed:  # reported by the stage itself
+        mark = None
+    marks = [mark.image] if mark else []
     return (
-        [ctx.w(f) for f in fixed] + audio + overlays_mod.files(ctx) + clips + bumpers + [ctx.take / "edits.json"]
+        [ctx.w(f) for f in fixed] + audio + overlays_mod.files(ctx) + clips + bumpers + marks + [ctx.take / "edits.json"]
     )  # edits.json: redaction boxes are scan's (redact.json), keyed above
 
 
@@ -457,6 +462,8 @@ def window_path(
         intro_frames = pad_n
         parts.insert(0, (hold, pad_n))
         audio_segments.insert(0, (None, pad_n))
+    mark = watermark.from_ctx(ctx)  # the stings' spans before the soft joins below rename their parts
+    mark_chain = watermark.chain(mark, sources.width, sources.height, watermark.skip_ranges(parts, inserts, f)) if mark else None
     transition_s = 0.0 if selected else max(0.0, float(ctx.p("render.bumper_transition_s", 0.3)))
     insert_edges: list[dict] = []
     if transition_s > 0 and inserts:
@@ -523,6 +530,7 @@ def window_path(
                         intro=intro_before,
                         outro="outro" in roles,
                     ),
+                    mark=mark_chain,
                 )
                 used = {"accel": choice.accel, "encoder": choice.encoder, "args": list(choice.cargs)}  # what ran
                 break
@@ -577,6 +585,7 @@ def fast_path(ctx: Ctx, ing: dict, edl: dict, plan: dict, ass: Path | None, colo
         edge_fades(float(edl.get("fade_in_s") or 0), float(edl.get("fade_out_s") or 0), 0.0, float(edl["runtime"])),
         main_tail_clone=video_tail_clone_frames(ing, "main", fps),
         cam_tail_clone=video_tail_clone_frames(ing, "cam", fps),
+        mark=watermark.chain(mark, plan["width"], plan["height"]) if (mark := watermark.from_ctx(ctx)) else None,
     )
     frames = sum(p.frames for p in pieces if p.frames > 0)
     with ctx.events.piece(piece=None, pieces=None, before=0, frames=frames, total=frames):  # one long encode
@@ -604,6 +613,7 @@ def in_source_order(pieces: list[dict]) -> bool:
             "captions.burn",
             "captions.mode",
             "brand_values.font_dir",
+            "brand_values.logo",  # the watermark's image when render.watermark_image is empty
         ),
         *("cache.range_max_gb", *MEZZANINE_KEYS),
     ],
@@ -620,6 +630,7 @@ def in_source_order(pieces: list[dict]) -> bool:
         "out/master.json",
         "out/master.part.mp4",
         "out/qa.json",
+        "out/timeline-layered.otio",
         "work/render/**",
         "work/master.filter",
     ],  # qa.json: removed (a new master is ungated) or failed
@@ -693,6 +704,8 @@ def render(ctx: Ctx) -> None:
         **info,
     }
     write_artifact(ctx.o("master.json"), "master", out)
+    if layered := nle.write_layered(ctx):  # render.export_timeline = "layered": every decision on its own track
+        log(f"render: layered timeline {layered.name}")
     log(
         f"render: {dst.name} {out['width']}x{out['height']} {out['frames']} frames via {info['encoder']['encoder']} ({info['path']} path)"
     )

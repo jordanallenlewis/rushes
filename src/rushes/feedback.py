@@ -852,6 +852,15 @@ def _short(v: object, n: int = 40) -> str:
     return s if len(s) <= n else s[: n - 3] + "..."
 
 
+def model_keys(profile: Any) -> list[str]:
+    """The profile keys a model may propose per take: ``style.choose`` (empty: every ``SAFE_SET_KEYS`` key), never a
+    key in ``locks``, sorted."""
+    from .setkeys import SAFE_SET_KEYS  # noqa: PLC0415
+
+    choose = set(profile.get("style.choose") or []) or set(SAFE_SET_KEYS)
+    return sorted((choose & set(SAFE_SET_KEYS)) - set(profile.get("locks") or []))
+
+
 def propose(provider: Any, pack: dict, for_agent: dict, profile: Any = None) -> tuple[list[dict], dict, list[str]]:
     """Proposals from the LLM port for the notes and free text (``--propose`` only): decision entries in the
     feedback format, each validated against the pack like a feedback entry (``check_entry``), and, given the take's
@@ -860,7 +869,6 @@ def propose(provider: Any, pack: dict, for_agent: dict, profile: Any = None) -> 
     takes (``with_take_values``); values equal to the current ones are left out. Never applied. Returns (proposals,
     profile proposal, warnings). Without a provider, or when no reply validates: nothing and the reason."""
     from .llm import LLMError, ask_json  # noqa: PLC0415
-    from .setkeys import SAFE_SET_KEYS  # noqa: PLC0415
 
     if not (for_agent.get("notes") or for_agent.get("text")):
         return [], {}, []
@@ -890,7 +898,7 @@ def propose(provider: Any, pack: dict, for_agent: dict, profile: Any = None) -> 
             "new values for profile keys from the list only, never for one decision. "
         )
         user += "\n\nProfile keys a take may set (key=current value):\n" + "\n".join(
-            f"{k}={_short(profile.get(k))}" for k in sorted(SAFE_SET_KEYS)
+            f"{k}={_short(profile.get(k))}" for k in model_keys(profile)
         )
     system += 'Reply with JSON only: {"decisions": [{"id": "...", "action": "...", "why": "..."}], "profile": {}}'
     schema = proposal_schema()
@@ -899,6 +907,8 @@ def propose(provider: Any, pack: dict, for_agent: dict, profile: Any = None) -> 
         if profile is None or not values:
             return []
         bad = profile_errors(values)
+        allowed = set(model_keys(profile))
+        bad += [f"profile: {k}: not a key the model may set (style.choose, locks)" for k in values if k not in allowed]
         if bad:
             return bad
         from .profiles import with_take_values  # noqa: PLC0415
@@ -1133,7 +1143,10 @@ def write_always(base_profile: Any, always: list[dict], take: Path) -> list[dict
         prov = f'note at {int(n["t"]) // 60}:{n["t"] % 60:04.1f} on {Path(take).name}, {now()[:10]}: "{n["text"]}"'
         out.append({**a, "file": str(target), "provenance": prov, "locked": True})
     profile_edit.set_keys(
-        target, [(a["key"], a["value"], a["provenance"]) for a in out], effective_locks=tuple(base_profile.get("locks") or [])
+        target,
+        [(a["key"], a["value"], a["provenance"]) for a in out],
+        effective_locks=tuple(base_profile.get("locks") or []),
+        reason=f'an "always" note on {Path(take).name}',
     )
     return out
 

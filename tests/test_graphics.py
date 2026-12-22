@@ -24,7 +24,10 @@ from .conftest import has_ffmpeg
 ffmpeg_only = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 GOLDEN = Path(__file__).parent / "golden"
 FPS = 30.0
-KINDS = ("lower-third", "link-card", "chapter-card", "end-card", "source-card", "subscribe", "title-card", "stat-card")
+KINDS = (
+    "lower-third", "link-card", "chapter-card", "end-card", "source-card", "subscribe", "title-card", "stat-card", "phrase-card",
+    "quote-card",
+)  # fmt: skip
 
 
 @pytest.fixture
@@ -42,9 +45,46 @@ def _copy(name: str, tmp_path: Path) -> Path:
 
 
 # ------------------------------------------------------------------------------------------------- template lint
-@pytest.mark.parametrize("kind", KINDS)
-def test_builtin_templates_lint_clean(kind):
-    assert lint_template(BUILTIN_DIR / kind / "clean") == []
+def _builtin_templates(base: Path = BUILTIN_DIR) -> list[str]:
+    """Every built-in ``<kind>/<style>`` folder (the engine's ``_runtime`` aside)."""
+    return sorted(
+        f"{k.name}/{s.name}"
+        for k in base.iterdir()
+        if k.is_dir() and not k.name.startswith("_")
+        for s in k.iterdir()
+        if s.is_dir()
+    )
+
+
+@pytest.mark.parametrize("name", _builtin_templates())
+def test_builtin_templates_lint_clean(name):
+    assert lint_template(BUILTIN_DIR / name) == []
+
+
+def test_lower_third_bar_is_a_second_style_with_neutral_text(ctx_factory):
+    from rushes.stages.graphics import cues
+    from rushes.templates import load_spec
+
+    bar, clean = load_spec(resolve("lower-third/bar")), load_spec(resolve("lower-third/clean"))
+    assert bar["kind"] == "lower-third" and bar["name"] == "lower-third/bar"
+    assert {k: v["default"] for k, v in bar["params"].items()} == {k: v["default"] for k, v in clean["params"].items()}
+    assert bar["box"] != clean["box"]  # a different look, not a copy
+    sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}]
+    lt = {"template": "lower-third/bar", "at": "first_sentence", "title": "A name", "subtitle": "A role"}
+    (cue,) = cues(_ctx(ctx_factory, sentences=sents, runtime=12.0, **{"graphics.lower_third": lt}))
+    assert cue["template"] == "lower-third/bar" and cue["size"] == (bar["box"]["w"], bar["box"]["h"])
+
+
+def test_template_lint_covers_every_style_folder(tmp_path):
+    """A new style folder is linted without being listed anywhere, and one with a network reference fails."""
+    assert {f"{k}/clean" for k in KINDS} <= set(_builtin_templates())
+    base = tmp_path / "templates"
+    shutil.copytree(BUILTIN_DIR / "lower-third" / "clean", base / "lower-third" / "remote")
+    (base / "_runtime").mkdir()
+    html = base / "lower-third" / "remote" / "index.html"
+    html.write_text(html.read_text().replace("</body>", '<img src="http://cdn.example.com/logo.png"></body>'))
+    assert _builtin_templates(base) == ["lower-third/remote"]
+    assert any("remote URL http://cdn.example.com/logo.png" in e for e in lint_template(base / "lower-third" / "remote"))
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")
@@ -399,6 +439,42 @@ def test_the_brand_card_colour_becomes_the_card_surface_when_the_text_reads_on_i
     assert _extra_for(cue, {"scale": 1.0}) == {"scale": 1.0}
 
 
+def test_a_brand_card_colour_with_an_alpha_byte_sets_the_cards_transparency_too():
+    from rushes import templates
+    from rushes.stages.graphics import _extra_for
+
+    tdir = templates.resolve("lower-third/clean")  # a see-through surface (#15181de6)
+    cue = {"id": "gfx-001-lower-third", "template": "lower-third/clean", "template_dir": str(tdir)}
+    assert _extra_for(cue, {"colors": {"card": "#2A0E3DCC"}})["colors"] == {"surface": "#2A0E3DCC"}
+    assert _extra_for(cue, {"colors": {"card": "#2A0E3D"}})["colors"] == {"surface": "#2A0E3De6"}  # the template's alpha
+
+
+def test_a_brand_colour_the_template_cannot_take_is_a_run_warning_not_a_silent_drop():
+    from rushes import templates
+    from rushes.stages.graphics import _extra_for
+
+    tdir = templates.resolve("end-card/clean")
+    cue = {"id": "gfx-001-end-card", "template": "end-card/clean", "template_dir": str(tdir)}
+    warned: list[str] = []
+    assert "colors" not in _extra_for(cue, {"colors": {"card": "#F4F1E8"}}, warn=warned.append)
+    assert len(warned) == 1 and "template surface kept" in warned[0]
+
+
+def test_the_brand_templates_dir_shadows_a_builtin_template(ctx_factory, tmp_path):
+    from rushes.stages.graphics import _inputs, cues
+
+    own = tmp_path / "brand-templates"
+    d = _copy("lower-third/clean", own / "lower-third")
+    d.rename(own / "lower-third" / "clean")
+    sents = [{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}, {"id": 1, "t0": 4.5, "t1": 9.0, "text": "More."}]
+    lt = {"template": "lower-third/clean", "at": "first_sentence", "title": "Lower third title", "subtitle": ""}
+    vals = {"graphics.lower_third": lt, "brand_values.templates_dir": str(own)}
+    ctx = _ctx(ctx_factory, sentences=sents, runtime=12.0, **vals)
+    (c,) = [c for c in cues(ctx) if c["kind"] == "lower-third"]
+    assert Path(c["template_dir"]) == own / "lower-third" / "clean"
+    assert own / "lower-third" / "clean" / "index.html" in _inputs(ctx)  # editing the brand's template re-runs the stage
+
+
 def test_graphic_avoids_face_and_camoverlay(ctx_factory, fake_graphics):
     from rushes.stages.graphics import place
 
@@ -462,7 +538,7 @@ def test_no_anchor_places_a_card_in_the_caption_band(size, anchor):
     assert box is None or not band.hits(box)
 
 
-@pytest.mark.parametrize("template", ["lower-third/clean", "stat-card/clean", "title-card/clean"])
+@pytest.mark.parametrize("template", ["lower-third/clean", "lower-third/bar", "stat-card/clean", "title-card/clean"])
 def test_every_builtin_card_template_stays_out_of_the_default_caption_band(template):
     from rushes.caption_band import band_for
     from rushes.stages.graphics import place
@@ -864,6 +940,111 @@ def test_callout_shows_a_stat_card_at_the_first_mention(ctx_factory):
     assert any(s["kind"] == "stat-card" and "never said" in s["reason"] for s in skipped)
 
 
+@pytest.mark.parametrize(
+    ("said", "phrase"),
+    [
+        ("this is Rushes 0.3. it ships", "Rushes 0.3"),  # a dotted version number
+        ("we cut the B-roll first", "the B-roll"),  # a hyphenated word
+        ("nine of thirty-nine passed", "nine of thirty-nine"),  # a hyphenated number
+        ("about 1,000 frames", "1,000 frames"),
+    ],
+)
+def test_callout_matches_words_with_inner_punctuation(ctx_factory, said, phrase):
+    from rushes.stages.graphics import _cues
+
+    callouts = {phrase: {"title": "x", "subtitle": ""}}
+    links = {phrase: {"label": "L", "url": "https://example.org"}}
+    keys = {"graphics.callouts": callouts, "graphics.links": links, "graphics.link_cards": True}
+    out, skipped = _cues(_ctx(ctx_factory, words=_said(said, 10.0), runtime=60.0, **keys))
+    assert sorted(c["kind"] for c in out) == ["link-card", "stat-card"], skipped
+    assert not any("never said" in s["reason"] for s in skipped)
+
+
+def _quote_ctx(ctx_factory, quotes: dict, **extra):  # noqa: ANN001, ANN003, ANN202
+    a = _said("We started small.", 2.0)
+    b = _said("Somewhere something incredible is waiting to be known.", 10.0)
+    c = _said("That is why we keep looking, and something incredible keeps turning up.", 30.0)
+    sents = [{"id": i, "t0": w[0]["t0"], "t1": w[-1]["t1"], "text": " ".join(x["w"] for x in w)} for i, w in enumerate((a, b, c))]
+    return _ctx(ctx_factory, words=a + b + c, sentences=sents, runtime=60.0, **{"graphics.quotes": quotes, **extra})
+
+
+def test_quote_card_at_the_first_sentence_containing_the_phrase(ctx_factory):
+    from rushes.stages.graphics import _cues
+
+    quotes = {
+        "something incredible": {"subtitle": "A scientist"},  # no title: the sentence itself
+        "keep looking": {"title": "We keep looking.", "subtitle": "Mission team", "hold": 6.0},
+        "never said at all": {"title": "x"},
+    }
+    out, skipped = _cues(_quote_ctx(ctx_factory, quotes))
+    got = [(c["kind"], c["template"], c["params"]["title"], c["params"]["subtitle"], c["out0"], c["why"]) for c in out]
+    assert got[0] == (
+        "quote-card",
+        "quote-card/clean",
+        "Somewhere something incredible is waiting to be known.",
+        "A scientist",
+        10.0,  # the start of the first sentence that says it, not the second mention
+        "quote 'something incredible': sentence 1",
+    )
+    assert got[1][2:5] == ("We keep looking.", "Mission team", 30.0)
+    assert out[1]["out1"] - out[1]["out0"] == pytest.approx(6.0)
+    assert any(s["kind"] == "quote-card" and "never said in the edit" in s["reason"] for s in skipped)
+
+
+def test_a_quote_too_long_for_the_card_needs_its_own_title(ctx_factory):
+    from rushes.stages.graphics import _cues
+    from rushes.templates import load_spec
+
+    n = load_spec(resolve("quote-card/clean"))["params"]["title"]["maxLength"]
+    long = " ".join(["word"] * (n // 4)) + " keep looking"
+    ctx = _ctx(
+        ctx_factory,
+        words=_said(long, 5.0),
+        sentences=[{"id": 0, "t0": 5.0, "t1": 30.0, "text": long}],
+        runtime=60.0,
+        **{"graphics.quotes": {"keep looking": {"subtitle": "Team"}}},
+    )
+    out, skipped = _cues(ctx)
+    assert not out
+    assert any(s["kind"] == "quote-card" and "set a title" in s["reason"] for s in skipped)
+
+
+def test_quote_card_with_no_clear_box_is_skipped_with_the_reason(ctx_factory, fake_graphics):
+    if not has_ffmpeg():
+        pytest.skip("needs ffmpeg")
+    quotes = {"keep looking": {"title": "We keep looking.", "subtitle": "Team"}}
+    ctx = _quote_ctx(ctx_factory, quotes, face=[0.0, 0.0, 1.0, 1.0])  # a face that fills the frame
+    assert run_stage(ctx, load_stages()["graphics"])
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    assert not doc["cues"]
+    (sk,) = [s for s in doc["skipped"] if s["kind"] == "quote-card"]
+    assert sk["reason"].startswith("quote 'keep looking': sentence 2: no anchor clear of the face")
+
+
+def test_quote_card_renders_and_registers_like_any_card(ctx_factory, fake_graphics):
+    from rushes.stages.graphics import graphics_gates
+
+    if not has_ffmpeg():
+        pytest.skip("needs ffmpeg")
+    ctx = _quote_ctx(ctx_factory, {"keep looking": {"title": "We keep looking.", "subtitle": "Team"}})
+    assert run_stage(ctx, load_stages()["graphics"])
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    (cue,) = doc["cues"]
+    assert cue["kind"] == "quote-card" and cue["text_px"] >= 30 * 720 / 1080 - 1e-6
+    assert [o["id"] for o in overlays.load(ctx) if o["owner"] == "graphics"] == [cue["id"]]
+    assert graphics_gates(doc)[0] == {}
+
+
+def test_an_edits_overlay_can_ask_for_a_quote_card(ctx_factory):
+    from rushes.stages.graphics import cues
+
+    ctx = _quote_ctx(ctx_factory, {})
+    ov = {"sid": 2, "kind": "quote-card", "params": {"title": "We keep looking.", "subtitle": "Team"}}
+    (ctx.take / "edits.json").write_text(json.dumps({"overlays": [ov]}))
+    (cue,) = cues(ctx)
+    assert cue["template"] == "quote-card/clean" and cue["out0"] == 30.0 and cue["anchor"] == {"sid": 2, "k": 0}
+
+
 def test_a_callout_at_a_moment_of_the_recording_needs_no_words(ctx_factory):
     """``at``: seconds of the recording (take time), placed where the edit shows that moment; one the edit left out is
     skipped with the reason. Footage with no speech still gets its labels."""
@@ -984,16 +1165,16 @@ def test_end_card_gate_fails_a_lower_third_sized_end_card_or_a_lost_credit():
     assert graphics_gates({"cues": [], "skipped": []})[0] == {}  # no end card configured: no gate
 
 
-@pytest.mark.parametrize("kind", [k for k in KINDS if k != "source-card"])
-def test_every_card_template_meets_the_minimum_text_size(kind):
+@pytest.mark.parametrize("name", [n for n in _builtin_templates() if not n.startswith("source-card/")])
+def test_every_card_template_meets_the_minimum_text_size(name):
     """Every graphics card's smallest text is at least the lower third's second line (30 px at 1080 lines)."""
     from rushes.stages.qa import MIN_TEXT_PX
     from rushes.templates import text_px
 
     lt = text_px(resolve("lower-third/clean"), 1.0)
     assert lt == 30.0 and MIN_TEXT_PX == lt
-    assert text_px(resolve(f"{kind}/clean"), 1.0) >= MIN_TEXT_PX
-    assert text_px(resolve(f"{kind}/clean"), 2.0) == 2 * text_px(resolve(f"{kind}/clean"), 1.0)  # scales with height
+    assert text_px(resolve(name), 1.0) >= MIN_TEXT_PX
+    assert text_px(resolve(name), 2.0) == 2 * text_px(resolve(name), 1.0)  # scales with height
 
 
 def test_text_px_reads_scaled_and_plain_font_sizes(tmp_path):

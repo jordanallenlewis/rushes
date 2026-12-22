@@ -86,11 +86,13 @@ def video_graph(
     start_pad_frames: int = 0,
     main_tail_clone: int = TAIL_CLONE,
     cam_tail_clone: int = TAIL_CLONE,
+    mark: str | None = None,
 ) -> str:
     """The whole fast-path filter graph, ``[0:v]`` (and ``[1:v]`` for the camera) to ``[v]``. ``moves`` apply to the
     main picture only, never to the camera picture-in-picture or the captions. ``fades``: ``compose.edge_fades``
     filters, the last step before the pixel format (captions fade with the picture). ``start_pad_frames`` prepends
-    clones of the uncaptioned first frame; captions stay on the edit branch and are shifted once by the concat."""
+    clones of the uncaptioned first frame; captions stay on the edit branch and are shifted once by the concat.
+    ``mark``: a `rushes.render.watermark.chain` laid over the captioned picture, before the fades."""
     W, H = plan["width"], plan["height"]
     total = sum(p.frames for p in pieces)
     mv = move_filter(moves or [], 0, total)  # on output frames, after the picture plan, before the fit (window path)
@@ -137,6 +139,10 @@ def video_graph(
             tail.append(f"tpad=start_mode=clone:start={start_pad_frames}")
         if ass is not None:
             tail.append(ass_filter(ass, fontsdir))
+    if mark:
+        g.append(f"[{last}]" + ",".join(tail or ["null"]) + "[wm_in]")
+        g.append(mark)
+        last, tail = "wm_out", []
     tail += fades or []
     tail.append("format=yuv420p")
     g.append(f"[{last}]" + ",".join(tail) + "[v]")

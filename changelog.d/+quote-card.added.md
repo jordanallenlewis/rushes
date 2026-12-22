@@ -1,0 +1,1 @@
+A `quote-card` card kind: `graphics.quotes` (spoken phrase -> `{ title, subtitle, template, hold }`) shows a pulled quote with who said it from the start of the first sentence that says the phrase, placed clear of the face and the caption band, or skipped with the reason.

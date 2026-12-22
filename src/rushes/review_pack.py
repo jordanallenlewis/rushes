@@ -189,13 +189,15 @@ def pack(
     cards: list[dict] | None = None,
     master: dict | None = None,
     layout: list[dict] | None = None,
+    plan_source: str | None = None,
 ) -> dict:
     """The review pack of one edit (pure: no file access). ``master``: ``master.json`` (what the render joined in front of
     the edit; every time in the pack is edit time, ``master_offset_s`` is what a player adds).
 
     ``cues``: caption cues in output time (``captions.json`` ``cues``, with source words ``w0``/``w1``, or
     ``caption_cues``); ``placement``: the placed boxes, one per cue; ``graphics``: ``graphics.json`` cues;
-    ``overlays``: the registered overlays of other stages (each with ``owner``); ``plan``: ``plan.json`` chapters;
+    ``overlays``: the registered overlays of other stages (each with ``owner``); ``plan``: ``plan.json`` chapters
+    (``plan_source``: its ``source``; ``llm`` marks the chapters ``chosen_by: "model"``);
     ``flags``: ``flags.json`` (sid -> flags); ``trims``: ``trims.json`` items (word-level trims); ``edits_cut``: sentence ids ``edits.json`` cuts; ``stale``: the
     sections whose source file is older than the EDL (``captions``, ``graphics``, ``overlays:<owner>``)."""
     from .stages.cut import CUT_FLAGS, plan_sentence  # noqa: PLC0415
@@ -322,6 +324,7 @@ def pack(
                 src=src,
                 stale=False,
                 _ord=[_r(c["t"]), c.get("id")],
+                **({"chosen_by": "model"} if plan_source == "llm" else {}),
             )
         )
     chapters.sort(key=lambda e: e["t"])
@@ -692,7 +695,7 @@ def _sound(work: Path, inputs: list[str], runtime: float) -> list[dict]:
     if (work / "sfx.json").exists():
         evs = read_artifact(work / "sfx.json", "sfx").get("events") or []
         for e in evs:
-            reason = f"{e['asset']} on the {e['kind']} ({e.get('ref') or 'event'})"
+            reason = f"{e['asset']} on the {e['kind']} ({e.get('reason') or e.get('ref') or 'event'})"
             out.append(
                 {"kind": "sfx", "key": e["key"], "choice": e["asset"], "t0": e["t"], "t1": None, "reason": reason, "ref": e["id"]}
             )
@@ -889,6 +892,7 @@ def build(
         graphics=(gfx or {}).get("cues") if gfx else None,
         overlays=ovs,
         plan=(plan or {}).get("chapters") if plan else None,
+        plan_source=(plan or {}).get("source") if plan else None,
         flags=flags,
         edits_cut=edits_cut,
         stale=stale,
@@ -922,6 +926,13 @@ def build(
         "draft": str(videos[0].relative_to(run)) if videos else None,
         "review": str(review_md.relative_to(run)) if review_md.exists() else None,
     }
+    if take is not None:  # the steering thread (#40): what was said so far, and how to say more
+        tp = Path(take) / "thread.json"  # rushes.thread's file, read here: that module would key every stage on the CLI
+        msgs = (read_artifact(tp, "thread")["messages"] if tp.is_file() else [])[-THREAD_SHOWN:]
+        p["thread"] = {
+            "messages": [{k: m[k] for k in ("id", "from", "text", "status") if k in m} for m in msgs],
+            "say": 'rushes thread say <take> --text "<the change in plain words>" [--at <output s> | --id <decision id>]',
+        }
     dest.mkdir(parents=True, exist_ok=True)
     write_artifact(dest / "review.json", "review_pack", p)
     (dest / "review.md").write_text(markdown(p))
@@ -958,6 +969,9 @@ def shorts_entries(items: list[dict]) -> list[dict]:
 
 
 # ------------------------------------------------------------------------------------------------ summary
+THREAD_SHOWN = 20  # the newest thread messages listed in the pack
+
+
 def _tc(t: float) -> str:
     m, s = divmod(max(0.0, float(t)), 60)
     return f"{int(m)}:{s:06.3f}"
@@ -1139,4 +1153,8 @@ def markdown(p: dict) -> str:
             ["n", "id", "output", "text"],
             [[e["n"], _idc(e), f"{_tc(e['t0'])}-{_tc(e['t1'])}", e["text"]] for e in p["captions"]],
         )
+    if p.get("thread"):
+        L += ["## Steer", "", f"Say a change in plain words: `{p['thread']['say']}`. It is applied as feedback and"]
+        L += ["recorded in the take's thread.json; the run after it re-renders from the earliest stage it touches.", ""]
+        L += [f"- {m['id']} {m['from']}: {_cell(m['text'], 200)}" for m in p["thread"]["messages"]]
     return "\n".join(L).rstrip() + "\n"

@@ -29,6 +29,12 @@ STYLE_METRICS = [
     "sfx_per_min",
     "music_share",
     "caption_words_per_cue",
+    "median_piece_s",
+    "lower_thirds_per_min",
+    "chapters_per_10min",
+    "face_share",
+    "trim_share",
+    "caption_chars_per_line",
 ]
 
 # section -> key -> (type, description, extra JSON-schema keywords)
@@ -706,6 +712,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "vowels, whose fundamental lives in that band too, are not touched.",
             {},
         ),
+        "breaths_db": (
+            F,
+            "voice chain: lower loud breaths, mouth clicks and mic bumps in the word gaps (10 dB or more over the room "
+            "tone, at least 40 ms from a word) to 3 dB over the room tone, by at most this many dB, with 10 ms fades; "
+            "never cut, words untouched. Needs word timings. 0 = off; 6-12 = on (spoken formats use 9).",
+            {"anyOf": [{"const": 0}, {"minimum": 6, "maximum": 12}]},
+        ),
         "expander": (
             B,
             "voice chain: downward expander (2:1, at most -8 dB) below 12 dB over the measured room tone; quieter "
@@ -857,6 +870,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "pause-floor ceiling).",
             {"minimum": -60, "maximum": -40},
         ),
+        "peak_dip_db": (
+            F,
+            "Dip the music bed (audio.music or the soundscape's) this many dB over the 1.5 s before the top-salience "
+            "moment (the kept sentence with the highest work/salience.json score, at least 0.5), back over 0.5 s once "
+            "it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music profiles use 8).",
+            {"anyOf": [{"const": 0}, {"minimum": 3, "maximum": 15}]},
+        ),
         "sfx": (
             S,
             "Sound design on the picture-event groups allowed by sfx_on. Taste rule: sound supports, never distracts. "
@@ -865,13 +885,22 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "sfx_on": (
             L,
-            "Picture-event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), or moves "
-            "(punch-ins, push-ins and Ken Burns). The default is graphics only; camera moves stay silent.",
-            {"items": {"type": S, "enum": ["graphics", "transitions", "moves"]}, "uniqueItems": True},
+            "Event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), moves "
+            "(punch-ins, push-ins and Ken Burns), or jokes (a soft pop in the pause after each punchline, "
+            "work/salience.json). The default is graphics only; camera moves stay silent.",
+            {"items": {"type": S, "enum": ["graphics", "transitions", "moves", "jokes"]}, "uniqueItems": True},
+        ),
+        "sfx_density": (
+            S,
+            "How many SFX and how close: sparse = sfx_max_per_min per 60 s and 1.5 s apart (the limits before the "
+            "presets); lively = 6 per 60 s, 1 s apart; energetic = 12 per 60 s, 0.6 s apart (gameplay, comedy, "
+            "reactions). Sounds stay off the words at every density.",
+            {"enum": ["sparse", "lively", "energetic"]},
         ),
         "sfx_max_per_min": (
             I,
-            "At most this many SFX in any 60 s (base defaults to 1; 0 = the style's: subtle 4, energetic 8).",
+            "At most this many SFX in any 60 s at sfx_density = sparse (base defaults to 1; 0 = the style's: subtle "
+            "4, energetic 8).",
             {"minimum": 0, "maximum": 30},
         ),
         "sfx_mute": (
@@ -1109,6 +1138,47 @@ SPEC: dict[str, dict[str, tuple]] = {
                 }
             },
         ),
+        "phrase_cards": (
+            B,
+            "Spoken-phrase cards: in each section (between chapters) the key phrase (2-5 words) of the most salient kept "
+            "sentence, on one line (phrase-card/<graphics.style>), its word groups arriving as they are spoken (within 2 "
+            "frames), held until the phrase ends, then gone in 7 frames. Off by default; qa gate phrase_cards.",
+            {},
+        ),
+        "type": (
+            D,
+            'How a phrase card\'s words arrive: entrance = "words" (each group as it is spoken, rising and sharpening '
+            'in its final place), "line" (the whole line with its first word) or "none" (settled from the first frame); '
+            'accent = the index of the one word drawn in the accent colour (brand_values.accent_color), or "none".',
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "entrance": {"type": S, "enum": ["words", "line", "none"]},
+                    "accent": {"anyOf": [{"type": I, "minimum": 0, "maximum": 4}, {"type": S, "enum": ["none"]}]},
+                },
+            },
+        ),
+        "quotes": (
+            D,
+            "Spoken phrase -> { title, subtitle, template, hold }: a pulled quote (default quote-card/<graphics.style>: "
+            "the quote in large type, up to three lines, who said it below) from the start of the first kept sentence "
+            "that says the phrase and can show it. title: the quote (empty = that sentence, skipped with the reason when "
+            'it is longer than the card holds); subtitle: who said it; hold: seconds (0 = graphics.hold), e.g. "keep '
+            'looking" = { title = "We keep looking.", subtitle = "Mission team" }. Placed clear of the face and the '
+            "caption band like any card; with no clear box it is skipped with the reason.",
+            {
+                "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "title": {"type": S},
+                        "subtitle": {"type": S},
+                        "template": {"type": S},
+                        "hold": {"type": F, "minimum": 0, "maximum": 60},
+                    },
+                }
+            },
+        ),
         "link_cards": (B, "Show a link card when a phrase in graphics.links is spoken (once per link).", {}),
         "links": (
             D,
@@ -1128,6 +1198,25 @@ SPEC: dict[str, dict[str, tuple]] = {
             B,
             "Show one silent, subtle subscribe-and-bell click animation after value has landed, clear of B-roll and other graphics.",
             {},
+        ),
+        "credit": (
+            D,
+            "On-screen credit line for footage used under attribution terms: text (empty = none), place (top or bottom: "
+            "the right of that title-safe edge, the left when another overlay is there, clear of the caption band), size "
+            "(font px at 1080 lines, scaled), when (with_source = while credited footage is on screen: the B-roll spans "
+            "of an insert with credit = true in broll.inserts, and with main = true the main source whenever a screen "
+            'span does not hide it; always = the whole video), e.g. { text = "Footage: NASA. NASA does not endorse '
+            "this video.\" }. Needs graphics.enabled; qa's credit_shown gate fails when credited footage shows without it.",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "text": {"type": S},
+                    "place": {"type": S, "enum": ["top", "bottom"]},
+                    "size": {"type": F, "minimum": 16, "maximum": 80},
+                    "when": {"type": S, "enum": ["always", "with_source"]},
+                    "main": {"type": B},
+                },
+            },
         ),
         "end_card": (
             D,
@@ -1213,7 +1302,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             'insert\'s entry (default broll.screen); shows: the places and things the clip shows (e.g. ["Greenland", '
             '"Arctic"]): where the words name known places or what another insert shows and none of these, the clip is '
             "left out, and a span stops before such a sentence (empty = not checked); repeat: the clip may show more "
-            "than once per video (default false; playback continue implies it; inserts of one file are one clip).",
+            "than once per video (default false; playback continue implies it; inserts of one file are one clip); "
+            "credit: the clip carries its credit on screen (graphics.credit) while it shows (default false).",
             {
                 "additionalProperties": {
                     "type": "object",
@@ -1221,6 +1311,7 @@ SPEC: dict[str, dict[str, tuple]] = {
                     "required": ["phrases"],
                     "properties": {
                         "file": {"type": S},
+                        "credit": {"type": B},
                         "generate": {"type": S},
                         "generate_s": {"type": F, "minimum": 1, "maximum": 30},
                         "phrases": {"type": L, "items": {"type": S}},
@@ -1805,10 +1896,34 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Picture dissolve and presenter-tail overlap at intro/outro sting edges (s); 0 explicitly asks for hard cuts.",
             {"minimum": 0, "maximum": 1},
         ),
-        "export_timeline": (
+        "watermark": (
             B,
-            "Also write an editable timeline (OpenTimelineIO .otio when installed, else an EDL) next to the master.",
+            "Lay a brand mark (watermark / corner bug) over the delivered video, after the captions, never over the "
+            "intro or outro sting.",
             {},
+        ),
+        "watermark_image": (
+            S,
+            "The mark: a PNG (its own transparency kept) or another still image; empty = the brand file's logo.",
+            {},
+        ),
+        "watermark_corner": (S, "Corner of the mark.", {"enum": ["top-left", "top-right", "bottom-left", "bottom-right"]}),
+        "watermark_size": (
+            F,
+            "Width of the mark as a share of the frame's short side (the same mark on portrait and landscape).",
+            {"minimum": 0.02, "maximum": 0.5},
+        ),
+        "watermark_opacity": (F, "Opacity of the mark (1 = as the image is).", {"minimum": 0.05, "maximum": 1}),
+        "watermark_start": (F, "Second of the delivered video the mark appears at.", {"minimum": 0}),
+        "watermark_end": (F, "Second of the delivered video the mark goes at; 0 = to the end.", {"minimum": 0}),
+        "export_timeline": (
+            [B, S],
+            "Also write an editable timeline next to the master: true writes the cut (out/timeline.otio when "
+            "OpenTimelineIO is installed, else out/timeline.edl); layered also writes out/timeline-layered.otio once "
+            "the master is rendered, every decision on its own track (cut, B-roll, inserts, graphics, captions, voice, "
+            "music, SFX; camera moves as keyframes). `rushes export --format` packs one for an NLE "
+            "(docs/how-to/nle-export.md).",
+            {"enum": [True, False, "layered"]},
         ),
         "mezzanine": (
             S,
@@ -2056,6 +2171,33 @@ SPEC: dict[str, dict[str, tuple]] = {
                 },
             },
         ),
+        "judge": (
+            D,
+            "Pairwise judge (rushes.thumbs.judge): the candidates meet two at a time on the reference bar "
+            "(expression, light, type legibility, focal subject); the rules decide with no model, a model verdict is "
+            "validated advice. out/thumbnails.json judge records every pair and the best candidate.",
+            {
+                "additionalProperties": False,
+                "properties": {
+                    "provider": {
+                        "type": S,
+                        "enum": ["auto", "none"],
+                        "description": "auto asks the local-first text tiers (llm.provider: a detected local server "
+                        "first, then a configured hosted one) for each pair; none uses the rules only.",
+                    },
+                    "send_frames": {
+                        "type": B,
+                        "description": "Let the judge's model see the two rendered candidates (320 px). Off by default: "
+                        "no picture leaves the machine, and when on, the disclosure check still applies.",
+                    },
+                    "timeout_s": {
+                        "type": F,
+                        "minimum": 1,
+                        "description": "Seconds shared by all the judge's model calls before the rules decide alone.",
+                    },
+                },
+            },
+        ),
         "score": (
             D,
             "Feed-size scorer limits (rushes.thumbs.score): every candidate is measured at 168 px and 320 px wide and "
@@ -2231,6 +2373,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "is tried before usable real footage and the deterministic procedural fallback. false turns both off.",
             {},
         ),
+        "broll_plates": (
+            B,
+            "Offer the edit's own B-roll (the strongest frame of each insert, up to three) as background plates of the "
+            "face-led design. A usable B-roll plate is chosen before screen crops and the procedural plate when no "
+            "generated plate is used; false leaves B-roll out. The band and poster styles pick their frames themselves.",
+            {},
+        ),
         "max_candidates": (
             I,
             "Maximum low-resolution candidates sent to face, expression and pose scoring on the first pass. Cheap "
@@ -2358,6 +2507,20 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
     },
     "style": {
+        "notes": (
+            S,
+            'Your house style in plain words ("tight cuts, big bold captions, no music"). `rushes profile notes '
+            "<profile>` maps it onto profile values and shows each mapping (docs/how-to/house-style.md); kept with the "
+            "profile so it can be mapped again after an upgrade. Read by no stage. Empty = none.",
+            {"maxLength": 8000},
+        ),
+        "choose": (
+            L,
+            "Profile keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; "
+            "every other key stays as the profile sets it. Keys in locks never. Empty = every key a take may set "
+            "(rushes.setkeys.SAFE_SET_KEYS).",
+            {"items": {"type": S}},
+        ),
         "targets": (
             D,
             "Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). "
@@ -2365,7 +2528,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             "target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at "
             "three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, "
             "mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, "
-            "caption_words_per_cue. Read by no stage: it never changes an edit, only how a run is scored. Empty = no "
+            "caption_words_per_cue, median_piece_s, lower_thirds_per_min, chapters_per_10min, face_share, trim_share, "
+            "caption_chars_per_line. Read by no stage: it never changes an edit, only how a run is scored. Empty = no "
             "targets.",
             {
                 "propertyNames": {"enum": STYLE_METRICS},
@@ -2424,6 +2588,13 @@ SPEC: dict[str, dict[str, tuple]] = {
         "api_key_env": (S, "Environment variable holding the API key (never put keys in profiles).", {}),
         "timeout": (I, "Request timeout in seconds.", {"minimum": 1}),
         "max_tokens": (I, "Maximum tokens per reply.", {"minimum": 64}),
+        "seed": (
+            I,
+            "Seed sent with every model request whose provider takes one (openai-compatible, openai), so a run asks "
+            "the same way each time; temperature stays as it is. Decided events record the provider, model, seed and "
+            "a prompt digest of each model choice (docs/explanation/house-style.md).",
+            {"minimum": 0},
+        ),
         "structured_output": (
             S,
             "How a structured call constrains the reply to its JSON Schema: auto = by provider (openai-compatible and "
@@ -2438,7 +2609,13 @@ SPEC: dict[str, dict[str, tuple]] = {
 TOP: dict[str, tuple] = {
     "name": (S, "Profile name (defaults to the file name).", {}),
     "description": (S, "One line: what kind of video this profile is for.", {}),
-    "extends": (S, "Profile this one builds on; only differences need to be written.", {}),
+    "extends": (
+        S,
+        "Profile this one builds on; only differences need to be written. Tables keyed by entry name (broll.inserts, "
+        "graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's "
+        "entry of that name, an empty entry removes it (docs/profiles.md).",
+        {},
+    ),
     "brand": (S, "Path to a brand.toml (fonts, colours, logo, links), relative to this profile file.", {}),
     "platforms": (
         L,
@@ -2467,9 +2644,16 @@ BRAND: dict[str, tuple] = {
     "accent_color": (S, "Accent colour for highlights and thumbnails, #RRGGBB.", {"pattern": "^#[0-9a-fA-F]{6}$"}),
     "card_color": (
         S,
-        "Surface of the graphics cards (title, lower third, chapter, end card), #RRGGBB; the template keeps its own "
-        "transparency, and its own surface when its text would read under 4.5:1 on this one. Empty = the template's.",
-        {"pattern": "^#[0-9a-fA-F]{6}$"},
+        "Surface of the graphics cards (title, lower third, chapter, end card), #RRGGBB (the template keeps its own "
+        "transparency) or #RRGGBBAA; the template keeps its own surface when its text would read under 4.5:1 on this "
+        "one (a run warning). Empty = the template's.",
+        {"pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"},
+    ),
+    "templates_dir": (
+        S,
+        "Folder of the brand's own graphics templates (<kind>/<style>/index.html + params.json), relative to the brand "
+        "file; a template there shadows the built-in of the same name. Empty = the built-ins only.",
+        {},
     ),
     "logo": (S, "Path to a logo image (thumbnails).", {}),
     "links": (D, "Links listed in descriptions: label -> URL.", {"additionalProperties": {"type": S}}),
@@ -2558,7 +2742,7 @@ def reference_markdown(ports: list[Port] | None = None) -> str:
     for sec, keys in SPEC.items():
         lines += ["", f"## [{sec}]", "", "| Key | Type | Allowed | What it does |", "|---|---|---|---|"]
         for k, (t, d, extra) in keys.items():
-            allowed = ", ".join(f"`{e}`" for e in extra.get("enum", [])) or (
+            allowed = ", ".join(f"`{str(e).lower() if isinstance(e, bool) else e}`" for e in extra.get("enum", [])) or (
                 f"{extra.get('minimum', '')}..{extra.get('maximum', '')}" if "minimum" in extra or "maximum" in extra else ""
             )
             if "pattern" in extra and isinstance(t, list):

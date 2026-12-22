@@ -23,6 +23,10 @@ export interface Capabilities {
   open_folder: boolean;
   /** Every live frame of the run kept and listed (GET /frames), for the live scrub. */
   frame_history?: boolean;
+  /** GET/POST /api/takes/{take}/thread: steer the edit in plain words (#40). */
+  thread?: boolean;
+  /** GET versions, versions/compare and POST versions/{n}/revert (#43). */
+  versions?: boolean;
   /** GET /outputs and /media/.../file/{name}. */
   outputs?: boolean;
   /** camoverlay.corner is a reviewed key: the studio may pin the camera to any corner. */
@@ -31,6 +35,10 @@ export interface Capabilities {
   signoff: boolean;
   new_take?: boolean;
   upload?: boolean;
+  /** PUT with Content-Range and GET of the upload URL: large uploads resume (#44). */
+  upload_resume?: boolean;
+  /** GET /api/doctor: `rushes doctor` in the first run (#44). */
+  doctor?: boolean;
   example?: boolean;
   source_media?: boolean;
   /** Rename, delete (to the trash) and restore projects (#256, #257). */
@@ -49,6 +57,8 @@ export interface Capabilities {
   profile_keys?: boolean;
   /** POST /api/profile/preview: one sample piece at draft quality for a profile that is not saved yet. */
   profile_preview?: boolean;
+  /** The style panel: GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes. */
+  style?: boolean;
 }
 
 /** GET /api/ai: what a profile's [llm] could use. Report only; a key is "set or not", never its value. */
@@ -234,8 +244,16 @@ export interface StageState {
   [k: string]: unknown;
 }
 
+/** #352: the run was made with a profile that is not installed here; it reads from its run folder, re-running needs it. */
+export interface ProfileMissing {
+  profile: string;
+  message: string;
+  fix: string;
+}
+
 export interface Status {
   qa_inputs_changed?: boolean;
+  profile_missing?: ProfileMissing;
   schema: string;
   take: string;
   profile: string;
@@ -244,6 +262,44 @@ export interface Status {
     mode?: string | null;
     deps: Record<string, string[]>;
   };
+  /** What the newest turns made (<run>/history.json, #42), newest last. */
+  turns?: Turn[];
+  /** Every kept version, oldest first (#43). */
+  versions?: Version[];
+}
+/** A kept version (<run>/versions/<n>): its out/ files and the take's edits.json of that turn. */
+export interface Version {
+  n: number;
+  version: string;
+  at: string;
+  run: string | null;
+  summary: string;
+  decisions: string[];
+  reverted_to?: number | null;
+  outputs: TurnOutput[];
+}
+export interface VersionCompare { a: Version; b: Version; edits_changed: string[] }
+export interface VersionReverted { turn: Turn; restored: string; edits_before: string | null; next: string }
+/** One output of a turn, with figures the stages measured (never estimated). */
+export interface TurnOutput {
+  kind: 'main' | 'vertical' | 'thumbnail';
+  label: string;
+  path: string;
+  duration_s: number | null;
+  width: number | null;
+  height: number | null;
+  aspect: string | null;
+}
+/** A run that changed the outputs (#42). */
+export interface Turn {
+  n: number;
+  run: string | null;
+  at: string;
+  stages: string[];
+  decisions: string[];
+  /** At most two sentences, past tense. */
+  summary: string;
+  outputs: TurnOutput[];
 }
 
 // ---- rushes.event/1 (docs/reference/events.md), plus the D2 `frame` and `device` events.
@@ -282,6 +338,8 @@ export interface ProgressEvent extends EventBase {
   fps?: number;
   eta_s?: number;
   message?: string;
+  /** A runner-made repeat of the last progress of an otherwise silent stage: alive, not moving. */
+  heartbeat?: boolean;
 }
 export interface PreviewEvent extends EventBase {
   type: 'preview';
@@ -520,6 +578,7 @@ export interface SignoffStatus {
   enforced: boolean;
   signed: SignoffGroupName | null;
   groups: SignoffGroup[];
+  profile_missing?: ProfileMissing;
 }
 
 // ---- rushes.feedback/1 (R3)
@@ -552,6 +611,31 @@ export interface DirectionAnswer {
   changes: { decision?: FeedbackDecision; profile?: Record<string, unknown>; say: string; stage: string | null; t: number | null }[];
   /** In plain words: what it will do, or why it was NOT applied. */
   message: string;
+}
+/** One message of a take's steering thread (`<take>/thread.json`, #40). */
+export interface ThreadMessage {
+  id: string;
+  from: 'you' | 'rushes';
+  text: string;
+  at: string;
+  profile?: string;
+  t?: number | null;
+  decision?: string | null;
+  reply_to?: string;
+  /** applied: the edit changed; noted: kept as a note, NOT applied; unchanged: the edit already was so. */
+  status?: 'applied' | 'noted' | 'unchanged';
+  changes?: string[];
+  decisions?: string[];
+  rerun_from?: string | null;
+}
+export interface Thread { messages: ThreadMessage[] }
+/** POST /api/takes/{take}/thread: the message, the answer and the run it started (null: nothing to re-run). */
+export interface ThreadSaid {
+  message: ThreadMessage;
+  reply: ThreadMessage;
+  rerun_from: string | null;
+  next: string | null;
+  run: Run | null;
 }
 /** `rushes feedback apply` data (the parts the studio reads). */
 export interface FeedbackApplied {
@@ -636,3 +720,25 @@ export interface FrameIndex {
   stage: string;
   frames: FrameIndexEntry[];
 }
+
+// ---- the style panel (#397): the CLI's own answers (rushes style-match, profile explain | notes | learn | history)
+/** One style.targets row of `rushes style-match`. direction: which way the edit should move (null = on target). */
+export interface StyleTarget {
+  metric: string; what: string; value: number; tolerance: number; weight: number;
+  measured: number | null; error: number | null; score: number | null; direction: 'lower' | 'higher' | null; keys: string[];
+}
+export interface StyleMatch { score: number | null; targets: StyleTarget[]; measured: Record<string, number | null>; unmeasured: string[]; profile: string }
+/** `rushes profile explain --json`: from names the file (ends in " [locked]" for a key in locks). */
+export interface ExplainRow { key: string; value: unknown; from: string }
+export interface NoteRow { phrase: string; key: string; current: unknown; proposed: unknown; why: string; source: 'phrasebook' | 'model' }
+export interface StyleNotes {
+  phrases: string[]; rows: NoteRow[]; unmapped: string[]; unchanged: NoteRow[]; conflicts: (NoteRow & { kept: string })[];
+  blocked_by_lock: NoteRow[]; warnings: string[]; written?: string[]; file?: string;
+}
+export interface LearnRow {
+  key: string; current: unknown; proposed: unknown; why: string; rule: string; confidence: number;
+  evidence: { takes: string[]; decisions: string[]; of: number };
+}
+export interface StyleLearn { rows: LearnRow[]; blocked_by_lock: LearnRow[]; rejected: LearnRow[]; takes: string[] }
+export interface ProfileVersion { n: number; file: string; at: string; reason: string }
+export interface ProfileHistory { profile: string; versions: ProfileVersion[] }

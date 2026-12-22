@@ -34,6 +34,10 @@ class ProfileError(Exception):
     pass
 
 
+class ProfileNotFound(ProfileError):
+    """No profile of that name on the search path (a profile that exists but does not load is a plain ProfileError)."""
+
+
 SEARCH_KINDS = ("extra", "env", "cwd", "user", "builtin")
 
 DEPRECATED_THUMBNAIL_KEYS = frozenset(
@@ -158,7 +162,7 @@ def find(name: str, extra: list[str] | None = None, sub: str = "") -> Path:
             return c.resolve()
     avail = sorted({q.stem for d in search_path(extra) for q in ((d / sub) if sub else d).glob("*.toml")})
     hint = difflib.get_close_matches(name, avail, n=1)
-    raise ProfileError(
+    raise ProfileNotFound(
         f"no {sub.rstrip('/') or 'profile'} named '{name}'"
         + (f" (did you mean '{hint[0]}'?)" if hint else "")
         + f". Available: {', '.join(avail)}"
@@ -207,6 +211,9 @@ _DICT_KEYS = {
     "graphics.end_screen",
     "graphics.title_card",
     "graphics.callouts",
+    "graphics.quotes",
+    "graphics.type",
+    "graphics.credit",
     "style.targets",
 }
 
@@ -248,6 +255,7 @@ class Profile:
     chain: list[Path] = field(default_factory=list)
     provenance: dict[str, str] = field(default_factory=dict)  # flat key -> where an imported value came from
     platforms: dict[str, dict[str, Any]] = field(default_factory=dict)
+    entries: dict[str, dict[str, str]] = field(default_factory=dict)  # MERGED_KEYS: key -> entry -> file it came from
 
     def get(self, key: str, default: Any = None) -> Any:
         return self.values.get(key, default)
@@ -268,8 +276,31 @@ class Profile:
         return unflatten(self.values)
 
 
-def _layer(flat: dict[str, Any], source: dict[str, str], data: dict[str, Any], label: str) -> None:
+# Tables keyed by entry name merge across profile layers (#314): a layer's entry replaces the entry of the same name
+# below it, the other entries stay, and an empty entry (`[broll.inserts.intro]` with nothing in it, or `intro = {}`)
+# removes one. The other `_DICT_KEYS` are one setting each (graphics.lower_third, the cards): a layer replaces them.
+MERGED_KEYS = frozenset({"broll.inserts", "graphics.callouts", "graphics.links", "lint.proper", "style.targets"})
+
+
+def _layer(
+    flat: dict[str, Any],
+    source: dict[str, str],
+    data: dict[str, Any],
+    label: str,
+    entries: dict[str, dict[str, str]] | None = None,
+) -> None:
     layer = {k: v for k, v in flatten(data).items() if k != "extends" and not k.startswith("provenance.")}
+    for k in MERGED_KEYS & layer.keys():
+        below, mine = flat.get(k), layer[k]
+        if not (isinstance(below, dict) and isinstance(mine, dict)):
+            if entries is not None and isinstance(mine, dict):
+                entries[k] = dict.fromkeys(mine, label)
+            continue
+        merged = {**below, **mine}
+        layer[k] = {name: v for name, v in merged.items() if v != {}}
+        if entries is not None:
+            got = {**entries.get(k, {}), **dict.fromkeys(mine, label)}
+            entries[k] = {name: f for name, f in got.items() if name in layer[k]}
     _merge_values(flat, source, layer, label)
 
 
@@ -298,8 +329,9 @@ def load(
         ext = _read(p).get("extends")
         if ext:
             # a profile may extend a same-named built-in (e.g. a private talking-head.toml extending the built-in one)
-            if ext == p.stem:
-                p = _find_in(ext, [d for d in search_path(extra) if d.resolve() != p.parent.resolve()])
+            home, stem = _home(p)
+            if ext == stem:
+                p = _find_in(ext, [d for d in search_path(extra) if d.resolve() != home.resolve()])
             else:
                 p = _find_extends(ext, p, extra)
         elif p.resolve() != (BUILTIN / "base.toml").resolve():
@@ -309,6 +341,7 @@ def load(
     _agent_guard(chain)
     flat: dict[str, Any] = {}
     source: dict[str, str] = {}
+    entries: dict[str, dict[str, str]] = {}
     provenance: dict[str, tuple[str, str]] = {}  # `rushes style import`'s [provenance]: key -> (layer, where from)
     brand_file: Path | None = None
     for f in reversed(chain):
@@ -320,8 +353,8 @@ def load(
                     f"{f.name} has a [brand] table, so it is a brand file, not a profile: point a profile at it with "
                     f'brand = "{f.name}" and validate that profile (rushes profile validate <profile>)'
                 )
-            brand_file = (f.parent / data["brand"]).expanduser().resolve()
-        _layer(flat, source, data, str(f))
+            brand_file = (_home(f)[0] / data["brand"]).expanduser().resolve()
+        _layer(flat, source, data, str(f), entries)
         if f == chain[-1]:  # base.toml: this computer's choices go right above it
             _layer(flat, source, *_settings_layer())
     if brand_file is not None:
@@ -331,7 +364,7 @@ def load(
         b = bdata.get("brand", {})
         provenance.update({f"brand_values.{k}": (str(brand_file), str(v)) for k, v in (bdata.get("provenance") or {}).items()})
         for k, v in b.items():
-            if k in ("font_dir", "logo") and v:
+            if k in ("font_dir", "logo", "templates_dir") and v:
                 v = str((brand_file.parent / v).expanduser().resolve())
             flat[f"brand_values.{k}"] = v
             source[f"brand_values.{k}"] = str(brand_file)
@@ -367,7 +400,8 @@ def load(
     if source.get("name") != str(path):
         flat["name"] = path.stem
         source["name"] = str(path)
-    prof = Profile(name=path.stem, path=path, values=flat, source=source, chain=chain)
+    entries = {k: v for k, v in entries.items() if source.get(k) != "--set"}  # --set replaces the whole table
+    prof = Profile(name=path.stem, path=path, values=flat, source=source, chain=chain, entries=entries)
     prof.provenance = {k: note for k, (layer, note) in provenance.items() if source.get(k) == layer}  # not if overridden
     if validate_it:
         errs = validate(prof)
@@ -384,6 +418,14 @@ def load(
     return prof
 
 
+def _home(p: Path) -> tuple[Path, str]:
+    """(folder, profile name) of a profile file; a saved version (``<folder>/.history/<name>/<time>.toml``,
+    ``rushes.profile_history``) belongs to its profile's folder and name, so its brand and ``extends`` resolve the same."""
+    if p.parent.parent.name == ".history":
+        return p.parent.parent.parent, p.parent.name
+    return p.parent, p.stem
+
+
 def _find_extends(ext: str, profile: Path, extra: list[str] | None) -> Path:
     """The profile ``profile`` extends. With a narrowed search path (agent sessions), a path-like ``extends`` resolves
     against the extending profile's own folder and must stay inside a folder on that path; never against the cwd."""
@@ -391,7 +433,7 @@ def _find_extends(ext: str, profile: Path, extra: list[str] | None) -> Path:
     if set(SEARCH_KINDS) <= _search_kinds() or not path_like:
         return find(ext, extra)
     rel = ext if Path(ext).suffix == ".toml" else f"{ext}.toml"
-    target = (profile.parent / Path(rel).expanduser()).resolve()
+    target = (_home(profile)[0] / Path(rel).expanduser()).resolve()
     roots = [d.resolve() for d in search_path(extra)]
     if not any(target.is_relative_to(r) for r in roots):
         raise ProfileError(
@@ -529,14 +571,18 @@ def warnings(prof: Profile) -> list[str]:
 
 def explain(prof: Profile) -> list[tuple[str, Any, str]]:
     base = str((BUILTIN / "base.toml").resolve())
+
+    def name_of(src: str) -> str:
+        if src == base:
+            return "base (built-in)"
+        return src.replace(str(BUILTIN.resolve()) + os.sep, "built-in:") if src.startswith(str(BUILTIN.resolve())) else src
+
     rows = []
     for k in sorted(prof.values):
-        src = prof.source.get(k, "(derived)")
-        label = (
-            "base (built-in)"
-            if src == base
-            else (src.replace(str(BUILTIN.resolve()) + os.sep, "built-in:") if src.startswith(str(BUILTIN.resolve())) else src)
-        )
+        label = name_of(prof.source.get(k, "(derived)"))
+        per = prof.entries.get(k) or {}
+        if len(set(per.values())) > 1:  # a merged table: each entry names its own file
+            label = "; ".join(f"{e} from {name_of(f)}" for e, f in sorted(per.items()))
         if k in prof.provenance:
             label += f" (imported from {prof.provenance[k]})"
         if k in (prof.values.get("locks") or []):
@@ -591,6 +637,30 @@ def known_keys() -> set[str]:
                 ks.add(dotted)
     ks |= {f"brand_values.{k}" for k in BRAND}
     return ks
+
+
+def value_errors(prof: Profile, values: dict[str, Any]) -> list[str]:
+    """What is wrong with setting ``values`` (``{"<dotted key>": value}``) in ``prof``: unknown keys, and validation
+    errors the profile did not already have. Used to check every proposed profile change (style notes, corrections,
+    reference videos) before it is shown."""
+    known = known_keys()
+    errs = []
+    for k in values:
+        if k not in known:
+            hint = difflib.get_close_matches(k, sorted(known), n=1)
+            errs.append(f"{k}: unknown key" + (f"; did you mean '{hint[0]}'?" if hint else ""))
+    if errs:
+        return errs
+    out = Profile(
+        name=prof.name,
+        path=prof.path,
+        values={**prof.values, **copy.deepcopy(values)},
+        source={**prof.source, **dict.fromkeys(values, "proposal")},
+        chain=list(prof.chain),
+        platforms=prof.platforms,
+    )
+    before = set(validate(prof))
+    return [e for e in validate(out) if e not in before]
 
 
 def with_take_values(prof: Profile, values: dict[str, Any], where: str, *, respect_locks: bool = True) -> Profile:

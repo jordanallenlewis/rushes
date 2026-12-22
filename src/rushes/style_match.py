@@ -16,6 +16,7 @@ left out of the mean.
 
 from __future__ import annotations
 
+import statistics
 from typing import Any
 
 # metric -> (what it measures, the profile keys that move it)
@@ -39,6 +40,15 @@ METRICS: dict[str, tuple[str, tuple[str, ...]]] = {
         ("sound.music", "sound.music_where", "audio.music", "audio.music_generate"),
     ),
     "caption_words_per_cue": ("mean words in one caption cue", ("captions.max_chars", "captions.lines", "captions.mode")),
+    "median_piece_s": ("median length of a kept piece in output seconds", ("cut.min_piece", "cut.max_pause")),
+    "lower_thirds_per_min": ("lower thirds per minute", ("graphics.lower_third",)),
+    "chapters_per_10min": ("chapters per 10 minutes of output", ("plan.chapter_every",)),
+    "face_share": ("share of the runtime in face beats (the speaker full frame over a screen recording), 0-1", ("layout.share",)),
+    "trim_share": (
+        "word-level trims cut (fillers, repeats, false starts) per minute",
+        ("cut.fillers", "cut.repeats", "cut.false_starts"),
+    ),
+    "caption_chars_per_line": ("mean characters in one caption line", ("captions.max_chars",)),
 }
 ZOOM_KINDS = frozenset({"push-in", "punch-in", "ken-burns"})
 FALLOFF = 3.0  # a target scores 0 at this many tolerances past its value
@@ -81,6 +91,16 @@ def measure(pack: dict) -> dict[str, float | None]:
     if cuts:
         out["cuts_per_min"] = round((len(cuts) - 1) * per_min, 3)
         out["mean_piece_s"] = round(sum(_span(e) for e in cuts) / len(cuts), 3)
+        out["median_piece_s"] = round(statistics.median(_span(e) for e in cuts), 3)
+    chapters = pack.get("chapters") or []  # from the EDL, which every pack has: none is a count
+    if _fresh(chapters):
+        out["chapters_per_10min"] = round(len(chapters) * per_min * 10, 3)
+    layout = [e for e in pack.get("layout") or [] if e.get("kind", "face") == "face"]
+    if layout and _fresh(layout):  # no beats: the pack cannot tell "no face beats" from "no layout stage"
+        out["face_share"] = round(min(1.0, sum(_span(e) for e in layout) / runtime), 4)
+    trims = pack.get("trims") or []
+    if (trims or any(str(i).endswith("trims.json") for i in pack.get("inputs") or [])) and _fresh(trims):
+        out["trim_share"] = round(sum(1 for e in trims if e.get("action") == "cut") * per_min, 3)
     moves = pack.get("moves") or []
     if _fresh(moves):
         zooms = [e for e in moves if e.get("kind") in ZOOM_KINDS]
@@ -92,6 +112,7 @@ def measure(pack: dict) -> dict[str, float | None]:
     graphics = pack.get("graphics") or []
     if "work/graphics.json" not in missing and _fresh(graphics):
         out["graphics_per_min"] = round(len(graphics) * per_min, 3)
+        out["lower_thirds_per_min"] = round(sum(1 for e in graphics if e.get("kind") == "lower_third") * per_min, 3)
     sound = pack.get("sound") or []
     sfx = [e for e in sound if e.get("kind") == "sfx"]
     if _fresh(sfx):
@@ -105,6 +126,8 @@ def measure(pack: dict) -> dict[str, float | None]:
     if cues and _fresh(captions):
         words = [len(str(e["text"]).split()) for e in cues]
         out["caption_words_per_cue"] = round(sum(words) / len(words), 3)
+        rows = [len(ln.strip()) for e in cues for ln in str(e["text"]).split("\n") if ln.strip()]
+        out["caption_chars_per_line"] = round(sum(rows) / len(rows), 3) if rows else None
     return out
 
 
@@ -163,6 +186,26 @@ def score(pack: dict, targets: dict[str, dict] | None) -> dict[str, Any]:
     return {"score": overall, "targets": rows, "measured": measured, "unmeasured": unmeasured}
 
 
+STABLE_POINTS = 5.0  # two runs of one take are stable when their scores are at most this many points apart
+
+
+def stability(a: dict, b: dict, tolerance: float = STABLE_POINTS) -> dict[str, Any]:
+    """Run-to-run stability of two scored runs of the same take (``score`` results): ``{scores, delta, tolerance,
+    stable, metrics}``, ``metrics`` the measured difference per metric both runs measured. ``stable`` is None when
+    either run has no score."""
+    sa, sb = a.get("score"), b.get("score")
+    delta = None if sa is None or sb is None else round(abs(sa - sb), 1)
+    ma, mb = a.get("measured") or {}, b.get("measured") or {}
+    metrics = {k: round(mb[k] - ma[k], 4) for k in METRICS if ma.get(k) is not None and mb.get(k) is not None}
+    return {
+        "scores": [sa, sb],
+        "delta": delta,
+        "tolerance": tolerance,
+        "stable": None if delta is None else delta <= tolerance,
+        "metrics": metrics,
+    }
+
+
 def text_report(result: dict) -> str:
     """A table for a person: score, then each target with what to change when it is off."""
     rows = result["targets"]
@@ -179,4 +222,12 @@ def text_report(result: dict) -> str:
         if r["direction"]:
             line += f"; adjust {', '.join(r['keys'])}"
         lines.append(line)
+    if st := result.get("stability"):
+        if st["stable"] is None:
+            lines.append("stability: n/a (a run has no score)")
+        else:
+            verdict = "stable" if st["stable"] else "not stable"
+            lines.append(
+                f"stability: {st['scores'][0]:g} vs {st['scores'][1]:g}, {st['delta']:g} points apart ({verdict}, within {st['tolerance']:g})"
+            )
     return "\n".join(lines)

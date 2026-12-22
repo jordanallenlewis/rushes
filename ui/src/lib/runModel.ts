@@ -32,6 +32,10 @@ export interface StageView {
   waits_on: string[];
   /** Whether the scheduler supplied `waits_on`, including an explicit empty list for a root stage. */
   waits_known: boolean;
+  /** Event time of the stage's newest event of any kind (a heartbeat too): when it was last heard from. */
+  heard: number | null;
+  /** Event time of the stage's newest event that was not a heartbeat: when it last moved. */
+  moved: number | null;
 }
 
 export interface Gate {
@@ -95,6 +99,7 @@ function stage(name: string, index: number): StageView {
     name, status: 'waiting', layer: layerOf(LAYERS[name]), index, fraction: null, piece: null, pieces: null,
     frames: null, fps: null, eta_s: null, eta_updated: null, message: null, secs: null, cache: null, backend: null, engine: null,
     started: null, frame: null, previews: [], error: null, lane: null, waits_on: [], waits_known: false,
+    heard: null, moved: null,
   };
 }
 
@@ -143,6 +148,8 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
   if (!s.stages[name]) next.order = [...s.order, name];
   next.stages = { ...s.stages, [name]: st };
   if (hasSched(ev)) withSched(st, ev);
+  st.heard = ev.t;
+  if (!(ev.type === 'progress' && ev.heartbeat === true)) st.moved = ev.t;
   switch (ev.type) {
     case 'start':
       st.status = 'running';

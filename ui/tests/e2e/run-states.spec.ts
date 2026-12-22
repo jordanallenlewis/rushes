@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
+import { phoneBarDistinct } from './util';
 
 async function startRun(page: Page) {
   await page.goto('#/take/sample-take/talking-head/run');
@@ -25,6 +26,95 @@ test.describe('phone, finished run', () => {
     await expect(page.locator('video')).toBeVisible();
     await expect(bar.getByRole('button', { name: 'Watch' })).toHaveCount(0);
   });
+
+  // #236: no two items of the bar share a name in any state; a done run that waits for sign-off marks the Review tab
+  // rather than adding a second Review.
+  test('done, not signed: the slot offers the video and the Review tab says it waits', async ({ page }) => {
+    await page.goto('#/take/sample-take/talking-head/run');
+    expect(await phoneBarDistinct(page)).toBe('Watch');
+    const review = page.getByRole('navigation', { name: 'Take controls' }).getByRole('tab', { name: /Review/ });
+    await expect(review).toHaveClass(/attention/);
+    await expect(review).toHaveAccessibleName('Review, waiting for your sign-off');
+  });
+
+  test('done and signed: the slot offers the video and the Review tab is plain', async ({ page }) => {
+    await page.route(/\/api\/takes\/sample-take\/signoff\?/, async (route) => {
+      const res = await route.fetch();
+      const env = await res.json();
+      const groups = env.data.groups.map((g: object) => ({ ...g, state: 'signed', can_sign: true }));
+      await route.fulfill({ response: res, json: { ...env, data: { ...env.data, groups } } });
+    });
+    await page.goto('#/take/sample-take/talking-head/run');
+    await expect(page.locator('.status-strip h1')).toContainText('Finished');
+    expect(await phoneBarDistinct(page)).toBe('Watch');
+    await expect(page.getByRole('navigation', { name: 'Take controls' }).getByRole('tab', { name: 'Review', exact: true })).not.toHaveClass(/attention/);
+  });
+
+  test('idle: the slot starts the run', async ({ page }) => {
+    await page.goto('#/take/obs-take/talking-head/run');
+    await expect(page.getByText('This take has not run yet')).toBeVisible();
+    expect(await phoneBarDistinct(page)).toBe('Start'); // the Run tab is beside it
+  });
+});
+
+// #352: serve answers status and sign-off from the run folder when the run's profile is not installed here, and says so.
+test('a finished run whose profile is not installed shows read-only, with one note', async ({ page }) => {
+  const missing = { profile: 'talking-head', message: "profile 'talking-head' is not installed here: this run can be viewed but not re-run", fix: 'to re-run it, copy talking-head.toml into ~/.config/rushes/profiles (or the projects\' profiles folder), or pass --profile-path with the folder that holds it' };
+  for (const what of ['status', 'signoff']) {
+    await page.route(new RegExp(`/api/takes/sample-take/${what}\\?`), async (route) => {
+      const res = await route.fetch();
+      const env = await res.json();
+      await route.fulfill({ response: res, json: { ...env, data: { ...env.data, profile_missing: missing } } });
+    });
+  }
+  await page.goto('#/take/sample-take/talking-head/run');
+  const note = page.getByRole('note', { name: 'Read-only run' });
+  await expect(note).toContainText('talking-head');
+  await expect(note).toContainText('talking-head.toml');
+  await expect(page.locator('.status-strip h1')).toBeVisible();
+  await expect(page.getByText(/No profile called/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
+  await expect(page.getByRole('menuitem', { name: /Run again|Run from the start|Start the run/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.getByRole('tab', { name: 'Review' }).first().click();
+  await expect(page.getByRole('note', { name: 'Read-only run' })).toHaveCount(1);
+  await expect(page.locator('.toast')).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Outputs' }).first().click();
+  await expect(page.locator('video').first()).toBeVisible();
+});
+
+// #354: once the run has finished, the main picture is the master, not the low-resolution last live frame.
+test('a finished run shows the master as its main picture', async ({ page }) => {
+  await page.goto('#/take/sample-take/talking-head/run');
+  await expect(page.locator('.status-strip h1')).toContainText('Finished');
+  const picture = page.locator('.run-view .preview figure');
+  const video = picture.locator('video');
+  await expect(video).toBeVisible();
+  expect(await video.getAttribute('src')).toMatch(/\/media\/sample-take\/talking-head\/master(\?|$)/);
+  await expect(picture.locator('img')).toHaveCount(0);
+  await expect(page.getByText('Last frame rendered')).toHaveCount(0);
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(0); // the file plays
+});
+
+// #351: on a finished run, the Details panel (stage row, Sources and Gates cards) stays inside its column.
+test('the Details panel of a finished run fits its column at 1920x1080', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto('#/take/sample-take/talking-head/run');
+  await expect(page.locator('.status-strip h1')).toContainText('Finished');
+  await page.getByRole('button', { name: 'Details' }).click();
+  const panel = page.getByRole('dialog', { name: 'Run details' });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByLabel('Pipeline stages')).toBeVisible();
+  const fit = await page.evaluate(() => {
+    const doc = document.documentElement;
+    const panel = document.querySelector('.details-panel')!.getBoundingClientRect();
+    const column = document.querySelector('.run-view')!.getBoundingClientRect();
+    // what scrolls inside its own box (the stage graph) may be wider; nothing else may reach past the column
+    const inScroller = (el: Element) => { for (let p = el.parentElement; p && !p.classList.contains('details-panel'); p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowX)) return true; return false; };
+    const wide = [...document.querySelectorAll('.details-panel *')].filter((el) => el.getBoundingClientRect().right > column.right + 1 && !inScroller(el));
+    return { page: doc.scrollWidth <= doc.clientWidth, panel: panel.right <= column.right + 1, wide: wide.slice(0, 3).map((el) => el.className) };
+  });
+  expect(fit).toEqual({ page: true, panel: true, wide: [] });
 });
 
 test('running and paused states keep one clear action', async ({ page }) => {
@@ -76,5 +166,15 @@ test.describe('phone', () => {
     await expect(page.locator('header [role="tablist"]')).toBeHidden();
     for (const button of await bottom.locator('button').all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  });
+
+  // #236: the run the test above paused: paused, then running, each with one name per item
+  test('paused and running keep one name per item in the bar', async ({ page }) => {
+    await page.goto('#/take/sample-take/talking-head/run');
+    await expect(page.getByRole('status').filter({ hasText: 'Paused' })).toBeVisible();
+    expect(await phoneBarDistinct(page)).toBe('Resume');
+    await page.getByRole('navigation', { name: 'Take controls' }).getByRole('button', { name: 'Resume' }).click();
+    await expect(page.getByRole('navigation', { name: 'Take controls' }).getByRole('button', { name: 'Pause' })).toBeVisible();
+    expect(await phoneBarDistinct(page)).toBe('Pause');
   });
 });

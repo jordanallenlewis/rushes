@@ -16,11 +16,12 @@
   import Icon from '../components/Icon.svelte';
   import Inspector from '../components/Inspector.svelte';
   import SaveProfile from '../components/SaveProfile.svelte';
+  import StylePanel from '../components/StylePanel.svelte';
   import Toolbar from '../components/Toolbar.svelte';
 
   type Kind = 'builtin' | 'own' | 'draft';
   interface Entry { id: string; kind: Kind; label: string; about: string; editable: boolean }
-  type Tab = 'preview' | 'questions' | 'file';
+  type Tab = 'preview' | 'questions' | 'file' | 'style';
 
   let questions = $state<ProfileQuestion[] | null>(null); let rows = $state<ProfileRow[] | null>(null);
   let failed = $state(false); let saving = $state(false); let said = $state('');
@@ -53,9 +54,11 @@
   const inspectorKeys = $derived(commands.shown('panel.inspector', 'Mod+Alt+I'));
   const saveKeys = $derived(commands.shown('profiles.save', 'Mod+S'));
   const canSet = $derived(!!app.caps.profile_keys);
-  const tabs = $derived<Tab[]>(work ? (app.caps.profile_preview ? ['preview', 'questions', 'file'] : ['questions', 'file']) : ['preview']);
+  // the style panel (#397) reads and writes a saved profile, so a draft has none
+  const styled = $derived(!!app.caps.style && !!current && current.kind !== 'draft');
+  const tabs = $derived<Tab[]>([...(work ? (app.caps.profile_preview ? ['preview', 'questions', 'file'] as Tab[] : ['questions', 'file'] as Tab[]) : ['preview'] as Tab[]), ...(styled ? ['style'] as Tab[] : [])]);
   const shownTab = $derived(tabs.includes(tab) ? tab : tabs[0]);
-  const TAB_WORDS: Record<Tab, string> = { preview: 'Preview', questions: 'Questions', file: 'File' };
+  const TAB_WORDS: Record<Tab, string> = { preview: 'Preview', questions: 'Questions', file: 'File', style: 'Style' };
   const status = $derived.by(() => {
     if (!current) return '';
     if (current.kind === 'builtin') return builtIn.length ? 'Built in. Duplicate it to change it.' : 'This version of Rushes changes profiles in their files.';
@@ -206,6 +209,7 @@
     { id: 'profiles.save', title: 'Save the profile as…', group: 'Profiles', keys: 'Mod+S', inFields: true, icon: 'check', aliases: ['write', 'keep'], when: () => !!work, run: () => (saving = true) },
     { id: 'profiles.revert', title: 'Revert the profile’s changes', group: 'Profiles', icon: 'undo', aliases: ['undo', 'reset'], when: () => dirty, run: revert },
     { id: 'profiles.questions', title: 'Profile: answer the builder’s questions', group: 'Profiles', icon: 'profile', aliases: ['build from questions', 'form'], when: () => !!work, run: () => (tab = 'questions') },
+    { id: 'profiles.style', title: 'Profile: how close a take is to the style', group: 'Profiles', icon: 'gauge', aliases: ['house style', 'style match', 'style notes', 'learn'], when: () => styled, run: () => (tab = 'style') },
     { id: 'profiles.keys', get title() { return `${store.showKeys ? 'Hide' : 'Show'} the profile keys of each slider`; }, group: 'Profiles', icon: 'sliders', aliases: ['toml', 'exact values', 'advanced'], run: () => { shell.setInspector(true, 'profiles'); store.setShowKeys(!store.showKeys); } },
   ]));
 </script>
@@ -355,6 +359,8 @@
               </div>
             {/each}
           </form>
+        {:else if shownTab === 'style' && current.kind !== 'draft'}
+          {#key current.id}<StylePanel profile={current.id} own={current.kind === 'own'} client={app.client} onwrote={() => void load()} />{/key}
         {:else if shownTab === 'file'}
           <div class="filed">
             {#if file?.toml}<pre class="mono toml" data-testid="profile-file">{file.toml}</pre>
