@@ -523,8 +523,10 @@ def build_app(cfg: Config) -> Starlette:
 
         prof = profile_of(request.path_params["profile"])
         body = await _small_body(request)
-        if unknown := sorted(set(body) - {"text", "write", "accept"}):
+        if unknown := sorted(set(body) - {"text", "write", "accept", "rows"}):
             raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"text": "...", "write": false, "accept": []}')
+        if "rows" in body and body.get("write") is not True:
+            raise RushesError("usage", "rows are what write writes", fix='send "write": true with "rows"')
         text, write, accept = body.get("text"), body.get("write", False), body.get("accept") or []
         if text is not None and (not isinstance(text, str) or len(text) > MAX_NOTES_CHARS):
             raise RushesError("usage", f"text must be a string of at most {MAX_NOTES_CHARS} characters", fix="shorten the notes")
@@ -536,6 +538,7 @@ def build_app(cfg: Config) -> Starlette:
         argv += [f"--text={text}"] if text is not None else []  # one argument: text starting with "-" is never a flag
         argv += ["--write"] if write else []
         argv += [f"--accept={','.join(accept)}"] if write and accept else []
+        argv += [f"--rows={json.dumps(body['rows'])}"] if "rows" in body else []
         return await cli(argv)
 
     @handle("signoff status")

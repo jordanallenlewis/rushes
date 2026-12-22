@@ -7,6 +7,8 @@ export type Answers = Record<string, unknown>;
 export interface Stop {
   /** The value word shown beside the slider. */
   word: string;
+  /** What the video gets at this stop, in one plain sentence. */
+  says: string;
   /** Builder answers this stop gives. */
   answers?: Answers;
   /** Reviewed keys this stop sets beside the answers. */
@@ -25,35 +27,35 @@ export interface Macro {
 }
 
 const pacing = (word: string, answer: string, pause: number, pre: number, post: number, cuts: number): Stop => ({
-  word, answers: { pacing: answer }, keys: { 'cut.max_pause': pause, 'cut.pre_roll': pre, 'cut.post_roll': post, 'cut.max_cuts_per_min': cuts },
+  word, says: `Pauses longer than ${pause} s are shortened.`, answers: { pacing: answer }, keys: { 'cut.max_pause': pause, 'cut.pre_roll': pre, 'cut.post_roll': post, 'cut.max_cuts_per_min': cuts },
 });
-const captions = (word: string, style: string, highlight: string): Stop => ({
-  word, answers: { caption_style: style, caption_highlight: highlight }, keys: { 'captions.style': style, 'captions.highlight': highlight },
+const captions = (word: string, says: string, style: string, highlight: string): Stop => ({
+  word, says, answers: { caption_style: style, caption_highlight: highlight }, keys: { 'captions.style': style, 'captions.highlight': highlight },
 });
-const set = (word: string, keys: Record<string, KeyValue>): Stop => ({ word, set: keys, keys });
+const set = (word: string, says: string, keys: Record<string, KeyValue>): Stop => ({ word, says, set: keys, keys });
 
 export const MACROS: Macro[] = [
   { id: 'pacing', label: 'Pacing', ends: ['Relaxed', 'Tight'], through: 'answers', stops: [pacing('Relaxed', 'calm', 1.1, 0.35, 0.45, 8), pacing('Natural', 'natural', 0.75, 0.25, 0.32, 12), pacing('Tight', 'tight', 0.5, 0.15, 0.2, 20)] },
-  { id: 'camera', label: 'Camera motion', ends: ['Still', 'Lively'], through: 'set', stops: [set('Still', { 'moves.style': 'off' }), set('Gentle', { 'moves.style': 'subtle' }), set('Lively', { 'moves.style': 'energetic' })] },
-  { id: 'captions', label: 'Captions', ends: ['Minimal', 'Bold'], through: 'answers', stops: [captions('Minimal', 'clean', 'auto'), captions('Spoken word', 'highlight', 'spoken'), captions('Bold', 'highlight', 'both')] },
+  { id: 'camera', label: 'Camera motion', ends: ['Still', 'Lively'], through: 'set', stops: [set('Still', 'No zooms are added.', { 'moves.style': 'off' }), set('Gentle', 'A few soft zooms where you stress something.', { 'moves.style': 'subtle' }), set('Lively', 'More and stronger zooms.', { 'moves.style': 'energetic' })] },
+  { id: 'captions', label: 'Captions', ends: ['Minimal', 'Highlighted'], through: 'answers', stops: [captions('Minimal', 'Plain captions, no word stands out.', 'clean', 'auto'), captions('Spoken word', 'The word being said is coloured.', 'highlight', 'spoken'), captions('Highlighted', 'The word being said and the key words are coloured.', 'highlight', 'both')] },
   {
-    id: 'look', label: 'Look', ends: ['Natural', 'Graded'], through: 'set',
+    id: 'look', label: 'Look', ends: ['As filmed', 'Blurred background'], through: 'set',
     stops: [
-      set('Natural', { 'skin.enabled': false, 'bokeh.enabled': false }),
-      set('Evened', { 'skin.enabled': true, 'skin.strength': 0.3, 'bokeh.enabled': false }),
-      set('Graded', { 'skin.enabled': true, 'skin.strength': 0.3, 'matte.enabled': true, 'bokeh.enabled': true, 'bokeh.strength': 0.8 }),
+      set('As filmed', 'The skin and the background stay as they are.', { 'skin.enabled': false, 'bokeh.enabled': false }),
+      set('Evened skin', 'Redness and uneven tone on the face are softened a little.', { 'skin.enabled': true, 'skin.strength': 0.3, 'bokeh.enabled': false }),
+      set('Blurred background', 'Evened skin, and the background behind you is blurred. The colours stay as they are.', { 'skin.enabled': true, 'skin.strength': 0.3, 'matte.enabled': true, 'bokeh.enabled': true, 'bokeh.strength': 0.8 }),
     ],
   },
   {
-    id: 'sound', label: 'Sound', ends: ['Raw', 'Polished'], through: 'answers',
-    stops: [{ word: 'Raw', answers: { ambience: false }, keys: { 'sound.ambience': 'none' } }, { word: 'Polished', answers: { ambience: true }, keys: { 'sound.ambience': 'auto' } }],
+    id: 'sound', label: 'Room sound', ends: ['Off', 'On'], through: 'answers',
+    stops: [{ word: 'Off', says: 'Cut pauses are silent.', answers: { ambience: false }, keys: { 'sound.ambience': 'none' } }, { word: 'On', says: 'Quiet room sound fills the pauses, so no cut drops to silence. Your voice is cleaned either way.', answers: { ambience: true }, keys: { 'sound.ambience': 'auto' } }],
   },
   {
-    id: 'graphics', label: 'Graphics', ends: ['None', 'Rich'], through: 'set',
+    id: 'graphics', label: 'Graphics', ends: ['None', 'All cards'], through: 'set',
     stops: [
-      set('None', { 'graphics.enabled': false }),
-      set('Chapters', { 'graphics.enabled': true, 'graphics.chapter_cards': true, 'graphics.link_cards': false, 'graphics.subscribe': false }),
-      set('Rich', { 'graphics.enabled': true, 'graphics.chapter_cards': true, 'graphics.link_cards': true, 'graphics.subscribe': true }),
+      set('None', 'No cards are drawn on the video.', { 'graphics.enabled': false }),
+      set('Chapters', 'A card at the start of each chapter.', { 'graphics.enabled': true, 'graphics.chapter_cards': true, 'graphics.link_cards': false, 'graphics.subscribe': false }),
+      set('All cards', 'Chapter cards, a card when you mention a link, and a subscribe animation.', { 'graphics.enabled': true, 'graphics.chapter_cards': true, 'graphics.link_cards': true, 'graphics.subscribe': true }),
     ],
   },
 ];
@@ -118,6 +120,27 @@ export function wordOf(macro: Macro, draft: ProfileDraft): string {
 export function setKey(draft: ProfileDraft, key: string, value: KeyValue | null): ProfileDraft {
   const rest = Object.fromEntries(Object.entries(draft.set).filter(([k]) => k !== key));
   return { answers: draft.answers, set: value === null ? rest : { ...rest, [key]: value } };
+}
+
+/** What the video gets as the draft stands, in words; '' when no stop of the slider says it. */
+export function saysOf(macro: Macro, draft: ProfileDraft): string {
+  const at = stopOf(macro, draft);
+  return at === null || keysOf(macro, draft).some((k) => k.own) ? '' : macro.stops[at].says;
+}
+
+/** The draft with values that were written into the saved profile beside it (style notes, a learned correction), so the
+ *  sliders show them and saving the profile again keeps them. A value one of the builder's answers gives goes there. */
+export function withWritten(draft: ProfileDraft, saved: Record<string, unknown>): ProfileDraft {
+  let next: ProfileDraft = { answers: { ...draft.answers }, set: { ...draft.set } };
+  for (const [key, value] of Object.entries(saved)) {
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') continue;
+    const answer = ({ 'captions.style': 'caption_style', 'captions.highlight': 'caption_highlight' } as Record<string, string>)[key];
+    if (answer || (key === 'sound.ambience' && (value === 'auto' || value === 'none'))) {
+      next = setKey(next, key, null);
+      next.answers[answer ?? 'ambience'] = answer ? value : value === 'auto';
+    } else next = setKey(next, key, value);
+  }
+  return next;
 }
 
 /** How a value stands in a profile file: text in quotes, numbers and true / false bare. */

@@ -77,7 +77,7 @@
         <button class="btn" aria-pressed={voted === 'rejected'} title="Reject (R)" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} />{voted === 'rejected' ? 'Rejected' : 'Reject'}</button>
       </div>
     {:else}
-      <p class="muted">Shown for context: feedback cannot keep or reject a word trim.</p>
+      <p class="muted">Shown for context: single words are cut or kept by the rules, not one by one.</p>
     {/if}
 
     {#if d.kind === 'caption'}

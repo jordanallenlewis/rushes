@@ -26,3 +26,31 @@ export function plainRejected(label: string): string {
   if (/^scale\s*1(\.0+)?$/i.test(label.trim())) return 'No push-in';
   return label;
 }
+
+const TRIM_WHAT: Record<string, string> = { repeat: 'repeated ', false_start: 'false start ', 'false-start': 'false start ' };
+const TRIM_WHY: Record<string, string> = {
+  tight: 'too close to the next word to cut cleanly',
+  unaligned: 'its exact place in the sound is not known, so a cut could clip a word',
+  min_trim: 'too short to be worth a cut',
+  min_piece: 'cutting it would leave a piece too short to watch',
+  veto: 'you asked to keep it',
+  profile: 'your profile keeps these',
+};
+/** A word trim as one sentence: what was cut or kept, and for a kept one why. */
+export function plainTrim(t: { reason?: string; text: string; action: string; why?: string | null }): string {
+  const what = `${t.action === 'cut' ? 'Cut' : 'Kept'} ${TRIM_WHAT[t.reason ?? ''] ?? ''}“${t.text.replace(/[\s,.;:]+$/, '')}”`;
+  if (!t.why) return what;
+  return `${what}: ${TRIM_WHY[t.why] ?? t.why.replace(/_/g, ' ')}`;
+}
+
+const REMOVED_WHY: Record<string, string> = {
+  retake: 'you said it again later', other_take: 'another take was chosen', filler: 'only filler words', editor: 'said to the editor, not the viewer',
+  aside_to_editor: 'said to the editor, not the viewer', fragment: 'an unfinished sentence', false_start: 'a false start', tangent: 'off the topic', scan: 'the privacy scan left it out', 'edits.json': 'you cut it',
+};
+export const plainReasons = (reasons: string[]): string => [...new Set(reasons.map((r) => REMOVED_WHY[r] ?? r.replace(/_/g, ' ')))].join(', ');
+
+const OVERLAY: Record<string, string> = { chapterstrip: 'The name of the chapter, for a few seconds', camoverlay: 'Your camera in a corner', graphics: 'A graphics card', captions: 'Words on the picture', broll: 'Extra picture over the speech' };
+export const plainOverlay = (owner: string): string => OVERLAY[owner] ?? `Added by the ${owner.replace(/_/g, ' ')} step`;
+
+const OVERLAY_NAME: Record<string, string> = { chapterstrip: 'Chapter name', camoverlay: 'Camera picture' };
+export const overlayName = (kind: string): string => OVERLAY_NAME[kind] ?? `${kind.charAt(0).toUpperCase()}${kind.slice(1).replace(/[-_]+/g, ' ')} overlay`;

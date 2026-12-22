@@ -8,7 +8,7 @@
   import { commands } from '../lib/commands.svelte';
   import { cleanProfileDescription, profileName } from '../lib/home';
   import { profileStore as store } from '../lib/profiles.svelte';
-  import { MACROS, defaultAnswers, duplicateOf, keysOf, macroKeys, moveTo, profileSlug, sameDraft, setKey, shownValue, stopOf, wordOf, type Macro, type MacroKey, type ProfileDraft } from '../lib/profileStyle';
+  import { MACROS, defaultAnswers, duplicateOf, keysOf, macroKeys, moveTo, profileSlug, sameDraft, saysOf, setKey, shownValue, stopOf, wordOf, type Macro, type MacroKey, type ProfileDraft } from '../lib/profileStyle';
   import { shell } from '../lib/shell.svelte';
   import type { AiServices, KeyValue, ProfilePreview, ProfileQuestion, ProfileRow } from '../lib/types';
   import BeforeAfter from '../components/BeforeAfter.svelte';
@@ -278,6 +278,7 @@
       {@const locked = !work || (m.through === 'set' && !canSet)}
       {@const word = !work ? (current?.kind === 'builtin' ? 'As built in' : 'As saved') : wordOf(m, work)}
       {@const mid = Math.floor((m.stops.length - 1) / 2)}
+      {@const says = work ? saysOf(m, work) : ''}
       <section class="macro" data-macro={m.id} class:unset={at === null}>
         <div class="mhead">
           <label for="pm-{m.id}">{m.label}</label>
@@ -286,9 +287,10 @@
           {/if}
           <output class="word" for="pm-{m.id}" data-testid="macro-word">{word}</output>
         </div>
-        <input id="pm-{m.id}" type="range" min="0" max={m.stops.length - 1} step="1" value={at ?? mid} disabled={locked} aria-valuetext={word}
+        <input id="pm-{m.id}" type="range" min="0" max={m.stops.length - 1} step="1" value={at ?? mid} disabled={locked} aria-valuetext={word} aria-describedby={says ? `pm-${m.id}-says` : undefined}
           oninput={(e) => slide(m, e.currentTarget.value)} onclick={(e) => { if (at === null) slide(m, e.currentTarget.value); }} onkeydown={(e) => { if (at === null && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); slide(m, e.currentTarget.value); } }} />
         <div class="ends" aria-hidden="true"><span>{m.ends[0]}</span><span>{m.ends[1]}</span></div>
+        {#if says}<p class="note" id="pm-{m.id}-says" data-testid="macro-says">{says}</p>{/if}
         {#if work && m.through === 'set' && !canSet}<p class="note">This version of Rushes takes this from the profile’s file. Show keys names what to write there.</p>{/if}
         {#if store.showKeys}
           <div class="keys" class:bare={!store.keyNames} data-testid="macro-keys" role="group" aria-label="Keys of {m.label}">
@@ -381,7 +383,7 @@
             {/each}
           </form>
         {:else if shownTab === 'style' && current.kind !== 'draft'}
-          {#key current.id}<StylePanel profile={current.id} own={current.kind === 'own'} client={app.client} onwrote={() => void load()} />{/key}
+          {#key current.id}<StylePanel profile={current.id} own={current.kind === 'own'} client={app.client} onwrote={(saved) => { if (current) store.wrote(current.id, saved); void load(); }} />{/key}
         {:else if shownTab === 'file'}
           <div class="filed">
             {#if file?.toml}<pre class="mono toml" data-testid="profile-file">{file.toml}</pre>
@@ -510,6 +512,7 @@
   }
   @media (max-width: 719px) {
     .plist { width: 100%; max-height: 200px; border-right: 0; border-bottom: 1px solid var(--c-line); }
+    .pane { flex-basis: 100%; } /* under the list, not in no width beside it */
     .head { flex-wrap: wrap; }
     .form .input { width: 160px; }
     .foot { flex-wrap: wrap; }

@@ -7,9 +7,53 @@
 #   at_least  the key becomes `value` unless it is already higher
 #   mul / add the key's current value times / plus `value`, kept inside the schema's bounds
 #   fewer     half the current value, at least 1 (`value` when the current value is 0, the style's preset)
+#   none      Rushes has no setting for this wish (only `pattern`): it is listed as not set and no model is asked to guess
 # and `why`: one line shown next to the row. Every phrase that matches proposes its key; when two phrases move the same
 # key, the first one in the notes wins and the other is listed as a conflict. Order matters only inside one key: put
 # specific patterns before general ones. A phrase no pattern matches is listed as unmapped (the LLM port may map it).
+# A pattern never matches right after "almost" or "hardly" ("almost no music") unless it holds that word itself.
+#
+# [labels] names settings in plain words, for people who never open a profile file.
+
+[labels]
+"cut.max_pause" = "Longest pause kept (s)"
+"cut.key_pause" = "Longest pause kept after a key point (s)"
+"cut.min_piece" = "Shortest piece (s)"
+"cut.fillers" = "Filler words"
+"cut.repeats" = "Repeated words"
+"captions.mode" = "Captions"
+"captions.size" = "Caption size (share of the frame)"
+"captions.bold" = "Bold captions"
+"captions.lines" = "Caption lines"
+"captions.max_chars" = "Characters per caption line"
+"captions.position" = "Caption height on the frame"
+"captions.highlight" = "Highlighted caption words"
+"captions.clean_repeats" = "Repeated words hidden in captions"
+"moves.style" = "Camera moves"
+"moves.max_per_min" = "Most camera moves a minute"
+"sound.music" = "Music"
+"sound.music_mood" = "Music mood"
+"sound.music_under_db" = "Music under the voice (dB)"
+"sound.ambience" = "Room sound in pauses"
+"sound.sfx" = "Sound effects"
+"sound.sfx_max_per_min" = "Most sound effects a minute"
+"broll.enabled" = "B-roll"
+"broll.max_per_min" = "Most B-roll a minute"
+"graphics.enabled" = "Graphics cards"
+"graphics.chapter_cards" = "Chapter cards"
+"graphics.link_cards" = "Link cards"
+"graphics.subscribe" = "Subscribe animation"
+"graphics.hold" = "Card stays for (s)"
+"intro.place" = "Where the intro clip plays"
+"bokeh.enabled" = "Background blur"
+"bokeh.strength" = "Background blur strength"
+"matte.enabled" = "Cut-out of the speaker"
+"skin.enabled" = "Skin evening"
+"skin.strength" = "Skin evening strength"
+"picture.exposure" = "Light matching"
+"shorts.count" = "Number of shorts"
+"thumbnails.count" = "Number of thumbnails"
+"style.notes" = "Your style in your words"
 
 # ---------------------------------------------------------------- pacing
 [[phrase]]
@@ -46,6 +90,17 @@ key = "cut.fillers"
 op = "set"
 value = "keep"
 why = "filler sounds are left in"
+
+[[phrase]]
+pattern = '\b(no|remove|cut|without|take out)( the| my)? (repeats|repeated words?|repetitions?|stutters?)\b'
+key = "cut.repeats"
+op = "set"
+value = "remove"
+why = "a word said twice in a row is cut to one"
+
+[[phrase]]
+pattern = '\b(jokes?|asides|banter|laughs?|laughter)\b'
+op = "none"
 
 # ---------------------------------------------------------------- captions
 [[phrase]]
@@ -125,6 +180,13 @@ op = "add"
 value = 0.03
 why = "baseline of the last caption line, as a share of the frame height from the top"
 
+[[phrase]]
+pattern = '\b(colou?r|highlight|accent)( \w+){0,2} (numbers?|figures?|key ?words?)\b'
+key = "captions.highlight"
+op = "set"
+value = "keywords"
+why = "numbers and key words take the accent colour"
+
 # ---------------------------------------------------------------- zooms and punch-ins
 [[phrase]]
 pattern = '\b(no|without|zero) (zooms?|zooming|punch[- ]ins?|camera moves|moves)\b|\bstatic (camera|frame|shot)\b'
@@ -148,7 +210,14 @@ value = "subtle"
 why = "the subtle preset: few, gentle moves"
 
 [[phrase]]
-pattern = '\b(fewer|less|not many|rare) (zooms?|zooming|punch[- ]ins?|camera moves)\b'
+pattern = '\b(?:a )?(?:few|handful of|couple of)( \w+)? (zooms?|punch[- ]ins?|push[- ]ins?|camera moves)\b'
+key = "moves.max_per_min"
+op = "set"
+value = 3
+why = "at most this many moves in any 60 s"
+
+[[phrase]]
+pattern = '\b(fewer|less|not many|rare|(almost|nearly|practically) no|(hardly|barely) any) (zooms?|zooming|punch[- ]ins?|camera moves)\b'
 key = "moves.max_per_min"
 op = "fewer"
 value = 4
@@ -163,7 +232,7 @@ value = "none"
 why = "no music bed"
 
 [[phrase]]
-pattern = '\b(quiet|quieter|soft|subtle|low|lower|background) music\b|\bmusic (quiet|low|in the background|under the voice)\b'
+pattern = '\b(quiet|quieter|soft|subtle|low|lower|background)( \w+)? music\b|\bmusic (quiet|low|in the background|under the voice)\b'
 key = "sound.music_under_db"
 op = "add"
 value = 3
@@ -175,6 +244,27 @@ key = "sound.music_under_db"
 op = "add"
 value = -3
 why = "decibels the music sits under the voice; lower is louder"
+
+[[phrase]]
+pattern = '\bwarm( \w+)? music\b'
+key = "sound.music_mood"
+op = "set"
+value = "warm"
+why = "the mood the music is chosen for"
+
+[[phrase]]
+pattern = '\bcalm( \w+)? music\b'
+key = "sound.music_mood"
+op = "set"
+value = "calm"
+why = "the mood the music is chosen for"
+
+[[phrase]]
+pattern = '\bupbeat( \w+)? music\b'
+key = "sound.music_mood"
+op = "set"
+value = "upbeat"
+why = "the mood the music is chosen for"
 
 [[phrase]]
 pattern = '\b(no|without|zero) (sound effects|sfx|whooshes|swooshes)\b'
@@ -198,7 +288,7 @@ value = "subtle"
 why = "the subtle sound-design preset"
 
 [[phrase]]
-pattern = '\b(fewer|less|not many|rare) (sound effects|sfx|whooshes|swooshes)\b'
+pattern = '\b(fewer|less|not many|rare|(almost|nearly|practically) no|(hardly|barely) any) (sound effects|sfx|whooshes|swooshes)\b'
 key = "sound.sfx_max_per_min"
 op = "fewer"
 value = 2
@@ -239,3 +329,74 @@ key = "graphics.enabled"
 op = "set"
 value = true
 why = "graphics cards (title, lower third, chapter cards) are drawn"
+
+[[phrase]]
+pattern = '\bno chapter cards?\b'
+key = "graphics.chapter_cards"
+op = "set"
+value = false
+why = "no card at the start of a chapter"
+
+[[phrase]]
+pattern = '\bchapter cards?\b'
+key = "graphics.chapter_cards"
+op = "set"
+value = true
+why = "a card at the start of each chapter"
+
+[[phrase]]
+pattern = '\bchapter cards?\b'
+key = "graphics.enabled"
+op = "set"
+value = true
+why = "chapter cards are graphics cards, so those are on"
+
+[[phrase]]
+pattern = '\bno (subscribe|like and subscribe)\b'
+key = "graphics.subscribe"
+op = "set"
+value = false
+why = "no subscribe animation"
+
+# ---------------------------------------------------------------- picture and shorts
+[[phrase]]
+pattern = '\b(no|without|zero)( \w+)? (blur|bokeh)\b'
+key = "bokeh.enabled"
+op = "set"
+value = false
+why = "the background stays as sharp as it was filmed"
+
+[[phrase]]
+pattern = '\bblur(red|ry)?( the| my| out the)? background\b|\bbackground blur\b'
+key = "bokeh.enabled"
+op = "set"
+value = true
+why = "the background behind the speaker is blurred"
+
+[[phrase]]
+pattern = '\b(no|without|zero)( skin)? (retouch(ing)?|smoothing|beauty filters?)\b'
+key = "skin.enabled"
+op = "set"
+value = false
+why = "the skin is left as it was filmed"
+
+[[phrase]]
+pattern = '\beven( out)?( the| my)? (light|lighting|exposure|brightness)\b|\bmatch( the| my)? (light|lighting|exposure)\b'
+key = "picture.exposure"
+op = "set"
+value = "match"
+why = "the light is matched across the edit"
+
+[[phrase]]
+pattern = '\b(no|without|zero) shorts\b'
+key = "shorts.count"
+op = "set"
+value = 0
+why = "no vertical clips are made"
+
+[[phrase]]
+pattern = '\b(one|1|a single)( vertical)? short( clip)?$'
+key = "shorts.count"
+op = "set"
+value = 1
+why = "how many vertical clips are made"

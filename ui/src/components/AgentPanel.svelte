@@ -71,7 +71,7 @@
 <aside class="agent panel" aria-label="Agent">
   <header>
     <span class="av" aria-hidden="true"><Icon name="bot" size={18} /></span>
-    <div><h2>Agent</h2><p>{a.seen ? (r.ended ? 'recorded run' : 'live') : r.run ? 'pipeline view' : 'idle'}</p></div>
+    <div><h2>Agent</h2><p>{a.seen ? (r.ended ? 'recorded run' : 'live') : r.run ? 'pipeline view' : s.active ? 'starting' : 'idle'}</p></div>
   </header>
 
   <div class="scroll">
