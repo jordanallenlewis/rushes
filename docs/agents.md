@@ -66,7 +66,7 @@ Profile imports cannot enable a program. Claude Code versions before 2.1.41 only
 The default stays local. When you opt in, Rushes tries the local server first unless detection is off.
 The program can send transcript excerpts, chapter and title suggestions, editing notes, and thumbnail
 headlines and measurements to its vendor. Text requests exclude frames. The vendor's own terms and
-plan limits apply. Vendors recommend an API key for automation, and their terms do not settle this use
+plan limits apply. Vendors recommend an API key for automation and set conditions for this use
 ([what we found](design/adr/0023-agent-programs-and-vendor-terms.md)). **Test** sends a fixed sentence. Rushes checks sign-in by exit status and never reads
 or stores the login.
 

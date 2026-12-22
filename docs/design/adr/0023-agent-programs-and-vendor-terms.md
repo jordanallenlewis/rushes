@@ -11,18 +11,27 @@ Rushes can start an agent program that the user installed and signed in to: Clau
 A plan for one person may pay for that program. Issue #589 asks what each vendor says about another program starting it.
 This is a reading of public pages, not legal advice.
 
-### Claude Code: unclear for another program that starts it
-From [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) (no date shown):
+### Claude Code: allowed with conditions
+From [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) (no date shown, read 2026-12-22). Its
+section "Can customers offer Claude Code in their products?" covers running Claude Code in a product:
 
-- "Nor does it prevent an end user from signing in to the unmodified Claude Code binary with their own Claude
-  subscription"
+- It "requires agreeing to our Commercial Terms of Service and complying with the conditions below".
+- "**The Claude Code binary must not be modified.**" No sign-in method built into it may be removed or restricted.
+- "Each end user must authenticate with their own Anthropic API key, Claude subscription plan credentials, or 3P
+  inference provider credential".
+- The name may be used in plain text, not as part of a product name or logo.
+
+The limits, from the same page:
+
 - "Anthropic does not permit third-party developers to offer Claude.ai login into their own applications, or to route
   requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users."
+- "sign-in to a Claude account must complete through Anthropic's own flow."
 - "Developers building products or services that interact with Claude's capabilities, including those using the Agent
-  SDK, should use API key authentication through Claude Console or a supported cloud provider."
+  SDK, should use API key authentication".
 
-The user signing in to the unmodified program is fine. Offering a login or handling credentials is not. Whether a local
-program that starts the user's own `claude` counts as routing requests is not said.
+So a user's own plan is fine inside the unmodified program that the user signed in to. Rushes may open that program's own
+sign-in, but may not have a Claude login of its own or handle the token. Where running the program ends and routing
+requests begins is not spelled out for single text requests.
 
 ### Codex: unclear for another program that starts it
 - The [non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode) and
@@ -37,8 +46,8 @@ Scripts of the user's own are described. An application that starts the user's `
 
 ## Decision
 - **An API key or a local model is the documented route** for AI services in Rushes. Local stays the default.
-- **A signed-in program stays available as the user's own choice**, never a default and never switched on by a profile
-  someone else wrote. The studio and the docs say that the vendor recommends a key for automation, and link here.
+- **A signed-in program is available as the user's own choice**, never a default and never switched on by a profile
+  someone else wrote. The studio may start the program's own sign-in, which finishes in the vendor's window or page.
 - **Rules that hold whatever the terms say:** Rushes starts the vendor's unmodified program. It never offers a vendor
   login, never reads, stores or passes on a credential, never works around a limit, and never shares one person's plan
   with another person.
@@ -49,4 +58,5 @@ Scripts of the user's own are described. An application that starts the user's `
 ## Consequences
 - People who already use these programs keep the option, and know what is not settled.
 - Rushes Cloud and shared installs use keys only.
-- `rushes agent` leaves its spike status only when a vendor's answer is clear.
+- The maintainer accepts Anthropic's commercial terms before a release bundles or offers Claude Code as a feature.
+- `rushes agent` stays a beta command until then, and for Codex until OpenAI's answer is clear.

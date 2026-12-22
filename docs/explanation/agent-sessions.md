@@ -238,9 +238,10 @@ event names in the program, not against a recorded session.
 ## What the vendors' terms say
 
 Checked for Claude Code and Codex in December 2026 and recorded in
-[ADR 0023](../design/adr/0023-agent-programs-and-vendor-terms.md). Neither vendor clearly allows or forbids another
-program starting the one you signed in to, and both recommend an API key for automation. So a key or a local model is the
-documented route, and a signed-in program is your own choice. `rushes agent` stays a beta command, and no release or
+[ADR 0023](../design/adr/0023-agent-programs-and-vendor-terms.md). Anthropic allows
+products to run the unmodified Claude Code, with each person signed in to their own account through Anthropic's own
+sign-in. OpenAI describes scripts that use your saved Codex sign-in, but not other applications. Both recommend an API key
+for automation. So a key or a local model is the documented route, and a signed-in program is your own choice. `rushes agent` stays a beta command, and no release or
 README presents it as a supported way to use a consumer plan.
 
 ## Limits of the spike
