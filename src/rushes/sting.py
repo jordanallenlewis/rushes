@@ -18,12 +18,12 @@ Invariants:
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
 from .contract import RushesError
+from .ffpipe import Pipe
 from .fonts import BOLD
 from .templates.lint import MIN_CONTRAST, surface_contrast
 
@@ -136,17 +136,19 @@ def render(brand: dict, out: Path, *, width: int, height: int, fps: float = 30.0
     cmd += ["-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-crf", "16"]
     cmd += ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
     cmd += ["-c:a", "aac", "-b:a", "128k", "-frames:v", str(n), "-t", f"{n / fps:.6f}", "-movflags", "+faststart", str(tmp)]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    assert proc.stdin is not None
+    enc = Pipe(cmd, stdin=True)  # stderr to a file: it can never fill a pipe and stall the stream
+    assert enc.stdin is not None
     try:
         for k in range(n):
-            proc.stdin.write(_frame(bg, layers, k / fps, H, arrive, stagger).convert("RGB").tobytes())
+            enc.stdin.write(_frame(bg, layers, k / fps, H, arrive, stagger).convert("RGB").tobytes())
     except BrokenPipeError:
-        pass
-    finally:
-        proc.stdin.close()
-    err = proc.stderr.read().decode(errors="replace") if proc.stderr else ""
-    if proc.wait() != 0:
+        pass  # ffmpeg stopped early: finish() has its code and message
+    except BaseException:
+        enc.abort()
+        tmp.unlink(missing_ok=True)
+        raise
+    code, err = enc.finish()
+    if code != 0:
         tmp.unlink(missing_ok=True)
         raise RushesError(
             "stage_failed", f"sting encode failed: {err[-800:]}", fix="check that ffmpeg is installed (rushes doctor)"
