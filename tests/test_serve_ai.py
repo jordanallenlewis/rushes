@@ -239,7 +239,7 @@ def test_choose_program(service):
     cfg = load("talking-head").section("llm")
     assert ai.services(cfg, "talking-head")["provider"] == service
     assert settings.read()["llm.provider"] == service
-    assert settings.read().get("llm.detect", True)
+    assert settings.read()["llm.detect"] is False  # else a local model server answers before the program you chose
 
 
 def test_local_test_allows_cold_start(monkeypatch):
