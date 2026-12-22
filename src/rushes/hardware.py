@@ -106,6 +106,49 @@ def render_node() -> str | None:
     return str(nodes[0]) if nodes else None
 
 
+PCI_VENDORS = {"0x10de": "nvidia", "0x1002": "amd", "0x8086": "intel"}  # PCI / Vulkan vendor id -> `detect` gpus key
+
+
+def render_node_vendor() -> str | None:
+    """Whose GPU the VAAPI render node is (``amd``, ``intel``, ``nvidia``): the one VAAPI export runs on."""
+    node = render_node()
+    if node is None:
+        return None
+    try:
+        return PCI_VENDORS.get(Path(f"/sys/class/drm/{Path(node).name}/device/vendor").read_text().strip().lower())
+    except OSError:
+        return None
+
+
+_VK_TYPES = {"PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU": "integrated", "PHYSICAL_DEVICE_TYPE_DISCRETE_GPU": "discrete"}
+
+
+def vulkan_devices(summary: str) -> list[dict]:
+    """The GPUs ``vulkaninfo --summary`` lists: vendor (a `detect` gpus key), the driver's full name without its
+    codename, and whether it is ``integrated`` (built into the processor) or ``discrete``. Software devices are left out."""
+    out = []
+    for block in re.split(r"^GPU\d+:\s*$", summary, flags=re.M)[1:]:
+        f = dict(re.findall(r"^\s*(\w+)\s*=\s*(.+?)\s*$", block, re.M))
+        kind, vendor = _VK_TYPES.get(f.get("deviceType", "")), PCI_VENDORS.get(f.get("vendorID", "").lower())
+        if kind and vendor and f.get("deviceName"):
+            name = re.sub(r"\s*\([A-Z0-9_]+(?: [A-Z0-9_]+)*\)$", "", f["deviceName"]).strip()  # "(RADV GFX1103_R1)"
+            out.append({"vendor": vendor, "name": name, "type": kind})
+    return out
+
+
+def cpu_name(cpuinfo: str | None = None) -> str | None:
+    """The processor's name ("AMD Ryzen 7 7840HS w/ Radeon 780M Graphics"); ``cpuinfo`` is /proc/cpuinfo's text."""
+    if cpuinfo is None and platform.system() == "Darwin":
+        return _cmd(["sysctl", "-n", "machdep.cpu.brand_string"]).strip() or None
+    if cpuinfo is None:
+        try:
+            cpuinfo = Path("/proc/cpuinfo").read_text(errors="replace")
+        except OSError:
+            cpuinfo = ""
+    m = re.search(r"^model name\s*:\s*(.+)$", cpuinfo, re.M)
+    return " ".join(m[1].split()) if m else (platform.processor() or None)
+
+
 def detect(probe_encoders: bool = True, accel: str = "auto") -> dict:
     """Everything `rushes doctor` reports. Cheap except the optional live encoder probe (cached per ffmpeg build).
     ``accel`` is the profile's ``hardware.accel``: with ``cpu`` the Vulkan driver is not asked at all."""
@@ -133,7 +176,8 @@ def detect(probe_encoders: bool = True, accel: str = "auto") -> dict:
     if sysname == "Darwin":
         gpus["apple"] = {"devices": [f"Apple {mach}"], "metal": mach == "arm64"}
     # a wedged GPU driver holds vulkaninfo in the kernel for good: never wait for it, and never ask when the GPU is off
-    vulkan = accel != "cpu" and bool(which("vulkaninfo")) and "deviceName" in _cmd_bounded(["vulkaninfo", "--summary"])
+    vk = _cmd_bounded(["vulkaninfo", "--summary"]) if accel != "cpu" and which("vulkaninfo") else ""
+    vulkan = "deviceName" in vk
 
     ff = {"present": bool(which("ffmpeg"))}
     if ff["present"]:
@@ -179,9 +223,12 @@ def detect(probe_encoders: bool = True, accel: str = "auto") -> dict:
         "os": sysname,
         "machine": mach,
         "cpu_count": available_cores(),
+        "cpu_name": cpu_name(),
         "gpus": gpus,
         "vulkan": vulkan,
+        "vulkan_devices": vulkan_devices(vk),
         "vaapi_device": render_node(),
+        "vaapi_vendor": render_node_vendor(),
         "ffmpeg": ff,
         "tools": tools,
         "node": node_v,

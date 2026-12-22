@@ -684,11 +684,11 @@ CAPS.setup = !argv.includes('--no-setup');
 let setupDone = !EMPTY;
 const hardware = {
   gpus: [
-    { id: 'nvidia-0', name: 'Example GPU 16', memory_gb: 16, backend: 'cuda', usable: true, why: '' },
-    { id: 'intel-0', name: 'Intel GPU', memory_gb: null, backend: null, usable: false, why: 'Found, but no model runtime for it is installed. Video export can still use it.' },
+    { id: 'nvidia-0', name: 'Example GPU 16', kind: 'GPU', builtin: false, memory_gb: 16, backend: 'cuda', usable: true, does: 'models_and_export', does_text: 'Runs models and exports video', why: '' },
+    { id: 'intel-0', name: 'Built-in graphics', kind: 'Built-in graphics', builtin: true, memory_gb: null, backend: null, usable: false, does: 'none', does_text: 'Not used', why: 'Rushes runs models on one GPU at a time and uses Example GPU 16. Video export runs on Example GPU 16.' },
   ],
   gpu: { available: true, chosen: true, missing: null },
-  cpu: { cores: 16 },
+  cpu: { cores: 16, name: 'Example CPU 16', does_text: 'Always used' },
   worker: { address: 'http://gpu-box.example:8477', name: 'Example GPU 24', memory_gb: 24, state: 'ok', why: '', chosen: true },
   reserve: 'run',
   reserved: { studio: false, run: null },

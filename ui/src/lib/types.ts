@@ -82,12 +82,20 @@ export interface AiServices {
   own?: boolean;
 }
 /** GET /api/hardware: this computer's devices, the choice, and who uses the GPU now. */
-export interface HardwareGpu { id: string; name: string; memory_gb: number | null; backend: string | null; usable: boolean; why: string; }
+/**
+ * `does`: what it does with the choice now; `does_text` says it, `why` the reason it runs no models and the next step.
+ * `kind` is "Built-in graphics" or "GPU". The same words as `rushes doctor` and `rushes setup`.
+ */
+export interface HardwareGpu {
+  id: string; name: string; kind: string; builtin: boolean; memory_gb: number | null; backend: string | null; usable: boolean;
+  does: 'models_and_export' | 'models' | 'export' | 'none'; does_text: string; why: string;
+}
 export interface HardwareWorker { address: string; name: string; memory_gb: number | null; state: 'ok' | 'busy' | 'missing'; why: string; chosen: boolean; }
 export interface Hardware {
   gpus: HardwareGpu[];
   gpu: { available: boolean; chosen: boolean; missing: string | null };
-  cpu: { cores: number };
+  /** `name`: the processor's, when the system says it. */
+  cpu: { cores: number; name: string | null; does_text: string };
   worker: HardwareWorker | null;
   reserve: 'run' | 'studio';
   reserved: { studio: boolean; run: string | null };

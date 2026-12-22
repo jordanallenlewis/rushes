@@ -205,10 +205,12 @@
       </header>
       <dl class="facts">
         <dt>State</dt><dd class={current.state.tone}>{current.state.text}</dd>
+        {#if current.does && current.does !== current.state.text}<dt>Used for</dt><dd>{current.does}</dd>{/if}
         {#if current.memory}<dt>Memory</dt><dd class="num mono">{current.memory.text}</dd>{/if}
         {#if current.util}<dt>Load</dt><dd class="num mono">{current.util.text}</dd>{/if}
         {#if current.temp}<dt>Temperature</dt><dd class="num mono">{current.temp}</dd>{/if}
       </dl>
+      {#if current.about}<p class="note" data-testid="device-about">{current.about}</p>{/if}
       {#if current.warning}<p class="note warn"><Icon name="warn" size={12} />{current.warning}. Rushes never closes another program.</p>{/if}
 
       {#if current.toggles === 'gpu' && hw}
