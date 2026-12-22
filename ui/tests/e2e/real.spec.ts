@@ -30,7 +30,7 @@ test('workers: share this computer, pair with it by its code, test, switch and r
     await dialog.getByLabel('Address').fill(address);
     await dialog.getByLabel('Code shown on that computer').fill('000 000' === code ? '111 111' : '000 000');
     await dialog.getByRole('button', { name: 'Pair', exact: true }).click();
-    await expect(dialog.getByRole('status')).toContainText('wrong code');
+    await expect(dialog.locator('#aw-result')).toContainText('wrong code');
     await dialog.getByLabel('Code shown on that computer').fill(code);
     await dialog.getByRole('button', { name: 'Pair', exact: true }).click();
     await expect(dialog).toBeHidden();
