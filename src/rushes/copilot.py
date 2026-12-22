@@ -98,7 +98,10 @@ def _direct(ctx: Ctx, cfg: dict, pack: dict, data: dict, images: list[str], repo
     if not any(r["id"] not in selected and not r.get("cold_open") for r in pack["cuts"]):
         return
     for key, reason in selected.items():
-        report["suggestions"].append({"reason": reason, "decision": {"id": key, "rev": rows[key]["rev"], "action": "reject"}})
+        item = {"reason": reason, "decision": {"id": key, "rev": rows[key]["rev"], "action": "reject"}}
+        if text := rows[key].get("text") or rows[key].get("title"):
+            item["text"] = str(text)[:300]  # the review drops this row once the cut is applied
+        report["suggestions"].append(item)
 
 
 def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:

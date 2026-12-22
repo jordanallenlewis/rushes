@@ -98,7 +98,7 @@ it('offers an advisory correction on the second draft and keeps a conflict unapp
   } as FeedbackApplied);
   render(CopilotPanel, { ...project, seek: vi.fn() });
   await fireEvent.click(await screen.findByText(/Co-pilot/));
-  expect(screen.getByText(/Second draft/)).toBeVisible();
+  expect(screen.getByText(/Notes on this cut/)).toBeVisible();
   await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
   expect(await screen.findByText('Caption changed.')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();

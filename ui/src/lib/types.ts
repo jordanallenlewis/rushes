@@ -256,7 +256,7 @@ export interface Run {
 export type CopilotLevel = 'off' | 'advise' | 'run-it';
 export interface CopilotDecision { id: string; rev: string; action: 'reject' | 'change'; text?: string }
 export interface CopilotItem {
-  reason: string; time?: number; kind?: string; decision?: CopilotDecision; active?: boolean;
+  reason: string; text?: string; time?: number; kind?: string; decision?: CopilotDecision; active?: boolean;
 }
 export interface CopilotReport {
   level: 'advise' | 'run-it'; brief?: Record<string, string>; stopped?: string;

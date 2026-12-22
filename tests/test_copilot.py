@@ -401,3 +401,63 @@ def test_studio_undo_protects_later_caption_edit(take):
     with pytest.raises(RushesError, match="no longer in place"):
         feedback.apply_to_run(ctx, profile, decisions=[decision], copilot_action="undo")
     assert read_artifact(path, "edits") == edits
+
+
+def test_studio_apply_after_undo_survives_a_recut(take):
+    """The new cut drops the removed passage from the review, so its row is gone when the person applies it again."""
+    from rushes import profiles
+
+    folder, run, pack = take
+    profile = profiles.load("talking-head")
+    ctx = pipeline.Ctx(folder, run, profile)
+    cut = pack["cuts"][0]
+    decision = {"id": cut["id"], "rev": cut["rev"], "action": "reject"}
+    report = {"suggestions": [{"decision": decision, "reason": "Slow start"}], "rounds": []}
+    write_artifact(ctx.o("qa.json"), "qa", {"pass": True, "failed": [], "gates": {}, "copilot": report})
+
+    def change(action):
+        return feedback.apply_to_run(ctx, profile, decisions=[decision], copilot_action=action)["edits_changed"]
+
+    def edits():
+        return read_artifact(folder / "edits.json", "edits")
+
+    assert change("apply")
+    applied = edits()
+    with pytest.MonkeyPatch.context() as mp:
+        build = review_pack.build
+        gone = lambda *a, **k: {**(p := build(*a, **k)), "cuts": [c for c in p["cuts"] if c["id"] != cut["id"]]}  # noqa: E731
+        mp.setattr(review_pack, "build", gone)
+        for _ in range(2):
+            assert change("undo") and not edits().get("cut")
+            assert change("apply") and edits() == applied
+        assert not change("apply")
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+def test_redo_chapters_in_any_order(take, order):
+    _, _, pack = take
+    decisions = [{"id": c["id"], "rev": c["rev"], "action": "reject"} for c in pack["chapters"]]
+    result = feedback.apply(pack, {"decisions": decisions}, {}, scoped=True)
+    edits, log = result["edits"], {"applied": result["applied"]}
+    for i in (0, 1):
+        feedback._undo_scoped(edits, log, decisions[i], set())
+    for i in order:
+        assert feedback._redo_scoped(edits, log, decisions[i], set())
+    assert edits["chapters"] == [] and edits["profile"]["plan.chapters"] is False
+    for i in (0, 1):
+        feedback._undo_scoped(edits, log, decisions[i], set())
+    assert "chapters" not in edits and "plan.chapters" not in edits["profile"]
+
+
+def test_redo_refuses_a_changed_edit(take):
+    from rushes.contract import RushesError
+
+    _, _, pack = take
+    cue = pack["captions"][0]
+    decision = {"id": cue["id"], "rev": cue["rev"], "action": "change", "text": "Bread"}
+    result = feedback.apply(pack, {"decisions": [decision]}, {"captions": [{"t": cue["src"], "text": "Old"}]}, scoped=True)
+    edits, log = result["edits"], {"applied": result["applied"]}
+    feedback._undo_scoped(edits, log, decision, set())
+    edits["captions"] = [{**edits["captions"][0], "text": "Newer"}]
+    with pytest.raises(RushesError, match="has changed"):
+        feedback._redo_scoped(edits, log, decision, set())

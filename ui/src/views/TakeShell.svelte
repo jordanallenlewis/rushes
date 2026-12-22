@@ -237,15 +237,17 @@
 
 <div class="body" class:agent={inspectorOpen}>
   <div class="view" class:flush={onReview || onOutputs}>
-    {#if app.caps.copilot && !s.loadError && !readOnly && !live}
-      <div hidden={onReview || onOutputs}><CopilotChoice {take} {profile} bind:level={copilot} /></div>
-    {/if}
+    {#snippet choice()}
+      {#if app.caps.copilot && !s.loadError && !readOnly && !live}<CopilotChoice {take} {profile} bind:level={copilot} />{/if}
+    {/snippet}
+    <!-- Run again in the header needs the saved choice on every tab -->
+    {#if onReview || onOutputs}<div hidden>{@render choice()}</div>{/if}
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.status === 404 ? `No take called ${take}` : `No profile called ${profile}`}><p>{s.loadError.message}</p>{#if s.loadError.fix}<p class="fix">{s.loadError.fix}</p>{/if}<button class="btn" onclick={() => app.go({ view: 'takes', take: null })}>Back to all takes</button></EmptyState></div>
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} />
     {:else}
-      <RunView {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
+      <RunView {s} {summary} {startRun} {readOnly} master={!!row?.master} {choice} />{/if}
   </div>
   <div class="side" class:open={inspectorOpen}>
     <Inspector label="Run assistant" fallback={onReview || onOutputs ? 'item' : 'agent'} item={onReview || onOutputs ? shell.slots.item : undefined}>

@@ -88,6 +88,13 @@
         "additionalProperties": false
       }
     },
+    "undone": {
+      "type": "array",
+      "description": "Scoped entries taken back in the studio, kept so that the same entry can be applied again after a new cut dropped its decision from the review.",
+      "items": {
+        "$ref": "#/properties/applied/items"
+      }
+    },
     "unresolved": {
       "type": "array",
       "description": "Notes about one moment whose time found no single target. The time belongs to the edit the note was first applied to, so the answer is kept and not looked up again on a later edit.",

@@ -28,7 +28,9 @@
       const data = qa.copilot as CopilotReport | undefined;
       hasCopilot = !!data;
       if (!data) return;
-      report = data;
+      // A recut replaces the first draft: its times no longer point at this video, so only its decisions stay.
+      const earlier = data.rounds.slice(0, -1).flat().filter(item => item.decision).map(({ time: _, ...item }) => item);
+      report = { ...data, suggestions: [...data.suggestions, ...earlier], rounds: data.rounds.slice(-1) };
       for (const item of items) {
         item.active ??= data.applied.some(row => row.id === item.decision?.id && row.rev === item.decision.rev);
       }
@@ -81,7 +83,7 @@
     {#if message}<p role="status">{message}</p>{/if}
     {#if readOnly && items.some(item => item.decision)}<p class="muted">Editing requires a writable profile and saved feedback.</p>{/if}
     {#each groups as group, index}
-      {#if index && group.length}<h3>{index === 1 ? 'First draft' : 'Second draft'}</h3>{/if}
+      {#if index && group.length}<h3>Notes on this cut</h3>{/if}
       {#each group as item}
         {@const d = item.decision}
         {@const target = d && list.find(row => row.id === d.id && row.rev === d.rev)}
@@ -92,9 +94,9 @@
           <div class="reason">
             {#if d}
               <b>{d.action === 'change' ? 'Correct caption' : labels[d.id.split(':')[0]] ?? 'Remove item'}</b>
-              {#if d.text || target?.text} “{d.text ?? target?.text}”{/if}
-              <small class="muted">{target ? fmtTime(target.t0, true) : d.id} · {item.active ? 'Applied' : 'Suggested'}</small>
-            {:else}<b>{item.kind}</b>{/if}
+              {#if d.text || item.text || target?.text} “{d.text ?? item.text ?? target?.text}”{/if}
+              <small class="muted">{target ? `${fmtTime(target.t0, true)} · ` : ''}{item.active ? 'Applied' : 'Suggested'}</small>
+            {:else}<b>{(item.kind ?? 'note').replace(/^./, c => c.toUpperCase())}</b>{/if}
             <p>{item.reason}</p>
           </div>
           {#if d}
@@ -104,7 +106,7 @@
       {/each}
     {/each}
     {#each report.warnings ?? [] as warning}<p>{warning}</p>{/each}
-    {#if report.calls != null}<small class="muted">{report.calls} calls · {report.seconds ?? 0} s</small>{/if}
+    {#if report.calls != null}<small class="muted">{report.calls} {report.calls === 1 ? 'request' : 'requests'} · {Math.round(report.seconds ?? 0)} s</small>{/if}
   </details>
 {/if}
 
