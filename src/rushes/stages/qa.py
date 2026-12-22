@@ -56,6 +56,7 @@ qa.json also lists every engine and external program each stage used (backend, v
 with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a contact sheet.
 
 Invariants:
+- Keep all speech findings. Test: tests/test_master_speech.py::test_full_speech_report_over_fifty
 - Check running caption text at cue start. Test: tests/test_master_speech.py::test_running_caption_uses_displayed_text_at_cue_start
 - Fail the caption clearance gate when an overlay overlaps a caption in space and time. Test: tests/test_qa_v2.py::test_overlay_over_a_caption_fails
 - Report below-threshold VMAF scores without creating a gate. Test: tests/test_qa_v2.py::test_vmaf_is_informational_never_a_gate
@@ -2068,7 +2069,8 @@ def master_speech_family(r: QARun) -> None:
     r.info["master_speech"] = {
         "state": "read",
         "engine": eng,
-        **{k: v[:50] if isinstance(v, list) else v for k, v in res.items()},
+        **res,
+        "counts": {key: len(res[key]) for key in ("joins", "kept_removed", "shifted", "caption_mismatch")},
         "sheets": sheets,
     }
 

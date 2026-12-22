@@ -2293,7 +2293,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             D,
             "Feed-size scorer limits (rushes.thumbs.score): every candidate is measured at 168 px and 320 px wide and "
             "each measurement is a gate in out/thumbnails.json (readable_at_168, readable_at_320, subject_contrast, "
-            "face_share, saliency_on_focus, headline_words).",
+            "face_share, saliency_on_focus, headline_words). Set min_face_share and max_face_share to 0.4 and 0.6 "
+            "for a tight crop. The headline limit (max_words) defaults to 3.",
             {
                 "additionalProperties": False,
                 "properties": {
@@ -2331,8 +2332,15 @@ SPEC: dict[str, dict[str, tuple]] = {
                         "type": F,
                         "minimum": 0,
                         "maximum": 1,
-                        "description": "Share of the frame height the face covers (gate face_share; skipped when the "
-                        "candidate has no face).",
+                        "description": "Minimum face height as a fraction of frame height. Use 0.4 for a tight crop "
+                        "(gate face_share, skipped without a face).",
+                    },
+                    "max_face_share": {
+                        "type": F,
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Maximum face height as a fraction of frame height. Use 0.6 for a tight crop "
+                        "(gate face_share, skipped without a face).",
                     },
                     "min_saliency_share": {
                         "type": F,

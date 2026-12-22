@@ -3,7 +3,10 @@
 Both stages run their frames in process on this machine (NumPy, or PyTorch on a local GPU). These engines wrap the same
 piece functions (`rushes.stages.skin._retouch_piece_torch`, `rushes.stages.bokeh._bokeh_piece`), so a worker of the same
 version writes the piece a local GPU of the same kind would. The stages ask `worker_lane` whether a configured worker
-goes first; without one, or after it refused, they run the piece here as before and say so in the run.
+goes first; without one, or after it refused, they run the piece here as before and say so in the run. When a bench
+measured both the worker and this machine (`speeds`), the pieces are shared: `split` gives each piece to the lane that
+would finish it first, counting the measured upload of what the worker does not hold yet (`transfer_rate`), and both
+lanes work at once.
 
 The rush (or bokeh's base) is uploaded once, the matte per piece; the written piece comes back. ``keep_results`` lets the
 worker keep what it made under its sha256, so bokeh's base (skin's output) is not uploaded again.
@@ -11,6 +14,8 @@ worker keep what it made under its sha256, so bokeh's base (skin's output) is no
 Invariants:
 - A piece made on a worker has the pixels and the record of the same piece made here. Test: tests/test_frames_remote.py::test_skin_pieces_run_on_the_worker_and_match_the_local_ones
 - A worker that fails hands the stage to this machine with a warning and a recorded fallback. Test: tests/test_frames_remote.py::test_a_failing_worker_falls_back_here_and_says_so
+- Pieces are shared only by measured speed: without both numbers every piece goes to the one chosen lane. Test: tests/test_frames_share.py::test_split_gives_each_piece_to_the_lane_that_finishes_it_first
+- A shared run makes the same pictures, within the stages' tolerance, as one made here. Test: tests/test_frames_share.py::test_skin_pieces_are_shared_with_a_worker_process
 """
 
 from __future__ import annotations
@@ -34,6 +39,8 @@ if TYPE_CHECKING:
 
 GPU_BACKENDS = ("cuda", "rocm", "mps")
 IN_FLIGHT = 2  # pieces at the worker at once: one computes while the other's files travel
+SHARE_MIN = 0.05  # both lanes take pieces only when the slower measured at least this share of the faster one's speed
+TRANSFER = "transfer"  # stage-speed.json: MB/s of uploads to each worker, beside the families' frames per second
 
 
 def _fmt_types() -> dict[str, type]:
@@ -243,6 +250,8 @@ def worker_lane(ctx: Ctx, family: str, *, probe: bool = False) -> BoundEngine | 
         return None
     bound = ctx.engines.select(family, probe=probe)
     backend, _ = choose(ctx, bound)
+    if share(ctx, bound) is not None:  # this machine may have measured faster: the worker still takes its share
+        backend = next(b for b in bound.backends if b.startswith(remote_api.PREFIX))
     if backend.startswith(remote_api.PREFIX):
         bound.backend, bound.backends, bound.local = backend, (backend,), None  # the stage itself runs the local path
         return bound
@@ -286,6 +295,31 @@ def save_speeds(family: str, found: dict[str, float]) -> None:
         tmp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
 
 
+def transfer_rate(name: str) -> float | None:
+    """Bytes per second this machine measured uploading to the worker ``name`` (`speed_name`), or None."""
+    try:
+        found = (json.loads(speeds_file().read_text()).get(TRANSFER) or {}).get(name)
+    except (OSError, ValueError, AttributeError):
+        return None
+    ok = isinstance(found, (int, float)) and not isinstance(found, bool) and found > 0
+    return float(found) * 1e6 if ok else None
+
+
+def save_transfer(name: str, bytes_per_s: float) -> None:
+    """Keep the upload rate to the worker ``name``: `rushes.stage_bench` times the rush's upload."""
+    f = speeds_file()
+    try:
+        doc = json.loads(f.read_text())
+    except (OSError, ValueError):
+        doc = {}
+    doc = doc if isinstance(doc, dict) else {}
+    known = doc.get(TRANSFER) if isinstance(doc.get(TRANSFER), dict) else {}
+    doc[TRANSFER] = {**known, name: round(bytes_per_s / 1e6, 3)}
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with atomic_write(f) as tmp:
+        tmp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+
+
 def speed_name(bound: BoundEngine, backend: str) -> str:
     """The name a device's measured speed is kept under."""
     if backend.startswith("remote:"):
@@ -310,19 +344,99 @@ def choose(ctx: Ctx, bound: BoundEngine) -> tuple[str, str]:
     return first, "a GPU goes before the CPU; no measured speeds (python -m rushes.stage_bench --save)"
 
 
+def share(ctx: Ctx, bound: BoundEngine) -> tuple[float, float] | None:
+    """(worker frames/s, this machine's) when both lanes take pieces: ``hardware.remote = "auto"``, a bench measured
+    both (`speeds`), and the slower is not negligible (`SHARE_MIN`). ``bound``: a selection with all its backends."""
+    remote = next((b for b in bound.backends if b.startswith("remote:")), None)
+    local = next((b for b in bound.backends if not b.startswith("remote:")), None)
+    if remote is None or local is None or ctx.p("hardware.remote", "auto") != "auto":
+        return None
+    known = speeds(bound.manifest.family)
+    there, here = known.get(speed_name(bound, remote)), known.get(speed_name(bound, local))
+    if not there or not here or min(there, here) < SHARE_MIN * max(there, here):
+        return None
+    return there, here
+
+
+def shared(ctx: Ctx, family: str) -> tuple[float, float] | None:
+    """`share` of ``family``'s selection now (never waits): the stages, their placement and the run plan ask it."""
+    return share(ctx, ctx.engines.select(family, probe=True))
+
+
+def split(pieces: list[tuple[int, dict[str, int]]], there: float, here: float, rate: float | None = None) -> list[bool]:
+    """For each piece ``(frames, {input: bytes the worker does not hold})``, True when the worker makes it.
+
+    Longest piece first, each goes to the lane that would finish it soonest: ``frames / speed`` after the work already
+    given to that lane, plus on the worker the upload of the inputs not sent before at ``rate`` bytes/s (an input that
+    pieces share, the rush, is sent once). Without a rate transfers are not counted: the bench's worker speed already
+    holds each piece's own uploads and download. A tie goes to the worker. The same numbers give the same split."""
+    out = [False] * len(pieces)
+    busy_there = busy_here = 0.0
+    sent: set[str] = set()
+    for i in sorted(range(len(pieces)), key=lambda i: (-pieces[i][0], i)):
+        frames, inputs = pieces[i]
+        new = {k: v for k, v in inputs.items() if k not in sent}
+        up = sum(new.values()) / rate if rate else 0.0
+        if busy_there + up + frames / there <= busy_here + frames / here:
+            busy_there += up + frames / there
+            sent |= new.keys()
+            out[i] = True
+        else:
+            busy_here += frames / here
+    return out
+
+
+def unsent(bound: BoundEngine, files: list[Path]) -> dict[str, int]:
+    """``{file: bytes}`` of the ``files`` the worker behind ``bound`` does not hold (asked by sha256, as it keeps them)."""
+    remote_api = importlib.import_module("rushes.engines.remote")
+    client = getattr(bound.engine, "client", None)
+    out: dict[str, int] = {}
+    for f in dict.fromkeys(files):
+        try:
+            held = client is not None and client.has_blob(remote_api.sha256_file(f))
+        except (OSError, EngineError):
+            held = False
+        if not held:
+            out[str(f)] = f.stat().st_size
+    return out
+
+
+def share_pieces(ctx: Ctx, bound: BoundEngine, pieces: list[tuple[int, list[Path]]], measured: tuple[float, float]) -> list[bool]:
+    """`split` of a stage's pieces ``(frames, input files)`` between ``bound``'s worker and this machine, said in the log
+    and in the stage record (``shared``)."""
+    there, here = measured
+    rate = transfer_rate(speed_name(bound, bound.backend))
+    held = unsent(bound, [f for _, fs in pieces for f in fs]) if rate else {}
+    out = split([(n, {str(f): held[str(f)] for f in fs if str(f) in held}) for n, fs in pieces], there, here, rate)
+    up = f", uploads at {rate / 1e6:g} MB/s" if rate else ", uploads not measured"
+    why = f"measured {there:g} frames/s on the worker, {here:g} here{up}"
+    n_there, f_there = sum(out), sum(n for (n, _), w in zip(pieces, out, strict=True) if w)
+    f_here = sum(n for n, _ in pieces) - f_there
+    bound.record(ctx)["shared"] = {"worker": n_there, "here": len(out) - n_there, "why": why}
+    log(
+        f"{ctx.stage}: {n_there} piece(s) ({f_there} frames) on the remote worker and {len(out) - n_there} "
+        f"({f_here} frames) here at once ({why})"
+    )
+    return out
+
+
 def plan(ctx: Ctx, family: str) -> dict:
     """Where ``family``'s frames will run and why: its entry in the run plan (`rushes.pipeline.preflight_plan`)."""
     stage = importlib.import_module(f"rushes.stages.{family}")
     eid = f"{family}/torch"
     out = {"family": family, "engine": eid, "model": "none", "params": {}, "available": True, "waited_s": 0.0, "attempts": 0}
     lane = stage._worker_lane(ctx, probe=True)
-    if lane is not None:
+    both = shared(ctx, family) if lane is not None else None
+    if lane is not None and both is None:
         why = choose(ctx, ctx.engines.select(family, probe=True))[1]
         row = {"backend": lane.backend, "lane": device_label(lane.engine, lane.backend), "decision": "remote", "why": why}
+    elif lane is not None and both is not None:  # the stage holds this machine's lane; the worker takes its share too
+        backend = _local_backend(stage, ctx)
+        why = f"pieces shared by measured speed: {both[0]:g} frames/s on the worker, {both[1]:g} here"
+        row = {"backend": backend, "lane": device_label(None, backend), "decision": "shared", "why": why}
+        row |= {"remote_backend": lane.backend, "remote_lane": device_label(lane.engine, lane.backend)}
     else:
-        planned = stage._planned_device(ctx)
-        device = planned[0] if isinstance(planned, tuple) else planned
-        backend = _torch_kind(device) if device is not None and device.type != "cpu" else "cpu"
+        backend = _local_backend(stage, ctx)
         why = "no GPU here that can run it" if backend == "cpu" else "this machine's GPU"
         row = {"backend": backend, "lane": device_label(None, backend), "decision": "local", "why": why}
         known = speeds(family)
@@ -332,6 +446,13 @@ def plan(ctx: Ctx, family: str) -> dict:
         if unused:
             row |= {"decision": f"local_remote_{unused[0]}", "remote_reason": unused[1]}
     return {**out, **row, "candidates": [{"engine": eid, "available": True, **row}]}
+
+
+def _local_backend(stage: Any, ctx: Ctx) -> str:
+    """The engine backend name of the device the stage's own frames would use here."""
+    planned = stage._planned_device(ctx)
+    device = planned[0] if isinstance(planned, tuple) else planned
+    return _torch_kind(device) if device is not None and device.type != "cpu" else "cpu"
 
 
 def _worker_unused(ctx: Ctx, family: str) -> tuple[str, str] | None:
@@ -376,8 +497,9 @@ def _cancelled(ctx: Ctx) -> bool:
     return bool(ctx._shared.get("cancelled"))
 
 
-def fell_back(ctx: Ctx, bound: BoundEngine, e: EngineError, to: str, pieces: int) -> None:
-    """Say that the worker's remaining ``pieces`` run on ``to`` here: a warning event, a fallback and a notice."""
+def fell_back(ctx: Ctx, bound: BoundEngine, e: EngineError, to: str, pieces: int, *, relane: bool = True) -> None:
+    """Say that the worker's remaining ``pieces`` run on ``to`` here: a warning event, a fallback and a notice.
+    ``relane``: the stage moves from the worker's lane to this machine's (not when it shared and holds it already)."""
     rec = bound.record(ctx)
     rec.setdefault("fallbacks", []).append({"from": bound.backend, "to": to, "kind": e.kind, "error": e.message})
     slow = ", which can be far slower" if to == "cpu" else ""
@@ -386,7 +508,7 @@ def fell_back(ctx: Ctx, bound: BoundEngine, e: EngineError, to: str, pieces: int
     bound._notice(rec, {**notice, "to": to, "message": msg})
     log(f"WARNING: {msg}")
     ctx.events.notice("warning", msg, stage=ctx.stage)
-    if ctx.on_backend is not None:  # the stage leaves the worker's lane and is admitted on this machine's
+    if relane and ctx.on_backend is not None:  # the stage leaves the worker's lane and is admitted on this machine's
         ctx.on_backend(bound, to.removeprefix("torch:"))
 
 

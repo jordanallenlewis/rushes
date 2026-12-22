@@ -45,5 +45,6 @@ bumpers or redactions) can encode on a worker; the single-pass fast path always 
 ## Measured speed
 
 `python -m rushes.stage_bench TAKE.mp4 --stages skin,bokeh,render --save` measures frames per second on every device for
-skin, blur and the final encode (on the worker: with the upload and the download). With the numbers saved, `auto` sends
-each of those steps to the device that was faster, and the run plan quotes the numbers.
+skin, blur and the final encode (on the worker: with the upload and the download). With the numbers saved, `auto` shares
+skin and blur between a remote worker and this computer by those speeds (all of it to one side when the other is far
+slower), sends the encode to the device that was faster, and the run plan quotes the numbers.

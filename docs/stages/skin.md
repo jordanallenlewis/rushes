@@ -89,7 +89,7 @@ Every open retouch model found is generative (GFPGAN, CodeFormer), so none is us
 | `skin.redness` | `0.7` | Share of a red spot's excess a* removed at full strength. |
 | `skin.protect_beard` | `false` | Keep the jaw, chin and moustache region out of tone evening. |
 | `skin.work_height` | `0` | Work resolution in lines (0 = the source's own). On a taller source, landmarks, mask and retouch run on a copy this tall; the change and the mask are resized back and applied to the full-resolution frame (see Speed). |
-| `skin.device` | `"auto"` | Where the per-frame filters run: `auto` a [remote worker](../remote-workers.md)'s GPU when one is set, else a GPU here through PyTorch when installed and found, else the NumPy path; `torch` PyTorch on its best device; `cpu` always NumPy. |
+| `skin.device` | `"auto"` | Where the per-frame filters run: `auto` a [remote worker](../remote-workers.md)'s GPU when one is set (sharing the pieces with this machine when `python -m rushes.stage_bench --save` measured both), else a GPU here through PyTorch when installed and found, else the NumPy path; `torch` PyTorch on its best device; `cpu` always NumPy. |
 | `hardware.accel` | `"auto"` | `cpu` keeps `skin.device = auto` on the NumPy path. |
 | `stages.skip`, `bokeh.enabled` | | Whether skin writes the mezzanine. |
 | `render.mezzanine` | `ffv1` | Codec of the pieces written. |
