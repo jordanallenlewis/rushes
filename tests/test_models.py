@@ -186,6 +186,30 @@ def test_run_never_downloads(sample_run):
     assert sample_run.network == []
 
 
+def test_the_connection_record_ignores_only_a_left_over_thread_calling_this_computer():
+    from .conftest import _blocked
+
+    go, calls = threading.Event(), []
+
+    slot: list = []
+
+    def call(host):
+        go.wait(5)
+        with pytest.raises(OSError):
+            slot[0]("create_connection")((host, 80))
+
+    old = [threading.Thread(target=call, args=(h,)) for h in ("127.0.0.1", "example.com")]
+    for t in old:
+        t.start()
+    slot.append(_blocked(calls))
+    new = threading.Thread(target=call, args=("127.0.0.1",))
+    new.start()
+    go.set()
+    for t in (*old, new):
+        t.join(5)
+    assert sorted(calls) == ["create_connection(('127.0.0.1', 80),)", "create_connection(('example.com', 80),)"]
+
+
 # ---------------------------------------------------------------------------------------------- the core set (CI2)
 def _core_reg(url, **extra):
     reg = _reg(url, core_set=True, **extra)

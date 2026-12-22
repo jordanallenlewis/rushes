@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import socket
+import threading
 import time
 import traceback
 from dataclasses import dataclass
@@ -184,8 +185,15 @@ class SampleRun:
 
 
 def _blocked(calls: list[str]):
+    """Refuse and record every connection. A thread an earlier test left behind may still call its own test server on
+    this computer; that is refused too but is no attempt of the run. Any other address counts, whoever asks."""
+    older = set(threading.enumerate()) - {threading.current_thread()}
+
     def refuse(name):
         def f(*a, **k):
+            target = a[1:2] if name == "connect" else a[:1]
+            if threading.current_thread() in older and any(h in repr(target) for h in ("'127.0.0.1'", "'localhost'", "'::1'")):
+                raise OSError("network blocked by the test session")
             calls.append(f"{name}{a[1:2] if name == 'connect' else a[:1]}")
             raise OSError("network blocked by the test session")
 
