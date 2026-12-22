@@ -38,6 +38,18 @@ Type-checked filter graphs; ffmpeg-python is stale. Last commit 2026-12-03.
 
 ASWF project. The edit decision list exported as OTIO lets a human open any auto-edit in Resolve/Kdenlive/Premiere.
 
+## NVIDIA CUDA runtime libraries (cuBLAS, cuDNN, cuFFT, cuRAND, NVRTC, nvJitLink)
+
+- **Tier:** plugin (flags: proprietary)
+- **Licence:** NVIDIA proprietary (CUDA Toolkit EULA)
+- **Pinned:** `9.29.0.40`  **Update source:** `pypi:nvidia-cudnn-cu13`
+- **Repo:** https://pypi.org/project/nvidia-cudnn-cu13/  **Home:** https://docs.nvidia.com/cuda/
+- **Install:** `optional: the desktop app downloads them from PyPI after the person agrees, or the desktop-cuda extra`
+- **Used by:** transcribe, matte  **Formats:** talking-head, podcast, screen-tutorial  **Hardware:** cuda
+- **Fallback:** the processor (CTranslate2 int8, ONNX Runtime CPU)
+
+Not open source. Never part of the installer or the wheel; versions and hashes come from uv.lock.
+
 ## ONNX Runtime (CPU; -gpu, -rocm, -directml builds per extra)
 
 - **Tier:** core

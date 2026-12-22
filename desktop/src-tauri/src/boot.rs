@@ -237,7 +237,7 @@ fn start(app: &AppHandle, shared: &Shared, graphics_choice: Option<bool>) {
         };
         let mut screen = Screen::new("Welcome to Rushes", installs);
         screen = if let Some(mb) = choice.is_none().then(|| nvidia_download(shared)).flatten() {
-            screen.detail.push_str(&format!("\n\nNVIDIA support adds a download of about {mb} MB. If it fails, Rushes still opens on the processor."));
+            screen.detail.push_str(&format!("\n\nNVIDIA support adds a download of about {mb} MB. The files come from NVIDIA, under NVIDIA's own licence. If it fails, Rushes still opens on the processor."));
             screen
                 .button("welcome-nvidia", "Continue with NVIDIA")
                 .button("welcome-cpu", "Use processor")
@@ -465,7 +465,7 @@ fn open_current(
         if engines.graphics(version) == "cpu" {
             if graphics_choice.unwrap_or_else(|| window::ask(
                 app, "Use your NVIDIA card?",
-                &format!("NVIDIA support downloads about {mb} MB. You can also install it later in Hardware."),
+                &format!("NVIDIA support downloads about {mb} MB from NVIDIA, under NVIDIA's own licence. You can also install it later in Hardware."),
                 "Install", "Use processor",
             )) {
                 install_graphics(shared, bundle, mb);

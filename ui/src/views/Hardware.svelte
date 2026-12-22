@@ -304,6 +304,7 @@
     {:else if hw}
       {#if chrome === 'native' && hw.graphics_mb}
         <button class="btn" onclick={requestGraphicsInstall}>Install NVIDIA support ({hw.graphics_mb} MB)</button>
+        <p class="note pad">The files come from NVIDIA, under NVIDIA's own licence.</p>
       {:else if chrome === 'native' && !hw.gpu.available && !hw.gpus.length}
         <p class="note pad">No supported graphics card was found. Local models run on the processor.</p>
       {/if}
