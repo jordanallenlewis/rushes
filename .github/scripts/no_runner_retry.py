@@ -1,13 +1,14 @@
-"""Re-run a scheduled Nightly once when its only failures are hosted jobs that never got a runner.
+"""Re-run a Nightly or Fresh install run on main when its only failures are hosted jobs that never got a runner.
 
 GitHub sometimes cancels a hosted job (the macOS legs, most often) with "The job was not acquired by Runner of type
-hosted even after multiple attempts". The tests never ran, so the run says nothing about the code, yet it fails the
-Nightly. This script re-runs the failed jobs once, and only when:
-  - it is the run's first attempt, and
+hosted even after multiple attempts". The tests never ran, so the run says nothing about the code, yet it goes red.
+This script re-runs the failed jobs, and only when:
+  - fewer than `MAX_RERUNS` re-runs were made: a shortage of macOS runners outlasted three attempts on 2026-12-22, and
   - every job that did not pass or skip was cancelled with that no-runner message.
-Any real failure, a second no-runner cancel, or a cancel for another reason leaves the run red as before.
+From the second re-run on it waits `WAIT_S` first, so the attempts are spread over more than an hour.
+Any real failure, a cancel for another reason, or a shortage that outlasts every re-run leaves the run red.
 
-  python .github/scripts/nightly_no_runner_retry.py <run_id> <run_attempt>    (GH_TOKEN, GITHUB_REPOSITORY set)
+  python .github/scripts/no_runner_retry.py <run_id> <run_attempt>    (GH_TOKEN, GITHUB_REPOSITORY set)
 """
 
 from __future__ import annotations
@@ -16,15 +17,18 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 NO_RUNNER = "was not acquired by Runner"
 PASSED = {"success", "skipped", "neutral"}
+MAX_RERUNS = 4  # no-runner-retry.yml's own attempt check must allow as many
+WAIT_S = 20 * 60
 
 
 def should_retry(jobs: list[dict], notes: dict[int, list[str]], attempt: int) -> tuple[bool, str]:
     """Decide from the attempt's jobs and each job's annotation messages."""
-    if attempt != 1:
-        return False, f"attempt {attempt}: retried once already"
+    if attempt > MAX_RERUNS:
+        return False, f"attempt {attempt}: re-run {MAX_RERUNS} times already"
     bad = [j for j in jobs if j.get("conclusion") not in PASSED]
     if not bad:
         return False, "no failed job"
@@ -50,8 +54,10 @@ def main(argv: list[str]) -> int:
             ann = json.loads(gh(f"repos/{repo}/check-runs/{j['id']}/annotations"))
             notes[j["id"]] = [a.get("message", "") for a in ann]
     ok, why = should_retry(jobs, notes, attempt)
-    print(("re-running failed jobs: " if ok else "no re-run: ") + why)
+    print(("re-running failed jobs: " if ok else "no re-run: ") + why, flush=True)
     if ok:
+        if attempt > 1:
+            time.sleep(WAIT_S)
         gh("-X", "POST", f"repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs")
     return 0
 
