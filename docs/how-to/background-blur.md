@@ -25,7 +25,7 @@ sha256. `rushes doctor` then shows which matte model and backend your machine wi
 extends = "talking-head"
 
 [matte]
-enabled = true            # bokeh needs it: bokeh.enabled without matte.enabled is a profile error
+enabled = true            # bokeh needs it: without the matte nothing is blurred
 
 [bokeh]
 enabled = true

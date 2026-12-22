@@ -4,6 +4,10 @@
 Accepted (v0.1). Amended by [0020](0020-stage-graph-and-placement.md): derivatives are prepared before the gate and
 released only by it.
 
+Note, 2026-12-22: "derived stages never run on a failed Master" no longer holds. Package, thumbnails and shorts run
+beside the master and can leave files in `out/`; publishing is still refused. See
+[0020](0020-stage-graph-and-placement.md).
+
 ## Date
 2026-12-09
 

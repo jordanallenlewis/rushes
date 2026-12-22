@@ -89,7 +89,13 @@ def _evidence(alpha: np.ndarray, rgb: np.ndarray, width: int) -> tuple[np.ndarra
     if not core.any():
         z = np.zeros(alpha.shape, np.float32)
         return z, np.ones_like(z), np.zeros(alpha.shape, bool)
-    dist = ndi.distance_transform_edt(~core)
+    if _cv2 is None:
+        dist = ndi.distance_transform_edt(~core)
+    else:
+        # The precise transform returns float32. Recover the integer squared
+        # distance before taking scipy's double-precision root inside the ramp.
+        d = _cv2.distanceTransform((~core).astype(np.uint8), _cv2.DIST_L2, _cv2.DIST_MASK_PRECISE)
+        dist = np.sqrt(np.rint(d * d).astype(np.float64))
     # At least 1.5 px of untouched soft edge and a 2 px fade at any working size: the matte's own feather and upsampling
     # band never gets narrower than that.
     gap, fade = max(STRAND_GAP_PX * s, 1.5), max(STRAND_RAMP_PX * s, 2.0)
@@ -98,16 +104,24 @@ def _evidence(alpha: np.ndarray, rgb: np.ndarray, width: int) -> tuple[np.ndarra
     bg = alpha < BACKGROUND_ALPHA
     r = max(2, round(STRAND_REACH_PX * s))
     size = (2 * r + 1, 2 * r + 1)
+    kernel = np.ones(size, np.uint8)
     excess = np.zeros(alpha.shape, np.float32)
     known = np.ones(alpha.shape, bool)
     for c in range(rgb.shape[2]):
         ch = rgb[..., c]
-        lo = ndi.minimum_filter(np.where(bg, ch, np.inf), size, mode="nearest")
-        hi = ndi.maximum_filter(np.where(bg, ch, -np.inf), size, mode="nearest")
-        have = np.isfinite(lo)
-        known &= have
-        out = np.maximum(np.where(have, lo, ch) - ch, ch - np.where(have, hi, ch))
-        np.maximum(excess, out, out=excess)
+        lower, upper = np.where(bg, ch, np.inf), np.where(bg, ch, -np.inf)
+        if _cv2 is None:
+            lo = ndi.minimum_filter(lower, size, mode="nearest")
+            hi = ndi.maximum_filter(upper, size, mode="nearest")
+        else:
+            lo = _cv2.erode(lower, kernel, borderType=_cv2.BORDER_REPLICATE)
+            hi = _cv2.dilate(upper, kernel, borderType=_cv2.BORDER_REPLICATE)
+        known &= np.isfinite(lo)
+        # Where the neighbourhood is empty, +inf clips to full support.
+        np.subtract(lo, ch, out=lo)
+        np.subtract(ch, hi, out=hi)
+        np.maximum(excess, lo, out=excess)
+        np.maximum(excess, hi, out=excess)
     support = np.clip(excess / STRAND_TOL, 0.0, 1.0)
     support[~known] = 1.0  # no visible background in reach: no evidence either way, keep
     return ramp, support, known
@@ -136,7 +150,8 @@ def _drop_box(alpha: np.ndarray, rgb: np.ndarray) -> tuple[tuple[int, int, int, 
     # hold alpha, so resizing the factor back neither bleeds onto the subject's supported edge nor leaves the rim of a
     # dropped strand behind as a faint outline.
     own = np.where(aw > 0, ramp * (1.0 - support), 0.0).astype(np.float32)
-    drop = np.where(aw > 0, own, ndi.maximum_filter(own, size=3, mode="nearest"))
+    neighbours = _cv2.dilate(own, None) if _cv2 is not None else ndi.maximum_filter(own, size=3, mode="nearest")
+    drop = np.where(aw > 0, own, neighbours)
     hit = drop > 1e-3
     if not hit.any():
         return None
@@ -178,7 +193,9 @@ def drop_strands(alpha_u16: np.ndarray, rgb: np.ndarray) -> np.ndarray:
     out = q.copy()
     box = q[Y0:Y1, X0:X1]
     low = box < np.uint16(round(STRAND_ALPHA * 65535))
-    out[Y0:Y1, X0:X1] = np.where(low, np.rint(box.astype(np.float32) * part), box).astype(q.dtype)
+    part *= box
+    np.rint(part, out=part)
+    np.copyto(out[Y0:Y1, X0:X1], part, where=low, casting="unsafe")
     return out
 
 

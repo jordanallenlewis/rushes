@@ -9,11 +9,12 @@ started in one can be opened in another.
 | **Command line** (`rushes run`, `--json`) | Available | Scripts, batch runs, CI, GPU machines with no screen |
 | **Studio** (`rushes serve`, in your browser) | Available | Watching a run, reviewing decisions, changing the look, signing off |
 | **Your AI agent** (the `rushes` skill, or `rushes mcp`) | Skill available; MCP server is a spike | Asking an agent to run and adjust an edit for you |
-| **[Desktop app](../desktop.md)** | Coming soon: in development, no download yet | Editing on your own computer every day, without a terminal |
+| **[Desktop app](../desktop.md)** | Comes with Rushes 0.4 | Editing on your own computer every day, without a terminal |
 | **Rushes Cloud** ([rushes.cloud](https://rushes.cloud)) | Hosted, opening soon | People without a GPU, or who want to try it first |
 
 The command line, the studio and the agent skill are the open-source project, free and available now. The desktop app
-is part of it too; its first installers come once they can be signed. Rushes Cloud is a hosted service run on rented
+is part of it too; its first installers come with Rushes 0.4, without a paid certificate, so Windows and macOS ask once
+at first start ([what you see](../desktop.md#the-first-time-you-open-it)). Rushes Cloud is a hosted service run on rented
 GPUs; it has its own mark, the `r` cut out of a cloud, so it is not mistaken for the project
 ([brand rules](../assets/brand/README.md)).
 
@@ -37,7 +38,7 @@ every local surface gets it. Only a hosted service cannot see your machine.
   do what an installed app can: start the engine itself, open a folder you drop on it where it is, or tell you that a
   run ended while you do something else.
 
-## Desktop app (coming soon)
+## Desktop app (from 0.4)
 
 A small native window around the same studio. It loads the page from the engine it carries, so the two are always the
 same version ([how](../desktop.md#always-in-sync)).

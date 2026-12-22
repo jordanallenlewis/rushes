@@ -1,0 +1,1 @@
+BiRefNet on an NVIDIA GPU runs its deformable convolutions as native operators with ONNX Runtime 1.25 or newer: the portrait model takes 115 instead of 177 ms a frame on an RTX 5080, and its half-precision result is closer to full precision. The converted model is built again once.

@@ -26,7 +26,7 @@ writes (ADR 0020).
 | safety | scan | secrets and personal data are caught before render (scan may rewrite the EDL) |
 | picture | picture, audio, matte, skin, bokeh, camoverlay, graphics, captions, render | one render pass makes the master |
 | gate | qa | deterministic gates; a failing master fails the run and cannot be published |
-| derived | package, thumbnails, shorts | prepared beside the master; released only by the gate |
+| derived | package, thumbnails, shorts | prepared beside the master; publishing needs a master that passed the gate |
 
 The layers are the display order and the order of `rushes run --serial`. They are not the run order.
 

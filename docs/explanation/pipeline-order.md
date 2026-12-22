@@ -149,8 +149,6 @@ without a corrected copy of the take on disk.
 
 The audit behind this page ([#383](https://github.com/jordanallenlewis/rushes/issues/383)) found these gaps:
 
-- Shorts wait for the render and `qa`, although they never read the master. The only reason is when the mezzanine is
-  deleted ([#384](https://github.com/jordanallenlewis/rushes/issues/384)).
 - Overlays are chroma-subsampled before blending ([#386](https://github.com/jordanallenlewis/rushes/issues/386)).
   (The extra ProRes passes on graphics and card clips are gone: the pad, backdrop and trim are lossless.)
 - `moves` and `scan` can OCR the same screen frames twice

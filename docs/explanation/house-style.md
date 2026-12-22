@@ -42,8 +42,10 @@ A house style is a profile like any other (`extends = "talking-head"`), so every
 Settings already cover most of what a house style needs: pacing (`cut.*`), zooms and punch-ins (`moves.*`), captions
 (`captions.*`), graphics and lower thirds (`graphics.*`), SFX and music (`sound.*`), ducking (`audio.duck_*`,
 `audio.music_duck_db`), B-roll density (`broll.*`), intro and outro (`intro.place`, `render.intro`, `render.outro`),
-colour look (`picture.lut`) and thumbnails (`thumbnails.*`). Two are missing: J and L cuts
-([#159](https://github.com/jordanallenlewis/rushes/issues/159)) and one transitions section
+colour look (`picture.lut`) and thumbnails (`thumbnails.*`). Two are covered in part. The voice can lead or trail a
+picture change to B-roll, a card or another layout (`cut.voice_lead_frames`), but J and L cuts between two pieces of
+speech are not built ([#159](https://github.com/jordanallenlewis/rushes/issues/159)). The `transitions.*` keys set the
+house default per join kind, such as into and out of B-roll, not for every join
 ([#394](https://github.com/jordanallenlewis/rushes/issues/394)).
 
 ## The style-match score

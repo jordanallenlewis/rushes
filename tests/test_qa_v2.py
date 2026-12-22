@@ -998,8 +998,7 @@ def test_matte_pictures_are_the_stored_frames_whatever_the_rate(tmp_path):
 
 def test_dip_bound_is_never_below_the_measurement():
     """The quick bound may send a clean frame to the full measurement, but it never lets a dip through."""
-    from rushes.picture.alpha_health import interior_dips
-    from rushes.stages.qa import _dip_bound
+    from rushes.picture.alpha_health import dip_bound, interior_dips
 
     rng = np.random.default_rng(301)
     above = 0
@@ -1015,24 +1014,24 @@ def test_dip_bound_is_never_below_the_measurement():
             mask = np.zeros(alpha.shape, bool)
             mask[20:100, 30:140] = True
         got = interior_dips(alpha, visible=mask)["dip_fraction"]
-        assert _dip_bound(alpha, mask) >= got
+        assert dip_bound(alpha, mask) >= got
         above += got > 0
     assert above > 15  # the made-up frames do hold dips
 
 
 def test_dip_bound_leaves_out_only_certain_openings():
-    from rushes.stages.qa import _dip_bound
+    from rushes.picture.alpha_health import dip_bound
 
     alpha = np.ones((80, 80), np.float32)
     alpha[:20, :20] = 0
-    assert _dip_bound(alpha) == 0
+    assert dip_bound(alpha) == 0
     alpha[20:24, 20:24] = 0.7  # only diagonally adjacent to the opening
-    assert _dip_bound(alpha) > 0
+    assert dip_bound(alpha) > 0
     alpha[20:24, 20:24] = 1
     alpha[:40, 50:54] = 0.7  # touching the frame alone does not prove an opening
-    assert _dip_bound(alpha) > 0
+    assert dip_bound(alpha) > 0
     alpha[0, 50] = 0.4
-    assert _dip_bound(alpha) == 0
+    assert dip_bound(alpha) == 0
 
 
 def test_a_slight_dip_between_the_samples_must_last_two_frames():
