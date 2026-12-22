@@ -2,13 +2,14 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-7 of 40 components that Rushes calls have an invocation contract (18%). See [invocation contracts](../explanation/invocation-contracts.md).
+8 of 40 components that Rushes calls have an invocation contract (20%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
 | birefnet | contract | rushes.engines.matte_birefnet:_new_session |
 | faster-whisper | contract | rushes.engines.asr:faster_whisper |
 | ffmpeg | contract | rushes.hardware:encoder_args |
+| mediapipe | contract | rushes.engines.face:mediapipe |
 | video-depth-anything | contract | rushes.engines.depth:vda_small |
 | whisper-cpp | contract | rushes.stages.transcribe:whisper_cpp |
 | hardware-encoder-auto-select | covered by | ffmpeg |
@@ -20,7 +21,6 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | pysubs2-libass | pending | captions |
 | playwright | pending | cards |
 | auto-editor | pending | cut |
-| mediapipe | pending | face |
 | onnxruntime | pending | foundation |
 | opencv-python-headless | pending | foundation |
 | flux2-klein | pending | generate |

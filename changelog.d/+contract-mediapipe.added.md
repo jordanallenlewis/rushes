@@ -1,0 +1,1 @@
+The coverage table now includes a tested MediaPipe invocation contract for face detection, segmentation and landmarks. Generation rejects empty contract details and references to components without their own contract.
