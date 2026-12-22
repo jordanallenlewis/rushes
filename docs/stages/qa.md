@@ -18,6 +18,8 @@ three-second timed-phrase windows; between-phrase pauses are excluded. `speech_p
 Analysis frames are selected by overlap with timed phrases, including short and point-aligned words. With no word
 timings, voice consistency is reported as not measured and a notice says that speech was not confirmed.
 
+**The bed's dip before the peak is informational, not a gate (yet).** With `sound.peak_dip_db` on and a music bed, `info.bed_dip_before_peak_db` is how much lower the bed sat (median 50 ms level) in the 1.5 s before the top-salience moment than in the 3 s before that, measured by the audio stage on the bed it mixed (`work/audio.json`). `info.bed_dip` names the moment (`t`, `sid`, `reason`), the planned `db` and `recovered_db`, the bed 1-2 s after the moment against that reference (speech under the moment ducks it, so it is a fact, not a target).
+
 **The last second keeps one look** (`tail_continuity`). qa reads the mean Y, U and V of each frame of the master's
 last second (at 64x36) and fails a frame-to-frame step larger than `qa.tail_max_jump` (3 levels of luma, half of
 that in either chroma) that no planned change explains: a cut join or dissolve, an overlay's edge or fade (graphics,
