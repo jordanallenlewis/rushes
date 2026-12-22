@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -49,8 +50,15 @@ def api(path: str, token: str | None, method: str = "GET", body: dict | None = N
         headers["Authorization"] = f"Bearer {token}"
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(f"https://api.github.com{path}", data=data, method=method, headers=headers)
-    with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 (fixed https host)
-        return json.load(resp)
+    for wait in (2, 5, 10, 20, 30, None):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 (fixed https host)
+                return json.load(resp)
+        except urllib.error.HTTPError as e:
+            # GitHub's issue list answers 502 or 503 for minutes at a time; reading again is safe, writing twice is not
+            if method != "GET" or e.code < 500 or wait is None:
+                raise
+            time.sleep(wait)
 
 
 def fetch_open(repo: str, token: str | None) -> list[dict]:
