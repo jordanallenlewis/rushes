@@ -35,7 +35,7 @@ from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import explain, failure, plain_detail, track_hint
 from ..pipeline import Ctx, StageFailed, stage
 from ..timeline import from_dicts, intro_frame_range, output_fps, words_in_pieces
-from ..util import filter_script_flag, log, run, stderr_of, which
+from ..util import filter_script_flag, find_deep_filter, log, run, stderr_of, which
 
 
 def splice_graph(pieces: list[dict], fade_ms: int) -> str:
@@ -416,11 +416,11 @@ def _gate_failure(ctx: Ctx, failed: list[str], facts: dict, details: str) -> Sta
 def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl: dict) -> None:
     """The measured voice finish chain and its gates (crest on the voice bus; the rest on the finished mix), with the
     soundscape's music and ambience beds (``[sound]``) on the master bus."""
-    if A.get("denoise") == "deepfilternet" and not which("deep-filter"):
+    if A.get("denoise") == "deepfilternet" and not find_deep_filter():
         raise StageFailed(
-            "audio denoise deepfilternet: the deep-filter binary is not on PATH (see docs/stages/audio.md)",
+            "audio denoise deepfilternet: the deep-filter binary is missing (see docs/stages/audio.md)",
             kind="missing_tool",
-            fix="install deep-filter or set [audio] denoise to a built-in engine",
+            fix="rushes tools install deepfilternet or set [audio] denoise to a built-in engine",
             detail="The selected noise removal tool is missing.",
         )
     max_floor = float(ctx.p("qa.max_pause_floor", -55.0))
@@ -483,6 +483,7 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
     warn_only = set(ctx.p("qa.warn_only") or [])
     failed = [k for k, ok in rep["gates"].items() if not ok and k not in warn_only]
     rep["pass"] = not failed
+    _record_versions(rep)
     write_artifact(ctx.w("audio.json"), "audio", rep)
     v = rep["voice"]
     log(
@@ -529,9 +530,35 @@ def _inputs(ctx: Ctx) -> list[Path]:
     return files
 
 
+def _program_version(program: str) -> str:
+    from ..hardware import _cmd  # noqa: PLC0415
+
+    if program == "deep-filter":
+        program = find_deep_filter() or ""
+        if not program:
+            return "unknown"
+    flag = "-version" if program == "ffmpeg" else "--version"
+    lines = _cmd([program, flag], timeout=5).strip().splitlines()
+    return lines[0] if lines else "unknown"
+
+
+def _record_versions(rep: dict) -> None:
+    """Keep the versions that produced the mix, even when QA is rerun after an upgrade."""
+    for step in [*rep.get("steps", []), str(rep.get("stages", {}).get("denoise", ""))]:
+        if step.startswith("denoise:"):
+            rep["denoise_version"] = _program_version("deep-filter" if "DeepFilterNet" in step else "ffmpeg")
+        if step.startswith("loudness:"):
+            rep["loudness_version"] = _program_version("ffmpeg-normalize" if "ffmpeg-normalize" in step else "ffmpeg")
+
+
 def _key_values(values: dict) -> dict:
     """The generated-bed keys (audio.music_generate*, generate.*) enter the key only when a bed is generated, so a
     profile that does not ask for one keeps its audio key (rushes#259)."""
+    values = values.copy()
+    if values.get("audio.denoise") in ("auto", "deepfilternet") and find_deep_filter():
+        values["deep-filter"] = _program_version("deep-filter")
+    if values.get("audio.chain") == "simple" and which("ffmpeg-normalize"):
+        values["ffmpeg-normalize"] = _program_version("ffmpeg-normalize")
     if str(values.get("audio.music_generate") or "").strip() and not values.get("audio.music"):
         return values
     return {k: v for k, v in values.items() if not k.startswith(("generate.", "audio.music_generate"))}
@@ -635,18 +662,18 @@ def audio(ctx: Ctx) -> None:
     rel_floor = (floor or -90) - (before["I"] if before["I"] > -70 else -23)  # room tone relative to speech loudness
     need = rel_floor > -45
     if den == "auto":
-        den = ("deepfilternet" if which("deep-filter") else "afftdn") if need else "off"
+        den = ("deepfilternet" if find_deep_filter() else "afftdn") if need else "off"
     if den == "deepfilternet":
-        if not which("deep-filter"):
+        if not (program := find_deep_filter()):
             raise StageFailed(
-                "audio denoise deepfilternet: the deep-filter binary is not on PATH (see docs/stages/audio.md)",
+                "audio denoise deepfilternet: the deep-filter binary is missing (see docs/stages/audio.md)",
                 kind="missing_tool",
-                fix="install deep-filter or set [audio] denoise to a built-in engine",
+                fix="rushes tools install deepfilternet or set [audio] denoise to a built-in engine",
                 detail="The selected noise removal tool is missing.",
             )
         d = ctx.w("df")
         d.mkdir(exist_ok=True)
-        run(["deep-filter", "-o", d, cur], capture_output=True)
+        run([program, "-o", d, cur], capture_output=True)
         _align(cur, d / cur.name)
         cur = d / cur.name
         rep["steps"].append("denoise: DeepFilterNet")
@@ -778,6 +805,7 @@ def audio(ctx: Ctx) -> None:
         "no_clipping": fin["clipped"] == 0,
     }
     rep["pass"] = all(rep["gates"].values())
+    _record_versions(rep)
     write_artifact(ctx.w("audio.json"), "audio", rep)
     log(
         f"audio: {before['I']:.1f} -> {fin['I']:.1f} LUFS, TP {fin['TP']:.1f} dBTP, crest {fin.get('crest')} dB, steps {rep['steps']}"

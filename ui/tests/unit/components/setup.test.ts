@@ -66,7 +66,7 @@ it('chooses the paired worker in setup only after the code exchange', async () =
   expect(save).not.toHaveBeenCalled();
   await fireEvent.input(screen.getByLabelText(/Code shown/), { target: { value: '123456' } });
   await fireEvent.click(screen.getByRole('button', { name: 'Pair' }));
-  expect(await screen.findByRole('status')).toHaveTextContent(/Paired with/);
+  expect((await screen.findByText(/Paired with/)).closest('[role=status]')).toBeTruthy();
   expect(pair).toHaveBeenCalledWith(address, '123456');
   expect(save).toHaveBeenCalledWith({ worker: true });
 });

@@ -110,7 +110,17 @@ Alternatives:
 
 ### Installing DeepFilterNet
 
-Rushes looks for a `deep-filter` executable on `PATH`. Download the prebuilt binary for your platform from the DeepFilterNet releases page (or build it with cargo) and put it on `PATH`. If `audio.denoise = "deepfilternet"` is set and the binary is missing, the stage fails with a message. With `auto`, it silently uses `afftdn` instead.
+Run `rushes tools install deepfilternet` once. Rushes checks the official v0.5.6 program against the byte count
+and SHA-256 in the component registry before making it executable. The supported builds cover Linux and macOS
+on x86-64 and Arm64, and Windows on x86-64. The download is about 27–39 MB.
+
+Both voice chains, `rushes doctor` and the first-choice check look in the Rushes user data folder alongside the
+private Node installation first, then on `PATH`. Use `rushes tools status deepfilternet` to see which copy will run.
+Only installation needs the network.
+
+With `audio.denoise = "deepfilternet"`, a missing program stops the audio stage. With `auto`, Rushes warns before
+the edit and uses `afftdn` when the room needs cleaning. A quiet room needs no filter. If the program was ready
+but the edit unexpectedly used `afftdn`, the `first_choice` check fails. Choosing `afftdn` or `off` stays quiet.
 
 ## Profile keys it reads
 

@@ -10,6 +10,15 @@ The gates come in families, one function each in `rushes/stages/qa.py`, run in o
 
 **Failure semantics** (DESIGN 10.15): a failed gate ends the run with exit 1 and `error.kind = "gate_failed"`; a gate named in `qa.warn_only` is listed under `warned` instead. No stage retries itself to pass a gate. A check that cannot be measured on this machine is recorded in `info` as not available and is not a gate at all.
 
+**First-choice tools** (`first_choice`). Rushes checks availability before the edit and lists missing tools with setup instructions. QA uses that same snapshot to check motion graphics, effects, voice clean-up, simple-chain loudness, background blur and generated B-roll. A fallback when the tool was available fails QA by default, including for existing profiles. The failure names the job and a fix. An unavailable tool produces a notice. Disabled jobs, deliberate alternatives and jobs with nothing to do stay quiet.
+
+See `out/qa.json` under `info.tools` for the evidence, including on a failed check. For new renders Rushes matches graphics and generated inserts against the overlay IDs in the master and effects against the delivered mix. The completed run also lists the tools in `out/features.json`. Thumbnails run alongside QA and check their scene result when their own stage finishes. Their row appears in the final summary.
+
+Each motion graphic needs its own evidence in `work/graphics.json`. A template, font or word entrance Cinetic
+does not support can use HyperFrames. A successful card cannot excuse a failed, blank or missing one. For sound
+effects, a generated sound that cannot fit between words needs both provider provenance and the recorded reason
+for skipping it. A provider failure or a silent file cannot establish that no sound fit.
+
 **VMAF is informational, not a gate.** With an ffmpeg built with libvmaf, qa scores each mezzanine piece against the same master frames (both at the master size) and records `info.vmaf` (`min`, `mean`, `pieces`, `threshold` = `qa.min_vmaf`, `below_threshold`, and the reason it is informational). The reference is the picture before the grade, overlays and captions, which the master carries, so a low score can mean those layers rather than encoding loss; the honest reference, the composed window before captions, is not kept. When the fit gives the master another shape than the mezzanine (pad, crop or blurred fill to another aspect ratio) the score would compare different pixels, so it is not measured (`info.vmaf` says why). Without libvmaf `info.vmaf` says "not available".
 
 **Voice consistency is informational, not a gate.** `info.voice_dynamics.voice_lra` is p95-p10 of K-weighted

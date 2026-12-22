@@ -35,6 +35,7 @@
       ],
       "description": "Its ingest role: cam when the take has a camera file, else main."
     },
+    "version": {"type":"string","description":"Version of the selected matte engine."},
     "engine": {
       "type": [
         "string",

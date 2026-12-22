@@ -18,8 +18,6 @@ function draw(screen) {
   $('title').textContent = screen.title;
   $('detail').textContent = screen.detail;
   $('busy').hidden = !screen.busy;
-  $('command').hidden = !screen.command;
-  $('command').textContent = screen.command ?? '';
   $('log').hidden = !screen.log.length;
   $('log').textContent = screen.log.join('\n');
 

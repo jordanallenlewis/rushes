@@ -282,6 +282,7 @@ def test_stage_keeps_the_pack_sound_when_the_provider_fails(fake, ctx_factory):
     # the pack sound is longer than the pause, so main's speech guard (``clear_of_speech``) skips it, as without a provider
     assert doc["events"] == [] and [e["asset"] for e in doc["skipped"]] == ["whoosh-soft"]
     assert "generated" not in doc["skipped"][0] and "would land on speech" in doc["skipped"][0]["reason"]
+    assert "boom" in doc["skipped"][0]["generation_failure"]
 
 
 @pytest.mark.parametrize("source", ["pack", "auto"])
@@ -326,3 +327,16 @@ def test_sfx_seed_is_always_a_signed_int32(event_id: str) -> None:
     from rushes.stages.sfx import _seed  # noqa: PLC0415
 
     assert -(2**31) <= _seed(event_id) <= 2**31 - 1
+
+
+def test_silent_generation_does_not_count_as_a_usable_effect(fake, ctx_factory, monkeypatch):
+    def silent(req):
+        sf.write(str(req.output), np.zeros(100), req.sample_rate)
+        return Generated(req.output, model="fake", id="silent")
+
+    monkeypatch.setattr(fake, "generate", silent)
+    ctx = _speech_ctx(ctx_factory)
+    assert run_stage(ctx, load_stages()["sfx"])
+    doc = read_artifact(ctx.w("sfx.json"), "sfx")
+    assert not doc["events"]
+    assert "silent" in doc["skipped"][0]["generation_failure"]

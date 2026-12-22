@@ -123,7 +123,7 @@ def _anchor(pieces: list, t: float) -> tuple[str, int] | None:
 
 @stage(
     "sfx",
-    version=4,
+    version=5,
     reads=[
         "sound.sfx",
         "sound.sfx_on",
@@ -138,6 +138,11 @@ def _anchor(pieces: list, t: float) -> tuple[str, int] | None:
         "plugins.allow",
         "audio.true_peak",
     ],
+    key_values=lambda ctx, values: (
+        {**values, "earshot": ctx._shared.get("tool_ready", {}).get("earshot")}
+        if values.get("sound.sfx_source", "auto") in ("auto", "local:earshot", "earshot")
+        else values
+    ),
     inputs=_inputs,
     outputs=["work/sfx.json"],  # and work/mix_sfx.wav when SFX are placed (state "made": missing = re-run)
     needs=[
@@ -297,9 +302,13 @@ def _generated(ctx: Ctx, placed: list[dict], sounds: dict, sr: int, words: list[
         for notice in res.notices:
             log(f"sfx: {notice}")
         if res.path is None or res.record is None:
+            e["generation_failure"] = "; ".join(res.notices) or "no sound returned"
             continue
         key = f"{aid}@{res.record['cache_key'][:12]}"
         y = sf.read(str(res.path), dtype="float32", always_2d=True)[0]
+        if not np.all(np.isfinite(y)) or not np.any(y):
+            e["generation_failure"] = f"{res.provider} returned silent or invalid audio"
+            continue
         sounds[key] = y
         if gap is not None and e["kind"] not in ss.MOMENT_SOUNDS:
             t = ss.place_in(float(e["t"]), y, sr, gap)

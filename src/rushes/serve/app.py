@@ -1578,6 +1578,18 @@ def build_app(cfg: Config) -> Starlette:
         return _ok("serve setup", {"done": settings.exists()})
 
     @handle("serve setup")
+    async def setup_tools_ep(request: Request) -> Response:
+        from .. import tools  # noqa: PLC0415
+
+        if request.method != "POST":
+            return _ok("serve setup", await anyio.to_thread.run_sync(tools.best_plan))
+        if await _small_body(request):
+            raise RushesError("usage", "setup tools takes no options", fix="send {}")
+        argv = ["tools", "install", "best", "--yes"]
+        run = await anyio.to_thread.run_sync(runs.start, "setup", "tools", tools.user_data_dir() / "install", argv, False)
+        return _ok("serve setup", run.view(), 202)
+
+    @handle("serve setup")
     async def setup_done_ep(request: Request) -> Response:
         from .. import settings  # noqa: PLC0415
 
@@ -1856,6 +1868,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/studio/choices", studio_choices, methods=["POST"]),
         Route("/api/setup", setup_ep, methods=["GET"]),
         Route("/api/setup", setup_done_ep, methods=["POST"]),
+        Route("/api/setup/tools", setup_tools_ep, methods=["GET", "POST"]),
         Route("/api/setup/check", setup_check_ep, methods=["POST"]),
         Route("/api/doctor", doctor_ep),
         Route("/api/hardware", hardware_ep, methods=["GET"]),

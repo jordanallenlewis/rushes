@@ -22,6 +22,21 @@ built-in rules. The estimate for ten minutes of similar footage covers ingest th
 effects and finishing can add time. Rushes times a separate short 1080p encode to estimate export time.
 The sample stays on this computer. The check also asks paired workers whether they are available.
 
+## Install first-choice tools
+
+On the studio’s Hardware screen, review the download sizes and licences and choose **Install first-choice tools**.
+The desktop app uses the same screen. In the terminal, `rushes setup` offers the same downloads during the check
+step. Press Enter to skip installation.
+
+Run `rushes tools status best` for the offline list. Run `rushes tools install best` to see it and confirm once,
+or add `--yes` for an unattended install. Rushes skips ready tools, tries the remaining downloads even if one
+fails, and names any failures. Run the same command to retry. Sizes marked with ~ are estimates.
+
+The list includes [DeepFilterNet](../stages/audio.md#installing-deepfilternet), the graphics engines, earshot,
+ffmpeg-normalize and the BiRefNet weights for this computer. The FLUX.2 Klein scene model needs a CUDA or ROCm
+GPU with at least 10 GB of memory. Python packages install into the Rushes environment using uv or pip. Cinetic
+and earshot need Git. [WanGP](wangp.md) needs a running server and is listed separately with its guide.
+
 ## Make a profile
 
 A profile records the choices that should stay the same from video to video: font and accent colour, captions, camera

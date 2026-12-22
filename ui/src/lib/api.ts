@@ -329,6 +329,12 @@ export class Client {
   setup(): Promise<{ done: boolean }> {
     return this.get('api/setup');
   }
+  setupTools(): Promise<{ items: { id: string; name: string; size: string; licence: string }[]; guides: string[] }> {
+    return this.get('api/setup/tools');
+  }
+  installBest(): Promise<Run> {
+    return this.post<Run>('api/setup/tools');
+  }
   setupDone(): Promise<{ done: boolean }> {
     return this.post('api/setup');
   }
