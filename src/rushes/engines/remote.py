@@ -122,6 +122,10 @@ LEASE_S = 90.0
 HEARTBEAT_S = 5.0
 IN_FLIGHT = 2  # matte pieces at the worker at once: one on its GPU while the other's files travel
 LEASE_RETRIES = 2  # a job whose lease expired while this client still wanted it is re-leased this many times
+# With several workers, a run stream silent this long counts as a worker gone (a computer that went to sleep sends no
+# reset): its piece goes to another worker. A busy, healthy worker sends a line at least every few seconds
+# (`rushes.worker.STREAM_HEARTBEAT_S`: progress, log or utilization). With one worker, `run_idle_timeout` applies.
+POOL_SILENCE_S = 45.0
 _clock = time.monotonic  # the busy-wait clock and sleeper (tests replace them; nothing here sleeps in a test)
 _sleep = time.sleep
 _wall = time.time  # the kept health answer's ``saved_at`` and its age (tests replace it)
@@ -296,23 +300,37 @@ def configs_from_env(env: Mapping[str, str] = os.environ) -> list[RemoteConfig]:
         first = None
     if first is not None:
         out.append(first)
+    return out + [c for c in paired_configs(env) if first is None or c.url != first.url]
+
+
+def paired_configs(env: Mapping[str, str] = os.environ) -> list[RemoteConfig]:
+    """The paired workers only (`rushes.workers`), with the families and probe timeout of ``env``; never raises for the
+    ``RUSHES_REMOTE_URL`` worker's own settings (its URL, its token file)."""
     from .. import workers  # noqa: PLC0415
 
     rows = workers.entries()
     if not rows:
-        return out
+        return []
+    out: list[RemoteConfig] = []
     plain = {k: v for k, v in env.items() if not k.startswith(("RUSHES_REMOTE_TOKEN", "RUSHES_REMOTE_WAKE"))}
-    base = config_from_env({**plain, "RUSHES_REMOTE_URL": "https://paired"})
+    try:
+        base = config_from_env({**plain, "RUSHES_REMOTE_URL": "https://paired"})
+    except ValueError:  # a probe timeout that is not a number: the paired workers keep the default, said once
+        if "probe_timeout" not in _SAID_ENV:
+            _SAID_ENV.add("probe_timeout")
+            log("remote: RUSHES_REMOTE_PROBE_TIMEOUT is not a number of seconds; the paired workers use 10")
+        base = config_from_env({**plain, "RUSHES_REMOTE_URL": "https://paired", "RUSHES_REMOTE_PROBE_TIMEOUT": ""})
     assert base is not None
     for w in rows:
-        if first is not None and w["url"] == first.url:
-            continue
         out.append(
             dataclasses.replace(
                 base, url=w["url"], token=w["token"], pin=w["pin"], off=frozenset(w["off"]), worker_id=w["id"], trusted=False
             )
         )
     return out
+
+
+_SAID_ENV: set[str] = set()
 
 
 def config_from_env(env: Mapping[str, str] = os.environ) -> RemoteConfig | None:
@@ -969,7 +987,10 @@ class Client:
         cancelled: threading.Event | None = None,
         on_warning: Callable[[str], None] | None = None,
         on_diagnostics: Callable[[dict], None] | None = None,
+        idle_timeout: float | None = None,
     ) -> dict:
+        """Run one job and read its stream; ``idle_timeout`` (default ``run_idle_timeout``) is the longest silence
+        before the worker counts as disconnected."""
         job = str(msg.get("job") or "")
         leased = bool(re.fullmatch(r"[0-9a-f]{32}", job)) and _number(msg.get("lease_s"))
         stop = threading.Event()
@@ -1014,7 +1035,7 @@ class Client:
         try:
             if cancelled is not None and cancelled.is_set():
                 raise self._cancelled_here(cancelled, "the remote job was cancelled before it started")
-            response = self._req("POST", "/v1/run", body, timeout=self.cfg.run_idle_timeout, wait_s=wait_s)
+            response = self._req("POST", "/v1/run", body, timeout=idle_timeout or self.cfg.run_idle_timeout, wait_s=wait_s)
             with response as r:
                 for obj in self._broken_as_unavailable(_lines(r), "the run"):
                     if "ok" not in obj:
@@ -1064,7 +1085,9 @@ class Client:
             if leased:
                 with self._jobs_lock:
                     self._discard_job(owner, job)
-                if not completed:
+                if not completed and idle_timeout is not None:  # another worker takes the piece now
+                    threading.Thread(target=self.cancel_job, args=(job,), daemon=True, name="rushes-remote-cancel").start()
+                elif not completed:
                     self.cancel_job(job)
 
     def _cancelled_here(self, cancelled: threading.Event | None, detail: str) -> EngineError:
@@ -1297,6 +1320,11 @@ def all_remote_backends(engine: Engine, client: Client) -> tuple[str, ...]:
     except EngineError:
         return ()
     m = engine.manifest
+    if (why := _rushes_mismatch(client, h)) is not None:
+        if "rushes" not in client.said_mismatches:
+            client.said_mismatches.add("rushes")
+            log(f"remote: {why}")
+        return ()
     info = (h.get("engines") or {}).get(m.id) or {}
     if info.get("version") != m.version:
         if info and m.id not in client.said_mismatches:
@@ -1305,6 +1333,23 @@ def all_remote_backends(engine: Engine, client: Client) -> tuple[str, ...]:
         return ()
     off = client.cfg.off  # the devices the user switched off on this worker
     return tuple(PREFIX + b for b in info.get("backends") or () if b != "cpu" and b in ENGINE_BACKENDS and b not in off)
+
+
+def _rushes_mismatch(client: Client, health: Mapping[str, Any]) -> str | None:
+    """Why a paired worker gets no pieces because it runs another Rushes version (docs/how-to/two-computers.md), or
+    None. Only a paired worker (``pin``): the one ``RUSHES_REMOTE_URL`` names is compared by engine version only, as
+    docs/remote-workers.md says."""
+    if not client.cfg.pin:
+        return None
+    from .. import __version__  # noqa: PLC0415
+    from ..workers import update_side  # noqa: PLC0415
+
+    theirs = str(health.get("version") or "")
+    side = update_side(theirs, __version__)
+    if side is None and theirs:
+        return None
+    shown = printable(redact_url(theirs or "unknown"), 80)
+    return f"worker {display_url(client.cfg.url)} runs Rushes {shown} and this computer {__version__}: update {side or 'both'}"
 
 
 def _version_mismatch(manifest: Manifest, worker_info: Mapping[str, Any]) -> str:
@@ -1784,6 +1829,8 @@ class RemoteEngine:
 
         run_kw["on_warning"] = on_warning
         run_kw["on_diagnostics"] = self._on_diagnostics
+        if len(self.members) > 1:  # another worker can take the piece: a silent one is gone sooner
+            run_kw["idle_timeout"] = min(POOL_SILENCE_S, client.cfg.run_idle_timeout)
         for attempt in range(LEASE_RETRIES + 1):
             requested_job = uuid.uuid4().hex
             msg |= {"job": requested_job, "lease_s": client.cfg.lease_s}
@@ -1958,15 +2005,18 @@ _SAID_APART: weakref.WeakSet[Client] = weakref.WeakSet()
 
 def why_not_offered(engine: Engine, client: Client) -> tuple[str, str]:
     """``(kind, reason)`` a reachable worker offers no GPU backend for ``engine``: ``version_mismatch`` (the worker
-    runs other engine code: update it), ``blocked`` (preflight: it lacks the model this run selected) or
+    runs other engine code, or a paired one another Rushes version: update it), ``blocked`` (preflight: it lacks the model this run selected) or
     ``not_offered`` (it does not advertise the engine, or only on its CPU)."""
     m = engine.manifest
     if m.id in client.blocked_engines:
         return "blocked", printable(redact_url(client.blocked_engines[m.id]), 300)
     try:
-        info = (client.health_or_known().get("engines") or {}).get(m.id) or {}
+        h = client.health_or_known()
     except EngineError as e:
         return e.kind, e.message
+    if (why := _rushes_mismatch(client, h)) is not None:
+        return "version_mismatch", why
+    info = (h.get("engines") or {}).get(m.id) or {}
     if not info:
         return "not_offered", f"the worker does not offer {m.id}"
     if info.get("version") != m.version:

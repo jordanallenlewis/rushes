@@ -19,8 +19,10 @@ pip install 'rushes[serve,lan]'
 ```
 
 On the shared computer, also install its GPU runtime and fetch the models its steps need, as for any GPU
-([../hardware.md](../hardware.md)). A worker with another Rushes version is listed with the side to update ("Update the
-worker" or "Update this computer") and gets no pieces until both match.
+([../hardware.md](../hardware.md)). A paired worker with another Rushes version, or with other engine versions, is
+listed with the side to update ("Update the worker" or "Update this computer") and gets no pieces until both match. (The
+worker `RUSHES_REMOTE_URL` names is compared by its engine versions only, as [../remote-workers.md](../remote-workers.md)
+says.)
 
 ## 2. Share the computer with the GPU
 
@@ -76,12 +78,18 @@ A worker set with `RUSHES_REMOTE_URL` ([../remote-workers.md](../remote-workers.
 
 ## 5. Make the video
 
-Run as usual, from the studio or with `rushes run`. A stage's pieces go to every chosen worker that can run it: each
-worker takes the next piece as soon as it has room, and the faster one is offered pieces first, so it does more of
-them. The stage record lists how many pieces each worker made (`worker_pieces`).
+Run as usual, from the studio or with `rushes run`. Before the first heavy step, the run gives every chosen worker
+(paired or named by `RUSHES_REMOTE_URL`) the same cold-start wait (`hardware.remote_cold_start_s`), all at once, and
+asks each one whether it has the models the run needs: one that lacks a model is left out with the command to fetch it,
+and the others take its pieces. `hardware.remote = "on"` and transcription without faster-whisper on this computer
+count paired workers too. A stage's pieces go to every chosen worker that can run it: each worker takes the next piece
+as soon as it has room, and the faster one is offered pieces first, so it does more of them. The stage record lists how
+many pieces each worker made (`worker_pieces`).
 
-If a worker stops answering (it went to sleep, or its owner closed it), its pieces go to the other workers at once;
-when none is left, the run goes on on this computer as before. A run never fails because a computer went to sleep.
+If a worker stops answering, its pieces go to the other workers: at once when its connection breaks (its owner closed
+Rushes), and after about 45 seconds of silence when it just stops (a computer that went to sleep sends nothing); a busy
+worker sends a line every few seconds, so it never looks silent. With only one worker the run waits for it as before.
+When no worker is left, the run goes on on this computer as before.
 
 The result does not depend on which computer made a piece: workers join a stage only when they run the same engine
 version with the same output choices, so the cache keys, the pictures and the checks are the same as with one worker,
