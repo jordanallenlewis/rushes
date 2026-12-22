@@ -148,6 +148,8 @@ class Provider:
             # reasoning models (Qwen3 and the like on llama.cpp / vLLM) otherwise spend max_tokens thinking and return an
             # empty answer; servers without chat templates ignore the field
             req_body["chat_template_kwargs"] = {"enable_thinking": bool(self.cfg.get("thinking", False))}
+        if self.cfg.get("seed") is not None:  # llm.seed: the same request samples the same way where the server can
+            req_body["seed"] = int(self.cfg["seed"])
         refused = _REFUSED.get((base, mode)) if schema is not None else None
         if refused:
             self.constraint = {"mode": "none", "why": refused}
@@ -456,6 +458,25 @@ def tiers(cfg: dict[str, Any]) -> tuple[list[Tier], str]:
     return out, note
 
 
+SEEDED = ("openai-compatible", "openai")  # providers whose request takes llm.seed (Anthropic's API has no seed)
+
+
+def prompt_digest(system: str, user: str, schema: dict | None = None) -> str:
+    """The first 16 hex digits of sha256 over the prompt: two runs asked the same thing when their digests match."""
+    import hashlib  # noqa: PLC0415
+
+    doc = json.dumps({"system": system, "user": user, "schema": schema}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(doc.encode()).hexdigest()[:16]
+
+
+CHOICE_KEYS = ("chosen_by", "provider", "model", "seed", "prompt")
+
+
+def choice_of(record: dict) -> dict:
+    """The model-choice fields of a tier record (``TierAnswer.record``), for a decided event; {} for a rules result."""
+    return {k: record[k] for k in CHOICE_KEYS if k in record} if record.get("chosen_by") == "model" else {}
+
+
 @dataclass
 class TierAnswer:
     data: Any  # the validated proposal, or None (callers keep their rules result)
@@ -464,9 +485,25 @@ class TierAnswer:
     attempts: list[dict] = field(default_factory=list)  # {tier, why, ok, error, url, model, tries, constraint}
     url: str | None = None  # the server that answered (None: hosted SDK or no answer)
     model: str | None = None  # the model name sent
+    provider: str | None = None  # the provider that answered (openai-compatible, openai, anthropic)
+    seed: int | None = None  # llm.seed sent with the request (None: the provider takes no seed)
+    prompt: str | None = None  # prompt digest: the first 16 hex digits of sha256(system, user, schema)
 
     def record(self) -> dict:
-        return {"tier": self.tier or "rules", "why": self.why, "attempts": self.attempts, "url": self.url, "model": self.model}
+        return {
+            "tier": self.tier or "rules",
+            "why": self.why,
+            "attempts": self.attempts,
+            "url": self.url,
+            "model": self.model,
+            **self.choice(),
+        }
+
+    def choice(self) -> dict:
+        """What a decided event records of a model's choice: provider, model, seed and prompt digest ({} for rules)."""
+        if self.tier is None:
+            return {}
+        return {"chosen_by": "model", "provider": self.provider, "model": self.model, "seed": self.seed, "prompt": self.prompt}
 
     def where(self) -> str:
         """Human text: "the local tier at <url> (model <m>)"."""
@@ -549,7 +586,10 @@ def ask_tiers(
             }  # fmt: skip
         )
         why = f"{t.name} tier proposal passed validation ({t.why}; constraint {got.constraint['mode']}: {got.constraint['why']})"
-        return TierAnswer(got.data, t.name, why, attempts, url=t.url, model=model)
+        provider = str(t.provider.cfg.get("provider") or "")
+        seed = t.provider.cfg.get("seed") if provider in SEEDED else None
+        digest = prompt_digest(system, user, schema)
+        return TierAnswer(got.data, t.name, why, attempts, url=t.url, model=model, provider=provider, seed=seed, prompt=digest)
     fails = "; ".join(f"{a['tier']}: {a['error']}" for a in attempts)
     return TierAnswer(None, None, f"no valid model proposal ({fails})" + (f"; {note}" if note else ""), attempts)
 

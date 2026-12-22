@@ -33,6 +33,11 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/takes", None),
     ("POST", "/api/takes/example", None),
     ("GET", "/api/profiles", "profile list"),
+    ("GET", "/api/profiles/{profile}/explain", "profile explain"),
+    ("GET", "/api/profiles/{profile}/history", "profile history"),
+    ("GET", "/api/profiles/{profile}/learn", "profile learn"),
+    ("POST", "/api/profiles/{profile}/learn", "profile learn"),
+    ("POST", "/api/profiles/{profile}/notes", "profile notes"),
     ("GET", "/api/takes/{take}/files", None),
     ("POST", "/api/takes/{take}/name", "project rename"),
     ("POST", "/api/takes/{take}/delete", "project delete"),
@@ -51,6 +56,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/runs/{run_id}/resume", None),
     ("WS", "/api/events/{take}", None),
     ("GET", "/api/takes/{take}/review-pack", "review-pack"),
+    ("GET", "/api/takes/{take}/style-match", "style-match"),
     ("GET", "/api/takes/{take}/feedback", "feedback show"),
     ("POST", "/api/takes/{take}/feedback", "feedback save"),
     ("POST", "/api/takes/{take}/feedback/apply", "feedback apply"),
@@ -110,6 +116,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "ai_services": True,  # GET /api/ai and POST /api/ai/test: the AI services screen
         "doctor": True,  # GET /api/doctor: rushes doctor for the first run, each failure with its fix (#44)
         "setup": True,  # GET/POST /api/setup, /api/hardware and POST /api/ai/choose: the first run and the settings page
+        "style": True,  # GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes
         "example": _example_bundled(),  # POST /api/takes/example: false in an install without the sample take
     }
 

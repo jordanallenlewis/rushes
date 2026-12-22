@@ -34,6 +34,11 @@ import type {
   KeyValue,
   ProfilePreview,
   SetupCheck,
+  ExplainRow,
+  ProfileHistory,
+  StyleLearn,
+  StyleMatch,
+  StyleNotes,
   Thread,
   ThreadSaid,
   Version,
@@ -319,6 +324,17 @@ export class Client {
   }
   profiles(): Promise<ProfileRow[]> { return this.get<ProfileRow[]>('api/profiles'); }
   profileQuestions(): Promise<ProfileQuestion[]> { return this.get<ProfileQuestion[]>('api/profile/questions'); }
+  // the style panel (capability style): rushes style-match and profile explain | history | learn | notes
+  styleMatch(take: string, profile: string): Promise<StyleMatch> { return this.get<StyleMatch>(`api/takes/${enc(take)}/style-match`, { profile }); }
+  profileExplain(profile: string): Promise<ExplainRow[]> { return this.get<ExplainRow[]>(`api/profiles/${enc(profile)}/explain`); }
+  profileHistory(profile: string): Promise<ProfileHistory> { return this.get<ProfileHistory>(`api/profiles/${enc(profile)}/history`); }
+  profileLearn(profile: string): Promise<StyleLearn> { return this.get<StyleLearn>(`api/profiles/${enc(profile)}/learn`); }
+  /** Accept learned rows (written into your own profile) or reject them (not offered again). */
+  profileLearnAnswer(profile: string, body: { accept?: string[]; reject?: string[] }): Promise<StyleLearn & { written?: string[] }> {
+    return this.post<StyleLearn & { written?: string[] }>(`api/profiles/${enc(profile)}/learn`, body);
+  }
+  /** Style notes mapped onto the profile; write (your own profile only) writes the accepted keys. */
+  profileNotes(profile: string, body: { text?: string; write?: boolean; accept?: string[] }): Promise<StyleNotes> { return this.post<StyleNotes>(`api/profiles/${enc(profile)}/notes`, body); }
   /** The profile text the answers would write; `set` (capability profile_keys) adds reviewed keys to it. */
   profileDraft(answers: Record<string, unknown>, set: Record<string, KeyValue> = {}): Promise<{ toml: string | null; errors: string[] }> { return this.post('api/profile/draft', Object.keys(set).length ? { answers, set } : { answers }); }
   profileSave(answers: Record<string, unknown>, overwrite = false, set: Record<string, KeyValue> = {}): Promise<{ path: string; name: string }> { return this.post('api/profile/save', Object.keys(set).length ? { answers, overwrite, set } : { answers, overwrite }); }

@@ -40,8 +40,35 @@ def test_measure_reads_every_metric_from_the_pack():
         "sfx_per_min": 3.0,
         "music_share": 0.5,
         "caption_words_per_cue": 3.0,
+        "median_piece_s": 15.0,
+        "lower_thirds_per_min": 1.0,
+        "chapters_per_10min": 0.0,  # the EDL holds the chapters: none is a count, not a gap
+        "face_share": None,  # no layout face beats in this pack
+        "trim_share": None,  # no trims.json among the inputs
+        "caption_chars_per_line": 9.0,  # 13, 13, 7 and 3 characters
     }
     assert set(m) == set(sm.METRICS)
+
+
+def test_measure_the_finer_metrics_on_a_hand_built_pack():
+    p = {
+        "runtime": 120.0,
+        "cuts": [{"out0": 0.0, "out1": 10.0}, {"out0": 10.0, "out1": 30.0}, {"out0": 30.0, "out1": 60.0}]
+        + [{"out0": 60.0, "out1": 120.0}],  # 10, 20, 30, 60 s: median 25
+        "graphics": [{"kind": "lower_third"}, {"kind": "lower_third"}, {"kind": "title_card"}],
+        "chapters": [{"t": 0.0}, {"t": 40.0}, {"t": 80.0}],
+        "layout": [{"kind": "face", "out0": 0.0, "out1": 12.0}, {"kind": "face", "out0": 30.0, "out1": 42.0}],
+        "trims": [{"action": "cut"}] * 3 + [{"action": "keep"}],
+        "captions": [{"text": "ab cd\nefg"}, {"text": "hello"}],
+        "inputs": ["work/edl.json", "work/trims.json"],
+        "missing": [],
+    }
+    m = sm.measure(p)
+    assert m["median_piece_s"] == 25.0 and m["lower_thirds_per_min"] == 1.0 and m["chapters_per_10min"] == 15.0
+    assert m["face_share"] == 0.2 and m["trim_share"] == 1.5 and m["caption_chars_per_line"] == pytest.approx(4.333, abs=1e-3)
+    gone = sm.measure({**p, "missing": ["work/graphics.json (no graphics)"], "inputs": ["work/edl.json"], "trims": []})
+    assert gone["lower_thirds_per_min"] is None and gone["trim_share"] is None
+    assert sm.measure({**p, "layout": [{**b, "stale": True} for b in p["layout"]]})["face_share"] is None
 
 
 def test_measure_leaves_out_what_the_pack_cannot_tell():
@@ -249,9 +276,9 @@ def test_full_length_music_in_review_pack(tmp_path, audio, share):
     "section,index,metrics",
     [
         ("moves", 0, ["zooms_per_min"]),
-        ("graphics", 0, ["graphics_per_min"]),
+        ("graphics", 0, ["graphics_per_min", "lower_thirds_per_min"]),
         ("broll", 0, ["broll_per_min", "broll_share"]),
-        ("captions", 0, ["caption_words_per_cue"]),
+        ("captions", 0, ["caption_chars_per_line", "caption_words_per_cue"]),
         ("sound", 0, ["sfx_per_min"]),
         ("sound", -1, ["music_share"]),
     ],
@@ -259,6 +286,6 @@ def test_full_length_music_in_review_pack(tmp_path, audio, share):
 def test_stale_section_is_unmeasured(section, index, metrics):
     pack = _pack()
     pack[section][index]["stale"] = True
-    result = sm.score(pack, {k: {"value": v} for k, v in sm.measure(_pack()).items()})
+    result = sm.score(pack, {k: {"value": v} for k, v in sm.measure(_pack()).items() if v is not None})
     assert result["unmeasured"] == metrics
     assert result["score"] == 100
