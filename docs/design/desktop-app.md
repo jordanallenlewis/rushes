@@ -83,6 +83,6 @@ out of sight needs a reason, and nobody asked for one yet.
 - **Windows on Arm and Linux on Arm** have no build.
 - **The agent inside the app.** The exploration wanted the user's own agent CLI to run in the same window, behind the
   provider-neutral `agent` port, without the app ever touching its login. That belongs to the studio, so both the
-  browser and the app get it ([agent sessions](../explanation/agent-sessions.md)). Before such a session is offered in a
-  release, the vendors' terms for other programs driving a user's own subscription have to be checked.
+  browser and the app get it ([agent sessions](../explanation/agent-sessions.md)). The vendors' terms are checked in
+  [ADR 0023](adr/0023-agent-programs-and-vendor-terms.md): it can only be the user's own choice, not a default.
 - **Measurements.** Memory and start time per system have not been taken.
