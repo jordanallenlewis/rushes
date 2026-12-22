@@ -17,6 +17,7 @@ pytest.importorskip("httpx")
 from rushes import llm  # noqa: E402
 from rushes.agent import detect  # noqa: E402
 from rushes.agent.detect import AgentCLI  # noqa: E402
+from rushes.contract import RushesError  # noqa: E402
 from rushes.serve import ai  # noqa: E402
 
 from .test_agent_detect import program  # noqa: E402
@@ -257,3 +258,87 @@ def test_signed_out_program_test_sends_nothing(tmp_path, monkeypatch):
     program(tmp_path, "claude", 'if [ "$1" = --version ]; then echo 2.1.100; exit; fi; exit 1')
     result = ai.test({}, "cli:claude-code")
     assert not result["sent"] and not result["ok"] and "signed out" in result["message"]
+
+
+@pytest.fixture
+def signin_root(tmp_path, monkeypatch):
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    monkeypatch.setenv("PATH", str(folder))
+    monkeypatch.delenv(detect.DETECT_ENV, raising=False)
+    monkeypatch.delenv("RUSHES_AGENT_GUARD", raising=False)
+    return folder
+
+
+@pytest.mark.parametrize(("name", "args"), [("claude", "auth login"), ("codex", "login"), ("codex", "login --device-auth")])
+def test_program_signin(signin_root, monkeypatch, name, args, capfd):
+    cli = next(c for c in detect.KNOWN if c.exe == name)
+    monkeypatch.setattr(detect.agents, "__defaults__", ((cli,), 5.0))
+    monkeypatch.setenv("OPENAI_API_KEY", SECRET)
+    monkeypatch.setenv("DISPLAY", "test-display")
+    monkeypatch.setattr(ai, "device_terminal", lambda: True)
+    program(
+        signin_root,
+        name,
+        f"""
+case "$*" in
+  --version) echo 2.1.50 ;;
+  *status) test -f "$0.done" ;;
+  *--help) echo 'Usage: {name} {args.split(" --")[0]} [OPTIONS] --device-auth' ;;
+  "{args}")
+    test -z "$OPENAI_API_KEY" && test "$DISPLAY" = test-display || exit 2
+    echo '{SECRET}'; echo '{SECRET}' >&2
+    : > "$0.done" ;;
+  *) exit 2 ;;
+esac""",
+    )
+    device = "--device-auth" in args
+    row = ai.services({}, "talking-head")["agents"][0]
+    assert row["login"] == "signed-out" and row["signin"]
+    assert row["device"] == (name == "codex")
+    assert ai.signin({"service": f"cli:{cli.id}", "device": device}) == {"ok": True}
+    assert (SECRET in str(capfd.readouterr())) == device
+    assert ai.services({}, "talking-head")["agents"][0]["login"] == "signed-in"
+
+
+def test_signin_rejects_unavailable_or_unsafe_commands(signin_root, monkeypatch):
+    folder = signin_root
+    program(folder, "claude", 'if [ "$1" = --version ]; then echo 2.1.40; else : > "$0.called"; fi')
+    program(
+        folder,
+        "codex",
+        'case "$*" in --version) echo 1.0.0;; *status) exit 1;; *--help) echo usage;; *) : > "$0.called";; esac',
+    )
+    for body in (
+        {"service": "cli:claude-code"},
+        {"service": "cli:codex", "device": True},
+        {"service": "cli:codex", "args": []},
+        {"service": "cli:codex", "device": "false"},
+        {"service": "demo-agent"},
+        {"service": []},
+    ):
+        with pytest.raises(RushesError):
+            ai.signin(body)
+    monkeypatch.setenv(detect.DETECT_ENV, "0")
+    with pytest.raises(RushesError):
+        ai.signin({"service": "cli:codex"})
+    assert not list(folder.glob("*.called"))
+
+
+def test_signin_no_terminal_or_failed_browser(signin_root, monkeypatch, capfd):
+    monkeypatch.setattr(ai, "device_terminal", lambda: False)
+    program(
+        signin_root,
+        "codex",
+        f"""
+case "$*" in
+  --version) echo 1.0.0 ;;
+  *status) exit 1 ;;
+  *--help) echo 'Usage: codex login --device-auth' ;;
+  *) echo '{SECRET}' >&2; exit 1 ;;
+esac""",
+    )
+    with pytest.raises(RushesError):
+        ai.signin({"service": "cli:codex", "device": True})
+    assert ai.signin({"service": "cli:codex"}) == {"ok": False}
+    assert SECRET not in str(capfd.readouterr())

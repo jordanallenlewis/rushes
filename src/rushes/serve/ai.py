@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import shutil
+import subprocess
+import tempfile
 import time
 from dataclasses import dataclass
 from typing import Any
 
-from .. import llm, roles, settings
+from .. import llm, procs, roles, settings
 from ..agent import detect
 from ..contract import RushesError
 from ..util import is_loopback
@@ -79,6 +82,88 @@ def copilot_available(cfg: dict) -> bool:
     return bool(llm.detect_local(cfg, announce=False)[0])
 
 
+SIGNIN = {"cli:claude-code": ("auth", "login"), "cli:codex": ("login",)}
+
+
+def device_terminal() -> bool:
+    """Device instructions must go straight to a terminal, never to a server log."""
+    return os.isatty(2)
+
+
+def _agent_row(row: dict, path: str | None = None) -> dict:
+    service = f"cli:{row['id']}"
+    result = {**row, "sends": SENDS_FRAMES}
+    if service not in SIGNIN or not row["installed"] or row["login"] == "signed-in":
+        return result
+    result.update(signin=False, device=False)
+    # In particular, never try an auth subcommand on Claude versions rejected by inspect_program.
+    if row["login"] != "signed-out":
+        return result
+    path = path or shutil.which(detect.TEXT_PROGRAMS[service].exe)
+    if not path:
+        return result
+    args = SIGNIN[service]
+    try:
+        help_page = procs.run_group(
+            [path, *args, "--help"],
+            timeout=detect.TIMEOUT_S,
+            env=detect.minimal_env(),
+            encoding="utf-8",
+            errors="replace",
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return result
+    help_text = help_page.stdout + help_page.stderr
+    if help_page.returncode == 0 and " ".join(args) in help_text:
+        result["signin"] = True
+        if service == "cli:codex" and "--device-auth" in help_text.split():
+            result["device"] = True
+            result["terminal"] = device_terminal()
+    return result
+
+
+def signin(body: dict) -> dict:
+    """Only the installed program interacts with the browser. Check availability again on POST."""
+    service = body.get("service")
+    device = body.get("device", False)
+    if (
+        set(body) - {"service", "device"}
+        or not isinstance(service, str)
+        or service not in SIGNIN
+        or not isinstance(device, bool)
+        or detect.off()
+    ):
+        raise RushesError("usage", "Invalid sign-in request", fix="Choose an available agent program.")
+    cli = detect.TEXT_PROGRAMS[service]
+    path = shutil.which(cli.exe)
+    unavailable = RushesError("usage", "Sign-in unavailable", fix="Check the installed program and sign in from its terminal.")
+    if not path:
+        raise unavailable
+    with tempfile.TemporaryDirectory() as cwd:
+        row = _agent_row(detect.inspect_program(cli, detect.TIMEOUT_S, path=path, cwd=cwd), path)
+        if not row.get("signin") or (device and not row.get("terminal")):
+            raise unavailable
+        env = detect.minimal_env()
+        # Let the program open the desktop browser without inheriting API keys.
+        for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY"):
+            if key in os.environ:
+                env[key] = os.environ[key]
+        output = 2 if device else subprocess.DEVNULL
+        try:
+            result = procs.run_group(
+                [path, *SIGNIN[service], *(["--device-auth"] if device else [])],
+                timeout=600,
+                env=env,
+                cwd=cwd,
+                capture_output=False,
+                stdout=output,
+                stderr=output,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return {"ok": False}
+        return {"ok": result.returncode == 0}
+
+
 def services(cfg: dict[str, Any], profile: str) -> dict[str, Any]:
     """Everything the screen lists, for the ``[llm]`` section ``cfg`` of ``profile``."""
     provider = cfg.get("provider", "auto")
@@ -98,7 +183,7 @@ def services(cfg: dict[str, Any], profile: str) -> dict[str, Any]:
             "in_use": local["url"] is not None and not off,
         },
         "providers": [_provider_row(p, cfg) for p in PROVIDERS],
-        "agents": [{**row, "sends": SENDS_FRAMES} for row in detect.agents()],
+        "agents": [_agent_row(row) for row in detect.agents()],
         "agent_terms_issue": AGENT_TERMS_ISSUE,
     }
 

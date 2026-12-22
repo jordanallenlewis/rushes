@@ -109,7 +109,8 @@ def install(
 ) -> dict:
     """Copy the selected skill folders into the destination. Returns ``{dest, dry_run, installed: [...]}``, one row per
     skill with ``name``, ``to``, ``replaced`` and ``licence`` (the files copied in for a vendored skill)."""
-    chosen = select(discover(root), names)
+    available = discover(root)
+    chosen = select(available, names)
     to = destination(agent, dest)
     clashes = [str(to / s.name) for s in chosen if (to / s.name).exists() or (to / s.name).is_symlink()]
     if clashes and not force:
@@ -132,4 +133,43 @@ def install(
         shutil.copytree(s.path, target, ignore=shutil.ignore_patterns("__pycache__"))
         for f in extra:
             shutil.copy2(s.licence_dir / f, target / f)  # type: ignore[operator]
-    return {"dest": str(to), "dry_run": dry_run, "installed": rows}
+    offered = [s.name for s in editing_skills(available) if s.vendored_from] if not names else []
+    return {"dest": str(to), "dry_run": dry_run, "installed": rows, "offered": offered}
+
+
+def editing_skills(skills: list[Skill]) -> list[Skill]:
+    from .skill_guides import JOBS  # noqa: PLC0415
+
+    used = {name for names in JOBS.values() for name in names}
+    return [s for s in skills if not s.vendored_from or s.name in used]
+
+
+def check_installed() -> dict:
+    """Compare installed content, including local changes. Never replace anything during a check."""
+    skills = discover()
+    defaults = editing_skills(skills)
+    result = {}
+    for agent in AGENT_DIRS:
+        root = destination(agent)
+        if not root.is_dir():
+            continue
+        missing, outdated = [], []
+        for skill in skills:
+            target = root / skill.name
+            if not (target / "SKILL.md").is_file():
+                if skill in defaults or target.exists():
+                    missing.append(skill.name)
+                continue
+            files = [p for p in skill.path.rglob("*") if p.is_file()]
+            if skill.licence_dir:
+                files.extend(skill.licence_dir / f for f in ("LICENSE", "UPSTREAM.md"))
+            try:
+                for src in files:
+                    rel = src.relative_to(skill.path) if src.is_relative_to(skill.path) else src.name
+                    if src.read_bytes() != (target / rel).read_bytes():
+                        outdated.append(skill.name)
+                        break
+            except OSError:
+                outdated.append(skill.name)
+        result[agent] = {"missing": missing, "outdated": outdated}
+    return result

@@ -741,8 +741,7 @@ def _llm_settings(cfg: dict[str, Any], timeout_s: float) -> dict[str, Any]:
     for key, value in cfg.items():
         if str(key).startswith("llm."):
             llm[str(key).removeprefix("llm.")] = value
-    if llm.get("routing"):
-        llm["job"] = "concept"
+    llm["job"] = "concept"
     llm["timeout"] = timeout_s
     return llm
 
@@ -759,7 +758,7 @@ def _ask_codex(
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     validate = validate or validate_creative
     select = select or select_creative
-    provider = Provider({"provider": "cli:codex", "timeout": timeout_s})
+    provider = Provider({"provider": "cli:codex", "timeout": timeout_s, "job": "concept"})
     attempts: list[dict[str, Any]] = []
     message = user
     for attempt in range(retries + 1):

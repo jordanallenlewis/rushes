@@ -42,6 +42,7 @@ from typing import Any, Callable
 
 import jsonschema
 
+from .. import skill_guides
 from ..contract import RushesError, contract, envelope
 from ..setkeys import SAFE_SET_KEYS
 from . import gate, procs
@@ -235,9 +236,38 @@ _T: list[ToolSpec] = [
 TOOLS: dict[str, ToolSpec] = {t.name: t for t in _T}
 
 
+# The guide is served in-process by MCP and has no child command.
+GUIDE_TASKS = {
+    "edit": ("rushes", "talking-head", *dict.fromkeys(name for group in skill_guides.JOBS.values() for name in group)),
+    "feedback": ("rushes", "review-and-apply-notes"),
+    "export": ("rushes",),
+}
+GUIDE_TOOL = {
+    "name": "rushes_guide",
+    "description": "Read bundled skills for edit (run or stage), feedback (apply) or export before changing an edit. Read one skill per call. Repeat with the returned next skill until next is null.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {"task": {"type": "string", "enum": list(GUIDE_TASKS)}, "skill": {"type": "string"}},
+        "required": ["task"],
+        "additionalProperties": False,
+    },
+}
+
+
+def required_guide(tool: str, args: dict) -> str | None:
+    if tool == "rushes_feedback_apply":
+        return None if args.get("dry_run") is True else "feedback"
+    if tool == "rushes_export":
+        return "export"
+    if tool in ("rushes_run", "rushes_run_stage"):
+        return "edit"
+    return None
+
+
 def tool_table() -> list[dict[str, Any]]:
     """The tools as MCP lists them: name, description, inputSchema (sorted by name)."""
-    return [{"name": n, "description": TOOLS[n].description, "inputSchema": TOOLS[n].schema} for n in sorted(TOOLS)]
+    entries = [{"name": n, "description": t.description, "inputSchema": t.schema} for n, t in TOOLS.items()]
+    return sorted([*entries, GUIDE_TOOL], key=lambda t: t["name"])
 
 
 def _refuse(msg: str, fix: str) -> RushesError:

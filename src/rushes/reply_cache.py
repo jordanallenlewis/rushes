@@ -45,9 +45,13 @@ def request_key(kind: str, fingerprint: str, request: dict) -> str:
     return hashlib.sha256(canonical({"schema": SCHEMA, "kind": kind, "fingerprint": fingerprint, "request": request})).hexdigest()
 
 
-def request_params(cfg: dict[str, Any]) -> dict[str, Any]:
+def request_params(cfg: dict[str, Any], *, tiered: bool = False) -> dict[str, Any]:
     skip = _NOT_REQUEST if cfg.get("routing") else _NOT_REQUEST | {"routing", "frames", "pins", "services"}
     params = {k: cfg[k] for k in sorted(cfg) if k not in skip}
+    if cfg.get("job") and cfg.get("provider") != "none":
+        from .skill_guides import fingerprint  # noqa: PLC0415
+
+        params["guidance"] = fingerprint(cfg["job"], None if tiered else cfg)
     if "images" in params:
         params["images"] = hashlib.sha256(canonical(params["images"])).hexdigest()
     return params
@@ -218,18 +222,29 @@ def fingerprint(cfg: dict[str, Any], store: ReplyStore) -> str | None:
     return fp
 
 
-def tiers_fingerprint(cfg: dict[str, Any], store: ReplyStore) -> list[list[str]]:
+def _guidance_key(cfg: dict, prompt: tuple[str, str, dict]) -> str:
+    from .skill_guides import select  # noqa: PLC0415
+
+    return hashlib.sha256(canonical(select(cfg, *prompt))).hexdigest()
+
+
+def tiers_fingerprint(cfg: dict[str, Any], store: ReplyStore, prompt: tuple[str, str, dict] | None = None) -> list[list[str]]:
     """[[tier, fingerprint], ...] of the tiers ``ask_tiers`` asks; a detected server that is down replays as recorded."""
     from .llm import tiers  # noqa: PLC0415
 
     ts, _ = tiers(cfg)
     live = [[t.name, fingerprint(t.provider.cfg, store) or "none", _constraint(t.provider.cfg)] for t in ts]
     name = "tiers:" + hashlib.sha256(canonical({k: v for k, v in cfg.items() if k != "detect_timeout"})).hexdigest()
+    if cfg.get("job") and prompt:
+        # The last known tiers include the exact guidance sent for this request.
+        name += ":" + hashlib.sha256(canonical(prompt)).hexdigest()
+        for row, tier in zip(live, ts, strict=True):
+            row.append(_guidance_key(tier.provider.cfg, prompt))
     if cfg.get("provider") == "auto" and not any(t[0] == "local" for t in live) and store.mode != "record":
         memo = store.memo(name)
         if isinstance(memo, list) and memo:
             return memo
-    if live:
+    if live and store.mode != "strict":
         store.remember(name, live)
     return live
 
@@ -277,15 +292,36 @@ def cached_ask_json(fn: Callable[..., Any]) -> Callable[..., Any]:
             "params": request_params(provider.cfg),
             "constraint": _constraint(provider.cfg),
         }
+        if provider.cfg.get("job"):
+            from .llm import detect_local, local_cfg  # noqa: PLC0415
+
+            cfg = provider.cfg
+            if cfg.get("provider") == "auto":
+                url, model, _ = detect_local(cfg)
+                if url:
+                    cfg = local_cfg(cfg, url, model)
+            req["guidance"] = _guidance_key(cfg, (system, user, schema))
         key = request_key("ask_json", fp, req)
         if store.mode != "record":
             hit = store.get(key)
             if hit is not None and "data" in hit and _valid(hit["data"], schema, check):
                 store.hit()
+                if provider.cfg.get("job"):
+                    from .roles import record  # noqa: PLC0415
+
+                    provider.skills = hit["skills"]
+                    provider.system = hit["system"]
+                    record(provider.cfg, provider.cfg["provider"], "replayed", skills=provider.skills)
                 return hit["data"]
             store.miss("ask_json", key, "llm")
         data = fn(provider, system, user, schema, check, retries=retries, **kw)
-        store.put(key, "ask_json", fp, req, {"data": data})
+        store.put(
+            key,
+            "ask_json",
+            fp,
+            req,
+            {"data": data, **({"skills": provider.skills, "system": provider.system} if provider.cfg.get("job") else {})},
+        )
         return data
 
     return ask_json
@@ -299,7 +335,7 @@ def cached_ask_tiers(fn: Callable[..., Any]) -> Callable[..., Any]:
         from .llm import TierAnswer  # noqa: PLC0415
 
         store = active()
-        fps = tiers_fingerprint(cfg, store) if store else []
+        fps = tiers_fingerprint(cfg, store, (system, user, schema)) if store else []
         if store is None or not fps:
             return fn(cfg, system, user, schema, check, **kw)
         req = {
@@ -308,7 +344,7 @@ def cached_ask_tiers(fn: Callable[..., Any]) -> Callable[..., Any]:
             "schema": schema,
             "retries": kw.get("retries", 1),
             "prefer_hosted": bool(kw.get("prefer_hosted", False)),
-            "params": request_params(cfg),
+            "params": request_params(cfg, tiered=True),
         }
         fp = json.dumps(fps, separators=(",", ":"))
         key = request_key("ask_tiers", fp, req)
@@ -318,7 +354,12 @@ def cached_ask_tiers(fn: Callable[..., Any]) -> Callable[..., Any]:
                 store.hit()
                 from .roles import record  # noqa: PLC0415
 
-                record(cfg, "local" if hit["tier"] == "local" else hit["provider"], "replayed")
+                record(
+                    cfg,
+                    "local" if hit["tier"] == "local" else hit["provider"],
+                    "replayed",
+                    skills=hit.get("skills"),
+                )
                 return TierAnswer(**hit)
             store.miss("ask_tiers", key, kw.get("label", "llm"))
         with using(None):  # this answer is recorded here, not once more per inner ask_json
@@ -326,6 +367,8 @@ def cached_ask_tiers(fn: Callable[..., Any]) -> Callable[..., Any]:
         if ans.data is not None:
             reply = {"data": ans.data, "tier": ans.tier, "why": ans.why, "attempts": ans.attempts, "url": ans.url}
             reply |= {"model": ans.model, "provider": ans.provider, "seed": ans.seed, "prompt": ans.prompt}
+            if ans.skills:
+                reply["skills"] = ans.skills
             if ans.provider_version:
                 reply["provider_version"] = ans.provider_version
             store.put(key, "ask_tiers", fp, req, reply)

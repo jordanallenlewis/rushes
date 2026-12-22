@@ -36,6 +36,7 @@ OUTBOUND = {
     "rushes.llm:Provider._openai.post": "gated:rushes.llm:Provider.complete",
     "rushes.llm:Provider._anthropic": "gated:rushes.llm:Provider.complete",
     "rushes.reply_cache:_props": "no take data: GET <url>/props",
+    "rushes.skill_guides:_tokens": "loopback only: count the request with the selected local model",
     "rushes.llm:probe": "no take data: GET <url>/models",
     "rushes.llm:<module>": "no take data: builds the loopback opener",
     "rushes.cards:_fetch_once": "fetches the public page a source card cites (GET; the cited URL is the only take data)",

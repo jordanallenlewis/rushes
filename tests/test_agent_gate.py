@@ -207,8 +207,11 @@ def test_a_clean_take_works_end_to_end_with_the_fake_adapter(tmp_path):
 
     _sample(tmp_path)
     args = {"take": "take", "hardware": "cpu"}
+    from .test_mcp_guides import edit_reads
+
     script = [
         ("rushes_status", args),
+        *edit_reads(),
         ("rushes_run", args | {"to": "ingest"}),
         ("rushes_run", args | {"to": "cut"}),
         ("rushes_status", args),
@@ -217,7 +220,7 @@ def test_a_clean_take_works_end_to_end_with_the_fake_adapter(tmp_path):
     res = FakeAgent(script).run_session(cwd=tmp_path)
     assert res.ok, res.error
     envs = [e.data["envelope"] for e in res.events if e.kind == "tool_result"]
-    assert len(envs) == len(script) and envs[2]["data"]["stages"]["cut"] == "done" and envs[4]["data"]["cuts"]
+    assert len(envs) == len(script) and envs[-3]["data"]["stages"]["cut"] == "done" and envs[-1]["data"]["cuts"]
 
 
 @needs_mcp
@@ -234,6 +237,10 @@ def test_a_withheld_result_leaks_nothing_over_mcp_and_the_session_goes_on(tmp_pa
         params = StdioServerParameters(command=sys.executable, args=["-m", "rushes", "mcp", "--root", str(tmp_path)])
         async with stdio_client(params, errlog=errlog) as (read, write), ClientSession(read, write) as s:
             await s.initialize()
+            from .test_mcp_guides import edit_reads
+
+            for tool, args in edit_reads():
+                assert not (await s.call_tool(tool, args)).is_error
             for tool, args in (
                 ("rushes_run", {"take": "take", "hardware": "cpu", "to": "cut"}),
                 ("rushes_review_pack", {"take": "take", "hardware": "cpu"}),
