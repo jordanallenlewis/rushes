@@ -34,6 +34,7 @@ import gc
 import hashlib
 import importlib.metadata
 import importlib.util
+import itertools
 import os
 import re
 import threading
@@ -190,6 +191,19 @@ def _converter_version() -> str:
         return ""
 
 
+def _fp16_recipe_version() -> str:
+    """What the fp16 copy is built with: the converter, and ``+native`` where ONNX Runtime can run `native_form`."""
+    from .birefnet_graph import native_supported  # noqa: PLC0415
+
+    if not (version := _converter_version()):
+        return ""
+    try:
+        import onnxruntime as ort  # noqa: PLC0415 - optional matte dependency
+    except ImportError:
+        return version
+    return version + ("+native" if native_supported(str(getattr(ort, "__version__", ""))) else "")
+
+
 def _effective_precision(requested: str, backend: str, *, auto: str | None = None) -> str:
     """Resolve a requested precision. Only CUDA can use fp16; an explicit unavailable fp16 is an engine error."""
     from ..hardware import model_backend  # noqa: PLC0415
@@ -304,15 +318,22 @@ def _fp16_converters(onnx, float16):  # noqa: ANN001, ANN202
     )
 
 
-def _build_valid_fp16(model: Path, dest: Path, onnx, float16) -> None:  # noqa: ANN001
-    """Convert ``model`` to ``dest`` with the first converter whose result loads; never leave an unloadable file at
+def _build_valid_fp16(model: Path, dest: Path, onnx, float16, native: bool = False) -> None:  # noqa: ANN001
+    """Convert ``model`` to ``dest`` with the first converter whose result loads, its `native_form` first when ``native``
+    and then the export as it is; never leave an unloadable file at
     ``dest`` (it would be cached and reused). Raises `Fp16Invalid` when none loads."""
     from ..cache import atomic_write  # noqa: PLC0415
     from ..util import log  # noqa: PLC0415
+    from .birefnet_graph import native_form  # noqa: PLC0415
 
     problems = []
-    for name, convert in _fp16_converters(onnx, float16):
-        converted = _float32_outputs(convert(onnx.load_model(str(model))))
+    for form, (name, convert) in itertools.product((native_form, None) if native else (None,), _fp16_converters(onnx, float16)):
+        graph = onnx.load_model(str(model))
+        if form is not None:
+            graph, name = form(graph), f"{name} (native operators)"
+            if graph is None:
+                continue
+        converted = _float32_outputs(convert(graph))
         why = ""
         try:
             with atomic_write(dest) as tmp:  # renamed into place only when the block finishes
@@ -331,7 +352,7 @@ def _build_valid_fp16(model: Path, dest: Path, onnx, float16) -> None:  # noqa: 
 
 def _fp16_model(model: Path) -> tuple[Path, str]:
     """Build or verify the atomic fp16 model cache next to ``model``; return its path and content hash."""
-    source_sha, version = _source_sha(model), _converter_version()
+    source_sha, version = _source_sha(model), _fp16_recipe_version()
     if not version:
         raise EngineError(
             "unavailable",
@@ -365,7 +386,7 @@ def _fp16_model(model: Path) -> tuple[Path, str]:
         with file_lock(dest.with_name(dest.name + ".lock")):
             if digest := intact():
                 return dest, digest
-            _build_valid_fp16(model, dest, onnx, float16)
+            _build_valid_fp16(model, dest, onnx, float16, native=version.endswith("+native"))
             digest = _sha256(dest)
             with atomic_write(stamp) as tmp:
                 tmp.write_text(digest + "\n")
@@ -824,7 +845,7 @@ def _precision_material(
 ) -> dict[str, object]:
     precision = _effective_precision(requested, backend, auto=auto)
     out: dict[str, object] = {"precision": precision}
-    converter = _converter_version() if version is None else version
+    converter = _fp16_recipe_version() if version is None else version
     if precision == "fp16":
         out["fp16_converter"] = converter or "unknown"
     return out

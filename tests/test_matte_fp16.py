@@ -66,7 +66,11 @@ def test_fp16_conversion_keeps_float32_io_and_caches_by_source_and_converter(tmp
     again, again_digest = mb._fp16_model(source)
     model = onnx.load_model(converted)
 
-    assert converted == again == mb._fp16_cache_path(source, hashlib.sha256(source.read_bytes()).hexdigest(), "test.1")
+    assert (
+        converted
+        == again
+        == mb._fp16_cache_path(source, hashlib.sha256(source.read_bytes()).hexdigest(), mb._fp16_recipe_version())
+    )
     assert digest == again_digest == hashlib.sha256(converted.read_bytes()).hexdigest()
     assert converted.with_name(converted.name + ".sha256").read_text().strip() == digest
     assert converted.stat().st_mtime_ns == before
@@ -607,3 +611,32 @@ def test_gpu_memory_is_kept_between_the_calls_of_one_job(monkeypatch):
     assert sess.run(None, {}) is None
     sess.hold_arena(False)
     assert sess.run(None, {}) == "shrink"
+
+
+def test_fp16_uses_the_native_operators_first_and_the_export_when_they_do_not_load(tmp_path, monkeypatch):
+    pytest.importorskip("onnxruntime")
+    from rushes.engines import birefnet_graph
+    from rushes.engines import matte_birefnet as mb
+
+    source = tmp_path / "tiny.onnx"
+    onnx = _tiny_onnx(source)
+    monkeypatch.setattr(mb, "_fp16_converters", lambda _o, _f: iter([("fine", lambda m: m)]))
+    seen = []
+    monkeypatch.setattr(birefnet_graph, "native_form", lambda m: seen.append("native") or _broken_converter(m))
+    mb._build_valid_fp16(source, tmp_path / "a.onnx", onnx, None)
+    assert not seen and (tmp_path / "a.onnx").exists()
+    mb._build_valid_fp16(source, tmp_path / "b.onnx", onnx, None, native=True)
+    assert seen == ["native"] and mb._fp16_loads(tmp_path / "b.onnx") == ""
+
+
+def test_the_fp16_recipe_names_native_operators(monkeypatch):
+    from rushes.engines import matte_birefnet as mb
+
+    ort = pytest.importorskip("onnxruntime")
+    monkeypatch.setattr(mb, "_converter_version", lambda: "1.16.0")
+    monkeypatch.setattr(ort, "__version__", "1.24.4")
+    old = mb._precision_material("fp16", "cuda")
+    monkeypatch.setattr(ort, "__version__", "1.32.0")
+    assert mb._precision_material("fp16", "cuda") != old and mb._fp16_recipe_version() == "1.16.0+native"
+    monkeypatch.setattr(mb, "_converter_version", lambda: "")
+    assert mb._fp16_recipe_version() == ""
