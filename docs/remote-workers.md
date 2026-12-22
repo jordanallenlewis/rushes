@@ -59,8 +59,11 @@ input files), and the token is sent over **plain HTTP** unless a TLS proxy is in
    While the worker transcribes or mattes, this machine runs the stages that do not need it (audio, captions) at the
    same time (ADR 0020).
    Skin evening and background blur run there too (`skin/torch`, `bokeh/torch`; add them to `--engines` when you use
-   that option). They need PyTorch for the worker's GPU (from pytorch.org), and skin also needs the face runtime and its
-   two models: `uv pip install --python worker-venv "rushes[face]"`, then `rushes models fetch mediapipe-face-landmarker`
+   that option). They need PyTorch for the worker's GPU, built for the same CUDA version as `onnxruntime-gpu`
+   (`uv pip install --python worker-venv torch --index https://download.pytorch.org/whl/cu135`; stop the worker first,
+   Windows keeps its files open). Skin also needs the face runtime and its two models:
+   `uv pip install --python worker-venv "mediapipe>=0.10.14,<0.10.34"` (not `rushes[face]`, which brings the CPU
+   `onnxruntime`), then `rushes models fetch mediapipe-face-landmarker`
    and `rushes models fetch mediapipe-selfie-multiclass`. The camera file is uploaded once and each finished piece comes
    back lossless, so use a wired network for 4K. The worker keeps the skin pieces it made (within `--max-blob-gb`), so
    the blur does not upload them again. When the worker stops answering, the pieces left run on this machine and the run
