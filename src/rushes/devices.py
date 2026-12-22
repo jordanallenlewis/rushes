@@ -218,6 +218,40 @@ def lines(desc: dict) -> list[str]:
     return out
 
 
+def torch_lines(caps: dict) -> list[str]:
+    """Frame processing uses PyTorch independently of the ONNX model and encoder runtimes."""
+    builds = {"nvidia": "CUDA"}
+    if caps["gpus"].get("apple", {}).get("metal", True):
+        builds["apple"] = "MPS"
+    if caps.get("os") == "Linux":
+        builds["amd"] = "ROCm"
+    wanted = [build for vendor, build in builds.items() if vendor in caps["gpus"]]
+    if not wanted:
+        return []
+    available = set()
+    try:
+        import torch  # noqa: PLC0415
+
+        if torch.cuda.is_available():
+            available.add("ROCm" if torch.version.hip else "CUDA")
+        if "MPS" in wanted and torch.backends.mps.is_available():
+            available.add("MPS")
+    except Exception:  # noqa: BLE001 - optional runtime absent or failed to load
+        pass
+    lines = []
+    for build in wanted:
+        if build in available:
+            status = f"{build} available"
+        elif build == "MPS":
+            status = "MPS unavailable. On Apple silicon install the standard macOS arm64 torch wheel from PyPI"
+        else:
+            status = (
+                f"{build} unavailable. For supported GPUs install the {build} build from https://pytorch.org/get-started/locally/"
+            )
+        lines.append(f"PyTorch (skin and bokeh): {status}")
+    return lines
+
+
 # ------------------------------------------------------------------------------------------------ after a run
 LONG_ON_CPU_S = 60.0  # a step that may use a GPU and took longer than this on the processor gets the hint
 EXPORT_STEPS = ("render", "shorts")  # on this computer their device is the video encoder's, not their lane's
@@ -259,6 +293,27 @@ def jobtime(seconds: float) -> str:
     return f"{s // 3600} h {(s % 3600) // 60:02d} min"
 
 
+def _worker_reason(rec: dict) -> str | None:
+    """Prefer the selection notice. A worker lost during execution may leave only a fallback."""
+
+    def clean(reason: str) -> str:
+        from .engines.remote import printable, redact_url  # noqa: PLC0415
+
+        return printable(redact_url(reason))
+
+    for notice in rec.get("notices") or []:
+        if isinstance(notice, dict) and notice.get("kind") in ("remote_unused", "remote_busy", "remote_lost"):
+            if reason := notice.get("reason") or notice.get("message"):
+                return clean(str(reason))
+    for fallback in rec.get("fallbacks") or []:
+        if not isinstance(fallback, dict) or not str(fallback.get("from")).startswith("remote:"):
+            continue
+        reason = fallback.get("error") or fallback.get("kind")
+        if reason and not str(fallback.get("to")).startswith("remote:"):
+            return clean(str(reason))
+    return None
+
+
 def ran(outdir: Any, desc: dict) -> dict[str, Any]:
     """Per device, the steps that ran there in the last run of ``outdir`` and for how long (cached steps left out), and
     one ``hint`` when a step that can use a GPU ran long on the processor while the chosen GPU was free."""
@@ -295,10 +350,14 @@ def ran(outdir: Any, desc: dict) -> dict[str, Any]:
                 device = _encoder_device(_encoder_accel(doc) or "cpu", desc["gpus"]) or cpu
         secs = float(rec.get("secs") or (float(s.get("end") or s["start"]) - float(s["start"])))
         steps.append({"step": name, "seconds": round(secs, 1), "device": device, "lane": lane, "start": float(s["start"])})
+        steps[-1]["worker_reason"] = _worker_reason(rec)
         steps[-1]["end"] = float(s.get("end") or steps[-1]["start"] + secs)
     devices_: dict[str, list[dict]] = {}
     for s in steps:
-        devices_.setdefault(s["device"], []).append({"step": s["step"], "seconds": s["seconds"]})
+        row = {"step": s["step"], "seconds": s["seconds"]}
+        if s.get("worker_reason"):
+            row["worker_reason"] = s["worker_reason"]
+        devices_.setdefault(s["device"], []).append(row)
     rows = [{"device": d, "steps": st, "seconds": round(sum(x["seconds"] for x in st), 1)} for d, st in devices_.items()]
     hint = None
     if models is not None:
@@ -323,7 +382,12 @@ def ran(outdir: Any, desc: dict) -> dict[str, Any]:
 
 def ran_lines(r: dict) -> list[str]:
     """`ran` as text: one line per device, then the hint."""
-    out = [f"{d['device']}: " + ", ".join(f"{s['step']} {jobtime(s['seconds'])}" for s in d["steps"]) for d in r["devices"]]
+
+    def step(s: dict) -> str:
+        why = f" (worker: {s['worker_reason']})" if s.get("worker_reason") else ""
+        return f"{s['step']} {jobtime(s['seconds'])}{why}"
+
+    out = [f"{d['device']}: " + ", ".join(map(step, d["steps"])) for d in r["devices"]]
     return out + ([f"hint: {r['hint']}"] if r.get("hint") else [])
 
 

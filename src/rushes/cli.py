@@ -1120,6 +1120,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     gone = devices.missing(prof.get, ask_worker=False)[0] if prof is not None else []  # devices chosen by name (rushes setup)
     data["devices"] = devices.describe(caps, accel=accel, encode=encode, usable=devices.usable_gpu())  # as the Hardware page
+    data["pytorch"] = devices.torch_lines(caps)
     gpu_warn += [f"{w}; choose again with rushes setup, or bring it back" for w in gone]
     by = lease.holder(lease.LEASE) if lease.busy(lease.LEASE) else None
     data["reservation"] = {"held_by": by, "reserve": prof.get("hardware.reserve", "run") if prof is not None else "run"}
@@ -1138,6 +1139,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     L.append("GPUs: " + (", ".join(f"{k}: {'; '.join(v['devices'])}" for k, v in caps["gpus"].items()) or "none (CPU baseline)"))
     L.append("devices (what each does):")
     L.extend(f"  {x}" for x in devices.lines(data["devices"]))
+    L.extend(data["pytorch"])
     L.append(f"Vulkan: {'yes' if caps['vulkan'] else 'no'}   VAAPI device: {caps['vaapi_device'] or 'none'}")
     L.extend(f"  warning: {h}" for h in [*(caps.get("device_hints") or []), *gpu_warn])
     if by:
