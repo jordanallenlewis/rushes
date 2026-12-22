@@ -190,7 +190,7 @@ test.describe('hardware', () => {
     await expect(page.getByRole('dialog', { name: 'Add worker' })).toBeHidden();
   });
 
-  test('Add worker is a 480 px dialog: the address, Test, Add', async ({ page }) => {
+  test('Add worker is a 480 px dialog: the address, the code read from that screen, Pair; then test, switch and remove it', async ({ page }) => {
     await hardware(page);
     const open = page.getByRole('button', { name: 'Add worker' });
     await open.click();
@@ -199,34 +199,74 @@ test.describe('hardware', () => {
     const address = dialog.getByLabel('Address');
     await expect(address).toBeFocused();
     await expect(page.locator('.btn.primary:visible')).toHaveCount(1);
-    await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toBeDisabled();
+    const code = dialog.getByLabel('Code shown on that computer');
+    const pair = dialog.getByRole('button', { name: 'Pair', exact: true });
+    await expect(pair).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: 'Show a code there' })).toHaveCount(0); // a code opens over there only
+    await expect(dialog.getByRole('status')).toContainText('Show a code');
     // a letter typed here is the address, not a shortcut of the screen under the dialog
     await address.pressSequentially('gn');
     await expect(page).toHaveURL(/#\/hardware$/);
-    await address.fill('down.example:8477');
-    await dialog.getByRole('button', { name: 'Test', exact: true }).click();
-    await expect(dialog.getByRole('status')).toContainText('No answer from down.example');
-    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
-    await expect(dialog.getByRole('status')).toContainText('No answer from down.example');
-    await expect(dialog).toBeVisible();
-    await address.fill('second-box.example:8477');
-    await dialog.getByRole('button', { name: 'Test', exact: true }).click();
-    await expect(dialog.getByRole('status')).toHaveText('Example GPU 12, 12 GB. Answered in 12 ms. No footage was sent.');
-    await address.press('Enter');
-    await expect(dialog).toBeHidden();
-    await expect(device(page, 'worker')).toContainText('Example GPU 12');
-    await expect(page.getByText('Example GPU 12 was added. It applies to the next run.')).toBeVisible();
-    await expect(details(page).getByTestId('worker-url')).toHaveText('http://second-box.example:8477');
+    await address.fill('down.example');
+    await code.fill('246 810');
+    await pair.click();
+    await expect(dialog.getByRole('status')).toContainText('does not answer at https://down.example:8792');
 
-    // back to the worker of the fixture; Escape closes the dialog and the focus goes back to its button
-    await open.click();
-    await dialog.getByLabel('Address').fill('http://gpu-box.example:8477');
-    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+    await address.fill('second-box.example');
+    await code.fill('111 111');
+    await pair.click();
+    await expect(dialog.getByRole('status')).toContainText('wrong code (2 tries left)');
+    await code.fill('246 810');
+    await code.press('Enter');
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText('Example GPU 12 was paired. It applies to the next run.')).toBeVisible();
+    // the worker of the fixture stays: several workers at once, each device with its own switch
     await expect(device(page, 'worker')).toContainText('Example GPU 24');
+    const row = devices(page).locator('li', { hasText: 'Example GPU 12' });
+    await expect(row).toContainText('Worker · CUDA');
+    await expect(row.getByTestId('device-state')).toHaveText('Ready');
+    await expect(details(page).getByTestId('worker-url')).toHaveText('https://second-box.example:8792');
+    await details(page).getByRole('button', { name: 'Test connection' }).click();
+    await expect(details(page).getByRole('status')).toHaveText('Answered in 12 ms. No footage was sent.');
+    const sw = page.getByRole('switch', { name: 'Use Example GPU 12 for Rushes' });
+    await sw.click();
+    await expect(sw).toHaveAttribute('aria-checked', 'false');
+    await expect(row.getByTestId('device-state')).toHaveText('Off');
+    await details(page).getByTestId('worker-remove').click();
+    await expect(page.getByText('was removed. It no longer takes footage from this computer.')).toBeVisible();
+    await expect(devices(page).locator('li', { hasText: 'Example GPU 12' })).toHaveCount(0);
+
+    // Escape closes the dialog and the focus goes back to its button
     await open.click();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(open).toBeFocused();
+  });
+
+  test('Share this computer: off by default, says what others may do, shows the address, a code on request and the pairs', async ({ page }) => {
+    await hardware(page);
+    const share = page.getByTestId('sharing');
+    const sw = share.getByRole('switch', { name: 'Share this computer' });
+    await expect(sw).toHaveAttribute('aria-checked', 'false');
+    await expect(share).toContainText('Computers on this network that you pair with can send footage here');
+    await sw.click();
+    await expect(sw).toHaveAttribute('aria-checked', 'true');
+    await expect(share.getByTestId('sharing-address')).toHaveText('https://studio-pc.local:8792');
+    await expect(share.getByTestId('sharing-code')).toHaveCount(0); // no code until the person here asks for one
+    await share.getByRole('button', { name: 'Show a code' }).click();
+    await expect(share.getByTestId('sharing-code')).toContainText('135 790');
+    await expect(share.getByRole('button', { name: 'New code' })).toBeVisible();
+    // the mock's other computer pairs at once: announced, then listed with when it was added and last used
+    await expect(share.getByTestId('sharing-paired')).toHaveText('Example laptop paired with this computer.');
+    const pairs = share.getByTestId('sharing-pairs');
+    await expect(pairs.locator('li')).toHaveCount(1);
+    await expect(pairs).toContainText('last used never');
+    await pairs.getByRole('button', { name: 'Remove' }).click();
+    await expect(pairs).toHaveCount(0);
+    await expect(page.getByText('Example laptop can no longer use this computer.')).toBeVisible();
+    await sw.click();
+    await expect(sw).toHaveAttribute('aria-checked', 'false');
+    await expect(share.getByTestId('sharing-address')).toHaveCount(0);
   });
 
   test('a serve that takes the address only at its start gets the setting to copy', async ({ page }) => {
@@ -237,7 +277,7 @@ test.describe('hardware', () => {
     await expect(dialog.locator('pre')).toHaveText('RUSHES_REMOTE_URL=http://computer:8477');
     await dialog.getByLabel('Address').fill('gpu-box.example:8477');
     await expect(dialog.locator('pre')).toHaveText('RUSHES_REMOTE_URL=http://gpu-box.example:8477');
-    await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Show a code there' })).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Close' }).click();
     await device(page, 'worker').getByRole('button', { name: /^Example GPU 24/ }).click();
     await expect(details(page).getByTestId('worker-url')).toBeVisible();

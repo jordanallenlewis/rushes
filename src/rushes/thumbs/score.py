@@ -45,8 +45,9 @@ LIMITS: dict[str, Any] = {
     "min_text_contrast": 3.0,
     "min_subject_contrast": 20.0,
     "min_face_share": 0.3,
+    "max_face_share": 1.0,
     "min_saliency_share": 0.35,
-    "max_words": 4,
+    "max_words": 3,
 }
 
 OcrRead = Callable[[Image.Image], list[str] | None]
@@ -326,7 +327,7 @@ def score(
         "headline_words": 0 < metrics["headline_words"] <= max_words,
     }
     if metrics["face_share"] is not None:
-        gates["face_share"] = metrics["face_share"] >= float(lim["min_face_share"])
+        gates["face_share"] = float(lim["min_face_share"]) <= metrics["face_share"] <= float(lim["max_face_share"])
     parts += [
         _part(metrics["subject_contrast"], float(lim["min_subject_contrast"])),
         _part(metrics["face_share"], float(lim["min_face_share"])),

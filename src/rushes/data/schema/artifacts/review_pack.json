@@ -21,6 +21,21 @@
     "warnings"
   ],
   "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["time", "kind", "reason"],
+        "properties": {
+          "time": {"type": "number", "minimum": 0},
+          "kind": {"enum": ["caption", "cut", "picture", "sound"]},
+          "reason": {"type": "string"},
+          "replacement": {"type": "string"},
+          "decision": {"type": "object"}
+        },
+        "additionalProperties": false
+      }
+    },
     "schema": {
       "const": "rushes.review_pack/1"
     },

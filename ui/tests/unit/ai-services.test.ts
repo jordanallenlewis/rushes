@@ -150,3 +150,22 @@ describe('AI services controls', () => {
     expect(choose).toHaveBeenCalledWith(`cli:${id}`, undefined);
   });
 });
+
+it('shows job disclosures and saves the separate frame choice and pin', async () => {
+  vi.spyOn(app.client, 'aiServices').mockResolvedValue(services({
+    own:false, routing: {mode:'local',frames:false,services:[],pins:{},available:['local'],
+      jobs:[{id:'review',label:'Draft review',sends:['text','frames'],default:'off',services:['local']}]},
+  }));
+  const choose = vi.spyOn(app.client, 'aiChoose').mockResolvedValue({service:'jobs'});
+  render(AiChoice);
+  await fireEvent.click(await screen.findByText('Choose per job'));
+  expect(screen.getByText('Uses text and frames')).toBeVisible();
+  const job = screen.getByLabelText('Draft review');
+  expect(job).toHaveValue('off');
+  await fireEvent.click(screen.getByRole('switch', { name: 'Allow frames' }));
+  await fireEvent.change(job,{target:{value:'local'}});
+  await fireEvent.click(screen.getByText('Save job choices'));
+  expect(choose).toHaveBeenCalledWith('jobs',undefined,{mode:'local',frames:true,services:[],pins:{review:'local'}});
+  cleanup();
+  vi.restoreAllMocks();
+});

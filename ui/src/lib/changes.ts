@@ -11,7 +11,7 @@
 // driving Rushes sees it and can act on it or talk about it: as a note at its output time, or as a line of the free
 // text when it has no time. Those lines start with PROPOSED, so a reload turns them back into changes instead of
 // plain notes; `[set k=v ...]` on such a line names profile values a run would pass.
-import type { ChangeFields, DirectionAnswer, Feedback, FeedbackDecision, FeedbackNote } from './types';
+import type { ChangeFields, DirectionAnswer, DraftFinding, Feedback, FeedbackDecision, FeedbackNote } from './types';
 
 export const PROPOSED = '[proposed] ';
 export const DECISION_ID = /^(cut|removed|chapter|caption|move|cover|broll|card|layout|intro|cold_open|sfx|music|ambience|graphic:[a-z0-9-]+|overlay:[a-z0-9-]+):[0-9a-f]{7,}(-[0-9]+)?$/;
@@ -35,6 +35,12 @@ export interface Change {
   stage?: string;
   /** Anything else the view keeps for itself (undo labels, the dragged value). */
   value?: unknown;
+}
+
+export function draftCorrection(f: DraftFinding): Change | null {
+  const d = f.decision;
+  if (f.kind !== 'caption' || d?.action !== 'change' || !d.id.startsWith('caption:') || !d.text || !d.rev) return null;
+  return { id: d.id, rev: d.rev, fb: { text: d.text }, stage: 'captions', label: f.reason, t: f.time };
 }
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;

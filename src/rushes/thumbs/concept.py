@@ -304,6 +304,9 @@ def write_concepts(cfg: dict[str, Any], request: CreativeRequest) -> ConceptResu
     started = time.monotonic()
     settings = _creative_settings(cfg)
     provider = str(settings.get("provider", "auto"))
+    routed = _llm_settings(cfg, 0).get("routing")
+    if routed and provider != "none":
+        provider = "auto"
     if provider == "none":
         return ConceptResult([], "none", [], "thumbnails.creative.provider is none")
     budget = TierBudget(3, started + max(1.0, float(settings.get("timeout_s", 300.0))))

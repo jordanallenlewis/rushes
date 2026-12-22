@@ -613,7 +613,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 |---|---|---|---|
 | `creative` | object |  | Small, strictly validated thumbnail creative brief proposed before deterministic assembly. |
 | `judge` | object |  | Pairwise judge (rushes.thumbs.judge): the candidates meet two at a time on the reference bar (expression, light, type legibility, focal subject); the rules decide with no model, a model verdict is validated advice. out/thumbnails.json judge records every pair and the best candidate. |
-| `score` | object |  | Feed-size scorer limits (rushes.thumbs.score): every candidate is measured at 168 px and 320 px wide and each measurement is a gate in out/thumbnails.json (readable_at_168, readable_at_320, subject_contrast, face_share, saliency_on_focus, headline_words). |
+| `score` | object |  | Feed-size scorer limits (rushes.thumbs.score): every candidate is measured at 168 px and 320 px wide and each measurement is a gate in out/thumbnails.json (readable_at_168, readable_at_320, subject_contrast, face_share, saliency_on_focus, headline_words). Set min_face_share and max_face_share to 0.4 and 0.6 for a tight crop. The headline limit (max_words) defaults to 3. |
 | `count` | integer | 0..12 | Number of thumbnail candidates. |
 | `style` | string | `face`, `band`, `poster`, `auto` | Thumbnail style: face is the face-led design (the presenter cut out over a plate with a headline); band is the headline band (one full-bleed real frame, one solid band, one line of condensed type with up to two accent words), for commentary, news, reviews, tips lists and series; poster is one full-bleed real frame with one to three big words straight on the picture (thumbnails.poster: a bold, outline or thin look, its own font, a close-up crop, a step number), for footage that carries the video; auto takes band when no presenter frame passes the face gates, else face. |
 | `poster` | object |  | The poster style (thumbnails.style = poster). |
@@ -691,6 +691,10 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
+| `routing` | string | ``, `local`, `first`, `best` | Per-job routing. Empty keeps the single provider. Local only, local first for hard jobs, or best available. |
+| `services` | array |  | Approved external services for routed jobs. Only the configured endpoint and signed-in text programs are eligible. |
+| `pins` | array |  | Per-job preferences as job=service, job=auto or job=off. Draft review defaults to off. |
+| `frames` | boolean |  | Allow frame jobs in per-job routing. Sending frames outside this computer also requires complete OCR coverage. |
 | `provider` | string | `auto`, `none`, `openai-compatible`, `openai`, `anthropic`, `cli:claude-code`, `cli:codex` | auto = a local OpenAI-compatible server when one answers on loopback (llm.base_url, then llm.local_urls), else deterministic only; none = deterministic only; openai-compatible = the server at llm.base_url (llama.cpp, Ollama, vLLM, LM Studio); openai; anthropic; cli:claude-code or cli:codex for signed-in text requests. A detected local server is still asked first. |
 | `base_url` | string |  | Base URL for openai-compatible servers, e.g. http://127.0.0.1:8080/v1 (llama.cpp) or http://127.0.0.1:11434/v1 (Ollama). |
 | `model` | string |  | Model name sent to the provider. |

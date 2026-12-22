@@ -2293,7 +2293,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             D,
             "Feed-size scorer limits (rushes.thumbs.score): every candidate is measured at 168 px and 320 px wide and "
             "each measurement is a gate in out/thumbnails.json (readable_at_168, readable_at_320, subject_contrast, "
-            "face_share, saliency_on_focus, headline_words).",
+            "face_share, saliency_on_focus, headline_words). Set min_face_share and max_face_share to 0.4 and 0.6 "
+            "for a tight crop. The headline limit (max_words) defaults to 3.",
             {
                 "additionalProperties": False,
                 "properties": {
@@ -2331,8 +2332,15 @@ SPEC: dict[str, dict[str, tuple]] = {
                         "type": F,
                         "minimum": 0,
                         "maximum": 1,
-                        "description": "Share of the frame height the face covers (gate face_share; skipped when the "
-                        "candidate has no face).",
+                        "description": "Minimum face height as a fraction of frame height. Use 0.4 for a tight crop "
+                        "(gate face_share, skipped without a face).",
+                    },
+                    "max_face_share": {
+                        "type": F,
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Maximum face height as a fraction of frame height. Use 0.6 for a tight crop "
+                        "(gate face_share, skipped without a face).",
                     },
                     "min_saliency_share": {
                         "type": F,
@@ -2645,6 +2653,26 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
     },
     "llm": {
+        "routing": (
+            S,
+            "Per-job routing. Empty keeps the single provider. Local only, local first for hard jobs, or best available.",
+            {"x-rushes-connection": True, "enum": ["", "local", "first", "best"]},
+        ),
+        "services": (
+            L,
+            "Approved external services for routed jobs. Only the configured endpoint and signed-in text programs are eligible.",
+            {"x-rushes-connection": True, "items": {"type": S}},
+        ),
+        "pins": (
+            L,
+            "Per-job preferences as job=service, job=auto or job=off. Draft review defaults to off.",
+            {"x-rushes-connection": True, "items": {"type": S}},
+        ),
+        "frames": (
+            B,
+            "Allow frame jobs in per-job routing. Sending frames outside this computer also requires complete OCR coverage.",
+            {"x-rushes-connection": True},
+        ),
         "provider": (
             S,
             "auto = a local OpenAI-compatible server when one answers on loopback (llm.base_url, then llm.local_urls), "

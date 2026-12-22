@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from .pipeline import Ctx
 
 DETECTOR = "rushes.scan.text/1"  # the built-in patterns and scan.words; gitleaks is recorded beside it
-FRAMES_KEY = "frames_base64"  # how a prompt carries pictures (thumbs.creative); a picture needs OCR coverage
+FRAMES_KEY = "frames_base64"  # thumbnail and draft images, including multimodal requests, need OCR coverage
 _COVERAGE: dict[tuple, dict] = {}  # (transcript bytes digest, policy) -> its coverage record
 
 # Every function that sends something off this machine, and how it is cleared. tests/test_disclosure.py finds every
@@ -67,6 +67,9 @@ OUTBOUND = {
     "rushes.engines.remote:Client._req": "gated:rushes.engines.remote:Client._req",
     "rushes.engines.remote:Client._open": "gated:rushes.engines.remote:Client._req",
     "rushes.engines.remote:<module>": "no take data: imports http.client for its exception types",
+    "rushes.lan:<module>": "no take data: the connection that accepts only a paired worker's own certificate",
+    "rushes.lan:opener": "no take data: builds the opener rushes.workers:_post and Client._open use",
+    "rushes.workers:_post": "no take data: pairing messages (code proof, names, token) to a computer the user typed in",
 }
 
 

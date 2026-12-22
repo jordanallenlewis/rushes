@@ -6,6 +6,7 @@
   import type { AiServices, AiTestResult } from '../lib/types';
   import { SENDS_TEXT, serviceGroups, testText, type ServiceRow } from '../lib/aiServices';
   import { AGENTS_DOCS_URL, profileName } from '../lib/home';
+  import JobChoice from './JobChoice.svelte';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
 
@@ -139,10 +140,15 @@
   <EmptyState icon="warn" title="Could not list the AI services"><button class="btn" onclick={load}>Try again</button></EmptyState>
 {:else if groups && data}
   {#if !setup}
+    {#if data.routing && data.own === false}
+      {#key data}<JobChoice routing={data.routing} reload={load} />{/key}
+    {/if}
     <section class="current set-row" aria-labelledby="current-title">
       <div class="set-what">
         <span id="current-title">In use for {profileName(data.profile)}</span>
-        <small class="now"><strong>{groups.current.name}</strong>{#if groups.current.id !== 'none'}{' · '}{groups.current.detail}{/if}{' · '}{SENDS_TEXT[groups.current.sends]}</small>
+        {#if data.routing?.mode}
+          <small class="now">Job choices are active. Choosing a single service below replaces them.</small>
+        {:else}<small class="now"><strong>{groups.current.name}</strong>{#if groups.current.id !== 'none'}{' · '}{groups.current.detail}{/if}{' · '}{SENDS_TEXT[groups.current.sends]}</small>{/if}
       </div>
       <a class="btn" href="#/profiles/{encodeURIComponent(data.profile)}" title="Choose another profile in Profiles">Open the profile</a>
     </section>

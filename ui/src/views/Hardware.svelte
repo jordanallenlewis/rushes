@@ -7,7 +7,7 @@
   import { clock, deviceRows, jobTime, lastJobs, type DeviceRow, type Meter } from '../lib/hardware';
   import { choiceBody, currentChoice, holderText } from '../lib/setup';
   import { shell } from '../lib/shell.svelte';
-  import type { Hardware, HardwareChoice as Choice, HardwareLive, WorkerTest } from '../lib/types';
+  import type { Hardware, HardwareChoice as Choice, HardwareLive, PairedWorker, Sharing, SharingPair, WorkerTest } from '../lib/types';
   import AddWorker from '../components/AddWorker.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
@@ -23,9 +23,11 @@
   let saving = false; let again = false; let sampling = false; let misses = 0; let started = false;
   let list = $state<HTMLUListElement>();
   let more = $state(false); // "More options" stays open once it was opened, whatever the switch in it says
+  let paired = $state<PairedWorker[]>([]); let sharing = $state<Sharing | null>(null); let sharingBusy = $state(false);
 
-  const rows = $derived(hw ? deviceRows(hw, live, choice, offlineSince) : []);
+  const rows = $derived(hw ? deviceRows(hw, live, choice, offlineSince, paired) : []);
   const current = $derived(rows.find((r) => r.id === selected) ?? null);
+  const pairedOf = $derived(current?.worker ? paired.find((w) => w.id === current.worker) ?? null : null);
   const open = $derived(shell.inspector('hardware'));
   const jobs = $derived(current ? lastJobs(live, current.id) : []);
   const reserved = $derived(!hw ? '' : hw.reserved.run ? `The GPU is reserved now by ${holderText(hw.reserved.run)}.` : hw.reserved.studio ? 'The GPU is reserved now for the open studio.' : '');
@@ -39,7 +41,7 @@
       if (next.worker?.state === 'missing') offlineSince ??= Date.now() / 1000; else offlineSince = null;
       hw = next; failed = false;
       if (!saving) choice = currentChoice(next);
-      selected ??= deviceRows(next, null, choice)[0]?.id ?? null;
+      selected ??= deviceRows(next, null, choice, null, paired)[0]?.id ?? null;
     } catch (e) {
       if (quiet) return;
       failed = true; app.error(e, 'Could not look at this computer’s hardware');
@@ -51,12 +53,23 @@
     sampling = true;
     try { live = await app.client.hardwareLive(); misses = 0; } catch { if (++misses >= 3) live = null; } finally { sampling = false; }
   }
+  /** The paired workers, asked now (each with a short timeout), and whether this computer is shared. */
+  async function loadWorkers() {
+    if (!app.caps.workers) return;
+    try { const w = await app.client.workers(); paired = w.workers; sharing = w.sharing; } catch { /* the rows stay as they were */ }
+  }
+  /** While this computer is shared, its code, its pairs and a new pair show here as they change. */
+  async function loadSharing() {
+    if (!app.caps.sharing || !sharing?.on) return;
+    try { sharing = await app.client.sharing(); } catch { /* the next tick asks again */ }
+  }
   // capabilities arrive after the page
-  $effect(() => { if (app.caps.setup && !started) { started = true; void load(); if (app.caps.hardware_live) void sample(); } });
+  $effect(() => { if (app.caps.setup && !started) { started = true; void load(); void loadWorkers(); if (app.caps.hardware_live) void sample(); } });
   onMount(() => {
-    const fast = setInterval(() => { if (app.caps.hardware_live) void sample(); }, 1000);
+    const fast = setInterval(() => { if (app.caps.hardware_live) void sample(); void loadSharing(); }, 1000);
     const slow = setInterval(() => { if (app.caps.setup && !saving) void load(true); }, 4000);
-    return () => { clearInterval(fast); clearInterval(slow); };
+    const workersTick = setInterval(() => void loadWorkers(), 15000);
+    return () => { clearInterval(fast); clearInterval(slow); clearInterval(workersTick); };
   });
 
   /** The controls stay enabled, so the keyboard focus stays where it is; a change made meanwhile is saved after. */
@@ -71,7 +84,45 @@
     saving = false; choice = currentChoice(hw);
   }
   function set(next: Partial<Choice>) { choice = { ...choice, ...next }; void save(); }
-  function toggle(r: DeviceRow) { if (r.toggles) set({ [r.toggles]: !r.on }); }
+  function toggle(r: DeviceRow) {
+    if (r.toggles === 'device') void switchDevice(r);
+    else if (r.toggles) set({ [r.toggles]: !r.on });
+  }
+  async function switchDevice(r: DeviceRow) {
+    if (!r.worker || !r.backend) return;
+    try {
+      paired = (await app.client.setWorkerDevice(r.worker, r.backend, !r.on)).workers;
+      said = 'Saved. It applies to the next run.';
+    } catch (e) { app.error(e, 'Could not switch the device'); }
+  }
+  async function removePaired(w: PairedWorker) {
+    try {
+      paired = (await app.client.removeWorker(w.id)).workers;
+      said = `${w.name || w.address} was removed. It no longer takes footage from this computer.`;
+      selected = rows[0]?.id ?? null;
+    } catch (e) { app.error(e, 'Could not remove the worker'); }
+  }
+  async function share(on: boolean) {
+    if (sharingBusy) return;
+    sharingBusy = true;
+    try { sharing = await app.client.setSharing(on); } catch (e) { app.error(e, 'Could not change sharing'); } finally { sharingBusy = false; }
+  }
+  /** A new pairing code on this computer's screen: the only place a code opens. */
+  async function showCode() {
+    if (sharingBusy) return;
+    sharingBusy = true;
+    try { sharing = await app.client.showSharingCode(); } catch (e) { app.error(e, 'Could not show a code'); } finally { sharingBusy = false; }
+  }
+  /** Remove a computer paired with this one: its runs here stop and it can no longer use this computer. */
+  async function removePair(p: SharingPair) {
+    try {
+      sharing = await app.client.removeSharingPair(p.id);
+      said = `${p.name || 'That computer'} can no longer use this computer.`;
+    } catch (e) { app.error(e, 'Could not remove the pair'); }
+  }
+  function when(t: number | null): string {
+    return t ? new Date(t * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'never';
+  }
   async function release() {
     busy = true; said = '';
     try {
@@ -80,10 +131,16 @@
       await load();
     } catch (e) { app.error(e, 'Could not release the GPU'); } finally { busy = false; }
   }
+  /** The selected paired worker, or the one RUSHES_REMOTE_URL names. */
   async function testWorker() {
-    if (!hw?.worker || testing) return;
+    const id = pairedOf?.id ?? (hw?.worker ? 'env' : null);
+    if (!id || testing) return;
     testing = true; tested = null;
-    try { tested = await app.client.workerTest(hw.worker.address); } catch (e) { app.error(e, 'Could not test the worker'); } finally { testing = false; }
+    try {
+      const r = await app.client.workerTest(id);
+      tested = r;
+      if (r.worker) paired = paired.map((w) => (w.id === r.worker.id ? r.worker : w));
+    } catch (e) { app.error(e, 'Could not test the worker'); } finally { testing = false; }
   }
   function select(id: string, reveal = true) {
     if (selected !== id) tested = null;
@@ -97,10 +154,11 @@
     select(rows[to].id, false);
     list?.querySelectorAll<HTMLElement>('.pick')[to]?.focus();
   }
-  function added(next: Hardware) {
-    hw = next; choice = currentChoice(next); adding = false; offlineSince = null; tested = null;
-    said = `${next.worker?.name || 'The worker'} was added. It applies to the next run.`;
-    select('worker');
+  function added(worker: PairedWorker, all: PairedWorker[]) {
+    paired = all; adding = false; tested = null;
+    said = `${worker.name || worker.address} was paired. It applies to the next run.`;
+    const first = deviceRows(hw!, live, choice, offlineSince, all).find((r) => r.worker === worker.id);
+    if (first) select(first.id);
   }
 
   // what the palette asked for from another screen: the dialog, or the GPU's switch
@@ -121,7 +179,8 @@
     { id: 'hardware.toggle-worker', get title() { return `Use the worker for Rushes: turn ${choice.worker ? 'off' : 'on'}`; }, group: 'Hardware', icon: 'cloud', aliases: ['remote', 'other computer'], when: () => !!hw?.worker, run: () => set({ worker: !choice.worker }) },
     { id: 'hardware.keep', get title() { return `${KEEP}: turn ${choice.reserve === 'studio' ? 'off' : 'on'}`; }, group: 'Hardware', icon: 'lock', aliases: ['reserve', 'reservation'], when: () => canKeep, run: () => set({ reserve: choice.reserve === 'studio' ? 'run' : 'studio' }) },
     { id: 'hardware.release', title: 'Release the GPU', group: 'Hardware', icon: 'undo', aliases: ['free', 'reservation'], when: () => !!reserved && !busy, run: () => void release() },
-    { id: 'hardware.test-worker', title: 'Test the connection to the worker', group: 'Hardware', icon: 'link', aliases: ['ping', 'check'], when: () => !!hw?.worker && !!app.caps.workers, run: () => { select('worker'); void testWorker(); } },
+    { id: 'hardware.test-worker', title: 'Test the connection to the worker', group: 'Hardware', icon: 'link', aliases: ['ping', 'check'], when: () => (!!hw?.worker || !!pairedOf) && !!app.caps.workers, run: () => { if (!pairedOf) select('worker'); void testWorker(); } },
+    { id: 'hardware.share', get title() { return `Share this computer: turn ${sharing?.on ? 'off' : 'on'}`; }, group: 'Hardware', icon: 'link', aliases: ['lan', 'network', 'pair'], when: () => !!app.caps.sharing && !!sharing, run: () => void share(!sharing?.on) },
   ]));
 </script>
 
@@ -187,6 +246,17 @@
             <p class="result" class:bad={tested && !tested.ok} role="status" aria-live="polite">{#if tested}{tested.message}{/if}</p>
           {/if}
         </section>
+      {:else if pairedOf}
+        <section aria-labelledby="hw-connection">
+          <h3 class="label" id="hw-connection">Connection</h3>
+          <p class="mono url" data-testid="worker-url">{pairedOf.address}</p>
+          <p class="note">Paired: an encrypted connection to the certificate it had when you paired. It gets the footage its models need.{pairedOf.version ? ` Rushes ${pairedOf.version}.` : ''}</p>
+          {#if pairedOf.state === 'missing' || pairedOf.state === 'update'}<p class="note bad"><Icon name="warn" size={12} />{pairedOf.why}</p>{/if}
+          <button class="btn" disabled={testing} data-command="hardware.test-worker" onclick={testWorker}>{testing ? 'Testing…' : 'Test connection'}</button>
+          <p class="result" class:bad={tested && !tested.ok} role="status" aria-live="polite">{#if tested}{tested.message}{/if}</p>
+          <button class="btn ghost danger" data-testid="worker-remove" onclick={() => removePaired(pairedOf!)}>Remove this worker</button>
+          <p class="note">Removing forgets the pair here and on that computer when it answers.</p>
+        </section>
       {:else if current.id === 'cpu'}
         <section aria-labelledby="hw-cpu">
           <h3 class="label" id="hw-cpu">Use</h3>
@@ -247,6 +317,29 @@
         {/each}
       </ul>
       <p class="said" role="status" aria-live="polite">{#if said}<Icon name="check" size={14} /><span>{said}</span>{/if}</p>
+      {#if app.caps.sharing && sharing}
+        <section class="share" aria-labelledby="hw-share" data-testid="sharing">
+          <div class="opt">
+            <span id="hw-share" class="name">Share this computer</span>
+            <button class="switch" role="switch" aria-checked={sharing.on} aria-labelledby="hw-share" aria-describedby="hw-share-about" disabled={sharingBusy} data-command="hardware.share" onclick={() => share(!sharing?.on)}></button>
+          </div>
+          <p class="note" id="hw-share-about">{sharing.about}</p>
+          {#if sharing.error}<p class="note bad"><Icon name="warn" size={12} />{sharing.error}</p>{/if}
+          {#if sharing.on}
+            <p class="note">Other computers add it with this address: <span class="mono" data-testid="sharing-address">{sharing.address}</span></p>
+            {#if sharing.code}<p class="code" data-testid="sharing-code" aria-live="polite">Pairing code <b class="mono">{sharing.code}</b> <span class="dim">for {sharing.code_s} s</span></p>{/if}
+            <p class="note"><button class="btn sm" data-testid="sharing-show-code" disabled={sharingBusy} onclick={showCode}>{sharing.code ? 'New code' : 'Show a code'}</button> Type the code on the other computer, under Add worker.</p>
+          {/if}
+          {#if sharing.paired}<p class="note ok" role="status" data-testid="sharing-paired"><Icon name="check" size={12} />{sharing.paired.name || 'A computer'} paired with this computer.</p>{/if}
+          {#if sharing.pairs?.length}
+            <ul class="pairs" aria-label="Computers paired with this one" data-testid="sharing-pairs">
+              {#each sharing.pairs as p (p.id)}
+                <li><span class="name">{p.name || 'A computer'}</span><span class="dim">added {when(p.added)} · last used {when(p.used)}</span><button class="btn sm danger" onclick={() => removePair(p)}>Remove</button></li>
+              {/each}
+            </ul>
+          {/if}
+        </section>
+      {/if}
       {#if !app.caps.hardware_live && app.capsLoaded}<p class="foot">This version of Rushes does not report live memory and load. The states are checked every few seconds.</p>{/if}
     {:else if failed}
       <EmptyState icon="warn" title="Could not look at the hardware"><button class="btn" onclick={() => load()}>Try again</button></EmptyState>
@@ -257,7 +350,7 @@
   {#if open}<div class="side"><Inspector label="Device" agent={details} /></div>{/if}
 </div>
 
-{#if adding}<AddWorker current={hw?.worker ?? null} onclose={() => (adding = false)} onadded={added} />{/if}
+{#if adding}<AddWorker onclose={() => (adding = false)} onadded={added} />{/if}
 
 <style>
   .hardware { flex: 1; min-height: 0; display: flex; }
@@ -293,6 +386,13 @@
   .noswitch { width: 28px; }
   .said { display: flex; align-items: center; gap: var(--s-2); min-height: var(--h-sm); margin-top: var(--s-4); padding: 0 var(--s-5); color: var(--c-success); }
   .foot { padding: 0 var(--s-5); color: var(--c-muted); font-size: var(--fs-sm); }
+  .share { margin-top: var(--s-6); padding: var(--s-5); border-top: 1px solid var(--c-line); }
+  .share .code { margin-top: var(--s-4); font-size: var(--fs-lg); }
+  .share .ok { display: flex; align-items: center; gap: var(--s-2); color: var(--c-success); }
+  .pairs { list-style: none; margin: var(--s-4) 0 0; padding: 0; }
+  .pairs li { display: flex; align-items: center; gap: var(--s-4); min-height: var(--h-sm); }
+  .pairs .dim { margin-right: auto; font-size: var(--fs-sm); }
+  .btn.danger { color: var(--c-danger); }
   .tall { height: 224px; margin: var(--s-6) var(--s-5); border-radius: var(--r-md); }
 
   .insp { flex: 1; min-height: 0; overflow: auto; padding: var(--s-6); }

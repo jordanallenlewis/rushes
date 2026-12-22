@@ -14,9 +14,10 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from .. import llm, settings
+from .. import llm, roles, settings
 from ..agent import detect
 from ..contract import RushesError
+from ..util import is_loopback
 
 # What each kind of service would receive once it is turned on. Model providers get text (transcripts, titles); an
 # agent program driving Rushes reads the take's text and the review images (out/review/ filmstrips, contact sheet).
@@ -74,6 +75,7 @@ def services(cfg: dict[str, Any], profile: str) -> dict[str, Any]:
     # also looked for when it is switched off, so it can be switched on again; `in_use` says whether a run would ask it
     local = detect.local_model({**cfg, "provider": "auto", "detect": True} if off else cfg)
     return {
+        "routing": job_settings(cfg),
         "profile": profile,
         "provider": provider,
         "none": {"sends": "nothing", "in_use": provider == "none"},
@@ -92,12 +94,13 @@ def services(cfg: dict[str, Any], profile: str) -> dict[str, Any]:
 def choose(service: str, model: str | None = None) -> dict[str, Any]:
     """Select rules, local detection, a signed-in program or an API. An API provider needs its key in
     the environment and a model name; only the variable's name is written."""
+    clear = dict.fromkeys(("llm.routing", "llm.frames", "llm.services", "llm.pins"))
     if service in detect.TEXT_PROGRAMS:
         # detect = false, as for an API below: a local model server would answer before the program you chose
-        return settings.write({"llm.provider": service, "llm.model": None, "llm.api_key_env": None, "llm.detect": False})
+        return settings.write({**clear, "llm.provider": service, "llm.model": None, "llm.api_key_env": None, "llm.detect": False})
     if service in ("none", "local"):
         new = {"llm.provider": "none" if service == "none" else "auto"}
-        return settings.write({"llm.model": None, "llm.api_key_env": None, "llm.detect": None, **new})
+        return settings.write({**clear, "llm.model": None, "llm.api_key_env": None, "llm.detect": None, **new})
     p = next(x for x in PROVIDERS if x.id == service)
     env = _key_env(p, {k.removeprefix("llm."): v for k, v in settings.read().items()})
     if not os.environ.get(env):
@@ -105,7 +108,7 @@ def choose(service: str, model: str | None = None) -> dict[str, Any]:
     if not model:
         raise RushesError("usage", f"{p.label} needs a model name", fix="send the model you want to use")
     # detect = false: a local model server would be asked before the service you chose
-    return settings.write({"llm.provider": p.id, "llm.model": model, "llm.api_key_env": env, "llm.detect": False})
+    return settings.write({**clear, "llm.provider": p.id, "llm.model": model, "llm.api_key_env": env, "llm.detect": False})
 
 
 def check_row() -> dict[str, Any]:
@@ -168,3 +171,65 @@ def test(cfg: dict[str, Any], service: str) -> dict[str, Any]:
     took = round(time.monotonic() - t0, 2)
     text = " ".join(reply.split())[:80]
     return {"service": service, "ok": True, "sent": True, "message": f"answered in {took:g} s", "reply": text}
+
+
+def job_settings(cfg: dict) -> dict:
+    available = ["local", *detect.TEXT_PROGRAMS]
+    p = cfg.get("provider")
+    if p in roles.SERVICES and p not in available and not (p == "openai-compatible" and is_loopback(cfg.get("base_url", ""))):
+        available.append(p)
+    return {
+        "mode": cfg.get("routing", ""),
+        "frames": cfg.get("frames", False),
+        "services": cfg.get("services", []),
+        "available": available,
+        "pins": roles.pins(cfg),
+        "jobs": [
+            {
+                "id": k,
+                "label": job.label,
+                "sends": job.sends,
+                "default": job.default,
+                "hard": job.hard,
+                "services": [s for s in available if roles.SERVICES[s].supports(job)],
+            }
+            for k, job in roles.JOBS.items()
+        ],
+    }
+
+
+def choose_jobs(doc: dict) -> dict:
+    error = RushesError(
+        "usage",
+        "Invalid job choices",
+        fix="Choose a routing mode, allowed services, frame permission and compatible job preferences.",
+    )
+    if not isinstance(doc, dict) or set(doc) != {"mode", "frames", "services", "pins"}:
+        raise error
+    mode, frames, allowed, pins = (doc[k] for k in ("mode", "frames", "services", "pins"))
+    if mode not in ("local", "first", "best") or not isinstance(frames, bool) or not isinstance(pins, dict):
+        raise error
+    if not isinstance(allowed, list) or any(not isinstance(s, str) or s not in roles.SERVICES or s == "local" for s in allowed):
+        raise error
+    for key, value in pins.items():
+        if (
+            key not in roles.JOBS
+            or not isinstance(value, str)
+            or (
+                value not in ("off", "auto")
+                and (value not in ["local", *allowed] or not roles.SERVICES[value].supports(roles.JOBS[key]))
+            )
+        ):
+            raise error
+    updates = {
+        "llm.routing": mode,
+        "llm.frames": frames,
+        "llm.services": allowed,
+        "llm.pins": [f"{k}={v}" for k, v in pins.items()],
+    }
+    current = settings.read()
+    if current.get("llm.provider") == "none":
+        updates["llm.provider"] = "auto"
+    if current.get("llm.detect") is False:
+        updates["llm.detect"] = None
+    return settings.write(updates)

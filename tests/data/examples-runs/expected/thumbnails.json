@@ -1,0 +1,11 @@
+{
+  "gates": {
+    "readable_at_168": true,
+    "readable_at_320": true,
+    "subject_contrast": true,
+    "face_share": true,
+    "saliency_on_focus": true,
+    "headline_words": true,
+    "edge_halo": true
+  }
+}

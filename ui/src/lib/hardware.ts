@@ -1,7 +1,7 @@
 // The Hardware screen as rows: every device (the GPU Rushes uses, a worker, the CPU, a GPU it cannot use) becomes the
 // same shape, with its meters, one state and what it does (the server's words, as `rushes doctor` says them). Pure, so
 // each state is unit tested.
-import type { DeviceJob, DeviceLive, Hardware, HardwareChoice, HardwareLive } from './types';
+import type { DeviceJob, DeviceLive, Hardware, HardwareChoice, HardwareLive, PairedWorker } from './types';
 
 export type Tone = 'ready' | 'busy' | 'muted' | 'danger';
 export interface Meter {
@@ -15,8 +15,12 @@ export interface DeviceRow {
   id: string;
   name: string;
   kind: string;
-  /** Which switch of the hardware choice this row has; null for the CPU and a GPU Rushes cannot use. */
-  toggles: 'gpu' | 'worker' | null;
+  /** Which switch this row has: the hardware choice's GPU or worker, a paired worker's device, or none (the CPU, a GPU
+   * Rushes cannot use, a paired worker that lists no device). */
+  toggles: 'gpu' | 'worker' | 'device' | null;
+  /** A paired worker's row: its id and the device (backend) the switch is for. */
+  worker?: string;
+  backend?: string;
   on: boolean;
   state: { text: string; tone: Tone };
   /** What it does for Rushes ("Exports video"), and why it does no more with the next step; '' when nothing to say. */
@@ -71,7 +75,7 @@ const busy = (l: DeviceLive | undefined): DeviceRow['state'] | null => (l?.state
  * `live` is null on a server without the meters, and until the first sample. `offlineSince` is when this page first saw
  * the worker not answer, for a server that does not say since when.
  */
-export function deviceRows(hw: Hardware, live: HardwareLive | null, choice: HardwareChoice, offlineSince: number | null = null): DeviceRow[] {
+export function deviceRows(hw: Hardware, live: HardwareLive | null, choice: HardwareChoice, offlineSince: number | null = null, paired: PairedWorker[] = []): DeviceRow[] {
   const of = (id: string) => live?.devices.find((d) => d.id === id);
   const rows: DeviceRow[] = [];
   const used = hw.gpus.find((g) => g.usable);
@@ -97,6 +101,7 @@ export function deviceRows(hw: Hardware, live: HardwareLive | null, choice: Hard
       ...meters(l), size: hw.worker.memory_gb ? `${hw.worker.memory_gb} GB` : '',
     });
   }
+  rows.push(...pairedRows(paired));
   rows.push({
     id: 'cpu', name: hw.cpu.name || 'Processor', kind: 'CPU', toggles: null, on: true, state: { text: hw.cpu.does_text, tone: 'muted' },
     does: '', about: '', warning: null, ...meters(of('cpu')), size: `${hw.cpu.cores} cores`,
@@ -107,6 +112,35 @@ export function deviceRows(hw: Hardware, live: HardwareLive | null, choice: Hard
       id: g.id, name: g.name, kind: g.kind, toggles: null, on: false, state: { text: g.does_text, tone: g.does === 'none' ? 'muted' : 'ready' },
       does: g.does_text, about: g.why, warning: null, ...meters(of(g.id)), size: g.memory_gb ? `${g.memory_gb} GB` : '',
     });
+  }
+  return rows;
+}
+
+/** A paired worker's state, whatever its device's switch says: one that does not answer or needs an update says so. */
+function pairedState(w: PairedWorker, on: boolean): DeviceRow['state'] {
+  if (w.state === 'missing') return { text: 'Offline', tone: 'danger' };
+  if (w.state === 'update') return { text: w.update ? `Update ${w.update}` : 'Another version', tone: 'danger' };
+  if (!on) return { text: 'Off', tone: 'muted' };
+  return w.state === 'busy' ? { text: 'Busy', tone: 'busy' } : { text: 'Ready', tone: 'ready' };
+}
+
+/** The rows of the paired workers (not the one RUSHES_REMOTE_URL names: the hardware choice has that one): one per
+ * device with its own switch, or one row without a switch for a worker that lists none (offline, another version). */
+export function pairedRows(paired: PairedWorker[]): DeviceRow[] {
+  const rows: DeviceRow[] = [];
+  for (const w of paired.filter((x) => x.source === 'paired')) {
+    const name = w.name || w.address.replace(/^https?:\/\//, '');
+    const base = { name, does: '', about: '', warning: null, memory: null, util: null, temp: null, worker: w.id };
+    if (!w.devices.length) {
+      rows.push({ ...base, id: `paired-${w.id}`, kind: 'Worker', toggles: null, on: false, state: pairedState(w, false), size: '' });
+      continue;
+    }
+    for (const d of w.devices) {
+      rows.push({
+        ...base, id: `paired-${w.id}-${d.backend}`, kind: `Worker · ${d.backend.toUpperCase()}`, toggles: 'device', on: d.on,
+        backend: d.backend, state: pairedState(w, d.on), size: d.memory_gb ? `${d.memory_gb} GB` : '',
+      });
+    }
   }
   return rows;
 }

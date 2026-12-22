@@ -69,3 +69,28 @@ test('steps open from the keyboard and name the program or variable, never a key
   await expect(page.locator('#step-agent-demo-agent')).toContainText('never pictures');
   await expect(page.locator('#step-agent-demo-agent')).toContainText('#589');
 });
+
+test('each editing job goes to the services you allow, and saved choices come back', async ({ page }) => {
+  await page.goto('#/settings/ai');
+  const jobs = page.getByRole('region', { name: 'Who helps with each job' });
+  await expect(jobs.getByRole('radio', { name: 'This computer only' })).toBeChecked();
+  await expect(jobs.getByText('Services you allow')).toHaveCount(0);
+  await jobs.getByRole('radio', { name: 'This computer first' }).check();
+  await jobs.getByRole('checkbox', { name: 'Claude Code' }).check();
+  await jobs.getByRole('switch', { name: 'Allow frames' }).click();
+  await jobs.getByText('Choose per job').click();
+  await expect(jobs.getByLabel('Content plan').locator('option')).toHaveText(['Automatic', 'This computer only', 'Claude Code first', 'Off']);
+  await expect(jobs.getByLabel('Draft review')).toHaveValue('off');
+  await jobs.getByLabel('Titles and description').selectOption('This computer only');
+  await jobs.getByRole('button', { name: 'Save job choices' }).click();
+  await expect(page.getByText('Job choices are active')).toBeVisible();
+  await page.reload();
+  await expect(jobs.getByRole('radio', { name: 'This computer first' })).toBeChecked();
+  await expect(jobs.getByRole('checkbox', { name: 'Claude Code' })).toBeChecked();
+  await expect(jobs.getByRole('switch', { name: 'Allow frames' })).toHaveAttribute('aria-checked', 'true');
+  await jobs.getByText('Choose per job').click();
+  await expect(jobs.getByLabel('Titles and description')).toHaveValue('local');
+  // one service for everything again: the choices per job are cleared
+  await page.locator('[data-service="none"]').getByRole('button').click();
+  await expect(page.getByText('Job choices are active')).toHaveCount(0);
+});

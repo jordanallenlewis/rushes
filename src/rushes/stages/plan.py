@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 
+from .. import roles
 from ..artifacts import read_artifact, write_artifact
 from ..llm import ask_tiers, choice_of, local_endpoint
 from ..phrases import frequencies, is_function, pick_phrase, proposal_problems, sentence_case, stem, tokens
@@ -248,7 +249,14 @@ def plan(ctx: Ctx) -> None:
                 for s in sents
                 if s["id"] not in cut
             )
-            ans = ask_tiers(ctx.profile.section("llm"), system, "Transcript:\n" + transcript, schema, check, label="plan")
+            ans = ask_tiers(
+                roles.for_job(ctx.profile.section("llm"), "plan"),
+                system,
+                "Transcript:\n" + transcript,
+                schema,
+                check,
+                label="plan",
+            )
             tier = ans.record()
             if ans.data is not None:
                 chs, src = [{"id": c["id"], "title": " ".join(c["title"].split())} for c in ans.data["chapters"]], "llm"
@@ -287,6 +295,7 @@ def plan(ctx: Ctx) -> None:
             "topic_why": topic_why,
             "text_tier": tier,
             "keywords": keywords,
+            **roles.ideas(ctx.profile.section("llm"), kept),
         },
     )
     log(f"plan: {len(chs)} chapters ({src}): {[c['title'] for c in chs]}; topic '{topic}' ({topic_src})")

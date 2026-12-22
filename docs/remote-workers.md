@@ -1,5 +1,9 @@
 # Remote workers
 
+> Several computers on your own network, paired with a code over an encrypted connection and chosen per device in the
+> studio: [how-to/two-computers.md](how-to/two-computers.md). This page is the worker set by `RUSHES_REMOTE_URL`, which
+> keeps working as one more entry.
+
 Run Rushes' heavy engines (matting, depth, speech recognition and other model inference) on another machine's GPU over your local network,
 for example a desktop with an NVIDIA card, while the edit itself runs on a small always-on box.
 

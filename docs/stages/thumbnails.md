@@ -216,11 +216,16 @@ each measurement is a gate:
 | --- | --- | --- |
 | `readable_at_168`, `readable_at_320` | Smallest glyph height in tile pixels, WCAG contrast between the glyphs and the two pixels around them, and with Tesseract installed (`ocr` extra) the share of headline words read back from the tile's headline box (at least half) | `min_text_px_168`, `min_text_px_320`, `min_text_contrast`, `ocr` |
 | `subject_contrast` | Median CIELAB delta E across the subject outline, subject side against background side (local means) | `min_subject_contrast` |
-| `face_share` | Share of the frame height the face covers (not judged without a face) | `min_face_share` |
+| `face_share` | Share of the frame height the face covers (not judged without a face) | `min_face_share`, `max_face_share` |
 | `saliency_on_focus` | Share of OpenCV spectral-residual saliency on the designed elements: face and focal panel (the object without a face) and headline | `min_saliency_share` |
 | `headline_words` | Headline word count | `max_words` |
 
-The keys live under `thumbnails.score`. Each item's `score` records the measurements, the rules, a `total` (0 to 1:
+The keys live under `thumbnails.score`. For a tight face-led crop, set `min_face_share = 0.4` and
+`max_face_share = 0.6`. Both limits are inclusive. The default range stays at 30–100% of picture height.
+The headline gate accepts one to three words by default. Set `max_words = 4` for the previous rule, which
+also permits a fifth word in contextual comparisons. These gates assess the rendered image without changing the crop or text.
+
+Each item's `score` records the measurements, the rules, a `total` (0 to 1:
 each measurement counts as its value over 1.5 times its limit, capped at 1) and the candidate's `rank`. The scale is
 calibrated on the reference set in `docs/assets/thumbs-target/` (three hand-built targets for the NASA example and three
 for the CC0 sample take); a test fails when a deliberately weak candidate scores as high as any reference, and
@@ -242,8 +247,7 @@ Every run records each candidate's `total`, `rank`, measurements (expression inc
 judge chose it in `work/thumbs/decisions.json` under id `thumbnails:scores`.
 
 Not yet done (#304): weight calibration on the reference set plus a public study set, a test that the references
-outrank the stage's own outputs on the same takes, concept families as a generation rule, the 40-60 % face-scale
-limits, typography presets and fonts, capture help, and text behind the subject.
+outrank the stage's own outputs on the same takes, concept families as a generation rule, typography presets and fonts, capture help, and text behind the subject.
 
 ### Pairwise judge
 
@@ -303,9 +307,10 @@ face/matte, or unavailable requested panel/plate makes `needs_a_look` true with 
 | `thumbnails.score.min_text_contrast` | `3` | WCAG contrast between the glyphs and what is right around them. |
 | `thumbnails.score.ocr` | `auto` | `auto` reads the headline back with Tesseract when installed; `off` skips it. |
 | `thumbnails.score.min_subject_contrast` | `20` | Delta E across the subject outline. |
-| `thumbnails.score.min_face_share` | `0.3` | Share of the frame height the face covers. |
+| `thumbnails.score.min_face_share` | `0.3` | Minimum fraction of picture height covered by the face. |
+| `thumbnails.score.max_face_share` | `1.0` | Maximum fraction of picture height covered by the face. |
 | `thumbnails.score.min_saliency_share` | `0.35` | Saliency share on face, focal panel or object, and headline. |
-| `thumbnails.score.max_words` | `4` | Most headline words. |
+| `thumbnails.score.max_words` | `3` | Most headline words. |
 
 Image generation is configured under `[generate]`. The local procedural plate is always available as the final fallback.
 

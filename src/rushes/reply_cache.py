@@ -46,7 +46,11 @@ def request_key(kind: str, fingerprint: str, request: dict) -> str:
 
 
 def request_params(cfg: dict[str, Any]) -> dict[str, Any]:
-    return {k: cfg[k] for k in sorted(cfg) if k not in _NOT_REQUEST}
+    skip = _NOT_REQUEST if cfg.get("routing") else _NOT_REQUEST | {"routing", "frames", "pins", "services"}
+    params = {k: cfg[k] for k in sorted(cfg) if k not in skip}
+    if "images" in params:
+        params["images"] = hashlib.sha256(canonical(params["images"])).hexdigest()
+    return params
 
 
 class ReplyStore:
@@ -259,6 +263,9 @@ def cached_ask_json(fn: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(fn)
     def ask_json(provider: Any, system: str, user: str, schema: dict, check: Any = None, retries: int = 1, **kw: Any) -> Any:
         store = active()
+        if getattr(provider, "cfg", {}).get("routing"):
+            # The inner ask_tiers owns replay and fingerprints only eligible endpoints.
+            return fn(provider, system, user, schema, check, retries=retries, **kw)
         fp = fingerprint(provider.cfg, store) if store else None
         if store is None or fp is None:
             return fn(provider, system, user, schema, check, retries=retries, **kw)
@@ -309,6 +316,9 @@ def cached_ask_tiers(fn: Callable[..., Any]) -> Callable[..., Any]:
             hit = store.get(key)
             if hit is not None and hit.get("data") is not None and _valid(hit["data"], schema, check):
                 store.hit()
+                from .roles import record  # noqa: PLC0415
+
+                record(cfg, "local" if hit["tier"] == "local" else hit["provider"], "replayed")
                 return TierAnswer(**hit)
             store.miss("ask_tiers", key, kw.get("label", "llm"))
         with using(None):  # this answer is recorded here, not once more per inner ask_json

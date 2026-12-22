@@ -160,12 +160,14 @@ def _weaken(brief: dict) -> dict:
     return weak
 
 
-def _score_brief(brief: dict, base: Path) -> tuple[dict, Image.Image]:
+def _score_brief(brief: dict, base: Path, max_words: int) -> tuple[dict, Image.Image]:
     from rushes.thumbs.compositor import render_brief
 
     result = render_brief(brief, base_dir=base)
     face = bool(_targets()[base.name]["face"])
-    return S.score(result.image, S.layout_from_render(brief, result, face_present=face), OFF), result.image
+    return S.score(
+        result.image, S.layout_from_render(brief, result, face_present=face), {**OFF, "max_words": max_words}
+    ), result.image
 
 
 def test_reference_set_is_committed_with_briefs_and_renders():
@@ -179,17 +181,20 @@ def test_reference_set_is_committed_with_briefs_and_renders():
     assert "public domain" in (TARGETS / "MANIFEST.md").read_text().lower()
 
 
-def test_references_outrank_weak_candidates():
-    """CI ranking check: every reference re-renders from its brief, passes every scorer rule, and scores above the
+@pytest.mark.parametrize("max_words", [4, 3])
+def test_references_outrank_weak_candidates(max_words):
+    """CI ranking check: every reference passes its original four-word scorecard and scores above the
     weak version of every reference."""
     ref_totals, weak_totals = {}, {}
     for path in _references():
         brief = json.loads((path / "brief.json").read_text())
-        ref, image = _score_brief(brief, path)
+        ref, image = _score_brief(brief, path, max_words)
         committed = np.asarray(Image.open(path / "target.jpg").convert("RGB"), np.float32)
         assert np.abs(np.asarray(image, np.float32) - committed).mean() < 4, f"{path.name}: target.jpg is stale"
-        assert all(ref["gates"].values()), (path.name, ref["metrics"])
-        weak, _ = _score_brief(_weaken(brief), path)
+        failures = {name for name, ok in ref["gates"].items() if not ok}
+        expected = {"headline_words"} if max_words == 3 and ref["metrics"]["headline_words"] == 4 else set()
+        assert failures == expected, (path.name, ref["metrics"])
+        weak, _ = _score_brief(_weaken(brief), path, max_words)
         assert not all(weak["gates"].values()), (path.name, weak["metrics"])
         ref_totals[path.name], weak_totals[path.name] = ref["total"], weak["total"]
     assert min(ref_totals.values()) > max(weak_totals.values()), (ref_totals, weak_totals)
@@ -252,6 +257,40 @@ def test_spectral_residual_matches_opencv_contrib_when_installed():
 
 def test_only_contextual_comparisons_get_a_fifth_word():
     comparison = _candidate(headline="ICE AGE 10 DEGREES COLDER")
-    assert S.score(*comparison, OFF)["gates"]["headline_words"]
+    assert S.score(*comparison, {**OFF, "max_words": 4})["gates"]["headline_words"]
+    assert not S.score(*comparison, OFF)["gates"]["headline_words"]
     assert not S.score(*comparison, {**OFF, "max_words": 3})["gates"]["headline_words"]
-    assert not S.score(*_candidate(headline="THE CITY TRAINS ARRIVE EARLY"), OFF)["gates"]["headline_words"]
+    assert not S.score(*_candidate(headline="THE CITY TRAINS ARRIVE EARLY"), {**OFF, "max_words": 4})["gates"]["headline_words"]
+
+
+@pytest.mark.parametrize(("rows", "passes"), [(71, False), (72, True), (108, True), (109, False)])
+def test_face_height_bounds_are_inclusive_and_opt_in(rows, passes):
+    image, layout = _candidate()
+    layout.face[:] = 0
+    layout.face[: rows * 4, 800:1040] = 1
+    assert S.score(image, layout, OFF)["gates"]["face_share"]
+    limits = {**OFF, "min_face_share": 0.4, "max_face_share": 0.6}
+    assert S.score(image, layout, limits)["gates"]["face_share"] is passes
+
+
+def test_default_headline_limit():
+    from rushes.profiles import load
+
+    profile = load("base").section("thumbnails.score")
+    assert profile["min_face_share"] == S.LIMITS["min_face_share"] == 0.3
+    assert profile["max_face_share"] == S.LIMITS["max_face_share"] == 1
+    assert profile["max_words"] == S.LIMITS["max_words"] == 3
+    assert S.score(*_candidate(headline="THREE WORDS PASS"), OFF)["gates"]["headline_words"]
+    assert not S.score(*_candidate(headline="FOUR WORDS FAIL NOW"), OFF)["gates"]["headline_words"]
+
+
+def test_face_limits_validate_as_an_ordered_range():
+    from rushes.profiles import load, validate
+
+    profile = load("base")
+    profile.values["thumbnails.score.min_face_share"] = 0.4
+    profile.values["thumbnails.score.max_face_share"] = 0.6
+    assert not validate(profile)
+    for upper in (0.39, 1.01, "invalid"):
+        profile.values["thumbnails.score.max_face_share"] = upper
+        assert any("max_face_share" in error for error in validate(profile))

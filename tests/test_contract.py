@@ -294,8 +294,10 @@ def test_stage_fingerprints_leave_out_the_cli():
     # 38 with the features summary every run writes; the generation layer (rushes#259) keys its own assets, so a
     # stage that may generate (ingest's B-roll, audio's bed) never carries it; 39 with the mediapipe availability gate
     # (engines.face really calls mediapipe_runtime before importing the optional extra); 40 with engines.asr_model, the
-    # leaf that names the ASR model so hardware.stage_plan and the run agree (engines.asr itself reaches transcribe: kept out)
-    assert len(fingerprint_modules("rushes.stages.ingest")) <= 40
+    # leaf that names the ASR model so hardware.stage_plan and the run agree (engines.asr itself reaches transcribe: kept out);
+    # 41 with job_report, the leaf that writes the AI attempts into every run's report (the routing, rushes.roles, stays out)
+    assert len(fingerprint_modules("rushes.stages.ingest")) <= 41
+    assert not {"rushes.roles", "rushes.draft_review"} & set(fingerprint_modules("rushes.stages.ingest"))
     for stage in ("ingest", "audio"):
         assert not [m for m in fingerprint_modules(f"rushes.stages.{stage}") if m.startswith("rushes.generate")], stage
 

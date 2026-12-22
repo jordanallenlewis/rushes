@@ -405,7 +405,7 @@ def _worker_row(remote: str) -> dict[str, Any] | None:
 
     st = doctor_probe()  # whatever the choice is, so a worker that is switched off can be switched on again
     if st.state == "none":
-        if remote != "on":
+        if remote != "on" or _paired():  # paired workers have their own rows (GET /api/workers)
             return None
         why = "You chose a worker, but RUSHES_REMOTE_URL is not set where Rushes was started."
         return {"address": "", "name": "", "memory_gb": None, "state": "missing", "why": why, "chosen": True}
@@ -501,25 +501,43 @@ def missing(get: Callable[..., Any], *, ask_worker: bool = True) -> tuple[list[s
     return gone, left
 
 
-def _worker_gone(ask: bool) -> str | None:
+def _paired() -> bool:
     from .engines import remote  # noqa: PLC0415
 
+    return bool(remote.paired_configs())
+
+
+def _worker_gone(ask: bool) -> str | None:
+    """Why no chosen worker is there (``hardware.remote = "on"``), or None: the one ``RUSHES_REMOTE_URL`` names and
+    every paired one count, and one that answers (or is busy) is enough."""
+    from .engines import remote  # noqa: PLC0415
+
+    paired = remote.paired_configs()
     try:
         cfg = remote.config_from_env()
     except (OSError, ValueError) as e:
-        return f"the worker you chose cannot be used ({remote.printable(remote.redact_url(str(e)))})"
-    if cfg is None:
+        if not paired:
+            return f"the worker you chose cannot be used ({remote.printable(remote.redact_url(str(e)))})"
+        cfg = None
+    cfgs = ([cfg] if cfg is not None else []) + [c for c in paired if cfg is None or c.url != cfg.url]
+    if not cfgs:
         return "the worker you chose has no address here (RUSHES_REMOTE_URL is not set)"
     if not ask:
         return None
-    try:
-        remote.shared_client(cfg).health()
-    except remote.WorkerBusy:
-        return None
-    except remote.EngineError as e:
-        reason = remote.printable(remote.redact_url(e.message))
-        return f"the worker you chose, {remote.display_url(cfg.url)}, does not answer ({reason})"
-    return None
+    whys = []
+    for c in cfgs:
+        try:
+            remote.shared_client(c).health()
+        except remote.WorkerBusy:
+            return None
+        except remote.EngineError as e:
+            reason = remote.printable(remote.redact_url(e.message))
+            whys.append(f"{remote.display_url(c.url)}, does not answer ({reason})")
+        else:
+            return None
+    if len(whys) == 1:
+        return f"the worker you chose, {whys[0]}"
+    return "no worker you chose answers: " + "; ".join(whys)
 
 
 # ------------------------------------------------------------------------------------------------- the short test

@@ -75,7 +75,8 @@ the AI and stay in control: every decision is yours to change, or you let it run
    re-renders. Or hand it the whole run and come back to a checked master.
 2. **Local-first and vendor-neutral.** It runs on your CPU or your own GPU (NVIDIA, AMD, Intel, Apple), with open
    models picked per stage. For optional text suggestions, choose a local server, an API or your signed-in
-   Claude Code or Codex program. Nothing leaves your machine unless you point it somewhere, and nothing is locked to one vendor.
+   Claude Code or Codex program. [Choose services by job](docs/models.md#choosing-services-by-job) or keep everything
+   local. Draft review can flag caption, picture, cut and sound issues. Sharing frames needs separate permission.
 3. **Real output, checked.** Cuts, captions, B-roll, motion graphics, sound, end screen, Shorts and thumbnails, with
    quality gates (loudness, true peak, A/V sync, leftover pauses, caption reading speed, secrets on screen) before
    anything is called done.
@@ -137,7 +138,8 @@ If Rushes saved you an edit, a star helps others find it.
 | [earshot](https://github.com/Leonxlnx/earshot) | Sound effects made from plain words, on the CPU, timed to cuts and cards ([guide](docs/generate.md)) | pulled from upstream at a pinned release: `pip install "earshot @ git+https://github.com/Leonxlnx/earshot@v1.0.0"` |
 | [WanGP](https://github.com/deepbeepmeep/WanGP) | Generated B-roll clips, music beds, stills and voice lines from open models on your own GPU ([guide](docs/how-to/wangp.md)) | pulled from upstream: you install and run WanGP yourself, then point a profile at it |
 
-Heavy stages can also run on another machine's GPU over your LAN ([remote workers](docs/remote-workers.md)).
+Heavy stages can also run on the GPUs of other computers on your LAN, several at once, paired with a code over an
+encrypted connection ([two computers](docs/how-to/two-computers.md), [remote workers](docs/remote-workers.md)).
 
 <details>
 <summary><b>Every stage and the tool behind it</b></summary>

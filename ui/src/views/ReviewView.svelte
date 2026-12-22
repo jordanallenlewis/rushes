@@ -1,16 +1,16 @@
 <script lang="ts">
-  import { applies } from '../lib/changes';
+  import { applies, draftCorrection } from '../lib/changes';
   import { onMount, tick, untrack } from 'svelte';
   import { openRequest } from '../lib/openRequest.svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
   import { shell } from '../lib/shell.svelte';
-  import { currentIndex, decisions, vote, type Decision } from '../lib/reviewModel';
+  import { addNote, currentIndex, decisions, vote, type Decision } from '../lib/reviewModel';
   import { filterDecisions, isUnsure, joinAgent, nextOpen, rowState, worthIds, type FilterId } from '../lib/reviewFilters';
   import { flags } from '../lib/timelineFlags';
   import { fmtTime } from '../lib/runModel';
-  import type { Box, ChangeFields, CompareStage, NoteMark, NoteShape, ReviewPack, RunRequest, SignoffStatus } from '../lib/types';
+  import type { DraftFinding, Box, ChangeFields, CompareStage, NoteMark, NoteShape, ReviewPack, RunRequest, SignoffStatus } from '../lib/types';
   import Timeline, { type Marker } from '../components/Timeline.svelte';
   import DecisionList from '../components/DecisionList.svelte';
   import DecisionItem from '../components/DecisionItem.svelte';
@@ -36,6 +36,20 @@
 
   let { s }: { s: Session } = $props();
 
+  let dismissed = $state<DraftFinding[]>([]);
+  function respond(f: DraftFinding, accept: boolean) {
+    if (accept) {
+      const change = draftCorrection(f);
+      if (change && s.changes.some(c => c.id === change.id)) {
+        app.toast('info', 'This caption already has a pending change.');
+        return;
+      }
+      s.edit((fb, changes) => change
+        ? { fb, changes: [...changes, change] }
+        : { fb: addNote(fb, f.time, f.reason), changes });
+    }
+    dismissed = [...dismissed, f];
+  }
   let pack = $state<ReviewPack | null>(null);
   let packError = $state<string | null>(null);
   let signoff = $state<SignoffStatus | null>(null);
@@ -128,6 +142,7 @@
     void activeId;
     void draftN;
     let current = true;
+    dismissed = [];
     pack = null;
     packError = null;
     app.client.reviewPack(s.take, s.profile).then(
@@ -698,6 +713,18 @@
     </div>
   {:else}
     {#if learnAsk && s.profile}<StyleOffer profile={s.profile} client={app.client} ask={learnAsk} />{/if}
+    {#if pack?.findings?.length && source === 'draft'}
+      <details class="findings">
+        <summary>Draft suggestions ({pack.findings.length - dismissed.length})</summary>
+        {#each pack.findings.filter(f => !dismissed.includes(f)) as f}
+          <p><button class="btn sm" onclick={() => seek(f.time)}>{fmtTime(f.time,true)}</button>
+            {f.reason} {f.decision?.text ?? ''}
+            <button class="btn sm" onclick={() => respond(f,true)}>{f.decision ? 'Propose correction' : 'Add note'}</button>
+            <button class="btn sm ghost" onclick={() => respond(f,false)}>Dismiss</button>
+          </p>
+        {/each}
+      </details>
+    {/if}
     <div class="top">
       <DecisionList {list} current={cur} fb={s.fb} bind:filter agent={joined} {worth} onseek={pick} {onvote} />
 
@@ -849,6 +876,7 @@
 </div>
 
 <style>
+  .findings { max-height: 25vh; overflow:auto; padding:var(--s-4); }
   .review { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .sp { flex: 1; }
   .soon { padding: 0 var(--s-3); color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }

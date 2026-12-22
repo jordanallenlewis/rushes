@@ -196,7 +196,7 @@ def engine_fingerprint(m: Manifest, backend: str) -> str:
 # every width as the same result (review 12-10). Precision, model and stride stay in the key.
 PERFORMANCE_MATERIAL = frozenset({"inference_batch", "inference_batch_limit", "frame_budget"})
 DIAGNOSTIC_KEYS = frozenset(
-    {"worker_inference_batches", "worker_gpu_busy", "ran"}
+    {"worker_inference_batches", "worker_gpu_busy", "worker_pieces", "ran"}
 )  # `run_diagnostics` keys of a stage's engine record
 
 

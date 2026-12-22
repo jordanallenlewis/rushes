@@ -1092,7 +1092,8 @@ def matte(ctx: Ctx) -> None:
         if cancel_remote is not None:
             cancel_hooks = ctx._shared.setdefault("cancel_hooks", set())
             cancel_hooks.add(cancel_remote)
-        executor = ThreadPoolExecutor(1 + PIPELINE_AHEAD, thread_name_prefix="rushes-matte-piece") if client else None
+        ahead = PIPELINE_AHEAD * max(1, getattr(active.engine, "lanes", 1))  # several workers: pieces for each
+        executor = ThreadPoolExecutor(1 + ahead, thread_name_prefix="rushes-matte-piece") if client else None
         futures: dict[int, Future] = {}
         weights: dict[int, int] = {}
         active_ranges: set[tuple[int, int]] = set()
@@ -1144,7 +1145,7 @@ def matte(ctx: Ctx) -> None:
             if executor is None:
                 return
             budget = matte_budget()
-            while submit_at < len(runnable) and len(futures) < 1 + PIPELINE_AHEAD and not failed.is_set():
+            while submit_at < len(runnable) and len(futures) < 1 + ahead and not failed.is_set():
                 item = runnable[submit_at]
                 ordinal, p = item[0], item[3]
                 span = (item[5], item[6])
