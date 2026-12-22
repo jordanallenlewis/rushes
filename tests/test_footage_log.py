@@ -182,3 +182,30 @@ def test_a_second_log_reuses_unchanged_clips(tmp_path, monkeypatch):
     os.utime(folder / "a.srt", ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))  # an edited transcript is read again
     FL.build(folder, prof)
     assert seen == ["a.mp4"]
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_long_clip_is_measured_without_holding_its_frames(tmp_path):
+    """The picture pass keeps a handful of frames whatever the clip's length (an hour held at once was about 5 GB)."""
+    import tracemalloc
+
+    from rushes.media import probe
+
+    dst = tmp_path / "long.mp4"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=10:d=120", "-pix_fmt", "yuv420p"]
+    subprocess.run([*cmd, "-c:v", "libx264", "-preset", "ultrafast", str(dst)], check=True)
+    pr = probe(dst)
+    tracemalloc.start()
+    got = FL.picture(dst, pr)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert got["shake"] is not None and "error" not in got
+    assert peak < 20e6, peak  # all 600 frames at once are 138 MB
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_an_unreadable_picture_is_reported_not_raised(tmp_path):
+    bad = tmp_path / "bad.mp4"
+    bad.write_bytes(b"not a video")
+    got = FL.picture(bad, {"streams": [{"codec_type": "video", "width": 320, "height": 180}], "format": {"duration": "1"}})
+    assert got["shake"] is None and got["error"]

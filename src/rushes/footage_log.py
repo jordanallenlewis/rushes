@@ -18,13 +18,14 @@ from __future__ import annotations
 import difflib
 import json
 import re
-import subprocess
 from collections import Counter
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import numpy as np
 
 from .artifacts import read_artifact
+from .ffpipe import Pipe
 from .media import VIDEO_EXT, audio_streams, format_duration, probe, video_stream
 from .util import log, norm_words, run
 
@@ -162,15 +163,23 @@ def mishearings(entries: list[dict]) -> None:
 # --- picture ---------------------------------------------------------------------------------------------------------
 
 
-def _frames(clip: Path, size: tuple[int, int]) -> np.ndarray:
+def _frames(clip: Path, size: tuple[int, int]) -> Iterator[np.ndarray]:
     """Grey frames of ``clip``, ``MOTION_FPS`` a second, ``TILT_WIDTH`` wide (its shown ``size``'s aspect, even
-    height), as ``(frames, h, w)`` float32: one decode serves both shake and tilt."""
+    height), as ``(h, w)`` float32, one at a time: an hour of footage never sits in memory."""
     w, h = TILT_WIDTH, max(2, 2 * round(TILT_WIDTH * size[1] / max(1, size[0]) / 2))
     vf = f"fps={MOTION_FPS:g},scale={w}:{h},format=gray"
     cmd = ["ffmpeg", "-v", "error", "-i", str(clip), "-map", "0:v:0", "-an", "-vf", vf, "-f", "rawvideo", "-"]
-    raw = subprocess.run(cmd, capture_output=True, check=True).stdout
-    k = len(raw) // (w * h)
-    return np.frombuffer(raw[: k * w * h], np.uint8).reshape(k, h, w).astype(np.float32)
+    dec = Pipe(cmd, stdout=True)
+    assert dec.stdout is not None
+    try:
+        while len(buf := dec.stdout.read(w * h)) == w * h:
+            yield np.frombuffer(buf, np.uint8).reshape(h, w).astype(np.float32)
+    except BaseException:
+        dec.abort()
+        raise
+    code, err = dec.finish()
+    if code:
+        raise OSError(f"the picture could not be read: {err[-200:]}")
 
 
 def _shift(a: np.ndarray, b: np.ndarray, win: np.ndarray) -> tuple[float, float]:
@@ -183,20 +192,17 @@ def _shift(a: np.ndarray, b: np.ndarray, win: np.ndarray) -> tuple[float, float]
     return float(x - w if x > w // 2 else x), float(y - h if y > h // 2 else y)
 
 
-def shake(frames: np.ndarray) -> float:
-    """Frame-to-frame jitter in % of the frame width: the rms of each step's motion minus the median of the steps
-    around it, so a steady pan or a still camera reads 0 and a handheld wobble does not."""
-    if len(frames) < 4:
+def shake(steps: np.ndarray, width: int) -> float:
+    """Frame-to-frame jitter in % of the frame ``width``: the rms of each step's motion (``(n, 2)`` pixels) minus the
+    median of the steps around it, so a steady pan or a still camera reads 0 and a handheld wobble does not."""
+    if len(steps) < 3:
         return 0.0
-    h, w = frames.shape[1:]
-    win = np.outer(np.hanning(h), np.hanning(w)).astype(np.float32)
-    steps = np.array([_shift(a, b, win) for a, b in zip(frames, frames[1:])])
     pad = np.pad(steps, ((2, 2), (0, 0)), mode="edge")
     smooth = np.median(np.stack([pad[k : k + len(steps)] for k in range(5)]), axis=0)
-    return round(float(np.sqrt(np.mean(np.sum((steps - smooth) ** 2, axis=1)))) / w * 100.0, 2)
+    return round(float(np.sqrt(np.mean(np.sum((steps - smooth) ** 2, axis=1)))) / width * 100.0, 2)
 
 
-def tilt(frames: np.ndarray) -> float | None:
+def tilt(frames: Sequence[np.ndarray]) -> float | None:
     """Degrees off level of the frames' dominant straight edges (the horizon, door frames, shelves), or None when no
     edge near level or plumb stands out. The edge direction is the structure tensor's (gradient products averaged
     over 9 x 9 pixels, so a stepped, rasterised edge reads at its true angle), folded onto [-45, 45) degrees and
@@ -228,15 +234,26 @@ def picture(clip: Path, pr: dict) -> dict:
     """``{shake, tilt, flags}`` of a clip's picture (``pr``: its ffprobe result)."""
     from .stages.ingest import _shown_size  # noqa: PLC0415
 
+    count = max(1, round(format_duration(pr, clip) * MOTION_FPS))
+    wanted = set(np.linspace(0, count - 1, min(TILT_FRAMES, count)).round().astype(int).tolist())
+    steps: list[tuple[float, float]] = []
+    spread: list[np.ndarray] = []  # the few frames tilt reads
+    before = win = None
     try:
-        frames = _frames(clip, _shown_size(video_stream(pr) or {}))
-    except (subprocess.CalledProcessError, OSError, ValueError) as e:
+        for k, f in enumerate(_frames(clip, _shown_size(video_stream(pr) or {}))):
+            if k in wanted:
+                spread.append(f)
+            small = f[: f.shape[0] // 2 * 2].reshape(f.shape[0] // 2, 2, -1, 2).mean((1, 3))
+            if before is None:
+                win = np.outer(np.hanning(small.shape[0]), np.hanning(small.shape[1])).astype(np.float32)
+            else:
+                steps.append(_shift(before, small, win))
+            before = small
+    except (OSError, ValueError) as e:
         return {"shake": None, "tilt": None, "flags": [], "error": str(e)[:200]}
-    if not len(frames):
+    if before is None:
         return {"shake": None, "tilt": None, "flags": []}
-    small = frames[:, : frames.shape[1] // 2 * 2, :].reshape(len(frames), frames.shape[1] // 2, 2, -1, 2).mean((2, 4))
-    spread = np.linspace(0, len(frames) - 1, min(TILT_FRAMES, len(frames))).round().astype(int)
-    sh, ti = shake(small), tilt(frames[spread])
+    sh, ti = shake(np.array(steps, np.float64).reshape(-1, 2), before.shape[1]), tilt(spread or [before])
     flags = (["shaky"] if sh >= SHAKE_LIMIT else []) + (["tilted"] if ti is not None and abs(ti) >= TILT_LIMIT else [])
     return {"shake": sh, "tilt": ti, "flags": flags}
 

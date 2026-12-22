@@ -309,6 +309,24 @@ def test_clips_of_different_formats_are_conformed_to_the_first(tmp_path):
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_an_hdr_clip_is_not_joined_to_a_standard_one(tmp_path):
+    """Nothing converts HDR to standard range here, so a mix would be joined with wrong colours without a word."""
+    import subprocess
+
+    from rushes.pipeline import StageFailed
+
+    clip(tmp_path / "line1.mp4", 1, 300)
+    clip(tmp_path / "sdr.mp4", 1, 300)
+    tags = ["-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc"]
+    vui = "h264_metadata=colour_primaries=9:transfer_characteristics=18:matrix_coefficients=9"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(tmp_path / "sdr.mp4"), "-c", "copy", "-bsf:v", vui, *tags]
+    subprocess.run([*cmd, str(tmp_path / "line2.mp4")], check=True)
+    (tmp_path / "sdr.mp4").unlink()
+    with pytest.raises(StageFailed, match="line2.mp4 is HDR and line1.mp4 is not"):
+        ingest_of(tmp_path)
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_clips_with_different_track_counts_are_refused(tmp_path):
     from rushes.pipeline import StageFailed
 

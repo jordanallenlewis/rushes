@@ -407,6 +407,9 @@ def _format_of(pr: dict) -> dict:
     return out
 
 
+HDR_TRANSFERS = ("arib-std-b67", "smpte2084")  # HLG and PQ
+
+
 def _shown_size(v: dict) -> tuple[int, int]:
     """A video stream's size as it is shown: width and height swapped when it is stored a quarter turn round."""
     w, h = int(v.get("width") or 0), int(v.get("height") or 0)
@@ -445,6 +448,15 @@ def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[floa
                 fix="export every clip with the same audio tracks",
                 detail="Record or export all clips with the same audio tracks.",
             )
+    hdr = [(video_stream(pr) or {}).get("color_transfer") in HDR_TRANSFERS for pr in probes]
+    if any(hdr) and not all(hdr):  # nothing here tone-maps, and a clip read on the wrong curve looks washed out or crushed
+        a, b = clips[hdr.index(True)], clips[hdr.index(False)]
+        raise StageFailed(
+            f"ingest.clips: {a.name} is HDR and {b.name} is not, so they cannot be joined in one picture",
+            kind="bad_input",
+            fix="export every clip in standard dynamic range (BT.709), or every clip in HDR",
+            detail="Record or export all clips either in HDR or in standard dynamic range.",
+        )
     graph, legs, lengths = [], [], []
     for i, (c, pr) in enumerate(zip(clips, probes)):
         frames = max(1, round(format_duration(pr, c) * rate))
