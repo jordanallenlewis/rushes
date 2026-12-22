@@ -26,6 +26,7 @@ import json
 import shutil
 from pathlib import Path
 
+from .. import join_style as J
 from .. import layout as LAY
 from .. import overlays, redact
 from ..artifacts import read_artifact, schema_id, write_artifact
@@ -322,7 +323,10 @@ def refresh_face_clips(ctx: Ctx, prefer: str) -> None:
 
 @stage(
     "layout",
-    reads=["layout", "render.width", "render.height", "camoverlay.enabled", "stages.skip", "cut.voice_lead_frames"],
+    reads=[
+        *("layout", "render.width", "render.height", "camoverlay.enabled", "stages.skip", "cut.voice_lead_frames"),
+        *J.reads("layout"),
+    ],
     inputs=_inputs,
     outputs=["work/layout.json"],
     tool="ffmpeg",
@@ -377,7 +381,7 @@ def layout(ctx: Ctx) -> None:
         words, sents, pieces, edl.get("chapters") or [], runtime, fps, cfg,
         salience=salience, activity=activity, blocked=blocked, vetoes=vetoes, pins=pins,
         voice_lead=int(ctx.p("cut.voice_lead_frames", 0)),
-        fade_out_f=round(float(ctx.p("layout.transition_s", 0.25) or 0.0) * fps),
+        fade_out_f=round(J.join_s(ctx.p, "layout") * fps),
     )  # fmt: skip
     for k, c in enumerate(res.considered):  # agent mind: one considering + decided pair per appearance
         ctx.events.considering(c["subject"], c["candidates"], c["criteria"], c["scores"])
@@ -406,7 +410,7 @@ def layout(ctx: Ctx) -> None:
     col = output_colour(vs)
     sw, sh = display_size(cam_path)
     crop = LAY.fill_crop(track, sw, sh, W, H, cfg["face_height"])
-    xfade = float(ctx.p("layout.transition_s", 0.25) or 0.0)
+    xfade = J.join_s(ctx.p, "layout")  # transitions.layout, else layout.transition_s (rushes#394)
     morph = morph_by_camoverlay(ctx)
     total = round(runtime * fps)
     out_dir = ctx.w(DIR)

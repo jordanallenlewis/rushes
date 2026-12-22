@@ -41,6 +41,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import join_style as J
 from .. import overlays, redact
 from ..artifacts import read_artifact, write_artifact
 from ..broll_text import covers_text
@@ -451,7 +452,7 @@ def planned_matte_ranges(ctx: Ctx, role: str, placed: list, fps: float) -> list[
             if decision["corner"] != "hidden"
         ]
 
-    margin = math.ceil((float(ctx.p("camoverlay.morph_s", 0.35) or 0.0) + float(ctx.p("layout.transition_s", 0.25) or 0.0)) * fps)
+    margin = math.ceil((float(ctx.p("camoverlay.morph_s", 0.35) or 0.0) + J.join_s(ctx.p, "layout")) * fps)
     by_piece: dict[int, list[tuple[int, int]]] = {}
     for a, z in intervals:
         for k, (p, _, _) in enumerate(placed):
@@ -475,7 +476,7 @@ def planned_matte_ranges(ctx: Ctx, role: str, placed: list, fps: float) -> list[
 @stage(
     "camoverlay",
     version=6,
-    reads=["camoverlay", "skin.enabled", "render.width", "render.height", "picture.fit", *BAND_KEYS],
+    reads=["camoverlay", "skin.enabled", "render.width", "render.height", "picture.fit", *BAND_KEYS, *J.reads("layout")],
     inputs=_inputs,
     outputs=["work/camoverlay.json"],
     tool="ffmpeg",
