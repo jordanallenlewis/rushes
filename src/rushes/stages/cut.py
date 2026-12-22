@@ -901,6 +901,7 @@ def word_trims(
         words,
         str(ctx.p("transcribe.language", "en")),
         extra_fillers=list(ctx.p("cut.filler_words") or []),
+        include_lists=True,
         max_fs_words=int(ctx.p("cut.max_false_start_words", 5)),
         max_restart_words=int(ctx.p("cut.max_restart_words", 8)),
         sent_of=sent_of,
