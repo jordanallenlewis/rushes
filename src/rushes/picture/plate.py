@@ -15,6 +15,7 @@ Arrays: float32 frames (H, W, C) in any one unit, alphas float (H, W) in [0, 1].
 Invariants:
 - Exclude subject colour from the clean plate even where the subject never moves. Test: tests/test_bokeh.py::test_no_subject_colour_in_plate
 - One clean plate only serves a shot whose background keeps its light; a step in the background level (an exposure jump, damaged or black frames) means per-frame fill. Test: tests/test_bokeh.py::test_lighting_steps_are_found_from_the_background_levels
+- One clean plate only serves a shot whose sampled frames show its background wherever they show background; a plate that holds part of the subject (a matte that missed it while it stood still) means per-frame fill. Test: tests/test_bokeh.py::test_the_background_layer_never_shows_the_subject_where_he_is_not
 - Recover visible background in a soft matte gap without changing the opaque subject. Test: tests/test_bokeh.py::test_unseen_plate_fill_does_not_make_a_seam_across_a_bright_background_gap
 """
 
@@ -36,6 +37,7 @@ __all__ = [
     "grow_for",
     "lighting_steady",
     "hole_mask",
+    "plate_agrees",
     "push_pull",
     "recover_unseen_background",
     "resize",
@@ -44,6 +46,9 @@ __all__ = [
 HOLE_ALPHA = 0.02  # alpha above this is subject (its colour would show in the plate)
 BAND_ROWS = 32  # rows per thread job of the plate's median
 LIGHT_SPREAD = 0.08  # background levels of one shot may differ by at most this share of their median
+GHOST_DIFF = 0.08  # a visible background pixel this far (share of full level) from the plate is not the plate's
+GHOST_SHARE = 0.001  # more such pixels than this share of the frame: the plate holds something the frame does not
+GHOST_SIZE = 0.02  # ... in patches at least this share of the frame width across (a chair arm that shifts is thinner)
 GROW_SHARE = 0.004  # the hole grows by this share of the frame width (4 px at 960 wide), at least 2 px
 
 
@@ -180,6 +185,36 @@ def lighting_steady(
         return True
     med = max(float(np.median(levels)), 1e-3)
     return (max(levels) - min(levels)) <= spread * med
+
+
+def plate_agrees(
+    frames: Iterable[np.ndarray],
+    alphas: Iterable[np.ndarray],
+    plate: np.ndarray,
+    grow_px: int | None = None,
+    *,
+    white: float = 1.0,
+) -> bool:
+    """Whether every sampled frame's visible background (outside the subject's hole) is the plate's, so the plate holds
+    nothing of the subject.
+
+    The plate is a median: where the matte missed part of a subject that stood still on most samples, that part is in
+    the plate, and once the subject moves away it shows there as a duplicate of it. The frame then shows background
+    where the plate shows the subject. A sample disagrees when more than `GHOST_SHARE` of the frame differs from
+    the plate by more than `GHOST_DIFF` of ``white`` (the unit's full level) in some channel, counting only patches at
+    least `GHOST_SIZE` of the frame width across: a seated speaker nudges the chair all the time, and those slivers
+    are no duplicate of them."""
+    plate = np.asarray(plate, np.float32)
+    side = max(3, round(GHOST_SIZE * plate.shape[1])) | 1
+    patch = np.ones((side, side), bool)
+    for f, a in zip(frames, alphas, strict=True):
+        f = np.asarray(f, np.float32)
+        out = ~hole_mask(np.asarray(a, np.float32), grow_for(f.shape[1]) if grow_px is None else int(grow_px))
+        diff = np.abs(f - plate)
+        far = (diff.max(-1) if diff.ndim == 3 else diff) > GHOST_DIFF * white
+        if ndi.binary_opening(far & out, patch).mean() > GHOST_SHARE:
+            return False
+    return True
 
 
 def recover_unseen_background(
