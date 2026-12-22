@@ -21,7 +21,10 @@ every webcam blur) and leaves the old background in the hair as a rim. Bokeh avo
    every plate sample, pixels below alpha 0.5 whose colour matches definite visible background nearby restore the
    current background into only that unseen region before blur. The transition is filtered, so the guessed fill
    cannot make a straight seam and subject colour cannot make a halo. A piece whose camera moves (analyze activity)
-   fills each frame's hole from that frame.
+   fills each frame's hole from that frame, and so does a piece whose plate any sample contradicts: its background
+   light steps (an exposure jump, black or damaged frames), or more than 0.1 % of a sample's visible background is
+   more than 8 % of full level away from the plate. A plate like that holds part of the subject (a matte that missed
+   them while they stood still), which would show as a duplicate of them once they move.
 3. **Depth** (`depth.engine`): `flat` (default) blurs the whole background at one strength. `vda-small` (Video Depth
    Anything Small) gives relative depth: the blur grows with distance behind the subject's plane, and objects nearer
    than the subject by more than `bokeh.keep_sharp` of the depth span (a microphone) stay sharp.
