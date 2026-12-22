@@ -350,6 +350,33 @@ def test_property_dag_runner_sequences_well_formed(plan, monkeypatch):
             assert started == set(names)  # no dependencies: a failure cancels nothing else
 
 
+def test_a_stage_the_profile_switches_off_reports_skip_with_the_profile_key(tmp_path, monkeypatch):
+    """``<stage>.enabled = false``: the stage still runs as before (it writes its empty record), but its ``done`` says
+    ``cache: skip`` with the profile key as the note, on the first run and on the cached re-run (#77); a stage without
+    the key, or with it on, still reports miss, then hit."""
+    from rushes import pipeline
+    from rushes.pipeline import Stage
+    from rushes.profiles import Profile
+
+    calls: list[str] = []
+    stages = {n: Stage(n, lambda ctx, n=n: calls.append(n), [], [], [], f"fake {n}") for n in ("matte", "bokeh", "cut")}
+    monkeypatch.setattr(pipeline, "load_stages", lambda: stages)
+    take = tmp_path / "take"
+    take.mkdir()
+    values = {"matte.enabled": False, "bokeh.enabled": True, "hardware.accel": "cpu", "hardware.schedule": "serial"}
+    prof = Profile(name="t", path=tmp_path / "t.toml", values=values)
+    for want in ("miss", "hit"):
+        ctx = pipeline.Ctx(take=take, outdir=tmp_path / "out", profile=prof)
+        assert pipeline.run(ctx, only=list(stages)) is True
+        evs = _read_events(ctx.outdir)
+        assert check_sequence(evs) == []
+        for e in evs:
+            validate(e)
+        done = {e["stage"]: (e["cache"], e.get("note")) for e in evs if e["type"] == "done"}
+        assert done == {"matte": ("skip", "profile: matte.enabled = false"), "bokeh": (want, None), "cut": (want, None)}
+    assert calls == ["matte", "bokeh", "cut"]  # the off stage ran once, like the others: only its event changed
+
+
 # ------------------------------------------------------------------------------------------------ contract and CLI
 
 from rushes.cli import main  # noqa: E402
@@ -397,6 +424,13 @@ def test_sample_run_events_every_stage_in_order(sample_run):
     assert sorted(e["stage"] for e in evs if e["type"] == "done") == sorted(STAGE_NAMES)
     assert all(e.get("lane") for e in evs if e["type"] in ("start", "done"))
     assert all(e["cache"] in ("miss", "skip") for e in evs if e["type"] == "done")  # a fresh run folder
+    for e in evs:
+        validate(e)
+    # the stages talking-head leaves off report skip with their profile key (#77); every other stage ran (broll too: it
+    # is on in base and places nothing without inserts)
+    off = {e["stage"]: e["note"] for e in evs if e["type"] == "done" and e["cache"] == "skip"}
+    stages_off = ("matte", "skin", "bokeh", "layout", "graphics", "cards", "camoverlay")
+    assert off == {s: f"profile: {s}.enabled = false" for s in stages_off}
     assert any(e["type"] == "gate" and e["stage"] == "qa" for e in evs)
     prog = [e for e in evs if e["type"] == "progress" and e["stage"] == "render"]
     assert prog and prog[-1]["fraction"] == 1.0

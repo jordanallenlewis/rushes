@@ -29,6 +29,7 @@ from rushes.engines.ports import FnEngine, Manifest
 from rushes.media import audio_streams, count_frames, probe, video_stream
 
 from .conftest import has_ffmpeg
+from .smoke_screen import EDGE_SPREAD_PX, screen_page, write_pages
 
 pytestmark = [pytest.mark.e2e, pytest.mark.smoke, pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")]
 
@@ -83,11 +84,17 @@ def _words() -> list[dict]:
 def _make_take(root: Path) -> tuple[Path, Path]:
     take = root / "take"
     take.mkdir()
+    # The screen: a terminal listing in real text (smoke_screen.py), a new page every 5 s, with a blinking cursor.
+    pages, _glyph, (cx, cy) = write_pages(root / "pages", SIZE, round(SECONDS / 5))
     _ff(
-        "-f",
-        "lavfi",
+        "-framerate",
+        "1/5",
         "-i",
-        f"testsrc2=size={SIZE[0]}x{SIZE[1]}:rate={FPS:g}:duration={SECONDS:g}",
+        pages,
+        "-vf",
+        f"fps={FPS:g},drawbox=x={cx}:y={cy}:w=4:h=7:color=0xd7dce4:t=fill:enable='lt(mod(t\\,1)\\,0.5)'",
+        "-t",
+        f"{SECONDS:g}",
         "-an",
         "-c:v",
         "libx264",
@@ -438,6 +445,16 @@ def test_smoke_screen_camera_whole_pipeline(tmp_path: Path, monkeypatch: pytest.
     qa = read_artifact(out / "out" / "qa.json", "qa")
     assert qa["gates"]["overlay_geometry_stable"] and qa["gates"]["camoverlay_fragments"]
     assert "overlay_alpha_stable" not in qa["gates"]
+    # The screen is a terminal listing in real text (#730): screen_readable measures those glyphs on the master, so the
+    # share it reports is theirs (plus the edge spread; measured 8.5 px for 6 px glyphs), and a change that leaves the
+    # screen's text at half its size (about 5 px measured) fails here even where the 1.2 % gate would still pass.
+    glyph = screen_page(SIZE)[1]
+    screen = qa["info"]["screen"]
+    measured = screen["text_height_share"] * SIZE[1]
+    assert qa["gates"]["screen_readable"] and qa["gates"]["no_os_chrome"]
+    assert screen["minimum_text_height_share"] == 0.012 and screen["content_rect"] == [0, 0, *SIZE]
+    low = glyph - 1.5 if "ocr" in screen["methods"] else glyph + EDGE_SPREAD_PX - 1.5  # OCR boxes carry no edge spread
+    assert low <= measured <= glyph + EDGE_SPREAD_PX + 1.5, (measured, glyph, screen)
 
     captions = read_artifact(out / "work" / "captions.json", "captions")
     caption_overlays = read_artifact(out / "work" / "overlays" / "captions.json", "overlays")["overlays"]
