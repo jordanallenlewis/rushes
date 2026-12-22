@@ -38,6 +38,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/hardware/release", "setup"),
     ("GET", "/api/workers", None),
     ("POST", "/api/workers", None),
+    ("POST", "/api/workers/search", None),
     ("POST", "/api/workers/{worker}/test", None),
     ("POST", "/api/workers/{worker}/device", None),
     ("POST", "/api/workers/{worker}/remove", None),
@@ -151,9 +152,10 @@ PREVIEW_TAKE = "@preview"  # outside the namespace of real takes
 
 
 def example_source() -> Path:
-    """The bundled CC0 sample take: rushes.examples.EXAMPLES_DIR / "sample-take" (a source checkout; not in a wheel).
-    Computed here, not imported, so the contract pulls in no more modules (stage fingerprints stay small)."""
-    return Path(__file__).resolve().parents[3] / "examples" / SAMPLE_TAKE
+    """The bundled CC0 sample, in an installed wheel or a source checkout."""
+    here = Path(__file__).resolve()
+    bundled = here.parents[1] / "data" / SAMPLE_TAKE
+    return bundled if bundled.is_dir() else here.parents[3] / "examples" / SAMPLE_TAKE
 
 
 def _example_bundled() -> bool:

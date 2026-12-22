@@ -8,7 +8,8 @@ Every run writes to `<take>/_rushes/<profile>/`:
 - `out/` holds deliverables (master, captions, metadata, thumbnails, shorts, QA report).
 - `state.json` records the status, cache key and timing of each stage.
 
-Nothing is derived from a master that failed QA. If `qa` fails, `package`, `thumbnails` and `shorts` do not run.
+`package`, `thumbnails` and `shorts` run beside the master and never read it, so a run whose `qa` fails can still
+leave their files in `out/`. `rushes publish` refuses such a run.
 
 ## Index
 
@@ -52,7 +53,7 @@ Stages run in this order, most fundamental first.
 2. **words**: transcribe, retakes, plan, cut. These decide what is said and what is kept.
 3. **safety**: scan. It runs on what is kept, before any picture work.
 4. **picture**: picture, broll, cards, layout, audio, matte, skin, bokeh, moves, camoverlay, graphics, chapterstrip, captions, sfx, render. These build the master.
-5. **gate**: qa. A failed gate stops the run.
+5. **gate**: qa. A failed gate fails the run.
 6. **derived**: package, thumbnails, shorts. `publish` is a separate command and never runs by itself.
 
 ## Common ways to drive a stage

@@ -28,7 +28,7 @@ strength = 0.21
 protect_beard = true
 
 [bokeh]
-enabled = true             # only full-frame presenter beats; never the camera overlay
+enabled = false            # blur behind full-frame presenter beats: needs the subject matte, so turn on both
 strength = 0.45
 
 [layout]

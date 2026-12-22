@@ -14,7 +14,7 @@ from .contract import RushesError
 from .serve import ai
 
 Ask = Callable[[str], str]
-WORKER_HINT = "A GPU in another computer: start a worker there and set RUSHES_REMOTE_URL here (docs/remote-workers.md)."
+WORKER_HINT = "To use another computer, turn on sharing there with rushes worker share."
 
 
 class Skip(Exception):
@@ -57,6 +57,36 @@ def hardware_lines(r: dict[str, Any]) -> list[str]:
     return out
 
 
+def _find_worker(ask: Ask) -> bool | None:
+    from . import discovery, workers  # noqa: PLC0415
+
+    result = discovery.search()
+    rows = result["workers"]
+    for i, row in enumerate(rows, 1):
+        print(f"  {i}. {discovery.describe(row)}")
+    if result["note"]:
+        print(f"  {result['note']}")
+    address = ask("Computer number or address (Enter to cancel): ").strip()
+    if address.isdecimal():
+        if len(address) > 3 or not 1 <= int(address) <= len(rows):
+            print("  No such computer.")
+            return None
+        address = rows[int(address) - 1]["address"]
+    if not address or address == "s":
+        return None
+    print(f"  Pairing with {address} lets it process footage. Check its address on the sharing screen.")
+    code = ask("Code shown there (Enter to cancel): ").strip()
+    if not code or code == "s":
+        return None
+    try:
+        workers.pair(address, code)
+    except workers.PairError as e:
+        print(f"  {e}")
+        return None
+    print("  Paired. Runs will stop if no chosen worker answers.")
+    return True
+
+
 def _hardware(ask: Ask) -> None:
     r = devices.report()
     print("\n".join(hardware_lines(r)))
@@ -67,8 +97,12 @@ def _hardware(ask: Ask) -> None:
             print("  Reserved means one Rushes run at a time. Other programs can still use the GPU.")
             text = "Reserve it while a run is active, or for as long as the studio is open? (run/studio)"
             reserve = _answer(ask, text, ("run", "studio"), r["reserve"])
-    if r["worker"] is not None:
-        worker = _yes(ask, "Use the worker?", r["worker"]["chosen"])
+    if r["worker"] is not None or devices._paired():
+        default = r["worker"]["chosen"] if r["worker"] else settings.read().get("hardware.remote") != "off"
+        answer = _answer(ask, "Use workers or find another? (yes/no/find)", ("yes", "no", "find"), "yes" if default else "no")
+        worker = _find_worker(ask) if answer == "find" else answer == "yes"
+    elif _answer(ask, "Find a computer on this network? (find/no)", ("find", "no"), "no") == "find":
+        worker = _find_worker(ask)
     devices.choose(gpu=gpu, worker=worker, reserve=reserve)
 
 
@@ -99,8 +133,13 @@ def _ai(ask: Ask) -> None:
 
 def check_lines(c: dict[str, Any]) -> list[str]:
     out = [f"  {r['what']}: {r['where']}: {r['text']}" for r in c["rows"]]
-    if c["estimate"]:
+    if edit := c.get("edit"):
+        out.append(f"  Edit on {edit['where']}. {edit['text']}")
+        if edit.get("seconds"):
+            out.append(f"  For 10 minutes of similar footage, about {devices.jobtime(edit['seconds'])} through the first cut.")
+    if c["estimate"] and c["estimate"]["speed"] > 0:
         out.append(f"  Measured just now: the final export runs at about {c['estimate']['speed']:g}x real time at 1080p.")
+        out.append(f"  Exporting 10 minutes takes about {devices.jobtime(600 / c['estimate']['speed'])}.")
     return out
 
 

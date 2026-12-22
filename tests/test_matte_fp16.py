@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import weakref
 from types import SimpleNamespace
 
 import numpy as np
@@ -66,7 +67,11 @@ def test_fp16_conversion_keeps_float32_io_and_caches_by_source_and_converter(tmp
     again, again_digest = mb._fp16_model(source)
     model = onnx.load_model(converted)
 
-    assert converted == again == mb._fp16_cache_path(source, hashlib.sha256(source.read_bytes()).hexdigest(), "test.1")
+    assert (
+        converted
+        == again
+        == mb._fp16_cache_path(source, hashlib.sha256(source.read_bytes()).hexdigest(), mb._fp16_recipe_version())
+    )
     assert digest == again_digest == hashlib.sha256(converted.read_bytes()).hexdigest()
     assert converted.with_name(converted.name + ".sha256").read_text().strip() == digest
     assert converted.stat().st_mtime_ns == before
@@ -552,6 +557,131 @@ def test_birefnet_records_fp32_fallback(tmp_path, monkeypatch, failure):
     assert "effective precision on cuda: fp32" in logs
 
 
+def test_dropping_the_fp16_session_frees_it():
+    """ONNX Runtime's input and output objects keep their session alive; the fp32 comparison needs its GPU memory."""
+    import gc
+
+    from rushes.engines import matte_birefnet as mb
+
+    class Session(_ArraySession):
+        def get_inputs(self):
+            return [SimpleNamespace(name="x", shape=[1, 3, 128, 128], session=self)]
+
+        def get_outputs(self):
+            return [SimpleNamespace(name="y", shape=[1, 1, 128, 128], session=self)]
+
+    fp16 = Session(0.0)
+    alive = weakref.ref(fp16)
+    guarded = mb._GuardedFp16Session(fp16, None, lambda: alive() is None, None)
+    del fp16
+    model, size = mb.birefnet_model(guarded)
+    gc.collect()
+    assert size == 128 and model.batch is not None and alive() is not None
+    assert guarded._fp32_fallback() is True  # the fp32 session is created only after the fp16 one is gone
+
+
+def test_health_check_measures_only_frames_that_could_fail(monkeypatch):
+    from rushes.engines import matte_birefnet as mb
+
+    pytest.importorskip("cv2")
+    measured = []
+    original = mb.interior_dips
+    monkeypatch.setattr(mb, "interior_dips", lambda a, p: measured.append(1) or original(a, p))
+    guarded = mb._GuardedFp16Session(None, None, lambda: None, None)
+    guarded._health_comparisons = mb.MAX_HEALTH_COMPARISONS  # report only
+    x = np.zeros((1, 3, 128, 128), np.float32)
+    solid = np.full((1, 1, 128, 128), 8.0, np.float32)
+    assert guarded._health_fallback("x", "y", x, solid, print, None) is solid and not measured
+    dipped = solid.copy()
+    dipped[:, :, 48:56, 24:104] = 0.0
+    assert guarded._health_fallback("x", "y", x, dipped, print, None) is dipped and len(measured) == 1
+
+
+def test_gpu_memory_is_kept_between_the_calls_of_one_job(monkeypatch):
+    from rushes import hardware
+
+    class Session:
+        def run(self, outputs, feeds, options=None):  # noqa: ANN001
+            return options
+
+    monkeypatch.setattr(hardware._ArenaShrinkSession, "_options", lambda self: "shrink")
+    sess = hardware._ArenaShrinkSession(Session())
+    assert sess.run(None, {}) == "shrink"
+    sess.hold_arena(True)
+    assert sess.run(None, {}) is None
+    sess.hold_arena(False)
+    assert sess.run(None, {}) == "shrink"
+
+
+def test_fp16_uses_the_native_operators_first_and_the_export_when_they_do_not_load(tmp_path, monkeypatch):
+    pytest.importorskip("onnxruntime")
+    from rushes.engines import birefnet_graph
+    from rushes.engines import matte_birefnet as mb
+
+    source = tmp_path / "tiny.onnx"
+    onnx = _tiny_onnx(source)
+    monkeypatch.setattr(mb, "_fp16_converters", lambda _o, _f: iter([("fine", lambda m: m)]))
+    seen = []
+    monkeypatch.setattr(birefnet_graph, "native_form", lambda m: seen.append("native") or _broken_converter(m))
+    mb._build_valid_fp16(source, tmp_path / "a.onnx", onnx, None)
+    assert not seen and (tmp_path / "a.onnx").exists()
+    mb._build_valid_fp16(source, tmp_path / "b.onnx", onnx, None, native=True)
+    assert seen == ["native"] and mb._fp16_loads(tmp_path / "b.onnx") == ""
+
+
+def test_the_fp16_recipe_names_native_operators(monkeypatch):
+    from rushes.engines import matte_birefnet as mb
+
+    ort = pytest.importorskip("onnxruntime")
+    monkeypatch.setattr(mb, "_converter_version", lambda: "1.16.0")
+    monkeypatch.setattr(ort, "__version__", "1.24.4")
+    old = mb._precision_material("fp16", "cuda")
+    monkeypatch.setattr(ort, "__version__", "1.32.0")
+    assert mb._precision_material("fp16", "cuda") != old and mb._fp16_recipe_version() == "1.16.0+native"
+    monkeypatch.setattr(mb, "_converter_version", lambda: "")
+    assert mb._fp16_recipe_version() == ""
+
+
+@pytest.mark.parametrize("message", ["BFCArena: Available memory of 1 is smaller than requested bytes of 2", "bad model"])
+def test_a_comparison_that_does_not_fit_the_gpu_keeps_fp16(message):
+    from rushes.engines import matte_birefnet as mb
+
+    class Dipped(_ArraySession):
+        def run(self, outputs, feeds):  # noqa: ANN001
+            self.calls += 1
+            y = np.full((1, 1, 128, 128), 8.0, np.float32)
+            y[:, :, 48:56, 24:104] = 0.0
+            return [y]
+
+    class Full(_ArraySession):
+        def run(self, outputs, feeds):  # noqa: ANN001
+            self.calls += 1
+            raise RuntimeError(message)
+
+    fp16, logs, sessions, alive_at_reload = Dipped(0.0), [], [], []
+
+    def fallback():
+        fp32 = Full(0.0)
+        sessions.append(weakref.ref(fp32))
+        return fp32
+
+    def reload_fp16():
+        alive_at_reload.append(sessions[0]() is not None)
+        return fp16
+
+    guarded = mb._GuardedFp16Session(fp16, None, fallback, None, reload_fp16=reload_fp16)
+    x = np.zeros((1, 3, 128, 128), np.float32)
+    if message == "bad model":  # any other failure is still an error
+        with pytest.raises(RuntimeError, match="bad model"):
+            guarded.run_array("x", "y", x, logs.append)
+        return
+    for _ in range(3):
+        assert guarded.run_array("x", "y", x, logs.append).shape == (1, 1, 128, 128)
+    assert len(sessions) == 1 and fp16.calls == 3 and guarded._fp32 is None
+    assert alive_at_reload == [False]  # its memory is free before fp16 is loaded again
+    assert len(logs) == 1 and "no GPU memory to compare" in logs[0]
+
+
 class _FrameSession(_ArraySession):
     """Logits per frame from the frame's first input value: 0 = nobody (black), 1 = a person."""
 
@@ -594,6 +724,24 @@ def test_empty_frames_are_compared_with_fp32_only_a_few_times():
         guarded.run_array("x", "y", _frames(0), lambda _s: None)
 
     assert fp32.calls == mb.MAX_HEALTH_COMPARISONS and guarded._fp16 is fp16
+
+
+def test_an_empty_frame_that_cannot_be_checked_on_a_full_gpu_keeps_fp16():
+    from rushes.engines import matte_birefnet as mb
+
+    class Full(_FrameSession):
+        def run(self, outputs, feeds):  # noqa: ANN001
+            self.calls += 1
+            raise RuntimeError("BFCArena: Available memory of 1 is smaller than requested bytes of 2")
+
+    fp16, fp32, logs = _FrameSession(-20.0, 8.0), Full(0.0, 0.0), []
+    guarded = mb._GuardedFp16Session(fp16, None, lambda: fp32, None, reload_fp16=lambda: fp16)
+
+    for _ in range(3):
+        assert np.all(guarded.run_array("x", "y", _frames(0), logs.append) == -20.0)
+
+    assert fp32.calls == 1 and guarded._fp16 is fp16 and guarded._fp32 is None
+    assert len(logs) == 1 and "no GPU memory" in logs[0]
 
 
 def test_non_finite_output_after_an_empty_frame_still_switches():

@@ -26,6 +26,7 @@ Engines: ``matte/birefnet`` (``matte_birefnet``) and ``matte/mediapipe`` (``matt
 
 Invariants:
 - Keep all frame queues within the effective byte budget or refuse the request. Test: tests/test_matte.py::test_matte_plan_fits_its_byte_budget_or_refuses
+- Remote stride reconstruction and refinement reuse the proxy pass. Test: tests/test_matte.py::test_remote_two_decodes_match_reference
 - Low-resolution luma must equal block means of full-frame luma bit for bit. Test: tests/test_matte.py::test_luma_lo_is_the_block_mean_of_the_whole_frame_luma
 """
 
@@ -36,6 +37,8 @@ import contextvars
 import itertools
 import os
 import re
+import shutil
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -446,7 +449,24 @@ def luma_lo(rgb: np.ndarray, lo_shape: tuple[int, int], band: int = 32) -> np.nd
     lh, lw = lo_shape
     fh, fw = H // lh, W // lw
     if not (fh >= 1 and fw >= 1 and (H, W) == (lh * fh, lw * fw)):
-        return _block_mean(_luma_rgb(rgb), lo_shape)
+        if fh < 2 or fw < 2:
+            return _block_mean(_luma_rgb(rgb), lo_shape)
+        # Fractional scale uses corner-aligned bilinear interpolation. Convert only
+        # its four RGB taps, retaining _resize's horizontal then vertical arithmetic.
+        from ..picture.alpha import _axis_weights  # noqa: PLC0415
+
+        r0, r1, rw = _axis_weights(H, lh)
+        c0, c1, cw = _axis_weights(W, lw)
+        pixels = rgb.reshape(-1, 3)
+
+        def horizontal(rows: np.ndarray) -> np.ndarray:
+            start = rows[:, None] * W
+            left = _luma_rgb(np.take(pixels, start + c0, axis=0))
+            right = _luma_rgb(np.take(pixels, start + c1, axis=0))
+            return left + (right - left) * cw
+
+        top = horizontal(r0)
+        return top + (horizontal(r1) - top) * rw[:, None]
     step = max(1, band // fh) * fh
     g = np.empty(lo_shape, np.float32)
     for r in range(0, H, step):
@@ -486,6 +506,7 @@ class Model:
     batch: Callable[[list[object]], list[object]] | None = None  # one model call for an ordered frame batch
     frame_mib: float = 0.0  # device memory one more frame in a batch costs (0: unknown, the batch is not planned)
     vram_limit_mib: int | None = None  # the CUDA provider arena ceiling chosen when the session was created
+    hold: Callable[[bool], None] | None = None  # before a call: True when another follows at once (keep GPU memory)
 
 
 def _model(infer: Infer | Model) -> Model:
@@ -1543,7 +1564,7 @@ def _run_matte_low_many(
             slow_since: float | None = None  # when the current run of too-slow batches began (the model's own time)
             warm = False  # the first call at a width is warm-up (cuDNN algorithm search, an fp16 check): not counted
 
-            def inferred(xs: list[object]) -> Iterator[object]:
+            def inferred(xs: list[object], more: bool) -> Iterator[object]:
                 nonlocal width, slow_since, warm
                 batched = model.batch is not None and len(xs) > 1
                 widths.add(len(xs) if batched else 1)  # the call shapes the model actually ran (tail batches too)
@@ -1553,6 +1574,8 @@ def _run_matte_low_many(
                 with gate:
                     _cancelled(ctx)
                     c0 = _clock()  # inside the gate: waiting for another job's batch is not slowness
+                    if model.hold is not None:  # in the gate too: jobs share the session
+                        model.hold(more)
                     ys = model.batch(xs) if model.batch is not None and len(xs) > 1 else [model.run(x) for x in xs]
                     c1 = _clock()
                 t.add("infer", time.perf_counter() - s)
@@ -1576,12 +1599,12 @@ def _run_matte_low_many(
             xs: list[object] = []
             for next_piece, x in pres:
                 if xs and (next_piece != piece or len(xs) >= width):
-                    yield from inferred(xs)
+                    yield from inferred(xs, True)
                     xs = []
                 piece = next_piece
                 xs.append(x)
             if xs:
-                yield from inferred(xs)
+                yield from inferred(xs, False)
 
         gen = prefetch(omap(pool, lifted, ran(), n_lift), n_out)
 
@@ -1646,8 +1669,24 @@ def run_matte_remote(req: MatteReq, ctx: EngineCtx, send: Send, work_width: int,
     it, `prep`, lossless), ``send`` runs `run_matte_low` on the worker and brings the 16-bit low-resolution alpha back,
     and the client lifts it onto its own full-resolution frames. Same frames, same result as `run_matte` on the
     worker's backend; only the proxy and the low-resolution alpha cross the network."""
-    import time  # noqa: PLC0415
+    with contextlib.ExitStack() as scratch:
+        return _remote_piece(req, ctx, send, work_width, in_size, scratch)
 
+
+RETAIN_BYTES = 8 * 2**30  # at most this much of a piece's small frames is kept on disk: about 70 s of 4K
+
+
+def _retain_limit(scratch: Path) -> int:
+    """Bytes one piece may keep: `RETAIN_BYTES`, and an eighth of the free disk (several pieces run at once)."""
+    try:
+        return min(RETAIN_BYTES, shutil.disk_usage(scratch).free // 8)
+    except OSError:
+        return 0
+
+
+def _remote_piece(
+    req: MatteReq, ctx: EngineCtx, send: Send, work_width: int, in_size: InSize, scratch: contextlib.ExitStack
+) -> MatteRes:
     t0 = time.perf_counter()
     t = Timings()
     W, H, lo, *_ = _geometry(req, ctx, work_width)
@@ -1662,56 +1701,82 @@ def run_matte_remote(req: MatteReq, ctx: EngineCtx, send: Send, work_width: int,
     proxy = ctx.scratch / f"proxy-{req.f0}-{req.f1}.mkv"
     stride = max(1, min(3, int(req.stride)))
 
-    def prepped(rgb: np.ndarray) -> np.ndarray:
-        s = time.perf_counter()
-        x = prep(rgb, size)
-        t.add("resize", time.perf_counter() - s)
-        return x
-
     batch = int(ctx.cache_material.get("inference_batch") or 0)
+    total = req.f1 - req.f0
+    key_indices = _keyframes(total, stride) if stride > 1 else []
+    wanted = set(key_indices)
+    # Fixed-size records. Use only the unused bytes of the frame plan for
+    # retention, spilling longer ranges to anonymous files in piece scratch.
+    spare = plan.budget - plan.frames * W * H * 3
+    luma_bytes = lo[0] * lo[1] * 4
+    proxy_bytes = size[0] * size[1] * 3
 
-    def make_proxy(path: Path, wanted: set[int] | None = None, seen: dict[str, int] | None = None) -> int:
-        """The proxy of the range's ``wanted`` frames (all when None). With ``seen``, it records how many frames the
-        decode gave (``decoded``) and, when the decode stops before the range ends (a piece padded past the rush's
-        end: only ``TAIL_CLONE`` clones follow its last frame), also keys the last decoded frame (``tail``), as the
-        local stride path does."""
-        s = time.perf_counter()
+    def store(nbytes: int):  # noqa: ANN202
+        nonlocal spare
+        if nbytes <= spare:
+            spare -= nbytes
+            return scratch.enter_context(tempfile.SpooledTemporaryFile(max_size=max(1, nbytes), dir=ctx.scratch))
+        return scratch.enter_context(tempfile.TemporaryFile(dir=ctx.scratch))
 
-        def picked(decoded: Iterator[np.ndarray]) -> Iterator[np.ndarray]:
-            held: tuple[int, np.ndarray] | None = None
-            count = 0
-            for i, f in enumerate(decoded):
-                count = i + 1
-                if wanted is None or i in wanted:
-                    held = None
-                    yield f
-                elif seen is not None:
-                    held = (i, f)
-            if seen is not None:
-                seen["decoded"] = count
-                if held is not None and held[0] == count - 1:
-                    seen["tail"] = held[0]
-                    yield held[1]
+    # A ten-minute uncut 4K shot would keep about 70 GB: past the limit the blend and the refinement decode again.
+    keep = stride > 1 and total * luma_bytes + (total - len(wanted)) * proxy_bytes <= _retain_limit(ctx.scratch)
+    lumas = store(total * luma_bytes) if keep else None
+    extras = store((total - len(wanted)) * proxy_bytes) if keep else None
 
+    def prepare(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
+        with t.span("resize"):
+            x = prep(rgb, size)
+        if lumas is None:
+            return x, None
+        with t.span("luma"):
+            return x, luma_lo(rgb, (lo[1], lo[0]))
+
+    def picked(frames: Iterable[tuple]) -> Iterator[np.ndarray]:
+        nonlocal total
+        held = None
+        total = 0
+        for i, (x, g) in enumerate(frames):
+            total = i + 1
+            if lumas is not None:
+                lumas.write(g)
+            if stride > 1 and i not in wanted:
+                if extras is not None:
+                    extras.write(x)
+                held = x
+            else:
+                held = None
+                yield x
+        if held is not None:  # padded past the rush: key the actual last frame
+            yield held
+
+    @contextlib.contextmanager
+    def pass_over(fn: Callable) -> Iterator[Iterator]:
+        """``fn`` of every frame of the range, in order, from a new decode."""
         with _frame_pool(nthreads) as pool:
             decoded = _timed(
                 decode_range(req.rush, req.f0, req.f1, req.fps, decode_threads, tail_clone=req.tail_clone), t, "decode"
             )
-            frames = prefetch(picked(decoded), plan.decode)
-            gen = omap(pool, prepped, frames, plan.ahead)
-            try:
-                count, _ = write_rgb(path, gen, req.fps, encode_threads)
-            finally:
-                gen.close()
-                frames.close()
-        t.add("proxy", time.perf_counter() - s)
-        return count
+            with contextlib.closing(prefetch(decoded, plan.decode)) as frames:
+                with contextlib.closing(omap(pool, fn, frames, plan.ahead)) as out:
+                    yield out
+
+    with t.span("proxy"), pass_over(prepare) as prepared:
+        n, _ = write_rgb(proxy, picked(prepared), req.fps, encode_threads)
+
+    def guides() -> Iterator[np.ndarray]:
+        if lumas is None:
+            task = _luma_task(lo, None, t)
+            with pass_over(lambda rgb: task(rgb)[1]) as again:
+                yield from again
+            return
+        lumas.seek(0)
+        for _ in range(total):
+            yield np.frombuffer(lumas.read(luma_bytes), np.float32).reshape(lo[1], lo[0])
 
     candidate: Path | None = None
     adaptive: MatteLowRes | None = None
     refine_indices: list[int] = []
     if stride == 1:
-        n = make_proxy(proxy)
         if n == 0:
             raise EngineError("bad_input", f"{Path(req.rush).name} has no frames in {req.f0}..{req.f1}")
         t.bytes["upload"] = proxy.stat().st_size
@@ -1724,12 +1789,7 @@ def run_matte_remote(req: MatteReq, ctx: EngineCtx, send: Send, work_width: int,
             raise EngineError("failed", f"remote worker returned {res.frames} low-resolution frames for {n}")
         t.bytes["download"] = Path(res.alpha).stat().st_size
     else:
-        total = req.f1 - req.f0
-        key_indices = _keyframes(total, stride)
-        seen: dict[str, int] = {}
-        n = make_proxy(proxy, set(key_indices), seen)
-        if seen.get("decoded", 0) < total:  # padded past the rush's end: the decode's last frame closes the plan
-            total = seen.get("decoded", 0)
+        if total < req.f1 - req.f0:
             if total == 0:
                 proxy.unlink(missing_ok=True)
                 raise EngineError("bad_input", f"{Path(req.rush).name} has no frames in {req.f0}..{req.f1}")
@@ -1755,41 +1815,28 @@ def run_matte_remote(req: MatteReq, ctx: EngineCtx, send: Send, work_width: int,
         candidate = ctx.scratch / f"alpha-candidate-{req.f0}-{req.f1}.mkv"
 
         def candidates() -> Iterator[np.ndarray]:
-            with _frame_pool(nthreads) as pool:
-                task = _luma_task(lo, None, t)
-                decoded = prefetch(
-                    _timed(
-                        decode_range(req.rush, req.f0, req.f1, req.fps, decode_threads, tail_clone=req.tail_clone),
-                        t,
-                        "decode",
-                    ),
-                    plan.decode,
-                )
-                source = enumerate(omap(pool, task, decoded, plan.ahead))
-                first = next(source, None)
-                if first is None:
-                    return
-                left = (first[0], first[1][1], next(key_alphas))
-                middle: list[tuple[int, np.ndarray]] = []
-                for i, (_y, g, _x) in source:
-                    if i not in wanted:
-                        middle.append((i, g))
-                        continue
-                    right = (i, g, next(key_alphas))
-                    yield left[2]
-                    width = right[0] - left[0]
-                    for j, target_luma in middle:
-                        with t.span("flow"):
-                            alpha, disagreement = _flow_reconstruct(
-                                left[2], right[2], left[1], target_luma, right[1], (j - left[0]) / width, dis
-                            )
-                        if disagreement > 1.0:
-                            refine_indices.append(j)
-                        yield alpha
-                    left, middle = right, []
-                if middle:
-                    raise EngineError("failed", "matte keyframe plan did not include the final frame")
+            source = enumerate(guides())
+            left = (0, next(source)[1], next(key_alphas))
+            middle: list[tuple[int, np.ndarray]] = []
+            for i, g in source:
+                if i not in wanted:
+                    middle.append((i, g))
+                    continue
+                right = (i, g, next(key_alphas))
                 yield left[2]
+                width = right[0] - left[0]
+                for j, target_luma in middle:
+                    with t.span("flow"):
+                        alpha, disagreement = _flow_reconstruct(
+                            left[2], right[2], left[1], target_luma, right[1], (j - left[0]) / width, dis
+                        )
+                    if disagreement > 1.0:
+                        refine_indices.append(j)
+                    yield alpha
+                left, middle = right, []
+            if middle:
+                raise EngineError("failed", "matte keyframe plan did not include the final frame")
+            yield left[2]
 
         try:
             wrote = write_alpha(candidate, candidates(), lo, req.fps, raw=True, threads_=encode_threads)
@@ -1799,8 +1846,20 @@ def run_matte_remote(req: MatteReq, ctx: EngineCtx, send: Send, work_width: int,
             raise EngineError("failed", f"matte reconstruction made {wrote} low-resolution frames for {total}")
         if refine_indices:
             refine_proxy = ctx.scratch / f"proxy-refine-{req.f0}-{req.f1}.mkv"
-            refine_set = set(refine_indices)
-            count = make_proxy(refine_proxy, refine_set)
+
+            def refinements() -> Iterator[np.ndarray]:
+                if extras is None:
+                    chosen, count = set(refine_indices), itertools.count()
+                    with pass_over(lambda rgb: rgb) as again:
+                        yield from (prep(rgb, size) for rgb in again if next(count) in chosen)
+                    return
+                for i in refine_indices:
+                    # Before this non-key are 1 + i // stride regular keys.
+                    extras.seek((i - 1 - i // stride) * proxy_bytes)
+                    yield np.frombuffer(extras.read(proxy_bytes), np.uint8).reshape(size[1], size[0], 3)
+
+            with t.span("proxy"):
+                count, _ = write_rgb(refine_proxy, refinements(), req.fps, encode_threads)
             if count != len(refine_indices):
                 refine_proxy.unlink(missing_ok=True)
                 raise EngineError("failed", f"matte refinement proxy has {count} frames, expected {len(refine_indices)}")
@@ -1822,7 +1881,10 @@ def run_matte_remote(req: MatteReq, ctx: EngineCtx, send: Send, work_width: int,
             _timed(decode_range(req.rush, req.f0, req.f1, req.fps, decode_threads, tail_clone=req.tail_clone), t, "decode"),
             plan.decode,
         )
-        pres = omap(pool, task, decoded, plan.ahead)
+        if lumas is None:
+            pres = omap(pool, task, decoded, plan.ahead)
+        else:
+            pres = ((y, g, None) for y, g in zip(decoded, guides()))
         alphas = read_alpha(Path(res.alpha), raw=True, threads_=alpha_threads)
         replacements = read_alpha(Path(adaptive.alpha), raw=True, threads_=alpha_threads) if adaptive is not None else None
         refine_set = set(refine_indices)

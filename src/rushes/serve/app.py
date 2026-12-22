@@ -1656,6 +1656,13 @@ def build_app(cfg: Config) -> Starlette:
 
         return _ok("serve workers", {"workers": await anyio.to_thread.run_sync(workers.rows), "sharing": sharing_state()})
 
+    @handle("serve workers search")
+    async def workers_search_ep(request: Request) -> Response:
+        from .. import discovery  # noqa: PLC0415
+
+        await _small_body(request)
+        return _ok("serve workers search", await anyio.to_thread.run_sync(discovery.search))
+
     @handle("serve workers pair")
     async def workers_pair_ep(request: Request) -> Response:
         from .. import workers  # noqa: PLC0415
@@ -1869,6 +1876,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/hardware/release", hardware_release_ep, methods=["POST"]),
         Route("/api/workers", workers_ep, methods=["GET"]),
         Route("/api/workers", workers_pair_ep, methods=["POST"]),
+        Route("/api/workers/search", workers_search_ep, methods=["POST"]),
         Route("/api/workers/{worker}/test", workers_test_ep, methods=["POST"]),
         Route("/api/workers/{worker}/device", workers_device_ep, methods=["POST"]),
         Route("/api/workers/{worker}/remove", workers_remove_ep, methods=["POST"]),

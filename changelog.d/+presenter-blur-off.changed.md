@@ -1,0 +1,1 @@
+`talking-head`, `vlog`, `short-vertical` and `screen-tutorial` no longer switch background blur on while the subject cut-out it needs is off: it did nothing, and every standard run reported it as a fallback. To blur the background set both `bokeh.enabled = true` and `matte.enabled = true`; a profile that extends one of these and set only `matte.enabled` now needs both.
