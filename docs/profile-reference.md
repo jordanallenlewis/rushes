@@ -632,6 +632,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `width` | integer | 16.. | Clip width. |
 | `height` | integer | 16.. | Clip height. |
 | `fit` | string | `reframe`, `blur`, `crop`, `pad` | How the landscape master fills the vertical frame: reframe = the master's picture (overlays, blur and retouch kept) cropped 9:16 on the face, overlays and captions re-placed for vertical; blur = the source letterboxed on a blurred fill; crop = a centre crop; pad = bars. |
+| `base` | string | `auto`, `main`, `cam` | reframe: the rush the Short crops. auto = on a take with a separate camera rush that has a face track, the camera (the speaker, with skin's retouch when on), else the main rush; main = always the main rush (on a screen + camera take the screen, the picture-in-picture left out); cam = the camera rush when there is one. |
 | `group_s` | number | 0.. | reframe: sentences are grouped until a group lasts this long; the crop holds still per group (s). |
 | `move_s` | number | 0.05.. | reframe: shortest eased move between groups (s); on an edit cut the crop reframes instantly. |
 | `max_speed` | number |  | reframe: fastest crop move, in source frame widths per second (a longer ease when needed, else a cut). |

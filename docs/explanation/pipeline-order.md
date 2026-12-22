@@ -65,7 +65,9 @@ flowchart TD
     shorts
   end
   graphics --> package
-  qa --> shorts
+  bokeh --> shorts
+  captions --> shorts
+  audio --> shorts
 ```
 
 In words:
@@ -116,8 +118,8 @@ Three points worth knowing:
   pieces, minus redacted spans), apply the same exposure correction as the master, and cut the presenter out with a
   high-resolution still matte. `graphics.json` gives them only the on-screen text, as headline ideas; `broll.json`
   gives them inserts to use as plates.
-- **Shorts are rebuilt, not cut down.** A Short reads the same base picture the master was built from, crops it on the
-  face track, re-places each overlay for the vertical safe zones (leaving out the long-form chapter strip) and burns in
+- **Shorts are rebuilt, not cut down.** A Short reads the same base picture the master was built from (on a screen +
+  camera take, the speaker's camera layer rather than the screen, `shorts.base`), crops it on the face track, re-places each overlay for the vertical safe zones (leaving out the long-form chapter strip) and burns in
   its own vertical captions. Nothing from the master's 16:9 layout is inherited.
 - **One lossy encode for camera pixels.** With the default codecs, the mezzanine, alpha, layout clips and render windows
   are all lossless (FFV1), so the delivery encode is the only lossy generation camera pixels go through.
@@ -135,7 +137,8 @@ without a corrected copy of the take on disk.
 ## How the rule is kept
 
 - `tests/test_stage_graph.py` derives the graph for several profiles and asserts that no stage except `qa` declares the
-  composite as an input, and that `package` and `thumbnails` never wait for the render.
+  composite as an input, and that no stage but `qa` waits for the render (`package`, `thumbnails` and `shorts` run
+  beside it).
 - `test_recorded_access_matches_declarations` runs the sample take under an audit hook that records every file each
   stage opens, and fails when a stage reads something it did not declare. A stage that quietly started reading the
   master would fail it.
@@ -148,9 +151,8 @@ The audit behind this page ([#383](https://github.com/jordanallenlewis/rushes/is
 
 - Shorts wait for the render and `qa`, although they never read the master. The only reason is when the mezzanine is
   deleted ([#384](https://github.com/jordanallenlewis/rushes/issues/384)).
-- A reframed Short always crops the `main` rush, so on screen + camera takes the camera is never its base layer
-  ([#385](https://github.com/jordanallenlewis/rushes/issues/385)).
-- Graphics and card clips can go through up to three ProRes passes before the composite, and overlays are
-  chroma-subsampled before blending ([#386](https://github.com/jordanallenlewis/rushes/issues/386)).
-- `moves` and `scan` start one ffmpeg per sampled frame and can OCR the same frames twice
-  ([#387](https://github.com/jordanallenlewis/rushes/issues/387)).
+- Overlays are chroma-subsampled before blending ([#386](https://github.com/jordanallenlewis/rushes/issues/386)).
+  (The extra ProRes passes on graphics and card clips are gone: the pad, backdrop and trim are lossless.)
+- `moves` and `scan` can OCR the same screen frames twice
+  ([#387](https://github.com/jordanallenlewis/rushes/issues/387)). (Both now decode their sampled frames in one
+  ffmpeg pass per rush instead of one per frame.)

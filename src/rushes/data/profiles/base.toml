@@ -553,6 +553,7 @@ max_s = 60.0
 width = 1080
 height = 1920
 fit = "reframe"         # the master's picture cropped 9:16 on the face; "blur" letterboxes the source
+base = "auto"           # reframe: the speaker's camera rush on a screen + camera take, else the main rush
 group_s = 6.0
 move_s = 0.5
 max_speed = 0.6

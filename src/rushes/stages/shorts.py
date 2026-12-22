@@ -14,7 +14,9 @@ Picture (``shorts.fit``):
   band above the platforms' bottom UI zone and clear of the right-hand buttons. Lossless FFV1 parts, one delivery
   encode. Applying the crop path with ``sendcmd`` on a ``crop`` is this stage's own small renderer: the moves stage's
   renderer (``render.camera``) crops at the frame's own aspect, not 9:16. Shorts ignore work/moves.json (no second
-  move on top of the reframe).
+  move on top of the reframe). The base is the speaker (``shorts.base``, `short_base`): on a screen + camera take the
+  camera rush (skin's retouched camera pieces where there are some, the camera's own grade and redaction boxes, its
+  face track), so the picture-in-picture is the picture rather than dropped; else the main rush.
 - ``blur`` / ``crop`` / ``pad``: the v0.1 single pass from the source (letterbox on a blurred fill, centre crop, bars).
 
 Audio: the finished mix for the window, with 50 ms / 250 ms fades, renormalised to ``shorts.target_lufs`` /
@@ -24,6 +26,7 @@ Every Short carries a review id (``short:<h>``, anchored on the take time it sta
 (``crop:<h>``), so the review pack lists them and feedback can name one.
 
 Invariants:
+- On a screen + camera take a reframed Short crops the speaker's camera, not the screen. Test: tests/test_shorts.py::test_a_screen_and_camera_short_reframes_the_speaker_not_the_screen
 - Reframing a Short must ignore the master punch-in. Test: tests/test_shorts.py::test_punched_in_master_short_keeps_the_face_and_never_moves_twice
 - Shifting the same sentences in output time must preserve the Short ID. Test: tests/test_shorts.py::test_short_id_anchors_on_take_time_not_output_time
 - Preserve channel count and respect the true peak ceiling when mastering a Short. Test: tests/test_shorts.py::test_short_audio_hits_target_loudness_and_true_peak
@@ -70,6 +73,19 @@ PIP_DROPPED = (
     "picture.layout = pip: the camera picture-in-picture is not carried into a reframed Short "
     "(use the camoverlay stage, whose camera card is re-placed for vertical)"
 )
+
+
+def short_base(ctx: Ctx, ing: dict, analysis: dict | None) -> str:
+    """The rush a reframed Short crops (``shorts.base``): on auto, ``cam`` (the speaker) on a take with a separate
+    camera whose face track has a face, else ``main``. A 9:16 crop of a landscape screen recording shows neither the
+    screen nor the speaker, so on a screen + camera take the speaker layer is the base (#385)."""
+    setting = str(ctx.p("shorts.base", "auto") or "auto")
+    if setting == "main" or not ing.get("cam"):
+        return "main"
+    if setting == "cam":
+        return "cam"
+    faces = (((analysis or {}).get("rushes") or {}).get("cam") or {}).get("faces") or []
+    return "cam" if any(s.get("box") for s in faces) else "main"
 
 
 def short_highlight(ctx: Ctx) -> str:
@@ -203,6 +219,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
     fixed.append("analysis.json")
     if mezzanine_writer(ctx):
         fixed.append(mezzanine.MANIFEST)
+    if ctx.p("skin.enabled", False):  # a camera base shows skin's camera pieces (skin.json is keyed on them)
+        fixed.append("skin.json")
     try:
         clips = [Path(o["clip"]) for o in overlays_mod.composited(overlays_mod.load(ctx)) if o.get("clip")]
     except Exception:  # noqa: BLE001 - a broken manifest is reported by the stage itself
@@ -213,7 +231,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
 
 @stage(
     "shorts",
-    version=4,
+    version=5,
     reads=[
         *("shorts", "captions", "brand_values", "picture", "platforms"),
         *("hardware.accel", "hardware.encode", "hardware.codec", "hardware.quality", "render.audio_bitrate"),
@@ -237,6 +255,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
         ),
         *("work/redact.json", "work/analysis.json", "work/mezz.json", "work/mezz/**", "work/overlays/*.json"),
         *("work/camoverlay/**", "work/graphics/**", "work/broll/**", "work/layout/**"),
+        *("work/skin.json", "work/skin/**"),  # skin's camera pieces: the base of a screen + camera take's Short
     ],
     writes=[
         "work/short*.ass",
@@ -522,10 +541,13 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
     N = S1 - S0
     T0 = S0 / f
     pieces = from_dicts(edl["pieces"], fps)
-    colour = output_colour(video_stream(probe(ing["main"])))
-    off = video_offset_s(ing, "main")
-    main_tail = video_tail_clone_frames(ing, "main", fps)
-    writer = mezzanine_writer(ctx)
+    analysis = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else None
+    role = short_base(ctx, ing, analysis)
+    rush = ing[role]
+    colour = output_colour(video_stream(probe(rush)))
+    off = video_offset_s(ing, role)
+    rush_tail = video_tail_clone_frames(ing, role, fps)
+    writer = mezzanine_writer(ctx) if role == "main" else None  # the mezzanine is the main rush's picture
     fallback = None
     try:
         mezz = mezzanine.resolve(ctx, writer, pieces, fps) if writer else {}
@@ -533,6 +555,11 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         mezz, fallback = {}, f"{e.message}; the Short is built from the source pieces, without the {writer} stage's look"
         log(f"WARNING: shorts: {fallback} (fix: {e.fix})")
         ctx.events.notice("warning", f"short {k}: {fallback}", fix=e.fix)  # the run's event stream shows it
+    if role == "cam":  # skin's retouched camera where it has one, as the camera card shows it; else the camera rush
+        from .skin import skinned_piece  # noqa: PLC0415
+
+        skinned = ((i, skinned_piece(ctx, "cam", mezzanine.piece_name(i))) for i, p in enumerate(pieces) if p.frames > 0)
+        mezz = {i: m for i, m in skinned if m is not None}
     base: list[tuple[int, Source]] = []
     for i, p in enumerate(pieces):
         a, b = max(p.f0, S0), min(p.f1, S1)
@@ -542,7 +569,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         runs = (
             held_runs(p.f0, str(m), 0, p.frames, p.hold)
             if m
-            else held_runs(p.f0, ing["main"], max(0, round((p.src0 + off) * f)), p.frames, p.hold, main_tail)
+            else held_runs(p.f0, rush, max(0, round((p.src0 + off) * f)), p.frames, p.hold, rush_tail)
         )
         for at, src in runs:  # the part of each run inside the Short (a held still stays the same frame)
             x, y = max(at, a), min(at + src.frames, b)
@@ -553,13 +580,12 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
     if intro is not None:
         base.append(intro)
         base.sort(key=lambda item: item[0])
-    sw, sh = display_size(Path(ing["main"]))
+    sw, sh = display_size(Path(rush))
     sw, sh = sw // 2 * 2, sh // 2 * 2
-    # the crop path: the face track in Short time, sentence groups, the edit's cuts
-    analysis = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else None
+    # the crop path: the base rush's face track in Short time, sentence groups, the edit's cuts
     samples = [
         {"t": s["t"] - T0, "box": s["box"]}
-        for s in faces_in_output(analysis, pieces)["samples"]
+        for s in faces_in_output(analysis, pieces, role=role)["samples"]
         if -1.0 <= s["t"] - T0 <= N / f + 1.0
     ]
     inside = [s for s in spans if win["t0"] <= s["t0"] and s["t1"] <= win["t1"]]
@@ -588,11 +614,14 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
     for o in overlays_mod.composited(overlays_mod.load(ctx)):
         if o.get("owner") == "chapterstrip":  # the long-form current-chapter label is never carried into a Short
             continue
+        if role == "cam" and o.get("kind") == "face":  # layout's full-frame camera beats: the camera is the base
+            continue
         a, b = overlay_frames(o, f, round(float(edl["runtime"]) * f))
         if min(b, S1) > max(a, S0):
             shown.append({**o, "out0": float(o["out0"]) - T0, "out1": float(o["out1"]) - T0})
     shown.sort(key=lambda o: (int(o.get("z", 0) or 0), o["out0"], str(o["id"])))
-    if plan.get("pip"):
+    pip_dropped = bool(plan.get("pip")) and role == "main"  # a camera base is the picture-in-picture's own camera
+    if pip_dropped:
         log(f"shorts: {PIP_DROPPED}")
     face = _face_band(samples, sh, ch, H, cy)
     min_text = float(ctx.p("qa.min_text_px", 30.0))
@@ -650,7 +679,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
     joins = [c / f for c in cuts if 0 < c < N]  # the edit's cuts inside the Short
     subs = short_caption_subs(ctx, T0, S1 / f, cfg, W, H, joins, rt, rules=rules, cx=band["cx"])
     subs.save(str(ass))
-    src_pix = video_stream(probe(ing["main"])).get("pix_fmt")
+    src_pix = video_stream(probe(rush)).get("pix_fmt")
     enc = mezzanine_encoder("ffv1", mezzanine_pix_fmt(src_pix))
     sources = WindowSources(
         fps=fps,
@@ -660,16 +689,18 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         pix_fmt=enc.pix_fmt or "yuv420p",
         base=base,
         overlays=ovs,
-        pre=list(plan.get("pre") or []),
-        match=exposure_match.timeline(plan, "main", pieces, fps, S0),
+        # the camera keeps its own measured grade, as in the master's picture-in-picture
+        pre=list(plan.get("pre" if role == "main" else "cam_pre") or []),
+        match=exposure_match.timeline(plan, role, pieces, fps, S0),
         fit="pad",
         fontsdir=caption_fontsdir(ctx),
         colour=colour,
         base_size=(sw, sh),  # no camera moves: Shorts ignore work/moves.json (the base picture, reframed here)
         post=post,
     )
-    boxes = redact_mod.load(ctx)
-    sources.src_size = redact_mod.frame_size(ing["main"]) if boxes else (0, 0)
+    boxes = [b for b in redact_mod.load(ctx) if (b.get("rush", "main") in redact_mod.MAIN_NAMES) == (role == "main")]
+    sources.base_rush = role  # only the base rush's own boxes, on its own frame size
+    sources.src_size = redact_mod.frame_size(rush) if boxes else (0, 0)
     blur = [
         {**o, "out0": float(o["out0"]) - T0, "out1": float(o["out1"]) - T0}
         for o in redact_mod.as_windows(boxes, *sources.src_size)
@@ -734,6 +765,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         "encoder": used,
         "frames": N,
         "windows": len(windows),
+        "base": role,
         "mezzanine_writer": writer,
         **({"mezzanine_fallback": fallback} if fallback else {}),
         "safe": list(safe),
@@ -750,6 +782,6 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         ],
         "overlays_skipped": skipped,
         "layout_gates": {"gates": gates, **gate_info, **text_info, **over_info},
-        **({"pip": PIP_DROPPED} if plan.get("pip") else {}),
+        **({"pip": PIP_DROPPED} if pip_dropped else {}),
         "crop": crop,
     }
