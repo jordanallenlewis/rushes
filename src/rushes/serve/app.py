@@ -1465,6 +1465,13 @@ def build_app(cfg: Config) -> Starlette:
         finally:
             ai_testing.release()
 
+    @handle("serve studio choices")
+    async def studio_choices(request: Request) -> Response:
+        from . import choices  # noqa: PLC0415
+
+        body = _parse(await _bounded_body(request, 5 << 20, "studio choices", 413))
+        return _ok("serve studio choices", await anyio.to_thread.run_sync(choices.sync, root, body))
+
     # -------------------------------------------------------------------------------- first run and settings
 
     @handle("serve setup")
@@ -1564,6 +1571,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/ai", ai_ep),
         Route("/api/ai/test", ai_test_ep, methods=["POST"]),
         Route("/api/ai/choose", ai_choose_ep, methods=["POST"]),
+        Route("/api/studio/choices", studio_choices, methods=["POST"]),
         Route("/api/setup", setup_ep, methods=["GET"]),
         Route("/api/setup", setup_done_ep, methods=["POST"]),
         Route("/api/setup/check", setup_check_ep, methods=["POST"]),

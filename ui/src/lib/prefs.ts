@@ -1,3 +1,5 @@
+import type { Client } from './api';
+
 // Preferences this browser keeps for the studio (theme, autonomy, shortcuts, layout sizes). Every preference goes
 // through here, never to localStorage alone (#724). `rushes serve` picks a free port on each start, and
 // localStorage belongs to one port, so a choice stored there alone is gone on the next start. Cookies are shared by
@@ -48,4 +50,40 @@ export function readJsonPref<T>(key: string, fallback: T): T {
 
 export function writeJsonPref(key: string, value: unknown): void {
   writePref(key, JSON.stringify(value));
+}
+
+// Larger, named choices live beside the server settings. Keep the old browser
+// store until migration succeeds, and use it as before with older servers.
+export class NamedChoices<T> {
+  private client?: Client;
+  private pending = Promise.resolve();
+
+  constructor(private key: string, private store: 'devices' | 'profiles') {}
+
+  async connect(client: Client, values: Record<string, T>): Promise<Record<string, T>> {
+    try {
+      const saved = await client.post<Record<string, T>>('api/studio/choices', { store: this.store, values, migrate: true });
+      this.client = client;
+      try {
+        localStorage.removeItem(this.key);
+      } catch { /* private mode */ }
+      return saved;
+    } catch {
+      return values;
+    }
+  }
+
+  save(name: string, values: Record<string, T>): void {
+    const fallback = () => {
+      try {
+        localStorage.setItem(this.key, JSON.stringify(values));
+      } catch { /* private mode */ }
+    };
+    const client = this.client;
+    if (!client) return fallback();
+    // Serialize quick successive changes so an earlier response cannot undo a reset.
+    this.pending = this.pending.then(async () => {
+      await client.post('api/studio/choices', { store: this.store, values: { [name]: values[name] } });
+    }).catch(fallback);
+  }
 }
