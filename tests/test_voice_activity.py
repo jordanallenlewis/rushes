@@ -1,0 +1,70 @@
+"""A loud, steady background between the sentences is not voice (``rushes.voice_activity``)."""
+
+from __future__ import annotations
+
+import sys
+
+import numpy as np
+
+from rushes import edges, voice_activity
+from rushes.voice_activity import speech_spans, without_background
+
+HOP = edges.HOP
+
+
+def envelope(between: float) -> np.ndarray:
+    """6 s of level: two sentences (1..2.5 s and 4..5 s, about -20 dB), ``between`` dB around them, a few real gaps."""
+    env = np.full(round(6 / HOP), between, float)
+    for a, b in SPEECH:
+        env[round(a / HOP) : round(b / HOP)] = -20.0
+    env[: round(0.4 / HOP)] = -60.0  # a short true silence sets the quiet level
+    return env
+
+
+SPEECH = [(1.0, 2.5), (4.0, 5.0)]
+
+
+def test_quiet_pauses_change_nothing():
+    env = envelope(-60.0)
+    assert without_background(env, SPEECH) is env
+
+
+def test_breaths_in_a_quiet_room_change_nothing():
+    env = envelope(-60.0)
+    env[round(2.7 / HOP) : round(3.1 / HOP)] = -40.0  # 0.4 s of 3.2 s between the sentences
+    assert without_background(env, SPEECH) is env
+
+
+def test_a_background_with_dips_is_not_voice():
+    """A cabin on a compressed feed: loud for less than half of the time between the sentences, silent in the dips."""
+    env = envelope(-60.0)
+    env[round(2.7 / HOP) : round(3.9 / HOP)] = -30.0
+    clean = without_background(env, SPEECH)
+    assert clean is not env
+    assert (clean[round(2.7 / HOP) : round(3.8 / HOP)] <= edges.speech_relative_floor(env)).all()
+
+
+def test_steady_background_is_not_voice():
+    env = envelope(-28.0)
+    floor = edges.speech_relative_floor(env)
+    voiced = env > floor + edges.VOICED_DB
+    assert voiced[round(3.2 / HOP)]  # by level alone the background reads as voice: the reported case
+    clean = without_background(env, SPEECH)
+    assert not (clean[round(2.6 / HOP) : round(3.8 / HOP)] > floor + edges.VOICED_DB).any()
+    assert (clean[round(1.0 / HOP) : round(2.5 / HOP)] == -20.0).all()  # the words are left as they are
+
+
+def test_a_word_that_is_cut_off_is_still_voice_at_the_edge():
+    env = envelope(-28.0)
+    end = round(4.5 / HOP)  # the edit ends inside the second sentence
+    clean = without_background(env[:end], [(1.0, 2.5), (4.0, 4.5)])
+    assert clean[-1] == -20.0
+
+
+def test_without_a_detector_the_level_decides(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "faster_whisper.vad", None)
+    assert speech_spans(tmp_path / "voice.wav") is None
+    env = envelope(-28.0)
+    assert without_background(env, None) is env and without_background(env, []) is env
+    monkeypatch.setattr(voice_activity, "envelope_file", lambda path, hop: env)
+    assert voice_activity.voice_envelope(tmp_path / "voice.wav") is env

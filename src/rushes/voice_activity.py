@@ -1,0 +1,71 @@
+"""Speech or steady background: the voice's level envelope with the background taken out, when level cannot tell them apart.
+
+``rushes.edges`` reads where a voice starts and stops from its level alone. That works in a room, and fails on a take
+with a loud, steady background (a cabin, a street, a fan, a compressed feed): the sound between the sentences lies only
+a few dB under the speech, so it reads as voice and a clean ending as one that is cut off. Silero VAD, which ships
+inside faster-whisper (MIT, on the CPU), hears the difference.
+
+Invariants:
+- A take whose pauses are quiet keeps its own envelope, sample for sample. Test: tests/test_voice_activity.py::test_quiet_pauses_change_nothing
+- Steady background between the sentences never reads as voice. Test: tests/test_voice_activity.py::test_steady_background_is_not_voice
+- Without the detector, or when it hears no speech, the level alone decides, as before. Test: tests/test_voice_activity.py::test_without_a_detector_the_level_decides
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+
+from . import edges
+from .trims import envelope_file
+
+RATE = 16000  # the detector's own rate
+THRESHOLD = 0.45  # a little under Silero's usual 0.5: a doubtful frame stays voice, so a cut-off word is still caught
+RELEASE = 0.4  # Silero's usual 0.3 keeps a sentence going up to 0.2 s into a loud background
+PAD_BEFORE_S, PAD_AFTER_S = 0.1, 0.05  # a word's soft first sound comes before the detector is sure
+LOUD_S = 0.3  # the sound outside the speech counts as a loud background from this much of it in all ...
+LOUD_SHARE = 0.25  # ... and this share: a quiet room's breaths and soft word ends stay under it (about 0.15 measured)
+
+
+def _samples(path: Path) -> np.ndarray:
+    import soundfile as sf  # noqa: PLC0415
+    from scipy.signal import resample_poly  # noqa: PLC0415
+
+    parts = []
+    rate = sf.info(str(path)).samplerate
+    for block in sf.blocks(str(path), blocksize=rate * 60, dtype="float32", always_2d=True):  # never a long take at 48 kHz
+        mono = block.mean(axis=1)
+        parts.append(mono if rate == RATE else resample_poly(mono, RATE, rate).astype(np.float32))
+    return np.concatenate(parts) if parts else np.zeros(0, np.float32)
+
+
+def speech_spans(path: Path) -> list[tuple[float, float]] | None:
+    """Where someone speaks (seconds), or ``None`` without faster-whisper's detector."""
+    try:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps  # noqa: PLC0415
+    except ImportError:
+        return None
+    opts = VadOptions(threshold=THRESHOLD, neg_threshold=RELEASE, min_silence_duration_ms=100, speech_pad_ms=0)
+    return [(s["start"] / RATE, s["end"] / RATE) for s in get_speech_timestamps(_samples(path), opts)]
+
+
+def without_background(env: np.ndarray, spans: list[tuple[float, float]] | None, hop: float = edges.HOP) -> np.ndarray:
+    """``env`` with everything outside ``spans`` at the quiet level, when that background is loud enough to read as
+    voice; else ``env`` itself."""
+    if not spans or not len(env):
+        return env
+    speech = np.zeros(len(env), bool)
+    for a, b in spans:
+        speech[max(0, int((a - PAD_BEFORE_S) / hop)) : int(np.ceil((b + PAD_AFTER_S) / hop))] = True
+    floor = edges.speech_relative_floor(env)
+    loud = env[~speech] > floor + edges.VOICED_DB  # what the level alone would take for a voice
+    if loud.sum() * hop < LOUD_S or loud.mean() < LOUD_SHARE:
+        return env
+    return np.where(speech, env, np.minimum(env, floor))
+
+
+def voice_envelope(path: Path, hop: float = edges.HOP) -> np.ndarray:
+    """The level envelope of the voice in ``path``: ``rushes.trims.envelope_file`` without a loud steady background."""
+    env = envelope_file(path, hop)
+    return without_background(env, speech_spans(path), hop)

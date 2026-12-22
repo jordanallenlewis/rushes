@@ -298,6 +298,23 @@ def test_qa_frozen_under_speech_gate_fails_the_690_master_and_passes_with_b_roll
     assert r.gates["frozen_under_speech"] is True
 
 
+def test_a_still_screen_with_a_face_in_its_corner_is_not_a_frozen_camera():
+    """One recording of both: a camera shot, then a screen with the speaker small in the corner (a face all along)."""
+    from rushes.stages.qa import _camera_picture_spans
+
+    def piece(a: float) -> dict:
+        return {"rush": "main", "src0": a, "src1": a + 10, "out0": a, "out1": a + 10, "f0": int(a * 30), "f1": int(a * 30) + 300}
+
+    faces = [{"t": t, "box": [0, 0, 0.2, 0.2]} for t in range(20)]
+    arts = {"work/analysis.json": {"rushes": {"main": {"face_engine": "test", "faces": faces}}}}
+    r = SimpleNamespace(fps=30.0, edl={"pieces": [piece(0), piece(10)]}, art=lambda path, *a: arts.get(path, {}))
+    assert _camera_picture_spans(r, 0.0) == [(0.0, 20.0)]
+    arts["work/screen.json"] = {
+        "decisions": [{"source": "camera", "f0": 0, "f1": 300}, {"source": "screen", "f0": 300, "f1": 600}]
+    }
+    assert _camera_picture_spans(r, 0.0) == [(0.0, 10.0)]
+
+
 def test_frozen_speech_runs_counts_only_the_camera_picture():
     words = [(10.0, 20.0)]
     freezes = [(11.0, 15.0)]

@@ -1,0 +1,1 @@
+The screen tutorial style now tells camera shots and screen apart inside one recording: camera shots are no longer zoomed like a screen, and a still screen under speech no longer counts as a frozen picture.

@@ -232,8 +232,9 @@ def tesseract_read(image: Image.Image) -> list[str] | None:
         binary = 255 - binary
     binary = cv2.copyMakeBorder(binary, 24, 24, 24, 24, cv2.BORDER_CONSTANT, value=255)
     try:
-        import pytesseract  # noqa: PLC0415
+        from rushes.screen import one_thread_tesseract  # noqa: PLC0415
 
+        pytesseract = one_thread_tesseract()
         words: list[str] = []
         for picture, psm in ((grey, 6), (grey, 11), (binary, 11)):
             words += pytesseract.image_to_string(Image.fromarray(picture), config=f"--psm {psm}").split()
@@ -391,8 +392,9 @@ def _stray_text(rgb: np.ndarray, text: np.ndarray | None) -> int | None:
         covered = cv2.dilate((text > 0.05).astype(np.uint8), np.ones((15, 15), np.uint8)).astype(bool)
         image[covered] = np.median(image.reshape(-1, 3), axis=0).astype(np.uint8)
     try:
-        import pytesseract  # noqa: PLC0415
+        from rushes.screen import one_thread_tesseract  # noqa: PLC0415
 
+        pytesseract = one_thread_tesseract()
         data = pytesseract.image_to_data(Image.fromarray(image), config="--psm 11", output_type=pytesseract.Output.DICT)
     except Exception:  # noqa: BLE001 - a broken OCR install means no reading, not a failed score
         return None

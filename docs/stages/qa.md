@@ -25,7 +25,16 @@ last second (at 64x36) and fails a frame-to-frame step larger than `qa.tail_max_
 that in either chroma) that no planned change explains: a cut join or dissolve, an overlay's edge or fade (graphics,
 B-roll, cards), the edit's fade-out or a bumper join, each with a frame either side. It caught a master whose last 14
 frames were the source's next, brighter and cooler shot: the cut's tail ran past a scene cut in the source (the cut
-stage now stops it there). `info.tail_continuity` lists the steps.
+stage now stops it there). A step the recording makes itself at that moment, in the same direction and at least half as
+large (a click that opens another view in a screen recording), is listed as `recorded` and does not fail.
+`info.tail_continuity` lists the steps.
+
+**A repair runs again only what it changes.** When the only fault is one a hands-off run can repair (the lead-in or tail
+of the voice), qa asks for one repair. The cut, or the finished voice, is first made again on its own: when it comes out
+the same, nothing after it runs again and the run ends with the first verdict.
+
+**A still screen under speech is normal.** `frozen_under_speech` looks at camera pictures only. In a recording that
+mixes both, the pieces `work/screen.json` calls a screen are left out, also when a small face sits in the corner.
 
 **B-roll pictures** (`broll_no_bars`, `broll_not_static`): see [broll.md](broll.md#picture).
 

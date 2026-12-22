@@ -45,6 +45,7 @@ from ..templates import load_spec
 from ..templates import resolve as resolve_template
 from ..timeline import frame_pieces, from_dicts, master_offset_s, planned_bumpers, to_output, video_offset_s
 from ..util import jload, jsave, log, mmss, run, stderr_of, which
+from ..voice_activity import voice_envelope
 
 CUT_FLAGS = {"retake", "other_take", "filler", "editor", "fragment", "false_start", "tangent", "aside_to_editor", "scan"}
 
@@ -1253,7 +1254,7 @@ def build_edl(
     keep_ids = {int(x) for x in ed.get("keep", [])} - prohibit  # a keep never reaches a prohibited sentence
     env, floor, frag, key_sids = None, edgelib.FLOOR_MIN, {"start": None, "end": None}, set()
     if eng == "words" and ctx.w("voice.wav").exists():
-        env = trimlib.envelope_file(ctx.w("voice.wav"), edgelib.HOP)
+        env = voice_envelope(ctx.w("voice.wav"))
         floor = edgelib.speech_relative_floor(env)
         frag = edgelib.edge_fragments(words, sents, env, ing["duration"], floor)
         key_sids = edgelib.key_points(plan).key_sentences(sents, words, env, floor)
@@ -1660,8 +1661,12 @@ def build_edl(
         edl["cold_open"] = cold
     if scan_dropped := sorted(prohibit & {s["id"] for s in sents}):
         edl["scan_dropped"] = scan_dropped  # the scan rebuilds when its drops differ from these
-    if removed:
-        edl["trimmed_words"] = sorted(removed)  # word-level trims (work/trims.json): captions leave these words out
+    left_out = set(removed)  # word-level trims (work/trims.json) ...
+    if edge_info and pieces:
+        after = [w for w in words if sent_of.get(w["i"]) not in kept]  # ... and cut words timed inside the silent tail
+        left_out |= edgelib.silent_words(pieces[-1], edge_info, after, env, floor)
+    if left_out:
+        edl["trimmed_words"] = sorted(left_out)  # captions leave these words out
     clean = ctx.p("captions.clean_repeats", False)
     protected = {i for i, sid in sent_of.items() if sid in keep_ids}
     dropped = trimlib.caption_only(

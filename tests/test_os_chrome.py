@@ -60,3 +60,23 @@ def test_os_chrome_in_the_strip_is_still_flagged():
     assert not gates["no_os_chrome"] and any("clock" in r for r in info["chrome_hits"][0])
     browser = {"text": "https://app.example.com", "box": [200, 10, 300, 16], "confidence": 90}
     assert not frame_gates([im], [words + [browser]])[0]["no_os_chrome"]
+
+
+def _bar(texts: list[str], x: int = 60) -> list[dict]:
+    return [{"text": t, "box": [x + 60 * i, 8, 44, 14], "confidence": 90} for i, t in enumerate(texts)]
+
+
+def test_a_desktop_programs_own_menu_bar_is_not_os_chrome():
+    """A recorded 3D or office program: "File Edit Window Help" and tabs that contain such a word are its own."""
+    im, words = web_app()
+    menu = _bar(["File", "Edit", "Render", "Window", "Help", "Layout", "UVEditing", "Viewport"])
+    gates, info = frame_gates([im], [words + menu])
+    assert gates["no_os_chrome"], info["chrome_hits"]
+
+
+def test_a_system_menu_bar_or_a_browser_still_is():
+    im, words = web_app()
+    for more in (["10:42"], ["History", "Bookmarks"], ["app.example.com", "www.example.com"]):
+        gates, info = frame_gates([im], [words + _bar(["File", "Edit", "View", "Window", "Help", *more])])
+        assert not gates["no_os_chrome"]
+        assert any(r.endswith("File") for r in info["chrome_hits"][0])

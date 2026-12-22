@@ -96,8 +96,9 @@ fails one that leaves fewer than 720 source lines, or an artifact without `sourc
 ### Screen reframing (hands-off default)
 
 `screen.reframe = "auto"` is independent of decorative camera moves and remains active with `moves.style = "off"`.
-With `screen.source = "auto"`, each edit piece gets its own decision. A separate camera file or
-`picture.layout = "pip"` assigns the main file to the screen. Otherwise set `screen.source` to `"camera"` or
+With `screen.source = "auto"`, each edit piece gets its own decision. A separate camera file
+assigns the main file to the screen. `picture.layout = "pip"` alone does not: one recording can hold full-frame camera
+shots and screen, so its pieces are measured. Set `screen.source` to `"camera"` or
 `"screen"` to override detection. Use `"screen"` for a recording of a full-screen player whose controls stay hidden.
 `screen.reframe = "off"` disables the screen framing and QA path even for an explicit screen.
 
@@ -352,6 +353,8 @@ why.
 - `no_os_chrome`: sampled master frames on screen segments contain no detected browser/OS chrome. This is a failure;
   the default `screen.crop_chrome = true` means a hands-off rerun from moves performs the crop again.
   OS chrome is recognised by what it shows: a clock, browser or menu words, or a busy edge strip (a dock or taskbar).
+  "File", "Edit", "View", "Window" and "Help" alone are the recorded program's own menu bar; they count only next to a
+  clock or browser words (an address, bookmarks, history) at the top of the frame.
   A busy edge strip that OCR reads app words in (a web app's own side nav or bottom tab bar) is the app, not chrome;
   without OCR (no Tesseract) a busy strip still counts.
 

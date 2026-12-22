@@ -113,6 +113,7 @@ from ..render.moves_io import load_dissolves, load_segments
 from ..screen import frame_gates, ocr_boxes
 from ..timeline import from_dicts, master_offset_s, output_fps, video_delay_ms, video_offset_s
 from ..util import fhash, log, out, run, stderr_of
+from ..voice_activity import voice_envelope
 
 Gates = dict[str, bool]
 
@@ -975,13 +976,20 @@ def _freeze_runs(detector_stderr: str, duration: float) -> list[tuple[float, flo
 
 def _camera_picture_spans(r: QARun, offset: float) -> list[tuple[float, float]]:
     """Master-time stretches where a camera fills the frame: the layout's full-frame presenter shots or, for a
-    single-camera take without a layout, the kept pieces of a face-tracked main camera. Screen recordings are left out:
-    a still screen under speech is normal."""
+    single-camera take without a layout, the kept pieces of a face-tracked main camera. Screen recordings are left out,
+    also one with a face in its corner (``work/screen.json`` says which pieces show a screen): a still screen under
+    speech is normal."""
     layout = r.art("work/layout.json", "layout", {}) or {}
     appearances = layout.get("appearances") or []
     if not appearances and not (r.art("work/ingest.json", "ingest", {}) or {}).get("cam"):
         analysis = r.art("work/analysis.json", "analysis", {}) or {}
-        appearances = edl_presenter_appearances(r.edl, analysis, r.fps)
+        screens = {
+            (int(d["f0"]), int(d["f1"]))
+            for d in (r.art("work/screen.json", "screen", {}) or {}).get("decisions") or []
+            if d.get("source") == "screen"
+        }
+        pieces = [p for p in r.edl.get("pieces") or [] if (int(p.get("f0", -1)), int(p.get("f1", -1))) not in screens]
+        appearances = edl_presenter_appearances({**r.edl, "pieces": pieces}, analysis, r.fps)
     spans = []
     for appearance in appearances:
         f0, f1 = (appearance.get("body") or (appearance.get("f0"), appearance.get("f1")))[:2]
@@ -1073,11 +1081,13 @@ TAIL_S = 1.0  # the stretch of the master's end the continuity gate checks
 TAIL_MAX_JUMP = 3.0  # qa.tail_max_jump default: mean luma step (8-bit levels) between two frames; chroma gets half
 
 
-def yuv_means(path: Path, start_s: float, size: tuple[int, int] = (64, 36)) -> np.ndarray:
-    """Per decoded frame from ``start_s`` to the end: mean Y, U, V (8-bit levels) at a small size, shape (n, 3)."""
+def yuv_means(path: Path, start_s: float, size: tuple[int, int] = (64, 36), frames: int | None = None) -> np.ndarray:
+    """Per decoded frame from ``start_s`` to the end (or ``frames`` of them): mean Y, U, V (8-bit levels) at a small
+    size, shape (n, 3)."""
     w, h = size
     raw = run(
         ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, start_s):.3f}", "-i", path, "-map", "0:v:0", "-an",
+         *(["-frames:v", str(frames)] if frames else []),
          "-vf", f"scale={w}:{h}:flags=area,format=yuv444p", "-f", "rawvideo", "-"],
         capture_output=True,
     ).stdout  # fmt: skip
@@ -1145,9 +1155,31 @@ def tail_continuity_gate(r: QARun) -> None:
     means = means[-min(k, len(means)) :]
     first = total - len(means)
     max_y = float(r.Q.get("tail_max_jump", TAIL_MAX_JUMP))
-    jumps = tail_jumps(means, first, planned_changes(r), max_y, max_y / 2)
+    jumps, recorded = [], []
+    for jump in tail_jumps(means, first, planned_changes(r), max_y, max_y / 2):
+        (recorded if source_makes_jump(r, jump) else jumps).append(jump)
     r.gates["tail_continuity"] = not jumps
     r.info["tail_continuity"] = {"frames": [first, total], "max_jump": max_y, "jumps": jumps[:10]}
+    if recorded:
+        r.info["tail_continuity"]["recorded"] = recorded[:10]
+
+
+def source_makes_jump(r: QARun, jump: dict) -> bool:
+    """Whether the recording itself changes at this master frame, the same way: a click that opens another view in a
+    screen recording, a light switched on. Only a change the edit added (a look or grade that drops out) is a fault."""
+    ing = r.art("work/ingest.json", "ingest", {}) or {}
+    path = Path(str(ing.get("main") or ""))
+    f = int(jump["frame"]) - round(master_offset_s(r.edl, r.master_json) * r.fps)
+    piece = next((p for p in from_dicts(r.edl.get("pieces") or [], r.fps) if p.f0 < f < p.f1), None)
+    if piece is None or piece.rush != "main" or piece.hold or not path.is_file():
+        return False
+    at = piece.src0 + (f - piece.f0) / r.fps + video_offset_s(ing, "main")
+    fps = float(ing.get("fps") or r.fps)
+    steps = np.diff(yuv_means(path, max(0.0, at - 3 / fps), frames=6), axis=0)
+    want = np.array([jump["dY"], jump["dU"], jump["dV"]])
+    channel = int(np.argmax(np.abs(want)))
+    # the grade may stretch or soften the step; half of it, in the same direction, is the recording's own
+    return bool(len(steps)) and float((steps[:, channel] * np.sign(want[channel])).max()) >= 0.5 * abs(float(want[channel]))
 
 
 # ------------------------------------------------------------------------------------------------ B-roll pictures on the master
@@ -2208,7 +2240,7 @@ def edges_gates(r: QARun) -> None:
     if not edl.get("edges") or not voice.exists():
         return
     bus_p = ctx.w("voice_bus.wav")
-    bus = trimlib.envelope_file(bus_p, edgelib.HOP) if bus_p.exists() else None
+    bus = voice_envelope(bus_p) if bus_p.exists() else None
     pad = float(edl.get("lead_pad_s") or 0.0)  # the render's own held first picture is not a bumper
     head = float(edl.get("master_offset_s") or pad)  # a joined intro also gives the first word real lead room
     tpad = float(edl.get("tail_pad_s") or 0.0)  # the held last picture is not a bumper either
@@ -2245,7 +2277,7 @@ def edges_gates(r: QARun) -> None:
     runtime = float(edl.get("runtime") or r.duration)
     ok, info = edgelib.edges_gate(
         edl,
-        trimlib.envelope_file(voice, edgelib.HOP),
+        voice_envelope(voice),
         min_tail_s=float(r.Q.get("min_tail_s", 0.3)),
         master_s=runtime + tpad,
         last_word_out_s=float(ow[-1][1]) if ow else runtime,
