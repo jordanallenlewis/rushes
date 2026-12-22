@@ -33,7 +33,7 @@ watch = ["ui/src"]
 spokes = { "site" = 1 }
 
 [example.features]
-what = "The list of features"
+what = "The list of features, including local, API and signed-in text providers"
 rev = 1
 watch = ["version"]
 spokes = { "README.md" = 1, "site" = 1 }

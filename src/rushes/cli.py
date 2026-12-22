@@ -690,7 +690,12 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
         incoming = P.load(str(src.resolve()), args.profile_path)
     except P.ProfileError as e:
         raise RushesError("profile_invalid", f"{src.name} is not a valid profile: {e}", fix="ask for a new export") from None
-    if refused := H.refusals(P.flatten(tomllib.loads(src.read_text()))):
+    supplied = P.flatten(tomllib.loads(src.read_text()))
+    # An imported profile may also select a program through its parent. Exclude this computer's settings.
+    for key in ("llm.provider", "thumbnails.creative.provider"):
+        if incoming.source.get(key) in {str(f) for f in incoming.chain}:
+            supplied[key] = incoming.get(key)
+    if refused := H.refusals(supplied):
         raise RushesError(
             "usage", f"{src.name} holds values that do not travel: " + "; ".join(refused), fix="ask for a new export"
         )

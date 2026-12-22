@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import AiChoice from '../../src/components/AiChoice.svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { serviceGroups, testText } from '../../src/lib/aiServices';
-import { hashFor, parseHash } from '../../src/lib/app.svelte';
+import { app, hashFor, parseHash } from '../../src/lib/app.svelte';
 import type { AiAgent, AiProvider, AiServices } from '../../src/lib/types';
 
 const provider = (o: Partial<AiProvider>): AiProvider => ({ id: 'demo', label: 'Demo API', sends: 'text', key_env: 'DEMO_KEY', key_set: true, installed: true, install: null, model: null, in_use: false, ...o });
@@ -100,5 +102,48 @@ describe('AI services rows', () => {
     expect(parseHash('#/ai')).toMatchObject({ view: 'settings', take: null });
     expect(parseHash('#/settings')).toMatchObject({ view: 'settings', take: null });
     expect(hashFor({ view: 'settings' })).toBe('#/settings');
+  });
+});
+
+it.each(['claude-code', 'codex'])('offers text and agent sessions for %s', (id) => {
+  const a = agent({id, adapter: true, login: 'signed-in'});
+  const d = services({own: false, agents: [a]});
+  const row = serviceGroups(d).agents[0];
+  expect(row.step.choose).toBe(`cli:${id}`);
+  expect(row.step.text).toContain('agent session');
+  expect(serviceGroups({...d, own:true}).agents[0].step.copy).toContain(`provider = "cli:${id}"`);
+  expect(serviceGroups({...d, provider:`cli:${id}`}).current).toMatchObject({name:id, sends:'text', tone:'on'});
+  for (const login of ['unknown','signed-out'] as const) {
+    expect(serviceGroups({...d, agents:[{...a,login}]}).agents[0].step.choose).toBeUndefined();
+  }
+});
+
+describe('AI services controls', () => {
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  it('keeps a cold local test pending while the server wakes up', async () => {
+    vi.spyOn(app.client, 'aiServices').mockResolvedValue(services({
+      local: { ...services().local, url: 'http://127.0.0.1:8080', in_use: true },
+    }));
+    let finish!: (answer: Awaited<ReturnType<typeof app.client.aiTest>>) => void;
+    vi.spyOn(app.client, 'aiTest').mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    render(AiChoice);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Test Local model server' }));
+    expect(screen.getByText(/waking up/)).toBeVisible();
+    finish({ profile: 'talking-head', ok: true, sent: true, service: 'local', message: 'answered in 90 s' });
+    expect(await screen.findByText('Answered in 90 s')).toBeVisible();
+    expect(screen.queryByText(/waking up/)).toBeNull();
+  });
+
+  it.each(['claude-code', 'codex'])('chooses %s for text from Use it', async (id) => {
+    vi.spyOn(app.client, 'aiServices').mockResolvedValue(services({
+      own: false, agents: [agent({ id, adapter: true, login: 'signed-in' })],
+    }));
+    const choose = vi.spyOn(app.client, 'aiChoose').mockResolvedValue({ service: `cli:${id}` });
+    render(AiChoice);
+    await fireEvent.click(await screen.findByRole('button', { name: `Use it: ${id}` }));
+    expect(screen.getByText('Driving Rushes from an agent')).toBeVisible();
+    await fireEvent.click(screen.getByRole('button', { name: `Use ${id} for text steps` }));
+    expect(choose).toHaveBeenCalledWith(`cli:${id}`, undefined);
   });
 });

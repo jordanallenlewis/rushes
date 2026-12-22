@@ -139,7 +139,9 @@ def refusals(flat: dict[str, Any]) -> list[str]:
             return
         if not isinstance(v, str) or not v:
             return
-        if _PATH.match(v):
+        if key in ("llm.provider", "thumbnails.creative.provider") and v.startswith("cli:"):
+            out.append(f"{key}: choose a signed-in program on this computer")
+        elif _PATH.match(v):
             out.append(f"{key}: a path ({v[:40]})")
         elif "://" in v and (host := urlsplit(v).hostname) and _private_host(host):
             out.append(f"{key}: names a private host ({host})")

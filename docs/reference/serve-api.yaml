@@ -167,7 +167,7 @@ paths:
   /api/ai/test:
     post:
       tags: [serve]
-      summary: "One short text request to the local model server or an API provider of the table: {service, ok, sent, message, reply?, profile}. Nothing is sent when the service is not set up (sent false). One test at a time (429)"
+      summary: "One short text request to a local server, signed-in program or API provider: {service, ok, sent, message, reply?, profile}. Nothing is sent when the service is not set up (sent false). One test at a time (429)"
       requestBody:
         required: true
         content:
@@ -177,7 +177,7 @@ paths:
               required: [service]
               additionalProperties: false
               properties:
-                service: {type: string, description: "local, or a provider id from GET /api/ai"}
+                service: {type: string, description: "local, cli:claude-code, cli:codex, or a provider id from GET /api/ai"}
                 profile: {type: string, default: talking-head}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -188,7 +188,7 @@ paths:
   /api/ai/choose:
     post:
       tags: [serve]
-      summary: "Use one AI service on this computer from now on: writes llm.* to settings.toml. A provider needs its key's variable set and a model name; the key itself is never read here or written"
+      summary: "Use one AI service on this computer from now on: writes llm.* to settings.toml. An API provider needs its key's variable set and a model name; the key itself is never read here or written"
       requestBody:
         required: true
         content:
@@ -198,7 +198,7 @@ paths:
               required: [service]
               additionalProperties: false
               properties:
-                service: {type: string, description: "none, local, or a provider id from GET /api/ai"}
+                service: {type: string, description: "none, local, cli:claude-code, cli:codex, or a provider id from GET /api/ai"}
                 model: {type: string, maxLength: 200}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}

@@ -4,24 +4,18 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import re
 import secrets
-import shutil
-import subprocess
-import tempfile
 import time
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
 
 from ..disclosure import FRAMES_KEY
-from ..llm import LLMError, ask_tiers
-from ..procs import run_group
+from ..llm import LLMError, Provider, ask_tiers
 from ..util import extract_json, log
 
 SCHEMA_ID = "rushes.thumb-creative/2"
@@ -751,11 +745,6 @@ def _llm_settings(cfg: dict[str, Any], timeout_s: float) -> dict[str, Any]:
     return llm
 
 
-def _minimal_env() -> dict[str, str]:
-    exact = {"PATH", "HOME", "USER", "LANG", "TMPDIR", "CODEX_HOME"}
-    return {key: value for key, value in os.environ.items() if key in exact or key.startswith("LC_") or key.startswith("XDG_")}
-
-
 def _ask_codex(
     system: str,
     user: str,
@@ -768,47 +757,16 @@ def _ask_codex(
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     validate = validate or validate_creative
     select = select or select_creative
-    executable = shutil.which("codex")
-    if not executable:
-        return None, [{"tier": "cli:codex", "ok": False, "error": "codex executable not found"}]
-    from ..disclosure import refusal  # noqa: PLC0415
-
-    if why := refusal(
-        "hosted model (codex CLI)", text=f"{system}\n{user}"
-    ):  # the CLI sends the prompt to a hosted model (INV-54)
-        return None, [{"tier": "cli:codex", "ok": False, "error": f"refused before any outbound call: {why}"}]
+    provider = Provider({"provider": "cli:codex", "timeout": timeout_s})
     attempts: list[dict[str, Any]] = []
     message = user
     for attempt in range(retries + 1):
-        with tempfile.TemporaryDirectory(prefix="rushes-thumb-creative-") as temp:
-            workdir = Path(temp)
-            output = workdir / "creative.json"
-            prompt = f"{system}\n\n{message}"
-            command = [
-                "codex",
-                "exec",
-                "--skip-git-repo-check",
-                "-C",
-                str(workdir),
-                "-s",
-                "read-only",
-                "-c",
-                "model_reasoning_effort=low",
-                "-o",
-                str(output),
-                prompt,
-            ]
-            try:
-                done = run_group(command, cwd=workdir, env=_minimal_env(), timeout=timeout_s)
-                if done.returncode:
-                    raise LLMError(f"command exited {done.returncode}")
-                if not output.is_file():
-                    raise LLMError("command completed without a JSON output file")
-                data = extract_json(output.read_text())
-                problems = validate(data, request)
-            except (OSError, subprocess.TimeoutExpired, ValueError, LLMError) as exc:
-                problems = [str(exc)]
-                data = None
+        try:
+            data = extract_json(provider.complete(system, message))
+            problems = validate(data, request)
+        except (ValueError, LLMError) as exc:
+            problems = [str(exc)]
+            data = None
         if not problems:
             attempts.append({"tier": "cli:codex", "ok": True, "attempt": attempt + 1})
             assert isinstance(data, dict)

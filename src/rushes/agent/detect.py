@@ -30,14 +30,14 @@ class AgentCLI:
 
     id: str  # the adapter's name when Rushes has one (rushes.agent.ADAPTERS)
     exe: str
-    # The program's own documented "am I signed in?" command: exit 0 = yes, 1 = no. Only list one that is local, and that
-    # an older version refuses with another exit code rather than reading it as a prompt. Its output is never read.
+    # The program's own documented "am I signed in?" command: exit 0 = yes, 1 = no. Only list a local command and
+    # gate it by version if an older program might read it as a prompt. Its output is never read.
     login_args: tuple[str, ...] = ()
 
 
 KNOWN: tuple[AgentCLI, ...] = (
     AgentCLI("aider", "aider"),
-    AgentCLI("claude-code", "claude"),
+    AgentCLI("claude-code", "claude", login_args=("auth", "status")),
     AgentCLI("codex", "codex", login_args=("login", "status")),
     AgentCLI("copilot", "copilot"),
     AgentCLI("cursor", "cursor-agent"),
@@ -47,13 +47,40 @@ KNOWN: tuple[AgentCLI, ...] = (
 )
 
 
-def _version(path: str, timeout: float) -> tuple[str | None, str | None]:
+TEXT_PROGRAMS = {f"cli:{cli.id}": cli for cli in KNOWN if cli.id in ADAPTERS}
+
+
+def minimal_env() -> dict[str, str]:
+    """Keep program lookup, locale and settings locations. The program handles its own login."""
+    keys = {
+        "PATH",
+        "HOME",
+        "USER",
+        "LANG",
+        "TMPDIR",
+        "CODEX_HOME",
+        "CLAUDE_CONFIG_DIR",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "SYSTEMROOT",
+        "TEMP",
+    }
+    return {key: os.environ[key] for key in keys if key in os.environ}
+
+
+def _version(path: str, timeout: float, cwd: str | None) -> tuple[str | None, str | None]:
     """(version, problem): exactly one is set."""
     try:
         r = procs.run_group(
             [path, "--version"],
             timeout=timeout,
             capture_output=False,
+            env=minimal_env(),
+            cwd=cwd,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
@@ -70,28 +97,43 @@ def _version(path: str, timeout: float) -> tuple[str | None, str | None]:
     return (m.group(1), None) if m else (None, "`--version` printed no version number")
 
 
-def _login(path: str, args: tuple[str, ...], timeout: float) -> str:
+def _login(path: str, args: tuple[str, ...], timeout: float, cwd: str | None) -> str:
     if not args:
         return "unknown"
     try:
         r = procs.run_group(
-            [path, *args], timeout=timeout, capture_output=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            [path, *args],
+            timeout=timeout,
+            env=minimal_env(),
+            cwd=cwd,
+            capture_output=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
     except (OSError, subprocess.TimeoutExpired):
         return "unknown"
     return {0: "signed-in", 1: "signed-out"}.get(r.returncode, "unknown")
 
 
-def _inspect(cli: AgentCLI, timeout: float) -> dict[str, Any]:
-    path = shutil.which(cli.exe)
-    version, problem = _version(path, timeout) if path else (None, None)
+def inspect_program(cli: AgentCLI, timeout: float, *, cwd: str | None = None, path: str | None = None) -> dict[str, Any]:
+    path = path or shutil.which(cli.exe)
+    version, problem = _version(path, timeout, cwd) if path else (None, None)
+    args = cli.login_args
+    if cli.id == "claude-code":
+        # Older releases may interpret "auth status" as a prompt. Require a known stable version.
+        if (
+            not version
+            or not re.fullmatch(r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}", version)
+            or tuple(map(int, version.split("."))) < (2, 1, 41)
+        ):
+            args = ()
     return {
         "id": cli.id,
         "command": cli.exe,
         "installed": path is not None,
         "version": version,
         "problem": problem,
-        "login": _login(path, cli.login_args, timeout) if path and problem is None else "unknown",
+        "login": _login(path, args, timeout, cwd) if path and problem is None else "unknown",
         "adapter": cli.id in ADAPTERS,
     }
 
@@ -111,7 +153,7 @@ def agents(known: tuple[AgentCLI, ...] = KNOWN, timeout: float = TIMEOUT_S) -> l
     if not known or off():
         return []
     with ThreadPoolExecutor(max_workers=len(known)) as pool:
-        return list(pool.map(lambda c: _inspect(c, timeout), known))
+        return list(pool.map(lambda c: inspect_program(c, timeout), known))
 
 
 def _origin(url: str) -> str | None:

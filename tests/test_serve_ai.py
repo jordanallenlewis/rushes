@@ -226,3 +226,34 @@ def test_an_explicit_endpoint_is_in_use_even_with_detection_off(setup, server):
     write_profile(setup, f'provider = "openai-compatible"\nbase_url = "{server}"\nmodel = "m1"\ndetect = false')
     d = make_client(setup).get("/api/ai?profile=aitest", headers=AUTH).json()["data"]
     assert d["local"]["url"] == server.removesuffix("/v1") and d["local"]["in_use"] is True and d["none"]["in_use"] is False
+
+
+@pytest.mark.parametrize("service", ["cli:codex", "cli:claude-code"])
+def test_choose_program(service):
+    from rushes import settings
+    from rushes.profiles import load
+
+    assert service in ai.TEST_SERVICES
+
+    ai.choose(service)
+    cfg = load("talking-head").section("llm")
+    assert ai.services(cfg, "talking-head")["provider"] == service
+    assert settings.read()["llm.provider"] == service
+    assert settings.read().get("llm.detect", True)
+
+
+def test_local_test_allows_cold_start(monkeypatch):
+    def answer(self, *args, **kwargs):
+        assert self.cfg["timeout"] > 60
+        return "ready"
+
+    monkeypatch.setattr(llm.Provider, "complete", answer)
+    assert ai.test({"provider": "openai-compatible", "base_url": "http://127.0.0.1:8080"}, "local")["ok"]
+
+
+def test_signed_out_program_test_sends_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.delenv(detect.DETECT_ENV, raising=False)
+    program(tmp_path, "claude", 'if [ "$1" = --version ]; then echo 2.1.100; exit; fi; exit 1')
+    result = ai.test({}, "cli:claude-code")
+    assert not result["sent"] and not result["ok"] and "signed out" in result["message"]

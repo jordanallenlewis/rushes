@@ -44,14 +44,10 @@ def _toml(value: Any) -> str:
 def build_argv(session: AgentSession, exe: str = "codex") -> list[str]:
     cmd = mcp_command(session)
     srv = f"mcp_servers.{SERVER}"
-    argv = [exe, "exec", "--json", "--color", "never", "--ephemeral", "--ignore-user-config", "--ignore-rules"]
-    argv += ["--skip-git-repo-check", "--sandbox", "read-only"]
-    for f in DISABLED_FEATURES:
-        argv += ["--disable", f]
+    argv = isolated_argv(exe)
+    argv.insert(2, "--json")
+    argv += ["--sandbox", "read-only"]
     for key, value in (
-        ("approval_policy", "never"),
-        ("web_search", "disabled"),  # on by default; the old feature flags no longer turn it off
-        ("project_doc_max_bytes", 0),
         (f"{srv}.command", cmd[0]),
         (f"{srv}.args", list(cmd[1:])),
         (f"{srv}.default_tools_approval_mode", "approve"),
@@ -60,6 +56,35 @@ def build_argv(session: AgentSession, exe: str = "codex") -> list[str]:
     if session.model:
         argv += ["--model", session.model]
     return [*argv, "-"]
+
+
+def isolated_argv(exe: str) -> list[str]:
+    """Start with user configuration, command execution and web search disabled. No Rushes tools."""
+    argv = [exe, "exec", "--color", "never", "--ephemeral", "--ignore-user-config", "--ignore-rules"]
+    argv += ["--skip-git-repo-check"]
+    for f in DISABLED_FEATURES:
+        argv += ["--disable", f]
+    for key, value in (
+        ("approval_policy", "never"),
+        ("web_search", "disabled"),  # on by default; the old feature flags no longer turn it off
+        ("project_doc_max_bytes", 0),
+    ):
+        argv += ["-c", f"{key}={_toml(value)}"]
+    return argv
+
+
+def text_argv(exe: str, output: str) -> list[str]:
+    # The agent sandbox allows reads outside the workspace. Only grant the empty working folder here.
+    return isolated_argv(exe) + [
+        "-c",
+        'default_permissions="rushes"',
+        "-c",
+        'permissions.rushes.filesystem={":workspace_roots"="read"}',
+        "-c",
+        'model_reasoning_effort="low"',
+        "-o",
+        output,
+    ]
 
 
 def _arguments(raw: Any) -> dict[str, Any]:

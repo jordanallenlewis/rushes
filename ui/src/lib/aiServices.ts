@@ -37,9 +37,9 @@ const llmLines = (...lines: string[]): string => ['[llm]', ...lines].join('\n');
 // This serve can write the choice, and the profile leaves it to the settings. Else the step shows the profile lines.
 const canChoose = (d: AiServices): boolean => d.own === false;
 
-function noneRow(d: AiServices): ServiceRow {
+function noneRow(d: AiServices, programInUse: boolean): ServiceRow {
   // Nothing chosen and nothing found: the rules are what runs, until a local server does. "No AI" can still be fixed.
-  const idle = !d.none.in_use && !d.local.in_use && !d.providers.some((p) => p.in_use);
+  const idle = !programInUse && !d.none.in_use && !d.local.in_use && !d.providers.some((p) => p.in_use);
   const on = d.none.in_use || idle;
   return {
     id: 'none', name: 'No AI', sends: d.none.sends, tone: on ? 'on' : 'ready', state: on ? 'In use' : 'Available',
@@ -105,10 +105,22 @@ function agentRow(d: AiServices, a: AiAgent): ServiceRow {
       step: { kind: 'signin', label: 'Sign in', text: `Run ${a.command} in a terminal and sign in with its own command. Rushes never asks for your password and never reads the program's login.`, copy: a.command },
     };
   }
+  const session = `For an agent session, start ${a.command} in your project folder and ask it to use Rushes. Sessions can share text and review frames. The vendor’s terms and limits apply (#${d.agent_terms_issue}).`;
+  if (!a.adapter || a.login !== 'signed-in') {
+    return { ...base, tone: 'ready', state: a.login === 'signed-in' ? 'Signed in' : 'Installed', detail: named,
+      step: { kind: 'use', label: 'Use it', text: session } };
+  }
+  const service = `cli:${a.id}`;
+  const selected = d.provider === service;
+  const instructions = !selected && !canChoose(d) ? ` Put these lines in ${d.profile}.` : '';
   return {
-    ...base, tone: 'ready', state: a.login === 'signed-in' ? 'Signed in' : 'Installed', detail: named,
+    ...base, sends: 'text', tone: selected ? 'on' : 'ready', state: selected ? 'In use' : 'Signed in',
+    detail: selected ? `Signed in · ${named}` : named, test: service,
     step: {
-      kind: 'use', label: 'Use it', text: `Start ${a.command} in your project folder and ask it to use Rushes. Rushes does not start or drive agent programs from the studio while the terms check is open (#${d.agent_terms_issue}).`,
+      kind: 'use', label: 'Use it',
+      text: `For text steps, Rushes sends transcript excerpts and titles after trying a local server.${instructions} ${session}`,
+      choose: !selected && canChoose(d) ? service : undefined,
+      copy: instructions ? llmLines(`provider = "${service}"`) : undefined,
     },
   };
 }
@@ -123,10 +135,11 @@ export interface ServiceGroups {
 }
 
 export function serviceGroups(d: AiServices): ServiceGroups {
-  const models = [noneRow(d), localRow(d), ...d.providers.map((p) => providerRow(d, p))];
   const all = d.agents.map((a) => agentRow(d, a));
+  const none = noneRow(d, all.some((r) => r.tone === 'on'));
+  const models = [none, localRow(d), ...d.providers.map((p) => providerRow(d, p))];
   // With llm.provider = auto and no local server, the deterministic rules are what runs.
-  const current = models.find((r) => r.state === 'In use') ?? { ...models[0], state: 'In use', tone: 'on' as const };
+  const current = [...models, ...all].find((r) => r.state === 'In use') ?? { ...models[0], state: 'In use', tone: 'on' as const };
   return { current, models, agents: all.filter((r) => r.state !== 'Not installed'), missing: all.filter((r) => r.state === 'Not installed') };
 }
 

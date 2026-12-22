@@ -1,7 +1,7 @@
 """Disclosure (INV-54): what may leave the machine, checked before it does.
 
 Transcript text (or any payload built from the take) sent to a hosted model, to a model or generation server off
-loopback, to the ``codex`` CLI, or to the agent program of ``rushes agent`` / ``rushes mcp`` as a tool result
+loopback, to a signed-in CLI, or to the agent program of ``rushes agent`` / ``rushes mcp`` as a tool result
 (``rushes.agent.gate``) is a disclosure. ``refusal`` runs local discovery first (the text detectors of
 ``rushes.detect`` over the whole transcript and over the outgoing payload, a coverage record) and refuses while the
 transcript is unchecked, either holds a secret or a personal datum, a payload holds pictures without complete OCR
@@ -41,7 +41,7 @@ OUTBOUND = {
     "rushes.cards:_fetch_once": "fetches the public page a source card cites (GET; the cited URL is the only take data)",
     "rushes.publish.youtube:_service": "signs in for a publish the user asked for",
     "rushes.publish.youtube:upload": "publishes the rendered master the user asked to publish; it holds no prohibited span",
-    "rushes.thumbs.creative:_ask_codex": "gated:rushes.thumbs.creative:_ask_codex",
+    "rushes.agent.text:complete": "gated:rushes.llm:Provider.complete",
     "rushes.generate.builtin:OpenAICompatibleProvider.generate": "gated:rushes.generate.builtin:OpenAICompatibleProvider.generate",
     "rushes.generate.builtin:_download_image": "no take data: downloads a generated image",
     "rushes.generate.wangp:McpClient._post": "gated:rushes.generate.wangp:McpClient._post",

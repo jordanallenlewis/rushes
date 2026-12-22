@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from .agent.detect import TEXT_PROGRAMS
 from .hardware import ACCELS, ENCODES, WHERE, WHERE_STAGES
 
 if TYPE_CHECKING:
@@ -2614,9 +2615,9 @@ SPEC: dict[str, dict[str, tuple]] = {
             S,
             "auto = a local OpenAI-compatible server when one answers on loopback (llm.base_url, then llm.local_urls), "
             "else deterministic only; none = deterministic only; openai-compatible = the server at llm.base_url "
-            "(llama.cpp, Ollama, vLLM, LM Studio); openai; anthropic. With openai or anthropic a detected local server "
+            "(llama.cpp, Ollama, vLLM, LM Studio); openai; anthropic; cli:claude-code or cli:codex for signed-in text requests. A detected local server "
             "is still asked first.",
-            {"enum": ["auto", "none", "openai-compatible", "openai", "anthropic"]},
+            {"enum": ["auto", "none", "openai-compatible", "openai", "anthropic", *TEXT_PROGRAMS]},
         ),
         "base_url": (
             S,

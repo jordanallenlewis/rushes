@@ -74,8 +74,8 @@ the AI and stay in control: every decision is yours to change, or you let it run
    caption, a card) by clicking, by a note, from the command line or through your own AI agent, and only what changed
    re-renders. Or hand it the whole run and come back to a checked master.
 2. **Local-first and vendor-neutral.** It runs on your CPU or your own GPU (NVIDIA, AMD, Intel, Apple), with open
-   models picked per stage. A language model is optional: any local server (llama.cpp, Ollama, vLLM) or any API you
-   choose. Nothing leaves your machine unless you point it somewhere, and nothing is locked to one vendor.
+   models picked per stage. For optional text suggestions, choose a local server, an API or your signed-in
+   Claude Code or Codex program. Nothing leaves your machine unless you point it somewhere, and nothing is locked to one vendor.
 3. **Real output, checked.** Cuts, captions, B-roll, motion graphics, sound, end screen, Shorts and thumbnails, with
    quality gates (loudness, true peak, A/V sync, leftover pauses, caption reading speed, secrets on screen) before
    anything is called done.
@@ -385,7 +385,7 @@ to Microsoft by default.
 
 No. Cuts, retake detection, captions, loudness and the quality gates are code. A language model is optional and only
 proposes (titles, some edit choices); code validates. Use a local server (llama.cpp, Ollama, vLLM, LM Studio) or any
-OpenAI-compatible API.
+OpenAI-compatible API. In **Settings → AI services**, you can also [choose a signed-in program for text](docs/agents.md#using-a-model-inside-the-pipeline).
 
 ### What kinds of video does it edit?
 

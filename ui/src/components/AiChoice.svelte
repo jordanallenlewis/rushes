@@ -112,12 +112,15 @@
             <button class="btn" type="submit" disabled={saving || !(models[r.id] ?? '').trim()}>Use {r.name}</button>
           </form>
         {/if}
+        {#if r.step.kind === 'use' && r.step.choose}
+          <button class="btn sm" disabled={saving} onclick={() => choose(r)}>Use {r.name} for text steps</button>
+        {/if}
         {#if r.step.copy}<div class="copy"><pre id="copy-{k}" class="mono">{r.step.copy}</pre><button class="btn sm" aria-label="Copy for {r.name}" onclick={() => copy(r)}><Icon name={copied === r.id ? 'check' : 'copy'} size={14} />{copied === r.id ? 'Copied' : 'Copy'}</button></div>{/if}
         {#if r.id.startsWith('agent:') && r.step.kind === 'use'}<p><a href={AGENTS_DOCS_URL} target="_blank" rel="noopener noreferrer">Driving Rushes from an agent</a></p>{/if}
         {#if r.test && r.step.kind === 'use'}<button class="btn sm" disabled={!!testing} aria-label="Test {r.name}" onclick={() => test(r)}>{testing === r.id ? 'Testing…' : 'Test'}</button>{/if}
       </div>
     {/if}
-    <p class="result" class:bad={res && !res.ok} role="status" aria-live="polite">{#if res && !res.ok}<Icon name="warn" size={14} /><span>{failure(r, res)}</span>{:else if res}{testText(res)}{/if}</p>
+    <p class="result" class:bad={res && !res.ok} role="status" aria-live="polite">{#if testing === r.id && r.id === 'local'}The model may be waking up. Waiting up to three minutes…{:else if res && !res.ok}<Icon name="warn" size={14} /><span>{failure(r, res)}</span>{:else if res}{testText(res)}{/if}</p>
   </li>
 {/snippet}
 
