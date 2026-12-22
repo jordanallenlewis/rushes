@@ -252,6 +252,7 @@ class Events:
         self._live_thread: threading.Thread | None = None
         self._kept: dict[str, int] = {}  # frames kept so far per stage in this run (the frame history)
         self._devices: set[tuple] = set()
+        self._ended: set[str] = set()  # stages whose last message no longer holds (`end_message`)
 
     # ------------------------------------------------------------------------------------------------ transport
 
@@ -385,7 +386,7 @@ class Events:
             self._seq, self._t_run, self._stages, self._started = 0, _clock(), list(stages), 0
             self._open, self._lane, self._last_progress, self._high = {}, {}, {}, {}
             self._last_event, self._last_fraction, self._last_message = {}, {}, {}
-            self._last_frame, self._devices, self._kept = {}, set(), {}
+            self._last_frame, self._devices, self._kept, self._ended = {}, set(), {}, set()
             self._mode = mode
             graph = {k: list(v) for k, v in deps.items()} if deps is not None else None
             self.emit(
@@ -557,6 +558,9 @@ class Events:
                 eta_s = round(elapsed * (1 - fraction) / fraction, 1)
             fields = {"fraction": None if fraction is None else round(fraction, 4), "piece": piece, "pieces": pieces}
             lane = self._lane.get(stage)
+            if stage in self._ended:  # a view keeps the last message it got: an empty one takes it off the screen
+                self._ended.discard(stage)
+                message = message if message is not None else ""
             self.emit(
                 "progress",
                 stage,
@@ -568,6 +572,14 @@ class Events:
                 lane=lane,
                 heartbeat=heartbeat or None,
             )
+
+    def end_message(self) -> None:
+        """The running stage's last progress message no longer holds (a wait is over): heartbeats do not repeat it,
+        and its next progress event sends an empty one when it has none of its own."""
+        with self._lock:
+            stage = self._current()
+            if stage is not None and self._last_message.pop(stage, None) is not None:
+                self._ended.add(stage)
 
     def preview(self, path: str | Path, kind: str | None = None, piece: int | None = None) -> None:
         """A file the running stage wrote for people to look at (a still, a contact sheet, a short clip)."""
