@@ -1481,6 +1481,20 @@ def build_app(cfg: Config) -> Starlette:
         await anyio.to_thread.run_sync(ai.choose, service, (model or "").strip() or None)
         return _ok("serve ai choose", {"service": service})
 
+    signing_in = threading.Lock()
+
+    @handle("serve ai signin")
+    async def ai_signin_ep(request: Request) -> Response:
+        from . import ai  # noqa: PLC0415
+
+        body = await _small_body(request)
+        if not signing_in.acquire(blocking=False):
+            raise _Answer(429, "usage", "A sign-in is running", "Finish it before starting another.")
+        try:
+            return _ok("serve ai signin", await anyio.to_thread.run_sync(ai.signin, body))
+        finally:
+            signing_in.release()
+
     ai_testing = threading.Lock()
 
     @handle("serve ai test")
@@ -1774,6 +1788,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/profile/draft", profile_draft_ep, methods=["POST"]),
         Route("/api/profile/save", profile_save_ep, methods=["POST"]),
         Route("/api/ai", ai_ep),
+        Route("/api/ai/signin", ai_signin_ep, methods=["POST"]),
         Route("/api/ai/test", ai_test_ep, methods=["POST"]),
         Route("/api/ai/choose", ai_choose_ep, methods=["POST"]),
         Route("/api/studio/choices", studio_choices, methods=["POST"]),
