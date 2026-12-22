@@ -32,6 +32,7 @@ from .creative import (
     _source_words,
     _stem,
     _words,
+    headline_fragment,
 )
 
 SCHEMA_ID = "rushes.thumb-concept/1"
@@ -190,6 +191,8 @@ def concept_errors(concept: Any, request: CreativeRequest) -> list[str]:
             errors.append(f"word {word!r} is not in the title, transcript or on-screen text")
         if _is_number(word.upper()) and word.upper() not in exact:
             errors.append(f"number {word!r} is not written that way in the title, transcript or on-screen text")
+    if _words(words) and (fragment := headline_fragment(_words(words))):
+        errors.append(fragment)
     title = {_stem(word) for word in _words(request.title)}
     content = [_stem(word) for word in _words(words) if len(word) > 2]
     if content and all(word in title for word in content):

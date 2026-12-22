@@ -27,6 +27,20 @@ def test_builtin_profiles_valid(name):
     assert prof.get("publish.privacy") == "private"
 
 
+def test_table_valued_graphics_keys_reach_the_stage_whole(tmp_path):
+    """graphics.type and graphics.quotes are read as one table (``ctx.p("graphics.quotes")``): a profile that sets
+    them must not have them split into dotted keys the stage never reads."""
+    p = tmp_path / "show.toml"
+    p.write_text(
+        'extends = "talking-head"\n[graphics]\ntype = { entrance = "line", accent = "none" }\n'
+        '[graphics.quotes]\n"keep looking" = { title = "We keep looking.", subtitle = "Mission team" }\n'
+    )
+    prof = P.load(str(p))
+    assert prof.get("graphics.type") == {"entrance": "line", "accent": "none"}
+    assert prof.get("graphics.quotes") == {"keep looking": {"title": "We keep looking.", "subtitle": "Mission team"}}
+    assert not P.validate(prof)
+
+
 def test_every_builtin_profile_has_no_unknown_keys():
     names = sorted(p.stem for p in P.BUILTIN.glob("*.toml"))
     for name in names:

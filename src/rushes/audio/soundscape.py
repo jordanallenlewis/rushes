@@ -46,7 +46,7 @@ SFX_STYLES = {
     "subtle": {
         "cap": 4,
         "under_db": 16.0,
-        "kinds": {"graphic": "whoosh-soft", "transition": "swish-soft", "punch-in": "click-soft"},
+        "kinds": {"graphic": "whoosh-soft", "transition": "swish-soft", "punch-in": "click-soft", "punchline": "pop-soft"},
     },
     "energetic": {
         "cap": 8,
@@ -57,11 +57,15 @@ SFX_STYLES = {
             "punch-in": "click-soft",
             "push-in": "whoosh-low",
             "ken-burns": "whoosh-low",
+            "punchline": "pop-soft",
         },
     },
 }
-PRIORITY = {"graphic": 0, "transition": 1, "punch-in": 2, "push-in": 3, "ken-burns": 3}
+PRIORITY = {"graphic": 0, "transition": 1, "punchline": 1, "punch-in": 2, "push-in": 3, "ken-burns": 3}
 SFX_SPACING = 1.5  # s: two SFX never closer than this
+# sound.sfx_density: (SFX per minute, minimum gap in s). sparse is None: sound.sfx_max_per_min (or the style's cap)
+# and SFX_SPACING, the limits from before the presets.
+SFX_DENSITY: dict[str, tuple[int, float] | None] = {"sparse": None, "lively": (6, 1.0), "energetic": (12, 0.6)}
 # What a sound-effect generator is asked for in place of each pack sound (sound.sfx_source, rushes.generate.sound).
 SFX_PROMPTS = {
     "whoosh-soft": "a soft whoosh",
@@ -657,15 +661,24 @@ def ambience_bed(
 
 
 # ------------------------------------------------------------------------------------------------ sfx
+def sfx_limits(density: str, cap: int) -> tuple[int, float]:
+    """``(per minute, minimum gap s)`` for ``sound.sfx_density``; ``cap`` is sparse's (``sound.sfx_max_per_min`` or
+    the style's)."""
+    preset = SFX_DENSITY.get(density)
+    return (cap, SFX_SPACING) if preset is None else preset
+
+
 def sfx_candidates(
     graphics: list[dict],
     transitions: list[dict],
     moves: list[dict],
     style: str,
     on: set[str] | None = None,
+    jokes: list[dict] | None = None,
 ) -> list[dict]:
-    """Picture events that may carry a sound: graphic entrances, screen transitions (camera overlay entrances) and
-    moves, each ``{kind, t, ref}`` in output time. Plain cuts are never events."""
+    """Events that may carry a sound: graphic entrances, screen transitions (camera overlay entrances) and moves on the
+    picture, and punchlines in what is said (``jokes``: ``{t, ref, reason}``, ``t`` the end of the line), each
+    ``{kind, t, ref}`` in output time (a punchline with its ``reason``). Plain cuts are never events."""
     kinds = SFX_STYLES.get(style, {}).get("kinds", {})
     on = {"graphics", "transitions", "moves"} if on is None else on
     ev = []
@@ -682,6 +695,9 @@ def sfx_candidates(
             k = str(m.get("kind", ""))
             if k in PRIORITY and not m.get("flow"):  # the flow's slow continuous motion never carries a sound
                 ev.append({"kind": k, "t": float(m["out0"]), "ref": str(m.get("id", ""))})
+    if "jokes" in on:
+        for j in jokes or []:
+            ev.append({"kind": "punchline", "t": float(j["t"]), "ref": str(j["ref"]), "reason": str(j["reason"])})
     return sorted((e for e in ev if e["kind"] in kinds), key=lambda e: (e["t"], PRIORITY[e["kind"]], e["ref"]))
 
 

@@ -79,6 +79,47 @@ def _load(args: argparse.Namespace):  # noqa: ANN202
     return load(args.profile, args.profile_path, getattr(args, "hardware", None), getattr(args, "set", None))
 
 
+def _load_to_read(args: argparse.Namespace, take: Path):  # noqa: ANN202
+    """The profile, for a command that only reads a run, and a note when that profile is not installed here (#352).
+
+    A run made with a profile this computer does not have (an example's ``--profile-path``, another machine) stays
+    readable from its run folder: the values the run recorded in state.json stand in for the profile (the built-in
+    base profile where it recorded none), and the note says that re-running needs the profile. Without a run folder,
+    or when the profile exists but does not load (a missing parent included), it fails as ``_load`` does."""
+    from .profiles import Profile, ProfileNotFound, find, load  # noqa: PLC0415
+    from .util import jload  # noqa: PLC0415
+
+    try:
+        return _load(args), None
+    except ProfileNotFound:
+        try:
+            find(args.profile, args.profile_path)
+        except ProfileNotFound:
+            pass
+        else:
+            raise  # the profile is there; something it extends is not
+        name = Path(args.profile).stem if args.profile.endswith(".toml") else args.profile
+        state = _outdir(take, name, args.out) / "state.json"
+        if not state.is_file():
+            raise
+    try:
+        values = jload(state).get("profile_values")
+    except (ValueError, OSError, AttributeError):
+        values = None
+    if isinstance(values, dict):
+        prof = Profile(name=name, path=state, values=values, source=dict.fromkeys(values, str(state)))
+    else:
+        prof = load("builtin:base", args.profile_path, validate_it=False)
+        prof.name = name
+    note = {
+        "profile": name,
+        "message": f"profile '{name}' is not installed here: this run can be viewed but not re-run",
+        "fix": f"to re-run it, copy {name}.toml into ~/.config/rushes/profiles (or the projects' profiles folder), "
+        "or pass --profile-path with the folder that holds it",
+    }
+    return prof, note
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     from .pipeline import STAGE_NAMES, Ctx, load_state, run  # noqa: PLC0415
 
@@ -144,6 +185,15 @@ def cmd_run(args: argparse.Namespace) -> int:
     if util is not None:
         summary["utilization"] = util
     if ok:
+        from . import history  # noqa: PLC0415
+
+        try:
+            turn = history.record(ctx.outdir, ctx.take)  # what this turn made (#42); never fails the run
+        except Exception as e:  # noqa: BLE001
+            turn = None
+            log(f"history: not recorded ({e})")
+        if turn is not None:
+            summary["turn"] = history.public(turn)
         text = f"OK: {ctx.outdir}"
         if util is not None:
             from .utilization import summary as utilization_summary  # noqa: PLC0415
@@ -333,12 +383,14 @@ def cmd_status(args: argparse.Namespace) -> int:
     take = Path(args.take).resolve()
     if not take.is_dir():
         raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
-    prof = _load(args)
+    prof, missing = _load_to_read(args, take)
     outdir = _outdir(take, prof.name, args.out)
     ctx = Ctx(take=take, outdir=outdir, profile=prof)
     st = load_state(ctx)
+    if missing:
+        st["profile_missing"] = missing
     previous = st["stages"].get("qa", {}).get("qa_inputs")
-    if previous:
+    if previous and not missing:  # the stand-in defaults are not the run's profile: no claim that the inputs changed
         current = qa_inputs(take, prof)
         st["qa_inputs_changed"] = current is not None and current != previous
     # the lanes of the last (or the running) run, for the GUI (ADR 0020): lane, what it waits on, its schedule state
@@ -356,6 +408,15 @@ def cmd_status(args: argparse.Namespace) -> int:
         )
     if sched:
         st["schedule"] = {"mode": sched.get("mode"), "deps": sched.get("deps") or {}}
+    from . import history  # noqa: PLC0415
+    from .util import log  # noqa: PLC0415
+
+    try:
+        st["turns"] = [history.public(t) for t in history.load(outdir)["turns"][-20:]]  # newest turns (#42), newest last
+        st["versions"] = history.versions(outdir)  # every kept version, oldest first (#43)
+    except RushesError as e:  # a broken history.json hides the cards, never the status
+        st["turns"], st["versions"] = [], []
+        log(f"history: {e.message}")
     rows = [(k, st["stages"].get(k, {})) for k in STAGE_NAMES]
     _out(
         args,
@@ -1326,6 +1387,25 @@ def cmd_review(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export(args: argparse.Namespace) -> int:
+    from . import nle  # noqa: PLC0415
+    from .pipeline import Ctx  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    prof = _load(args)
+    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
+    if not ctx.w("edl.json").exists():
+        raise RushesError(
+            "usage", f"no cut yet: {ctx.w('edl.json')} is missing", fix=f"rushes run {args.take} --profile {prof.name}"
+        )
+    dst = Path(args.zip).resolve() if args.zip else ctx.o(f"timeline-{args.format}.zip")
+    info = nle.export_zip(ctx, args.format, dst)
+    tracks = ", ".join(f"{k} ({v})" for k, v in info["tracks"].items())
+    warn = f"; {len(info['missing'])} media file(s) missing, left offline" if info["missing"] else ""
+    _out(args, info, f"{args.format}: {dst} ({info['frames']} frames at {info['fps']:g} fps; tracks {tracks}){warn}")
+    return 0
+
+
 def cmd_qa(args: argparse.Namespace) -> int:
     from .util import jload  # noqa: PLC0415
 
@@ -1458,10 +1538,10 @@ def cmd_signoff(args: argparse.Namespace) -> int:
     take = Path(args.take).resolve()
     if not take.is_dir():
         raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
-    prof = _load(args)
+    group = None if args.action == "status" else args.action
+    prof, missing = (_load(args), None) if group else _load_to_read(args, take)
     ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
     at = signoff.where(ctx)
-    group = None if args.action == "status" else args.action
     if group and not state_path(ctx).exists():
         raise RushesError(
             "usage",
@@ -1487,6 +1567,8 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         doc = signoff.load(ctx.outdir)
     rows = signoff.group_status(doc, fps)
     data = {"path": str(signoff.path(ctx.outdir)), "enforced": signoff.enforced(ctx), "signed": group, "groups": rows}
+    if missing:
+        data["profile_missing"] = missing
     lines = [f"signed {group}" if group else f"sign-offs in {data['path']}"]
     for r in rows:
         why = (
@@ -1507,7 +1589,7 @@ def cmd_review_pack(args: argparse.Namespace) -> int:
     from .pipeline import Ctx  # noqa: PLC0415
 
     take = Path(args.take).resolve()
-    prof = _load(args)
+    prof, missing = _load_to_read(args, take)
     ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
     p = review_pack.build(
         ctx.outdir,
@@ -1517,6 +1599,8 @@ def cmd_review_pack(args: argparse.Namespace) -> int:
         lines=int(prof.get("captions.lines", 1)),
         live=lambda owner: live(ctx, owner),
     )
+    if missing:
+        p["profile_missing"] = missing
     counts = ", ".join(f"{v} {k}" for k, v in p["counts"].items())
     _out(args, p, f"review pack: {p['path']} ({counts})", warnings=p["warnings"])
     return 0
@@ -1553,11 +1637,14 @@ def cmd_feedback(args: argparse.Namespace) -> int:
     take = Path(args.take).resolve()
     if not take.is_dir():
         raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
-    prof = _load(args)
     if args.action == "show":
+        _, missing = _load_to_read(args, take)
         d = feedback.read_doc(take)
+        if missing:
+            d = {**d, "profile_missing": missing}
         _out(args, d, json.dumps(d, indent=2))
         return 0
+    prof = _load(args)
     if args.action == "save":
         if not args.file:
             raise RushesError(
@@ -1626,6 +1713,58 @@ def cmd_feedback(args: argparse.Namespace) -> int:
     if d["next"]:
         lines.append(f"next: {d['next']}")
     _out(args, d, "\n".join(lines), warnings=d["warnings"])
+    return 0
+
+
+def cmd_thread(args: argparse.Namespace) -> int:
+    from . import thread  # noqa: PLC0415
+    from .pipeline import Ctx  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    if not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
+    if args.action == "show":
+        d = thread.load(take)
+        lines = [f"{m['id']} {m['from']}: {m['text']}" for m in d["messages"]] or ["no messages yet"]
+        _out(args, d, "\n".join(lines))
+        return 0
+    if not (args.text or "").strip():
+        raise RushesError("usage", "thread say needs --text", fix='rushes thread say <take> --text "cut the long pause"')
+    prof = _load(args)
+    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
+    d = thread.say(ctx, prof, args.text, at=args.at, selected=args.id, llm=args.propose)
+    lines = [f"rushes: {d['reply']['text']}"] + ([f"next: {d['next']}"] if d["next"] else [])
+    _out(args, d, "\n".join(lines), warnings=d["warnings"])
+    return 0
+
+
+def cmd_version(args: argparse.Namespace) -> int:
+    from . import history  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    if not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
+    prof = _load(args)
+    run = _outdir(take, prof.name, args.out)
+    if args.action == "list":
+        rows = history.versions(run)
+        lines = [f"{v['n']:>3} {v['at']} {v['summary']}" for v in rows] or ["no versions yet: a run that renders keeps one"]
+        _out(args, {"versions": rows}, "\n".join(lines))
+        return 0
+    nums = args.n or []
+    if args.action == "compare":
+        if len(nums) != 2:
+            raise RushesError("usage", "compare needs two version numbers", fix="rushes version compare <take> 2 3")
+        d = history.compare(run, nums[0], nums[1])
+        lines = [f"{d[k]['n']}: {d[k]['summary']}" for k in ("a", "b")]
+        lines.append("edits that differ: " + (", ".join(d["edits_changed"]) or "none"))
+        _out(args, d, "\n".join(lines))
+        return 0
+    if len(nums) != 1:
+        raise RushesError("usage", "revert needs one version number", fix="rushes version revert <take> 2")
+    d = history.revert(run, take, nums[0])
+    d["next"] = f"rushes run {take} --profile {prof.name}"
+    _out(args, d, f"{d['turn']['summary']}\nnext: {d['next']}")
     return 0
 
 
@@ -1953,6 +2092,34 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_feedback)
 
     p = sub.add_parser(
+        "thread",
+        help="steer the edit in plain words: say --text applies a message as feedback (a direction, else a note at --at) "
+        "and records it and the answer in <take>/thread.json; show prints the thread. It never runs or signs off: "
+        "data.next is the run that re-renders, its cache keeps every stage before data.rerun_from",
+    )
+    p.add_argument("action", choices=["say", "show"])
+    p.add_argument("take")
+    common(p)
+    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.add_argument("--text", help="say: the message in plain words, e.g. 'remove this' or 'the music is too loud'")
+    p.add_argument("--at", type=float, help="say: the playhead, output seconds (what 'this' is when nothing is selected)")
+    p.add_argument("--id", help="say: the selected decision id (what 'this' is)")
+    p.add_argument("--propose", action="store_true", help="say: hand what the rules do not read to the profile's language model")
+    p.set_defaults(fn=cmd_thread)
+
+    p = sub.add_parser(
+        "version",
+        help="every rendered version of a take's project, kept in <run>/versions/<n> (out/ and edits.json): list, "
+        "compare two, or revert to one (its edits and outputs come back as a new version; none is ever deleted)",
+    )
+    p.add_argument("action", choices=["list", "compare", "revert"])
+    p.add_argument("take")
+    p.add_argument("n", nargs="*", type=int, help="compare: two version numbers; revert: one")
+    common(p)
+    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.set_defaults(fn=cmd_version)
+
+    p = sub.add_parser(
         "project",
         help="a take's projects (run folders): list, rename, delete to the trash, restore, empty the trash, hide the take's card",
     )
@@ -1998,6 +2165,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--utilization", action="store_true", help="record utilization and fail rows below the CPU/GPU target")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.set_defaults(fn=cmd_bench)
+
+    p = sub.add_parser("export", help="a layered timeline for an NLE (every decision on its own track) as a zip with the media")
+    p.add_argument("take")
+    common(p)
+    p.add_argument("--format", required=True, choices=["premiere", "resolve", "kdenlive"], help="the NLE to open it in")
+    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.add_argument("--zip", help="where to write the zip (default <run>/out/timeline-<format>.zip)")
+    p.set_defaults(fn=cmd_export)
 
     p = sub.add_parser("qa", help="the QA verdict of a take's run (out/qa.json): pass, failed and warned gates")
     p.add_argument("take")

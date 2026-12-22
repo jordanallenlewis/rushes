@@ -69,7 +69,7 @@ and `contract`. The HTTP status follows the error kind:
 
 | Endpoint | Mirrors |
 |---|---|
-| `GET /api/contract` | `rushes contract` (with `serve.capabilities`: `feedback`, `draft`, `pause`, `open_folder`, `outputs`, `frame_history`, `cam_corner`, `signoff`: run bodies take `"signoff": true`, `new_take`, `upload`, `example`, `source_media`, `ai_services`, `setup`) |
+| `GET /api/contract` | `rushes contract` (with `serve.capabilities`: `feedback`, `draft`, `pause`, `open_folder`, `outputs`, `frame_history`, `cam_corner`, `signoff`: run bodies take `"signoff": true`, `new_take`, `upload`, `example`, `source_media`, `ai_services`, `setup`, `thread`, `versions`, `upload_resume`, `doctor`) |
 | `GET /api/ai?profile=` | the AI services the profile's `[llm]` could use: the local model server, the API providers (whether the key's variable is set, never its value) and the agent programs `rushes doctor` lists |
 | `POST /api/ai/test {service, profile?}` | one short text request to `local` or an API provider; nothing is sent when it is not set up; one at a time (429) |
 | `POST /api/ai/choose {service, model?}` | use `none`, `local` or a provider on this computer from now on (`llm.*` in `settings.toml`); never a key |
@@ -83,6 +83,8 @@ and `contract`. The HTTP status follows the error kind:
 | `POST /api/takes {name, exist_ok?}` | make a new take folder under the root (201; 409 when it exists, unless `exist_ok`) |
 | `GET /api/takes/{take}/files` | the take's video and audio files (also for an empty folder) and a count of the rest |
 | `PUT /api/takes/{take}/upload/{name}` | upload one video or audio file (raw body with `Content-Length`); never overwrites |
+| `PUT /api/takes/{take}/upload/{name}` with `Content-Range: bytes S-E/T`, `GET` of the same URL | a large upload in chunks that resumes: each chunk is appended to a kept hidden `.<name>.resume` (202 until the last chunk publishes the file, 201); a chunk out of place is 416; `GET` answers `{offset, done}`, where to go on from after a dropped connection, a reload or a restart |
+| `GET /api/doctor` | `rushes doctor` for the first run: `{ok, report, error, warnings}`, whole even when doctor fails (no ffmpeg) |
 | `POST /api/takes/example {}` | copy the bundled CC0 sample take to `<root>/sample-take` (501 when the install has none) |
 | `GET /api/takes/{take}/status?profile=` | `rushes status`; without `profile`, the take's running run, newest run folder, then `talking-head` |
 | `POST /api/takes/{take}/run` | `rushes run ... --events fd:N` in a subprocess (202 with `run_id`; 409 when locked) |
@@ -94,6 +96,8 @@ and `contract`. The HTTP status follows the error kind:
 | `GET /api/takes/{take}/signoff`, `POST .../signoff/{cut,look,package}` | `rushes signoff status`, `rushes signoff <group>` |
 | `GET, POST /api/takes/{take}/feedback`, `POST .../feedback/apply {force?, dry_run?}` | `rushes feedback show`, `rushes feedback save` (checked, then written to `<take>/feedback.json`), `rushes feedback apply` (starts no run; `rerun_from` names the stage to re-run from) |
 | `POST /api/takes/{take}/feedback/parse {text, at?, id?, propose?}` | `rushes feedback parse` (a typed direction as proposed changes in plain words; writes no feedback or edits, only the review pack it reads, as `GET review-pack` does; a body over 64 KB is 413, a `text` over 2000 characters or an `at` that is not a finite number of seconds is a usage error) |
+| `GET, POST /api/takes/{take}/thread {text, at?, id?, propose?, signoff?, no_signoff?, run?}` | `rushes thread show`, `rushes thread say` (the message applied as feedback and recorded with the answer in `<take>/thread.json`; when it changed the edit, the run starts with the body's own `signoff` / `no_signoff`, never one serve picks; `run: false` starts none) |
+| `GET /api/takes/{take}/versions`, `GET .../versions/compare?a=&b=`, `POST .../versions/{n}/revert` | `rushes version list`, `rushes version compare`, `rushes version revert` (every rendered version is kept in `<run>/versions/<n>`; a revert restores that version's `edits.json` and outputs as a new version, deletes none and starts no run; the kept media are served under `/media/.../preview/versions/<n>/out/`) |
 | `GET /api/takes/{take}/outputs?profile=` | the files directly under `out/`: path, size, mtime, kind |
 | `GET /api/takes/{take}/frames?stage=` | the stage's kept live frames (`work/live/<stage>/<k>.jpg`, the `kept` of its `frame` events) |
 | `GET /api/takes/{take}/qa` | `out/qa.json` |

@@ -6,7 +6,8 @@
   import type { KeptFrame } from '../lib/frameStrip';
 
   // `pinned`: a rendered frame the user scrubbed to (#22); null follows the live frame.
-  let { s, pinned = null, pinnedStage = null }: { s: Session; pinned?: KeptFrame | null; pinnedStage?: string | null } = $props();
+  // `master`: the run folder has the finished video (out/master.mp4).
+  let { s, pinned = null, pinnedStage = null, master = false }: { s: Session; pinned?: KeptFrame | null; pinnedStage?: string | null; master?: boolean } = $props();
 
   // The stage whose frame to show: the running one if it has a frame, else the latest that had one.
   const latest = $derived.by(() => {
@@ -56,6 +57,9 @@
   });
   // A finished run: the picture is only its last frame, so it offers the video itself.
   const finished = $derived(!pinned && !s.active && s.run.ended && s.run.ok === true);
+  // #354: once it has finished, the picture is the master itself (the last live frame is a low-resolution preview),
+  // with that frame as its poster until the video loads; a frame scrubbed to still shows that frame.
+  const playMaster = $derived(finished && master);
   const tOut = $derived(pinned ? pinned.t_out : (latest?.frame?.t_out ?? null));
   // Caption words around the frame's output time: the ones already spoken are lit, the current one highlighted.
   const line = $derived.by(() => {
@@ -69,7 +73,10 @@
 </script>
 
 <figure class="frame" aria-label="Live frame">
-  {#if shown}
+  {#if playMaster}
+    <!-- svelte-ignore a11y_media_has_caption -->
+    <video class="master" aria-label="The finished video" src={app.client.media(s.take, s.profile, 'master')} poster={shown ?? undefined} controls playsinline preload="metadata"></video>
+  {:else if shown}
     {#key key}
       <img class="enter" src={shown} alt={latest ? `Live ${latest.name} frame` : 'Latest preview'} />
     {/key}
@@ -115,7 +122,7 @@
 <style>
   /* the picture: as large as its place allows, 16:9, letterboxed on the window's own background, with no frame */
   .frame { position: relative; margin: 0; border-radius: var(--r-xs); overflow: hidden; background: var(--c-bg); aspect-ratio: 16 / 9; width: 100%; max-height: 100%; }
-  img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; outline: none; }
+  img, video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; outline: none; }
   /* what is over the picture reads the same in both themes: a dark scrim and a light label */
   .chips { position: absolute; left: var(--s-4); bottom: var(--s-4); display: flex; gap: var(--s-3); pointer-events: none; }
   /* Small frames: the chips go top-right, clear of the burned timecode (top-left) and every caption line (bottom). */
