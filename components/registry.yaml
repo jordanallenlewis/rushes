@@ -1756,7 +1756,23 @@ components:
   hardware_profiles:
   - cpu
   notes: Fresh credential-free browser context per capture; 4K device scale, dark mode, timeout; cached by URL and date.
-  contract: {pending: cards}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_cards.py. $ names a caller-supplied value.
+    entry: rushes.cards_browser:_capture
+    checked: "2026-12-22"
+    launch: {headless: true, timeout: $timeout_ms}
+    # beside these: one proxy on a closed loopback port, and one --disable-features that replaces Playwright's own
+    # default (matched as an exact string, so the list in rushes/cards.py is that of the locked Playwright minor)
+    args: ["--disable-background-networking", "--disable-preconnect", "--disable-quic", "--disable-webrtc",
+           "--dns-prefetch-disable",
+           "--disable-blink-features=SpeculationRules,SpeculationRulesFetchFromHeader,SpeculationRulesPrefetchProxy,SpeculationRulesPrefetchWithSubresources",
+           "--enforce-webrtc-ip-permission-check", "--host-resolver-rules=MAP * ~NOTFOUND",
+           "--proxy-bypass-list=<-loopback>", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+           "--webrtc-ip-handling-policy=disable_non_proxied_udp"]
+    context: {viewport: {width: 1920, height: 1080}, device_scale_factor: 2, color_scheme: dark, locale: en-US,
+              java_script_enabled: false, storage_state: null, service_workers: block}
+    goto: {wait_until: domcontentloaded, timeout: $timeout_ms}
+    screenshot: {full_page: true, animations: disabled, timeout: $timeout_ms}
+    routes: "**/*"  # every request and websocket of the page goes through Rushes' guard
 - id: deepgaze-iie
   stage: thumbnail
   name: DeepGaze IIE (saliency)

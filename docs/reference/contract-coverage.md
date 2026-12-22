@@ -2,7 +2,7 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-21 of 42 components that Rushes calls have an invocation contract (50%). See [invocation contracts](../explanation/invocation-contracts.md).
+22 of 42 components that Rushes calls have an invocation contract (52%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
@@ -22,12 +22,12 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | local-llm-via-llama-cpp-server | contract | rushes.llm:Provider.complete |
 | mediapipe | contract | rushes.engines.face:mediapipe |
 | opentimelineio | contract | rushes.stages.cut:write_otio |
+| playwright | contract | rushes.cards_browser:_capture |
 | pysubs2-libass | contract | rushes.stages.captions:build_subs |
 | video-depth-anything | contract | rushes.engines.depth:vda_small |
 | whisper-cpp | contract | rushes.stages.transcribe:whisper_cpp |
 | hardware-encoder-auto-select | covered by | ffmpeg |
 | svt-av1 | covered by | ffmpeg |
-| playwright | pending | cards |
 | onnxruntime | pending | foundation |
 | opencv-python-headless | pending | foundation |
 | zeroconf | pending | foundation |
