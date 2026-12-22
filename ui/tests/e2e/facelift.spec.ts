@@ -737,8 +737,9 @@ test.describe('run', () => {
     [0.1, 0.6, 0.2, 0.1].forEach((share, i) => expect(Math.abs(widths[i] / all - share)).toBeLessThanOrEqual(0.02));
     expect(await page.locator('.phases .bar').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height))).toEqual([4, 4, 4, 4]);
     // done is full, the current one is half way by time, the rest are empty
-    const fill = await page.locator('.phases .bar').evaluateAll((els) => els.map((el) => Math.round((el.firstElementChild!.getBoundingClientRect().width / el.getBoundingClientRect().width) * 100)));
-    expect(fill).toEqual([100, 50, 0, 0]);
+    // (the fills grow to their width: read them until they have settled)
+    const fill = () => page.locator('.phases .bar').evaluateAll((els) => els.map((el) => Math.round((el.firstElementChild!.getBoundingClientRect().width / el.getBoundingClientRect().width) * 100)));
+    await expect.poll(fill).toEqual([100, 50, 0, 0]);
     await expect(columns.nth(0)).toContainText(/Cut\s*1 of 1\s*10s/);
     await columns.nth(1).getByRole('button').focus();
     const steps = page.getByRole('group', { name: 'Look and sound: steps' });
