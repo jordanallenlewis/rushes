@@ -160,13 +160,34 @@ paths:
   /api/ai:
     get:
       tags: [serve]
-      summary: "AI services for a profile's [llm], report only: {profile, provider, none, local: {url, model, why, sends, in_use}, providers: [{id, label, sends, key_env, key_set, installed, install, model, in_use}], agents: [rushes doctor agents rows + sends], agent_terms_issue}. key_set says whether the variable is set, never its value"
+      summary: "AI services for a profile's [llm], report only: {profile, provider, none, local: {url, model, why, sends, in_use}, providers: [{id, label, sends, key_env, key_set, installed, install, model, in_use}], agents: [rushes doctor agents rows + sends and optional signin, device and terminal flags], agent_terms_issue}. key_set says whether the variable is set, never its value"
       parameters:
         - {name: job, in: query, schema: {enum: [copilot]}, description: "Return only {copilot: boolean} for the permitted services and local model. No program is started."}
         - {name: profile, in: query, required: false, schema: {type: string, default: talking-head}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/ai/signin:
+    post:
+      tags: [serve]
+      summary: "Run one installed program's own sign-in on the Rushes host. Returns {ok} on exit or timeout. Refresh GET /api/ai for sign-in state."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [service]
+              additionalProperties: false
+              properties:
+                service: {type: string, enum: ["cli:claude-code", "cli:codex"]}
+                device: {type: boolean, default: false, description: "Requires both device and terminal on the agent row."}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "415": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
   /api/ai/test:
     post:
       tags: [serve]
