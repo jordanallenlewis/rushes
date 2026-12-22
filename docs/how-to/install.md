@@ -179,6 +179,22 @@ reinstall with the full list: `pipx install --force "rushes[...]"`. `--force` ke
 
 The use-case pages say which of these they add to the second install, for example "plus `matte` and `ocr`".
 
+### PyTorch for skin and background blur
+
+Run `rushes doctor` on the computer that processes the frames, including the worker. Its PyTorch line checks the
+frame runtime separately from video encoding and ONNX models. Install `torch` in the same environment as Rushes.
+The `gpu` extra alone does not select a vendor build.
+
+- **NVIDIA** — choose the CUDA build compatible with your driver in the
+  [PyTorch installer](https://pytorch.org/get-started/locally/).
+- **AMD on Linux** — for a supported GPU choose ROCm in the same installer. Use the ROCm wheel index in its
+  command, including for supported integrated graphics. The default PyPI wheel does not provide ROCm.
+- **Apple silicon** — use the standard macOS arm64 wheel from PyPI (`python -m pip install torch`).
+  It includes [Metal support through MPS](https://developer.apple.com/metal/pytorch/).
+
+If pip reports that a CPU wheel already satisfies the requirement, reinstall `torch` with `--force-reinstall`
+using the selected index. Run `rushes doctor` again to check availability.
+
 ## Troubleshooting on macOS
 
 `command not found: rushes`:

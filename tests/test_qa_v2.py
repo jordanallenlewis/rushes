@@ -3,6 +3,7 @@ bumper-aware audio offset, the engines/plugins/licences block, and the `rushes r
 
 import importlib
 import json
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -928,3 +929,124 @@ def test_main_matte_uses_render_fit_and_camera_move():
     assert mask.sum() == 10000 and mask[:, 50:150].all()
     mask = visible(rec, 1, (100, 200))
     assert mask.sum() == 2500 and mask[25:75, 25:75].all()
+
+
+def test_matte_dips_do_not_depend_on_piece_boundaries(ctx_factory, monkeypatch):
+    from rushes.engines import matte
+    from rushes.picture import alpha_health
+    from rushes.stages import qa
+
+    clean = np.zeros((180, 240), np.float32)
+    clean[15:170, 30:210] = 1
+    damaged = clean.copy()
+    damaged[70:74, 55:185] = 0.45
+    frames = [clean] * 120
+    frames[37] = damaged  # between the old evenly spaced samples
+    measured = []
+    measure = alpha_health.interior_dips
+
+    def count(alpha, *args, **kwargs):
+        measured.append(alpha is damaged)
+        return measure(alpha, *args, **kwargs)
+
+    monkeypatch.setattr(alpha_health, "interior_dips", count)
+    ctx = ctx_factory()
+    ctx.w("matte").mkdir(exist_ok=True)
+    for cuts in ((0, 120), (0, 37, 65, 120)):
+        measured.clear()
+        pieces = {}
+        for start, end in zip(cuts, cuts[1:], strict=False):
+            pieces[str(start)] = {"frames": end - start, "src": [start, end]}
+            ctx.w(f"matte/{start}.mkv").touch()
+
+        def read(path, pieces=pieces):
+            a, b = pieces[path.stem]["src"]
+            return iter(frames[a:b])
+
+        monkeypatch.setattr(matte, "read_alpha", read)
+        r = qa.QARun(ctx=ctx, Q={}, master=Path("master.mp4"), probe={})
+        r._arts["work/matte.json"] = {"role": "main", "pieces": pieces}
+        qa.interior_alpha_family(r)
+        assert not r.gates["matte_interior_dips"]
+        info = r.info["matte_interior_dips"]
+        assert info["samples"] == 120 and info["worst"]["source_frame"] == 37
+        assert measured.count(True) == 1 and len(measured) <= 12 * len(pieces) + 1  # the slow check only where it can matter
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_matte_pictures_are_the_stored_frames_whatever_the_rate(tmp_path):
+    """A file without a stated frame rate (timestamps only): picture ``k`` is stored frame ``k``, none repeated."""
+    from rushes.stages.qa import _alpha_health_pictures
+
+    f = tmp_path / "p.mkv"
+    grey = "geq=lum='16+20*N':cb=128:cr=128"
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=black:s=64x64:r=30:d=0.3",
+        "-vf",
+        f"{grey},settb=1/1000,setpts=N*N*7+N*33",
+    ]
+    subprocess.run([*cmd, "-fps_mode", "passthrough", "-c:v", "ffv1", str(f)], check=True)
+    levels = [float(p.mean()) for p in _alpha_health_pictures(f)]
+    assert len(levels) == 9 and all(b > a + 10 for a, b in zip(levels, levels[1:], strict=False)), levels
+
+
+def test_dip_bound_is_never_below_the_measurement():
+    """The quick bound may send a clean frame to the full measurement, but it never lets a dip through."""
+    from rushes.picture.alpha_health import interior_dips
+    from rushes.stages.qa import _dip_bound
+
+    rng = np.random.default_rng(301)
+    above = 0
+    for _ in range(60):
+        alpha = np.zeros((120, 160), np.float32)
+        y, x = rng.integers(0, 30, 2)
+        alpha[y : y + 85, x : x + 110] = 1
+        for _ in range(rng.integers(1, 6)):  # holes, notches, soft patches, some of them reaching the frame edge
+            a, b = rng.integers(0, 110), rng.integers(0, 150)
+            alpha[a : a + rng.integers(1, 40), b : b + rng.integers(1, 40)] = rng.choice([0.0, 0.03, 0.4, 0.6, 0.8, 0.95])
+        mask = None
+        if rng.random() < 0.5:
+            mask = np.zeros(alpha.shape, bool)
+            mask[20:100, 30:140] = True
+        got = interior_dips(alpha, visible=mask)["dip_fraction"]
+        assert _dip_bound(alpha, mask) >= got
+        above += got > 0
+    assert above > 15  # the made-up frames do hold dips
+
+
+def test_dip_bound_leaves_out_only_certain_openings():
+    from rushes.stages.qa import _dip_bound
+
+    alpha = np.ones((80, 80), np.float32)
+    alpha[:20, :20] = 0
+    assert _dip_bound(alpha) == 0
+    alpha[20:24, 20:24] = 0.7  # only diagonally adjacent to the opening
+    assert _dip_bound(alpha) > 0
+    alpha[20:24, 20:24] = 1
+    alpha[:40, 50:54] = 0.7  # touching the frame alone does not prove an opening
+    assert _dip_bound(alpha) > 0
+    alpha[0, 50] = 0.4
+    assert _dip_bound(alpha) == 0
+
+
+def test_a_slight_dip_between_the_samples_must_last_two_frames():
+    from rushes.stages.qa import _alpha_health_result
+
+    def rows(*fractions, between=True):
+        return [
+            {"file": "a", "frame": i, "dip_fraction": f, "dip_pixels": 1, "largest_dip_component": 1, "between": between}
+            for i, f in enumerate(fractions)
+        ]
+
+    assert _alpha_health_result(rows(0, 0.0006, 0), "g")[0]
+    assert not _alpha_health_result(rows(0, 0.0006, 0.0006, 0), "g")[0]
+    assert not _alpha_health_result(rows(0, 0.0011, 0), "g")[0]
+    assert not _alpha_health_result(rows(0, 0.0006, 0, between=False), "g")[0]
+    split = [*rows(0, 0.0006), {**rows(0.0006)[0], "file": "b", "frame": 2}]
+    assert _alpha_health_result(split, "g")[0]  # neighbours are frames of the same piece

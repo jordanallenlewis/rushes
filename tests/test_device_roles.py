@@ -266,9 +266,11 @@ def test_doctor_prints_and_reports_what_each_device_does(monkeypatch, capsys):
     want = devices.lines(devices.describe(amd, accel="auto", encode="auto", usable=None))
     env, _ = call(["doctor", "--json"])
     assert devices.lines(env["data"]["devices"]) == want
+    assert "ROCm" in env["data"]["pytorch"][0]
     main(["doctor"])
     text = capsys.readouterr().out
     assert all(f"  {x}\n" in text for x in want) and "Exports video" in text
+    assert env["data"]["pytorch"][0] in text
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
@@ -284,3 +286,56 @@ def test_a_run_reports_where_its_steps_ran(tmp_path, capsys):
     ran = env["data"]["devices"]
     assert [(d["device"].startswith("CPU: "), [s["step"] for s in d["steps"]]) for d in ran["devices"]] == [(True, ["ingest"])]
     assert ran["hint"] is None
+
+
+def test_summary_explains_worker_fallbacks_only_for_steps_that_ran(tmp_path, two_gpus):
+    out = _run_folder(tmp_path, {"skin": ("cpu", 0, 2), "bokeh": ("gpu:cuda", 2, 4)})
+    path = out / "state.json"
+    state = json.loads(path.read_text())
+    for step, kind, reason in (
+        ("skin", "remote_unused", "worker lacks torch"),
+        ("bokeh", "remote_busy", "worker busy"),
+        ("ingest", "remote_unused", "old reason"),
+    ):
+        state["stages"][step]["notices"] = [{"kind": kind, "reason": reason}]
+    path.write_text(json.dumps(state))
+    result = devices.ran(out, two_gpus)
+    assert result["devices"][0]["steps"][0]["worker_reason"] == "worker lacks torch"
+    lines = devices.ran_lines(result)
+    assert "skin" in lines[0] and "worker lacks torch" in lines[0]
+    assert "bokeh" in lines[1] and "worker busy" in lines[1]
+    assert "old reason" not in str(result)
+
+
+@pytest.mark.parametrize(("vendor", "build"), [("nvidia", "CUDA"), ("amd", "ROCm"), ("apple", "MPS")])
+def test_frame_build_detection(monkeypatch, vendor, build):
+    import sys
+    from types import SimpleNamespace
+
+    gpu = SimpleNamespace(is_available=lambda: True)
+    machine = caps({vendor: {"devices": ["GPU"]}}, cpu=None, os="Darwin" if vendor == "apple" else "Linux")
+    monkeypatch.setitem(sys.modules, "torch", None)
+    assert build in devices.torch_lines(machine)[0]
+    version = SimpleNamespace(hip="6" if vendor == "amd" else None)
+    torch = SimpleNamespace(version=version, cuda=gpu, backends=SimpleNamespace(mps=gpu))
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    assert f"{build} available" in devices.torch_lines(machine)[0]
+    gpu.is_available = lambda: False
+    assert "install" in devices.torch_lines(machine)[0]
+
+
+def test_worker_reason_is_printable_and_local_fallbacks_are_ignored(tmp_path, two_gpus):
+    out = _run_folder(tmp_path, {"matte": ("cpu", 0, 2)})
+    path = out / "state.json"
+    state = json.loads(path.read_text())
+    state["stages"]["matte"]["fallbacks"] = [
+        {"from": "cuda", "to": "cpu", "error": "local error"},
+        {"from": "remote:cuda", "to": "cpu", "error": "worker\nstopped"},
+    ]
+    path.write_text(json.dumps(state))
+    assert devices.ran(out, two_gpus)["devices"][0]["steps"][0]["worker_reason"] == "worker stopped"
+
+
+def test_only_offer_matching_builds():
+    assert devices.torch_lines(caps({"apple": {"metal": False}}, cpu=None, os="Darwin")) == []
+    assert devices.torch_lines(caps({"amd": {}}, cpu=None, os="Windows")) == []
