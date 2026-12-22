@@ -147,11 +147,14 @@ Rules first and deterministic (`src/rushes/trims.py`):
 - **Broken-off words:** a word the recogniser marks with a hyphen ("New-") followed by a filler or by the whole word
   ("cli- climate"). "pre- and post-war" stays.
 - **Repeated on purpose, never cut:** emphasis of any length ("very, very, very", "much, much"), digits read out
-  ("5 5 5"), "again and again and again", a list of three or more items with the same opening whose items end on a
-  comma and a content word ("we saw heat, we saw rain, we saw wind"), and "the year before, and the year before that".
+  ("5 5 5"), "again and again and again", "the year before, and the year before that", and phrases that share an opening
+  but introduce different content ("we saw heat, we saw rain"). The next phrase must repeat the content words,
+  including numbers and names, before the cut can drop them. The review pack marks kept items as `parallel_list`.
+  A phrase that trails off on a function word ("we can open the, we can build the model") is a false start; only a number
+  or a name in it is kept.
 - **Restarts without a break:** a run of at most `cut.max_restart_words` words restarted with the same first two or
   more words (English contractions expanded, so "we're seeing" restarts "we are seeing") counts as a false start with
-  no comma or pause when a content word of the abandoned run comes back just after the restart: "we are seeing the
+  no comma or pause when the content words of the abandoned run come back just after the restart: "we are seeing the
   impacts of those we're seeing those impacts" drops "we are seeing the impacts of those". Parallel phrases with new
   content ("we're seeing heat waves, we're seeing floods") are left alone. Such a restart may cross a sentence end
   the speaker ran straight through (under 0.15 s between the two words): there the recogniser's full stop ("...the

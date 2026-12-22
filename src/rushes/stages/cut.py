@@ -12,6 +12,7 @@ The words validator requires whole sentences and word boundaries. Other engines 
 so the scan covers every sentence overlapping a final piece.
 
 Invariants:
+- Play chosen scripted takes in script order. Test: tests/test_script_takes.py::test_cut_plays_the_five_chosen_takes_in_script_order
 - Persist verified word ends on the edit for output mapping. Test: tests/test_holds.py::test_overshot_word_survives_output_mapping
 - Both pass-through and silence cuts exclude scan-prohibited sentences. Test: tests/test_declared_reads.py::test_a_non_word_engine_never_keeps_a_scan_drop
 - No piece shows a damaged source frame: long damage leaves the edit, a held picture covers the rest. Test: tests/test_damage.py::test_no_damaged_frame_is_on_screen
@@ -606,7 +607,8 @@ def validate(
     rej, warn = [], []
     if details is None:
         details = []
-    for a, b in zip(pieces, pieces[1:]):
+    source = sorted(pieces, key=lambda p: p["src0"])
+    for a, b in zip(source, source[1:]):
         if b["src0"] < a["src1"] - 1e-6:
             rej.append(f"pieces overlap at {b['src0']:.2f}s")
             details.append(f"Two clips overlap at {mmss(b['src0'])}.")
@@ -901,6 +903,7 @@ def word_trims(
         words,
         str(ctx.p("transcribe.language", "en")),
         extra_fillers=list(ctx.p("cut.filler_words") or []),
+        include_lists=True,
         max_fs_words=int(ctx.p("cut.max_false_start_words", 5)),
         max_restart_words=int(ctx.p("cut.max_restart_words", 8)),
         sent_of=sent_of,
@@ -1162,6 +1165,65 @@ def check_missing_speech(gaps: list[dict], pieces: list[dict], words: list[dict]
         )
 
 
+def script_selection(plan: dict, sents: list[dict], words: list[dict], keep: set[int]) -> tuple[list[dict], dict[int, int]]:
+    """Limit a shared sentence to its chosen half. A sentence keep restores both halves."""
+    order = {}
+    for row in plan["lines"]:
+        if row["chosen"] is None:
+            continue
+        a = row["attempts"][row["chosen"]]
+        if "w0" in a:
+            order.update(dict.fromkeys(range(a["w0"], a["w1"] + 1), row["line"]))
+    out = []
+    for s in sents:
+        lo, hi = s["w0"], s["w1"]
+        chosen = [i for i in range(lo, hi + 1) if i in order]
+        if chosen and s["id"] not in keep and (chosen[0] != lo or chosen[-1] != hi):
+            a, b = chosen[0], chosen[-1]
+            s = s | {
+                "w0": a,
+                "w1": b,
+                "t0": words[a]["t0"],
+                "t1": words[b]["t1"],
+                "text": " ".join(w["w"] for w in words[a : b + 1]),
+            }
+        out.append(s)
+    return out, order
+
+
+def assemble_script(
+    pieces: list[dict], heard: list[dict], sent_of: dict[int, int], order: dict[int, int], fps: float
+) -> list[dict]:
+    """Split continuous speech between lines, then permute scripted runs in place around off-script speech."""
+    runs = []
+    for piece in pieces:
+        groups = []
+        for w in heard:
+            if not piece["src0"] <= (w["t0"] + w["t1"]) / 2 < piece["src1"]:
+                continue
+            line = order.get(w["i"])
+            if not groups or groups[-1][0] != line:
+                groups.append((line, []))
+            groups[-1][1].append(w)
+        start = piece["src0"]
+        if not groups:
+            runs.append((None, [piece]))
+        for i, (line, ws) in enumerate(groups):
+            end = piece["src1"]
+            if i + 1 < len(groups):
+                mid = (ws[-1]["t1"] + groups[i + 1][1][0]["t0"]) / 2
+                end = round(round(mid * fps) / fps, 4)
+            ids = list(dict.fromkeys(sent_of[w["i"]] for w in ws))
+            part = piece | {"src0": start, "src1": end, "sids": ids}
+            if not runs or runs[-1][0] != line or line is None:
+                runs.append((line, [part]))
+            else:
+                runs[-1][1].append(part)
+            start = end
+    scripted = iter(sorted((r for r in runs if r[0] is not None), key=lambda r: r[0]))
+    return [p for line, parts in runs for p in (parts if line is None else next(scripted)[1])]
+
+
 def build_edl(
     ctx: Ctx,
     extra_cut: set[int] | None = None,
@@ -1177,7 +1239,9 @@ def build_edl(
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
     words = read_artifact(ctx.w("words.json"), "words")
     sents = read_artifact(ctx.w("sentences.json"), "sentences")
-    flags = {int(k): v for k, v in read_artifact(ctx.w("flags.json"), "flags").items()} if ctx.w("flags.json").exists() else {}
+    doc = read_artifact(ctx.w("flags.json"), "flags", unwrap=False) if ctx.w("flags.json").exists() else {}
+    flags = {int(k): v for k, v in doc.get("flags", doc).items()}
+    script = doc.get("script")
     plan = read_artifact(ctx.w("plan.json"), "plan") if ctx.w("plan.json").exists() else {"chapters": []}
     E: dict = {k: float(ctx.p(f"cut.{k}")) for k in ("max_pause", "pre_roll", "post_roll", "min_piece", "max_cuts_per_min")}
     eng = ctx.p("cut.engine", "words")
@@ -1299,6 +1363,9 @@ def build_edl(
         ctx.w("selection.json").unlink(missing_ok=True)  # only a selection the cut applied is on disk
     cut |= prohibit & sids  # and after the selector: a selection never brings one back
     kept = {s["id"] for s in sents if s["id"] not in cut}
+    order = {}
+    if script and eng == "words":
+        sents, order = script_selection(script, sents, words, keep_ids | cut)
     db = float(ctx.p("cut.silence_db", -35))
     sent_of = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
     found, removed, timing, unmatched = (
@@ -1359,18 +1426,22 @@ def build_edl(
     tail_beat = max(float(ctx.p("cut.tail", 0.0)), min_tail)
     scenes = scene_starts(ctx) if eng == "words" and env is not None else []
     scenes = sorted(scenes + [t for a in avoid for t in a])  # no piece grows over damage, as over a picture cut
-    if eng == "words" and env is not None and pieces:
-        edge_info = edgelib.fit_edges(
+    reorder = bool(script and order and not script["in_order"])
+
+    def fit_edges(blocked: list[tuple[float, float]]) -> dict:
+        return edgelib.fit_edges(
             pieces, words, kept, sents, env, floor, duration=ing["duration"], scene_starts=scenes,
-            lead_in=lead_in, tail=tail_beat, post_roll=E["post_roll"], forbidden=forbidden,
+            lead_in=lead_in, tail=tail_beat, post_roll=E["post_roll"], forbidden=blocked,
             min_lead_s=min_lead, face_samples=edge_face_samples(ctx), voice=voice, fps=ing["fps"],
         )  # fmt: skip
+
+    if eng == "words" and env is not None and pieces and not reorder:
+        edge_info = fit_edges(forbidden)
     forbidden += avoid
     pieces = merge_small(pieces, E, forbidden)
     snap(pieces, ing["fps"], ing["duration"])
-    pieces = privacy.without_spans(
-        pieces, [(math.floor(a * ing["fps"]) / ing["fps"], math.ceil(b * ing["fps"]) / ing["fps"]) for a, b in drops]
-    )
+    frame_drops = [(math.floor(a * ing["fps"]) / ing["fps"], math.ceil(b * ing["fps"]) / ing["fps"]) for a, b in drops]
+    pieces = privacy.without_spans(pieces, frame_drops)
     kept_words = [w for w in words if sent_of.get(w["i"]) in kept and w["i"] not in removed]
     pieces = drop_slivers(pieces, kept_words, ing["fps"], ing["duration"], forbidden)
     if eng == "words" and env is not None and len(pieces) > 1:
@@ -1409,6 +1480,14 @@ def build_edl(
             ctx.events.decided(what, why, chosen=chosen, rejected=["fail the cut"], confidence=1.0)
     out_fps = float(ctx.p("render.fps", 0) or 0) or float(ing["fps"])  # frame indices at the output rate
     E["frame"] = 1.0 / max(float(ing["fps"]), out_fps)
+    if reorder and pieces:
+        pieces = assemble_script(pieces, kept_words, sent_of, order, ing["fps"])
+        if env is not None:
+            # The new head and tail cannot grow into another selected take.
+            bounds = [(p["src0"], p["src1"]) for p in pieces]
+            edge_info = fit_edges(forbidden + bounds)
+            snap(sorted(pieces, key=lambda p: p["src0"]), ing["fps"], ing["duration"])
+            pieces = privacy.without_spans(pieces, frame_drops)
     pieces = place(pieces, out_fps)  # no piece with zero output frames
     if not pieces:
         if persisted and prohibit:
