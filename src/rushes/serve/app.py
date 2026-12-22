@@ -365,8 +365,9 @@ def build_app(cfg: Config) -> Starlette:
 
         body = await _body(request)
         answers = body.get("answers", body)
+        keys = body.get("set") if "answers" in body else None  # reviewed keys beside the answers (profile_keys)
         try:
-            text = build_profile(answers)
+            text = build_profile(answers, keys)
         except ProfileBuilderError as e:
             return _ok("profile draft", {"toml": None, "errors": [str(e)]})
         return _ok("profile draft", {"toml": text, "errors": []})
@@ -377,17 +378,20 @@ def build_app(cfg: Config) -> Starlette:
 
         body = await _body(request)
         if "answers" in body:
-            unknown = sorted(set(body) - {"answers", "overwrite"})
+            unknown = sorted(set(body) - {"answers", "overwrite", "set"})
             if unknown:
-                raise RushesError("usage", f"unknown profile save field {unknown[0]!r}", fix="send answers and overwrite only")
+                raise RushesError(
+                    "usage", f"unknown profile save field {unknown[0]!r}", fix="send answers, overwrite and set only"
+                )
         answers = body.get("answers", body)
+        keys = body.get("set") if "answers" in body else None
         overwrite = body.get("overwrite", False)
         if not isinstance(overwrite, bool):
             raise RushesError("usage", "overwrite must be true or false", fix='send "overwrite": true or false')
         if answers is body and "overwrite" in answers:
             answers = {key: value for key, value in answers.items() if key != "overwrite"}
         try:
-            path = save_profile(answers, overwrite=overwrite)
+            path = save_profile(answers, overwrite=overwrite, keys=keys)
         except ProfileExistsError as e:
             raise RushesError("locked", str(e), fix='send "overwrite": true to replace it') from e
         except ProfileBuilderError as e:

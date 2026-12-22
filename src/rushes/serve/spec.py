@@ -116,6 +116,8 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "ai_services": True,  # GET /api/ai and POST /api/ai/test: the AI services screen
         "doctor": True,  # GET /api/doctor: rushes doctor for the first run, each failure with its fix (#44)
         "setup": True,  # GET/POST /api/setup, /api/hardware and POST /api/ai/choose: the first run and the settings page
+        # POST /api/profile/draft and /save take "set": reviewed keys (SAFE_SET_KEYS) written after the answers (#723)
+        "profile_keys": True,
         "style": True,  # GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes
         "example": _example_bundled(),  # POST /api/takes/example: false in an install without the sample take
     }
