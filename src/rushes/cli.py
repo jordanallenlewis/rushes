@@ -1729,10 +1729,14 @@ def cmd_log(args: argparse.Namespace) -> int:
     folder = Path(args.folder).resolve()
     if not folder.is_dir():
         raise RushesError("usage", f"folder not found: {folder}", fix="pass the folder that holds the rushes")
-    if args.find:
-        hits = footage_log.find(footage_log.load(folder), args.find, limit=args.limit)
+    if args.find or args.shot:
+        phrase = args.find or args.shot
+        if args.shot:
+            hits = footage_log.find_shot(folder, phrase, limit=args.limit)
+        else:
+            hits = footage_log.find(footage_log.load(folder), phrase, limit=args.limit)
         text = "\n".join(f"{h['file']} {h['t0']:.2f}-{h['t1']:.2f} s: {h['text']} ({h['score']:g})" for h in hits)
-        _out(args, {"phrase": args.find, "hits": hits}, text or f"not found: {args.find}")
+        _out(args, {"phrase": phrase, "hits": hits}, text or f"not found: {phrase}")
         return 0
     doc = footage_log.build(folder, _load(args))
     page = folder / footage_log.LOG_DIR / "log.md"
@@ -2632,8 +2636,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("folder")
     common(p)
-    p.add_argument("--find", metavar="PHRASE", help="where a spoken phrase is: clip and time range, from the last log")
-    p.add_argument("--limit", type=int, default=10, help="--find: at most this many hits (default 10)")
+    search = p.add_mutually_exclusive_group()
+    search.add_argument("--shot", metavar="DESCRIPTION", help="rank footage by a visual description using local SigLIP 2")
+    search.add_argument("--find", metavar="PHRASE", help="where a spoken phrase is: clip and time range, from the last log")
+    p.add_argument("--limit", type=int, default=10, help="--find or --shot: at most this many hits (default 10)")
     p.set_defaults(fn=cmd_log)
 
     p = sub.add_parser("mcp", help="serve the Rushes tools to an agent over MCP on stdio (spike; needs rushes[agent])")
