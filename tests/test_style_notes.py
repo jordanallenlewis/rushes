@@ -5,11 +5,14 @@ from __future__ import annotations
 import json
 import tomllib
 
+import jsonschema
 import pytest
 
+from rushes import llm
 from rushes import profiles as P
 from rushes import style_notes as sn
 from rushes.contract import RushesError
+from rushes.setkeys import SAFE_SET_KEYS
 
 MINE = """# my house style: comments stay
 description = "mine"
@@ -51,6 +54,8 @@ def test_phrasebook_maps_one_sentence_with_the_mapping_shown(tmp_path):
         "proposed": 0.5,
         "why": "a lower pause limit tightens the pacing",
         "source": "phrasebook",
+        "label": "Longest pause kept (s)",
+        "sure": True,
     }
     assert rows["captions.size"]["proposed"] == 0.065 and rows["captions.size"]["phrase"] == "big bold captions"
     assert rows["sound.music"]["proposed"] == "none"
@@ -105,6 +110,8 @@ def test_locked_key_is_blocked_not_proposed(tmp_path):
 def test_every_phrasebook_value_validates_on_the_base_profile():
     prof = P.load("talking-head")
     for e in sn.phrasebook():
+        if e["op"] == "none":
+            continue
         v = sn.value(e, prof.get(e["key"]))
         assert P.value_errors(prof, {e["key"]: v}) == [], e["pattern"]
         assert e["key"] in P.known_keys()
@@ -123,13 +130,14 @@ class _Model:
 
 def test_model_maps_what_the_phrasebook_missed_and_bad_values_never_pass(tmp_path):
     _d, prof = _mine(tmp_path)
-    m = _Model({"rows": [{"phrase": "warm", "key": "captions.bold", "value": False, "why": "a calmer line"}]})
+    m = _Model({"rows": [{"n": 1, "key": "captions.bold", "value": False}]})
     d = sn.propose(prof, "warm, no music", m)
     assert [r["source"] for r in d["rows"]] == ["phrasebook", "model"] and d["unmapped"] == []
-    assert "- warm" in m.calls[0] and "no music" not in m.calls[0].split("Phrases:")[1]
-    bad = _Model({"rows": [{"phrase": "warm", "key": "captions.size", "value": 9, "why": "x"}]})
+    assert [r["sure"] for r in d["rows"]] == [True, False]  # what a model guessed is never taken for granted
+    assert "1. warm" in m.calls[0] and "no music" not in m.calls[0].split("Wishes:")[1]
+    bad = _Model({"rows": [{"n": 1, "key": "captions.size", "value": 9}]})
     d = sn.propose(prof, "warm", bad)
-    assert d["rows"] == [] and d["unmapped"] == ["warm"] and d["warnings"]
+    assert d["rows"] == [] and d["unmapped"] == ["warm"]  # listed as not set, never dropped in silence
 
 
 def test_cli_proposes_and_writes_nothing_without_write(tmp_path, capsys):
@@ -176,3 +184,107 @@ def test_accept_naming_no_row_is_refused(tmp_path):
 
     with pytest.raises(RushesError, match="cut.nope"):
         select([{"key": "cut.max_pause"}], "cut.nope")
+
+
+def test_common_wishes_need_no_model(tmp_path):
+    _d, prof = _mine(tmp_path)
+    text = (
+        "relaxed pace, cut the ums, keep my jokes, short captions, colour the numbers, a few zooms on my face, "
+        "quiet warm music, almost no sound effects, even out the light, no background blur, chapter cards, one short"
+    )
+    d = sn.propose(prof, text)
+    got = {r["key"]: r["proposed"] for r in [*d["rows"], *d["unchanged"]]}
+    assert got["moves.max_per_min"] == 3 and got["sound.music_mood"] == "warm" and got["bokeh.enabled"] is False
+    assert got["captions.highlight"] == "keywords" and got["picture.exposure"] == "match" and got["shorts.count"] == 1
+    assert "sound.sfx" not in got and got["sound.sfx_max_per_min"] >= 1  # almost none is not none
+    assert d["unmapped"] == ["keep my jokes"]
+
+
+def test_a_wish_without_a_setting_is_listed_and_no_model_is_asked_to_guess(tmp_path):
+    _d, prof = _mine(tmp_path)
+    m = _Model({"rows": [{"n": 1, "key": "cut.key_pause", "value": 0.4}]})
+    d = sn.propose(prof, "keep my jokes", m)
+    assert m.calls == [] and d["rows"] == [] and d["unmapped"] == ["keep my jokes"]
+
+
+def test_long_notes_in_markdown_are_split_at_lines_and_headings_wish_nothing():
+    wrapped = "I walk and talk to the camera and I would like the whole edit to\nfeel like a walk with me"
+    assert sn.phrases(f"# My style\n\n- tight cuts\n- no music\n\n{wrapped}") == [
+        "tight cuts",
+        "no music",
+        "i walk",
+        "talk to the camera",
+        "i would like the whole edit to feel like a walk with me",
+    ]
+
+
+def test_the_model_reply_is_bounded_and_can_only_name_real_keys_and_options():
+    """The 3-minute wait ended in cut-off JSON: every row repeated a long phrase and a reason, up to the token limit."""
+    schema = sn._schema(3)
+    row = {"n": 3, "key": "captions.highlight", "value": "keywords"}
+    longest = max(len(json.dumps({"n": 80, "key": k, "value": "x" * 12})) for k in sn.MODEL_KEYS)
+    assert schema["properties"]["rows"]["maxItems"] * longest / 2.5 < sn.MODEL_TOKENS * 1.0  # 2.5 characters a token
+    jsonschema.validate({"rows": [row]}, schema)
+    for bad in ({**row, "value": "numbers"}, {**row, "key": "captions.colour"}, {**row, "n": 4}, {**row, "why": "x"}):
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate({"rows": [bad]}, schema)
+    assert set(sn.MODEL_KEYS) <= SAFE_SET_KEYS and all(sn.about(k) for k in sn.MODEL_KEYS)
+
+
+def test_the_model_question_has_one_time_limit_and_a_failure_is_a_plain_sentence(tmp_path, monkeypatch):
+    seen = {}
+
+    def slow(self, system, user, schema=None, **_kw):
+        seen.update(timeout=self.cfg["timeout"], max_tokens=self.cfg["max_tokens"], calls=seen.get("calls", 0) + 1)
+        return '{"rows": [{"n": 1, "key'  # cut off in the middle
+
+    monkeypatch.setattr(llm, "probe", lambda *_a, **_k: (True, "local"))
+    monkeypatch.setattr(llm.Provider, "complete", slow)
+    _d, prof = _mine(tmp_path)
+    d = sn.propose(prof, "warm, no music", llm.Provider({"provider": "openai-compatible", "base_url": "http://127.0.0.1:9/v1"}))
+    assert seen["calls"] == 1 and 0 < seen["timeout"] <= sn.MODEL_SECONDS <= 60 and seen["max_tokens"] == sn.MODEL_TOKENS
+    assert [r["key"] for r in d["rows"]] == ["sound.music"] and d["unmapped"] == ["warm"]
+    assert d["ai"]["state"] == "failed" and not any(c in d["ai"]["message"] for c in "{}[]_")
+
+
+def test_cli_writes_the_approved_rows_and_never_asks_again(tmp_path, capsys, monkeypatch):
+    from rushes.cli import main
+
+    d, _prof = _mine(tmp_path)
+    monkeypatch.setattr(sn, "propose", lambda *_a, **_k: pytest.fail("mapped again: the second answer can differ"))
+    rows = json.dumps([{"key": "moves.max_per_min", "value": 3, "phrase": "a few zooms"}])
+    args = ["profile", "notes", "mine", "--profile-path", str(d), "--text", "a few zooms", "--write", "--json"]
+    assert main([*args, "--rows", rows]) == 0
+    assert json.loads(capsys.readouterr().out)["data"]["saved"] == {"moves.max_per_min": 3, "style.notes": "a few zooms"}
+    doc = tomllib.loads((d / "mine.toml").read_text())
+    assert doc["moves"]["max_per_min"] == 3 and doc["provenance"]["moves.max_per_min"] == 'style note "a few zooms"'
+    before = (d / "mine.toml").read_text()
+    for bad in (
+        '[{"key": "llm.base_url", "value": "http://x"}]',
+        '[{"key": "moves.max_per_min", "value": 99}]',
+        "[]",
+        "{",
+        '[{"key": 1}]',
+    ):
+        assert main([*args, "--rows", bad]) != 0
+        assert not json.loads(capsys.readouterr().out)["ok"]
+    assert (d / "mine.toml").read_text() == before
+
+
+def test_explain_names_each_setting_in_words(capsys):
+    from rushes.cli import main
+
+    assert main(["profile", "explain", "talking-head", "--keys", "cut.max_pause", "captions.halo_above", "--json"]) == 0
+    rows = {r["key"]: r for r in json.loads(capsys.readouterr().out)["data"]}
+    assert rows["cut.max_pause"]["label"] == "Longest pause kept (s)"
+    assert rows["cut.max_pause"]["about"] == "Pauses longer than this are tightened"
+    assert rows["captions.halo_above"]["label"] == "Captions: halo above" and rows["captions.halo_above"]["about"]
+
+
+def test_saving_a_profile_from_the_studio_keeps_approved_notes(tmp_path):
+    from rushes.profile_builder import build_profile
+
+    doc = tomllib.loads(
+        build_profile({"name": "Mine", "base_profile": "vlog"}, {"cut.fillers": "remove", "style.notes": "cut the ums"})
+    )
+    assert doc["cut"]["fillers"] == "remove" and doc["style"]["notes"] == "cut the ums"

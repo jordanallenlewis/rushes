@@ -6,8 +6,10 @@
   Writes go only into your own profile, and only the rows you leave checked.
 -->
 <script lang="ts">
-  import { acceptedKeys, lookGroups, searchSettings, settingRows, shown, STATUS_WORDS, targetStatus } from '../lib/styleModel';
-  import type { ExplainRow, LearnRow, ProfileHistory, StyleLearn, StyleMatch, StyleNotes, Take } from '../lib/types';
+  import { onDestroy } from 'svelte';
+  import { ApiError } from '../lib/api';
+  import { aiNote, checkedAtFirst, lookGroups, notSetTitle, plainValue, searchSettings, settingRows, shown, STATUS_WORDS, targetStatus } from '../lib/styleModel';
+  import type { ExplainRow, LearnRow, NoteRow, NotesBody, ProfileHistory, StyleLearn, StyleMatch, StyleNotes, Take } from '../lib/types';
   import Icon from './Icon.svelte';
 
   interface StyleClient {
@@ -17,12 +19,16 @@
     profileHistory(profile: string): Promise<ProfileHistory>;
     profileLearn(profile: string): Promise<StyleLearn>;
     profileLearnAnswer(profile: string, body: { accept?: string[]; reject?: string[] }): Promise<StyleLearn & { written?: string[] }>;
-    profileNotes(profile: string, body: { text?: string; write?: boolean; accept?: string[] }): Promise<StyleNotes>;
+    profileNotes(profile: string, body: NotesBody, signal?: AbortSignal): Promise<StyleNotes>;
   }
-  interface Props { profile: string; own: boolean; client: StyleClient; onwrote?: () => void }
+  interface Props { profile: string; own: boolean; client: StyleClient; onwrote?: (saved: Record<string, unknown>) => void }
   let { profile, own, client, onwrote }: Props = $props();
 
-  const why = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
+  function why(e: unknown, fallback: string): string {
+    if (e instanceof ApiError && !e.envelope) return e.status === 0 ? 'Rushes is not reachable. Check that it is still running, then try again.' : `${fallback} Try again.`;
+    if (e instanceof ApiError) return `${e.message}.${e.fix ? ` Next step: ${e.fix}.` : ''}`;
+    return e instanceof Error ? e.message : fallback;
+  }
 
   // ---- what the profile is now: explain (with locks) and history, asked for again after each write
   let settings = $state<ExplainRow[] | null>(null);
@@ -41,7 +47,8 @@
   const groups = $derived(lookGroups(rows));
   let query = $state('');
   const found = $derived(searchSettings(rows.values(), query));
-  function wrote(what: string) { said = what; fresh++; onwrote?.(); }
+  function wrote(what: string, saved: Record<string, unknown>) { said = what; fresh++; onwrote?.(saved); }
+  const nameOf = (key: string, label?: string) => label || rows.get(key)?.label || key;
 
   // ---- 1 at a glance: the newest take made with this profile, scored against style.targets
   let takes = $state<Take[]>([]);
@@ -72,23 +79,63 @@
   });
 
   // ---- 2 describe your style: notes mapped to settings, shown as a diff, written only on accept
+  const LIMIT_S = 75; // the server gives the AI 60 s; past this it is not coming back
+  const NOT_SET_SHOWN = 6;
   let notes = $state('');
+  let asked = ''; // the words the rows below were made from (the field may have changed since)
   let mapped = $state<StyleNotes | null>(null);
   let mapping = $state(false);
-  let noteOff = $state(new Set<string>());
+  let waited = $state(0);
+  let noteOn = $state(new Set<string>());
+  let saving = $state(false);
+  let noteProblem = $state('');
+  let noteSaid = $state('');
+  let ask: AbortController | null = null;
+  const sure = $derived((mapped?.rows ?? []).filter((r) => r.sure ?? r.source !== 'model'));
+  const unsure = $derived((mapped?.rows ?? []).filter((r) => !(r.sure ?? r.source !== 'model')));
+  const chosen = $derived((mapped?.rows ?? []).filter((r) => noteOn.has(r.key)));
   async function mapNotes() {
-    mapping = true; said = ''; problem = '';
-    try { mapped = await client.profileNotes(profile, { text: notes }); noteOff = new Set(); } catch (e) { problem = why(e, 'Could not read the notes.'); } finally { mapping = false; }
-  }
-  async function writeNotes() {
-    if (!mapped) return;
-    const accept = acceptedKeys(mapped.rows.map((r) => r.key), noteOff);
-    if (!accept.length) return;
+    if (mapping || !notes.trim()) return;
+    const mine = new AbortController();
+    ask = mine;
+    mapping = true; mapped = null; waited = 0; noteProblem = ''; noteSaid = '';
+    const start = Date.now();
+    let late = false;
+    const tick = setInterval(() => {
+      waited = Math.floor((Date.now() - start) / 1000);
+      if (waited >= LIMIT_S) { late = true; mine.abort(); }
+    }, 250);
+    const text = notes;
     try {
-      const r = await client.profileNotes(profile, { text: notes, write: true, accept });
+      const got = await client.profileNotes(profile, { text }, mine.signal);
+      if (mine.signal.aborted) return;
+      asked = text; mapped = got; noteOn = checkedAtFirst(got.rows);
+      noteSaid = got.rows.length ? `${got.rows.length} setting${got.rows.length === 1 ? '' : 's'} to check.` : '';
+    } catch (e) {
+      if (late) noteProblem = `There was no answer within ${LIMIT_S} seconds. Nothing was changed. Try again, or use fewer and shorter wishes.`;
+      else if (!mine.signal.aborted) noteProblem = why(e, 'Your words could not be matched to settings.');
+    } finally { clearInterval(tick); if (ask === mine) { ask = null; mapping = false; } }
+  }
+  function cancelNotes() {
+    ask?.abort(); ask = null; mapping = false;
+    noteSaid = 'Cancelled. Nothing was changed.';
+    askButton?.focus();
+  }
+  let askButton = $state<HTMLButtonElement>();
+  onDestroy(() => ask?.abort());
+  async function writeNotes() {
+    if (!chosen.length || saving) return;
+    saving = true; noteProblem = ''; noteSaid = '';
+    const labels = new Map(chosen.map((r) => [r.key, nameOf(r.key, r.label)]));
+    try {
+      // the rows as they are on the screen: Rushes saves these values and never works them out again
+      const r = await client.profileNotes(profile, { text: asked, write: true, rows: $state.snapshot(chosen).map((x) => ({ key: x.key, value: x.proposed, phrase: x.phrase })) });
+      const saved = r.saved ?? {};
+      const told = [...labels].map(([key, name]) => (key in saved ? `${name}: ${plainValue(saved[key])}` : name));
       mapped = null;
-      wrote(`Wrote ${(r.written ?? accept).length} setting${accept.length === 1 ? '' : 's'} into ${profile}. The old version is in its history.`);
-    } catch (e) { problem = why(e, 'Could not write the profile.'); }
+      noteSaid = `Saved in ${profile}. ${told.join(' · ')}. The version before is in its history.`;
+      wrote('', saved);
+    } catch (e) { noteProblem = why(e, 'The profile could not be saved.'); } finally { saving = false; }
   }
   function toggle(set: Set<string>, key: string): Set<string> { const n = new Set(set); if (n.has(key)) n.delete(key); else n.add(key); return n; }
 
@@ -104,7 +151,7 @@
     said = ''; problem = '';
     try {
       await client.profileLearnAnswer(profile, yes ? { accept: [r.key] } : { reject: [r.key] });
-      if (yes) wrote(`${r.key} is now ${shown(r.proposed)} in ${profile}.`); else { said = `Not offered again until the evidence changes.`; fresh++; }
+      if (yes) wrote(`${nameOf(r.key)} is now ${plainValue(r.proposed)} in ${profile}.`, { [r.key]: r.proposed }); else { said = `Not offered again until the evidence changes.`; fresh++; }
     } catch (e) { problem = why(e, 'Could not answer the suggestion.'); }
   }
   const evidence = (r: LearnRow) => `Seen in ${r.evidence.takes.length} of ${r.evidence.of} takes: ${r.evidence.takes.join(', ')}`;
@@ -143,25 +190,54 @@
   <section aria-labelledby="sp-notes">
     <header class="sh"><h2 id="sp-notes">Describe your style</h2></header>
     <textarea class="input notes" aria-labelledby="sp-notes" rows="3" maxlength="8000" placeholder="Tight cuts, big bold captions, no music, few zooms" bind:value={notes}></textarea>
-    <div class="acts"><button class="btn" disabled={!notes.trim() || mapping} onclick={mapNotes}>Show the settings</button></div>
+    <div class="acts">
+      <button class="btn" bind:this={askButton} aria-disabled={!notes.trim() || mapping} onclick={mapNotes}>Show the settings</button>
+      {#if mapping}<button class="btn ghost" onclick={cancelNotes}>Cancel</button>{/if}
+    </div>
+    {#if mapping}
+      <div class="wait" data-testid="notes-wait">
+        <p><span class="spinner" aria-hidden="true"></span>Matching your words to settings<span class="num" aria-hidden="true">{waited} s</span></p>
+        <p class="note">Usually a few seconds. An AI on this computer can take up to a minute with long notes.</p>
+      </div>
+    {/if}
     {#if mapped}
+      {#snippet row(r: NoteRow)}
+        <li><label title={r.key}><input type="checkbox" disabled={!own} checked={own && noteOn.has(r.key)} onchange={() => (noteOn = toggle(noteOn, r.key))} />
+          <span class="what"><span>{nameOf(r.key, r.label)} <span class="change"><span class="was">{plainValue(r.current)}</span> → <span class="now">{plainValue(r.proposed)}</span></span></span>
+          <small>“{r.phrase}”{r.why ? ` · ${r.why}` : ''}</small></span></label></li>
+      {/snippet}
+      {#if sure.length}<ul class="diff" aria-label="Settings your words name">{#each sure as r (r.key)}{@render row(r)}{/each}</ul>{/if}
+      {#if unsure.length}
+        <h3 id="sp-unsure">Suggested by the AI. Tick what matches your meaning.</h3>
+        <ul class="diff" aria-labelledby="sp-unsure">{#each unsure as r (r.key)}{@render row(r)}{/each}</ul>
+      {/if}
+      {#if !mapped.rows.length}<p class="note">These wishes change no setting.</p>{/if}
       {#if mapped.rows.length}
-        <ul class="diff" aria-label="Settings the notes would change">
-          {#each mapped.rows as r (r.key)}
-            <li><label><input type="checkbox" checked={!noteOff.has(r.key)} onchange={() => (noteOff = toggle(noteOff, r.key))} />
-              <span class="mono">{r.key}</span> <span class="was">{shown(r.current)}</span> → <span class="now">{shown(r.proposed)}</span>
-              <small>“{r.phrase}”{r.source === 'model' ? ' · suggested by the AI' : ''}</small></label></li>
-          {/each}
-        </ul>
-      {:else}<p class="note">No setting changes for these notes.</p>{/if}
-      {#each mapped.blocked_by_lock as r (r.key)}<p class="note"><Icon name="lock" size={14} /><span class="mono">{r.key}</span> is locked, so “{r.phrase}” leaves it alone.</p>{/each}
-      {#if mapped.unmapped.length}<p class="note">Not understood: {mapped.unmapped.join('; ')}</p>{/if}
-      {#each mapped.warnings as w (w)}<p class="note">{w}</p>{/each}
-      {#if mapped.rows.length}
-        {#if own}<div class="acts"><button class="btn primary" disabled={!acceptedKeys(mapped.rows.map((r) => r.key), noteOff).length} onclick={writeNotes}>Write the checked settings</button></div>
+        {#if own}<div class="acts"><button class="btn primary" disabled={!chosen.length || saving} onclick={writeNotes}>{saving ? 'Saving…' : 'Write the checked settings'}</button></div>
         {:else}<p class="note">A built-in profile is not changed. Duplicate it to write these.</p>{/if}
       {/if}
+      {#if aiNote(mapped)}<p class="note" class:warned={mapped.ai?.state === 'failed'}>{#if mapped.ai?.state === 'failed'}<Icon name="warn" size={14} />{/if}{aiNote(mapped)}</p>{/if}
+      {#if mapped.unmapped.length}
+        <div class="notset" data-testid="notes-not-set">
+          <h3 id="sp-notset">{notSetTitle(mapped)}</h3>
+          <ul aria-labelledby="sp-notset">{#each mapped.unmapped.slice(0, NOT_SET_SHOWN) as p (p)}<li>{p}</li>{/each}</ul>
+          {#if mapped.unmapped.length > NOT_SET_SHOWN}
+            <details><summary>{mapped.unmapped.length - NOT_SET_SHOWN} more</summary><ul>{#each mapped.unmapped.slice(NOT_SET_SHOWN) as p (p)}<li>{p}</li>{/each}</ul></details>
+          {/if}
+        </div>
+      {/if}
+      {#if mapped.unchanged.length || mapped.conflicts.length || mapped.blocked_by_lock.length}
+        <div class="notset">
+          <h3 id="sp-same">Left as it is</h3>
+          <ul aria-labelledby="sp-same">
+            {#each mapped.unchanged as r, i (i)}<li>{r.phrase}<small>{nameOf(r.key, r.label)} is already {plainValue(r.current)}</small></li>{/each}
+            {#each mapped.conflicts as r, i (i)}<li>{r.phrase}<small>“{r.kept}” already sets {nameOf(r.key, r.label)}</small></li>{/each}
+            {#each mapped.blocked_by_lock as r (r.key)}<li>{r.phrase}<small><Icon name="lock" size={12} />{nameOf(r.key, r.label)} is locked</small></li>{/each}
+          </ul>
+        </div>
+      {/if}
     {/if}
+    <p class="said" role="status" aria-live="polite" data-testid="notes-status">{#if noteProblem}<span class="bad"><Icon name="warn" size={14} />{noteProblem}</span>{:else if mapping}<span class="sr-only">Matching your words to settings</span>{:else if mapped}<span class="sr-only">{noteSaid}</span>{:else}{noteSaid}{/if}</p>
   </section>
 
   {#if learned && (learned.rows.length || learned.blocked_by_lock.length)}
@@ -170,7 +246,7 @@
       <ul class="diff">
         {#each learned.rows as r (r.key)}
           <li data-learn={r.key}>
-            <span><span class="mono">{r.key}</span> <span class="was">{shown(r.current)}</span> → <span class="now">{shown(r.proposed)}</span></span>
+            <span title={r.key}>{nameOf(r.key)} <span class="was">{plainValue(r.current)}</span> → <span class="now">{plainValue(r.proposed)}</span></span>
             <small>{r.why} {evidence(r)}</small>
             <span class="acts">
               {#if own}<button class="btn sm" onclick={() => answer(r, true)}>Accept</button>{/if}
@@ -179,7 +255,7 @@
           </li>
         {/each}
       </ul>
-      {#each learned.blocked_by_lock as r (r.key)}<p class="note"><Icon name="lock" size={14} /><span class="mono">{r.key}</span> is locked; {evidence(r).toLowerCase()}.</p>{/each}
+      {#each learned.blocked_by_lock as r (r.key)}<p class="note"><Icon name="lock" size={14} />{nameOf(r.key)} is locked; {evidence(r).toLowerCase()}.</p>{/each}
     </section>
   {/if}
 
@@ -200,7 +276,7 @@
         <h3>{g.group.label}</h3>
         <dl class="kv">
           {#each g.rows as r (r.key)}
-            <div data-key={r.key}><dt>{r.label}</dt><dd><span class="mono">{shown(r.value)}</span>{#if r.locked}<span class="lock" title="Locked: style notes and suggestions leave it alone"><Icon name="lock" size={14} />Locked</span>{/if}</dd></div>
+            <div data-key={r.key}><dt>{r.label}</dt><dd title={r.key}><span>{plainValue(r.value)}</span>{#if r.locked}<span class="lock" title="Locked: style notes and suggestions leave it alone"><Icon name="lock" size={14} />Locked</span>{/if}</dd></div>
           {/each}
         </dl>
       {/each}
@@ -211,8 +287,8 @@
     <details class="all">
       <summary>All settings ({rows.size})</summary>
       <input class="input" type="search" aria-label="Search the settings" placeholder="Search: captions, 0.4, brand.toml" bind:value={query} />
-      <dl class="kv">
-        {#each found as r (r.key)}<div data-key={r.key}><dt class="mono">{r.key}</dt><dd><span class="mono">{shown(r.value)}</span> <small>{r.from}</small>{#if r.locked}<span class="lock"><Icon name="lock" size={14} />Locked</span>{/if}</dd></div>{/each}
+      <dl class="kv full">
+        {#each found as r (r.key)}<div data-key={r.key}><dt><span class="name">{r.label}</span>{#if r.about}<small>{r.about}</small>{/if}{#if r.label !== r.key}<small class="mono">{r.key}</small>{/if}</dt><dd><span class="mono">{shown(r.value)}</span> <small>{r.from}</small>{#if r.locked}<span class="lock"><Icon name="lock" size={14} />Locked</span>{/if}</dd></div>{/each}
       </dl>
     </details>
   {/if}
@@ -244,11 +320,32 @@
   .acts { display: flex; gap: var(--s-3); }
   .diff li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); padding: var(--s-2) 0; border-bottom: 1px solid var(--c-line); }
   .diff label { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+  .diff label { min-height: var(--h-sm); flex-wrap: nowrap; gap: var(--s-4); }
+  .diff label input { flex: none; }
+  .diff .what { display: grid; min-width: 0; overflow-wrap: anywhere; }
+  .change { margin-left: var(--s-3); font-variant-numeric: tabular-nums; }
+  .wait { display: grid; gap: var(--s-1); }
+  .wait p:first-child { display: flex; align-items: center; gap: var(--s-3); }
+  .wait .num { color: var(--c-muted); font-variant-numeric: tabular-nums; }
+  .spinner { flex: none; width: 14px; height: 14px; border: 2px solid var(--c-line-strong); border-top-color: var(--c-text); border-radius: 50%; animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(1turn); } }
+  .warned :global(svg) { flex: none; color: var(--c-warning); }
+  .notset ul { margin-top: var(--s-1); }
+  .notset li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-4); padding: var(--s-1) 0; overflow-wrap: anywhere; }
+  .notset small { display: inline-flex; align-items: center; gap: var(--s-1); }
+  .notset summary { padding: var(--s-1) 0; color: var(--c-muted); cursor: pointer; }
+  .said { color: var(--c-muted); overflow-wrap: anywhere; }
+  .said:empty { display: none; }
   .was { color: var(--c-muted); text-decoration: line-through; }
   .now { color: var(--c-accent); }
+  .kv { margin: var(--s-1) 0 0; }
   .kv div { display: flex; gap: var(--s-4); padding: var(--s-1) 0; }
   .kv dt { flex: 0 0 40%; min-width: 0; overflow: hidden; color: var(--c-muted); text-overflow: ellipsis; }
   .kv dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0; }
+  .full div { padding: var(--s-3) 0; border-bottom: 1px solid var(--c-line); }
+  .full dt { display: grid; flex-basis: 60%; align-content: start; overflow-wrap: anywhere; }
+  .full .name { color: var(--c-text); }
+  .full dd { flex: 1; min-width: 0; align-content: start; overflow-wrap: anywhere; }
   .lock { display: inline-flex; align-items: center; gap: var(--s-1); color: var(--c-warning); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .menu { position: relative; }
   .menu summary { display: inline-flex; align-items: center; gap: var(--s-2); list-style: none; }
@@ -256,4 +353,6 @@
   .all summary { color: var(--c-muted); cursor: pointer; }
   .all .input { width: 100%; margin: var(--s-3) 0; }
   .skeleton.row { height: var(--h-sm); }
+  @media (max-width: 719px) { .style { padding: var(--s-5); } }
+  @media (pointer: coarse) { .diff label { min-height: var(--h-touch); } .acts .btn { min-height: var(--h-touch); } }
 </style>

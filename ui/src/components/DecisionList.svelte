@@ -94,7 +94,7 @@
             <span class="text">{d.text}</span>
           </button>
           <span class="acts">
-            {#if !d.votable}<span class="ro" title="Shown for context: feedback cannot keep or reject a word trim">info</span>{:else}
+            {#if !d.votable}<span class="ro" title="Shown for context: single words are cut or kept by the rules, not one by one">info</span>{:else}
               <button class="yn" class:yes={v?.action === 'approve'} aria-pressed={v?.action === 'approve'} aria-label="Keep {d.label}" title="Keep (A)" onclick={() => onvote(d, 'approve')}><Icon name="check" size={14} /></button>
               <button class="yn" class:no={v?.action === 'reject'} aria-pressed={v?.action === 'reject'} aria-label="Reject {d.label}" title="Reject (R)" onclick={() => onvote(d, 'reject')}><Icon name="x" size={14} /></button>
             {/if}
