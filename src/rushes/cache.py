@@ -38,7 +38,9 @@ _CODE_FINGERPRINT_EXCLUDE = frozenset({"rushes.compute", "rushes.utilization", "
 # request (capability, provider, model, prompt, size, seed, settings), and a stage that asks for one carries the
 # generate.* settings in its key. Its transport code (HTTP, polling, auth) never changes the bytes of a given request,
 # so it re-keys no stage, and a stage that only may generate does not carry the whole layer in its code fingerprint.
-_CODE_FINGERPRINT_EXCLUDE_PACKAGES = ("rushes.generate",)
+# The agent programs (rushes#775) are transport in the same way: they start claude or codex and hand its text back. The
+# prompt, the schema and the llm.* settings stay in the key (rushes.llm, which builds and checks them, is fingerprinted).
+_CODE_FINGERPRINT_EXCLUDE_PACKAGES = ("rushes.generate", "rushes.agent")
 
 
 def _fingerprinted(module: str) -> bool:

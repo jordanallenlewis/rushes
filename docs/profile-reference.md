@@ -691,7 +691,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
-| `provider` | string | `auto`, `none`, `openai-compatible`, `openai`, `anthropic` | auto = a local OpenAI-compatible server when one answers on loopback (llm.base_url, then llm.local_urls), else deterministic only; none = deterministic only; openai-compatible = the server at llm.base_url (llama.cpp, Ollama, vLLM, LM Studio); openai; anthropic. With openai or anthropic a detected local server is still asked first. |
+| `provider` | string | `auto`, `none`, `openai-compatible`, `openai`, `anthropic`, `cli:claude-code`, `cli:codex` | auto = a local OpenAI-compatible server when one answers on loopback (llm.base_url, then llm.local_urls), else deterministic only; none = deterministic only; openai-compatible = the server at llm.base_url (llama.cpp, Ollama, vLLM, LM Studio); openai; anthropic; cli:claude-code or cli:codex for signed-in text requests. A detected local server is still asked first. |
 | `base_url` | string |  | Base URL for openai-compatible servers, e.g. http://127.0.0.1:8080/v1 (llama.cpp) or http://127.0.0.1:11434/v1 (Ollama). |
 | `model` | string |  | Model name sent to the provider. |
 | `detect` | boolean |  | Look for a local OpenAI-compatible server on loopback (one GET /models per candidate, cached per run). false: never probe. RUSHES_LLM_DETECT=0 turns it off for a process. |

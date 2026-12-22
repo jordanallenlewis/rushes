@@ -75,10 +75,11 @@ propose, tier by tier, and code validates every proposal:
    uses `llm.local_model`, else the first model the server lists. It never reads `llm.api_key_env` and sends no
    authorization header.
 3. **Hosted.** `openai` or `anthropic`, only when `llm.provider` names one (the key comes from the environment
-   variable named in `llm.api_key_env`, or the SDK's own login). A detected local server is still asked first.
+   variable named in `llm.api_key_env`, or the SDK's own login). You can also [choose a signed-in program](agents.md#using-a-signed-in-program-for-text)
+   with `cli:claude-code` or `cli:codex`. A detected local server is still asked first.
 
 **Privacy check before anything leaves the machine.** A hosted model, an `openai-compatible` model or image server
-off loopback, a WanGP server off loopback and the `codex` CLI tier are disclosures. (Tool results in an agent
+off loopback, a WanGP server off loopback and the signed-in CLI tiers are disclosures. (Tool results in an agent
 session are too, with a rule of their own: [agent sessions](explanation/agent-sessions.md#what-the-agents-model-sees).)
 Before each request, Rushes runs its local text detectors (the scan's secret and personal-data patterns, `scan.words`, gitleaks when installed) over
 the whole transcript, across sentence boundaries too, and over the outgoing text itself. The request is refused, with
@@ -105,7 +106,7 @@ server that is down costs at most `llm.detect_timeout`, not `llm.timeout`. `plan
 | `llm.provider = "none"` | rules only, no probe |
 | `llm.detect = false` | no loopback detection (an explicit `openai-compatible` endpoint still works) |
 | `RUSHES_LLM_DETECT=0` | no detection for this process (the test suite and CI set it) |
-| `RUSHES_AGENT_DETECT=0` | `rushes doctor` starts no agent program to ask its version (the test suite sets it; agent sessions skip it too) |
+| `RUSHES_AGENT_DETECT=0` | Rushes starts no agent program for detection or text requests (the test suite sets it; agent sessions skip it too) |
 | `llm.provider = "openai-compatible"` | the server at `llm.base_url` (any host you name) |
 | `plan.llm = false`, `package.llm = false` | that stage keeps its rules text |
 | `llm.thinking = true` | let a reasoning model think first (off by default: requests send `chat_template_kwargs.enable_thinking = false`, so Qwen3-style models on llama.cpp or vLLM answer directly instead of spending `llm.max_tokens` on reasoning; a reasoning-only reply is reported as such and falls through) |

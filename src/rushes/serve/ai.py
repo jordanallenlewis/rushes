@@ -22,7 +22,7 @@ from ..contract import RushesError
 # agent program driving Rushes reads the take's text and the review images (out/review/ filmstrips, contact sheet).
 SENDS_TEXT = "text"
 SENDS_FRAMES = "text and frames"
-AGENT_TERMS_ISSUE = 589  # agent programs are listed, not driven from the studio, until the terms check lands
+AGENT_TERMS_ISSUE = 589
 
 
 @dataclass(frozen=True)
@@ -40,8 +40,9 @@ PROVIDERS: tuple[APIProvider, ...] = (
     APIProvider("anthropic", "Anthropic API", "ANTHROPIC_API_KEY", module="anthropic", extra="llm-anthropic"),
     APIProvider("openai", "OpenAI API", "OPENAI_API_KEY"),
 )
-TEST_SERVICES = ("local", *(p.id for p in PROVIDERS))
+TEST_SERVICES = ("local", *(p.id for p in PROVIDERS), *detect.TEXT_PROGRAMS)
 TEST_TIMEOUT_S = 30
+LOCAL_TIMEOUT_S = 180
 _TEST_SYSTEM = "You are checking a connection. Answer with one word."
 _TEST_USER = "Reply with the word: ready"
 
@@ -89,8 +90,11 @@ def services(cfg: dict[str, Any], profile: str) -> dict[str, Any]:
 
 
 def choose(service: str, model: str | None = None) -> dict[str, Any]:
-    """Use ``service`` ("none", "local" or a ``PROVIDERS`` id) on this computer from now on. A provider needs its key in
+    """Select rules, local detection, a signed-in program or an API. An API provider needs its key in
     the environment and a model name; only the variable's name is written."""
+    if service in detect.TEXT_PROGRAMS:
+        # detect = false, as for an API below: a local model server would answer before the program you chose
+        return settings.write({"llm.provider": service, "llm.model": None, "llm.api_key_env": None, "llm.detect": False})
     if service in ("none", "local"):
         new = {"llm.provider": "none" if service == "none" else "auto"}
         return settings.write({"llm.model": None, "llm.api_key_env": None, "llm.detect": None, **new})
@@ -111,19 +115,26 @@ def check_row() -> dict[str, Any]:
     cfg = load("talking-head").section("llm")
     s = services(cfg, "talking-head")
     used = "local" if s["local"]["in_use"] else next((p["id"] for p in s["providers"] if p["in_use"]), None)
+    if used is None and s["provider"] in detect.TEXT_PROGRAMS:
+        used = s["provider"]
     if used is None:
         text = "Off. Every step uses its own rules." if s["none"]["in_use"] else "None in use. Every step uses its own rules."
         return {"what": "AI", "where": "No AI", "state": "skipped", "text": text}
     r = test(cfg, used)
-    where = "Local model server" if used == "local" else next(p["label"] for p in s["providers"] if p["id"] == used)
+    labels = {p["id"]: p["label"] for p in s["providers"]}
+    labels["local"] = "Local model server"
+    where = labels.get(used, used.removeprefix("cli:"))
     text = r["message"][:1].upper() + r["message"][1:]
     return {"what": "AI", "where": where, "state": "ok" if r["ok"] else "failed", "text": text}
 
 
 def test(cfg: dict[str, Any], service: str) -> dict[str, Any]:
-    """One short request to ``service`` ("local" or a ``PROVIDERS`` id). A problem is a result, not an exception;
+    """One short request to a service in ``TEST_SERVICES``. A problem is a result, not an exception;
     nothing is sent when the service is not set up."""
-    if service == "local" and cfg.get("provider") == "openai-compatible":
+    if service in detect.TEXT_PROGRAMS:
+        run = cfg if cfg.get("provider") == service else {"provider": service}
+        key = None
+    elif service == "local" and cfg.get("provider") == "openai-compatible":
         # the endpoint the profile names, as the tiers use it: another server answering must not stand in for it
         url = (cfg.get("base_url") or "").rstrip("/")
         if not url:
@@ -146,13 +157,14 @@ def test(cfg: dict[str, Any], service: str) -> dict[str, Any]:
             fix = f'set llm.provider = "{p.id}" and llm.model in the profile'
             return {"service": service, "ok": False, "sent": False, "message": f"no model to ask: {fix}"}
         run = {**cfg, "api_key_env": env}
-    run = {**run, "max_tokens": 16, "timeout": TEST_TIMEOUT_S, "max_retries": 0, "thinking": False, "structured_output": "none"}
+    timeout = LOCAL_TIMEOUT_S if service == "local" else TEST_TIMEOUT_S
+    run = {**run, "max_tokens": 16, "timeout": timeout, "max_retries": 0, "thinking": False, "structured_output": "none"}
     t0 = time.monotonic()
     try:
         reply = llm.Provider(run).complete(_TEST_SYSTEM, _TEST_USER, take_free=True)
     except llm.LLMError as e:
         message = str(e).replace(key, "[key]") if key else str(e)
-        return {"service": service, "ok": False, "sent": True, "message": message[:300]}
+        return {"service": service, "ok": False, "sent": not isinstance(e, llm.ProviderUnavailable), "message": message[:300]}
     took = round(time.monotonic() - t0, 2)
     text = " ".join(reply.split())[:80]
     return {"service": service, "ok": True, "sent": True, "message": f"answered in {took:g} s", "reply": text}

@@ -778,7 +778,9 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
     # Check the exact text we will install and any inherited user layers, excluding machine settings.
     parents = {str(f) for f in incoming.chain[1:] if not f.is_relative_to(P.BUILTIN.resolve())}
     inherited = {k: v for k, v in incoming.values.items() if incoming.source[k] in parents}
-    if refused := H.refusals(flat, inherited=inherited):
+    # A parent may also name a signed-in program: check that value as if the file held it.
+    programs = {k: inherited[k] for k in ("llm.provider", "thumbnails.creative.provider") if k in inherited}
+    if refused := H.refusals(programs | flat, inherited=inherited):
         raise RushesError(
             "usage", f"{src.name} holds values that do not travel: " + "; ".join(refused), fix="ask for a new export"
         )

@@ -217,9 +217,9 @@ def _api() -> _Win:
 _DRAIN_S = 5.0  # after a timeout kill: how long to wait for the pipes to close before giving up on the output
 
 
-def run_group(command: list[str], *, timeout: float, **kwargs: Any) -> subprocess.CompletedProcess:
-    """Run a command-line tool that must never hang the run: stdin is closed (``/dev/null``), the tool leads its own process
-    group (on Windows: its own kill-on-close Job Object), and on a timeout (or any exit) the whole group is killed, so a
+def run_group(command: list[str], *, timeout: float, input_text: str | None = None, **kwargs: Any) -> subprocess.CompletedProcess:
+    """Run a command-line tool with a bounded lifetime. Stdin is closed unless given text.
+    The tool leads its own process group (on Windows: its own kill-on-close Job Object), and on a timeout (or any exit) the whole group is killed, so a
     wrapper's native child (a ``.cmd`` shim's node.exe) never outlives the call. After a timeout kill the output is
     drained for at most ``_DRAIN_S`` seconds.
 
@@ -229,10 +229,15 @@ def run_group(command: list[str], *, timeout: float, **kwargs: Any) -> subproces
     kwargs.setdefault("text", True)
     if WINDOWS:
         kwargs["creationflags"] = kwargs.get("creationflags", 0) | start_flags()
-    proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=os.name == "posix", **_pipes(kwargs))
+    proc = subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
+        start_new_session=os.name == "posix",
+        **_pipes(kwargs),
+    )
     put_in_job(proc)  # Windows: resumed only once it is in its job; raises OSError (and kills it) when that fails
     try:
-        out, err = proc.communicate(timeout=timeout)
+        out, err = proc.communicate(input=input_text, timeout=timeout)
     except subprocess.TimeoutExpired:
         _kill_group(proc)
         try:

@@ -4006,13 +4006,15 @@
    "properties": {
     "provider": {
      "type": "string",
-     "description": "auto = a local OpenAI-compatible server when one answers on loopback (llm.base_url, then llm.local_urls), else deterministic only; none = deterministic only; openai-compatible = the server at llm.base_url (llama.cpp, Ollama, vLLM, LM Studio); openai; anthropic. With openai or anthropic a detected local server is still asked first.",
+     "description": "auto = a local OpenAI-compatible server when one answers on loopback (llm.base_url, then llm.local_urls), else deterministic only; none = deterministic only; openai-compatible = the server at llm.base_url (llama.cpp, Ollama, vLLM, LM Studio); openai; anthropic; cli:claude-code or cli:codex for signed-in text requests. A detected local server is still asked first.",
      "enum": [
       "auto",
       "none",
       "openai-compatible",
       "openai",
-      "anthropic"
+      "anthropic",
+      "cli:claude-code",
+      "cli:codex"
      ]
     },
     "base_url": {

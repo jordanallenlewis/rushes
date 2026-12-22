@@ -16,6 +16,10 @@ if TYPE_CHECKING:
 
 S, I, F, B, L, D = "string", "integer", "number", "boolean", "array", "object"
 
+# The agent programs `llm.provider` can name; rushes.agent.detect.TEXT_PROGRAMS runs them (a test keeps the two equal).
+# Listed here, not imported, so the AI code stays out of every stage's code fingerprint.
+TEXT_PROGRAM_NAMES = ["cli:claude-code", "cli:codex"]
+
 # style.targets metrics; rushes.style_match.METRICS measures them (a test keeps the two equal). Listed here, not imported,
 # so the scoring code stays out of every stage's code fingerprint.
 STYLE_METRICS = [
@@ -2645,9 +2649,9 @@ SPEC: dict[str, dict[str, tuple]] = {
             S,
             "auto = a local OpenAI-compatible server when one answers on loopback (llm.base_url, then llm.local_urls), "
             "else deterministic only; none = deterministic only; openai-compatible = the server at llm.base_url "
-            "(llama.cpp, Ollama, vLLM, LM Studio); openai; anthropic. With openai or anthropic a detected local server "
+            "(llama.cpp, Ollama, vLLM, LM Studio); openai; anthropic; cli:claude-code or cli:codex for signed-in text requests. A detected local server "
             "is still asked first.",
-            {"enum": ["auto", "none", "openai-compatible", "openai", "anthropic"]},
+            {"enum": ["auto", "none", "openai-compatible", "openai", "anthropic", *TEXT_PROGRAM_NAMES]},
         ),
         "base_url": (
             S,
