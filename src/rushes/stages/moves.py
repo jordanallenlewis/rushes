@@ -13,14 +13,19 @@ Every move is an R2 decision (``move:<hash>``) with a reason, listed in the revi
 framing, the scale step per cut) and ``notices`` (effective upscale, planning warnings) on the artifact.
 
 Invariants:
+- Classify and frame screen pieces in one pass. Test: tests/test_scan_one_pass.py::test_auto_classification_and_framing_share_a_pass
+- Reuse scan frames and OCR by source time across edits. Test: tests/test_scan_one_pass.py::test_moves_reuses_scan_samples_after_a_recut
 - Turning moves off leaves both moves and cuts empty and emits no decisions. Test: tests/test_moves_stage.py::test_off_writes_no_moves_and_no_decisions
 - Include the voice track in stage inputs whenever it exists. Test: tests/test_moves_stage.py::test_the_voice_track_is_a_moves_input_so_a_new_track_re_plans
 """
 
 from __future__ import annotations
 
+import subprocess
+from bisect import bisect_left
 from math import ceil
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 from PIL import Image
@@ -44,13 +49,13 @@ from ..screen import (
     smooth_reframes,
     snap_view,
 )
+from ..screen_samples import PROXY_FILTER, SCREEN_SAMPLE_W, clock, decode_frames, seek_time
 from ..timeline import output_fps, video_offset_s
-from ..util import jsonable, log, run
+from ..util import fhash, jload, jsonable, log, run
 
 HEADROOM_SIZE = "moves.headroom_size"  # set by the draft tier only: the master's frame, so the draft plans its moves
 LEGIBLE_PX = 18.0  # on-screen text lines shorter than this (output pixels) keep Ken Burns inside the headroom
 INPUTS = ["ingest", "edl", "analysis", "words", "sentences", "flags", "picture", "scan", "salience"]
-SCREEN_SAMPLE_W = 960
 SCREEN_SAMPLES = 18
 SCREEN_CHROME_SAMPLES = 7
 SCREEN_REFLOW_S = 4.0
@@ -233,6 +238,7 @@ def _inputs(ctx: Ctx) -> list:
         source = [p]
     return (
         [ctx.w(f"{n}.json") for n in INPUTS]
+        + [ctx.w("scan_frames/main.json")]
         + voice
         + move_edits(ctx)
         + broll_input(ctx)
@@ -381,7 +387,7 @@ def region_events(ing: dict, pieces: list[dict], skip: set[int], src: tuple[int,
     return out
 
 
-def _candidate_points(pieces: list[dict], screen_pieces: set[int]) -> list[dict]:
+def _candidate_points(pieces: list[dict], screen_pieces: set[int], *, possible: bool = False) -> list[dict]:
     """Share the target budget by duration, reserving one per screen even on edits with over 18 cuts."""
     durations = {k: float(p["out1"]) - float(p["out0"]) for k, p in enumerate(pieces) if k in screen_pieces}
     counts = {k: 1 for k, duration in durations.items() if duration > 0}
@@ -398,7 +404,11 @@ def _candidate_points(pieces: list[dict], screen_pieces: set[int]) -> list[dict]
     points = []
     for k, count in counts.items():
         p = pieces[k]
-        for index in np.linspace(0, capacity[k] - 1, count).round():
+        # Before auto classification the budget depends on which other pieces prove to be screens.
+        # Select the union of possible grids, then only load and OCR the winning grid.
+        counts_for_piece = range(count, min(capacity[k], SCREEN_SAMPLES) + 1) if possible else [count]
+        indices = {i for n in counts_for_piece for i in np.linspace(0, capacity[k] - 1, n).round()}
+        for index in sorted(indices):
             dt = first[k] + float(index) * SCREEN_REFLOW_S
             points.append(
                 {
@@ -543,20 +553,74 @@ def _review_targets(targets: list[dict], moves: list[dict], shown: list[dict], e
     return vetoed
 
 
-def classify_piece(path: Path, offset: float, src: tuple[int, int], p: dict, role: str) -> tuple[dict, Image.Image | None]:
+def _classification_times(p: dict) -> tuple[float, float]:
+    t = float(p["src0"]) + min(1.0, (float(p["src1"]) - float(p["src0"])) / 2)
+    return t, min(0.2, (float(p["src1"]) - t) / 2)
+
+
+def _screen_batch(ctx: Ctx, path: Path, src: tuple[int, int], native: set[float], proxies: set[float], directory: Path):
+    """Prepare a reader for native classification and proxy framing, plus the OCR evidence by frame PTS."""
+    empty = (lambda *_: None), {}, {}
+    if not (native or proxies) or not path.is_file() or not all(src):
+        return empty
+    index = ctx.w("scan_frames/main.json")
+    try:
+        cached = jload(index) if index.is_file() else {}
+        records = (
+            {float(t): row for t, row in cached["frames"].items()} if cached and cached.get("source") == fhash([path]) else {}
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        records = {}
+    try:
+        timing = clock(str(path))
+        times = sorted(records)
+        shared = {}
+        for seek in proxies:
+            at = seek_time(seek, *timing)
+            k = bisect_left(times, at)
+            if k < len(times):
+                pts = times[k]
+                start, name, _ = records[pts]
+                f = index.parent / Path(name).name
+                # Scan seeks half a frame early. Only reuse if this seek must land on the same frame.
+                if seek_time(start, *timing) <= at and f.is_file() and f.stat().st_size:
+                    shared[seek] = pts, f
+        # Explicit scale keeps ffmpeg from converting to RGB upstream of the split.
+        groups = {"native": (native, "scale=iw:ih,format=rgb24"), "proxy": (proxies - shared.keys(), PROXY_FILTER)}
+        frames = decode_frames(str(path), groups, directory, timing)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        log(f"moves: screen sampling failed ({type(exc).__name__})")
+        return empty
+    frames["proxy"].update(shared)
+
+    def read(_path, t, _size, proxy=False):
+        sample = frames["proxy" if proxy else "native"].get(t)
+        if sample is None:
+            return None
+        try:
+            with Image.open(sample[1]) as im:
+                return im.convert("RGB")
+        except OSError:
+            log(f"moves: screen sample at {t:.2f}s unreadable, skipped")
+            return None
+
+    return read, {t: pts for t, (pts, _) in frames["proxy"].items()}, {t: row[2] for t, row in records.items()}
+
+
+def classify_piece(
+    path: Path, offset: float, src: tuple[int, int], p: dict, role: str, *, decode=_decode_screen_frame
+) -> tuple[dict, Image.Image | None]:
     """Return the source decision and the first sampled frame for reuse by the reframer."""
     if role != "auto":
         return {"source": role, "reason": "explicit", "measures": {}}, None
     unknown = {"source": "camera", "reason": "insufficient samples", "measures": {}}
-    duration = float(p["src1"]) - float(p["src0"])
-    if duration <= 0 or not path.is_file():
+    if float(p["src1"]) <= float(p["src0"]) or not path.is_file():
         return unknown, None
-    t = float(p["src0"]) + min(1.0, duration / 2)
-    dt = min(0.2, (float(p["src1"]) - t) / 2)
-    first = _decode_screen_frame(path, t + offset, src)
+    t, dt = _classification_times(p)
+    first = decode(path, t + offset, src)
     if first is None:
         return unknown, None
-    second = _decode_screen_frame(path, t + dt + offset, src)
+    second = decode(path, t + dt + offset, src)
     evidence = screen_evidence(first, second) if second is not None else {}
     if not evidence:
         return unknown, None
@@ -599,39 +663,61 @@ def screen_plan(
     first_frames = {}
     screen_pieces = set()
     pieces = edl.get("pieces") or []
-    for k, p in enumerate(pieces):
-        span = {"piece": k, "f0": p["f0"], "f1": p["f1"], "src0": p["src0"], "src1": p["src1"]}
-        if mode == "off":
-            base["decisions"].append({**span, "source": role, "reason": "disabled", "measures": {}})
-            continue
-        decision, first = classify_piece(path, off, src, p, role)
-        decision.update(span)
-        base["decisions"].append(decision)
-        if decision["source"] != "screen":
-            continue
-        screen_pieces.add(k)
-        if first is not None and first.width <= SCREEN_SAMPLE_W and first.height % 2 == 0:
-            first_frames[k] = first
+    native, proxies = set(), set()
+    if mode != "off" and role != "camera" and path.is_file():
+        if role == "auto":
+            for p in pieces:
+                t, dt = _classification_times(p)
+                native.update((t + off, t + dt + off))
+        points = _candidate_points(pieces, set(range(len(pieces))), possible=role == "auto" and len(pieces) > 1)
+        proxies = {q["src"] + off for q in points}
+    with TemporaryDirectory() as tmp:
+        decode, timestamps, scan_lines = _screen_batch(ctx, path, src, native, proxies, Path(tmp))
+        for k, p in enumerate(pieces):
+            span = {"piece": k, "f0": p["f0"], "f1": p["f1"], "src0": p["src0"], "src1": p["src1"]}
+            if mode == "off":
+                base["decisions"].append({**span, "source": role, "reason": "disabled", "measures": {}})
+                continue
+            decision, first = classify_piece(path, off, src, p, role, decode=decode)
+            decision.update(span)
+            base["decisions"].append(decision)
+            if decision["source"] != "screen":
+                continue
+            screen_pieces.add(k)
+            if first is not None and first.width <= SCREEN_SAMPLE_W and first.height % 2 == 0:
+                first_frames[k] = first
 
-    if not screen_pieces or not path.is_file():
-        return jsonable(base), [], screen_pieces
-    valid = []
-    for q in _candidate_points(pieces, screen_pieces):
-        frame = first_frames.pop(q["piece"], None)
-        if frame is None:
-            frame = _decode_screen_frame(path, q["src"] + off, src, True)
-        if frame is not None:
-            valid.append((q, frame))
+        if not screen_pieces or not path.is_file():
+            return jsonable(base), [], screen_pieces
+        valid = []
+        for q in _candidate_points(pieces, screen_pieces):
+            frame = first_frames.pop(q["piece"], None)
+            if frame is None:
+                frame = decode(path, q["src"] + off, src, True)
+            if frame is not None:
+                valid.append((q, frame))
     sampled = {q["piece"] for q, _ in valid}
     for k in sorted(screen_pieces - sampled):
         base["warnings"].append(f"screen analysis could not decode piece {k}")
     if not valid:
         return jsonable(base), [], screen_pieces
 
-    # OCR all selected target frames when the optional stack is present; otherwise boxes are empty and geometry wins.
+    # Empty scan results are cache hits too. Only ask Tesseract about frames scan did not read.
     boxes, engines = [], []
-    for _q, frame in valid:
-        b, engine = ocr_boxes(frame) if src[0] >= 1280 else ([], "heuristic")
+    results = {}
+    for q, frame in valid:
+        seek = q["src"] + off
+        pts = timestamps.get(seek, seek)
+        if pts not in results:
+            if src[0] >= 1280 and pts in scan_lines:
+                words_at_frame = [
+                    {"text": text, "box": [round(box[key] * scale) for key, scale in zip("xywh", frame.size * 2, strict=True)]}
+                    for text, box in scan_lines[pts]
+                ]
+                results[pts] = words_at_frame, "rapidocr"
+            else:
+                results[pts] = ocr_boxes(frame) if src[0] >= 1280 else ([], "heuristic")
+        b, engine = results[pts]
         boxes.append(b)
         engines.append(engine)
     # One recording-wide vote, including the single-frame fallback for a short recording.
@@ -649,7 +735,8 @@ def screen_plan(
     for k in sampled:
         base["decisions"][k]["content_rect"] = base["content_rect"]
     base["chrome"] = {**detected, "content": base["content_rect"]}
-    base["ocr_engine"] = "tesseract" if "tesseract" in engines else "heuristic"
+    used = set(engines) - {"heuristic"}
+    base["ocr_engine"] = "mixed" if len(used) > 1 else next(iter(used), "heuristic")
     chrome_scale = max(pw / max(1, proxy_rect[2]), ph / max(1, proxy_rect[3]))
     quality_cap = max(1.0, base["max_zoom"] * min(1.0, src[0] / 3840, src[1] / 2160))
     if src[0] >= HIGH_DPI[0] and src[1] >= HIGH_DPI[1]:  # #485: a small capped upscale past it on high-DPI sources
@@ -811,7 +898,7 @@ def screen_plan(
     ],
     inputs=_inputs,
     outputs=["work/moves.json", "work/screen.json"],
-    needs=[*(f"work/{n}.json" for n in (*INPUTS, "broll", "cards", "layout")), "work/voice.wav"],
+    needs=["work/scan_frames/**", *(f"work/{n}.json" for n in (*INPUTS, "broll", "cards", "layout")), "work/voice.wav"],
     writes=["work/edits_moves.json"],
     version=5,
     tool="ffmpeg",

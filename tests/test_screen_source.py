@@ -75,7 +75,7 @@ def plan(ctx, monkeypatch, frames, cam=None):
         calls.append(t)
         return frames[int(t / 2)]
 
-    monkeypatch.setattr(moves, "_decode_screen_frame", decode)
+    monkeypatch.setattr(moves, "_screen_batch", lambda *_: (decode, {}, {}))
     pieces = [
         dict(src0=2 * i, src1=2 * i + 2, out0=2 * i, out1=2 * i + 2, f0=60 * i, f1=60 * i + 60, rush="main")
         for i in range(len(frames))

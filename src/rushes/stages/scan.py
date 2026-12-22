@@ -7,6 +7,7 @@ screen is blurred by the render instead of failing the run: the stage writes ``w
 ``rushes.redact``) from the OCR hits and from the ``redact`` boxes of ``edits.json``.
 
 Invariants:
+- Read repeated frames once and apply each hit window separately. Test: tests/test_scan_one_pass.py::test_repeated_frames_keep_each_privacy_window
 - Sample the first and last frames of each kept piece for OCR. Test: tests/test_ocr_sampling.py::test_text_at_a_piece_edge_is_always_read
 - Cover text visible for at least one sampling interval with OCR hit windows. Test: tests/test_ocr_sampling.py::test_text_on_longer_than_a_step_is_always_read
 - Decode all OCR samples of a rush in one ffmpeg pass, the frame a seek to each would read. Test: tests/test_scan_one_pass.py::test_one_ffmpeg_pass_per_rush_reads_the_same_frames
@@ -15,13 +16,13 @@ Invariants:
 
 from __future__ import annotations
 
-import bisect
 import json
 import re
 import shutil
 import subprocess
 from collections.abc import Iterable
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
@@ -33,8 +34,9 @@ from ..detect import PII, gitleaks, luhn, scan_text  # noqa: F401 - the text det
 from ..media import fps_of, probe, video_stream
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..privacy import transcript_digest
+from ..screen_samples import PROXY_FILTER, clock, decode_frames
 from ..timeline import from_dicts, video_offset_s
-from ..util import log, mmss, stderr_of
+from ..util import fhash, jsave, log, mmss, stderr_of
 
 # OCR samples of each kept piece (`sample_times`): its first and last frame, a frame every ``[scan] ocr_step`` seconds
 # (default 3), and a frame after every picture change (a scroll, pan, zoom or cut-away: `scene_times`). A hit stands
@@ -140,6 +142,8 @@ def ocr_settings(ctx: Ctx) -> tuple[float, float]:
 def ocr_frames(ctx: Ctx, edl: dict) -> tuple[list[dict], dict[str, str]]:
     """OCR hits on every member, and the OCR coverage per member: ``sampled`` (`sample_times` of every kept piece),
     or ``failed`` when the engine or a requested frame is missing (never read as "nothing found")."""
+    index = ctx.w("scan_frames/main.json")
+    index.unlink(missing_ok=True)
     rushes = members(ctx, edl)
     eng = _ocr_engine()
     if eng is None:
@@ -165,75 +169,44 @@ def ocr_frames(ctx: Ctx, edl: dict) -> tuple[list[dict], dict[str, str]]:
                 # The first frame at or after the seek, halfway between frame timestamps so rounding a frame boundary
                 # up cannot skip the intended frame.
                 samples.append((f, t, (lo, hi), max(0.0, t + video_offset - frame / 2)))
-        decode_frames(src, [(s[3], s[0]) for s in samples], d)
-        for f, t, window, _seek in samples:
+        if not samples:
+            continue
+        timing = clock(src)
+        seeks = {s[3] for s in samples}
+        groups = {"ocr": (seeks, f"scale={OCR_WIDTH}:-2")}
+        if role == "main":
+            groups["proxy"] = seeks, PROXY_FILTER
+        proxies = {}
+        with TemporaryDirectory(dir=d) as tmp:
+            decoded = decode_frames(src, groups, Path(tmp), timing)
+            frames = decoded["ocr"]
+            for pts, png in decoded.get("proxy", {}).values():
+                if pts not in proxies:
+                    proxies[pts] = png.replace(d / png.name)
+            for f, _, _, seek in samples:
+                if seek in frames:
+                    shutil.copyfile(frames[seek][1], f)
+        lines, records = {}, {}
+        for f, t, window, seek in samples:
             if not f.is_file() or not f.stat().st_size:
                 coverage[role] = "failed"
                 continue
-            hits += _ocr_hits(eng, f, t, role, scan_args, window)
+            pts = frames[seek][0]
+            if pts not in lines:
+                lines[pts] = ocr_lines(eng(str(f)), f)
+            found = _line_hits(*lines[pts], t, role, scan_args, window)
+            hits += found
+            if pts in proxies and pts not in records:
+                texts, boxes = lines[pts]
+                # Never copy detected private text into the framing cache, including hits across line wraps.
+                records[pts] = [
+                    seek,
+                    proxies[pts].name,
+                    [["" if found else text, box] for text, box in zip(texts, boxes, strict=False) if box],
+                ]
+        if records:
+            jsave(index, {"source": fhash([src]), "frames": records})
     return hits, coverage
-
-
-def _first_at_or_after(times: list[float]) -> str:
-    """A ``select`` expression true on the first frame at or after each of the sorted frame ``times``: a balanced
-    ``if`` tree, so each frame costs a few comparisons however many samples there are. Other frames are dropped."""
-    if len(times) == 1:
-        a = f"{times[0]:.9f}"
-        return f"gte(t,{a})*if(isnan(prev_t),1,lt(prev_t,{a}))"
-    mid = len(times) // 2
-    return f"if(lt(t,{times[mid]:.9f}),{_first_at_or_after(times[:mid])},{_first_at_or_after(times[mid:])})"
-
-
-def _seek_time(seek: float, start_us: int, tb: tuple[int, int]) -> float:
-    """The earliest frame time ``ffmpeg -ss <seek> -i`` keeps: the seek in microseconds plus the file's start time,
-    rounded to the nearest tick of the stream's time base (as its accurate seek trims), less a hair for float error."""
-    num, den = tb
-    us = round(float(f"{max(0.0, seek):.6f}") * 1_000_000) + start_us
-    ticks = (2 * us * den + num * 1_000_000) // (2 * num * 1_000_000)  # round half up, like av_rescale_q
-    return ticks * num / den - 1e-7
-
-
-def decode_frames(src: str, wanted: list[tuple[float, Path]], d: Path) -> None:
-    """Every ``(video seconds, png)`` in ``wanted`` written with the frame ``ffmpeg -ss <seconds> -i src -frames:v 1``
-    reads, scaled to `OCR_WIDTH`, in ONE ffmpeg pass over the rush (#387): a ``select`` keeps only the sampled frames,
-    ``showinfo`` tells their times. A time past the last frame writes nothing (the caller records the coverage as
-    failed)."""
-    from ..util import filter_script_flag  # noqa: PLC0415
-
-    if not wanted:
-        return
-    info = probe(src)
-    num, den = (int(x) for x in str((video_stream(info) or {}).get("time_base") or "1/1000000").split("/"))
-    start_us = round(float((info.get("format") or {}).get("start_time") or 0.0) * 1_000_000)
-    at = [_seek_time(s, start_us, (num, den)) for s, _ in wanted]
-    gf, err, tmp = d / "select.txt", d / "select.log", d / "pass"
-    gf.write_text(f"[0:v:0]select='{_first_at_or_after(sorted(set(at)))}',scale={OCR_WIDTH}:-2,showinfo[v]")
-    shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir()
-    first = min(s for s, _ in wanted)  # decoding starts at the earliest sample; -copyts keeps the file's own times
-    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-loglevel", "info", "-copyts", "-ss", f"{max(0.0, first):.6f}", "-i", src]
-    cmd += [filter_script_flag(), str(gf), "-map", "[v]", "-an", "-fps_mode", "passthrough"]
-    cmd += ["-start_number", "0", str(tmp / "%06d.png")]
-    try:
-        with err.open("wb") as log_f:
-            code = subprocess.run([str(c) for c in cmd], stdout=subprocess.DEVNULL, stderr=log_f).returncode
-        n = len(list(tmp.glob("*.png")))
-        # exact times from the integer pts in the link's time base (pts_time is printed to 6 significant digits)
-        text = err.read_text("utf-8", "replace")
-        link = re.search(r"showinfo.*? config in time_base:\s*(\d+)/(\d+)", text)
-        ln, ld = (int(link.group(1)), int(link.group(2))) if link else (num, den)
-        times = [int(m.group(1)) * ln / ld for m in re.finditer(r"showinfo.*? n:\s*\d+ pts:\s*(-?\d+)", text)]
-        if code or len(times) != n:
-            log(f"scan: one-pass decode of {Path(src).name} failed (ffmpeg exit {code}); OCR coverage failed")
-            return
-        for a, (_s, f) in zip(at, wanted, strict=True):
-            k = bisect.bisect_left(times, a)
-            if k < n:
-                shutil.copyfile(tmp / f"{k:06d}.png", f)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-        gf.unlink(missing_ok=True)
-        err.unlink(missing_ok=True)
 
 
 def _wraps(a: dict, b: dict) -> bool:
@@ -277,7 +250,10 @@ def ocr_lines(res, f) -> tuple[list[str], list[dict | None]]:
 
 
 def _ocr_hits(eng, f, t: float, role: str, scan_args: tuple, window: tuple[float, float]) -> list[dict]:
-    txts, boxes = ocr_lines(eng(str(f)), f)
+    return _line_hits(*ocr_lines(eng(str(f)), f), t, role, scan_args, window)
+
+
+def _line_hits(txts, boxes, t: float, role: str, scan_args: tuple, window: tuple[float, float]) -> list[dict]:
     span = [round(window[0], 3), round(window[1], 3)]
     found: set[tuple[str, str]] = set()
     hits = []
@@ -530,6 +506,7 @@ def scan(ctx: Ctx) -> None:
 
 
 def _scan(ctx: Ctx) -> None:
+    ctx.w("scan_frames/main.json").unlink(missing_ok=True)
     edl = read_artifact(ctx.w("edl.json"), "edl")
     all_sents = read_artifact(ctx.w("sentences.json"), "sentences")
     if not ctx.p("scan.enabled", True):
