@@ -2364,7 +2364,7 @@ def test_remote_checks_overlap_in_order(ctx_factory, tmp_path, monkeypatch, fail
     class Bound:
         backend = "remote:cuda"
         engine = SimpleNamespace(client=SimpleNamespace(cancel_all=cancelled.set))
-        manifest = SimpleNamespace(id="matte/check-fake", overlap_s=0.0)
+        manifest = SimpleNamespace(id="matte/check-fake", version="1", overlap_s=0.0)
 
         def run(self, req, run_ctx):
             if fail and req.f0 == 18:
