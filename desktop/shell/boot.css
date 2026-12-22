@@ -1,7 +1,9 @@
 /* The studio's palette, which ui/src/lib/tokens.ts computes (THEMES.dark and THEMES.light).
    ui/tests/unit/desktop-start-page.test.ts fails when a value here is not the one there, and tests/test_desktop_sync.py
-   when a colour of this page is outside these two blocks. */
+   when a colour of this page is outside these three blocks. With the studio's theme on System the page follows the
+   system; Dark or Light chosen in the studio is data-theme, which boot.js sets from what the app read (#725). */
 :root {
+  color-scheme: dark;
   --bg: #0b0c0f;
   --raised: #18191c;
   --hover: #202225;
@@ -13,7 +15,8 @@
   --accentText: #0b0c0f;
 }
 @media (prefers-color-scheme: light) {
-  :root {
+  :root:not([data-theme='dark']) {
+    color-scheme: light;
     --bg: #f9fafb;
     --raised: #f4f5f7;
     --hover: #e8e9ee;
@@ -24,6 +27,18 @@
     --accent: #151619;
     --accentText: #ffffff;
   }
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f9fafb;
+  --raised: #f4f5f7;
+  --hover: #e8e9ee;
+  --line: #dedfe4;
+  --lineStrong: #85868a;
+  --text: #151619;
+  --muted: #515256;
+  --accent: #151619;
+  --accentText: #ffffff;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
