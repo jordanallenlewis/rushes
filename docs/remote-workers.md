@@ -90,6 +90,11 @@ rushes run ./take
 `state.json` records the backend each stage used (`remote:cuda`) and any fallback (`{"from": "remote:cuda", "to":
 "cpu", "kind": "unavailable"}`).
 
+A worker whose model does not start (the runtime cannot create its GPU provider, seen on the first jobs after a
+restart) is asked again for the same piece after 5, 15 and 45 seconds. Only then does the run fall back; the worker's
+log, the run's messages and the fallback warning give the provider's own reason, and progress events name the device
+that computes from then on.
+
 At run start, before ingest, Rushes plans matte, depth and faster-whisper ASR completely. A configured worker gets a
 bounded cold-start window (`hardware.remote_cold_start_s`, 90 seconds by default) with exponential-backoff health
 retries. If it answers inside that window, its GPU lane is used. The worker health manifest advertises which
@@ -287,7 +292,9 @@ GPU per backend it offers (`null` when unknown), which the client uses to resolv
   99.9th-percentile drift exceeds 4/255, any pixel drifts more than 64/255, or fp16 is not finite. If a later fp16
   batch has suspicious interior alpha, the worker frees fp16, checks only the worst frame with fp32 CUDA, and keeps
   fp32 only when that frame is clearly healthier. Otherwise it reloads fp16, remembers that dip shape, and makes at
-  most two such comparisons per session. Non-finite or all-black fp16 output still switches immediately.
+  most two such comparisons per session. Non-finite fp16 output switches immediately. An all-black frame can be right
+  (nobody is in it), so fp32 runs on that frame first and the worker switches only when fp32 finds something there (at
+  most two such checks per session). The run passes each of the worker's warnings on once.
   `matte.params.cuda_algo` selects exhaustive or heuristic cuDNN search.
   `matte.params.trt = true` opts into TensorRT and its models-cache engine cache; leave it off unless minutes of
   first-build latency are acceptable. Verify the worker stream contains `onnxruntime providers`, `effective precision`,

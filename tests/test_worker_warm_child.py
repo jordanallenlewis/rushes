@@ -264,3 +264,15 @@ def test_child_that_died_while_idle_is_replaced(tmp_path):
         assert _run(worker, 2, WorkerIsolationReq())[1].pid != first.pid
     finally:
         worker.close()
+
+
+def test_the_workers_log_says_why_the_model_did_not_start(tmp_path):
+    worker = _worker(tmp_path)
+    lines: list[dict] = []
+    try:
+        with pytest.raises(EngineError):
+            _run(worker, 1, WorkerIsolationReq("provider_always"), emit=lines.append)
+        said = [line["log"] for line in lines if line.get("log", "").startswith("model provider")]
+        assert len(said) == 2 and all("fake provider unavailable" in line for line in said)
+    finally:
+        worker.close()

@@ -69,6 +69,7 @@ record, which qa lists. The policy is never part of a stage key: it changes when
 
 Invariants:
 - The fail policy reports a busy worker as unavailable without waiting or falling back. Test: tests/test_remote_busy.py::test_fail_policy_is_unavailable_without_fallback
+- A worker whose model did not start is asked again for the same piece before the run leaves it. Test: tests/test_remote_start_retry.py::test_pieces_go_back_to_the_worker_after_a_failed_start
 - Immediate fallback records the backend change and estimated CPU time when a budget is known. Test: tests/test_remote_busy.py::test_fallback_policy_records_notice_and_estimate
 """
 
@@ -105,7 +106,15 @@ from ..contract import RushesError
 from ..events import model_ready, tick
 from ..secrets import SECRETS
 from ..util import log, user_cache_dir
-from .ports import ENGINE_BACKENDS, ENGINE_ERROR_KINDS, Engine, EngineCtx, EngineError, Manifest
+from .ports import (
+    ENGINE_BACKENDS,
+    ENGINE_ERROR_KINDS,
+    Engine,
+    EngineCtx,
+    EngineError,
+    Manifest,
+    ProviderCreationError,
+)
 
 PROTOCOL = 3  # leases/cancel plus batched/concurrent matte proxy inference are required
 PROTOCOL_MINOR = 0
@@ -122,6 +131,9 @@ LEASE_S = 90.0
 HEARTBEAT_S = 5.0
 IN_FLIGHT = 2  # matte pieces at the worker at once: one on its GPU while the other's files travel
 LEASE_RETRIES = 2  # a job whose lease expired while this client still wanted it is re-leased this many times
+# A worker whose model did not start (seen on its first jobs after a restart) is asked again for the same piece after
+# each of these pauses (seconds); only then does the run leave it.
+START_PAUSES_S = (5.0, 15.0, 45.0)
 # With several workers, a run stream silent this long counts as a worker gone (a computer that went to sleep sends no
 # reset): its piece goes to another worker. A busy, healthy worker sends a line at least every few seconds
 # (`rushes.worker.STREAM_HEARTBEAT_S`: progress, log or utilization). With one worker, `run_idle_timeout` applies.
@@ -716,11 +728,15 @@ class Client:
         return max(0.0, policy.wait_max - self.waited) if policy.mode == "wait" else 0.0
 
     def while_busy(
-        self, fn: Callable[[int], Any], policy: BusyPolicy, on_wait: Callable[[WorkerBusy, float, float], None]
+        self,
+        fn: Callable[[int], Any],
+        policy: BusyPolicy,
+        on_wait: Callable[[WorkerBusy, float, float], None],
+        on_resume: Callable[[], None] | None = None,
     ) -> Any:
         """``fn(wait_s)`` (one try; ``wait_s`` > 0 asks a gate to queue it that long), retried while the worker is busy
         and the wait budget lasts: between tries, ``on_wait(err, pause, left)`` then a sleep of ``retry_after`` (or
-        `POLL_S`; at least 1 s), clamped to the budget left. The last `WorkerBusy` is raised when the budget is spent.
+        `POLL_S`; at least 1 s), clamped to the budget left; ``on_resume()`` after each sleep. The last `WorkerBusy` is raised when the budget is spent.
         Time a gate held a request in its queue (``X-GPU-Wait``) is charged to the budget by `_req`."""
         while True:
             left = self.left(policy)
@@ -735,8 +751,15 @@ class Client:
                 t0 = self.now()
                 self.pause(pause)
                 self.waited += max(pause, self.now() - t0)
+                if on_resume is not None:
+                    on_resume()
 
-    def health_for(self, policy: BusyPolicy, on_wait: Callable[[WorkerBusy, float, float], None]) -> dict:
+    def health_for(
+        self,
+        policy: BusyPolicy,
+        on_wait: Callable[[WorkerBusy, float, float], None],
+        on_resume: Callable[[], None] | None = None,
+    ) -> dict:
         """`health`, waiting per ``policy`` while a gate in front of the worker answers busy. A busy answer kept from
         earlier in this process is asked again only while the wait budget lasts."""
 
@@ -745,7 +768,7 @@ class Client:
                 self._down = None  # the budget lasts: ask again
             return self.health(wait_s=wait_s)
 
-        return self.while_busy(once, policy, on_wait)
+        return self.while_busy(once, policy, on_wait, on_resume)
 
     def wait_for_cold_start(
         self,
@@ -1078,7 +1101,8 @@ class Client:
                         raise self._cancelled_here(cancelled, f"the worker stopped: {text}")
                     if e.get("lease_expired") is True:
                         raise LeaseExpired("failed", redact_url(f"remote worker: {text}"))
-                    raise EngineError(
+                    failure = ProviderCreationError if e.get("provider_creation_failed") is True else EngineError
+                    raise failure(
                         kind,
                         redact_url(f"remote worker: {e.get('message') or 'failed without a message'}"),
                         fix=redact_url(e.get("fix") or ""),
@@ -1452,6 +1476,7 @@ class RemoteEngine:
         local: Sequence[str] = (),
         warn: Callable[[str], None] | None = None,
         members: Sequence[Client] = (),
+        resume: Callable[[], None] | None = None,
     ):
         self.inner = inner
         self.client = client  # the first worker: its health answers for keys, model choice and labels
@@ -1461,6 +1486,8 @@ class RemoteEngine:
         self.policy = policy or BusyPolicy(mode="fallback")
         self.notify = notify or (lambda s: None)
         self.warn = warn or (lambda s: None)
+        self.resume = resume or (lambda: None)  # a wait that ``notify`` announced is over
+        self._warned: set[str] = set()  # the worker's warnings already passed on: each piece repeats them
         self._batches: set[int] = set()  # inference batch widths the worker actually used (diagnostics only)
         self.local = tuple(local)
         self._tiny_lock = threading.Condition()
@@ -1666,7 +1693,7 @@ class RemoteEngine:
         if not ctx.backend.startswith(PREFIX):
             return self.inner.run(req, ctx)
         try:
-            return self.client.while_busy(lambda w: self._run_remote(req, ctx, w), self.policy, self._on_wait)
+            return self.client.while_busy(lambda w: self._run_remote(req, ctx, w), self.policy, self._on_wait, self.resume)
         except WorkerBusy as e:
             self.client.mark_busy(e)
             if self.policy.mode == "fail":
@@ -1764,6 +1791,7 @@ class RemoteEngine:
         frames = getattr(timings, "frames", None)
         frames = frames if isinstance(frames, int) and frames > 0 else _span(req)[0]
         client = self.client
+        starts = 0
         while True:
             try:
                 with self._in_flight(ctx) as client:
@@ -1778,6 +1806,10 @@ class RemoteEngine:
                 lost = e.kind in ("unavailable", "oom") and not self._cancelled.is_set() and not ctx.cancelled()
                 if lost and self._lose(client, e):
                     continue
+                if lost and isinstance(e, ProviderCreationError) and starts < len(START_PAUSES_S):
+                    self._pause_for_start(ctx, e, START_PAUSES_S[starts], starts + 1)
+                    starts += 1
+                    continue
                 if not isinstance(e, WorkerDisconnected) or self.manifest.family != "matte":
                     raise
                 now = self.client.now()
@@ -1788,7 +1820,20 @@ class RemoteEngine:
                     raise
                 self._cancelled.wait(min(delay, deadline - now))
                 self._check_cancelled(ctx)
+                self.resume()
                 delay = min(10.0, delay * 2)
+
+    def _pause_for_start(self, ctx: EngineCtx, e: EngineError, pause: float, attempt: int) -> None:
+        """Wait ``pause`` seconds before the piece goes to the worker again after its model did not start."""
+        msg = (
+            f"the worker could not start the model ({printable(e.message)}); trying it again in {pause:g} s "
+            f"(try {attempt} of {len(START_PAUSES_S)})"
+        )
+        log(f"{self.manifest.id}: {msg}")
+        self.notify(msg)
+        self._cancelled.wait(pause)
+        self._check_cancelled(ctx)
+        self.resume()
 
     def _transfer(self, client: Client, req: Any, ctx: EngineCtx, wait_s: int, timings: Any, *, recheck: bool) -> Any:
         """Upload, run and download exactly one wire request (which may itself contain a tiny-piece batch) on ``client``."""
@@ -1832,7 +1877,15 @@ class RemoteEngine:
             ctx.log(f"remote: warning: {s}")
             self.warn(s)
 
-        run_kw["on_warning"] = on_warning
+        def on_worker_warning(s: str) -> None:
+            ctx.log(f"remote: warning: {s}")
+            with self._busy_lock:
+                first = s not in self._warned
+                self._warned.add(s)
+            if first:
+                self.warn(s)
+
+        run_kw["on_warning"] = on_worker_warning
         run_kw["on_diagnostics"] = self._on_diagnostics
         if len(self.members) > 1:  # another worker can take the piece: a silent one is gone sooner
             run_kw["idle_timeout"] = min(POOL_SILENCE_S, client.cfg.run_idle_timeout)
@@ -1903,6 +1956,7 @@ def wrap(
     notices: list[dict] | None = None,
     probe: bool = False,
     warn: Callable[[str], None] | None = None,
+    resume: Callable[[], None] | None = None,
 ) -> tuple[Engine, tuple[str, ...]]:
     """``(engine, backends)`` with the configured worker's backend first, or unchanged when no worker applies.
 
@@ -1925,9 +1979,9 @@ def wrap(
     say = notify or (lambda s: None)
     if len(cfgs) > 1 and (pooled := _pool(engine, [shared_client(c) for c in cfgs], backends, acc, probe=probe)):
         primary, rb, others = pooled
-        rem = RemoteEngine(engine, primary, policy=pol, notify=say, local=backends, warn=warn, members=others)
+        rem = RemoteEngine(engine, primary, policy=pol, notify=say, local=backends, warn=warn, members=others, resume=resume)
         return _front(engine, rem, rb, backends, acc)
-    rem = RemoteEngine(engine, shared_client(cfgs[0]), policy=pol, notify=say, local=backends, warn=warn)
+    rem = RemoteEngine(engine, shared_client(cfgs[0]), policy=pol, notify=say, local=backends, warn=warn, resume=resume)
     if probe:
         try:
             rem.client.health()
@@ -1939,7 +1993,7 @@ def wrap(
             return engine, backends
         return _front(engine, rem, remote_backends(engine, rem.client), backends, acc)
     try:
-        rem.client.health_for(pol, rem._on_wait)
+        rem.client.health_for(pol, rem._on_wait, rem.resume)
     except WorkerBusy as e:
         if pol.mode == "fail":
             raise busy_failure(e) from e
