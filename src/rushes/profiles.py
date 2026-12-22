@@ -547,6 +547,10 @@ def validate(prof: Profile) -> list[str]:
         if s not in STAGE_NAMES:
             hint = difflib.get_close_matches(s, STAGE_NAMES, n=1)
             errs.append(f"stages.skip: unknown stage '{s}'" + (f"; did you mean '{hint[0]}'?" if hint else ""))
+    lower = prof.get("thumbnails.score.min_face_share", 0)
+    upper = prof.get("thumbnails.score.max_face_share", 1)
+    if isinstance(lower, int | float) and isinstance(upper, int | float) and lower > upper:
+        errs.append("thumbnails.score.min_face_share is larger than thumbnails.score.max_face_share")
     if prof.get("shorts.min_s", 0) > prof.get("shorts.max_s", 1e9):
         errs.append("shorts.min_s is larger than shorts.max_s")
     if prof.get("cards.min_s", 0) > prof.get("cards.max_s", 1e9):
