@@ -14,6 +14,18 @@ Generated from `components/registry.yaml`. Licence tiers: **core** (may be a har
 
 Call as an external binary only (never link), which keeps the core permissive whatever the build. No libvmaf filter in the Debian build.
 
+## python-zeroconf
+
+- **Tier:** plugin
+- **Licence:** LGPL-2.1-or-later
+- **Pinned:** `0.154.1`  **Update source:** `pypi:zeroconf`
+- **Repo:** https://github.com/python-zeroconf/python-zeroconf  **Home:** https://python-zeroconf.readthedocs.io/
+- **Install:** `pip install 'rushes[discovery]'`
+- **Used by:** worker  **Formats:** all  **Hardware:** cpu
+- **Fallback:** Type the address to pair.
+
+Optional mDNS discovery on the local network. Only sharing computers announce themselves.
+
 ## typed-ffmpeg
 
 - **Tier:** core

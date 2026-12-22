@@ -292,6 +292,9 @@ export class Client {
   workers(): Promise<Workers> {
     return this.get<Workers>('api/workers');
   }
+  searchWorkers(): Promise<{ workers: { name: string; address: string; gpu: string; memory_gb: number | null; version: string }[]; note: string }> {
+    return this.post('api/workers/search', {});
+  }
   /** Pair with the code read from that computer's screen: a token for this pair only, and its certificate pinned. */
   pair(address: string, code: string): Promise<{ worker: PairedWorker; workers: PairedWorker[] }> {
     return this.post('api/workers', { address, code });

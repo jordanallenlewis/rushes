@@ -16,8 +16,10 @@ import platform
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 from . import hardware, lease, settings
@@ -571,16 +573,67 @@ def _row(what: str, where: str, state: str, text: str, **extra: Any) -> dict[str
 
 def check(ai: Callable[[], dict[str, Any]]) -> dict[str, Any]:
     """Run a short test on what is chosen and say what ran where: a small model calculation, a short video encode, the
-    worker's answer and one AI request (``ai()``, a row). Every time in it was measured here, now."""
+    first cut of the sample, workers' answers and one AI request (``ai()``, a row). Every time in it was measured here, now."""
     from .profiles import load  # noqa: PLC0415
 
     prof = load("talking-head")
     rows = [_check_model(prof), _check_encode(prof)]
-    if prof.get("hardware.remote") != "off" and (w := _check_worker()) is not None:
-        rows.append(w)
+    if prof.get("hardware.remote") != "off":
+        from . import workers  # noqa: PLC0415
+        from .engines.remote import paired_configs  # noqa: PLC0415
+
+        if (w := _check_worker()) is not None:
+            rows.append(w)
+        for cfg in paired_configs():
+            paired = workers.row(cfg)
+            state = {"ok": "ok", "busy": "skipped"}.get(paired["state"], "failed")
+            text = {"ok": "Answered. No footage was sent.", "busy": "The GPU is busy."}.get(paired["state"], paired["why"])
+            rows.append(_row(f"Worker {paired['address']}", paired["name"] or "Paired computer", state, text))
     rows.append(ai())
     estimate = next((r.pop("estimate") for r in rows if "estimate" in r), None)
-    return {"rows": rows, "estimate": estimate, "ok": all(r["state"] != "failed" for r in rows)}
+    edit = _check_edit()
+    return {"rows": rows, "estimate": estimate, "edit": edit, "ok": all(r["state"] != "failed" for r in [*rows, edit])}
+
+
+def _sample_edit(folder: Path) -> dict:
+    """Run in a separate process so the check uses only built-in rules and its own cache."""
+    import shutil  # noqa: PLC0415
+
+    from .pipeline import Ctx, run  # noqa: PLC0415
+    from .profiles import load  # noqa: PLC0415
+    from .serve.spec import example_source  # noqa: PLC0415
+
+    source = example_source()
+    for name in ("take.mp4", "transcript.json"):
+        shutil.copyfile(source / name, folder / name)
+    profile = load(
+        "talking-head", overrides=["hardware.accel=cpu", "hardware.remote=off", "llm.provider=none", "transcribe.engine=sidecar"]
+    )
+    ctx = Ctx(take=folder, outdir=folder / "_rushes" / "sample", profile=profile, serial=True)
+    start = time.monotonic()
+    if not run(ctx, stop="cut"):
+        raise RuntimeError("sample edit failed")
+    elapsed = time.monotonic() - start
+    edl = json.loads(ctx.w("edl.json").read_text(encoding="utf-8"))
+    return {"seconds": max(1, round(600 * elapsed / edl["source_duration"])), "cuts": len(edl["pieces"]), "elapsed": elapsed}
+
+
+def _check_edit() -> dict:
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run(
+                [sys.executable, "-m", "rushes.devices", "sample", folder],
+                env={**os.environ, "RUSHES_PROFILE_SEARCH": "builtin", "RUSHES_CACHE": folder},
+                capture_output=True,
+                text=True,
+                timeout=CHECK_TIMEOUT_S,
+                check=True,
+            )
+            data = json.loads(result.stdout.splitlines()[-1])
+            text = f"Sample cut into {data['cuts']} pieces in {data['elapsed']:.1f} s using its transcript."
+            return {"state": "ok", "where": "CPU", "text": text, **data}
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError):
+        return {"state": "failed", "where": "CPU", "text": "Sample edit failed. Check ffmpeg with rushes doctor."}
 
 
 def _check_model(prof: Any) -> dict[str, Any]:
@@ -737,4 +790,7 @@ def _run_tiny(backend: str) -> float:
 
 if __name__ == "__main__":
     os.environ.setdefault("RUSHES_QUIET", "1")
-    print(json.dumps({"ms": _run_tiny(sys.argv[1])}))
+    if sys.argv[1] == "sample":
+        print(json.dumps(_sample_edit(Path(sys.argv[2]))))
+    else:
+        print(json.dumps({"ms": _run_tiny(sys.argv[1])}))

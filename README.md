@@ -145,8 +145,9 @@ If Rushes saved you an edit, a star helps others find it.
 | [earshot](https://github.com/Leonxlnx/earshot) | Sound effects made from plain words, on the CPU, timed to cuts and cards ([guide](docs/generate.md)) | pulled from upstream at a pinned release: `pip install "earshot @ git+https://github.com/Leonxlnx/earshot@v1.0.0"` |
 | [WanGP](https://github.com/deepbeepmeep/WanGP) | Generated B-roll clips, music beds, stills and voice lines from open models on your own GPU ([guide](docs/how-to/wangp.md)) | pulled from upstream: you install and run WanGP yourself, then point a profile at it |
 
-Heavy stages can also run on the GPUs of other computers on your LAN, several at once, paired with a code over an
-encrypted connection ([two computers](docs/how-to/two-computers.md), [remote workers](docs/remote-workers.md)).
+Heavy stages can run on several computers on your LAN. [Find a sharing computer](docs/how-to/two-computers.md)
+with `rushes worker search` or type its address, then pair with a code. [Setup](docs/how-to/first-run-profile.md)
+times a sample edit and estimates first-cut and export times separately.
 
 <details>
 <summary><b>Every stage and the tool behind it</b></summary>
@@ -175,7 +176,7 @@ Heavy engines can run on another machine's GPU over the LAN ([remote workers](do
 matte` measures speed, memory, stability and halo per engine and backend
 ([benchmark](docs/explanation/matting-benchmark.md)).
 
-The full registry (106 entries with licence tier, hardware backends and update source) is
+The full registry (107 entries with licence tier, hardware backends and update source) is
 [components/registry.yaml](components/registry.yaml), rendered as [docs/components/](docs/components/README.md).
 Rushes calls 41 of them today ([coverage](docs/reference/contract-coverage.md)); the others are roadmap or reference
 entries, Rushes' own code or vendored text. `rushes deps check` reports pinned vs latest.

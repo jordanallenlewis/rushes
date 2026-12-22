@@ -74,6 +74,23 @@ components:
       amf/hevc_amf: {"-c:v": hevc_amf, "-rc": cqp, "-qp_i": "{q}", "-qp_p": "{q}"}
       amf/av1_amf: {"-c:v": av1_amf, "-rc": cqp, "-qp_i": "{q}", "-qp_p": "{q}"}
       cpu/libx265: {"-c:v": libx265, "-crf": "{q}", "-preset": medium, "-pix_fmt": yuv420p}
+- id: zeroconf
+  stage: foundation
+  name: python-zeroconf
+  repo: https://github.com/python-zeroconf/python-zeroconf
+  homepage: https://python-zeroconf.readthedocs.io/
+  licence: LGPL-2.1-or-later
+  licence_flags: []
+  licence_fit_for_core: plugin
+  pinned_version: 0.154.1
+  update_source: {type: pypi, id: zeroconf}
+  install: pip install 'rushes[discovery]'
+  used_by: [worker]
+  fallback: Type the address to pair.
+  format_coverage: [all]
+  hardware_profiles: [cpu]
+  notes: Optional mDNS discovery on the local network. Only sharing computers announce themselves.
+  contract: {pending: foundation}
 - id: typed-ffmpeg
   stage: foundation
   name: typed-ffmpeg

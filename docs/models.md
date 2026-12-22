@@ -32,7 +32,8 @@ the model is fetched on first need (verified as usual, with progress events), pe
 core set and the thumbnail cut-out's BiRefNet model (`birefnet-general-lite`, 224 MB, not in the core set).
 
 On CUDA, BiRefNet runs a cached fp16 copy of the model, converted from the fetched file on first use (about a minute
-of CPU). A GPU worker image or a remote worker should build it once with `--fp16`, so no job pays for the conversion.
+of CPU). With ONNX Runtime 1.25 or newer that copy uses its native deformable convolution, about a third faster and closer
+to the fp32 result; older releases keep the exported form. A GPU worker image or a remote worker should build it once with `--fp16`, so no job pays for the conversion.
 
 A wrong hash or size stores nothing (`stage_failed`). A plugin-tier model is refused without `--accept-licence`
 (`licence_blocked`). If upstream removes a file, the entry is marked `unavailable: true` and engines report

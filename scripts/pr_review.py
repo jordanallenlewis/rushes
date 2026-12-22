@@ -42,7 +42,12 @@ MEDIA_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".wav", ".mp3", ".m4a", ".
              ".jpeg", ".png", ".gif", ".webp", ".psd", ".zip", ".tar", ".gz", ".7z", ".bin", ".onnx", ".pt", ".pth",
              ".safetensors", ".ckpt", ".exe", ".dll", ".so", ".dylib", ".whl"}
 # Labels only a maintainer can add (contributors cannot label pull requests in this repository).
-SKIP_CHANGELOG, BINARY_OK, RELEASE_LABEL = "no-changelog", "binary-ok", "release"
+SKIP_CHANGELOG, BINARY_OK, RELEASE_LABEL, LICENCE_OK = "no-changelog", "binary-ok", "release", "licence-ok"
+# A LicenseRef- expression names a custom text, and a vendor's own terms are not permissive just because they have a name.
+CUSTOM_LICENCE = re.compile(r"LicenseRef-|proprietary", re.I)
+LOCK_FILES = ("uv.lock", "package-lock.json", "Cargo.lock")
+# Where a lock file repeats a package version: `version = "10.4.5.76"`, `"version": "10.4.5.76"`, `name-10.4.5.76-py3...whl`.
+LOCK_VERSION = re.compile(r"""("?version"?\s*[=:]\s*"|/[A-Za-z0-9_.]+-)\d+(?:\.\d+)+(?=["-])""")
 FRAGMENT_DIR = "changelog.d/"
 FRAGMENT_DIR_OK = {"changelog.d/README.md", "changelog.d/.gitignore", "changelog.d/template.md.jinja"}
 FRAGMENT_TYPES = ("added", "changed", "deprecated", "removed", "fixed", "security")  # pyproject [tool.towncrier]
@@ -238,15 +243,20 @@ def review(pr: dict, files: list[dict], commits: list[dict], *, behind_by: int =
                          "`uv run rushes profile schema --markdown > docs/profile-reference.md` (CONTRIBUTING).")
 
     # dependencies
-    ok_deps = []
+    ok_deps, reviewed = [], []
     for eco, name in new_dependencies(files):
         lic = (licences or {}).get((eco, name)) or "unknown"
-        if COPYLEFT.search(lic) or lic == "unknown":
+        if (COPYLEFT.search(lic) or CUSTOM_LICENCE.search(lic) or lic == "unknown") and LICENCE_OK in labels:
+            reviewed.append(f"`{name}` ({eco}, {lic})")
+        elif COPYLEFT.search(lic) or CUSTOM_LICENCE.search(lic) or lic == "unknown":
             r.must.append(f"**New dependency** `{name}` ({eco}) has licence **{lic}**. Core dependencies must be permissive "
                           "(MIT, BSD, Apache-2.0, ISC); copyleft or unclear licences only as opt-in plugins flagged in "
-                          "components/registry.yaml. A maintainer decides.")
+                          f"components/registry.yaml. A maintainer decides and adds the `{LICENCE_OK}` label.")
         else:
             ok_deps.append(f"`{name}` ({eco}, {lic})")
+    if reviewed:
+        r.suggest.append(f"**Not permissive, allowed by a maintainer** (label `{LICENCE_OK}`): " + ", ".join(reviewed)
+                         + ". Optional only, never part of what Rushes ships, and flagged in components/registry.yaml.")
     if ok_deps:
         r.suggest.append("**New dependencies** " + ", ".join(ok_deps) + ": permissive licences; a maintainer will check each "
                          "one is needed.")
@@ -281,6 +291,8 @@ def review(pr: dict, files: list[dict], commits: list[dict], *, behind_by: int =
             text = re.sub(r"https://github\.com/sponsors/[A-Za-z0-9-]+(?![A-Za-z0-9_-])", "https://github.com/sponsors/owner", text)  # the Sponsors URL (same exact form scrub_check allows)
             if n == ".github/FUNDING.yml":  # the Sponsor button names the owner's handle (same exact form scrub_check allows)
                 text = re.sub(r"^(github: \[)[A-Za-z0-9-]+(\])$", r"\1owner\2", text)
+            if n.rsplit("/", 1)[-1] in LOCK_FILES:
+                text = LOCK_VERSION.sub(r"\1<version>", text)
             kinds = []
             if HOME_PATH.search(text):
                 kinds.append("a personal path")

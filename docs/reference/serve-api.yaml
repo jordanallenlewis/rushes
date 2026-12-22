@@ -336,7 +336,7 @@ paths:
   /api/setup/check:
     post:
       tags: [serve]
-      summary: "A short test of what is chosen: {rows: [{what, where, state: ok|failed|skipped, text}], estimate: {speed, encoder} or null (measured now), ok}. One at a time (429)"
+      summary: "A short test of what is chosen: {rows: [{what, where, state: ok|failed|skipped, text}], estimate: {speed, encoder} or null, edit: {state, where, text, seconds (estimated first cut for ten minutes when measured), cuts, elapsed}, ok}. One at a time (429)"
       requestBody:
         required: true
         content:
@@ -418,6 +418,13 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/workers/search:
+    post:
+      tags: [serve]
+      summary: "Browse local Rushes announcements once without contacting workers. Returns {workers: [{name, address, gpu, memory_gb, version}], note}"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
   /api/workers/{worker}/test:
     post:
       tags: [serve]
