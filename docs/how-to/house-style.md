@@ -62,6 +62,10 @@ only on at least 3 takes and 60 % of the takes read (`--min-takes`, `--min-share
 current folder and the folders in it. `--write --accept captions.position` writes the rows you take;
 `--reject moves.max_per_min` drops a row and does not offer it again until the evidence changes.
 
+In the studio, the same rows come to you: after you apply feedback in Review, a quiet "Make this part of your style?"
+offer lists them with the takes behind each, with Accept and "Not this" per row (a built-in profile offers only "Not
+this": duplicate it to keep the change). The Style tab in Profiles shows them too.
+
 ## 3. Write the targets
 
 Add a `[style.targets]` table. Each metric gets a `value`, and optionally a `tolerance` (how far off still counts as
@@ -105,8 +109,11 @@ Already have finished videos in your style? Measure them:
 rushes profile suggest my-video-1.mp4 my-video-2.mp4 my-video-3.mp4 --style
 ```
 
-It finds the shot changes with FFmpeg's scene detection and proposes `cuts_per_min`, `mean_piece_s` and `runtime_s`:
-with several videos, the median of each and half the spread as the tolerance. It prints a `[style.targets]` block to
+It finds the shot changes with FFmpeg's scene detection and proposes `cuts_per_min`, `mean_piece_s` and `runtime_s`.
+At each shot change it also compares the frames either side (feature matching in OpenCV): two shots of the same scene
+at a different size are a punch-in or a punch-out, which gives `zooms_per_min` (a slow push-in within one shot has no
+shot change, so it is not counted). With several videos, each target is the median and half the spread is the
+tolerance. It prints a `[style.targets]` block to
 paste into your profile and writes nothing. Use only videos you made or have the rights to: it reads the local files
 you name, never downloads anything, and keeps only the numbers, never a frame or the audio.
 
@@ -149,13 +156,15 @@ the edit.
 
 - **Locks.** List the keys you own in the profile's top-level `locks` (an "always" note adds one). No proposal
   (style notes, corrections, reference videos, a model) changes a locked key; such rows are listed as
-  `blocked_by_lock`.
+  `blocked_by_lock`. An agent's `set` on a locked key is refused with `blocked_by_lock` (your own `--set` still
+  applies).
 - **What the AI may choose.** `style.choose` lists the keys a model may set per take when you ask it to
   (`rushes feedback apply --propose`); every other key stays as the profile sets it. Empty means every key a take may
   set.
 - **Seed.** `llm.seed` (default 0) goes with every request to a provider that takes a seed (openai-compatible,
   openai). Each model choice in the run's `decided` events and in `plan.json` / `copy.json` records `chosen_by:
   "model"`, the provider, model, seed and a prompt digest, and chapters a model chose carry `chosen_by: "model"` in
-  the review pack.
+  the review pack. So do retake labels (`retakes.llm`): each batch the model labelled is a `decided` event, the
+  labels it added are `model` in `flags.json`, and a sentence it cut is `chosen_by: "model"` in the pack.
 - **Stability.** Run the same take twice and compare: `rushes style-match my-take --out run-1 --compare run-2`
   reports both scores and whether they are within 5 points.

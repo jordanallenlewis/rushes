@@ -106,3 +106,73 @@ def test_style_match_cli_compares_two_runs(tmp_path, capsys):
     assert main([*args, "--json", "--set", target]) == 0
     st = json.loads(capsys.readouterr().out)["data"]["stability"]
     assert st["stable"] is True and st["delta"] == 0.0 and st["compare"].endswith("review.json")
+
+
+def test_an_agent_set_on_a_locked_key_is_blocked_by_lock(tmp_path, monkeypatch):
+    (tmp_path / "mine.toml").write_text('extends = "talking-head"\nlocks = ["captions.size"]\n')
+    assert P.load("mine", [str(tmp_path)], overrides=["captions.size=0.1"]).get("captions.size") == 0.1  # the user's own
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    with pytest.raises(P.ProfileError, match=r"blocked_by_lock: captions\.size"):
+        P.load("mine", [str(tmp_path)], overrides=["captions.size=0.1"])
+    assert P.load("mine", [str(tmp_path)], overrides=["cut.max_pause=0.5"]).get("cut.max_pause") == 0.5
+
+
+def _retakes_ctx(ctx_factory, url):
+    from rushes.artifacts import write_artifact
+
+    llm_cfg = {"llm.provider": "openai-compatible", "llm.base_url": url, "llm.model": "m", "llm.seed": 3}
+    ctx = ctx_factory(**{"retakes.enabled": True, "retakes.llm": True, "retakes.script": ""}, **llm_cfg)
+    sents = [
+        {"id": 0, "w0": 0, "w1": 2, "t0": 0.0, "t1": 1.0, "text": "This is the point."},
+        {"id": 1, "w0": 3, "w1": 5, "t0": 1.5, "t1": 2.5, "text": "Anyway my cat is lovely."},
+    ]
+    write_artifact(ctx.w("sentences.json"), "sentences", sents)
+    ctx.stage = "retakes"
+    return ctx
+
+
+def test_retake_labels_a_model_added_are_recorded_with_the_choice(ctx_factory, monkeypatch):
+    from rushes.stages.retakes import retakes
+
+    f = FakeLLM([json.dumps({"1": ["tangent"]})])
+    try:
+        ctx = _retakes_ctx(ctx_factory, f.url)
+        seen = []
+        monkeypatch.setattr(ctx.events, "decided", lambda msg, why, **kw: seen.append((msg, why, kw)))
+        retakes(ctx)
+    finally:
+        f.close()
+    doc = json.loads(ctx.w("flags.json").read_text())
+    assert doc["flags"]["1"] == ["tangent"] and doc["model"] == {"1": ["tangent"]}
+    (_msg, _why, kw), *_ = [s for s in seen if s[0].startswith("retake labels")]
+    chosen = kw["chosen"]
+    assert chosen["labels"] == {"1": ["tangent"]} and chosen["chosen_by"] == "model"
+    assert chosen["provider"] == "openai-compatible" and chosen["model"] == "m" and chosen["seed"] == 3
+    assert len(chosen["prompt"]) == 16
+
+
+def test_retakes_without_a_model_record_no_model_labels(ctx_factory):
+    from rushes.stages.retakes import retakes
+
+    ctx = _retakes_ctx(ctx_factory, "http://127.0.0.1:9/v1")
+    ctx.profile.values["retakes.llm"] = False
+    retakes(ctx)
+    assert "model" not in json.loads(ctx.w("flags.json").read_text())
+
+
+def test_sentences_a_model_cut_are_marked_chosen_by_model_in_the_review_pack():
+    from tests.test_review_pack import make_pieces
+
+    sents = [
+        {"id": 0, "w0": 0, "w1": 1, "t0": 1.0, "t1": 2.0, "text": "a b."},
+        {"id": 1, "w0": 2, "w1": 3, "t0": 3.0, "t1": 4.0, "text": "c d."},
+        {"id": 2, "w0": 4, "w1": 5, "t0": 5.0, "t1": 6.0, "text": "uh um."},
+    ]
+    edl = {"fps": 30.0, "pieces": make_pieces(sents, [0], 30.0, 8.0), "kept_sentences": [0]}
+    flags = {"1": ["tangent"], "2": ["filler"]}
+    p = pack(edl, sentences=sents, flags=flags, model_flags={"1": ["tangent"]})
+    by_sid = {e["sid"]: e for e in p["removed"]}
+    assert by_sid[1]["chosen_by"] == "model" and "chosen_by" not in by_sid[2]
+    assert by_sid[1]["rev"] == pack(edl, sentences=sents, flags=flags)["removed"][0]["rev"]  # who chose is not a change
+    item = json.loads(PACK_SCHEMA.read_text())["properties"]["removed"]["items"]
+    jsonschema.validate(by_sid[1], item)

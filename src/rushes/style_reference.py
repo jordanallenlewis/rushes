@@ -1,9 +1,13 @@
 """Learn from my own reference videos (``rushes profile suggest <video>... --style``): measured style targets.
 
 A creator who already has finished videos in their style measures them, and the numbers become ``style.targets`` (and
-point at the profile keys that move each one). The first measurement is the shot rhythm: shot boundaries from FFmpeg's
-scene detection (``scdet`` on a small proxy), giving ``cuts_per_min``, ``mean_piece_s`` and ``runtime_s``, the same
-metrics ``rushes style-match`` scores a run on.
+point at the profile keys that move each one), the same metrics ``rushes style-match`` scores a run on:
+
+- shot rhythm: shot boundaries from FFmpeg's scene detection (``scdet`` on a small proxy), giving ``cuts_per_min``,
+  ``mean_piece_s`` and ``runtime_s``;
+- zoom frequency: at each boundary, the frames just before and after are matched by their features (OpenCV ORB and a
+  RANSAC similarity fit); two shots of one scene whose scale differs by ``ZOOM_MIN_SCALE`` or more are a punch-in or
+  a punch-out, giving ``zooms_per_min``. A slow push-in inside one shot has no boundary, so it is not counted.
 
 Invariants:
 
@@ -11,20 +15,34 @@ Invariants:
   audio, no file is written.
 - One video: each target is its measured value with the default tolerance. Several: the median per metric, and half
   the spread (largest minus smallest) as the tolerance, never under ``MIN_TOLERANCE_SHARE`` of the value.
-- ``rhythm`` is pure: the same shot boundaries and runtime always give the same numbers.
+- ``rhythm`` is pure: the same shot boundaries and runtime always give the same numbers; ``zoom_scale`` is pure too.
+- Two shots are one scene only when enough features match under one similarity (``MIN_INLIERS``, ``MIN_INLIER_SHARE``);
+  unrelated shots and flat frames give no scale, so they are never a zoom.
 """
 
 from __future__ import annotations
 
 import re
 import statistics
+import subprocess
 from pathlib import Path
 from typing import Any
 
 SCDET_THRESHOLD = 10.0  # scdet's score (0-100) over which a frame starts a new shot; FFmpeg's own default
 MIN_SHOT_S = 0.25  # boundaries closer than this are one change (a flash, a dissolve's frames)
 MIN_TOLERANCE_SHARE = 0.05
-METRICS = ("runtime_s", "cuts_per_min", "mean_piece_s")
+METRICS = ("runtime_s", "cuts_per_min", "mean_piece_s", "zooms_per_min")
+HOW = {
+    "runtime_s": "the video's duration",
+    "cuts_per_min": "shot changes by FFmpeg scene detection",
+    "mean_piece_s": "shot changes by FFmpeg scene detection",
+    "zooms_per_min": "punch-ins and -outs between shots of one scene, by feature matching (OpenCV)",
+}
+ZOOM_MIN_SCALE = 1.08  # neighbouring shots of one scene this much bigger or smaller: a punch-in or -out
+ZOOM_PROXY = (320, 180)  # frames are matched at this size (both alike, so the aspect does not matter)
+ZOOM_EDGE_S = 0.12  # the frames compared lie this far either side of a boundary (under MIN_SHOT_S / 2)
+MIN_INLIERS = 12
+MIN_INLIER_SHARE = 0.5
 _SCD = re.compile(r"lavfi\.scd\.time:\s*([0-9.]+)")
 
 
@@ -57,15 +75,68 @@ def rhythm(changes: list[float], runtime: float) -> dict[str, float | None]:
     }
 
 
+def zoom_scale(a: Any, b: Any) -> float | None:
+    """How much bigger ``b`` shows the scene of ``a`` (two grey frames of one size): the scale of the similarity that
+    maps ``a``'s features onto ``b``'s (above 1: a punch-in). None when they do not show one scene."""
+    import cv2  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
+
+    orb = cv2.ORB_create(nfeatures=1000)
+    ka, da = orb.detectAndCompute(a, None)
+    kb, db = orb.detectAndCompute(b, None)
+    if da is None or db is None or len(ka) < MIN_INLIERS or len(kb) < MIN_INLIERS:
+        return None
+    matches = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True).match(da, db)
+    if len(matches) < MIN_INLIERS:
+        return None
+    pa = np.float32([ka[m.queryIdx].pt for m in matches])
+    pb = np.float32([kb[m.trainIdx].pt for m in matches])
+    fit, inl = cv2.estimateAffinePartial2D(pa, pb, method=cv2.RANSAC, ransacReprojThreshold=3.0)
+    if fit is None or inl is None:
+        return None
+    n = int(inl.sum())
+    if n < MIN_INLIERS or n / len(matches) < MIN_INLIER_SHARE:
+        return None
+    return round(float(np.hypot(fit[0, 0], fit[1, 0])), 4)
+
+
+def is_zoom(scale: float | None) -> bool:
+    """A scale change of at least ``ZOOM_MIN_SCALE`` either way (a punch-in or a punch-out)."""
+    return scale is not None and scale > 0 and max(scale, 1 / scale) >= ZOOM_MIN_SCALE
+
+
+def edge_frames(path: Path, t: float) -> tuple[Any, Any] | None:
+    """The grey proxy frames just before and just after a boundary at ``t`` (s); None when they cannot be read."""
+    import numpy as np  # noqa: PLC0415
+
+    w, h = ZOOM_PROXY
+    t0 = max(0.0, t - ZOOM_EDGE_S)
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{t0:.3f}", "-i", str(path)]
+    cmd += ["-t", f"{t - t0 + ZOOM_EDGE_S:.3f}", "-an", "-sn", "-dn", "-vf", f"scale={w}:{h},format=gray"]
+    got = subprocess.run([*cmd, "-f", "rawvideo", "-"], capture_output=True, check=False).stdout
+    n = len(got) // (w * h)
+    if n < 2:
+        return None
+    frames = np.frombuffer(got[: n * w * h], np.uint8).reshape(n, h, w)
+    return frames[0], frames[-1]
+
+
+def zooms(path: Path, changes: list[float]) -> int:
+    """The shot boundaries of ``path`` that are a punch-in or -out (``is_zoom`` of the frames either side)."""
+    return sum(1 for t in changes if (fr := edge_frames(path, t)) is not None and is_zoom(zoom_scale(*fr)))
+
+
 def measure(path: Path) -> dict[str, Any]:
-    """One reference video's numbers: ``{file, shots, runtime_s, cuts_per_min, mean_piece_s}``."""
+    """One reference video's numbers: ``{file, shots, zooms, runtime_s, cuts_per_min, mean_piece_s, zooms_per_min}``."""
     from . import media  # noqa: PLC0415
 
     path = Path(path)
     probed = media.probe(path)
     runtime = float((probed.get("format") or {}).get("duration") or 0)
     changes = shot_changes(path)
-    return {"file": path.name, "shots": len(changes) + 1, **rhythm(changes, runtime)}
+    z = zooms(path, [t for t in changes if 0 < t < runtime])
+    per_min = round(z * 60.0 / runtime, 3) if runtime > 0 else None
+    return {"file": path.name, "shots": len(changes) + 1, "zooms": z, **rhythm(changes, runtime), "zooms_per_min": per_min}
 
 
 def targets(measured: list[dict]) -> dict[str, dict]:
@@ -86,7 +157,7 @@ def targets(measured: list[dict]) -> dict[str, dict]:
         else:
             reason = "measured on one video; the default tolerance (15 %)"
         conf = 0.9 if len(vals) >= 3 else 0.7 if len(vals) == 2 else 0.5
-        out[metric] = row | {"confidence": conf, "reason": f"shot changes by FFmpeg scene detection: {reason}"}
+        out[metric] = row | {"confidence": conf, "reason": f"{HOW[metric]}: {reason}"}
         out[metric]["keys"] = list(SM[metric][1])
     return out
 
@@ -108,7 +179,9 @@ def suggest(videos: list[str | Path]) -> dict:
 
 def text_report(d: dict) -> str:
     lines = [
-        f"{v['file']}: {v['shots']} shots, {v['cuts_per_min']:g} cuts/min, mean shot {v['mean_piece_s']:g} s" for v in d["videos"]
+        f"{v['file']}: {v['shots']} shots, {v['cuts_per_min']:g} cuts/min, mean shot {v['mean_piece_s']:g} s, "
+        f"{v.get('zooms', 0)} zoom(s)"
+        for v in d["videos"]
     ]
     lines += [
         f"{k}: {v['value']:g} ({v['reason']}; confidence {v['confidence']:.0%}); moved by {', '.join(v['keys'])}"

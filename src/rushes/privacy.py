@@ -59,7 +59,7 @@ EXPORTS = (  # rushes.nle: the layered timeline and the NLE zips (rushes export)
     "timeline.otio",
     "timeline.edl",
     "timeline-layered.otio",
-    *(f"timeline-{fmt}.zip" for fmt in ("premiere", "resolve", "kdenlive")),
+    *(f"timeline-{fmt}.zip" for fmt in ("premiere", "resolve", "fcp", "kdenlive")),
 )
 EXPORT_FIX = (
     "an editable timeline points at the original media, which still holds what was dropped or blurred; "

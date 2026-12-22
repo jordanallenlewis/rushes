@@ -1,0 +1,1 @@
+`rushes export <take> --format fcp` writes the layered timeline as FCPXML 1.9 for Final Cut Pro: the cut as the primary storyline, B-roll, inserts, graphics, voice, music and sound effects as connected lanes with roles, captions as an SRT caption role, camera moves as Transform keyframes and fades as opacity and volume fades.

@@ -448,6 +448,8 @@ class Events:
         return self._secs(t0)
 
     def done(self, cache: str, note: str | None = None, *, stage: str | None = None) -> None:
+        """The stage's terminal ``done``: ``cache`` is ``hit`` (reused), ``miss`` (ran) or ``skip`` (the profile leaves
+        it off: ``stages.skip`` or ``<stage>.enabled = false``, named in ``note``)."""
         with self._lock:
             s = self._current(stage)
             if s is None:
