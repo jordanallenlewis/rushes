@@ -900,6 +900,8 @@ def test_recovering_a_plate_reads_only_the_candidates_surroundings(place):
     assert used and 0 < safe.sum() < unseen.sum()
     weight, support = (ndi.gaussian_filter(m.astype(np.float32), 1.0, mode="nearest") for m in (safe, unseen))
     weight = np.clip(np.divide(weight, support, out=np.zeros_like(weight), where=support > 1e-4), 0.0, 1.0)[..., None]
+    weight = np.where(safe[..., None], weight, 0.0)
+    assert np.array_equal(got[~safe], plate[~safe])
     assert np.array_equal(got, (weight * frame + (1.0 - weight) * plate).astype(np.float32))
 
 
@@ -1442,3 +1444,78 @@ def test_bokeh_reserves_gpu_before_compositing(ctx_factory, tmp_path, monkeypatc
     assert run_stage(ctx, load_stages()["bokeh"])
     notice = ctx.state["stages"]["bokeh"]["notices"][0]
     assert notice["kind"] == "device_busy" and notice["engine"] == "bokeh" and notice["to"] == "cpu"
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("sharpen", [0.0, 0.1])
+def test_sideways_move_between_plate_samples(ctx_factory, tmp_path, monkeypatch, sharpen):
+    """A missed shoulder on every plate sample becomes visible only between samples."""
+    _check_sideways_move(ctx_factory, tmp_path, monkeypatch, sharpen)
+
+
+@ffmpeg_only
+def test_worker_engine_checks_between_plate_samples(ctx_factory, tmp_path, monkeypatch):
+    _check_sideways_move(ctx_factory, tmp_path, monkeypatch, 0.0, worker_engine=True)
+
+
+def _check_sideways_move(ctx_factory, tmp_path, monkeypatch, sharpen, remote="off", worker_engine=False):
+    from rushes.stages import bokeh as stage
+
+    monkeypatch.setattr(stage, "PLATE_SAMPLES", 3)
+
+    def scene(i: int):
+        a = _disc_alpha(105 if 7 <= i < 15 else 40, H / 2)
+        return np.rint(a[..., None] * RED + (1 - a[..., None]) * 115).astype(np.uint8), a
+
+    main = _clip(tmp_path / "take.mkv", 40, scene)
+    ctx, _ = _ctx(
+        ctx_factory, main, 1.3, [(0.1, 1.2)], **{"bokeh.grain": False, "bokeh.face_sharpen": sharpen, "hardware.remote": remote}
+    )
+    top = np.arange(H)[:, None] < H / 2
+    masks = [scene(i)[1] if 7 <= i < 15 else scene(i)[1] * top for i in range(3, 36)]
+    matte = ctx.w("matte") / "0000.mkv"
+    write_alpha(matte, iter(masks), (W, H), FPS)
+    if worker_engine:
+        from rushes.engines.frames import bokeh_piece
+        from rushes.engines.ports import EngineCtx
+        from rushes.stage_bench import requests
+
+        req = requests(main, 3, 33, matte, tmp_path)["bokeh"]
+        req.settings["grain"] = False
+        result = bokeh_piece.run(req, EngineCtx("cpu", tmp_path, {}, lambda message: None))
+        _check_vacated_background(result.video)
+        return
+    assert run_stage(ctx, load_stages()["bokeh"])
+    _check_vacated_background(ctx.w("mezz") / "0000.mkv")
+    if not sharpen:
+        write_alpha(ctx.w("matte") / "0000.mkv", (scene(i)[1] for i in range(3, 36)), (W, H), FPS)
+        assert run_stage(ctx, load_stages()["bokeh"], force=True)  # no matte stage ran, so its key did not change
+        dark = tmp_path / "dark.mkv"
+        _ff("-i", ctx.w("mezz") / "0000.mkv", "-vf", "eq=brightness=-0.2:enable=between(n\\,4\\,11)", "-c:v", "ffv1", dark)
+        _check_vacated_background(dark)
+
+
+def _check_vacated_background(path: Path):
+    frames = _yuv(path, 34)
+    assert len(frames) == 33
+    for i, (_, _, v) in enumerate(frames, 3):
+        # Measure the duplicate's chroma only where the true subject has vacated its old footprint.
+        visible = _disc_alpha(40, H / 2) * (1 - _disc_alpha(105 if 7 <= i < 15 else 40, H / 2, R + 6))
+        assert (np.abs(v.astype(int) - 128) * visible[::2, ::2]).max() <= 3, i
+
+
+@pytest.mark.parametrize("level", [0.0, 1.0])
+def test_recovered_gap_never_blurs_subject_colour_into_plate(level):
+    from rushes.picture.bokeh import layered_blur
+    from rushes.picture.plate import recover_unseen_background
+
+    plate = np.full((H, W, 3), 0.45, np.float32)
+    for x in range(30, 90, 5):
+        alpha = np.zeros((H, W), np.float32)
+        alpha[:, x - 4 : x] = 0.3  # a soft lobe over real background adjacent to the speaker
+        alpha[:, x : x + 40] = 1
+        frame = np.where(alpha[..., None] == 1, level, plate)
+        recovered, used = recover_unseen_background(frame, alpha, plate, alpha > 0)
+        assert used
+        diff = np.abs(layered_blur(recovered, None, 4) - layered_blur(plate, None, 4))
+        assert (diff * alpha[..., None]).max() < 1e-6, x

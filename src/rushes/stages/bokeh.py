@@ -44,6 +44,7 @@ With a separate camera, only layout's full-frame face bodies consume the camera 
 unblurred-background files. Off in the base profile: then only an empty record is written.
 
 Invariants:
+- Reject a shared plate contradicted between samples. Test: tests/test_bokeh.py::test_sideways_move_between_plate_samples
 - Disabled bokeh writes an empty record and no mezzanine. Test: tests/test_bokeh.py::test_bokeh_disabled_writes_an_empty_record
 - Preserve skin output when skipping a piece without a face. Test: tests/test_bokeh.py::test_bokeh_skips_pieces_without_face_or_matte
 """
@@ -89,6 +90,7 @@ from ..picture.plate import (
     HOLE_ALPHA,
     clean_plate,
     fill_background,
+    frame_agrees,
     grow_for,
     hole_mask,
     lighting_steady,
@@ -116,8 +118,8 @@ from .broll import broll_input, load_spans
 from .matte import _coverage, _frame_flags, _has_face, matte_asset, rush_frames
 
 DIR = "bokeh"
-# bokeh/8 + no shared plate that disagrees with a sample's visible background; bump when its pixels change (range cache key)
-ALGO = "bokeh/9"
+# Check the shared plate between samples too. Bump when pixels change (range cache key).
+ALGO = "bokeh/10"
 WORK_WIDTH = 960  # plate, depth, blur and the flicker measurements at most this wide (the blur hides the resolution)
 PLATE_SAMPLES = 48  # frames spread over a piece that build its clean plate
 MAX_COC_SHARE = 0.025  # the largest blur disc's diameter at strength 1, as a share of the frame width
@@ -521,6 +523,17 @@ def _bokeh_piece(
         if static_blurred is not None
         else None
     )
+
+    def frame_background(i: int, small: np.ndarray, a_s: np.ndarray, subject: np.ndarray) -> tuple[np.ndarray, bool]:
+        # Samples passed plate_agrees together. A brief move can uncover a ghost only between them.
+        if plate is None or (i not in picks and not frame_agrees(small, a_s, plate, grow)):
+            return fill_background(small, subject, None, grow), True
+        assert unseen is not None
+        bg, changed = recover_unseen_background(small, a_s, plate, unseen, grow)
+        if maps is not None:
+            bg = fill_background(small, subject, bg, grow)
+        return bg, changed
+
     gpu = None
     try:
         # The flat blur without face sharpening runs on the frame pool, the composite on the GPU when there is one:
@@ -553,13 +566,8 @@ def _bokeh_piece(
                 i, (pl, raw) = item
                 a = _alpha_float(raw)
                 a_s = resize(a, work)
-                if plate is None:  # no shared plate: this frame's background is filled from itself
-                    bg, recovered = fill_background(small_of(pl), a_s, None, grow), True
-                    seen = ~hole_mask(a_s, grow)
-                else:
-                    assert unseen is not None
-                    bg, recovered = recover_unseen_background(small_of(pl), a_s, plate, unseen, grow)
-                    seen = a_s < HOLE_ALPHA
+                bg, recovered = frame_background(i, small_of(pl), a_s, a_s)
+                seen = ~hole_mask(a_s, grow) if plate is None else a_s < HOLE_ALPHA
                 blurred = layered_blur(bg, None, max_coc) if recovered else static_blurred
                 assert blurred is not None
                 if gpu is not None:  # composite, grain and QA proxies on the GPU; the gates' measurements here
@@ -643,11 +651,7 @@ def _bokeh_piece(
                     )
                 t, near, focus = defocus(resize(d, work), a_s, p["keep_sharp"], focus)
             subject = a_s if near is None else np.maximum(a_s, near)
-            plate_frame = plate
-            recovered = False
-            if plate is not None and unseen is not None:
-                plate_frame, recovered = recover_unseen_background(small, a_s, plate, unseen, grow)
-            bg = plate_frame if static_blurred is not None else fill_background(small, subject, plate_frame, grow)
+            bg, recovered = frame_background(i, small, a_s, subject)
             blurred = layered_blur(bg, t, max_coc) if recovered or static_blurred is None else static_blurred
             plate_flicker.add(blurred, ~hole_mask(a_s, grow), bool(static[i]) if i < len(static) else True)
             if near is not None and (near > 0).any():
@@ -950,6 +954,7 @@ def _worker_lane(ctx: Ctx, *, probe: bool = False):  # noqa: ANN202 - BoundEngin
 def _key_values(ctx: Ctx, values: dict) -> dict:
     if not ctx.p("bokeh.enabled", False):
         return values
+    values = {**values, "algo": ALGO}
     try:
         lane = _worker_lane(ctx, probe=True)
     except RushesError:  # no depth engine: reported by the stage itself

@@ -13,6 +13,7 @@ round every segmentation blur). The bokeh stage therefore blurs a **plate** that
 Arrays: float32 frames (H, W, C) in any one unit, alphas float (H, W) in [0, 1]. numpy, scipy and Pillow only.
 
 Invariants:
+- A softened recovery mask may only read verified background. Test: tests/test_bokeh.py::test_recovered_gap_never_blurs_subject_colour_into_plate
 - Exclude subject colour from the clean plate even where the subject never moves. Test: tests/test_bokeh.py::test_no_subject_colour_in_plate
 - One clean plate only serves a shot whose background keeps its light; a step in the background level (an exposure jump, damaged or black frames) means per-frame fill. Test: tests/test_bokeh.py::test_lighting_steps_are_found_from_the_background_levels
 - One clean plate only serves a shot whose sampled frames show its background wherever they show background; a plate that holds part of the subject (a matte that missed it while it stood still) means per-frame fill. Test: tests/test_bokeh.py::test_the_background_layer_never_shows_the_subject_where_he_is_not
@@ -34,6 +35,7 @@ __all__ = [
     "clean_plate",
     "edge_background",
     "fill_background",
+    "frame_agrees",
     "grow_for",
     "lighting_steady",
     "hole_mask",
@@ -206,19 +208,23 @@ def plate_agrees(
     the plate by more than `GHOST_DIFF` of ``white`` (the unit's full level) in some channel, counting only patches at
     least `GHOST_SIZE` of the frame width across: a seated speaker nudges the chair all the time, and those slivers
     are no duplicate of them."""
-    plate = np.asarray(plate, np.float32)
-    side = max(3, round(GHOST_SIZE * plate.shape[1])) | 1
 
     def agrees(sample: tuple[np.ndarray, np.ndarray]) -> bool:
-        f, a = np.asarray(sample[0], np.float32), sample[1]
-        out = ~hole_mask(np.asarray(a, np.float32), grow_for(f.shape[1]) if grow_px is None else int(grow_px))
-        diff = np.abs(f - plate)
-        far = ((diff.max(-1) if diff.ndim == 3 else diff) > GHOST_DIFF * white) & out
-        # the patches are a part of these pixels: too few of them, and no patch filter is needed
-        return far.mean() <= GHOST_SHARE or _patches(far, side).mean() <= GHOST_SHARE
+        f, a = sample
+        grow = grow_for(f.shape[1]) if grow_px is None else int(grow_px)
+        return frame_agrees(f, a, plate, grow, white)
 
     with ThreadPoolExecutor(thread_count(), thread_name_prefix="rushes-plate") as pool:
         return all(pool.map(agrees, zip(frames, alphas, strict=True)))
+
+
+def frame_agrees(frame: np.ndarray, alpha: np.ndarray, plate: np.ndarray, grow: int, white: float = 1.0) -> bool:
+    """Apply the same ghost check to an individual frame on a composite worker."""
+    diff = np.abs(np.asarray(frame, np.float32) - np.asarray(plate, np.float32))
+    far = (diff.max(-1) if diff.ndim == 3 else diff) > GHOST_DIFF * white
+    far &= ~hole_mask(np.asarray(alpha, np.float32), grow)
+    side = max(3, round(GHOST_SIZE * plate.shape[1])) | 1
+    return far.mean() <= GHOST_SHARE or _patches(far, side).mean() <= GHOST_SHARE
 
 
 def _patches(on: np.ndarray, side: int) -> np.ndarray:
@@ -273,6 +279,8 @@ def recover_unseen_background(
     # Normalise at the hard seen/unseen boundary: when every missing pixel in the kernel is safe, use the current
     # background fully instead of mixing the bad fill back into the edge. The lens blur supplies the visible seam.
     weight = np.divide(weight, support, out=np.zeros_like(weight), where=support > 1e-4)
+    # Smoothing spreads confidence across the subject edge. Never sample the frame there.
+    weight[~safe] = 0.0
     weight = np.clip(weight, 0.0, 1.0)[..., None]
     return (weight * I + (1.0 - weight) * p).astype(np.float32), True
 

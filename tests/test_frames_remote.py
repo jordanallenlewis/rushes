@@ -310,3 +310,8 @@ def test_the_worker_keeps_a_piece_so_the_next_stage_does_not_upload_it(tmp_path,
         frames.SkinReq(main, 0, 12, 30.0, None, settings, fmt, 2), ctx
     )  # fmt: skip
     assert client.has_blob(rm.sha256_file(res.video))
+
+
+def test_worker_checks_between_plate_samples_after_rematte(ctx_factory, tmp_path, monkeypatch, worker):
+    tb._check_sideways_move(ctx_factory, tmp_path, monkeypatch, 0.0, remote="auto")
+    assert worker.worker.stats["runs"] == 2
