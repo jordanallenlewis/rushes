@@ -48,6 +48,7 @@ from .. import mezzanine
 from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, rush_hash
 from ..engines.matte import PREROLL_S, TAIL_CLONE, read_alpha
+from ..engines.ports import device_label
 from ..events import tick
 from ..frame_pool import frame_workers, ordered_frame_pipeline
 from ..hardware import cap_shared_gpu_memory, mezzanine_encoder, mezzanine_pix_fmt, shared_memory_gpu
@@ -1641,7 +1642,11 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
     try:
         lane = _worker_lane(ctx, probe=True)
         if lane is not None:
-            return {**values, "frames_on": importlib.import_module("rushes.engines.frames").torch_name(lane)}
+            frames_api = importlib.import_module("rushes.engines.frames")
+            there = frames_api.torch_name(lane)
+            if frames_api.shared(ctx, "skin") is not None:  # the pieces are split by speed: both lanes make some
+                return {**values, "frames_on": f"{there} + {_planned_device(ctx)[1]}"}
+            return {**values, "frames_on": there}
         _, name = _planned_device(ctx)
     except StageFailed:
         name = "unavailable"  # report a missing requested torch installation inside the stage
@@ -1730,6 +1735,9 @@ def skin(ctx: Ctx) -> None:
         params["work_height"] = work_height
     frames_api = importlib.import_module("rushes.engines.frames")
     lane = _worker_lane(ctx)  # the configured worker's GPU, or None: the pieces are retouched here
+    # measured speeds of both lanes: the worker and this machine each make a share of the pieces at once
+    both = frames_api.shared(ctx, "skin") if lane is not None else None
+    there_name = frames_api.torch_name(lane) if lane is not None else None
 
     def local_device():  # noqa: ANN202 - (torch.device | None, its name)
         dev, name = _planned_device(ctx)
@@ -1740,7 +1748,7 @@ def skin(ctx: Ctx) -> None:
             ctx.events.set_lane(f"cpu + gpu:{name}")
         return dev, name
 
-    device, device_name = (None, frames_api.torch_name(lane)) if lane is not None else local_device()
+    device, here_name = local_device() if lane is None or both is not None else (None, None)
     writer = writes_mezzanine(ctx, "skin")
     shutil.rmtree(out_dir, ignore_errors=True)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1755,22 +1763,25 @@ def skin(ctx: Ctx) -> None:
     total = sum(q.frames for q, _, _ in placed)
     before = 0
 
-    def look_up(job: dict) -> None:
-        """The job's range-cache key for the device in use, and its cached piece when there is one."""
+    def look_up(job: dict, there: bool) -> bool:
+        """The job's range-cache key when the worker (``there``) or this machine makes it, and its cached piece when
+        there is one (True)."""
         matte_file = job["matte"]
+        on, job_info = (there_name, WORKER_MODELS) if there else (here_name, info)
         # Range hits reuse the meter results too. Version them from both the meter and its image helpers.
-        meters = [__file__, picture_skin.__file__, *([_torch_file()] if device_name != "cpu" else [])]
+        meters = [__file__, picture_skin.__file__, *([_torch_file()] if on != "cpu" else [])]
         material = {
             "algo": ALGO,
             "measurement": fhash(meters),
-            "device": device_name,
+            "device": on,
             **params,
-            **info,
+            **job_info,
             "fps": str(fps_rational(out_fps)),
             "matte": fhash([matte_file]) if matte_file is not None else None,
             **{k_: str(v) for k_, v in fmt.items()},
         }
         job["ckey"] = cache.key(rhash or "", job["s0"], job["s1"], ALGO, material, engine="skin")
+        job["on"], job["info"] = on, job_info
         hit = cache.get(job["ckey"])
         meta = (cache.record(job["ckey"]) or {}).get("meta") if hit else None
         if hit is not None and meta:
@@ -1778,6 +1789,8 @@ def skin(ctx: Ctx) -> None:
             job["rec"] |= meta
             job["cached"] = True
             log(f"skin: piece {job['key']} from the range cache")
+            return True
+        return False
 
     def open_here() -> str | None:
         """Open the models on this machine; returns why every piece passes through instead, or None."""
@@ -1796,7 +1809,7 @@ def skin(ctx: Ctx) -> None:
 
     def keep(job: dict, made: dict) -> None:
         """A finished piece goes into the range cache at once: what a worker made survives a later failure."""
-        job["rec"] |= made
+        job["rec"] |= made | {"frames_on": job["on"]}
         # cached also when no frame had a face (a pass-through result): a re-run skips its decode
         scratch = ctx.w("scratch") / f"skin-{os.getpid()}-{job['key']}.mkv"
         _link(job["dst"], scratch)
@@ -1818,10 +1831,13 @@ def skin(ctx: Ctx) -> None:
         if reason is None and unavailable:
             reason = unavailable
         if reason is None and rhash is None:
-            if lane is not None:
-                info = dict(WORKER_MODELS)
-            else:
+            if lane is None:
                 unavailable = reason = open_here()
+            elif both is not None and (why := open_here()) is not None:
+                log(f"skin: every piece goes to the remote worker ({why} here)")
+                both, models = None, None
+            if lane is not None and both is None:
+                info = dict(WORKER_MODELS)
             if reason is None:
                 rhash = rush_hash(rush_path, hashes_memo(ctx.outdir))
         job = {"k": k, "p": p, "key": key, "s0": s0, "s1": s1, "dst": dst, "rec": rec, "reason": reason, "ckey": None}
@@ -1830,106 +1846,129 @@ def skin(ctx: Ctx) -> None:
             matte_file = ctx.w("matte") / f"{key}.mkv"
             matte_file = matte_file if mrec and not mrec.get("skipped") and matte_file.is_file() else None
             job["matte"] = matte_file
-            look_up(job)
+            # a piece either lane made earlier is kept: both make the same picture within the tolerance checks
+            lanes = [True, *([False] if both is not None else [])] if lane is not None else [False]
+            if not any(look_up(job, there) for there in lanes):
+                look_up(job, lanes[0])
         plan.append(job)
     starts = {j["k"]: sum(q.frames for q, _, _ in placed[: j["k"]]) for j in plan}
     todo = [j for j in plan if j["reason"] is None and not j.get("cached")]
-    if lane is not None and todo:
-        log(f"skin: {len(todo)} piece(s) to retouch on the remote worker")
-        remote = frames_api.Remote(ctx, lane)
+    there_jobs, here_jobs = (todo, []) if lane is not None else ([], todo)
+    if both is not None and todo and here_name is not None:
+        pieces = [(j["p"].frames, [rush_path, *([j["matte"]] if j["matte"] is not None else [])]) for j in todo]
+        mine = frames_api.share_pieces(ctx, lane, pieces, both)
+        there_jobs = [j for j, w in zip(todo, mine, strict=True) if w]
+        here_jobs = [j for j, w in zip(todo, mine, strict=True) if not w]
+        for j in here_jobs:
+            look_up(j, False)
+        if here_jobs and there_jobs:
+            ctx.events.set_lane(f"{device_label(lane.engine, lane.backend)} + {here_name}")
+
+    # 2. the retouches here, several pieces at once: a piece never depends on another (a landmarker fresh for each),
+    # and one piece alone leaves most cores idle behind its ordered landmark/mask/encode steps
+    def retouch_here(todo: list[dict]) -> dict[int, dict]:
+        if not todo:
+            return {}
+        budget = ctx.compute_threads()
+        conc = piece_concurrency(budget, len(todo))
+        hwdec = _hw_decode(ctx, rush_path, fmt, out_fps) if device is not None and device.type == "cuda" else []
+        procs = models is not None and piece_processes(device, conc, models)
+        if conc > 1:  # as many pieces as the memory left holds, not only as the cores allow (a 4K piece is several GB)
+            per_piece = piece_memory_gb(fmt["size"], device=device, processes=procs)
+            fits = memory_concurrency(conc, per_piece)
+            if fits < conc:
+                log(f"skin: {fits} piece(s) at a time instead of {conc}: about {per_piece:.1f} GB each, memory left for them")
+                conc = fits
+                procs = models is not None and piece_processes(device, conc, models)
+        if device is not None and not procs:  # one process holds every piece in flight: cap it for all of them
+            frac = cap_shared_gpu_memory(device, conc * shared_gpu_cap_gb(fmt["size"]))
+            if frac is not None:
+                log(f"skin: GPU shares host RAM: PyTorch capped at {frac:.0%} of it ({conc} piece(s) in flight)")
+
+        def retouch(job: dict) -> dict:
+            p = job["p"]
+            with ctx.events.stage_thread(ctx.stage), ctx.events.piece(
+                piece=job["k"], pieces=len(placed), before=starts[job["k"]], frames=p.frames, total=total,
+                t_out0=p.out0, fps=out_fps,
+            ):  # fmt: skip
+                if procs:
+                    return _retouch_piece_proc(
+                        models, device, rush=rush_path, s0=job["s0"], frames=p.frames, fps=out_fps, dst=job["dst"],
+                        params=params, fmt=fmt, workers=max(1, budget // conc), matte=job["matte"],
+                        tail_clone=tail_clone, hwdec=hwdec,
+                    )  # fmt: skip
+                if device is not None:
+                    return _retouch_piece_torch(
+                        rush_path, job["s0"], p.frames, out_fps, job["dst"], models, params, fmt, device,
+                        max(1, budget // conc), job["matte"], tail_clone, hwdec,
+                    )  # fmt: skip
+                return _retouch_piece(
+                    rush_path,
+                    job["s0"],
+                    p.frames,
+                    out_fps,
+                    job["dst"],
+                    models,
+                    params,
+                    fmt,
+                    max(1, budget // conc),
+                    job["matte"],
+                    tail_clone,
+                )
+
+        if conc <= 1:
+            return {job["k"]: retouch(job) for job in todo}
+        from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+        log(f"skin: {len(todo)} pieces to retouch, {conc} at a time" + (" (a process each)" if procs else ""))
+        with ThreadPoolExecutor(conc, thread_name_prefix="rushes-skin-piece") as pool:
+            # the longest pieces first, so the last one to finish is a short one
+            futures = {j["k"]: pool.submit(retouch, j) for j in sorted(todo, key=lambda j: -j["p"].frames)}
+            return {k_: fut.result() for k_, fut in futures.items()}
+
+    done_jobs: dict[int, dict] = {}
+    try:
+        # the worker's share is queued first, this machine's runs meanwhile, then the worker's comes back in order
         lost = None
-        sent: list = []
-        try:
-            for j in todo:
-                p, s0 = j["p"], j["s0"]
-                req = frames_api.SkinReq(rush_path, s0, s0 + p.frames, out_fps, j["matte"], params, fmt, tail_clone)
-                where = {"piece": j["k"], "pieces": len(placed), "before": starts[j["k"]], "frames": p.frames}
-                sent.append((j, remote.submit(req, j["dst"], **where, total=total, t_out0=p.out0, fps=out_fps)))
-            for j, made in sent:
-                keep(j, made.result())
-        except BaseException as e:  # noqa: BLE001 - the worker's jobs end with the stage, whatever stopped it
-            lost = e
-            if not frames_api.may_fall_back(ctx, e):
-                raise
-        finally:
-            remote.close(abandon=lost is not None)
+        if there_jobs:
+            log(f"skin: {len(there_jobs)} piece(s) to retouch on the remote worker")
+            remote = frames_api.Remote(ctx, lane)
+            sent: list = []
+            settled = False
+            try:
+                for j in there_jobs:
+                    p, s0 = j["p"], j["s0"]
+                    req = frames_api.SkinReq(rush_path, s0, s0 + p.frames, out_fps, j["matte"], params, fmt, tail_clone)
+                    where = {"piece": j["k"], "pieces": len(placed), "before": starts[j["k"]], "frames": p.frames}
+                    sent.append((j, remote.submit(req, j["dst"], **where, total=total, t_out0=p.out0, fps=out_fps)))
+                done_jobs |= retouch_here(here_jobs)
+                try:
+                    for j, made in sent:
+                        keep(j, made.result())
+                except BaseException as e:  # noqa: BLE001 - the worker's jobs end with the stage, whatever stopped it
+                    lost = e
+                    if not frames_api.may_fall_back(ctx, e):
+                        raise
+                settled = lost is None
+            finally:
+                remote.close(abandon=not settled)
+        else:
+            done_jobs |= retouch_here(here_jobs)
         if lost is not None:  # the rest runs here, under this machine's keys
             for j, made in sent:  # pieces that came back beside the failed one are kept
                 if not j.get("cached") and made.done() and not made.cancelled() and made.exception() is None:
                     keep(j, made.result())
-            rest = [j for j in todo if not j.get("cached")]
-            device, device_name = local_device()
-            lane.record(ctx)["frames_on"] = device_name
-            frames_api.fell_back(ctx, lane, lost, device_name, len(rest))
-            why = open_here()
+            rest = [j for j in there_jobs if not j.get("cached")]
+            if here_name is None:
+                device, here_name = local_device()
+            lane.record(ctx)["frames_on"] = here_name
+            frames_api.fell_back(ctx, lane, lost, here_name, len(rest), relane=both is None)
+            why = open_here() if models is None else None
             for j in rest:
                 j["reason"] = why
                 if why is None:
-                    look_up(j)
-    # 2. the retouches, several pieces at once: a piece never depends on another (a landmarker fresh for each), and
-    # one piece alone leaves most cores idle behind its ordered landmark/mask/encode steps
-    todo = [j for j in plan if j["reason"] is None and not j.get("cached")]
-    budget = ctx.compute_threads()
-    conc = piece_concurrency(budget, len(todo))
-    hwdec = _hw_decode(ctx, rush_path, fmt, out_fps) if todo and device is not None and device.type == "cuda" else []
-    procs = models is not None and piece_processes(device, conc, models)
-    if conc > 1:  # as many pieces as the memory left holds, not only as the cores allow (a 4K piece is several GB)
-        per_piece = piece_memory_gb(fmt["size"], device=device, processes=procs)
-        fits = memory_concurrency(conc, per_piece)
-        if fits < conc:
-            log(f"skin: {fits} piece(s) at a time instead of {conc}: about {per_piece:.1f} GB each, memory left for them")
-            conc = fits
-            procs = models is not None and piece_processes(device, conc, models)
-    if todo and device is not None and not procs:  # one process holds every piece in flight: cap it for all of them
-        frac = cap_shared_gpu_memory(device, conc * shared_gpu_cap_gb(fmt["size"]))
-        if frac is not None:
-            log(f"skin: GPU shares host RAM: PyTorch capped at {frac:.0%} of it ({conc} piece(s) in flight)")
-
-    def retouch(job: dict) -> dict:
-        p = job["p"]
-        with ctx.events.stage_thread(ctx.stage), ctx.events.piece(
-            piece=job["k"], pieces=len(placed), before=starts[job["k"]], frames=p.frames, total=total, t_out0=p.out0,
-            fps=out_fps,
-        ):  # fmt: skip
-            if procs:
-                return _retouch_piece_proc(
-                    models, device, rush=rush_path, s0=job["s0"], frames=p.frames, fps=out_fps, dst=job["dst"],
-                    params=params, fmt=fmt, workers=max(1, budget // conc), matte=job["matte"], tail_clone=tail_clone,
-                    hwdec=hwdec,
-                )  # fmt: skip
-            if device is not None:
-                return _retouch_piece_torch(
-                    rush_path, job["s0"], p.frames, out_fps, job["dst"], models, params, fmt, device,
-                    max(1, budget // conc), job["matte"], tail_clone, hwdec,
-                )  # fmt: skip
-            return _retouch_piece(
-                rush_path,
-                job["s0"],
-                p.frames,
-                out_fps,
-                job["dst"],
-                models,
-                params,
-                fmt,
-                max(1, budget // conc),
-                job["matte"],
-                tail_clone,
-            )
-
-    done_jobs: dict[int, dict] = {}
-    try:
-        if conc <= 1:
-            for job in todo:
-                done_jobs[job["k"]] = retouch(job)
-        else:
-            from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
-
-            log(f"skin: {len(todo)} pieces to retouch, {conc} at a time" + (" (a process each)" if procs else ""))
-            with ThreadPoolExecutor(conc, thread_name_prefix="rushes-skin-piece") as pool:
-                # the longest pieces first, so the last one to finish is a short one
-                futures = {j["k"]: pool.submit(retouch, j) for j in sorted(todo, key=lambda j: -j["p"].frames)}
-                for k_, fut in futures.items():
-                    done_jobs[k_] = fut.result()
+                    look_up(j, False)
+            done_jobs |= retouch_here([j for j in rest if j["reason"] is None and not j.get("cached")])
     finally:
         if models is not None and models[1] is not None:
             models[1].close()
@@ -1953,7 +1992,7 @@ def skin(ctx: Ctx) -> None:
             continue
         recs[key] = rec
         if writer and role == "main":
-            material = {"rush": rhash, "src": [s0, s1], "engine": ALGO, **params, **(info or {}), "codec": fmt["kind"]}
+            material = {"rush": rhash, "src": [s0, s1], "engine": ALGO, **params, **(job.get("info") or {}), "codec": fmt["kind"]}
             mezz[key] = mezzanine.write_piece(ctx, k, dst, p.frames, out_fps, material | {"skin_key": job["ckey"]})
         elif writer:
             mezz[key] = mezzanine.skip_piece(p.frames, "skin retouched the camera rush; the main screen stays unchanged")
@@ -1967,12 +2006,14 @@ def skin(ctx: Ctx) -> None:
     for f in out_dir.rglob("*.mkv"):
         if f.stem not in recs or recs[f.stem].get("skipped"):
             f.unlink(missing_ok=True)
+    made_on = {str(r.get("frames_on")) for r in recs.values() if not r.get("skipped") and r.get("frames_on")}
+    lanes_used = [n for n in dict.fromkeys((there_name, here_name)) if n in made_on]
     doc = {
         "rush": rush_path.name,
         "role": role,
         "reason": None,
         "params": params,
-        "device": device_name,
+        "device": " + ".join(lanes_used) or there_name or here_name or "cpu",  # what made the pieces, worker first
         "models": info or None,
         "pieces": recs,
     }

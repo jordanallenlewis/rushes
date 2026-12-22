@@ -70,7 +70,7 @@
     },
     "device": {
       "type": "string",
-      "description": "Where the per-frame filters ran: cpu (the NumPy path) or torch:<device> (cuda, mps, cpu): skin.device."
+      "description": "Where the per-frame filters ran: cpu (the NumPy path) or torch:<device> (cuda, mps, cpu): skin.device. Pieces shared between a remote worker and this machine: both lanes, the worker's first (torch:cuda + cpu)."
     },
     "models": {
       "type": [
@@ -131,6 +131,10 @@
         "matte": {
           "type": "boolean",
           "description": "Whether the face mask was additionally bounded by this piece's subject matte."
+        },
+        "frames_on": {
+          "type": "string",
+          "description": "What retouched this piece: cpu (the NumPy path) or torch:<device>; a remote worker's GPU is torch:cuda or torch:mps. Pieces shared with a worker name their own lane."
         },
         "change_mean": {
           "type": "number",

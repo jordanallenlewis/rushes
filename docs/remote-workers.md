@@ -389,15 +389,19 @@ Rows prefixed `worker` are the worker's own timings. `wall` is the elapsed time 
 number that counts; the other rows are CPU seconds summed over threads.
 
 `python -m rushes.stage_bench` measures skin and bokeh on this machine's CPU, its GPU and the worker, one short piece
-each, transfers included:
+each, transfers included, and times the upload of the rush to the worker:
 
 ```bash
 python -m rushes.stage_bench take/main.mp4 --frames 120 --save
 ```
 
-`--save` keeps the numbers on this machine. From then on a run sends each of the two stages to the device that measured
-faster, and the run plan quotes the numbers. Without them a GPU goes before the CPU. `hardware.remote = "on"` always
-means the worker.
+`--save` keeps the numbers on this machine. From then on the worker and this machine share each of the two stages:
+longest piece first, each piece goes to the side that would finish it sooner, counting the measured upload of what the
+worker does not hold yet (the rush once, a skin piece made here). Both work at the same time, each piece's record says
+which made it (`frames_on`), and the run plan says `shared` with the numbers. When one side measured under 5 % of the
+other's speed, all pieces go to the faster one. Without the numbers a GPU goes before the CPU. `hardware.remote = "on"`
+always means the worker alone. A piece either side made earlier is taken from the range cache whichever side would
+make it now.
 
 ## Security notes
 

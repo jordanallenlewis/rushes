@@ -36,5 +36,5 @@ device it runs on instead. `remote` never overrides `hardware.remote = "off"`.
 ## Measured speed
 
 `python -m rushes.stage_bench TAKE.mp4 --stages skin,bokeh --save` measures frames per second on every device for skin
-and blur. With the numbers saved, `auto` sends each of those steps to the device that was faster, and the run plan
-quotes the numbers.
+and blur. With the numbers saved, `auto` shares each of those steps between a remote worker and this computer by
+those speeds (all of it to one side when the other is far slower), and the run plan quotes the numbers.

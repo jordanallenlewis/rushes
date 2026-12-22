@@ -1205,7 +1205,8 @@ def placement(ctx: Ctx, st: Stage):  # noqa: ANN201 - rushes.sched.Placement
             lane = importlib.import_module(f"rushes.stages.{st.name}")._worker_lane(ctx, probe=True)
         except RushesError:
             lane = None
-        if lane is not None:
+        # pieces shared with the worker (engines.frames.split) keep this machine's lane: its share runs here
+        if lane is not None and importlib.import_module("rushes.engines.frames").shared(ctx, st.name) is None:
             return backend_placement(ctx, lane, lane.backend, cost=st.cpu_cost)
     if engine_in_use(ctx, st):
         try:
