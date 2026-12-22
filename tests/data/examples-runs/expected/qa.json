@@ -1,6 +1,28 @@
 {
   "pass": true,
-  "gates": {"loudness": true, "frame_count": true},
+  "gates": {
+    "loudness": true,
+    "frame_count": true,
+    "caption_broll_text": true,
+    "captions_no_fillers": true,
+    "edit_no_repeats": true,
+    "edit_no_doubles": true,
+    "caption_sentences": true,
+    "end_card_full_frame": true,
+    "end_screen_clear": true,
+    "end_card_clear_of_speech": true,
+    "tail_continuity": true,
+    "overlay_text_size": true,
+    "soft_insert_edges": true,
+    "insert_start_jump": true,
+    "moves_jump_cuts": true,
+    "moves_cut_step": true,
+    "broll_not_static": true
+  },
   "failed": [],
-  "info": {"loudness": {"I": -14.0}}
+  "info": {
+    "loudness": {
+      "I": -14.0
+    }
+  }
 }

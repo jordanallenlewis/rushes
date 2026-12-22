@@ -127,17 +127,41 @@ def _qa(root: Path) -> Any | None:
 
 
 def _qa_result(expected: Path, run: Path) -> StageResult | None:
-    if _qa(expected) is None:
+    want = _qa(expected)
+    if want is None:
         return None
     got = _qa(run)
     failed = []
     if isinstance(got, dict):
+        required = set(want.get("gates") or {})
+        gates = got.get("gates") or {}
         failed = sorted(
-            set(got.get("failed") or []) | {key for key, value in (got.get("gates") or {}).items() if value is not True}
+            set(got.get("failed") or [])
+            | {key for key in required | gates.keys() if gates.get(key) is not True}
+            | (required & set(got.get("warned") or []))
         )
     if not isinstance(got, dict) or got.get("pass") is not True or failed:
         return StageResult("qa", "differs", {"failed": failed or ["qa report missing"]}, "one or more QA gates did not pass")
     return StageResult("qa", "match", {"failed": []}, "all QA gates pass")
+
+
+def _thumbnails_result(expected: Path, run: Path) -> StageResult | None:
+    want = _load(expected, ("thumbnails.json", "out/thumbnails.json"))
+    if want is None:
+        return None
+    report = _load(run, ("out/thumbnails.json", "thumbnails.json"))
+    items = report.get("items") if isinstance(report, dict) else None
+    if not isinstance(items, list) or not items:
+        return StageResult("thumbnails", "differs", {}, "no thumbnail candidates")
+    failed = {}
+    for index, item in enumerate(items, 1):
+        gates = item.get("gates") if isinstance(item, dict) else None
+        missing = [key for key in want["gates"] if not isinstance(gates, dict) or gates.get(key) is not True]
+        if missing:
+            failed[str(index)] = missing
+    if failed:
+        return StageResult("thumbnails", "differs", {"failed": failed}, "thumbnail gates did not pass")
+    return StageResult("thumbnails", "match", {"count": len(items)}, "all required thumbnail gates pass")
 
 
 def _loudness(qa: Any) -> float | None:
@@ -238,6 +262,7 @@ def compare(expected_dir: Path, run_dir: Path) -> list[StageResult]:
         _cut_result(expected, run),
         _words_result(expected, run),
         _qa_result(expected, run),
+        _thumbnails_result(expected, run),
         _audio_result(expected, run),
         _decisions_result(expected, run),
         _text_result(expected, run),
