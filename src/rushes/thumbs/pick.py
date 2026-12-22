@@ -50,6 +50,7 @@ import functools
 import math
 import os
 import subprocess
+import time
 from collections.abc import Callable, Iterator
 from fractions import Fraction
 from pathlib import Path
@@ -1232,6 +1233,7 @@ def pick_frame_scores(
     excluded: list[tuple[float, float]] | None = None,
     position: str = "auto",
     minimum: int = 10,
+    steps_s: dict[str, float] | None = None,
 ) -> list[dict]:
     """The same picks as :func:`pick_frames`, with the auditable components used to rank every returned frame.
     For pictures, ``windows`` (edit shots), ``moments`` (story beats) and ``excluded`` (privacy) are take-time spans.
@@ -1265,6 +1267,7 @@ def pick_frame_scores(
                 list(r.get("scenes") or []),
                 decode_args,
                 work_height,
+                steps_s,
             )
             summary = ", ".join(f"{float(row['t']):.3f}s={float(row['total']):.4f}" for row in picked[:6])
             if summary:
@@ -1321,6 +1324,7 @@ def _pick_faces(
     scenes: list[dict] | None = None,
     decode_args: list[str] | None = None,
     work_height: int = 0,
+    steps_s: dict[str, float] | None = None,
 ) -> list[dict]:
     all_faces = faces
     whole_head_faces = whole_head_filter(all_faces)
@@ -1343,6 +1347,7 @@ def _pick_faces(
     for t in pause_candidates(words, t0, t1):
         j = min(range(len(faces)), key=lambda i: abs(float(faces[i]["t"]) - t))
         all_cand.append((looks[j], t))
+    started = time.monotonic()
     initial, remaining = cheap_preselect(
         rush,
         all_cand,
@@ -1355,6 +1360,8 @@ def _pick_faces(
         on_progress=on_progress,
         work_height=work_height,
     )
+    if steps_s is not None:
+        steps_s["cheap"] = time.monotonic() - started
     cand = [(lk, t) for lk, t in initial if lk >= MIN_LOOK]
     fallback_cand = list(initial)
     # Every frame the picker looks at is reduced on arrival to what it needs: the measure, the face-crop focus and
@@ -1399,8 +1406,9 @@ def _pick_faces(
                 by_rush.setdefault(round(t + off, 3), []).append(t)
         if not by_rush:
             return
+        batch_started = time.monotonic()
         seen[1] += len(by_rush)
-        for keys, rgb in grab_many(rush, list(by_rush), MEASURE_W, threads, work_height=work_height):
+        for keys, rgb in grab_many(rush, list(by_rush), MEASURE_W, threads, decode_args=decode_args, work_height=work_height):
             seen[0] += len(keys)
             if on_progress is not None:  # the first pass is most of the work; refinement adds a little at the end
                 on_progress(min(0.99, seen[0] / max(1, seen[1])), f"measured {seen[0]} of {seen[1]} candidate frames")
@@ -1409,6 +1417,8 @@ def _pick_faces(
                 for t in by_rush.get(round(k, 3), []):
                     if round(t, 3) not in qual:
                         fill(t, rgb, memo)
+        if steps_s is not None:
+            steps_s["measure"] = steps_s.get("measure", 0.0) + time.monotonic() - batch_started
 
     def known(t: float) -> None:
         if round(t, 3) not in qual:

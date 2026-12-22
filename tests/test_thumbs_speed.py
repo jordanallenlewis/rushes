@@ -333,6 +333,8 @@ def test_thumbnails_stage_reports_progress_through_its_phases(ctx_factory, tmp_p
     raw = json.loads(ctx.o("thumbnails.json").read_text())
     assert raw["lane"] == "cpu"
     assert set(raw["timings"]) == {"pick", "score", "cutout", "render"}
+    assert {"cheap", "measure", "matte", "finish", "compose"} <= raw["steps"].keys()
+    assert raw["steps"]["matte"] > 0
     assert all(v >= 0 for v in raw["timings"].values())
     done = [e for e in evs if e["type"] == "done" and e.get("stage") == "thumbnails"]
     assert done and done[-1]["lane"] == "cpu"
@@ -359,3 +361,144 @@ def test_picker_marks_only_expression_separated_picks_as_distinct(tmp_path):
 
     picks = P.pick_frame_scores(_analysis(rows), rush, 3, measure=varied)
     assert len(picks) == 3 and all(pick["expression_distinct"] for pick in picks)
+
+
+def test_picker_uses_the_hardware_decoder_for_both_sizes(tmp_path, monkeypatch):
+    from rushes.thumbs import pick
+
+    decoded = []
+    rgb = np.random.default_rng(0).integers(0, 256, (90, 160, 3), dtype=np.uint8)
+
+    def grab(_src, times, w, threads, decode_args=None, work_height=0):
+        decoded.append((w, decode_args))
+        for t in sorted(set(times)):
+            yield [t], rgb
+
+    monkeypatch.setattr(pick, "grab_many", grab)
+    monkeypatch.setattr(pick, "_cfr", lambda _: Fraction(5))
+    rows = [_row(i / 2, 0, 0) for i in range(60)]
+    args = ["-hwaccel", "cuda"]
+    steps = {}
+    picks = pick.pick_frame_scores(
+        _analysis(rows),
+        tmp_path / "take",
+        3,
+        measure=lambda t, _rgb: {"ear": 0.3, "mar": 0.04, "smile": 0.4, "pucker": 0.0},
+        decode_args=args,
+        steps_s=steps,
+    )
+    assert len(picks) == 3
+    assert {w for w, _ in decoded} == {pick.PRESELECT_W, pick.MEASURE_W}
+    assert all(used == args for _, used in decoded)
+    assert steps.keys() == {"cheap", "measure"}
+
+
+@ffmpeg_only
+def test_cache_batches_only_unique_misses_in_slot_order(tmp_path):
+    from PIL import Image
+
+    from rushes.engines.matte import fake_engine
+    from rushes.engines.ports import BoundEngine
+    from rushes.thumbs.cutout import cached_cutouts
+
+    frames = [tmp_path / f"{i}.png" for i in range(3)]
+    for i, path in enumerate(frames):
+        Image.new("RGB", (160, 90), (50 * i, 70, 90)).save(path)
+    engine = fake_engine("disc", id="matte/fake-cache")
+    bound = BoundEngine(engine, ("cpu",))
+    calls = []
+    run = engine.run
+
+    def spy(req, ctx):
+        calls.append(req.f1)
+        return run(req, ctx)
+
+    engine.run = spy
+    cache = tmp_path / "cache"
+    box = [40, 15, 30, 30]
+    first = cached_cutouts([frames[1]], bound, cache, face_boxes=[box], head_crop=True)
+    results = cached_cutouts([*frames, frames[0]], bound, cache, face_boxes=[box] * 4, head_crop=True)
+    assert calls == [1, 2]
+    assert results[1][0] == first[0][0]
+    assert results[0][0] == results[3][0] != results[2][0]
+    assert [info["cache"] for _, info in results] == ["miss", "hit", "miss", "hit"]
+
+
+def test_rejected_duplicate_never_decodes_full_size(tmp_path, monkeypatch):
+    from PIL import Image
+
+    from rushes.stages import thumbnails
+
+    full = []
+
+    def grab(src, t, dst, exposure, work_height=0):
+        if not work_height:
+            full.append(t)
+        Image.new("RGB", (64, 36)).save(dst)
+        return dst
+
+    monkeypatch.setattr(thumbnails, "_grab", grab)
+    rows = [{"t": 1.0}, {"t": 4.0}]
+    got = thumbnails._distinct_frames(rows, tmp_path / "clip", tmp_path, 2, 10)
+    assert [r["t"] for r in got] == [1.0]
+    assert full == [1.0]
+
+
+@ffmpeg_only
+@pytest.mark.budget
+def test_4k_thumbnail_budget(ctx_factory, tmp_path, monkeypatch):
+    """Run with -s for a cold CPU stage breakdown. Synthetic faces and matte isolate the picture work."""
+    import json
+    import time
+
+    from rushes.engines.matte import MATTE, fake_engine
+    from rushes.pipeline import load_stages, run_stage
+    from rushes.thumbs import pick
+
+    from .test_thumbs import _stage_ctx
+
+    engine = fake_engine("disc", id="matte/fake-thumbnail-bench")
+    calls, measured = [], []
+    run = engine.run
+
+    def spy(req, ctx):
+        calls.append(req.f1 - req.f0)
+        return run(req, ctx)
+
+    def measure(t, rgb):
+        measured.append(t)
+        return {"ear": 0.3, "mar": 0.04, "pucker": 0.0, "smile": float(rgb[::8, ::8].mean()) / 255}
+
+    monkeypatch.setattr(engine, "run", spy)
+    monkeypatch.setattr(pick, "default_measure", lambda: measure)
+    MATTE.register(engine)
+    try:
+        ctx = _stage_ctx(
+            ctx_factory,
+            tmp_path,
+            True,
+            runtime=60.0,
+            size=(3840, 2160),
+            **{"matte.engine": engine.manifest.id, "thumbnails.min_phash_distance": 0},
+        )
+        stage = load_stages()["thumbnails"]
+        start = time.monotonic()
+        assert run_stage(ctx, stage)
+        elapsed = time.monotonic() - start
+    finally:
+        MATTE._engines.pop(engine.manifest.id, None)  # noqa: SLF001
+    raw = json.loads(ctx.o("thumbnails.json").read_text())
+    print(
+        json.dumps(
+            {
+                "seconds": elapsed,
+                "measurements": len(measured),
+                "batches": calls,
+                "winners": [r["source_t"] for r in raw["items"]],
+                **raw["timings"],
+                **raw["steps"],
+            }
+        )
+    )
+    assert calls == [3]
+    assert elapsed < 300

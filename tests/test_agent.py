@@ -984,6 +984,7 @@ def _normalise(p: Path, subs: dict[str, str]) -> bytes:
             # the stage's phase timings (pick/score/cutout/render seconds) are wall-clock observations, like utilization
             th = json.loads(t)
             th.pop("timings", None)
+            th["steps"] = sorted(th.get("steps", {}))  # which steps ran; their seconds are observations too
             t = json.dumps(th, sort_keys=True)
         if p.name == "utilization.json":
             # Host load and elapsed time are observations of the run, not rendered results. Keep the report shape,

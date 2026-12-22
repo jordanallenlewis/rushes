@@ -25,9 +25,11 @@ import json
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -36,6 +38,7 @@ from scipy import ndimage as ndi
 from ..contract import RushesError
 from ..engines.matte import MatteReq, read_alpha
 from ..engines.ports import BoundEngine, EngineCtx, EngineError
+from ..hardware import workers_for
 from ..picture.alpha import feather
 from ..util import log
 
@@ -50,6 +53,29 @@ RIM_BAND_AT_2160P = 40.0  # px inside the matte edge where a light rim (backligh
 THUMB_MATTE_ALGO = "full-frame-refine-v7-hair-band"
 FULL_MATTE_HEIGHT = 960
 _LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)
+
+
+def picture_workers(threads: int, budget_gb: float, pixels: int) -> int:
+    """Allow 200 bytes per pixel for overlapping RGB, masks, distance fields and compositor buffers."""
+    return workers_for(max(1.0, pixels * 200 / 1e9), budget_gb, threads)
+
+
+T = TypeVar("T")
+R = TypeVar("R")
+
+
+def picture_map(fn: Callable[[T], R], items: list[T], workers: int) -> list[R]:
+    """Only independent pictures may overlap. Return results in slot order."""
+    if workers <= 1 or len(items) < 2:
+        return list(map(fn, items))
+    with ThreadPoolExecutor(max_workers=min(workers, len(items))) as executor:
+        return list(executor.map(fn, items))
+
+
+def cutout_lane(backend: str) -> str:
+    if backend in ("", "cpu", "remote:cpu"):
+        return ""
+    return "remote GPU (cut-out)" if backend.startswith("remote:") else "local GPU (cut-out)"
 
 
 def _still_clip(frame: Path, dst: Path) -> Path:
@@ -101,6 +127,12 @@ def decontaminate(rgb: np.ndarray, a: np.ndarray, band: float) -> np.ndarray:
     return np.rint(estimated * 255).astype(np.uint8)
 
 
+def rim_samples(inner: np.ndarray, shape: tuple[int, int], y: np.ndarray, x: np.ndarray) -> np.ndarray:
+    """Sample the same endpoint-aligned grid as linear ndi.zoom without allocating a full-resolution RGB plane."""
+    coords = [axis * ((src - 1) / max(1, dst - 1)) for axis, src, dst in zip((y, x), inner.shape[:2], shape, strict=True)]
+    return np.stack([ndi.map_coordinates(inner[..., c], coords, order=1) for c in range(3)], -1)
+
+
 def suppress_rim(rgb: np.ndarray, a: np.ndarray, band: float) -> tuple[np.ndarray, np.ndarray]:
     """Defringe the matte edge: inside a ``band``-pixel ring along the subject's edge, pixels brighter than the subject
     just inside it (the bright wall or window behind, or a rim light, which reads as a glowing halo on any new
@@ -111,32 +143,30 @@ def suppress_rim(rgb: np.ndarray, a: np.ndarray, band: float) -> tuple[np.ndarra
     sub = a > 0.5
     if not sub.any():
         return rgb, a
-    f = rgb.astype(np.float32)
     din = ndi.distance_transform_edt(sub)
     core = sub & (din >= band) & (din <= 3 * band)
     if not core.any():
         return rgb, a
     # The local inner colour is smooth at the band's scale: estimate it on a coarse grid, then interpolate back.
     r = max(1, int(band // 8))
-    H, W = a.shape
-    cs, fs = core[::r, ::r].astype(np.float32), f[::r, ::r]
+    cs, fs = core[::r, ::r].astype(np.float32), rgb[::r, ::r].astype(np.float32)
     w = ndi.gaussian_filter(cs, band / r)
     inner = np.stack([ndi.gaussian_filter(fs[..., c] * cs, band / r) for c in range(3)], -1) / np.maximum(w, 1e-6)[..., None]
     _d, idx = ndi.distance_transform_edt(cs < 0.5, return_indices=True)
     inner = np.where((w > 0.02)[..., None], inner, fs[idx[0], idx[1]])
-    zoom = (H / inner.shape[0], W / inner.shape[1])
-    inner = np.stack([ndi.zoom(inner[..., c], zoom, order=1)[:H, :W] for c in range(3)], -1)
-    if inner.shape[:2] != (H, W):  # zoom rounding: pad by the edge
-        inner = np.pad(inner, ((0, H - inner.shape[0]), (0, W - inner.shape[1]), (0, 0)), mode="edge")
-    zone = (a > 0.0) & (din < band)
-    excess = np.clip((f @ _LUMA - inner @ _LUMA - 6.0) / 30.0, 0.0, 1.0)
-    edge = np.sqrt(np.clip(1.0 - din / band, 0.0, 1.0))
-    k = excess * np.maximum(edge, (a < 0.5).astype(np.float32)) * zone
-    out = f * (1.0 - k[..., None]) + inner * k[..., None]
-    tight = np.clip((a - 0.25) / 0.6, 0.0, 1.0)
+    y, x = np.nonzero((a > 0.0) & (din < band))
+    colours = rim_samples(inner, a.shape, y, x)
+    f, ramp = rgb[y, x].astype(np.float32), a[y, x]
+    source_luma, inner_luma = np.stack((f, colours)) @ _LUMA
+    excess = np.clip((source_luma - inner_luma - 6.0) / 30.0, 0.0, 1.0)
+    edge = np.sqrt(np.clip(1.0 - din[y, x] / band, 0.0, 1.0))
+    k = excess * np.maximum(edge, (ramp < 0.5).astype(np.float32))
+    out, a2 = rgb.copy(), a.copy()
+    out[y, x] = np.clip(np.rint(f * (1.0 - k[:, None]) + colours * k[:, None]), 0, 255)
+    tight = np.clip((ramp - 0.25) / 0.6, 0.0, 1.0)
     tight = tight * tight * (3.0 - 2.0 * tight)
-    a2 = np.where(zone, np.minimum(a, np.maximum(tight, a * (1.0 - excess))), a)
-    return np.clip(np.rint(out), 0, 255).astype(np.uint8), a2.astype(np.float32)
+    a2[y, x] = np.minimum(ramp, np.maximum(tight, ramp * (1.0 - excess)))
+    return out, a2
 
 
 def _face_skin_mask(shape: tuple[int, int], face: list[float], alpha: np.ndarray, rgb: np.ndarray) -> np.ndarray:
@@ -309,6 +339,7 @@ def _run_matte(
     engine_params: dict[str, dict[str, Any]] | None = None,
     threads: int = 1,
     frames: int = 1,
+    on_backend: Callable[[str], None] | None = None,
 ) -> tuple[Any, str]:
     last: EngineError | None = None
     for b in matte.backends[matte.backends.index(matte.backend) :]:
@@ -320,11 +351,14 @@ def _run_matte(
         ectx = EngineCtx(
             backend=b, scratch=d, params=params, log=lambda s, _id=matte.manifest.id: log(f"{_id}: {s}"), threads=threads
         )
+        if on_backend is not None:
+            on_backend(b)
         try:
             return matte.engine.run(MatteReq(rush=clip, f0=0, f1=frames, fps=STILL_FPS), ectx), b
         except EngineError as e:
             if e.kind not in ("unavailable", "oom"):
                 raise
+            log(f"WARNING: thumbnails: cut-out on {b} failed ({e.message})")
             last = e
     raise last or EngineError("unavailable", f"{matte.manifest.id}: no backend left")
 
@@ -363,7 +397,7 @@ def _finish_cutout(
     if solid.any():
         ys, xs = np.nonzero(solid)
         bbox = [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]
-    faces = detect_faces(img)
+    faces = detect_faces(img) if face_box is None else None
     face = list(face_box) if face_box is not None else None
     if faces:
         x, y, w, h = faces[0][:4]
@@ -375,7 +409,7 @@ def _finish_cutout(
         "coverage": round(coverage, 4),
         "bbox": bbox,
         "face": face,
-        "face_engine": None if faces is None else "face",
+        "face_engine": "supplied" if face_box is not None else (None if faces is None else "face"),
         "finish": finish,
         "model": (engine_params or {}).get(backend, {}).get("model"),
         "defringe_px": round(float(defringe_px) * k, 2),
@@ -395,12 +429,15 @@ def cutouts(
     matte: BoundEngine,
     *,
     face_boxes: list[list[float] | None] | None = None,
+    workers: int = 1,
+    on_backend: Callable[[str], None] | None = None,
     skin_strength: float = 0.0,
     accent: str | None = None,
     engine_params: dict[str, dict[str, Any]] | None = None,
     defringe_px: float = RIM_BAND_AT_2160P,
     threads: int = 1,
     head_crop: bool = False,
+    steps_s: dict[str, float] | None = None,
 ) -> list[tuple[Path, dict]]:
     """Cut out ordered stills with one matte engine call (and therefore one remote worker job)."""
     frames = [Path(p) for p in frames]
@@ -442,58 +479,43 @@ def cutouts(
     used = matte
     try:
         clip = _still_batch_clip(frames, scratch)
+        started = time.monotonic()
         try:
-            res, backend = _run_matte(matte, clip, scratch, engine_params, threads, len(frames))
+            res, backend = _run_matte(matte, clip, scratch, engine_params, threads, len(frames), on_backend)
         except EngineError as e:
             if matte.local is None or e.kind not in ("unavailable", "oom") or not e.fallback:
                 raise
             used = matte.local
             log(f"{matte.manifest.id}: {e.message}; cutting out with {used.manifest.id} on {used.backend} instead")
-            res, backend = _run_matte(used, clip, scratch, engine_params, threads, len(frames))
+            res, backend = _run_matte(used, clip, scratch, engine_params, threads, len(frames), on_backend)
         alphas = list(read_alpha(Path(res.alpha)))
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+    if steps_s is not None:
+        steps_s["matte"] += time.monotonic() - started
+    started = time.monotonic()
     if len(alphas) != len(frames):
         raise EngineError("failed", f"{used.manifest.id}: batch returned {len(alphas)} of {len(frames)} mattes")
-    if head_crop:
-        full_alphas = [
-            np.asarray(
-                Image.fromarray(np.uint8(np.clip(alpha * 255, 0, 255))).resize(size, Image.Resampling.BILINEAR),
-                np.float32,
-            )
-            / 255.0
-            for alpha, size in zip(alphas, original_sizes, strict=True)
-        ]
-        finished = [
-            _finish_cutout(
-                frame,
-                alpha,
-                used.manifest.id,
-                backend,
-                box,
-                skin_strength,
-                accent,
-                engine_params,
-                defringe_px,
-                refine_head=True,
-            )
-            for frame, alpha, box in zip(original_frames, full_alphas, original_boxes, strict=True)
-        ]
-    else:
-        finished = [
-            _finish_cutout(
-                frame,
-                alpha,
-                used.manifest.id,
-                backend,
-                box,
-                skin_strength,
-                accent,
-                engine_params,
-                defringe_px,
-            )
-            for frame, alpha, box in zip(frames, alphas, boxes, strict=True)
-        ]
+
+    def finish(i: int) -> tuple[Path, dict]:
+        alpha = alphas[i]
+        if head_crop:
+            mask = Image.fromarray(np.uint8(np.clip(alpha * 255, 0, 255)))
+            alpha = np.asarray(mask.resize(original_sizes[i], Image.Resampling.BILINEAR), np.float32) / 255.0
+        return _finish_cutout(
+            original_frames[i],
+            alpha,
+            used.manifest.id,
+            backend,
+            original_boxes[i],
+            skin_strength,
+            accent,
+            engine_params,
+            defringe_px,
+            refine_head=head_crop,
+        )
+
+    finished = picture_map(finish, list(range(len(frames))), workers)
     for result, original, original_box, original_size, crop_box in zip(
         finished, original_frames, original_boxes, original_sizes, crop_boxes, strict=True
     ):
@@ -502,6 +524,8 @@ def cutouts(
         info["original_source_size"] = list(original_size)
         info["source_face"] = original_box
         info["head_crop"] = list(crop_box) if crop_box is not None else None
+    if steps_s is not None:
+        steps_s["finish"] += time.monotonic() - started
     return finished
 
 
@@ -516,6 +540,7 @@ def cutout(
     defringe_px: float = RIM_BAND_AT_2160P,
     threads: int = 1,
     head_crop: bool = False,
+    steps_s: dict[str, float] | None = None,
 ) -> tuple[Path, dict]:
     """The subject of one frame; retries use this single-frame form after the first choices were batched."""
     return cutouts(
@@ -528,19 +553,11 @@ def cutout(
         defringe_px=defringe_px,
         threads=threads,
         head_crop=head_crop,
+        steps_s=steps_s,
     )[0]
 
 
-def cached_cutout(
-    frame: Path,
-    matte: BoundEngine,
-    cache_dir: Path,
-    *,
-    runner: Callable[..., tuple[Path, dict]] = cutout,
-    **kwargs: Any,
-) -> tuple[Path, dict]:
-    """Persistent refined-matte/foreground cache keyed by frame, crop inputs and algorithm version."""
-    face = kwargs.get("face_box")
+def _cache_key(frame: Path, matte: BoundEngine, face: list[float] | None, kwargs: dict) -> str:
     key_input = {
         "frame_sha256": hashlib.sha256(Path(frame).read_bytes()).hexdigest(),
         "face": [round(float(v), 4) for v in face] if face is not None else None,
@@ -549,18 +566,50 @@ def cached_cutout(
         "skin_strength": round(float(kwargs.get("skin_strength", 0.0)), 4),
         "accent": kwargs.get("accent"),
         "matte": matte.fingerprint() if hasattr(matte, "fingerprint") else str(matte),
+        "engine_params": kwargs.get("engine_params"),
         "algorithm": THUMB_MATTE_ALGO,
     }
-    key = hashlib.sha256(json.dumps(key_input, sort_keys=True).encode()).hexdigest()[:24]
+    return hashlib.sha256(json.dumps(key_input, sort_keys=True).encode()).hexdigest()[:24]
+
+
+def cached_cutouts(
+    frames: list[Path],
+    matte: BoundEngine,
+    cache_dir: Path,
+    *,
+    face_boxes: list[list[float] | None],
+    **kwargs: Any,
+) -> list[tuple[Path, dict]]:
+    """Batch unique misses of compatible geometry, preserving slot order and the per-frame cache."""
     cache_dir.mkdir(parents=True, exist_ok=True)
-    png, meta = cache_dir / f"{key}.png", cache_dir / f"{key}.json"
-    if png.is_file() and meta.is_file():
-        info = json.loads(meta.read_text())
-        info["cache"] = "hit"
-        info["file"] = str(png)
-        return png, info
-    made, info = runner(frame, matte, **kwargs)
-    shutil.copyfile(made, png)
-    stored = {**info, "cache": "miss", "cache_key": key, "file": str(png)}
-    meta.write_text(json.dumps(stored, sort_keys=True))
-    return png, stored
+    keys = [_cache_key(frame, matte, box, kwargs) for frame, box in zip(frames, face_boxes, strict=True)]
+    groups: dict[tuple[int, int], list[int]] = {}
+    results: dict[str, tuple[Path, dict]] = {}
+    pending: set[str] = set()
+    for i, key in enumerate(keys):
+        if key in pending or key in results:
+            continue
+        png, meta = cache_dir / f"{key}.png", cache_dir / f"{key}.json"
+        if png.is_file() and meta.is_file():
+            results[key] = png, {**json.loads(meta.read_text()), "cache": "hit", "file": str(png)}
+            continue
+        # A supplied still may differ from the video. Never stretch it or downscale
+        # its neighbours to the smallest still to make a single clip.
+        with Image.open(frames[i]) as image:
+            groups.setdefault(image.size, []).append(i)
+        pending.add(key)
+    for indices in groups.values():
+        batch = cutouts([frames[i] for i in indices], matte, face_boxes=[face_boxes[i] for i in indices], **kwargs)
+        for i, (made, info) in zip(indices, batch, strict=True):
+            key = keys[i]
+            png = cache_dir / f"{key}.png"
+            shutil.copyfile(made, png)
+            stored = {**info, "cache": "miss", "cache_key": key, "file": str(png)}
+            png.with_suffix(".json").write_text(json.dumps(stored, sort_keys=True))
+            results[key] = png, stored
+    ordered = []
+    for key in keys:
+        png, info = results[key]
+        ordered.append((png, info))
+        results[key] = png, {**info, "cache": "hit"}
+    return ordered
