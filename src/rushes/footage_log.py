@@ -10,16 +10,19 @@ transcribe stage's recogniser, so the log needs no network. ``<folder>/_rushes/l
 Invariants:
 - A clip's entry is reused while its file (size, modification time) and the settings that shape it stay the same. Test: tests/test_footage_log.py::test_a_second_log_reuses_unchanged_clips
 - Find returns the clip and time range of a spoken phrase, exact words first, then the nearest wording. Test: tests/test_footage_log.py::test_find_returns_the_clip_and_time_of_a_phrase
+- Shot search joins neighbouring frames that match into one range, inside the clip, and returns nothing when no frame matches. Test: tests/test_footage_log.py::test_shot_search_returns_the_range_that_shows_it
 - Shake and tilt come from the picture only: frame-to-frame jitter beyond a smooth camera path, and the angle of the dominant straight edges. Test: tests/test_footage_log.py::test_shaky_and_tilted_clips_are_flagged
 """
 
 from __future__ import annotations
 
 import difflib
+import itertools
 import json
+import math
 import re
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -168,12 +171,18 @@ def _frames(clip: Path, size: tuple[int, int]) -> Iterator[np.ndarray]:
     height), as ``(h, w)`` float32, one at a time: an hour of footage never sits in memory."""
     w, h = TILT_WIDTH, max(2, 2 * round(TILT_WIDTH * size[1] / max(1, size[0]) / 2))
     vf = f"fps={MOTION_FPS:g},scale={w}:{h},format=gray"
+    for frame in _raw_frames(clip, vf, (h, w)):
+        yield frame.astype(np.float32)
+
+
+def _raw_frames(clip: Path, vf: str, shape: tuple[int, ...]) -> Iterator[np.ndarray]:
+    size = int(np.prod(shape))
     cmd = ["ffmpeg", "-v", "error", "-i", str(clip), "-map", "0:v:0", "-an", "-vf", vf, "-f", "rawvideo", "-"]
     dec = Pipe(cmd, stdout=True)
     assert dec.stdout is not None
     try:
-        while len(buf := dec.stdout.read(w * h)) == w * h:
-            yield np.frombuffer(buf, np.uint8).reshape(h, w).astype(np.float32)
+        while len(buf := dec.stdout.read(size)) == size:
+            yield np.frombuffer(buf, np.uint8).reshape(shape)
     except BaseException:
         dec.abort()
         raise
@@ -424,5 +433,76 @@ def find(doc: dict, phrase: str, limit: int = 10, min_score: float = 0.6) -> lis
                 hits.append(
                     {"file": e["file"], "t0": e["words"][a][1], "t1": e["words"][b][2], "text": text, "score": round(score, 2)}
                 )
+    hits.sort(key=lambda h: (-h["score"], natural_key(h["file"]), h["t0"]))
+    return hits[:limit]
+
+
+def _shot_scorer(description: str) -> Callable[[list[np.ndarray]], list[float]]:
+    """Scores (0..1) of RGB frames against ``description``, from an installed SigLIP 2 checkpoint only. The model and the
+    description's side of it are computed once per search."""
+    from .contract import RushesError  # noqa: PLC0415
+    from .models import models_dir  # noqa: PLC0415
+
+    path = models_dir() / "siglip2-base-patch16-224"
+    fix = f"install rushes[generate-local] and place google/siglip2-base-patch16-224 in {path}"
+    if not path.is_dir():
+        raise RushesError("engine_unavailable", "no local SigLIP 2 model", fix=fix)
+    try:
+        import torch  # noqa: PLC0415
+        from transformers import AutoModel, AutoProcessor  # noqa: PLC0415
+
+        processor = AutoProcessor.from_pretrained(path, local_files_only=True)
+        model = AutoModel.from_pretrained(path, local_files_only=True, use_safetensors=True).eval()
+    except (ImportError, OSError, ValueError, RuntimeError) as exc:
+        raise RushesError("engine_unavailable", f"cannot load SigLIP 2: {exc}", fix=fix) from exc
+
+    def unit(features):  # noqa: ANN001, ANN202 - a tensor, or (transformers 5) the output that holds it
+        v = getattr(features, "pooler_output", features)
+        return v / v.norm(dim=-1, keepdim=True)
+
+    with torch.inference_mode():  # SigLIP 2 was trained on lower-case text padded to 64 tokens
+        text = processor(text=[description.lower()], padding="max_length", max_length=64, truncation=True, return_tensors="pt")
+        wanted = unit(model.get_text_features(**text))
+
+    def score(frames: list[np.ndarray]) -> list[float]:
+        with torch.inference_mode():
+            seen = unit(model.get_image_features(**processor(images=frames, return_tensors="pt")))
+            return (seen @ wanted.T * model.logit_scale.exp() + model.logit_bias).sigmoid()[:, 0].tolist()
+
+    return score
+
+
+SHOT_STEP_S = 2  # one frame scored per this many seconds
+SHOT_BATCH = 16
+SHOT_MIN_SCORE = 0.01  # real footage: frames that show the description 0.01-0.5, frames that do not below 0.002
+
+
+def find_shot(folder: Path, description: str, limit: int = 10, min_score: float = SHOT_MIN_SCORE) -> list[dict]:
+    """The ranges that show ``description``, best first, without the spoken-word index: one frame every `SHOT_STEP_S`
+    seconds is scored, and neighbours that score at least half as much as the best one next to them are one range."""
+    score = _shot_scorer(description)
+    hits: list[dict] = []
+    vf = f"fps=1/{SHOT_STEP_S}:start_time=0:round=up,scale=224:224,format=rgb24"
+    for clip in clips_in(folder):
+        duration = format_duration(probe(clip), clip)
+        scores: list[float] = []
+        frames = _raw_frames(clip, vf, (224, 224, 3))
+        while batch := list(itertools.islice(frames, SHOT_BATCH)):
+            scores += score(batch)
+        scores = scores[: math.ceil(duration / SHOT_STEP_S)]
+        free = set(range(len(scores)))
+        for best in sorted(free, key=lambda i: -scores[i]):
+            if best not in free or scores[best] < min_score:
+                continue
+            a = b = best
+            while a - 1 in free and scores[a - 1] >= max(min_score, scores[best] / 2):
+                a -= 1
+            while b + 1 in free and scores[b + 1] >= max(min_score, scores[best] / 2):
+                b += 1
+            free -= set(range(a, b + 1))
+            t1 = round(min((b + 1) * SHOT_STEP_S, duration), 3)
+            hits.append(
+                {"file": clip.name, "t0": a * SHOT_STEP_S, "t1": t1, "text": description, "score": round(scores[best], 3)}
+            )
     hits.sort(key=lambda h: (-h["score"], natural_key(h["file"]), h["t0"]))
     return hits[:limit]

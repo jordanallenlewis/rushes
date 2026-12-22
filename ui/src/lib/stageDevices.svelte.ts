@@ -1,6 +1,9 @@
 // The device chosen per heavy stage in "Where steps run" (#93): sent with the next run as
 // `hardware.where.<stage>=<choice>` (a reviewed set key, live once serve advertises capabilities.stage_devices).
-// Kept per project in this browser; Auto sends nothing.
+// Kept per project across launches; Auto sends nothing.
+
+import { NamedChoices } from './prefs';
+import type { Client } from './api';
 
 export const DEVICE_STAGES = ['transcribe', 'matte', 'skin', 'bokeh', 'thumbnails', 'render'] as const;
 export type DeviceChoice = 'auto' | 'cpu' | 'gpu' | 'remote';
@@ -25,6 +28,12 @@ function load(): Record<string, Record<string, DeviceChoice>> {
 class StageDevices {
   chosen = $state<Record<string, Record<string, DeviceChoice>>>(load());
 
+  private choices = new NamedChoices<Record<string, DeviceChoice>>(KEY, 'devices');
+
+  async connect(client: Client): Promise<void> {
+    this.chosen = await this.choices.connect(client, this.chosen);
+  }
+
   get(take: string | null, stage: string): DeviceChoice {
     return (take && this.chosen[take]?.[stage]) || 'auto';
   }
@@ -34,11 +43,7 @@ class StageDevices {
     if (choice === 'auto') delete mine[stage];
     else mine[stage] = choice;
     this.chosen = { ...this.chosen, [take]: mine };
-    try {
-      localStorage.setItem(KEY, JSON.stringify(this.chosen));
-    } catch {
-      /* private mode: the choice lasts for this page */
-    }
+    this.choices.save(take, this.chosen);
   }
 }
 

@@ -138,3 +138,25 @@ describe('profile texts', () => {
     expect(moveTo(by('look'), setKey(graded, 'bokeh.strength', 0.5), null).set).toEqual({});
   });
 });
+
+it('copies typed profile answers, including custom timing, without forwarding arbitrary keys', () => {
+  const values = {
+    'cut.max_pause': 0.41, 'cut.pre_roll': 0.11, 'cut.post_roll': 0.17, 'cut.max_cuts_per_min': 19,
+    'captions.position': 0.72, 'captions.style': 'highlight', 'captions.highlight': 'both',
+    'sound.ambience': 'none', 'moves.style': 'energetic', 'skin.enabled': false, 'bokeh.enabled': false,
+    'render.width': 720, 'render.height': 1280, 'render.fps': 25, 'ingest.audio_track': 0,
+    'camoverlay.style': 'circle', 'camoverlay.corner': 'left', 'brand_values.accent_color': '#abcdef',
+    'render.intro': 'opening.mp4', 'render.outro': 'end.mp4', 'plugins.allow': true,
+  };
+  const draft = duplicateOf('gameplay', 'Gameplay', QUESTIONS, [], Object.entries(values).map(([key, value]) => ({ key, value, from: 'base' })));
+  expect(draft.answers).toMatchObject({
+    caption_style: 'highlight', caption_highlight: 'both', ambience: false, render_width: 720, render_height: 1280,
+    render_fps: 25, audio_track: 0, camoverlay_style: 'circle', camoverlay_corner: 'left', accent_colour: '#abcdef',
+    intro: 'opening.mp4', outro: 'end.mp4',
+  });
+  expect(draft.set).toMatchObject({ 'captions.position': 0.72, 'cut.max_pause': 0.41, 'moves.style': 'energetic', 'skin.enabled': false });
+  expect(draft.set).not.toHaveProperty('plugins.allow');
+  expect(wordOf(MACROS[0], draft)).toBe('Custom');
+  expect(wordOf(MACROS[2], draft)).toBe('Bold');
+  expect(moveTo(MACROS[0], draft, 2).set['cut.max_pause']).toBeUndefined();
+});

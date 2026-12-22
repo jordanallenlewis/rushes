@@ -12,7 +12,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { PROFILE_QUESTIONS, profileDraft, profileSlug, validateDraftBody, validateSaveBody } from './profile-builder.mjs';
+import { PROFILE_QUESTIONS, profileDraft, profileExplain, profileSlug, validateDraftBody, validateSaveBody } from './profile-builder.mjs';
 import { statusProfile } from './status-profile.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -432,6 +432,7 @@ route('GET', '/media/{take}/{profile}/live/{stage}/{file}', (req, res, p) => {
 
 // First-run profile builder. The mock keeps saves in memory, but uses the real API's question and response shapes.
 const mockProfiles = new Map();
+route('GET', '/api/profiles/{profile}/explain', (req, res, p) => send(res, 200, env('profile explain', profileExplain(p.profile))));
 route('GET', '/api/profile/questions', (req, res) => send(res, 200, env('profile questions', PROFILE_QUESTIONS)));
 // Like a newer serve (capabilities.profile_keys and .profile_preview): a draft or a save may carry "set", reviewed
 // keys written into the profile after the answers' own, and a profile that is not saved yet can be rendered on one

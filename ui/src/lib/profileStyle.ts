@@ -1,7 +1,7 @@
 // The style of a profile as a few sliders. Each slider has named stops, and each stop stands for exact profile keys:
 // either through the profile builder's own answers (what `rushes profile new --ask` writes), or as reviewed keys set
 // beside them (what `--set key=value` takes). Pure, so the keys of every stop are unit tested against the builder.
-import type { KeyValue, ProfileQuestion } from './types';
+import type { ExplainRow, KeyValue, ProfileQuestion } from './types';
 
 export type Answers = Record<string, unknown>;
 export interface Stop {
@@ -163,9 +163,42 @@ export function sameDraft(a: ProfileDraft, b: ProfileDraft): boolean {
   return flat(a) === flat(b);
 }
 
-/** A copy of a built-in profile to edit: the builder's defaults on that base, under a name of its own. */
-export function duplicateOf(base: string, label: string, questions: ProfileQuestion[], taken: string[]): ProfileDraft {
+/** Copy only keys the builder or the editor can change. Everything else is inherited from the base. */
+export function duplicateOf(base: string, label: string, questions: ProfileQuestion[], taken: string[], rows?: ExplainRow[]): ProfileDraft {
   let name = `${label} copy`;
   for (let n = 2; taken.includes(profileSlug(name)); n++) name = `${label} copy ${n}`;
-  return { answers: { ...defaultAnswers(questions), name, base_profile: base }, set: {} };
+  const answers: Answers = { ...defaultAnswers(questions), name, base_profile: base };
+  const set: ProfileDraft['set'] = {};
+  if (!rows) return { answers, set };
+
+  const values: Record<string, KeyValue> = {};
+  for (const { key, value } of rows) {
+    if (typeof value === 'boolean' || typeof value === 'string' || typeof value === 'number') values[key] = value;
+  }
+  // A blank accent inherits the brand. The builder's yellow would override it.
+  answers.accent_colour = values['brand_values.accent_color'] ?? '';
+  const fields = {
+    description: 'description', brand_font_family: 'brand_values.font', audio_track: 'ingest.audio_track',
+    caption_style: 'captions.style', caption_highlight: 'captions.highlight',
+    camoverlay_style: 'camoverlay.style', camoverlay_corner: 'camoverlay.corner',
+    intro: 'render.intro', outro: 'render.outro', render_width: 'render.width', render_height: 'render.height',
+  };
+  for (const [id, key] of Object.entries(fields)) if (key in values) answers[id] = values[key];
+  if (values['render.fps']) answers.render_fps = values['render.fps']; // zero follows the source
+  if ('sound.ambience' in values) answers.ambience = values['sound.ambience'] !== 'none';
+  const position = values['captions.position'];
+  if (position === 0.16 || position === 0.7 || position === 0.915) {
+    answers.caption_position = position === 0.16 ? 'top' : position === 0.7 ? 'middle' : 'bottom';
+  } else if (typeof position === 'number') set['captions.position'] = position;
+
+  for (const macro of MACROS) {
+    if (macro.through === 'set') {
+      for (const key of macroKeys(macro)) if (key in values) set[key] = values[key];
+    } else if (macro.id === 'pacing') {
+      const stop = macro.stops.find((s) => Object.entries(s.keys).every(([key, value]) => values[key] === value));
+      if (stop) Object.assign(answers, stop.answers);
+      else for (const key of macroKeys(macro)) if (key in values) set[key] = values[key];
+    }
+  }
+  return { answers, set };
 }

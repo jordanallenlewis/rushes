@@ -22,6 +22,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/ai", None),
     ("POST", "/api/ai/test", None),
     ("POST", "/api/ai/choose", None),
+    ("POST", "/api/studio/choices", None),
     ("GET", "/api/setup", None),
     ("POST", "/api/setup", None),
     ("POST", "/api/setup/check", None),

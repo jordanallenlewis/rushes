@@ -727,3 +727,36 @@ def test_status_serves_lane_and_waits_on_per_stage(served):
     for s in STAGE_NAMES:
         row = data["stages"][s]
         assert row["lane"] == "cpu" and row["waits_on"] == [] and row["schedule"] == "done", (s, row)
+
+
+def test_studio_choices_across_ports(root, tmp_path, monkeypatch):
+    monkeypatch.setenv("RUSHES_SETTINGS", str(tmp_path / "settings.toml"))
+    url = "/api/studio/choices"
+    first = make_client(root)
+    assert first.post(url, json={}).status_code == 401
+    for store, values in [
+        ("devices", {"take1": {"render": "gpu"}}),
+        ("profiles", {"wide": {"answers": {"name": "wide"}, "set": {}}}),
+    ]:
+        body = {"store": store, "values": values}
+        assert first.post(url, headers=AUTH, json=body).status_code == 200
+        port = PORT + 1
+        cfg = Config(root=root, token=TOKEN, hosts=allowed_hosts("127.0.0.1", port), port=port)
+        second = TestClient(build_app(cfg), base_url=f"http://127.0.0.1:{port}")
+        assert second.post(url, headers=AUTH, json={"store": store}).json()["data"] == values
+    stale = {"store": "devices", "values": {"take1": {"render": "cpu"}, "other": {}}, "migrate": True}
+    assert second.post(url, headers=AUTH, json=stale).json()["data"] == {"take1": {"render": "gpu"}, "other": {}}
+    assert second.post(url, headers=AUTH, json={"store": "devices", "values": {"take1": {}}}).json()["data"]["take1"] == {}
+    assert first.post(url, headers=AUTH, json={"store": "devices", "values": {"take1": {"render": "bad"}}}).status_code == 400
+    assert not (tmp_path / "settings.toml").exists()
+
+
+def test_devices_follow_the_root_but_saved_profiles_follow_the_user(root, tmp_path, monkeypatch):
+    monkeypatch.setenv("RUSHES_SETTINGS", str(tmp_path / "settings.toml"))
+    other = tmp_path / "other"
+    other.mkdir()
+    first, second = make_client(root), make_client(other)
+    url = "/api/studio/choices"
+    for store, values in [("devices", {"take1": {"skin": "cpu"}}), ("profiles", {"wide": {"answers": {}, "set": {}}})]:
+        assert first.post(url, headers=AUTH, json={"store": store, "values": values}).status_code == 200
+        assert second.post(url, headers=AUTH, json={"store": store}).json()["data"] == (values if store == "profiles" else {})
