@@ -125,12 +125,6 @@ def pick_takes(ctx: Ctx, script: Path, sents: list[dict], flags: dict[int, list[
         ctx.events.decided(f"take of line {row['line']}", row["why"], chosen=chosen, rejected=rejected, confidence=1.0)
     if missing := [str(row["line"]) for row in doc["lines"] if row["chosen"] is None]:
         ctx.events.notice("warning", f"retakes: script line(s) {', '.join(missing)} never said in the recording")
-    if not doc["in_order"]:
-        ctx.events.notice(
-            "warning",
-            "retakes: the chosen takes were not recorded in script order; the edit plays them in the order they were recorded",
-            fix="choose other takes in edits.json takes, or name the clips in script order (ingest.clips)",
-        )
     return doc
 
 

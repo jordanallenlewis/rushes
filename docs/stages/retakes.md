@@ -62,7 +62,10 @@ The stage logs a table with the line, the attempts found, the take, why, and the
 
 `t` is any moment inside the take, so the choice holds when the transcript is made again. If no take of that line is there any more, the rule decides and the reason says so.
 
-The edit plays the takes in the order they were recorded. When that is not the script's order, the run warns. A sentence in which the recogniser joins two script lines counts for neither.
+The words engine plays the chosen takes in script order. Off-script speech keeps its place between takes.
+When the recogniser joins two complete lines into one sentence, each line gets its own word range
+(`w0` through `w1` in `flags.json`). Choosing a later take of one line keeps the other line intact.
+A sentence-level `keep` restores the whole sentence.
 
 ## GPU and hardware
 
