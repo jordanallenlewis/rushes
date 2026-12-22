@@ -33,7 +33,7 @@ APP = ROOT / "desktop" / "src-tauri"
 FFMPEG = tuple(ROOT / "desktop" / "engine" / name for name in ("get_ffmpeg.py", "ffmpeg.json"))
 ICON = ROOT / "docs" / "assets" / "brand" / "icon-512-dark.png"
 PYTHON = "3.13"  # the version docs/how-to/install.md recommends: every extra has packages for it
-EXTRAS = ("all", "serve")
+EXTRAS = ("all", "serve", "lan")
 # Tools the engine works without, and that have no package for every system below: the app goes on when they fail.
 OPTIONAL = ("auto-editor",)
 # The oldest systems the app promises (docs/desktop.md) as uv names them, with the macOS version where it counts.
