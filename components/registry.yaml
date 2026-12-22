@@ -359,7 +359,13 @@ components:
   - cpu
   notes: Since 2020, 163 releases; bus factor 1. Asymmetric --margin, speed-up instead of cut, exports Resolve/Premiere/FCP/ Kdenlive/EDL timelines. Ships official agent skills (5 SKILL.md, Unlicense).
     Does not detect fillers or retakes.
-  contract: {pending: cut}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_cut.py
+    entry: rushes.stages.cut:auto_editor_pieces
+    checked: "2026-12-22"
+    # threshold = cut.silence_db as a 0-1 amplitude; margin = before,after; v3 is the timeline Rushes reads back;
+    # --smooth is left at upstream's default (mincut 0.2s, minclip 0.1s)
+    argv: {"--edit": "audio:threshold={threshold}", "--margin": "{pre}s,{post}s", "--export": v3, "-o": "{out}",
+           "--no-open": true, "--smooth": false}
 - id: retake-false-start-detector
   stage: retakes
   name: Retake / false-start detector (home)

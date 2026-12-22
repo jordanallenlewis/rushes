@@ -2,10 +2,11 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-18 of 42 components that Rushes calls have an invocation contract (43%). See [invocation contracts](../explanation/invocation-contracts.md).
+19 of 42 components that Rushes calls have an invocation contract (45%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
+| auto-editor | contract | rushes.stages.cut:auto_editor_pieces |
 | birefnet | contract | rushes.engines.matte_birefnet:_new_session |
 | claude-code-cli | contract | rushes.agent.claude_code:build_argv |
 | codex-cli | contract | rushes.agent.codex:build_argv |
@@ -25,7 +26,6 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | hardware-encoder-auto-select | covered by | ffmpeg |
 | svt-av1 | covered by | ffmpeg |
 | playwright | pending | cards |
-| auto-editor | pending | cut |
 | onnxruntime | pending | foundation |
 | opencv-python-headless | pending | foundation |
 | zeroconf | pending | foundation |
