@@ -1,0 +1,1 @@
+Profile imports now refuse settings that can run local programs, pass them environment variables, or choose which server and key Rushes uses. Profile exports omit those settings so you can share a style without them.

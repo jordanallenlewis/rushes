@@ -87,6 +87,15 @@ from the median detected face position. Every proposal includes a confidence and
 This command never creates or changes a profile. Copy the proposals you want into `answers.json`, review them, and run
 `profile new --answers` to confirm them. It makes no network request and uses no new model.
 
+## Share a profile
+
+Run `rushes profile export my-channel` and send the resulting `my-channel.rushes-profile.toml` file.
+The recipient can run `rushes profile import my-channel.rushes-profile.toml`.
+
+A voice provider's `command` can start a program on the recipient's computer, and `env` can give it access to
+environment variables. Export leaves these and other [program settings](../profiles.md#history-export-and-import)
+out. If import names a blocked key, ask the sender for a fresh export. Configure trusted programs locally.
+
 ## Browser API
 
 The local `rushes serve` API exposes the same flow for the studio:

@@ -18,6 +18,7 @@ Invariants:
 
 - A snapshot is an exact copy; restoring it gives back the same bytes. Concurrent writes never lose one.
 - Nothing is written outside the profile's folder and its ``.history``.
+- Imports refuse and exports omit settings marked in the profile schema as program or connection controls.
 - An export never holds a path, a private host name or a credential-shaped value, and never a built-in layer's
   values (only what the user's own layers change).
 """
@@ -122,11 +123,43 @@ def _private_host(host: str) -> bool:
     return bool(_IP.match(h)) or h == "localhost" or "." not in h or h.endswith(_PRIVATE_TLD)
 
 
-def refusals(flat: dict[str, Any]) -> list[str]:
-    """Why each value may not leave this machine: a path, a private host or a credential-shaped value."""
+_LOCAL_ONLY = {  # schema annotation -> why such a value stays on its machine
+    "x-rushes-program": "configures a local program",
+    "x-rushes-connection": "chooses a server or a key of this machine",
+}
+
+
+def _local_keys(flat: dict[str, Any]) -> dict[str, str]:
+    """The settings that stay on their machine, each with why. Follows the profile schema, including tables keyed by
+    arbitrary names such as provider ids."""
+    from .schema import json_schema  # noqa: PLC0415
+
+    schema = json_schema()
+    found = {}
+    for key, value in flat.items():
+        node = schema
+        for part in key.split("."):
+            child = node.get("properties", {}).get(part, node.get("additionalProperties"))
+            if not isinstance(child, dict):
+                break
+            node = child
+            name = next((x for x in _LOCAL_ONLY if node.get(x)), None)
+            if name is None:
+                continue
+            marker = node[name]
+            choices = value if isinstance(value, list) else [value]
+            if marker is True or any(isinstance(item, str) and item.startswith(marker) for item in choices):
+                found[key] = _LOCAL_ONLY[name]
+                break
+    return dict(sorted(found.items()))
+
+
+def refusals(flat: dict[str, Any], *, inherited: dict[str, Any] | None = None) -> list[str]:
+    """Reject program and connection controls even when inherited. Check private values in the file itself."""
     from .secrets import SECRETS  # noqa: PLC0415
 
-    out = []
+    local = _local_keys((inherited or {}) | flat)
+    out = [f"{key}: {why}" for key, why in local.items()]
 
     def check(key: str, v: Any) -> None:
         if isinstance(v, dict):
@@ -147,7 +180,8 @@ def refusals(flat: dict[str, Any]) -> list[str]:
             out.append(f"{key}: looks like a credential")
 
     for k, v in sorted(flat.items()):
-        check(k, v)
+        if k not in local:
+            check(k, v)
     return out
 
 
@@ -200,6 +234,8 @@ def export(prof: Any) -> tuple[str, dict[str, Any]]:
     head = {"name": prof.name, "extends": f"builtin:{Path(base).stem}"}  # never a same-named profile of the importer
     if brand:
         head["brand"] = Path(str(brand)).name  # referenced by name: share the brand file and its assets yourself
+    for key in _local_keys(flat):
+        del flat[key]
     values = head | dict(sorted(flat.items()))
     if bad := refusals(values):
         raise RushesError(

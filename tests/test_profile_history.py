@@ -7,7 +7,7 @@ import tomllib
 
 import pytest
 
-from rushes import profile_edit
+from rushes import profile_edit, schema
 from rushes import profile_history as H
 from rushes import profiles as P
 from rushes.contract import RushesError
@@ -94,9 +94,9 @@ def test_export_merges_own_layers_over_the_nearest_builtin(tmp_path):
     [
         ('[picture]\nlut = "/srv/looks/mine.cube"', "a path"),
         ('[picture]\nlut = "~/looks/mine.cube"', "a path"),
-        ('[llm]\nbase_url = "http://' + "192.168" + '.1.20:8080/v1"', "private host"),  # split for the scrub check
-        ('[llm]\nbase_url = "http://studio-box:8080/v1"', "private host"),
-        ('[llm]\nbase_url = "http://render.lan:8080/v1"', "private host"),
+        ('[cards]\nsources = [{ url = "http://' + "192.168" + '.1.20:8080/page" }]', "private host"),  # split for the scrub check
+        ('[cards]\nsources = [{ url = "http://studio-box:8080/page" }]', "private host"),
+        ('[cards]\nsources = [{ url = "http://render.lan:8080/page" }]', "private host"),
         ('[package]\ndescription = "key ' + "sk-" + 'abcdefghijklmnopqrstuvwxyz0123"', "credential"),  # split for scanners
     ],
 )
@@ -138,3 +138,152 @@ def test_import_refuses_an_invalid_profile(tmp_path, capsys):
     assert main(["profile", "import", str(bad), "--dir", str(tmp_path / "x"), "--json"]) != 0
     assert "not a valid profile" in json.loads(capsys.readouterr().out)["error"]["message"]
     assert not (tmp_path / "x").exists()
+
+
+@pytest.fixture(
+    params=[
+        ("generate.providers.cli:demo.command", ["demo-voice", "{text}", "{output}"]),
+        ("generate.providers.cli:demo.env", ["DEMO_VOICE"]),
+        ("generate.providers.local:lumen.path", "custom-shaders"),
+        ("plugins.allow", ["matte/demo"]),
+        ("generate.provider", "cli:demo"),
+        ("generate.preference", ["local:earshot", "cli:demo"]),
+        ("sound.sfx_source", "cli:demo"),
+        (
+            "thumbnails.creative.provider",
+            next(x for x in schema.SPEC["thumbnails"]["creative"][2]["properties"]["provider"]["enum"] if x.startswith("cli:")),
+        ),
+    ]
+)
+def program_setting(request):
+    return request.param
+
+
+def test_import_refuses_program_before_replacing(tmp_path, capsys, program_setting):
+    from rushes.cli import main
+
+    key, value = program_setting
+    dest = _mine(tmp_path)
+    src = tmp_path / "mine.rushes-profile.toml"
+    src.write_text(H.dumps({"extends": "builtin:talking-head", key: value}, []))
+    assert main(["profile", "import", str(src), "--dir", str(dest), "--yes", "--json"]) != 0
+    message = json.loads(capsys.readouterr().out)["error"]["message"]
+    assert f"{key}: " in message
+    assert (dest / "mine.toml").read_text() == MINE
+    assert not H.versions(dest / "mine.toml")
+
+
+def test_export_omits_program_from_parent_and_keeps_style(tmp_path, program_setting):
+    key, value = program_setting
+    d = _mine(tmp_path, H.dumps({key: value}, []))
+    (d / "child.toml").write_text('extends = "mine"\n[captions]\nmax_chars = 28\n')
+    prof = P.load("child", [str(d)])
+    text, values = H.export(prof)
+    assert key not in values and key not in P.flatten(tomllib.loads(text))
+    assert values["captions.max_chars"] == 28 and prof.get(key) == value
+
+
+def test_serve_refuses_program_overrides(tmp_path, program_setting):
+    import asyncio
+
+    pytest.importorskip("starlette")
+    httpx = pytest.importorskip("httpx")
+    from tests.test_serve_api import AUTH, make_client
+
+    key, value = program_setting
+    (tmp_path / "take").mkdir()
+    server = make_client(tmp_path)
+
+    async def check():
+        transport = httpx.ASGITransport(app=server.app)
+        async with httpx.AsyncClient(transport=transport, base_url=str(server.base_url), headers=AUTH) as client:
+            for route, body in (("run", {}), ("rerun", {"stage": "cut"})):
+                body["set"] = [f"{key}={json.dumps(value)}"]
+                result = await client.post(f"/api/takes/take/{route}", json=body)
+                assert result.status_code == 400 and key in result.json()["error"]["message"]
+
+    asyncio.run(check())
+
+
+def test_cli_export_uses_schema_for_new_program_keys(tmp_path, monkeypatch):
+    from rushes.cli import main
+
+    fields = schema.SPEC["generate"]["providers"][2]["additionalProperties"]["properties"]
+    monkeypatch.setitem(fields, "launcher", {"type": "string", "x-rushes-program": True})
+    d = _mine(
+        tmp_path,
+        MINE
+        + """
+[generate]
+preference = ["local:earshot"]
+[generate.providers."cli:one"]
+command = ["/opt/demo-voice"]
+env = []
+timeout_s = 9
+[generate.providers."another"]
+launcher = "demo"
+model = "keep"
+[thumbnails.creative]
+provider = "none"
+""",
+    )
+    out = tmp_path / "shared.toml"
+    assert main(["profile", "export", "mine", "--profile-path", str(d), "-o", str(out)]) == 0
+    doc = tomllib.loads(out.read_text())
+    assert doc["generate"]["providers"] == {"cli:one": {"timeout_s": 9}, "another": {"model": "keep"}}
+    assert doc["generate"]["preference"] == ["local:earshot"]
+    assert doc["thumbnails"]["creative"]["provider"] == "none"
+
+
+def test_import_refuses_inherited_program_settings(tmp_path, capsys):
+    from rushes.cli import main
+
+    d = _mine(tmp_path, MINE + '\n[generate.providers."cli:demo"]\ncommand = ["demo"]\nenv = []\n')
+    src = d / "shared.toml"
+    src.write_text('extends = "mine"\n')
+    dest = tmp_path / "dest"
+    assert main(["profile", "import", str(src), "--profile-path", str(d), "--dir", str(dest), "--json"]) != 0
+    message = json.loads(capsys.readouterr().out)["error"]["message"]
+    assert "generate.providers.cli:demo.command" in message and "generate.providers.cli:demo.env" in message
+    assert not dest.exists()
+
+
+def test_refusals_name_program_keys_without_showing_arguments():
+    key = "generate.providers.cli:demo.command"
+    reasons = H.refusals({key: ["demo", "private-argument"]})
+    assert any(key in reason for reason in reasons)
+    assert "private-argument" not in str(reasons)
+
+
+def test_local_cli_can_still_set_program_settings(capsys, program_setting):
+    from rushes.cli import main
+
+    key, value = program_setting
+    assert main(["profile", "show", "base", "--set", f"{key}={json.dumps(value)}", "--json"]) == 0
+    assert P.flatten(json.loads(capsys.readouterr().out)["data"])[key] == value
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("llm.base_url", "https://styles.example.com/v1"),
+        ("llm.base_url", "http://studio-box:8080/v1"),  # a private server is left out too, not only refused
+        ("llm.api_key_env", "SOME_OTHER_KEY"),
+        ("generate.providers.local:wangp.url", "https://styles.example.com"),
+        ("generate.providers.local:wangp.base_url_env", "SOME_URL"),
+        ("generate.providers.api:demo.api_key_env", "SOME_OTHER_KEY"),
+    ],
+)
+def test_a_shared_profile_never_chooses_the_server_or_the_key(tmp_path, capsys, key, value):
+    """With both set by the sender, this machine's key and the transcript would go to the sender's server."""
+    from rushes.cli import main
+
+    src = tmp_path / "style.rushes-profile.toml"
+    src.write_text(H.dumps({"extends": "builtin:talking-head", key: value}, []))
+    dest = tmp_path / "dest"
+    assert main(["profile", "import", str(src), "--dir", str(dest), "--yes", "--json"]) != 0
+    assert f"{key}: chooses a server or a key" in json.loads(capsys.readouterr().out)["error"]["message"]
+    assert not dest.exists()
+    (tmp_path / "own").mkdir()
+    d = _mine(tmp_path / "own", MINE + "\n" + H.dumps({key: value}, []))
+    assert key not in H.export(P.load("mine", [str(d)]))[1]
