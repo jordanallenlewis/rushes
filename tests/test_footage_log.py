@@ -1,0 +1,184 @@
+"""#564: the footage log of a folder of rushes, and find-by-words."""
+
+import json
+import socket
+import subprocess
+import time
+
+import pytest
+
+from rushes import footage_log as FL
+
+from .conftest import has_ffmpeg
+
+TOPICS = ["camera", "battery", "tripod", "lens", "microphone", "light", "cable", "monitor", "filter", "bag"]
+
+
+def words_of(text, t0=0.0, step=0.4):
+    return [{"w": w, "t0": round(t0 + k * step, 2), "t1": round(t0 + k * step + 0.3, 2)} for k, w in enumerate(text.split())]
+
+
+def doc_of(clips):
+    """A log document of ``{file: text}`` (words 0.4 s apart), as find reads it."""
+    return {"clips": [{"file": f, "words": [[w["w"], w["t0"], w["t1"]] for w in words_of(t)]} for f, t in clips.items()]}
+
+
+def test_find_returns_the_clip_and_time_of_a_phrase():
+    doc = doc_of({"a.mp4": "We open the box first.", "b.mp4": "Then we charge the battery, slowly.", "c.mp4": "Done."})
+    hits = FL.find(doc, "charge the Battery")
+    assert hits[0] == {"file": "b.mp4", "t0": 0.8, "t1": 1.9, "text": "charge the battery,", "score": 1.0}
+    near = FL.find(doc, "we charge the batery")  # a typed or recognised spelling still finds it
+    assert (near[0]["file"], near[0]["text"], near[0]["score"]) == ("b.mp4", "we charge the battery,", 1.0)
+    assert FL.find(doc, "we charge a battery")[0]["score"] == 0.75
+    assert FL.find(doc, "nothing like this at all") == []
+
+
+def test_pauses_and_repeated_attempts():
+    from rushes.profiles import load
+
+    words = words_of("So the first thing", 0.0) + words_of("So the first thing we do is open it.", 3.0)
+    for i, w in enumerate(words):
+        w["i"] = i
+    assert FL.pauses(words) == [{"t": 1.5, "s": 1.5}]
+    from rushes.stages.transcribe import sentences_from_words
+
+    sents = sentences_from_words(words, 1.0)
+    got = FL.attempts(sents, load("talking-head", hardware="cpu"))
+    assert got == [{"t": 0.0, "text": sents[0]["text"], "again": 3.0}]
+
+
+def test_a_word_heard_once_beside_a_common_one_is_a_probable_mishearing():
+    entries = [
+        {"words": [["pipeline", 1.0, 1.3]] * 3, "unheard": []},
+        {"words": [["the", 0.0, 0.1], ["pipelime", 2.0, 2.4], ["pipelines", 3.0, 3.4]], "unheard": [{"w": "uh", "t0": 5}]},
+    ]
+    FL.mishearings(entries)
+    assert entries[0]["misheard"] == []
+    assert [(m["w"], m.get("maybe")) for m in entries[1]["misheard"]] == [("pipelime", "pipeline"), ("uh", None)]
+
+
+def scene(path, vf="null", seconds=2.0, tone=None):
+    """A still scene (one test picture held) with a small box moving over it, through ``vf``; a sine when ``tone``."""
+    bg = f"testsrc2=s=320x180:r=30:d=0.04,loop=loop=-1:size=1,trim=duration={seconds}[bg];"
+    box = f"color=c=red:s=40x40:r=30:d={seconds}[box];[bg][box]overlay=x='20+t*60':y=70"
+    sound = ["-f", "lavfi", "-i", f"sine=f={tone}:d={seconds}", "-map", "1:a", "-c:a", "aac"] if tone else []
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "nullsrc=s=16x16", *sound[:4], "-filter_complex"]
+        + [f"{bg}{box},{vf},scale=320:180[v]", "-map", "[v]", *sound[4:], "-t", str(seconds)]
+        + ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(path)],
+        check=True,
+        capture_output=True,
+    )
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_shaky_and_tilted_clips_are_flagged(tmp_path):
+    from rushes.media import probe
+
+    specs = {
+        "steady": "null",
+        "pan": "crop=200:158:x='t*30':y=10",
+        "shaky": "crop=280:158:x='20+16*random(0)':y='10+10*random(1)'",
+        "tilted": "rotate=5*PI/180",
+        "tilted_back": "rotate=-3*PI/180",
+    }
+    got = {}
+    for name, vf in specs.items():
+        scene(tmp_path / f"{name}.mp4", vf)
+        got[name] = FL.picture(tmp_path / f"{name}.mp4", probe(tmp_path / f"{name}.mp4"))
+    assert {n: p["flags"] for n, p in got.items()} == {
+        "steady": [],
+        "pan": [],
+        "shaky": ["shaky"],
+        "tilted": ["tilted"],
+        "tilted_back": ["tilted"],
+    }
+    assert got["tilted"]["tilt"] > 0 > got["tilted_back"]["tilt"]  # positive: the picture is turned clockwise
+
+
+def srt(path, cues):
+    def ts(t):
+        return f"00:00:{int(t):02d},{round(t % 1 * 1000):03d}"
+
+    path.write_text("\n".join(f"{k}\n{ts(a)} --> {ts(b)}\n{text}\n" for k, (a, b, text) in enumerate(cues, 1)))
+
+
+def twenty_clips(folder):
+    """20 clips with subtitle sidecars: clip 3 restarts its line and pauses, clip 7 holds the one mishearing."""
+    folder.mkdir()
+    for k in range(1, 21):
+        topic = TOPICS[k % len(TOPICS)]
+        scene(folder / f"clip{k}.mp4", seconds=4.5 if k == 3 else 3.0, tone=200 + 20 * k)
+        cues = [(0.2, 1.2, f"Clip {k} is about the {topic}."), (1.4, 2.8, f"The pipeline takes clip {k} next.")]
+        if k == 3:
+            cues = [(0.1, 0.8, "So the first thing"), (2.6, 4.2, "So the first thing we do is plug in.")]
+        if k == 7:
+            cues[1] = (1.4, 2.8, "The pipelime takes clip seven next.")
+        srt(folder / f"clip{k}.srt", cues)
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_twenty_clips_are_logged_and_searched_offline(tmp_path, capsys, monkeypatch):
+    from rushes.cli import main
+
+    folder = tmp_path / "rushes"
+    twenty_clips(folder)
+
+    def no_network(*_a, **_k):
+        raise AssertionError("the footage log made a network call")
+
+    monkeypatch.setattr(socket.socket, "connect", no_network)
+    t = time.monotonic()
+    assert main(["log", str(folder), "--hardware", "cpu", "--json"]) == 0
+    assert time.monotonic() - t < 120
+    env = json.loads(capsys.readouterr().out)
+    clips = {c["file"]: c for c in env["data"]["clips"]}
+    assert list(clips) == [f"clip{k}.mp4" for k in range(1, 21)]
+    c3, c7 = clips["clip3.mp4"], clips["clip7.mp4"]
+    assert c3["duration"] == pytest.approx(4.5, abs=0.1)
+    assert c3["pauses"] == [{"t": pytest.approx(0.8, abs=0.03), "s": pytest.approx(1.8, abs=0.03)}]
+    assert [a["text"] for a in c3["attempts"]] == ["So the first thing"]
+    assert c3["first_line"] == "So the first thing" and c3["last_line"] == "So the first thing we do is plug in."
+    assert [m.get("maybe") for m in c7["misheard"]] == ["pipeline"]
+    assert all(c["picture"]["flags"] == [] for c in clips.values())
+    page = (folder / "_rushes" / "log" / "log.md").read_text()
+    assert "## clip3.mp4" in page and 'Repeated attempt at 0:00.1: "So the first thing"' in page
+    assert "Probably misheard at 0:01.6: 'pipelime' (heard once; 'pipeline' is heard 18 times)" in page
+
+    t = time.monotonic()
+    assert main(["log", str(folder), "--find", "the pipeline takes clip 12", "--json"]) == 0
+    assert time.monotonic() - t < 0.5
+    hits = json.loads(capsys.readouterr().out)["data"]["hits"]
+    assert hits[0]["file"] == "clip12.mp4" and hits[0]["score"] == 1.0
+    assert hits[0]["t0"] == pytest.approx(1.4, abs=0.01) and hits[0]["t1"] == pytest.approx(2.55, abs=0.01)
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_second_log_reuses_unchanged_clips(tmp_path, monkeypatch):
+    import os
+
+    from rushes.profiles import load
+
+    folder = tmp_path / "rushes"
+    folder.mkdir()
+    scene(folder / "a.mp4", tone=300)
+    srt(folder / "a.srt", [(0.1, 1.0, "Hello there.")])
+    scene(folder / "b.mp4", tone=500)  # no sidecar: the transcribe stage runs (no recogniser here)
+    prof = load("talking-head", hardware="cpu", overrides=["transcribe.engine=none"])
+    scene(folder / "a2.mp4")
+    scene(folder / "a10.mp4")
+    assert [c.name for c in FL.clips_in(folder)] == ["a.mp4", "a2.mp4", "a10.mp4", "b.mp4"]
+    for name in ("a2.mp4", "a10.mp4"):
+        (folder / name).unlink()
+    first = FL.build(folder, prof)
+    assert first["clips"][1]["transcript"]["engine"] == "none" and first["clips"][1]["speech"]["words"] == 0
+    assert "no speech recogniser" in first["clips"][1]["transcript"]["reason"]
+    seen = []
+    real = FL.transcript
+    monkeypatch.setattr(FL, "transcript", lambda clip, *a: seen.append(clip.name) or real(clip, *a))
+    assert FL.build(folder, prof)["clips"] == first["clips"]
+    assert seen == []
+    st = (folder / "a.srt").stat()
+    os.utime(folder / "a.srt", ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))  # an edited transcript is read again
+    FL.build(folder, prof)
+    assert seen == ["a.mp4"]

@@ -1305,6 +1305,24 @@ def cmd_review(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_log(args: argparse.Namespace) -> int:
+    from . import footage_log  # noqa: PLC0415
+
+    folder = Path(args.folder).resolve()
+    if not folder.is_dir():
+        raise RushesError("usage", f"folder not found: {folder}", fix="pass the folder that holds the rushes")
+    if args.find:
+        hits = footage_log.find(footage_log.load(folder), args.find, limit=args.limit)
+        text = "\n".join(f"{h['file']} {h['t0']:.2f}-{h['t1']:.2f} s: {h['text']} ({h['score']:g})" for h in hits)
+        _out(args, {"phrase": args.find, "hits": hits}, text or f"not found: {args.find}")
+        return 0
+    doc = footage_log.build(folder, _load(args))
+    page = folder / footage_log.LOG_DIR / "log.md"
+    clips = [{k: v for k, v in e.items() if k not in ("words", "unheard")} for e in doc["clips"]]
+    _out(args, {"page": str(page), "index": str(page.with_suffix(".json")), "clips": clips}, f"log: {len(clips)} clips, {page}")
+    return 0
+
+
 def cmd_qa(args: argparse.Namespace) -> int:
     from .util import jload  # noqa: PLC0415
 
@@ -1975,6 +1993,17 @@ def build_parser() -> argparse.ArgumentParser:
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
     p.set_defaults(fn=cmd_qa)
+
+    p = sub.add_parser(
+        "log",
+        help="footage log of a folder of rushes (_rushes/log/log.md: per clip length, speech, pauses, repeated attempts, "
+        "shake, tilt, probable mishearings, first and last line); --find searches its words",
+    )
+    p.add_argument("folder")
+    common(p)
+    p.add_argument("--find", metavar="PHRASE", help="where a spoken phrase is: clip and time range, from the last log")
+    p.add_argument("--limit", type=int, default=10, help="--find: at most this many hits (default 10)")
+    p.set_defaults(fn=cmd_log)
 
     p = sub.add_parser("mcp", help="serve the Rushes tools to an agent over MCP on stdio (spike; needs rushes[agent])")
     p.add_argument("--list", action="store_true", help="print the tool table instead of serving")
