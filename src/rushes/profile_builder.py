@@ -273,9 +273,8 @@ def _reviewed(keys: object) -> dict[str, Any]:
     return dict(keys)
 
 
-def build_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> str:
-    """Build a validated TOML layer, containing only settings that differ from its selected base. ``keys`` are
-    reviewed keys (``_reviewed``) written after the answers' own, so a key both set wins."""
+def draft_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> tuple[profiles.Profile, dict, dict]:
+    """The validated profile, normalized answers and differences from the base, without saving."""
     extra = _reviewed(keys)
     answer = _normalise(given)
     try:
@@ -299,6 +298,14 @@ def build_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> 
     if errors:
         raise ProfileBuilderError("The answers do not make a valid profile: " + "; ".join(errors))
 
+    return candidate, answer, changed
+
+
+def build_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> str:
+    """Build a validated TOML layer, containing only settings that differ from its selected base. ``keys`` are
+    reviewed keys (``_reviewed``) written after the answers' own, so a key both set wins."""
+    candidate, answer, changed = draft_profile(given, keys)
+    description = candidate.get("description")
     lines = ["# Built by `rushes profile new --ask`. Only settings that differ from the selected base are written."]
     lines.extend(f"# Answer: {q.label} = {_shown(answer[q.id])}" for q in _QUESTIONS)
     builtin_base = f"builtin:{answer['base_profile']}"

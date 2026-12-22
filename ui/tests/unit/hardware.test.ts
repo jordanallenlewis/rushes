@@ -29,6 +29,11 @@ const paired = (more: Partial<PairedWorker> = {}): PairedWorker => ({
 });
 
 describe('paired workers as rows', () => {
+  it('shows the sample for the paired backend', () => {
+    const id = 'paired-abc123-cuda';
+    const rows = deviceRows(hw(), live([dev(id, { util: 47 })]), on, null, [paired()]);
+    expect(row(rows, id).util?.text).toBe('47 %');
+  });
   it('puts each device of each paired worker after the worker of the hardware choice, with its own switch', () => {
     const two = [paired(), paired({ id: 'def456', name: '', address: 'https://gpu-box-2.local:8792', devices: [{ backend: 'cuda', memory_gb: 8, on: false }, { backend: 'rocm', memory_gb: null, on: true }] })];
     const rows = deviceRows(hw(), null, on, null, two);

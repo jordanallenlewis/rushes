@@ -20,7 +20,7 @@
   let failed = $state(false); let said = $state(''); let busy = $state(false);
   let selected = $state<string | null>(null); let adding = $state(false); let offlineSince = $state<number | null>(null);
   let testing = $state(false); let tested = $state<WorkerTest | null>(null);
-  let saving = false; let again = false; let sampling = false; let misses = 0; let started = false;
+  let saving = false; let again = false; let sampling = false; let misses = $state(0); let started = false;
   let list = $state<HTMLUListElement>();
   let more = $state(false); // "More options" stays open once it was opened, whatever the switch in it says
   let paired = $state<PairedWorker[]>([]); let sharing = $state<Sharing | null>(null); let sharingBusy = $state(false);
@@ -210,6 +210,10 @@
         {#if current.util}<dt>Load</dt><dd class="num mono">{current.util.text}</dd>{/if}
         {#if current.temp}<dt>Temperature</dt><dd class="num mono">{current.temp}</dd>{/if}
       </dl>
+      {#if live}
+        {@const missing = [!current.memory && 'memory use', !current.util && 'load', !current.temp && 'temperature'].filter(Boolean)}
+        {#if missing.length}<p class="note">Not reported by this device: {missing.join(', ')}.</p>{/if}
+      {/if}
       {#if current.about}<p class="note" data-testid="device-about">{current.about}</p>{/if}
       {#if current.warning}<p class="note warn"><Icon name="warn" size={12} />{current.warning}. Rushes never closes another program.</p>{/if}
 
@@ -276,7 +280,7 @@
                 <li><span class="what">{j.what}</span><span class="dim where">{j.project} · {clock(j.ended)}</span><span class="num mono">{jobTime(j.seconds)}</span></li>
               {/each}
             </ol>
-          {:else}<p class="note">No job has run on it yet.</p>{/if}
+          {:else}<p class="note">No recent jobs recorded for this device.</p>{/if}
         </section>
       {/if}
     {:else}
@@ -303,7 +307,7 @@
           <li class="drow" data-device={r.id} data-tone={r.state.tone} class:on={selected === r.id}>
             <button class="pick" aria-current={selected === r.id ? 'true' : undefined} onclick={() => select(r.id)} onkeydown={(e) => rowKeys(e, i)}>
               <span class="name">{r.name}</span>
-              <span class="kind">{r.kind}{#if !live && r.size}{' · '}{r.size}{/if}</span>
+              <span class="kind">{r.kind}{#if !r.memory && r.size}{' · '}{r.size}{/if}</span>
             </button>
             {@render meter(r.memory, `Memory of ${r.name}`, '')}
             {@render meter(r.util, `Load of ${r.name}`, '')}
@@ -340,6 +344,7 @@
           {/if}
         </section>
       {/if}
+      {#if misses >= 3}<p class="foot">Live readings are unavailable. Retrying…</p>{/if}
       {#if !app.caps.hardware_live && app.capsLoaded}<p class="foot">This version of Rushes does not report live memory and load. The states are checked every few seconds.</p>{/if}
     {:else if failed}
       <EmptyState icon="warn" title="Could not look at the hardware"><button class="btn" onclick={() => load()}>Try again</button></EmptyState>

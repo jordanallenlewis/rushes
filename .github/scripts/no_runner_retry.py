@@ -44,6 +44,13 @@ def gh(*args: str) -> str:
     return subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True).stdout
 
 
+def restarted(repo: str, run_id: str, attempt: int) -> bool:
+    now = json.loads(gh(f"repos/{repo}/actions/runs/{run_id}"))["run_attempt"]
+    if now > attempt:
+        print(f"already re-run: attempt {now}", flush=True)
+    return now > attempt
+
+
 def main(argv: list[str]) -> int:
     run_id, attempt = argv[0], int(argv[1])
     repo = os.environ["GITHUB_REPOSITORY"]
@@ -58,7 +65,15 @@ def main(argv: list[str]) -> int:
     if ok:
         if attempt > 1:
             time.sleep(WAIT_S)
-        gh("-X", "POST", f"repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs")
+        # Someone may have re-run it since, before or during the wait: GitHub then refuses a second re-run.
+        if restarted(repo, run_id, attempt):
+            return 0
+        try:
+            gh("-X", "POST", f"repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs")
+        except subprocess.CalledProcessError as e:
+            if not restarted(repo, run_id, attempt):
+                print(e.stderr or "", file=sys.stderr)
+                raise
     return 0
 
 

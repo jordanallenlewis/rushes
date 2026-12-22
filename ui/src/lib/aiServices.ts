@@ -12,6 +12,9 @@ export interface Step {
   copy?: string;
   /** The id POST /api/ai/choose takes: `choose` sends it at once, `model` asks for a model name first. */
   choose?: string;
+  installer?: string;
+  signin?: string;
+  device?: boolean;
 }
 export interface ServiceRow {
   /** "none", "local", "provider:<id>" or "agent:<id>". */
@@ -97,14 +100,32 @@ function providerRow(d: AiServices, p: AiProvider): ServiceRow {
   };
 }
 
+const installers = new Map([
+  ['claude-code', 'https://code.claude.com/docs/en/setup'],
+  ['codex', 'https://developers.openai.com/codex/cli/'],
+]);
+
 function agentRow(d: AiServices, a: AiAgent): ServiceRow {
   const base = { id: `agent:${a.id}`, name: a.id, sends: a.sends };
   const named = a.version ? `Version ${a.version}` : 'Found on this computer';
   if (!a.installed) {
-    return { ...base, tone: 'off', state: 'Not installed', detail: `No ${a.command} on PATH`, step: { kind: 'install', label: 'Install', text: `Install ${a.command} from its maker, then check again.` } };
+    return { ...base, tone: 'off', state: 'Not installed', detail: `No ${a.command} on PATH`, step: { kind: 'install', label: 'Install', installer: installers.get(a.id), text: `Install ${a.command} from its maker, then check again.` } };
   }
   if (a.problem) {
     return { ...base, tone: 'warn', state: 'Not working', detail: `${a.command}: ${a.problem.replaceAll('`', '')}`, step: { kind: 'install', label: 'Reinstall', text: `Run ${a.command} --version in a terminal; reinstall or update it if that fails.` } };
+  }
+  if (a.signin !== undefined && a.login !== 'signed-in') {
+    const state = a.login === 'signed-out' ? 'Signed out' : 'Sign-in unknown';
+    const fallback = a.id === 'claude-code' ? 'Start claude and enter /login' : 'Start codex and follow its sign-in instructions';
+    const text = `${fallback} in a terminal on the computer running Rushes, then check again.`;
+    const device = a.device && a.terminal;
+    const hint = !a.device ? '' : device ? ' Device sign-in shows instructions in the Rushes terminal.'
+      : ' For device sign-in, run codex login --device-auth in a terminal on that computer.';
+    return {
+      ...base, tone: 'warn', state,
+      detail: a.signin ? `${named}. Sign-in opens on the computer running Rushes.${hint}` : named,
+      step: {kind: 'signin', label: 'Sign in', text, signin: a.signin ? `cli:${a.id}` : undefined, device},
+    };
   }
   if (a.login === 'signed-out') {
     return {

@@ -169,3 +169,44 @@ it('shows job disclosures and saves the separate frame choice and pin', async ()
   cleanup();
   vi.restoreAllMocks();
 });
+
+describe('Program sign-in', () => {
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  it.each([false, true])('refreshes after the program exits (device %s)', async (device) => {
+    const a = agent({id: 'codex', command: 'codex', adapter: true, login: 'signed-out', signin: true, device: true, terminal: true});
+    vi.spyOn(app.client, 'aiServices').mockResolvedValueOnce(services({agents:[a]}))
+      .mockResolvedValue(services({agents:[{...a, login:'signed-in'}]}));
+    const start = vi.spyOn(app.client, 'aiSignin').mockResolvedValue({ok:true});
+    render(AiChoice);
+    expect(await screen.findByText(/opens on the computer running Rushes/)).toBeVisible();
+    await fireEvent.click(screen.getByRole('button', {name: device ? 'Device sign-in: codex' : 'Sign in: codex'}));
+    expect(start).toHaveBeenCalledWith('cli:codex', device);
+    expect(await screen.findByText('Signed in')).toBeVisible();
+    expect(screen.queryByRole('button', {name:'Sign in: codex'})).toBeNull();
+  });
+
+  it('offers the device command without a host terminal and keeps a fallback after cancellation', async () => {
+    vi.spyOn(app.client, 'aiServices').mockResolvedValue(services({agents:[
+      agent({id:'codex', command:'codex', login:'signed-out', signin:true, device:true, terminal:false}),
+    ]}));
+    vi.spyOn(app.client, 'aiSignin').mockResolvedValue({ok:false});
+    render(AiChoice);
+    expect(await screen.findByText(/codex login --device-auth/)).toBeVisible();
+    expect(screen.queryByRole('button', {name:'Device sign-in: codex'})).toBeNull();
+    await fireEvent.click(screen.getByRole('button', {name:'Sign in: codex'}));
+    expect(await screen.findByText(/Start codex/)).toBeVisible();
+  });
+
+  it('links missing programs to their installers and keeps older Claude interactive', async () => {
+    vi.spyOn(app.client, 'aiServices').mockResolvedValue(services({agents:[
+      agent({id:'claude-code', command:'claude', adapter:true, signin:false}),
+      agent({id:'codex', installed:false}),
+    ]}));
+    render(AiChoice);
+    await fireEvent.click(await screen.findByText('Not installed', {selector:'summary'}));
+    expect(screen.getByRole('link', {name:'Install: codex'})).toHaveAttribute('href','https://developers.openai.com/codex/cli/');
+    await fireEvent.click(screen.getByRole('button', {name:'Sign in: claude-code'}));
+    expect(screen.getByText(/\/login/)).toBeVisible();
+  });
+});

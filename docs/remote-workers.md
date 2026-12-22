@@ -236,6 +236,10 @@ is in the key already). Changing it never re-runs a finished stage. A busy worke
 `RUSHES_WORKER_CHILD_IDLE_S` sets how long an idle isolated GPU child remains warm (default 180 seconds). `0` ends it
 after every job and disables reuse.
 
+The Hardware screen requests `GET /v1/health?live=1` for a fresh sample. The optional `meters` object maps
+each backend to `used_mib`, `total_mib`, `util` (percent) and `temp_c`. Missing readings stay blank. Ordinary
+health requests skip sampling, and live samples never enter the worker health cache.
+
 `GET /v1/health` includes `machine`, the GPU's name when `nvidia-smi` can read it; `rushes bench` uses it to label
 `remote:<backend>` rows (never a host name or address). It also includes `device_memory_gb`, the total memory of the
 GPU per backend it offers (`null` when unknown), which the client uses to resolve `"auto"` parameters (below).
