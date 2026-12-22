@@ -3,7 +3,7 @@
 import re
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from rushes.stages.captions import (
@@ -106,6 +106,7 @@ PUNCT = st.sampled_from(["", "", "", "", ",", ",", ";", ":", ".", "?"])
 
 @settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(st.lists(st.tuples(WORDS, PUNCT), min_size=1, max_size=45), st.sampled_from([1, 2]))
+@example([("the", "")] * 7 + [("mountain", "")], 1)
 def test_property_no_dangling_end_full_cover_two_lines(items, lines):
     toks = [w + p for w, p in items]
     toks[-1] = toks[-1].rstrip(",;:") + "."
@@ -114,7 +115,8 @@ def test_property_no_dangling_end_full_cover_two_lines(items, lines):
     assert [w for c in chunks for w in c] == ws
     for c in chunks[:-1]:
         last = c[-1][2]
-        if len(c) > 1 and bare(last) in DANGLING:
+        # a cue of nothing but such words ("the the the ...") has no better place to break
+        if len(c) > 1 and bare(last) in DANGLING and any(bare(w[2]) not in DANGLING for w in c):
             assert re.search(r"[.?!,;:]$", last), texts([c])  # a punctuated break may end on any word
     for c in chunks:
         rows = split_lines(c, 32, lines)
