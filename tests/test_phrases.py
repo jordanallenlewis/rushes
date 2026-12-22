@@ -2,16 +2,19 @@
 
 import re
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from rushes.phrases import (
     NEUTRAL_TITLE,
+    half_phrase,
     human_title,
     is_function,
     pick_phrase,
     proposal_problems,
     rules_title,
+    shorten,
     tokens,
 )
 
@@ -143,3 +146,32 @@ def test_norm_words_keep_accented_letters():
 
     assert norm_words("Über café, señor!") == ["über", "café", "señor"]
     assert norm_words("Don't stop") == ["don't", "stop"]
+
+
+def test_a_long_line_gives_a_whole_phrase_or_nothing():
+    def cut(text, n, keep=()):
+        words = text.split()
+        found = shorten(words, n, set(keep))
+        return " ".join(words[found[0] : found[1]]) if found else None
+
+    assert cut("the workshop where we built our small boat in 2014", 3) == "our small boat"
+    assert cut("Used to have the oldest bridge in the valley", 4) == "the oldest bridge"
+    assert cut("How to weld the hull, slowly", 3) == "the hull,"
+    assert cut("A short line", 3) == "A short line"
+    assert cut("pumps leak quickly nearly everywhere", 3) is None
+
+
+@pytest.mark.parametrize("text", ["We built our", "Late 2014 sailing", "Used to have boats", "in 2014", "is gone"])
+def test_half_phrases_are_named(text):
+    assert half_phrase(text.split())
+
+
+@pytest.mark.parametrize("text", ["Our small boat", "Late trains", "2 degrees", "Why it matters", "Sailing after ten years"])
+def test_whole_phrases_pass(text):
+    assert half_phrase(text.split()) is None
+
+
+def test_a_topic_never_starts_with_used_to_or_stops_on_an_adverb():
+    p = pick_phrase(["It used to be easily visible.", "Easily visible bridges are rare."])
+    assert p is None or (p.words[0].lower() != "used" and p.words[-1].lower() != "easily")
+    assert proposal_problems("used to be easily seen", "topic")

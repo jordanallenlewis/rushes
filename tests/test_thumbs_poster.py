@@ -56,6 +56,28 @@ def test_a_long_headline_keeps_its_accent_words():
     assert trim_words(["A", "B"], set(), 3) == (["A", "B"], set())
 
 
+def test_a_long_headline_is_never_cut_mid_phrase():
+    title = "the workshop where we built our small boat in 2014".upper().split()
+    assert trim_words(title, set(), 3) == (["OUR", "SMALL", "BOAT"], set())  # not THE WORKSHOP WHERE, not WE BUILT OUR
+    assert trim_words("OUR PUMP KEEPS LOSING ITS PRESSURE".split(), {5}, 3) == (["ITS", "PRESSURE"], {1})
+    assert trim_words("PUMPS LEAK QUICKLY NEARLY EVERYWHERE".split(), set(), 3) == ([], set())  # no phrase in it: no words
+    r = render_poster(_frame(), (1280, 720), "PUMPS LEAK QUICKLY NEARLY EVERYWHERE".split(), set(), ocr=False)
+    assert r.brief["text"]["words"] == [] and all(r.gates.values())
+
+
+@pytest.mark.parametrize(("x", "side"), [(200.0, "right"), (1100.0, "left")])
+def test_a_face_that_fills_the_height_gets_its_words_beside_it(x, side):
+    face = [[x, 60.0, 620.0, 940.0]]  # a selfie: over and under the face there is no room
+    r = render_poster(_frame(), (1280, 720), ["A", "TINY", "GARDEN"], set(), faces=face, ocr=False)
+    assert r.metrics["position"] == side and all(r.gates.values()), r.metrics
+    x0, _y0, w, _h = r.metrics["crop"]
+    face_x = ((x - x0) * 1280 / w, (x + 620 - x0) * 1280 / w)
+    plain = np.asarray(render_poster(_frame(), (1280, 720), [], set(), faces=face, position="side", ocr=False).image, int)
+    changed = np.abs(np.asarray(r.image, int) - plain).max(2) > 90  # the letters
+    over_face = changed[:, int(face_x[0]) : int(face_x[1])]
+    assert changed.sum() > 5000 and over_face.sum() == 0
+
+
 def test_the_words_keep_clear_of_a_face():
     face = [[800.0, 700.0, 300.0, 300.0]]  # low in the frame: the words go to the top
     r = render_poster(_frame(), (1280, 720), ["HELLO", "ORBIT"], set(), faces=face, ocr=False)
@@ -98,7 +120,8 @@ def test_poster_stage_writes_poster_cards(ctx_factory, tmp_path):
     ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **flat)
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
-    assert len(cards) == 3
+    assert len(cards) == 2  # the test take has two distinct pictures: none is repeated for the third
+    assert all(any("only 2 distinct usable frames for 3" in n for n in card["notices"]) for card in cards)
     for card in cards:
         assert card["layout"] == "poster" and card["text"] == "METAL FIRE"
         assert {"clear_of_faces", "text_contrast", "legible_at_168"} <= card["gates"].keys()

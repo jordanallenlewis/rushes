@@ -79,9 +79,9 @@ _QUESTIONS = (
         "caption_highlight",
         "Caption highlight",
         "choice",
-        ("auto", "spoken", "keywords", "both"),
+        ("auto", "spoken", "keywords", "both", "none"),
         "auto",
-        "The spoken word, the keywords, or both; auto follows the caption style.",
+        "The spoken word, the keywords, both or none; auto follows the caption style.",
     ),
     Question(
         "camoverlay_style",

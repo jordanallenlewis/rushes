@@ -181,7 +181,8 @@ def test_an_end_card_keeps_playing_over_the_held_last_picture(tmp_path):
     src = WindowSources(30.0, "30", 320, 180, "yuv420p", [(0, Source(str(base), 0, 60))], {"end": ov})
     enc = mezzanine_encoder("ffv1", "yuv420p")
     wl = Window(50 / 30, 2.0, 50, 60, ("end",))
-    parts = _tail_pad(wl, 30, src, [ov], enc, tmp_path / "one.mkv", tmp_path / "hold.mkv")
+    parts, seen = _tail_pad(wl, 30, src, [ov], enc, tmp_path / "one.mkv", tmp_path / "hold.mkv")
+    assert seen == {"end"}
     assert [n for _p, n in parts] == [20, 10]  # the card's 20 frames over the hold, then the held picture alone
     assert all(count_frames(p) == n for p, n in parts)
 
@@ -194,5 +195,5 @@ def test_an_end_card_keeps_playing_over_the_held_last_picture(tmp_path):
     assert mean(parts[0][0]).min() > 230  # the card, on every frame of its part of the hold
     assert mean(parts[1][0]).max() < 150  # the held last picture, without the card baked in
     # no overlay runs past the edit: one held frame, as before
-    plain = _tail_pad(wl, 30, src, [{**ov, "out1": 2.0}], enc, tmp_path / "one2.mkv", tmp_path / "hold2.mkv")
-    assert [(p.name, n) for p, n in plain] == [("hold2.mkv", 30)]
+    plain, seen = _tail_pad(wl, 30, src, [{**ov, "out1": 2.0}], enc, tmp_path / "one2.mkv", tmp_path / "hold2.mkv")
+    assert [(p.name, n) for p, n in plain] == [("hold2.mkv", 30)] and not seen

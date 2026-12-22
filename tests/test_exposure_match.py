@@ -446,3 +446,39 @@ def test_subject_step_requires_camera_on_both_sides(ctx_factory, view):
         assert "subject_step" not in run.gates
     else:
         assert run.gates["subject_step"] is False
+
+
+def test_a_match_stops_where_highlights_would_clip():
+    """The light drops for a while; the sky in the picture has no room for the lift that would even the subject out."""
+
+    def stops(sky):
+        rgb = clip([150] * 80 + [90] * 40 + [150] * 40)
+        rgb[:, :12, 16:48] = sky
+        faces = [dict(t=i / 5, box=[0.35, 0.5, 0.3, 0.45]) for i in range(80)]
+        _, _, rec, rows = plan(rgb, faces=faces)
+        assert rec["matched"]
+        return max(max(s["start"][0], s["end"][0]) for s in rec["stretches"])
+
+    free, held = stops((90, 90, 90)), stops((140, 190, 238))
+    assert free > 0.5
+    assert held <= 0.2
+
+
+def test_a_handheld_walk_keeps_its_light():
+    """The same view for eight seconds while the camera sways with the walk and passes from sun into shade."""
+    rng = np.random.default_rng(3)
+    wall = np.kron(rng.integers(60, 200, (24, 40)), np.ones((4, 4)))  # texture larger than one sample of the view
+    level = np.r_[np.ones(20), np.full(20, 0.6)]
+
+    def film(sway):
+        out = np.empty((40, 72, 128, 3), np.uint8)
+        for i in range(40):
+            dx, dy = rng.integers(0, 3, 2) if sway else (2, 2)
+            out[i] = (wall[dy : dy + 72, dx : dx + 128] * level[i])[..., None]
+        return out
+
+    for sway in (False, True):
+        rows = samples(film(sway), [], 5, 0)
+        rec = plan_match(rows, "auto", 1, 0.9, 0, FPS)
+        assert rec["matched"] is not sway
+        assert any(row[-1] for row in rows) is not sway

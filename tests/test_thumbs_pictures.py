@@ -100,7 +100,7 @@ def test_poster_uses_distinct_shots_and_retries_failed_lead(ctx_factory, tmp_pat
 
 
 @ffmpeg_only
-def test_static_band_keeps_repeat_notice(ctx_factory, tmp_path):
+def test_a_still_take_gives_one_card_and_says_so(ctx_factory, tmp_path):
     ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **{"thumbnails.style": "band"})
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "smptebars=size=320x180:rate=10:duration=12", ctx.take / "take.mp4"],
@@ -108,8 +108,9 @@ def test_static_band_keeps_repeat_notice(ctx_factory, tmp_path):
     )
     thumbnails(ctx)
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
-    assert len(cards) == 3 and len({c["source_t"] for c in cards}) == 1
-    assert any("only 1 distinct real frame" in s for s in cards[0]["notices"])
+    assert len(cards) == 1
+    assert [p.name for p in ctx.o("thumbnails.json").parent.glob("thumbnail_*.jpg")] == ["thumbnail_1.jpg"]
+    assert any("only 1 distinct usable frame for 3" in s for s in cards[0]["notices"])
 
 
 def test_only_weak_stationary_detections_or_faces_outside_the_edit_are_ignored():

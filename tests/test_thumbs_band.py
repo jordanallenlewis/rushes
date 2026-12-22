@@ -154,7 +154,8 @@ def test_band_stage_writes_band_cards_with_gates(ctx_factory, tmp_path):
     ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **{"thumbnails.style": "band"})
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
-    assert len(cards) == 3
+    assert len(cards) == 2  # the test take has two distinct pictures: none is repeated for the third
+    assert all(any("only 2 distinct usable frames for 3" in n for n in card["notices"]) for card in cards)
     for card in cards:
         assert card["layout"] == "band" and card["cutout"] is None
         assert {"one_line", "band_clear_of_faces", "text_contrast_7", "legible_at_168"} <= card["gates"].keys()
@@ -184,7 +185,7 @@ def test_fallback_headlines_use_stat_cards_then_title_card_then_title():
     assert heads[0][1] == {0}  # "+2°F", not "+2°F SINCE"
     assert heads[1][1] == {3, 4}
     assert heads[2][1] == {1, 2}
-    assert fallback_headlines([], "") == [(["VIDEO"], set())]
+    assert fallback_headlines([], "") == [([], set())]  # nothing to say: the picture stands alone
 
 
 def test_band_and_score_tables_are_read_as_a_profile_file_loads_them():
@@ -210,6 +211,17 @@ def test_a_series_text_from_a_profile_file_reaches_the_band(ctx_factory, tmp_pat
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
     assert {card["text"] for card in cards} == {"THIS WEEK IN CODE"}
+
+
+def test_a_long_title_gives_a_whole_phrase_or_no_words():
+    title = "Used to have the oldest bridge in the valley, now it is gone"
+    assert fallback_headlines([], title)[0][0] == ["THE", "OLDEST", "BRIDGE", "IN", "THE", "VALLEY"]
+    assert fallback_headlines([], title, 3)[0][0] == ["THE", "OLDEST", "BRIDGE"]
+    assert headline_words([], fallback="Pumps leak quickly nearly everywhere", max_words=3) == ([], set())
+    # the user's own series text is kept whole when no part of it stands alone
+    assert headline_words([], "PUMPS LEAK *QUICKLY* NEARLY EVERYWHERE", max_words=3)[0][-1] == "EVERYWHERE"
+    r = render_band(_frame(), (1280, 720), [], set(), ocr=False)
+    assert r.brief["text"]["words"] == [] and all(r.gates.values())
 
 
 def test_fallback_headlines_skip_filler_repeats_and_split_contractions():

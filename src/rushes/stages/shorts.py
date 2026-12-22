@@ -57,7 +57,15 @@ from ..shorts_layout import caption_band, layout_gates, place_overlays, safe_box
 from ..shorts_reframe import crop_path, crop_y, sendcmd_lines
 from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
 from ..util import log, norm_words
-from .captions import build_emphasis_subs, build_subs, caption_cfg, chunk_words, faces_in_output, reading_rules
+from .captions import (
+    HIGHLIGHTS,
+    build_emphasis_subs,
+    build_subs,
+    caption_cfg,
+    chunk_words,
+    faces_in_output,
+    reading_rules,
+)
 from .cut import out_time
 from .picture import fit_chain
 from .render import caption_fontsdir
@@ -89,10 +97,10 @@ def short_base(ctx: Ctx, ing: dict, analysis: dict | None) -> str:
 
 
 def short_highlight(ctx: Ctx) -> str:
-    """A Short always follows the speech word by word: ``captions.highlight = both`` keeps its keyword marks there too
-    and an explicit ``spoken`` stays explicit; anything else is ``auto`` (the highlight style)."""
+    """What a Short's running captions emphasise: ``captions.highlight`` when the profile sets it; ``auto`` follows the
+    speech word by word there (the vertical highlight style)."""
     h = str(ctx.p("captions.highlight", "auto") or "auto")
-    return h if h in ("spoken", "both") else "auto"
+    return h if h in HIGHLIGHTS else "auto"
 
 
 def find_windows(spans: list[dict], min_s: float, max_s: float, count: int, cfg: dict | None = None) -> list[dict]:
