@@ -30,6 +30,11 @@ of the main and camera picks, so the A-roll is `main`. `ingest.main = "cam*"` na
 goes into `ingest.json` with its duration, rate, frames, size and `has_audio`. A B-roll without audio is fine; one
 with audio is muted (`muted = true`).
 
+A spoken idea with no footage can have a generated picture instead: an insert with a `generate` prompt and no matching
+file gets a clip from a `video-clip` provider, or with `generate_as = "still"` an image from an image provider that
+draws the prompt, held `generate_s` seconds ([generate](../generate.md#b-roll-stills-for-spoken-ideas)). Either is
+footage shown `screen+cam` and labelled `generated`; with no provider that can make it the insert is left out.
+
 ## Placement (`rushes.broll.plan`, deterministic)
 
 1. **Match.** A phrase matches a run of kept words, ignoring case. Every word of the phrase but the last must equal

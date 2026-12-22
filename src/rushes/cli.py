@@ -272,6 +272,41 @@ def cmd_draft(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_voiceover(args: argparse.Namespace) -> int:
+    from .voiceover import build  # noqa: PLC0415
+
+    recording, script = Path(args.recording).resolve(), Path(args.script).resolve()
+    for f, what in ((recording, "recording"), (script, "script")):
+        if not f.is_file():
+            raise RushesError("usage", f"{what} not found: {f}", fix=f"pass the {what} file")
+    out = Path(args.out).resolve()
+    if out == recording.parent:
+        raise RushesError(
+            "usage", "--out must be a new folder, not the recording's", fix="pass an empty folder for the narrated take"
+        )
+    prof = _load(args)
+    try:
+        doc = build(recording, script.read_text(), out, ctx=prof, voice_description=args.voice or "", gap_s=args.gap)
+    except ValueError as e:
+        raise RushesError("bad_input", str(e), fix="fix the script: one '<m:ss> text' line per section, cues in order") from None
+    except RuntimeError as e:
+        raise RushesError(
+            "engine_unavailable",
+            str(e),
+            fix='configure a voice provider: [generate] enabled = true and a [generate.providers."cli:<name>"] '
+            'table with capability = "voice" (docs/generate.md), listed in generate.preference',
+        ) from None
+    holds = sum(h["hold_s"] for h in doc["holds"])
+    data = {"take": str(out), "duration_s": doc["duration_s"], "lines": len(doc["lines"]), "holds": doc["holds"]}
+    _out(
+        args,
+        data,
+        f"VOICEOVER: {out} ({len(doc['lines'])} lines, {doc['duration_s']:.1f} s, {len(doc['holds'])} picture holds "
+        f"{holds:.1f} s); edit it with: rushes run {out}",
+    )
+    return 0
+
+
 def cmd_style(args: argparse.Namespace) -> int:
     from .style import import_kit  # noqa: PLC0415
     from .util import log  # noqa: PLC0415
@@ -2090,6 +2125,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--height", type=int, choices=[480, 720], default=480, help="proxy height (default 480)")
     p.add_argument("--force", action="store_true", help="ignore the cache")
     p.set_defaults(fn=cmd_draft)
+
+    p = sub.add_parser(
+        "voiceover", help="speak a written script, place it at its cue times over a recording and write a narrated take"
+    )
+    p.add_argument("recording", help="the screen recording")
+    p.add_argument("--script", required=True, help="one '<m:ss> text' line per section (docs/how-to/voiceover.md)")
+    p.add_argument("--out", required=True, help="the narrated take folder to write")
+    p.add_argument("--voice", help="a description of the synthetic voice (no voice sample is ever used)")
+    p.add_argument("--gap", type=float, default=0.3, help="seconds between lines and before the next section (default 0.3)")
+    common(p)
+    p.set_defaults(fn=cmd_voiceover)
 
     p = sub.add_parser("eval", help="run a corpus of takes and report each clip's quality criteria (today: the QA gates)")
     p.add_argument("corpus", help="a rushes.corpus/1 TOML file (examples/corpus/public.toml)")
