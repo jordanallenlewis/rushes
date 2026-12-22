@@ -157,7 +157,7 @@ Five profile keys control the worker per profile; the URL and the token stay in 
 | `hardware.remote_families` | `[]` | Families the worker may run, e.g. `["matte"]`. Empty = every family with a GPU backend. With `RUSHES_REMOTE_FAMILIES` also set, a family must be in both. |
 | `hardware.remote_busy` | `"wait"` | What a run does when the worker is busy: `wait`, `fallback` or `fail` (see below). |
 | `hardware.remote_wait_max` | `1800` | Seconds a run may wait in total for a busy worker before it falls back. |
-| `hardware.remote_cold_start_s` | `90` | Seconds run preflight retries unavailable health checks before it plans local lanes; `0` makes one attempt. |
+| `hardware.remote_cold_start_s` | `90` | Seconds run preflight retries unavailable health checks before it plans local lanes; `0` makes one attempt. A paired computer gets at most 5 seconds: it is on or off. |
 
 ### When the worker is busy
 
