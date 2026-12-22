@@ -701,6 +701,10 @@ def _profile_learn(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
         raise RushesError("usage", f"take folder not found: {', '.join(missing)}", fix="pass take folders to --takes")
     d = style_learn.propose(prof, takes, min_takes=args.min_takes, min_share=args.min_share)
     d["profile"] = prof.name
+    try:  # own: --write can take the rows (the user's own profile, never a built-in)
+        d["own"] = bool(profile_proposal.target(prof))
+    except RushesError:
+        d["own"] = False
     if args.reject:
         drop = profile_proposal.select(d["rows"], args.reject)
         style_learn.remember_rejected(prof.name, drop)

@@ -62,6 +62,10 @@ only on at least 3 takes and 60 % of the takes read (`--min-takes`, `--min-share
 current folder and the folders in it. `--write --accept captions.position` writes the rows you take;
 `--reject moves.max_per_min` drops a row and does not offer it again until the evidence changes.
 
+In the studio, the same rows come to you: after you apply feedback in Review, a quiet "Make this part of your style?"
+offer lists them with the takes behind each, with Accept and "Not this" per row (a built-in profile offers only "Not
+this": duplicate it to keep the change). The Style tab in Profiles shows them too.
+
 ## 3. Write the targets
 
 Add a `[style.targets]` table. Each metric gets a `value`, and optionally a `tolerance` (how far off still counts as

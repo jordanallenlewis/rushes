@@ -126,3 +126,15 @@ def test_cli_learn_writes_only_accepted_rows(tmp_path, capsys):
     assert doc["captions"] == {"position": 0.82} and "sound" not in doc
     assert doc["provenance"]["captions.position"].startswith("learned from corrections")
     assert (d / "mine.toml").read_text().startswith("# mine\n")
+
+
+def test_cli_learn_says_whether_the_profile_can_take_the_rows(tmp_path, capsys):
+    """The studio's offer after feedback apply shows Accept only for a profile a row can be written into."""
+    from rushes.cli import main
+
+    d, _prof = _profile(tmp_path)
+    takes = [str(t) for t in _takes(tmp_path)]
+    assert main(["profile", "learn", "mine", "--profile-path", str(d), "--takes", *takes, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["data"]["own"] is True
+    assert main(["profile", "learn", "talking-head", "--takes", *takes, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["data"]["own"] is False
