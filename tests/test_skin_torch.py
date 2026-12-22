@@ -535,3 +535,34 @@ def test_rocm_filters_by_band_products_match_the_convolution(monkeypatch, mode):
         assert g.shape == w.shape
         torch.testing.assert_close(g, w, rtol=0, atol=2e-6)
     torch.testing.assert_close(gt._sep(tiny, k5, k5, mode), want_tiny, rtol=0, atol=2e-6)
+
+
+def test_a_finished_piece_leaves_its_cuda_stream_to_the_next_one(monkeypatch):
+    """PyTorch keeps freed memory per stream: a new stream per piece took 500 MB more of the GPU with every piece."""
+    import contextlib
+    from types import SimpleNamespace
+
+    from rushes.stages import skin
+
+    made = []
+
+    def new(device):
+        made.append(SimpleNamespace(device=device, wait_stream=lambda other: None))
+        return made[-1]
+
+    monkeypatch.setattr(skin, "_IDLE_STREAMS", {})
+    monkeypatch.setattr(torch.cuda, "Stream", new)
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda device: None)
+    monkeypatch.setattr(torch.cuda, "stream", lambda s: contextlib.nullcontext())
+    cuda = torch.device("cuda:0")
+    for _ in range(5):
+        with skin.stream_scope(skin.torch_stream(cuda)):
+            pass
+    with pytest.raises(RuntimeError), skin.stream_scope(skin.torch_stream(cuda)):
+        raise RuntimeError("a piece that failed gives its stream back too")
+    assert len(made) == 1
+    first, second = skin.torch_stream(cuda), skin.torch_stream(cuda)  # two pieces at once never share one
+    assert first is not second and len(made) == 2
+    assert skin.torch_stream(torch.device("cpu")) is None
+    with skin.stream_scope(None):
+        pass

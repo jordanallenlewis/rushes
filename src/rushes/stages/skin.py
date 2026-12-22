@@ -31,6 +31,7 @@ Invariants:
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import importlib.util
 import json
@@ -39,6 +40,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -227,7 +229,6 @@ class _Shared:
     """One segmenter for pieces retouched at once: calls take turns (it runs on every ``SEG_EVERY``-th frame only)."""
 
     def __init__(self, seg):  # noqa: ANN001
-        import threading  # noqa: PLC0415
 
         self.inner = seg
         self.lock = threading.Lock()
@@ -1364,7 +1365,6 @@ class _Pipe:
     """The threads of one piece's pipeline (`ahead`) and the event that stops them all (`close`)."""
 
     def __init__(self) -> None:
-        import threading  # noqa: PLC0415
 
         self.stop = threading.Event()
         self.threads: list = []
@@ -1376,7 +1376,6 @@ class _Pipe:
         decode's ffmpeg is stopped there)."""
         import contextvars  # noqa: PLC0415
         import queue  # noqa: PLC0415
-        import threading  # noqa: PLC0415
 
         q: queue.Queue = queue.Queue(depth)
         closed = threading.Event()
@@ -1442,7 +1441,6 @@ class _Writer:
     def __init__(self, write, stdin, stop, depth: int = 4):  # noqa: ANN001
         import contextvars  # noqa: PLC0415
         import queue  # noqa: PLC0415
-        import threading  # noqa: PLC0415
 
         self.q: queue.Queue = queue.Queue(depth)
         self.error: BaseException | None = None
@@ -1513,25 +1511,43 @@ def _composed(shown) -> np.ndarray:  # noqa: ANN001 - a frame, or (frame, retouc
     return composed
 
 
+_IDLE_STREAMS: dict[str, list] = {}  # device -> CUDA streams no piece uses now
+_STREAMS_LOCK = threading.Lock()
+
+
 def torch_stream(device):  # noqa: ANN001, ANN201
-    """A new CUDA stream on ``device``, or None (other devices use their default queue)."""
+    """A CUDA stream on ``device`` that no other piece is using, or None (other devices use their default queue).
+
+    PyTorch keeps freed memory per stream, so a new stream for every piece would leave each piece's buffers (about
+    500 MB) out of reach of the next one until the GPU is full. `stream_scope` gives the stream back for the next piece."""
     import torch  # noqa: PLC0415
 
-    return torch.cuda.Stream(device) if device.type == "cuda" else None
+    if device.type != "cuda":
+        return None
+    with _STREAMS_LOCK:
+        idle = _IDLE_STREAMS.get(str(device))
+        if idle:
+            return idle.pop()
+    return torch.cuda.Stream(device)
 
 
+@contextlib.contextmanager
 def stream_scope(stream):  # noqa: ANN001, ANN201
     """Issue the work inside to ``stream`` (None: the current queue). It first waits for the work already queued on
     the current stream (the piece's engines, made before: their tensors must be complete before the piece reads
-    them, and PyTorch's streams do not order each other)."""
-    import contextlib  # noqa: PLC0415
-
+    them, and PyTorch's streams do not order each other). Afterwards the stream is free for the next piece."""
+    if stream is None:
+        yield
+        return
     import torch  # noqa: PLC0415
 
-    if stream is None:
-        return contextlib.nullcontext()
-    stream.wait_stream(torch.cuda.current_stream(stream.device))
-    return torch.cuda.stream(stream)
+    try:
+        stream.wait_stream(torch.cuda.current_stream(stream.device))
+        with torch.cuda.stream(stream):
+            yield
+    finally:
+        with _STREAMS_LOCK:
+            _IDLE_STREAMS.setdefault(str(stream.device), []).append(stream)
 
 
 def _segment(segmenter, frame: np.ndarray, pts: np.ndarray, prev: np.ndarray | None) -> np.ndarray:  # noqa: ANN001
