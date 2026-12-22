@@ -189,6 +189,7 @@ def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = Fa
         families=families,
         policy=remote_api.policy_from(ctx.p),  # busy policy changes where/when work runs, not its result
         notify=lambda s: ctx.events.progress(message=s),
+        resume=lambda: ctx.events.end_message(),
         notices=notices,
         probe=probe,
         warn=lambda s: ctx.events.notice("warning", s, stage=ctx.stage),

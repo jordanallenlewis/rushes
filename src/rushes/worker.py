@@ -1296,7 +1296,7 @@ class Worker:
                 provider_error = ProviderCreationError(error.get("kind", "unavailable"), message)
                 if not provider_retry:
                     control.check()
-                    job_log("model provider creation failed; retrying once in a fresh child")
+                    job_log(f"model provider creation failed ({message}); retrying once in a fresh child")
                     job_diagnostics({"provider_retry": {"attempt": 2, "reason": str(message)[:300]}})
                     _rmtree(out)
                     out.mkdir()
@@ -1321,6 +1321,7 @@ class Worker:
                         vram,
                         provider_retry=True,
                     )
+                job_log(f"model provider creation failed again ({message})")
                 raise provider_error
             raise EngineError(error.get("kind", "failed"), message)
         if result is None:
@@ -1604,6 +1605,8 @@ def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> Non
             result.append(worker.run(msg, lines.put, controls.append))
         except EngineError as e:
             err = {"kind": e.kind, "message": e.message, "fix": e.fix}
+            if isinstance(e, ProviderCreationError):
+                err["provider_creation_failed"] = True  # optional field: the client may ask again after a pause
             if controls and controls[0].event.is_set() and controls[0].reason.startswith("lease expired"):
                 err["lease_expired"] = True  # optional field: the client may re-lease (older clients ignore it)
             result.append({"ok": False, "error": err})
@@ -2219,6 +2222,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         allow_ips=a.allow_ip,
         max_inflight=a.max_inflight,
         vram_policy=policy,
+        gpu_runtime=True,
     )
     preload_gpu_runtime()
     srv = make_server(worker, a.host, a.port)
