@@ -435,6 +435,61 @@ def build_app(cfg: Config) -> Starlette:
         t = take_dir(request.path_params["take"])
         return await cli(["review-pack", str(t), "--profile", profile_of(request.query_params.get("profile")), *profile_flags()])
 
+    @handle("style-match")
+    async def style_match_ep(request: Request) -> Response:
+        t = take_dir(request.path_params["take"])
+        return await cli(["style-match", str(t), "--profile", profile_of(request.query_params.get("profile")), *profile_flags()])
+
+    # ---- the style panel (#397): mirrors of rushes profile explain | history | learn | notes
+    @handle("profile explain")
+    async def profile_explain_ep(request: Request) -> Response:
+        return await cli(["profile", "explain", profile_of(request.path_params["profile"]), "--json", *profile_flags()])
+
+    @handle("profile history")
+    async def profile_history_ep(request: Request) -> Response:
+        return await cli(["profile", "history", profile_of(request.path_params["profile"]), "--json", *profile_flags()])
+
+    @handle("profile learn")
+    async def profile_learn_ep(request: Request) -> Response:
+        from ..style_learn import find_takes  # noqa: PLC0415
+
+        prof = profile_of(request.path_params["profile"])
+        takes = await anyio.to_thread.run_sync(find_takes, root, prof)  # the takes under this server's root only
+        argv = ["profile", "learn", prof, "--json", "--takes", *[str(t) for t in takes or [root]], *profile_flags()]
+        if request.method == "POST":  # accept rows (written into your own profile) or reject them (not offered again)
+            body = await _small_body(request)
+            if unknown := sorted(set(body) - {"accept", "reject"}):
+                raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"accept": [...]} or {"reject": [...]}')
+            keys = {k: body.get(k) or [] for k in ("accept", "reject")}
+            if not all(isinstance(v, list) and all(isinstance(x, str) and x for x in v) for v in keys.values()):
+                raise RushesError("usage", "accept and reject are lists of keys", fix='send {"accept": ["captions.position"]}')
+            if not (keys["accept"] or keys["reject"]):
+                raise RushesError("usage", "nothing to accept or reject", fix='send {"accept": [...]} or {"reject": [...]}')
+            argv += [f"--reject={','.join(keys['reject'])}"] if keys["reject"] else []
+            argv += ["--write", f"--accept={','.join(keys['accept'])}"] if keys["accept"] else []
+        return await cli(argv)
+
+    @handle("profile notes")
+    async def profile_notes_ep(request: Request) -> Response:
+        from ..style_notes import MAX_NOTES_CHARS  # noqa: PLC0415
+
+        prof = profile_of(request.path_params["profile"])
+        body = await _small_body(request)
+        if unknown := sorted(set(body) - {"text", "write", "accept"}):
+            raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"text": "...", "write": false, "accept": []}')
+        text, write, accept = body.get("text"), body.get("write", False), body.get("accept") or []
+        if text is not None and (not isinstance(text, str) or len(text) > MAX_NOTES_CHARS):
+            raise RushesError("usage", f"text must be a string of at most {MAX_NOTES_CHARS} characters", fix="shorten the notes")
+        if not isinstance(write, bool) or not (isinstance(accept, list) and all(isinstance(k, str) for k in accept)):
+            raise RushesError(
+                "usage", "write is true or false, accept a list of keys", fix='send "write": true, "accept": ["cut.max_pause"]'
+            )
+        argv = ["profile", "notes", prof, "--json", *profile_flags()]
+        argv += [f"--text={text}"] if text is not None else []  # one argument: text starting with "-" is never a flag
+        argv += ["--write"] if write else []
+        argv += [f"--accept={','.join(accept)}"] if write and accept else []
+        return await cli(argv)
+
     @handle("signoff status")
     async def signoff_status_ep(request: Request) -> Response:
         t = take_dir(request.path_params["take"])
@@ -1481,6 +1536,10 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes", take_new_ep, methods=["POST"]),
         Route("/api/takes/example", example_ep, methods=["POST"]),
         Route("/api/profiles", profiles_ep),
+        Route("/api/profiles/{profile}/explain", profile_explain_ep),
+        Route("/api/profiles/{profile}/history", profile_history_ep),
+        Route("/api/profiles/{profile}/learn", profile_learn_ep, methods=["GET", "POST"]),
+        Route("/api/profiles/{profile}/notes", profile_notes_ep, methods=["POST"]),
         Route("/api/takes/{take}/files", take_files_ep),
         Route("/api/takes/{take}/name", project_name_ep, methods=["POST"]),
         Route("/api/takes/{take}/delete", project_delete_ep, methods=["POST"]),
@@ -1499,6 +1558,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/runs/{run_id}/resume", _control("resume"), methods=["POST"]),
         WebSocketRoute("/api/events/{take}", events_ws),
         Route("/api/takes/{take}/review-pack", review_pack_ep),
+        Route("/api/takes/{take}/style-match", style_match_ep),
         Route("/api/takes/{take}/feedback", feedback_get_ep, methods=["GET"]),
         Route("/api/takes/{take}/feedback", feedback_post_ep, methods=["POST"]),
         Route("/api/takes/{take}/feedback/apply", feedback_apply_ep, methods=["POST"]),

@@ -1,5 +1,6 @@
 [
  "audio.air_db",
+ "audio.breaths_db",
  "audio.chain",
  "audio.compress",
  "audio.crossfade_ms",
@@ -190,6 +191,7 @@
  "sound.music_sections",
  "sound.music_under_db",
  "sound.music_where",
+ "sound.peak_dip_db",
  "sound.sfx",
  "sound.sfx_character",
  "sound.sfx_density",

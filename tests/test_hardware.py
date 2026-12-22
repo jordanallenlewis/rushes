@@ -651,3 +651,50 @@ def test_ort_cpu_session_is_not_profiled(monkeypatch, tmp_path):
     sess = hardware.ort_session(tmp_path / "m.onnx", ["cpu"])
     assert not getattr(last["opts"], "enable_profiling", False)
     assert sess is last["sess"]
+
+
+def _caps(*working: str) -> dict:
+    return {"ffmpeg": {"working_encoders": {name: True for name in working}}}
+
+
+def test_pick_encoder_auto_prefers_working_gpu_encoder():
+    enc = hardware.ENCODERS["cuda"]["h264"]
+    assert hardware.pick_encoder("auto", "h264", _caps(enc)) == ("cuda", enc)
+
+
+def test_pick_encoder_auto_without_working_gpu_falls_back_to_cpu():
+    assert hardware.pick_encoder("auto", "h264", _caps()) == ("cpu", hardware.ENCODERS["cpu"]["h264"])
+    assert hardware.pick_encoder("auto", "h264", {}) == ("cpu", hardware.ENCODERS["cpu"]["h264"])
+
+
+def test_pick_encoder_explicit_pref_falls_back_when_encoder_not_working():
+    assert hardware.pick_encoder("cuda", "h264", _caps()) == ("cpu", hardware.ENCODERS["cpu"]["h264"])
+
+
+def test_pick_encoder_codec_missing_on_accel_falls_through_to_cpu():
+    # videotoolbox lists no av1 encoder, so even a working h264 one cannot serve av1.
+    assert "av1" not in hardware.ENCODERS["videotoolbox"]
+    working = hardware.ENCODERS["videotoolbox"]["h264"]
+    assert hardware.pick_encoder("videotoolbox", "av1", _caps(working)) == ("cpu", hardware.ENCODERS["cpu"]["av1"])
+
+
+def test_pick_encoder_unknown_codec_returns_cpu_h264():
+    assert hardware.pick_encoder("auto", "vp9", _caps()) == ("cpu", "libx264")
+    assert hardware.pick_encoder("cuda", "vp9", _caps(hardware.ENCODERS["cuda"]["h264"])) == ("cpu", "libx264")
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (None, "yuv420p"),
+        ("", "yuv420p"),
+        ("yuv420p", "yuv420p"),
+        ("yuv444p", "yuv420p"),
+        ("yuv420p10le", "yuv420p10le"),
+        ("yuv422p12be", "yuv422p12be"),
+        ("yuv420p9le", "yuv420p9le"),
+        ("gray16le", "gray16le"),
+    ],
+)
+def test_mezzanine_pix_fmt_keeps_only_more_than_8_bit_formats(source, expected):
+    assert hardware.mezzanine_pix_fmt(source) == expected

@@ -29,7 +29,7 @@
   },
   "extends": {
    "type": "string",
-   "description": "Profile this one builds on; only differences need to be written."
+   "description": "Profile this one builds on; only differences need to be written. Tables keyed by entry name (broll.inserts, graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's entry of that name, an empty entry removes it (docs/profiles.md)."
   },
   "brand": {
    "type": "string",
@@ -1237,6 +1237,19 @@
      "type": "boolean",
      "description": "voice chain: dip the band under 150 Hz when it bursts 6 dB over its own 95th percentile (p/b pops); vowels, whose fundamental lives in that band too, are not touched."
     },
+    "breaths_db": {
+     "type": "number",
+     "description": "voice chain: lower loud breaths, mouth clicks and mic bumps in the word gaps (10 dB or more over the room tone, at least 40 ms from a word) to 3 dB over the room tone, by at most this many dB, with 10 ms fades; never cut, words untouched. Needs word timings. 0 = off; 6-12 = on (spoken formats use 9).",
+     "anyOf": [
+      {
+       "const": 0
+      },
+      {
+       "minimum": 6,
+       "maximum": 12
+      }
+     ]
+    },
     "expander": {
      "type": "boolean",
      "description": "voice chain: downward expander (2:1, at most -8 dB) below 12 dB over the measured room tone; quieter pauses without a gate's chop."
@@ -1398,6 +1411,19 @@
      "description": "Level of the ambience bed in gaps (dBFS RMS per channel; base defaults to -58, just below the -55 pause-floor ceiling).",
      "minimum": -60,
      "maximum": -40
+    },
+    "peak_dip_db": {
+     "type": "number",
+     "description": "Dip the music bed (audio.music or the soundscape's) this many dB over the 1.5 s before the top-salience moment (the kept sentence with the highest work/salience.json score, at least 0.5), back over 0.5 s once it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music profiles use 8).",
+     "anyOf": [
+      {
+       "const": 0
+      },
+      {
+       "minimum": 3,
+       "maximum": 15
+      }
+     ]
     },
     "sfx": {
      "type": "string",
@@ -3049,6 +3075,46 @@
      "minimum": 0,
      "maximum": 1
     },
+    "watermark": {
+     "type": "boolean",
+     "description": "Lay a brand mark (watermark / corner bug) over the delivered video, after the captions, never over the intro or outro sting."
+    },
+    "watermark_image": {
+     "type": "string",
+     "description": "The mark: a PNG (its own transparency kept) or another still image; empty = the brand file's logo."
+    },
+    "watermark_corner": {
+     "type": "string",
+     "description": "Corner of the mark.",
+     "enum": [
+      "top-left",
+      "top-right",
+      "bottom-left",
+      "bottom-right"
+     ]
+    },
+    "watermark_size": {
+     "type": "number",
+     "description": "Width of the mark as a share of the frame's short side (the same mark on portrait and landscape).",
+     "minimum": 0.02,
+     "maximum": 0.5
+    },
+    "watermark_opacity": {
+     "type": "number",
+     "description": "Opacity of the mark (1 = as the image is).",
+     "minimum": 0.05,
+     "maximum": 1
+    },
+    "watermark_start": {
+     "type": "number",
+     "description": "Second of the delivered video the mark appears at.",
+     "minimum": 0
+    },
+    "watermark_end": {
+     "type": "number",
+     "description": "Second of the delivered video the mark goes at; 0 = to the end.",
+     "minimum": 0
+    },
     "export_timeline": {
      "type": [
       "boolean",
@@ -3792,9 +3858,21 @@
    "type": "object",
    "additionalProperties": false,
    "properties": {
+    "notes": {
+     "type": "string",
+     "description": "Your house style in plain words (\"tight cuts, big bold captions, no music\"). `rushes profile notes <profile>` maps it onto profile values and shows each mapping (docs/how-to/house-style.md); kept with the profile so it can be mapped again after an upgrade. Read by no stage. Empty = none.",
+     "maxLength": 8000
+    },
+    "choose": {
+     "type": "array",
+     "description": "Profile keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; every other key stays as the profile sets it. Keys in locks never. Empty = every key a take may set (rushes.setkeys.SAFE_SET_KEYS).",
+     "items": {
+      "type": "string"
+     }
+    },
     "targets": {
      "type": "object",
-     "description": "Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, caption_words_per_cue. Read by no stage: it never changes an edit, only how a run is scored. Empty = no targets.",
+     "description": "Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, caption_words_per_cue, median_piece_s, lower_thirds_per_min, chapters_per_10min, face_share, trim_share, caption_chars_per_line. Read by no stage: it never changes an edit, only how a run is scored. Empty = no targets.",
      "propertyNames": {
       "enum": [
        "runtime_s",
@@ -3806,7 +3884,13 @@
        "graphics_per_min",
        "sfx_per_min",
        "music_share",
-       "caption_words_per_cue"
+       "caption_words_per_cue",
+       "median_piece_s",
+       "lower_thirds_per_min",
+       "chapters_per_10min",
+       "face_share",
+       "trim_share",
+       "caption_chars_per_line"
       ]
      },
      "additionalProperties": {
@@ -3894,6 +3978,11 @@
      "type": "integer",
      "description": "Maximum tokens per reply.",
      "minimum": 64
+    },
+    "seed": {
+     "type": "integer",
+     "description": "Seed sent with every model request whose provider takes one (openai-compatible, openai), so a run asks the same way each time; temperature stays as it is. Decided events record the provider, model, seed and a prompt digest of each model choice (docs/explanation/house-style.md).",
+     "minimum": 0
     },
     "structured_output": {
      "type": "string",
@@ -4015,8 +4104,12 @@
     },
     "card_color": {
      "type": "string",
-     "description": "Surface of the graphics cards (title, lower third, chapter, end card), #RRGGBB; the template keeps its own transparency, and its own surface when its text would read under 4.5:1 on this one. Empty = the template's.",
-     "pattern": "^#[0-9a-fA-F]{6}$"
+     "description": "Surface of the graphics cards (title, lower third, chapter, end card), #RRGGBB (the template keeps its own transparency) or #RRGGBBAA; the template keeps its own surface when its text would read under 4.5:1 on this one (a run warning). Empty = the template's.",
+     "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+    },
+    "templates_dir": {
+     "type": "string",
+     "description": "Folder of the brand's own graphics templates (<kind>/<style>/index.html + params.json), relative to the brand file; a template there shadows the built-in of the same name. Empty = the built-ins only."
     },
     "logo": {
      "type": "string",

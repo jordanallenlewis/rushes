@@ -19,6 +19,14 @@ platforms = ["youtube", "shorts"] loads platform specs used by QA, captions safe
 
 Only write what differs. `rushes profile explain <name>` prints every effective value and the file it came from.
 
+Tables keyed by entry name merge across layers: `broll.inserts`, `graphics.callouts`, `graphics.links`,
+`lint.proper` and `style.targets`. A child that adds `[broll.inserts.extra]` keeps every insert its parent defines;
+an entry of the same name replaces the parent's entry whole (it is not merged key by key), and an empty entry
+(`[broll.inserts.old]` with nothing under it, or `old = {}`) removes the parent's one. `profile explain` names the
+file of each entry. The single-setting tables (`graphics.lower_third`, `graphics.title_card`, `graphics.end_card`,
+`graphics.end_screen`) are one value each: a layer that sets one replaces it whole. `--set` always replaces a table
+whole, so `--set 'broll.inserts={}'` turns every insert off for one run.
+
 Prefix an inheritance target with `builtin:` when it must resolve to the profile shipped with Rushes, regardless of
 same-named files earlier on the search path. For example, `extends = "builtin:talking-head"` always inherits the
 built-in talking-head profile. First-run profile drafts use this qualified form so their minimized settings remain
@@ -54,6 +62,27 @@ rushes run ./take --profile my-show            # only affected stages re-run
 
 Add a line to `changelog = [...]` in the profile for each change so the format's evolution stays readable.
 
+## History, export and import
+
+Every write by a Rushes command (`profile notes --write`, `profile learn --write`, an "always" note, the studio's
+profile builder, `profile restore`, `profile import`) first keeps the old file in
+`<profiles folder>/.history/<name>/<UTC time>.toml`, with a one-line reason beside it. Your own edits in an editor are
+not tracked; keep the folder in git for that.
+
+```bash
+rushes profile history my-show                 # @1, @2 ... oldest first, with the reason
+rushes profile diff my-show@2 my-show          # what changed since version 2
+rushes profile restore my-show@2               # put it back (the current file is kept first)
+```
+
+`rushes profile export my-show [-o my-show.rushes-profile.toml]` writes one file to share: your own layers merged
+over the built-in profile they extend (`extends = "builtin:talking-head"`). A brand file is named, never embedded:
+share it and its fonts and logo yourself. The export refuses absolute and home paths, private host names (IP
+addresses, `localhost`, one-word and `.local` / `.lan` / `.internal` names) and credential-shaped values.
+`rushes profile import my-show.rushes-profile.toml [--dir DIR]` validates the file, shows the diff against a profile
+of the same name and asks before replacing it (`--yes` replaces without asking; the replaced file goes into the
+history).
+
 ## Validation
 
 `rushes profile validate <name>` checks types, ranges, enums and unknown keys against the schema
@@ -74,12 +103,27 @@ font_dir = "fonts"            # relative to this file; fonts must allow redistri
 text_color = "#FFFFFF"
 outline_color = "#101010"
 accent_color = "#F2C14E"
-card_color = "#1B2230"         # surface of the graphics cards; empty = the template's
+card_color = "#1B2230"         # surface of the graphics cards (#RRGGBBAA sets its opacity too); empty = the template's
+templates_dir = "templates"   # optional: your own <kind>/<style> card templates, shadowing built-ins of the same name
 credits = "Music: <track> by <artist> (CC BY 4.0)"
 
 [brand.links]
 Website = "https://example.org"
 ```
+
+### A branded sting and a watermark
+
+`rushes style sting` draws a short intro or outro from the brand file: the logo, the name in the brand font and an
+accent rule arrive on the card colour, then hold. It is sized from the profile's `render.width` x `render.height`, and
+the output goes straight into `render.intro` or `render.outro`:
+
+```bash
+rushes style sting --profile my-show --out intro.mp4                          # --kind outro, --seconds 2.5
+rushes run <take> --profile my-show --set render.intro=intro.mp4 --set render.watermark=true
+```
+
+`render.watermark = true` puts the brand logo (or `render.watermark_image`) in a corner of the video, never over the
+stings (docs/stages/render.md).
 
 ### Locked keys
 

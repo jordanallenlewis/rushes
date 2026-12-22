@@ -287,6 +287,27 @@ def cmd_style(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_style_sting(args: argparse.Namespace) -> int:
+    from .sting import render  # noqa: PLC0415
+
+    if not 0.5 <= args.seconds <= 10:
+        raise RushesError("usage", f"--seconds {args.seconds} is out of range", fix="a sting lasts 0.5 to 10 seconds")
+    prof = _load(args)
+    fps = float(prof.get("render.fps", 0) or 0) or 30.0
+    out = Path(args.out or f"{args.kind}-sting.mp4").expanduser().resolve()
+    data = render(
+        prof.section("brand_values"),
+        out,
+        width=int(prof.get("render.width")),
+        height=int(prof.get("render.height")),
+        fps=fps,
+        seconds=args.seconds,
+    )
+    data["key"] = f"render.{args.kind}"
+    _out(args, data, f"STING: {out} ({data['frames']} frames); use it with: --set {data['key']}={out}")
+    return 0
+
+
 def cmd_select(args: argparse.Namespace) -> int:
     from .pipeline import Ctx  # noqa: PLC0415
     from .select_compare import compare  # noqa: PLC0415
@@ -443,6 +464,20 @@ def cmd_profile(args: argparse.Namespace) -> int:
 
         if not args.name:
             raise ProfileBuilderError("Reference video is required: rushes profile suggest <video>")
+        if args.style:
+            from . import style_reference  # noqa: PLC0415
+
+            videos = [v for v in (args.name, args.other, *args.more) if v]
+            try:
+                d = style_reference.suggest(videos)
+            except FileNotFoundError as e:
+                raise RushesError(
+                    "usage", f"reference video not found: {e}", fix="pass local video files you own (nothing is downloaded)"
+                ) from None
+            _out(args, d, style_reference.text_report(d))
+            return 0
+        if args.more or args.other:
+            raise RushesError("usage", "profile suggest reads one video", fix="add --style to measure several")
         proposals = suggest_from_reference(args.name)
         _out(args, proposals, json.dumps(proposals, indent=2))
         return 0
@@ -463,8 +498,14 @@ def cmd_profile(args: argparse.Namespace) -> int:
         return 0
     if not args.name:
         raise RushesError("usage", "profile name required", fix=f"rushes profile {a} <name>")
+    if a in ("history", "restore", "import"):
+        return _profile_history(args, a)
     if a == "diff":
-        pa, pb = P.load(args.name, args.profile_path), P.load(args.other, args.profile_path)
+        if not args.other:
+            raise RushesError(
+                "usage", "profile diff needs two profiles", fix="rushes profile diff <a> <b> (or <name>@<n> <name>)"
+            )
+        pa, pb = _load_ref(args.name, args.profile_path), _load_ref(args.other, args.profile_path)
         rows = P.diff(pa, pb)
         _out(
             args,
@@ -473,6 +514,20 @@ def cmd_profile(args: argparse.Namespace) -> int:
         )
         return 0
     prof = P.load(args.name, args.profile_path, args.hardware, args.set, validate_it=(a != "validate"))
+    if a == "notes":
+        return _profile_notes(args, prof)
+    if a == "learn":
+        return _profile_learn(args, prof)
+    if a == "export":
+        from .profile_history import EXPORT_SUFFIX, export  # noqa: PLC0415
+
+        text, _values = export(prof)
+        out = Path(args.output or f"{prof.name}{EXPORT_SUFFIX}")
+        if out.exists() and not args.yes:
+            raise RushesError("usage", f"{out} exists", fix="pick another -o file, or add --yes to replace it")
+        out.write_text(text)
+        _out(args, {"path": str(out.resolve()), "profile": prof.name}, f"exported {prof.name} to {out}")
+        return 0
     if a == "validate":
         errs = P.validate(prof)
         if errs and args.json:
@@ -512,6 +567,153 @@ def cmd_profile(args: argparse.Namespace) -> int:
         )
         return 0
     raise RushesError("usage", f"unknown profile action {a}")
+
+
+def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
+    """``rushes profile notes``: style notes to profile values, shown as a mapping; written only with --write."""
+    from . import profile_proposal, style_notes  # noqa: PLC0415
+    from .llm import Provider  # noqa: PLC0415
+
+    if args.text is not None and args.file:
+        raise RushesError("usage", "give the notes once: --text or --file", fix="drop one of them")
+    given = args.text
+    if args.file:
+        given = _read_bounded(args.file, style_notes.MAX_NOTES_CHARS * 4).decode("utf-8", "replace")
+    text = given if given is not None else str(prof.get("style.notes") or "")
+    if not text.strip():
+        raise RushesError(
+            "usage",
+            f"no style notes for {prof.name}",
+            fix=f'rushes profile notes {prof.name} --text "tight cuts, big captions, no music" (or --file notes.md, or set style.notes)',
+        )
+    if args.accept and not args.write:
+        raise RushesError("usage", "--accept picks the rows --write writes", fix="add --write")
+    try:
+        d = style_notes.propose(prof, text, Provider(prof.section("llm")))
+    except ValueError as e:
+        raise RushesError("usage", str(e), fix="shorten the notes") from None
+    d["profile"] = prof.name
+    if args.write:
+        rows = profile_proposal.select(d["rows"], args.accept)
+        extra = (
+            [("style.notes", text.strip(), "style notes")]
+            if given is not None and text.strip() != prof.get("style.notes")
+            else []
+        )
+        path = profile_proposal.write(
+            prof, rows, provenance='style note "{phrase}"', extra=extra, reason="rushes profile notes --write"
+        )
+        d["written"], d["file"] = [r["key"] for r in rows] + [k for k, _v, _p in extra], str(path)
+    _out(args, d, style_notes.text_report(d), warnings=d["warnings"])
+    return 0
+
+
+def _load_ref(ref: str, extra: list[str]):  # noqa: ANN202 - rushes.profiles.Profile
+    """A profile by name, or a saved version of it: ``<name>@<n>`` (``rushes profile history <name>``)."""
+    from . import profiles as P  # noqa: PLC0415
+    from .profile_history import split_ref, version_file  # noqa: PLC0415
+
+    name, n = split_ref(ref)
+    if n is None:
+        return P.load(ref, extra)
+    prof = P.load(str(version_file(P.find(name, extra), n)), extra, validate_it=False)
+    prof.name = ref
+    return prof
+
+
+def _profile_history(args: argparse.Namespace, a: str) -> int:
+    """``rushes profile history | restore | import``."""
+    import re  # noqa: PLC0415
+    import tomllib  # noqa: PLC0415
+
+    from . import profile_history as H  # noqa: PLC0415
+    from . import profiles as P  # noqa: PLC0415
+
+    if a == "history":
+        path = P.find(args.name, args.profile_path)
+        vs = H.versions(path)
+        lines = [f"@{v['n']}  {v['at']}  {v['reason']}" for v in vs] or [f"no saved versions of {path.stem} yet"]
+        _out(args, {"profile": path.stem, "file": str(path), "versions": vs}, "\n".join(lines))
+        return 0
+    if a == "restore":
+        name, n = H.split_ref(args.name)
+        if n is None:
+            raise RushesError(
+                "usage", "restore needs a version", fix=f"rushes profile restore {name}@<n> (see rushes profile history {name})"
+            )
+        path = P.find(name, args.profile_path)
+        if P.BUILTIN.resolve() in path.resolve().parents:
+            raise RushesError("usage", f"{name} is a built-in profile", fix="restore a version of your own profile")
+        H.restore(path, n)
+        P.load(name, args.profile_path)  # the restored file still loads
+        _out(args, {"profile": name, "restored": n, "file": str(path)}, f"restored {name}@{n} into {path}")
+        return 0
+    src = Path(args.name).expanduser()
+    if not src.is_file():
+        raise RushesError("usage", f"profile file not found: {src}", fix="rushes profile import <file.rushes-profile.toml>")
+    try:
+        incoming = P.load(str(src.resolve()), args.profile_path)
+    except P.ProfileError as e:
+        raise RushesError("profile_invalid", f"{src.name} is not a valid profile: {e}", fix="ask for a new export") from None
+    if refused := H.refusals(P.flatten(tomllib.loads(src.read_text()))):
+        raise RushesError(
+            "usage", f"{src.name} holds values that do not travel: " + "; ".join(refused), fix="ask for a new export"
+        )
+    name = str(tomllib.loads(src.read_text()).get("name") or src.name.removesuffix(H.EXPORT_SUFFIX).removesuffix(".toml"))
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name):
+        raise RushesError("usage", f"{src.name}: profile name {name!r} is not a plain file name", fix="fix name in the file")
+    from .profile_builder import user_profiles_dir  # noqa: PLC0415
+
+    dest_dir = Path(args.dir).expanduser() if args.dir else user_profiles_dir()
+    dest = dest_dir / f"{name}.toml"
+    rows: list = []
+    if dest.exists():
+        rows = P.diff(P.load(str(dest.resolve()), args.profile_path, validate_it=False), incoming)
+        if not args.yes:
+            if not (sys.stdin.isatty() and not args.json):
+                d = {"profile": name, "file": str(dest), "written": False, "diff": [list(r) for r in rows]}
+                lines = [f"{k}: {json.dumps(x)} -> {json.dumps(y)}" for k, x, y in rows] or ["identical"]
+                _out(args, d, "\n".join([f"{dest} exists; it would change:", *lines, "nothing written: add --yes to replace it"]))
+                return 0
+            print("\n".join(f"{k}: {json.dumps(x)} -> {json.dumps(y)}" for k, x, y in rows) or "identical")
+            if input(f"replace {dest}? [y/N] ").strip().lower() not in ("y", "yes"):
+                _out(args, {"profile": name, "written": False}, "nothing written")
+                return 0
+        H.snapshot(dest, f"before rushes profile import {src.name}")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    from .cache import atomic_write  # noqa: PLC0415
+
+    with atomic_write(dest) as tmp:
+        Path(tmp).write_text(src.read_text())
+    d = {"profile": name, "file": str(dest), "written": True, "diff": [list(r) for r in rows]}
+    _out(args, d, f"imported {name} into {dest}")
+    return 0
+
+
+def _profile_learn(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
+    """``rushes profile learn``: a profile diff from corrections repeated across takes; written only with --write."""
+    from . import profile_proposal, style_learn  # noqa: PLC0415
+
+    if args.accept and not args.write:
+        raise RushesError("usage", "--accept picks the rows --write writes", fix="add --write")
+    takes = [Path(t).resolve() for t in args.takes] if args.takes else style_learn.find_takes(Path.cwd(), prof.name)
+    if missing := [str(t) for t in takes if not t.is_dir()]:
+        raise RushesError("usage", f"take folder not found: {', '.join(missing)}", fix="pass take folders to --takes")
+    d = style_learn.propose(prof, takes, min_takes=args.min_takes, min_share=args.min_share)
+    d["profile"] = prof.name
+    if args.reject:
+        drop = profile_proposal.select(d["rows"], args.reject)
+        style_learn.remember_rejected(prof.name, drop)
+        d["rejected"] += drop
+        d["rows"] = [r for r in d["rows"] if r not in drop]
+    if args.write:
+        rows = profile_proposal.select(d["rows"], args.accept)
+        path = profile_proposal.write(
+            prof, rows, provenance="learned from corrections: {why}", reason="rushes profile learn --write"
+        )
+        d["written"], d["file"] = [r["key"] for r in rows], str(path)
+    _out(args, d, style_learn.text_report(d))
+    return 0
 
 
 def _profile_builder_answers(args: argparse.Namespace) -> dict:
@@ -1592,20 +1794,32 @@ def cmd_style_match(args: argparse.Namespace) -> int:
 
     take = Path(args.take).resolve()
     prof = _load(args)
-    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
-    p = review_pack.build(
-        ctx.outdir,
-        take=take,
-        max_chars=int(prof.get("captions.max_chars", 32)),
-        lines=int(prof.get("captions.lines", 1)),
-        live=lambda owner: live(ctx, owner),
-    )
-    try:
-        r = style_match.score(p, prof.get("style.targets") or {})
-    except ValueError as e:
-        raise RushesError("usage", str(e), fix="see style.targets in docs/profile-reference.md") from None
+
+    def scored(outdir: Path) -> tuple[dict, dict]:
+        ctx = Ctx(take=take, outdir=outdir, profile=prof)
+        p = review_pack.build(
+            ctx.outdir,
+            take=take,
+            max_chars=int(prof.get("captions.max_chars", 32)),
+            lines=int(prof.get("captions.lines", 1)),
+            live=lambda owner: live(ctx, owner),
+        )
+        try:
+            return style_match.score(p, prof.get("style.targets") or {}), p
+        except ValueError as e:
+            raise RushesError("usage", str(e), fix="see style.targets in docs/profile-reference.md") from None
+
+    r, p = scored(_outdir(take, prof.name, args.out))
     r["profile"], r["pack"] = prof.name, p["path"]
-    _out(args, r, style_match.text_report(r), warnings=p["warnings"])
+    warns = list(p["warnings"])
+    if args.compare:
+        other = Path(args.compare).resolve()
+        if not other.is_dir():
+            raise RushesError("usage", f"run folder not found: {other}", fix="pass the --out folder of a second run of this take")
+        r2, p2 = scored(other)
+        r["stability"] = style_match.stability(r, r2) | {"compare": p2["path"]}
+        warns += p2["warnings"]
+    _out(args, r, style_match.text_report(r), warnings=warns)
     return 0
 
 
@@ -1862,6 +2076,14 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--classes", default="auto", help="audiotag engine for sound classes: auto (default), an engine id, or off")
     q.add_argument("--json", action="store_true")
     q.set_defaults(fn=cmd_style_audio)
+    q = style_commands.add_parser(
+        "sting", help="render a short branded intro or outro from the profile's brand file, to use as render.intro/outro"
+    )
+    common(q)
+    q.add_argument("--kind", choices=["intro", "outro"], default="intro", help="which bumper it is for (default intro)")
+    q.add_argument("--seconds", type=float, default=2.5, help="length in seconds (default 2.5)")
+    q.add_argument("--out", help="the .mp4 to write (default ./<kind>-sting.mp4)")
+    q.set_defaults(fn=cmd_style_sting)
 
     p = sub.add_parser("select", help="the earned-value selector: compare writes a blinded A/B pair of cut proxies")
     select_commands = p.add_subparsers(dest="action", required=True)
@@ -1885,19 +2107,38 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_stages)
 
     p = sub.add_parser("profile", help="list, show, explain, diff, validate, create or suggest profiles")
-    p.add_argument("action", choices=["list", "show", "explain", "diff", "validate", "new", "suggest", "schema"])
+    actions = ["list", "show", "explain", "diff", "validate", "new", "suggest", "schema", "notes", "learn"]
+    p.add_argument("action", choices=[*actions, "history", "restore", "export", "import"])
     p.add_argument("name", nargs="?")
     p.add_argument("other", nargs="?", help="second profile for diff")
+    p.add_argument("more", nargs="*", help="suggest --style: more reference videos")
+    p.add_argument(
+        "--style",
+        action="store_true",
+        help="suggest: measure your own finished videos (shot rhythm) and propose style.targets; local files only",
+    )
     p.add_argument("--profile-path", action="append", default=[])
     p.add_argument("--hardware")
     p.add_argument("--set", action="append", default=[])
     p.add_argument("--keys", nargs="+", help="explain: only these keys/sections")
     p.add_argument("--extends", help="new: base profile (default talking-head)")
-    p.add_argument("--dir", help="new: destination folder (hand-written default: ./profiles; --ask default: user profiles)")
+    p.add_argument(
+        "--dir", help="new, import: destination folder (hand-written default: ./profiles; --ask and import: user profiles)"
+    )
+    p.add_argument("-o", "--output", help="export: the file to write (default <name>.rushes-profile.toml)")
+    p.add_argument("--yes", action="store_true", help="export, import: replace an existing file (import keeps it in history)")
     p.add_argument("--description")
     p.add_argument("--ask", action="store_true", help="new: ask first-run questions (default destination: user profiles folder)")
     p.add_argument("--answers", help="new: read the first-run answers from a JSON object instead of prompting")
     p.add_argument("--markdown", action="store_true", help="schema: print the reference as markdown")
+    p.add_argument("--text", help="notes: your house style in plain words (default: the profile's style.notes)")
+    p.add_argument("--file", help="notes: read the style notes from this file (- reads stdin)")
+    p.add_argument("--write", action="store_true", help="notes, learn: write the proposed values into your profile file")
+    p.add_argument("--accept", help="notes, learn --write: only these keys (comma-separated)")
+    p.add_argument("--reject", help="learn: drop these rows and do not offer them again for the same evidence")
+    p.add_argument("--takes", nargs="+", help="learn: take folders to read (default: ./ and its folders with a run)")
+    p.add_argument("--min-takes", type=int, default=3, help="learn: a rule fires on at least this many takes")
+    p.add_argument("--min-share", type=float, default=0.6, help="learn: ... and at least this share of the takes read")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_profile)
 
@@ -2034,6 +2275,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("take")
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.add_argument("--compare", help="a second run folder of the same take: report run-to-run stability (scores within 5)")
     p.set_defaults(fn=cmd_style_match)
 
     p = sub.add_parser(

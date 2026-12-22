@@ -168,6 +168,8 @@ def plan_beds(ctx: Ctx, A: dict, words: list[tuple[float, float]], edl: dict) ->
                 hold=float(A.get("duck_hold", 1.2)),
                 beat_align=bool(S.get("beat_align", False)),
             )
+            if dip := A.get("peak_dip"):  # the dip before the top-salience moment (rushes#665)
+                bed, info["music"]["dip"] = chain.dip_bed(bed, sr, dip)
             out.append(bed)
         if amb != "none":
             pa = chain._load_stereo(pack_amb.path, sr) if pack_amb is not None and amb in ("auto", "pack") else None

@@ -11,7 +11,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 |---|---|---|
 | `name` | string | Profile name (defaults to the file name). |
 | `description` | string | One line: what kind of video this profile is for. |
-| `extends` | string | Profile this one builds on; only differences need to be written. |
+| `extends` | string | Profile this one builds on; only differences need to be written. Tables keyed by entry name (broll.inserts, graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's entry of that name, an empty entry removes it (docs/profiles.md). |
 | `brand` | string | Path to a brand.toml (fonts, colours, logo, links), relative to this profile file. |
 | `platforms` | array | Delivery targets checked by QA and used by package/shorts (youtube, shorts, tiktok, reels, vimeo, linkedin). |
 | `changelog` | array | One line per edit, newest last, so the format's evolution stays readable. |
@@ -254,6 +254,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `chain` | string | `voice`, `simple` | voice = the measured voice finish chain (pre-gain to -23 LUFS, high-pass, de-plosive, conditional denoise, expander, EQ, de-esser, leveler, peak catcher, gain solve with a true-peak limiter; dynamics gates); simple = the v0.1 ffmpeg chain (high-pass, denoise, deess, compress, loudnorm). |
 | `eq` | array |  | voice chain: static EQ bells as [Hz, Q, gain dB], e.g. [[250, 1.0, -2.0]] for a 2 dB cut at 250 Hz. Flat by default: measure the take's band balance first (the bands in work/audio.json) before adding any. |
 | `deplosive` | boolean |  | voice chain: dip the band under 150 Hz when it bursts 6 dB over its own 95th percentile (p/b pops); vowels, whose fundamental lives in that band too, are not touched. |
+| `breaths_db` | number |  | voice chain: lower loud breaths, mouth clicks and mic bumps in the word gaps (10 dB or more over the room tone, at least 40 ms from a word) to 3 dB over the room tone, by at most this many dB, with 10 ms fades; never cut, words untouched. Needs word timings. 0 = off; 6-12 = on (spoken formats use 9). |
 | `expander` | boolean |  | voice chain: downward expander (2:1, at most -8 dB) below 12 dB over the measured room tone; quieter pauses without a gate's chop. |
 | `deesser` | boolean |  | voice chain: split-band de-esser on the take's own sibilance band (found from its most sibilant frames), acting 6 dB under loud speech or where the band dominates the voice (an s), 3:1, at most -8 dB; the rest of the spectrum passes untouched. (audio.deess is the simple chain's.) |
 | `level_lra` | number |  | voice chain: slow VAD-gated gain riding before the compressor, toward this speech-only LRA in LU; timed words up to 0.5 s apart share a phrase ride, gain is capped at +-6 dB, and untimed audio is never ridden. 0 = off; 3-5 = on (4 is a natural, even spoken-voice target). |
@@ -284,6 +285,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `beat_align` | boolean |  | Start each section's track on the phase that puts one of its beats on the crossfade (beats from the licence file's bpm and beat0, else a built-in beat tracker). |
 | `ambience` | string | `auto`, `roomtone`, `pack`, `none` | A continuous room bed in gaps, ducked another 24 dB under actual speech, so no cut drops to digital silence: auto = the take's own room tone when it is within 12 dB of the level, else the pack's room air; roomtone; pack; none. |
 | `ambience_db` | number | -60..-40 | Level of the ambience bed in gaps (dBFS RMS per channel; base defaults to -58, just below the -55 pause-floor ceiling). |
+| `peak_dip_db` | number |  | Dip the music bed (audio.music or the soundscape's) this many dB over the 1.5 s before the top-salience moment (the kept sentence with the highest work/salience.json score, at least 0.5), back over 0.5 s once it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music profiles use 8). |
 | `sfx` | string | `subtle`, `energetic`, `off` | Sound design on the picture-event groups allowed by sfx_on. Taste rule: sound supports, never distracts. subtle uses soft whooshes and clicks; energetic also supports push-ins and Ken Burns moves; off. |
 | `sfx_on` | array |  | Event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), moves (punch-ins, push-ins and Ken Burns), or jokes (a soft pop in the pause after each punchline, work/salience.json). The default is graphics only; camera moves stay silent. |
 | `sfx_density` | string | `sparse`, `lively`, `energetic` | How many SFX and how close: sparse = sfx_max_per_min per 60 s and 1.5 s apart (the limits before the presets); lively = 6 per 60 s, 1 s apart; energetic = 12 per 60 s, 0.6 s apart (gameplay, comedy, reactions). Sounds stay off the words at every density. |
@@ -528,6 +530,13 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `intro` | string |  | Path to an intro clip joined before the edit (empty = none). |
 | `outro` | string |  | Path to an outro clip joined after the edit (empty = none). |
 | `bumper_transition_s` | number | 0..1 | Picture dissolve and presenter-tail overlap at intro/outro sting edges (s); 0 explicitly asks for hard cuts. |
+| `watermark` | boolean |  | Lay a brand mark (watermark / corner bug) over the delivered video, after the captions, never over the intro or outro sting. |
+| `watermark_image` | string |  | The mark: a PNG (its own transparency kept) or another still image; empty = the brand file's logo. |
+| `watermark_corner` | string | `top-left`, `top-right`, `bottom-left`, `bottom-right` | Corner of the mark. |
+| `watermark_size` | number | 0.02..0.5 | Width of the mark as a share of the frame's short side (the same mark on portrait and landscape). |
+| `watermark_opacity` | number | 0.05..1 | Opacity of the mark (1 = as the image is). |
+| `watermark_start` | number | 0.. | Second of the delivered video the mark appears at. |
+| `watermark_end` | number | 0.. | Second of the delivered video the mark goes at; 0 = to the end. |
 | `export_timeline` | boolean or string | `true`, `false`, `layered` | Also write an editable timeline next to the master: true writes the cut (out/timeline.otio when OpenTimelineIO is installed, else out/timeline.edl); layered also writes out/timeline-layered.otio once the master is rendered, every decision on its own track (cut, B-roll, inserts, graphics, captions, voice, music, SFX; camera moves as keyframes). `rushes export --format` packs one for an NLE (docs/how-to/nle-export.md). |
 | `mezzanine` | string | `ffv1`, `prores` | Codec of the per-piece mezzanine and the composite window parts: ffv1 (lossless, in Matroska) or prores (ProRes 422 HQ, near-lossless, adds one generation). The delivery encode is the only lossy one with ffv1. |
 | `keep_mezzanine` | boolean |  | Keep work/mezz/ and work/render/ (mezzanine pieces, window parts, joined picture) after the master passes QA; false deletes them to bound disk use (the range cache still serves heavy stages on a re-run). |
@@ -663,7 +672,9 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
-| `targets` | object |  | Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, caption_words_per_cue. Read by no stage: it never changes an edit, only how a run is scored. Empty = no targets. |
+| `notes` | string |  | Your house style in plain words ("tight cuts, big bold captions, no music"). `rushes profile notes <profile>` maps it onto profile values and shows each mapping (docs/how-to/house-style.md); kept with the profile so it can be mapped again after an upgrade. Read by no stage. Empty = none. |
+| `choose` | array |  | Profile keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; every other key stays as the profile sets it. Keys in locks never. Empty = every key a take may set (rushes.setkeys.SAFE_SET_KEYS). |
+| `targets` | object |  | Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, caption_words_per_cue, median_piece_s, lower_thirds_per_min, chapters_per_10min, face_share, trim_share, caption_chars_per_line. Read by no stage: it never changes an edit, only how a run is scored. Empty = no targets. |
 
 ## [llm]
 
@@ -680,6 +691,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `api_key_env` | string |  | Environment variable holding the API key (never put keys in profiles). |
 | `timeout` | integer | 1.. | Request timeout in seconds. |
 | `max_tokens` | integer | 64.. | Maximum tokens per reply. |
+| `seed` | integer | 0.. | Seed sent with every model request whose provider takes one (openai-compatible, openai), so a run asks the same way each time; temperature stays as it is. Decided events record the provider, model, seed and a prompt digest of each model choice (docs/explanation/house-style.md). |
 | `structured_output` | string | `auto`, `json_schema`, `grammar`, `tool`, `none` | How a structured call constrains the reply to its JSON Schema: auto = by provider (openai-compatible and openai: json_schema, anthropic: tool); json_schema = OpenAI response_format (llama.cpp, vLLM, LM Studio, Ollama /v1); grammar = llama.cpp's json_schema field (GBNF); tool = a forced tool call; none = free text, validated after. A server that refuses the constraint gets free text, with the reason in the stage record. |
 
 ## [depth.params]
@@ -723,7 +735,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `text_color` | string | Caption text colour, #RRGGBB. |
 | `outline_color` | string | Caption outline colour, #RRGGBB. |
 | `accent_color` | string | Accent colour for highlights and thumbnails, #RRGGBB. |
-| `card_color` | string | Surface of the graphics cards (title, lower third, chapter, end card), #RRGGBB; the template keeps its own transparency, and its own surface when its text would read under 4.5:1 on this one. Empty = the template's. |
+| `card_color` | string | Surface of the graphics cards (title, lower third, chapter, end card), #RRGGBB (the template keeps its own transparency) or #RRGGBBAA; the template keeps its own surface when its text would read under 4.5:1 on this one (a run warning). Empty = the template's. |
+| `templates_dir` | string | Folder of the brand's own graphics templates (<kind>/<style>/index.html + params.json), relative to the brand file; a template there shadows the built-in of the same name. Empty = the built-ins only. |
 | `logo` | string | Path to a logo image (thumbnails). |
 | `links` | object | Links listed in descriptions: label -> URL. |
 | `credits` | string | Credits line for the description (music, footage). |

@@ -200,6 +200,7 @@ chain = "voice"
 eq = []
 deplosive = true
 expander = true
+breaths_db = 0.0             # lower breaths, clicks and bumps in word gaps; spoken formats turn it on at 9 dB
 deesser = true
 level_lra = 0.0              # timed phrase gain riding; spoken formats turn it on at 4 LU
 air_db = 0.0                 # optional 10 kHz shelf; 1-2 dB when wanted
@@ -229,6 +230,7 @@ music_gap_db = 12.0
 beat_align = false
 ambience = "none"
 ambience_db = -58.0
+peak_dip_db = 0.0            # dip the music bed before the top-salience moment; music profiles set 8 dB
 sfx = "off"
 sfx_on = ["graphics"]
 sfx_density = "sparse"
@@ -432,6 +434,13 @@ audio_bitrate = "384k"
 intro = ""
 outro = ""
 bumper_transition_s = 0.3
+watermark = false             # a brand mark in a corner of the video (never over the stings)
+watermark_image = ""          # empty = the brand logo
+watermark_corner = "top-right"
+watermark_size = 0.1          # width as a share of the frame's short side
+watermark_opacity = 0.8
+watermark_start = 0.0         # seconds of the delivered video
+watermark_end = 0.0           # 0 = to the end
 export_timeline = true
 mezzanine = "ffv1"
 keep_mezzanine = false
@@ -582,6 +591,8 @@ max_per_run = 0
 providers = {}
 
 [style]
+notes = ""  # your house style in plain words; rushes profile notes maps it onto values, read by no stage
+choose = []  # keys a model may set per take (feedback --propose); empty = every key a take may set
 
 [style.targets]  # metric = { value, tolerance, weight }; scored by rushes style-match, read by no stage
 
@@ -597,4 +608,5 @@ detect_timeout = 0.5
 api_key_env = ""
 timeout = 300
 max_tokens = 1500
+seed = 0  # sent to every provider that takes a seed; decided events record it
 structured_output = "auto"  # constrain structured replies to their JSON Schema (json_schema / grammar / tool / none)

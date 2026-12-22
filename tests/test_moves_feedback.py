@@ -5,7 +5,7 @@ import json
 import pytest
 
 from rushes import feedback as fb
-from rushes.artifacts import read_artifact
+from rushes.artifacts import read_artifact, write_artifact
 from rushes.contract import RushesError
 from rushes.pipeline import load_stages
 
@@ -173,3 +173,16 @@ def test_a_move_veto_rekeys_no_stage_that_reads_edits_json(tmp_path, stage):
     assert _input_fps(ctx, paths, stage) == a
     ed.write_text(json.dumps({"schema": "rushes.edits/2", "cut": [1, 2]}))
     assert _input_fps(ctx, paths, stage) != a
+
+
+@pytest.mark.parametrize("kind", ["pull-out", "drift"])
+def test_a_flow_move_can_be_vetoed_in_edits(tmp_path, kind):
+    """Flow moves (pull-out, drift) are vetoable like every other move kind:
+    the edits and edits_moves schemas accept a hide entry naming each (#733)."""
+    veto = {"kind": kind, "t": 1.0, "hide": True}
+    ed = tmp_path / "edits.json"
+    write_artifact(ed, "edits", {"moves": [veto]})
+    assert read_artifact(ed, "edits")["moves"] == [veto]
+    em = tmp_path / "edits_moves.json"
+    write_artifact(em, "edits_moves", {"moves": [veto]})
+    assert read_artifact(em, "edits_moves")["moves"] == [veto]

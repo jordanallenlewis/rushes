@@ -17,7 +17,7 @@ import math
 from collections import Counter
 
 from ..artifacts import read_artifact, write_artifact
-from ..llm import ask_tiers, local_endpoint
+from ..llm import ask_tiers, choice_of, local_endpoint
 from ..phrases import frequencies, is_function, pick_phrase, proposal_problems, sentence_case, stem, tokens
 from ..pipeline import TAKE_EDITS, Ctx, stage
 from ..salience import REASONS, merge_model, rules_salience
@@ -271,10 +271,11 @@ def plan(ctx: Ctx) -> None:
     ctx.events.decided(
         "chapter titles",
         tier["why"],
-        chosen={"tier": tier["tier"], "titles": [c["title"] for c in chs]},
+        chosen={"tier": tier["tier"], "titles": [c["title"] for c in chs], **(choice_of(tier) if src == "llm" else {})},
         rejected=[a for a in tier["attempts"] if not a.get("ok")],
     )
-    ctx.events.decided("topic line", topic_why, chosen={"tier": topic_src, "topic": topic})
+    topic_by = choice_of(tier) if topic_src == tier["tier"] else {}
+    ctx.events.decided("topic line", topic_why, chosen={"tier": topic_src, "topic": topic, **topic_by})
     write_artifact(
         ctx.w("plan.json"),
         "plan",

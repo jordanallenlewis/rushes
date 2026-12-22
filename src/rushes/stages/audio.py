@@ -26,6 +26,7 @@ from .. import privacy
 from ..artifacts import read_artifact, write_artifact
 from ..audio import chain as voice_chain
 from ..audio import soundrun
+from ..audio import soundscape as ss
 from ..audio.chain import room_tone
 from ..audio.dsp import TAIL_FADE_S
 from ..audiolab import dynamics_gates, measure
@@ -429,6 +430,8 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         bed = generated_bed(ctx, A, made)
         if bed is not None:  # the chain mixes it as the audio.music bed (looped, ducked under the voice)
             A = {**A, "music": str(bed)}
+    if dip := peak_dip(ctx, edl):
+        A = {**A, "peak_dip": dip}
     beds_fn, sound = soundrun.plan_beds(ctx, A, words, edl)
     try:
         rep = voice_chain.finish(
@@ -505,9 +508,22 @@ def held_tail_s(edl: dict) -> float:
     return round(max(0.0, float(edl.get("tail_pad_s") or 0.0)) * fps) / fps
 
 
+def peak_dip(ctx: Ctx, edl: dict) -> dict | None:
+    """The music bed's dip before the top-salience moment (``sound.peak_dip_db``, rushes#665): ``{t, db, sid, score,
+    reason}`` in output time, or None (off, no salience, or no kept sentence salient enough)."""
+    db = float(ctx.p("sound.peak_dip_db", 0.0) or 0.0)
+    if db <= 0 or not ctx.w("salience.json").exists() or not ctx.w("sentences.json").exists():
+        return None
+    sal = read_artifact(ctx.w("salience.json"), "salience").get("sentences")
+    m = ss.peak_moment(read_artifact(ctx.w("sentences.json"), "sentences"), sal, edl["pieces"])
+    return None if m is None else {**m, "db": db}
+
+
 def _inputs(ctx: Ctx) -> list[Path]:
-    """The cut's files, and the sound library's files the beds may use (hashed: a changed track re-runs audio)."""
-    files = [ctx.w(f) for f in ("voice.wav", "edl.json", "words.json", "scan.json")] + soundrun.library_files(ctx)
+    """The cut's files, what is said (the dip before the peak), and the sound library's files the beds may use (hashed:
+    a changed track re-runs audio)."""
+    files = [ctx.w(f) for f in ("voice.wav", "edl.json", "words.json", "scan.json", "sentences.json", "salience.json")]
+    files += soundrun.library_files(ctx)
     if ctx.p("intro.place", "after_hook") == "after_hook" and ctx.p("render.intro"):
         files.append(Path(str(ctx.p("render.intro"))).expanduser())
     return files
@@ -551,6 +567,7 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
             "sound.beat_align",
             "sound.ambience",
             "sound.ambience_db",
+            "sound.peak_dip_db",
             "plugins.allow",
         ),
         *("intro.place", "render.intro", *J.reads("bumper")),
@@ -560,7 +577,7 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
     inputs=_inputs,
     outputs=["work/mix.wav", "work/audio.json", "work/voice_bus.wav", "work/fx_bus.wav"],
     tool="ffmpeg",
-    needs=["work/voice.wav", "work/edl.json", "work/words.json", "work/scan.json"],
+    needs=[*(f"work/{n}" for n in ("voice.wav", "edl.json", "words.json", "scan.json", "sentences.json", "salience.json"))],
     writes=[
         "work/df/**",
         "work/denoise/**",

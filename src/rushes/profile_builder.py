@@ -481,6 +481,10 @@ def save_profile(given: dict[str, Any], *, overwrite: bool = False, directory: P
     root = root.resolve()
     filename = f"{slug}.toml"
     candidate = root / filename
+    if overwrite and candidate.is_file() and not candidate.is_symlink():
+        from .profile_history import snapshot  # noqa: PLC0415
+
+        snapshot(candidate, "the profile builder replaced it")
     if not _supports_profile_dir_fd():
         _save_profile_by_path(root, filename, slug, text, overwrite)
         return candidate
