@@ -12,7 +12,12 @@ and for a future desktop app that hosts the agent session (design note: `docs/de
 
 ## The tools are the CLI
 
-Every tool is exactly one `rushes ... --json` command line, run as a child process; the tool returns that command's
+The server handles `rushes_guide` directly. It also serves the same content at `rushes://guide/edit`,
+`rushes://guide/feedback` and `rushes://guide/export`. Each connection tracks successful reads separately.
+Each task returns one full skill per call. Follow `next` with the `skill` argument or append the skill name
+to the resource URI. A run, feedback change or export requires every part of its task in this connection.
+
+Each tool below is one `rushes ... --json` command line, run as a child process; the tool returns that command's
 JSON envelope, unless the privacy check below withholds it. There is no tool logic of its own beyond the checks below.
 
 | Tool | Command line |

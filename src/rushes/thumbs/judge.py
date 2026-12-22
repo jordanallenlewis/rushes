@@ -246,8 +246,8 @@ def judge(
         if provider == "auto" and budget.remaining > 0 and time.monotonic() < budget.deadline:
             system, user = build_prompt(a, b, send_frames=send_frames)
             job = _llm(cfg, max(1.0, budget.deadline - time.monotonic()))
+            job["job"] = "judge"
             if routed:
-                job["job"] = "judge"
                 images = [_frame_b64(c.get("file")) for c in (a, b)] if job.get("frames") else []
                 if all(images) and images:
                     job["images"] = images

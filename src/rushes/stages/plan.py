@@ -250,7 +250,7 @@ def plan(ctx: Ctx) -> None:
                 if s["id"] not in cut
             )
             ans = ask_tiers(
-                roles.for_job(ctx.profile.section("llm"), "plan"),
+                {**ctx.profile.section("llm"), "job": "plan"},
                 system,
                 "Transcript:\n" + transcript,
                 schema,

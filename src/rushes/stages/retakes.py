@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .. import roles, script_takes, trims
+from .. import script_takes, trims
 from ..artifacts import read_artifact, write_artifact
 from ..llm import LLMError, Provider, ask_json
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
@@ -152,7 +152,7 @@ def retakes(ctx: Ctx) -> None:
         int(ctx.p("retakes.min_shared_words", 3)),
         bool(ctx.p("retakes.cut_fragments")),
     )
-    prov = Provider(roles.for_job(ctx.profile.section("llm"), "retakes"))
+    prov = Provider({**ctx.profile.section("llm"), "job": "retakes"})
     by_model: dict[str, list[str]] = {}  # the labels the model added (flags.json model): chosen_by model in the pack
     if (ctx.p("retakes.llm") or prov.cfg.get("routing")) and prov.enabled and sents:
         ids = {s["id"] for s in sents}
