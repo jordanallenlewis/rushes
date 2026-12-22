@@ -175,7 +175,7 @@ def test_local_draft_and_gated_run(sample_take, monkeypatch):
     def answer(self, system, user, schema):
         assert self.cfg["provider"] == "openai-compatible"
         self.sent = True
-        if "job" not in self.cfg:
+        if self.cfg.get("job") not in ("copilot", "critic"):
             return "{}"
         data = json.loads(user)
         seen.append(self.cfg["job"])

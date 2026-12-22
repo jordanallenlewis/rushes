@@ -14,11 +14,16 @@ from .util import jload, jsave
 BENCHMARK = Path(__file__).parent / "data" / "job-order.json"
 
 
-def recommendations() -> dict:
+def measurements() -> dict:
     try:
-        return json.loads(BENCHMARK.read_text())["order"]
-    except (OSError, ValueError, KeyError):
+        data = json.loads(BENCHMARK.read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
         return {}
+
+
+def recommendations() -> dict:
+    return measurements().get("order", {})
 
 
 def attempts(ctx) -> list[dict]:
@@ -42,7 +47,8 @@ def finish_report(ctx) -> None:
     previous = report.pop("copilot", None)
     if "copilot" in ctx._shared:
         report["copilot"] = ctx._shared["copilot"]
-    if ctx.p("llm.routing") or "copilot" in report:
+    guided = any(a.get("skills") for a in [*report.get("ai_jobs", []), *ctx._shared.get("ai_jobs", [])])
+    if ctx.p("llm.routing") or "copilot" in report or (guided and ctx.p("llm.provider") != "none"):
         report["ai_jobs"] = attempts(ctx)
     else:
         ctx.w("ai_jobs.json").unlink(missing_ok=True)

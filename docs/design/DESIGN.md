@@ -1076,7 +1076,7 @@ contract); docs page updated in the right Diataxis quadrant; CHANGELOG line appe
 
 *(diataxis: four kinds, never mixed; documentation-and-adrs: ADRs, drift detection, prose review.)*
 
-Target layout of `docs/` (built with MkDocs Material, MIT, to GitHub Pages; the README stays the landing page):
+Target layout of `docs/` (built with MkDocs Material, MIT; the README stays the landing page):
 
 | Kind | Purpose | Pages (initial) |
 |---|---|---|
@@ -1164,7 +1164,7 @@ Only decisions that change what gets built and that the evidence cannot settle. 
 Decided by evidence (recorded so they are not re-asked): Apache-2.0; hosting under the maintainer's account; HyperFrames
 as the graphics renderer; BiRefNet + temporal filter as the default matte; no telemetry; GitHub Discussions instead of
 a chat server; no self-hosted CI runners on a public repository (fork PRs would execute on the maintainer's machine);
-docs on GitHub Pages without a custom domain.
+docs without a site of their own.
 
 ## 19. What is left to the builder
 

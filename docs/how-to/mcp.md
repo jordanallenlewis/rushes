@@ -67,8 +67,17 @@ args = ["-m", "rushes", "mcp", "--root", "/path/to/takes"]
 
 Ask the client to call `rushes_stages` with `{}`. You should see the stages in pipeline order.
 
+Before starting an edit, call `rushes_guide` with `{"task":"edit"}` or read `rushes://guide/edit`.
+Each response contains one full skill. Use `data.next` as the next skill name, for example
+`{"task":"edit","skill":"talking-head"}`, or read `rushes://guide/edit/talking-head`. The `parts` list
+names every required skill. Read them in any order until `next` is null. Tool and resource reads count
+together for the current connection. Use the same steps with `feedback` before applying decisions and
+`export` before exporting.
+A missing guide blocks the command and `error.fix` gives the exact call. Status, QA and feedback previews stay open.
+
 | Tool | What it does |
 |---|---|
+| `rushes_guide` | Read the bundled skills for `edit`, `feedback` or `export`. |
 | `rushes_contract` | List commands, input schemas, error kinds and exit codes. |
 | `rushes_doctor` | Check hardware and installed tools. |
 | `rushes_stages` | List stages and the profile keys they read. |

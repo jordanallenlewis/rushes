@@ -338,7 +338,10 @@ def test_draft_audit(sample_take, tmp_path, monkeypatch):
     rec = run_draft(ctx)
     audit = json.loads(ctx.w("draft/qa.json").read_text())
     assert audit["ai_jobs"] == rec["ai_jobs"]
+    from rushes.skill_guides import guidance
+
     assert rec["ai_jobs"][-1] == {
+        "skills": guidance("review")[1],
         "job": "review",
         "service": "local",
         "version": "demo",

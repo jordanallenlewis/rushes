@@ -31,6 +31,10 @@ such as `packaging`), and its `LICENSE` and `UPSTREAM.md` are copied in with it.
 replaced without `--force`: on a clash nothing is copied and the command exits 2. `video-use` holds no `SKILL.md`
 (rules and a helper script only), so it is not installable; use it from a checkout.
 
+With no names, the installer also prints a command to add the third-party editing skills. Run `rushes doctor`
+to check the default agent folders for missing or different copies. Check any local changes before replacing them.
+The [MCP server](../docs/how-to/mcp.md) serves guides directly, so connecting a client requires no installation of skill files.
+
 ## Updating vendored skills
 
 Each vendored folder has `UPSTREAM.md` (repository, commit, date, what was changed) and the upstream `LICENSE`.
