@@ -3,6 +3,7 @@
 Invariants:
 - A clean soft silhouette must score zero interior dips. Test: tests/test_alpha_health.py::test_clean_soft_silhouette_has_no_interior_dips
 - Repair weak alpha on dark clothing while preserving visible background inside it. Test: tests/test_alpha_health.py::test_repair_preserves_background_inside_black_pocket
+- Repair an enclosed hand patch above half alpha without filling the gap beside it. Test: tests/test_alpha_health.py::test_repair_fills_a_thumb_over_a_gap_only_while_the_hand_covers_it
 - Fill a thin enclosed contour that never reaches clear alpha when it shows the solid subject on any side of it. Test: tests/test_alpha_health.py::test_repair_fills_thin_contours_inside_a_hand_blurred_over_a_busy_object
 """
 
@@ -31,6 +32,7 @@ NEAR_BLACK = 0.05
 OPEN_BRIGHTNESS_STEPS = 3.0  # in a core below 0.5, this much brighter or darker than the subject is a gap at any hue
 CLEAR_ALPHA = 0.05  # below this the matte shows the room: an enclosed component reaching it may be a real hole
 THIN_UNLIKE_SHARE = 0.05  # a thin contour is filled when at most this share of it looks like none of its sides
+COVERED_UNLIKE_SHARE = 0.15  # ... or this much, when the matte says subject (over 0.5) and the patch as a whole looks like it
 EDGE_STEP = 0.25  # added_edge_steps: a jump between neighbouring soft-edge samples at least this big is a hard step
 EDGE_STEP_GAIN = 0.10  # ... counted only where it is this much steeper than the same neighbours in the matte given
 # ... after scaling the matte's own jump by the steepest slope a smooth, monotonic alpha remap may have: the cut-out's
@@ -148,11 +150,9 @@ def _different_material(
 def repair_interior(alpha: np.ndarray, picture: np.ndarray) -> np.ndarray:
     """Solidify only subject material inside soft pockets, preserving openings and visible background.
 
-    Each pixel is compared with the nearest solid subject. In a pocket that never reaches clear alpha (`CLEAR_ALPHA`) and
-    has no core thick enough to be an opening (`_opening_core`, the test `interior_dips` uses), it is compared with the
-    solid subject on every side and filled whole when nearly all of it matches one: in a hand motion-blurred over a busy object a contour lies on an edge of the picture,
-    so its nearest neighbour may show the other side of that edge (#301). A narrow gap between an arm and the body looks
-    like neither side and stays open."""
+    A blurred hand can cross a colour boundary, so the nearest solid pixel may be on the wrong side (#301).
+    Try all sides for thin contours above clear alpha, and for any patch where the matte stays on the subject side of
+    0.5 and the core matches the solid ring; there a few pixels may be a blend of two parts of the subject. A real gap can show different material from every side."""
     a = np.asarray(alpha, np.float32)
     out = a.copy()
     labels, opening = _soft_components(a, max(1.0, 0.015 * min(a.shape)))
@@ -180,10 +180,20 @@ def repair_interior(alpha: np.ndarray, picture: np.ndarray) -> np.ndarray:
         colour = p[box][component]
         solid = p[box][nearest]
         different = _different_material(colour, texture[box][component], solid, texture[box][nearest], background)
-        if different.any() and float(a[box][component].min()) >= CLEAR_ALPHA:
-            if _opening_core(component, a[box], a.shape) is None:
+        if different.any() and (minimum_alpha := float(a[box][component].min())) >= CLEAR_ALPHA:
+            core = _opening_core(component, a[box], a.shape)
+            sample = component if core is None else core
+            covered = minimum_alpha > 0.5 and not _different_material(
+                np.median(p[box][sample], axis=0),
+                np.median(texture[box][sample]),
+                np.median(p[box][ring], axis=0),
+                np.median(texture[box][ring]),
+                background,
+            )
+            if core is None or covered:
                 unlike = _unlike_every_side(component, a[box] >= 0.95, p[box], texture[box], radius, background)
-                if np.count_nonzero(unlike) <= THIN_UNLIKE_SHARE * len(unlike):  # whole or not at all: no speckles
+                share = COVERED_UNLIKE_SHARE if covered else THIN_UNLIKE_SHARE
+                if np.count_nonzero(unlike) <= share * len(unlike):  # whole or not at all: no speckles
                     different[:] = False
         out[box][component] = np.where(different, a[box][component], 1.0)
     return out

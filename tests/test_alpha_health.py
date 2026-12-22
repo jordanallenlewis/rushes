@@ -296,6 +296,39 @@ def test_repair_fills_thin_contours_inside_a_hand_blurred_over_a_busy_object():
     np.testing.assert_array_equal(repaired[~contours], alpha[~contours])  # the hand's own soft edge is untouched
 
 
+def test_repair_fills_a_thumb_over_a_gap_only_while_the_hand_covers_it():
+    """The thumb base matches the hand, but the closest solid pixels on the left are in shadow (#301)."""
+    alpha = np.ones((180, 240), np.float32)
+    picture = np.full((*alpha.shape, 3), [87, 57, 48], np.uint8)
+    picture[:, :100] = [60, 48, 46]
+    patch = np.s_[60:120, 100:132]
+    for low, covered in ((0.0, False), (0.52, True), (0.15, False), (0.52, False)):
+        alpha[patch] = low
+        picture[patch] = [87, 57, 48] if covered else [130, 136, 141]
+        repaired = repair_interior(alpha, picture)
+        if covered:
+            assert interior_dips(alpha, picture)["dip_pixels"] == 60 * 32
+            assert np.all(repaired == 1.0)
+        else:
+            np.testing.assert_array_equal(repaired, alpha)
+
+
+def test_repair_fills_a_thin_covered_patch_with_a_few_blended_pixels():
+    """At a 1024 px model input the thumb's patch is thin, and a tenth of it blends light and shaded skin (#301)."""
+    alpha = np.ones((1024, 1024), np.float32)
+    skin = np.full((1024, 1024, 3), [87, 57, 48], np.uint8)
+    skin[:, :700] = [60, 48, 46]
+    patch, blend = np.s_[820:860, 700:706], np.s_[820:824, 700:706]
+    alpha[patch] = 0.53
+    skin[blend] = [120, 80, 68]  # like neither side, 10 % of the patch
+    assert np.all(repair_interior(alpha, skin) == 1.0)
+    weak = np.where(alpha < 1, np.float32(0.45), alpha)
+    assert np.any(repair_interior(weak, skin)[blend] < 1.0)  # the matte leans to the room: not filled whole
+    room = skin.copy()
+    room[patch] = [130, 136, 141]
+    np.testing.assert_array_equal(repair_interior(alpha, room), alpha)
+
+
 def test_repair_keeps_a_thin_see_through_slit_inside_the_subject():
     """The same thin shape with a clear core (alpha 0, the room's colour in the picture) is a real slit between
     fingers, not a contour: it stays open."""
