@@ -163,7 +163,14 @@ components:
   hardware_profiles:
   - cpu
   notes: Same-clock OBS files need no correlation; separate devices do.
-  contract: {pending: ingest}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_ingest.py
+    entry: rushes.stages.ingest:ingest
+    checked: "2026-12-22"
+    # the probe returns the container's and each stream's start_time; axcorrelate is not called: ingest extracts the
+    # sound as below and correlates it in NumPy
+    probe: {"-v": error, "-show_streams": true, "-show_format": true, "-of": json}
+    voice: {"-map": "0:a:{track}", "-ac": "1", "-ar": "48000", "-c:a": pcm_f32le}
+    sync: {"-map": "0:a:0", "-ac": "1", "-ar": "8000", "-t": "180", "-c:a": pcm_f32le}  # each extra file
 - id: audalign
   stage: ingest
   name: audalign

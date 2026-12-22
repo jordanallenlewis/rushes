@@ -50,6 +50,7 @@ def test_every_contract_has_its_test():
     names["google-api-python-client"] = "publish"
     names |= dict.fromkeys(("deepfilternet3", "ffmpeg-normalize", "ffmpeg-voice-chain"), "audio")
     names |= dict.fromkeys(("libass", "pysubs2-libass"), "captions")
+    names["ffprobe-start-time-offsets-ffmpeg-axcorr"] = "ingest"
     for cid in contracts.covered():
         assert (root / "tests" / "contracts" / f"test_{names.get(cid, cid.replace('-', '_'))}.py").exists(), cid
     assert set(names) <= set(contracts.covered())
