@@ -34,18 +34,26 @@ def status(component: dict) -> tuple[str, str]:
     ``covered_by`` (another entry's contract covers its call; detail = that id), ``pending`` (wired, contract still to
     write; detail = the family PR it belongs to) or ``none`` (Rushes does not call it; detail = why). ValueError for
     an entry that states none of these, or more than one."""
-    c = component.get("contract")
-    found = [("contract", str(component["invocation"].get("entry", "")))] if isinstance(component.get("invocation"), dict) else []
-    if isinstance(c, dict):
-        found += [(k, str(v)) for k, v in c.items() if k in STATES[1:]]
-    if len(found) != 1 or (isinstance(c, dict) and set(c) - set(STATES[1:])):
-        raise ValueError(f"{component.get('id')}: state exactly one of invocation, contract.covered_by/pending/none")
-    return found[0]
+    invocation = component.get("invocation")
+    contract = component.get("contract")
+    if isinstance(invocation, dict) and "contract" not in component:
+        entry = invocation.get("entry")
+        if isinstance(entry, str) and entry.strip():
+            return "contract", entry
+    if isinstance(contract, dict) and len(contract) == 1 and "invocation" not in component:
+        state, detail = next(iter(contract.items()))
+        if state in STATES[1:] and isinstance(detail, str) and detail.strip():
+            return state, detail
+    raise ValueError(f"{component.get('id')}: state exactly one of invocation.entry, contract.covered_by/pending/none")
 
 
 def coverage(registry: list[dict] | None = None) -> dict[str, Any]:
     """The coverage table: every component's state, and the share of wired components with a contract."""
     rows = [(c["id"], *status(c)) for c in (registry if registry is not None else deps.load())]
+    owners = {cid for cid, state, _ in rows if state == "contract"}
+    for cid, state, detail in rows:
+        if state == "covered_by" and detail not in owners:
+            raise ValueError(f"{cid} is covered by {detail}, which has no invocation contract")
     wired = [r for r in rows if r[1] != "none"]
     done = [r for r in wired if r[1] != "pending"]
     return {"rows": rows, "wired": len(wired), "contracted": len(done), "share": len(done) / len(wired) if wired else 1.0}
