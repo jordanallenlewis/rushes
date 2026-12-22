@@ -57,7 +57,31 @@ _BARE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")  # fullmatch: a profile or
 _OMIT = {
     "contract": {"markdown"},
     "doctor": {"run", "target", "rush", "landmarker", "accel", "profile", "wake_remote"},
-    "profile": {"action", "other", "keys", "extends", "dir", "description", "ask", "answers", "markdown"},
+    # The profile tools are read-only (show, validate): the arguments of notes/learn/suggest --style/history/restore/
+    # export/import (writes, files, confirmations) never reach an agent.
+    "profile": {
+        "action",
+        "other",
+        "keys",
+        "extends",
+        "dir",
+        "description",
+        "ask",
+        "answers",
+        "markdown",
+        "more",
+        "text",
+        "write",
+        "yes",
+        "accept",
+        "reject",
+        "takes",
+        "min_takes",
+        "min_share",
+        "style",
+        "file",
+        "output",
+    },
     "run": {"events", "no_signoff"},
     "feedback": {"action", "file", "text", "at", "id", "propose"},  # propose asks a second model; the agent is one
 }

@@ -154,6 +154,21 @@ def test_scan_words_are_neither_shown_nor_named(tmp_path, monkeypatch):
     assert "RUSHES_AGENT_GUARD" not in os.environ
 
 
+def test_run_ids_are_not_read_as_phone_or_card_numbers_but_numbers_are():
+    """A run id's time and a hex part that starts with digits read as a phone or card number (about 7.6% of random run
+    ids): the gate withheld rushes_run results at random once a turn carried its run id (#747). A string that is
+    exactly a run id is skipped."""
+    from rushes import detect
+
+    for rid, rule in (("20261221T060631-0741c7a8", "phone"), ("20261221T113146-07923986", "card-number")):
+        assert [h["rule"] for h in detect.scan_text(rid, secrets=False)] == [rule]  # real run ids that trip a detector
+    for rid in ("20261221T060631-0741c7a8", "20261221T113146-07923986", "20261221T152738-unknown"):
+        text = gate.outgoing_text({"data": {"turn": {"run": rid}, "runs": [rid]}, "run": rid})
+        assert rid not in text and not detect.scan_text(text, secrets=False)
+    for text in ("call 415 555 0133", "4111111111111111", "run 20261221T060631-0741c7a8 by 415 555 0133"):
+        assert text in gate.outgoing_text({"error": text})  # anything more than a bare run id is still read
+
+
 def test_cache_keys_are_not_read_as_phone_numbers_but_numbers_are():
     digest = "a1037945926bcdef"
     assert digest not in gate.outgoing_text({"key": digest, "input": f"edl.json:cut:{digest}"})

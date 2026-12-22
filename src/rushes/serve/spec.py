@@ -25,6 +25,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/setup", None),
     ("POST", "/api/setup", None),
     ("POST", "/api/setup/check", None),
+    ("GET", "/api/doctor", "doctor"),
     ("GET", "/api/hardware", None),
     ("POST", "/api/hardware", None),
     ("POST", "/api/hardware/release", "setup"),
@@ -32,6 +33,11 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/takes", None),
     ("POST", "/api/takes/example", None),
     ("GET", "/api/profiles", "profile list"),
+    ("GET", "/api/profiles/{profile}/explain", "profile explain"),
+    ("GET", "/api/profiles/{profile}/history", "profile history"),
+    ("GET", "/api/profiles/{profile}/learn", "profile learn"),
+    ("POST", "/api/profiles/{profile}/learn", "profile learn"),
+    ("POST", "/api/profiles/{profile}/notes", "profile notes"),
     ("GET", "/api/takes/{take}/files", None),
     ("POST", "/api/takes/{take}/name", "project rename"),
     ("POST", "/api/takes/{take}/delete", "project delete"),
@@ -39,6 +45,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/takes/{take}/hide", "project hide"),
     ("GET", "/api/trash", "project trash"),
     ("PUT", "/api/takes/{take}/upload/{name}", None),
+    ("GET", "/api/takes/{take}/upload/{name}", None),
     ("GET", "/api/takes/{take}/status", "status"),
     ("POST", "/api/takes/{take}/run", "run"),
     ("POST", "/api/takes/{take}/rerun", "run"),
@@ -49,9 +56,15 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/runs/{run_id}/resume", None),
     ("WS", "/api/events/{take}", None),
     ("GET", "/api/takes/{take}/review-pack", "review-pack"),
+    ("GET", "/api/takes/{take}/style-match", "style-match"),
     ("GET", "/api/takes/{take}/feedback", "feedback show"),
     ("POST", "/api/takes/{take}/feedback", "feedback save"),
     ("POST", "/api/takes/{take}/feedback/apply", "feedback apply"),
+    ("GET", "/api/takes/{take}/thread", "thread show"),
+    ("POST", "/api/takes/{take}/thread", "thread say"),
+    ("GET", "/api/takes/{take}/versions", "version list"),
+    ("GET", "/api/takes/{take}/versions/compare", "version compare"),
+    ("POST", "/api/takes/{take}/versions/{n}/revert", "version revert"),
     ("GET", "/api/takes/{take}/signoff", "signoff status"),
     ("POST", "/api/takes/{take}/signoff/{group}", "signoff"),
     ("GET", "/api/takes/{take}/qa", None),
@@ -82,6 +95,8 @@ def capabilities(parser) -> dict:  # noqa: ANN001
 
     return {
         "feedback": FEEDBACK_LIVE and "feedback" in sub.choices,
+        "thread": "thread" in sub.choices,  # GET/POST /api/takes/{take}/thread: steer the edit in plain words (#40)
+        "versions": "version" in sub.choices,  # GET versions, versions/compare, POST versions/{n}/revert (#43)
         "outputs": True,  # GET /outputs and /media/.../file/{name}
         "frame_history": True,  # GET /frames and /media/.../live/{stage}/{k}.jpg (kept live frames)
         # the camera's corner can be pinned from the studio once camoverlay.corner is a reviewed key (SAFE_SET_KEYS)
@@ -95,10 +110,13 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "signoff": True,  # run / rerun bodies take "signoff": true (hands-on: the render waits for sign-off)
         "new_take": True,  # POST /api/takes and GET /api/takes/{take}/files
         "upload": True,  # PUT /api/takes/{take}/upload/{name}
+        "upload_resume": True,  # PUT with Content-Range (chunks) and GET of the same URL: how far it got (#44)
         "source_media": True,  # GET /media/{take}/source/{name} (Range) and .../poster.jpg: the take before any run
         "projects": True,  # POST /api/takes/{take}/name, /delete, /restore, /hide and GET /api/trash (#256, #257, #268)
         "ai_services": True,  # GET /api/ai and POST /api/ai/test: the AI services screen
+        "doctor": True,  # GET /api/doctor: rushes doctor for the first run, each failure with its fix (#44)
         "setup": True,  # GET/POST /api/setup, /api/hardware and POST /api/ai/choose: the first run and the settings page
+        "style": True,  # GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes
         "example": _example_bundled(),  # POST /api/takes/example: false in an install without the sample take
     }
 

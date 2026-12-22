@@ -110,18 +110,59 @@ export function remedyFor(failedGates: string[], failedStage: string | null, r: 
   return { primary: action('Try again', from, [], r, lastSecs), fallback: null };
 }
 
-/** Use a preset only if it targets the setting the server named. A bare retry needs changed inputs. */
+/** Failed checks that one fix addresses (#684): the blur, the cut-out, the cuts, ... A group's remedy is null when no
+ * re-run is known to help; the studio then offers to review it. */
+export interface CheckGroup {
+  key: string;
+  label: string;
+  checks: FailedCheck[];
+  remedy: Remedy | null;
+}
+
+const FAMILIES: { key: string; label: string; test: RegExp }[] = [
+  { key: 'blur', label: 'Background blur', test: /^bokeh_/ },
+  { key: 'cutout', label: 'Cut-out of the person', test: /^(matte_|camoverlay_|cutout_|overlay_alpha_stable$)/ },
+  { key: 'skin', label: 'Skin retouch', test: /^skin_/ },
+  { key: 'cut', label: 'Cuts and pauses', test: /^(pauses|edit_no_repeats|edit_no_doubles|word_endings|captions_no_fillers|master_speech|cold_open_complete|edges_clean)$/ },
+  { key: 'broll-text', label: 'Captions over B-roll', test: /^(caption|card)_broll_text$/ },
+  { key: 'broll', label: 'B-roll', test: /^broll_/ },
+  { key: 'captions', label: 'Captions', test: /^caption/ },
+];
+
+/** A preset only when it changes a setting the server named; else the stage the server says a re-run starts from
+ * (a check it names no setting for); else none: re-running unchanged inputs gives the same result. */
+function groupRemedy(checks: FailedCheck[], r: RunView, lastSecs: Record<string, number>): Remedy | null {
+  const keys = new Set(checks.map((c) => c.profile_key).filter(Boolean));
+  const preset = remedyFor(checks.map((c) => c.id), 'qa', r, lastSecs);
+  if (preset.primary.set.some((entry) => keys.has(entry.split('=')[0]))) return preset;
+  const from = checks.find((c) => c.rerun_from && !c.profile_key)?.rerun_from;
+  return from ? { primary: action(`Re-run from ${plainStage(from)}`, from, [], r, lastSecs), fallback: null } : null;
+}
+
+export function checkGroups(checks: FailedCheck[], r: RunView, lastSecs: Record<string, number>): CheckGroup[] {
+  const groups = new Map<string, { label: string; checks: FailedCheck[] }>();
+  for (const check of checks) {
+    const family = FAMILIES.find((f) => f.test.test(check.id));
+    // a check of no known family goes with the others that name the same setting, else alone
+    const key = family?.key ?? `other:${check.profile_key ?? check.id}`;
+    if (!groups.has(key)) groups.set(key, { label: family?.label ?? '', checks: [] });
+    groups.get(key)!.checks.push(check);
+  }
+  return [...groups]
+    .map(([key, g]) => ({ key, label: g.label, checks: g.checks, remedy: groupRemedy(g.checks, r, lastSecs) }))
+    .sort((a, b) => b.checks.length - a.checks.length); // the most failures first; a stable sort keeps the run's order
+}
+
+/** The card's fix: the remedy of the group with the most failed checks (the first such group on a tie). */
 export function checkRemedy(checks: FailedCheck[], gates: string[], r: RunView, lastSecs: Record<string, number>) {
-  const repair = checks.slice(0, 3).find((c) => c.profile_key || c.rerun_from || c.command);
-  if (repair?.rerun_from && !repair.profile_key) {
-    const from = repair.rerun_from;
-    return { remedy: { primary: action(`Re-run from ${plainStage(from)}`, from, [], r, lastSecs), fallback: null } };
+  if (!checks.length) {
+    const preset = remedyFor(gates, 'qa', r, lastSecs);
+    return preset.primary.set.length ? { remedy: preset, groups: [] } : { remedy: null, groups: [] };
   }
-  const preset = remedyFor(repair ? [repair.id] : gates, 'qa', r, lastSecs);
-  if (preset.primary.set.some((entry) => !checks.length || entry.split('=')[0] === repair?.profile_key)) {
-    return { remedy: preset };
-  }
-  return { remedy: null, repair };
+  const groups = checkGroups(checks, r, lastSecs);
+  const best = groups.reduce<CheckGroup | null>((top, g) => (g.remedy && (!top || g.checks.length > top.checks.length) ? g : top), null);
+  if (best) return { remedy: best.remedy, groups };
+  return { remedy: null, repair: checks.slice(0, 3).find((c) => c.profile_key || c.rerun_from || c.command), groups };
 }
 
 export function costLine(action: RemedyAction): string {

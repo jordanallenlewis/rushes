@@ -55,7 +55,12 @@ def prohibited_spans(ctx: Ctx) -> list[tuple[float, float]]:
     return out
 
 
-EXPORTS = ("timeline.otio", "timeline.edl")
+EXPORTS = (  # rushes.nle: the layered timeline and the NLE zips (rushes export) reference or carry the media too
+    "timeline.otio",
+    "timeline.edl",
+    "timeline-layered.otio",
+    *(f"timeline-{fmt}.zip" for fmt in ("premiere", "resolve", "kdenlive")),
+)
 EXPORT_FIX = (
     "an editable timeline points at the original media, which still holds what was dropped or blurred; "
     "export the rendered master instead, or remove the redaction and the scan hit and re-run the cut"

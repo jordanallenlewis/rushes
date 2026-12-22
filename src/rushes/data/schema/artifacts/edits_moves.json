@@ -20,6 +20,8 @@
           "kind": {
             "enum": [
               "push-in",
+              "pull-out",
+              "drift",
               "punch-in",
               "ken-burns",
               "screen-reframe",

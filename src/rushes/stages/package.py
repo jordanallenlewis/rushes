@@ -23,7 +23,7 @@ from ..artifacts import read_artifact, write_artifact
 from ..endscreen import MIN_VIDEO_S
 from ..endscreen_place import studio_elements
 from ..lint import lint_text, youtube_metadata
-from ..llm import ask_tiers, local_endpoint
+from ..llm import ask_tiers, choice_of, local_endpoint
 from ..phrases import NEUTRAL_TITLE, human_title, proposal_problems, rules_title, sentence_case
 from ..pipeline import Ctx, StageFailed, stage
 from ..timeline import master_chapters, master_offset_s, master_runtime
@@ -222,7 +222,7 @@ def package(ctx: Ctx) -> None:
     ctx.events.decided(
         "video title",
         f"{title_tier}: {title_why}",
-        chosen={"tier": title_tier, "title": title},
+        chosen={"tier": title_tier, "title": title, **(choice_of(tier) if title_tier == tier["tier"] else {})},
         candidates=[c["title"] for c in scored],
         scores=[c["score"] for c in scored],
         rejected=[a for a in tier["attempts"] if not a.get("ok")] + [{"title": t} for t in copy.get("dropped_titles", [])],
