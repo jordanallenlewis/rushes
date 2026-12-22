@@ -11,6 +11,22 @@ test('take list and contract load from the real server', async ({ page }) => {
   await expect(page.locator('article[data-take]').first()).toBeVisible();
 });
 
+test('the profile editor sets reviewed keys on a copy (capability profile_keys, #723)', async ({ page }) => {
+  // Nothing is saved: a draft only, so the server's computer keeps no profile from this test.
+  const drafts: { set?: Record<string, unknown> }[] = [];
+  page.on('request', (r) => { if (r.url().includes('/api/profile/draft')) drafts.push(r.postDataJSON()); });
+  await page.goto('#/profiles/vlog');
+  await page.getByRole('button', { name: 'Duplicate to edit' }).click();
+  const style = page.getByRole('complementary', { name: 'Style' });
+  const camera = style.getByRole('slider', { name: 'Camera motion', exact: true });
+  await expect(camera).toBeEnabled();
+  await expect(page.locator('[data-macro="camera"]')).not.toContainText('takes this from the profile’s file');
+  await camera.focus();
+  await page.keyboard.press('Home');
+  await expect.poll(() => drafts.some((d) => d.set?.['moves.style'] === 'off')).toBe(true);
+  await expect(page.getByTestId('profile-status')).not.toContainText(/error|not valid/i);
+});
+
 test('run view connects to the event stream', async ({ page }) => {
   test.skip(!take, 'RUSHES_E2E_TAKE not set');
   await page.goto(`#/take/${take}/${profile}/run`);

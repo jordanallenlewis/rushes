@@ -1,6 +1,7 @@
 // What the profile editor remembers. A profile saved from the studio is kept as the choices that wrote it, so it can
 // be edited again (the server lists profiles by name only). Edits that are not saved yet live for the session (the
 // tab's own storage), so leaving the screen or loading it again never loses them and never saves them.
+import { readJsonPref, writeJsonPref } from './prefs';
 import type { ProfileDraft } from './profileStyle';
 
 const MADE = 'rushes.profiles.made';
@@ -36,8 +37,8 @@ class ProfileStore {
   /** By `new:<n>`: what a profile that was never saved started as. */
   fresh = $state<Record<string, ProfileDraft>>(drafts(FRESH, session));
   /** "Show keys" and the key names beside the values. */
-  showKeys = $state(read<boolean>(KEYS, false));
-  keyNames = $state(read<boolean>(`${KEYS}.names`, true));
+  showKeys = $state(readJsonPref<boolean>(KEYS, false));
+  keyNames = $state(readJsonPref<boolean>(`${KEYS}.names`, true));
   private n = Math.max(0, ...Object.keys(this.fresh).map((id) => Number(id.slice(4)) || 0));
   private keep(): void {
     write(EDITS, this.edits, session);
@@ -71,11 +72,11 @@ class ProfileStore {
   }
   setShowKeys(on: boolean): void {
     this.showKeys = on;
-    write(KEYS, on);
+    writeJsonPref(KEYS, on);
   }
   setKeyNames(on: boolean): void {
     this.keyNames = on;
-    write(`${KEYS}.names`, on);
+    writeJsonPref(`${KEYS}.names`, on);
   }
 }
 
