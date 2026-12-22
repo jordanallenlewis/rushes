@@ -196,14 +196,17 @@ def run_chain(
 ) -> str:
     """``[inp]`` -> exactly ``frames`` frames from index ``start`` of the CFR stream -> ``[out]`` (PTS from 0).
 
+    Start the CFR clock before the requested frame so ffmpeg holds the first picture if video starts late,
+    keeping enough preroll to clone the last frame even for a run entirely past EOF.
     ``tpad`` clones the last frame through the caller's delay-aware tail allowance so a run that ends on or just past
     the file's last frame is never short;
     ``colour`` tags the frames with the master's colour (and converts full range to limited).
     ``hold``: frame ``start`` alone, cloned to ``frames`` frames (a still)."""
     tag = f",{colour.tag()}" if colour else ""
+    start_s = float(max(0, start - tail_clone - 1) / fps_rational(fps))
     end, still = (start + 1, f",tpad=stop_mode=clone:stop={frames - 1}") if hold else (start + frames, "")
     return (
-        f"[{inp}]{cfr_filter(fps)},tpad=stop_mode=clone:stop={max(0, int(tail_clone))},"
+        f"[{inp}]{cfr_filter(fps)}:start_time={start_s:.9f},tpad=stop_mode=clone:stop={max(0, int(tail_clone))},"
         f"trim=start_pts={start}:end_pts={end},setpts=PTS-STARTPTS{still}{tag}[{out}]"
     )
 

@@ -32,14 +32,17 @@ def _ff(*args) -> None:
     subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, args)], check=True, capture_output=True)
 
 
-def _numbered_take(path: Path, seconds: float = 6.0, sound_s: float | None = None) -> None:
-    """Frame N shows N in binary: bar b (of ``BITS`` across the width) is white when bit b of N is set. ``sound_s``: the
-    sound runs this long (default: as long as the picture)."""
-    lum = f"if(bitand(N\\,pow(2\\,floor(X*{BITS}/W)))\\,235\\,16)"
+def _numbered_take(path: Path, seconds: float = 6.0, sound_s: float | None = None, delay: int = 0) -> None:
+    """Each frame shows its intended index in binary, including the initial video delay in frames.
+    Bar b is white when bit b is set. The sound lasts sound_s seconds (default: as long as the picture)."""
+    lum = f"if(bitand(N+{delay}\\,pow(2\\,floor(X*{BITS}/W)))\\,235\\,16)"
     _ff(
+        *(["-itsoffset", delay * 1001 / 30000] if delay else []),
         *("-f", "lavfi", "-i", f"color=c=black:s={W}x{H}:r={RATE}:d={seconds}"),
         *("-f", "lavfi", "-i", f"sine=f=330:sample_rate=48000:d={sound_s or seconds}"),
-        *("-vf", f"geq=lum='{lum}':cb=128:cr=128", "-c:v", "libx264", "-preset", "ultrafast"),
+        *("-vf", f"geq=lum='{lum}':cb=128:cr=128"),
+        *(["-fps_mode", "passthrough"] if delay else []),
+        *("-c:v", "libx264", "-preset", "ultrafast"),
         *("-crf", "10", "-g", "15", "-c:a", "aac", path),
     )
 
@@ -92,6 +95,7 @@ def _render(
     edl_extra: dict | None = None,
     values: dict | None = None,
     sound_s: float | None = None,
+    delay: int = 0,
     pieces: list[dict] | None = None,
 ) -> tuple[dict, dict, Path]:
     """Render the numbered take cut into ``pieces``. ``sound_s``: the take's sound runs on this long past its 6 s picture,
@@ -106,7 +110,7 @@ def _render(
 
     take = tmp_path / "take"
     take.mkdir()
-    _numbered_take(take / "take.mp4", sound_s=sound_s)
+    _numbered_take(take / "take.mp4", sound_s=sound_s, delay=delay)
     prof = load("talking-head", hardware="cpu", overrides=[f"render.width={W}", f"render.height={H}"])
     prof.values.update({"matte.enabled": False, "skin.enabled": False, "bokeh.enabled": False})
     if intro:  # 30 frames at 29.97
@@ -251,3 +255,12 @@ def test_last_picture_held_while_the_sound_runs_past_the_video(tmp_path, windows
     end = edl["runtime"] - 0.2
     (got,) = _clicks_at(mp4, tmp_path, [end])
     assert abs(got - end) * fps <= 0.5  # the sound past the picture is in the master, where the EDL puts it
+
+
+@ffmpeg_only
+def test_first_picture_held_until_delayed_video_starts(tmp_path):
+    """#717: hold the first picture for the missing three frames without shifting later frames."""
+    pieces = [{"src0": 0.0, "src1": 3.0, "sids": [0]}]
+    _, master, mp4 = _render(tmp_path, windows=True, sound_s=6.0, pieces=pieces, delay=3)
+    assert master["path"] == "windows"
+    assert _frame_numbers(mp4) == [max(3, i) for i in range(90)]
