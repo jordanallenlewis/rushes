@@ -644,3 +644,30 @@ def test_spans_of_one_insert_with_different_pictures_get_their_own_fill_analysis
         _x, _y, bw, _h = sp["picture"]["box"]
         ratio = (640 * bw * H_) / (360 * W_)
         assert sp["picture"]["fill"]["share"] == pytest.approx((1 - min(ratio, 1 / ratio)) / 2, abs=0.01)
+
+
+@ffmpeg_only
+def test_house_slide_into_broll_overrides_global_cut(tmp_path):
+    from rushes.artifacts import read_artifact
+
+    take = _take(tmp_path, extra='[transitions]\nstyle = "cut"\nbroll_in = { style = "slide", duration_s = 0.2 }')
+    out = _run(tmp_path, take)
+    sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
+    assert sp["fade_in"] == 0.2 and sp["fade_out"] == 0
+    fr = _frames(out / "out" / "master.mp4")
+    mid = fr[sp["f0"] + 3]
+    assert _is("blue", mid[:, :80]) and _is("red", mid[:, -80:])
+    assert _is("red", fr[sp["f1"] - 1])
+
+
+@ffmpeg_only
+def test_unmatched_material_cuts_without_fading(tmp_path):
+    from rushes.artifacts import read_artifact
+
+    out = _run(tmp_path, _take(tmp_path), "transitions.style=material")
+    sp = read_artifact(out / "work" / "broll.json", "broll")["spans"][0]
+    assert not sp.get("seams")
+    assert sp["fade_in"] == sp["fade_out"] == sp["fade"] == 0
+    frames = _frames(out / "out" / "master.mp4")
+    for edge in (sp["f0"], sp["f1"] - 1):
+        assert _is("red", frames[edge])

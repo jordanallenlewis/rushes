@@ -55,6 +55,7 @@ qa.json also lists every engine and external program each stage used (backend, v
 with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a contact sheet.
 
 Invariants:
+- Measure caption contrast on every frame of a matched seam. Test: tests/test_transitions.py::test_qa_checks_each_caption_frame_of_a_seam
 - Fail the caption clearance gate when an overlay overlaps a caption in space and time. Test: tests/test_qa_v2.py::test_overlay_over_a_caption_fails
 - Report below-threshold VMAF scores without creating a gate. Test: tests/test_qa_v2.py::test_vmaf_is_informational_never_a_gate
 """
@@ -734,6 +735,46 @@ def broll_seams_speech_gate(r: QARun) -> None:
         return
     r.gates["broll_seams_clear_of_words"] = ok
     r.info["broll_seams_clear_of_words"] = info
+    if r.master_json.get("captions_burned"):
+        seam_caption_contrast(r, doc["spans"])
+
+
+def seam_caption_contrast(r: QARun, spans: list[dict]) -> None:
+    """Measure every matched frame with a burned caption in its rendered placement box."""
+    from .broll import seam_range  # noqa: PLC0415
+
+    captions = r.art("work/captions.json", "captions", {}) or {}
+    cues = (captions.get("placement") or {}).get("cues") or captions.get("cues") or []
+    minimum = float(r.Q.get("caption_min_contrast", 4.5))
+    offset = round(master_offset_s(r.edl, r.master_json) * r.fps)
+    # cue_times stores frame boundaries rounded to milliseconds. Recover the exact half-open ranges.
+    windows = [(round(float(c["t0"]) * r.fps), round(float(c["t1"]) * r.fps), c) for c in cues]
+    failed, samples, unmeasured = [], 0, 0
+    for span in spans:
+        for side in sorted(span.get("seams") or {}):
+            for i in seam_range(span, side):
+                frame = None
+                for first, stop, cue in windows:
+                    if not first <= i < stop:
+                        continue
+                    if not cue.get("box"):  # its place is not known: nothing to measure, and no reason to fail
+                        unmeasured += 1
+                        continue
+                    samples += 1
+                    if frame is None:
+                        # Seek just before the timestamp so microsecond rounding cannot skip the target frame.
+                        frame = _master_frame(r.master, (offset + i - 0.1) / r.fps)
+                    h, w = frame.shape[:2]
+                    x, y, width, height = map(float, cue["box"])
+                    crop = frame[max(0, round(y * h)) : round((y + height) * h), max(0, round(x * w)) : round((x + width) * w)]
+                    ratio = caption_contrast_ratio(crop)
+                    if ratio < minimum:
+                        failed.append({"id": span.get("id"), "side": side, "frame": i, "contrast": round(ratio, 2)})
+    if samples:
+        r.gates["broll_seams_caption_contrast"] = not failed
+        r.info["broll_seams_caption_contrast"] = {"samples": samples, "minimum": minimum, "failed": failed}
+        if unmeasured:
+            r.info["broll_seams_caption_contrast"]["unmeasured"] = unmeasured
 
 
 def flat_frame_indices(frames: np.ndarray, max_std: float = 1.5, max_range: float = 5.0) -> list[int]:

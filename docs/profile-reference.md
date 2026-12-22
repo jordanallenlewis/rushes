@@ -389,11 +389,11 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
-| `style` | string | `dissolve`, `cut`, `material` | How a B-roll insert joins the A-roll: dissolve (the opacity fade of broll.transition_s), cut (no fade), or material (a matched seam chosen from the frames: the insert's key region starts on the A-roll's key region, a focus box (the insert's focus, else <clip>.focus.json) or the most salient blob, in its colour, and eases to rest while it fades up; the way out is the same move backwards). A side whose frames do not match keeps the dissolve. |
-| `min_match` | number | 0..1 | material: the lowest match score (0..1: how clearly both regions stand out, times shape, size and colour similarity) that gets a matched seam; below it the side keeps the dissolve. Two focus boxes always match. |
+| `style` | string | `dissolve`, `cut`, `material` | How a B-roll insert joins the A-roll: dissolve (the opacity fade of broll.transition_s), cut (no fade), or material (a matched seam chosen from the frames: the insert's key region starts on the A-roll's key region, a focus box (the insert's focus, else <clip>.focus.json) or the most salient blob, in its colour, and eases to rest while it fades up; the way out is the same move backwards). A side whose frames do not match cuts directly. |
+| `min_match` | number | 0..1 | material: the lowest match score (0..1: how clearly both regions stand out, times shape, size and colour similarity) that gets a matched seam; below it the side cuts directly. Two focus boxes always match. |
 | `match_frames` | integer | 6..30 | material: frames a matched seam takes (6-30; at most a third of the span, and a data visual keeps its read time). |
-| `broll_in` | object |  | House default into a B-roll insert: { style, duration_s }; style none (a hard cut) or dissolve; duration_s the dissolve's length. Empty, or a field left out, falls back to broll.transition_s (an insert's own transition_s still wins). |
-| `broll_out` | object |  | House default out of a B-roll insert: { style, duration_s }; style none (a hard cut) or dissolve; duration_s the dissolve's length. Empty, or a field left out, falls back to broll.transition_s (an insert's own transition_s still wins). |
+| `broll_in` | object |  | House default into a B-roll insert. Style (none, dissolve, dip, whip, zoom or slide) overrides transitions.style. For timed effects the insert's transition_s wins over duration_s, then broll.transition_s. None always cuts. |
+| `broll_out` | object |  | House default out of a B-roll insert. Style (none, dissolve, dip, whip, zoom or slide) overrides transitions.style. For timed effects the insert's transition_s wins over duration_s, then broll.transition_s. None always cuts. |
 | `layout` | object |  | House default at the presenter's full-frame appearances (layout.transition): { style, duration_s }; style none (a hard cut) or dissolve; duration_s the dissolve's length. Empty, or a field left out, falls back to layout.transition_s. |
 | `bumper` | object |  | House default at the intro and outro sting edges: { style, duration_s }; style none (a hard cut) or dissolve; duration_s the dissolve's length. Empty, or a field left out, falls back to render.bumper_transition_s. |
 
@@ -559,7 +559,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `max_subject_step` | number | 0..255 | Largest allowed subject luma change at a cut, in 8-bit video levels. |
 | `tail_max_jump` | number | 0.. | tail_continuity gate: the largest step in mean luma (8-bit levels; chroma half of it) between two frames of the master's last second that no planned cut, fade or overlay edge explains. |
 | `min_lead_s` | number | 0..5 | edges_clean gate and cut planner: minimum seconds before the first word; the planner pads when the source has less room. |
-| `caption_min_contrast` | number | 1..21 | captions_render gate: minimum measured contrast of an emphasis card's glyphs against its backing plate. |
+| `caption_min_contrast` | number | 1..21 | Minimum measured caption contrast on emphasis cards and on every captioned frame of a matched B-roll seam. |
 | `caption_legible_contrast` | number | 1..21 | caption_legibility gate: minimum contrast of the caption text against the brightest detail under a busy cue's box, after its scrim (captions.scrim). |
 | `contact_sheet` | boolean |  | Write out/contact.jpg (one frame every few seconds) for a quick human or model glance. |
 | `warn_only` | array |  | Gate names that warn instead of failing. |

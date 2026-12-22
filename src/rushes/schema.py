@@ -16,6 +16,10 @@ if TYPE_CHECKING:
 
 S, I, F, B, L, D = "string", "integer", "number", "boolean", "array", "object"
 
+# What transitions.broll_in and broll_out can be; rushes.join_style draws them (a test keeps the two equal). Listed here, not
+# imported, so that code stays out of every stage's code fingerprint.
+BROLL_JOINS = ["none", "dissolve", "dip", "whip", "zoom", "slide"]
+
 # style.targets metrics; rushes.style_match.METRICS measures them (a test keeps the two equal). Listed here, not imported,
 # so the scoring code stays out of every stage's code fingerprint.
 STYLE_METRICS = [
@@ -1428,13 +1432,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "How a B-roll insert joins the A-roll: dissolve (the opacity fade of broll.transition_s), cut (no fade), or "
             "material (a matched seam chosen from the frames: the insert's key region starts on the A-roll's key region, "
             "a focus box (the insert's focus, else <clip>.focus.json) or the most salient blob, in its colour, and eases to rest while it fades "
-            "up; the way out is the same move backwards). A side whose frames do not match keeps the dissolve.",
+            "up; the way out is the same move backwards). A side whose frames do not match cuts directly.",
             {"enum": ["dissolve", "cut", "material"]},
         ),
         "min_match": (
             F,
             "material: the lowest match score (0..1: how clearly both regions stand out, times shape, size and colour "
-            "similarity) that gets a matched seam; below it the side keeps the dissolve. Two focus boxes always match.",
+            "similarity) that gets a matched seam; below it the side cuts directly. Two focus boxes always match.",
             {"minimum": 0, "maximum": 1},
         ),
         "match_frames": (
@@ -1444,24 +1448,24 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "broll_in": (
             D,
-            "House default into a B-roll insert: { style, duration_s }; style none (a hard cut) or dissolve; duration_s "
-            "the dissolve's length. Empty, or a field left out, falls back to broll.transition_s (an insert's own transition_s still wins).",
+            "House default into a B-roll insert. Style (none, dissolve, dip, whip, zoom or slide) overrides transitions.style. "
+            "For timed effects the insert's transition_s wins over duration_s, then broll.transition_s. None always cuts.",
             {
                 "additionalProperties": False,
                 "properties": {
-                    "style": {"type": S, "enum": ["none", "dissolve"]},
+                    "style": {"type": S, "enum": BROLL_JOINS},
                     "duration_s": {"type": F, "minimum": 0, "maximum": 2},
                 },
             },
         ),
         "broll_out": (
             D,
-            "House default out of a B-roll insert: { style, duration_s }; style none (a hard cut) or dissolve; duration_s "
-            "the dissolve's length. Empty, or a field left out, falls back to broll.transition_s (an insert's own transition_s still wins).",
+            "House default out of a B-roll insert. Style (none, dissolve, dip, whip, zoom or slide) overrides transitions.style. "
+            "For timed effects the insert's transition_s wins over duration_s, then broll.transition_s. None always cuts.",
             {
                 "additionalProperties": False,
                 "properties": {
-                    "style": {"type": S, "enum": ["none", "dissolve"]},
+                    "style": {"type": S, "enum": BROLL_JOINS},
                     "duration_s": {"type": F, "minimum": 0, "maximum": 2},
                 },
             },
@@ -2054,7 +2058,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "caption_min_contrast": (
             F,
-            "captions_render gate: minimum measured contrast of an emphasis card's glyphs against its backing plate.",
+            "Minimum measured caption contrast on emphasis cards and on every captioned frame of a matched B-roll seam.",
             {"minimum": 1, "maximum": 21},
         ),
         "caption_legible_contrast": (

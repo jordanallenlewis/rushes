@@ -536,6 +536,13 @@ GATE_HELP: dict[str, GateHelp] = {
         "re-run from the broll stage.",
         rerun_from="broll",
     ),
+    "broll_seams_caption_contrast": GateHelp(
+        "A caption is hard to read during a matched transition.",
+        "qa.caption_min_contrast",
+        "The rendered caption box falls below the contrast minimum during a matched B-roll seam.",
+        "Increase the caption backing contrast to meet qa.caption_min_contrast or cut directly and render again.",
+        rerun_from="broll",
+    ),
     "broll_seams_clear_of_words": GateHelp(
         "An extra clip starts or ends in the middle of a spoken word.",
         "transitions.style",
