@@ -4,7 +4,8 @@
   desktop_stage.py --wheel dist/rushes-0.4.0-py3-none-any.whl [--triple x86_64-unknown-linux-gnu]
 
   resources/engine/   the rushes wheel, requirements.txt (every package it needs, by version and hash, from uv.lock)
-                      and engine.json, which says what they are (desktop/core/src/managed.rs reads it)
+                      and engine.json, which says what they are (desktop/core/src/managed.rs reads it); get_ffmpeg.py
+                      and ffmpeg.json, which fetch FFmpeg on a computer without it
   binaries/           uv itself, the copy on this machine's PATH, as rushes-uv-<triple>
   icons/              the brand's app icon in every size (tauri icon)
 
@@ -28,6 +29,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "desktop" / "src-tauri"
+FFMPEG = tuple(ROOT / "desktop" / "engine" / name for name in ("get_ffmpeg.py", "ffmpeg.json"))
 ICON = ROOT / "docs" / "assets" / "brand" / "icon-512-dark.png"
 PYTHON = "3.13"  # the version docs/how-to/install.md recommends: every extra has packages for it
 EXTRAS = ("all", "serve")
@@ -102,6 +104,8 @@ def stage_engine(wheel: Path, out: Path, version: str) -> dict:
     check_wheel(wheel, version)
     fresh(out)
     shutil.copy2(wheel, out / wheel.name)
+    for file in FFMPEG:
+        shutil.copy2(file, out / file.name)
     extras = [x for e in EXTRAS for x in ("--extra", e)]
     export = ["uv", "export", "--quiet", "--frozen", "--no-dev", "--no-emit-project", "--no-header", "--no-annotate"]
     subprocess.run([*export, *extras, "--format", "requirements-txt", "-o", str(out / "requirements.txt")], cwd=ROOT, check=True)

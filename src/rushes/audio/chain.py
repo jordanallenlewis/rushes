@@ -52,7 +52,7 @@ from ..audiolab import (
     speech_phrases,
     tone_ratios,
 )
-from ..util import log, which
+from ..util import find_deep_filter, log
 from .dsp import (
     STEP_S,
     ballistics,
@@ -262,9 +262,12 @@ def denoise(x: np.ndarray, sr: int, floor: float, engine: str, work: Path, cap: 
     # room for the filter's latency at the end; reflected, not silent (DeepFilterNet returns NaN on digital silence)
     sf.write(src, np.pad(x, (0, min(_MAX_LAG, len(x) - 1)), mode="reflect"), sr, subtype="FLOAT")
     if engine == "deepfilternet":
+        program = find_deep_filter()
+        if not program:
+            raise FileNotFoundError("run rushes tools install deepfilternet")
         (d / "df").mkdir(exist_ok=True)
         subprocess.run(
-            ["deep-filter", "-D", "-a", f"{cap:.0f}", "-o", str(d / "df"), str(src)],
+            [program, "-D", "-a", f"{cap:.0f}", "-o", str(d / "df"), str(src)],
             capture_output=True,
             check=True,
         )
@@ -1107,7 +1110,7 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
     need = floor + makeup - max_floor + FLOOR_MARGIN if words else 0.0
     den = str(C["denoise"])
     if den == "auto":
-        den = ("deepfilternet" if which("deep-filter") else "afftdn") if floor > DENOISE_ABOVE or need > 0 else "off"
+        den = ("deepfilternet" if find_deep_filter() else "afftdn") if floor > DENOISE_ABOVE or need > 0 else "off"
     plan = {"floor_at_work": round(floor, 1), "needed_db": round(max(need, 0.0), 1), "gate_dbfs": max_floor}
     if den != "off":
         cap = float(np.clip(max(need, floor - (DENOISE_ABOVE - 8)), 4, DENOISE_MAX))

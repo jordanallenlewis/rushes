@@ -7,6 +7,7 @@
 //! ```text
 //! <app data>/engines/0.4.0/     the engine of this app version
 //! <app data>/engines/0.3.1/     the one before it, kept until the new one has shown the studio
+//! <app data>/ffmpeg             FFmpeg, on a computer that has none
 //! <app data>/python, uv-cache   uv's own files, so uninstalling is deleting one folder
 //! ```
 //!
@@ -94,6 +95,34 @@ impl Engines {
         same && self.python(version).exists()
     }
 
+    fn uv(&self, program: &Path) -> Invocation {
+        Invocation::new(program)
+            .env("UV_NO_CONFIG", "1") // a uv.toml of the user's must not change what is installed
+            .env("UV_CACHE_DIR", self.data.join("uv-cache"))
+            .env("UV_PYTHON_INSTALL_DIR", self.data.join("python"))
+            .env("UV_PYTHON_PREFERENCE", "only-managed")
+    }
+
+    /// Where the app puts the FFmpeg it downloaded.
+    pub fn ffmpeg_folder(&self) -> PathBuf {
+        self.data.join("ffmpeg")
+    }
+
+    /// Download FFmpeg, for a computer without it. It needs no administrator and no terminal.
+    pub fn ffmpeg_step(&self, bundle: &Bundle, resources: &Path, uv: &Path) -> Step {
+        Step {
+            says: "Getting FFmpeg, the free program that reads and writes the video files",
+            optional: false,
+            invocation: self
+                .uv(uv)
+                .args(["run", "--no-project", "--python"])
+                .arg(&bundle.python)
+                .arg(resources.join("get_ffmpeg.py"))
+                .arg("--to")
+                .arg(self.ffmpeg_folder()),
+        }
+    }
+
     /// Delete what an earlier try left, and return the steps that install the engine in `resources`.
     pub fn install_steps(
         &self,
@@ -106,13 +135,7 @@ impl Engines {
             fs::remove_dir_all(&folder)?;
         }
         fs::create_dir_all(self.all())?;
-        let uv = || {
-            Invocation::new(uv)
-                .env("UV_NO_CONFIG", "1") // a uv.toml of the user's must not change what is installed
-                .env("UV_CACHE_DIR", self.data.join("uv-cache"))
-                .env("UV_PYTHON_INSTALL_DIR", self.data.join("python"))
-                .env("UV_PYTHON_PREFERENCE", "only-managed")
-        };
+        let uv = || self.uv(uv);
         let python = self.python(&bundle.version);
         let mut steps = vec![
             Step {
@@ -268,6 +291,17 @@ mod tests {
         for step in &steps {
             assert!(step.invocation.env.iter().any(|(k, _)| k == "UV_NO_CONFIG"));
         }
+    }
+
+    #[test]
+    fn ffmpeg_comes_with_the_apps_own_python_into_the_apps_own_folder() {
+        let engines = Engines::new(folder("ffmpeg"));
+        let step = engines.ffmpeg_step(&bundle(), Path::new("res"), Path::new("uv"));
+        let args = &step.invocation.args;
+        assert!(args.iter().any(|a| a == "3.13"));
+        assert!(args.contains(&Path::new("res").join("get_ffmpeg.py").into_os_string()));
+        assert_eq!(args.last().unwrap(), engines.ffmpeg_folder().as_os_str());
+        assert!(step.invocation.env.iter().any(|(k, _)| k == "UV_NO_CONFIG"));
     }
 
     #[test]

@@ -91,6 +91,7 @@ P999_FP16_ALPHA_DIFF = 4 / 255
 MAX_FP16_ALPHA_DIFF = 64 / 255
 ALPHA_HEALTH_VERSION = 4
 MAX_HEALTH_COMPARISONS = 2
+BLACK_ALPHA = 0.05  # an alpha that nowhere exceeds this is all black
 _FP16_LOCK = threading.Lock()
 _NUMERIC_LOCK = threading.Lock()
 _NUMERIC_CHECKS: dict[tuple[str, str, str, bool], bool] = {}
@@ -447,6 +448,7 @@ class _GuardedFp16Session:
         self._reload_fp16 = reload_fp16
         self._fp32 = None
         self._health_comparisons = 0
+        self._black_comparisons = 0
         self._accepted_dips: set[tuple[int, int]] = set()
 
     def __getattr__(self, name: str):  # noqa: ANN204
@@ -461,9 +463,15 @@ class _GuardedFp16Session:
             self._fp32 = self._fallback()
         return self._fp32
 
-    def _fallback_batch(self, inp: str, out: str, x: np.ndarray) -> np.ndarray:
-        session = self._fp32_fallback()
-        return np.concatenate([_ort_run(session, inp, out, frame, io_binding=True) for frame in np.split(x, len(x))])
+    def _fallback_batch(self, inp: str, out: str, x: np.ndarray, done: dict[int, np.ndarray] | None = None) -> np.ndarray:
+        """``x`` in fp32, one frame a call; ``done`` holds frames fp32 has already made."""
+        session, done = self._fp32_fallback(), done or {}
+        return np.concatenate(
+            [
+                done[i] if i in done else _ort_run(session, inp, out, frame, io_binding=True)
+                for i, frame in enumerate(np.split(x, len(x)))
+            ]
+        )
 
     @staticmethod
     def _health_signature(health: dict) -> tuple[int, int]:  # noqa: ANN001
@@ -476,13 +484,13 @@ class _GuardedFp16Session:
         before, after = float(fp16["dip_fraction"]), float(fp32["dip_fraction"])
         return after <= DIP_FRACTION_LIMIT or after <= before * 0.5
 
-    def _switch(self, inp: str, out: str, x: np.ndarray, why: str, log, warn) -> np.ndarray:  # noqa: ANN001
+    def _switch(self, inp: str, out: str, x: np.ndarray, why: str, log, warn, done=None) -> np.ndarray:  # noqa: ANN001
         if self._source:
             _FP16_FALLBACKS[self._source] = why
         log(why)
         if warn is not None:
             warn(why)
-        return self._fallback_batch(inp, out, x)
+        return self._fallback_batch(inp, out, x, done)
 
     def _restore_fp16(self) -> None:
         fp32, self._fp32 = self._fp32, None
@@ -493,12 +501,25 @@ class _GuardedFp16Session:
         self._fp16 = self._reload_fp16()
 
     def _health_fallback(self, inp: str, out: str, x: np.ndarray, raw: np.ndarray, log, warn) -> np.ndarray:  # noqa: ANN001
+        why = "matte: fp16 output was non-finite or all black, using fp32"
+        alphas = [1.0 / (1.0 + np.exp(-raw[i, 0].astype(np.float32))) for i in range(len(raw))]
+        if not all(np.isfinite(a).all() for a in alphas):
+            return self._switch(inp, out, x, why, log, warn)
+        black = [i for i, a in enumerate(alphas) if float(a.max(initial=0.0)) <= BLACK_ALPHA]
+        # All black is also the right answer for a frame with nobody in it: fp32 decides, on a few such frames only.
+        if black and self._black_comparisons < MAX_HEALTH_COMPARISONS:
+            self._black_comparisons += 1
+            i = black[0]
+            checked = _ort_run(self._fp32_fallback(), inp, out, x[i : i + 1], io_binding=True)
+            alpha32 = 1.0 / (1.0 + np.exp(-checked[0, 0].astype(np.float32)))
+            if float(alpha32.max(initial=0.0)) > BLACK_ALPHA:
+                return self._switch(inp, out, x, why, log, warn, done={i: checked})
+            self._restore_fp16()
+            log(f"matte: fp16 and fp32 both see nothing in frame {i}; keeping fp16")
         bad = []
-        for i in range(len(raw)):
-            alpha = 1.0 / (1.0 + np.exp(-raw[i, 0].astype(np.float32)))
-            if not np.isfinite(alpha).all() or float(alpha.max(initial=0.0)) <= 0.05:
-                why = "matte: fp16 output was non-finite or all black, using fp32"
-                return self._switch(inp, out, x, why, log, warn)
+        for i, alpha in enumerate(alphas):
+            if i in black:
+                continue
             health = interior_dips(alpha, _input_picture(x, i))
             if health["dip_fraction"] > DIP_FRACTION_LIMIT:
                 bad.append((i, health))

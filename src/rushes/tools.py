@@ -1,4 +1,7 @@
-"""External Node tools Rushes installs and pins itself (ADR 0008): ``rushes tools install hyperframes``.
+"""Offline tool discovery and explicit installation through ``rushes tools install``.
+
+DeepFilterNet comes from the pinned release in the component registry. ``install best`` offers a hardware-specific
+plan before running the individual installers. Status checks and edits never install these programs.
 
 HyperFrames is installed **pinned** from the committed lockfile (``rushes/data/node/hyperframes/package-lock.json``)
 into ``<user cache>/node/hyperframes@<pin>`` (``RUSHES_HYPERFRAMES_DIR`` moves it) with ``npm ci --ignore-scripts``,
@@ -24,6 +27,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import urllib.request
 import uuid
 import zipfile
@@ -31,7 +35,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .contract import RushesError
-from .util import log, user_cache_dir, user_data_dir
+from .util import deep_filter_path, log, user_cache_dir, user_data_dir
 
 HYPERFRAMES_PIN = "0.10.25"
 CHROME_PIN = "158.0.8127.107"  # chrome-headless-shell HyperFrames 0.10.25 manages (its CHROME_VERSION)
@@ -164,12 +168,60 @@ def node_pin(registry: list[dict] | None = None) -> dict[str, Any]:
     return {"version": str(c["pinned_version"]), "files": dict(c["files"])}
 
 
+def deepfilternet_pin() -> dict[str, Any]:
+    from . import deps  # noqa: PLC0415
+
+    entry = next(c for c in deps.load() if c["id"] == "deepfilternet3")
+    return {"version": entry["pinned_version"], "files": entry["files"]}
+
+
+def deep_filter_build() -> dict:
+    plat = _platform()
+    build = deepfilternet_pin()["files"].get(plat)
+    if not build:
+        raise RushesError("missing_tool", f"no DeepFilterNet build for {plat}", fix="build deep-filter and put it on PATH")
+    return build
+
+
+def install_deepfilternet() -> Path:
+    """Publish only a complete, verified executable. Leave any previous install intact on failure."""
+    from .models import _check_url  # noqa: PLC0415
+
+    f = deep_filter_build()
+    exe = deep_filter_path()
+    if exe.is_file() and _sha256(exe) == f["sha256"]:
+        exe.chmod(0o700)
+        return exe
+    _check_url(f["url"])
+    try:
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=exe.parent) as folder:
+            part = Path(folder) / "download"
+            req = urllib.request.Request(f["url"], headers={"User-Agent": "rushes-tools"})
+            with urllib.request.urlopen(req, timeout=60) as response, part.open("wb") as out:  # noqa: S310
+                while chunk := response.read(1 << 20):
+                    out.write(chunk)
+                    if out.tell() > f["size"]:
+                        break
+            if part.stat().st_size != f["size"] or _sha256(part) != f["sha256"]:
+                raise RushesError("stage_failed", "DeepFilterNet size or sha256 mismatch", fix="check the release pin and retry")
+            part.chmod(0o700)
+            part.replace(exe)
+    except OSError as e:
+        raise RushesError("stage_failed", f"DeepFilterNet installation failed: {e}", fix="check network and disk space") from e
+    return exe
+
+
+def _platform(system: str | None = None, machine: str | None = None) -> str:
+    sysname = (system or platform.system()).lower()
+    mach = (machine or platform.machine()).lower()
+    return f"{_OS.get(sysname, sysname)}-{_ARCH.get(mach, mach)}"
+
+
 def node_platform(system: str | None = None, machine: str | None = None) -> str:
     """This machine as nodejs.org names its builds (``linux-x64``, ``darwin-arm64``, ``win-x64`` ...); a platform
     without a pinned build is ``missing_tool`` naming the way out."""
-    sysname = (system or platform.system()).lower()
-    mach = (machine or platform.machine()).lower()
-    plat = f"{_OS.get(sysname, sysname)}-{_ARCH.get(mach, mach)}"
+    plat = _platform(system, machine)
     if plat not in ("linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win-x64"):
         raise RushesError(
             "missing_tool",
@@ -441,3 +493,131 @@ def install_hyperframes(force: bool = False) -> dict[str, Any]:
     if not st["ok"]:
         raise RushesError("stage_failed", f"hyperframes install incomplete: {st['reason']}")
     return st
+
+
+def birefnet_model(accel: str = "auto", model: str = "auto") -> str:
+    """Use the same memory thresholds as the matte engine, including General Lite on CPU."""
+    from . import hardware  # noqa: PLC0415
+    from .engines.matte_birefnet import MODELS, auto_model  # noqa: PLC0415
+
+    if accel == "auto":
+        accel = next((b for b in ("cuda", "rocm") if hardware.gpu_vram_gb(b)), "cpu")
+    return MODELS[model if model in MODELS else auto_model(accel)[0]]
+
+
+def best_plan() -> dict:
+    """Offline inventory shared by setup and the CLI. Package and browser sizes are estimates."""
+    from . import deps, hardware, models, toolreport  # noqa: PLC0415
+    from .generate.scene import MIN_GPU_GB  # noqa: PLC0415
+
+    ready = toolreport.machine({"audio.chain": "simple"}.get)
+    registry = {c["id"]: c for c in deps.load()}
+    items = []
+    guides = []
+
+    def offer(key: str, name: str, size: str, licence: str) -> None:
+        if not ready[name][0]:
+            items.append({"id": key, "name": name, "size": size, "licence": licence})
+
+    if not ready["DeepFilterNet"][0]:
+        try:
+            build = deep_filter_build()
+        except RushesError as exc:
+            guides.append(f"DeepFilterNet: {exc.fix}")
+        else:
+            offer("deepfilternet", "DeepFilterNet", f"{build['size'] / 1e6:.1f} MB", registry["deepfilternet3"]["licence"])
+    if _platform() in node_pin()["files"] or find_node()[0]:
+        offer("hyperframes", "HyperFrames", "~250 MB including browser and Node", "Apache-2.0, BSD, MIT")
+    offer("cinetic", "Cinetic", "~50 MB", "MIT, BSD, Apache-2.0")
+    offer("earshot", "earshot", "~10 MB", registry["earshot"]["licence"])
+    offer("ffmpeg-normalize", "ffmpeg-normalize", "~2 MB", registry["ffmpeg-normalize"]["licence"])
+    mid = birefnet_model()
+    model = next(m for m in models.listing() if m["id"] == mid)
+    offer(model["id"], "BiRefNet cut-out", f"{model['size'] / 1e6:.1f} MB + runtime", model["licence"])
+    if any((hardware.gpu_vram_gb(b) or 0) >= MIN_GPU_GB for b in ("cuda", "rocm")):
+        offer("flux2-klein", "a local scene model", "~20 GB (FLUX.2 Klein)", registry["flux2-klein"]["licence"])
+    if not ready["a video generator"][0]:
+        guides.append("WanGP needs a running server. See docs/how-to/wangp.md")
+    return {"items": items, "guides": guides}
+
+
+def plan_text(plan: dict) -> str:
+    return "\n".join([f"{i['name']} ({i['size']}, {i['licence']})" for i in plan["items"]] + plan["guides"])
+
+
+def _packages(*requirements: str) -> None:
+    import sys  # noqa: PLC0415
+
+    uv = shutil.which("uv")
+    cmd = [uv, "pip", "install", "--python", sys.executable] if uv else [sys.executable, "-m", "pip", "install"]
+    _run([*cmd, *requirements], Path.cwd(), dict(os.environ))
+
+
+def _install_best_item(key: str) -> None:
+    from . import deps, models  # noqa: PLC0415
+
+    if key == "deepfilternet":
+        install_deepfilternet()
+    elif key == "hyperframes":
+        if not find_node()[0]:
+            fetch_node()
+        status = install_hyperframes()
+        if not status["ok"]:
+            raise RuntimeError(status["reason"])
+    elif key.startswith("birefnet-"):
+        import importlib.util  # noqa: PLC0415
+
+        if importlib.util.find_spec("onnxruntime") is None:
+            _packages("onnxruntime>=1.18")
+        models.fetch(key)
+    elif key == "earshot":
+        _packages("earshot @ git+https://github.com/Leonxlnx/earshot@7a7f7c5c70d4a763a1eca4b3666af7c77e313f97")
+    elif key == "ffmpeg-normalize":
+        pin = next(c["pinned_version"] for c in deps.load() if c["id"] == key)
+        _packages(f"ffmpeg-normalize=={pin}")
+    elif key == "cinetic":
+        from .engines import graphics_cinetic as cin  # noqa: PLC0415
+
+        _packages("skia-python>=87.6", "uharfbuzz>=0.39")
+        if not cin.cinetic_status()["dir"]:
+            pin = next(c["pinned_version"] for c in deps.load() if c["id"] == key)
+            dest = user_data_dir() / "cinetic-studio"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=dest.parent) as folder:
+                root = Path(folder)
+                _run(["git", "clone", "--depth", "1", "--branch", pin, cin.UPSTREAM, "source"], root, dict(os.environ))
+                studio = root / "source" / "skills" / "cinetic-studio"
+                if not all((studio / "scripts" / f).is_file() for f in cin.NEEDED):
+                    raise RuntimeError("Cinetic Studio scripts missing from release")
+                studio.rename(dest)
+        if not (status := cin.cinetic_status())["ok"]:
+            raise RuntimeError(status["reason"])
+    elif key == "flux2-klein":
+        import sys  # noqa: PLC0415
+
+        from .generate.scene import MODEL  # noqa: PLC0415
+
+        _packages("diffusers>=0.43", "torch>=2.2", "transformers>=4.56", "accelerate>=1.10")
+        _run(
+            [
+                sys.executable,
+                "-c",
+                "from huggingface_hub import snapshot_download; import sys; snapshot_download(sys.argv[1])",
+                MODEL,
+            ],
+            Path.cwd(),
+            dict(os.environ),
+        )
+    else:
+        raise ValueError(key)
+
+
+def install_best(plan: dict) -> dict[str, str]:
+    """Try all approved items independently, preserving failures for the studio and terminal."""
+    failures = {}
+    for item in plan["items"]:
+        try:
+            _install_best_item(item["id"])
+        except Exception as exc:  # noqa: BLE001 - one optional installer must never block the next
+            failures[item["name"]] = str(exc)
+    return failures

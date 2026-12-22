@@ -944,6 +944,11 @@ def _stage_done(ctx: Ctx, st: Stage, cache: str, note: str | None = None) -> Non
 def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     # every return below emits the terminal event (or run aborts it)
     ctx.events.stage_start(st.name, LAYERS.get(st.name), lane=lane)
+    if ready := ctx._shared.get("tool_ready"):
+        from . import toolreport  # noqa: PLC0415
+
+        for message in toolreport.preflight(ctx.p, ready, [st.name]):
+            ctx.events.notice("warning", message)
     skip = ctx.p("stages.skip") or []
     if st.name in skip:
         overlays.clear(ctx, st.name)  # a skipped stage shows no overlay
@@ -978,6 +983,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     if st.name == "render" and not _signoff_gate(ctx):
         return False
     mark(ctx, st.name, "running")
+    ctx._shared.setdefault("ran", set()).add(st.name)
     overlays.clear(ctx, st.name)  # the stage registers its overlays afresh: one it no longer places vanishes
     before = _snapshot(ctx)
     t = time.time()
@@ -1129,9 +1135,13 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             promote_held(ctx)
             ctx._shared.pop("ai_jobs", None)
             ctx._shared.pop("qa_heal", None)
+            ran = ctx._shared["ran"] = set()
             ok = _run(ctx, start, stop, force, only)
             heal = ctx._shared.pop("qa_heal", None)
             if ok or not heal or ctx.p("review.signoff", False):
+                return ok
+            if not (heal := _useful_heal(ctx, heal, ran)):
+                log("qa: no automatic repair would change this result; not rendering again")
                 return ok
             restart = "cut" if heal.get("edges") else "audio" if heal.get("audio") else "graphics"
             retry_stop = max(only, key=STAGE_NAMES.index) if only else stop
@@ -1196,6 +1206,18 @@ def _recut_differs(ctx: Ctx, edl: Path, heal_file: Path, heal: dict) -> bool:
         for f, backup in kept:
             shutil.copy2(backup, f)
     return False
+
+
+def _useful_heal(ctx: Ctx, heal: dict, ran: set[str]) -> dict:
+    """The part of QA's repair a second run could change. The audio stage gives the same sound for the same input, so
+    one that already ran in this run (``ran``: its output was not reused) is not run again; bounds the finished edit was
+    already made with (``work/qa-heal.json``) move nothing either."""
+    out = {k: v for k, v in heal.items() if v and not (k == "audio" and "audio" in ran)}
+    had = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
+    bounds = {k: out[k] for k in ("edges", "overlays") if k in out}
+    if bounds and all(had.get(k) == v for k, v in bounds.items()):
+        out = {k: v for k, v in out.items() if k not in bounds}
+    return out
 
 
 @contextmanager
@@ -1687,17 +1709,17 @@ def write_features(ctx: Ctx) -> None:
     from . import features, toolreport  # noqa: PLC0415
 
     try:
-        rows = toolreport.collect(ctx.outdir, ctx.p, section=ctx.profile.section)
+        rows = toolreport.collect(ctx.outdir, ctx.p, ctx._shared.get("tool_ready"), ctx.profile.section)
         doc = features.write(ctx.outdir, features.expected(ctx.p("qa.expect_features")), rows)
     except Exception as e:  # noqa: BLE001 - a summary must never fail finished work
         log(f"WARNING: out/features.json not written ({type(e).__name__}: {e})")
         return
     for name in (doc.get("expect") or {}).get("missing", []):
         log(f"features: WARNING: {features.message(name)}")
+    issues = toolreport.unexpected(rows, ctx.p)
     for row in rows:
-        log(f"tools: {toolreport.line(row)}")
-    for row in toolreport.attention(rows):
-        ctx.events.notice("warning", f"tools: {toolreport.line(row)}", fix=row["fix"] or None)
+        if row["status"] == "best" or row in issues:
+            log(f"tools: {toolreport.line(row)}")
 
 
 def _run(
@@ -1718,6 +1740,14 @@ def _run(
     ctx._shared.pop("utilization", None)
     ctx._shared.pop("utilization_recorder", None)
     ctx._shared.pop("utilization_warning", None)
+    ctx._shared.pop("tool_ready", None)
+    if "qa" in names and "qa" not in (ctx.p("stages.skip") or []):
+        from . import toolreport  # noqa: PLC0415
+
+        ready = toolreport.machine(ctx.p, ctx.profile.section)
+        ctx._shared["tool_ready"] = ready
+        for message in toolreport.preflight(ctx.p, ready, names):
+            log(f"tools: {message}")
     lease.open_run(ctx)  # held until the run lock goes (``_release_when_done``), across a QA repair re-run too
     try:
         # a finished stage needs no device: a missing worker or model never stops the run over it

@@ -274,15 +274,13 @@ GATE_HELP: dict[str, GateHelp] = {
         "cut.repeats",
         "A phrase is said twice in a row, or a false start is still in the edit (work/trims.json says why it was kept; "
         "the check reads the same detector and sentences as the cut, so one it lists that trims.json lacks is a cut bug).",
-        'Read out/qa.json info.disfluency; set cut.false_starts and cut.repeats = "remove", raise cut.max_restart_words '
-        "for a long abandoned phrase, re-run transcribe if the words are unaligned (transcribe.align), or keep it on "
-        "purpose with edits.json keep_trims.",
+        "Read out/qa.json info.disfluency and work/trims.json (what cut.repeats and cut.false_starts did); {repeat_fix}.",
     ),
     "edit_no_doubles": GateHelp(
         "A word is spoken twice in a row.",
         "cut.repeats",
         'A word is doubled in the edit ("so so these are"); a warning while cut.repeats keeps them.',
-        'Set cut.repeats = "remove" to cut the stutter, or keep it on purpose with edits.json keep_trims.',
+        "Read out/qa.json info.disfluency and work/trims.json (what cut.repeats and cut.false_starts did); {repeat_fix}.",
     ),
     "align_coverage": GateHelp(
         "Some words in the transcript do not line up with the voice.",
@@ -518,6 +516,12 @@ GATE_HELP: dict[str, GateHelp] = {
         "moves.style",
         "A jump cut keeps the same framing on both sides, so the cut shows as a jump.",
         "Keep moves.style on (subtle or energetic) so punch-ins alternate; check moves.max_upscale leaves room to zoom.",
+    ),
+    "first_choice": GateHelp(
+        "An available first-choice tool did not deliver its result.",
+        None,
+        "The master missed the first choice for {tool_jobs}.",
+        "For {tool_jobs}, {tool_fix}. Check the choice in the profile and the result in out/qa.json.",
     ),
     "expect_features": GateHelp(
         "Check the video for a missing effect.",
@@ -1153,9 +1157,15 @@ def lookup(gate: str) -> GateHelp | None:
     return GATE_HELP[max(pre, key=len)] if pre else None
 
 
+_UNKNOWN = {
+    "track_hint": "the raw microphone track (ingest.audio_track)",
+    "repeat_fix": "cut the sentence with edits.json cut, or keep it on purpose with edits.json keep_trims",
+}
+
+
 class _Facts(dict):
     def __missing__(self, key: str) -> str:
-        return "the raw microphone track (ingest.audio_track)" if key == "track_hint" else "unmeasured"
+        return _UNKNOWN.get(key, "unmeasured")
 
 
 def _nan(v: Any) -> bool:

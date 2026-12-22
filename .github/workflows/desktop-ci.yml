@@ -36,6 +36,10 @@ jobs:
         run: rustup toolchain install stable --profile minimal
       - name: Tests (the engine's life, tokens, versions, updates, links)
         run: cargo +stable test --manifest-path desktop/Cargo.toml
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: "3.13"}
+      - name: The FFmpeg a new computer gets
+        run: python desktop/engine/get_ffmpeg.py --to ffmpeg-here
 
   app:
     name: app (Linux)
@@ -76,7 +80,7 @@ jobs:
           export XDG_DATA_HOME="$RUNNER_TEMP/data"
           app="$XDG_DATA_HOME/cloud.rushes.desktop"
           mkdir -p "$app" "$RUNNER_TEMP/projects"
-          jq -n --arg root "$RUNNER_TEMP/projects" '{welcomed: true, without_ffmpeg: true, auto_update: false, root: $root}' > "$app/state.json"
+          jq -n --arg root "$RUNNER_TEMP/projects" '{welcomed: true, auto_update: false, root: $root}' > "$app/state.json"
           sudo apt-get install -y --no-install-recommends ./desktop/target/release/bundle/deb/*.deb
           timeout 900 dbus-run-session -- xvfb-run -a rushes-desktop &
           for _ in $(seq 170); do
@@ -85,6 +89,7 @@ jobs:
           done
           find "$app" -name '*.log' -exec tail -n 30 {} +
           jq -e '.good' "$app/state.json"
+          "$app/ffmpeg/ffprobe" -version | head -1  # this machine had none: the app fetched it
           pkill rushes-desktop
           sleep 10
           if pgrep -f 'rushes serve'; then echo "the engine outlived the app"; exit 1; fi

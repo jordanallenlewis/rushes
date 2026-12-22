@@ -268,6 +268,9 @@ export class Client {
   aiServices(profile?: string): Promise<AiServices> {
     return this.get<AiServices>('api/ai', { profile });
   }
+  aiSignin(service: string, device: boolean): Promise<{ ok: boolean }> {
+    return this.post('api/ai/signin', { service, device });
+  }
   /** One short test request to "local" or an API provider id; nothing is sent when it is not set up. */
   aiTest(service: string, profile?: string): Promise<AiTestResult> {
     return this.post<AiTestResult>('api/ai/test', profile ? { service, profile } : { service });
@@ -322,6 +325,12 @@ export class Client {
   }
   setup(): Promise<{ done: boolean }> {
     return this.get('api/setup');
+  }
+  setupTools(): Promise<{ items: { id: string; name: string; size: string; licence: string }[]; guides: string[] }> {
+    return this.get('api/setup/tools');
+  }
+  installBest(): Promise<Run> {
+    return this.post<Run>('api/setup/tools');
   }
   setupDone(): Promise<{ done: boolean }> {
     return this.post('api/setup');

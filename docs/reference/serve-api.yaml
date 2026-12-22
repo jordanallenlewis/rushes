@@ -136,6 +136,45 @@ paths:
         "200": {description: "envelope; data has toml and errors", content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/profile/preview:
+    post:
+      tags: [serve]
+      summary: Render a draft comparison frame without saving a profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                profile: {type: string}
+                answers: {type: object}
+                set: {type: object}
+              oneOf:
+                - required: [profile]
+                  not: {required: [set]}
+                - required: [answers]
+      responses:
+        "200": {description: "Envelope containing id and expect_s"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/profile/preview/{id}:
+    get:
+      tags: [serve]
+      summary: Get preview state and picture coordinates for the beforeafter route
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/hardware/live:
+    get:
+      tags: [serve]
+      summary: Sample local and worker devices and list their latest completed stages
+      responses:
+        "200": {description: "Envelope containing at, devices and jobs. Missing measurements are null."}
+        "401": {$ref: "#/components/responses/Unauthorized"}
   /api/profile/save:
     post:
       tags: [serve]
@@ -160,13 +199,34 @@ paths:
   /api/ai:
     get:
       tags: [serve]
-      summary: "AI services for a profile's [llm], report only: {profile, provider, none, local: {url, model, why, sends, in_use}, providers: [{id, label, sends, key_env, key_set, installed, install, model, in_use}], agents: [rushes doctor agents rows + sends], agent_terms_issue}. key_set says whether the variable is set, never its value"
+      summary: "AI services for a profile's [llm], report only: {profile, provider, none, local: {url, model, why, sends, in_use}, providers: [{id, label, sends, key_env, key_set, installed, install, model, in_use}], agents: [rushes doctor agents rows + sends and optional signin, device and terminal flags], agent_terms_issue}. key_set says whether the variable is set, never its value"
       parameters:
         - {name: job, in: query, schema: {enum: [copilot]}, description: "Return only {copilot: boolean} for the permitted services and local model. No program is started."}
         - {name: profile, in: query, required: false, schema: {type: string, default: talking-head}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/ai/signin:
+    post:
+      tags: [serve]
+      summary: "Run one installed program's own sign-in on the Rushes host. Returns {ok} on exit or timeout. Refresh GET /api/ai for sign-in state."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [service]
+              additionalProperties: false
+              properties:
+                service: {type: string, enum: ["cli:claude-code", "cli:codex"]}
+                device: {type: boolean, default: false, description: "Requires both device and terminal on the agent row."}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "415": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
   /api/ai/test:
     post:
       tags: [serve]
@@ -248,6 +308,28 @@ paths:
               additionalProperties: false
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/setup/tools:
+    get:
+      tags: [serve]
+      summary: "List missing tools, download sizes, licences and guides offline"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [serve]
+      summary: "Start tools install best --yes. Poll the returned run id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        "202": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}

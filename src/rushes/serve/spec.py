@@ -17,14 +17,20 @@ API_MIN = 1
 ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/contract", "contract"),
     ("GET", "/api/profile/questions", None),
+    ("POST", "/api/profile/preview", None),
+    ("GET", "/api/profile/preview/{id}", None),
+    ("GET", "/api/hardware/live", None),
     ("POST", "/api/profile/draft", None),
     ("POST", "/api/profile/save", None),
     ("GET", "/api/ai", None),
+    ("POST", "/api/ai/signin", None),
     ("POST", "/api/ai/test", None),
     ("POST", "/api/ai/choose", None),
     ("POST", "/api/studio/choices", None),
     ("GET", "/api/setup", None),
     ("POST", "/api/setup", None),
+    ("GET", "/api/setup/tools", None),
+    ("POST", "/api/setup/tools", None),
     ("POST", "/api/setup/check", None),
     ("GET", "/api/doctor", "doctor"),
     ("GET", "/api/hardware", None),
@@ -130,6 +136,8 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "setup": True,  # GET/POST /api/setup, /api/hardware and POST /api/ai/choose: the first run and the settings page
         # POST /api/profile/draft and /save take "set": reviewed keys (SAFE_SET_KEYS) written after the answers (#723)
         "profile_keys": True,
+        "profile_preview": True,
+        "hardware_live": True,
         "style": True,  # GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes
         # GET/POST /api/workers (pair with a code), .../{worker}/test|device|remove, /api/sharing (+ /code, /pairs) (#776)
         "workers": True,
@@ -139,6 +147,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
 
 
 SAMPLE_TAKE = "sample-take"
+PREVIEW_TAKE = "@preview"  # outside the namespace of real takes
 
 
 def example_source() -> Path:

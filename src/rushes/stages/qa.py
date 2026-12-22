@@ -6,6 +6,7 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
 ``PICTURE_LAYER_GATES``). Every family reads what it needs through a shared ``QARun`` and adds to its ``gates`` and
 ``info``:
 
+- ``tools_family``: first-choice tools for the master, checked against availability at run start.
 - ``master_gates``: resolution, frame count (master frames == sum of piece frames + intro/outro frames), A/V duration.
 - ``sound_gates``: integrated loudness and true peak (measured on the delivered AAC), no clipping, ``audio_offset`` (the
   delivered audio against the spliced source voice, within half a frame; measured after the intro when one is joined),
@@ -56,6 +57,7 @@ qa.json also lists every engine and external program each stage used (backend, v
 with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a contact sheet.
 
 Invariants:
+- Fail unexpected ready-tool fallbacks and report missing tools. Test: tests/test_toolreport.py::test_first_choice_gate
 - Check speech-band changes around effects even when recorded spans are clear. Test: tests/test_sfx_content.py::test_speech_band_gate_checks_the_mix_even_when_spans_are_clear
 - Check every stored matte frame for possible interior dips. Test: tests/test_qa_v2.py::test_matte_dips_do_not_depend_on_piece_boundaries
 
@@ -2062,18 +2064,23 @@ def disfluency_family(r: QARun) -> None:
     (``caption_dropped_words``), so a filler there is a miss. Repeats and false starts are looked for in the words that
     are heard (``speech_words``), so captions that show a phrase once (``captions.clean_repeats``) never hide one.
     ``edit_no_repeats``: no phrase of 3+ words twice in a row and, with the matching key on, no false start or repeated
-    phrase. ``edit_no_doubles``: no doubled word ("so so these"); a warning only while ``cut.repeats`` keeps them or
-    when the cut had no clean place for them (trims.json ``why``). Words an edits.json ``keep_trims`` veto keeps are
-    allowed. A take with no trim key on has none of these gates."""
+    phrase. ``edit_no_doubles``: no doubled word ("so so these"); a warning only while ``cut.repeats`` keeps them.
+    Words an edits.json ``keep_trims`` veto keeps are allowed. So are the ones the cut found and refused to take out
+    (trims.json ``action: keep`` with a ``why`` of ``trims.NO_ROOM``): no setting or second run removes them, so they
+    are a notice with that reason (``info.disfluency.kept``), not a failure. ``unaligned`` counts only where the aligner
+    ran: without it the times can still be had. A take with no trim key on has none of these gates."""
     ctx, ow = r.ctx, r.words_out
     kinds = {k for k, key in (("filler", "fillers"), ("repeat", "repeats"), ("false_start", "false_starts"))
              if ctx.p(f"cut.{key}", "keep") == "remove"}  # fmt: skip
     if not kinds or not ow:
         return
 
-    def leftovers(ow: list, skip: set[int], extra: set[int] | frozenset[int] = frozenset()) -> tuple[dict, set[int]]:
+    timing = (r.art("work/trims.json", "trims", {}) or {}).get("timing")
+    refused = tuple(w for w in trimlib.NO_ROOM if w != "unaligned" or timing == "aligned")
+
+    def leftovers(ow: list, skip: set[int], written: bool = False) -> tuple[dict, set[int]]:
         words = [{"w": str(w[2]), "t0": float(w[0]), "t1": float(w[1])} for w in ow]
-        allowed = _trim_positions(r, len(words), skip, ("veto",)) | extra
+        allowed = _trim_positions(r, len(words), skip, ("veto",) if written else ("veto", *refused))
         left = trimlib.leftovers(
             words,
             str(ctx.p("transcribe.language", "en")),
@@ -2090,17 +2097,27 @@ def disfluency_family(r: QARun) -> None:
     trimmed = set(r.edl.get("trimmed_words") or [])
     heard = r.speech_words
     left, allowed = leftovers(heard, trimmed)
-    left["fillers"] = leftovers(ow, caption_skip(r.edl))[0]["fillers"]
+    left["fillers"] = leftovers(ow, caption_skip(r.edl), written=True)[0]["fillers"]
     if "filler" in kinds:
         r.gates["captions_no_fillers"] = not left["fillers"]
     rep_ = left["repeated"] + (left["repeats"] if "repeat" in kinds else [])
     rep_ += left["false_starts"] if "false_start" in kinds else []
     r.gates["edit_no_repeats"] = not rep_
     r.gates["edit_no_doubles"] = not left["doubles"]
-    no_room = _trim_positions(r, len(heard), trimmed, trimlib.NO_ROOM)
-    if "repeat" not in kinds or not leftovers(heard, trimmed, no_room)[0]["doubles"]:
+    if "repeat" not in kinds:
         r.warn_only.add("edit_no_doubles")
+    kept = _refused_trims(r, heard, trimmed, kinds, refused)
     r.info["disfluency"] = {"kinds": sorted(kinds), **{k: v[:20] for k, v in left.items()}, "allowed": len(allowed)}
+    if rep_ or left["doubles"]:
+        off = [k for k in ("cut.false_starts", "cut.repeats") if ctx.p(k, "keep") != "remove"]
+        r.info["disfluency"] |= {"settings_off": off, "fix": _repeat_fix(r, off)}
+    if kept:
+        r.info["disfluency"]["kept"] = kept[:20]
+        for why in dict.fromkeys(k["why"] for k in kept):
+            same = [k for k in kept if k["why"] == why]
+            said = ", ".join(f'"{k["words"]}" at {k["t"]:.1f}s' for k in same[:5])
+            more = f" and {len(same) - 5} more" if len(same) > 5 else ""
+            r.notices.append(f"cut: left in on purpose: {said}{more}: {trimlib.WHY_KEPT[why]}")
 
 
 def align_family(r: QARun) -> None:
@@ -2197,6 +2214,38 @@ def master_speech_family(r: QARun) -> None:
     }
 
 
+def _refused_trims(r: QARun, heard: list, skip: set[int], kinds: set[str], whys: tuple[str, ...]) -> list[dict]:
+    """The words the cut found but refused to take out and that are heard in the edit: ``{t, words, reason, why}``, in
+    edit time, from ``work/trims.json``."""
+    items = (r.art("work/trims.json", "trims", {}) or {}).get("items") or []
+    items = [t for t in items if t["action"] == "keep" and t.get("why") in whys and t["reason"] in kinds]
+    if not items or not (r.ctx.outdir / "work/words.json").exists():
+        return []
+    from .captions import source_indices  # noqa: PLC0415
+
+    words = r.art("work/words.json", "words", [])
+    words = words.get("words", []) if isinstance(words, dict) else words
+    idx = source_indices(words, r.edl["pieces"], skip)
+    at = {i: heard[p][0] for p, i in enumerate(idx)} if len(idx) == len(heard) else {}
+    return [
+        {"t": round(float(at[t["w0"]]), 3), "words": " ".join(t["words"]), "reason": t["reason"], "why": t["why"]}
+        for t in items
+        if t["w0"] in at
+    ]
+
+
+def _repeat_fix(r: QARun, off: list[str]) -> str:
+    """What still helps against a repeat or false start QA hears: only settings that are not already on (``off``)."""
+    todo = [f'set {" and ".join(off)} = "remove"'] if off else []
+    if (r.art("work/trims.json", "trims", {}) or {}).get("timing") == "asr":
+        how = 'set transcribe.align = "auto"' if r.ctx.p("transcribe.align", "auto") == "none" else "the run's notice says why"
+        todo.append(f"get the words aligned and re-run transcribe ({how}), so the cut knows where they are")
+    if (r.info.get("disfluency") or {}).get("repeated"):
+        todo.append("raise cut.max_restart_words for a long abandoned phrase")
+    todo.append("cut the sentence with edits.json cut, or keep it on purpose with edits.json keep_trims")
+    return "; ".join(todo)
+
+
 def _trim_positions(r: QARun, n: int, skip: set[int], whys: tuple[str, ...]) -> set[int]:
     """Positions in ``n`` output words (the transcript less the word indices ``skip``) of words a trim kept for one of
     ``whys`` (``work/trims.json``; ``veto``: an edits.json ``keep_trims`` entry), when the words line up with the
@@ -2290,6 +2339,10 @@ def edges_gates(r: QARun) -> None:
         min_lead_s=float(r.Q.get("min_lead_s", edgelib.MIN_START_LEAD)),
     )
     r.info["edges"] = info
+    if info["start"].get("bus_open") and not info["start"].get("unconfirmed_open"):
+        r.notices.append(
+            "edges_clean: the video starts on the voice because the recording itself starts there; nothing was cut off"
+        )
     if info["start"].get("unconfirmed_open"):
         r.notices.append(
             "edges_clean: the voice is already sounding at the first frame of the recording, so the first word may be cut "
@@ -3591,6 +3644,28 @@ def sound_licence_gates(r: QARun) -> None:
         }
 
 
+def tools_family(r: QARun) -> None:
+    """Check the master against the first choices available before any stage ran."""
+    from .. import toolreport  # noqa: PLC0415
+
+    ctx = r.ctx
+    rows = toolreport.collect(ctx.outdir, ctx.p, ctx._shared.get("tool_ready"), ctx.profile.section, after_qa=False)
+    r.info["tools"] = rows
+    unexpected = toolreport.unexpected(rows, ctx.p)
+    failures = [row for row in unexpected if row["ready"]]
+    r.gates["first_choice"] = not failures
+    for row in unexpected:
+        message = f"{row['best']}: {toolreport.line(row)}"
+        r.notices.append(message)
+        ctx.events.notice("warning", message, fix=row["fix"])
+        log(f"qa: {message}")
+    if failures:
+        r.info["first_choice"] = {
+            "jobs": ", ".join(f"{row['job']} ({row['best']})" for row in failures),
+            "fix": ". ".join(dict.fromkeys(row["fix"] for row in failures)),
+        }
+
+
 def features_family(r: QARun) -> None:
     """``expect_features`` (warn-only, always): every ``qa.expect_features`` name made before qa (``rushes.features``)
     was used. Each missing one is a notice in qa.json and a notice event; the names made after qa (thumbnails,
@@ -3641,6 +3716,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     interior_alpha_family,
     notice_family,
     engine_notice_family,
+    tools_family,
     features_family,
     overlay_family,
     overlay_text_family,
@@ -3898,6 +3974,9 @@ def _facts(r: QARun) -> dict:
     ing = r.ctx.w("ingest.json")
     return {
         **{k: v for k, v in lo.items() if not isinstance(v, (dict, list))},
+        "repeat_fix": r.info.get("disfluency", {}).get("fix"),
+        "tool_jobs": r.info.get("first_choice", {}).get("jobs"),
+        "tool_fix": r.info.get("first_choice", {}).get("fix"),
         "min_crest": r.Q.get("min_crest"),
         "edges_problem": edges_problem(r.info.get("edges")),
         "delta_db": h.get("delta_db"),
@@ -3970,7 +4049,8 @@ def cleanup_after_pass(ctx: Ctx) -> None:
 
 
 def _qa_key_values(ctx: Ctx, values: dict) -> dict:
-    """A skipped speech check expires when a recogniser becomes available."""
+    """Recheck the master when tool readiness changes or a recogniser becomes available."""
+    values = {**values, "tool_ready": ctx._shared.get("tool_ready")}
     if not ctx.p("qa.retranscribe"):
         return values
     from ..speech_check import speech_engine  # noqa: PLC0415
@@ -3989,7 +4069,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 
 @stage(
     "qa",
-    version=7,
+    version=8,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "captions.max_chars", "lint", "platforms"),
         *("captions.min_duration", "captions.max_duration", "captions.max_cps", "captions.min_gap_frames"),
@@ -4000,6 +4080,8 @@ def _uses_asr(ctx: Ctx) -> bool:
         "audio.chain",
         "picture.layout",
         "graphics.credit",
+        *("graphics.enabled", "graphics.engine", "audio.denoise", "sound.sfx", "sound.sfx_source"),
+        *("matte.enabled", "matte.engine", "bokeh.enabled", "broll.enabled", "broll.inserts", "generate"),
         *("broll.fit", "broll.max_static_s", "broll.static_motion"),
         *("cut.fillers", "cut.repeats", "cut.false_starts", "cut.filler_words", "cut.max_false_start_words"),
         *("cut.max_restart_words", "cut.voice_lead_frames", "transcribe"),

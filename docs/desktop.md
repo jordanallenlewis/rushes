@@ -3,10 +3,7 @@
 The [studio](how-to/gui.md) in a window of its own, for Windows, macOS and Linux. It starts the engine for you, so you
 need no terminal and no Python. Your footage stays where it is and is never uploaded.
 
-**Status:** in development, not released. The code is complete, but it has not been tried on real Windows, Mac and Linux
-computers yet. The first installers come after that, and after the maintainer has set up [signing](#signing-setup). Until
-then you can [build it yourself](../desktop/README.md), or use the studio in a browser. This page describes the first
-release.
+**Status:** new. The first installers come with Rushes 0.4.
 
 ## Install
 
@@ -17,17 +14,31 @@ Take the file for your computer from the [newest release](https://github.com/jor
 |---|---|---|
 | Windows 10 or 11 | `Rushes-X-windows-x64-setup.exe` | Run it. It installs for you only and asks for no administrator |
 | Mac with Apple silicon, macOS 15 or newer | `Rushes-X-macos-arm64.dmg` | Open it and drag Rushes to Applications |
-| Linux from 2022 or newer (glibc 2.35) | `Rushes-X-linux-x86_64.AppImage` | `chmod +x` it and run it. Updates itself |
-| Debian, Ubuntu | `Rushes-X-linux-x86_64.deb` | `sudo apt install ./Rushes-X-linux-x86_64.deb`. Does not update itself |
+| Linux from 2022 or newer (glibc 2.35) | `Rushes-X-linux-x86_64.AppImage` | Allow it to run (see below), then double-click it. Updates itself |
+| Debian, Ubuntu | `Rushes-X-linux-x86_64.deb` | Double-click it. Does not update itself |
 
 There is no app for Intel Macs: several packages the engine needs no longer come for them. On Linux older than
 Ubuntu 24.04 or Debian 13 the optional cut engine `auto-editor` is left out; the default one needs nothing extra.
 
-The first start does three things, each once:
+### The first time you open it
+
+The installers do not carry a paid certificate from Apple or Microsoft, so the system asks once whether you trust them.
+You need no terminal on any system.
+
+- **Windows** shows "Windows protected your PC" when you run the installer. Press More info, then Run anyway.
+- **Mac** says that Apple could not check Rushes. Press Done, open System Settings, Privacy & Security, scroll down to
+  the line about Rushes and press Open Anyway.
+- **Ubuntu, Debian:** double-click the `.deb` and press Install.
+- **AppImage:** open the file's Properties, allow it to run as a program, then double-click it.
+
+You can [check that a file is the one this project built](#what-is-signed-and-how-to-check-it) first.
+
+Then the app does this by itself, each once:
 
 1. It says what it is about to do, and asks whether to look for updates.
-2. It looks for [FFmpeg](https://ffmpeg.org), which reads and writes the video files. If it is missing, the app installs
-   it with winget or Homebrew when you press the button, or shows the command for your Linux.
+2. It downloads [FFmpeg](https://ffmpeg.org), which reads and writes the video files, unless the computer has it. The
+   builds are from [BtbN](https://github.com/BtbN/FFmpeg-Builds) (Windows, Linux) and
+   [Martin Riedl](https://ffmpeg.martin-riedl.de) (Mac), under the GPL. The app checks the SHA-256 of what it gets.
 3. It downloads the engine: Python, the tools it uses, and Rushes itself. About 2 GB on disk.
 
 Then the studio opens. Projects go to a folder `Rushes` in your videos folder until you open another one.
@@ -82,7 +93,7 @@ GitHub sees your IP address, as with any download.
 |---|---|---|
 | Windows | Settings, Apps, Rushes, Uninstall | `%LOCALAPPDATA%\cloud.rushes.desktop` |
 | macOS | Drag Rushes from Applications to the Trash | `~/Library/Application Support/cloud.rushes.desktop` and `~/Library/Logs/cloud.rushes.desktop` |
-| Linux | Delete the AppImage, or `sudo apt remove rushes` | `~/.local/share/cloud.rushes.desktop` |
+| Linux | Delete the AppImage, or remove Rushes in your software app | `~/.local/share/cloud.rushes.desktop` |
 
 Delete the data folder as well to get its space back. Your projects are in the folders you chose and are not touched.
 
@@ -90,8 +101,6 @@ Delete the data folder as well to get its space back. Your projects are in the f
 
 | File | Signed with | Check it |
 |---|---|---|
-| Windows installer, app and everything in them | A certificate from Microsoft's signing service, with a time stamp | `Get-AuthenticodeSignature .\Rushes-X-windows-x64-setup.exe` in PowerShell says `Valid` |
-| macOS app and disk image | An Apple Developer ID, hardened runtime, notarized by Apple, ticket attached | `spctl --assess --type execute --verbose /Applications/Rushes.app` says `accepted` and `Notarized Developer ID` |
 | All installers | Their SHA-256 in `SHA256SUMS-desktop.txt`, signed with the update key | `sha256sum --check --ignore-missing SHA256SUMS-desktop.txt`, and `minisign -Vm SHA256SUMS-desktop.txt -P KEY` |
 | All installers | A statement by GitHub of the commit and workflow that built them | `gh attestation verify FILE --repo OWNER/rushes`, with the owner from this repository's address |
 | Updates | The update key. The app checks this before it installs anything | by the app |
@@ -99,7 +108,10 @@ Delete the data folder as well to get its space back. Your projects are in the f
 `KEY` is the second line of what `plugins.updater.pubkey` in
 [tauri.conf.json](../desktop/src-tauri/tauri.conf.json) holds, decoded from base64.
 
-Not signed: `latest.json` itself, the list of versions. Someone who could change it on GitHub could hide an update or
+Not signed with a certificate from Microsoft or Apple: the Windows installer and the Mac app. That is why the system asks
+at the first start. The Mac app has an ad hoc signature, which names nobody.
+
+Not signed either: `latest.json` itself, the list of versions. Someone who could change it on GitHub could hide an update or
 offer an older one that was signed. They could not make an app install anything that the update key did not sign. The
 engine's packages come from PyPI and each must have the SHA-256 that is written in the signed app.
 
@@ -107,13 +119,14 @@ engine's packages come from PyPI and each must have the SHA-256 that is written 
 
 For the maintainer, once. Nothing here is in the repository except the public update key. The workflow
 ([desktop-release.yml](../.github/workflows/desktop-release.yml)) only names the secrets. With none of them it builds
-unsigned installers and keeps them with the run; with only some of a group it stops and says which are missing. **An
-installer goes on a release only when all three parts below are ready.**
+unsigned installers and keeps them with the run; with only some of a group it stops and says which are missing. **A
+release gets the installers when the update key is set.** Apple and Windows signing are optional and remove the question at
+the first start.
 
 | What to get | Cost | For |
 |---|---|---|
-| [Apple Developer Program](https://developer.apple.com/programs/) | 99 USD a year | macOS: without it the app does not open with a double click |
-| [Azure Trusted Signing](https://azure.microsoft.com/products/trusted-signing), Basic | about 10 USD a month | Windows: the publisher's name instead of "unknown publisher" |
+| [Apple Developer Program](https://developer.apple.com/programs/) | 99 USD a year | Optional. macOS: without it people press Open Anyway in System Settings once |
+| [Azure Trusted Signing](https://azure.microsoft.com/products/trusted-signing), Basic | about 10 USD a month | Optional. Windows: the publisher's name instead of "unknown publisher" |
 | An update key | free | Updates, and the checksums |
 
 These prices are from memory and were not checked when this was written. Look at the linked pages before you pay.
@@ -139,7 +152,7 @@ node desktop/node_modules/@tauri-apps/cli/tauri.js signer generate -w ~/rushes-u
    installed app can ever be updated again:** everybody has to install by hand. If it is stolen, whoever has it and can
    write to the releases can send code to every installed app.
 
-### 3. Apple
+### 3. Apple (optional)
 
 1. Join the Apple Developer Program. As an individual your name is shown as the developer; an organisation needs a
    D-U-N-S number.
@@ -157,7 +170,7 @@ node desktop/node_modules/@tauri-apps/cli/tauri.js signer generate -w ~/rushes-u
 | `APPLE_API_KEY` | the key's ID |
 | `APPLE_API_KEY_P8` | the text of the `.p8` |
 
-### 4. Windows
+### 4. Windows (optional)
 
 **Recommended: Azure Trusted Signing.** Microsoft now also calls it Artifact Signing.
 
@@ -196,7 +209,7 @@ Signing is the cheapest, has no key that can be stolen, and keeps its reputation
 
 1. Commit `desktop/Cargo.lock`. The Desktop CI run offers it as the file `desktop-cargo-lock`.
 2. Run Desktop release by hand on a branch. It builds all four installers unsigned and publishes nothing.
-3. Tag a release candidate. Its installers are signed and attached, and no installed app is offered a pre-release.
+3. Tag a release candidate. Its installers are attached, and no installed app is offered a pre-release.
 4. From then on every release starts the workflow by itself. It offers the new version to 10 percent of the installed
    apps. Widen that with the workflow Desktop rollout: 50, then 100. **To call a version back, set it to 0.** That stops
    new updates to it; computers that already have it go back by themselves only if it does not start, so publish a fixed

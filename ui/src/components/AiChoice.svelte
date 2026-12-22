@@ -30,6 +30,21 @@
   }
   onMount(() => { void load(); });
 
+  let signing = $state<string | null>(null);
+  async function signin(r: ServiceRow, device = false) {
+    if (signing || !r.step.signin) return;
+    signing = r.id;
+    open = null;
+    try {
+      await app.client.aiSignin(r.step.signin, device);
+      await load();
+      if (groups?.agents.find((a) => a.id === r.id)?.step.kind === 'signin') open = r.id;
+    } catch (e) {
+      open = r.id;
+      app.error(e, `Could not sign in with ${r.name}`);
+    } finally { signing = null; }
+  }
+
   async function test(r: ServiceRow) {
     if (!r.test || testing) return;
     testing = r.id;
@@ -86,7 +101,14 @@
       <p class="sends"><Icon name="lock" size={12} />{SENDS_TEXT[r.sends]}</p>
     </div>
     <div class="act">
-      {#if setup}
+      {#if r.step.installer}
+        <a class="btn" href={r.step.installer} target="_blank" rel="noopener noreferrer" aria-label="Install: {r.name}">Install</a>
+      {:else if r.step.signin}
+        <button class="btn" disabled={!!signing} aria-label="Sign in: {r.name}" onclick={() => signin(r)}>{signing === r.id ? 'Signing in…' : 'Sign in'}</button>
+        {#if r.step.device}
+          <button class="btn ghost" disabled={!!signing} aria-label="Device sign-in: {r.name}" onclick={() => signin(r, true)}>Device sign-in</button>
+        {/if}
+      {:else if setup}
         {#if r.step.kind === 'choose'}
           <button class="btn" disabled={saving} aria-label="{r.step.label}: {r.name}" onclick={() => choose(r)}>{r.step.label}</button>
         {:else if r.step.kind !== 'none' && r.step.kind !== 'test'}
@@ -126,7 +148,7 @@
 {/snippet}
 
 {#snippet agents(g: NonNullable<typeof groups>)}
-  <p class="hint">Programs on this computer that can drive Rushes. Rushes lists them; it never reads their login.</p>
+  <p class="hint">These programs run on the computer running Rushes. Rushes never reads their login.</p>
   {#if g.agents.length}<ul class="rows" class:panel={setup} class:flat={!setup}>{#each g.agents as r (r.id)}{@render row(r)}{/each}</ul>{:else}<p class="hint">None found on PATH.</p>{/if}
   {#if g.missing.length}
     <details class="missing"><summary>Not installed <span class="count num">{g.missing.length}</span></summary><ul class="rows" class:panel={setup} class:flat={!setup}>{#each g.missing as r (r.id)}{@render row(r)}{/each}</ul></details>

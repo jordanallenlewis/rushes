@@ -601,6 +601,8 @@ class BoundEngine:
         elif e.notice is not None:
             self._notice(rec, {**e.notice, "to": to})
         log(f"{m.id}: {e.kind} on {self.backend} ({e.message}); running {to} instead")
+        if self.backend.startswith("remote:"):
+            ctx.events.set_lane(device_label(loc.engine, loc.backend))
         return loc
 
     def attempt(self, req: Any, ctx: Ctx, lookup: Callable[[str], Any | None] | None = None) -> tuple[Any, str, Path | None]:
@@ -654,7 +656,10 @@ class BoundEngine:
             except EngineError as e:
                 if e.kind in FALLBACK_KINDS and e.fallback and i + 1 < len(self.backends):
                     nxt = self.backends[i + 1]
-                    fallbacks.append({"from": b, "to": nxt, "kind": e.kind} | ({"error": e.cause} if e.cause else {}))
+                    why = e.cause or (e.message if isinstance(e, ProviderCreationError) else None)
+                    fallbacks.append({"from": b, "to": nxt, "kind": e.kind} | ({"error": why} if why else {}))
+                    if ev is not None and b.startswith("remote:") and not nxt.startswith("remote:"):
+                        ev.set_lane(device_label(self.engine, nxt))  # progress names the device that computes now
                     if e.notice is not None and e.notice.get("kind") == "device_busy":  # another run holds the GPU
                         from ..lease import fallback_notice  # noqa: PLC0415
 

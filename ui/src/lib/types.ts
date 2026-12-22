@@ -72,6 +72,7 @@ export interface AiProvider {
   installed: boolean; install: string | null; model: string | null; in_use: boolean;
 }
 export interface AiAgent {
+  signin?: boolean; device?: boolean; terminal?: boolean;
   id: string; command: string; installed: boolean; version: string | null; problem: string | null;
   login: 'signed-in' | 'signed-out' | 'unknown'; adapter: boolean; sends: AiSends;
 }

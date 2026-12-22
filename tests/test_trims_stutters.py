@@ -137,6 +137,14 @@ def test_a_stutter_inside_a_list_is_still_found():
     assert found_in("We saw heat, we saw the, the rain, we saw wind.") == [("repeat", "the,")]
 
 
+def qa_again(r):
+    from rushes.stages import qa
+
+    again = qa.QARun(ctx=r.ctx, Q={}, master=r.master, probe={})
+    qa.disfluency_family(again)
+    return again
+
+
 def test_restarts_with_nothing_but_function_words_are_not_a_list():
     got = found_in("We saw the, we saw a, we saw the first storm.")
     assert got == [("false_start", "We saw the,"), ("false_start", "we saw a,")]
@@ -161,10 +169,12 @@ def test_real_sentence_ends_stay():
 
 def test_a_repeat_the_cut_must_keep_is_captioned_and_reported(tmp_path):
     """No clean cut (here: every removal is under ``cut.min_trim``): the stutter stays in the sound, so the captions show
-    it and QA says so, as a warning."""
+    it and QA says so in a notice with the reason: no setting or second run would change it."""
     edl, heard, shown, r = edit(tmp_path, "People use the, the weather product.", **{"cut.min_trim": 9.0})
     assert heard == shown == "People use the, the weather product."
-    assert r.gates["edit_no_doubles"] is False and "edit_no_doubles" in r.warn_only
+    assert r.gates["edit_no_doubles"] is True
+    assert [(k["words"], k["why"]) for k in r.info["disfluency"]["kept"]] == [("the,", "tight")]
+    assert any('"the,"' in n and "no room for a clean cut" in n for n in r.notices)
 
 
 def test_qa_judges_the_repeats_that_are_heard_not_the_captions(tmp_path):
@@ -172,6 +182,10 @@ def test_qa_judges_the_repeats_that_are_heard_not_the_captions(tmp_path):
     said = "It was in the, in the late seventies."
     edl, heard, shown, r = edit(tmp_path, said, **{"cut.min_trim": 9.0, "captions.clean_repeats": True})
     assert heard == said and shown == "It was in the late seventies."
+    assert [k["words"] for k in r.info["disfluency"]["kept"]] == ["in the,"]  # the cut refused it: said, not failed
+    doc = json.loads(r.ctx.w("trims.json").read_text())
+    r.ctx.w("trims.json").write_text(json.dumps({**doc, "items": []}))  # one the cut never saw is a fault
+    r = qa_again(r)
     assert r.gates["edit_no_repeats"] is False
 
 
