@@ -111,6 +111,9 @@ def _reach(url: str) -> tuple[str, str]:
     raise PairError(f"the other computer does not answer at {url}: is sharing on there? ({err})")
 
 
+ANSWER_BYTES = 64 * 1024  # the most read of an answer: the other side may be anything on the network
+
+
 def _post(url: str, path_: str, body: dict, pin: str, token: str = "", method: str = "POST") -> dict:
     headers = {"Content-Type": "application/json", "User-Agent": "rushes-remote/1"}
     if token:
@@ -118,10 +121,13 @@ def _post(url: str, path_: str, body: dict, pin: str, token: str = "", method: s
     req = urllib.request.Request(url + path_, json.dumps(body).encode(), headers, method=method)
     try:
         with lan.opener(pin).open(req, timeout=TIMEOUT_S) as r:
-            return json.loads(r.read() or b"{}")
+            got = json.loads(r.read(ANSWER_BYTES) or b"{}")
+            if not isinstance(got, dict):
+                raise ValueError("not a Rushes answer")
+            return got
     except urllib.error.HTTPError as e:
         try:
-            err = (json.loads(e.read() or b"{}").get("error") or {}).get("message")
+            err = (json.loads(e.read(ANSWER_BYTES) or b"{}").get("error") or {}).get("message")
         except (ValueError, AttributeError):
             err = None
         raise PairError(err or f"the other computer answered {e.code}") from e

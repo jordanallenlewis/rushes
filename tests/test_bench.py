@@ -182,7 +182,7 @@ class FakeClient(Client):
     def has_blob(self, sha):
         return True
 
-    def put_blob(self, sha, path):  # pragma: no cover - has_blob is always True
+    def put_blob(self, sha, path, **kw):  # pragma: no cover - has_blob is always True
         raise AssertionError
 
     # on_warning / on_diagnostics: the worker stream's warning and diagnostics lines (added with the VRAM lease
@@ -204,7 +204,7 @@ class FakeClient(Client):
         self.jobs[job] = root
         return {"ok": True, "job": job, "res": encode_value(res, {}, files_root=root)}
 
-    def get_file(self, job, rel, dst):
+    def get_file(self, job, rel, dst, **kw):
         import shutil
 
         dst.parent.mkdir(parents=True, exist_ok=True)

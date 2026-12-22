@@ -1154,7 +1154,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         f"memory budget per stage: {budget:.1f} GB (hardware.max_memory_gb, 0 = 60 % of usable RAM: "
         f"{mem_gb:.1f} GB from {mem_from})"
     )
-    L.append(_remote_line(remote))
+    L += _remote_lines(remote)
     if data.get("example_check"):
         L.append(f"example check: {data['example_check']['command']}")
     L.append("per-stage plan:")
@@ -1222,6 +1222,20 @@ def cmd_deps(args: argparse.Namespace) -> int:
         _out(args, {"dir": str(dest)}, f"wrote {dest}")
         return 0
     raise RushesError("usage", f"unknown deps action {args.action}")
+
+
+def _remote_lines(remote) -> list[str]:  # noqa: ANN001
+    """Doctor's lines about every worker: the one in the environment and the computers paired with this one."""
+    from . import workers  # noqa: PLC0415
+    from .engines.remote import configs_from_env  # noqa: PLC0415
+
+    paired = [workers.row(c) for c in configs_from_env({}) if c.worker_id]
+    lines = [] if paired and remote.state == "none" else [_remote_line(remote)]
+    for w in paired:
+        gpus = ", ".join(f"{d['backend']}{'' if d['on'] else ' (switched off)'}" for d in w["devices"]) or "no GPU reported"
+        what = f"ok ({gpus})" if w["state"] == "ok" else f"{w['state']} ({w['why']})"
+        lines.append(f"paired worker: {w['name'] or w['address']}: {what}; runs share work with it (not in the plan below)")
+    return lines
 
 
 def _remote_line(remote) -> str:  # noqa: ANN001

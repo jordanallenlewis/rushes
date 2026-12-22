@@ -81,6 +81,8 @@ PAIR_PATHS = ("/v1/pair", "/v1/pair/confirm")  # a shared computer's code exchan
 UNAUTHENTICATED_S = 15.0
 MAX_CONNECTIONS = 64
 MAX_CONNECTIONS_PER_ADDRESS = 16
+RESERVED_CONNECTIONS = 16  # of the total, kept for addresses that have shown a pair's token since sharing started
+AUTHENTICATED_S = 120.0  # a paired computer may be silent this long inside a request (one that went to sleep is let go)
 
 
 # Lists of other files (HLS, concat, DASH, XSPF), refused early with a clear message. This is not the guard: ffmpeg also
@@ -1632,11 +1634,13 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
         bearer = ""
 
         def log_message(self, format: str, *args: Any) -> None:
-            _log(f"{self.client_address[0]} {format % args}")
+            line = format % args  # a stranger chooses the request line: no control codes on this terminal
+            _log(self.client_address[0] + " " + "".join(c if c.isprintable() else ascii(c)[1:-1] for c in line))
 
         def handle_one_request(self) -> None:
             if shared:  # every request on a kept-alive connection starts unauthenticated again
                 self.pair_id = None
+                srv.untrust(self.connection)
                 with contextlib.suppress(OSError):
                     self.connection.settimeout(UNAUTHENTICATED_S)
             super().handle_one_request()
@@ -1645,9 +1649,8 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             if shared:
                 self.pair_id = pair_id
                 with contextlib.suppress(OSError):
-                    self.connection.settimeout(None)
-                if pair_id is not None:
-                    srv.tag(self.connection, pair_id)
+                    self.connection.settimeout(AUTHENTICATED_S)  # for each read or write, not for the whole request
+                srv.trust(self.connection, pair_id)
             return True
 
         def _json(self, code: int, obj: dict) -> None:
@@ -1836,50 +1839,92 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
     return srv
 
 
+@dataclass
+class _Conn:
+    address: str
+    until: float | None  # when it is closed unless it shows a token (None: it has)
+    pair: str | None = None
+
+
 class _SharedServer(ThreadingHTTPServer):
-    """A shared computer's server: at most `MAX_CONNECTIONS` connections, `MAX_CONNECTIONS_PER_ADDRESS` from one
-    address (more are closed at once), each tagged with the pair whose token it showed, so removing a pair or switching
+    """A shared computer's server. A connection has `UNAUTHENTICATED_S` in all to show a token, however slowly it sends,
+    and is closed otherwise. At most `MAX_CONNECTIONS` are open, `MAX_CONNECTIONS_PER_ADDRESS` from one address (more are
+    closed at once); the last `RESERVED_CONNECTIONS` are only for addresses a pair has used, so a stranger cannot keep the
+    paired computers out. Each connection is tagged with the pair whose token it showed, so removing a pair or switching
     sharing off closes its connections (`close_connections`). IPv6 when the address is one."""
+
+    allow_reuse_address = os.name != "nt"  # on Windows it would let two programs listen on one port
 
     def __init__(self, addr: tuple[str, int], handler: Any):
         if ":" in addr[0]:
             self.address_family = socket.AF_INET6
-        self._conns: dict[Any, tuple[str, str | None]] = {}  # socket -> (address, pair id)
+        self._conns: dict[Any, _Conn] = {}
+        self._known: dict[str, set[str]] = {}  # address -> the pairs seen there
         self._conns_lock = threading.Lock()
         super().__init__(addr, handler)
 
     def verify_request(self, request: Any, client_address: Any) -> bool:
         ip = str(client_address[0])
         with self._conns_lock:
-            if (
-                len(self._conns) >= MAX_CONNECTIONS
-                or sum(a == ip for a, _ in self._conns.values()) >= MAX_CONNECTIONS_PER_ADDRESS
-            ):
+            room = MAX_CONNECTIONS - (0 if self._known.get(ip) else RESERVED_CONNECTIONS)
+            if len(self._conns) >= room or sum(c.address == ip for c in self._conns.values()) >= MAX_CONNECTIONS_PER_ADDRESS:
                 return False
-            self._conns[request] = (ip, None)
+            self._conns[request] = _Conn(ip, time.monotonic() + UNAUTHENTICATED_S)
         return True
+
+    def service_actions(self) -> None:
+        """Every half second (`serve_forever`): close the connections that showed no token in time."""
+        now = time.monotonic()
+        with self._conns_lock:
+            late = [c for c, info in self._conns.items() if info.until is not None and info.until < now]
+        self._cut(late)
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """A caller that went away or was cut is one log line, not a stack trace on this computer's screen."""
+        if isinstance(e := sys.exc_info()[1], OSError):
+            _log(f"{client_address[0]} connection ended ({type(e).__name__})")
+        else:
+            super().handle_error(request, client_address)
+
+    @staticmethod
+    def _cut(conns: list[Any]) -> None:
+        """End connections from another thread. The plain socket's ``shutdown``, never `ssl.SSLSocket.shutdown`: that one
+        drops the encryption first, and a handler writing at that moment would send footage unencrypted."""
+        for c in conns:
+            with contextlib.suppress(OSError):
+                socket.socket.shutdown(c, socket.SHUT_RDWR)
 
     def shutdown_request(self, request: Any) -> None:
         with self._conns_lock:
             self._conns.pop(request, None)
-        super().shutdown_request(request)
+        with contextlib.suppress(OSError):
+            socket.socket.shutdown(request, socket.SHUT_WR)
+        self.close_request(request)
 
-    def tag(self, conn: Any, pair_id: str) -> None:
+    def trust(self, conn: Any, pair_id: str | None) -> None:
         with self._conns_lock:
-            if conn in self._conns:
-                self._conns[conn] = (self._conns[conn][0], pair_id)
+            if info := self._conns.get(conn):
+                info.until, info.pair = None, pair_id
+                if pair_id is not None:
+                    self._known.setdefault(info.address, set()).add(pair_id)
+
+    def untrust(self, conn: Any) -> None:
+        """The next request on a kept-alive connection must show its token again."""
+        with self._conns_lock:
+            if (info := self._conns.get(conn)) and info.until is None:
+                info.until = time.monotonic() + UNAUTHENTICATED_S
 
     def pairs_connected(self) -> set[str]:
         with self._conns_lock:
-            return {pid for _, pid in self._conns.values() if pid is not None}
+            return {c.pair for c in self._conns.values() if c.pair is not None}
 
     def close_connections(self, pair_id: str | None = None) -> None:
         """End the connections of one pair (every connection when None): their handlers see the socket closed."""
         with self._conns_lock:
-            conns = [c for c, (_, pid) in self._conns.items() if pair_id is None or pid == pair_id]
-        for c in conns:
-            with contextlib.suppress(OSError):
-                c.shutdown(socket.SHUT_RDWR)
+            conns = [c for c, info in self._conns.items() if pair_id is None or info.pair == pair_id]
+            for pairs in self._known.values():
+                pairs.discard(pair_id or "")
+        self._cut(conns)
 
 
 def share_folder() -> Path:

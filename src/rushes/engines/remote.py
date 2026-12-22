@@ -125,7 +125,8 @@ LEASE_RETRIES = 2  # a job whose lease expired while this client still wanted it
 # With several workers, a run stream silent this long counts as a worker gone (a computer that went to sleep sends no
 # reset): its piece goes to another worker. A busy, healthy worker sends a line at least every few seconds
 # (`rushes.worker.STREAM_HEARTBEAT_S`: progress, log or utilization). With one worker, `run_idle_timeout` applies.
-POOL_SILENCE_S = 45.0
+POOL_SILENCE_S = 45.0  # uploads and downloads too
+HASH_AT_ONCE = 2 << 30  # the worker checks an upload up to this size well within `POOL_SILENCE_S`, also on a slow disk
 _clock = time.monotonic  # the busy-wait clock and sleeper (tests replace them; nothing here sleeps in a test)
 _sleep = time.sleep
 _wall = time.time  # the kept health answer's ``saved_at`` and its age (tests replace it)
@@ -954,7 +955,9 @@ class Client:
         """Stop trusting that the worker has ``sha`` (the next `has_blob` asks it again)."""
         self._have.discard(sha)
 
-    def put_blob(self, sha: str, path: Path) -> None:
+    def put_blob(self, sha: str, path: Path, *, silence_s: float = 300.0) -> None:
+        """Upload one file in chunks; the worker counts as gone after ``silence_s`` without an answer (longer for the
+        last chunk, after which it checks the whole file)."""
         with self._upload_lock:
             lock = self._upload_locks.setdefault(sha, threading.Lock())
         with lock:  # two pipelined pieces can have the same proxy; only one may advance its chunk offsets
@@ -966,8 +969,9 @@ class Client:
                 while True:
                     chunk = f.read(self.cfg.chunk_bytes)
                     final = off + len(chunk) >= size
+                    limit = max(silence_s, 300.0) if final and size > HASH_AT_ONCE else silence_s
                     q = urllib.parse.urlencode({"offset": off, **({"final": 1} if final else {})})
-                    with self._req("PUT", f"/v1/blobs/{sha}?{q}", chunk, timeout=300) as r:
+                    with self._req("PUT", f"/v1/blobs/{sha}?{q}", chunk, timeout=limit) as r:
                         try:
                             r.read()
                         except (OSError, http.client.HTTPException) as e:
@@ -1103,10 +1107,10 @@ class Client:
                 self._jobs.pop(owner, None)
         self._heartbeat_stops.pop((owner, job), None)
 
-    def get_file(self, job: str, rel: str, dst: Path) -> None:
+    def get_file(self, job: str, rel: str, dst: Path, *, silence_s: float = 300.0) -> None:
         dst.parent.mkdir(parents=True, exist_ok=True)
         q = urllib.parse.quote(rel)
-        with self._req("GET", f"/v1/jobs/{job}/files/{q}", timeout=300) as r, open(dst, "wb") as f:
+        with self._req("GET", f"/v1/jobs/{job}/files/{q}", timeout=silence_s) as r, open(dst, "wb") as f:
             for chunk in self._broken_as_unavailable(iter(lambda: r.read(1 << 20), b""), "a download"):
                 f.write(chunk)
             if getattr(r, "length", None):
@@ -1790,6 +1794,7 @@ class RemoteEngine:
         """Upload, run and download exactly one wire request (which may itself contain a tiny-piece batch) on ``client``."""
         self._check_cancelled(ctx)
         m = self.manifest
+        silence_s = POOL_SILENCE_S if len(self.members) > 1 else 300.0  # another worker can take the piece
         blobs: dict[str, Path] = {}
         wire = encode_value(req, blobs)
 
@@ -1802,7 +1807,7 @@ class RemoteEngine:
                     client.forget_blob(sha)
                 if not client.has_blob(sha):
                     ctx.log(redact_url(f"uploading {path.name} ({path.stat().st_size / 1e6:.1f} MB) to the remote worker"))
-                    client.put_blob(sha, path)
+                    client.put_blob(sha, path, silence_s=silence_s)
                 self._check_cancelled(ctx)
             if timings is not None:
                 timings.add("upload", time.perf_counter() - t0)
@@ -1861,10 +1866,12 @@ class RemoteEngine:
                 if kind == "$dir":
                     for f in ref.get("files") or []:
                         sub = safe_relpath(f)
-                        client.get_file(job, f"{rel.as_posix()}/{sub.as_posix()}", local.joinpath(*sub.parts))
+                        client.get_file(
+                            job, f"{rel.as_posix()}/{sub.as_posix()}", local.joinpath(*sub.parts), silence_s=silence_s
+                        )
                     local.mkdir(parents=True, exist_ok=True)
                 else:
-                    client.get_file(job, rel.as_posix(), local)
+                    client.get_file(job, rel.as_posix(), local, silence_s=silence_s)
                 return local
 
             t1 = time.perf_counter()

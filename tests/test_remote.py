@@ -1608,7 +1608,7 @@ def test_cancel_during_upload_starts_no_later_run_and_deletes_every_registered_j
         def has_blob(self, sha):
             return False
 
-        def put_blob(self, sha, path):
+        def put_blob(self, sha, path, **kw):
             if path.name == "later.bin":
                 self.upload_entered.set()
                 assert self.release_upload.wait(2)

@@ -92,9 +92,101 @@ def test_a_silent_caller_is_cut_but_a_paired_upload_is_not(share, monkeypatch):
     conn.close()
 
 
+def _tls(s: Sharing, src: str = "127.0.0.1"):  # noqa: ANN202
+    raw = socket.create_connection(s.server.server_address[:2], timeout=5, source_address=(src, 0))
+    return lan._client_context().wrap_socket(raw)
+
+
+def _ask(s: Sharing, entry: dict, src: str) -> bytes:
+    try:
+        with _tls(s, src) as c:
+            c.sendall(f"GET /v1/health HTTP/1.0\r\nAuthorization: Bearer {entry['token']}\r\n\r\n".encode())
+            return c.recv(15)
+    except OSError as e:
+        return repr(e).encode()
+
+
+def test_a_caller_that_drips_its_request_is_cut(share, monkeypatch):
+    monkeypatch.setattr(worker_mod, "UNAUTHENTICATED_S", 1.0)
+    s = share()
+    c = _tls(s)
+    c.sendall(b"GET /v1/ping HTTP/1.0\r\nX: ")
+    t0 = time.monotonic()
+    with pytest.raises(OSError):  # noqa: PT012 - whichever send meets the closed connection
+        while time.monotonic() - t0 < 6:  # a byte well inside every single read's limit
+            c.sendall(b"a")
+            time.sleep(0.1)
+    assert time.monotonic() - t0 < 4
+
+
+def test_strangers_cannot_take_the_connections_of_a_paired_computer(share, monkeypatch):
+    monkeypatch.setattr(worker_mod, "MAX_CONNECTIONS", 6)
+    monkeypatch.setattr(worker_mod, "RESERVED_CONNECTIONS", 2)
+    s = share()
+    entry = workers.pair(s.url, s.show_code())
+    assert b"200" in _ask(s, entry, "127.0.0.9")  # this address has shown the pair's token
+    held = [socket.create_connection(s.server.server_address[:2], source_address=(f"127.0.0.{n}", 0)) for n in range(2, 8)]
+    time.sleep(0.3)
+    assert len(s.server._conns) == 4  # strangers get no more than the unreserved ones
+    assert b"200" in _ask(s, entry, "127.0.0.9")
+    s.remove_pair(entry["pair"])
+    assert b"200" not in _ask(s, entry, "127.0.0.9")  # a removed pair keeps no place
+    for c in held:
+        c.close()
+
+
+def test_a_paired_computer_that_went_to_sleep_lets_its_connections_go(share, monkeypatch):
+    monkeypatch.setattr(worker_mod, "AUTHENTICATED_S", 1.0)
+    s = share()
+    entry = workers.pair(s.url, s.show_code())
+    c = _tls(s)
+    head = (
+        f"PUT /v1/blobs/{'a' * 64}?offset=0 HTTP/1.0\r\nAuthorization: Bearer {entry['token']}\r\nContent-Length: 1000\r\n\r\nxx"
+    )
+    c.sendall(head.encode())
+    assert _soon(lambda: s.server.pairs_connected())
+    assert _soon(lambda: not s.server._conns)
+    c.close()
+
+
+def test_closing_a_connection_never_drops_its_encryption(share, monkeypatch):
+    """`ssl.SSLSocket.shutdown` forgets the TLS state before it closes: a write in between went out in the clear."""
+    import ssl
+
+    s = share()
+    entry = workers.pair(s.url, s.show_code())
+    monkeypatch.setattr(ssl.SSLSocket, "shutdown", lambda *a: pytest.fail("the encryption was dropped first"))
+    c = _tls(s)
+    c.sendall(
+        f"PUT /v1/blobs/{'a' * 64}?offset=0 HTTP/1.0\r\nAuthorization: Bearer {entry['token']}\r\nContent-Length: 9\r\n\r\n".encode()
+    )
+    assert _soon(lambda: s.server.pairs_connected())
+    with s.server._conns_lock:
+        (conn,) = [k for k, v in s.server._conns.items() if v.pair]
+    s.server.close_connections(entry["pair"])
+    assert conn._sslobj is not None
+    assert _soon(lambda: not s.server._conns)
+
+
+def test_a_stranger_cannot_write_to_the_terminal(share, capsys):
+    s = share()
+    with _tls(s) as c:
+        c.sendall(b"GET /\x1b[2JPairing\x9b31m HTTP/1.0\r\n\r\n")
+        c.recv(100)
+    seen: list[str] = []
+
+    def logged() -> bool:
+        seen.append(capsys.readouterr().err)
+        return "Pairing" in "".join(seen)
+
+    assert _soon(logged)
+    assert "\x1b" not in "".join(seen) and "\x9b" not in "".join(seen)
+
+
 def test_connections_are_capped_in_total_and_per_address(share, monkeypatch):
     monkeypatch.setattr(worker_mod, "MAX_CONNECTIONS_PER_ADDRESS", 3)
     monkeypatch.setattr(worker_mod, "MAX_CONNECTIONS", 5)
+    monkeypatch.setattr(worker_mod, "RESERVED_CONNECTIONS", 0)
     s = share()
     host, port = s.server.server_address[:2]
 

@@ -194,6 +194,55 @@ def test_a_fake_server_does_not_pair(tmp_path):
         lazy.stop()
 
 
+OFF_CURVE = b"B" + b"\x02" + b"\x00" * 31
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"msg": OFF_CURVE.hex(), "confirm": "x"},
+        {"msg": "", "confirm": "x"},
+        {"confirm": "\u00e9"},  # with a good message: see below
+        ["not", "an", "object"],
+        {"msg": "zz", "confirm": None, "pad": "x" * (1 << 20)},
+    ],
+)
+def test_a_hostile_answer_is_a_clear_pairing_error(tmp_path, answer):
+    def reply(path, body):  # noqa: ANN001, ANN202
+        if answer == {"confirm": "\u00e9"}:
+            return 200, {"msg": lan._spake("worker", "000000", fake.fp).start().hex(), **answer}
+        return 200, answer
+
+    fake = _TLSServer(tmp_path / "fake", reply)
+    try:
+        with pytest.raises(workers.PairError):
+            workers.pair(fake.url, "123456")
+    finally:
+        fake.stop()
+    assert workers.entries() == []
+
+
+def test_a_hostile_message_is_refused_by_the_worker(tmp_path):
+    p = lan.Pairing(tmp_path / "pairs.json", "ab" * 32)
+    p.open()
+    for msg in (b"A" + OFF_CURVE[1:], b"", b"A" + b"\xff" * 32):
+        with pytest.raises(lan.PairingRefused):
+            p.begin(msg, "x")
+
+
+def test_a_passing_read_error_keeps_the_certificate_and_the_pairs(tmp_path, monkeypatch):
+    pem, fp, _ = lan.ensure_cert(tmp_path / "w")
+
+    def busy(p):  # noqa: ANN001, ANN202
+        raise PermissionError(13, "in use")
+
+    with monkeypatch.context() as m:
+        m.setattr(lan, "_check_pem", busy)
+        with pytest.raises(RuntimeError, match="cannot read"):
+            lan.ensure_cert(tmp_path / "w")
+    assert lan.ensure_cert(tmp_path / "w") == (pem, fp, None)
+
+
 def test_an_unpaired_caller_cannot_open_or_replace_a_code(share):
     s = share()
     fp = lan.ensure_cert(s.pairing.store.parent)[1]

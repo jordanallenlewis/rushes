@@ -101,3 +101,19 @@ def test_bad_bodies_are_refused(studio):
     assert studio.post("/api/sharing/code", json={}, headers=AUTH).status_code == 400  # sharing is off
     assert studio.post("/api/sharing", json={"on": "yes"}, headers=AUTH).status_code == 400
     assert studio.post("/api/workers/nope/remove", json={}, headers=AUTH).status_code == 404
+
+
+def test_doctor_lists_a_paired_worker(studio, monkeypatch):
+    from rushes.cli import _remote_lines
+    from rushes.engines.remote import RemoteStatus
+
+    monkeypatch.delenv("RUSHES_REMOTE_URL", raising=False)
+    assert "none configured" in _remote_lines(RemoteStatus("none"))[0]
+    address = _ok(studio.post("/api/sharing", json={"on": True}, headers=AUTH))["address"]
+    code = _ok(studio.post("/api/sharing/code", json={}, headers=AUTH))["code"]
+    _ok(studio.post("/api/workers", json={"address": address, "code": code}, headers=AUTH))
+    (line,) = _remote_lines(RemoteStatus("none"))
+    assert line.startswith("paired worker: ") and "ok (" in line
+    _ok(studio.post("/api/sharing", json={"on": False}, headers=AUTH))
+    (line,) = _remote_lines(RemoteStatus("none"))
+    assert "missing (" in line

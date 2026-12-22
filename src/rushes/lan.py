@@ -175,11 +175,13 @@ def ensure_cert(folder: Path) -> tuple[Path, str, str | None]:
             return pem, _check_pem(pem), None
         except FileNotFoundError:
             pass
-        except (OSError, ValueError, ssl.SSLError) as e:
+        except (ValueError, ssl.SSLError) as e:
             note = (
                 f"this computer's sharing certificate could not be used ({type(e).__name__}): made a new one; computers "
                 "paired before must remove it and pair again"
             )
+        except OSError as e:  # it may be fine: a new one would drop every pair for a passing error
+            raise RuntimeError(f"cannot read this computer's sharing certificate {pem} ({e.strerror or e})") from e
         _make_pem(pem)
         return pem, _check_pem(pem), note
 
@@ -276,10 +278,17 @@ def _spake(side: str, code: str, cert_fp: str) -> Any:
     return cls(normal_code(code).encode(), idA=CLIENT_ID, idB=worker_identity(cert_fp))
 
 
-def _bad_message() -> tuple[type[BaseException], ...]:
-    from spake2.spake2 import SPAKEError  # noqa: PLC0415
+def _key(exchange: Any, their_msg: bytes) -> bytes:
+    """The shared key from the other side's message; ValueError for anything that is not one. The package raises many
+    kinds of error for a message made up by an attacker (`NotOnCurve` and `SPAKEError` share no base class)."""
+    try:
+        return exchange.finish(their_msg)
+    except Exception as e:  # noqa: BLE001 - see above
+        raise ValueError("not a pairing message") from e
 
-    return (SPAKEError, ValueError)
+
+def _same(got: str, want: str) -> bool:
+    return hmac.compare_digest(got.encode("utf-8", "replace"), want.encode())
 
 
 class ClientExchange:
@@ -294,11 +303,11 @@ class ClientExchange:
         """The client's confirmation once the worker proved it knows the code; PairingRefused (a wrong code, or not
         the computer whose certificate this client saw) otherwise."""
         try:
-            key = self._s.finish(their_msg)
-        except _bad_message() as e:
+            key = _key(self._s, their_msg)
+        except ValueError as e:
             raise PairingRefused("the other computer did not answer the pairing exchange") from e
         transcript = self.msg + their_msg
-        if not hmac.compare_digest(str(their_confirm), _confirm(key, WORKER_CONFIRM, transcript)):
+        if not _same(str(their_confirm), _confirm(key, WORKER_CONFIRM, transcript)):
             raise PairingRefused("wrong code")
         return _confirm(key, CLIENT_CONFIRM, transcript)
 
@@ -435,8 +444,8 @@ class Pairing:
                 s = _spake("worker", c.code, self.cert_fp)
                 out = s.start()
                 try:
-                    key = s.finish(msg)
-                except _bad_message() as e:
+                    key = _key(s, msg)
+                except ValueError as e:
                     raise PairingRefused("that is not a pairing message") from e
                 transcript = msg + out
                 session = secrets.token_hex(16)
@@ -462,7 +471,7 @@ class Pairing:
                 if s is None:
                     raise PairingRefused("that pairing attempt is not known on that computer: try again")
                 key, transcript, label = s
-                if not hmac.compare_digest(str(got), _confirm(key, CLIENT_CONFIRM, transcript)):
+                if not _same(str(got), _confirm(key, CLIENT_CONFIRM, transcript)):
                     if c.tries >= MAX_TRIES and not c.sessions:
                         self.code, closed = None, True
                     raise PairingRefused("wrong code: check the code shown on that computer")
