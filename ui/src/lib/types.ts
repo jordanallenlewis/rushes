@@ -51,8 +51,10 @@ export interface Capabilities {
   stage_devices?: boolean;
   /** GET /api/hardware/live: each device's meters and its last jobs, sampled about once a second. */
   hardware_live?: boolean;
-  /** POST /api/hardware/worker and /api/hardware/worker/test: add a worker by its address from the studio. */
+  /** GET/POST /api/workers and /api/workers/{id}/test|device|remove: pair with workers by a code, test, switch, remove. */
   workers?: boolean;
+  /** GET/POST /api/sharing: share this computer on the local network. */
+  sharing?: boolean;
   /** POST /api/profile/draft and /save take "set": reviewed profile keys beside the builder's answers. */
   profile_keys?: boolean;
   /** POST /api/profile/preview: one sample piece at draft quality for a profile that is not saved yet. */
@@ -103,8 +105,19 @@ export interface DeviceLive {
 }
 export interface DeviceJob { what: string; project: string; seconds: number; ended: number; }
 export interface HardwareLive { at: number; devices: DeviceLive[]; jobs: Record<string, DeviceJob[]>; }
-/** POST /api/hardware/worker/test: one request to the worker's address; no footage is sent. */
-export interface WorkerTest { ok: boolean; name: string; memory_gb: number | null; ms: number | null; message: string; }
+/** POST /api/workers/{id}/test: one request to the worker; no footage is sent. */
+export interface WorkerTest { ok: boolean; name: string; memory_gb: number | null; ms?: number | null; message: string; }
+/** GET /api/workers: one worker this computer may use. `source` "environment" is the one RUSHES_REMOTE_URL names. */
+export interface PairedWorker {
+  id: string; address: string; name: string; source: 'paired' | 'environment'; version: string;
+  state: 'ok' | 'busy' | 'missing' | 'update'; why: string;
+  /** Which computer to update when the versions differ: "this computer" or "the worker". */
+  update: string | null;
+  devices: { backend: string; memory_gb: number | null; on: boolean }[];
+}
+/** GET /api/sharing: this computer shared on the local network; `code` while a pairing code is open. */
+export interface Sharing { on: boolean; address: string | null; code: string | null; code_s: number | null; about: string; error: string | null; }
+export interface Workers { workers: PairedWorker[]; sharing: Sharing; }
 export interface HardwareChoice { gpu: boolean; worker: boolean; reserve: 'run' | 'studio'; }
 /** POST /api/setup/check: what ran where. `estimate` holds only a speed measured by this check. */
 export interface SetupCheck {

@@ -742,30 +742,69 @@ function liveSample() {
   }
   return { at: t, devices, jobs: { 'nvidia-0': jobsOf(0, 10), worker: hardware.worker ? jobsOf(2, 4) : [], cpu: jobsOf(1, 3), 'intel-0': [] } };
 }
-function workerAnswer(url) {
-  let host = '';
-  try { const u = new URL(String(url ?? '')); if (/^https?:$/.test(u.protocol)) host = u.hostname; } catch { /* not an address */ }
-  if (!host) return { ok: false, name: '', memory_gb: null, ms: null, message: 'That is not an address. Use the form http://computer:8477' };
-  if (!host.endsWith('.example') || host.startsWith('down.')) return { ok: false, name: '', memory_gb: null, ms: null, message: `No answer from ${host} in 2 s. Check that the worker is started there.` };
-  return { ok: true, name: host.startsWith('gpu-box') ? 'Example GPU 24' : 'Example GPU 12', memory_gb: host.startsWith('gpu-box') ? 24 : 12, ms: 12, message: 'Answered in 12 ms. No footage was sent.' };
-}
-const liveRoute = (method, where, cap, command, answer) => route(method, where, async (req, res) => {
+const liveRoute = (method, where, cap, command, answer) => route(method, where, async (req, res, p) => {
   if (!CAPS[cap]) return fail(res, 404, 'serve', 'usage', `not found: ${where}`, 'update rushes');
   const b = method === 'POST' ? await body(req) : {};
   if (!b) return fail(res, 400, command, 'usage', 'bad JSON', 'send a JSON body');
-  const data = answer(b);
-  if (data.refused) return fail(res, 409, command, 'usage', data.refused, 'test the address first');
+  const data = answer(b, p);
+  if (data.refused) return fail(res, data.status ?? 400, command, data.status === 404 ? 'not_found' : 'usage', data.refused, 'check the address and the code shown on the other computer');
   send(res, 200, env(command, data));
 });
 liveRoute('GET', '/api/hardware/live', 'hardware_live', 'serve hardware live', () => liveSample());
-liveRoute('POST', '/api/hardware/worker/test', 'workers', 'serve hardware worker test', (b) => workerAnswer(b.url));
-liveRoute('POST', '/api/hardware/worker', 'workers', 'serve hardware worker', (b) => {
-  const a = workerAnswer(b.url);
-  if (!a.ok) return { refused: a.message };
-  hardware.worker = { address: String(b.url).replace(/\/+$/, ''), name: a.name, memory_gb: a.memory_gb, state: 'ok', why: '', chosen: true };
-  workerOffline = null;
-  return hardware;
+// Like serve's /api/workers (#776): the worker RUSHES_REMOTE_URL names, plus workers paired with a code. A host that
+// ends in .example answers (down.* does not) and shows the code 246 810; this computer can be shared too.
+const PAIR_CODE = '246810';
+const paired = [];
+let asked = null; // the address that shows a code now
+const sharing = { on: false, address: null, code: null, code_s: null, error: null, about: "Computers on this network that you pair with can send footage here and run Rushes' models on this computer's GPU and processor." };
+function hostOf(text) {
+  const t = String(text ?? '').trim();
+  try { return new URL(/^[a-z]+:\/\//i.test(t) ? t : `https://${t}`).hostname; } catch { return ''; }
+}
+const envRow = () => hardware.worker && { id: 'env', address: hardware.worker.address, name: hardware.worker.name, source: 'environment', version: '0.4.0', state: hardware.worker.state, why: hardware.worker.why, update: null, devices: [{ backend: 'cuda', memory_gb: hardware.worker.memory_gb, on: hardware.worker.chosen }] };
+const workerRows = () => [envRow(), ...paired].filter(Boolean);
+const workerById = (id) => (id === 'env' ? envRow() : paired.find((w) => w.id === id));
+liveRoute('GET', '/api/workers', 'workers', 'serve workers', () => ({ workers: workerRows(), sharing }));
+liveRoute('POST', '/api/workers/pair', 'workers', 'serve workers pair', (b) => {
+  const host = hostOf(b.address);
+  if (!host) return { refused: "type the other computer's address, for example 192.168.1.20 or gpu-box.local:8792" };
+  if (!host.endsWith('.example') || host.startsWith('down.')) return { refused: `the other computer does not answer at https://${host}:8792: is sharing on there?` };
+  asked = `https://${host}:8792`;
+  return { address: asked, code_digits: 6 };
 });
+liveRoute('POST', '/api/workers', 'workers', 'serve workers pair', (b) => {
+  if (!asked || hostOf(b.address) !== hostOf(asked)) return { refused: 'no pairing code is open on that computer: start pairing again' };
+  if (String(b.code).replace(/\D/g, '') !== PAIR_CODE) return { refused: 'wrong code: check the code shown on that computer' };
+  const host = hostOf(asked);
+  const big = host.startsWith('gpu-box');
+  const w = { id: `w${Date.now().toString(36)}`, address: asked, name: big ? 'Example GPU 24' : 'Example GPU 12', source: 'paired', version: '0.4.0', state: 'ok', why: '', update: null, devices: [{ backend: 'cuda', memory_gb: big ? 24 : 12, on: true }] };
+  paired.splice(0, paired.length, ...paired.filter((x) => x.address !== asked), w);
+  asked = null;
+  return { worker: w, workers: workerRows() };
+});
+liveRoute('POST', '/api/workers/{worker}/test', 'workers', 'serve workers test', (b, p) => {
+  const w = workerById(p.worker);
+  if (!w) return { refused: 'no such worker', status: 404 };
+  const ok = w.state === 'ok' || w.state === 'busy';
+  return { ok, name: w.name, memory_gb: w.devices[0]?.memory_gb ?? null, message: ok ? 'Answered in 12 ms. No footage was sent.' : `It does not answer (${w.why}).`, worker: w };
+});
+liveRoute('POST', '/api/workers/{worker}/device', 'workers', 'serve workers device', (b, p) => {
+  const w = paired.find((x) => x.id === p.worker);
+  if (!w) return { refused: 'that worker is not paired with this computer', status: 404 };
+  for (const d of w.devices) if (d.backend === b.backend) d.on = b.on === true;
+  return { workers: workerRows() };
+});
+liveRoute('POST', '/api/workers/{worker}/remove', 'workers', 'serve workers remove', (b, p) => {
+  const at = paired.findIndex((x) => x.id === p.worker);
+  if (at < 0) return { refused: 'no such worker', status: 404 };
+  paired.splice(at, 1);
+  return { workers: workerRows() };
+});
+CAPS.sharing = CAPS.workers;
+liveRoute('GET', '/api/sharing', 'sharing', 'serve sharing', () => sharing);
+liveRoute('POST', '/api/sharing', 'sharing', 'serve sharing', (b) => Object.assign(sharing, b.on === true
+  ? { on: true, address: 'https://192.168.1.10:8792', code: '135 790', code_s: 118 }
+  : { on: false, address: null, code: null, code_s: null }));
 route('POST', '/mock/hardware', async (req, res) => {
   const b = await body(req);
   if (!b || !hardware.worker) return fail(res, 400, 'mock hardware', 'usage', 'bad JSON, or no worker', 'send {"worker":"offline"}');

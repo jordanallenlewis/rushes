@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { hashFor, parseHash } from '../../src/lib/app.svelte';
 import { clock, deviceRows, gb, jobTime, lastJobs, otherApps, workerUrl } from '../../src/lib/hardware';
 import { modelsRunOn, sectionOf, sectionShown, SETTINGS_SECTIONS } from '../../src/lib/settings';
-import type { DeviceLive, Hardware, HardwareChoice, HardwareLive } from '../../src/lib/types';
+import type { DeviceLive, Hardware, HardwareChoice, HardwareLive, PairedWorker } from '../../src/lib/types';
 
 const hw = (more: Partial<Hardware> = {}): Hardware => ({
   gpus: [
@@ -22,6 +22,33 @@ const dev = (id: string, more: Partial<DeviceLive> = {}): DeviceLive => ({ ...no
 const live = (devices: DeviceLive[], jobs: HardwareLive['jobs'] = {}): HardwareLive => ({ at: 0, devices, jobs });
 const on: HardwareChoice = { gpu: true, worker: true, reserve: 'run' };
 const row = (rows: ReturnType<typeof deviceRows>, id: string) => rows.find((r) => r.id === id)!;
+
+const paired = (more: Partial<PairedWorker> = {}): PairedWorker => ({
+  id: 'abc123', address: 'https://192.168.1.20:8792', name: 'Example GPU 12', source: 'paired', version: '0.4.0', state: 'ok',
+  why: '', update: null, devices: [{ backend: 'cuda', memory_gb: 12, on: true }], ...more,
+});
+
+describe('paired workers as rows', () => {
+  it('puts each device of each paired worker after the worker of the hardware choice, with its own switch', () => {
+    const two = [paired(), paired({ id: 'def456', name: '', address: 'https://192.168.1.21:8792', devices: [{ backend: 'cuda', memory_gb: 8, on: false }, { backend: 'rocm', memory_gb: null, on: true }] })];
+    const rows = deviceRows(hw(), null, on, null, two);
+    expect(rows.map((r) => r.id)).toEqual(['nvidia-0', 'worker', 'paired-abc123-cuda', 'paired-def456-cuda', 'paired-def456-rocm', 'cpu', 'intel-0']);
+    expect(row(rows, 'paired-abc123-cuda')).toMatchObject({ name: 'Example GPU 12', kind: 'Worker · CUDA', toggles: 'device', on: true, worker: 'abc123', backend: 'cuda', size: '12 GB', state: { text: 'Ready', tone: 'ready' } });
+    expect(row(rows, 'paired-def456-cuda')).toMatchObject({ name: '192.168.1.21:8792', on: false, state: { text: 'Off', tone: 'muted' } });
+    expect(row(rows, 'paired-def456-rocm').size).toBe('');
+  });
+
+  it('says when a paired worker does not answer or runs another version, whatever its switch, and leaves out the environment one', () => {
+    const rows = deviceRows(hw(), null, on, null, [
+      paired({ state: 'missing', devices: [] }),
+      paired({ id: 'up', state: 'update', update: 'the worker', devices: [{ backend: 'cuda', memory_gb: 12, on: false }] }),
+      paired({ id: 'env', source: 'environment' }),
+    ]);
+    expect(row(rows, 'paired-abc123')).toMatchObject({ toggles: null, state: { text: 'Offline', tone: 'danger' } });
+    expect(row(rows, 'paired-up-cuda').state).toEqual({ text: 'Update the worker', tone: 'danger' });
+    expect(rows.some((r) => r.id.startsWith('paired-env'))).toBe(false);
+  });
+});
 
 describe('the devices as rows', () => {
   it('lists the GPU, the worker, the CPU and a GPU Rushes cannot use, each with its kind and its switch', () => {

@@ -280,6 +280,39 @@ class RemoteConfig:
     wake_cmd: str = ""
     wake_timeout: float = 180.0
     trusted: bool = False  # RUSHES_REMOTE_TRUSTED: the user says a worker on a public address is their own machine
+    pin: str = ""  # a paired worker: the sha256 of its certificate; any other certificate is refused (`rushes.lan`)
+    off: frozenset[str] = frozenset()  # a paired worker's devices (backends) the user switched off
+    worker_id: str = ""  # its entry in `rushes.workers`
+
+
+def configs_from_env(env: Mapping[str, str] = os.environ) -> list[RemoteConfig]:
+    """Every worker this computer may use: the one ``RUSHES_REMOTE_URL`` names first (skipped when its URL is not
+    http(s); `doctor_probe` says why), then each paired one (`rushes.workers`). ``RUSHES_REMOTE_FAMILIES`` and the
+    probe timeout apply to all of them."""
+    out: list[RemoteConfig] = []
+    try:
+        first = config_from_env(env)
+    except ValueError:
+        first = None
+    if first is not None:
+        out.append(first)
+    from .. import workers  # noqa: PLC0415
+
+    rows = workers.entries()
+    if not rows:
+        return out
+    plain = {k: v for k, v in env.items() if not k.startswith(("RUSHES_REMOTE_TOKEN", "RUSHES_REMOTE_WAKE"))}
+    base = config_from_env({**plain, "RUSHES_REMOTE_URL": "https://paired"})
+    assert base is not None
+    for w in rows:
+        if first is not None and w["url"] == first.url:
+            continue
+        out.append(
+            dataclasses.replace(
+                base, url=w["url"], token=w["token"], pin=w["pin"], off=frozenset(w["off"]), worker_id=w["id"], trusted=False
+            )
+        )
+    return out
 
 
 def config_from_env(env: Mapping[str, str] = os.environ) -> RemoteConfig | None:
@@ -604,11 +637,22 @@ class Client:
                 self.waited += max(0.0, self.now() - t0)  # says it queued; a worker that answers at once costs ~0)
 
     def _open(self, req: urllib.request.Request, method: str, path: str, timeout: float):  # noqa: ANN202
+        from .. import lan  # noqa: PLC0415
+
         try:
+            if self.cfg.pin:  # a paired worker: only the certificate pinned at pairing (rushes.lan)
+                return lan.opener(self.cfg.pin).open(req, timeout=timeout)
             return urllib.request.urlopen(req, timeout=timeout)  # noqa: S310 - scheme checked in config_from_env
         except urllib.error.HTTPError as e:
             raise self._http_error(e, method, path) from e
         except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+            if isinstance(e, lan.CertificateChanged) or isinstance(getattr(e, "reason", None), lan.CertificateChanged):
+                raise EngineError(
+                    "unavailable",
+                    redact_url(f"remote worker {display_url(self.cfg.url)} shows another certificate than the one paired"),
+                    fix="if that computer was set up again, remove it in Hardware and pair again; otherwise something "
+                    "else answers on its address",
+                ) from e
             raise WorkerDisconnected(
                 "unavailable",
                 redact_url(
@@ -1195,30 +1239,28 @@ def _lines(r: Any) -> Iterator[dict]:
 # ------------------------------------------------------------------------------------------------- the engine
 def _gate(
     engine: Engine, accel: str, env: Mapping[str, str], remote: str, families: Sequence[str] | None
-) -> tuple[RemoteConfig, str] | None:
-    """``(config, model backend of accel)`` when a configured worker may run ``engine`` at all, else None: the profile
-    did not switch it off, ``RUSHES_REMOTE_URL`` is set, the family is allowed (environment and profile), the engine
+) -> tuple[list[RemoteConfig], str] | None:
+    """``(configs, model backend of accel)`` when a configured worker may run ``engine`` at all, else None: the profile
+    did not switch it off, a worker is set up (``RUSHES_REMOTE_URL`` or paired, `configs_from_env`), the family is
+    allowed (environment and profile), the engine
     is in-process with a GPU backend and ``hardware.accel`` is not ``cpu``. ``remote = "on"`` (the user chose the
     worker): ``hardware.accel`` speaks for this machine only, and the worker offers what it has."""
     if remote == "off":
         return None
-    try:
-        cfg = config_from_env(env)
-    except ValueError:
-        return None
     m = engine.manifest
-    if cfg is None or m.isolation != "inproc" or (cfg.families is not None and m.family not in cfg.families):
-        return None
-    if families and m.family not in families:
+    if m.isolation != "inproc" or (families and m.family not in families):
         return None
     if not any(b != "cpu" for b in m.backends):
         return None  # a CPU-only engine gains nothing remotely
+    cfgs = [c for c in configs_from_env(env) if c.families is None or m.family in c.families]
+    if not cfgs:
+        return None
     from ..hardware import model_backend  # noqa: PLC0415
 
     acc = "auto" if remote == "on" else model_backend(accel or "auto")
     if acc == "cpu":
         return None
-    return cfg, acc
+    return cfgs, acc
 
 
 def offers(
@@ -1238,9 +1280,12 @@ def offers(
     g = _gate(engine, accel, env, remote, families)
     if g is None:
         return False
-    cfg, acc = g
-    rb = all_remote_backends(engine, shared_client(cfg))
-    return bool(rb if acc not in ENGINE_BACKENDS else [b for b in rb if b == PREFIX + acc])
+    cfgs, acc = g
+    for cfg in cfgs:
+        rb = all_remote_backends(engine, shared_client(cfg))
+        if rb if acc not in ENGINE_BACKENDS else [b for b in rb if b == PREFIX + acc]:
+            return True
+    return False
 
 
 def all_remote_backends(engine: Engine, client: Client) -> tuple[str, ...]:
@@ -1258,7 +1303,8 @@ def all_remote_backends(engine: Engine, client: Client) -> tuple[str, ...]:
             client.said_mismatches.add(m.id)
             log(f"remote: {_version_mismatch(m, info)}")
         return ()
-    return tuple(PREFIX + b for b in info.get("backends") or () if b != "cpu" and b in ENGINE_BACKENDS)
+    off = client.cfg.off  # the devices the user switched off on this worker
+    return tuple(PREFIX + b for b in info.get("backends") or () if b != "cpu" and b in ENGINE_BACKENDS and b not in off)
 
 
 def _version_mismatch(manifest: Manifest, worker_info: Mapping[str, Any]) -> str:
@@ -1356,9 +1402,13 @@ class RemoteEngine:
         notify: Callable[[str], None] | None = None,
         local: Sequence[str] = (),
         warn: Callable[[str], None] | None = None,
+        members: Sequence[Client] = (),
     ):
         self.inner = inner
-        self.client = client
+        self.client = client  # the first worker: its health answers for keys, model choice and labels
+        # Every worker that runs this engine's pieces: ``client`` and the ``members`` that offer the same engine with
+        # the same output choices (`wrap`), so a piece's key and pixels never depend on which one ran it.
+        self.members: list[Client] = [client, *(c for c in members if c is not client)]
         self.policy = policy or BusyPolicy(mode="fallback")
         self.notify = notify or (lambda s: None)
         self.warn = warn or (lambda s: None)
@@ -1367,24 +1417,78 @@ class RemoteEngine:
         self._tiny_lock = threading.Condition()
         self._tiny_pending: dict[tuple, list[_TinyCall]] = {}
         self._cancelled = threading.Event()
-        self._slots = threading.BoundedSemaphore(IN_FLIGHT)
+        self._slots = {id(c): threading.BoundedSemaphore(IN_FLIGHT) for c in self.members}
+        self._freed = threading.Condition()
+        self._out: set[int] = set()  # workers that stopped answering in this run: their pieces went to the others
+        self._took: dict[int, float] = {}  # seconds per frame (or per piece) each worker took, smoothed: faster first
+        self._pieces: dict[str, int] = {}
         self._busy_lock = threading.Lock()
 
+    @property
+    def lanes(self) -> int:
+        """How many workers share this engine's pieces: a stage keeps that many more pieces in flight."""
+        return len(self.members)
+
+    def _limited(self) -> bool:
+        return self.manifest.family == "matte" or len(self.members) > 1
+
+    def _live(self) -> list[Client]:
+        with self._busy_lock:
+            live = [c for c in self.members if id(c) not in self._out]
+            return live or list(self.members)  # every one stopped: try them all again
+
     @contextlib.contextmanager
-    def _in_flight(self, ctx: EngineCtx) -> Iterator[None]:
-        """One of the `IN_FLIGHT` places a matte has on the worker: upload, inference and download of a piece."""
-        if self.manifest.family != "matte":
-            yield
+    def _in_flight(self, ctx: EngineCtx) -> Iterator[Client]:
+        """One of the `IN_FLIGHT` places a piece has on a worker (upload, inference and download), on the free worker
+        that was fastest so far; one not measured yet goes first, so each is measured. A matte with one worker waits
+        for its place as before; other families with one worker take no place."""
+        if not self._limited():
+            yield self.client
             return
-        while not self._slots.acquire(timeout=0.2):
+        got: Client | None = None
+        while got is None:
             self._check_cancelled(ctx)
+            for c in sorted(self._live(), key=lambda c: (self._took.get(id(c), 0.0), self.members.index(c))):
+                if self._slots[id(c)].acquire(blocking=False):
+                    got = c
+                    break
+            else:
+                with self._freed:
+                    self._freed.wait(0.2)
         t0 = time.monotonic()
         try:
-            yield
+            yield got
         finally:
             with self._busy_lock:
                 self._span = (min(t0, self._span[0]) if self._span else t0, time.monotonic())
-            self._slots.release()
+            self._slots[id(got)].release()
+            with self._freed:
+                self._freed.notify_all()
+
+    def _measured(self, client: Client, seconds: float, frames: int | None) -> None:
+        per = seconds / frames if frames else seconds
+        with self._busy_lock:
+            before = self._took.get(id(client))
+            self._took[id(client)] = per if before is None else 0.5 * before + 0.5 * per
+            label = display_url(client.cfg.url)
+            self._pieces[label] = self._pieces.get(label, 0) + 1
+
+    def _lose(self, client: Client, e: EngineError) -> bool:
+        """``client`` stopped answering (or refuses now): True when another worker is still there to take its pieces,
+        said once per worker; False when it was the last one."""
+        with self._busy_lock:
+            if len(self.members) < 2:
+                return False
+            first = id(client) not in self._out
+            self._out.add(id(client))
+            if len(self._out) >= len(self.members):
+                self._out.clear()
+                return False
+        if first:
+            msg = f"{display_url(client.cfg.url)} stopped answering ({printable(e.message, 200)}); its pieces go to the other workers"
+            log(f"WARNING: {self.manifest.id}: {msg}")
+            self.warn(msg)
+        return True
 
     def _on_diagnostics(self, found: dict) -> None:
         if isinstance(found.get("ran"), dict):
@@ -1399,17 +1503,22 @@ class RemoteEngine:
 
     def run_diagnostics(self) -> dict[str, Any]:
         """For the stage's engine record (`BoundEngine.note_engine`): the worker's inference batch widths so far, and the
-        share of the time from the first upload to the last download in which its model ran (``worker_gpu_busy``)."""
+        share of the time from the first upload to the last download in which its model ran (``worker_gpu_busy``, the
+        mean over the workers), and with several workers how many pieces each one made (``worker_pieces``)."""
         out: dict[str, Any] = {"ran": self._ran} if getattr(self, "_ran", None) else {}
         infer, span = self._infer_s, self._span
         wall = span[1] - span[0] if span else 0.0
-        if 0 < infer <= wall:  # one model gate: more model time than time passed is a worker's wrong clock, not a share
-            out["worker_gpu_busy"] = round(infer / wall, 3)
+        lanes = max(1, len(getattr(self, "members", ())))
+        if 0 < infer <= wall * lanes:  # one model gate per worker: more is a wrong clock, not a share
+            out["worker_gpu_busy"] = round(infer / wall / lanes, 3)
+        if lanes > 1 and self._pieces:  # which worker ran how many pieces: never in a key
+            out["worker_pieces"] = dict(sorted(self._pieces.items()))
         return {**out, "worker_inference_batches": sorted(self._batches, reverse=True)} if self._batches else out
 
     def cancel_all(self, reason: str = "the run was cancelled") -> None:
         """Stop this wrapper's current and not-yet-posted jobs, including a call still uploading its blobs."""
-        self.client.cancel_all(self._cancelled, reason)
+        for c in self.members:
+            c.cancel_all(self._cancelled, reason)
 
     @contextlib.contextmanager
     def keep_alive(self) -> Iterator[None]:
@@ -1418,8 +1527,9 @@ class RemoteEngine:
 
         def ping() -> None:
             while not stop.wait(max(0.1, self.client.cfg.heartbeat_s)) and not self._cancelled.is_set():
-                with contextlib.suppress(EngineError, OSError, http.client.HTTPException):
-                    self.client.ping()
+                for c in self.members:
+                    with contextlib.suppress(EngineError, OSError, http.client.HTTPException):
+                        c.ping()
 
         thread = threading.Thread(target=ping, daemon=True, name="rushes-matte-ping")
         thread.start()
@@ -1602,14 +1712,24 @@ class RemoteEngine:
         """Retry only the interrupted matte transfer, keeping its prepared proxy and any finished peers."""
         deadline = None
         delay = 1.0
+        frames = getattr(timings, "frames", None)
+        frames = frames if isinstance(frames, int) and frames > 0 else _span(req)[0]
+        client = self.client
         while True:
             try:
-                if deadline is not None:
-                    self.client.ping()  # short timeout while offline, before attempting another large upload
-                with self._in_flight(ctx):
-                    return self._transfer(req, ctx, wait_s, timings, recheck=deadline is not None)
-            except WorkerDisconnected:
-                if self.manifest.family != "matte":
+                with self._in_flight(ctx) as client:
+                    if deadline is not None:
+                        client.ping()  # short timeout while offline, before attempting another large upload
+                    t0 = time.monotonic()
+                    res = self._transfer(client, req, ctx, wait_s, timings, recheck=deadline is not None)
+                    self._measured(client, time.monotonic() - t0, frames)
+                    return res
+            except EngineError as e:
+                # Several workers: one that stops answering, is busy or refuses gives its piece to the others at once.
+                lost = e.kind in ("unavailable", "oom") and not self._cancelled.is_set() and not ctx.cancelled()
+                if lost and self._lose(client, e):
+                    continue
+                if not isinstance(e, WorkerDisconnected) or self.manifest.family != "matte":
                     raise
                 now = self.client.now()
                 if deadline is None:
@@ -1621,8 +1741,8 @@ class RemoteEngine:
                 self._check_cancelled(ctx)
                 delay = min(10.0, delay * 2)
 
-    def _transfer(self, req: Any, ctx: EngineCtx, wait_s: int, timings: Any, *, recheck: bool) -> Any:
-        """Upload, run and download exactly one wire request (which may itself contain a tiny-piece batch)."""
+    def _transfer(self, client: Client, req: Any, ctx: EngineCtx, wait_s: int, timings: Any, *, recheck: bool) -> Any:
+        """Upload, run and download exactly one wire request (which may itself contain a tiny-piece batch) on ``client``."""
         self._check_cancelled(ctx)
         m = self.manifest
         blobs: dict[str, Path] = {}
@@ -1634,10 +1754,10 @@ class RemoteEngine:
             t0 = time.perf_counter()
             for sha, path in blobs.items():
                 if recheck:
-                    self.client.forget_blob(sha)
-                if not self.client.has_blob(sha):
+                    client.forget_blob(sha)
+                if not client.has_blob(sha):
                     ctx.log(redact_url(f"uploading {path.name} ({path.stat().st_size / 1e6:.1f} MB) to the remote worker"))
-                    self.client.put_blob(sha, path)
+                    client.put_blob(sha, path)
                 self._check_cancelled(ctx)
             if timings is not None:
                 timings.add("upload", time.perf_counter() - t0)
@@ -1666,9 +1786,9 @@ class RemoteEngine:
         run_kw["on_diagnostics"] = self._on_diagnostics
         for attempt in range(LEASE_RETRIES + 1):
             requested_job = uuid.uuid4().hex
-            msg |= {"job": requested_job, "lease_s": self.client.cfg.lease_s}
+            msg |= {"job": requested_job, "lease_s": client.cfg.lease_s}
             try:
-                r = self.client.run(msg, lambda s: ctx.log(f"remote: {s}"), **run_kw)
+                r = client.run(msg, lambda s: ctx.log(f"remote: {s}"), **run_kw)
                 break
             except LeaseExpired as e:
                 # Both sides are alive (the worker answered, this client still wants the job), but heartbeats were
@@ -1694,10 +1814,10 @@ class RemoteEngine:
                 if kind == "$dir":
                     for f in ref.get("files") or []:
                         sub = safe_relpath(f)
-                        self.client.get_file(job, f"{rel.as_posix()}/{sub.as_posix()}", local.joinpath(*sub.parts))
+                        client.get_file(job, f"{rel.as_posix()}/{sub.as_posix()}", local.joinpath(*sub.parts))
                     local.mkdir(parents=True, exist_ok=True)
                 else:
-                    self.client.get_file(job, rel.as_posix(), local)
+                    client.get_file(job, rel.as_posix(), local)
                 return local
 
             t1 = time.perf_counter()
@@ -1706,7 +1826,7 @@ class RemoteEngine:
                 timings.add("download", time.perf_counter() - t1)
             return res
         finally:
-            self.client.delete_job(job)
+            client.delete_job(job)
 
     @property
     def trusted(self) -> tuple[str, ...]:
@@ -1745,11 +1865,15 @@ def wrap(
     g = _gate(engine, accel, env, remote, families)
     if g is None:
         return engine, backends
-    cfg, acc = g
+    cfgs, acc = g
     m = engine.manifest
     pol = policy or BusyPolicy(mode="fallback")
     say = notify or (lambda s: None)
-    rem = RemoteEngine(engine, shared_client(cfg), policy=pol, notify=say, local=backends, warn=warn)
+    if len(cfgs) > 1 and (pooled := _pool(engine, [shared_client(c) for c in cfgs], backends, acc, probe=probe)):
+        primary, rb, others = pooled
+        rem = RemoteEngine(engine, primary, policy=pol, notify=say, local=backends, warn=warn, members=others)
+        return _front(engine, rem, rb, backends, acc)
+    rem = RemoteEngine(engine, shared_client(cfgs[0]), policy=pol, notify=say, local=backends, warn=warn)
     if probe:
         try:
             rem.client.health()
@@ -1783,6 +1907,53 @@ def wrap(
         kind, why = why_not_offered(engine, rem.client)
         _unused(m.id, _worker_gpu(engine, rem.client, acc), backends, kind, why, notices, warn)
     return _front(engine, rem, rb, backends, acc)
+
+
+def _pool(
+    engine: Engine, clients: Sequence[Client], backends: tuple[str, ...], acc: str, *, probe: bool
+) -> tuple[Client, tuple[str, ...], list[Client]] | None:
+    """Several workers: ``(first, its remote backends, the others)`` of those that can run ``engine`` now, or None
+    when none can (then `wrap` asks the first configured one as it always did: its busy policy, its notices).
+
+    A busy worker is not waited for while another one answers; for a key (``probe``) one with a kept health answer
+    counts, as with one worker. Another worker joins only with the same best GPU backend and the same output choices
+    (`cache_material` without the `PERFORMANCE_MATERIAL` keys): a piece's key and pixels are the same whichever worker
+    ran it."""
+    from .ports import PERFORMANCE_MATERIAL  # noqa: PLC0415
+
+    found: list[tuple[Client, tuple[str, ...]]] = []
+    for c in clients:
+        try:
+            c.health()
+        except WorkerBusy:
+            if not probe or c.known() is None:
+                continue
+        except EngineError:
+            continue
+        rb = remote_backends(engine, c)
+        if rb and _order(rb, backends, acc) is not None:
+            found.append((c, rb))
+    if not found:
+        return None
+
+    def material(c: Client, b: str) -> dict:
+        got = RemoteEngine(engine, c).cache_material(b)
+        return {k: v for k, v in got.items() if k not in PERFORMANCE_MATERIAL}
+
+    (first, rb), others = found[0], []
+    want = material(first, rb[0])
+    for c, crb in found[1:]:
+        if crb[0] == rb[0] and material(c, rb[0]) == want:
+            others.append(c)
+        elif c not in _SAID_APART:
+            _SAID_APART.add(c)
+            log(f"remote: {display_url(c.cfg.url)} is not used for {engine.manifest.id}: it would make other pixels "
+                f"({crb[0]} and {printable(json.dumps(material(c, crb[0]), sort_keys=True), 120)}) than "
+                f"{display_url(first.cfg.url)}")  # fmt: skip
+    return first, rb, others
+
+
+_SAID_APART: weakref.WeakSet[Client] = weakref.WeakSet()
 
 
 def why_not_offered(engine: Engine, client: Client) -> tuple[str, str]:
@@ -1972,6 +2143,12 @@ def doctor_probe(env: Mapping[str, str] = os.environ, *, remote: str = "auto", w
         return RemoteStatus("invalid", redact_url(f"cannot read RUSHES_REMOTE_TOKEN_FILE ({e.strerror or e})"), worker=shown)
     if cfg is None:
         return RemoteStatus("none")
+    return doctor_probe_config(cfg, wake=wake)
+
+
+def doctor_probe_config(cfg: RemoteConfig, *, wake: bool = False) -> RemoteStatus:
+    """`doctor_probe` for one worker's configuration (an environment or a paired one)."""
+    shown = display_url(cfg.url)
     if why := worker_refusal(cfg):
         return RemoteStatus("public", printable(redact_url(why)), worker=shown)
     if not wake:

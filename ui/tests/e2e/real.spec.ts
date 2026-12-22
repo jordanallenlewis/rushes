@@ -11,6 +11,49 @@ test('take list and contract load from the real server', async ({ page }) => {
   await expect(page.locator('article[data-take]').first()).toBeVisible();
 });
 
+test('workers: share this computer, pair with it by its code, test, switch and remove it, stop sharing', async ({ page }) => {
+  // This studio pairs with itself: the shared computer and the one that adds it are the same here.
+  await page.goto('#/hardware');
+  const share = page.getByTestId('sharing');
+  const sw = share.getByRole('switch', { name: 'Share this computer' });
+  await expect(sw).toHaveAttribute('aria-checked', 'false');
+  await sw.click();
+  await expect(sw).toHaveAttribute('aria-checked', 'true');
+  const problem = share.locator('.note.bad');
+  test.skip(await problem.isVisible(), 'this computer cannot share (no LAN address, or no cryptography package)');
+  const address = (await share.getByTestId('sharing-address').innerText()).trim();
+  try {
+    await page.getByRole('button', { name: 'Add worker' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add worker' });
+    await dialog.getByLabel('Address').fill(address);
+    await dialog.getByRole('button', { name: 'Show a code there' }).click();
+    const code = (await share.getByTestId('sharing-code').locator('b').innerText()).trim();
+    await dialog.getByLabel('Code shown on that computer').fill('000 000' === code ? '111 111' : '000 000');
+    await dialog.getByRole('button', { name: 'Pair', exact: true }).click();
+    await expect(dialog.getByRole('status')).toContainText('wrong code');
+    await dialog.getByLabel('Code shown on that computer').fill(code);
+    await dialog.getByRole('button', { name: 'Pair', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText('was paired. It applies to the next run.')).toBeVisible();
+    const details = page.getByRole('complementary', { name: 'Device' });
+    await expect(details.getByTestId('worker-url')).toHaveText(address);
+    await details.getByRole('button', { name: 'Test connection' }).click();
+    await expect(details.getByRole('status')).toContainText(/Answered in \d+ ms|busy/);
+    // a computer without a GPU lists no device to switch: its row then has none
+    const device = page.locator('[data-device^="paired-"]').getByRole('switch');
+    if (await device.count()) {
+      const was = await device.getAttribute('aria-checked');
+      await device.click();
+      await expect(device).not.toHaveAttribute('aria-checked', was ?? '');
+    }
+    await details.getByTestId('worker-remove').click();
+    await expect(page.getByText('It no longer takes footage from this computer.')).toBeVisible();
+  } finally {
+    await sw.click();
+    await expect(sw).toHaveAttribute('aria-checked', 'false');
+  }
+});
+
 test('run view connects to the event stream', async ({ page }) => {
   test.skip(!take, 'RUSHES_E2E_TAKE not set');
   await page.goto(`#/take/${take}/${profile}/run`);

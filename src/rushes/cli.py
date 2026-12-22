@@ -891,6 +891,35 @@ def cmd_setup(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_worker(args: argparse.Namespace) -> int:
+    from . import workers  # noqa: PLC0415
+
+    if args.worker_cmd == "share":
+        from .worker import main as worker_main  # noqa: PLC0415
+
+        return worker_main(["share", "--port", str(args.port), *(["--host", args.host] if args.host else [])])
+    try:
+        if args.worker_cmd == "list":
+            rows = workers.rows()
+            lines = [
+                f"{r['id']}  {r['address']}  {r['name'] or '-'}  {r['state']}{'  ' + r['why'] if r['why'] else ''}" for r in rows
+            ]
+            _out(args, {"workers": rows}, "\n".join(lines) or "no worker: rushes worker pair ADDRESS")
+        elif args.worker_cmd == "remove":
+            if not workers.remove(args.id):
+                raise RushesError("usage", f"no paired worker {args.id!r}", fix="rushes worker list shows them")
+            _out(args, {"removed": args.id}, f"removed {args.id}")
+        elif args.code is None:
+            url = workers.start(args.address)
+            _out(args, {"address": url}, f"{url} shows a code now: rushes worker pair {args.address} --code CODE")
+        else:
+            entry = workers.pair(args.address, args.code)
+            _out(args, {"id": entry["id"], "address": entry["url"]}, f"paired with {entry['url']} ({entry['id']})")
+    except workers.PairError as e:
+        raise RushesError("usage", str(e), fix="check the address, and that sharing is on there") from e
+    return 0
+
+
 def cmd_doctor_sync(args: argparse.Namespace) -> int:
     from .media import fps_of, probe, video_stream  # noqa: PLC0415
     from .sync_probe import FPS, NATURAL_LEAD_MS, measure  # noqa: PLC0415
@@ -2243,6 +2272,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--release", action="store_true", help="give up every GPU reservation on this computer; stops no run")
     p.add_argument("--json", action="store_true", help="show the devices, services and choices; ask and change nothing")
     p.set_defaults(fn=cmd_setup)
+
+    p = sub.add_parser("worker", help="use other computers on your network: share this one, pair, list, remove")
+    wsub = p.add_subparsers(dest="worker_cmd", required=True)
+    w = wsub.add_parser("share", help="share this computer's GPU and processor with computers you pair (off: Ctrl+C)")
+    w.add_argument("--host", help="the address to listen on (default: this computer's LAN address)")
+    w.add_argument("--port", type=int, default=8792)
+    w = wsub.add_parser("pair", help="pair with a computer that shares itself, using the code it shows")
+    w.add_argument("address", help="its address, e.g. 192.168.1.20 or gpu-box.local:8792")
+    w.add_argument("--code", help="the code it shows (without it: ask it to show one, then pass it here)")
+    w.add_argument("--json", action="store_true")
+    w = wsub.add_parser("list", help="the workers this computer may use, asked now")
+    w.add_argument("--json", action="store_true")
+    w = wsub.add_parser("remove", help="forget a paired worker here and there")
+    w.add_argument("id", help="its id (rushes worker list)")
+    w.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_worker)
 
     p = sub.add_parser("doctor", help="detect hardware, accelerators and tools")
     p.add_argument("run", nargs="?", help="run folder: show an examples check hint when it belongs to a known example")

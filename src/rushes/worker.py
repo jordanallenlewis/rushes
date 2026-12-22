@@ -33,6 +33,7 @@ import queue
 import re
 import shlex
 import shutil
+import ssl
 import subprocess
 import sys
 import threading
@@ -45,7 +46,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, lan
 from .engines.ports import PORTS, EngineCtx, EngineError, ProviderCreationError
 from .engines.remote import PROTOCOL, PROTOCOL_MINOR, SHA_RE, decode_value, encode_value, safe_relpath, type_name
 from .events import relay
@@ -61,6 +62,7 @@ MAX_LEASE_S = 300.0
 MAX_CHUNK = 256 << 20
 MAX_RUN_BODY = 8 << 20  # a run request is JSON with blob references, never file data: a few KB in practice
 JOB_RE = re.compile(r"^[0-9a-f]{32}$")
+PAIR_PATHS = ("/v1/pair/start", "/v1/pair")  # a shared computer's pairing (`rushes.lan`): no token yet
 
 
 # Lists of other files (HLS, concat, DASH, XSPF), refused early with a clear message. This is not the guard: ffmpeg also
@@ -711,6 +713,8 @@ class Worker:
         max_inflight: int = 2,
         vram_policy: VramPolicy | None = None,
         vram_probe: Callable[[str], dict | None] | None = None,
+        pairing: Any = None,
+        lan_only: bool = False,
     ):
         if len(token) < 16:
             raise ValueError("the worker token must be at least 16 characters")
@@ -731,6 +735,8 @@ class Worker:
         self.max_blob_bytes = int(max_blob_gb * 1e9)
         self.type_prefixes = type_prefixes
         self.allow_ips = set(allow_ips)
+        self.pairing = pairing  # a shared computer (`rushes.lan.Pairing`): its pairs' tokens are accepted too
+        self.lan_only = lan_only  # a shared computer answers only addresses on the user's own network
         self.job_ttl_s = job_ttl_s
         self.keep_awake = keep_awake
         self.device_memory = device_memory  # backend -> total GB (None: unknown); default `hardware.gpu_vram_gb`
@@ -1567,7 +1573,10 @@ def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> Non
             worker.cancel_job(jid, "client disconnected")
 
 
-def make_server(worker: Worker, host: str, port: int) -> ThreadingHTTPServer:
+def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None = None) -> ThreadingHTTPServer:
+    """The worker behind HTTP, or HTTPS with ``tls`` (a shared computer: `rushes.lan.server_context`). The TLS
+    handshake happens in the request's own thread, so a client that never finishes it holds up no other."""
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "rushes-worker"
 
@@ -1591,14 +1600,41 @@ def make_server(worker: Worker, host: str, port: int) -> ThreadingHTTPServer:
             if worker.allow_ips and self.client_address[0] not in worker.allow_ips:
                 self._json(403, {"ok": False, "error": {"kind": "unavailable", "message": "client not allowed"}})
                 return False
+            if worker.lan_only and not lan.private(self.client_address[0]):
+                self._json(403, {"ok": False, "error": {"kind": "unavailable", "message": "only computers on this network"}})
+                return False
             path = urllib.parse.urlsplit(self.path).path
-            if path == "/v1/ping":
+            if path == "/v1/ping" or (worker.pairing is not None and self.command == "POST" and path in PAIR_PATHS):
                 return True
             got = self.headers.get("Authorization", "")
-            if not hmac.compare_digest(got.encode(), f"Bearer {worker.token}".encode()):
-                self._json(401, {"ok": False, "error": {"kind": "unavailable", "message": "bad or missing token"}})
-                return False
-            return True
+            if hmac.compare_digest(got.encode(), f"Bearer {worker.token}".encode()):
+                return True
+            if worker.pairing is not None and got.startswith("Bearer ") and worker.pairing.check(got[7:]):
+                return True
+            self._json(401, {"ok": False, "error": {"kind": "unavailable", "message": "bad or missing token"}})
+            return False
+
+        def _pair(self, path: str) -> None:
+            """``/v1/pair/start``: show a code on this computer; ``/v1/pair``: a proof of it for a token."""
+            n = int(self.headers.get("Content-Length") or 0) if (self.headers.get("Content-Length") or "0").isdigit() else -1
+            if n < 0 or n > 4096:
+                self.close_connection = True
+                return self._json(413, {"ok": False, "error": {"kind": "bad_input", "message": "request too large"}})
+            try:
+                body = json.loads(self.rfile.read(n) or b"{}")
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
+                return self._json(400, {"ok": False, "error": {"kind": "bad_input", "message": "body is not a JSON object"}})
+            try:
+                if path == "/v1/pair/start":
+                    worker.pairing.open()
+                    return self._json(200, {"ok": True, "expires_s": lan.CODE_S})
+                token, pid = worker.pairing.pair(str(body.get("proof") or ""), str(body.get("name") or ""))
+            except lan.PairingRefused as e:
+                return self._json(403, {"ok": False, "error": {"kind": "unavailable", "message": str(e)}})
+            _log(f"paired with {self.client_address[0]} ({pid})")
+            self._json(200, {"ok": True, "token": token, "id": pid})
 
         def _route(self) -> tuple[str, dict[str, list[str]]]:
             u = urllib.parse.urlsplit(self.path)
@@ -1660,6 +1696,10 @@ def make_server(worker: Worker, host: str, port: int) -> ThreadingHTTPServer:
             if not self._gate():
                 return
             path, _ = self._route()
+            if path == "/v1/pair" and worker.pairing is not None:  # the client removes its own pair
+                got = self.headers.get("Authorization", "")
+                pid = worker.pairing.check(got[7:]) if got.startswith("Bearer ") else None
+                return self._json(200, {"ok": bool(pid and worker.pairing.remove(pid))})
             m = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})", path)
             if m:
                 if not worker.cancel_job(m.group(1)):
@@ -1670,6 +1710,8 @@ def make_server(worker: Worker, host: str, port: int) -> ThreadingHTTPServer:
             if not self._gate():
                 return
             path, _ = self._route()
+            if path in PAIR_PATHS and worker.pairing is not None:
+                return self._pair(path)
             heartbeat = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})/heartbeat", path)
             if heartbeat:
                 ok = worker.heartbeat_job(heartbeat.group(1))
@@ -1707,7 +1749,73 @@ def make_server(worker: Worker, host: str, port: int) -> ThreadingHTTPServer:
 
     srv = ThreadingHTTPServer((host, port), Handler)
     srv.daemon_threads = True
+    if tls is not None:
+        srv.socket = tls.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
     return srv
+
+
+SHARE_ABOUT = (
+    "Computers on this network that you pair with can send footage here and run Rushes' models on this computer's GPU "
+    "and processor."
+)
+
+
+@dataclass
+class Sharing:
+    """This computer shared on the local network (`start`): a worker over TLS that takes pairs (`rushes.lan`) and
+    answers only private addresses. `stop` closes the listener; the pairs stay until removed."""
+
+    worker: Worker
+    server: ThreadingHTTPServer
+    thread: threading.Thread
+    url: str
+    pairing: lan.Pairing
+
+    @classmethod
+    def start(
+        cls,
+        *,
+        host: str | None = None,
+        port: int = lan.SHARE_PORT,
+        root: Path | None = None,
+        folder: Path | None = None,
+        show: Callable[[str], None] = lambda s: None,
+        **worker_kw: Any,
+    ) -> Sharing:
+        """RuntimeError when there is no private address to share on or no way to make a certificate."""
+        import secrets  # noqa: PLC0415
+
+        from . import settings  # noqa: PLC0415
+        from .range_cache import user_cache_dir  # noqa: PLC0415
+
+        host = host or lan.lan_address()
+        if host is None:
+            raise RuntimeError("this computer has no address on a private network to share on")
+        if not lan.private(host):
+            raise RuntimeError(f"{host} is not on a private network: Rushes shares only on your own network")
+        folder = folder or settings.path().with_name("worker")
+        cert, key, _fp = lan.ensure_cert(folder)
+        pairing = lan.Pairing(folder / "pairs.json", _fp)
+        pairing.on_code = lambda c: show(f"Pairing code: {lan.shown(c)} (for {lan.CODE_S / 60:.0f} minutes)") if c else None
+        worker = Worker(
+            token=secrets.token_urlsafe(32),  # never shown: a shared computer takes pairs only
+            root=root or user_cache_dir() / "worker",
+            pairing=pairing,
+            lan_only=True,
+            **worker_kw,
+        )
+        srv = make_server(worker, host, port, lan.server_context(cert, key))
+        shown_host = f"[{host}]" if ":" in host else host
+        url = f"https://{shown_host}:{srv.server_address[1]}"
+        thread = threading.Thread(target=worker.serve, args=(srv,), daemon=True, name="rushes-share")
+        thread.start()
+        show(f"Sharing this computer at {url}. {SHARE_ABOUT}")
+        return cls(worker, srv, thread, url, pairing)
+
+    def stop(self) -> None:
+        self.pairing.close()
+        self.server.shutdown()
+        self.thread.join(timeout=10)
 
 
 def preload_gpu_runtime() -> None:
@@ -1756,7 +1864,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="free GPU memory a kept-warm model must leave after a job, or it is released "
         f"(default: RUSHES_WORKER_WARM_HEADROOM_GB or {WARM_HEADROOM_GB:g})",
     )
+    sh = sub.add_parser("share", help="share this computer with others on the local network (pair with a code)")
+    sh.add_argument("--host", default=None, help="the address to listen on (default: this computer's LAN address)")
+    sh.add_argument("--port", type=int, default=lan.SHARE_PORT)
+    sh.add_argument("--root", default=None, help="work folder (default: <user cache>/rushes/worker)")
     a = ap.parse_args(argv)
+    if a.cmd == "share":
+        try:
+            sharing = Sharing.start(host=a.host, port=a.port, root=Path(a.root) if a.root else None, show=print)
+        except (RuntimeError, OSError) as e:
+            print(f"rushes worker share: {e}", file=sys.stderr)
+            return 1
+        try:
+            sharing.thread.join()
+        except KeyboardInterrupt:
+            sharing.stop()
+        return 0
     try:
         policy = VramPolicy.from_env(a.keep_warm, a.warm_headroom_gb)
     except ValueError as e:

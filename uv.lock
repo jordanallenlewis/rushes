@@ -3911,6 +3911,9 @@ graphics = [
     { name = "pytesseract" },
     { name = "rapidocr" },
 ]
+lan = [
+    { name = "cryptography" },
+]
 llm-anthropic = [
     { name = "anthropic" },
 ]
@@ -3960,6 +3963,7 @@ requires-dist = [
     { name = "accelerate", marker = "extra == 'generate-local'", specifier = ">=1.10" },
     { name = "anthropic", marker = "extra == 'llm-anthropic'", specifier = ">=2.20.0" },
     { name = "auto-editor", marker = "extra == 'cut'", specifier = ">=29" },
+    { name = "cryptography", marker = "extra == 'lan'", specifier = ">=42" },
     { name = "diffusers", marker = "extra == 'generate-local'", specifier = ">=0.43" },
     { name = "faster-whisper", marker = "extra == 'asr'", specifier = ">=1.2" },
     { name = "faster-whisper", marker = "extra == 'cuda'", specifier = ">=1.2" },
@@ -4009,7 +4013,7 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'serve'", specifier = ">=0.34" },
     { name = "websockets", marker = "extra == 'serve'", specifier = ">=14" },
 ]
-provides-extras = ["asr", "cut", "audio", "cinetic", "matte", "ocr", "audiotag", "align", "face", "thumbs", "graphics", "cards", "publish", "llm-anthropic", "generate-local", "gpu", "agent", "cuda", "rocm", "directml", "apple", "all", "serve"]
+provides-extras = ["asr", "cut", "audio", "cinetic", "matte", "ocr", "audiotag", "align", "face", "thumbs", "graphics", "cards", "publish", "llm-anthropic", "generate-local", "gpu", "agent", "lan", "cuda", "rocm", "directml", "apple", "all", "serve"]
 
 [package.metadata.requires-dev]
 dev = [
