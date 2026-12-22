@@ -2452,39 +2452,6 @@ def _alpha_health_pictures(path: Path):  # noqa: ANN202 - iterator of HxWx3 uint
         yield np.frombuffer(buf, np.uint8).reshape(h, w, 3)
 
 
-def _dip_bound(alpha: np.ndarray, visible: np.ndarray | None = None) -> float:
-    """The largest ``dip_fraction`` that ``interior_dips`` can give for this frame, whatever its picture shows; about
-    a twelfth of its cost. It takes the same silhouette and margin, counts every soft pixel inside, and leaves out only
-    the regions that reach the frame edge through a pixel below 0.5: those are openings for certain."""
-    import cv2  # noqa: PLC0415
-
-    h, w = alpha.shape
-    outside = np.ones((h + 2, w + 2), np.uint8)
-    np.less_equal(alpha, 0.5, out=outside[1:-1, 1:-1])
-    cv2.floodFill(outside, None, (0, 0), 2)
-    filled = (outside[1:-1, 1:-1] != 2).astype(np.uint8)
-    margin = max(1.0, 0.015 * min(h, w)) - 0.01  # the distances here are single precision: never a smaller interior
-    interior = cv2.distanceTransform(filled, cv2.DIST_L2, cv2.DIST_MASK_PRECISE) > margin
-    if visible is not None:
-        interior &= visible
-    soft = np.ones((h + 4, w + 4), np.uint8)
-    np.less(alpha, 0.9, out=soft[2:-2, 2:-2])
-    low = interior & (soft[2:-2, 2:-2] > 0)
-    count = int(np.count_nonzero(low))
-    if not count:
-        return 0.0
-    solid = int(np.count_nonzero(interior)) - count
-    # flood from outside the frame through the edge pixels below 0.5
-    soft[1, 1:-1] = soft[-2, 1:-1] = 0
-    soft[1:-1, 1] = soft[1:-1, -2] = 0
-    soft[1, 2:-2] = alpha[0] < 0.5
-    soft[-2, 2:-2] = alpha[-1] < 0.5
-    soft[2:-2, 1] = alpha[:, 0] < 0.5
-    soft[2:-2, -2] = alpha[:, -1] < 0.5
-    cv2.floodFill(soft, None, (0, 0), 0)
-    return int(np.count_nonzero(low & (soft[2:-2, 2:-2] > 0))) / max(solid, 1)
-
-
 def _alpha_health_rows(  # noqa: ANN001
     name: str,
     frames,
@@ -2498,7 +2465,7 @@ def _alpha_health_rows(  # noqa: ANN001
     """Twelve evenly spaced frames of a final overlay; ``samples`` collects their alphas. With ``source_start`` every
     frame of a stored matte: the full measurement runs where the frame could fail or is one of the twelve, and only
     those twelve get the strand residue. Frames are measured side by side, a few in memory at a time."""
-    from ..picture.alpha_health import DIP_FRACTION_LIMIT, interior_dips  # noqa: PLC0415
+    from ..picture.alpha_health import DIP_FRACTION_LIMIT, dip_bound, interior_dips  # noqa: PLC0415
 
     wanted = _sample_indices(total)
 
@@ -2508,7 +2475,7 @@ def _alpha_health_rows(  # noqa: ANN001
             row["source_frame"] = source_start + i
             row["between"] = i not in wanted
         mask = visible(i, alpha.shape) if visible else None
-        if source_start is not None and i not in wanted and _dip_bound(alpha, mask) <= DIP_FRACTION_LIMIT:
+        if source_start is not None and i not in wanted and dip_bound(alpha, mask) <= DIP_FRACTION_LIMIT:
             return {**row, "dip_fraction": 0.0, "dip_pixels": 0, "largest_dip_component": 0}
         if picture is not None and picture_filter is not None:
             picture = picture_filter(alpha, picture)

@@ -259,7 +259,8 @@ Must fix (the check fails):
 - the description does not say what the change does and why;
 - `src/` changed without a changelog fragment in `changelog.d/` (unless labelled `no-changelog`), a fragment with the
   wrong name, or an edit to `CHANGELOG.md` (only a release PR, labelled `release`, writes it);
-- a new Python or npm dependency whose licence is copyleft or unknown (core dependencies must be permissive);
+- a new Python or npm dependency whose licence is copyleft, a vendor's own or unknown (core dependencies must be
+  permissive; a maintainer can allow an optional one with the label `licence-ok`);
 - a binary, media file or file over 1 MB is added (a maintainer can allow a reviewed CC0 asset with the label
   `binary-ok`);
 - the added lines contain private data: a personal home path, a private IP address, an email address (other than

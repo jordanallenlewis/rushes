@@ -34,6 +34,7 @@ import gc
 import hashlib
 import importlib.metadata
 import importlib.util
+import itertools
 import os
 import re
 import threading
@@ -41,7 +42,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..picture.alpha_health import DIP_FRACTION_LIMIT, interior_dips, repair_interior, solidify_shallow_interior
+from ..picture.alpha_health import DIP_FRACTION_LIMIT, dip_bound, interior_dips, repair_interior, solidify_shallow_interior
 from .face import display_size
 from .matte import (
     MATTE,
@@ -191,6 +192,19 @@ def _converter_version() -> str:
         return ""
 
 
+def _fp16_recipe_version() -> str:
+    """What the fp16 copy is built with: the converter, and ``+native`` where ONNX Runtime can run `native_form`."""
+    from .birefnet_graph import native_supported  # noqa: PLC0415
+
+    if not (version := _converter_version()):
+        return ""
+    try:
+        import onnxruntime as ort  # noqa: PLC0415 - optional matte dependency
+    except ImportError:
+        return version
+    return version + ("+native" if native_supported(str(getattr(ort, "__version__", ""))) else "")
+
+
 def _effective_precision(requested: str, backend: str, *, auto: str | None = None) -> str:
     """Resolve a requested precision. Only CUDA can use fp16; an explicit unavailable fp16 is an engine error."""
     from ..hardware import model_backend  # noqa: PLC0415
@@ -305,15 +319,22 @@ def _fp16_converters(onnx, float16):  # noqa: ANN001, ANN202
     )
 
 
-def _build_valid_fp16(model: Path, dest: Path, onnx, float16) -> None:  # noqa: ANN001
-    """Convert ``model`` to ``dest`` with the first converter whose result loads; never leave an unloadable file at
+def _build_valid_fp16(model: Path, dest: Path, onnx, float16, native: bool = False) -> None:  # noqa: ANN001
+    """Convert ``model`` to ``dest`` with the first converter whose result loads, its `native_form` first when ``native``
+    and then the export as it is; never leave an unloadable file at
     ``dest`` (it would be cached and reused). Raises `Fp16Invalid` when none loads."""
     from ..cache import atomic_write  # noqa: PLC0415
     from ..util import log  # noqa: PLC0415
+    from .birefnet_graph import native_form  # noqa: PLC0415
 
     problems = []
-    for name, convert in _fp16_converters(onnx, float16):
-        converted = _float32_outputs(convert(onnx.load_model(str(model))))
+    for form, (name, convert) in itertools.product((native_form, None) if native else (None,), _fp16_converters(onnx, float16)):
+        graph = onnx.load_model(str(model))
+        if form is not None:
+            graph, name = form(graph), f"{name} (native operators)"
+            if graph is None:
+                continue
+        converted = _float32_outputs(convert(graph))
         why = ""
         try:
             with atomic_write(dest) as tmp:  # renamed into place only when the block finishes
@@ -332,7 +353,7 @@ def _build_valid_fp16(model: Path, dest: Path, onnx, float16) -> None:  # noqa: 
 
 def _fp16_model(model: Path) -> tuple[Path, str]:
     """Build or verify the atomic fp16 model cache next to ``model``; return its path and content hash."""
-    source_sha, version = _source_sha(model), _converter_version()
+    source_sha, version = _source_sha(model), _fp16_recipe_version()
     if not version:
         raise EngineError(
             "unavailable",
@@ -366,7 +387,7 @@ def _fp16_model(model: Path) -> tuple[Path, str]:
         with file_lock(dest.with_name(dest.name + ".lock")):
             if digest := intact():
                 return dest, digest
-            _build_valid_fp16(model, dest, onnx, float16)
+            _build_valid_fp16(model, dest, onnx, float16, native=version.endswith("+native"))
             digest = _sha256(dest)
             with atomic_write(stamp) as tmp:
                 tmp.write_text(digest + "\n")
@@ -440,6 +461,20 @@ def _input_picture(x: np.ndarray, i: int) -> np.ndarray:
     return np.clip(rgb, 0.0, 1.0).astype(np.float32)
 
 
+def _cannot_dip(alpha: np.ndarray) -> bool:
+    """Whether no picture could make `interior_dips` fail this alpha (`dip_bound`). The full measurement takes about
+    0.1 s and runs between two model calls, so the GPU waits for it; most frames do not need it."""
+    try:
+        return dip_bound(alpha) <= DIP_FRACTION_LIMIT
+    except ImportError:  # no OpenCV here: measure
+        return False
+
+
+def _gpu_memory_full(error: Exception) -> bool:
+    text = str(error).lower()
+    return any(t in text for t in ("available memory of", "failed to allocate memory", "out of memory"))
+
+
 class _GuardedFp16Session:
     """An fp16 CUDA session with one-time numerics and per-batch interior-alpha guards."""
 
@@ -500,6 +535,16 @@ class _GuardedFp16Session:
             raise RuntimeError("fp16 health comparison cannot restore its session")
         self._fp16 = self._reload_fp16()
 
+    def _fp32_frame(self, inp: str, out: str, frame: np.ndarray) -> np.ndarray | None:
+        """One frame in fp32 to compare with, or None when the GPU has no room for it. The caller restores fp16 after
+        this returns: until the handler ends, the error's traceback keeps the fp32 session and its memory alive."""
+        try:
+            return _ort_run(self._fp32_fallback(), inp, out, frame, io_binding=True)
+        except Exception as e:  # noqa: BLE001 - onnxruntime raises its own types; only a full GPU is handled here
+            if not _gpu_memory_full(e):
+                raise
+            return None
+
     def _health_fallback(self, inp: str, out: str, x: np.ndarray, raw: np.ndarray, log, warn) -> np.ndarray:  # noqa: ANN001
         why = "matte: fp16 output was non-finite or all black, using fp32"
         alphas = [1.0 / (1.0 + np.exp(-raw[i, 0].astype(np.float32))) for i in range(len(raw))]
@@ -510,15 +555,20 @@ class _GuardedFp16Session:
         if black and self._black_comparisons < MAX_HEALTH_COMPARISONS:
             self._black_comparisons += 1
             i = black[0]
-            checked = _ort_run(self._fp32_fallback(), inp, out, x[i : i + 1], io_binding=True)
-            alpha32 = 1.0 / (1.0 + np.exp(-checked[0, 0].astype(np.float32)))
-            if float(alpha32.max(initial=0.0)) > BLACK_ALPHA:
-                return self._switch(inp, out, x, why, log, warn, done={i: checked})
-            self._restore_fp16()
-            log(f"matte: fp16 and fp32 both see nothing in frame {i}; keeping fp16")
+            checked = self._fp32_frame(inp, out, x[i : i + 1])
+            if checked is None:
+                self._black_comparisons = MAX_HEALTH_COMPARISONS
+                self._restore_fp16()
+                log(f"matte: no GPU memory to check the empty frame {i} with fp32, keeping fp16")
+            else:
+                alpha32 = 1.0 / (1.0 + np.exp(-checked[0, 0].astype(np.float32)))
+                if float(alpha32.max(initial=0.0)) > BLACK_ALPHA:
+                    return self._switch(inp, out, x, why, log, warn, done={i: checked})
+                self._restore_fp16()
+                log(f"matte: fp16 and fp32 both see nothing in frame {i}; keeping fp16")
         bad = []
         for i, alpha in enumerate(alphas):
-            if i in black:
+            if i in black or _cannot_dip(alpha):
                 continue
             health = interior_dips(alpha, _input_picture(x, i))
             if health["dip_fraction"] > DIP_FRACTION_LIMIT:
@@ -531,8 +581,14 @@ class _GuardedFp16Session:
             return raw
 
         self._health_comparisons += 1
-        fp32 = self._fp32_fallback()
-        fp32_raw = _ort_run(fp32, inp, out, x[worst_i : worst_i + 1], io_binding=True)
+        fp32_raw = self._fp32_frame(inp, out, x[worst_i : worst_i + 1])
+        if fp32_raw is None:
+            # A 2048 px frame in fp32 does not fit a 16 GB card. No comparison is no evidence against this alpha: keep
+            # it, and leave the verdict on the finished matte to the interior-dip gate, which measures every frame.
+            self._health_comparisons = MAX_HEALTH_COMPARISONS
+            self._restore_fp16()
+            log(f"matte: no GPU memory to compare fp16 with fp32, keeping fp16 (dip_fraction {worst['dip_fraction']:.7f})")
+            return raw
         fp32_alpha = 1.0 / (1.0 + np.exp(-fp32_raw[0, 0].astype(np.float32)))
         fp32_health = interior_dips(fp32_alpha, _input_picture(x, worst_i))
         if self._clearly_healthier(worst, fp32_health):
@@ -657,9 +713,11 @@ def birefnet_model(sess, default_size: int = 1024, log=lambda s: None, warn=None
     it (ImageNet), ``run`` is one inference, ``post`` the sigmoid: the CPU steps run on the matte pool, so the session
     (the GPU) never waits for them. Dynamic-batch exports use one call for several frames; fixed-batch exports keep
     their one-frame calls."""
-    inp = sess.get_inputs()[0]
-    output = sess.get_outputs()[0]
-    size = int(inp.shape[-1]) if isinstance(inp.shape[-1], int) else int(default_size)
+    # Only names and sizes stay here: ONNX Runtime's input and output objects keep their session alive, and with it the
+    # GPU memory that the fp32 comparison needs after the fp16 session is dropped.
+    inp, output = sess.get_inputs()[0].name, sess.get_outputs()[0].name
+    shape = list(sess.get_inputs()[0].shape)
+    size = int(shape[-1]) if isinstance(shape[-1], int) else int(default_size)
     get_providers = getattr(sess, "get_providers", None)
     providers = list(get_providers() or []) if callable(get_providers) else []
     use_io_binding = any(p in providers for p in ("CUDAExecutionProvider", "TensorrtExecutionProvider"))
@@ -670,12 +728,12 @@ def birefnet_model(sess, default_size: int = 1024, log=lambda s: None, warn=None
 
     def run(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         if isinstance(sess, _GuardedFp16Session):
-            result = sess.run_array(inp.name, output.name, x, log, warn)
+            result = sess.run_array(inp, output, x, log, warn)
         else:
-            result = _ort_run(sess, inp.name, output.name, x, io_binding=use_io_binding)
+            result = _ort_run(sess, inp, output, x, io_binding=use_io_binding)
         return result[0, 0], x
 
-    can_batch = not (isinstance(inp.shape[0], int) and inp.shape[0] == 1)
+    can_batch = not (isinstance(shape[0], int) and shape[0] == 1)
 
     def batch(xs: list[object]) -> list[object]:
         """Use one ONNX call when this export accepts a batch; remember fixed-batch exports and keep their bytes."""
@@ -686,9 +744,9 @@ def birefnet_model(sess, default_size: int = 1024, log=lambda s: None, warn=None
         try:
             joined = np.concatenate(arrays, axis=0)
             if isinstance(sess, _GuardedFp16Session):
-                result = sess.run_array(inp.name, output.name, joined, log, warn)
+                result = sess.run_array(inp, output, joined, log, warn)
             else:
-                result = _ort_run(sess, inp.name, output.name, joined, io_binding=use_io_binding)
+                result = _ort_run(sess, inp, output, joined, io_binding=use_io_binding)
         except Exception as e:  # fixed-batch ONNX exports reject N > 1; do not pay that exception again
             if "dimension" not in str(e).lower() and "shape" not in str(e).lower():
                 raise
@@ -704,7 +762,12 @@ def birefnet_model(sess, default_size: int = 1024, log=lambda s: None, warn=None
             return solidify_shallow_interior(alpha)
         return repair_interior(alpha, _input_picture(x, 0))
 
-    return Model(run=run, pre=pre, post=post, batch=batch), size
+    def hold(more: bool) -> None:
+        keep = getattr(sess, "hold_arena", None)
+        if callable(keep):
+            keep(more)
+
+    return Model(run=run, pre=pre, post=post, batch=batch, hold=hold), size
 
 
 def birefnet_infer(sess, default_size: int = 1024) -> tuple[Infer, int]:  # noqa: ANN001
@@ -827,7 +890,7 @@ def _precision_material(
 ) -> dict[str, object]:
     precision = _effective_precision(requested, backend, auto=auto)
     out: dict[str, object] = {"precision": precision}
-    converter = _converter_version() if version is None else version
+    converter = _fp16_recipe_version() if version is None else version
     if precision == "fp16":
         out["fp16_converter"] = converter or "unknown"
     return out

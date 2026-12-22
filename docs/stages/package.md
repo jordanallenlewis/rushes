@@ -4,7 +4,7 @@
 
 ## What it does
 
-Builds the upload metadata from the passed master: a title (chosen from scored variants), a description with chapters and links, tags, and the status block with privacy set explicitly. It also writes the short text options the thumbnail stage can use. Every string is checked against platform rules and your banned-word list before the stage succeeds.
+Builds the upload metadata from the edit, without reading the master: a title (chosen from scored variants), a description with chapters and links, tags, and the status block with privacy set explicitly. It also writes the short text options the thumbnail stage can use. Every string is checked against platform rules and your banned-word list before the stage succeeds.
 
 ## Status
 

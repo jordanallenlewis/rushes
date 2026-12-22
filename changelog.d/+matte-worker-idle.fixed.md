@@ -1,0 +1,1 @@
+BiRefNet mattes on an NVIDIA GPU take about half the time a frame (339 to 184 ms on an RTX 5080), with the same result bit for bit: the GPU keeps its memory between the frames of a job, and no longer waits for a health check that most frames cannot fail.

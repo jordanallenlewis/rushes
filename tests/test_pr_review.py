@@ -181,6 +181,19 @@ def test_private_data_in_added_lines_fails():
     assert r.ok
 
 
+def test_a_version_in_a_lock_file_is_not_an_address():
+    version = [
+        '+version = "10.4.5.76"',
+        '+    { url = "https://files.pythonhosted.org/packages/d6/f1/somelib-10.4.5.76-py3-none-win_amd64.whl", size = 1 },',
+    ]
+    r = run(files=GOOD_FILES + [f("uv.lock", patch="@@ -0,0 +1,2 @@\n" + "\n".join(version) + "\n")])
+    assert r.ok, r.must
+    # an address in a lock file is still an address, and a version elsewhere is not excused
+    for name, line in [("uv.lock", '+registry = "http://10.4.5.76/simple"'), ("docs/x.md", version[0])]:
+        r = run(files=GOOD_FILES + [f(name, patch="@@ -0,0 +1 @@\n" + line + "\n")])
+        assert "a private IP address" in joined(r.must), line
+
+
 def test_binary_and_media_files_fail_unless_allowed():
     files = GOOD_FILES + [
         {"filename": "examples/clip.mp4", "status": "added", "additions": 0, "deletions": 0, "changes": 0, "patch": None}
@@ -197,6 +210,14 @@ def test_a_text_file_with_no_patch_is_a_truncated_diff_not_a_binary():
     assert run(files=GOOD_FILES + [cut]).ok
     blob = cut | {"filename": "assets/blob.bin"}
     assert "assets/blob.bin" in joined(run(files=GOOD_FILES + [blob]).must)
+
+
+def test_a_vendors_own_licence_needs_a_maintainer():
+    patch = '@@ -10,3 +10,3 @@\n dependencies = [\n+  "vendorlib>=2",\n ]\n'
+    files, lic = GOOD_FILES + [f("pyproject.toml", patch=patch)], {("pypi", "vendorlib"): "LicenseRef-Vendor-Proprietary"}
+    assert "`vendorlib`" in joined(run(files=files, licences=lic).must)
+    r = run(p=pr(labels=["licence-ok"]), files=files, licences=lic)
+    assert r.ok and "`vendorlib`" in joined(r.suggest) and "permissive licences" not in joined(r.suggest)
 
 
 def test_new_dependencies_are_flagged_with_their_licence():

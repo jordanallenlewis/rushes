@@ -106,7 +106,13 @@ def guided_lo(a: np.ndarray, g_lo: np.ndarray, r: int, eps: float) -> tuple[np.n
     size = 2 * int(r) + 1
 
     def box(x: np.ndarray) -> np.ndarray:
-        return ndi.uniform_filter(x, size=size, mode="nearest")
+        if _cv2 is None or x.shape[1] % 128:
+            return ndi.uniform_filter(x, size=size, mode="nearest")
+        # A power-of-two row stride thrashes the cache on the vertical pass.
+        # Keep scipy's double accumulator and float32 rounding between axes.
+        padded = np.empty((x.shape[0], x.shape[1] + 16), x.dtype)[:, : x.shape[1]]
+        padded[:] = x
+        return ndi.uniform_filter(padded, size=size, mode="nearest", output=padded)
 
     a = np.asarray(a, dtype=np.float32)
     mi, mp = box(g_lo), box(a)
@@ -115,6 +121,8 @@ def guided_lo(a: np.ndarray, g_lo: np.ndarray, r: int, eps: float) -> tuple[np.n
     coef = cov / (var + np.float32(eps))
     off = mp - coef * mi
     coef, off = box(coef), box(off)
+    if _cv2 is not None:
+        return coef, off, _cv2.erode(a, None), _cv2.dilate(a, None)
     return coef, off, ndi.minimum_filter(a, size=3, mode="nearest"), ndi.maximum_filter(a, size=3, mode="nearest")
 
 
