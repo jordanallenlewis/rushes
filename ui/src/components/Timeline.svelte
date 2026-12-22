@@ -22,6 +22,7 @@
   // around the playhead (the rectangle on the overview). The detail slides under the playhead so that one line
   // crosses both.
   import type { Peaks, WordsOut, EdlPiece } from '../lib/types';
+  import { readPref, writePref } from '../lib/prefs';
   import { fmtTime } from '../lib/runModel';
   import { defaultSpan, windowAt, type Flags } from '../lib/timelineFlags';
 
@@ -64,7 +65,7 @@
   let laneW = $state(0);
   let dragging = $state<null | { kind: 'head'; x: number; t: number } | { kind: 'over' } | { kind: 'cut'; i: number; edge: 'in' | 'out'; t: number; x: number; off: number; moved: boolean }>(null);
   let skimT = $state<number | null>(null);
-  const stored = (() => { try { return Number(localStorage.getItem(STORE)) || TIMELINE.base; } catch { return TIMELINE.base; } })();
+  const stored = Number(readPref(STORE)) || TIMELINE.base;
   const clampH = (v: number) => Math.round(Math.min(TIMELINE.max, Math.max(TIMELINE.min, v)));
   let height = $state(clampH(stored));
   let sizing = $state<{ y: number; h: number } | null>(null);
@@ -181,7 +182,7 @@
 
   function setHeight(v: number) {
     height = clampH(v);
-    try { localStorage.setItem(STORE, String(height)); } catch { /* private mode: for this page only */ }
+    writePref(STORE, String(height));
   }
   function sizeDown(e: PointerEvent) {
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
