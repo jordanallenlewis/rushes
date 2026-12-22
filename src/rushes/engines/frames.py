@@ -244,7 +244,7 @@ def worker_lane(ctx: Ctx, family: str, *, probe: bool = False) -> BoundEngine | 
     leaves its notice and fallback in the stage record (the warning event is sent by the selection itself)."""
     remote_api = importlib.import_module("rushes.engines.remote")
     try:
-        if remote_api.config_from_env() is None:
+        if not remote_api.configs_from_env():
             return None
     except (OSError, ValueError):
         return None
@@ -464,7 +464,7 @@ def _worker_unused(ctx: Ctx, family: str) -> tuple[str, str] | None:
         gate = remote_api._gate(engine, ctx.p("hardware.accel", "auto"), os.environ, remote, families)
     except OSError:  # an unreadable token file
         return None
-    if gate is None or remote_api.all_remote_backends(engine, client := remote_api.shared_client(gate[0])):
+    if gate is None or remote_api.all_remote_backends(engine, client := remote_api.shared_client(gate[0][0])):
         return None
     return remote_api.why_not_offered(engine, client)
 
@@ -519,7 +519,8 @@ class Remote:
         from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
 
         self.ctx, self.bound = ctx, bound
-        self.pool = ThreadPoolExecutor(IN_FLIGHT, thread_name_prefix="rushes-remote-piece")
+        lanes = getattr(bound.engine, "lanes", 1)  # several workers: each gets IN_FLIGHT pieces at once
+        self.pool = ThreadPoolExecutor(IN_FLIGHT * max(1, lanes), thread_name_prefix="rushes-remote-piece")
         self.hooks = ctx._shared.setdefault("cancel_hooks", set())
         self.cancel = bound.engine.cancel_all  # type: ignore[attr-defined]
         self.hooks.add(self.cancel)

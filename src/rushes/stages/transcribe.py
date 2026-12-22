@@ -557,7 +557,7 @@ def faster_whisper(
     from ..engines.ports import EngineError  # noqa: PLC0415
 
     have = "faster_whisper" in sys.modules or importlib.util.find_spec("faster_whisper") is not None
-    if not have and not os.environ.get("RUSHES_REMOTE_URL"):
+    if not have and not _a_worker():
         raise StageFailed(
             'faster-whisper is not installed: pip install "rushes[asr]"',
             kind="missing_tool",
@@ -702,9 +702,18 @@ def asr_engine(ctx: Ctx, sidecar: bool = True) -> str:
             return "whisper.cpp"
         if not sidecar and which(binary or "whisper-cli") and Path(wm).expanduser().is_file():
             return "whisper.cpp"
-    if (auto or eng == "faster-whisper") and (importlib.util.find_spec("faster_whisper") or os.environ.get("RUSHES_REMOTE_URL")):
+    if (auto or eng == "faster-whisper") and (importlib.util.find_spec("faster_whisper") or _a_worker()):
         return "faster-whisper"  # a worker may run it although this machine has no faster-whisper
     return "none"
+
+
+def _a_worker() -> bool:
+    """A worker may run faster-whisper: ``RUSHES_REMOTE_URL`` names one, or one is paired (docs/how-to/two-computers.md)."""
+    if os.environ.get("RUSHES_REMOTE_URL"):
+        return True
+    from ..engines.remote import paired_configs  # noqa: PLC0415
+
+    return bool(paired_configs())
 
 
 @stage(

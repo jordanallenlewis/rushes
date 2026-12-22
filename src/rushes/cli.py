@@ -43,6 +43,7 @@ import os
 import stat
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 from typing import Any
@@ -981,6 +982,51 @@ def cmd_setup(args: argparse.Namespace) -> int:
     return 0
 
 
+def _when(t: object) -> str:
+    """A Unix time as local date and minute, or "never"."""
+    if not isinstance(t, (int, float)) or isinstance(t, bool):
+        return "never"
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
+
+
+def cmd_worker(args: argparse.Namespace) -> int:
+    from . import workers  # noqa: PLC0415
+
+    if args.worker_cmd == "share":
+        from .worker import main as worker_main  # noqa: PLC0415
+
+        return worker_main(["share", "--port", str(args.port), *(["--host", args.host] if args.host else [])])
+    try:
+        if args.worker_cmd == "list":
+            rows = workers.rows()
+            lines = [
+                f"{r['id']}  {r['address']}  {r['name'] or '-'}  {r['state']}{'  ' + r['why'] if r['why'] else ''}" for r in rows
+            ]
+            _out(args, {"workers": rows}, "\n".join(lines) or "no worker: rushes worker pair ADDRESS")
+        elif args.worker_cmd == "remove":
+            if not workers.remove(args.id):
+                raise RushesError("usage", f"no paired worker {args.id!r}", fix="rushes worker list shows them")
+            _out(args, {"removed": args.id}, f"removed {args.id}")
+        elif args.worker_cmd == "pairs":
+            from .worker import share_pairs  # noqa: PLC0415
+
+            pairing = share_pairs()
+            if args.remove:
+                if not pairing.remove(args.remove):
+                    raise RushesError("usage", f"no pair {args.remove!r} on this computer", fix="rushes worker pairs lists them")
+                _out(args, {"removed": args.remove}, f"removed {args.remove}: that computer can no longer use this one")
+                return 0
+            rows = pairing.pairs()
+            lines = [f"{p['id']}  {p['name'] or '-'}  added {_when(p['added'])}  last used {_when(p['used'])}" for p in rows]
+            _out(args, {"pairs": rows}, "\n".join(lines) or "no computer is paired with this one")
+        else:
+            entry = workers.pair(args.address, args.code)
+            _out(args, {"id": entry["id"], "address": entry["url"]}, f"paired with {entry['url']} ({entry['id']})")
+    except workers.PairError as e:
+        raise RushesError("usage", str(e), fix="check the address, and that sharing is on there") from e
+    return 0
+
+
 def cmd_doctor_sync(args: argparse.Namespace) -> int:
     from .media import fps_of, probe, video_stream  # noqa: PLC0415
     from .sync_probe import FPS, NATURAL_LEAD_MS, measure  # noqa: PLC0415
@@ -1201,7 +1247,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         f"memory budget per stage: {budget:.1f} GB (hardware.max_memory_gb, 0 = 60 % of usable RAM: "
         f"{mem_gb:.1f} GB from {mem_from})"
     )
-    L.append(_remote_line(remote))
+    L += _remote_lines(remote)
     if data.get("example_check"):
         L.append(f"example check: {data['example_check']['command']}")
     L.append("per-stage plan:")
@@ -1269,6 +1315,20 @@ def cmd_deps(args: argparse.Namespace) -> int:
         _out(args, {"dir": str(dest)}, f"wrote {dest}")
         return 0
     raise RushesError("usage", f"unknown deps action {args.action}")
+
+
+def _remote_lines(remote) -> list[str]:  # noqa: ANN001
+    """Doctor's lines about every worker: the one in the environment and the computers paired with this one."""
+    from . import workers  # noqa: PLC0415
+    from .engines.remote import configs_from_env  # noqa: PLC0415
+
+    paired = [workers.row(c) for c in configs_from_env({}) if c.worker_id]
+    lines = [] if paired and remote.state == "none" else [_remote_line(remote)]
+    for w in paired:
+        gpus = ", ".join(f"{d['backend']}{'' if d['on'] else ' (switched off)'}" for d in w["devices"]) or "no GPU reported"
+        what = f"ok ({gpus})" if w["state"] == "ok" else f"{w['state']} ({w['why']})"
+        lines.append(f"paired worker: {w['name'] or w['address']}: {what}; runs share work with it (not in the plan below)")
+    return lines
 
 
 def _remote_line(remote) -> str:  # noqa: ANN001
@@ -2359,6 +2419,27 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--release", action="store_true", help="give up every GPU reservation on this computer; stops no run")
     p.add_argument("--json", action="store_true", help="show the devices, services and choices; ask and change nothing")
     p.set_defaults(fn=cmd_setup)
+
+    p = sub.add_parser(
+        "worker", help="use other computers on your network: share this one and list its pairs; pair, list, remove"
+    )
+    wsub = p.add_subparsers(dest="worker_cmd", required=True)
+    w = wsub.add_parser("share", help="share this computer's GPU and processor with computers you pair (off: Ctrl+C)")
+    w.add_argument("--host", help="the address to listen on (default: this computer's LAN address)")
+    w.add_argument("--port", type=int, default=8792)
+    w = wsub.add_parser("pair", help="pair with a computer that shares itself, using the code shown on its screen")
+    w.add_argument("address", help="the address it shows, or its name such as gpu-box.local")
+    w.add_argument("--code", required=True, help="the code it shows (Show a code there, or rushes worker share)")
+    w.add_argument("--json", action="store_true")
+    w = wsub.add_parser("pairs", help="the computers paired with this one, which may use it while it is shared")
+    w.add_argument("--remove", metavar="ID", help="remove this pair: that computer can no longer use this one")
+    w.add_argument("--json", action="store_true")
+    w = wsub.add_parser("list", help="the workers this computer may use, asked now")
+    w.add_argument("--json", action="store_true")
+    w = wsub.add_parser("remove", help="forget a paired worker here and there")
+    w.add_argument("id", help="its id (rushes worker list)")
+    w.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_worker)
 
     p = sub.add_parser("doctor", help="detect hardware, accelerators and tools")
     p.add_argument("run", nargs="?", help="run folder: show an examples check hint when it belongs to a known example")

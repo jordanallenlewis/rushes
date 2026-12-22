@@ -2049,7 +2049,7 @@ def test_two_pieces_at_the_worker_results_in_order_and_its_duty_cycle(ctx_factor
         manifest = Manifest("matte/test", "matte", "1", "MIT", "inproc", ("cuda", "cpu"), {}, unit="range")
 
     class FakeWorker(rm.RemoteEngine):
-        def _transfer(self, req, ctx, wait_s, timings, *, recheck):
+        def _transfer(self, client, req, ctx, wait_s, timings, *, recheck):
             nonlocal live, peak
             with lock:
                 inside.append(time.monotonic())

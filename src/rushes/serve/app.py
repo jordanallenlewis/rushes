@@ -20,6 +20,7 @@ import time
 from dataclasses import dataclass, field
 from http.cookies import SimpleCookie
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, parse_qsl, urlencode
 
 import anyio
@@ -145,6 +146,8 @@ class Config:
     profile_paths: tuple[str, ...] = ()
     runs: Runs | None = field(default=None)
     upload_max: int = 64 * 1024**3  # bytes per uploaded file (413 past it)
+    share_host: str | None = None  # Share this computer listens here (None: this computer's LAN address)
+    share_port: int = 8792  # rushes.lan.SHARE_PORT
 
 
 def _json(env: dict, status: int | None = None) -> Response:
@@ -1524,6 +1527,174 @@ def build_app(cfg: Config) -> Starlette:
             raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
         return _ok("serve hardware release", await anyio.to_thread.run_sync(lease.release_everything))
 
+    # -------------------------------------------------------------------------------- workers and sharing (#776)
+
+    def _pair_error(e: Exception) -> RushesError:
+        return RushesError("usage", str(e), fix="check the address and the code shown on the other computer")
+
+    def worker_id(request: Request) -> str:
+        wid = request.path_params["worker"]
+        if not (wid.isalnum() and len(wid) <= 40):
+            raise _Answer(404, "not_found", "no such worker", "GET /api/workers lists them")
+        return wid
+
+    @handle("serve workers")
+    async def workers_ep(request: Request) -> Response:
+        from .. import workers  # noqa: PLC0415
+
+        return _ok("serve workers", {"workers": await anyio.to_thread.run_sync(workers.rows), "sharing": sharing_state()})
+
+    @handle("serve workers pair")
+    async def workers_pair_ep(request: Request) -> Response:
+        from .. import workers  # noqa: PLC0415
+
+        body = await _small_body(request)
+        if set(body) != {"address", "code"} or not all(isinstance(body[k], str) for k in body):
+            raise RushesError("usage", "send the address and the code", fix='{"address": "...", "code": "123456"}')
+
+        def pair() -> dict:
+            entry = workers.pair(body["address"], body["code"])
+            return {"worker": workers.row(workers.config_of(entry["id"]), patient=True), "workers": workers.rows()}
+
+        try:
+            return _ok("serve workers pair", await anyio.to_thread.run_sync(pair))
+        except workers.PairError as e:
+            raise _pair_error(e) from e
+
+    @handle("serve workers test")
+    async def workers_test_ep(request: Request) -> Response:
+        from .. import workers  # noqa: PLC0415
+
+        wid = worker_id(request)
+        if body := await _small_body(request):
+            raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
+
+        def test() -> dict:
+            t0 = time.monotonic()
+            r = workers.row(workers.config_of(wid))
+            ms = (time.monotonic() - t0) * 1000
+            mem = max((d["memory_gb"] or 0 for d in r["devices"]), default=0) or None
+            msg = {
+                "ok": f"Answered in {ms:.0f} ms. No footage was sent.",
+                "busy": "It answers, but its GPU is busy now.",
+                "update": r["why"],
+            }.get(r["state"], f"It does not answer ({r['why']}).")
+            return {"ok": r["state"] in ("ok", "busy"), "name": r["name"], "memory_gb": mem, "message": msg, "worker": r}
+
+        try:
+            return _ok("serve workers test", await anyio.to_thread.run_sync(test))
+        except workers.PairError as e:
+            raise _Answer(404, "not_found", str(e), "GET /api/workers lists them") from e
+
+    @handle("serve workers device")
+    async def workers_device_ep(request: Request) -> Response:
+        from .. import workers  # noqa: PLC0415
+
+        wid = worker_id(request)
+        body = await _small_body(request)
+        if set(body) != {"backend", "on"} or not isinstance(body["on"], bool) or not isinstance(body["backend"], str):
+            raise RushesError("usage", "send the device and the choice", fix='{"backend": "cuda", "on": false}')
+        if wid == workers.ENV_ID:
+            raise RushesError("usage", "the worker RUSHES_REMOTE_URL names is chosen as a whole", fix="POST /api/hardware")
+
+        def switch() -> dict:
+            workers.set_device(wid, body["backend"], body["on"])
+            return {"workers": workers.rows()}
+
+        try:
+            return _ok("serve workers device", await anyio.to_thread.run_sync(switch))
+        except workers.PairError as e:
+            raise _Answer(404, "not_found", str(e), "GET /api/workers lists them") from e
+
+    @handle("serve workers remove")
+    async def workers_remove_ep(request: Request) -> Response:
+        from .. import workers  # noqa: PLC0415
+
+        wid = worker_id(request)
+        if body := await _small_body(request):
+            raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
+        if wid == workers.ENV_ID:
+            raise RushesError("usage", "this worker is named by RUSHES_REMOTE_URL", fix="unset it where Rushes starts")
+        if not await anyio.to_thread.run_sync(workers.remove, wid):
+            raise _Answer(404, "not_found", "no such worker", "GET /api/workers lists them")
+        return _ok("serve workers remove", {"workers": await anyio.to_thread.run_sync(workers.rows)})
+
+    shared: dict[str, Any] = {}  # "on": the running `rushes.worker.Sharing`, "error": why it could not start
+    sharing_lock = threading.Lock()
+    paired_news: list[dict] = []  # the last pair made with this computer, announced under Share this computer
+
+    def sharing_state() -> dict:
+        from .. import lan  # noqa: PLC0415
+        from ..worker import SHARE_ABOUT, share_pairs  # noqa: PLC0415
+
+        s = shared.get("on")
+        code = s.pairing.current() if s is not None else None
+        pairs = s.pairs() if s is not None else share_pairs().pairs()
+        news = paired_news[-1] if paired_news and any(p["id"] == paired_news[-1]["id"] for p in pairs) else None
+        return {
+            "on": s is not None,
+            "address": s.url if s is not None else None,
+            "code": lan.shown(code[0]) if code else None,
+            "code_s": round(code[1]) if code else None,
+            "about": SHARE_ABOUT,
+            "error": shared.get("error"),
+            "pairs": pairs,
+            "paired": news,
+        }
+
+    def set_sharing(on: bool) -> dict:
+        from ..worker import Sharing  # noqa: PLC0415
+
+        with sharing_lock:
+            shared.pop("error", None)
+            s = shared.pop("on", None)
+            if s is not None and not on:
+                s.stop()
+            elif s is not None:
+                shared["on"] = s
+            elif on:
+                notes: list[str] = []
+                try:
+                    shared["on"] = s = Sharing.start(host=cfg.share_host, port=cfg.share_port, show=notes.append)
+                except (RuntimeError, OSError, ValueError) as e:
+                    shared["error"] = str(e)
+                else:
+                    s.pairing.on_pair = paired_news.append
+                    shared["error"] = next((n for n in notes if "certificate" in n), None)
+        return sharing_state()
+
+    @handle("serve sharing")
+    async def sharing_ep(request: Request) -> Response:
+        if request.method == "GET":
+            return _ok("serve sharing", sharing_state())
+        body = await _small_body(request)
+        if set(body) != {"on"} or not isinstance(body["on"], bool):
+            raise RushesError("usage", "send on: true or false", fix='{"on": true}')
+        return _ok("serve sharing", await anyio.to_thread.run_sync(set_sharing, body["on"]))
+
+    @handle("serve sharing code")
+    async def sharing_code_ep(request: Request) -> Response:
+        if body := await _small_body(request):
+            raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
+        s = shared.get("on")
+        if s is None:
+            raise RushesError("usage", "switch on Share this computer first", fix='POST /api/sharing {"on": true}')
+        s.show_code()
+        return _ok("serve sharing code", sharing_state())
+
+    @handle("serve sharing pair remove")
+    async def sharing_pair_remove_ep(request: Request) -> Response:
+        from ..worker import share_pairs  # noqa: PLC0415
+
+        pid = request.path_params["pair"]
+        if body := await _small_body(request):
+            raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
+        s = shared.get("on")
+        pairing = s.pairing if s is not None else share_pairs()
+        if not (pid.isalnum() and len(pid) <= 40) or not await anyio.to_thread.run_sync(pairing.remove, pid):
+            raise _Answer(404, "not_found", "no such pair", "GET /api/sharing lists them")
+        return _ok("serve sharing pair remove", sharing_state())
+
     checking = threading.Lock()
 
     @handle("serve setup check")
@@ -1579,6 +1750,14 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/hardware", hardware_ep, methods=["GET"]),
         Route("/api/hardware", hardware_choose_ep, methods=["POST"]),
         Route("/api/hardware/release", hardware_release_ep, methods=["POST"]),
+        Route("/api/workers", workers_ep, methods=["GET"]),
+        Route("/api/workers", workers_pair_ep, methods=["POST"]),
+        Route("/api/workers/{worker}/test", workers_test_ep, methods=["POST"]),
+        Route("/api/workers/{worker}/device", workers_device_ep, methods=["POST"]),
+        Route("/api/workers/{worker}/remove", workers_remove_ep, methods=["POST"]),
+        Route("/api/sharing", sharing_ep, methods=["GET", "POST"]),
+        Route("/api/sharing/code", sharing_code_ep, methods=["POST"]),
+        Route("/api/sharing/pairs/{pair}/remove", sharing_pair_remove_ep, methods=["POST"]),
         Route("/api/takes", takes_ep, methods=["GET"]),
         Route("/api/takes", take_new_ep, methods=["POST"]),
         Route("/api/takes/example", example_ep, methods=["POST"]),

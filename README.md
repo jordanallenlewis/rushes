@@ -138,7 +138,8 @@ If Rushes saved you an edit, a star helps others find it.
 | [earshot](https://github.com/Leonxlnx/earshot) | Sound effects made from plain words, on the CPU, timed to cuts and cards ([guide](docs/generate.md)) | pulled from upstream at a pinned release: `pip install "earshot @ git+https://github.com/Leonxlnx/earshot@v1.0.0"` |
 | [WanGP](https://github.com/deepbeepmeep/WanGP) | Generated B-roll clips, music beds, stills and voice lines from open models on your own GPU ([guide](docs/how-to/wangp.md)) | pulled from upstream: you install and run WanGP yourself, then point a profile at it |
 
-Heavy stages can also run on another machine's GPU over your LAN ([remote workers](docs/remote-workers.md)).
+Heavy stages can also run on the GPUs of other computers on your LAN, several at once, paired with a code over an
+encrypted connection ([two computers](docs/how-to/two-computers.md), [remote workers](docs/remote-workers.md)).
 
 <details>
 <summary><b>Every stage and the tool behind it</b></summary>
