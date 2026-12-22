@@ -25,6 +25,8 @@ CASES = {
     "ideas": ("Which insert illustrates 'The root emerges first'?", "Root close-up", "Car park"),
     "concept": ("Which short headline fits a lesson on roots?", "Roots first", "Summer skies"),
     "judge": ("Which frame has the highest contrast?", "Second", "First"),
+    "copilot": ("What should open a quick bread tutorial?", "Show the loaf", "Repeat the credits"),
+    "critic": ("A cue ends before it starts. What needs fixing?", "Caption timing", "Music level"),
     "review": ("Which frame is completely black?", "First", "Second"),
 }
 SCHEMA = {"type": "object", "required": ["pick"], "properties": {"pick": {"enum": ["A", "B"]}}, "additionalProperties": False}

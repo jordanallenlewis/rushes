@@ -22,6 +22,7 @@ from __future__ import annotations
 import os
 import shutil
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -356,7 +357,7 @@ def cpu_seconds() -> float:
     return t.user + t.system + t.children_user + t.children_system
 
 
-def run_draft(ctx: Ctx, height: int = DEFAULT_HEIGHT, force: bool = False) -> dict:
+def run_draft(ctx: Ctx, height: int = DEFAULT_HEIGHT, force: bool = False, *, reviewer: Callable | None = None) -> dict:
     """Shared stages in the run folder, the rest in ``work/draft/``; returns the record written to ``draft.json``.
 
     Holds the run folder's lock throughout (a full run cannot change the shared files under a draft) and the
@@ -394,7 +395,7 @@ def run_draft(ctx: Ctx, height: int = DEFAULT_HEIGHT, force: bool = False) -> di
             video = render_draft(dctx)
             from .draft_review import after_render  # noqa: PLC0415
 
-            review = after_render(sctx, dctx, video)
+            review = (reviewer or after_render)(sctx, dctx, video)
             if review:
                 # A draft has no publish verdict. Its report stays beside the proxy.
                 jsave(dctx.outdir / "qa.json", {"tier": "draft", **review})

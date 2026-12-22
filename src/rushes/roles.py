@@ -17,13 +17,14 @@ class Job:
     hard: bool = False
     long: bool = False
     frames: bool = False
+    optional_frames: bool = False
     sound: bool = False
     structured: bool = True
     default: str = "auto"
 
     @property
     def sends(self) -> list[str]:
-        return ["text", *(["frames"] if self.frames else []), *(["sound"] if self.sound else [])]
+        return ["text", *(["frames"] if self.frames or self.optional_frames else []), *(["sound"] if self.sound else [])]
 
 
 JOBS = {
@@ -34,6 +35,8 @@ JOBS = {
     "ideas": Job("Cards and B-roll ideas", long=True),
     "concept": Job("Thumbnail concepts", hard=True, long=True),
     "judge": Job("Thumbnail judging", hard=True, frames=True),
+    "copilot": Job("Edit brief and direction", hard=True, long=True, optional_frames=True),
+    "critic": Job("Co-pilot draft critic", hard=True, long=True, optional_frames=True),
     "review": Job("Draft review", hard=True, long=True, frames=True, default="off"),
 }
 
@@ -106,6 +109,8 @@ def tiers(cfg: dict) -> tuple[list[llm.Tier], str]:
             continue
         elif service != p:
             run = {**cfg, "provider": service, "model": "", "api_key_env": ""}
+        if cfg.get("images") and not SERVICES[service].frames:
+            run = {**run, "images": []}
         result.append(llm.Tier("local" if url else "hosted", llm.Provider(run), service, url))
     return result, note
 
@@ -118,8 +123,11 @@ def record(cfg: dict, service: str, outcome: str, sent: bool = False, version: s
     ctx = current()
     if ctx is not None:
         key = cfg["job"]
+        sent_types = JOBS[key].sends
+        if JOBS[key].optional_frames and not (cfg.get("images") and service in SERVICES and SERVICES[service].frames):
+            sent_types.remove("frames")
         ctx._shared.setdefault("ai_jobs", []).append(
-            {"job": key, "service": service, "outcome": outcome, "sent": JOBS[key].sends if sent else [], "version": version}
+            {"job": key, "service": service, "outcome": outcome, "sent": sent_types if sent else [], "version": version}
         )
 
 
