@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from rushes import disclosure, llm, roles
+from rushes import disclosure, job_report, llm, roles
 from tests.conftest import has_ffmpeg
 from tests.test_plan_package_text import _ctx, _sentences
 
@@ -202,7 +202,7 @@ def test_disabled_is_legacy(tmp_path):
 
 def test_measured_order_and_local_first(tmp_path, monkeypatch):
     path = tmp_path / "scores.json"
-    monkeypatch.setattr(roles, "BENCHMARK", path)
+    monkeypatch.setattr(job_report, "BENCHMARK", path)
     cfg = {**CFG, "routing": "best", "job": "plan"}
     path.write_text(json.dumps({"order": {"plan": [CLI, "local"]}}))
     assert roles.order(cfg) == [CLI, "local"]
@@ -248,12 +248,12 @@ def test_qa_job_report(tmp_path):
     write_artifact(ctx.o("qa.json"), "qa", {"pass": True, "failed": [], "gates": {}})
     with disclosure.bound(ctx):
         roles.record({"routing": "local", "job": "plan"}, "local", "accepted", True, "v1")
-    roles.finish_report(ctx)
+    job_report.finish_report(ctx)
     assert read_artifact(ctx.o("qa.json"), "qa")["ai_jobs"] == [
         {"job": "plan", "service": "local", "sent": ["text"], "outcome": "accepted", "version": "v1"}
     ]
     ctx.profile.values["llm.routing"] = ""
-    roles.finish_report(ctx)
+    job_report.finish_report(ctx)
     assert "ai_jobs" not in read_artifact(ctx.o("qa.json"), "qa")
 
 
@@ -274,7 +274,7 @@ def test_a_cached_stage_keeps_what_it_sent(tmp_path):
         with disclosure.bound(ctx):
             for job, service in jobs:
                 roles.record({"routing": "best", "job": job}, service, "accepted", True)
-        roles.finish_report(ctx)
+        job_report.finish_report(ctx)
         return [(a["job"], a["service"]) for a in read_artifact(ctx.o("qa.json"), "qa")["ai_jobs"]]
 
     assert report(("plan", CLI), ("package", CLI)) == [("package", CLI), ("plan", CLI)]
@@ -283,7 +283,7 @@ def test_a_cached_stage_keeps_what_it_sent(tmp_path):
 
 
 def test_shipped_order_claims_no_measurement():
-    assert roles.recommendations() == {}
+    assert job_report.recommendations() == {}
 
 
 def test_retake_pin(tmp_path, monkeypatch):
@@ -384,7 +384,7 @@ def test_benchmark_command_drives_routing(monkeypatch, tmp_path):
 
     ctx = _ctx(tmp_path, **{"llm.routing": "best", "llm.services": [CLI], "llm.frames": True, "llm.pins": ["review=auto"]})
     path = tmp_path / "job-order.json"
-    monkeypatch.setattr(roles, "BENCHMARK", path)
+    monkeypatch.setattr(job_report, "BENCHMARK", path)
     monkeypatch.setattr(bench_jobs, "load", lambda name: ctx.profile)
     monkeypatch.setattr(sys, "argv", ["bench_jobs.py", "--profile", "talking-head"])
     monkeypatch.setattr(llm, "detect_local", lambda cfg: ("http://127.0.0.1/v1", "stand-in/1", "up"))

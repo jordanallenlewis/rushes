@@ -761,7 +761,7 @@ def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: s
     if st.key_values:
         values = st.key_values(ctx, values)
     if values.get("llm.routing"):
-        from .roles import recommendations  # noqa: PLC0415
+        from .job_report import recommendations  # noqa: PLC0415
 
         values["llm.job_order"] = recommendations()
     if frames_on is not None:  # direct torch stages can fall back independently of their engine
@@ -1735,7 +1735,7 @@ def _run(
         ctx.failed = out.failed
         ok = out.ok
         if "qa" in names and (ok or ctx.failed == "qa") and "qa" not in (ctx.p("stages.skip") or []):
-            from .roles import finish_report  # noqa: PLC0415
+            from .job_report import finish_report  # noqa: PLC0415
 
             finish_report(ctx)
         if ok and "qa" in names:

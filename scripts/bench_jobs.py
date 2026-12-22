@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from rushes import disclosure, llm, roles
+from rushes import disclosure, job_report, llm, roles
 from rushes.artifacts import write_artifact
 from rushes.pipeline import Ctx
 from rushes.profiles import load
@@ -73,7 +73,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reports", type=Path, nargs="*", help="qa.json or draft.json from measured runs")
     parser.add_argument("--profile", help="Run the questions on the services allowed by this profile. May incur charges.")
-    parser.add_argument("--output", type=Path, default=roles.BENCHMARK)
+    parser.add_argument("--output", type=Path, default=job_report.BENCHMARK)
     args = parser.parse_args()
     if args.reports:
         records = [r for path in args.reports for r in json.loads(path.read_text())["ai_jobs"]]

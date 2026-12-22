@@ -108,21 +108,3 @@ def after_render(ctx, dctx, video: dict) -> dict:
             )
         log(f"draft review: {len(findings)} suggestions")
     return {"findings": findings, "ai_jobs": roles.attempts(ctx)}
-
-
-def suggestions(findings: list[dict], captions: list[dict]) -> list[dict]:
-    """Only the current pack supplies the id and revision for a feedback change."""
-    from .feedback import check_entry  # noqa: PLC0415
-
-    result = []
-    for f in findings:
-        item = {k: f[k] for k in ("time", "kind", "reason")}
-        if f["kind"] == "caption" and f.get("replacement"):
-            matches = [c for c in captions if c["t0"] <= f["time"] < c["t1"] and not c.get("stale")]
-            if len(matches) == 1:
-                cue = matches[0]
-                entry = {"id": cue["id"], "rev": cue["rev"], "action": "change", "text": f["replacement"]}
-                if not check_entry(entry, {cue["id"]: ("captions", cue)}):
-                    item["decision"] = entry
-        result.append(item)
-    return result

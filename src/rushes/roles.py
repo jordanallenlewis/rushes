@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from pathlib import Path
 
 from . import llm
 from .agent.detect import TEXT_PROGRAMS
+from .job_report import attempts, recommendations  # noqa: F401 (attempts: used by the draft review)
 from .util import is_loopback
 
 
@@ -56,18 +56,10 @@ SERVICES = {
     "anthropic": Service(frames=True),
     **{key: Service() for key in TEXT_PROGRAMS},
 }
-BENCHMARK = Path(__file__).parent / "data" / "job-order.json"
 
 
 def pins(cfg: dict) -> dict:
     return {key: value for item in cfg.get("pins", []) for key, sep, value in [item.partition("=")] if sep}
-
-
-def recommendations() -> dict:
-    try:
-        return json.loads(BENCHMARK.read_text())["order"]
-    except (OSError, ValueError, KeyError):
-        return {}
 
 
 def order(cfg: dict) -> list[str]:
@@ -202,34 +194,3 @@ def benchmark(records: list[dict]) -> dict:
             score["versions"].append(version)
     order = {job: sorted(rows, key=lambda s: -rows[s]["valid"] / rows[s]["calls"]) for job, rows in scores.items()}
     return {"date": datetime.now(UTC).date().isoformat(), "scores": scores, "order": order}
-
-
-def attempts(ctx) -> list[dict]:
-    """Every attempt behind the current edit: this run's, and the earlier ones of jobs whose stage was cached now, so a
-    re-run never hides what was sent. Kept in ``work/ai_jobs.json``."""
-    from .util import jload, jsave  # noqa: PLC0415
-
-    path = ctx.w("ai_jobs.json")
-    now = ctx._shared.get("ai_jobs", [])
-    asked = {a["job"] for a in now}
-    before = [a for a in jload(path) if a["job"] not in asked] if path.exists() else []
-    rows = sorted([*before, *now], key=lambda a: a["job"])
-    jsave(path, rows)
-    return rows
-
-
-def finish_report(ctx) -> None:
-    """Join parallel attempts after derivatives finish, even when QA itself was a cache hit."""
-    from .artifacts import read_artifact, write_artifact  # noqa: PLC0415
-
-    path = ctx.o("qa.json")
-    if not path.exists():
-        return
-    report = read_artifact(path, "qa")
-    if ctx.p("llm.routing"):
-        report["ai_jobs"] = attempts(ctx)
-    else:
-        ctx.w("ai_jobs.json").unlink(missing_ok=True)
-        if report.pop("ai_jobs", None) is None:
-            return
-    write_artifact(path, "qa", report)

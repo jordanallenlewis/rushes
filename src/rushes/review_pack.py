@@ -740,6 +740,21 @@ def stale_against_edl(run: Path, rel: str, state: dict) -> tuple[bool, str, str]
     return p.exists() and p.stat().st_mtime_ns < edl.stat().st_mtime_ns, stage, "mtime"
 
 
+def draft_findings(findings: list[dict], captions: list[dict]) -> list[dict]:
+    """The draft review's findings for the pack; one that corrects a caption carries the change to propose, with the id
+    and revision of the current cue."""
+    result = []
+    for f in findings:
+        item = {k: f[k] for k in ("time", "kind", "reason")}
+        if f["kind"] == "caption" and f.get("replacement"):
+            matches = [c for c in captions if c["t0"] <= f["time"] < c["t1"] and not c.get("stale")]
+            if len(matches) == 1:
+                cue = matches[0]
+                item["decision"] = {"id": cue["id"], "rev": cue["rev"], "action": "change", "text": f["replacement"]}
+        result.append(item)
+    return result
+
+
 def build(
     run: Path,
     dest: Path | None = None,
@@ -911,9 +926,7 @@ def build(
     )
     if draft and record.is_file() and record.stat().st_mtime_ns >= edl_path.stat().st_mtime_ns:
         if findings := jload(record).get("findings"):
-            from .draft_review import suggestions  # noqa: PLC0415
-
-            p["findings"] = suggestions(findings, p["captions"])
+            p["findings"] = draft_findings(findings, p["captions"])
             warnings.extend(f"{f['time']:.3f} s — {f['reason']}" for f in p["findings"])
     # QA measures the finished edit. A draft can have different picture events even with the same cuts.
     qa_path = run / "out/qa.json"
