@@ -13,7 +13,56 @@ Targets go in your own profile, never in a built-in one:
 rushes profile new my-style --extends talking-head
 ```
 
-## 2. Write the targets
+## 2. Describe your style in words
+
+A sentence or two is enough to start. `rushes profile notes` maps each phrase onto profile values and shows the
+mapping; it writes nothing until you say so:
+
+```sh
+rushes profile notes my-style --text "tight cuts, big bold captions, no music"
+```
+
+```text
+you said "tight cuts", so cut.max_pause goes from 0.9 to 0.5: a lower pause limit tightens the pacing
+you said "big bold captions", so captions.size goes from 0.05 to 0.065: caption font size, as a share of the frame height
+you said "no music", so sound.music goes from "auto" to "none": no music bed
+already: "big bold captions": captions.bold is true
+nothing written: add --write (and --accept key1,key2 to take only some rows)
+```
+
+`--write` writes the rows into your profile file (comments kept, each value with its provenance) and keeps the notes
+in `style.notes`, so they travel with the profile; `--accept cut.max_pause,sound.music` takes only those rows. Run
+`rushes profile notes my-style` with no `--text` to map the stored notes again, for example after an upgrade.
+`--file notes.md` reads longer notes.
+
+A built-in phrasebook (`src/rushes/data/style_phrases.toml`) maps the common phrases with no model. Phrases it does not
+know are listed as `unmapped`; with an AI service set up (`[llm]`, a local one is asked first) the model proposes
+values for them, and each one is checked against the schema before it is shown. A key in `locks` is never proposed:
+the row is listed as `blocked_by_lock`.
+
+### Learn from your corrections
+
+When you make the same fix take after take (drag the captions up, reject the music, reject every Ken Burns move,
+shorten the lower thirds), `rushes profile learn` reads those corrections from the takes that used the profile and
+proposes the profile change, with its evidence:
+
+```sh
+rushes profile learn my-style --takes take-01 take-02 take-03 take-04
+```
+
+```text
+read 4 take(s); a rule needs 3 takes and 60% of them
+captions.position: 0.915 -> 0.82 (set on 3 of 4 takes; the median; confidence 75%; takes take-01, take-02, take-03)
+moves.max_per_min: 0 -> 4 (ken-burns moves rejected on 3 of 4 takes; confidence 75%; takes ...; decisions move:...)
+nothing written: add --write (and --accept key1,key2 to take only some rows, --reject to drop rows)
+```
+
+It reads each take's applied-feedback log (`_rushes/<profile>/feedback_log.json`) and its `edits.json`. A rule fires
+only on at least 3 takes and 60 % of the takes read (`--min-takes`, `--min-share`). Without `--takes` it reads the
+current folder and the folders in it. `--write --accept captions.position` writes the rows you take;
+`--reject moves.max_per_min` drops a row and does not offer it again until the evidence changes.
+
+## 3. Write the targets
 
 Add a `[style.targets]` table. Each metric gets a `value`, and optionally a `tolerance` (how far off still counts as
 on target, default 15 % of the value) and a `weight` (its share of the score, default 1):
@@ -40,14 +89,31 @@ music_share = { value = 0.9, tolerance = 0.1 }
 | `sfx_per_min` | sound effects per minute |
 | `music_share` | share of the runtime with music under it, 0-1 |
 | `caption_words_per_cue` | mean words in one caption cue |
+| `median_piece_s` | median length of a kept piece, in output seconds |
+| `lower_thirds_per_min` | lower thirds per minute |
+| `chapters_per_10min` | chapters per 10 minutes of output |
+| `face_share` | share of the runtime in face beats (the speaker full frame over a screen recording), 0-1 |
+| `trim_share` | word-level trims cut (fillers, repeats, false starts) per minute |
+| `caption_chars_per_line` | mean characters in one caption line |
 
 `rushes profile validate my-style` checks the names and values. No stage reads the targets, so adding or changing one
 re-runs nothing.
 
-Not sure of your numbers? Run `rushes style-match` (step 3) on an edit you already like: the JSON output's `measured`
+Already have finished videos in your style? Measure them:
+
+```sh
+rushes profile suggest my-video-1.mp4 my-video-2.mp4 my-video-3.mp4 --style
+```
+
+It finds the shot changes with FFmpeg's scene detection and proposes `cuts_per_min`, `mean_piece_s` and `runtime_s`:
+with several videos, the median of each and half the spread as the tolerance. It prints a `[style.targets]` block to
+paste into your profile and writes nothing. Use only videos you made or have the rights to: it reads the local files
+you name, never downloads anything, and keeps only the numbers, never a frame or the audio.
+
+Not sure of your numbers? Run `rushes style-match` (step 4) on an edit you already like: the JSON output's `measured`
 holds every metric, so you can copy the values in as targets.
 
-## 3. Score a run
+## 4. Score a run
 
 After `rushes run` (or `rushes draft`) on a take:
 
@@ -73,8 +139,23 @@ graphics file, no caption cues) is shown as not measured and left out of the sco
 error, score, direction, keys), `measured` (every metric), `unmeasured`, and `pack`. The command rebuilds the run's
 review pack (`work/draft/review.json`) first, because that is what it measures.
 
-## 4. Adjust and re-run
+## 5. Adjust and re-run
 
 Change the keys a target names, re-run, and score again. `rushes profile diff my-style talking-head` shows what your
 profile changes. The same score on the same run is always the same number, so a change in score comes from a change in
 the edit.
+
+## 6. Keep it reproducible
+
+- **Locks.** List the keys you own in the profile's top-level `locks` (an "always" note adds one). No proposal
+  (style notes, corrections, reference videos, a model) changes a locked key; such rows are listed as
+  `blocked_by_lock`.
+- **What the AI may choose.** `style.choose` lists the keys a model may set per take when you ask it to
+  (`rushes feedback apply --propose`); every other key stays as the profile sets it. Empty means every key a take may
+  set.
+- **Seed.** `llm.seed` (default 0) goes with every request to a provider that takes a seed (openai-compatible,
+  openai). Each model choice in the run's `decided` events and in `plan.json` / `copy.json` records `chosen_by:
+  "model"`, the provider, model, seed and a prompt digest, and chapters a model chose carry `chosen_by: "model"` in
+  the review pack.
+- **Stability.** Run the same take twice and compare: `rushes style-match my-take --out run-1 --compare run-2`
+  reports both scores and whether they are within 5 points.

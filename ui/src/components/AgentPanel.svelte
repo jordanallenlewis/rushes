@@ -9,6 +9,7 @@
   import { seek } from '../lib/seek.svelte';
   import Icon from './Icon.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import ThreadPanel from './ThreadPanel.svelte';
 
   // Always visible: what the agent is doing, what is next, what it is preparing, what it is deciding between and
   // why it decided. Fed only by structured events; before the agent emits its own (A6/A7), the pipeline's own
@@ -205,6 +206,8 @@
         <p class="quiet">{a.seen ? 'No decisions yet.' : 'The agent reports each choice here, with its reasons and the options it turned down.'}</p>
       {/if}
     </section>
+
+    {#if app.caps.thread}<ThreadPanel take={s.take} profile={s.profile} onrun={() => void s.refresh()} />{/if}
   </div>
 </aside>
 {#if confirmReject}

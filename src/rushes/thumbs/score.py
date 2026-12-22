@@ -247,8 +247,31 @@ def _part(value: float | None, limit: float) -> float | None:
     return float(np.clip(value / (limit * HEADROOM), 0, 1)) if limit > 0 else 1.0
 
 
-def score(image: Image.Image | np.ndarray, layout: Layout, limits: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Measure one rendered candidate at feed sizes; see the module docstring for what each number means."""
+EXPRESSION_LIMIT = 0.6  # the expression term counts fully at 1.5 times this (a clear smile with open eyes)
+
+
+def expression_value(frame: Mapping[str, Any] | None) -> float | None:
+    """The expression term from the picker's landmark scores (0..1): 60 % smile, 40 % open eyes, less 0.3 for a mouth
+    open mid-word. None when the frame's face was not measured (a scene, a faceless take)."""
+    frame = frame or {}
+    row = frame.get("expression") or {}
+    smile, eye_open = row.get("smile"), frame.get("eye_open")
+    if smile is None and eye_open is None:
+        return None
+    eyes = 1.0 if eye_open is None else float(np.clip(eye_open, 0.0, 1.0))
+    value = 0.6 * float(smile or 0.0) + 0.4 * eyes - (0.3 if row.get("mouth_open") else 0.0)
+    return float(np.clip(value, 0.0, 1.0))
+
+
+def score(
+    image: Image.Image | np.ndarray,
+    layout: Layout,
+    limits: Mapping[str, Any] | None = None,
+    *,
+    expression: float | None = None,
+) -> dict[str, Any]:
+    """Measure one rendered candidate at feed sizes; see the module docstring for what each number means.
+    ``expression`` (``expression_value`` of the source frame) adds the expression term when the face was measured."""
     lim = limits_from(limits)
     rgb = np.asarray(image.convert("RGB") if isinstance(image, Image.Image) else image, np.uint8)
     read: OcrRead | None = tesseract_read if str(lim["ocr"]) == "auto" else None
@@ -310,6 +333,8 @@ def score(image: Image.Image | np.ndarray, layout: Layout, limits: Mapping[str, 
         _part(metrics["saliency_share"], float(lim["min_saliency_share"])),
         min(1.0, max_words / metrics["headline_words"]) if metrics["headline_words"] else 0.0,
     ]
+    metrics["expression"] = _round(expression)
+    parts.append(_part(expression, EXPRESSION_LIMIT))
     counted = [part for part in parts if part is not None]
     total = float(np.mean(counted)) if counted else 0.0
     return {"scheme": SCHEME, "metrics": metrics, "gates": gates, "total": round(total, 4)}

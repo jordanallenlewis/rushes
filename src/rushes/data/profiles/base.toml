@@ -231,6 +231,7 @@ ambience = "none"
 ambience_db = -58.0
 sfx = "off"
 sfx_on = ["graphics"]
+sfx_density = "sparse"
 sfx_max_per_min = 1
 sfx_mute = []
 sfx_source = "auto"
@@ -356,8 +357,11 @@ style = "clean"
 lower_third = { template = "lower-third/clean", at = "first_sentence", title = "", subtitle = "" }
 link_cards = true
 chapter_cards = true
+phrase_cards = false
+type = { entrance = "words", accent = "none" }
 subscribe = false
 end_card = { template = "", title = "", subtitle = "" }
+credit = { text = "", place = "bottom", size = 30.0, when = "with_source", main = false }
 end_screen = { layout = "none", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }
 backdrop = "plain"
 avoid_text = true
@@ -368,6 +372,8 @@ hold = 5.0
 [graphics.links]
 
 [graphics.callouts]
+
+[graphics.quotes]
 
 [captions]
 mode = "running"
@@ -482,6 +488,7 @@ height = 720
 presenter_source = "auto"
 subject_still = []
 provider_plate = true
+broll_plates = true            # the edit's own B-roll as background plates (face-led design)
 max_candidates = 120
 work_height = 0                # lines; 0 = no limit. 1080: candidates scored at 1080 lines, the picks re-read at full size
 skin_finish = 0.18
@@ -513,6 +520,11 @@ number = ""                 # a corner badge, e.g. a step number
 provider = "auto"
 send_frames = false
 timeout_s = 300.0
+
+[thumbnails.judge]           # pairwise judge: rules always, a local-first model's verdict as validated advice
+provider = "auto"
+send_frames = false
+timeout_s = 120.0
 
 [thumbnails.score]
 ocr = "auto"
@@ -565,6 +577,8 @@ max_per_run = 0
 providers = {}
 
 [style]
+notes = ""  # your house style in plain words; rushes profile notes maps it onto values, read by no stage
+choose = []  # keys a model may set per take (feedback --propose); empty = every key a take may set
 
 [style.targets]  # metric = { value, tolerance, weight }; scored by rushes style-match, read by no stage
 
@@ -580,4 +594,5 @@ detect_timeout = 0.5
 api_key_env = ""
 timeout = 300
 max_tokens = 1500
+seed = 0  # sent to every provider that takes a seed; decided events record it
 structured_output = "auto"  # constrain structured replies to their JSON Schema (json_schema / grammar / tool / none)

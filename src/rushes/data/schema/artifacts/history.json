@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rushes.history/1",
+  "title": "What each turn made (<run>/history.json)",
+  "description": "One entry per run that changed the outputs: its run id, the stages that ran, the decision ids the feedback applied since the turn before, a past-tense summary of at most two sentences and a card per output with its measured duration, size and aspect. Each turn's files are kept as a version (versions/<n>); a revert is a turn that points at the version it restored.",
+  "type": "object",
+  "required": [
+    "schema",
+    "turns"
+  ],
+  "properties": {
+    "schema": {
+      "const": "rushes.history/1"
+    },
+    "turns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "n",
+          "run",
+          "at",
+          "stages",
+          "decisions",
+          "outputs",
+          "summary",
+          "log_n"
+        ],
+        "properties": {
+          "n": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "1, 2, ... in order"
+          },
+          "run": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the run id of the run's event stream (work/events.ndjson)"
+          },
+          "at": {
+            "type": "string"
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the stages that ran (not cache hits), in order"
+          },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "review-pack decision ids the feedback applied since the turn before"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "log_n": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "applied entries in feedback_log.json when the turn was recorded"
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "label",
+                "path",
+                "duration_s",
+                "width",
+                "height",
+                "aspect",
+                "stamp"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "main",
+                    "vertical",
+                    "thumbnail"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string",
+                  "description": "in the run folder, e.g. out/master.mp4"
+                },
+                "duration_s": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "width": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "height": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "aspect": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "width:height reduced, e.g. 16:9"
+                },
+                "stamp": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "integer"
+                  },
+                  "description": "the file's size and modification time (ns): a changed output makes a new turn"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the kept version: versions/<n> in the run folder (out/ and the take's edits.json of that turn)"
+          },
+          "reverted_to": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "a revert: the version it went back to"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

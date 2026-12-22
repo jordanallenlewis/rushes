@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage as ndi
@@ -124,6 +125,75 @@ def smooth_crown(alpha: np.ndarray, face: list[float] | None = None) -> np.ndarr
     return np.clip(ndi.gaussian_filter(clamped, max(0.55, 0.28 * radius)), 0, 1).astype(np.float32)
 
 
+HAIR_SIGMA_SHARE = 0.025  # colour-sample radius of the hair band, as a share of the frame height
+HAIR_REACH_AT_1080P = 12  # how far (px at 1080 lines) the band reaches beyond the model's own soft ramp
+HAIR_MIN_CONTRAST = 0.10  # RGB distance between local hair and background colour below which the band is left alone
+HAIR_EYE_SHARE = 0.40  # the band stops at the eye line (face top + 40 % of its height): face edges keep the model matte
+
+
+def hair_band(raw: np.ndarray, face: list[float], reach: int) -> np.ndarray:
+    """The narrow band the hair refinement may change: the model's soft ramp plus ``reach`` px, above the eye line."""
+    edge = (raw > 0.02) & (raw < 0.98)
+    band = ndi.binary_dilation(edge, iterations=reach) & (ndi.maximum_filter(raw, size=2 * reach + 1) > 0.02)
+    band[max(0, int(face[1] + HAIR_EYE_SHARE * face[3])) :] = False
+    return band
+
+
+def refine_hair(rgb: np.ndarray, base: np.ndarray, raw: np.ndarray, face: list[float]) -> np.ndarray:
+    """Edge-aware hair refinement on the hair band only (#116).
+
+    A model matte computed at about 1 MP smears thin strands into a wide, pale ramp, so hair reads soft at 100 %.
+    Inside the band, each pixel's colour is unmixed between the local hair colour (sampled from the model's sure
+    foreground) and the local background colour (from its sure background): ``alpha = (I - B).(F - B) / |F - B|^2``.
+    Where the two colours are too alike to tell apart, or no sure sample is near, the model matte stays. Outside the
+    band (face, shoulders, clear background) nothing changes, so the refinement adds no halo and no new cut edge, and
+    it never edits a pixel's colour."""
+    a = np.asarray(base, np.float32)
+    height = a.shape[0]
+    reach = max(2, round(height / 1080 * HAIR_REACH_AT_1080P))
+    band = hair_band(np.asarray(raw, np.float32), face, reach)
+    if not band.any():
+        return a
+    sigma = max(3.0, HAIR_SIGMA_SHARE * height)
+    pad = int(3 * sigma) + 2
+    ys, xs = np.nonzero(band)
+    y0, y1 = max(0, int(ys.min()) - pad), min(height, int(ys.max()) + pad + 1)
+    x0, x1 = max(0, int(xs.min()) - pad), min(a.shape[1], int(xs.max()) + pad + 1)
+    f = np.asarray(rgb, np.float32)[y0:y1, x0:x1, :3]
+    if f.max(initial=0) > 1:
+        f = f / 255.0
+    r = np.asarray(raw, np.float32)[y0:y1, x0:x1]
+
+    # The local colour samples are smooth at this radius, so they are estimated on a reduced grid and scaled back.
+    step = max(1, int(sigma // 6))
+    shape = (f.shape[1], f.shape[0])
+
+    def local(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        small = cv2.resize(np.dstack([f * mask[..., None], mask]), None, fx=1 / step, fy=1 / step, interpolation=cv2.INTER_AREA)
+        blurred = np.dstack([ndi.gaussian_filter(small[..., c], sigma / step) for c in range(4)])
+        blurred = cv2.resize(blurred, shape, interpolation=cv2.INTER_LINEAR)
+        weight = blurred[..., 3]
+        return blurred[..., :3] / np.maximum(weight, 1e-4)[..., None], weight
+
+    fg, fg_weight = local((r > 0.95).astype(np.float32))
+    bg, bg_weight = local((r < 0.05).astype(np.float32))
+    diff = fg - bg
+    norm2 = (diff * diff).sum(-1)
+    unmixed = np.clip(((f - bg) * diff).sum(-1) / np.maximum(norm2, 1e-4), 0, 1)
+    unmixed = np.clip((unmixed - 0.04) / 0.92, 0, 1)  # sensor noise on the background stays clear, not a faint veil
+    confidence = (
+        np.clip((np.sqrt(norm2) - HAIR_MIN_CONTRAST) / 0.15, 0, 1)
+        * np.clip(fg_weight / 0.02, 0, 1)
+        * np.clip(bg_weight / 0.02, 0, 1)
+    )
+    weight = np.clip(ndi.gaussian_filter(band[y0:y1, x0:x1].astype(np.float32), 1.0), 0, 1)
+    weight *= band[y0:y1, x0:x1] | (weight > 0.5)
+    weight *= confidence
+    out = a.copy()
+    out[y0:y1, x0:x1] = weight * unmixed + (1 - weight) * a[y0:y1, x0:x1]
+    return np.clip(out, 0, 1).astype(np.float32)
+
+
 def refine_alpha(
     rgb: np.ndarray,
     raw: np.ndarray,
@@ -142,4 +212,6 @@ def refine_alpha(
     # Do not force the crown through a convex hull.  A rounded head has a
     # single topmost hull vertex, so that rewrite can turn a sound model matte
     # into a pale point.  The final cut-out choke already removes 1--2 px.
+    if face:
+        alpha = refine_hair(f, alpha, raw, face)
     return alpha

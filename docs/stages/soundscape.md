@@ -39,8 +39,13 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
 - **Sound design** (the `sfx` stage, after `captions`). `sound.sfx_on` chooses which event groups may carry sound.
   The shipped default is `["graphics"]`: camera moves and camera-overlay transitions are silent. Opt-in `moves`
   permits punch-ins with `subtle`; `energetic` also permits push-ins and Ken Burns moves, a little louder.
+  Opt-in `jokes` puts a soft pop in the pause right after each punchline (`work/salience.json` reason `punchline`):
+  the sound starts on the frame after the line's last word, and the event records the line as its `reason`.
   - **Limits.** The shipped profiles allow at most one sound in any 60 s, and never two within 1.5 s. Priority is
     graphic, then transition, then punch-in, then move. A plain cut never gets a sound.
+    `sound.sfx_density` raises the limits for energetic formats: `lively` 6 a minute and 1 s apart, `energetic` 12
+    a minute and 0.6 s apart. `sparse` (the default) keeps the limits above and the same output. At every density a
+    sound stays off the words.
   - **Mix.** The sounds go in centred, then the master true-peak limiter runs again. The result is `work/mix_sfx.wav`,
     which the render muxes. With nothing placed, the render keeps `work/mix.wav` itself.
   - **Generated sounds (optional).** With a sound-effect provider installed, such as the optional earshot provider
@@ -188,8 +193,9 @@ master can end a few tenths of a LU under the target, never with the limiter pum
 | `sound.ambience` | `"none"` | auto, roomtone, pack, none. |
 | `sound.ambience_db` | `-58.0` | Ambience level in gaps, dBFS RMS per channel; ducked another 24 dB under speech. |
 | `sound.sfx` | `"off"` | subtle, energetic, off. |
-| `sound.sfx_on` | `["graphics"]` | Event groups allowed to carry sound: graphics, transitions, moves. |
-| `sound.sfx_max_per_min` | `1` | Cap per 60 s (0 = the style's). |
+| `sound.sfx_on` | `["graphics"]` | Event groups allowed to carry sound: graphics, transitions, moves, jokes. |
+| `sound.sfx_density` | `"sparse"` | sparse, lively, energetic: the cap per 60 s and the minimum gap. |
+| `sound.sfx_max_per_min` | `1` | Cap per 60 s at sparse density (0 = the style's). |
 | `sound.sfx_mute` | `[]` | SFX decision ids to leave out. |
 
 ## Inputs and outputs

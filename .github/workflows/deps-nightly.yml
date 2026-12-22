@@ -71,7 +71,8 @@ jobs:
         # untested transitive upgrade never ships; --no-sync keeps uv run from undoing the install.
         run: |
           uv sync --group dev
-          mapfile -t reqs < <(uv run python -c 'import os; from rushes import deps; print(*deps.pypi_requirements(os.environ["PINS"]), sep="\n")')
+          mapfile -t reqs < <(uv run python -c 'import os, sys; from rushes import deps; sys.stdout.write("".join(f"{r}\n" for r in deps.pypi_requirements(os.environ["PINS"])))')
+          # a set with no PyPI pin prints nothing (print(*[]) wrote one empty line -> uv pip install "" failed, 12-21)
           if [ "${#reqs[@]}" -gt 0 ]; then uv pip install "${reqs[@]}"; fi
           uv run --no-sync pytest -q -n auto -m "not budget"
       - name: Time and CPU budgets (alone, after the parallel suite; as ci.yml)

@@ -13,12 +13,14 @@
 
   let {
     summary, run, lastSecs, detailsOpen = false, allSigned = false, busy = false,
-    ontoggle, onremedy, onsign, onreview, onoutputs, onresume, master = false, changed = false, onretry,
+    ontoggle, onremedy, onsign, onreview, onoutputs, onresume, master = false, changed = false, onretry, readOnly = false,
   }: {
     summary: RunSummary; run: RunView; lastSecs: Record<string, number>; detailsOpen?: boolean; allSigned?: boolean; busy?: boolean;
     ontoggle: () => void; onremedy: (action: RemedyAction) => void; onsign: () => void; onreview: () => void;
     onoutputs: () => void; onresume: () => void;
     master?: boolean; changed?: boolean; onretry?: () => void;
+    /** #352: the run's profile is not installed here: nothing here re-runs or signs it */
+    readOnly?: boolean;
   } = $props();
   const finalCheck = $derived(!!summary.failure?.checks);
   const watch = $derived(finalCheck && master);
@@ -112,18 +114,30 @@
 
   {#if summary.kind === 'failed' && summary.failure}
     <div class="block">
-    {#if summary.failure.checks?.length}
-      {#each summary.failure.checks.slice(0, 3) as check}
-        <p class="why">{check.sentence}</p>
-      {/each}
-      {#if summary.failure.checks.length > 3}<p class="why">and {summary.failure.checks.length - 3} more</p>{/if}
+    {#if summary.failure.groups?.length}
+      <!-- #684: one entry per fix, the most failures first; the card's own buttons below carry the leading fix -->
+      <ul class="groups" aria-label="Failed checks by fix">
+        {#each summary.failure.groups as group (group.key)}
+          <li>
+            <div class="g-text">
+              <p><span class="label">{group.label}</span> <span class="count">{group.checks.length} {group.checks.length === 1 ? 'check' : 'checks'}</span></p>
+              <p class="why">{group.checks[0].sentence}{#if group.checks.length > 1}{' '}<span class="more">and {group.checks.length - 1} more</span>{/if}</p>
+            </div>
+            {#if group.remedy && group.remedy !== summary.failure.remedy && !readOnly}
+              <button class="btn sm" disabled={busy || summary.finishing} onclick={() => onremedy(group.remedy!.primary)}><Icon name="rerun" size={14} />{group.remedy.primary.label}</button>
+            {:else if !group.remedy}
+              <button class="btn sm ghost" onclick={onreview}>Review</button>
+            {/if}
+          </li>
+        {/each}
+      </ul>
     {:else}
       <p class="why">{summary.failure.why}</p>
     {/if}
     {#if finalCheck || summary.failure.remedy}
       <div class="actions">
         {#if watch}<button class="btn primary" onclick={onoutputs}><Icon name="play" />Watch the video</button>{/if}
-        {#if summary.failure.remedy}
+        {#if summary.failure.remedy && !readOnly}
           <button class="btn" class:primary={!watch} disabled={busy || summary.finishing} onclick={() => onremedy(summary.failure!.remedy!.primary)}><Icon name="rerun" />{summary.failure.remedy.primary.label}</button>
           {#if summary.failure.remedy.fallback}<button class="btn" disabled={busy || summary.finishing} onclick={() => onremedy(summary.failure!.remedy!.fallback!)}>{summary.failure.remedy.fallback.label}</button>{/if}
         {:else if repair}
@@ -134,11 +148,11 @@
         {:else if finalCheck}
           <button class="btn" class:primary={!watch} onclick={onreview}>Review the edit</button>
         {/if}
-        {#if finalCheck && changed && onretry}
+        {#if finalCheck && changed && onretry && !readOnly}
           <button class="btn" disabled={busy || summary.finishing} onclick={onretry}>Try again</button>
         {/if}
       </div>
-      {#if summary.failure.remedy}
+      {#if summary.failure.remedy && !readOnly}
         {#if summary.finishing}<p class="finishing">The remaining steps are finishing.</p>{/if}
         <p class="cost">Rushes reuses finished work that hasn’t changed. {costLine(summary.failure.remedy.primary)}</p>
       {/if}
@@ -158,7 +172,7 @@
     </details>
     <span role="status">{copyStatus}</span>
     </div>
-  {:else if summary.kind === 'needs-you' && summary.needsYou}
+  {:else if summary.kind === 'needs-you' && summary.needsYou && !readOnly}
     {#if summary.needsYou.covers}<p class="why">{summary.needsYou.waits} This covers {summary.needsYou.covers}.</p>{:else}<p class="why">{summary.needsYou.waits}</p>{/if}
     {#if summary.needsYou.group}
       <div class="needs-grid">
@@ -174,7 +188,7 @@
     {/if}
   {:else if summary.kind === 'done'}
     <div class="actions"><button class="btn primary" onclick={allSigned ? onoutputs : onreview}>{allSigned ? 'Publish' : 'Review'}</button><button class="btn" onclick={onoutputs}><Icon name="play" />Open video</button></div>
-  {:else if summary.kind === 'stopped'}
+  {:else if summary.kind === 'stopped' && !readOnly}
     <div class="actions"><button class="btn primary" disabled={busy} onclick={onresume}><Icon name="play" />Resume from {summary.stoppedStage ?? run.failed ?? run.current ?? 'the stopped stage'}</button></div>
   {/if}
 
@@ -212,6 +226,12 @@
   .failed .actions .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .repair { min-width: 0; max-width: 100%; }
   .technical pre { white-space: pre-wrap; user-select: text; margin-top: var(--s-4); padding: var(--s-4); border-radius: var(--r-sm); background: var(--c-raised); overflow-wrap: anywhere; }
+  .groups { list-style: none; display: grid; gap: var(--s-4); margin: 0; padding: 0; }
+  .groups li { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); min-width: 0; }
+  .g-text { flex: 1 1 240px; min-width: 0; }
+  .groups .why { margin-top: var(--s-1); }
+  .label { font-weight: 600; }
+  .count, .more { color: var(--c-faint); font-size: var(--fs-sm); }
   .needs-grid { display: grid; grid-template-columns: 1fr auto; gap: var(--s-6); align-items: center; }
   .sign-steps { display: flex; gap: var(--s-4); list-style: none; margin: var(--s-6) 0 0; padding: 0; color: var(--c-muted); font-size: var(--fs-sm); }
   .sign-steps .signed { color: var(--c-success); }

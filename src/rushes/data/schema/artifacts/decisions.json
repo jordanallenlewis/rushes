@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rushes.decisions/1",
+  "title": "Decisions (work/decisions.json)",
+  "description": "Choices a stage made on its own that a reviewer may want to see (a cold open, a generated asset, the thumbnail candidates' scores), one entry per id; a later entry with the same id replaces the earlier one.",
+  "type": "object",
+  "required": ["schema", "decisions"],
+  "properties": {
+    "schema": {"const": "rushes.decisions/1"},
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "stage": {"type": "string"},
+          "kind": {"type": "string"},
+          "reason": {"type": "string"}
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}

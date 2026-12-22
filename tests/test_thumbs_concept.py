@@ -125,7 +125,7 @@ def _six():
         _concept(scene=f"a huge {hero} against a bright yellow wall", words=words)
         for hero, words in zip(
             ["globe", "bear", "thermometer", "fan", "iceberg", "clock"],
-            ["already here", "heat waves", "10 degrees colder", "ice age", "fine", "2023"],
+            ["already here", "heat waves", "10 degrees colder", "ice age", "fine", "finding out"],
             strict=True,
         )
     ]
@@ -201,3 +201,9 @@ def test_stopwords_are_not_video_specific_names(request_):
     scene = "the globe on a plate in the warm light, the table plain"
     assert concept_errors(_concept(scene=scene), request_) == []
     assert any("names something" in e for e in concept_errors(_concept(scene="a globe near Goddard, orange sky"), request_))
+
+
+@pytest.mark.parametrize("words", ["since the 1800s", "2023 was", "1880 to 2023"])
+def test_concept_words_that_are_fragments_are_rejected(request_, words):
+    request_.transcript_excerpt += " From 1880 to 2023."
+    assert any("fragment" in error for error in concept_errors(_concept(words=words), request_))
