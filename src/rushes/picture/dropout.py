@@ -77,6 +77,11 @@ def sample(a: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
     return a[rows[:, None], cols]
 
 
+def sample_alpha(alpha: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """Sample a stored uint16 alpha before expanding just the grid to float32."""
+    return sample(alpha, shape).astype(np.float32) / np.float32(65535)
+
+
 def _area(alpha: np.ndarray) -> float:
     return float(np.count_nonzero(alpha >= 0.5)) / alpha.size
 
@@ -243,7 +248,7 @@ def recovered(items: Iterable[tuple], note: Callable[[int, Dropout], None] | Non
             return False
         low = item[0]
         shape = shape or grid(*low.shape)
-        waiting.append((item, sample(low, shape).astype(np.float32) / np.float32(65535), sample(item[1], shape)))
+        waiting.append((item, sample_alpha(low, shape), sample(item[1], shape)))
         return True
 
     while waiting or pull():

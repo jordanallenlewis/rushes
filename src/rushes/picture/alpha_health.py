@@ -270,6 +270,39 @@ def _looks_like_gap(component: np.ndarray, alpha: np.ndarray, picture: np.ndarra
     return bool(_different_material(inside, np.median(texture[core_sample]), around, np.median(texture[ring])))
 
 
+def dip_bound(alpha: np.ndarray, visible: np.ndarray | None = None) -> float:
+    """The largest ``dip_fraction`` that ``interior_dips`` can give for this frame, whatever its picture shows; about
+    a twelfth of its cost. It takes the same silhouette and margin, counts every soft pixel inside, and leaves out only
+    the regions that reach the frame edge through a pixel below 0.5: those are openings for certain."""
+    import cv2  # noqa: PLC0415
+
+    h, w = alpha.shape
+    outside = np.ones((h + 2, w + 2), np.uint8)
+    np.less_equal(alpha, 0.5, out=outside[1:-1, 1:-1])
+    cv2.floodFill(outside, None, (0, 0), 2)
+    filled = (outside[1:-1, 1:-1] != 2).astype(np.uint8)
+    margin = max(1.0, 0.015 * min(h, w)) - 0.01  # the distances here are single precision: never a smaller interior
+    interior = cv2.distanceTransform(filled, cv2.DIST_L2, cv2.DIST_MASK_PRECISE) > margin
+    if visible is not None:
+        interior &= visible
+    soft = np.ones((h + 4, w + 4), np.uint8)
+    np.less(alpha, 0.9, out=soft[2:-2, 2:-2])
+    low = interior & (soft[2:-2, 2:-2] > 0)
+    count = int(np.count_nonzero(low))
+    if not count:
+        return 0.0
+    solid = int(np.count_nonzero(interior)) - count
+    # flood from outside the frame through the edge pixels below 0.5
+    soft[1, 1:-1] = soft[-2, 1:-1] = 0
+    soft[1:-1, 1] = soft[1:-1, -2] = 0
+    soft[1, 2:-2] = alpha[0] < 0.5
+    soft[-2, 2:-2] = alpha[-1] < 0.5
+    soft[2:-2, 1] = alpha[:, 0] < 0.5
+    soft[2:-2, -2] = alpha[:, -1] < 0.5
+    cv2.floodFill(soft, None, (0, 0), 0)
+    return int(np.count_nonzero(low & (soft[2:-2, 2:-2] > 0))) / max(solid, 1)
+
+
 def interior_dips(
     alpha: np.ndarray, picture: np.ndarray | None = None, *, visible: np.ndarray | None = None
 ) -> dict[str, float | int]:

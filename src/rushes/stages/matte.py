@@ -38,6 +38,7 @@ the take, caches one stationary attached-foreground mask per rush, unions it int
 pixels over time. This keeps desk microphones and arms opaque without widening the matte stage's scoped ranges.
 
 Invariants:
+- Publish overlapping remote piece checks in EDL order. Test: tests/test_matte.py::test_remote_checks_overlap_in_order
 - Skip faceless pieces without writing a matte file. Test: tests/test_matte.py::test_matte_skips_pieces_without_face
 - Record no engine when no planned range consumes alpha. Test: tests/test_matte.py::test_matte_with_no_alpha_consumer_selects_no_engine
 """
@@ -99,6 +100,7 @@ FOREGROUND_ALGO = "matte-static-foreground/4"  # /4: recover thick objects merge
 FOREGROUND_SAMPLES = 12
 FOREGROUND_WIDTH = 640
 PIPELINE_AHEAD = 2  # the piece being posted plus at most two upload/infer pieces
+PIECE_MEMORY = 8  # a piece in flight takes about this many times its queued frames (`_pipeline_budget`)
 PIPELINE_FRAMES = 16  # useful queue depth per concurrent piece; each task's internal plan is capped to its share
 
 
@@ -109,8 +111,10 @@ def _pipeline_bytes(frames: int, width: int, height: int, overlap: int = 0) -> i
 
 
 def _pipeline_budget(pieces: int, width: int, height: int) -> int:
-    """Bytes the pieces of a remote matte may hold together: room for ``pieces`` of this frame size while that is at
-    most a quarter of the memory free now, never less than one piece's own budget (`matte_budget`).
+    """Bytes of queued frames the pieces of a remote matte may hold together: room for ``pieces`` of this frame size
+    while the memory they really take is at most half of what is free, never less than one piece's own budget
+    (`matte_budget`). A piece takes about `PIECE_MEMORY` times its queued frames: 2.8 GB at 4K, measured with three at
+    once, most of it in the decoders, the encoder and the tiles.
 
     The fixed budget of one matte was also the budget of all of them: a 4K piece alone took 379 of its 384 MiB, so no
     second piece ever started and the remote GPU waited while each piece was finished here (#315). A budget set by
@@ -121,7 +125,7 @@ def _pipeline_budget(pieces: int, width: int, height: int) -> int:
     from .. import hardware  # noqa: PLC0415
 
     wanted = pieces * _pipeline_bytes(PIPELINE_FRAMES, width, height)
-    return max(base, min(wanted, hardware.mem_headroom_bytes() // 4))
+    return max(base, min(wanted, hardware.mem_headroom_bytes() // (2 * PIECE_MEMORY)))
 
 
 def _inputs(ctx: Ctx) -> list[Path]:
@@ -287,14 +291,14 @@ def _alpha_stats_samples(
     areas: list[float] = []
     prev = None
     samples = []
-    for i, a in enumerate(read_alpha(path)):
+    for i, a in enumerate(read_alpha(path, raw=True)):
         if wanted and i in wanted:
-            samples.append(_resize_alpha(a))
+            samples.append(_resize_alpha(a.astype(np.float32) / np.float32(65535)))
         if small is not None:
-            small.append(dropout.sample(a, dropout.grid(*a.shape)))
-        on = a >= 0.5
+            small.append(dropout.sample_alpha(a, dropout.grid(*a.shape)))
+        on = a >= 32768
         if i < len(face) and face[i]:
-            areas.append(float(on.mean()))
+            areas.append(float(np.count_nonzero(on)) / on.size)
         if prev is not None and i < len(static) and static[i] and static[i - 1]:
             flips.append(float(np.count_nonzero(on != prev)) / on.size)
         prev = on
@@ -416,8 +420,6 @@ def _repair_dropouts(path: Path, repairs: dict[int, np.ndarray], fps: float, exp
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
-    indices = list(repairs)
-    log(f"matte: piece {path.stem} repaired {len(indices)} dropout frame(s) after the finished-matte scan: {indices}")
 
 
 def _foreground_sample_plan(work: list[tuple]) -> dict[str, set[int]]:
@@ -1073,24 +1075,26 @@ def matte(ctx: Ctx) -> None:
             run_range(active, request(item[5], item[6], item[10]), ctx, cache_only=True) is not None for item in runnable
         )
 
-    def check_dropouts(key: str, s0: int, alphas: _DropoutWindow) -> None:
+    def check_dropouts(key: str, s0: int, alphas: _DropoutWindow, rec: dict) -> None:
         measured = alphas.finish()
         repairs = alphas.repairs
         if repairs:
             path = out_dir / f"{key}.mkv"
-            frames = recs[key]["frames"]
+            frames = rec["frames"]
             _repair_dropouts(path, repairs, out_fps, frames)
             static, face = _frame_flags(rush, s0, frames, out_fps, offset)
             alphas = _DropoutWindow(rush_path, s0, out_fps, tail_clone, repair=False)
             stats, _ = _alpha_stats_samples(path, static, face, small=alphas)
-            recs[key].update(stats)
+            rec.update(stats)
             measured = alphas.finish()
-            ctx.events.notice(
-                "notice", f"matte: piece {key} had a dropout on frame(s) {sorted(repairs)}, put back after the scan"
-            )
-        recs[key].update(measured)
-        recs[key]["repaired_dropouts"] = sorted(repairs)  # audit: frames the finished-matte scan repaired
-        for d in recs[key]["dropouts"]:
+        rec.update(measured)
+        rec["repaired_dropouts"] = sorted(repairs)  # audit: frames the finished-matte scan repaired
+
+    def report_dropouts(key: str, rec: dict) -> None:
+        if indices := rec.get("repaired_dropouts"):
+            log(f"matte: piece {key} repaired {len(indices)} dropout frame(s) after the finished-matte scan: {indices}")
+            ctx.events.notice("notice", f"matte: piece {key} had a dropout on frame(s) {indices}, put back after the scan")
+        for d in rec.get("dropouts", []):
             log(f"matte: piece {key} frame {d['frame']} lost {100 * d['share']:.1f} % of the frame the camera still shows")
 
     frame_pool = ThreadPoolExecutor(ctx.compute_threads(), thread_name_prefix="rushes-matte")
@@ -1176,13 +1180,61 @@ def matte(ctx: Ctx) -> None:
                 used += weight
                 submit_at += 1
 
+        # One previous scan and the current one. Only the EDL thread emits
+        # notices, records and progress, including across skips and fallback.
+        scanners = ThreadPoolExecutor(2, thread_name_prefix="rushes-matte-check") if executor else None
+        pending: tuple[tuple, dict, Future] | None = None
+        scan_failed = False
+
+        def scan(key: str, s0: int, rec: dict) -> list[np.ndarray]:
+            static, face = _frame_flags(rush, s0, rec["frames"], out_fps, offset)
+            pending_mask = foreground_enabled and "camoverlay" in rec["consumers"]
+            small = None if pending_mask else _DropoutWindow(rush_path, s0, out_fps, tail_clone)
+            stats, sampled = _alpha_stats_samples(out_dir / f"{key}.mkv", static, face, sample_plan.get(key), small)
+            rec.update(stats)
+            if small is not None:
+                check_dropouts(key, s0, small, rec)
+            return sampled
+
+        def publish(item: tuple, rec: dict, sampled: list[np.ndarray]) -> None:
+            ordinal, key, piece, p, _, s0, _, _, before, _, _ = item
+            dst = out_dir / f"{key}.mkv"
+            foreground_samples.extend(sampled)
+            recs[key] = rec
+            report_dropouts(key, rec)
+            log(f"matte: piece {key} {p.frames} frames, stability {rec['stability']}, area {rec['area']}")
+            m = p.frames // 2 / out_fps
+            ctx.events.frame(
+                rush_path,
+                t=s0 / out_fps + m,
+                alpha=dst,
+                alpha_t=m,
+                kind="matte",
+                piece=piece,
+                t_out=p.out0 + m,
+            )
+            done = before + p.frames
+            ctx.events.progress(piece=ordinal, pieces=len(work), frames=done, fraction=done / max(1, total))
+
+        def drain() -> None:
+            nonlocal pending, scan_failed
+            if pending is not None:
+                previous, record, future = pending
+                pending = None
+                # A remote peer can disconnect during cancellation. Its fallback
+                # must not replace the check error that stopped the pipeline.
+                scan_failed = future.exception() is not None
+                publish(previous, record, future.result())
+
         fill()
         pipeline_ok = False
         try:
-            for ordinal, key, piece, p, raw0, s0, s1, reason, before, consumers, stride in work:
+            for item in work:
+                ordinal, key, piece, p, raw0, s0, s1, reason, before, consumers, stride = item
                 dst = out_dir / f"{key}.mkv"
                 scope = {"piece": piece, "out": [p.f0, p.f1], "consumers": consumers, "stride": stride}
                 if reason:
+                    drain()
                     dst.unlink(missing_ok=True)
                     recs[key] = {
                         "engine": None,
@@ -1197,15 +1249,20 @@ def matte(ctx: Ctx) -> None:
                     ctx.events.progress(piece=ordinal, pieces=len(work), frames=done, fraction=done / max(1, total))
                     continue
                 if executor is None:
-                    res = run_piece((ordinal, key, piece, p, raw0, s0, s1, reason, before, consumers, stride))
+                    res = run_piece(item)
                 else:
                     while True:
+                        if failed.is_set():
+                            drain()
                         try:
                             res = futures[ordinal].result(timeout=0.2)
                             break
                         except TimeoutError:
                             if run_cancelled(ctx):
                                 raise KeyboardInterrupt("matte run cancelled") from None
+                        except BaseException:
+                            drain()
+                            raise
                     used -= weights.pop(ordinal)
                     futures.pop(ordinal)
                     active_ranges.discard((s0, s1))
@@ -1221,31 +1278,19 @@ def matte(ctx: Ctx) -> None:
                     assert cache is not None
                     hit, checks = _refine_piece(ctx, cache, rhash or "", rush_path, s0, s1, out_fps, dst, method, tail_clone)
                     counts["hits" if hit else "misses"] += 1
-                static, face = _frame_flags(rush, s0, p.frames, out_fps, offset)
-                pending_mask = foreground_enabled and "camoverlay" in consumers
-                small = None if pending_mask else _DropoutWindow(rush_path, s0, out_fps, tail_clone)
-                stats, sampled = _alpha_stats_samples(dst, static, face, sample_plan.get(key), small)
-                foreground_samples += sampled
-                recs[key] = {"engine": active.manifest.id, "backend": active.backend, "fps": out_fps, "frames": p.frames}
-                recs[key] |= {**scope, "src": [s0, s1], **stats}
+                rec = {"engine": active.manifest.id, "backend": active.backend, "fps": out_fps, "frames": p.frames}
+                rec |= {**scope, "src": [s0, s1]}
                 if method != "off":
-                    recs[key] |= {"refine": method, "refine_area_loss": checks["area_loss"]}
-                    recs[key]["refine_blockiness"] = checks["blockiness"]
-                if small is not None:
-                    check_dropouts(key, s0, small)
-                log(f"matte: piece {key} {p.frames} frames, stability {stats['stability']}, area {stats['area']}")
-                m = p.frames // 2 / out_fps
-                ctx.events.frame(
-                    rush_path,
-                    t=s0 / out_fps + m,
-                    alpha=dst,
-                    alpha_t=m,
-                    kind="matte",
-                    piece=piece,
-                    t_out=p.out0 + m,
-                )
-                done = before + p.frames
-                ctx.events.progress(piece=ordinal, pieces=len(work), frames=done, fraction=done / max(1, total))
+                    rec |= {"refine": method, "refine_area_loss": checks["area_loss"]}
+                    rec["refine_blockiness"] = checks["blockiness"]
+                if scanners is None:
+                    publish(item, rec, scan(key, s0, rec))
+                else:
+                    checked = scanners.submit(scan, key, s0, rec)
+                    checked.add_done_callback(stop_peers)
+                    drain()
+                    pending = (item, rec, checked)
+            drain()
             if foreground_enabled:
                 assert cache is not None and rhash is not None
                 foreground_frames = _foreground_source_samples(rush_path, work, sample_plan, out_fps)
@@ -1275,7 +1320,8 @@ def matte(ctx: Ctx) -> None:
                     result = _stabilize_foreground(src, tmp, mask, (width, height), out_fps, static, face, small)
                     if result is None:
                         _alpha_stats_samples(src, static, face, small=small)
-                        check_dropouts(key, s0, small)
+                        check_dropouts(key, s0, small, rec)
+                        report_dropouts(key, rec)
                         continue
                     if result.pop("frames") != p.frames:
                         tmp.unlink(missing_ok=True)
@@ -1286,13 +1332,16 @@ def matte(ctx: Ctx) -> None:
                         )
                     _link(tmp, src)
                     rec.update(result)
-                    check_dropouts(key, s0, small)
+                    check_dropouts(key, s0, small, rec)
+                    report_dropouts(key, rec)
                 log(
                     f"matte: static foreground mask from {foreground_record['samples']} samples, "
                     f"{foreground_record['pixels']} marked pixels ({foreground_record['cache']})"
                 )
             pipeline_ok = True
         finally:
+            if scanners is not None:
+                scanners.shutdown(wait=True, cancel_futures=True)
             if executor is not None:
                 if not pipeline_ok:
                     failed.set()
@@ -1305,7 +1354,7 @@ def matte(ctx: Ctx) -> None:
                     cancel_remote()
                 if cancel_remote is not None and cancel_hooks is not None:
                     cancel_hooks.discard(cancel_remote)
-            if not pipeline_ok and fallback_errors and not run_cancelled(ctx):
+            if not pipeline_ok and not scan_failed and fallback_errors and not run_cancelled(ctx):
                 raise fallback_errors[0]
 
     try:
