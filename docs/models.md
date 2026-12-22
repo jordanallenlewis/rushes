@@ -135,7 +135,7 @@ continue to apply. Choosing a single service again clears the saved job choices.
 
 * **Local only** asks only a server on this computer. If none answers, the editing rules take over.
 * **Local first, ask a service for the hard jobs** tries local first. The content plan, thumbnail concepts,
-  thumbnail judging and draft review can fall back to approved services. Other jobs stay local unless pinned.
+  thumbnail judging, draft review and both co-pilot jobs can fall back to approved services. Other jobs stay local unless pinned.
 * **Best available** follows measured job results. For unmeasured jobs the local server comes first, followed
   by the services you allowed in the order listed.
 
@@ -154,6 +154,8 @@ Stage switches still apply. Saving job choices enables retake proposals unless y
 | `ideas` | Kept sentences | Card and B-roll suggestions in `work/plan.json` |
 | `concept` | Title, transcript and on-screen text | Thumbnail concepts and creative direction |
 | `judge` | Headlines, scores and two frames | Pairwise thumbnail choice |
+| `copilot` | Transcript excerpts, scene times, scanned screen text, draft cues, cuts, sound measurements, optional frames and review decisions | Edit brief and suggested changes |
+| `critic` | Draft cues, cuts, sound measurements and optional frames | Independent draft findings |
 | `review` | Caption text, cuts, sound measurements and up to 12 frames | Timed draft suggestions |
 
 Frame jobs need **Allow frames**. No raw audio is sent. The existing disclosure checks apply to every external
@@ -191,3 +193,32 @@ inspect a result without changing the order used by this checkout.
 Rushes ships without measured scores, so until you run the profile benchmark your own order applies. Without
 arguments the command scores two offline controls (shortest answer and first answer) to check the scoring itself.
 Write that result to another file with `--output`. A small benchmark can check basic choices, but it cannot predict how a viewer will like an edit.
+
+## Co-pilot
+
+The co-pilot is off by default. Off starts no co-pilot program and sends no data for these jobs.
+Other stage settings still apply. Try a full run with a local model first.
+
+```sh
+rushes run examples/sample-take --profile talking-head --copilot advise
+rushes run examples/sample-take --profile talking-head --copilot run-it
+```
+
+**Advise** leaves your decisions alone. Read `copilot` in `out/qa.json` or the run's `--json` output for the
+brief, suggested decisions, reasons and critic findings. The brief uses the local draft, including available
+screen text from the OCR scan. The critic gets a fresh request without the brief or proposed edits.
+
+**Run it** can reject existing decisions such as a cut, chapter, move, music bed or B-roll insert, restore
+a removed line and correct a small caption typo. The co-pilot uses the review pack and feedback tools.
+It leaves pending feedback in place. Check `copilot.applied` for the decision IDs and reasons.
+To revise one change, use [feedback](how-to/feedback.md) on that decision in the current review pack.
+For example, reject the corresponding removed line to put it back. Run again with the co-pilot off.
+After an edit, a successful critic can check a second draft. The second review is advisory.
+Normal sign-offs and final quality gates still apply. Neither job can publish.
+
+Without saved job choices the co-pilot uses local routing. To allow another service, choose it under
+**Settings → AI services**. The `copilot` and `critic` jobs follow separate pins. Signed-in programs get
+text only. A compatible service can receive up to 12 sampled frames per draft request with frame permission
+and the usual disclosure checks. No audio leaves for these jobs. Each request uses the model timeout.
+The brief and direction have up to two service attempts each. Each review has one. A failed helper stops
+and the regular run continues. Check `ai_jobs` in the report for attempts and what was sent.

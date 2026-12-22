@@ -1,0 +1,1 @@
+Use `rushes run --copilot advise` for an edit brief and an independent draft review. Choose `--copilot run-it` to apply supported suggestions through feedback before the final quality checks. The co-pilot is off by default.

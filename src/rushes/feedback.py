@@ -958,7 +958,15 @@ def graphics_anchors(run: Path) -> dict[str, dict | None]:
     return {str(c.get("id", "")): c.get("anchor") for c in cues}
 
 
-def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: bool = False, llm: bool = False) -> dict:
+def apply_to_run(
+    ctx: Any,
+    base_profile: Any,
+    *,
+    force: bool = False,
+    dry_run: bool = False,
+    llm: bool = False,
+    decisions: list[dict] | None = None,
+) -> dict:
     """``rushes feedback apply``: read ``<take>/feedback.json``, build the current review pack of the run, apply,
     check the per-take profile values, then write ``<take>/edits.json`` (only when it changed) and append the
     applied-log ``<run>/feedback_log.json`` (nothing is written with ``dry_run``). ``base_profile`` is the profile
@@ -972,7 +980,10 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
     from .util import now  # noqa: PLC0415
 
     take, run = Path(ctx.take), Path(ctx.outdir)
-    doc = load(take)
+    # A scoped tool call must never apply unrelated pending feedback (especially "always" notes).
+    doc = load(take) if decisions is None else {"schema": schema_id("feedback"), "decisions": decisions}
+    if decisions is not None:
+        _check("feedback", doc, "feedback.json")
     agent = os.environ.get("RUSHES_AGENT_GUARD") == "1"
     if agent and any(n.get("scope") == "always" for n in doc.get("notes") or []):
         raise RushesError("usage", 'agent sessions cannot apply "always" notes', fix="apply them yourself in a terminal")
@@ -993,6 +1004,24 @@ def apply_to_run(ctx: Any, base_profile: Any, *, force: bool = False, dry_run: b
         log = read_artifact(lp, "feedback_log") if lp.exists() else {"applied": []}
         ep = take / "edits.json"
         edits = read_artifact(ep, "edits") if ep.exists() else {}
+        if decisions is not None:
+            reserved = {d["id"] for d in read_doc(take).get("decisions", [])}
+            index = _index(pack)
+            doc["decisions"] = []
+            for decision in decisions:
+                key = decision["id"]
+                if key in reserved or key not in index:
+                    continue
+                section, item = index[key]
+                if item.get("stale") or set(item.get("sids", [])) & set(edits.get("keep", [])):
+                    continue
+                if section == "removed" and item["sid"] in edits.get("cut", []):
+                    continue
+                if section == "chapters" and edits.get("chapters"):
+                    continue
+                if section == "captions" and any(c["t"] == item.get("src") for c in edits.get("captions", [])):
+                    continue
+                doc["decisions"].append(decision)
         sp = run / "work" / "sentences.json"
         sentences = list(read_artifact(sp, "sentences")) if sp.exists() else None
         locks = set(base_profile.get("locks") or [])
