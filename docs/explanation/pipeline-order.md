@@ -116,8 +116,8 @@ Three points worth knowing:
   pieces, minus redacted spans), apply the same exposure correction as the master, and cut the presenter out with a
   high-resolution still matte. `graphics.json` gives them only the on-screen text, as headline ideas; `broll.json`
   gives them inserts to use as plates.
-- **Shorts are rebuilt, not cut down.** A Short reads the same base picture the master was built from, crops it on the
-  face track, re-places each overlay for the vertical safe zones (leaving out the long-form chapter strip) and burns in
+- **Shorts are rebuilt, not cut down.** A Short reads the same base picture the master was built from (on a screen +
+  camera take, the speaker's camera layer rather than the screen, `shorts.base`), crops it on the face track, re-places each overlay for the vertical safe zones (leaving out the long-form chapter strip) and burns in
   its own vertical captions. Nothing from the master's 16:9 layout is inherited.
 - **One lossy encode for camera pixels.** With the default codecs, the mezzanine, alpha, layout clips and render windows
   are all lossless (FFV1), so the delivery encode is the only lossy generation camera pixels go through.
@@ -148,8 +148,6 @@ The audit behind this page ([#383](https://github.com/jordanallenlewis/rushes/is
 
 - Shorts wait for the render and `qa`, although they never read the master. The only reason is when the mezzanine is
   deleted ([#384](https://github.com/jordanallenlewis/rushes/issues/384)).
-- A reframed Short always crops the `main` rush, so on screen + camera takes the camera is never its base layer
-  ([#385](https://github.com/jordanallenlewis/rushes/issues/385)).
 - Graphics and card clips can go through up to three ProRes passes before the composite, and overlays are
   chroma-subsampled before blending ([#386](https://github.com/jordanallenlewis/rushes/issues/386)).
 - `moves` and `scan` start one ffmpeg per sampled frame and can OCR the same frames twice

@@ -2309,6 +2309,13 @@ SPEC: dict[str, dict[str, tuple]] = {
             "letterboxed on a blurred fill; crop = a centre crop; pad = bars.",
             {"enum": ["reframe", "blur", "crop", "pad"]},
         ),
+        "base": (
+            S,
+            "reframe: the rush the Short crops. auto = on a take with a separate camera rush that has a face track, the "
+            "camera (the speaker, with skin's retouch when on), else the main rush; main = always the main rush (on a "
+            "screen + camera take the screen, the picture-in-picture left out); cam = the camera rush when there is one.",
+            {"enum": ["auto", "main", "cam"]},
+        ),
         "group_s": (
             F,
             "reframe: sentences are grouped until a group lasts this long; the crop holds still per group (s).",
