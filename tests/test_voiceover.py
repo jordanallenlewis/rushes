@@ -107,6 +107,8 @@ def _recording(path, seconds=6.0):
             "lavfi",
             "-i",
             f"testsrc2=s=320x180:r=25:d={seconds}",
+            "-metadata",
+            "location=+12.3456-098.7654/",  # invented: a phone writes where it was
             "-pix_fmt",
             "yuv420p",
             str(path),
@@ -129,6 +131,7 @@ def test_build_writes_a_narrated_take(tmp_path, fake_voice):
     doc = V.build(rec, SCRIPT, out, ctx=CTX, cache_dir=tmp_path / "cache")
     assert len(doc["holds"]) == 1 and doc["holds"][0]["at_s"] == 1.0  # the first line runs past the 0:01 cue
     info = probe(out / "screen.mkv")
+    assert "12.3456" in json.dumps(probe(rec)) and "12.3456" not in json.dumps(info)
     assert float(info["format"]["duration"]) == pytest.approx(doc["duration_s"], abs=0.05)
     assert video_stream(info) is not None and len(audio_streams(info)) == 1
     y, sr = sf.read(str(out / "narration.wav"))

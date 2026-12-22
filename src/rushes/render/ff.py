@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from .. import ffprogress
+from ..source_tags import without_source_tags
 from ..util import log
 
 # How long a delivery encode's progress (frames, output time, bytes written) may stand still before it is stopped. The
@@ -19,12 +20,13 @@ AAC_RETRY_BITRATE = "320k"
 
 def ffmpeg(cmd: Iterable[Any], *, stall_s: float | None = None, **k: Any) -> subprocess.CompletedProcess:
     """Run one ffmpeg command with stdin closed, capturing text output; never raises on a non-zero exit (callers
-    decide).
+    decide). Nothing the inputs say about their origin (position, device, owner, chapters) is copied to the output
+    (`rushes.source_tags`).
 
     Inside an open piece (`rushes.events.Events.piece`) it reports its frames while it runs (`rushes.ffprogress`);
     the output files are the same either way. ``stall_s``: stop the command once its progress has not moved for that
     long; the result is then a `rushes.ffprogress.Stalled` with a non-zero exit."""
-    args = [str(c) for c in cmd]
+    args = without_source_tags([str(c) for c in cmd])
     if k:
         if "input" not in k:
             k.setdefault("stdin", subprocess.DEVNULL)

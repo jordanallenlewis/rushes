@@ -133,7 +133,7 @@ Set `intro.place = "after_hook"` to open on speech. The audio stage makes the ED
 ## Inputs and outputs
 
 - Input: `work/edl.json`, `work/picture.json`, `work/captions.ass`, `work/mix.wav`, `work/ingest.json`, and when present `work/overlays/<stage>.json` (with its clips); with a writer enabled, `work/mezz.json` (the render is keyed on the manifest, not on the folder) and the pieces it lists.
-- `out/master.mp4`: the master (faststart MP4, AAC audio).
+- `out/master.mp4`: the master (faststart MP4, AAC audio). Like every video Rushes makes, it carries nothing the camera or phone wrote into the recording (location, device, owner, recording time, chapters).
 - `out/master.json`: file, runtime, size, encoder used, whether captions were burned, piece count, path (`fast` or `windows`), frames, and on the window path the window count, mezzanine codec and writer.
 - `work/render/` (window path, kept only with `render.keep_mezzanine`): `window_NNNN.mkv` parts, `intro.mkv`/`outro.mkv`, `joined.ffconcat`, `audio_full.wav` (with bumpers), filter scripts.
 - `work/master.filter`: the ffmpeg filter graph, useful when debugging a look.

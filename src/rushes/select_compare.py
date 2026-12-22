@@ -19,6 +19,7 @@ from pathlib import Path
 from .artifacts import read_artifact
 from .contract import RushesError
 from .pipeline import Ctx
+from .source_tags import DROP
 from .util import jsave, log, now, run
 
 INPUTS = (
@@ -90,11 +91,29 @@ def render_proxy(ingest: dict, voice: Path, edl: dict, dst: Path, height: int, b
              "-ss", f"{a:.6f}", "-to", f"{b:.6f}", "-i", voice,
              "-filter_complex", graph, "-map", "[v]", "-map", "1:a:0", "-af", f"{fade},aresample=48000",
              "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-r", "30", "-c:a", "aac", "-b:a", "128k",
-             "-ac", "2", str(f)]
+             "-ac", "2", *DROP, str(f)]
         )  # fmt: skip
         listing.append(f"file '{f.name}'")
     (seg / "list.txt").write_text("\n".join(listing) + "\n")
-    run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i", seg / "list.txt", "-c", "copy", dst])
+    run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-nostdin",
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            seg / "list.txt",
+            "-c",
+            "copy",
+            *DROP,
+            dst,
+        ]
+    )
     shutil.rmtree(seg)
 
 
