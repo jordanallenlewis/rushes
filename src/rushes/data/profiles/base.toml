@@ -429,6 +429,13 @@ audio_bitrate = "384k"
 intro = ""
 outro = ""
 bumper_transition_s = 0.3
+watermark = false             # a brand mark in a corner of the video (never over the stings)
+watermark_image = ""          # empty = the brand logo
+watermark_corner = "top-right"
+watermark_size = 0.1          # width as a share of the frame's short side
+watermark_opacity = 0.8
+watermark_start = 0.0         # seconds of the delivered video
+watermark_end = 0.0           # 0 = to the end
 export_timeline = true
 mezzanine = "ffv1"
 keep_mezzanine = false

@@ -364,7 +364,7 @@ def load(
         b = bdata.get("brand", {})
         provenance.update({f"brand_values.{k}": (str(brand_file), str(v)) for k, v in (bdata.get("provenance") or {}).items()})
         for k, v in b.items():
-            if k in ("font_dir", "logo") and v:
+            if k in ("font_dir", "logo", "templates_dir") and v:
                 v = str((brand_file.parent / v).expanduser().resolve())
             flat[f"brand_values.{k}"] = v
             source[f"brand_values.{k}"] = str(brand_file)

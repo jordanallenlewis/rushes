@@ -243,7 +243,7 @@ def render_draft(dctx: Ctx) -> dict:
     (``render.fastpath``), else its window path (picture plan, overlays incl. placeholders, redaction, bumpers,
     captions last), at the draft size, encoded once with the draft encoder to ``work/draft/draft.mp4``."""
     from . import redact as redact_mod  # noqa: PLC0415
-    from .render import fastpath  # noqa: PLC0415
+    from .render import fastpath, watermark  # noqa: PLC0415
     from .render.compose import edge_fades, join_audio  # noqa: PLC0415
     from .render.moves_io import load_dissolves  # noqa: PLC0415
     from .stages.render import (
@@ -301,6 +301,7 @@ def render_draft(dctx: Ctx) -> dict:
                 start_pad_frames=pad_n,
                 main_tail_clone=video_tail_clone_frames(ing, "main", fps),
                 cam_tail_clone=video_tail_clone_frames(ing, "cam", fps),
+                mark=watermark.chain(mark, plan["width"], plan["height"]) if (mark := watermark.from_ctx(dctx)) else None,
             )
             inputs = [["-i", ing["main"]]] + ([["-i", ing["cam"]]] if cam else [])
             edit_frames = sum(p.frames for p in pieces if p.frames > 0)

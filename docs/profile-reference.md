@@ -526,6 +526,13 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `intro` | string |  | Path to an intro clip joined before the edit (empty = none). |
 | `outro` | string |  | Path to an outro clip joined after the edit (empty = none). |
 | `bumper_transition_s` | number | 0..1 | Picture dissolve and presenter-tail overlap at intro/outro sting edges (s); 0 explicitly asks for hard cuts. |
+| `watermark` | boolean |  | Lay a brand mark (watermark / corner bug) over the delivered video, after the captions, never over the intro or outro sting. |
+| `watermark_image` | string |  | The mark: a PNG (its own transparency kept) or another still image; empty = the brand file's logo. |
+| `watermark_corner` | string | `top-left`, `top-right`, `bottom-left`, `bottom-right` | Corner of the mark. |
+| `watermark_size` | number | 0.02..0.5 | Width of the mark as a share of the frame's short side (the same mark on portrait and landscape). |
+| `watermark_opacity` | number | 0.05..1 | Opacity of the mark (1 = as the image is). |
+| `watermark_start` | number | 0.. | Second of the delivered video the mark appears at. |
+| `watermark_end` | number | 0.. | Second of the delivered video the mark goes at; 0 = to the end. |
 | `export_timeline` | boolean or string | `true`, `false`, `layered` | Also write an editable timeline next to the master: true writes the cut (out/timeline.otio when OpenTimelineIO is installed, else out/timeline.edl); layered also writes out/timeline-layered.otio once the master is rendered, every decision on its own track (cut, B-roll, inserts, graphics, captions, voice, music, SFX; camera moves as keyframes). `rushes export --format` packs one for an NLE (docs/how-to/nle-export.md). |
 | `mezzanine` | string | `ffv1`, `prores` | Codec of the per-piece mezzanine and the composite window parts: ffv1 (lossless, in Matroska) or prores (ProRes 422 HQ, near-lossless, adds one generation). The delivery encode is the only lossy one with ffv1. |
 | `keep_mezzanine` | boolean |  | Keep work/mezz/ and work/render/ (mezzanine pieces, window parts, joined picture) after the master passes QA; false deletes them to bound disk use (the range cache still serves heavy stages on a re-run). |
@@ -724,7 +731,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `text_color` | string | Caption text colour, #RRGGBB. |
 | `outline_color` | string | Caption outline colour, #RRGGBB. |
 | `accent_color` | string | Accent colour for highlights and thumbnails, #RRGGBB. |
-| `card_color` | string | Surface of the graphics cards (title, lower third, chapter, end card), #RRGGBB; the template keeps its own transparency, and its own surface when its text would read under 4.5:1 on this one. Empty = the template's. |
+| `card_color` | string | Surface of the graphics cards (title, lower third, chapter, end card), #RRGGBB (the template keeps its own transparency) or #RRGGBBAA; the template keeps its own surface when its text would read under 4.5:1 on this one (a run warning). Empty = the template's. |
+| `templates_dir` | string | Folder of the brand's own graphics templates (<kind>/<style>/index.html + params.json), relative to the brand file; a template there shadows the built-in of the same name. Empty = the built-ins only. |
 | `logo` | string | Path to a logo image (thumbnails). |
 | `links` | object | Links listed in descriptions: label -> URL. |
 | `credits` | string | Credits line for the description (music, footage). |
