@@ -4,7 +4,7 @@ Generated from `components/registry.yaml` by `rushes deps docs`. Do not edit by 
 
 | Stage | Components |
 |---|---|
-| [foundation](foundation.md) | FFmpeg, typed-ffmpeg, OpenTimelineIO, ONNX Runtime, OpenCV |
+| [foundation](foundation.md) | FFmpeg, python-zeroconf, typed-ffmpeg, OpenTimelineIO, ONNX Runtime, OpenCV |
 | [ingest](ingest.md) | ffprobe start_time offsets + ffmpeg axcorrelate, audalign |
 | [transcribe](transcribe.md) | whisper.cpp, faster-whisper, Parakeet TDT 0.6B v3 via onnx-asr, WhisperX, CrisperWhisper, CTranslate2 |
 | [cut](cut.md) | auto-editor |

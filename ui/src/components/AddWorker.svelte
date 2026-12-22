@@ -11,6 +11,22 @@
   let value = $state(''); let code = $state(''); let pairing = $state(false);
   let problem = $state(''); let copied = $state(false);
   let dialog: HTMLDivElement; let input: HTMLInputElement;
+  let codeInput = $state<HTMLInputElement>();
+  let searching = $state(false);
+  let results = $state<Awaited<ReturnType<typeof app.client.searchWorkers>> | null>(null);
+  async function search() {
+    if (searching || pairing) return;
+    searching = true;
+    results = null;
+    try { results = await app.client.searchWorkers(); }
+    catch { results = { workers: [], note: 'Search unavailable. Type the address instead.' }; }
+    finally { searching = false; }
+  }
+  function select(url: string) {
+    value = url;
+    code = problem = '';
+    codeInput?.focus();
+  }
   const address = $derived(value.trim());
   const digits = $derived(code.replace(/\D/g, ''));
   const setting = $derived(`RUSHES_REMOTE_URL=${address ? (/^https?:\/\//.test(address) ? address : `http://${address}`) : 'http://computer:8477'}`);
@@ -51,6 +67,17 @@
   <form onsubmit={submit} novalidate>
     <h2 id="aw-title">Add worker</h2>
     <p class="about">A worker is Rushes on another computer of this network with <b>Share this computer</b> on. It gets the footage its models need, over an encrypted connection.</p>
+    {#if app.caps.workers}
+      <div class="field">
+        <button class="btn" type="button" aria-disabled={searching} disabled={pairing} onclick={search}>Find computers</button>
+        <span role="status">{searching ? 'Searching this network…' : results ? results.note || `Found ${results.workers.length}. Choose a computer and check its address.` : ''}</span>
+        {#each results?.workers ?? [] as r (r.address)}
+          <button class="btn found" type="button" disabled={pairing} onclick={() => select(r.address)}>
+            {r.name} · {r.gpu} · {r.memory_gb ? r.memory_gb + ' GB' : 'memory unknown'} · Rushes {r.version} · {r.address}
+          </button>
+        {/each}
+      </div>
+    {/if}
     <label class="field">
       <span class="label">Address</span>
       <input class="input mono" bind:this={input} bind:value type="text" inputmode="url" autocomplete="off" spellcheck="false" maxlength="300" placeholder="gpu-box.local" aria-describedby="aw-result" oninput={() => (problem = '')} />
@@ -58,7 +85,7 @@
     {#if app.caps.workers}
       <label class="field">
         <span class="label">Code shown on that computer</span>
-        <input class="input mono code" bind:value={code} type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456" aria-describedby="aw-result" oninput={() => (problem = '')} />
+        <input class="input mono code" bind:this={codeInput} bind:value={code} type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456" aria-describedby="aw-result" oninput={() => (problem = '')} />
       </label>
       <p id="aw-result" class="result" class:bad={!!problem} role="status" aria-live="polite">
         {#if pairing}Pairing…
@@ -83,7 +110,8 @@
 
 <style>
   .scrim { z-index: 60; }
-  .add { position: fixed; z-index: 61; top: 50%; left: 50%; translate: -50% -50%; width: min(480px, calc(100vw - var(--s-8))); padding: var(--s-7); }
+  .found { white-space: normal; height: auto; min-height: var(--h-md); overflow-wrap: anywhere; }
+  .add { max-height: 95dvh; overflow: auto; position: fixed; z-index: 61; top: 50%; left: 50%; translate: -50% -50%; width: min(480px, calc(100vw - var(--s-8))); padding: var(--s-7); }
   h2 { font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
   .about { margin-top: var(--s-2); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .field { display: grid; gap: var(--s-2); margin-top: var(--s-6); }

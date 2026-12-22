@@ -203,19 +203,19 @@ test.describe('hardware', () => {
     const pair = dialog.getByRole('button', { name: 'Pair', exact: true });
     await expect(pair).toBeDisabled();
     await expect(dialog.getByRole('button', { name: 'Show a code there' })).toHaveCount(0); // a code opens over there only
-    await expect(dialog.getByRole('status')).toContainText('Show a code');
+    await expect(dialog.locator('#aw-result')).toContainText('Show a code');
     // a letter typed here is the address, not a shortcut of the screen under the dialog
     await address.pressSequentially('gn');
     await expect(page).toHaveURL(/#\/hardware$/);
     await address.fill('down.example');
     await code.fill('246 810');
     await pair.click();
-    await expect(dialog.getByRole('status')).toContainText('does not answer at https://down.example:8792');
+    await expect(dialog.locator('#aw-result')).toContainText('does not answer at https://down.example:8792');
 
     await address.fill('second-box.example');
     await code.fill('111 111');
     await pair.click();
-    await expect(dialog.getByRole('status')).toContainText('wrong code (2 tries left)');
+    await expect(dialog.locator('#aw-result')).toContainText('wrong code (2 tries left)');
     await code.fill('246 810');
     await code.press('Enter');
     await expect(dialog).toBeHidden();

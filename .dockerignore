@@ -22,5 +22,8 @@ ui/test-results
 ui/playwright-report
 tests
 examples
+!examples/sample-take/take.mp4
+!examples/sample-take/transcript.json
+!examples/sample-take/MANIFEST.md
 docs
 plugins
