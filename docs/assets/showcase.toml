@@ -34,6 +34,6 @@ spokes = { "site" = 1 }
 
 [example.features]
 what = "The list of features"
-rev = 2
+rev = 1
 watch = ["version"]
-spokes = { "README.md" = 2, "site" = 1 }
+spokes = { "README.md" = 1, "site" = 1 }

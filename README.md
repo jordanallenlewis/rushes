@@ -121,7 +121,7 @@ If Rushes saved you an edit, a star helps others find it.
 | **Sound** | De-plosive, de-ess, compression, noise reduction, loudness to the platform's target | FFmpeg, DeepFilterNet, ffmpeg-normalize |
 | **Captions** | Burned-in captions placed clear of faces and cards, plus SRT and VTT files | pysubs2, libass |
 | **Picture** | Subject matte, background blur, subtle skin evening, push-ins and punch-ins driven by what is said, camera overlay on screen recordings | BiRefNet, MediaPipe, Video Depth Anything |
-| **B-roll and graphics** | Inserts follow spoken cues with [separate entrance and exit styles](docs/stages/broll.md#picture). Cards include lower thirds, links, chapters, stats and end screens | HyperFrames or the built-in renderer |
+| **B-roll and graphics** | Inserts cut in when they are spoken about; lower thirds, link, chapter, stat and end cards | HyperFrames or the built-in renderer |
 | **Shorts and packaging** | Vertical Shorts, thumbnail candidates with a scorecard, title, description, chapters | Rushes packager |
 | **Quality gates** | Loudness, true peak, A/V sync, black frames, leftover pauses, caption reading speed, platform limits, secrets on screen | FFmpeg, RapidOCR, gitleaks |
 | **Steering** | Web studio, `--set` overrides, `edits.json`, sign-off, an MCP server for your own agent; editable `.otio` / `.edl` timeline | Rushes |
