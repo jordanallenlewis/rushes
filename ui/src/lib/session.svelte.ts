@@ -45,6 +45,8 @@ export class Session {
   changes = $state<Change[]>([]);
   /** The feedback file's own free text (not proposed changes), kept as it was. */
   private fbText = '';
+  /** The feedback file as last loaded or saved (#457): nothing yet is the empty file. */
+  private savedKey = JSON.stringify(withChanges(toFeedback(emptyFeedback()), []));
   fbAvailable = $state<boolean | null>(null);
   private undoStack: { fb: FeedbackState; changes: Session['changes'] }[] = [];
   private redoStack: { fb: FeedbackState; changes: Session['changes'] }[] = [];
@@ -214,13 +216,22 @@ export class Session {
     }
   }
 
+  /** #457: what is pending is unsaved only while it differs from the feedback file last loaded or saved, so undoing
+   * the only change (or back to what was saved) clears "Save feedback". */
+  private settle(fb: FeedbackState, changes: Session['changes']): void {
+    this.changes = changes;
+    this.fb = { ...fb, dirty: JSON.stringify(this.fileOf(fb, changes)) !== this.savedKey };  }
+  private fileOf(fb: FeedbackState, changes: Session['changes']): Feedback {
+    const f = toFeedback(fb);
+    return withChanges(this.fbText ? { ...f, text: this.fbText } : f, changes);
+  }
+
   edit(fn: (fb: FeedbackState, changes: Session['changes']) => { fb: FeedbackState; changes: Session['changes'] }): void {
     this.undoStack.push({ fb: this.fb, changes: this.changes });
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
     const next = fn(this.fb, this.changes);
-    this.fb = { ...next.fb, dirty: true };
-    this.changes = next.changes;
+    this.settle(next.fb, next.changes);
     this.canUndo = true;
     this.canRedo = false;
   }
@@ -228,8 +239,7 @@ export class Session {
     const prev = this.undoStack.pop();
     if (!prev) return;
     this.redoStack.push({ fb: this.fb, changes: this.changes });
-    this.fb = { ...prev.fb, dirty: true };
-    this.changes = prev.changes;
+    this.settle(prev.fb, prev.changes);
     this.canUndo = this.undoStack.length > 0;
     this.canRedo = true;
   }
@@ -237,8 +247,7 @@ export class Session {
     const next = this.redoStack.pop();
     if (!next) return;
     this.undoStack.push({ fb: this.fb, changes: this.changes });
-    this.fb = { ...next.fb, dirty: true };
-    this.changes = next.changes;
+    this.settle(next.fb, next.changes);
     this.canUndo = true;
     this.canRedo = this.redoStack.length > 0;
   }
@@ -250,6 +259,7 @@ export class Session {
       this.fb = fromFeedback(f);
       this.changes = changesFrom(f);
       this.fbText = plainText(f);
+      this.savedKey = JSON.stringify(this.feedbackFile());
       this.fbAvailable = true;
     } catch (e) {
       this.fbAvailable = e instanceof ApiError && e.notYet ? false : null;
@@ -257,14 +267,15 @@ export class Session {
   }
 
   feedbackFile(): Feedback {
-    const f = toFeedback(this.fb);
-    return withChanges(this.fbText ? { ...f, text: this.fbText } : f, this.changes);
+    return this.fileOf(this.fb, this.changes);
   }
 
   async saveFeedback(): Promise<boolean> {
     try {
-      await app.client.saveFeedback(this.take, this.profile, this.feedbackFile());
-      this.fb = { ...this.fb, dirty: false };
+      const file = this.feedbackFile();
+      await app.client.saveFeedback(this.take, this.profile, file);
+      this.savedKey = JSON.stringify(file);
+      this.settle(this.fb, this.changes); // an edit made while the save was on its way stays unsaved
       return true;
     } catch (e) {
       if (e instanceof ApiError && e.notYet) this.fbAvailable = false;

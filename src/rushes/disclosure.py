@@ -60,6 +60,10 @@ OUTBOUND = {
     "rushes.agent.codex:Codex": "gated:rushes.agent.tools:call_tool",
     "rushes.agent.codex:build_argv": "gated:rushes.agent.tools:call_tool",
     "rushes.agent.fake:FakeAgent": "no model: plays a script of tool calls on this machine",
+    # `rushes skills install --agent claude|codex|...`: the agent's name only picks its skills folder; nothing starts
+    "rushes.skills_install:destination": "no program started: the agent name picks its skills folder",
+    "rushes.skills_install:install": "no program started: copies bundled skills into the agent's skills folder",
+    "rushes.cli:build_parser": "no program started: the agent names are choices of `rushes skills install --agent`",
     "rushes.engines.remote:Client._req": "gated:rushes.engines.remote:Client._req",
     "rushes.engines.remote:Client._open": "gated:rushes.engines.remote:Client._req",
     "rushes.engines.remote:<module>": "no take data: imports http.client for its exception types",

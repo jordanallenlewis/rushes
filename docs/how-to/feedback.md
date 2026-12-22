@@ -75,7 +75,7 @@ rushes run my-take --profile talking-head                         # re-runs only
 | `notes` | one entry per note: `status` (`applied`, `needs_pick` with `options`, `no_target`, `blocked` with the `lock`, `not_understood`, `already`), its `intent`, `scope` and `changes` or `key`/`value` |
 | `always` | the keys "always" notes wrote into the profile file: `key`, `value`, `file`, `provenance` |
 | `repeats` | `video` (its number for this profile), `rate` (the share of its notes that repeat a note from an earlier video), `repeated`, and `proposals`: a style note seen in two earlier videos, not yet locked, with the note to write as `always` |
-| `for_agent` | the notes not applied (each with `near`: the decisions on screen at that time), `text`, and `unmapped` (decisions with nothing in take time to hold an edit, with the reason) |
+| `for_agent` | the notes not applied (each with `near`: the decisions on screen at that time; a note drawn on the frame also has its `mark` and `still`, a PNG in the run's `work/notes/` of that frame with the shape drawn on it), `text`, and `unmapped` (decisions with nothing in take time to hold an edit, with the reason) |
 | `proposals` | only with `--propose` (below) |
 | `profile_proposal` | only with `--propose`: per-take profile values proposed from whole-video style notes (`{}` when none) |
 | `profile_changes`, `edits_changed`, `edits`, `log`, `next` | the per-take profile values set, whether `edits.json` changed, the two file paths, the `rushes run` command to run next |
@@ -165,6 +165,7 @@ phrasebook (`rushes.notes`) applies the common ones without a model:
 | "cut this", "don't need that" | cuts the sentence on screen at `t` (several in the piece: `needs_pick`) |
 | "put it back", "don't cut this" | keeps the sentence removed at the cut nearest `t` (within 1.5 s) |
 | "hide this caption", "no zoom here", "remove the lower third", "no b-roll here" | hides that caption, move, graphic or b-roll |
+| "hold this two seconds longer", "show it a little shorter" | the b-roll insert or graphic on screen stays that much longer or shorter (no number: 1 s; never under 0.5 s) |
 | "captions too big / too small / higher / lower" | `captions.size` x0.85 / x1.15, `captions.position` -0.03 / +0.03 |
 | "music too loud / can't hear the music", "no music" | `sound.music_under_db` +3 / -3 dB, `sound.music = "none"` |
 | "pauses too long" / "feels rushed" | `cut.max_pause` x0.8 / x1.25 |
@@ -186,6 +187,16 @@ again.
 
 Notes the phrasebook does not understand are listed (`not_understood`), never guessed; `--propose` asks the LLM port
 for them.
+
+### A note drawn on the frame
+
+In Review, **Mark** (next to the note box, or "Mark the frame" in the command palette) pauses the picture: drag to
+draw a circle, a box or an arrow, then type the note. With nothing drawn, the note points at the decision picked in the
+list (the keyboard and touch way). The note keeps a `mark`: the shape in fractions of the picture as shown (top left
+`0, 0`; an arrow from `x0, y0` to its head at `x1, y1`), the take time `src` and the `version` (`master` or `draft`) it
+was drawn on, and the `decisions` on screen there, the one it points at first. A local note goes to that decision
+without asking ("hold this two seconds longer" on one of two inserts on screen), and a note left for the agent carries
+the mark. The marked notes show again on the frame they were drawn on.
 
 ## Rules
 

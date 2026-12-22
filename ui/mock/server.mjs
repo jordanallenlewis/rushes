@@ -962,8 +962,19 @@ function feedbackErrors(b, pack = null) {
     } else if (given.length) errs.push(`decision ${i}: ${given.join(',')} only go with change`);
   }
   for (const [i, n] of (b.notes ?? []).entries()) {
-    for (const k of Object.keys(n)) if (!['t', 'text'].includes(k)) errs.push(`note ${i}: unknown key ${k}`);
+    for (const k of Object.keys(n)) if (!['t', 'text', 'scope', 'mark'].includes(k)) errs.push(`note ${i}: unknown key ${k}`);
     if (typeof n.t !== 'number' || n.t < 0 || typeof n.text !== 'string') errs.push(`note ${i}: needs t and text`);
+    if (n.scope !== undefined && !['video', 'always'].includes(n.scope)) errs.push(`note ${i}: scope video or always`);
+    // like the schema (feedback.json notes.mark, #601): a shape in fractions of the picture, what it points at
+    if (n.mark !== undefined) {
+      const m = n.mark;
+      const frac = (v) => typeof v === 'number' && v >= 0 && v <= 1;
+      if (!m || typeof m !== 'object' || !['circle', 'box', 'arrow'].includes(m.shape) || !['x0', 'y0', 'x1', 'y1'].every((k) => frac(m[k]))) errs.push(`note ${i}: mark needs a shape and x0, y0, x1, y1 in 0..1`);
+      else {
+        for (const k of Object.keys(m)) if (!['shape', 'x0', 'y0', 'x1', 'y1', 'src', 'version', 'decisions'].includes(k)) errs.push(`note ${i}: mark: unknown key ${k}`);
+        if (m.decisions !== undefined && (!Array.isArray(m.decisions) || m.decisions.length > 16 || !m.decisions.every((d) => typeof d === 'string'))) errs.push(`note ${i}: mark decisions: at most 16 ids`);
+      }
+    }
   }
   if (b.text !== undefined && typeof b.text !== 'string') errs.push('text must be a string');
   return errs;
@@ -1119,6 +1130,15 @@ route('GET', '/media/{take}/{profile}/live/{file}', (req, res, p) => {
   const k = stream(p.take, p.profile).liveCount[stage] ?? files.length - 1;
   sendFile(req, res, path.join(dir, files[Math.max(0, k) % files.length]), { 'Cache-Control': 'no-store' });
 });
+// Like serve (#455): which stages Before / after can show. The mock's skin stands for a finished run whose passed
+// master removed work/mezz (below), so it is off with the reason and the run that keeps the pictures.
+route('GET', '/api/takes/{take}/compare', (req, res, p, url) => {
+  if (!takeOk(res, p.take, prof(url))) return;
+  const why = 'the stage pictures (work/mezz) are removed once the master passes QA';
+  const fix = `rushes run ${p.take} --profile ${prof(url)} --force --only skin bokeh --set render.keep_mezzanine=true`;
+  const run = { only: ['skin', 'bokeh'], force: true, set: ['render.keep_mezzanine=true'] };
+  send(res, 200, env('serve compare', { stages: [{ stage: 'skin', ok: false, why, fix, run }, { stage: 'bokeh', ok: true }, { stage: 'render', ok: true }] }));
+});
 route('GET', '/media/{take}/{profile}/beforeafter/{stage}', (req, res, p, url) => {
   if (!takeOk(res, p.take, p.profile)) return;
   if (url.searchParams.get('at') === null) return fail(res, 400, 'serve media', 'usage', 'at is required', 'add ?at=<seconds>');
@@ -1127,7 +1147,7 @@ route('GET', '/media/{take}/{profile}/beforeafter/{stage}', (req, res, p, url) =
   const f = path.join(dir, `${p.stage}-${viewName}.png`);
   if (p.stage === 'skin')
     // The mock's skin pictures stand for a real run whose passed master removed work/mezz: answer as the server does.
-    return fail(res, 404, 'serve media', 'usage', 'no skin picture for piece 3: the stage pictures (work/mezz) are removed once the master passes QA', 'rushes run <take> --profile talking-head --force --only skin --set render.keep_mezzanine=true');
+    return fail(res, 404, 'serve media', 'usage', 'no skin picture for piece 3: the stage pictures (work/mezz) are removed once the master passes QA', 'rushes run <take> --profile talking-head --force --only skin bokeh --set render.keep_mezzanine=true');
   if (!exists(f)) return fail(res, 404, 'serve media', 'usage', `no picture for ${p.stage}`, 'stages with a picture: skin, bokeh, render');
   sendFile(req, res, f);
 });
