@@ -89,7 +89,7 @@ all = ["rushes[asr,align,cut,audio,ocr,matte,face,thumbs,graphics,cards,publish]
 serve = ["starlette>=0.46", "uvicorn>=0.34", "websockets>=14", "segno>=1.6"]  # BSD-3 x3, BSD-3 (QR); scripts/licence_check.py
 
 [project.urls]
-Homepage = "https://jordanallenlewis.github.io/rushes/"
+Homepage = "https://rushes.cloud/"
 Documentation = "https://github.com/jordanallenlewis/rushes/tree/main/docs"
 Discussions = "https://github.com/jordanallenlewis/rushes/discussions"
 Roadmap = "https://github.com/jordanallenlewis/rushes/blob/main/ROADMAP.md"
