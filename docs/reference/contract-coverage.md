@@ -2,7 +2,7 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-22 of 42 components that Rushes calls have an invocation contract (52%). See [invocation contracts](../explanation/invocation-contracts.md).
+23 of 42 components that Rushes calls have an invocation contract (55%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
@@ -12,6 +12,7 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | codex-cli | contract | rushes.agent.codex:build_argv |
 | ctranslate2 | contract | rushes.engines.asr:faster_whisper |
 | deepfilternet3 | contract | rushes.audio.chain:denoise |
+| earshot | contract | rushes.generate.earshot_sfx:EarshotProvider.generate |
 | faster-whisper | contract | rushes.engines.asr:faster_whisper |
 | ffmpeg | contract | rushes.hardware:encoder_args |
 | ffmpeg-normalize | contract | rushes.stages.audio:audio |
@@ -45,7 +46,6 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | vmaf-ffmpeg-quality-metrics | pending | qa |
 | gitleaks | pending | scan |
 | rapidocr | pending | scan |
-| earshot | pending | sfx |
 | pytorch | pending | skin |
 | pytesseract | pending | thumbnails |
 | ace-step-1-5 | none | not called by Rushes: no call |

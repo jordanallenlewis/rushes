@@ -894,7 +894,12 @@ components:
   hardware_profiles:
   - cpu
   notes: Optional local:earshot provider for the sfx capability (docs/generate.md). CPU only, no model download for make.
-  contract: {pending: sfx}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_sfx.py. $ names a caller-supplied value.
+    entry: rushes.generate.earshot_sfx:EarshotProvider.generate
+    checked: "2026-12-22"  # against Rushes' call; upstream's make() signature is checked only where earshot is installed
+    call: "earshot.make.make(prompt, output)"
+    kwargs: {seed: $seed, dur: $seconds, sr: $rate, mono: true}  # one channel, the length and rate the edit asks for
+    options: [theme, bright, hard, ring, size, space, width, energy, motion]  # nothing else is passed through
 - id: ffmpeg-voice-chain
   stage: audio
   name: ffmpeg voice chain (highpass, adeclick, deesser, acompressor, alimiter)
