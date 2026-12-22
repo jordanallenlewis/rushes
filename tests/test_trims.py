@@ -637,13 +637,13 @@ def test_review_pack_lists_trims_and_a_pack_id_vetoes(tmp_path):
 
 
 def test_trim_next_to_an_unaligned_word_is_kept(tmp_path):
-    """Per-word alignment: a filler whose own word or a neighbour did not align is never cut, even when the take as a
-    whole says ``timing: aligned``; with every word aligned it is cut."""
+    """Per-word alignment: a filler next to a word that did not align is never cut, even when the take as a whole says
+    ``timing: aligned``; with every word aligned it is cut. (An unaligned filler itself: ``test_outdoor_cuts``.)"""
     from rushes.artifacts import read_artifact
     from rushes.stages.cut import build_edl
 
     n = len(SPEECH)
-    for bad in (2, 3, 4):  # "way", "uh,", "we"
+    for bad in (2, 4):  # "way", "we"
         ctx = make_ctx(tmp_path / str(bad), aligned=[k != bad for k in range(n)], **{"cut.fillers": "remove"})
         edl = build_edl(ctx)
         item = read_artifact(ctx.w("trims.json"), "trims")["items"][0]

@@ -137,6 +137,20 @@ def speech_relative_floor(env: np.ndarray) -> float:
     return max(floor, float(np.percentile(env, 90)) - SPEECH_BELOW_DB)
 
 
+LOCAL_S = 1.5  # s each side of an instant that say how loud the background is there
+LOCAL_BELOW_DB = 16.0  # the background there is never put closer than this to the speech before it: voiced = 10 dB under
+
+
+def local_floor(env: np.ndarray, t: float, floor: float, hop: float = HOP) -> float:
+    """The background's level around ``t``: the 10th percentile of the ``LOCAL_S`` on each side, never under the take's
+    own ``floor`` and never within ``LOCAL_BELOW_DB`` of the speech before ``t`` (its 90th percentile). One floor for a
+    whole walk reads the noise of its louder street as voice."""
+    a, m, b = (max(0, min(len(env), int(round(x / hop)))) for x in (t - LOCAL_S, t + 0.05, t + LOCAL_S))
+    if m <= a:
+        return floor
+    return max(floor, min(float(np.percentile(env[a:b], 10)), float(np.percentile(env[a:m], 90)) - LOCAL_BELOW_DB))
+
+
 def _i(t: float, n: int, hop: float = HOP) -> int:
     return max(0, min(n - 1, int(round(t / hop))))
 
@@ -205,9 +219,11 @@ def pause_follows(
 ) -> bool:
     """Is the voice after the word ending at ``t`` quiet for ``min_pause`` or more before it sounds again? A recogniser's
     full stop does not make a pause: speech that follows within ``min_pause`` of the voice's end runs on (the cut would
-    stop inside it). Quiet to the end of the recording, or an empty envelope, counts as a pause."""
+    stop inside it). Quiet to the end of the recording, or an empty envelope, counts as a pause. Quiet is judged against
+    the background around ``t`` (``local_floor``): street noise in a pause is not the voice running on."""
     if len(env) == 0:
         return True
+    floor = local_floor(env, t, floor, hop)
     ve = voice_end(env, t, floor, margin=margin, hop=hop)
     nxt = onset_after(env, ve, floor, within=min_pause, margin=margin, hop=hop)
     return nxt is None or nxt - ve >= min_pause - 1e-6
@@ -744,6 +760,9 @@ def edges_gate(
     if hold_ok is not None:  # the held frames the render really joined (master.json), not the planned lead_pad_s
         start["hold_ok"] = bool(hold_ok)
     # voice at the very first frame is uncertain (a whole word looks the same as a cut one): never a failure, a notice
+    # ... and no edit can put quiet before it: the voice at the head of the bus is the recording's own beginning
+    if start.get("bus_ok") is False and e.get("start_open") and src0 <= hop:
+        start["bus_ok"], start["bus_open"] = True, True
     start["unconfirmed_open"] = bool(e.get("start_open")) and not e.get("start_keep")
     start["ok"] = all(v for k, v in start.items() if k.endswith("_ok"))
     t1 = float(e.get("last_word_t1", src1))

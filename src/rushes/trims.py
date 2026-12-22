@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import re
+from functools import partial
 
 import numpy as np
 
@@ -396,6 +397,14 @@ def _cand(words: list[dict], reason: str, w0: int, w1: int) -> dict:
 # Why an active trim stayed in the edit although the profile removes its kind: no room, too short, no aligned times.
 NO_ROOM = ("tight", "unaligned", "min_trim", "min_piece")
 
+# The same, for a reader (the QA notice).
+WHY_KEPT = {
+    "tight": "there is no room for a clean cut: it runs into the words around it, and a cut would clip one that stays",
+    "unaligned": "its exact place in the sound is not known, so a cut could land inside a word that stays",
+    "min_trim": "the cut would be shorter than cut.min_trim",
+    "min_piece": "the cut would leave a piece shorter than cut.min_piece",
+}
+
 
 def caption_only(
     found: list[dict],
@@ -705,6 +714,60 @@ def dip(env: np.ndarray, hop: float, last: dict, n_start: float) -> float | None
     return round((i0 + int(np.flatnonzero(seg <= m + 1.0)[0])) * hop, 4)
 
 
+RELEASE_DB = 10.0  # dB: a kept word's sound has ended where its level fell this far under its peak (and the filler's)
+STOPS = frozenset("tdpbkgc")  # words ending on these letters may end in a closure: silence, then a burst
+
+
+def dip_between(
+    env: np.ndarray, hop: float, a: float, b: float, floor: float, left0: float, right1: float
+) -> tuple[float, float] | None:
+    """Where the sound before ``a`` has ended and the one after ``b`` has not begun -> (time, the background's level
+    there), where no frame is quiet for the take (``valley``) because the background itself is louder (a lorry passes, a
+    busy corner) or the pause is a short one: the deepest frame, when it lies ``RELEASE_DB`` under the peak of the sound on
+    each side (from ``left0``, up to ``right1``): voice is judged against what is behind it there, not against the
+    quietest street of the take. None when the level never falls that far: one sound runs into the other."""
+    i0, i1 = max(0, math.ceil(a / hop)), min(len(env) - 1, math.floor(b / hop))
+    p0, p1 = max(0, math.floor(left0 / hop)), min(len(env), math.ceil(right1 / hop))
+    if i1 < i0 or i0 <= p0 or p1 <= i1 + 1:
+        return None
+    k = i0 + int(np.argmin(env[i0 : i1 + 1]))
+    if k + 1 >= p1 or env[k] > min(float(env[p0 : k + 1].max()), float(env[k + 1 : p1].max())) - RELEASE_DB:
+        return None
+    return round(k * hop, 4), max(floor, float(env[k]))
+
+
+def ends_in_closure(env: np.ndarray, hop: float, w: dict, thr: float) -> bool:
+    """Whether a word that ends on a stop ("at", "back") is already silent (at or under ``thr``) for ``DIP_FRAMES`` just
+    before its last letter: the closure is its ending, and the burst after it is where the next sound starts."""
+    if (norm(w["w"]) or " ")[-1] not in STOPS:
+        return False
+    i1 = min(len(env), math.floor(w["t1"] / hop + 1e-6))
+    i0 = max(0, math.ceil(w["t0"] / hop), i1 - 2 * edges.DIP_FRAMES)
+    quiet = env[i0:i1] <= thr
+    n = edges.DIP_FRAMES
+    return any(bool(quiet[k : k + n].all()) for k in range(len(quiet) - n + 1))
+
+
+ISLAND_MAX = 1.0  # s: a longer stretch of sound is more than a filler
+
+
+def filler_island(env: np.ndarray, hop: float, p_end: float, n_start: float) -> tuple[float, float] | None:
+    """The one stretch of sound between two kept words, with quiet (``DIP_FRAMES`` or more) on both sides of it. A
+    filler the aligner could not place is still known to lie between its neighbours; when they are placed and it stands
+    alone in the quiet, its sound says where it is. None: no quiet on a side, or more sound than a filler makes."""
+    thr = edges.speech_relative_floor(env) + edges.VOICED_DB
+    i0, i1 = max(0, math.ceil(p_end / hop)), min(len(env), math.floor(n_start / hop))
+    n = edges.DIP_FRAMES
+    quiet = [k for k in range(i0, i1 - n + 1) if bool(np.all(env[k : k + n] <= thr))]
+    if not quiet:
+        return None
+    hot = np.flatnonzero(env[quiet[0] : quiet[-1] + n] > thr)
+    if not len(hot):
+        return None
+    a, b = quiet[0] + int(hot[0]), quiet[0] + int(hot[-1]) + 1
+    return (round(a * hop, 4), round(b * hop, 4)) if n <= b - a <= ISLAND_MAX / hop else None
+
+
 def _release_end(env: np.ndarray, hop: float, t: float, until: float, thr: float) -> float | None:
     """The end of kept word ``t``'s release: one frame past its last sounding frame (over ``thr``) within ``RELEASE_S``
     after ``t`` and before ``until`` (the removed sound's onset). A final stop's burst after its closure ("climate"),
@@ -739,14 +802,23 @@ def refine(
     ``min_gap / 2`` of quiet stays on each side of the join and the pause left stays under ``max_pause``. No removed
     word may stay half or more (beyond ``removed_slack``) outside its removal; with ``fps`` the cut points are put on
     frames first. No room (or a word would): ``why: tight``; a removal shorter than ``min_trim``: ``why: min_trim``. The words a removal takes out are listed in
-    the EDL (``trimmed_words``), so captions never show them whatever their aligned times say."""
+    the EDL (``trimmed_words``), so captions never show them whatever their aligned times say.
+
+    ``protect_release``: the kept word before the removal keeps ``TAIL`` after its last letter, unless its sound is over
+    sooner: it has sunk into the background there (``dip_between``) with no burst after it (``_release_end``), or it
+    ended in a stop's closure (``ends_in_closure``). A word that runs straight into the filler stays (``tight``)."""
     floor = edges.speech_relative_floor(env)
     thr = floor + edges.VOICED_DB
     loud = _loud_level(env)
     end = len(env) * hop
 
-    def span(w0: int, w1: int) -> tuple[str | None, float, float]:
+    ends: dict[int, float] = {}  # first removed word -> where the kept word before it may be cut (``need`` below)
+
+    def span(w0: int, w1: int, sound: tuple[float, float] | None = None, dips: bool = False) -> tuple[str | None, float, float]:
+        """``dips``: the kept word before may also end where its level falls ``RELEASE_DB``, not only in the take's quiet."""
         first, last = words[w0], words[w1]
+        if sound:  # a filler the aligner could not place: where its sound is (``filler_island``)
+            first = last = dict(first, t0=sound[0], t1=sound[1])
         prev = words[w0 - 1] if w0 > 0 else None
         nxt = words[w1 + 1] if w1 + 1 < len(words) else None
         # a kept filler next to the removal: its whole gap is kept (where in it its sound is, nothing says)
@@ -759,18 +831,37 @@ def refine(
         # word's decay that stays a little over the voiced level never joins the removed filler's run (which made the
         # cut land inside the kept word, or gave up as "tight").
         r_on = r_off = k_on = None
+        hot_l = hot_r = loud  # over this a frame is sound: raised where the background is over the take's own level
+        need = p_end + (TAIL if protect_release else -0.03)  # the kept word before keeps its sound up to here
+        thr_l, q = thr, None
         if prev and (v := valley(env, hop, p_end, first["t0"], thr)) is not None:
-            r_on = edges.onset_back(env, first["t0"], floor, lo=v, hop=hop)
+            q = v, floor
+        elif prev and dips:
+            q = dip_between(env, hop, p_end, first["t0"], floor, prev["t0"], first["t0"] + 0.1)
+        if q is not None:
+            r_on = edges.onset_back(env, first["t0"], q[1], lo=q[0], hop=hop)
+            thr_l = q[1] + edges.VOICED_DB
+            hot_l = max(hot_l, thr_l)
+            need = min(need, _release_end(env, hop, p_end, r_on, thr_l) or p_end)
+        elif prev and ends_in_closure(env, hop, prev, thr):
+            need = min(need, p_end - 0.03)
+        q = None
         if nxt and (v := valley(env, hop, last["t1"], n_start, thr)) is not None:
-            k_on = edges.onset_back(env, n_start, floor, lo=v, hop=hop)
-            r_off = min(edges.voice_end(env, last["t1"], floor, hi=k_on, hop=hop), v)
+            q = v, floor
+        elif nxt and edges.local_floor(env, n_start, floor, hop) >= thr:  # the background here is over the take's level
+            q = dip_between(env, hop, last["t1"], n_start, floor, last["t0"], n_start + 0.1)
+        if q is not None:
+            k_on = edges.onset_back(env, n_start, q[1], lo=q[0], hop=hop)
+            r_off = min(edges.voice_end(env, last["t1"], q[1], hi=k_on, hop=hop), q[0])
+            hot_r = max(hot_r, q[1] + edges.VOICED_DB)
         elif nxt:  # run on with no quiet: the removed word still ends where the level dips before the kept word
             r_off = dip(env, hop, last, n_start)
+        ends[w0] = need
         why, c0, c1 = None, 0.0, 0.0
         if hi - lo < min_trim:  # give up the handles on kept speech before giving up a continuous restart
             lo, hi = p_end, n_start
         else:  # keep the kept words' release and onset whole when the removed sound leaves room for them
-            rel = _release_end(env, hop, p_end, r_on, thr) if prev and r_on is not None else None
+            rel = _release_end(env, hop, p_end, r_on, thr_l) if prev and r_on is not None else None
             if rel is not None and rel < r_on - 1e-9:
                 lo = max(lo, rel)
             if k_on is not None and r_off < k_on - 1e-9:
@@ -779,9 +870,9 @@ def refine(
             why = "tight"
         else:
             i0, i1 = max(0, math.ceil(lo / hop)), min(len(env) - 1, math.floor(hi / hop))
-            hot = np.flatnonzero(env[i0 : i1 + 1] > loud) if i1 >= i0 else np.array([], dtype=int)
-            a_end = (i0 + hot[0]) * hop if len(hot) else (lo + hi) / 2
-            b_start = (i0 + hot[-1] + 1) * hop if len(hot) else (lo + hi) / 2
+            on, off = (np.flatnonzero(env[i0 : max(i0, i1 + 1)] > x) for x in (hot_l, hot_r))
+            a_end = (i0 + on[0]) * hop if len(on) else (lo + hi) / 2
+            b_start = (i0 + off[-1] + 1) * hop if len(off) else (lo + hi) / 2
             if r_on is not None and lo < r_on < a_end:
                 a_end = r_on  # the removed sound starts here, before its first loud frame
             if r_off is not None and b_start < r_off < hi:
@@ -813,8 +904,7 @@ def refine(
             # whatever the envelope says (one with no quiet in it, or quieter inside the words than around them), no
             # removed word may stay half or more outside the removal (``outside_too_much``, the validator's rule)
             # A required release wins over a trim even when the frame snap backs into continuous speech.
-            release = TAIL if protect_release else -0.03
-            if (prev and c0 < p_end + release - 1e-6) or (nxt and c1 > n_start + 0.03):
+            if (prev and c0 < need - 1e-6) or (nxt and c1 > n_start + 0.03):
                 why = "tight"
             elif any(outside_too_much(w, c0, c1, extra) for w in words[w0 : w1 + 1]):
                 why = "tight"
@@ -824,15 +914,22 @@ def refine(
 
     for g in _groups(found):
         w0, w1 = g[0]["w0"], g[-1]["w1"]
-        why, c0, c1 = span(w0, w1)
-        if why == "tight" and len(g) == 1 and g[0]["reason"] == "repeat":
-            why, c0, c1 = _repeat_elsewhere(g[0], words, span, (why, c0, c1))
+        sound = g[0].get("sound") if len(g) == 1 else None
+        for dips in (False, True):  # a cut in the take's own quiet first, then one where a word clearly falls away
+            why, c0, c1 = span(w0, w1, sound, dips)
+            if why == "tight" and len(g) == 1 and g[0]["reason"] == "repeat":
+                why, c0, c1 = _repeat_elsewhere(g[0], words, partial(span, dips=dips), (why, c0, c1))
+            if why != "tight":
+                break
         for t in g:
             if why:
                 t["action"], t["why"] = "keep", why
                 t.pop("cut0", None), t.pop("cut1", None)
             else:
                 t["cut0"], t["cut1"] = c0, c1
+                before = t["w0"] if "moved" in t else w0
+                t["release"] = ends[before]  # ``cut.protect_joins`` keeps it to here
+                t["close"] = before > 0 and c0 < sound_span(words[before - 1])[1] + TAIL - 1e-6
 
 
 REPEAT_CONNECTORS = frozenset({"and", "so", "uh", "um", "er", "ah"})
@@ -961,12 +1058,12 @@ def apply(
     from .stages.cut import build_pieces  # noqa: PLC0415
 
     base = build_pieces(words, kept, sents, E)
-    # Include a stranded sentence opener in the restart before testing min_piece.
-    # Fillers already have their own candidate and share the span via _groups.
+    # Include a stranded sentence opener in the restart (or the filler, where the opener alone is under min_piece and
+    # would keep it in) before testing min_piece. Fillers already have their own candidate and share the span via _groups.
     for group in _groups(found):
         restart = group[0]
         i = restart["w0"] - 1
-        if restart["reason"] != "false_start" or i < 1 or lang.split("-")[0] != "en":
+        if restart["reason"] not in ("false_start", "filler") or i < 1 or lang.split("-")[0] != "en":
             continue
         # A contrast or alternative ("but", "or") may carry the meaning of the reply.
         if words[i]["w"].lower() not in {"and", "and,", "so,"} or any(t["w0"] <= i <= t["w1"] for t in found):
@@ -976,13 +1073,19 @@ def apply(
         piece = next((p for p in base if p["src0"] <= words[i]["t0"] < restart["cut0"] <= p["src1"]), None)
         if not piece or words[i - 1]["t1"] > piece["src0"] or restart["cut0"] - piece["src0"] >= 1:
             continue
-        opener = _cand(words, "false_start", i, i)
+        if restart["reason"] == "filler" and restart["cut0"] - piece["src0"] >= E["min_piece"] - 1e-9:
+            continue
+        opener = _cand(words, restart["reason"], i, i)
         missing = annotate([opener], restart["rush"], keep=unmatched)
         if unmatched:
             unmatched[:] = missing
         found.insert(found.index(restart), opener)
         if opener["action"] == "cut":
-            opener["explanation"] = "isolated connector under one second before a removed restart"
+            opener["explanation"] = (
+                "isolated connector under one second before a removed restart"
+                if restart["reason"] == "false_start"
+                else "connector too short to stand alone before a removed filler"
+            )
             opener["cut0"], opener["cut1"] = piece["src0"], restart["cut1"]
     while True:
         # The connector can bridge two removals. All decisions then share the outer bounds (again after a narrowing
@@ -1004,7 +1107,7 @@ def apply(
             ]  # a narrowed repeat that no word fits is removed anyway (``_narrow_repeat``)
             has_speech = any(p["src0"] <= w["t0"] and w["t1"] <= p["src1"] for w in words)
             if touching and has_speech:
-                bad = max(touching)
+                bad = max(touching, key=lambda k: (bool(groups[k][0].get("close")), k))  # a cut with room to spare stays
                 break
         if bad is None:
             break
