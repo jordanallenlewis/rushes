@@ -980,6 +980,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     if st.name == "render" and not _signoff_gate(ctx):
         return False
     mark(ctx, st.name, "running")
+    ctx._shared.setdefault("ran", set()).add(st.name)
     overlays.clear(ctx, st.name)  # the stage registers its overlays afresh: one it no longer places vanishes
     before = _snapshot(ctx)
     t = time.time()
@@ -1131,9 +1132,13 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             promote_held(ctx)
             ctx._shared.pop("ai_jobs", None)
             ctx._shared.pop("qa_heal", None)
+            ran = ctx._shared["ran"] = set()
             ok = _run(ctx, start, stop, force, only)
             heal = ctx._shared.pop("qa_heal", None)
             if ok or not heal or ctx.p("review.signoff", False):
+                return ok
+            if not (heal := _useful_heal(ctx, heal, ran)):
+                log("qa: no automatic repair would change this result; not rendering again")
                 return ok
             if heal.get("edges") or heal.get("overlays"):
                 jsave(ctx.w("qa-heal.json"), heal)
@@ -1147,6 +1152,18 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             return _run(ctx, restart, retry_stop, False, None, force_audio=bool(heal.get("audio")))
     finally:
         _release_when_done(lock, [ctx])
+
+
+def _useful_heal(ctx: Ctx, heal: dict, ran: set[str]) -> dict:
+    """The part of QA's repair a second run could change. The audio stage gives the same sound for the same input, so
+    one that already ran in this run (``ran``: its output was not reused) is not run again; bounds the finished edit was
+    already made with (``work/qa-heal.json``) move nothing either."""
+    out = {k: v for k, v in heal.items() if v and not (k == "audio" and "audio" in ran)}
+    had = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
+    bounds = {k: out[k] for k in ("edges", "overlays") if k in out}
+    if bounds and all(had.get(k) == v for k, v in bounds.items()):
+        out = {k: v for k, v in out.items() if k not in bounds}
+    return out
 
 
 @contextmanager

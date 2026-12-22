@@ -244,6 +244,10 @@ def failed_checks(
         facts = {}
         if gate == "first_choice":
             facts = {"tool_jobs": _get(info, "first_choice.jobs"), "tool_fix": _get(info, "first_choice.fix")}
+        elif gate in ("edit_no_repeats", "edit_no_doubles"):
+            facts = {"repeat_fix": _get(info, "disfluency.fix")}
+            off = _get(info, "disfluency.settings_off")  # never offer a setting that is on already
+            key = key if off is None else next((k for k in off if k == key), next(iter(off), None))
         checks.append(
             {
                 "id": gate,

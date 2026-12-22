@@ -486,6 +486,29 @@ def _one_phrase(ow: list[list], i: int, original: str) -> bool:
     return right in {"him", "her", "them", "me", "us", "it"}
 
 
+_JOINERS = frozenset("and but or nor".split())
+
+
+def _mid_phrase(ow: list[list], i: int) -> bool:
+    """Whether word ``i`` cannot end its phrase before the next shown word, so the comma it carries belonged to the
+    filler that is not shown: "We met at, [uh,] Rosie's", "And, [uh,] it was", "and it, [uh,] looked shut"."""
+    left, right, after = bare(ow[i][2]), bare(ow[i + 1][2]), str(ow[i + 1][2])
+    if right in _ASIDES and any(str(w[2]).endswith(",") for w in ow[i + 1 : i + 4]):
+        return False  # "And, of course, it was"
+    if left in _JOINERS or left in _NEVER_LAST:
+        return True
+    start = i
+    while start > 0 and not re.search(r"[,;:.?!…]$", ow[start - 1][2]):
+        start -= 1
+    if left in _SUBJECTS:  # a subject opening its clause, before its verb ("I like it, used cars too" stays)
+        first = i == start or bare(ow[i - 1][2]) in _JOINERS | {"so", "because", "that"}
+        return first and right not in _CLAUSE_STARTS - _AUXILIARIES
+    if left not in _SELDOM_LAST or right in _CLAUSE_STARTS or (after[:1].isupper() and is_function(right)):
+        return False
+    opens = {bare(w[2]) for w in ow[start : min(start + 2, i)]}
+    return not opens & (_SUBORDINATORS | _PREPOSITIONS)
+
+
 def remove_filler_commas(ow: list[list], src: list[int], words: list[dict], skipped: set[int], items: list[dict]) -> None:
     """Drop a comma only across a gap made entirely of skipped English fillers and inside a likely single phrase.
     Keep uncertain boundaries, including clauses, parallel lists, introductions and possible direct addresses.
@@ -494,7 +517,9 @@ def remove_filler_commas(ow: list[list], src: list[int], words: list[dict], skip
     by_i = {int(w.get("i", j)): w["w"] for j, w in enumerate(words)}
     fillers = {k for k in skipped if k in by_i and (reasons[k] == "filler" if k in reasons else trims_mod.is_filler(by_i[k]))}
     for i, (a, b) in enumerate(zip(src, src[1:])):
-        if b > a + 1 and ow[i][2].endswith(",") and all(k in fillers for k in range(a + 1, b)) and _one_phrase(ow, i, by_i[a]):
+        if b > a + 1 and ow[i][2].endswith(",") and all(k in fillers for k in range(a + 1, b)):
+            if not (_mid_phrase(ow, i) or _one_phrase(ow, i, by_i[a])):
+                continue
             ow[i][2] = ow[i][2][:-1]
 
 

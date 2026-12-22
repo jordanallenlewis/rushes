@@ -788,6 +788,7 @@ const envRow = () => hardware.worker && { id: 'env', address: hardware.worker.ad
 const workerRows = () => [envRow(), ...paired].filter(Boolean);
 const workerById = (id) => (id === 'env' ? envRow() : paired.find((w) => w.id === id));
 liveRoute('GET', '/api/workers', 'workers', 'serve workers', () => ({ workers: workerRows(), sharing }));
+liveRoute('POST', '/api/workers/search', 'workers', 'serve workers search', () => ({ workers: [], note: 'No computers found.' }));
 liveRoute('POST', '/api/workers', 'workers', 'serve workers pair', (b) => {
   const host = hostOf(b.address);
   if (!host) return { refused: "type the other computer's address: the one it shows, or its name such as gpu-box.local" };

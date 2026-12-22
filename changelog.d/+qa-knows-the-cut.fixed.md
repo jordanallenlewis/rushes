@@ -1,0 +1,1 @@
+The final check reports a repeat the cut could not remove cleanly, and a recording that starts on a word, as notes with the reason. It no longer fails the video for them, suggests settings that are already on, or renders again when that cannot change the result.
