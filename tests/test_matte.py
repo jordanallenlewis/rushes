@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -2170,3 +2171,22 @@ def test_long_piece_keeps_only_a_window_of_dropout_grids(ctx_factory, tmp_path, 
     assert run_stage(ctx, load_stages()["matte"])
     assert len(peaks) >= 150
     assert max(peaks) <= 3 * dropout.HISTORY + 2
+
+
+@pytest.mark.parametrize(
+    ("says", "kind"),
+    [
+        ("[vost#0:0/rawvideo] Error encoding a frame: Cannot allocate memory", "oom"),
+        ("Task finished with error code: -12 (Cannot allocate memory)", "oom"),
+        ("0010.mkv: Invalid data found when processing input", "failed"),
+    ],
+)
+def test_ffmpeg_out_of_memory_is_said_as_such(tmp_path, says, kind):
+    """A worker whose memory ran out hands the piece on (`oom`); it used to end the stage as a broken engine."""
+    from rushes.engines.matte import _frames_from
+
+    fake = tmp_path / "decode.py"
+    fake.write_text(f"import sys; sys.stdout.buffer.write(b'x' * 4); sys.stderr.write({says!r}); sys.exit(1)")
+    with pytest.raises(EngineError) as e:
+        list(_frames_from([sys.executable, str(fake)], 4, "ffmpeg could not read piece.mkv"))
+    assert e.value.kind == kind and says[-20:] in e.value.message

@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bindable, commands, KEYS_STORE, overlap, type Command } from '../../src/lib/commands.svelte';
+import { writePref } from '../../src/lib/prefs';
 import { SCREEN_SHORTCUTS } from '../../src/lib/shortcutCatalog';
 
 const cmd = (id: string, more: Partial<Command> = {}): Command => ({ id, title: id, group: 'Test', run: () => undefined, ...more });
@@ -31,7 +32,7 @@ describe('changing a shortcut', () => {
     expect(JSON.parse(localStorage.getItem(KEYS_STORE)!)).toEqual({ 'review.keep': 'Y' });
     commands.rebind('review.keep', null);
     expect(press('a')).toBe(true);
-    expect(localStorage.getItem(KEYS_STORE)).toBeNull();
+    expect(localStorage.getItem(KEYS_STORE)).toBe('{}'); // saved as empty: a binding from an older port cannot come back
   });
 
   it('a command can be left without keys', () => {
@@ -89,16 +90,16 @@ describe('changing a shortcut', () => {
   });
 
   it('ignores saved keys that are not a list of strings', async () => {
-    localStorage.setItem(KEYS_STORE, '{"a":"Y","b":3}');
+    writePref(KEYS_STORE, '{"a":"Y","b":3}');
     vi.resetModules();
     const fresh = (await import('../../src/lib/commands.svelte')).commands;
     const off = fresh.register([cmd('a', { keys: 'A' }), cmd('b', { keys: 'B' })], 'app');
     expect(fresh.shortcuts.map((r) => r.keys)).toEqual(['Y', 'B']);
     off();
-    localStorage.setItem(KEYS_STORE, 'not json');
+    writePref(KEYS_STORE, 'not json');
     vi.resetModules();
     expect((await import('../../src/lib/commands.svelte')).commands.rebound).toBe(0);
-    localStorage.removeItem(KEYS_STORE);
+    writePref(KEYS_STORE, '{}');
   });
 });
 

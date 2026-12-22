@@ -24,7 +24,8 @@ export type Chrome = 'browser' | 'native';
  * The desktop app (desktop/, docs/desktop.md) loads this page from the engine on 127.0.0.1 in a Tauri window. It gives
  * the page no access to the app (capabilities/boot.json has no `remote` entry), so it is recognised by Tauri's own
  * global alone and sets none of the hooks below. What it does instead, by itself:
- *   - a native title bar, light or dark with the system: no overlay, so the page has no drag region (`dragRegion`);
+ *   - a native title bar, light or dark with the studio's theme (the app reads the `rushes.theme` cookie of lib/prefs.ts,
+ *     and its start page follows it too): no overlay, so the page has no drag region (`dragRegion`);
  *   - fixed native menus that open `#/new`, `#/` and `#/settings` (with Mod+N and Mod+,, the page's own keys for them);
  *   - a download is saved to the Downloads folder, so the export links and "Download" work as in a browser;
  *   - files dropped on the window open as a project, or join the one on `#/new/<name>`.

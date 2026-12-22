@@ -34,6 +34,14 @@ def test_the_published_table_is_current():
     "entry",
     [
         {"id": "x"},
+        {"id": "x", "invocation": {}},
+        {"id": "x", "invocation": {"entry": " "}},
+        {"id": "x", "invocation": None, "contract": {"pending": "face"}},
+        {"id": "x", "invocation": {"entry": "m:f"}, "contract": {}},
+        {"id": "x", "contract": {"pending": None}},
+        {"id": "x", "contract": {"pending": " "}},
+        {"id": "x", "contract": {"none": ["why"]}},
+        {"id": "x", "contract": {"covered_by": ""}},
         {"id": "x", "contract": {"pending": "a", "none": "b"}},
         {"id": "x", "invocation": {"entry": "m:f"}, "contract": {"pending": "a"}},
         {"id": "x", "contract": {"typo": "a"}},
@@ -54,3 +62,15 @@ def test_the_share_counts_only_components_rushes_calls():
     cov = contracts.coverage(reg)
     assert (cov["wired"], cov["contracted"]) == (3, 2) and cov["share"] == pytest.approx(2 / 3)
     assert "2 of 3 components" in contracts.coverage_markdown(reg)
+
+
+@pytest.mark.parametrize("target", ["missing", "pending", "alias"])
+def test_coverage_rejects_indirect_or_missing_contracts(target):
+    registry = [
+        {"id": "owner", "invocation": {"entry": "m:f"}},
+        {"id": "alias", "contract": {"covered_by": "owner"}},
+        {"id": "pending", "contract": {"pending": "audio"}},
+        {"id": "x", "contract": {"covered_by": target}},
+    ]
+    with pytest.raises(ValueError, match=f"x.*{target}"):
+        contracts.coverage_markdown(registry)

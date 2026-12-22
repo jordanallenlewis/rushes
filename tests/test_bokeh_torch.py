@@ -154,6 +154,51 @@ def test_stage_on_the_torch_path_passes_every_gate(ctx_factory, tmp_path, monkey
     assert [e["lane"] for e in done if e["stage"] == "bokeh"] == ["cpu + gpu:torch:cpu"]  # the run's lane names the device
 
 
+@pytest.mark.skipif(not __import__("shutil").which("ffmpeg"), reason="needs ffmpeg")
+def test_a_filled_piece_composites_on_the_torch_device_like_numpy(ctx_factory, tmp_path, monkeypatch):
+    """#318: a piece without one shared clean plate (its light steps, issue 689; a moving camera) fills each frame's
+    background from itself. Those frames composite on the GPU too, not on this machine's CPU: the same gates and
+    measurements as the numpy path, codes within one of its, the subject bit-exact."""
+    import shutil
+
+    import rushes.picture.bokeh_torch as bt
+    from rushes.artifacts import read_artifact
+    from rushes.media import count_frames
+    from rushes.pipeline import load_stages, run_stage
+    from rushes.stages.bokeh import bokeh_gates
+
+    from .test_bokeh import _clip, _ctx, _ff, _yuv
+
+    main = _clip(tmp_path / "take.mkv", 40)
+    stepped = tmp_path / "stepped.mkv"
+    _ff("-i", main, "-vf", "lutyuv=y=val+50:enable='gte(n,24)'", "-c:v", "ffv1", stepped)
+
+    def run(device):  # noqa: ANN001, ANN202
+        monkeypatch.setattr(bt, "torch_device", lambda accel="auto": device)
+        ctx, _ = _ctx(ctx_factory, main, 1.3, [(0.1, 1.2)], skin=lambda k: stepped, **{"bokeh.grain": False})
+        assert run_stage(ctx, load_stages()["bokeh"])
+        doc = read_artifact(ctx.w("bokeh.json"), "bokeh")
+        f = ctx.w("mezz") / "0000.mkv"
+        out = _yuv(f, count_frames(f))
+        shutil.rmtree(ctx.outdir)
+        return doc, out
+
+    ref, ref_out = run(None)
+    got, got_out = run(torch.device("cpu"))
+    r, g = ref["pieces"]["0000"], got["pieces"]["0000"]
+    assert r["plate"] == g["plate"] == "fill"
+    assert r["frames_on"] == "cpu" and g["frames_on"] == "torch:cpu"
+    assert g["subject_changed"] == 0 and g["band_clipped"] == r["band_clipped"] == 0
+    assert bokeh_gates(got)[0] == bokeh_gates(ref)[0] and all(bokeh_gates(got)[0].values())
+    for key in ("halo", "halo_source", "halo_p90", "plate_flicker", "source_flicker"):
+        assert g[key] == pytest.approx(r[key], rel=0.02, abs=1e-4), key
+    assert len(got_out) == len(ref_out)
+    for fa, fb in zip(got_out, ref_out):
+        for pa, pb in zip(fa, fb):
+            d = np.abs(pa.astype(np.int32) - pb.astype(np.int32))
+            assert d.max() <= 1 and (d > 0).mean() < 1e-3
+
+
 def test_auto_leaves_an_integrated_gpu_to_the_cpu_path(monkeypatch):
     """``auto`` skips a CUDA/ROCm GPU that shares host RAM (slower than the numpy path on the bench); asking for it by
     name still uses it, and a dedicated GPU is taken as before."""

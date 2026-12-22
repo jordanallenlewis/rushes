@@ -82,6 +82,7 @@ UNAUTHENTICATED_S = 15.0
 MAX_CONNECTIONS = 64
 MAX_CONNECTIONS_PER_ADDRESS = 16
 RESERVED_CONNECTIONS = 16  # of the total, kept for addresses that have shown a pair's token since sharing started
+PROBE_S = 60.0  # how long the answer about engines and devices holds
 AUTHENTICATED_S = 120.0  # a paired computer may be silent this long inside a request (one that went to sleep is let go)
 
 
@@ -788,6 +789,7 @@ class Worker:
         self.last_request = time.monotonic()
         self.running = 0
         self.stats = {"runs": 0, "chunks": 0}
+        self._probe_lock = threading.Lock()
         self._probed: tuple[float, dict] | None = None
         threading.Thread(target=self._watch_leases, daemon=True, name="rushes-worker-leases").start()
         threading.Thread(target=self._reap_warm_children, daemon=True, name="rushes-worker-child-reaper").start()
@@ -816,9 +818,12 @@ class Worker:
             _log(f"loading engines: {type(e).__name__}: {e}")
             return {}
 
-    def health(self) -> dict:
-        now = time.monotonic()
-        if self._probed is None or now - self._probed[0] > 60:
+    def _probe_engines(self) -> None:
+        """What each engine can run on here: seconds of work (it starts ffmpeg and loads the model runtimes)."""
+        with self._probe_lock:
+            now = time.monotonic()
+            if self._probed is not None and now - self._probed[0] <= PROBE_S:
+                return
             info = {}
             for eid, eng in self.engines().items():
                 info[eid] = {"version": eng.manifest.version, "backends": [b for b in eng.manifest.backends if eng.probe(b)]}
@@ -836,6 +841,14 @@ class Worker:
                 if materials:
                     info[eid]["cache_material"] = materials
             self._probed = (now, {"engines": info, "device_memory_gb": mem})
+
+    def health(self) -> dict:
+        if self._probed is None or time.monotonic() - self._probed[0] > PROBE_S:
+            if self.pairing is None or self._probed is None:
+                self._probe_engines()
+            elif not self._probe_lock.locked():  # a paired studio waits a few seconds at most: refresh behind this answer
+                threading.Thread(target=self._probe_engines, daemon=True, name="rushes-probe").start()
+        probed = self._probed[1]
         # Model fetches happen outside the worker process. Refresh their cheap verified-stamp status on every health
         # request, even while the slower runtime/backend probes above stay cached for 60 seconds.
         from .engines.ports import manifest_models  # noqa: PLC0415
@@ -852,15 +865,15 @@ class Worker:
                     present.append(model)
                 except Exception:  # noqa: BLE001 - health reports absence; it never fails over the model store
                     pass
-            self._probed[1]["engines"][eid]["models"] = present
+            probed["engines"][eid]["models"] = present
         return {
             "rushes_worker": PROTOCOL,
             "rushes_worker_minor": PROTOCOL_MINOR,
             "version": __version__,
             "busy": self.busy_check() or False,
             "machine": self.machine(),
-            "engines": self._probed[1]["engines"],
-            "device_memory_gb": self._probed[1]["device_memory_gb"],
+            "engines": probed["engines"],
+            "device_memory_gb": probed["device_memory_gb"],
         }
 
     def _device_memory(self, backends: list[str]) -> dict[str, float | None]:
@@ -2046,6 +2059,7 @@ class Sharing:
         url = f"https://{shown_host}:{srv.server_address[1]}"
         thread = threading.Thread(target=worker.serve, args=(srv,), daemon=True, name="rushes-share")
         thread.start()
+        threading.Thread(target=worker._probe_engines, daemon=True, name="rushes-probe").start()  # ready when asked
         sharing = cls(worker, srv, thread, url, pairing, hold)
         threading.Thread(target=sharing._watch, daemon=True, name="rushes-share-pairs").start()
         show(f"Sharing this computer at {url}. {SHARE_ABOUT}")
@@ -2092,6 +2106,14 @@ class Sharing:
             self.hold = None
 
 
+def _torch_holds_cuda() -> bool:
+    """PyTorch is installed and its lib folder has the CUDA files (older Windows builds)."""
+    import importlib.util  # noqa: PLC0415
+
+    spec = importlib.util.find_spec("torch")
+    return any(next(Path(d, "lib").glob("cublas64_*.dll"), None) for d in (spec and spec.submodule_search_locations) or ())
+
+
 def preload_gpu_runtime() -> None:
     """Load CUDA/cuDNN from the NVIDIA pip wheels (``onnxruntime-gpu[cuda,cudnn]``) before any session exists.
 
@@ -2105,7 +2127,9 @@ def preload_gpu_runtime() -> None:
 
     if "CUDAExecutionProvider" in ort.get_available_providers() and hasattr(ort, "preload_dlls"):
         try:
-            ort.preload_dlls()
+            # "" = the NVIDIA wheels. The default looks in PyTorch's lib folder alone once PyTorch is installed, and newer
+            # Windows builds of it no longer hold the CUDA files: nothing loads, and matte runs on the CPU.
+            ort.preload_dlls(**({} if _torch_holds_cuda() else {"directory": ""}))
         except Exception as e:  # noqa: BLE001 - the provider check at run time reports the real problem
             _log(f"onnxruntime.preload_dlls failed: {type(e).__name__}: {e}")
 

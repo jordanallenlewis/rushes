@@ -183,6 +183,27 @@ def test_a_stranger_cannot_write_to_the_terminal(share, capsys):
     assert "\x1b" not in "".join(seen) and "\x9b" not in "".join(seen)
 
 
+def test_a_shared_computer_answers_at_once_while_it_looks_at_its_devices_again(share, monkeypatch):
+    s = share()
+    w = s.worker
+    assert _soon(lambda: w._probed is not None)  # it looked by itself when sharing started
+    slow, looked = threading.Event(), threading.Event()
+
+    def memory(backends):  # noqa: ANN001, ANN202
+        looked.set()
+        slow.wait(10)
+        return {}
+
+    monkeypatch.setattr(w, "_device_memory", memory)
+    w._probed = (time.monotonic() - worker_mod.PROBE_S - 1, w._probed[1])
+    t0 = time.monotonic()
+    assert w.health()["engines"] == {} and w.health()["engines"] == {}
+    assert time.monotonic() - t0 < 2 and looked.wait(5)
+    old = w._probed
+    slow.set()
+    assert _soon(lambda: w._probed is not old)
+
+
 def test_connections_are_capped_in_total_and_per_address(share, monkeypatch):
     monkeypatch.setattr(worker_mod, "MAX_CONNECTIONS_PER_ADDRESS", 3)
     monkeypatch.setattr(worker_mod, "MAX_CONNECTIONS", 5)

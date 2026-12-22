@@ -182,3 +182,50 @@ def test_profiles_cut_stutters_by_default_and_captions_show_what_is_heard():
         p = load(name, hardware="cpu")
         assert p.get("cut.repeats") == want, name
         assert p.get("captions.clean_repeats") is False, name
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Ice cores in Greenland, in the Alps, in Antarctica.",
+        "We have satellites, we have lots of weather monitoring.",
+        "About energy, about climate, and about our place.",
+        "What we might expect, what we might need to be planning for.",
+        "To evaluate those models, to evaluate those conclusions.",
+        "There were weather stations, there were efforts.",
+        "Through the last 2 ,000 years, through the Holocene.",
+        "We saw 12 birds, we saw 13 birds.",
+        "We visited May, we visited June.",
+    ],
+)
+def test_parallel_content_survives_and_is_reviewable(tmp_path, said):
+    from rushes.review_pack import build
+
+    assert found_in(said) == []
+    _, heard, shown, run = edit(tmp_path, said)
+    assert heard == shown == said
+    pack = build(run.ctx.outdir, take=tmp_path)
+    assert any(t["action"] == "keep" and t["why"] == "parallel_list" for t in pack["trims"])
+
+
+def test_only_the_next_phrase_can_supply_the_missing_content():
+    assert found_in("We saw 12 birds, we saw 13 birds, we saw 12 birds.") == []
+    assert found_in("We saw one, we saw two.") == []
+    assert found_in("We saw 12 birds, we saw those 12 birds.") == [("false_start", "We saw 12 birds,")]
+
+
+@pytest.mark.parametrize(
+    ("said", "cut"),
+    [
+        ("We can open the, we can build the model.", "We can open the,"),
+        ("You need to open the, you need to click the button.", "You need to open the,"),
+        ("We should probably start with, we should start by looking at the data.", "We should probably start with,"),
+    ],
+)
+def test_a_phrase_that_trails_off_is_no_list_item(said, cut):
+    assert found_in(said) == [("false_start", cut)]
+
+
+def test_a_number_or_name_stays_even_when_the_phrase_trails_off():
+    assert found_in("We saw 12 of the, we saw a few birds.") == []
+    assert found_in("We flew to Greenland with the, we flew to the coast.") == []

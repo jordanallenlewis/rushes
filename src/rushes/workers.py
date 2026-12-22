@@ -227,13 +227,14 @@ def update_side(theirs: str, ours: str | None = None) -> str | None:
     return "this computer" if _version_tuple(theirs) > _version_tuple(ours) else "the worker"
 
 
-def row(cfg: Any) -> dict[str, Any]:
-    """What the studio shows of one worker, asked once with a short timeout: its address, name, version, state, why,
+def row(cfg: Any, *, patient: bool = False) -> dict[str, Any]:
+    """What the studio shows of one worker, asked once with a short timeout (``patient``: a run's, for one that was just
+    switched on and still looks at its devices): its address, name, version, state, why,
     which side to update, and each device with its memory and its switch. Never the token."""
     from . import __version__  # noqa: PLC0415
     from .engines import remote  # noqa: PLC0415
 
-    st = remote.doctor_probe_config(cfg)
+    st = remote.doctor_probe_config(cfg, wake=patient)
     devices = []
     backends = sorted({b for e in st.engines.values() for b in e.get("backends", []) if b != "cpu"})
     for b in backends:

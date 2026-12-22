@@ -6,6 +6,7 @@
   import { serviceGroups } from '../lib/aiServices';
   import { DOCS_URL } from '../lib/home';
   import { SETTINGS_SECTIONS, modelsRunOn, sectionOf, sectionShown, type SectionId } from '../lib/settings';
+  import { readPref, writePref } from '../lib/prefs';
   import { estimateText } from '../lib/setup';
   import { shell } from '../lib/shell.svelte';
   import { appearance } from '../lib/theme.svelte';
@@ -24,11 +25,10 @@
   const here = $derived(SETTINGS_SECTIONS.find((x) => x.id === section) ?? SETTINGS_SECTIONS[0]);
   $effect(() => { document.title = `${here.label} · Settings · Rushes`; });
 
-  const stored = (key: string): string => { try { return localStorage.getItem(key) ?? ''; } catch { return ''; } };
-  let layout = $state(stored(LAYOUT));
+  let layout = $state(readPref(LAYOUT) ?? '');
   function setLayout(v: string) {
     layout = v;
-    try { if (v) localStorage.setItem(LAYOUT, v); else localStorage.removeItem(LAYOUT); } catch { /* not kept: the list decides by itself */ }
+    writePref(LAYOUT, v); // Automatic is kept as '', not removed: an older launch's storage would bring its layout back
   }
   function pick(e: KeyboardEvent, ids: string[], at: string, set: (v: string) => void) {
     const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;

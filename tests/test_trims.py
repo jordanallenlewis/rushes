@@ -830,6 +830,7 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.redact",
         "rushes.secrets",
         "rushes.disclosure",
+        "rushes.screen_samples",  # the frame decoding scan shares with moves (#387), reached through rushes.stages.scan
         "rushes.patch",  # scan's paint-out of a manual redact box (#483), reached through rushes.stages.scan
     }, extra
     import rushes.decision_id as leaf

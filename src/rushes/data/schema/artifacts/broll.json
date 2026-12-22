@@ -251,6 +251,24 @@
         "additionalProperties": true
       }
     },
+    "suggestions": {
+      "description": "Advisory search phrases or crop changes for long gaps, in output seconds.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["out0", "out1", "at", "kind"],
+        "properties": {
+          "out0": {"type": "number", "minimum": 0},
+          "out1": {"type": "number", "minimum": 0},
+          "at": {"type": "number", "minimum": 0},
+          "kind": {"enum": ["search", "crop"]},
+          "query": {"type": "string", "minLength": 1}
+        },
+        "if": {"properties": {"kind": {"const": "search"}}},
+        "then": {"required": ["query"]},
+        "additionalProperties": false
+      }
+    },
     "dropped": {
       "type": "array",
       "items": {

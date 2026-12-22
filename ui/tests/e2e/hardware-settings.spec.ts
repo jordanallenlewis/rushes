@@ -465,7 +465,8 @@ test.describe('settings', () => {
     await expect(row('nav.projects').locator('kbd')).toHaveText(['G']);
     await page.getByRole('button', { name: 'Reset all' }).click();
     await expect(row('help.shortcuts').locator('kbd')).toHaveText(['?']);
-    expect(await page.evaluate(() => localStorage.getItem('rushes.keys'))).toBeNull();
+    // Saved as "no change" rather than removed, so keys an older launch left in its storage stay gone.
+    expect(await page.evaluate(() => localStorage.getItem('rushes.keys'))).toBe('{}');
     await expect(page.getByRole('button', { name: 'Reset all' })).toBeDisabled();
   });
 

@@ -16,6 +16,7 @@ minor release.
 | `voiceover` | beta | `recording` | `--gap` `--hardware` `--json` `--out` `--profile` `--profile-path` `--script` `--set` `--voice` `-p` | speak a written script, place it at its cue times over a recording and write a narrated take |
 | `eval` | beta | `corpus` | `--force` `--json` `--only` `--out` `--replay` | run a corpus of takes and report each clip's quality criteria (today: the QA gates) |
 | `style` | beta | `action` `folder` | `--classes` `--extends` `--force` `--hardware` `--json` `--kind` `--name` `--out` `--profile` `--profile-path` `--seconds` `--set` `-p` | import a brand kit (fonts, colours, logo, .cube LUT) or tag an audio library |
+| `montage` | beta | `take` | `--beat0` `--bpm` `--contact-sheet` `--hardware` `--json` `--kind` `--out` `--profile` `--profile-path` `--protect` `--set` `-p` | build a wall of outputs (montage.source) that can resolve into a mark, to use as render.intro/outro |
 | `select` | beta | `action` `take` | `--hardware` `--height` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | the earned-value selector: compare writes a blinded A/B pair of cut proxies |
 | `status` | stable | `take` | `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | stage table for a take |
 | `stages` | beta | - | `--json` | list stages |

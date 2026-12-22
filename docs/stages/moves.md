@@ -69,7 +69,12 @@ one. The framing change still covers the jump; the dissolve (`dissolves[]` with 
 frames, id `cover:<hash>`) only softens it, so rejecting it in review leaves the cut covered. Two punch-ins are never
 neighbours. qa's `moves_cut_step` measures the instant scale step at every cut and fails above 7% (below).
 
-### Region punch-ins (`moves.style = "energetic"`, #412)
+### Region and reaction punch-ins (`moves.style = "energetic"`, #412)
+
+On the main camera, a sentence whose loudness is at least two standard deviations above the take average
+can trigger a `reaction-punch-in`. It targets the median face box within a quarter second of the loudest
+sample. Without a nearby face detection there is no reaction move. These moves share the region zoom's
+timing, spacing, rate and resolution limits. Review can reject either kind or change its peak scale and centre.
 
 Commentary over game capture needs zooms driven by what happens in the picture, not by what is said. With
 `energetic`, a piece of the main rush with no face and no screen (a camera picture: a game capture) gets a **region
@@ -82,12 +87,11 @@ box with a 30% margin around it, up to 1.5x, and keeps at least 720 source lines
 720p one gets none); the crop is clamped inside the picture, so a box at the edge is in view without the crop ever
 passing the source edge. It counts in `max_per_min` and `min_gap_s` like any move, ranks with the moments (score 0.6
 to 0.9 with the event's strength), its reason names the event (`region punch-in 1.50x on the on-screen action at
-3.00 s; holds 2.0 s`) and a review veto removes it (a framing does not apply: it keeps its path). Its path is
+3.00 s; holds 2.0 s`) and a review veto removes it. Its path is
 sampled per frame (`path`) with its box (`box`). `moves_smooth` checks the zoom in, the hold and the zoom out each
-on their own, at most 8% of scale per frame; qa's `moves_region_resolution` (present only with a region punch-in)
+on their own, at most 8% of scale per frame; qa's `moves_region_resolution` (present with either kind of punch-in)
 fails one that leaves fewer than 720 source lines, or an artifact without `source_size`. `subtle` plans none and its
-`moves.json` is unchanged. Not yet: the reaction punch-in onto the camera picture, the gameplay moments file
-(#411) and OCR changes as targets.
+`moves.json` is unchanged. Gameplay moments (#411) and OCR changes are still pending as targets.
 
 ### Screen reframing (hands-off default)
 
@@ -109,6 +113,9 @@ more than 18 screen pieces. Up to seven usable targets spread across the screen 
 content rectangle. With only one usable target, its detected bands alone determine the crop, as before.
 Camera pieces neither contribute to the rectangle nor receive the crop. Only visible screen intervals are sampled for readability and OS chrome in QA.
 The main source file is a stage input, so a changed screen recording invalidates this analysis.
+Screen classification and framing share one ffmpeg pass. On screens at least 1280 pixels wide, framing reuses
+RapidOCR lines from matching privacy scan frames, including frames with no text. Other targets use optional
+Tesseract word boxes. The `ocr_engine` field reports `mixed` when both contribute.
 
 - With `screen.crop_chrome = true`, the shared thumbnail/screen detector removes stable browser tab, address and
   bookmark bars, window title bars, and bottom or side OS taskbars. Optional OCR recognises browser words and clocks;

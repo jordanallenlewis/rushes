@@ -33,6 +33,9 @@
   // A [data-split="<weight>"] parameter becomes one span per word ([data-word], a part of that weight), laid out
   // once in its final place: a word that has not arrived is hidden, never absent, so the line never re-centres as
   // it fills. The word at V.accent carries the class "accent".
+  var type = V.typography || V;
+  var wordCount = 0;
+  var grouped = [];
   function split(el, s, weight) {
     el.textContent = "";
     s.split(/\s+/).filter(Boolean).forEach(function (w, i) {
@@ -40,8 +43,13 @@
       var span = document.createElement("span");
       span.textContent = w;
       span.setAttribute("data-part", weight || "light");
-      span.setAttribute("data-word", String(i));
-      if (V.accent !== undefined && V.accent !== "" && String(i) === String(V.accent)) span.className = "accent";
+      var index = wordCount++;
+      span.setAttribute("data-word", String(index));
+      span.style.display = "inline-block";
+      if (String(index) === String(type.accent)) {
+        span.className = "accent";
+        span.style.color = "var(--accent)";
+      }
       el.appendChild(span);
     });
   }
@@ -51,6 +59,12 @@
     var s = v === undefined || v === null ? "" : String(v);
     el.textContent = s;
     if (!s) el.setAttribute("data-empty", "1");
+    else if (V.typography) {
+      // The word spans own the motion. Moving their line as well would displace the final slots.
+      el.parentElement.removeAttribute("data-part");
+      split(el, s, "light");
+      grouped.push(el.parentElement); // the line (.title, .subtitle): it is what clips
+    }
     else if (el.hasAttribute("data-split")) split(el, s, el.getAttribute("data-split"));
   });
 
@@ -59,7 +73,13 @@
   // word at the first onset) or "none" (settled from the first frame).
   var onsets = String(V.onsets === undefined || V.onsets === null ? "" : V.onsets)
     .split(",").filter(function (x) { return x.trim() !== ""; }).map(Number);
-  var entrance = V.entrance || "words";
+  var entrance = type.entrance || "words";
+  if (V.typography) {
+    // Untimed copy gets up to five groups across all lines, with time to settle before the exit.
+    var available = V.duration - M.exit.duration - 0.3;
+    var groups = Math.max(1, Math.min(5, Math.floor(available / 0.1) + 1));
+    for (var i = 0; i < wordCount; i++) onsets.push(Math.floor(i / Math.ceil(wordCount / groups)) / 10);
+  }
   function onsetOf(el) {
     if (!onsets.length) return null;
     if (el.hasAttribute("data-word")) {
@@ -85,11 +105,13 @@
     var holder = el.querySelector("[data-var]") || (el.hasAttribute("data-var") ? el : null);
     if (holder && holder.getAttribute("data-empty")) { el.style.visibility = "hidden"; return; }
     var w = weights[el.getAttribute("data-part")] || weights.normal || { travel: 0.04, duration: 0.15 };
+    if (V.typography && el.hasAttribute("data-word")) w = { travel: 0.015, duration: 0.3 };
     var on = onsetOf(el);
     var start = V.startSettled || entrance === "none" ? -Number(w.duration) : on !== null ? on : t;
     var peak = el.hasAttribute("data-surface") ? Number(blur.surface) || 0 : Number(blur.text) || 0;
     // a spoken word sharpens on a gentler curve than it rises: (1 - x)^2, half its blur gone a third of the way in
     var focus = el.hasAttribute("data-word");
+    if (V.typography && focus) peak = 6;
     parts.push({ el: el, start: start, dur: Number(w.duration), travel: Number(w.travel) * unit, peak: peak, focus: focus });
   });
   var exitDur = Number(exit.duration) || 0.3;
@@ -105,6 +127,12 @@
   }
 
   function renderAt(time) {
+    // A rising, blurred word reaches past its line box, so a line that fits is not clipped at all; only copy too long
+    // for the card keeps its ellipsis (clipped sideways). Measured per frame: the font may load after this script.
+    grouped.forEach(function (line) {
+      line.style.minWidth = "0";
+      line.style.overflow = line.scrollWidth > line.clientWidth ? "clip visible" : "visible";
+    });
     if (scrim) scrim.style.opacity = V.startSettled ? "1" : String(1 - Math.pow(1 - clamp(time / V.scrim), 3));
     var exiting = time >= exitAt;
     var q = exiting ? easeOut(clamp((time - exitAt) / exitDur)) : 0;

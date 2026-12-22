@@ -37,6 +37,10 @@ STYLE_METRICS = [
     "caption_chars_per_line",
 ]
 
+# Mark settings that authorize a program, its code or its environment with x-rushes-program.
+# True covers every value, a string matches provider ids by prefix. Mark a server address or the name of a variable that
+# holds a key with x-rushes-connection: together they would send this machine's key and the transcript to the sender's
+# server. Profile sharing checks both annotations.
 # section -> key -> (type, description, extra JSON-schema keywords)
 SPEC: dict[str, dict[str, tuple]] = {
     "stages": {
@@ -159,7 +163,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             L,
             'Plugin engine ids allowed to run (out of process), e.g. ["matte/matanyone2"]. Plugins carry their own licence, '
             "often non-commercial; each one used is recorded in the run. Empty = core engines only.",
-            {"items": {"type": S}},
+            {"items": {"type": S}, "x-rushes-program": True},
         ),
     },
     "cache": {
@@ -175,12 +179,12 @@ SPEC: dict[str, dict[str, tuple]] = {
         "provider": (
             S,
             "Generation provider: auto follows generate.preference then available local providers; a kind:name value pins one; none uses the deterministic plate.",
-            {},
+            {"x-rushes-program": "cli:"},
         ),
         "preference": (
             L,
             "Provider ids allowed and preferred by auto, in order. Cloud API and CLI providers are considered only when listed here.",
-            {"items": {"type": S}},
+            {"items": {"type": S}, "x-rushes-program": "cli:"},
         ),
         "send_frames": (B, "Allow reference frames to be sent to a configured generator. Off by default.", {}),
         "timeout_s": (F, "Seconds to wait for one generation provider attempt before falling back.", {"minimum": 1}),
@@ -201,19 +205,19 @@ SPEC: dict[str, dict[str, tuple]] = {
                     "additionalProperties": False,
                     "properties": {
                         "model": {"type": S},
-                        "base_url_env": {"type": S},
-                        "api_key_env": {"type": S},
+                        "base_url_env": {"type": S, "x-rushes-connection": True},
+                        "api_key_env": {"type": S, "x-rushes-connection": True},
                         "sizes": {"type": L, "items": {"type": S, "pattern": "^(?:[1-9][0-9]*x[1-9][0-9]*|auto)$"}},
                         "fields": {"type": L, "items": {"type": S}},
                         "timeout_s": {"type": F, "minimum": 1},
-                        "url": {"type": S},
+                        "url": {"type": S, "x-rushes-connection": True},
                         "templates": {"type": D, "additionalProperties": {"type": S}},
                         "fps": {"type": F, "minimum": 1, "maximum": 120},
                         "voice": {"type": S},
                         "style": {"enum": ["chrome", "silk", "bloom", "aura", "rays", "halftone", "glyphs", "reeded", "mosaic"]},
                         "seed": {"type": I},
                         "render_height": {"type": I, "minimum": 16, "maximum": 4320},
-                        "path": {"type": S},
+                        "path": {"type": S, "x-rushes-program": True},
                         "axes": {
                             "type": D,
                             "additionalProperties": False,
@@ -225,8 +229,8 @@ SPEC: dict[str, dict[str, tuple]] = {
                         "character": {"type": S},
                         "theme": {"type": S},
                         "capability": {"enum": ["voice"]},
-                        "command": {"type": L, "items": {"type": S}, "minItems": 1},
-                        "env": {"type": L, "items": {"type": S}},
+                        "command": {"type": L, "items": {"type": S}, "minItems": 1, "x-rushes-program": True},
+                        "env": {"type": L, "items": {"type": S}, "x-rushes-program": True},
                     },
                 }
             },
@@ -919,7 +923,7 @@ SPEC: dict[str, dict[str, tuple]] = {
             "earshot provider, docs/generate.md), sized to fit the pause around its event, else the pack sound; pack = "
             "always the pack or library sound; or a provider id such as local:earshot. Without a provider installed "
             "auto is the same as pack.",
-            {"pattern": "^(auto|pack|[a-z]+:[A-Za-z0-9._-]+)$"},
+            {"pattern": "^(auto|pack|[a-z]+:[A-Za-z0-9._-]+)$", "x-rushes-program": "cli:"},
         ),
         "sfx_character": (
             S,
@@ -1145,16 +1149,17 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "phrase_cards": (
             B,
-            "Spoken-phrase cards: in each section (between chapters) the key phrase (2-5 words) of the most salient kept "
+            "Spoken-phrase cards: in each section (between chapters) the key phrase (1-5 words) of the most salient kept "
             "sentence, on one line (phrase-card/<graphics.style>), its word groups arriving as they are spoken (within 2 "
             "frames), held until the phrase ends, then gone in 7 frames. Off by default; qa gate phrase_cards.",
             {},
         ),
         "type": (
             D,
-            'How a phrase card\'s words arrive: entrance = "words" (each group as it is spoken, rising and sharpening '
-            'in its final place), "line" (the whole line with its first word) or "none" (settled from the first frame); '
-            'accent = the index of the one word drawn in the accent colour (brand_values.accent_color), or "none".',
+            "With phrase cards enabled, phrases, built-in lower thirds, stats and chapters share these settings. "
+            'Use entrance = "words" for spoken timing on phrases and 0.1 s between groups on other cards, '
+            '"line" for simultaneous arrival or "none" for settled text from the first frame. '
+            'Set accent to one zero-based word index for the brand accent colour, or "none".',
             {
                 "additionalProperties": False,
                 "properties": {
@@ -1934,6 +1939,31 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"enum": ["start", "after_hook"]},
         ),
     },
+    "montage": {
+        "source": (
+            S,
+            "What `rushes montage` builds its wall of outputs from (an opener or closer for render.intro / "
+            "render.outro): a folder of clips and stills (relative to the take folder), or runs = the outputs of the "
+            "take's earlier runs (<take>/_rushes/*/out). Only those files are used, each listed with its hash in the "
+            "clip's manifest. Empty = off.",
+            {},
+        ),
+        "max_tiles": (
+            I,
+            "Most tiles on the wall: the grid multiplies 1, 4, 16, 64, ... (on the beat grid when one is given) up to "
+            "this. A mark needs a fine enough wall, often 1024: its lit cells must match the mask's area within 2 % "
+            "and hold 92 % of its ink (gates montage_mark_coverage, montage_mark_shape).",
+            {"minimum": 1, "maximum": 1024},
+        ),
+        "resolve_to": (
+            S,
+            "An SVG or PNG mask (a logo: a PNG's alpha, or dark on light) the wall resolves into: the cells it covers "
+            "keep their tiles, the others fade, and the mark holds still for 1.25 s. Empty or none = the last wall holds.",
+            {},
+        ),
+        "tilt": (B, "Tip the last wall back like a floor over 24 frames before it holds or resolves.", {}),
+        "seed": (I, "Seed of the tile layout: one seed always gives the same wall.", {"minimum": 0}),
+    },
     "render": {
         "width": (I, "Master width in pixels.", {"minimum": 16, "maximum": 7680}),
         "height": (I, "Master height in pixels.", {"minimum": 16, "maximum": 4320}),
@@ -2213,6 +2243,7 @@ SPEC: dict[str, dict[str, tuple]] = {
                     "provider": {
                         "type": S,
                         "enum": ["auto", "none", "cli:codex"],
+                        "x-rushes-program": "cli:",
                         "description": "auto uses the local-first text tiers; none uses the plain fallback; cli:codex uses the isolated read-only CLI tier.",
                     },
                     "send_frames": {
@@ -2621,7 +2652,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         "base_url": (
             S,
             "Base URL for openai-compatible servers, e.g. http://127.0.0.1:8080/v1 (llama.cpp) or http://127.0.0.1:11434/v1 (Ollama).",
-            {},
+            {"x-rushes-connection": True},
         ),
         "model": (S, "Model name sent to the provider.", {}),
         "detect": (
@@ -2648,7 +2679,11 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Seconds to wait for a local server to answer GET /models; a down endpoint costs at most this.",
             {"minimum": 0.05, "maximum": 10},
         ),
-        "api_key_env": (S, "Environment variable holding the API key (never put keys in profiles).", {}),
+        "api_key_env": (
+            S,
+            "Environment variable holding the API key (never put keys in profiles).",
+            {"x-rushes-connection": True},
+        ),
         "timeout": (I, "Request timeout in seconds.", {"minimum": 1}),
         "max_tokens": (I, "Maximum tokens per reply.", {"minimum": 64}),
         "seed": (

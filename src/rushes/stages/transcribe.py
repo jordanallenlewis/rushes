@@ -1,6 +1,7 @@
 """transcribe: word-timed transcript (whisper.cpp, faster-whisper, or a sidecar file) -> words.json + sentences.json.
 
 Invariants:
+- Master QA skips an unavailable selected engine. Test: tests/test_master_speech.py::test_selected_but_missing_engine_skips
 - Tied DTW starts keep token order without overlaps. Test: tests/test_asr_context.py::test_equal_dtw_starts_keep_word_order
 - Deduplicate vocabulary case-insensitively in first-seen order and count excess terms. Test: tests/test_asr_context.py::test_vocabulary_pack_dedupes_caps_and_keeps_order
 - A multi-token whisper.cpp word starts at its first DTW timestamp and ends by the next word. Test: tests/test_asr_context.py::test_whisper_cli_dtw_words_of_several_tokens_stay_ordered
@@ -687,16 +688,21 @@ def asr_engine(ctx: Ctx, sidecar: bool = True) -> str:
     """``transcribe.engine`` resolved: sidecar, whisper.cpp, faster-whisper or none. ``sidecar=False``: a recogniser
     only (qa transcribing the master), so a sidecar transcript in the take folder is not a choice."""
     eng = ctx.p("transcribe.engine", "auto")
-    if eng != "auto" and (sidecar or eng != "sidecar"):
+    if sidecar and eng != "auto":
         return str(eng)
     wm = _whisper_cpp_model(ctx)
     import importlib.util  # noqa: PLC0415
 
     if sidecar and _sidecar(ctx.take):
         return "sidecar"
-    if (which("whisper-cli") or os.environ.get("RUSHES_WHISPER_BIN")) and wm:
-        return "whisper.cpp"
-    if importlib.util.find_spec("faster_whisper") or _a_worker():
+    auto = eng in ("auto", "sidecar")
+    if (auto or eng == "whisper.cpp") and wm:
+        binary = os.environ.get("RUSHES_WHISPER_BIN")
+        if sidecar and (binary or which("whisper-cli")):
+            return "whisper.cpp"
+        if not sidecar and which(binary or "whisper-cli") and Path(wm).expanduser().is_file():
+            return "whisper.cpp"
+    if (auto or eng == "faster-whisper") and (importlib.util.find_spec("faster_whisper") or _a_worker()):
         return "faster-whisper"  # a worker may run it although this machine has no faster-whisper
     return "none"
 

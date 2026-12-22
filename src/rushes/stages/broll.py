@@ -118,9 +118,24 @@ def broll_input(ctx) -> list[Path]:  # noqa: ANN001
         return [ctx.w("broll.json")]
 
 
+def _write_plan(ctx: Ctx, doc: dict, suggestions: list[dict]) -> None:
+    if suggestions:
+        doc["suggestions"] = suggestions
+        for idea in suggestions:
+            action = f"look for footage of {idea['query']!r}" if idea["kind"] == "search" else "consider a crop change"
+            log(f"broll: no insert from {idea['out0']:.1f} to {idea['out1']:.1f} s, {action} at {idea['at']:.1f} s")
+    write_artifact(ctx.w("broll.json"), "broll", doc)
+
+
 def _empty(ctx: Ctx, reason: str) -> None:
     shutil.rmtree(ctx.w(DIR), ignore_errors=True)
-    write_artifact(ctx.w("broll.json"), "broll", {"reason": reason, "spans": [], "dropped": []})
+    suggestions = []
+    if ctx.p("broll.enabled", True) and ctx.w("edl.json").exists():
+        edl = read_artifact(ctx.w("edl.json"), "edl")
+        fps = output_fps(edl)
+        words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
+        suggestions = B.plan(words, [], from_dicts(edl["pieces"], fps), [], float(edl["runtime"]), fps, {}).suggestions
+    _write_plan(ctx, {"reason": reason, "spans": [], "dropped": []}, suggestions)
     log(f"broll: {reason}")
 
 
@@ -471,7 +486,7 @@ def matched_seams(
 
 @stage(
     "broll",
-    version=4,
+    version=5,
     reads=["broll", "transitions", "render.width", "render.height", "picture.fit", "cut.voice_lead_frames", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/broll.json"],
@@ -684,7 +699,7 @@ def broll(ctx: Ctx) -> None:
         "spans": p.spans,
         "dropped": p.dropped,
     }
-    write_artifact(ctx.w("broll.json"), "broll", doc)
+    _write_plan(ctx, doc, p.suggestions)
     log(f"broll: {len(p.spans)} span(s), {len(p.dropped)} candidate(s) dropped")
     for w in p.warnings:
         log(f"broll: WARNING: {w}")

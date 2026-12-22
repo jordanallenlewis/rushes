@@ -1073,19 +1073,51 @@ def cut_takes(draw):
     assume(idx)
     share = draw(st.sampled_from([0.2, 0.5, 1.0]))
     cuts = sorted(draw(st.permutations(idx))[: max(1, int(len(idx) * share))])
-    return ws, cuts
+    return ws, cuts, draw(st.integers(0, len(cuts) - 1))
+
+
+_TRIM_WORDS_732 = [
+    [0.383, 0.74, "so.", 0],
+    [1.455, 1.705, "so.", 1],
+    [1.805, 2.305, "so.", 2],
+    [2.805, 3.309, "so.", 3],
+    [3.875, 4.336, "so.", 4],
+    [4.336, 4.586, "so.", 5],
+    [4.586, 4.768, "so.", 6],
+    [4.788, 4.952, "so.", 7],
+    [4.972, 5.472, "so.", 8],
+    [5.749, 5.915, "so.", 9],
+    [5.915, 6.451, "so.", 10],
+    [6.451, 6.757, "so.", 11],
+    [6.757, 7.15, "so.", 12],
+    [7.17, 7.74, "so.", 13],
+    [7.76, 8.309, "works", 14],
+    [8.359, 8.771, "works", 15],
+    [8.821, 9.321, "works", 16],
+    [9.739, 10.301, "this", 17],
+    [10.301, 10.489, "works", 18],
+    [10.509, 10.759, "works", 19],
+    [10.759, 11.259, "so", 20],
+    [11.259, 11.759, "so", 21],
+    [11.759, 12.259, "works.", 22],
+]
 
 
 @settings(max_examples=300, deadline=None)
-@given(cut_takes(), st.sampled_from([24000 / 1001, 30000 / 1001, 25.0, 60.0]), st.sampled_from([(32, 1), (18, 2)]), st.data())
-def test_trimming_a_cut_regroups_captions_only_at_that_cut(e, fps, shape, data):
+@given(
+    cut_takes(),
+    st.sampled_from([24000 / 1001, 30000 / 1001, 25.0, 60.0]),
+    st.sampled_from([(32, 1), (18, 2)]),
+    st.sampled_from([1, 2]),
+)
+@example(e=(_TRIM_WORDS_732, [0], 0), fps=24000 / 1001, shape=(32, 1), frames=1)
+def test_trimming_a_cut_regroups_captions_only_at_that_cut(e, fps, shape, frames):
     """Trim the piece before one cut by 1-2 frames (every later word moves; output words are re-rounded to the
     millisecond): only the cues at that cut can change their first word (their review-pack id): the cue holding the
     last word before the cut, the one after it, and the one after that (a cue the cut's own cue had to give way to)."""
-    ws, cuts = e
+    ws, cuts, j = e
     rules = Reading(fps=fps)
-    j = data.draw(st.integers(0, len(cuts) - 1), label="cut")
-    d = data.draw(st.sampled_from([1, 2]), label="frames") / fps
+    d = frames / fps
     k = cuts[j]
     cut_t = [round((ws[i][1] + ws[i + 1][0]) / 2, 3) for i in cuts]
     assume(cut_t[j] - ws[k][1] >= d + 0.01)  # the trim takes silence, not the word
@@ -1105,3 +1137,21 @@ def test_trimming_a_cut_regroups_captions_only_at_that_cut(e, fps, shape, data):
         [[c[0][3], c[-1][3]] for c in a],
         [[c[0][3], c[-1][3]] for c in b],
     )
+
+
+def test_pack_lists_static_stretches_only_for_the_checked_edit(tmp_path):
+    from rushes.artifacts import write_artifact
+
+    run = tmp_path / "run"
+    _write_run(run, _fixed_edit(), GSPECS, [1])
+    info = {"static_stretch": {"stretches": [{"t0": 1, "t1": 4.5, "s": 3.5}, {"t0": 6, "t1": 9, "s": 3}]}}
+    report = {"pass": False, "failed": ["static_stretch"], "gates": {"static_stretch": False}, "info": info}
+    (run / "out").mkdir(exist_ok=True)
+    write_artifact(run / "out/qa.json", "qa", report)
+    got = rp.build(run)
+    assert "out/qa.json" in got["inputs"]
+    text = (run / "work/draft/review.md").read_text()
+    assert "1.000–4.500 s" in text and "6.000–9.000 s" in text
+    assert "out/qa.json" not in rp.build(run, draft=True)["inputs"]
+    _bump(run / "work/edl.json", 60)
+    assert "out/qa.json" not in rp.build(run)["inputs"]

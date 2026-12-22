@@ -49,7 +49,9 @@ test('where-steps-run lists heavy work, lets the heavy steps choose a device and
   await expect(speech).toBeEnabled();
   await speech.selectOption('cpu');
   await expect(speech).toHaveValue('cpu');
-  await expect(dialog.getByRole('combobox', { name: 'Device for Render' })).toBeDisabled(); // render picks its encoder in Settings
+  const render = dialog.getByRole('combobox', { name: 'Device for Render' }); // its encode can run on a worker (#702)
+  await render.selectOption('remote');
+  await expect(render).toHaveValue('remote');
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Where steps run' })).toBeFocused();

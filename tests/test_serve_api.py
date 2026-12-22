@@ -247,6 +247,55 @@ def test_profile_builder_endpoints_preview_save_and_confine(tmp_path, root, monk
     asyncio.run(scenario())
 
 
+def test_profile_draft_and_save_take_reviewed_keys(tmp_path, root, monkeypatch):
+    """capabilities.profile_keys (#723): the studio's profile editor sends "set", reviewed keys written after the answers."""
+    import tomllib  # noqa: PLC0415
+
+    from rushes import profiles  # noqa: PLC0415
+    from rushes.profile_builder import defaults  # noqa: PLC0415
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    answers = defaults() | {"name": "Graded", "base_profile": "talking-head"}
+    base = profiles.load(str(profiles.BUILTIN / "talking-head.toml"), extra=[str(profiles.BUILTIN)]).values
+    look = {"skin.enabled": True, "skin.strength": 0.3, "bokeh.enabled": True, "moves.style": "off", "cut.max_pause": 0.5}
+
+    async def scenario():
+        cfg = Config(root=root, token=TOKEN, hosts=allowed_hosts("127.0.0.1", PORT), port=PORT)
+        transport = httpx.ASGITransport(app=build_app(cfg), client=("127.0.0.1", 50000))
+        async with httpx.AsyncClient(transport=transport, base_url=BASE) as c:
+            caps = (await c.get("/api/contract", headers=AUTH)).json()["data"]["serve"]["capabilities"]
+            assert caps["profile_keys"] is True
+
+            draft = (await c.post("/api/profile/draft", json={"answers": answers, "set": look}, headers=AUTH)).json()
+            assert draft["data"]["errors"] == []
+            written = base | profiles.flatten(tomllib.loads(draft["data"]["toml"]))  # the layer keeps what differs
+            assert {k: written[k] for k in look} == look  # a set key wins over the answers' own (pacing: cut.max_pause)
+            assert any(base.get(k) != v for k, v in look.items())
+
+            for bad, why in (
+                ({"brand_values.font_dir": "/elsewhere"}, "not a key the studio may set"),
+                ({"skin.strength": "lots"}, "skin.strength"),
+                ({"skin.enabled": [True]}, "skin.enabled"),
+                (["skin.enabled=true"], "object"),
+            ):
+                r = await c.post("/api/profile/draft", json={"answers": answers, "set": bad}, headers=AUTH)
+                assert r.status_code == 200 and r.json()["data"]["toml"] is None, bad
+                assert why in r.json()["data"]["errors"][0], (bad, r.json()["data"]["errors"])
+
+            saved = await c.post("/api/profile/save", json={"answers": answers, "set": look}, headers=AUTH)
+            assert saved.status_code == 200, saved.text
+            on_disk = base | profiles.flatten(tomllib.loads(Path(saved.json()["data"]["path"]).read_text(encoding="utf-8")))
+            assert {k: on_disk[k] for k in look} == look
+            refused = await c.post(
+                "/api/profile/save",
+                json={"answers": answers, "overwrite": True, "set": {"brand_values.font_dir": "/x"}},
+                headers=AUTH,
+            )
+            assert refused.status_code == 400 and "not a key the studio may set" in refused.json()["error"]["message"]
+
+    asyncio.run(scenario())
+
+
 def test_profile_builder_endpoints_require_the_normal_token(root):
     async def scenario():
         cfg = Config(root=root, token=TOKEN, hosts=allowed_hosts("127.0.0.1", PORT), port=PORT)

@@ -4,6 +4,7 @@
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { commands } from '../lib/commands.svelte';
+  import { readPref, writePref } from '../lib/prefs';
   import type { Status, Take, TrashEntry } from '../lib/types';
   import { ago, leadRun, runTime, type RunRow } from '../lib/runs';
   import { DOCS_URL, FIRST_VIDEO_URL, HOME_FILTERS, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, type HomeFilter, type HomeLayout, type ProjectState } from '../lib/home';
@@ -32,8 +33,8 @@
       for (const t of takes) { const r = leadRun(t.runs, times[t.take]); if (r?.running) app.client.status(t.take, r.profile).then((s) => (live[t.take] = s)).catch(() => undefined); }
     } catch (e) { failed = true; app.error(e, 'Could not list the projects'); }
   }
-  const recall = (key: string): string | null => { try { return localStorage.getItem(key); } catch { return null; } };
-  const keep = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* private mode: the choice lasts for this visit */ } };
+  const recall = readPref;
+  const keep = writePref;
 
   // The first run is offered on a computer that has not finished or skipped it, and only before there is a project.
   // It opens by itself once; after that the empty list offers it.

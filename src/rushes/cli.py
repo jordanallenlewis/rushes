@@ -344,6 +344,69 @@ def cmd_style_sting(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_montage(args: argparse.Namespace) -> int:
+    from . import montage  # noqa: PLC0415
+    from .caption_band import band_for, resolve  # noqa: PLC0415
+
+    prof = _load(args)
+    take = Path(args.take).expanduser().resolve() if args.take else None
+    if take is not None and not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass an existing take folder")
+    W, H = int(prof.get("render.width")), int(prof.get("render.height"))
+    fps = float(prof.get("render.fps", 0) or 0) or 30.0
+    out = Path(args.out or f"{args.kind}-montage.mp4").expanduser().resolve()
+    protect = []
+    for v in args.protect:
+        try:
+            box = tuple(float(x) for x in v.split(","))
+        except ValueError:
+            box = ()
+        if len(box) != 4:
+            raise RushesError("usage", f"--protect {v!r} is not X,Y,W,H", fix="four shares of the frame, e.g. 0.6,0.1,0.3,0.5")
+        protect.append(box)
+    C = prof.section("captions")
+    if C.get("position") is not None and C.get("size") is not None and str(C.get("mode", "running")) != "off":
+        # the one-line read (a caption or lower third over the montage) keeps its band
+        protect.append(band_for(resolve(C | {"lines": 1}, list(prof.platforms.values()), W, H), W, H).box)
+    files, roots = montage.collect(str(prof.get("montage.source") or ""), take, skip=[out])
+    mask = str(prof.get("montage.resolve_to") or "").strip()
+    mask_path = None
+    if mask and mask.lower() != "none":
+        mask_path = Path(mask).expanduser()
+        if not mask_path.is_absolute() and take is not None:
+            mask_path = take / mask_path
+    plan = montage.plan(
+        files,
+        roots,
+        width=W,
+        height=H,
+        fps=fps,
+        seed=int(prof.get("montage.seed", 0) or 0),
+        max_tiles=int(prof.get("montage.max_tiles", 64)),
+        tilt=bool(prof.get("montage.tilt", False)),
+        mask=mask_path,
+        protect=protect,
+        bpm=args.bpm,
+        beat0=args.beat0,
+    )
+    data = montage.render(plan, out)
+    if args.contact_sheet:
+        data["contact_sheet"] = str(montage.contact_sheet(plan, Path(args.contact_sheet).expanduser()))
+    data["key"] = f"render.{args.kind}"
+    failed = [k for k, ok in data["gates"].items() if not ok]
+    if failed:
+        raise RushesError(
+            "gate_failed",
+            f"montage gate failed: {', '.join(failed)} (see {data['manifest']})",
+            fix="raise montage.max_tiles for a finer mark (1024), and keep --protect boxes off the middle, where the mark sits"
+            if {"montage_mark_coverage", "montage_mark_shape"} & set(failed)
+            else "see the manifest's gates.info",
+        )
+    steps = " -> ".join(str(n) for n in data["steps"])
+    _out(args, data, f"MONTAGE: {out} ({data['frames']} frames, tiles {steps}); use it with: --set {data['key']}={out}")
+    return 0
+
+
 def cmd_select(args: argparse.Namespace) -> int:
     from .pipeline import Ctx  # noqa: PLC0415
     from .select_compare import compare  # noqa: PLC0415
@@ -691,11 +754,17 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
         incoming = P.load(str(src.resolve()), args.profile_path)
     except P.ProfileError as e:
         raise RushesError("profile_invalid", f"{src.name} is not a valid profile: {e}", fix="ask for a new export") from None
-    if refused := H.refusals(P.flatten(tomllib.loads(src.read_text()))):
+    text = src.read_text()
+    data = tomllib.loads(text)
+    flat = P.flatten(data)
+    # Check the exact text we will install and any inherited user layers, excluding machine settings.
+    parents = {str(f) for f in incoming.chain[1:] if not f.is_relative_to(P.BUILTIN.resolve())}
+    inherited = {k: v for k, v in incoming.values.items() if incoming.source[k] in parents}
+    if refused := H.refusals(flat, inherited=inherited):
         raise RushesError(
             "usage", f"{src.name} holds values that do not travel: " + "; ".join(refused), fix="ask for a new export"
         )
-    name = str(tomllib.loads(src.read_text()).get("name") or src.name.removesuffix(H.EXPORT_SUFFIX).removesuffix(".toml"))
+    name = str(data.get("name") or src.name.removesuffix(H.EXPORT_SUFFIX).removesuffix(".toml"))
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name):
         raise RushesError("usage", f"{src.name}: profile name {name!r} is not a plain file name", fix="fix name in the file")
     from .profile_builder import user_profiles_dir  # noqa: PLC0415
@@ -720,7 +789,7 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
     from .cache import atomic_write  # noqa: PLC0415
 
     with atomic_write(dest) as tmp:
-        Path(tmp).write_text(src.read_text())
+        Path(tmp).write_text(text)
     d = {"profile": name, "file": str(dest), "written": True, "diff": [list(r) for r in rows]}
     _out(args, d, f"imported {name} into {dest}")
     return 0
@@ -2241,6 +2310,25 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--seconds", type=float, default=2.5, help="length in seconds (default 2.5)")
     q.add_argument("--out", help="the .mp4 to write (default ./<kind>-sting.mp4)")
     q.set_defaults(fn=cmd_style_sting)
+
+    p = sub.add_parser(
+        "montage", help="build a wall of outputs (montage.source) that can resolve into a mark, to use as render.intro/outro"
+    )
+    p.add_argument("take", nargs="?", help="take folder: montage.source runs and relative paths are read from it")
+    common(p)
+    p.add_argument("--kind", choices=["intro", "outro"], default="intro", help="opener (intro, default) or closer (outro)")
+    p.add_argument("--bpm", type=float, help="beat grid tempo: the wall multiplies on whole beats")
+    p.add_argument("--beat0", type=float, default=0.0, help="first beat in seconds (with --bpm)")
+    p.add_argument(
+        "--protect",
+        action="append",
+        default=[],
+        metavar="X,Y,W,H",
+        help="another box no tile may cover, e.g. a face (shares of the frame)",
+    )
+    p.add_argument("--contact-sheet", help="also write a picture of each grid step and the resolved mark")
+    p.add_argument("--out", help="the .mp4 to write (default ./<kind>-montage.mp4); its manifest is the .json beside it")
+    p.set_defaults(fn=cmd_montage)
 
     p = sub.add_parser("select", help="the earned-value selector: compare writes a blinded A/B pair of cut proxies")
     select_commands = p.add_subparsers(dest="action", required=True)

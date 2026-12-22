@@ -668,7 +668,26 @@ components:
   - cpu
   - apple
   notes: Face landmarks + blendshapes for skin masks, expression picking and reframing. Held at 0.10.33, the last release without the usage logger.
-  contract: {pending: face}
+  invocation:  # layer 1: tests/contracts/test_mediapipe.py. $ names a caller-supplied value.
+    entry: rushes.engines.face:mediapipe
+    checked: "2026-12-21"
+    detector:
+      base_options: {model_asset_path: mediapipe-face-detector}
+      min_detection_confidence: $min_score
+      min_suppression_threshold: $nms
+    segmenter: {base_options: $model, output_confidence_masks: true, output_category_mask: false}
+    skin:
+      base_options: $model
+      running_mode: VIDEO
+      num_faces: 1
+      min_face_detection_confidence: 0.4
+      min_tracking_confidence: 0.4
+    sync: {base_options: $model, running_mode: VIDEO, output_face_blendshapes: true, num_faces: 1}
+    expression:
+      base_options: {model_asset_path: mediapipe-face-landmarker}
+      num_faces: 1
+      output_face_blendshapes: true
+    thumbnail: {base_options: {model_asset_path: mediapipe-face-landmarker}, num_faces: 1}
 - id: onnxconverter-common
   stage: picture
   name: ONNX Converter Common

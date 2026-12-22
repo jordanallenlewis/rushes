@@ -56,6 +56,7 @@ class GraphicsReq:
     assets: dict[str, Path] = field(default_factory=dict, hash=False)
     start_settled: bool = False
     end_settled: bool = False  # the clip is the last picture of the video: it holds to its final frame, never exits
+    typography: dict | None = field(default=None, hash=False)
 
 
 @dataclass(frozen=True)
@@ -148,6 +149,7 @@ def prepare_project(req: GraphicsReq, dst: Path) -> dict[str, Any]:
         text["scrim"] = SCRIM_S
     vars_ = {
         **text,
+        **({"typography": req.typography} if req.typography is not None else {}),
         "duration": float(req.duration),
         "fps": float(req.fps),
         "scale": float(req.params.get("scale") or req.height / max(1.0, float((spec.get("box") or {}).get("h", 0.2)) * 1080)),
