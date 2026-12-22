@@ -543,7 +543,7 @@ class _FixedScene:
         return Fixed()
 
 
-def _staged_run(ctx_factory, tmp_path, monkeypatch, concepts, faces=None, **values):  # noqa: ANN001, ANN202
+def _staged_run(ctx_factory, tmp_path, monkeypatch, concepts, faces=None, text=None, **values):  # noqa: ANN001, ANN202
     from rushes.generate import providers
     from rushes.llm import TierAnswer
     from rushes.pipeline import load_stages, run_stage
@@ -570,6 +570,8 @@ def _staged_run(ctx_factory, tmp_path, monkeypatch, concepts, faces=None, **valu
     monkeypatch.setattr(thumbnail_stage, "detect_faces", faces or (lambda image: []))
     try:
         ctx = _stage_ctx(ctx_factory, tmp_path, face=True, **{"matte.engine": "matte/fake-staged", **values})
+        if text is not None:
+            write_artifact(ctx.take / "edits.json", "edits", {"thumbnail": {"text": text}})
         assert run_stage(ctx, load_stages()["thumbnails"])
     finally:
         MATTE._engines.pop(engine.manifest.id, None)  # noqa: SLF001
@@ -748,3 +750,26 @@ def test_staged_headline_is_rechecked_after_selection(ctx_factory, tmp_path, mon
     cards, _, _, _ = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS, **{"scan.words": ["^honest fallback$"]})
     assert any(card["layout"] == "scene" and not card["text"] for card in cards)
     assert all(card["text"].lower() != "honest fallback" for card in cards)
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("style", ["face", "band", "poster"])
+def test_edited_headline(ctx_factory, tmp_path, style):
+    from rushes.pipeline import cache_key, load_stages
+    from rushes.stages import thumbnails
+
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **{"thumbnails.count": 1, "thumbnails.style": style})
+    stage = load_stages()["thumbnails"]
+    edits = ctx.take / "edits.json"
+    write_artifact(edits, "edits", {"thumbnail": {"text": "OLD TITLE"}})
+    before = cache_key(ctx, stage)
+    write_artifact(edits, "edits", {"thumbnail": {"text": "BRIGHT SKIES"}})
+    assert cache_key(ctx, stage) != before
+    thumbnails.thumbnails(ctx)
+    assert read_artifact(ctx.o("thumbnails.json"), "thumbnails")[0]["text"] == "BRIGHT SKIES"
+
+
+@ffmpeg_only
+def test_edited_headline_overrides_scene_concepts(ctx_factory, tmp_path, monkeypatch):
+    cards, _, _, _ = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS, text="BRIGHT SKIES")
+    assert {card["text"] for card in cards} == {"BRIGHT SKIES"}
