@@ -117,6 +117,7 @@ If Rushes saved you an edit, a star helps others find it.
 
 | | What it does | Built on |
 |---|---|---|
+| **[Footage log](docs/how-to/footage-log.md)** | Find a spoken phrase or describe a shot to get matching clips and time ranges | Word timestamps, optional local SigLIP 2 |
 | **Cut** | Silences, retakes, false starts and filler words removed at word boundaries; you can keep or cut any sentence | whisper.cpp / faster-whisper, CTC alignment, auto-editor |
 | **Sound** | De-plosive, de-ess, compression, noise reduction, loudness to the platform's target | FFmpeg, DeepFilterNet, ffmpeg-normalize |
 | **Captions** | Burned-in captions placed clear of faces and cards, plus SRT and VTT files | pysubs2, libass |

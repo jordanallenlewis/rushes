@@ -209,3 +209,82 @@ def test_an_unreadable_picture_is_reported_not_raised(tmp_path):
     bad.write_bytes(b"not a video")
     got = FL.picture(bad, {"streams": [{"codec_type": "video", "width": 320, "height": 180}], "format": {"duration": "1"}})
     assert got["shake"] is None and got["error"]
+
+
+def test_shot_without_local_model_is_actionable(tmp_path, monkeypatch, capsys):
+    from rushes.cli import main
+
+    monkeypatch.setenv("RUSHES_MODELS", str(tmp_path))
+    assert main(["log", str(tmp_path), "--shot", "red car", "--json"]) == 1
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert error["kind"] == "engine_unavailable"
+    assert "siglip2" in error["fix"]
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_shot_search_returns_the_range_that_shows_it(tmp_path, monkeypatch, capsys):
+    from rushes.cli import main
+
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=blue:s=64x64:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=red:s=64x64:d=5",
+            "-filter_complex",
+            "concat=n=2:v=1:a=0",
+            "-pix_fmt",
+            "yuv420p",
+            str(tmp_path / "shot.mp4"),
+        ],
+        check=True,
+    )
+    scene(tmp_path / "other.mp4")
+
+    import sys
+    from unittest.mock import Mock
+
+    torch = pytest.importorskip("torch")
+    checkpoint = tmp_path / "siglip2-base-patch16-224"  # the real adapter, with a model that sees red
+    checkpoint.mkdir()
+    monkeypatch.setenv("RUSHES_MODELS", str(tmp_path))
+
+    def processor(text=None, images=None, **kwargs):
+        if text is not None:
+            assert text == ["red car"] and kwargs["max_length"] == 64
+            return {"input_ids": text}
+        return {"pixel_values": images}
+
+    def seen(pixel_values):
+        red = [float(f[:, :, 0].mean() / 255 > 0.5 and f[:, :, 2].mean() / 255 < 0.5) for f in pixel_values]
+        return torch.tensor([[r, 1 - r] for r in red])
+
+    model = Mock(logit_scale=torch.tensor(3.0), logit_bias=torch.tensor(-10.0))
+    model.get_text_features.side_effect = lambda input_ids: torch.tensor([[1.0, 0.0]])
+    model.get_image_features.side_effect = seen
+    transformers = Mock()
+    transformers.AutoProcessor.from_pretrained.return_value = processor
+    transformers.AutoModel.from_pretrained.return_value.eval.return_value = model
+    monkeypatch.setitem(sys.modules, "transformers", transformers)
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("shot search made a network call")
+
+    monkeypatch.setattr(socket.socket, "connect", no_network)
+    assert main(["log", str(tmp_path), "--shot", "Red car", "--json"]) == 0
+    transformers.AutoProcessor.from_pretrained.assert_called_once_with(checkpoint, local_files_only=True)
+    transformers.AutoModel.from_pretrained.assert_called_once_with(checkpoint, local_files_only=True, use_safetensors=True)
+    model.get_text_features.assert_called_once()  # the description is read once, whatever the footage's length
+    (hit,) = json.loads(capsys.readouterr().out)["data"]["hits"]  # three red frames, one range, up to the end
+    assert (hit["file"], hit["t0"], hit["t1"]) == ("shot.mp4", 2, 7.0)
+    assert hit["score"] > 0.95
+    model.get_image_features.side_effect = lambda pixel_values: torch.tensor([[0.0, 1.0]] * len(pixel_values))
+    assert main(["log", str(tmp_path), "--shot", "red car"]) == 0
+    assert "not found: red car" in capsys.readouterr().out

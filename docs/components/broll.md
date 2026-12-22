@@ -32,9 +32,9 @@ Mature (since 2014). `scenedetect -i in.mp4 detect-adaptive list-scenes`.
 - **Licence:** MIT (open_clip); SigLIP 2 weights Apache-2.0
 - **Pinned:** `open_clip_torch 4.2.2; transformers 5.27.0`  **Update source:** `pypi:open_clip_torch`
 - **Repo:** https://github.com/mlfoundations/open_clip  **Home:** https://huggingface.co/google/siglip2-base-patch16-224
-- **Install:** `pip install open_clip_torch sqlite-vec`
-- **Used by:** broll  **Formats:** vlog, explainer, product-demo  **Hardware:** cpu, cuda, rocm, apple
+- **Install:** `pip install rushes[generate-local]`
+- **Used by:** broll, log  **Formats:** vlog, explainer, product-demo  **Hardware:** cpu, cuda, rocm, apple
 - **Fallback:** transcript keyword match against filenames/tags
 
-Embed sampled frames of the user's own library, match transcript phrases. Stock APIs (Pexels 200/h, Pixabay 100/min) allow per-project lookup only; never ship a pre-indexed stock library.
+rushes log --shot scores frames with local SigLIP 2 through Transformers. Embed sampled frames of the user's own library, match transcript phrases. Stock APIs (Pexels 200/h, Pixabay 100/min) allow per-project lookup only; never ship a pre-indexed stock library.
 

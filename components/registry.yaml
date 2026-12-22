@@ -2069,9 +2069,10 @@ components:
   update_source:
     type: pypi
     id: open_clip_torch
-  install: pip install open_clip_torch sqlite-vec
+  install: pip install rushes[generate-local]
   used_by:
   - broll
+  - log
   fallback: transcript keyword match against filenames/tags
   format_coverage:
   - vlog
@@ -2082,8 +2083,8 @@ components:
   - cuda
   - rocm
   - apple
-  notes: Embed sampled frames of the user's own library, match transcript phrases. Stock APIs (Pexels 200/h, Pixabay 100/min) allow per-project lookup only; never ship a pre-indexed stock library.
-  contract: {none: "not called by Rushes: no call"}
+  notes: rushes log --shot scores frames with local SigLIP 2 through Transformers. Embed sampled frames of the user's own library, match transcript phrases. Stock APIs (Pexels 200/h, Pixabay 100/min) allow per-project lookup only; never ship a pre-indexed stock library.
+  contract: {pending: log}
 - id: vid-stab
   stage: stabilize
   name: vid.stab (ffmpeg vidstab filters)
