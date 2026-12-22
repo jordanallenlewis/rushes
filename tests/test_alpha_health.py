@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import gaussian_filter, uniform_filter1d
 
 from rushes.picture.alpha_health import FRAGMENT_FRACTION_LIMIT, fragment_residue, interior_dips, repair_interior
 
@@ -263,3 +263,58 @@ def test_repair_preserves_pixels_closer_to_exterior_than_cloth():
     repaired = repair_interior(alpha, picture)
     assert repaired[32, 25] == alpha[32, 25]
     assert repaired[32, 38] == 1
+
+
+def _hand_blurred_over_stripes() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """A fast hand, motion-blurred, crossing a busy striped object beside the body (#301), made up: the matte keeps
+    the hand solid but leaves thin low-alpha contours along the stripes' edges seen through the blur."""
+    yy, xx = np.mgrid[:400, :400]
+    stripes = (xx // 6) % 2 == 0
+    picture = np.where(stripes, 230.0, 40.0)[..., None] * np.array([1.0, 0.95, 0.8])
+    body = (((xx - 200) / 120) ** 2 + ((yy - 300) / 160) ** 2) < 1
+    hand = (yy > 120) & (yy < 200) & (xx > 140) & (xx < 260)
+    picture = np.where(body[..., None], np.array([60.0, 70.0, 110.0]), picture)
+    cover = 0.7 * uniform_filter1d(hand.astype(np.float32), 60, axis=1)[..., None]  # the blur's exposure share
+    picture = (picture * (1 - cover) + np.array([200.0, 150.0, 120.0]) * cover).astype(np.uint8)
+    alpha = np.clip(gaussian_filter((body | hand).astype(np.float32), 1.0), 0, 1)
+    alpha[alpha > 0.99] = 1.0
+    edges = np.abs(np.diff(stripes.astype(np.int8), axis=1, prepend=0)) > 0
+    contours = edges & (yy > 130) & (yy < 190) & (xx > 160) & (xx < 240)
+    alpha[contours] = 0.35
+    return alpha.astype(np.float32), picture, contours
+
+
+def test_repair_fills_thin_contours_inside_a_hand_blurred_over_a_busy_object():
+    """Each contour pixel sits on a stripe edge of the camera picture, so its nearest solid neighbour shows the other
+    stripe: judged pixel by pixel it looked like different material and stayed a see-through line in the hand. A
+    contour that never reaches background alpha and has no core thick enough to be an opening is not one (#301)."""
+    alpha, picture, contours = _hand_blurred_over_stripes()
+    assert interior_dips(alpha, picture)["dip_fraction"] > 0.0005
+    repaired = repair_interior(alpha, picture)
+    assert interior_dips(repaired, picture)["dip_pixels"] == 0
+    assert np.all(repaired[contours] == 1.0)
+    np.testing.assert_array_equal(repaired[~contours], alpha[~contours])  # the hand's own soft edge is untouched
+
+
+def test_repair_keeps_a_thin_see_through_slit_inside_the_subject():
+    """The same thin shape with a clear core (alpha 0, the room's colour in the picture) is a real slit between
+    fingers, not a contour: it stays open."""
+    alpha, picture, _ = _hand_blurred_over_stripes()
+    alpha[150:170, 200:202] = 0.0  # 2 px wide: no thick core either
+    picture[150:170, 200:202] = [230, 218, 184]
+    repaired = repair_interior(alpha, picture)
+    assert np.all(repaired[150:170, 200:202] == 0.0)
+
+
+def test_repair_keeps_a_narrow_soft_gap_that_shows_the_wall():
+    """A thin gap between an arm and the body, soft all the way (alpha never below 0.2): the wall behind it looks like
+    neither side, so it stays open. Seen on a real interview, where filling it left a sharp strip of wall in the speaker."""
+    yy, xx = np.mgrid[:400, :400]
+    picture = np.where((xx < 200)[..., None], [60, 70, 110], [48, 48, 52]).astype(np.uint8)  # shirt, and a darker sleeve
+    alpha = np.ones((400, 400), np.float32)
+    alpha[:, :60] = 0.0
+    picture[:, :60] = [150, 130, 95]
+    gap = (np.abs(xx - 200) <= 1) & (yy > 150) & (yy < 210)
+    picture[gap] = [150, 130, 95]
+    alpha[gap] = np.where(xx == 200, 0.2, 0.7)[gap]  # too thin to have a thick core
+    np.testing.assert_array_equal(repair_interior(alpha, picture), alpha)
