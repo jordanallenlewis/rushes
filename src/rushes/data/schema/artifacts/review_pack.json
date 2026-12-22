@@ -317,6 +317,10 @@
               "type": "string"
             },
             "description": "retake flags (retake, filler ...), edits.json, or that the cut engine left it outside every kept piece"
+          },
+          "chosen_by": {
+            "const": "model",
+            "description": "present when a reason is a flag a model added (flags.json model, retakes.llm); absent for the rules"
           }
         },
         "additionalProperties": false

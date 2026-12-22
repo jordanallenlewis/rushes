@@ -190,6 +190,7 @@ def pack(
     master: dict | None = None,
     layout: list[dict] | None = None,
     plan_source: str | None = None,
+    model_flags: dict | None = None,
 ) -> dict:
     """The review pack of one edit (pure: no file access). ``master``: ``master.json`` (what the render joined in front of
     the edit; every time in the pack is edit time, ``master_offset_s`` is what a player adds).
@@ -198,7 +199,8 @@ def pack(
     ``caption_cues``); ``placement``: the placed boxes, one per cue; ``graphics``: ``graphics.json`` cues;
     ``overlays``: the registered overlays of other stages (each with ``owner``); ``plan``: ``plan.json`` chapters
     (``plan_source``: its ``source``; ``llm`` marks the chapters ``chosen_by: "model"``);
-    ``flags``: ``flags.json`` (sid -> flags); ``trims``: ``trims.json`` items (word-level trims); ``edits_cut``: sentence ids ``edits.json`` cuts; ``stale``: the
+    ``flags``: ``flags.json`` (sid -> flags; ``model_flags``: its ``model``, the flags a model added, which mark a removed
+    sentence ``chosen_by: "model"`` when one of its reasons is among them); ``trims``: ``trims.json`` items (word-level trims); ``edits_cut``: sentence ids ``edits.json`` cuts; ``stale``: the
     sections whose source file is older than the EDL (``captions``, ``graphics``, ``overlays:<owner>``)."""
     from .stages.cut import CUT_FLAGS, plan_sentence  # noqa: PLC0415
 
@@ -210,6 +212,7 @@ def pack(
     stale = set(stale or ())
     warnings: list[str] = []
     flags = {int(k): list(v) for k, v in (flags or {}).items()}
+    by_model = {int(k): set(v) for k, v in (model_flags or {}).items()}
 
     def entry(key: list, rev_props: object, anchor: str, **fields: object) -> dict:
         return {"key": key, "rev": rev_of(rev_props), "anchor": anchor, **fields}
@@ -271,6 +274,7 @@ def pack(
                 text=str(s.get("text", "")),
                 reasons=why,
                 stale=False,
+                **({"chosen_by": "model"} if by_model.get(sid, set()) & set(why) else {}),
             )
         )
     removed.sort(key=lambda e: (e["src0"], e["sid"]))
@@ -894,6 +898,7 @@ def build(
         plan=(plan or {}).get("chapters") if plan else None,
         plan_source=(plan or {}).get("source") if plan else None,
         flags=flags,
+        model_flags=jload(work / "flags.json").get("model") if flags is not None else None,
         edits_cut=edits_cut,
         stale=stale,
         sound=sound or None,

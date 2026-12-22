@@ -766,6 +766,7 @@ export interface LearnRow {
   key: string; current: unknown; proposed: unknown; why: string; rule: string; confidence: number;
   evidence: { takes: string[]; decisions: string[]; of: number };
 }
-export interface StyleLearn { rows: LearnRow[]; blocked_by_lock: LearnRow[]; rejected: LearnRow[]; takes: string[] }
+/** own: the rows can be written (your own profile, not a built-in). */
+export interface StyleLearn { rows: LearnRow[]; blocked_by_lock: LearnRow[]; rejected: LearnRow[]; takes: string[]; own?: boolean }
 export interface ProfileVersion { n: number; file: string; at: string; reason: string }
 export interface ProfileHistory { profile: string; versions: ProfileVersion[] }

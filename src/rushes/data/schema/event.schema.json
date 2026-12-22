@@ -205,10 +205,11 @@
         "miss",
         "skip"
       ],
-      "description": "done: hit = cached result reused, miss = the stage ran, skip = stages.skip."
+      "description": "done: hit = cached result reused, miss = the stage ran, skip = the profile leaves the stage off (stages.skip, or <stage>.enabled = false: note says which)."
     },
     "note": {
-      "type": "string"
+      "type": "string",
+      "description": "done: why, when known: \"stages.skip\", \"profile: <stage>.enabled = false\" (cache skip), \"take store\" (cache hit)."
     },
     "title": { "type": "string", "description": "Short explanation of what stopped." },
     "detail": { "type": "string", "description": "Plain reason with recording time when known." },

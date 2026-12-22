@@ -373,7 +373,7 @@ paths:
   /api/profiles/{profile}/learn:
     get:
       tags: [cli]
-      summary: "rushes profile learn <profile> --takes <the takes under this server's root with a run of it> --json: {rows: [{key, current, proposed, why, rule, evidence, confidence}], blocked_by_lock, rejected, invalid, takes}; writes nothing"
+      summary: "rushes profile learn <profile> --takes <the takes under this server's root with a run of it> --json: {rows: [{key, current, proposed, why, rule, evidence, confidence}], blocked_by_lock, rejected, invalid, takes, own (the rows can be written: your own profile, not a built-in)}; writes nothing"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}

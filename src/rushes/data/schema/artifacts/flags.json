@@ -21,6 +21,16 @@
         }
       }
     },
+    "model": {
+      "type": "object",
+      "description": "the flags a model added (retakes.llm), by sentence id: chosen_by model in the review pack",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
     "script": {
       "type": "object",
       "description": "retakes.script: every take of each script line, the one kept and why",

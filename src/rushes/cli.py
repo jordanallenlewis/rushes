@@ -741,6 +741,10 @@ def _profile_learn(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
         raise RushesError("usage", f"take folder not found: {', '.join(missing)}", fix="pass take folders to --takes")
     d = style_learn.propose(prof, takes, min_takes=args.min_takes, min_share=args.min_share)
     d["profile"] = prof.name
+    try:  # own: --write can take the rows (the user's own profile, never a built-in)
+        d["own"] = bool(profile_proposal.target(prof))
+    except RushesError:
+        d["own"] = False
     if args.reject:
         drop = profile_proposal.select(d["rows"], args.reject)
         style_learn.remember_rejected(prof.name, drop)
@@ -2213,7 +2217,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--style",
         action="store_true",
-        help="suggest: measure your own finished videos (shot rhythm) and propose style.targets; local files only",
+        help="suggest: measure your own finished videos (shot rhythm, zooms) and propose style.targets; local files only",
     )
     p.add_argument("--profile-path", action="append", default=[])
     p.add_argument("--hardware")
