@@ -205,6 +205,31 @@ jobs:
             "$($file.Name): $($signature.Status)"
             if ($signature.Status -ne 'Valid') { exit 1 }
           }
+      - name: Install it as people do
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS" in
+            Linux)
+              sudo apt-get install -y --no-install-recommends xvfb dbus-x11 ./desktop/target/release/bundle/deb/*.deb
+              program=/usr/bin/rushes-desktop;;
+            macOS)
+              at="$(mktemp -d)"
+              hdiutil attach -nobrowse -mountpoint "$at" desktop/target/release/bundle/dmg/*.dmg
+              cp -R "$at/Rushes.app" /Applications/
+              hdiutil detach "$at"
+              program=/Applications/Rushes.app/Contents/MacOS/rushes-desktop;;
+            Windows)
+              # MSYS would turn /S into a path
+              MSYS_NO_PATHCONV=1 "$(ls desktop/target/release/bundle/nsis/*-setup.exe)" /S
+              program="$(cygpath -m "$LOCALAPPDATA")/Rushes/rushes-desktop.exe";;
+          esac
+          ls -l "$program"
+          echo "PROGRAM=$program" >> "$GITHUB_ENV"
+      - name: The first start shows the studio
+        timeout-minutes: 25
+        run: |
+          run=(uv run --no-project --python 3.13 python scripts/desktop_smoke.py "$PROGRAM")
+          if [ "$RUNNER_OS" = Linux ]; then dbus-run-session -- xvfb-run -a "${run[@]}"; else "${run[@]}"; fi
       - name: The names people download
         env: {TRIPLE: "${{ matrix.triple }}"}
         run: uv run --no-project --python 3.13 python scripts/desktop_manifest.py collect desktop/target/release/bundle --triple "$TRIPLE" --out out
