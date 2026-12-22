@@ -107,8 +107,14 @@ def export_vendor(accel: str, caps: dict) -> str | None:
     return caps.get("vaapi_vendor") or (kinds[0] if len(kinds) == 1 and kinds[0] != "nvidia" else None)
 
 
+HIDDEN_BY = {"nvidia": ("CUDA_VISIBLE_DEVICES",), "amd": ("HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES")}
+
+
 def _no_runtime(kind: str, os_name: str) -> str:
     """Why models do not run on a GPU of vendor ``kind`` that has no runtime here, with the next step."""
+    for var in HIDDEN_BY.get(kind, ()):  # switched off outside Rushes: installing something would not change it
+        if os.environ.get(var, "0").strip() in ("", "-1"):
+            return f"Hidden from Rushes where it was started ({var}), so models run on the processor."
     install = {"nvidia": "rushes[cuda]", "apple": "rushes[apple]"}.get(kind)
     if kind in ("amd", "intel") and os_name == "Windows":
         install = "rushes[directml]"
@@ -199,7 +205,7 @@ def cpu_label(cpu: dict) -> str:
 
 
 def gpu_label(g: dict) -> str:
-    return f"{g['kind']}: {g['name']}"
+    return g["kind"] if g["name"] == g["kind"] else f"{g['kind']}: {g['name']}"
 
 
 def lines(desc: dict) -> list[str]:
@@ -214,7 +220,7 @@ def lines(desc: dict) -> list[str]:
 
 # ------------------------------------------------------------------------------------------------ after a run
 LONG_ON_CPU_S = 60.0  # a step that may use a GPU and took longer than this on the processor gets the hint
-EXPORT_STEPS = ("render", "shorts")  # their device is the video encoder's, whatever their lane
+EXPORT_STEPS = ("render", "shorts")  # on this computer their device is the video encoder's, not their lane's
 
 
 def _read(path: Any) -> Any:
@@ -280,9 +286,13 @@ def ran(outdir: Any, desc: dict) -> dict[str, Any]:
             device = gpu_label(models) if models else f"GPU: {lane[4:]}"
         elif lane.startswith("remote:"):
             device = f"Worker: {lane[7:]}"
-        if name in EXPORT_STEPS:
-            acc = _encoder_accel(_read(out / "out" / ("master.json" if name == "render" else "shorts.json"))) or "cpu"
-            device = _encoder_device(acc, desc["gpus"]) or cpu
+        if name in EXPORT_STEPS:  # what the file says ran: a worker that failed leaves the encode to this computer
+            doc = _read(out / "out" / ("master.json" if name == "render" else "shorts.json"))
+            where = str(((doc.get("encoder") or {}).get("where") if isinstance(doc, dict) else None) or "")
+            if where:
+                device = f"Worker: {where.removeprefix('remote:')}"
+            else:
+                device = _encoder_device(_encoder_accel(doc) or "cpu", desc["gpus"]) or cpu
         secs = float(rec.get("secs") or (float(s.get("end") or s["start"]) - float(s["start"])))
         steps.append({"step": name, "seconds": round(secs, 1), "device": device, "lane": lane, "start": float(s["start"])})
         steps[-1]["end"] = float(s.get("end") or steps[-1]["start"] + secs)
@@ -298,6 +308,7 @@ def ran(outdir: Any, desc: dict) -> dict[str, Any]:
             for s in steps
             if s["lane"] == "cpu"
             and s["step"] in hardware.WHERE_STAGES
+            and s["step"] not in EXPORT_STEPS  # its device is the encoder's: hardware.encode, not a model GPU
             and s["seconds"] >= LONG_ON_CPU_S
             and not any(g["start"] < s["end"] and s["start"] < g["end"] for g in on_gpu)
         ]

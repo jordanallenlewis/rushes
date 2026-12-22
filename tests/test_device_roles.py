@@ -31,6 +31,13 @@ def caps(gpus: dict, *, cpu: str | None, working: dict | None = None, vk: list |
     }
 
 
+@pytest.fixture(autouse=True)
+def nothing_hidden(monkeypatch):
+    for names in devices.HIDDEN_BY.values():
+        for name in names:
+            monkeypatch.delenv(name, raising=False)
+
+
 def gpu(desc: dict, i: int = 0) -> dict:
     return desc["gpus"][i]
 
@@ -46,6 +53,16 @@ def test_amd_built_in_graphics_without_a_model_runtime_exports_video():
     assert d["cpu"] == {"cores": 16, "name": RYZEN, "does_text": "Always used"}
 
 
+def test_graphics_hidden_by_the_environment_say_so_instead_of_naming_an_install(monkeypatch):
+    c = caps({"amd": {"devices": ["AMD GPU"]}}, cpu=RYZEN, working={"h264_vaapi": True}, vk=[VK_AMD], vaapi="amd")
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "-1")
+    g = gpu(devices.describe(c, accel="auto", encode="auto", usable=None))
+    assert "HIP_VISIBLE_DEVICES" in g["why"] and "pip install" not in g["why"]
+    assert g["does_text"] == "Exports video"
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0")
+    assert "rushes[rocm]" in gpu(devices.describe(c, accel="auto", encode="auto", usable=None))["why"]
+
+
 def test_amd_built_in_graphics_with_a_model_runtime_runs_models_and_exports():
     c = caps({"amd": {"devices": ["AMD Radeon Graphics"], "rocm": True}}, cpu=RYZEN, working={"h264_vaapi": True}, vaapi="amd")
     g = gpu(devices.describe(c, accel="auto", encode="auto", usable="rocm"))
@@ -57,6 +74,7 @@ def test_amd_graphics_without_a_name_from_the_driver_is_still_called_built_in_on
     c = caps({"amd": {"devices": ["AMD GPU"]}}, cpu=RYZEN, working={}, vaapi="amd")
     g = gpu(devices.describe(c, accel="auto", encode="auto", usable=None))
     assert (g["kind"], g["name"]) == ("Built-in graphics", "Built-in graphics")
+    assert devices.gpu_label(g) == "Built-in graphics"  # not said twice
     assert g["does_text"] == "Not used"
     assert "no model runtime" in g["why"].lower() and "processor" in g["why"]  # the reason, and where export runs
 
@@ -201,6 +219,21 @@ def test_the_run_summary_says_which_steps_ran_on_each_device_and_for_how_long(tm
     ]
     assert r["hint"] is None
     assert devices.ran_lines(r)[0] == "GPU: Example GPU 16: matte 5 min 00 s"
+
+
+def test_a_video_encoded_on_a_worker_is_not_credited_to_this_computers_gpu(tmp_path, two_gpus):
+    out = _run_folder(tmp_path, {"render": ("remote:cuda", 0, 100)}, accel="cuda")
+    encoder = {"accel": "cuda", "encoder": "h264_nvenc", "where": "remote:Example GPU 24"}
+    (out / "out" / "master.json").write_text(json.dumps({"encoder": encoder}))
+    assert [x["device"] for x in devices.ran(out, two_gpus)["devices"]] == ["Worker: Example GPU 24"]
+    encoder = {"accel": "vaapi", "encoder": "h264_vaapi"}  # the worker failed: the encode ran here after all
+    (out / "out" / "master.json").write_text(json.dumps({"encoder": encoder}))
+    assert [x["device"] for x in devices.ran(out, two_gpus)["devices"]] == ["Built-in graphics: AMD Radeon 780M Graphics"]
+
+
+def test_no_model_gpu_hint_for_a_long_export_on_the_processor(tmp_path, two_gpus):
+    r = devices.ran(_run_folder(tmp_path, {"render": ("cpu", 0, 900)}, accel="cpu"), two_gpus)
+    assert r["devices"][0]["device"].startswith("CPU") and r["hint"] is None
 
 
 def test_one_hint_when_a_step_ran_long_on_the_processor_while_the_chosen_gpu_was_free(tmp_path, two_gpus):
