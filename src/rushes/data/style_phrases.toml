@@ -1,0 +1,241 @@
+# Style phrasebook: plain-language house-style phrases -> profile values (`rushes profile notes`, rushes.style_notes).
+#
+# Each [[phrase]] has a regular expression `pattern` matched against one lower-cased phrase of the notes, the profile
+# `key` it moves, an `op` and a `value`:
+#   set       the key becomes `value`
+#   at_most   the key becomes `value` unless it is already lower
+#   at_least  the key becomes `value` unless it is already higher
+#   mul / add the key's current value times / plus `value`, kept inside the schema's bounds
+#   fewer     half the current value, at least 1 (`value` when the current value is 0, the style's preset)
+# and `why`: one line shown next to the row. Every phrase that matches proposes its key; when two phrases move the same
+# key, the first one in the notes wins and the other is listed as a conflict. Order matters only inside one key: put
+# specific patterns before general ones. A phrase no pattern matches is listed as unmapped (the LLM port may map it).
+
+# ---------------------------------------------------------------- pacing
+[[phrase]]
+pattern = '\bno (long |big )?(pauses|gaps|dead air)\b|\bno dead air\b|\bkill (the )?pauses\b'
+key = "cut.max_pause"
+op = "at_most"
+value = 0.4
+why = "pauses longer than this are tightened"
+
+[[phrase]]
+pattern = '\b(tight|tighter|fast|quick|snappy|punchy|rapid) (cuts?|pacing|edit(ing)?|pace)\b|\b(keep it|keep things|make it) (tight|snappy)\b'
+key = "cut.max_pause"
+op = "at_most"
+value = 0.5
+why = "a lower pause limit tightens the pacing"
+
+[[phrase]]
+pattern = '\b(slow|slower|relaxed|calm|loose|looser|gentle)( cuts?| pacing| edit(ing)?| pace)\b|\bbreathing room\b|\blet (it|me|things) breathe\b'
+key = "cut.max_pause"
+op = "at_least"
+value = 1.2
+why = "a higher pause limit leaves more breathing room"
+
+[[phrase]]
+pattern = '\b(no|remove|cut|without)( the)? (fillers?|ums?|uhs?|ums and uhs)\b'
+key = "cut.fillers"
+op = "set"
+value = "remove"
+why = "filler sounds inside kept sentences are cut"
+
+[[phrase]]
+pattern = '\bkeep( the)? (fillers?|ums?|uhs?)\b'
+key = "cut.fillers"
+op = "set"
+value = "keep"
+why = "filler sounds are left in"
+
+# ---------------------------------------------------------------- captions
+[[phrase]]
+pattern = '\bno (captions|subtitles|subs)\b|\bwithout (captions|subtitles)\b'
+key = "captions.mode"
+op = "set"
+value = "off"
+why = "no captions are burned in"
+
+[[phrase]]
+pattern = '\b(big|bigger|large|larger|huge|giant)( \w+)? (captions?|subtitles?|text)\b|\b(captions?|subtitles?) (big|large|huge)\b'
+key = "captions.size"
+op = "at_least"
+value = 0.065
+why = "caption font size, as a share of the frame height"
+
+[[phrase]]
+pattern = '\b(small|smaller|tiny|subtle|discreet)( \w+)? (captions?|subtitles?)\b'
+key = "captions.size"
+op = "at_most"
+value = 0.04
+why = "caption font size, as a share of the frame height"
+
+[[phrase]]
+pattern = '\bbold( \w+)? (captions?|subtitles?|text)\b'
+key = "captions.bold"
+op = "set"
+value = true
+why = "the caption line is bold"
+
+[[phrase]]
+pattern = '\b(thin|light|regular|non-bold|not bold)( \w+)? (captions?|subtitles?)\b'
+key = "captions.bold"
+op = "set"
+value = false
+why = "the caption line is not bold"
+
+[[phrase]]
+pattern = '\b(one|single|1)[- ]line (captions?|subtitles?)\b|\b(captions?|subtitles?) (on|in) (one|a single) line\b'
+key = "captions.lines"
+op = "set"
+value = 1
+why = "captions hold one line"
+
+[[phrase]]
+pattern = '\b(two|2)[- ]line (captions?|subtitles?)\b'
+key = "captions.lines"
+op = "set"
+value = 2
+why = "captions hold up to two lines"
+
+[[phrase]]
+pattern = '\b(short|shorter|few[- ]word|punchy)( \w+)? (captions?|subtitles?)\b'
+key = "captions.max_chars"
+op = "at_most"
+value = 20
+why = "fewer characters per caption line"
+
+[[phrase]]
+pattern = '\bword[- ]by[- ]word\b|\bkaraoke\b|\bhighlight(ed)? (the )?(spoken|current|active) word\b'
+key = "captions.highlight"
+op = "set"
+value = "spoken"
+why = "the active word follows the speech"
+
+[[phrase]]
+pattern = '\b(captions?|subtitles?) (higher|up|raised)\b|\b(higher|raised) (captions?|subtitles?)\b'
+key = "captions.position"
+op = "add"
+value = -0.03
+why = "baseline of the last caption line, as a share of the frame height from the top"
+
+[[phrase]]
+pattern = '\b(captions?|subtitles?) (lower|down)\b|\blower (captions?|subtitles?)\b'
+key = "captions.position"
+op = "add"
+value = 0.03
+why = "baseline of the last caption line, as a share of the frame height from the top"
+
+# ---------------------------------------------------------------- zooms and punch-ins
+[[phrase]]
+pattern = '\b(no|without|zero) (zooms?|zooming|punch[- ]ins?|camera moves|moves)\b|\bstatic (camera|frame|shot)\b'
+key = "moves.style"
+op = "set"
+value = "off"
+why = "no camera moves on the picture"
+
+[[phrase]]
+pattern = '\b(lots of|many|more|frequent|energetic|aggressive|punchy) (zooms?|zooming|punch[- ]ins?|camera moves)\b|\bpunch[- ]ins? on (emphasis|every point|key points|punchlines)\b'
+key = "moves.style"
+op = "set"
+value = "energetic"
+why = "the energetic preset: more, stronger moves on stressed words"
+
+[[phrase]]
+pattern = '\b(subtle|gentle|slow|occasional|light) (zooms?|zooming|punch[- ]ins?|camera moves|push[- ]ins?)\b'
+key = "moves.style"
+op = "set"
+value = "subtle"
+why = "the subtle preset: few, gentle moves"
+
+[[phrase]]
+pattern = '\b(fewer|less|not many|rare) (zooms?|zooming|punch[- ]ins?|camera moves)\b'
+key = "moves.max_per_min"
+op = "fewer"
+value = 4
+why = "at most this many moves in any 60 s"
+
+# ---------------------------------------------------------------- music and sound effects
+[[phrase]]
+pattern = '\b(no|without|zero|drop the|skip the) (background )?music\b|\bmusic[- ]free\b'
+key = "sound.music"
+op = "set"
+value = "none"
+why = "no music bed"
+
+[[phrase]]
+pattern = '\b(quiet|quieter|soft|subtle|low|lower|background) music\b|\bmusic (quiet|low|in the background|under the voice)\b'
+key = "sound.music_under_db"
+op = "add"
+value = 3
+why = "decibels the music sits under the voice; higher is quieter"
+
+[[phrase]]
+pattern = '\b(loud|louder|big|present|upfront) music\b|\bmusic (louder|up front|upfront)\b'
+key = "sound.music_under_db"
+op = "add"
+value = -3
+why = "decibels the music sits under the voice; lower is louder"
+
+[[phrase]]
+pattern = '\b(no|without|zero) (sound effects|sfx|whooshes|swooshes)\b'
+key = "sound.sfx"
+op = "set"
+value = "off"
+why = "no sound effects"
+
+[[phrase]]
+pattern = '\b(lots of|many|more|energetic|punchy) (sound effects|sfx|whooshes|swooshes)\b'
+key = "sound.sfx"
+op = "set"
+value = "energetic"
+why = "the energetic sound-design preset"
+
+[[phrase]]
+pattern = '\b(subtle|light|gentle|occasional) (sound effects|sfx|whooshes|swooshes)\b'
+key = "sound.sfx"
+op = "set"
+value = "subtle"
+why = "the subtle sound-design preset"
+
+[[phrase]]
+pattern = '\b(fewer|less|not many|rare) (sound effects|sfx|whooshes|swooshes)\b'
+key = "sound.sfx_max_per_min"
+op = "fewer"
+value = 2
+why = "at most this many sound effects in any 60 s"
+
+# ---------------------------------------------------------------- b-roll and graphics
+[[phrase]]
+pattern = '\b(no|without|zero) b[- ]?roll\b|\bjust (me|the speaker) talking\b|\btalking head only\b'
+key = "broll.enabled"
+op = "set"
+value = false
+why = "no B-roll over the speaker"
+
+[[phrase]]
+pattern = '\b(lots of|plenty of|more|heavy|frequent) b[- ]?roll\b'
+key = "broll.max_per_min"
+op = "at_least"
+value = 4
+why = "at most this many B-roll spans start in any 60 s"
+
+[[phrase]]
+pattern = '\b(little|less|light|sparse|occasional|minimal) b[- ]?roll\b'
+key = "broll.max_per_min"
+op = "at_most"
+value = 1
+why = "at most this many B-roll spans start in any 60 s"
+
+[[phrase]]
+pattern = '\b(no|without|zero) (graphics|lower thirds?|title cards?|cards)\b|\bclean (frame|picture)\b'
+key = "graphics.enabled"
+op = "set"
+value = false
+why = "no graphics cards"
+
+[[phrase]]
+pattern = '\b(lower thirds?|name (card|tag)s?|title cards?|graphics|on[- ]screen graphics)\b'
+key = "graphics.enabled"
+op = "set"
+value = true
+why = "graphics cards (title, lower third, chapter cards) are drawn"

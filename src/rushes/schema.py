@@ -29,6 +29,12 @@ STYLE_METRICS = [
     "sfx_per_min",
     "music_share",
     "caption_words_per_cue",
+    "median_piece_s",
+    "lower_thirds_per_min",
+    "chapters_per_10min",
+    "face_share",
+    "trim_share",
+    "caption_chars_per_line",
 ]
 
 # section -> key -> (type, description, extra JSON-schema keywords)
@@ -2467,6 +2473,20 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
     },
     "style": {
+        "notes": (
+            S,
+            'Your house style in plain words ("tight cuts, big bold captions, no music"). `rushes profile notes '
+            "<profile>` maps it onto profile values and shows each mapping (docs/how-to/house-style.md); kept with the "
+            "profile so it can be mapped again after an upgrade. Read by no stage. Empty = none.",
+            {"maxLength": 8000},
+        ),
+        "choose": (
+            L,
+            "Profile keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; "
+            "every other key stays as the profile sets it. Keys in locks never. Empty = every key a take may set "
+            "(rushes.setkeys.SAFE_SET_KEYS).",
+            {"items": {"type": S}},
+        ),
         "targets": (
             D,
             "Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). "
@@ -2474,7 +2494,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             "target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at "
             "three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, "
             "mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, "
-            "caption_words_per_cue. Read by no stage: it never changes an edit, only how a run is scored. Empty = no "
+            "caption_words_per_cue, median_piece_s, lower_thirds_per_min, chapters_per_10min, face_share, trim_share, "
+            "caption_chars_per_line. Read by no stage: it never changes an edit, only how a run is scored. Empty = no "
             "targets.",
             {
                 "propertyNames": {"enum": STYLE_METRICS},
@@ -2533,6 +2554,13 @@ SPEC: dict[str, dict[str, tuple]] = {
         "api_key_env": (S, "Environment variable holding the API key (never put keys in profiles).", {}),
         "timeout": (I, "Request timeout in seconds.", {"minimum": 1}),
         "max_tokens": (I, "Maximum tokens per reply.", {"minimum": 64}),
+        "seed": (
+            I,
+            "Seed sent with every model request whose provider takes one (openai-compatible, openai), so a run asks "
+            "the same way each time; temperature stays as it is. Decided events record the provider, model, seed and "
+            "a prompt digest of each model choice (docs/explanation/house-style.md).",
+            {"minimum": 0},
+        ),
         "structured_output": (
             S,
             "How a structured call constrains the reply to its JSON Schema: auto = by provider (openai-compatible and "
@@ -2547,7 +2575,13 @@ SPEC: dict[str, dict[str, tuple]] = {
 TOP: dict[str, tuple] = {
     "name": (S, "Profile name (defaults to the file name).", {}),
     "description": (S, "One line: what kind of video this profile is for.", {}),
-    "extends": (S, "Profile this one builds on; only differences need to be written.", {}),
+    "extends": (
+        S,
+        "Profile this one builds on; only differences need to be written. Tables keyed by entry name (broll.inserts, "
+        "graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's "
+        "entry of that name, an empty entry removes it (docs/profiles.md).",
+        {},
+    ),
     "brand": (S, "Path to a brand.toml (fonts, colours, logo, links), relative to this profile file.", {}),
     "platforms": (
         L,

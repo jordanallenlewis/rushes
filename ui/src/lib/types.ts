@@ -57,6 +57,8 @@ export interface Capabilities {
   profile_keys?: boolean;
   /** POST /api/profile/preview: one sample piece at draft quality for a profile that is not saved yet. */
   profile_preview?: boolean;
+  /** The style panel: GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes. */
+  style?: boolean;
 }
 
 /** GET /api/ai: what a profile's [llm] could use. Report only; a key is "set or not", never its value. */
@@ -718,3 +720,25 @@ export interface FrameIndex {
   stage: string;
   frames: FrameIndexEntry[];
 }
+
+// ---- the style panel (#397): the CLI's own answers (rushes style-match, profile explain | notes | learn | history)
+/** One style.targets row of `rushes style-match`. direction: which way the edit should move (null = on target). */
+export interface StyleTarget {
+  metric: string; what: string; value: number; tolerance: number; weight: number;
+  measured: number | null; error: number | null; score: number | null; direction: 'lower' | 'higher' | null; keys: string[];
+}
+export interface StyleMatch { score: number | null; targets: StyleTarget[]; measured: Record<string, number | null>; unmeasured: string[]; profile: string }
+/** `rushes profile explain --json`: from names the file (ends in " [locked]" for a key in locks). */
+export interface ExplainRow { key: string; value: unknown; from: string }
+export interface NoteRow { phrase: string; key: string; current: unknown; proposed: unknown; why: string; source: 'phrasebook' | 'model' }
+export interface StyleNotes {
+  phrases: string[]; rows: NoteRow[]; unmapped: string[]; unchanged: NoteRow[]; conflicts: (NoteRow & { kept: string })[];
+  blocked_by_lock: NoteRow[]; warnings: string[]; written?: string[]; file?: string;
+}
+export interface LearnRow {
+  key: string; current: unknown; proposed: unknown; why: string; rule: string; confidence: number;
+  evidence: { takes: string[]; decisions: string[]; of: number };
+}
+export interface StyleLearn { rows: LearnRow[]; blocked_by_lock: LearnRow[]; rejected: LearnRow[]; takes: string[] }
+export interface ProfileVersion { n: number; file: string; at: string; reason: string }
+export interface ProfileHistory { profile: string; versions: ProfileVersion[] }

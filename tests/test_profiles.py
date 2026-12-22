@@ -463,3 +463,52 @@ def test_llm_credential_layer(tmp_path, monkeypatch, override):
     assert P.load(str(path)).get("llm.api_key_env") == ""
     path.write_text(path.read_text() + 'api_key_env = "OTHER_KEY"\n')
     assert P.load(str(path)).get("llm.api_key_env") == "OTHER_KEY"
+
+
+# ------------------------------------------------------------------------------------------- keyed tables (#314)
+KEYED = {
+    "broll.inserts": (
+        '[broll.inserts.a]\nphrases = ["alpha"]\n',
+        '[broll.inserts.b]\nphrases = ["beta"]\n',
+        {"phrases": ["alpha"]},
+    ),
+    "graphics.callouts": ('[graphics.callouts.a]\ntitle = "A"\n', '[graphics.callouts.b]\ntitle = "B"\n', {"title": "A"}),
+    "graphics.links": (
+        '[graphics.links.a]\nurl = "https://example.org/a"\n',
+        '[graphics.links.b]\nurl = "https://example.org/b"\n',
+        {"url": "https://example.org/a"},
+    ),
+}
+
+
+@pytest.mark.parametrize("key", sorted(KEYED))
+def test_extends_merges_keyed_tables_by_entry_name(tmp_path, key):
+    parent, child, a = KEYED[key]
+    (tmp_path / "parent.toml").write_text('extends = "talking-head"\n' + parent)
+    (tmp_path / "child.toml").write_text('extends = "parent"\n' + child)
+    prof = P.load("child", [str(tmp_path)])
+    assert sorted(prof.get(key)) == ["a", "b"] and prof.get(key)["a"] == a
+    rows = {k: s for k, _v, s in P.explain(prof)}
+    assert rows[key] == f"a from {(tmp_path / 'parent.toml').resolve()}; b from {(tmp_path / 'child.toml').resolve()}"
+
+
+def test_a_child_entry_replaces_the_parents_entry_and_an_empty_one_removes_it(tmp_path):
+    (tmp_path / "parent.toml").write_text(
+        'extends = "talking-head"\n[graphics.callouts.a]\ntitle = "A"\nsubtitle = "old"\n[graphics.callouts.b]\ntitle = "B"\n'
+    )
+    (tmp_path / "child.toml").write_text('extends = "parent"\n[graphics.callouts]\na = { title = "A2" }\nb = {}\n')
+    prof = P.load("child", [str(tmp_path)])
+    assert prof.get("graphics.callouts") == {"a": {"title": "A2"}}  # the whole entry replaced, not deep-merged
+
+
+def test_set_still_replaces_a_keyed_table(tmp_path):
+    (tmp_path / "parent.toml").write_text('extends = "talking-head"\n[graphics.callouts.a]\ntitle = "A"\n')
+    prof = P.load("parent", [str(tmp_path)], overrides=['graphics.callouts={b = {title = "B"}}'])
+    assert prof.get("graphics.callouts") == {"b": {"title": "B"}}
+
+
+def test_builtin_profiles_resolve_as_they_did_before_keyed_tables_merged(monkeypatch):
+    names = [n for n, p, _d in P.list_profiles() if P.BUILTIN.resolve() in p.resolve().parents]
+    merged = {n: P.load(n).values for n in names}
+    monkeypatch.setattr(P, "MERGED_KEYS", frozenset())
+    assert {n: P.load(n).values for n in names} == merged and len(names) > 5
