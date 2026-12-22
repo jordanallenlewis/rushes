@@ -184,7 +184,7 @@ def test_remote_piece_pipeline_overlaps_post_and_respects_its_byte_budget(ctx_fa
     main = _ramp_clip(tmp_path / "take.mp4", seconds=2.0)
     ctx, _ = _ctx(ctx_factory, main, 2.0, [(0.0, 0.2), (0.3, 0.5), (0.6, 0.8)])
     piece_bytes = stage_matte._pipeline_bytes(6, 160, 90)
-    monkeypatch.setattr(stage_matte, "matte_budget", lambda: 2 * piece_bytes)
+    monkeypatch.setenv("RUSHES_MATTE_BUDGET_MB", repr(2 * piece_bytes / 2**20))
     marks: list[tuple[str, int, float]] = []
     lock = threading.Lock()
     live = peak = 0
@@ -224,6 +224,23 @@ def test_remote_piece_pipeline_overlaps_post_and_respects_its_byte_budget(ctx_fa
     assert times[("infer", starts[1])] < times[("post-end", starts[0])]
     assert peak <= 2 * piece_bytes
     assert list(read_artifact(ctx.w("matte.json"), "matte")["pieces"]) == ["0000", "0001", "0002"]
+
+
+def test_a_4k_piece_leaves_room_for_the_next_one_when_memory_is_free(monkeypatch):
+    """#315: one 4K piece took 379 of the 384 MiB all pieces shared, so the remote GPU always waited for this box."""
+    from rushes import hardware
+    from rushes.engines import matte as mt
+    from rushes.stages import matte as stage_matte
+
+    piece = stage_matte._pipeline_bytes(128, 3840, 2160, 15)
+    monkeypatch.delenv("RUSHES_MATTE_BUDGET_MB", raising=False)
+    monkeypatch.setattr(hardware, "mem_headroom_bytes", lambda: 30 * 2**30)
+    assert stage_matte._pipeline_budget(3, 3840, 2160) == 3 * piece
+    monkeypatch.setattr(hardware, "mem_headroom_bytes", lambda: 2**30)  # a small or busy machine: one at a time, as before
+    assert stage_matte._pipeline_budget(3, 3840, 2160) == mt.MATTE_FRAME_BUDGET < 2 * piece
+    monkeypatch.setattr(hardware, "mem_headroom_bytes", lambda: 30 * 2**30)
+    monkeypatch.setenv("RUSHES_MATTE_BUDGET_MB", "500")
+    assert stage_matte._pipeline_budget(3, 3840, 2160) == 500 * 2**20
 
 
 @ffmpeg_only
@@ -1379,7 +1396,7 @@ def test_stride_is_part_of_request_engine_fingerprint(ctx_factory, tmp_path):
     clip.write_bytes(b"fingerprint only")
     one = MatteReq(clip, 0, 3, FPS, stride=1)
     three = MatteReq(clip, 0, 3, FPS, stride=3)
-    assert one.engine_cache_material() == {"stride": 1, "tail_clone": 2, "temporal": 4, "dropout": 2, "strands": 1}
+    assert one.engine_cache_material() == {"stride": 1, "tail_clone": 2, "temporal": 5, "dropout": 2, "strands": 1}
     assert bound.fingerprint(ctx=ctx, req=one) != bound.fingerprint(ctx=ctx, req=three)
 
 
@@ -2190,3 +2207,37 @@ def test_ffmpeg_out_of_memory_is_said_as_such(tmp_path, says, kind):
     with pytest.raises(EngineError) as e:
         list(_frames_from([sys.executable, str(fake)], 4, "ffmpeg could not read piece.mkv"))
     assert e.value.kind == kind and says[-20:] in e.value.message
+
+
+def _subject(h: int = 288, w: int = 512) -> np.ndarray:
+    a = np.zeros((h, w), np.float32)
+    a[40:, 100:400] = 1.0
+    return a
+
+
+def test_flow_reconstruct_infers_a_frame_whose_blend_has_a_small_see_through_pocket():
+    """#301: the keys nearly agree, so neither older guard fires, but the blend is half see-through inside a hand."""
+    from rushes.engines import matte as mt
+
+    pytest.importorskip("cv2")
+    luma_ = np.zeros((288, 512), np.float32)
+    left, right = _subject(), _subject()
+    left[150:156, 200:208] = 0.5  # 48 px: 0.06 % of the subject
+    q = mt._quant_lo
+    blend, score = mt._flow_reconstruct(q(left), q(right), luma_, luma_, luma_, 0.5)
+    assert blend[153, 204] < 0.9 * 65535 and score > 1.0
+    _, clean = mt._flow_reconstruct(q(right), q(right), luma_, luma_, luma_, 0.5)
+    assert clean == 0.0
+
+
+def test_the_room_seen_through_a_bent_arm_is_not_a_pocket():
+    from rushes.engines import matte as mt
+
+    a = _subject()
+    yy, xx = np.mgrid[:288, :512]
+    a[(yy - 160) ** 2 + (xx - 250) ** 2 < 30**2] = 0.0
+    from scipy.ndimage import gaussian_filter
+
+    assert mt._pocket_share(gaussian_filter(a, 1.5)) == 0.0
+    a[100:104, 300:308] = 0.5
+    assert mt._pocket_share(a) > 0.0

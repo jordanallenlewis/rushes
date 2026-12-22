@@ -92,7 +92,7 @@ def _picture_array(picture: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
     return np.clip(p, 0.0, 1.0)
 
 
-def _soft_components(a: np.ndarray, margin: float) -> tuple[np.ndarray, np.ndarray]:
+def soft_components(a: np.ndarray, margin: float) -> tuple[np.ndarray, np.ndarray]:
     """Mark openings by label, including notches whose soft lip reaches a cut frame edge."""
     labels, count = label(a < 0.9)
     opening = np.zeros(count + 1, bool)
@@ -155,7 +155,7 @@ def repair_interior(alpha: np.ndarray, picture: np.ndarray) -> np.ndarray:
     0.5 and the core matches the solid ring; there a few pixels may be a blend of two parts of the subject. A real gap can show different material from every side."""
     a = np.asarray(alpha, np.float32)
     out = a.copy()
-    labels, opening = _soft_components(a, max(1.0, 0.015 * min(a.shape)))
+    labels, opening = soft_components(a, max(1.0, 0.015 * min(a.shape)))
     radius = max(2, round(0.006 * min(a.shape)))
     p = texture = background = None
     for k, bounds in enumerate(find_objects(labels), 1):
@@ -302,7 +302,7 @@ def interior_dips(
     filled = binary_fill_holes(subject)
     margin = max(1.0, 0.015 * min(a.shape))
     interior = distance_transform_edt(filled) > margin
-    low_labels, opening = _soft_components(a, margin)
+    low_labels, opening = soft_components(a, margin)
     opening[low_labels[~filled & (a < 0.5)]] = True
     openings_mask = interior & opening[low_labels]
     texture = _texture(p) if p is not None else None

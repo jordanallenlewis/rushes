@@ -262,7 +262,8 @@ GPU per backend it offers (`null` when unknown), which the client uses to resolv
   about 4 MB down (the low-resolution alpha). Protocol 1 uploaded the whole 6.3 GB source file and downloaded the
   4K alpha (about 45-70 MB for the same piece).
 - **Pieces overlap without changing pixels.** The client keeps the current piece plus at most two pieces ahead,
-  bounded by `RUSHES_MATTE_BUDGET_MB` using each piece's in-flight frame count x source resolution. Thus upload and
+  bounded by each piece's in-flight frame count x source resolution: room for all of them while that is at most a
+  quarter of the free memory, or `RUSHES_MATTE_BUDGET_MB` for all pieces together when it is set. Thus upload and
   worker inference for piece N+1 can run while piece N is lifted, temporally filtered, feathered and encoded locally.
   Results are consumed in EDL order. Concurrent tiny pieces below `RUSHES_REMOTE_TINY_FRAMES` share one worker job and
   are split before the unchanged per-piece post-processing, so temporal state never crosses a cut. Any error cancels

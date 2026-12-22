@@ -36,6 +36,33 @@ def test_a_chart_on_its_own_black_background_has_no_bars():
     assert B.bar_shares(f) == NO_BARS
 
 
+def _disc(h: int = 180, w: int = 172, r: int = 84) -> np.ndarray:
+    y, x = np.mgrid[:h, :w]
+    f = np.where((y - h / 2 + 0.5) ** 2 + (x - w / 2 + 0.5) ** 2 <= r * r, 150, 16).astype(np.uint8)
+    return np.repeat(f[None], 6, axis=0)
+
+
+def test_a_globe_with_its_black_sides_cut_away_is_not_a_letterbox():
+    f = _disc()
+    bars = B.bar_shares(f)
+    assert bars["top"] > 0 and bars["bottom"] > 0  # what qa measured on the NASA sea-level globe
+    assert B.straight_bars(f, bars) == NO_BARS
+
+
+@pytest.mark.parametrize("turned", [False, True])
+@pytest.mark.parametrize("dark_side", [False, True])
+def test_a_real_letterbox_keeps_its_bars_even_with_one_dark_side(turned, dark_side):
+    f = np.full((6, 180, 172), 16, np.uint8)
+    f[:, 12:-12] = 150
+    if dark_side:
+        f[:, 12:30, 40:] = 16  # a dark sky under the top bar
+    if turned:
+        f = f.swapaxes(1, 2)
+    bars = B.bar_shares(f)
+    assert sum(v > 0 for v in bars.values()) == 2
+    assert B.straight_bars(f, bars) == bars
+
+
 def test_a_crossfade_frame_does_not_hide_the_bars():
     f = _pillarbox(n=20)
     f[:3] = 120  # the first frames still mix the A-roll in

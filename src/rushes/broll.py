@@ -886,6 +886,8 @@ BAR_LUMA = 24.0  # a column or row whose brightest pixels stay under this over t
 BAR_MIN = 0.03  # a dark edge narrower than this share of the frame is not a pillarbox or letterbox
 BAR_SYM = 0.015  # the two bars of a pillarbox (letterbox) differ by at most this share: a fit centres the picture
 BAR_ACROSS = 0.06  # and the picture reaches within this share of the other two edges
+BAR_EDGE_DEPTH = 0.01  # straight_bars: how far inside a bar's edge, as a share of the frame, the picture is checked
+BAR_EDGE_LIT = 0.4  # and the share of that line which is picture; a circle filling the frame lights 0.2 of it there
 COVER_MAX_CROP = 0.12  # fit = auto: content that fills the frame losing at most this share is cropped to fill
 STATIC_MOTION = 10.0  # broll.static_motion default: mean luma change over 1 s under this is a still picture
 PUSH_IN = 1.06  # broll.push_in default: a still insert's slow push-in ends at this scale
@@ -926,6 +928,31 @@ def boxed(edges: dict[str, float]) -> dict[str, float]:
         pair = edges[a] >= BAR_MIN and edges[b] >= BAR_MIN and abs(edges[a] - edges[b]) <= BAR_SYM
         if pair and max(edges[c], edges[d]) < BAR_ACROSS:
             out[a], out[b] = edges[a], edges[b]
+    return out
+
+
+def straight_bars(frames, bars: dict[str, float]) -> dict[str, float]:  # noqa: ANN001 - (n, h, w)
+    """``bars`` without a pair whose inner edge is not a straight line across the picture.
+
+    For frames whose own dark margins were cut away on one axis: a globe on black then reaches both cut edges and its
+    margins on the other axis look like a letterbox (#147). A real bar ends in a full row or column of picture; a round
+    subject starts as a short arc. The row (column) `BAR_EDGE_DEPTH` inside each bar must be lit across at least
+    `BAR_EDGE_LIT` of its length in the typical frame, on at least one of the two sides (one side may be a dark sky)."""
+    import numpy as np  # noqa: PLC0415
+
+    f = np.asarray(frames, dtype=np.float32)
+    out = dict(bars)
+    for a, b, lines in (("top", "bottom", f), ("left", "right", f.swapaxes(-1, -2) if f.ndim == 3 else f)):
+        if not (out[a] and out[b]):
+            continue
+        n = lines.shape[1]
+        depth = max(1, round(BAR_EDGE_DEPTH * n))
+        first, last = round(out[a] * n) + depth, n - 1 - round(out[b] * n) - depth
+        if first >= last:
+            continue
+        lit = [float(np.median((lines[:, i] >= BAR_LUMA).mean(axis=-1))) for i in (first, last)]
+        if max(lit) < BAR_EDGE_LIT:
+            out[a] = out[b] = 0.0
     return out
 
 

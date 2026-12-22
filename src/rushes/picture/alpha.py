@@ -25,9 +25,11 @@ except ImportError:  # pragma: no cover - depends on the environment
 
 __all__ = ["TEMPORAL_VERSION", "feather", "guided_upsample", "temporal_filter"]
 
-TEMPORAL_VERSION = 4  # bounded hold at unchanged source pixels
+TEMPORAL_VERSION = 5  # 4: bounded hold at unchanged source pixels; 5: a large alpha step is taken whole
 _MOTION_BLUR = 9  # box size for the local frame-difference estimate
 _HOLD_DELTA = 0.05
+_STEP_MOTION = 0.5 / 255  # blurred luma change above which a large alpha step counts as real
+_STEP_FROM, _STEP_FULL = 0.2, 0.5  # alpha changes from here on are smoothed less, and from there on not at all
 _W_MIN = 0.5  # minimum new-frame weight outside the hold
 _W_GAIN = 8.0  # weight gained per unit of blurred luma difference
 
@@ -121,6 +123,11 @@ def _temporal_weight(diff: np.ndarray, motion: np.ndarray, delta: np.ndarray, st
     w = np.clip(_W_MIN + _W_GAIN * motion, _W_MIN, 1.0)
     w = 1.0 - strength * (1.0 - w)
     if strength > 0:
+        # A large step where the picture moved is the subject arriving or leaving, not model boil. Averaging it left the
+        # wall seen a frame ago inside a passing hand of about the wall's brightness: a see-through patch in solid skin
+        # (#301). Where nothing moved, a one-frame model dip stays damped.
+        step = np.clip((np.abs(delta) - _STEP_FROM) / (_STEP_FULL - _STEP_FROM), 0.0, 1.0)
+        w = np.where(motion > _STEP_MOTION, np.maximum(w, step), w).astype(np.float32, copy=False)
         still = diff <= np.finfo(np.float32).eps  # Allow rounding between tiled and matrix RGB conversion.
         w[still & (np.abs(delta) < _HOLD_DELTA)] = 0
     return w
@@ -131,7 +138,7 @@ def temporal_filter(alphas: Iterable[np.ndarray], lumas: Iterable[np.ndarray], s
 
     Weight of the new frame is ``w = clip(0.5 + 8 d, 0.5, 1)`` with ``d`` the 9x9-mean luma
     difference to the previous frame, then scaled by ``strength``: ``w' = 1 - strength * (1 - w)``. Still
-    pixels hold their alpha for changes below 0.05. ``strength`` 0 passes the input through.
+    pixels hold their alpha for changes below 0.05, and a change of 0.5 or more where the picture moved is taken whole (a real arrival). ``strength`` 0 passes the input through.
     """
     s = float(np.clip(strength, 0.0, 1.0))
     prev_a: np.ndarray | None = None
