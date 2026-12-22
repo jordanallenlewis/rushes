@@ -426,6 +426,13 @@ emphasis_min_gap = 20.0
 [intro]
 place = "after_hook"
 
+[montage]
+source = ""         # off: a folder of clips and stills, or "runs" (the take's earlier outputs)
+max_tiles = 64
+resolve_to = ""     # an SVG or PNG mask the wall resolves into; empty = none
+tilt = false
+seed = 0
+
 [render]
 width = 1920
 height = 1080

@@ -1,1 +1,0 @@
-A montage wall planner (`rushes.picture.montage`): a seeded grid of supplied pictures that grows 1, 4, 16, 64 tiles on the beat grid, keeps clear of protected read and face areas, and can resolve into a mark from a logo mask with a still hold. No stage or profile key uses it yet.

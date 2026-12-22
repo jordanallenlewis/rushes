@@ -1938,6 +1938,31 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"enum": ["start", "after_hook"]},
         ),
     },
+    "montage": {
+        "source": (
+            S,
+            "What `rushes montage` builds its wall of outputs from (an opener or closer for render.intro / "
+            "render.outro): a folder of clips and stills (relative to the take folder), or runs = the outputs of the "
+            "take's earlier runs (<take>/_rushes/*/out). Only those files are used, each listed with its hash in the "
+            "clip's manifest. Empty = off.",
+            {},
+        ),
+        "max_tiles": (
+            I,
+            "Most tiles on the wall: the grid multiplies 1, 4, 16, 64, ... (on the beat grid when one is given) up to "
+            "this. A mark needs a fine enough wall, often 1024: its lit cells must match the mask's area within 2 % "
+            "and hold 92 % of its ink (gates montage_mark_coverage, montage_mark_shape).",
+            {"minimum": 1, "maximum": 1024},
+        ),
+        "resolve_to": (
+            S,
+            "An SVG or PNG mask (a logo: a PNG's alpha, or dark on light) the wall resolves into: the cells it covers "
+            "keep their tiles, the others fade, and the mark holds still for 1.25 s. Empty or none = the last wall holds.",
+            {},
+        ),
+        "tilt": (B, "Tip the last wall back like a floor over 24 frames before it holds or resolves.", {}),
+        "seed": (I, "Seed of the tile layout: one seed always gives the same wall.", {"minimum": 0}),
+    },
     "render": {
         "width": (I, "Master width in pixels.", {"minimum": 16, "maximum": 7680}),
         "height": (I, "Master height in pixels.", {"minimum": 16, "maximum": 4320}),
