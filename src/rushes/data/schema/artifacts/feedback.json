@@ -151,6 +151,27 @@
               "always"
             ],
             "description": "video (default): this video only; always: a style note becomes a locked key with provenance in the profile file"
+          },
+          "mark": {
+            "type": "object",
+            "description": "where the note points on the frame (drawn in Review): a shape normalised to the picture (0..1, the top left is 0, 0), the take time and the version it was drawn on, and the decisions on screen there; a local note applies to the marked decision of its kind",
+            "required": ["shape", "x0", "y0", "x1", "y1"],
+            "properties": {
+              "shape": {"enum": ["circle", "box", "arrow"], "description": "circle and box: the corners of its bounding box; arrow: from (x0, y0) to its head at (x1, y1)"},
+              "x0": {"type": "number", "minimum": 0, "maximum": 1},
+              "y0": {"type": "number", "minimum": 0, "maximum": 1},
+              "x1": {"type": "number", "minimum": 0, "maximum": 1},
+              "y1": {"type": "number", "minimum": 0, "maximum": 1},
+              "src": {"type": "number", "minimum": 0, "description": "take (source) time in seconds of the frame it was drawn on"},
+              "version": {"type": "string", "maxLength": 64, "description": "the picture it was drawn on: master or draft"},
+              "decisions": {
+                "type": "array",
+                "maxItems": 16,
+                "items": {"type": "string", "maxLength": 128},
+                "description": "the decisions it points at, first the one it was drawn on or picked from the list"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false

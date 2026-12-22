@@ -10,12 +10,13 @@
   import { filterDecisions, isUnsure, joinAgent, nextOpen, rowState, worthIds, type FilterId } from '../lib/reviewFilters';
   import { flags } from '../lib/timelineFlags';
   import { fmtTime } from '../lib/runModel';
-  import type { Box, ChangeFields, ReviewPack, SignoffStatus } from '../lib/types';
+  import type { Box, ChangeFields, CompareStage, NoteMark, NoteShape, ReviewPack, RunRequest, SignoffStatus } from '../lib/types';
   import Timeline, { type Marker } from '../components/Timeline.svelte';
   import DecisionList from '../components/DecisionList.svelte';
   import DecisionItem from '../components/DecisionItem.svelte';
   import Signoff from '../components/Signoff.svelte';
   import BeforeAfter from '../components/BeforeAfter.svelte';
+  import StagePick from '../components/StagePick.svelte';
   import ShapePanel from '../components/ShapePanel.svelte';
   import Icon from '../components/Icon.svelte';
   import Transport from '../components/Transport.svelte';
@@ -28,6 +29,9 @@
   } from '../lib/arrange';
   import type { MoveEntry } from '../lib/types';
   import { alignedCuts, dragEdge } from '../lib/cutEdges';
+  import { sourceLayout } from '../lib/sourceTime';
+  import { finishMark, markFromDecision, marksAt } from '../lib/noteMark';
+  import MarkLayer from '../components/MarkLayer.svelte';
 
   let { s }: { s: Session } = $props();
 
@@ -38,6 +42,34 @@
   let draftOk = $state(false);
   let draftN = $state(0); // bumps the draft URL after a new draft render
   let baStage = $state('render');
+  // #455: which stages Before / after can show (a finished run removes the skin and bokeh pictures once QA passes);
+  // asked again when a run starts or ends, so the stages come back after a re-run that keeps them
+  let baStages = $state<CompareStage[] | null>(null);
+  let keeping = $state(false);
+  $effect(() => {
+    if (source !== 'ba') return;
+    const take = s.take;
+    const profile = s.profile;
+    void s.active?.run_id;
+    let dead = false;
+    app.client.compareStages(take, profile).then(
+      (r) => !dead && (baStages = r.stages),
+      () => !dead && (baStages = null), // an older server: every stage, and its own reason when a picture is missing
+    );
+    return () => (dead = true);
+  });
+  async function keepStages(run: RunRequest) {
+    keeping = true;
+    try {
+      await app.client.run(s.take, { ...run, profile: s.profile });
+      app.toast('ok', `Re-running ${(run.only ?? []).join(' and ')} and keeping their pictures for Before / after`);
+      await s.refreshRun();
+    } catch (e) {
+      app.error(e, 'Could not start the re-run');
+    } finally {
+      keeping = false;
+    }
+  }
   let video = $state<HTMLVideoElement | null>(null);
   let t = $state(0);
   let playing = $state(false);
@@ -77,6 +109,9 @@
         ]
       : [],
   );
+  // #459: the take in source time, for the overview's toggle (null when it cannot be drawn on one line)
+  let srcView = $state(false);
+  const srcLayout = $derived(pack && s.edl ? sourceLayout(s.edl.pieces, pack.removed, pack.trims ?? [], pack.source_duration) : null);
   const activeBoxes = $derived(boxes.filter((b) => (arrange ? !!b.ar : t >= b.t0 && t < b.t1)));
 
   const runId = $derived(s.run.run);
@@ -133,6 +168,7 @@
         { id: 'review.keep', title: 'Keep decision', group: 'Review', keys: 'A', icon: 'check', hint: 'Keep', aliases: ['approve', 'accept', 'yes'], when: () => !!curD, run: () => voteKey('approve') },
         { id: 'review.reject', title: 'Reject decision', group: 'Review', keys: 'R / X', icon: 'x', hint: 'Reject', aliases: ['decline', 'no', 'remove'], when: () => !!curD, run: () => voteKey('reject') },
         { id: 'review.note', title: 'Note at the playhead', group: 'Review', keys: 'N', icon: 'note', aliases: ['comment', 'annotate'], run: () => bar?.focus('note') },
+        { id: 'review.mark', title: 'Mark the frame: point a note at a spot (circle, box or arrow)', group: 'Review', icon: 'pencil', aliases: ['circle', 'draw', 'arrow', 'box', 'point at'], when: () => source !== 'ba', run: () => { marking = !marking; bar?.focus('note'); } },
         { id: 'review.direct', title: 'Direct the agent in plain words', group: 'Review', keys: 'D', icon: 'spark', aliases: ['tell', 'ask', 'direction', 'propose'], run: () => bar?.focus('direct') },
         { id: 'review.before-after', title: 'Before / after', group: 'Review', keys: 'B', icon: 'split', aliases: ['compare', 'wipe'], run: () => (source = source === 'ba' ? (draftOk ? 'draft' : 'master') : 'ba') },
         { id: 'review.source', title: 'Draft or master', group: 'Review', keys: 'M', icon: 'film', run: () => (source = source === 'draft' ? 'master' : draftOk ? 'draft' : 'master') },
@@ -142,6 +178,7 @@
         { id: 'review.save', title: 'Save feedback', group: 'Review', keys: 'Mod+S', inFields: true, when: () => !!app.caps.feedback && s.fbAvailable !== false, run: () => void save() },
         { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${rerunFrom}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0 && !s.profileMissing, run: () => void apply() },
         { id: 'review.arrange', title: 'Arrange: drag graphics, the camera and captions', group: 'Review', aliases: ['move', 'layout', 'position'], when: () => source !== 'ba', run: () => (arrange = !arrange) },
+        { id: 'review.source-time', title: 'Source time: the whole take, with what the cut removed', group: 'Review', aliases: ['take time', 'removed', 'gaps', 'pauses'], when: () => !!srcLayout, run: () => (srcView = !srcView) },
         { id: 'review.edit-cuts', title: 'Edit cuts', group: 'Review', aliases: ['trim', 'drag edges'], when: () => !!cuts, run: () => (editCuts = !editCuts) },
         { id: 'review.zoom-in', title: 'Zoom the picture in', group: 'Review', keys: '+ / =', run: () => zoomBy(1.25) },
         { id: 'review.zoom-out', title: 'Zoom the picture out', group: 'Review', keys: '-', run: () => zoomBy(0.8) },
@@ -223,6 +260,30 @@
     const next = d.votable && rowState(s.fb, d) !== 'open' ? nextOpen(shownList, s.fb, d.id) : null;
     if (next) pick(next, true);
     else void focusRow(d.id);
+  }
+  // #601: a note drawn on the paused frame. The drawing waits for the picture to stop; a note added with nothing
+  // drawn points at the decision picked in the list (the keyboard way).
+  let marking = $state(false);
+  let markShape = $state<NoteShape>('circle');
+  let markDraft = $state<Pick<NoteMark, 'shape' | 'x0' | 'y0' | 'x1' | 'y1'> | null>(null);
+  let videoAspect = $state<number | undefined>(undefined); // a vertical or cropped master sits inside bars
+  $effect(() => {
+    if (marking && playing) video?.pause();
+  });
+  $effect(() => {
+    if (!marking) markDraft = null;
+  });
+  function takeMark(): NoteMark | null {
+    const c = {
+      t,
+      pieces: s.edl?.pieces ?? [],
+      version: source === 'draft' && draftOk ? 'draft' : 'master',
+      boxes: activeBoxes.map((b) => ({ id: b.id, box: live[b.id] ?? b.box })),
+      onScreen: list.filter((d) => d.t0 <= t && t < d.t1).map((d) => d.id),
+    };
+    if (markDraft) return finishMark({ ...markDraft, shape: markShape }, c);
+    const d = selected ?? curD?.id;
+    return d ? markFromDecision(d, c) : null;
   }
   const selected = $derived.by(() => {
     const d = picked ? list.find((x) => x.id === picked) : undefined;
@@ -655,7 +716,9 @@
                 onplay={() => (playing = true)}
                 onpause={() => (playing = false)}
                 onclick={videoClick}
+                onloadedmetadata={() => (videoAspect = video && video.videoHeight ? video.videoWidth / video.videoHeight : undefined)}
               ></video>
+              <MarkLayer {marking} shape={markShape} aspect={videoAspect} bind:draft={markDraft} shown={playing ? [] : marksAt(s.fb.notes, t)} />
               {#if curMove}
                 {@const f = framingNow(curMove)}
                 {@const r = cropRect(f)}
@@ -705,8 +768,10 @@
               {/if}
               {#each activeBoxes as b (b.id)}
                 {@const bx = live[b.id] ?? b.box}
-                <div class="box" class:edit={arrange} class:held={drag?.id === b.id} class:moved={s.changes.some((c) => c.id === b.id)} style="left:{bx.x * 100}%;top:{bx.y * 100}%;width:{bx.w * 100}%;height:{bx.h * 100}%">
-                  <span>{b.label}{#if arrange && b.ar}{' · '}{placeLabel(placeOf(b) ?? '')}{/if}</span>
+                {@const gone = s.fb.votes[b.id]?.action === 'reject'}
+                <!-- #456: the master shows a rejected item until the re-render lands: its box says it is rejected -->
+                <div class="box" class:edit={arrange} class:held={drag?.id === b.id} class:moved={s.changes.some((c) => c.id === b.id)} class:rejected={gone} data-box={b.id} data-state={gone ? 'rejected' : undefined} title={gone ? `${b.label}: rejected, gone after the re-run` : undefined} style="left:{bx.x * 100}%;top:{bx.y * 100}%;width:{bx.w * 100}%;height:{bx.h * 100}%">
+                  <span>{b.label}{#if gone}{' · rejected'}{/if}{#if arrange && b.ar}{' · '}{placeLabel(placeOf(b) ?? '')}{/if}</span>
                   {#if arrange && b.ar}
                     <button class="move" aria-label="Place {b.label}: {placeLabel(placeOf(b) ?? '')}; drag, or arrow keys" onpointerdown={(e) => boxDown(e, b, 'move')} onkeydown={(e) => boxKey(e, b)}></button>
                     {#if b.ar.kind === 'camera'}
@@ -717,6 +782,13 @@
                 </div>
               {/each}
             </div>
+            {/if}
+            {#if marking && source !== 'ba'}
+              <div class="seg markshape" role="radiogroup" aria-label="Shape to draw">
+                {#each ['circle', 'box', 'arrow'] as const as k (k)}
+                  <button type="button" role="radio" aria-checked={markShape === k} onclick={() => { markShape = k; if (markDraft) markDraft = { ...markDraft, shape: k }; }}>{k}</button>
+                {/each}
+              </div>
             {/if}
             {#if source !== 'ba'}<span class="srcchip chip" class:right={chipMoved}>{source === 'draft' && draftOk ? 'draft' : 'master'}</span>{/if}
           </div>
@@ -735,9 +807,7 @@
             <button class="btn sm ghost icon" onclick={() => zoomBy(1.25)} disabled={view.z >= 4 || source === 'ba'} aria-label="Zoom in (+)" title="Zoom in (+)">+</button>
           </div>
           {#if source === 'ba'}
-            <select bind:value={baStage} aria-label="Stage to compare">
-              <option value="skin">skin</option><option value="bokeh">bokeh</option><option value="render">render</option>
-            </select>
+            <StagePick stages={baStages} stage={baStage} onstage={(n) => (baStage = n)} onrerun={keepStages} busy={keeping || !!s.active} />
           {/if}
           <div class="seg" role="tablist" aria-label="Picture">
             <button role="tab" aria-selected={source === 'draft'} disabled={!draftOk} title={app.caps.draft ? (draftOk ? 'The draft render' : 'No draft yet') : 'Draft renders: coming soon (R1)'} onclick={() => (source = 'draft')}>Draft{#if !app.caps.draft}<small>soon</small>{/if}</button>
@@ -746,7 +816,7 @@
           </div>
         </Transport>
 
-        <ShapePanel bind:this={bar} {s} {selected} at={t} bind:mode={barMode} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
+        <ShapePanel bind:this={bar} {s} {selected} at={t} bind:mode={barMode} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
       </div>
     </div>
   {/if}
@@ -758,6 +828,8 @@
     peaks={s.peaks}
     words={s.words}
     pieces={s.edl?.pieces ?? []}
+    source={srcLayout}
+    bind:sourceView={srcView}
     notes={s.fb.notes}
     flags={flagsNow}
     editCuts={editCuts && !!cuts}
@@ -790,6 +862,7 @@
   .stage :global(.ba .stack) { height: 100%; }
   video { width: 100%; height: 100%; display: block; object-fit: contain; outline: none; }
   /* what is drawn over the picture says its name only when you point at the picture, or while arranging */
+  .markshape { position: absolute; z-index: 3; top: 8px; left: 50%; transform: translateX(-50%); }
   .srcchip, .box span { opacity: 0; transition: opacity var(--m-fast) var(--ease); }
   .stage:hover .srcchip, .stage:hover .box span, .stage.arranging .srcchip, .stage.arranging .box span, .stage:focus-within .box span { opacity: 1; }
   /* over the picture nothing follows the theme, because the picture does not: light marks on a dark scrim */
@@ -799,6 +872,9 @@
   .box { position: absolute; border: 1.5px dashed transparent; border-radius: var(--r-sm); pointer-events: none; transition: border-color var(--m-fast) var(--ease); }
   .stage:hover .box, .stage.arranging .box { border-color: var(--edge); }
   .box span { position: absolute; top: 4px; left: 4px; max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-sm); background: var(--c-media-scrim); color: var(--c-on-media); padding: 1px 6px; border-radius: var(--r-xs); font-weight: 600; pointer-events: none; white-space: nowrap; }
+  /* a rejected item, until the re-render takes it out: struck through and dimmed, its label always shown */
+  .box.rejected, .stage:hover .box.rejected { border: 1.5px solid var(--c-on-media); background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c-media-scrim) 70%, transparent) 0 6px, transparent 6px 12px); }
+  .stage .box.rejected span { opacity: 1; text-decoration: line-through; }
   .box.edit { pointer-events: auto; background: color-mix(in srgb, var(--c-on-media) 10%, transparent); }
   .box .move { position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 100%; height: max(100%, 44px); min-width: 44px; min-height: 44px; background: none; border: none; cursor: grab; touch-action: none; }
   .box.held .move { cursor: grabbing; }
@@ -837,7 +913,6 @@
   .zoom { display: flex; align-items: center; gap: var(--s-1); }
   .zlabel { min-width: 52px; }
   .seg small { color: var(--c-warning); font-size: var(--fs-micro); }
-  select { height: var(--h-sm); padding: 0 var(--s-3); border: 0; border-radius: var(--r-sm); background: var(--c-raised); color: var(--c-text); font-size: var(--fs-sm); }
   .phone-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); padding: var(--s-4); border-bottom: 1px solid var(--c-line); }
   @media (max-width: 1399px) {
     .top { grid-template-columns: 320px minmax(0, 1fr); }

@@ -1,5 +1,5 @@
 // The review pack (R2) as one decision list in output time, plus the feedback a person gives on it. Pure.
-import type { Feedback, FeedbackDecision, FeedbackNote, ReviewPack, SignoffGroup } from './types';
+import type { Feedback, FeedbackDecision, FeedbackNote, NoteMark, ReviewPack, SignoffGroup } from './types';
 import { DECISION_ID, PROPOSED } from './changes';
 
 export type DecisionKind = 'chapter' | 'cut' | 'removed' | 'trim' | 'graphic' | 'overlay' | 'move' | 'caption';
@@ -119,10 +119,10 @@ export function vote(s: FeedbackState, d: Decision, action: 'approve' | 'reject'
   return { ...s, votes, dirty: true };
 }
 
-export function addNote(s: FeedbackState, t: number, text: string): FeedbackState {
+export function addNote(s: FeedbackState, t: number, text: string, mark?: NoteMark | null): FeedbackState {
   const clean = text.trim();
   if (!clean) return s;
-  const notes = [...s.notes, { t: Math.round(t * 1000) / 1000, text: clean }].sort((a, b) => a.t - b.t);
+  const notes = [...s.notes, { t: Math.round(t * 1000) / 1000, text: clean, ...(mark ? { mark } : {}) }].sort((a, b) => a.t - b.t);
   return { ...s, notes, dirty: true };
 }
 

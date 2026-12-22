@@ -25,6 +25,7 @@
   import { readPref, writePref } from '../lib/prefs';
   import { fmtTime } from '../lib/runModel';
   import { defaultSpan, windowAt, type Flags } from '../lib/timelineFlags';
+  import { editToSource, sourceToEdit, type SourceLayout } from '../lib/sourceTime';
 
   let {
     duration,
@@ -37,6 +38,8 @@
     notes = [],
     flags = { pauses: [], jumps: [] },
     editCuts = false,
+    source = null,
+    sourceView = $bindable(false),
     skimming = false,
     oncutdrag,
     onmarker,
@@ -53,6 +56,10 @@
     notes?: { t: number; text: string }[];
     flags?: Flags;
     editCuts?: boolean;
+    /** The take in source time (#459): offered as a toggle on the overview when given. */
+    source?: SourceLayout | null;
+    /** The overview shows the take in source time (the toggle lives in the review tools). */
+    sourceView?: boolean;
     /** Pointing at the detail tracks previews that moment in the viewer; the playhead stays. */
     skimming?: boolean;
     oncutdrag?: (pieceIndex: number, edge: 'in' | 'out', t: number) => void;
@@ -63,8 +70,11 @@
   let track = $state<HTMLDivElement | null>(null);
   let over = $state<HTMLDivElement | null>(null);
   let laneW = $state(0);
-  let dragging = $state<null | { kind: 'head'; x: number; t: number } | { kind: 'over' } | { kind: 'cut'; i: number; edge: 'in' | 'out'; t: number; x: number; off: number; moved: boolean }>(null);
+  let dragging = $state<null | { kind: 'head'; x: number; t: number } | { kind: 'over' } | { kind: 'cut'; i: number; edge: 'in' | 'out'; t: number; x: number; off: number; moved: boolean; slop: number; at: number }>(null);
   let skimT = $state<number | null>(null);
+  // the overview in source time: the whole take, the removed spans open with their reason (#459)
+  const inSrc = $derived(sourceView && !!source);
+  const srcPct = (t: number) => `${source ? Math.min(100, Math.max(0, (t / source.duration) * 100)) : 0}%`;
   const stored = Number(readPref(STORE)) || TIMELINE.base;
   const clampH = (v: number) => Math.round(Math.min(TIMELINE.max, Math.max(TIMELINE.min, v)));
   let height = $state(clampH(stored));
@@ -130,16 +140,22 @@
     if (!dragging) return skim(e);
     // the detail slides as the playhead moves: a drag is measured from where it began, at the detail's own scale
     if (dragging.kind === 'head') time = Math.min(dur, Math.max(0, dragging.t + ((e.clientX - dragging.x) / Math.max(1, laneW)) * shown));
-    else if (dragging.kind === 'cut' && (dragging.moved || Math.abs(e.clientX - dragging.x) > 3)) dragging = { ...dragging, moved: true, t: Math.min(dur, Math.max(0, tAt(e.clientX) - dragging.off)) };
+    else if (dragging.kind === 'cut' && (dragging.moved || Math.abs(e.clientX - dragging.x) > dragging.slop)) dragging = { ...dragging, moved: true, t: Math.min(dur, Math.max(0, tAt(e.clientX) - dragging.off)) };
   }
-  function up() {
-    if (dragging?.kind === 'cut' && dragging.moved) oncutdrag?.(dragging.i, dragging.edge, dragging.t);
+  function up(e?: PointerEvent) {
+    if (dragging?.kind === 'cut') {
+      if (dragging.moved) oncutdrag?.(dragging.i, dragging.edge, dragging.t);
+      else if (e?.type === 'pointerup') time = dragging.at; // a click on a handle seeks, as on the rest of the strip
+    }
     dragging = null;
   }
+  /** How far a press on a cut handle must travel before the handle moves (#458): less is a click, which seeks. */
+  const SLOP = { mouse: 4, other: 10 };
   function cutDown(e: PointerEvent, i: number, edge: 'in' | 'out', t: number) {
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    dragging = { kind: 'cut', i, edge, t, x: e.clientX, off: tAt(e.clientX) - t, moved: false }; // a plain click is no drag
+    const slop = e.pointerType === 'mouse' ? SLOP.mouse : SLOP.other; // a finger or a pen wobbles more than a mouse
+    dragging = { kind: 'cut', i, edge, t, x: e.clientX, off: tAt(e.clientX) - t, moved: false, slop, at: tAt(e.clientX) };
   }
   function key(e: KeyboardEvent) {
     const step = e.shiftKey ? 5 : 1;
@@ -153,7 +169,8 @@
   function overAt(e: PointerEvent) {
     if (!over) return;
     const r = over.getBoundingClientRect();
-    time = Math.min(dur, Math.max(0, ((e.clientX - r.left) / r.width) * dur));
+    const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    time = inSrc && source ? Math.min(dur, sourceToEdit(source, f * source.duration)) : f * dur;
   }
   function overDown(e: PointerEvent) {
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -207,12 +224,24 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div class="grip" role="separator" aria-orientation="horizontal" aria-label="Height of the timelines" aria-valuemin={TIMELINE.min} aria-valuemax={TIMELINE.max} aria-valuenow={height} tabindex="0" onpointerdown={sizeDown} onpointermove={sizeMove} onpointerup={() => (sizing = null)} onpointercancel={() => (sizing = null)} ondblclick={() => setHeight(TIMELINE.base)} onkeydown={sizeKey}></div>
   <div class="rows">
-    <span class="lab">Overview</span>
+    <span class="lab">{inSrc ? 'Take' : 'Overview'}</span>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="overview" bind:this={over} data-testid="overview" onpointerdown={overDown} onpointermove={overMove} onpointerup={up} onpointercancel={up}>
+    <div class="overview" class:src={inSrc} bind:this={over} data-testid="overview" data-view={inSrc ? 'source' : 'edit'} onpointerdown={overDown} onpointermove={overMove} onpointerup={up} onpointercancel={up}>
       {#if wavePath}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d={wavePath} /></svg>{/if}
+      {#if source}
+        <!-- the same blocks in both views: in edit time a removed span has no width, so toggling animates it open or shut -->
+        <div class="blocks" aria-hidden={!inSrc}>
+          {#each source.blocks as b, i (i)}
+            <i class="blk {b.kind}" data-reason={b.reason} title={inSrc ? b.label : undefined} style="left:{inSrc ? srcPct(b.src0) : pct(b.out0)};width:{inSrc ? srcPct(b.src1 - b.src0) : pct(b.out1 - b.out0)}">{#if b.kind === 'gone'}<span>{b.reason}</span>{/if}</i>
+          {/each}
+          <i class="srchead" style="left:{srcPct(editToSource(source, time))}"></i>
+        </div>
+      {/if}
       {#each markers as m (m.id)}<i class="tick {m.state}" class:unsure={m.unsure && m.state === 'open'} style="left:{pct(m.t0)}"></i>{/each}
       <div class="viewport" data-testid="viewport" style="left:{pct(win.t0)};width:{(shown / dur) * 100}%"></div>
+      {#if source}
+        <button class="srct" aria-pressed={inSrc} data-command="review.source-time" title={inSrc ? 'Back to edit time: the removed spans close at their joins' : 'Show the whole take: what the cut removed, and why'} onpointerdown={(e) => e.stopPropagation()} onclick={() => (sourceView = !sourceView)}>Source time</button>
+      {/if}
     </div>
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -317,7 +346,7 @@
     </div>
   </div>
   <div class="headwrap" aria-hidden="true">
-    <div class="playhead" data-testid="playhead" style="left:{pct(time)}"><i></i></div>
+    <div class="playhead" class:below={inSrc} data-testid="playhead" style="left:{pct(time)}"><i></i></div>
     {#if skimT !== null}<div class="skim" style="left:{((skimT - win.t0) / shown) * 100}%"></div>{/if}
   </div>
 </section>
@@ -335,6 +364,22 @@
   .overview { position: relative; overflow: hidden; border-radius: var(--r-xs); background: var(--c-raised); cursor: ew-resize; touch-action: none; }
   .overview svg { position: absolute; inset: 0; width: 100%; height: 100%; }
   .overview path { stroke: var(--c-faint); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: 0.35; }
+  /* source time (#459): kept pieces and removed spans; the blocks slide between the two layouts */
+  .srct { position: absolute; z-index: 1; top: 50%; right: 4px; transform: translateY(-50%); height: 24px; padding: 0 var(--s-3); border: 1px solid var(--c-line); border-radius: var(--r-xs); background: var(--c-surface); color: var(--c-muted); font-size: var(--fs-micro); cursor: pointer; }
+  .srct[aria-pressed='true'] { border-color: var(--c-line-strong); color: var(--c-text); }
+  .blocks { position: absolute; inset: 0; pointer-events: none; }
+  .blk { position: absolute; top: 4px; bottom: 4px; overflow: hidden; border-radius: var(--r-xs); transition: left var(--m-panel) var(--ease), width var(--m-panel) var(--ease), opacity var(--m-panel) var(--ease); }
+  .blk.kept { opacity: 0; background: color-mix(in oklch, var(--c-text) 14%, transparent); }
+  .blk.gone { background: repeating-linear-gradient(135deg, color-mix(in oklch, var(--c-faint) 40%, transparent) 0 4px, transparent 4px 8px); box-shadow: inset 0 0 0 1px var(--c-line-strong); }
+  .src .blk.kept { opacity: 1; }
+  .src .blocks { pointer-events: auto; }
+  .blk span { position: absolute; left: 3px; bottom: 1px; color: var(--c-muted); font-size: var(--fs-micro); line-height: var(--lh-micro); white-space: nowrap; opacity: 0; transition: opacity var(--m-panel) var(--ease); }
+  .src .blk span { opacity: 1; }
+  .srchead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--c-playhead); opacity: 0; }
+  .src .srchead { opacity: 1; }
+  .src svg, .src .tick, .src .viewport { opacity: 0; }
+  .overview svg, .tick, .viewport { transition: opacity var(--m-panel) var(--ease); }
+  @media (prefers-reduced-motion: reduce) { .blk, .blk span, .overview svg, .tick, .viewport { transition: none; } }
   /* decision ticks, coloured by state only */
   .tick { position: absolute; top: 12px; bottom: 12px; width: 2px; margin-left: -1px; background: var(--c-faint); }
   .tick.kept { background: var(--c-text); }
@@ -375,6 +420,9 @@
   .pin { position: absolute; top: 3px; width: 10px; height: 10px; margin-left: -5px; padding: 0; border: 0; border-radius: 50% 50% 50% 0; background: var(--c-warning); transform: rotate(-45deg); }
   .headwrap { position: absolute; top: var(--s-2); right: var(--s-5); bottom: var(--s-2); left: var(--lab); pointer-events: none; }
   .playhead { position: absolute; z-index: 3; top: 0; bottom: 0; width: 1px; background: var(--c-playhead); }
+  /* in source time the overview has its own playhead: the shared line starts below it */
+  .playhead.below { top: calc(var(--over) + var(--gap)); }
+  .playhead.below i { display: none; }
   .playhead i { position: absolute; top: calc(var(--over) + var(--gap)); left: -4px; width: 9px; height: 8px; background: var(--c-playhead); clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 100%, 0 50%); }
   .skim { position: absolute; z-index: 2; top: calc(var(--over) + var(--gap)); bottom: 0; width: 1px; background: var(--c-muted); }
   /* Touch: the marks are too thin to tap; a tap on the timeline seeks there, and the decision list is the way to
@@ -388,6 +436,8 @@
     .handle.out::before { left: auto; right: 2px; }
     .handle::before { content: ''; position: absolute; left: 2px; width: 10px; top: 0; bottom: 0; border-radius: var(--r-xs); background: var(--c-text); box-shadow: var(--e-pop); }
     .detail { grid-template-rows: 20px minmax(44px, 1fr) 24px 28px 16px; }
+    .tl:has(.srct) { --over: 44px; }
+    .srct { height: 44px; min-width: 44px; right: 0; }
   }
   @media (max-width: 600px) {
     .tl { --lab: 64px; padding-right: var(--s-4); }

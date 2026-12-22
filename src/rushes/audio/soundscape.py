@@ -32,6 +32,8 @@ MOODS = ("calm", "warm", "upbeat", "focus")
 _NEAR = {"calm": {"warm", "focus"}, "warm": {"calm", "upbeat"}, "upbeat": {"warm"}, "focus": {"calm"}}
 # section -> (preferred mood when sound.music_mood = "auto", tempo range in bpm)
 SECTION_WANT = {"intro": ("upbeat", (95.0, 125.0)), "body": ("calm", (60.0, 95.0)), "outro": ("warm", (70.0, 100.0))}
+# what a person reads for a section (#460): "body" is the main section of the video, not the speaker's body
+SECTION_SAY = {"intro": "the intro", "body": "the main section", "outro": "the outro"}
 CONTINUITY = 1.0  # score bonus for keeping the body's track in the intro / outro
 NONE_SCORE = 0.25  # "none" is always a candidate; it wins only when no track fits at all
 MIN_GAP = 0.5  # s: a section change needs a word gap at least this long
@@ -305,6 +307,34 @@ def sections(
 
 
 # ------------------------------------------------------------------------------------------------ choosing tracks
+def say_section(name: str) -> str:
+    """A section as a person reads it: "the main section", not "the body"."""
+    return SECTION_SAY.get(name, f"the {name}")
+
+
+def _pace(words: Words | None, t0: float, t1: float) -> int | None:
+    """Words a minute spoken in ``[t0, t1)`` (output time), None without words there."""
+    n = sum(1 for w in words or [] if t0 <= float(w[0]) < t1)
+    return round(n / ((t1 - t0) / 60.0)) if n and t1 > t0 else None
+
+
+def _why(a: Asset, want: str, tempo: tuple[float, float], mood: str, pace: int | None) -> list[str]:
+    """Why a track fits a section, from what the choice weighed: its mood against the one wanted (and where that came
+    from), its tempo against the section's range, and the take's speech pace under it. No word said twice."""
+    lo, hi = tempo
+    track = f"{a.mood} track" if a.mood == want else f"{a.mood} track, the nearest to {want}" if a.mood else "a track"
+    if a.bpm is None:
+        bits = [f"{track}, tempo unknown"]
+    else:
+        fit = "inside" if lo <= a.bpm <= hi else "outside"
+        bits = [f"{track} at {a.bpm:g} bpm, {fit} the {lo:g}-{hi:g} range"]
+    if pace:
+        bits.append(f"under speech at {pace} words a minute")
+    if mood != "auto":
+        bits.append("as sound.music_mood asks")
+    return bits
+
+
 def score(a: Asset, mood: str | None, tempo: tuple[float, float]) -> float:
     s = 0.0
     if mood and a.mood:
@@ -320,9 +350,15 @@ def score(a: Asset, mood: str | None, tempo: tuple[float, float]) -> float:
 
 
 def choose(
-    tracks: list[Asset], secs: list[dict], mood: str = "auto", forced: str | None = None, where: str = "all"
+    tracks: list[Asset],
+    secs: list[dict],
+    mood: str = "auto",
+    forced: str | None = None,
+    where: str = "all",
+    words: Words | None = None,
 ) -> list[dict]:
-    """One decision per section: candidates (every licensed music track and "none") with scores, the choice, why.
+    """One decision per section: candidates (every licensed music track and "none") with scores, the choice, why
+    (``words``, output time: the speech pace under the section is part of the why).
     The body is chosen first; the intro and outro get a continuity bonus toward the body's track. ``forced``: a track
     id for every section (``sound.music``), used even when unlicensed (the qa gate then refuses the master).
     ``where = "bookends"``: the body gets none (music under the intro and outro only; an edit with no intro or outro
@@ -348,7 +384,7 @@ def choose(
         cands.append({"id": "none", "score": NONE_SCORE, "mood": None, "bpm": None})
         if where == "bookends" and s["name"] == "body":
             chosen = None
-            why = "sound.music_where = bookends: no music under the body" + (
+            why = "sound.music_where = bookends: no music under the main section" + (
                 "" if len(secs) > 1 else " (no intro or outro: under 60 s or no word gap to end them in)"
             )
             conf = 1.0
@@ -365,10 +401,9 @@ def choose(
             if chosen is None:
                 why = "no licensed track fits (none is always allowed)"
             else:
-                a = by_id[chosen]
-                bits = [f"mood {a.mood or '?'} for a {m} {s['name']}", f"{a.bpm:g} bpm" if a.bpm else "tempo unknown"]
+                bits = _why(by_id[chosen], m, tempo, mood, _pace(words, float(s["t0"]), float(s["t1"])))
                 if body_id == chosen and s["name"] != "body":
-                    bits.append("same track as the body")
+                    bits.append(f"kept from {say_section('body')}")
                 why = ", ".join(bits)
         picks[i] = {
             "section": s["name"],

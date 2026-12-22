@@ -1,0 +1,1 @@
+Review: Before / after no longer offers the skin or bokeh stage when a finished run has removed their pictures. The picker shows them as off with the reason, and one click ("Re-run to keep them") re-runs skin and bokeh with `render.keep_mezzanine=true` so the pictures stay. `GET /api/takes/{take}/compare` says which stages have pictures.

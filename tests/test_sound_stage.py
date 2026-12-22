@@ -103,6 +103,11 @@ def test_beds_in_the_mix_with_decisions_and_events(ctx_factory, take):
     assert types.count("considering") >= 2 and types.count("decided") >= 2
     dec = [e for e in ev if e["type"] == "decided"]
     assert {e["decision_id"].split(":")[0] for e in dec} == {"music", "ambience"}
+    # #460: "body" is the main section of the video, never the speaker's body
+    music = [e for e in ev if e["type"] in ("considering", "decided") and str(e.get("message", "")).startswith("music")]
+    assert {e["type"] for e in music} == {"considering", "decided"}
+    assert all("body" not in json.dumps(e) for e in music), music
+    assert all(e["message"].startswith("music under the main section") for e in music)
     # the mix never drops under the ambience (fades at the very ends aside)
     y, _ = sf.read(str(ctx.w("mix.wav")), dtype="float32", always_2d=True)
     w = round(0.4 * SR)
