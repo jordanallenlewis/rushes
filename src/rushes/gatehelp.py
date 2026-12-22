@@ -292,6 +292,13 @@ GATE_HELP: dict[str, GateHelp] = {
         "times in a transcript.json sidecar, or accept it by lowering qa.min_align_coverage / raising "
         "qa.max_align_spread.",
     ),
+    "shot_rhythm": GateHelp(
+        "The cuts have a uniform rhythm or the last shot is short for an end card.",
+        None,
+        "The piece lengths vary little, four consecutive pieces have similar lengths, or the last shot has too little room for a closing card.",
+        "Review the shot lengths in out/review/gates.md. Vary the cut points or extend the last shot for the end card.",
+        rerun_from="cut",
+    ),
     "static_stretch": GateHelp(
         "The picture stays the same for too long.",
         "qa.max_static_s",

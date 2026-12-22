@@ -68,6 +68,10 @@ input files), and the token is sent over **plain HTTP** unless a TLS proxy is in
    back lossless, so use a wired network for 4K. The worker keeps the skin pieces it made (within `--max-blob-gb`), so
    the blur does not upload them again. When the worker stops answering, the pieces left run on this machine and the run
    warns with the reason.
+   Render's final encode can use the worker's hardware encoder (`encode/ffmpeg`, NVENC on an NVIDIA card; its
+   `ffmpeg` must have the encoder). Every lossless frame of the edit is uploaded for it, so it runs there only with
+   `hardware.where.render = "remote"` or when the bench measured it faster
+   ([how-to/compute.md](how-to/compute.md#the-final-encode)).
 5. Allow TCP 8792 **from the client's address only** in the host firewall. Never forward the port from your router.
    The worker speaks plain HTTP: keep it on a network you trust, or put it behind a TLS proxy.
 

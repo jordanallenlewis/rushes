@@ -154,9 +154,10 @@ def delivery_choices(ctx: Ctx) -> list[EncoderChoice]:
     whatever ``hardware.accel`` says, ADR 0020), CPU follows a GPU encoder as the fallback."""
     codec = ctx.p("hardware.codec", "h264")
     q = int(ctx.p("hardware.quality", 20))
-    accel, enc = delivery_encoder(
-        str(ctx.p("hardware.encode", "auto") or "auto"), str(ctx.p("hardware.accel", "auto")), codec, ctx.caps
-    )
+    encode = str(ctx.p("hardware.encode", "auto") or "auto")
+    if ctx.stage and str(ctx.profile.get(f"hardware.where.{ctx.stage}", "auto") or "auto") == "cpu":
+        encode = "cpu"  # this computer's CPU was chosen for the step (#93): no hardware encoder either
+    accel, enc = delivery_encoder(encode, str(ctx.p("hardware.accel", "auto")), codec, ctx.caps)
     tries = [EncoderChoice.delivery(accel, enc, q)]
     if accel != "cpu":
         tries.append(EncoderChoice.delivery("cpu", ENCODERS["cpu"][codec], q))

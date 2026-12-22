@@ -2,9 +2,10 @@
 
 The numpy functions in `rushes.picture.bokeh` (`composite_yuv`, `consistent_alpha_yuv`, `subject_luma_range`) and
 the stage's grain and QA proxies stay the reference. `TorchFrames` runs the same equations on a torch device for the
-static-plate path (the shared clean plate, ``depth/flat``), one frame per call; the bokeh stage calls it from its frame
-pool, so the CPU threads keep decoding, building the working-size background and measuring the QA gates while the GPU
-composites. Differences from the reference, all bounded by the equivalence tests:
+flat blur (``depth/flat``) without face sharpening, one frame per call: with the piece's shared clean plate, or with
+each frame's own filled background when the piece has none (its light steps, the camera moves). The bokeh stage calls
+it from its frame pool, so the CPU threads keep decoding, building the working-size background and measuring the QA
+gates while the GPU composites. Differences from the reference, all bounded by the equivalence tests:
 
 - the local luma ranges (`_masked_range`) are taken over the whole frame instead of a crop around the band, so a range
   can see up to one block more of the frame at the crop's far edge (never less);
@@ -19,6 +20,7 @@ torch as ``cuda``), Apple ``mps`` or Intel ``xpu``). Without it, or without a GP
 
 Invariants:
 - Seeded grain must repeat exactly and leave opaque subject luma unchanged. Test: tests/test_bokeh_torch.py::test_torch_grain_is_seeded_and_spares_the_subject
+- A piece filled frame by frame composites on the device with the numpy path's gates and measurements. Test: tests/test_bokeh_torch.py::test_a_filled_piece_composites_on_the_torch_device_like_numpy
 - Automatic selection skips shared-memory CUDA devices unless the skip is disabled. Test: tests/test_bokeh_torch.py::test_auto_leaves_an_integrated_gpu_to_the_cpu_path
 """
 
@@ -95,7 +97,8 @@ class TorchFrames:
     """Per-piece state on the device (the static backgrounds, constants) and `frame`, the per-frame work.
 
     ``static_backgrounds``: the piece's expanded new/old YUV backgrounds (`composite_yuv_backgrounds`), uploaded
-    once. ``work``: the QA proxy size (w, h). ``sigma``: grain in 8-bit levels (0: none)."""
+    once; None for a piece without a shared clean plate, whose every frame passes its own (``recovered``). ``work``:
+    the QA proxy size (w, h). ``sigma``: grain in 8-bit levels (0: none)."""
 
     def __init__(
         self,
@@ -105,7 +108,7 @@ class TorchFrames:
         rng: str,
         size: tuple[int, int],
         work: tuple[int, int],
-        static_backgrounds: tuple[tuple[np.ndarray, ...], tuple[np.ndarray, ...]],
+        static_backgrounds: tuple[tuple[np.ndarray, ...], tuple[np.ndarray, ...]] | None,
         sigma: float,
     ) -> None:
         import torch  # noqa: PLC0415
@@ -115,7 +118,7 @@ class TorchFrames:
         self.lay, self.matrix, self.rng, self.size, self.work = lay, matrix, rng, size, work
         self.sigma = float(sigma)
         self.gate = threading.BoundedSemaphore(GPU_FRAMES)
-        self.static = tuple(tuple(self._up(p) for p in bg) for bg in static_backgrounds)
+        self.static = None if static_backgrounds is None else tuple(tuple(self._up(p) for p in bg) for bg in static_backgrounds)
         self.scale = float(1 << (lay.bits - 8))
         self.span = float((1 << lay.bits) - 1) if rng == "pc" else 219.0 * self.scale
 
@@ -248,6 +251,8 @@ class TorchFrames:
         torch, lay, rng = self.torch, self.lay, self.rng
         src = [self._up(p) for p in planes]
         a = torch.from_numpy(np.ascontiguousarray(alpha, np.float32)).to(self.dev, non_blocking=True)
+        if recovered is None and self.static is None:
+            raise ValueError("a piece without a shared clean plate passes every frame's own background")
         new, old = self._expand(*recovered) if recovered is not None else self.static
         y_lo, y_hi = plane_bounds(lay, rng, 0)
         a = self._consistent_alpha(src[0], a, old[0], float(y_lo), float(y_hi))

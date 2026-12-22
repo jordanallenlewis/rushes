@@ -54,6 +54,12 @@ BiRefNet also repairs model uncertainty wholly inside the subject before those s
 alpha 0.99 becomes solid only when every pixel stays at or above 0.6; it may be enclosed by solid subject and the
 frame border. An outer edge or a real gap has a lower core and is unchanged. This component solve is deterministic,
 linear in the low-resolution pixel count, and the temporal filter then gives it the same stability as the raw matte.
+With the camera picture, a deeper enclosed pocket keeps only the pixels that show other material than the solid
+subject beside them. In a thin
+contour that never reaches alpha 0.05, each pixel is compared with the solid subject on every side, and the
+contour is filled whole when nearly all of it matches: inside a hand
+motion-blurred over a busy object a contour sits on an edge of the picture, and its nearest neighbour may show the other
+side of it. A narrow gap between an arm and the body looks like neither side and stays open.
 
 `matte.stride` controls low-resolution inference. `1` infers every frame. `2` or `3` infers the first, last and every
 stride-th frame; an in-between alpha is reconstructed before temporal smoothing by warping both neighbouring keyframe

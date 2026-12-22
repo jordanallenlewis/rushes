@@ -12,6 +12,7 @@ use rushes_desktop_core::environment::{ffmpeg_help, find_program, Os};
 use rushes_desktop_core::http;
 use rushes_desktop_core::managed::Bundle;
 use rushes_desktop_core::runs::{self, Watcher};
+use rushes_desktop_core::state::Theme;
 use serde::Serialize;
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -38,6 +39,8 @@ pub struct Screen {
     busy: bool,
     buttons: Vec<Button>,
     tick: Option<Tick>,
+    /// The studio's theme, which the page cannot read itself (set by `boot_state`).
+    theme: Theme,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -115,7 +118,11 @@ struct Choice {
 
 #[tauri::command]
 pub fn boot_state(shared: State<'_, Shared>) -> Screen {
-    lock(&shared.screen).clone()
+    let theme = lock(&shared.state).theme;
+    Screen {
+        theme,
+        ..lock(&shared.screen).clone()
+    }
 }
 
 #[tauri::command]
@@ -554,6 +561,9 @@ pub fn studio_shown(app: &AppHandle) {
         .map(|g| g.engine.clone())
         .unwrap_or_default();
     shared.change(|s| s.studio_shown(&shared.version, &engine));
+    if let Some(ready) = shared.ready() {
+        window::follow_studio_theme(app, &ready);
+    }
     if let Some(bundle) = &shared.bundle {
         shared.engines.prune(&[&bundle.version, &engine, &before]);
     }
@@ -586,6 +596,8 @@ fn watch(app: &AppHandle, this_launch: u64) {
                 }
             }
         };
+        // a theme chosen in the studio reaches the title bar within this moment
+        window::follow_studio_theme(app, &ready);
         let Ok(answer) = http::get(&ready, "/api/runs", Duration::from_secs(5)) else {
             continue;
         };

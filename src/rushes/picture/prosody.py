@@ -101,6 +101,7 @@ def sentence_prosody(
     starts = [float(w["t0"]) for w in ws]
     ends = np.maximum.accumulate([float(w["t1"]) for w in ws]) if ws else np.zeros(0)  # latest end so far
     pause: dict[int, float] = {}
+    peaks: dict[int, float] = {}
     energy: dict[int, float] = {}
     pitch: dict[int, float] = {}
     med = None
@@ -114,6 +115,7 @@ def sentence_prosody(
         if env_db is not None and len(env_db):
             seg = env_db[int(t0 / env_hop) : max(int(t0 / env_hop) + 1, int(t1 / env_hop))]
             if len(seg):
+                peaks[sid] = (int(t0 / env_hop) + int(np.argmax(seg))) * env_hop
                 energy[sid] = float(np.percentile(seg, 90))
         if med and pitch_hz is not None:
             seg = pitch_hz[int(t0 / pitch_hop) : max(int(t0 / pitch_hop) + 1, int(t1 / pitch_hop))]
@@ -135,6 +137,7 @@ def sentence_prosody(
             "lift": round(max((v for v, _ in parts), default=0.0), 3),
             "cues": [c for _, c in parts],
             "pause": round(p, 3),
+            **({"peak_t": peaks[sid]} if sid in peaks else {}),
             "energy_z": round(ze.get(sid, 0.0), 3),
             "pitch_z": round(zp.get(sid, 0.0), 3),
         }

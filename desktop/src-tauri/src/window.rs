@@ -1,6 +1,7 @@
 //! The one window: where it may go, what is dropped on it, and how it closes.
 
 use rushes_desktop_core::engine::Ready;
+use rushes_desktop_core::state::Theme;
 use rushes_desktop_core::{footage, http, links};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -26,8 +27,10 @@ const START_PAGE: &str = if cfg!(windows) {
 
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let (goes, opens, loads, saves) = (app.clone(), app.clone(), app.clone(), app.clone());
+    let theme = lock(&app.state::<Shared>().state).theme;
     WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
         .title("Rushes")
+        .theme(native(theme))
         .inner_size(1440.0, 900.0)
         .min_inner_size(720.0, 560.0)
         .on_navigation(move |url| {
@@ -80,6 +83,46 @@ fn is_studio(app: &AppHandle, url: &Url) -> bool {
         && url.scheme() == "http"
         && url.host_str() == Some("127.0.0.1")
         && url.port() == Some(port)
+}
+
+/// The window's own theme (its title bar): None follows the system.
+fn native(theme: Theme) -> Option<tauri::Theme> {
+    match theme {
+        Theme::System => None,
+        Theme::Dark => Some(tauri::Theme::Dark),
+        Theme::Light => Some(tauri::Theme::Light),
+    }
+}
+
+/// The studio keeps its theme in a cookie (ui/src/lib/prefs.ts) and cannot tell the app: its page gets no access to
+/// it (capabilities/boot.json). So the app reads the cookie, when the studio has loaded and while it is on screen. The
+/// title bar follows at once, the start page whenever it shows, and state.json keeps it for the next launch.
+/// Not for the main thread: reading cookies there can hang on Windows.
+pub fn follow_studio_theme(app: &AppHandle, ready: &Ready) {
+    let (Some(window), Ok(origin)) = (window(app), ready.origin().parse::<Url>()) else {
+        return;
+    };
+    let cookies = match window.cookies_for_url(origin) {
+        Ok(cookies) => cookies,
+        Err(e) => {
+            return app
+                .state::<Shared>()
+                .log(&format!("the studio's theme was not read: {e}"))
+        }
+    };
+    let theme = cookies
+        .iter()
+        .find(|c| c.name() == Theme::COOKIE)
+        .map(|c| Theme::from_studio(c.value()))
+        .unwrap_or_default();
+    let shared = app.state::<Shared>();
+    if lock(&shared.state).theme == theme {
+        return;
+    }
+    shared.change(|s| s.theme = theme);
+    if let Err(e) = window.set_theme(native(theme)) {
+        shared.log(&format!("the title bar did not change theme: {e}"));
+    }
 }
 
 fn open_outside(app: &AppHandle, url: &Url) {
