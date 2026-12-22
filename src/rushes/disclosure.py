@@ -53,6 +53,7 @@ OUTBOUND = {
     "rushes.examples:_download": "no take data: downloads example footage",
     "rushes.models:_download": "no take data: downloads model weights",
     "rushes.tools:fetch_node": "no take data: downloads a tool",
+    "rushes.tools:install_deepfilternet": "no take data: downloads a tool",
     # an agent program's model sees what the Rushes tools return; files the program opens by itself are not covered
     "rushes.agent.headless:HeadlessCLI._run": "gated:rushes.agent.tools:call_tool",
     "rushes.agent.claude_code:ClaudeCode": "gated:rushes.agent.tools:call_tool",
