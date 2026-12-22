@@ -547,14 +547,15 @@ def test_a_finished_piece_leaves_its_cuda_stream_to_the_next_one(monkeypatch):
     made = []
 
     def new(device):
-        made.append(SimpleNamespace(device=device, wait_stream=lambda other: None))
+        made.append(SimpleNamespace(device=torch.device("cuda", device.index or 0), wait_stream=lambda other: None))
         return made[-1]
 
     monkeypatch.setattr(skin, "_IDLE_STREAMS", {})
     monkeypatch.setattr(torch.cuda, "Stream", new)
     monkeypatch.setattr(torch.cuda, "current_stream", lambda device: None)
     monkeypatch.setattr(torch.cuda, "stream", lambda s: contextlib.nullcontext())
-    cuda = torch.device("cuda:0")
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
+    cuda = torch.device("cuda")  # as `skin_device` names it: without a number, while a real stream has one
     for _ in range(5):
         with skin.stream_scope(skin.torch_stream(cuda)):
             pass
@@ -563,6 +564,9 @@ def test_a_finished_piece_leaves_its_cuda_stream_to_the_next_one(monkeypatch):
     assert len(made) == 1
     first, second = skin.torch_stream(cuda), skin.torch_stream(cuda)  # two pieces at once never share one
     assert first is not second and len(made) == 2
+    with skin.stream_scope(skin.torch_stream(torch.device("cuda:1"))):  # another GPU's streams are its own
+        pass
+    assert len(made) == 3 and skin.torch_stream(torch.device("cuda:1")) is made[2]
     assert skin.torch_stream(torch.device("cpu")) is None
     with skin.stream_scope(None):
         pass
