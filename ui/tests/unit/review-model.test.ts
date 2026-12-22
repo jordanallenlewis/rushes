@@ -27,6 +27,15 @@ describe('decision list', () => {
     expect(d.t1).toBe(d.t0);
   });
 
+  it('of two removed lines at one cut, the one that was clicked is the current one', () => {
+    const r = list.find((d) => d.kind === 'removed')!;
+    const two = [r, { ...r, id: 'other' }];
+    const at = r.t0 + 0.001;
+    expect(two[currentIndex(two, at, undefined, r.id)].id).toBe(r.id);
+    expect(two[currentIndex(two, at, undefined, 'other')].id).toBe('other');
+    expect(currentIndex(two, at + 10, undefined, r.id)).toBe(-1);
+  });
+
   it('the playhead picks the innermost decision that contains it', () => {
     const cap = list.find((d) => d.kind === 'caption')!;
     const mid = (cap.t0 + cap.t1) / 2;

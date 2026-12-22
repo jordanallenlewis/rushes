@@ -80,13 +80,14 @@ function titleCase(s: string): string {
  * The decision the playhead is in: among the spans that contain t, the one that started last (ties: the later in
  * list order, so a caption inside a piece wins over the piece). Points (removed, chapters) count for 0.25 s.
  */
-export function currentIndex(list: Decision[], t: number, kinds?: Set<DecisionKind>): number {
+export function currentIndex(list: Decision[], t: number, kinds?: Set<DecisionKind>, picked?: string | null): number {
   let best = -1;
   for (let i = 0; i < list.length; i++) {
     const d = list[i];
     if (kinds && !kinds.has(d.kind)) continue;
     const end = d.t1 > d.t0 ? d.t1 : d.t0 + 0.25;
     if (d.t0 <= t + 1e-6 && t < end) {
+      if (picked && d.id === picked) return i;
       if (best < 0 || d.t0 >= list[best].t0) best = i;
     }
   }

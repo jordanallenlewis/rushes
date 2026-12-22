@@ -1679,6 +1679,19 @@ def _run_on_env():
     return env_of(640.0, [(622.0, 623.14), (623.5, 625.05), (625.16, 626.08)], floor=-60.0)
 
 
+def test_the_release_of_a_final_d_or_t_is_not_the_next_word():
+    def env(*runs: tuple[int, int]) -> np.ndarray:  # 10 ms frames, 2 s, quiet at -60 dB
+        e = np.full(200, -60.0)
+        for a, b in runs:
+            e[a:b] = -20.0
+        return e
+
+    word = (50, 100)
+    assert edges.pause_follows(env(word, (107, 112)), 1.0, -60.0) is True  # closure 70 ms, release 50 ms, quiet
+    assert edges.pause_follows(env(word, (107, 130)), 1.0, -60.0) is False  # 230 ms of voice: the next word
+    assert edges.pause_follows(env(word, (107, 112), (118, 160)), 1.0, -60.0) is False  # released into the next word
+
+
 def test_pause_follows_needs_a_real_pause_not_a_full_stop():
     e = _run_on_env()
     assert edges.pause_follows(e, 623.14, -60.0) is True  # 0.36 s of quiet

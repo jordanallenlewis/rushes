@@ -43,6 +43,7 @@ BUS_HEAD_S = 0.15
 BUS_TAIL_S = 0.1
 SENTENCE_GAP = 0.4  # quiet after a word's voice this long is a sentence pause
 RUN_ON_S = 0.2  # the voice that follows a sentence's last word within this long (no real pause) runs on: it is not an ending
+RELEASE_S = 0.08  # a sound this short after a stop's closure is the release of a final d, t, k or p, not the next word
 FOLLOW_GAP = 0.07  # the tail stops this long before voice that follows the last word (a 24 fps frame snap stays clear)
 
 
@@ -205,12 +206,19 @@ def pause_follows(
 ) -> bool:
     """Is the voice after the word ending at ``t`` quiet for ``min_pause`` or more before it sounds again? A recogniser's
     full stop does not make a pause: speech that follows within ``min_pause`` of the voice's end runs on (the cut would
-    stop inside it). Quiet to the end of the recording, or an empty envelope, counts as a pause."""
+    stop inside it). The release of a final stop ("end.", "it.") belongs to its word. Quiet to the end of the recording, or an
+    empty envelope, counts as a pause."""
     if len(env) == 0:
         return True
     ve = voice_end(env, t, floor, margin=margin, hop=hop)
     nxt = onset_after(env, ve, floor, within=min_pause, margin=margin, hop=hop)
-    return nxt is None or nxt - ve >= min_pause - 1e-6
+    if nxt is None or nxt - ve >= min_pause - 1e-6:
+        return True
+    end = voice_end(env, nxt + DIP_FRAMES * hop, floor, margin=margin, hop=hop)
+    if end - nxt > RELEASE_S + 1e-6:
+        return False
+    after = onset_after(env, end, floor, within=min_pause, margin=margin, hop=hop)
+    return after is None or after - end >= min_pause - 1e-6
 
 
 def onset_after(

@@ -112,12 +112,13 @@ def sample(segs: list[Seg], n: int) -> tuple[list[float], list[float], list[floa
 
 def move_segments(moves: list[dict]) -> list[Seg]:
     """The renderer's segments for a move list: eased moves as one segment, an explicit ``path`` (``[[frame, scale,
-    cx, cy], ...]``, e.g. a zoom spring or a drawn path) as linear pieces between its keyframes."""
+    cx, cy], ...]``, e.g. a zoom spring or a drawn path) as linear pieces between its keyframes; a hold is one piece."""
     segs: list[Seg] = []
     for m in moves:
         path = m.get("path")
         if path:
             pts = sorted(path, key=lambda q: q[0])
+            pts = [q for i, q in enumerate(pts) if i in (0, len(pts) - 1) or not (q[1:4] == pts[i - 1][1:4] == pts[i + 1][1:4])]
             for a, b in zip(pts, pts[1:]):
                 segs.append(Seg(int(a[0]), int(b[0]) + 1, float(a[1]), float(b[1]), (a[2], a[3]), (b[2], b[3]), "linear"))
             continue
@@ -182,24 +183,51 @@ def _num(v: float) -> str:
 
 def _param_expr(segs: list[Seg], at: int, which: str) -> str:
     """One perspective corner value as an expression of the run's frame index ``N = in - 1`` (perspective counts
-    ``in`` from 1; output frame = at + N). ``test_move_filter_matches_reference_path`` pins this per ffmpeg build."""
-    expr = {"x0": "0", "y0": "0", "x1": "W", "y1": "0", "x2": "0", "y2": "H", "x3": "W", "y3": "H"}[which]
-    for g in reversed(segs):
-        u = f"clip((in-1+{at - g.f0})/{g.span},0,1)"
-        e = _ease_expr(g.ease, u)
-        s = f"({_num(g.s0)}+{_num(g.s1 - g.s0)}*{e})"
-        d = 1.0 / g.s0 - 1.0 / g.s1
-        v = e if abs(d) < 1e-12 else f"(({_num(1.0 / g.s0)}-1/{s})/{_num(d)})"  # Seg.at: the crop-width share
-        axis = "x" if which[0] == "x" else "y"
-        c0, c1 = (g.c0[0], g.c1[0]) if axis == "x" else (g.c0[1], g.c1[1])
-        c = f"({_num(c0)}+{_num(c1 - c0)}*{v})"
-        size = "W" if axis == "x" else "H"
-        # max(0, ...): at s == 1 rounding can leave 1-1/s at -2e-16, and ffmpeg clip() is NaN when min > max
-        lo = f"clip({c}-0.5/{s},0,max(0,1-1/{s}))"
-        far = which in ("x1", "x3") if axis == "x" else which in ("y2", "y3")
-        val = f"{size}*({lo}+1/{s})" if far else f"{size}*{lo}"
-        expr = f"if(between(in-1,{g.f0 - at},{g.f1 - 1 - at}),{val},{expr})"
-    return expr
+    ``in`` from 1; output frame = at + N). ``test_move_filter_matches_reference_path`` pins this per ffmpeg build.
+
+    The first segment that covers a frame gives its value. A sampled path has a segment per frame and libavutil's
+    parser gives up near 100 nested calls, so the segments are looked up by halving."""
+    base = {"x0": "0", "y0": "0", "x1": "W", "y1": "0", "x2": "0", "y2": "H", "x3": "W", "y3": "H"}[which]
+    parts: list[tuple[int, str]] = []  # (first frame, value) of each stretch, in order; a gap shows the whole picture
+    end = 0
+    for g in sorted(segs, key=lambda g: g.f0):
+        a = max(g.f0 - at, end)
+        if g.f1 - at <= a:
+            continue
+        if a > end or not parts:
+            parts.append((end, base))
+        parts.append((a, _corner_expr(g, at, which, a, g.f1 - at)))
+        end = g.f1 - at
+    parts.append((end, base))
+
+    def find(lo: int, hi: int) -> str:
+        if hi - lo == 1:
+            return parts[lo][1]
+        mid = (lo + hi) // 2
+        return f"if(lt(in-1,{parts[mid][0]}),{find(lo, mid)},{find(mid, hi)})"
+
+    return find(0, len(parts))
+
+
+def _corner_expr(g: Seg, at: int, which: str, a: int, b: int) -> str:
+    """The corner's value while ``g`` gives frames ``[a, b)`` of the run: a number when it cannot change there."""
+    if b - a == 1 or (g.s0 == g.s1 and g.c0 == g.c1):
+        x, y, w, h = rect(*g.at(at + a))
+        v = (x if which[0] == "x" else y) + (w if which in ("x1", "x3") else h if which in ("y2", "y3") else 0.0)
+        return f"{'W' if which[0] == 'x' else 'H'}*{_num(v)}"
+    u = f"clip((in-1+{at - g.f0})/{g.span},0,1)"
+    e = _ease_expr(g.ease, u)
+    s = f"({_num(g.s0)}+{_num(g.s1 - g.s0)}*{e})"
+    d = 1.0 / g.s0 - 1.0 / g.s1
+    v = e if abs(d) < 1e-12 else f"(({_num(1.0 / g.s0)}-1/{s})/{_num(d)})"  # Seg.at: the crop-width share
+    axis = "x" if which[0] == "x" else "y"
+    c0, c1 = (g.c0[0], g.c1[0]) if axis == "x" else (g.c0[1], g.c1[1])
+    c = f"({_num(c0)}+{_num(c1 - c0)}*{v})"
+    size = "W" if axis == "x" else "H"
+    # max(0, ...): at s == 1 rounding can leave 1-1/s at -2e-16, and ffmpeg clip() is NaN when min > max
+    lo = f"clip({c}-0.5/{s},0,max(0,1-1/{s}))"
+    far = which in ("x1", "x3") if axis == "x" else which in ("y2", "y3")
+    return f"{size}*({lo}+1/{s})" if far else f"{size}*{lo}"
 
 
 def move_filter(segs: list[Seg], at: int, frames: int) -> str:
@@ -211,5 +239,11 @@ def move_filter(segs: list[Seg], at: int, frames: int) -> str:
     corners = ("x0", "y0", "x1", "y1", "x2", "y2", "x3", "y3")
     opts = ":".join(f"{k}='{_param_expr(mine, at, k)}'" for k in corners)
     # timeline: only the frames a segment covers are resampled; the rest pass through untouched
-    on = "+".join(f"between(n,{max(0, g.f0 - at)},{min(frames, g.f1 - at) - 1})" for g in mine)
+    spans: list[list[int]] = []
+    for f0, f1 in sorted((max(0, g.f0 - at), min(frames, g.f1 - at)) for g in mine):
+        if spans and f0 <= spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], f1)
+        else:
+            spans.append([f0, f1])
+    on = "+".join(f"between(n,{f0},{f1 - 1})" for f0, f1 in spans)
     return f"perspective={opts}:interpolation=cubic:sense=source:eval=frame:enable='{on}'"

@@ -104,7 +104,7 @@
   const joined = $derived(joinAgent(list, s.agent.decisions));
   const worth = $derived(worthIds(joined, s.agent.decisions));
   const shownList = $derived(filterDecisions(list, filter, joined, worth));
-  const curD = $derived.by(() => { const i = currentIndex(shownList, t); return i >= 0 ? shownList[i] : null; });
+  const curD = $derived.by(() => { const i = currentIndex(shownList, t, undefined, picked); return i >= 0 ? shownList[i] : null; });
   const cur = $derived(curD ? list.indexOf(curD) : -1);
   const openCount = $derived(list.filter((d) => d.votable && rowState(s.fb, d) === 'open').length);
   const markers = $derived<Marker[]>(shownList.map((d) => ({
