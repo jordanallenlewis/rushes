@@ -966,10 +966,10 @@ def sound(
 
 def provider_status(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Provider inventory for ``rushes doctor`` and diagnostics."""
-    settings = settings or {}
+    settings = _nested_provider_settings(settings or {})  # also registers the providers the profile itself defines
     out: list[dict[str, Any]] = []
     for provider in sorted(all_providers(), key=lambda item: item.id):
-        own = _provider_settings(_nested_provider_settings(settings), provider)
+        own = _provider_settings(settings, provider)
         available = provider.available(own)
         reason = None if available else provider.unavailable_reason(own)
         out.append(
