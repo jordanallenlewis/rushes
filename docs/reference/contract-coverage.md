@@ -2,15 +2,18 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-12 of 42 components that Rushes calls have an invocation contract (29%). See [invocation contracts](../explanation/invocation-contracts.md).
+15 of 42 components that Rushes calls have an invocation contract (36%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
 | birefnet | contract | rushes.engines.matte_birefnet:_new_session |
 | claude-code-cli | contract | rushes.agent.claude_code:build_argv |
 | codex-cli | contract | rushes.agent.codex:build_argv |
+| deepfilternet3 | contract | rushes.audio.chain:denoise |
 | faster-whisper | contract | rushes.engines.asr:faster_whisper |
 | ffmpeg | contract | rushes.hardware:encoder_args |
+| ffmpeg-normalize | contract | rushes.stages.audio:audio |
+| ffmpeg-voice-chain | contract | rushes.stages.audio:audio |
 | google-api-python-client | contract | rushes.publish.youtube:upload |
 | local-llm-via-llama-cpp-server | contract | rushes.llm:Provider.complete |
 | mediapipe | contract | rushes.engines.face:mediapipe |
@@ -18,9 +21,6 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | whisper-cpp | contract | rushes.stages.transcribe:whisper_cpp |
 | hardware-encoder-auto-select | covered by | ffmpeg |
 | svt-av1 | covered by | ffmpeg |
-| deepfilternet3 | pending | audio |
-| ffmpeg-normalize | pending | audio |
-| ffmpeg-voice-chain | pending | audio |
 | libass | pending | captions |
 | pysubs2-libass | pending | captions |
 | playwright | pending | cards |
