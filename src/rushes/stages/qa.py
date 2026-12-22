@@ -22,6 +22,7 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
   the captions.
 - ``static_stretch_gate``: ``static_stretch``, with ``qa.max_static_s`` set: no stretch longer than that without a
   picture event (an overlay edge: B-roll, card, graphic, layout change; a camera move that is not the slow flow).
+- ``shot_rhythm_gate``: warn only on little variation in shot lengths, four similar pieces or a short closing shot.
 - ``privacy_reocr_gate``: ``privacy_reocr``, with ``[scan] ocr`` on, the master is OCR'd again every ``qa.reocr_step``
   seconds and no secret or personal datum may be readable in it (``info.privacy_reocr``, masked).
 - ``disfluency_family``: ``captions_no_fillers``, ``edit_no_repeats``, ``edit_no_doubles``: no filler, repeated phrase,
@@ -55,6 +56,7 @@ qa.json also lists every engine and external program each stage used (backend, v
 with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a contact sheet.
 
 Invariants:
+- Check running caption text at cue start. Test: tests/test_master_speech.py::test_running_caption_uses_displayed_text_at_cue_start
 - Fail the caption clearance gate when an overlay overlaps a caption in space and time. Test: tests/test_qa_v2.py::test_overlay_over_a_caption_fails
 - Report below-threshold VMAF scores without creating a gate. Test: tests/test_qa_v2.py::test_vmaf_is_informational_never_a_gate
 """
@@ -1860,6 +1862,45 @@ def static_stretch_gate(r: QARun) -> None:
         log(f"qa: static_stretch: {st['t0']:.1f}-{st['t1']:.1f} s ({st['s']:.0f} s) with no picture change")
 
 
+# The sample master has p90/p10 = 2.44. Both three-shot style reference fixtures measure 1.00.
+# Flag a narrow spread only with at least four shots. A local run has a tighter 10% tolerance.
+MIN_SHOT_SPREAD = 1.25
+MAX_RUN_RATIO = 1.10
+END_CARD_MIN_S = 3.0  # end-card/clean minimum hold
+
+
+def shot_rhythm_gate(r: QARun) -> None:
+    """Warn only. Count visible pieces in output order and include the held tail in the room for an end card."""
+    fps = r.fps
+    frames = [p.frames for p in from_dicts(r.edl["pieces"], fps) if p.frames > 0]
+    if not frames:
+        return
+    p10, p90 = np.percentile(frames, [10, 90])
+    spread = float(p90 / p10)
+    warnings = []
+    if len(frames) >= 4 and spread < MIN_SHOT_SPREAD:
+        warnings.append("low_spread")
+    start = None
+    for i in range(len(frames) - 3):
+        window = frames[i : i + 4]
+        if max(window) <= MAX_RUN_RATIO * min(window):
+            start = i + 1
+            warnings.append("equal_run")
+            break
+    final = frames[-1] / fps + float(r.edl.get("tail_pad_s") or 0)
+    if final < END_CARD_MIN_S:
+        warnings.append("short_final")
+    r.warn_only.add("shot_rhythm")
+    r.gates["shot_rhythm"] = not warnings
+    r.info["shot_rhythm"] = {
+        "p90_p10": round(spread, 3),
+        "run_start_piece": start,
+        "final_s": round(final, 3),
+        "end_card_min_s": END_CARD_MIN_S,
+        "warnings": warnings,
+    }
+
+
 def scene_cut_in_piece_gate(r: QARun) -> None:
     """A kept piece whose source range crosses a hard picture cut into another shot (a transition, a card), or holds
     damaged frames, with no picture hold over them shows them in the master (``rushes.holds``)."""
@@ -1996,7 +2037,13 @@ def master_speech_family(r: QARun) -> None:
     offset = master_offset_s(edl, r.master_json)
     heard = [[t0 - offset, t1 - offset, w] for t0, t1, w in SC.transcribe_master(r.ctx, r.master, eng) if t1 > offset]
     cues = (r.art("work/captions.json", "captions", {}) or {}).get("cues") or []
-    captions = [list(w) for c in cues for w in c.get("words") or []]
+    # Emphasis cards have exact word times. Running cues carry the displayed text, including overrides.
+    captions = []
+    for cue in cues:
+        if cue.get("words"):
+            captions.extend(cue["words"])
+        else:
+            captions.extend([cue["t0"], cue["t1"], word] for word in cue["text"].split())
     res = SC.compare(
         heard,
         planned,
@@ -3387,6 +3434,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     screen_master_gates,
     edit_gates,
     static_stretch_gate,
+    shot_rhythm_gate,
     privacy_reocr_gate,
     end_card_clear_of_speech_gate,
     card_reading_gate,
@@ -3732,6 +3780,17 @@ def cleanup_after_pass(ctx: Ctx) -> None:
     shutil.rmtree(ctx.w("render"), ignore_errors=True)
 
 
+def _qa_key_values(ctx: Ctx, values: dict) -> dict:
+    """A skipped speech check expires when a recogniser becomes available."""
+    if not ctx.p("qa.retranscribe"):
+        return values
+    from ..speech_check import speech_engine  # noqa: PLC0415
+    from .transcribe import _whisper_cpp_model  # noqa: PLC0415
+
+    engine = speech_engine(ctx)
+    return {**values, "master_speech": (engine, _whisper_cpp_model(ctx) if engine == "whisper.cpp" else None)}
+
+
 def _uses_asr(ctx: Ctx) -> bool:
     """qa runs the asr engine only to read the master (``qa.retranscribe``) with faster-whisper."""
     from ..speech_check import speech_engine  # noqa: PLC0415
@@ -3741,7 +3800,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 
 @stage(
     "qa",
-    version=4,
+    version=5,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "captions.max_chars", "lint", "platforms"),
         *("captions.min_duration", "captions.max_duration", "captions.max_cps", "captions.min_gap_frames"),
@@ -3760,6 +3819,7 @@ def _uses_asr(ctx: Ctx) -> bool:
     ],
     engine="asr",
     uses_engine=_uses_asr,
+    key_values=_qa_key_values,
     inputs=_inputs,
     outputs=["out/qa.json"],
     tool="ffmpeg",

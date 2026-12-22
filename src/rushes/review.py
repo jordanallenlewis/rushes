@@ -24,7 +24,7 @@ from pathlib import Path
 from .artifacts import read_artifact
 from .contract import RushesError
 from .media import probe
-from .timeline import from_dicts, output_fps
+from .timeline import from_dicts, master_offset_s, output_fps
 from .util import log
 
 WINDOW_S = 1.5  # seconds either side of a cut
@@ -77,7 +77,7 @@ def _detail(name: str, info: dict) -> object:
     return {f: v.get(f) for f in fields if f in v} if fields and isinstance(v, dict) else v
 
 
-def gate_table(qa: dict | None, warn_only: set[str]) -> dict:
+def gate_table(qa: dict | None, warn_only: set[str], *, offset: float = 0) -> dict:
     """``{"pass", "failed", "warned", "gates": [{name, pass, warn_only, status, detail}], "notes"}`` from qa.json."""
     if not qa:
         return {"pass": None, "failed": [], "warned": [], "gates": [], "notes": ["qa has not run on this master"]}
@@ -85,9 +85,13 @@ def gate_table(qa: dict | None, warn_only: set[str]) -> dict:
     rows = []
     for name, ok in (qa.get("gates") or {}).items():
         wo = name in warn_only or name in (qa.get("warned") or [])
+        detail = _detail(name, info)
+        if name == "static_stretch" and detail:
+            spans = [{**s, "t0": round(s["t0"] + offset, 3), "t1": round(s["t1"] + offset, 3)} for s in detail["stretches"]]
+            detail = {**detail, "timebase": "master", "stretches": spans}
         rows.append(
             {"name": name, "pass": bool(ok), "warn_only": wo, "status": "pass" if ok else ("warn" if wo else "fail"),
-             "detail": _detail(name, info)}
+             "detail": detail}
         )  # fmt: skip
     notes = [f"{k}: {v}" for k, v in info.items() if isinstance(v, str) and ("not " in v or "unavailable" in v)]
     return {"pass": qa.get("pass"), "failed": qa.get("failed", []), "warned": qa.get("warned", []), "gates": rows, "notes": notes}
@@ -105,6 +109,19 @@ def gates_markdown(t: dict) -> str:
     head = {True: "PASS", False: "FAIL", None: "NOT RUN"}[t["pass"]]
     lines = [f"# QA gates: {head}", "", "| gate | status | warn only | detail |", "|---|---|---|---|"]
     lines += [f"| {r['name']} | {r['status']} | {'yes' if r['warn_only'] else ''} | {_short(r['detail'])} |" for r in t["gates"]]
+    for row in t["gates"]:
+        detail = row["detail"] or {}
+        if row["name"] == "static_stretch" and detail.get("stretches"):
+            lines += ["", "### No picture change (master time)", ""]
+            lines += [f"- {s['t0']:.3f}–{s['t1']:.3f} s ({s['s']:g} s)" for s in detail["stretches"]]
+        if row["name"] == "shot_rhythm" and detail.get("warnings"):
+            lines += ["", "### Shot rhythm", ""]
+            if "low_spread" in detail["warnings"]:
+                lines.append(f"- Shot lengths vary little (p90/p10 = {detail['p90_p10']:g}).")
+            if start := detail.get("run_start_piece"):
+                lines.append(f"- Visible pieces {start}–{start + 3} have nearly equal lengths.")
+            if "short_final" in detail["warnings"]:
+                lines.append(f"- The final shot lasts {detail['final_s']:g} s. An end card needs {detail['end_card_min_s']:g} s.")
     lines += ["", *(f"- {n}" for n in t["notes"])]
     return "\n".join(lines).rstrip() + "\n"
 
@@ -211,7 +228,7 @@ def build(outdir: Path, warn_only: set[str] | None = None, n_frames: int = STRIP
         from .stages.qa import contact_sheet  # noqa: PLC0415
 
         contact_sheet(str(master), str(dest / "contact.jpg"), dur)
-    table = gate_table(qa, set(warn_only or ()))
+    table = gate_table(qa, set(warn_only or ()), offset=master_offset_s(edl, mj))
     (dest / "gates.json").write_text(json.dumps(table, indent=1, default=str) + "\n")
     (dest / "gates.md").write_text(gates_markdown(table))
     (dest / "transcript.md").write_text(_transcript_md(outdir, edl))

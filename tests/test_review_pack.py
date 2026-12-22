@@ -1105,3 +1105,21 @@ def test_trimming_a_cut_regroups_captions_only_at_that_cut(e, fps, shape, data):
         [[c[0][3], c[-1][3]] for c in a],
         [[c[0][3], c[-1][3]] for c in b],
     )
+
+
+def test_pack_lists_static_stretches_only_for_the_checked_edit(tmp_path):
+    from rushes.artifacts import write_artifact
+
+    run = tmp_path / "run"
+    _write_run(run, _fixed_edit(), GSPECS, [1])
+    info = {"static_stretch": {"stretches": [{"t0": 1, "t1": 4.5, "s": 3.5}, {"t0": 6, "t1": 9, "s": 3}]}}
+    report = {"pass": False, "failed": ["static_stretch"], "gates": {"static_stretch": False}, "info": info}
+    (run / "out").mkdir(exist_ok=True)
+    write_artifact(run / "out/qa.json", "qa", report)
+    got = rp.build(run)
+    assert "out/qa.json" in got["inputs"]
+    text = (run / "work/draft/review.md").read_text()
+    assert "1.000–4.500 s" in text and "6.000–9.000 s" in text
+    assert "out/qa.json" not in rp.build(run, draft=True)["inputs"]
+    _bump(run / "work/edl.json", 60)
+    assert "out/qa.json" not in rp.build(run)["inputs"]
