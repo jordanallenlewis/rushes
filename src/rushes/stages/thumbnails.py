@@ -258,7 +258,7 @@ def presenter_role(ctx: Ctx, ingest: dict, analysis: dict) -> str:
 
 def _screen_pieces(ctx: Ctx, edl: dict, ingest: dict) -> list[dict]:
     """Reuse moves decisions. Standalone thumbnail runs can predate the moves artifact."""
-    from .moves import classify_piece, decoded_size  # noqa: PLC0415
+    from .moves import classify_pieces, decoded_size  # noqa: PLC0415
 
     screen = read_artifact(ctx.w("screen.json"), "screen") if ctx.w("screen.json").exists() else {}
     if "decisions" in screen:
@@ -267,7 +267,8 @@ def _screen_pieces(ctx: Ctx, edl: dict, ingest: dict) -> list[dict]:
             return [edl["pieces"][i] for i in indices]
     role = main_role(ingest, ctx.p("picture.layout", "single"), ctx.p("screen.source", "auto"))
     path, offset, size = Path(ingest["main"]), video_offset_s(ingest, "main"), decoded_size(ingest)
-    return [p for p in edl["pieces"] if classify_piece(path, offset, size, p, role)[0]["source"] == "screen"]
+    found = classify_pieces(path, offset, size, edl["pieces"], role)  # one decode for every piece
+    return [p for p, (decision, _) in zip(edl["pieces"], found, strict=True) if decision["source"] == "screen"]
 
 
 def context_frames(analysis: dict, rush: Path, count: int, words: list[dict] | None = None) -> list[float]:
