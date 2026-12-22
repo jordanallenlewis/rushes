@@ -4,6 +4,7 @@ over loopback: a relay in the middle with its own certificate, a fake server, a 
 from __future__ import annotations
 
 import json
+import os
 import multiprocessing
 import socket
 import threading

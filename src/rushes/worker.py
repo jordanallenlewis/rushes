@@ -1902,7 +1902,8 @@ class _SharedServer(ThreadingHTTPServer):
     @staticmethod
     def _cut(conns: list[Any]) -> None:
         """End connections from another thread. The plain socket's ``shutdown``, never `ssl.SSLSocket.shutdown`: that one
-        drops the encryption first, and a handler writing at that moment would send footage unencrypted."""
+        drops the encryption first, and a handler writing at that moment would send footage unencrypted. The other side sees the end at once and nothing more is read from it;
+        on Windows a handler that is waiting for data only notices when that side closes, or at its read limit."""
         for c in conns:
             with contextlib.suppress(OSError):
                 socket.socket.shutdown(c, socket.SHUT_RDWR)

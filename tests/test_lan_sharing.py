@@ -165,6 +165,8 @@ def test_closing_a_connection_never_drops_its_encryption(share, monkeypatch):
         (conn,) = [k for k, v in s.server._conns.items() if v.pair]
     s.server.close_connections(entry["pair"])
     assert conn._sslobj is not None
+    assert c.recv(1) == b""  # the other side sees the end at once
+    c.close()
     assert _soon(lambda: not s.server._conns)
 
 
