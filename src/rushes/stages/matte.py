@@ -59,6 +59,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import join_style as J
 from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, rush_hash
 from ..engines import BoundEngine, EngineError
@@ -917,7 +918,7 @@ def _refine_piece(
         "matte",
         "bokeh.enabled",
         "camoverlay",
-        "layout.transition_s",
+        *J.reads("layout"),
         "picture.fit",
         "render.width",
         "render.height",

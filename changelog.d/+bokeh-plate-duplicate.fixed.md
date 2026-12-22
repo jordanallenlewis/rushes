@@ -1,0 +1,1 @@
+Background blur no longer shows a duplicate of the speaker when the matte missed part of them while they stood still. The shared clean plate kept that part, and once the speaker moved it sat in the blurred background apart from them. A shot whose plate disagrees with the background its own frames show is now filled frame by frame instead.

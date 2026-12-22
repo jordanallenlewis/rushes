@@ -392,6 +392,10 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `style` | string | `dissolve`, `cut`, `material` | How a B-roll insert joins the A-roll: dissolve (the opacity fade of broll.transition_s), cut (no fade), or material (a matched seam chosen from the frames: the insert's key region starts on the A-roll's key region, a focus box (the insert's focus, else <clip>.focus.json) or the most salient blob, in its colour, and eases to rest while it fades up; the way out is the same move backwards). A side whose frames do not match keeps the dissolve. |
 | `min_match` | number | 0..1 | material: the lowest match score (0..1: how clearly both regions stand out, times shape, size and colour similarity) that gets a matched seam; below it the side keeps the dissolve. Two focus boxes always match. |
 | `match_frames` | integer | 6..30 | material: frames a matched seam takes (6-30; at most a third of the span, and a data visual keeps its read time). |
+| `broll_in` | object |  | House default into a B-roll insert: { style, duration_s }; style none (a hard cut) or dissolve; duration_s the dissolve's length. Empty, or a field left out, falls back to broll.transition_s (an insert's own transition_s still wins). |
+| `broll_out` | object |  | House default out of a B-roll insert: { style, duration_s }; style none (a hard cut) or dissolve; duration_s the dissolve's length. Empty, or a field left out, falls back to broll.transition_s (an insert's own transition_s still wins). |
+| `layout` | object |  | House default at the presenter's full-frame appearances (layout.transition): { style, duration_s }; style none (a hard cut) or dissolve; duration_s the dissolve's length. Empty, or a field left out, falls back to layout.transition_s. |
+| `bumper` | object |  | House default at the intro and outro sting edges: { style, duration_s }; style none (a hard cut) or dissolve; duration_s the dissolve's length. Empty, or a field left out, falls back to render.bumper_transition_s. |
 
 ## [layout]
 
@@ -632,6 +636,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `width` | integer | 16.. | Clip width. |
 | `height` | integer | 16.. | Clip height. |
 | `fit` | string | `reframe`, `blur`, `crop`, `pad` | How the landscape master fills the vertical frame: reframe = the master's picture (overlays, blur and retouch kept) cropped 9:16 on the face, overlays and captions re-placed for vertical; blur = the source letterboxed on a blurred fill; crop = a centre crop; pad = bars. |
+| `base` | string | `auto`, `main`, `cam` | reframe: the rush the Short crops. auto = on a take with a separate camera rush that has a face track, the camera (the speaker, with skin's retouch when on), else the main rush; main = always the main rush (on a screen + camera take the screen, the picture-in-picture left out); cam = the camera rush when there is one. |
 | `group_s` | number | 0.. | reframe: sentences are grouped until a group lasts this long; the crop holds still per group (s). |
 | `move_s` | number | 0.05.. | reframe: shortest eased move between groups (s); on an edit cut the crop reframes instantly. |
 | `max_speed` | number |  | reframe: fastest crop move, in source frame widths per second (a longer ease when needed, else a cut). |

@@ -2017,7 +2017,13 @@ def cmd_version(args: argparse.Namespace) -> int:
     run = _outdir(take, prof.name, args.out)
     if args.action == "list":
         rows = history.versions(run)
-        lines = [f"{v['n']:>3} {v['at']} {v['summary']}" for v in rows] or ["no versions yet: a run that renders keeps one"]
+        lines = []
+        for v in rows:
+            size = f"{v['size_bytes']:,} bytes" if v["size_bytes"] is not None else "size unknown"
+            pin = " pinned" if v["pinned"] else ""
+            lines.append(f"{v['n']:>3} {v['at']} {size}{pin} {v['summary']}")
+        if not lines:
+            lines.append("no versions yet: a run that renders keeps one")
         _out(args, {"versions": rows}, "\n".join(lines))
         return 0
     nums = args.n or []
@@ -2432,8 +2438,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "version",
-        help="every rendered version of a take's project, kept in <run>/versions/<n> (out/ and edits.json): list, "
-        "compare two, or revert to one (its edits and outputs come back as a new version; none is ever deleted)",
+        help="kept copies of out/ and edits.json in <run>/versions/<n>: list, compare two, or revert to one. "
+        "RUSHES_VERSION_LIMIT defaults to 10 copies (0 keeps all). Add .pinned inside a copy to keep it.",
     )
     p.add_argument("action", choices=["list", "compare", "revert"])
     p.add_argument("take")

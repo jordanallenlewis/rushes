@@ -120,3 +120,28 @@ def test_doctor_answers_whole_even_when_doctor_fails(root, monkeypatch):
     assert r.status_code == 200 and r.json()["command"] == "serve doctor"
     d = r.json()["data"]
     assert d["ok"] is False and d["error"]["fix"] == "install ffmpeg" and d["report"]["caps"]["tools"]["ffmpeg"] is None
+
+
+def test_upload_sweeps_only_expired_media_partials(root):
+    c = make_client(root)
+    folder = root / "take1"
+    assert chunk(c, b"abc", 0, 1).status_code == 202
+    old = folder / ".big.mp4.resume"
+    other = folder / ".notes.resume"
+    other.write_bytes(b"notes")
+    for path in (old, other):
+        os.utime(path, (1, 1))
+    assert chunk(c, b"abc", 0, 1, "new.mp4").status_code == 202
+    assert not old.exists()
+    assert status(c, "new.mp4")["offset"] == 2
+    assert other.read_bytes() == b"notes"
+    assert chunk(c, b"abc", 0, 2).status_code == 201
+
+
+def test_startup_expires_upload_without_another_request(root):
+    folder = root / "take1"
+    partial = folder / ".old.mp4.resume"
+    partial.write_bytes(b"unfinished")
+    os.utime(partial, (1, 1))
+    with make_client(root):
+        assert not partial.exists()

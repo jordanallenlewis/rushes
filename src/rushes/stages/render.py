@@ -19,6 +19,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .. import exposure_match, mezzanine, nle
+from .. import join_style as J
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
@@ -466,7 +467,7 @@ def window_path(
     mark = watermark.from_ctx(ctx)  # the stings' spans before the soft joins below rename their parts
     mark_skip = watermark.skip_ranges(parts, inserts, f) if mark else []
     mark_chain = watermark.chain(mark, sources.width, sources.height, mark_skip) if mark else None
-    transition_s = 0.0 if selected else max(0.0, float(ctx.p("render.bumper_transition_s", 0.3)))
+    transition_s = 0.0 if selected else J.join_s(ctx.p, "bumper")  # transitions.bumper, else the render key
     insert_edges: list[dict] = []
     if transition_s > 0 and inserts:
         serial = 0
@@ -664,7 +665,7 @@ def in_source_order(pieces: list[dict]) -> bool:
             "brand_values.font_dir",
             "brand_values.logo",  # the watermark's image when render.watermark_image is empty
         ),
-        *("cache.range_max_gb", *MEZZANINE_KEYS),
+        *("cache.range_max_gb", *MEZZANINE_KEYS, "transitions.bumper"),
     ],
     inputs=_inputs,
     outputs=["out/master.mp4"],
