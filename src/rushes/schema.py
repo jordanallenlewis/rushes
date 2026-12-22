@@ -2653,6 +2653,26 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
     },
     "llm": {
+        "routing": (
+            S,
+            "Per-job routing. Empty keeps the single provider. Local only, local first for hard jobs, or best available.",
+            {"x-rushes-connection": True, "enum": ["", "local", "first", "best"]},
+        ),
+        "services": (
+            L,
+            "Approved external services for routed jobs. Only the configured endpoint and signed-in text programs are eligible.",
+            {"x-rushes-connection": True, "items": {"type": S}},
+        ),
+        "pins": (
+            L,
+            "Per-job preferences as job=service, job=auto or job=off. Draft review defaults to off.",
+            {"x-rushes-connection": True, "items": {"type": S}},
+        ),
+        "frames": (
+            B,
+            "Allow frame jobs in per-job routing. Sending frames outside this computer also requires complete OCR coverage.",
+            {"x-rushes-connection": True},
+        ),
         "provider": (
             S,
             "auto = a local OpenAI-compatible server when one answers on loopback (llm.base_url, then llm.local_urls), "

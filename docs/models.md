@@ -127,3 +127,67 @@ provider's model id plus its snapshot date. Where the model runs (URL, timeouts)
 `rushes run <take> --replay --force` answers from the cache, so two runs make the same decisions; a miss asks the
 model and is recorded, `--replay=strict` fails instead. A cached reply that no longer passes the current checks is a
 miss. The run's JSON summary carries `replay` (hits, misses, recorded).
+
+## Choosing services by job
+
+Open **Settings → AI services** and save a job choice. Until you save, your existing single-provider settings
+continue to apply. Choosing a single service again clears the saved job choices.
+
+* **Local only** asks only a server on this computer. If none answers, the editing rules take over.
+* **Local first, ask a service for the hard jobs** tries local first. The content plan, thumbnail concepts,
+  thumbnail judging and draft review can fall back to approved services. Other jobs stay local unless pinned.
+* **Best available** follows measured job results. For unmeasured jobs the local server comes first, followed
+  by the services you allowed in the order listed.
+
+Choose an API model first if you want it alongside signed-in text programs. Check each external service you allow.
+**Choose per job** lets you turn a job off, keep it on this computer (it then never goes to a service) or try one
+allowed service first. A failure, sign-out or invalid response moves on to the remaining eligible services, then to
+rules. Local only always excludes external services.
+Stage switches still apply. Saving job choices enables retake proposals unless you switch that job off.
+
+| Job key | Data shared with an eligible service | Result |
+|---|---|---|
+| `plan` | Transcript | Chapters and topic |
+| `retakes` | Sentence batches | Take labels |
+| `package` | Transcript and chapters | Titles, description and tags |
+| `shorts` | Candidate transcript excerpts | First pick among valid windows |
+| `ideas` | Kept sentences | Card and B-roll suggestions in `work/plan.json` |
+| `concept` | Title, transcript and on-screen text | Thumbnail concepts and creative direction |
+| `judge` | Headlines, scores and two frames | Pairwise thumbnail choice |
+| `review` | Caption text, cuts, sound measurements and up to 12 frames | Timed draft suggestions |
+
+Frame jobs need **Allow frames**. No raw audio is sent. The existing disclosure checks apply to every external
+request. Sampled OCR cannot clear pictures, so a local vision model is the practical choice for frame jobs.
+Signed-in programs receive text only. A model server still needs a model that understands the requested input.
+
+To try a draft review, enable frames, set **Draft review** to **Automatic**, save and render a draft.
+In Review, open **Draft suggestions**. Jump to a time, dismiss a finding, add a note, or propose a caption
+correction. Apply uses the existing feedback path. One review runs per draft, with at most two service attempts
+and no automatic re-render. Sampling can miss brief faults. The regular QA gates still check the finished edit.
+
+The equivalent local profile is
+
+```toml
+[llm]
+routing = "local"
+frames = true
+pins = ["review=auto", "ideas=off"]
+```
+
+Use `routing = "first"` or `"best"` and list approved IDs in `services` to allow external calls.
+Each routed run records `ai_jobs` in `out/qa.json` or, for a draft, `work/draft/qa.json`.
+Each attempt lists job, service, data types sent, outcome and version when available. A cached stage makes no calls and
+keeps the attempts of the run that did its work.
+
+### Measuring the order
+
+From the source tree, run `uv run python scripts/bench_jobs.py --profile talking-head` to test the services
+allowed by that profile. This can use account credit. Each job gets a fixed two-choice question in both orders.
+The command uses synthetic inputs and the normal disclosure gate. It writes the date, versions, scores and
+recommended order to `src/rushes/data/job-order.json`. Pass one or more QA report paths instead of
+`--profile` to rank by the fraction of submitted proposals that passed validation. Use `--output FILE` to
+inspect a result without changing the order used by this checkout.
+
+Rushes ships without measured scores, so until you run the profile benchmark your own order applies. Without
+arguments the command scores two offline controls (shortest answer and first answer) to check the scoring itself.
+Write that result to another file with `--output`. A small benchmark can check basic choices, but it cannot predict how a viewer will like an edit.

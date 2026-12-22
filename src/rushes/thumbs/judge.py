@@ -226,7 +226,8 @@ def judge(
     too close to call). Every pair is recorded with the rules' verdict and, when one was used, the model's."""
     settings = _settings(cfg)
     provider = str(settings.get("provider", "auto"))
-    send_frames = bool(settings.get("send_frames", False))
+    routed = _llm(cfg, 0).get("routing")
+    send_frames = not routed and bool(settings.get("send_frames", False))
     started = time.monotonic()
     timeout_s = max(1.0, float(settings.get("timeout_s", 120.0)))
     budget = TierBudget(2 * max(0, len(cards) - 1), started + timeout_s)
@@ -244,8 +245,16 @@ def judge(
         verdict, close = rules["winner"], rules["close"]
         if provider == "auto" and budget.remaining > 0 and time.monotonic() < budget.deadline:
             system, user = build_prompt(a, b, send_frames=send_frames)
+            job = _llm(cfg, max(1.0, budget.deadline - time.monotonic()))
+            if routed:
+                job["job"] = "judge"
+                images = [_frame_b64(c.get("file")) for c in (a, b)] if job.get("frames") else []
+                if all(images) and images:
+                    job["images"] = images
+                else:
+                    job["frames"] = False
             answer = ask(
-                _llm(cfg, max(1.0, budget.deadline - time.monotonic())),
+                job,
                 system,
                 user,
                 JUDGE_SCHEMA,

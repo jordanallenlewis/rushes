@@ -1414,7 +1414,8 @@ def build_app(cfg: Config) -> Starlette:
         prof = profile_of(value)
         p = load(prof, extra=profile_flags()[1::2])
         shared = (str((BUILTIN / "base.toml").resolve()), str(settings.path()))
-        return prof, p.section("llm"), p.source.get("llm.provider") not in shared
+        keys = ("llm.provider", "llm.routing", "llm.frames", "llm.pins", "llm.services")
+        return prof, p.section("llm"), any(p.source.get(key) not in shared for key in keys)
 
     @handle("serve ai")
     async def ai_ep(request: Request) -> Response:
@@ -1428,6 +1429,9 @@ def build_app(cfg: Config) -> Starlette:
         from . import ai  # noqa: PLC0415
 
         body = await _small_body(request)
+        if body.get("service") == "jobs" and set(body) == {"service", "jobs"}:
+            await anyio.to_thread.run_sync(ai.choose_jobs, body["jobs"])
+            return _ok("serve ai choose", {"service": "jobs"})
         unknown = sorted(set(body) - {"service", "model"})
         if unknown:
             raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send "service" and, for a provider, "model"')

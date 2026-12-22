@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from .pipeline import Ctx
 
 DETECTOR = "rushes.scan.text/1"  # the built-in patterns and scan.words; gitleaks is recorded beside it
-FRAMES_KEY = "frames_base64"  # how a prompt carries pictures (thumbs.creative); a picture needs OCR coverage
+FRAMES_KEY = "frames_base64"  # thumbnail and draft images, including multimodal requests, need OCR coverage
 _COVERAGE: dict[tuple, dict] = {}  # (transcript bytes digest, policy) -> its coverage record
 
 # Every function that sends something off this machine, and how it is cleared. tests/test_disclosure.py finds every

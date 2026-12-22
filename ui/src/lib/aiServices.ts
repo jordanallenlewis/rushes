@@ -26,6 +26,13 @@ export interface ServiceRow {
   test?: string;
 }
 
+const NAMES: Record<string, string> = {
+  local: 'This computer', 'openai-compatible': 'Your model server', openai: 'OpenAI API', anthropic: 'Anthropic API',
+  'cli:claude': 'Claude Code', 'cli:codex': 'Codex',
+};
+/** The name people know a service by; an unknown one keeps its id. */
+export const serviceName = (id: string) => NAMES[id] ?? id;
+
 export const SENDS_TEXT: Record<AiSends, string> = {
   nothing: 'Sends nothing',
   text: 'Sends text only',

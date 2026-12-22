@@ -369,7 +369,7 @@ def run_draft(ctx: Ctx, height: int = DEFAULT_HEIGHT, force: bool = False) -> di
     c0 = cpu_seconds()
     # an interrupted _run's straggling threads keep the run locks until they end; edits.json is held shared throughout
     with run_lock(ctx.outdir, sctx, dctx), _edits_lock(ctx):
-        for stale in (VIDEO, RECORD):  # a failed draft leaves no older proxy (or its record) behind as if current
+        for stale in (VIDEO, RECORD, "qa.json"):  # a failed draft leaves no older proxy (or its record) behind as if current
             (dctx.outdir / stale).unlink(missing_ok=True)
         t, c = time.perf_counter(), cpu_seconds()
         ok = _run(sctx, None, None, force, list(SHARED_STAGES))
@@ -392,10 +392,17 @@ def run_draft(ctx: Ctx, height: int = DEFAULT_HEIGHT, force: bool = False) -> di
             t = time.perf_counter()
             ctx.failed = "draft:render"
             video = render_draft(dctx)
+            from .draft_review import after_render  # noqa: PLC0415
+
+            review = after_render(sctx, dctx, video)
+            if review:
+                # A draft has no publish verdict. Its report stays beside the proxy.
+                jsave(dctx.outdir / "qa.json", {"tier": "draft", **review})
             ctx.failed = None
             timings["render"] = round(time.perf_counter() - t, 2)
     timings["total"], cpu["total"] = round(time.perf_counter() - t0, 2), round(cpu_seconds() - c0, 2)
     rec = {
+        **review,
         "schema": "rushes.draft/1",
         "tier": "draft",
         "at": now(),

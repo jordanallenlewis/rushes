@@ -42,7 +42,7 @@ from pathlib import Path
 import numpy as np
 import pysubs2
 
-from .. import exposure_match, mezzanine
+from .. import exposure_match, mezzanine, roles
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
@@ -95,7 +95,7 @@ def short_highlight(ctx: Ctx) -> str:
     return h if h in ("spoken", "both") else "auto"
 
 
-def find_windows(spans: list[dict], min_s: float, max_s: float, count: int) -> list[dict]:
+def find_windows(spans: list[dict], min_s: float, max_s: float, count: int, cfg: dict | None = None) -> list[dict]:
     """spans: [{id, t0, t1, text}] in output time, in order. Returns non-overlapping best windows."""
     cands = []
     for i, a in enumerate(spans):
@@ -123,7 +123,7 @@ def find_windows(spans: list[dict], min_s: float, max_s: float, count: int) -> l
             )
     cands.sort(key=lambda c: -c["score"])
     pick: list[dict] = []
-    for c in cands:
+    for c in roles.pick(cfg or {}, cands):
         if all(c["t1"] <= u["t0"] or c["t0"] >= u["t1"] for u in pick):
             pick.append(c)
         if len(pick) == count:
@@ -233,6 +233,10 @@ def _inputs(ctx: Ctx) -> list[Path]:
     "shorts",
     version=5,
     reads=[
+        "llm",
+        "scan.words",
+        "scan.secrets",
+        "scan.pii",
         *("shorts", "captions", "brand_values", "picture", "platforms"),
         *("hardware.accel", "hardware.encode", "hardware.codec", "hardware.quality", "render.audio_bitrate"),
         *(
@@ -283,7 +287,7 @@ def shorts(ctx: Ctx) -> None:
         a, b = out_time(edl["pieces"], s["t0"]), out_time(edl["pieces"], s["t1"])
         if a is not None and b is not None:
             spans.append({"id": s["id"], "t0": round(a, 3), "t1": round(b, 3), "text": s["text"]})
-    wins = find_windows(spans, float(S["min_s"]), float(S["max_s"]), n)
+    wins = find_windows(spans, float(S["min_s"]), float(S["max_s"]), n, ctx.profile.section("llm"))
     fps = output_fps(edl, ing)
     f = float(fps_rational(fps))
     by_id = {int(s["id"]): s for s in sents}
