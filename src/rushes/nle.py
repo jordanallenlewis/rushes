@@ -16,11 +16,14 @@
 Writers: ``otio_json`` (OpenTimelineIO's own JSON, written directly so no dependency is needed: OpenTimelineIO,
 Resolve and Kdenlive read it) and ``xmeml`` (Final Cut Pro 7 XML, version 5, written from the public format
 description: Premiere Pro and Resolve import it; keyframed Basic Motion for moves, Opacity and Audio Levels keyframes
-for fades). ``export_zip`` packs one of them with every media file under ``media/`` (relative paths) and the caption
+for fades) and ``fcpxml`` (FCPXML 1.9 for Final Cut Pro, from Apple's public format description: the cut as the
+primary storyline, every other track a lane of connected clips, captions as caption elements). ``export_zip`` packs
+one of them with every media file under ``media/`` (relative paths) and the caption
 sidecar. What each format keeps is listed in docs/how-to/nle-export.md.
 
 Invariants:
 - Every clip sits at the frame the plan gives it (master time), and a re-read gives the plan's clip counts back. Test: tests/test_nle_export.py::test_otio_round_trip_matches_the_plan
+- In FCPXML every connected clip sits at its plan frame through its parent's local time, on a frame boundary. Test: tests/test_nle_export.py::test_fcp_zip_fcpxml_round_trip_with_relative_media
 - A restricted project (a scan drop, a redaction) is never exported: the files point at the original media. Test: tests/test_nle_export.py::test_a_restricted_project_is_not_exported
 """
 
@@ -43,7 +46,7 @@ if TYPE_CHECKING:
     from .pipeline import Ctx
 
 LAYERED = "timeline-layered.otio"  # out/: written by the render with render.export_timeline = "layered"
-FORMATS = {"premiere": "xmeml", "resolve": "otio", "kdenlive": "otio"}  # privacy.EXPORTS lists their zips
+FORMATS = {"premiere": "xmeml", "resolve": "otio", "fcp": "fcpxml", "kdenlive": "otio"}  # privacy.EXPORTS: their zips
 # overlay owner -> (track order, family name); unknown owners are graphics
 FAMILIES = {"broll": (2, "B-roll"), "camoverlay": (3, "inserts"), "layout": (3, "inserts")}
 GRAPHICS = (4, "graphics")
@@ -517,6 +520,158 @@ def xmeml(tl: Layered, urls: dict[str, str] | None = None) -> str:
     )
 
 
+# ------------------------------------------------------------------------------------------------- Final Cut Pro (FCPXML)
+AUDIO_ROLES = {"A1": "dialogue", "A2": "music", "A3": "effects"}  # FCP's built-in roles, by track number
+
+
+def _attr(v: object) -> str:
+    return escape(str(v), {'"': "&quot;"})
+
+
+def _channels(path: str) -> tuple[int, int]:
+    """(channels, sample rate) of an audio file, else stereo 48 kHz (a video's audio: FCP reads it on import)."""
+    try:
+        import soundfile as sf  # noqa: PLC0415
+
+        info = sf.info(path)
+    except Exception:  # noqa: BLE001 - not an audio file soundfile reads
+        return 2, 48000
+    return int(info.channels), int(info.samplerate)
+
+
+def fcpxml(tl: Layered, urls: dict[str, str] | None = None, lang: str = "en") -> str:
+    """The timeline as FCPXML 1.9 (Final Cut Pro 10.5 and later; Resolve imports it too), written from Apple's public
+    format description. ``V1 cut`` is the primary storyline (gaps where it has none); every other track is a lane of
+    clips connected to it (video lanes 1, 2, ..., captions above them, audio lanes -1, -2, ...), each clip's offset in
+    its parent's local time. Moves are ``adjust-transform`` keyframes (position in percent of the frame height, y up),
+    alpha fades ``adjust-blend`` keyframes, gain and fades ``adjust-volume``; captions are ``caption`` elements
+    (``lang``), and every clip's Rushes data and track name (``timeline_track``) is its ``note``. ``urls``: media path -> the ``src``."""
+    urls = urls or {}
+    r = fps_rational(tl.fps)
+
+    def tm(n: int) -> str:
+        v = Fraction(n) / r
+        return f"{v.numerator}s" if v.denominator == 1 else f"{v.numerator}/{v.denominator}s"
+
+    def pos(dx: float, dy: float) -> str:  # dx, dy: fractions of the frame, y down -> FCP's percent of height, y up
+        return f"{dx * tl.width / tl.height * 100:.4f} {-dy * 100:.4f}"
+
+    # assets: one per media file, as long as the furthest frame any clip uses of it
+    uses: dict[str, dict] = {}
+    for t in tl.tracks:
+        for c in t.clips:
+            if c.media:
+                u = uses.setdefault(c.media, {"id": f"r{len(uses) + 2}", "frames": 0, "video": False, "audio": False})
+                u["frames"] = max(u["frames"], c.src_in + c.frames)
+                u["video" if t.kind == "video" else "audio"] = True
+                u["audio"] |= t.name.startswith("V1")  # the camera file carries the voice A1 may take from it
+    res = [f'<format id="r1" frameDuration="{tm(1)}" width="{tl.width}" height="{tl.height}"/>']
+    for m, u in uses.items():
+        url = urls.get(m) or Path(m).resolve().as_uri()
+        a = ' hasVideo="1" format="r1"' if u["video"] else ""
+        if u["audio"]:
+            ch, sr = _channels(m)
+            a += f' hasAudio="1" audioSources="1" audioChannels="{ch}" audioRate="{sr}"'
+        res.append(
+            f'<asset id="{u["id"]}" name="{_attr(Path(m).name)}" start="0s" duration="{tm(u["frames"])}"{a}>'
+            f'<media-rep kind="original-media" src="{_attr(url)}"/></asset>'
+        )
+
+    def note(t: Track, c: Clip) -> str:
+        return f"<note>{escape(json.dumps(c.meta | {'timeline_track': t.name}, sort_keys=True))}</note>"
+
+    def transform(c: Clip) -> str:
+        if c.keyframes:  # a move zooms by s about (cx, cy), which lands in the frame centre: shift (0.5 - c) * s
+            sk = "".join(f'<keyframe time="{tm(c.src_in + f)}" value="{s:.5f} {s:.5f}"/>' for f, s, _x, _y in c.keyframes)
+            pk = "".join(
+                f'<keyframe time="{tm(c.src_in + f)}" value="{pos((0.5 - x) * s, (0.5 - y) * s)}"/>' for f, s, x, y in c.keyframes
+            )
+            return (
+                f'<adjust-transform><param name="position"><keyframeAnimation>{pk}</keyframeAnimation></param>'
+                f'<param name="scale"><keyframeAnimation>{sk}</keyframeAnimation></param></adjust-transform>'
+            )
+        if c.box != (0.0, 0.0, 1.0, 1.0):  # rendered at the box's size: shown at 100 % with its centre on the box
+            x, y, w, h = c.box
+            return f'<adjust-transform position="{pos(x + w / 2 - 0.5, y + h / 2 - 0.5)}" scale="1 1"/>'
+        return ""
+
+    def blend(c: Clip) -> str:
+        if not (c.fade_in or c.fade_out):
+            return ""
+        keys = ([(0, 0), (c.fade_in, 1)] if c.fade_in else []) + (
+            [(c.frames - c.fade_out, 1), (c.frames, 0)] if c.fade_out else []
+        )
+        k = "".join(f'<keyframe time="{tm(c.src_in + f)}" value="{v}"/>' for f, v in keys)
+        return f'<adjust-blend amount="1"><param name="amount"><keyframeAnimation>{k}</keyframeAnimation></param></adjust-blend>'
+
+    def volume(c: Clip) -> str:
+        if not (c.fade_in or c.fade_out or c.gain_db):
+            return ""
+        fades = (f'<fadeIn type="easeIn" duration="{tm(c.fade_in)}"/>' if c.fade_in else "") + (
+            f'<fadeOut type="easeIn" duration="{tm(c.fade_out)}"/>' if c.fade_out else ""
+        )
+        param = f'<param name="amount">{fades}</param>' if fades else ""
+        return f'<adjust-volume amount="{round(c.gain_db, 2):g}dB">{param}</adjust-volume>'
+
+    def clip(t: Track, c: Clip, offset: int, lane: int | None, inner: str = "") -> str:
+        audio = t.kind == "audio"
+        a = f' lane="{lane}"' if lane is not None else ""
+        a += f' audioRole="{AUDIO_ROLES.get(t.name.split()[0], "effects")}"' if audio else ""
+        return (
+            f'<asset-clip ref="{uses[c.media]["id"]}"{a} offset="{tm(offset)}" name="{_attr(c.name)}" '
+            f'start="{tm(c.src_in)}" duration="{tm(c.frames)}" srcEnable="{"audio" if audio else "video"}">'
+            f"{note(t, c)}{'' if audio else transform(c) + blend(c)}{volume(c) if audio else ''}{inner}</asset-clip>"
+        )
+
+    def caption(t: Track, c: Clip, offset: int, lane: int, i: int) -> str:
+        return (
+            f'<caption lane="{lane}" offset="{tm(offset)}" name="{_attr(c.name)}" start="{tm(0)}" '
+            f'duration="{tm(c.frames)}" role="SRT?captionFormat=SRT.{_attr(lang)}"><text>'
+            f'<text-style ref="ts{i}">{escape(str(c.meta.get("text", "")))}</text-style></text>'
+            f'<text-style-def id="ts{i}"><text-style font="Helvetica" fontSize="13" fontColor="1 1 1 1"/>'
+            f"</text-style-def>{note(t, c)}</caption>"
+        )
+
+    # the primary storyline: V1's clips, gaps between them and to the end; (offset, frames, start, clip or None)
+    v1 = tl.tracks[0]
+    spine: list[tuple[int, int, int, Clip | None]] = []
+    at = 0
+    for c in [*v1.clips, None]:
+        end = tl.frames if c is None else c.start
+        if end > at:
+            spine.append((at, end - at, at, None))  # a gap's local time is the record time
+        if c is not None:
+            spine.append((c.start, c.frames, c.src_in, c))
+            at = c.end
+    inner: list[list[str]] = [[] for _ in spine]
+    video = [t for t in tl.tracks[1:] if t.kind == "video"]
+    lanes = {t.name: i + 1 for i, t in enumerate(video)}
+    lanes |= {t.name: len(video) + 1 for t in tl.tracks if t.kind == "caption"}
+    lanes |= {t.name: -(i + 1) for i, t in enumerate(t for t in tl.tracks if t.kind == "audio")}
+    n = 0
+    for t in tl.tracks[1:]:
+        for c in t.clips:
+            if c.media is None and t.kind != "caption":
+                continue
+            k = next((i for i, s in enumerate(spine) if s[0] <= c.start < s[0] + s[1]), len(spine) - 1)
+            p0, _pn, pstart, _pc = spine[k]
+            local = pstart + c.start - p0
+            n += 1
+            inner[k].append(caption(t, c, local, lanes[t.name], n) if t.kind == "caption" else clip(t, c, local, lanes[t.name]))
+    items = []
+    for (p0, pn, pstart, c), kids in zip(spine, inner, strict=True):
+        if c is None:
+            items.append(f'<gap name="Gap" offset="{tm(p0)}" start="{tm(pstart)}" duration="{tm(pn)}">{"".join(kids)}</gap>')
+        else:
+            items.append(clip(v1, c, p0, None, "".join(kids)))
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n<fcpxml version="1.9">'
+        f'<resources>{"".join(res)}</resources><library><event name="rushes"><project name="rushes edit">'
+        f'<sequence format="r1" duration="{tm(tl.frames)}" tcStart="0s" tcFormat="NDF" audioLayout="stereo" '
+        f'audioRate="48k"><spine>{"".join(items)}</spine></sequence></project></event></library></fcpxml>\n'
+    )
+
+
 # ------------------------------------------------------------------------------------------------------------- files
 def restricted(ctx: Ctx) -> str | None:
     """Why no editable timeline may be written (it references the original media), or None."""
@@ -558,8 +713,13 @@ def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
             name = f"{p.stem}-{i}{p.suffix}"
         names.add(name)
         urls[m] = f"media/{name}"
-    text = xmeml(tl, urls) if kind == "xmeml" else otio_json(tl, urls)
-    timeline = "timeline.xml" if kind == "xmeml" else "timeline.otio"
+    if kind == "fcpxml":
+        lang = str(ctx.p("transcribe.language", "en") or "en").split("-")[0].lower()
+        text, timeline = fcpxml(tl, urls, "en" if lang == "auto" else lang), "timeline.fcpxml"
+    elif kind == "xmeml":
+        text, timeline = xmeml(tl, urls), "timeline.xml"
+    else:
+        text, timeline = otio_json(tl, urls), "timeline.otio"
     dst.parent.mkdir(parents=True, exist_ok=True)
     part = dst.with_name(dst.name + ".part")
     with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:

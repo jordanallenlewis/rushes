@@ -2382,7 +2382,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("export", help="a layered timeline for an NLE (every decision on its own track) as a zip with the media")
     p.add_argument("take")
     common(p)
-    p.add_argument("--format", required=True, choices=["premiere", "resolve", "kdenlive"], help="the NLE to open it in")
+    p.add_argument("--format", required=True, choices=["premiere", "resolve", "fcp", "kdenlive"], help="the NLE to open it in")
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
     p.add_argument("--zip", help="where to write the zip (default <run>/out/timeline-<format>.zip)")
     p.set_defaults(fn=cmd_export)

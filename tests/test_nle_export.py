@@ -228,3 +228,80 @@ def test_layered_rekeys_the_render_only(ctx_factory):
         keys[value] = cache_key(ctx, stages["cut"]), cache_key(ctx, stages["render"])
     assert keys[True][0] == keys["layered"][0]  # the cut, and so everything after it, stays
     assert keys[True][1] != keys["layered"][1]  # the render writes the layered file
+
+
+def _fcpxml_spans(root: ET.Element, fps: float) -> dict:
+    """Record frames of every clip per Rushes track (the ``timeline_track`` of its note): a spine item at its offset, a connected
+    clip at its parent's offset plus its own offset in the parent's local time (counted from the parent's start)."""
+    from fractions import Fraction
+
+    def frames(v: str | None) -> int:
+        n = Fraction((v or "0s").removesuffix("s")) * Fraction(fps)
+        assert n.denominator == 1, v  # every time sits on a frame boundary
+        return int(n)
+
+    out: dict = {}
+
+    def add(el: ET.Element, at: int) -> None:
+        track = json.loads(el.findtext("note") or "{}").get("timeline_track")
+        if track:
+            out.setdefault(track, []).append((at, frames(el.get("duration"))))
+
+    for item in root.find("library/event/project/sequence/spine"):
+        at = frames(item.get("offset"))
+        add(item, at)
+        for child in item:
+            if child.get("lane") is not None:
+                add(child, at + frames(child.get("offset")) - frames(item.get("start")))
+    return {k: sorted(v) for k, v in out.items()}
+
+
+def test_fcp_zip_fcpxml_round_trip_with_relative_media(ctx_factory, tmp_path):
+    ctx = _run(ctx_factory)
+    info = nle.export_zip(ctx, "fcp", tmp_path / "f.zip")
+    assert info["timeline"] == "timeline.fcpxml" and info["missing"] == []
+    z = zipfile.ZipFile(tmp_path / "f.zip")
+    names = set(z.namelist())
+    assert {"timeline.fcpxml", "captions.srt", "media/take.mp4", "media/whoosh-soft.flac"} <= names
+    root = ET.fromstring(z.read("timeline.fcpxml").split(b"\n", 2)[2])  # past the XML declaration and DOCTYPE
+    assert root.tag == "fcpxml" and root.get("version") == "1.9"
+    fmt = root.find("resources/format")
+    assert (fmt.get("frameDuration"), fmt.get("width"), fmt.get("height")) == ("1/30s", "1920", "1080")
+    for rep in root.iter("media-rep"):
+        assert rep.get("src") in names, rep.get("src")  # every path is relative and inside the zip
+    got = _fcpxml_spans(root, FPS)
+    for name, want in PLAN.items():  # captions too: FCPXML has a caption element
+        assert got[name] == want, name
+    first = root.find("library/event/project/sequence/spine/asset-clip")
+    assert first.get("start") == "1s" and first.get("srcEnable") == "video"  # the voice is A1's, not the camera's
+    keys = first.findall("adjust-transform/param[@name='scale']/keyframeAnimation/keyframe")
+    assert len(keys) > 3 and max(float(k.get("value").split()[0]) for k in keys) == pytest.approx(1.2)
+    assert keys[0].get("time") == "329/30s"  # in the clip's own time: its start (30) plus the clip frame (299)
+    pos = [k.get("value") for k in first.findall("adjust-transform/param[@name='position']/keyframeAnimation/keyframe")]
+    assert any(float(p.split()[1]) == pytest.approx(-12.0) for p in pos)  # centre 0.4 at 1.2x: picture down 12 %, y up
+    clips: dict = {}  # the first clip of each track
+    for c in root.iter():
+        if c.findtext("note"):
+            clips.setdefault(json.loads(c.findtext("note"))["timeline_track"], c)
+    gfx = clips["V4 graphics"]
+    x, y = (float(v) for v in gfx.find("adjust-transform").get("position").split())
+    assert x == pytest.approx(-0.25 * 1920 / 1080 * 100) and y == pytest.approx(-30.0)  # % of the frame height
+    assert gfx.find("adjust-blend/param[@name='amount']/keyframeAnimation") is not None
+    music = clips["A2 music"]
+    vol = music.find("adjust-volume")
+    assert vol.get("amount") == "-20dB" and vol.find("param/fadeIn").get("duration") == "1s"
+    assert int(music.get("lane")) < 0 and music.get("audioRole") == "music"
+    assert clips["A3 SFX"].get("audioRole") == "effects" and clips["A1 voice"].get("srcEnable") == "audio"
+    cap = clips["Captions"]
+    assert cap.tag == "caption" and "".join(cap.find("text").itertext()) == "Hello there"
+
+
+def test_cli_export_offers_final_cut(ctx_factory, capsys):
+    from rushes.cli import main
+
+    ctx = _run(ctx_factory)
+    assert main(["export", str(ctx.take), "--format", "fcp", "--out", str(ctx.outdir), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["data"]["file"].endswith("timeline-fcp.zip")
+    from rushes import privacy
+
+    assert "timeline-fcp.zip" in privacy.EXPORTS  # a restricted project removes it with the others
