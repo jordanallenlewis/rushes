@@ -4,6 +4,9 @@
 Proposed (v0.3). Amends 0007 (derivatives are prepared before the gate, released only by it) and 0005 (a take-level
 stage store, addendum below). Extends 0011 (placement per stage, now also *when*).
 
+Note, 2026-12-22: shorts no longer follow qa. Since [#384](https://github.com/jordanallenlewis/rushes/issues/384) they
+run beside the render ([pipeline-order](../../explanation/pipeline-order.md)). No newer ADR records this.
+
 ## Date
 2026-12-09
 

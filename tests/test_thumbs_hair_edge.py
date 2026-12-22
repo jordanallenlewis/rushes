@@ -30,12 +30,20 @@ def _scene(hair=(0.16, 0.11, 0.08), background=(0.78, 0.82, 0.86), seed=0):
         cv2.polylines(big, [np.int32(points)], False, 255, int(rng.uniform(1.0, 2.2) * ss), cv2.LINE_AA)
     truth = cv2.resize(big, (SIZE, SIZE), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
     plate = np.empty((SIZE, SIZE, 3), np.float32)
-    plate[:] = background
+    plate[:] = background  # one colour, or a whole picture
     plate += rng.normal(0, 0.01, plate.shape).astype(np.float32)
     rgb = truth[..., None] * np.asarray(hair, np.float32) + (1 - truth[..., None]) * plate
     small = cv2.resize(truth, (SIZE // 4, SIZE // 4), interpolation=cv2.INTER_AREA)
     raw = ndi.gaussian_filter(cv2.resize(small, (SIZE, SIZE), interpolation=cv2.INTER_LINEAR), 1.5).astype(np.float32)
     return np.uint8(np.clip(rgb * 255, 0, 255)), raw, truth
+
+
+def _foliage(seed=1):
+    """Dark leaves against a bright sky, as behind someone filmed outdoors: near-hair colours next to near-white ones."""
+    rng = np.random.default_rng(seed)
+    leaves = ndi.gaussian_filter(rng.normal(size=(SIZE, SIZE)), 5) > 0
+    plate = np.where(leaves[..., None], np.float32((0.14, 0.13, 0.09)), np.float32((0.62, 0.80, 0.95)))
+    return ndi.gaussian_filter(plate, (0.8, 0.8, 0)).astype(np.float32)
 
 
 def _hair_band(truth):
@@ -92,3 +100,32 @@ def test_a_dark_background_object_never_joins_the_matte():
     rgb[40:120, 40:140] = 30  # a dark lamp in the corner, well clear of the head
     after = refine_alpha(rgb, raw, pull_px=0, face=FACE)
     assert float(after[40:120, 40:140].max()) == pytest.approx(0.0, abs=1e-6)
+
+
+def _loose_specks(alpha):
+    """Solid pieces cut off from the subject."""
+    labels, n = ndi.label(alpha > 0.5)
+    return n - 1 if n else 0
+
+
+def test_leaves_and_sky_behind_the_hair_leave_no_torn_edge():
+    """Two colours cannot describe a background of leaves and sky: unmixing against their average keeps the leaves as
+    loose specks and tears holes into the hair. There the model matte is the better edge."""
+    rgb, raw, truth = _scene(background=_foliage())
+    model = refine_alpha(rgb, raw, pull_px=0)
+    after = refine_alpha(rgb, raw, pull_px=0, face=FACE)
+    assert _measure(after, truth)["error"] <= 1.05 * _measure(model, truth)["error"]
+    assert _measure(after, truth)["leak"] <= 1.05 * _measure(model, truth)["leak"]
+    assert _loose_specks(after) <= _loose_specks(model)
+
+
+def test_skin_and_hair_side_by_side_leave_no_hole_in_the_skin():
+    """At the hairline the sure foreground is hair and skin: their average is neither, and unmixing against it would
+    make the skin next to a light wall see-through."""
+    rgb, raw, truth = _scene(hair=(0.80, 0.62, 0.52))
+    stripes = (np.arange(SIZE) // 24 % 2 == 0)[None, :] & (raw > 0.5)
+    rgb = np.where((stripes & (truth > 0.98))[..., None], np.uint8((30, 24, 20)), rgb)
+    model = refine_alpha(rgb, raw, pull_px=0)
+    after = refine_alpha(rgb, raw, pull_px=0, face=FACE)
+    skin = (truth > 0.98) & ~stripes & _hair_band(truth)
+    assert float(after[skin].mean()) >= float(model[skin].mean()) - 0.02

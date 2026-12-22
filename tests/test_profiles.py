@@ -4,6 +4,7 @@ import tomllib
 import pytest
 
 from rushes import profiles as P
+from rushes import toolreport
 from rushes.schema import SPEC, json_schema, reference_markdown
 
 from .conftest import ROOT
@@ -318,10 +319,19 @@ def test_bokeh_without_matte_is_valid_and_skips_at_runtime():
 @pytest.mark.parametrize("name", ["talking-head", "screen-tutorial"])
 def test_presenter_finish_defaults(name):
     prof = P.load(name)
-    assert prof.get("matte.enabled") is False  # opt-in (model download, slow on CPU); bokeh waits for it
+    assert prof.get("matte.enabled") is False  # opt-in (model download, slow on CPU)
     assert prof.get("skin.enabled") is True and prof.get("skin.rushes") == "auto"
     assert prof.get("skin.strength") == 0.21 and prof.get("skin.protect_beard") is True
-    assert prof.get("bokeh.enabled") is True and prof.get("bokeh.strength") == 0.45
+    assert prof.get("bokeh.enabled") is False and prof.get("bokeh.strength") == 0.45  # ready for who turns both on
+
+
+@pytest.mark.parametrize("name", BUILTINS)
+def test_a_built_in_profile_never_asks_for_a_blur_it_cannot_make(name, tmp_path):
+    """Blur without the cut-out it needs did nothing, and every standard run reported it as a fallback."""
+    prof = P.load(name)
+    assert prof.get("matte.enabled") or not prof.get("bokeh.enabled")
+    row = toolreport._background(tmp_path, prof.get, {"BiRefNet cut-out": (True, "")})
+    assert row["status"] == "off" and "matte.enabled = true" in row["fix"]
 
 
 MEDIAPIPE_BOKEH = ["bokeh.enabled=true", "matte.enabled=true", 'matte.engine="matte/mediapipe"']

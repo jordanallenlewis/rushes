@@ -40,7 +40,7 @@ Whisper models tend to drop fillers and repeats, so filler handling does not rel
 | `transcribe.vocabulary` | `[]` | Names and terms the recogniser should spell right. Sent with the `lint.proper` spellings and the run's own names (those in `package.title`, the cards, `graphics.callouts` and the `broll.inserts` phrases) to every 30 s window (faster-whisper `hotwords`, whisper.cpp `--prompt` with `--carry-initial-prompt`); at most 40 terms. Listed in `transcribe.json` `vocabulary`. |
 | `transcribe.batched` | `"auto"` | faster-whisper batched decoding (`BatchedInferencePipeline`) over speech clips of at most 30 s, found with faster-whisper's own VAD and padded by 400 ms so short fillers stay in. `auto`: on CUDA only (on a CPU it was slower than decoding one window after another); `on`; `off`. `transcribe.json` `decode` says which ran. |
 | `transcribe.sentence_gap` | `1.6` | A pause longer than this (seconds) also ends a sentence once it has 4 or more words. |
-| `transcribe.verbatim` | `"auto"` | `on`: prime the recogniser with a disfluent prompt so it writes fillers ("uh", "um") down instead of dropping them and stretching the next word over them. `auto`: on when `cut.fillers`, `cut.repeats` or `cut.false_starts` is `remove`. `off`. No prompt for `transcribe.language = auto` (a prompt in one language would steer the detection). |
+| `transcribe.verbatim` | `"auto"` | `on`: prime the recogniser with a disfluent prompt so it writes fillers ("uh", "um") down instead of dropping them and stretching the next word over them. `auto`: on when `cut.fillers`, `cut.repeats` or `cut.false_starts` is `remove`. `off`. Without it the recogniser gets a clean primer that only asks for capitals and punctuation. No prompt for `transcribe.language = auto` (a prompt in one language would steer the detection). |
 | `transcribe.align` | `"auto"` | `ctc`: force-align the words on the audio (wav2vec2-base-960h, Apache-2.0, on onnxruntime; English), 20 ms word onsets. `none`: the recogniser's times. `auto`: `ctc` when word-level trims are on and the model is fetched (for a `.srt`/`.vtt` sidecar too; a JSON sidecar's times are taken as exact). |
 | `hardware.accel` | `"auto"` | Used to pick the faster-whisper device. |
 | `lint.proper` | `{}` | Spelling fixes applied to words: lower-case word to correct form. The correct forms also go to the recogniser as vocabulary. |
@@ -75,7 +75,10 @@ for quick tests.
 The primer and the vocabulary reach **every** 30 s window, not only the first. faster-whisper (1.2.1) with
 `condition_on_previous_text` off resets the prompt after each window, so an initial prompt alone primes only the
 first 30 s; Rushes sends both as `hotwords`, which go into every window's prompt. whisper.cpp gets them as `--prompt`
-with `--carry-initial-prompt`. On a 5-minute public-domain NASA interview (faster-whisper `small`, CPU), the fillers
+with `--carry-initial-prompt`. Without the verbatim primer every window gets a short clean one instead
+(`STYLE_PROMPTS`): Whisper writes a window in the style of the text before it, and with none it may leave out capitals
+and full stops in one window and write them in the next, which turned the first half of a take into one endless
+sentence. A language without a primer, and `transcribe.language = auto`, get none. On a 5-minute public-domain NASA interview (faster-whisper `small`, CPU), the fillers
 written after 0:30 went from 0 of 44 with the initial prompt to 42 of 44; on a generated names-heavy clip the word
 error rate fell from 0.54 to 0.29 with the names as vocabulary. faster-whisper also skips likely hallucinations in
 silences over 2 s (`hallucination_silence_threshold`). Alignment needs onnxruntime (the `align`
