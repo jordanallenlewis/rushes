@@ -2955,6 +2955,35 @@
     }
    }
   },
+  "montage": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "source": {
+     "type": "string",
+     "description": "What `rushes montage` builds its wall of outputs from (an opener or closer for render.intro / render.outro): a folder of clips and stills (relative to the take folder), or runs = the outputs of the take's earlier runs (<take>/_rushes/*/out). Only those files are used, each listed with its hash in the clip's manifest. Empty = off."
+    },
+    "max_tiles": {
+     "type": "integer",
+     "description": "Most tiles on the wall: the grid multiplies 1, 4, 16, 64, ... (on the beat grid when one is given) up to this. A mark needs a fine enough wall: its lit cells must match the mask's area within 2 % (gate montage_mark_coverage).",
+     "minimum": 1,
+     "maximum": 1024
+    },
+    "resolve_to": {
+     "type": "string",
+     "description": "An SVG or PNG mask (a logo: a PNG's alpha, or dark on light) the wall resolves into: the cells it covers keep their tiles, the others fade, and the mark holds still for 1.25 s. Empty or none = the last wall holds."
+    },
+    "tilt": {
+     "type": "boolean",
+     "description": "Tip the last wall back like a floor over 24 frames before it holds or resolves."
+    },
+    "seed": {
+     "type": "integer",
+     "description": "Seed of the tile layout: one seed always gives the same wall.",
+     "minimum": 0
+    }
+   }
+  },
   "render": {
    "type": "object",
    "additionalProperties": false,

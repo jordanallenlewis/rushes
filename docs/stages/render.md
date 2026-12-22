@@ -109,6 +109,18 @@ fixed size sets `render.upscale = true`.
 Intro and outro clips are conformed to the master size, frame rate and colour as lossless parts and go through the same single delivery encode.
 `rushes style sting [--kind outro]` draws one from the brand file (docs/profiles.md).
 
+**Montage opener or closer.** `rushes montage <take> [--kind outro] [--bpm B --beat0 S] [--protect X,Y,W,H]
+[--contact-sheet sheet.png]` builds a wall of outputs for a release or promo video: only the files `montage.source`
+supplies (a folder of clips and stills, or `runs`, the take's earlier outputs), each listed with its sha256 in the
+manifest beside the clip (`<clip>.json`). The grid multiplies 1, 4, 16, 64, ... tiles up to `montage.max_tiles`, one
+step per beat on the given beat grid (else every 0.5 s); each tile is cut from the middle of a real frame at its own
+aspect, and `montage.seed` fixes the layout. `montage.tilt` tips the last wall back like a floor over 24 frames.
+`montage.resolve_to` (an SVG or PNG logo) resolves the wall into the mark: the cells it covers keep their tiles, the
+others fade, and the mark holds 1.25 s with no picture change. No tile covers the profile's one-line caption read or a
+`--protect` box (a face). The manifest's gates: `montage_read_clear`, `montage_sources_supplied`,
+`montage_mark_coverage` (lit cells within 2 % of the mask's area; raise `montage.max_tiles` when it fails) and
+`montage_hold_still`; the command fails when one does. Off by default (`montage.source = ""`).
+
 **Watermark.** With `render.watermark = true` the mark (`render.watermark_image`, else the brand logo) is laid over
 the picture in that same delivery encode (fast path: the single-pass graph), after the captions and before the
 fade-up and fade-down, so it fades with the picture and adds no pass. It sits `3.5 %` of the short side in from its
