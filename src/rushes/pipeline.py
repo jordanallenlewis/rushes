@@ -919,6 +919,15 @@ def _heartbeat(ctx: Ctx, stage: str, stop: threading.Event, interval: float) -> 
         stop.wait(due)
 
 
+def _stage_done(ctx: Ctx, st: Stage, cache: str, note: str | None = None) -> None:
+    """The ``done`` event of a stage that finished, ran (``miss``) or was reused (``hit``). A stage the profile switches
+    off (``<stage>.enabled = false``) still runs and is cached as before, but reports ``skip`` with the profile key as
+    the note, as a ``stages.skip`` stage does: consumers tell "off" from "ran" without reading the profile (#77)."""
+    if not stage_enabled(ctx, st):
+        cache, note = "skip", f"profile: {st.name}.enabled = false"
+    ctx.events.done(cache, note=note)
+
+
 def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     # every return below emits the terminal event (or run aborts it)
     ctx.events.stage_start(st.name, LAYERS.get(st.name), lane=lane)
@@ -949,7 +958,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         log(f"{st.name}: cached")
         if st.idle:
             st.idle(ctx)
-        ctx.events.done("hit")
+        _stage_done(ctx, st, "hit")
         return True
     if st.share and not force and _from_store(ctx, st, key):
         return True
@@ -1024,7 +1033,7 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
 
             stage_store.save(ctx, st.name, key, _produced_by(ctx, st.name, key), info)
         log(f"{st.name}: done in {secs}s")
-        ctx.events.done("miss")
+        _stage_done(ctx, st, "miss")
     else:
         if st.name == "qa" and info.get("failed_checks"):
             info["qa_inputs"] = qa_inputs(ctx.take, ctx._shared.get("saved_profile", ctx.profile))
@@ -1061,7 +1070,7 @@ def _from_store(ctx: Ctx, st: Stage, key: str) -> bool:
     mark(ctx, st.name, "done", key=key, secs=0.0, inputs=_run_inputs(ctx, st), note="take store", **rec)
     _record_produced(ctx, st.name, key, before, st)
     log(f"{st.name}: from the take store (another profile of this take made it with the same key)")
-    ctx.events.done("hit", note="take store")
+    _stage_done(ctx, st, "hit", note="take store")
     return True
 
 

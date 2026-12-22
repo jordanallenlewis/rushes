@@ -1,0 +1,1 @@
+In `rushes run --events`, a stage the profile switches off (`<stage>.enabled = false`, such as matte or bokeh in talking-head) now ends with `done` `cache: "skip"` and a note naming the key (`profile: matte.enabled = false`), instead of looking like a stage that ran.

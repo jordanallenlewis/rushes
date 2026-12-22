@@ -43,6 +43,22 @@ def test_remote_model_startup_is_not_counted_in_progress_rate_or_eta(run):
     assert progress[-1]["eta_s"] == pytest.approx(7.9, abs=0.1)
 
 
+def test_a_stage_the_profile_leaves_off_ends_with_a_valid_skip_and_its_note(run):
+    ev, sink, _, clock = run
+    ev.stage_start("matte", "picture")
+    clock[0] += 0.5  # an off stage still writes its empty record: its secs are not zero
+    ev.done("skip", note="profile: matte.enabled = false")
+    ev.stage_start("render", "derived")
+    ev.done("miss")
+    ev.end_run(True, None)
+    events = _events(sink)
+    for e in events:
+        validate(e)
+    assert check_sequence(events) == []
+    done = [(e["stage"], e["cache"], e.get("note"), e["secs"]) for e in events if e["type"] == "done"]
+    assert done == [("matte", "skip", "profile: matte.enabled = false", 0.5), ("render", "miss", None, 0.0)]
+
+
 def test_frame_writes_atomic_throttled_jpeg(run):
     ev, sink, out, clock = run
     ev.frame(np.zeros((360, 640, 3), np.uint8))  # outside a stage: nothing
