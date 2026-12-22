@@ -77,6 +77,9 @@ and `contract`. The HTTP status follows the error kind:
 | `GET /api/setup`, `POST /api/setup {}` | whether the first run is done; finish or skip it |
 | `POST /api/setup/check {}` | a short test that says what ran where, with measured times only; one at a time (429) |
 | `GET /api/hardware` | this computer's GPUs and CPU, the worker set up by address, who has the GPU reserved and other programs using a lot of its memory |
+| `GET /api/hardware/live` | one sample per request, with memory in MiB, load in percent and temperature in °C. Unavailable readings are null. The last ten completed stages per device come from run schedules. |
+| `POST /api/profile/preview` | send a saved `profile` name or draft `answers` and optional reviewed `set`. Returns an ID for a sample still illustrating framing, blur and captions. |
+| `GET /api/profile/preview/{id}` | preview status and picture coordinates for the beforeafter route with `view=before` or `view=after`. The server holds up to 12 previews in memory. |
 | `POST /api/hardware {gpu?, worker?, reserve?}` | choose the devices and `"reserve": "run"` or `"studio"` (`hardware.*` in `settings.toml`) |
 | `POST /api/hardware/release {}` | give up every GPU reservation on this computer (`rushes setup --release`); stops no run |
 | `GET /api/takes` | the takes under the root, their run folders and states |

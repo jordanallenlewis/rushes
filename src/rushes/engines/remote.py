@@ -910,11 +910,17 @@ class Client:
                     raise
             time.sleep(min(3.0, max(0.1, deadline - time.monotonic())))
 
-    def _health_once(self, max_age: float, wait_s: int = 0) -> dict:
+    def live_health(self) -> dict:
+        """Ask once for optional meters. Never wake a worker or cache its readings."""
+        return self._health_once(0, live=True)
+
+    def _health_once(self, max_age: float, wait_s: int = 0, *, live: bool = False) -> dict:
         now = time.monotonic()
         if self._health and now - self._health[0] < max_age:
             return self._health[1]
-        with self._req("GET", "/v1/health", timeout=self.cfg.probe_timeout, wait_s=wait_s) as r:
+        path = "/v1/health?live=1" if live else "/v1/health"
+        timeout = min(1.5, self.cfg.probe_timeout) if live else self.cfg.probe_timeout
+        with self._req("GET", path, timeout=timeout, wait_s=wait_s) as r:
             try:
                 raw = r.read()
             except (OSError, http.client.HTTPException) as e:
@@ -935,6 +941,8 @@ class Client:
                     "update the worker (pip install -U rushes on the worker machine)"
                 ),
             )
+        if live:
+            return h
         self._health = (now, h)
         self._remember(h)
         return h

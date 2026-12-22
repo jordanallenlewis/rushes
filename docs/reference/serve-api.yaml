@@ -136,6 +136,45 @@ paths:
         "200": {description: "envelope; data has toml and errors", content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/profile/preview:
+    post:
+      tags: [serve]
+      summary: Render a draft comparison frame without saving a profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                profile: {type: string}
+                answers: {type: object}
+                set: {type: object}
+              oneOf:
+                - required: [profile]
+                  not: {required: [set]}
+                - required: [answers]
+      responses:
+        "200": {description: "Envelope containing id and expect_s"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/profile/preview/{id}:
+    get:
+      tags: [serve]
+      summary: Get preview state and picture coordinates for the beforeafter route
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/hardware/live:
+    get:
+      tags: [serve]
+      summary: Sample local and worker devices and list their latest completed stages
+      responses:
+        "200": {description: "Envelope containing at, devices and jobs. Missing measurements are null."}
+        "401": {$ref: "#/components/responses/Unauthorized"}
   /api/profile/save:
     post:
       tags: [serve]
