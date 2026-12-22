@@ -1269,6 +1269,9 @@ HEAVY_ENGINE_FAMILIES = frozenset({"matte", "depth", "asr"})
 FRAME_STAGES = ("skin", "bokeh")  # full-resolution frame work on a worker's GPU, a local GPU or the CPU (engines.frames)
 
 
+PAIRED_WINDOW_S = 5.0
+
+
 def _cold_start_remote(ctx: Ctx, stages: dict[str, Stage], names: list[str]):  # noqa: ANN201 - remote.Client | None
     """Give every configured worker (``RUSHES_REMOTE_URL`` and each paired one) its bounded cold-start window, all at
     once, before any heavy stage chooses a lane; the first one's client (its answer names the plan's decision)."""
@@ -1305,7 +1308,8 @@ def _cold_start_remote(ctx: Ctx, stages: dict[str, Stage], names: list[str]):  #
 
     def wait(client) -> None:  # noqa: ANN001
         try:
-            client.wait_for_cold_start(window, waiting)
+            # a paired computer is on or off, nothing starts it on demand: only time for a service that is just coming up
+            client.wait_for_cold_start(min(window, PAIRED_WINDOW_S) if client.cfg.pin else window, waiting)
         except RushesError:
             pass  # the shared client's final unavailable answer makes all following selections local
 
