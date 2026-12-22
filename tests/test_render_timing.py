@@ -32,14 +32,15 @@ def _ff(*args) -> None:
     subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, args)], check=True, capture_output=True)
 
 
-def _numbered_take(path: Path, seconds: float = 6.0, sound_s: float | None = None, delay: int = 0) -> None:
+def _numbered_take(path: Path, seconds: float = 6.0, sound_s: float | None = None, delay: int = 0, noise: bool = False) -> None:
     """Each frame shows its intended index in binary, including the initial video delay in frames.
     Bar b is white when bit b is set. The sound lasts sound_s seconds (default: as long as the picture)."""
+    sound = "anoisesrc=r=48000:d=6:seed=520:a=0.3" if noise else f"sine=f=330:sample_rate=48000:d={sound_s or seconds}"
     lum = f"if(bitand(N+{delay}\\,pow(2\\,floor(X*{BITS}/W)))\\,235\\,16)"
     _ff(
         *(["-itsoffset", delay * 1001 / 30000] if delay else []),
         *("-f", "lavfi", "-i", f"color=c=black:s={W}x{H}:r={RATE}:d={seconds}"),
-        *("-f", "lavfi", "-i", f"sine=f=330:sample_rate=48000:d={sound_s or seconds}"),
+        *("-f", "lavfi", "-i", sound),
         *("-vf", f"geq=lum='{lum}':cb=128:cr=128"),
         *(["-fps_mode", "passthrough"] if delay else []),
         *("-c:v", "libx264", "-preset", "ultrafast"),
@@ -98,6 +99,7 @@ def _render(
     delay: int = 0,
     pieces: list[dict] | None = None,
     mezz: bool = False,
+    source_sound: bool = False,
 ) -> tuple[dict, dict, Path]:
     """Render the numbered take cut into ``pieces``. ``sound_s``: the take's sound runs on this long past its 6 s picture,
     and the real ingest stage probes it (otherwise ingest.json is written by hand). ``mezz``: every piece comes from a
@@ -112,7 +114,7 @@ def _render(
 
     take = tmp_path / "take"
     take.mkdir()
-    _numbered_take(take / "take.mp4", sound_s=sound_s, delay=delay)
+    _numbered_take(take / "take.mp4", sound_s=sound_s, delay=delay, noise=source_sound)
     prof = load("talking-head", hardware="cpu", overrides=[f"render.width={W}", f"render.height={H}"])
     prof.values.update({"matte.enabled": False, "skin.enabled": False, "bokeh.enabled": False})
     if intro:  # 30 frames at 29.97
@@ -150,11 +152,18 @@ def _render(
     write_artifact(ctx.w("edl.json"), "edl", edl)
     plan = {"layout": "single", "fit": "pad", "pre": [], "width": W, "height": H, "pip": None, "plugins_skipped": []}
     write_artifact(ctx.w("picture.json"), "picture", plan)
-    sr = 48000
-    mix = np.zeros(round(runtime * sr), np.float32)
-    for c in (*CLICKS, *((runtime - 0.2,) if sound_s else ())):  # and the last word's sound, past the picture
-        mix[round(c * sr) : round(c * sr) + 48] = 0.9
-    sf.write(ctx.w("mix.wav"), mix, sr, subtype="FLOAT")
+    if source_sound:
+        from rushes.stages.audio import splice
+
+        voice = ctx.w("voice.wav")
+        _ff("-i", take / "take.mp4", "-ac", "1", "-c:a", "pcm_f32le", voice)
+        splice(voice, pieces, 30, ctx.w("mix.wav"))
+    else:
+        sr = 48000
+        mix = np.zeros(round(runtime * sr), np.float32)
+        for c in (*CLICKS, *((runtime - 0.2,) if sound_s else ())):  # and the last word's sound, past the picture
+            mix[round(c * sr) : round(c * sr) + 48] = 0.9
+        sf.write(ctx.w("mix.wav"), mix, sr, subtype="FLOAT")
     if mezz:  # a pixel stage re-encoded every piece (skin as the writer): the render reads work/mezz, not the take
         from rushes import mezzanine
         from rushes.media import cfr_filter
@@ -303,3 +312,36 @@ def test_re_encoded_pieces_never_hold_a_frame_under_speech(tmp_path, monkeypatch
         shown = numbers[p.f0 : p.f1]
         assert shown == list(range(round(p.src0 * fps), round(p.src0 * fps) + p.frames)), f"piece at {p.f0}"
         assert all(b != a for a, b in zip(shown, shown[1:]))  # the picture moves on every frame
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("windows", [False, True], ids=["fast", "windows"])
+def test_source_sound_lands_on_edl_times(tmp_path, windows):
+    """Locate a distinct source waveform inside each kept piece, including the planned lead-in."""
+    import soundfile as sf
+    from scipy.signal import correlate
+
+    from rushes.timeline import master_offset_s
+
+    edl, master, mp4 = _render(tmp_path, windows=windows, lead_pad_frames=4 if windows else 0, source_sound=True)
+    assert master["path"] == ("windows" if windows else "fast")
+
+    def decode(path):
+        wav = tmp_path / "decoded.wav"
+        _ff("-i", path, "-ac", "1", "-ar", "48000", "-c:a", "pcm_f32le", wav)
+        return sf.read(wav)[0]
+
+    source, delivered = decode(edl["source"]), decode(mp4)
+    sr = 48000
+    radius = round(6 * sr / edl["out_fps"])
+    for p in edl["pieces"]:
+        start = round((p["src0"] + 0.25) * sr)
+        expected = round((master_offset_s(edl) + p["out0"] + 0.25) * sr)
+        ref = source[start : start + sr // 2]
+        search = delivered[expected - radius : expected + radius + len(ref)]
+        energy = np.cumsum(np.r_[0, search**2])
+        norms = np.sqrt(energy[len(ref) :] - energy[: -len(ref)])
+        scores = correlate(search, ref, mode="valid") / (np.linalg.norm(ref) * np.maximum(norms, 1e-12))
+        lag = int(scores.argmax()) - radius
+        assert scores.max() > 0.6, (p, scores.max())
+        assert abs(lag) * edl["out_fps"] / sr <= 0.5, (p, lag)
