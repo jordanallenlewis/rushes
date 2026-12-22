@@ -752,11 +752,11 @@ const liveRoute = (method, where, cap, command, answer) => route(method, where, 
 });
 liveRoute('GET', '/api/hardware/live', 'hardware_live', 'serve hardware live', () => liveSample());
 // Like serve's /api/workers (#776): the worker RUSHES_REMOTE_URL names, plus workers paired with a code. A host that
-// ends in .example answers (down.* does not) and shows the code 246 810; this computer can be shared too.
+// ends in .example answers (down.* does not) and is showing the code 246 810 on its own screen (a code opens only on
+// the computer that shares itself); this computer can be shared too, with its own code and pairs.
 const PAIR_CODE = '246810';
 const paired = [];
-let asked = null; // the address that shows a code now
-const sharing = { on: false, address: null, code: null, code_s: null, error: null, about: "Computers on this network that you pair with can send footage here and run Rushes' models on this computer's GPU and processor." };
+const sharing = { on: false, address: null, code: null, code_s: null, error: null, pairs: [], paired: null, about: "Computers on this network that you pair with can send footage here and run Rushes' models on this computer's GPU and processor." };
 function hostOf(text) {
   const t = String(text ?? '').trim();
   try { return new URL(/^[a-z]+:\/\//i.test(t) ? t : `https://${t}`).hostname; } catch { return ''; }
@@ -765,21 +765,15 @@ const envRow = () => hardware.worker && { id: 'env', address: hardware.worker.ad
 const workerRows = () => [envRow(), ...paired].filter(Boolean);
 const workerById = (id) => (id === 'env' ? envRow() : paired.find((w) => w.id === id));
 liveRoute('GET', '/api/workers', 'workers', 'serve workers', () => ({ workers: workerRows(), sharing }));
-liveRoute('POST', '/api/workers/pair', 'workers', 'serve workers pair', (b) => {
+liveRoute('POST', '/api/workers', 'workers', 'serve workers pair', (b) => {
   const host = hostOf(b.address);
   if (!host) return { refused: "type the other computer's address, for example 192.168.1.20 or gpu-box.local:8792" };
   if (!host.endsWith('.example') || host.startsWith('down.')) return { refused: `the other computer does not answer at https://${host}:8792: is sharing on there?` };
-  asked = `https://${host}:8792`;
-  return { address: asked, code_digits: 6 };
-});
-liveRoute('POST', '/api/workers', 'workers', 'serve workers pair', (b) => {
-  if (!asked || hostOf(b.address) !== hostOf(asked)) return { refused: 'no pairing code is open on that computer: start pairing again' };
-  if (String(b.code).replace(/\D/g, '') !== PAIR_CODE) return { refused: 'wrong code: check the code shown on that computer' };
-  const host = hostOf(asked);
+  if (String(b.code).replace(/\D/g, '') !== PAIR_CODE) return { refused: 'wrong code (2 tries left), or that address is not the computer showing it: check the code shown on that computer' };
+  const address = `https://${host}:8792`;
   const big = host.startsWith('gpu-box');
-  const w = { id: `w${Date.now().toString(36)}`, address: asked, name: big ? 'Example GPU 24' : 'Example GPU 12', source: 'paired', version: '0.4.0', state: 'ok', why: '', update: null, devices: [{ backend: 'cuda', memory_gb: big ? 24 : 12, on: true }] };
-  paired.splice(0, paired.length, ...paired.filter((x) => x.address !== asked), w);
-  asked = null;
+  const w = { id: `w${Date.now().toString(36)}`, address, name: big ? 'Example GPU 24' : 'Example GPU 12', source: 'paired', version: '0.4.0', state: 'ok', why: '', update: null, devices: [{ backend: 'cuda', memory_gb: big ? 24 : 12, on: true }] };
+  paired.splice(0, paired.length, ...paired.filter((x) => x.address !== address), w);
   return { worker: w, workers: workerRows() };
 });
 liveRoute('POST', '/api/workers/{worker}/test', 'workers', 'serve workers test', (b, p) => {
@@ -803,8 +797,22 @@ liveRoute('POST', '/api/workers/{worker}/remove', 'workers', 'serve workers remo
 CAPS.sharing = CAPS.workers;
 liveRoute('GET', '/api/sharing', 'sharing', 'serve sharing', () => sharing);
 liveRoute('POST', '/api/sharing', 'sharing', 'serve sharing', (b) => Object.assign(sharing, b.on === true
-  ? { on: true, address: 'https://192.168.1.10:8792', code: '135 790', code_s: 118 }
+  ? { on: true, address: 'https://192.168.1.10:8792' }
   : { on: false, address: null, code: null, code_s: null }));
+// Show a code: the mock's other computer then pairs at once (as if someone typed it there), so the list and the
+// announcement show.
+liveRoute('POST', '/api/sharing/code', 'sharing', 'serve sharing code', () => {
+  if (!sharing.on) return { refused: 'switch on Share this computer first' };
+  const added = Math.round(Date.now() / 1000);
+  const pair = { id: `p${added.toString(36)}`, name: 'Example laptop', added, used: null };
+  return Object.assign(sharing, { code: '135 790', code_s: 120, pairs: [...sharing.pairs, pair], paired: pair });
+});
+liveRoute('POST', '/api/sharing/pairs/{pair}/remove', 'sharing', 'serve sharing pair remove', (b, p) => {
+  if (!sharing.pairs.some((x) => x.id === p.pair)) return { refused: 'no such pair', status: 404 };
+  sharing.pairs = sharing.pairs.filter((x) => x.id !== p.pair);
+  if (sharing.paired?.id === p.pair) sharing.paired = null;
+  return sharing;
+});
 route('POST', '/mock/hardware', async (req, res) => {
   const b = await body(req);
   if (!b || !hardware.worker) return fail(res, 400, 'mock hardware', 'usage', 'bad JSON, or no worker', 'send {"worker":"offline"}');

@@ -283,11 +283,7 @@ export class Client {
   workers(): Promise<Workers> {
     return this.get<Workers>('api/workers');
   }
-  /** Ask the computer at this address to show a pairing code on its own screen. */
-  pairStart(address: string): Promise<{ address: string; code_digits: number }> {
-    return this.post('api/workers/pair', { address });
-  }
-  /** Pair with the code it shows: a token for this pair only, and its certificate pinned. */
+  /** Pair with the code read from that computer's screen: a token for this pair only, and its certificate pinned. */
   pair(address: string, code: string): Promise<{ worker: PairedWorker; workers: PairedWorker[] }> {
     return this.post('api/workers', { address, code });
   }
@@ -305,6 +301,14 @@ export class Client {
   }
   setSharing(on: boolean): Promise<Sharing> {
     return this.post<Sharing>('api/sharing', { on });
+  }
+  /** Open a new pairing code on this computer (the one before it closes). */
+  showSharingCode(): Promise<Sharing> {
+    return this.post<Sharing>('api/sharing/code', {});
+  }
+  /** Remove a computer paired with this one. */
+  removeSharingPair(id: string): Promise<Sharing> {
+    return this.post<Sharing>(`api/sharing/pairs/${encodeURIComponent(id)}/remove`, {});
   }
   /** Give up every GPU reservation on this computer; stops no run. */
   releaseHardware(): Promise<{ released: string[]; kept: string[] }> {

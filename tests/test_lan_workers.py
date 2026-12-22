@@ -13,6 +13,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 pytest.importorskip("cryptography")
+pytest.importorskip("spake2")
 
 import rushes.worker as worker_mod  # noqa: E402
 from rushes import workers  # noqa: E402
@@ -65,8 +66,7 @@ def two(tmp_path, monkeypatch):
     monkeypatch.setenv("RUSHES_REMOTE_URL", a.url)
     monkeypatch.setenv("RUSHES_REMOTE_TOKEN", TOKEN)
     b = Sharing.start(host="127.0.0.1", port=0, root=tmp_path / "b", folder=tmp_path / "b-cfg", engines=ENGINES)
-    workers.start(b.url)
-    workers.pair(b.url, b.pairing.current()[0])
+    workers.pair(b.url, b.show_code())
     rm.reset_clients()
     monkeypatch.setattr(sys.modules["rushes.engines.select"], "probed_backends", lambda eng, accel="auto": ("cpu",))
     yield a, b, lambda w: ran.get(id(w), 0)

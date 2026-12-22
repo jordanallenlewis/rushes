@@ -31,12 +31,13 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/hardware/release", "setup"),
     ("GET", "/api/workers", None),
     ("POST", "/api/workers", None),
-    ("POST", "/api/workers/pair", None),
     ("POST", "/api/workers/{worker}/test", None),
     ("POST", "/api/workers/{worker}/device", None),
     ("POST", "/api/workers/{worker}/remove", None),
     ("GET", "/api/sharing", None),
     ("POST", "/api/sharing", None),
+    ("POST", "/api/sharing/code", None),
+    ("POST", "/api/sharing/pairs/{pair}/remove", None),
     ("GET", "/api/takes", None),
     ("POST", "/api/takes", None),
     ("POST", "/api/takes/example", None),
@@ -126,7 +127,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "doctor": True,  # GET /api/doctor: rushes doctor for the first run, each failure with its fix (#44)
         "setup": True,  # GET/POST /api/setup, /api/hardware and POST /api/ai/choose: the first run and the settings page
         "style": True,  # GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes
-        # GET/POST /api/workers (pair with a code), .../{worker}/test|device|remove, GET/POST /api/sharing (#776)
+        # GET/POST /api/workers (pair with a code), .../{worker}/test|device|remove, /api/sharing (+ /code, /pairs) (#776)
         "workers": True,
         "sharing": True,
         "example": _example_bundled(),  # POST /api/takes/example: false in an install without the sample take

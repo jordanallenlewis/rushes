@@ -1,5 +1,5 @@
-"""rushes serve: workers on the local network (#776, #723): share this computer, pair with a code, test, switch a
-device, remove; sharing off closes the listener."""
+"""rushes serve: workers on the local network (#776, #723): share this computer, show a code there, pair with it,
+test, switch a device, remove (from either side); sharing off closes the listener."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import pytest
 pytest.importorskip("starlette")
 pytest.importorskip("httpx")
 pytest.importorskip("cryptography")
+pytest.importorskip("spake2")
 
 from .test_serve_api import AUTH, make_client  # noqa: E402
 
@@ -43,10 +44,11 @@ def test_share_pair_test_switch_remove_and_stop_sharing(studio):
     assert on["on"] and on["address"].startswith("https://127.0.0.1:") and "pair" in on["about"]
     address = on["address"]
 
-    # pairing: the code shows on the shared computer (here the same studio) and is typed here
-    assert _ok(studio.post("/api/workers/pair", json={"address": address}, headers=AUTH))["address"] == address
-    code = _ok(studio.get("/api/sharing", headers=AUTH))["code"]
-    assert code and len(code.replace(" ", "")) == 6
+    # pairing: the code opens on the shared computer (here the same studio) and is typed here
+    assert _ok(studio.get("/api/sharing", headers=AUTH))["code"] is None
+    shown = _ok(studio.post("/api/sharing/code", json={}, headers=AUTH))
+    code = shown["code"]
+    assert code and len(code.replace(" ", "")) == 6 and shown["code_s"] > 0
     wrong = f"{(int(code.replace(' ', '')) + 1) % 10**6:06d}"
     r = studio.post("/api/workers", json={"address": address, "code": wrong}, headers=AUTH)
     assert r.status_code == 400 and "wrong code" in r.json()["error"]["message"]
@@ -54,7 +56,10 @@ def test_share_pair_test_switch_remove_and_stop_sharing(studio):
     w = got["worker"]
     assert w["source"] == "paired" and w["state"] == "ok" and w["address"] == address
     assert "token" not in str(got)
-    assert _ok(studio.get("/api/sharing", headers=AUTH))["code"] is None  # used: closed
+    state = _ok(studio.get("/api/sharing", headers=AUTH))
+    assert state["code"] is None  # used: closed
+    (pair,) = state["pairs"]  # the sharing computer lists the pair and announces it
+    assert state["paired"]["id"] == pair["id"] and pair["added"] and "token" not in str(state)
 
     tested = _ok(studio.post(f"/api/workers/{w['id']}/test", json={}, headers=AUTH))
     assert tested["ok"] is True and "No footage was sent" in tested["message"]
@@ -67,6 +72,16 @@ def test_share_pair_test_switch_remove_and_stop_sharing(studio):
 
     assert _ok(studio.post(f"/api/workers/{w['id']}/remove", json={}, headers=AUTH))["workers"] == []
     assert studio.post(f"/api/workers/{w['id']}/test", json={}, headers=AUTH).status_code == 404
+    assert _ok(studio.get("/api/sharing", headers=AUTH))["pairs"] == []  # the client asked it to forget the pair
+
+    # the sharing computer removes a pair itself
+    code = _ok(studio.post("/api/sharing/code", json={}, headers=AUTH))["code"]
+    w = _ok(studio.post("/api/workers", json={"address": address, "code": code}, headers=AUTH))["worker"]
+    (pair,) = _ok(studio.get("/api/sharing", headers=AUTH))["pairs"]
+    assert _ok(studio.post(f"/api/sharing/pairs/{pair['id']}/remove", json={}, headers=AUTH))["pairs"] == []
+    assert studio.post(f"/api/sharing/pairs/{pair['id']}/remove", json={}, headers=AUTH).status_code == 404
+    tested = _ok(studio.post(f"/api/workers/{w['id']}/test", json={}, headers=AUTH))
+    assert tested["ok"] is False  # its token is refused now
 
     # sharing off: the listener closes
     host, port = address.removeprefix("https://").rsplit(":", 1)
@@ -78,6 +93,11 @@ def test_share_pair_test_switch_remove_and_stop_sharing(studio):
 
 def test_bad_bodies_are_refused(studio):
     assert studio.post("/api/workers", json={"address": "x"}, headers=AUTH).status_code == 400
-    assert studio.post("/api/workers/pair", json={"address": "8.8.8.8"}, headers=AUTH).status_code == 400
+    r = studio.post("/api/workers", json={"address": "8.8.8.8", "code": "123456"}, headers=AUTH)
+    assert r.status_code == 400 and "own network" in r.json()["error"]["message"]
+    r = studio.post("/api/workers", json={"address": "host:99999", "code": "123456"}, headers=AUTH)
+    assert r.status_code == 400 and "address" in r.json()["error"]["message"]
+    assert studio.post("/api/workers/pair", json={"address": "192.168.1.20"}, headers=AUTH).status_code in (404, 405)
+    assert studio.post("/api/sharing/code", json={}, headers=AUTH).status_code == 400  # sharing is off
     assert studio.post("/api/sharing", json={"on": "yes"}, headers=AUTH).status_code == 400
     assert studio.post("/api/workers/nope/remove", json={}, headers=AUTH).status_code == 404

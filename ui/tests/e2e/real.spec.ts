@@ -23,11 +23,11 @@ test('workers: share this computer, pair with it by its code, test, switch and r
   test.skip(await problem.isVisible(), 'this computer cannot share (no LAN address, or no cryptography package)');
   const address = (await share.getByTestId('sharing-address').innerText()).trim();
   try {
+    await share.getByRole('button', { name: 'Show a code' }).click(); // a code opens on the shared computer only
+    const code = (await share.getByTestId('sharing-code').locator('b').innerText()).trim();
     await page.getByRole('button', { name: 'Add worker' }).click();
     const dialog = page.getByRole('dialog', { name: 'Add worker' });
     await dialog.getByLabel('Address').fill(address);
-    await dialog.getByRole('button', { name: 'Show a code there' }).click();
-    const code = (await share.getByTestId('sharing-code').locator('b').innerText()).trim();
     await dialog.getByLabel('Code shown on that computer').fill('000 000' === code ? '111 111' : '000 000');
     await dialog.getByRole('button', { name: 'Pair', exact: true }).click();
     await expect(dialog.getByRole('status')).toContainText('wrong code');
@@ -35,6 +35,7 @@ test('workers: share this computer, pair with it by its code, test, switch and r
     await dialog.getByRole('button', { name: 'Pair', exact: true }).click();
     await expect(dialog).toBeHidden();
     await expect(page.getByText('was paired. It applies to the next run.')).toBeVisible();
+    await expect(share.getByTestId('sharing-pairs').locator('li')).toHaveCount(1); // listed on the shared computer
     const details = page.getByRole('complementary', { name: 'Device' });
     await expect(details.getByTestId('worker-url')).toHaveText(address);
     await details.getByRole('button', { name: 'Test connection' }).click();

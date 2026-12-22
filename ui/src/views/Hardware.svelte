@@ -7,7 +7,7 @@
   import { clock, deviceRows, jobTime, lastJobs, type DeviceRow, type Meter } from '../lib/hardware';
   import { choiceBody, currentChoice, holderText } from '../lib/setup';
   import { shell } from '../lib/shell.svelte';
-  import type { Hardware, HardwareChoice as Choice, HardwareLive, PairedWorker, Sharing, WorkerTest } from '../lib/types';
+  import type { Hardware, HardwareChoice as Choice, HardwareLive, PairedWorker, Sharing, SharingPair, WorkerTest } from '../lib/types';
   import AddWorker from '../components/AddWorker.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
@@ -58,7 +58,7 @@
     if (!app.caps.workers) return;
     try { const w = await app.client.workers(); paired = w.workers; sharing = w.sharing; } catch { /* the rows stay as they were */ }
   }
-  /** While this computer is shared, its pairing code shows here as soon as another computer asks for one. */
+  /** While this computer is shared, its code, its pairs and a new pair show here as they change. */
   async function loadSharing() {
     if (!app.caps.sharing || !sharing?.on) return;
     try { sharing = await app.client.sharing(); } catch { /* the next tick asks again */ }
@@ -106,6 +106,22 @@
     if (sharingBusy) return;
     sharingBusy = true;
     try { sharing = await app.client.setSharing(on); } catch (e) { app.error(e, 'Could not change sharing'); } finally { sharingBusy = false; }
+  }
+  /** A new pairing code on this computer's screen: the only place a code opens. */
+  async function showCode() {
+    if (sharingBusy) return;
+    sharingBusy = true;
+    try { sharing = await app.client.showSharingCode(); } catch (e) { app.error(e, 'Could not show a code'); } finally { sharingBusy = false; }
+  }
+  /** Remove a computer paired with this one: its runs here stop and it can no longer use this computer. */
+  async function removePair(p: SharingPair) {
+    try {
+      sharing = await app.client.removeSharingPair(p.id);
+      said = `${p.name || 'That computer'} can no longer use this computer.`;
+    } catch (e) { app.error(e, 'Could not remove the pair'); }
+  }
+  function when(t: number | null): string {
+    return t ? new Date(t * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'never';
   }
   async function release() {
     busy = true; said = '';
@@ -310,6 +326,15 @@
           {#if sharing.on}
             <p class="note">Other computers add it with this address: <span class="mono" data-testid="sharing-address">{sharing.address}</span></p>
             {#if sharing.code}<p class="code" data-testid="sharing-code" aria-live="polite">Pairing code <b class="mono">{sharing.code}</b> <span class="dim">for {sharing.code_s} s</span></p>{/if}
+            <p class="note"><button class="btn sm" data-testid="sharing-show-code" disabled={sharingBusy} onclick={showCode}>{sharing.code ? 'New code' : 'Show a code'}</button> Type the code on the other computer, under Add worker.</p>
+          {/if}
+          {#if sharing.paired}<p class="note ok" role="status" data-testid="sharing-paired"><Icon name="check" size={12} />{sharing.paired.name || 'A computer'} paired with this computer.</p>{/if}
+          {#if sharing.pairs?.length}
+            <ul class="pairs" aria-label="Computers paired with this one" data-testid="sharing-pairs">
+              {#each sharing.pairs as p (p.id)}
+                <li><span class="name">{p.name || 'A computer'}</span><span class="dim">added {when(p.added)} · last used {when(p.used)}</span><button class="btn sm danger" onclick={() => removePair(p)}>Remove</button></li>
+              {/each}
+            </ul>
           {/if}
         </section>
       {/if}
@@ -361,6 +386,10 @@
   .foot { padding: 0 var(--s-5); color: var(--c-muted); font-size: var(--fs-sm); }
   .share { margin-top: var(--s-6); padding: var(--s-5); border-top: 1px solid var(--c-line); }
   .share .code { margin-top: var(--s-4); font-size: var(--fs-lg); }
+  .share .ok { display: flex; align-items: center; gap: var(--s-2); color: var(--c-success); }
+  .pairs { list-style: none; margin: var(--s-4) 0 0; padding: 0; }
+  .pairs li { display: flex; align-items: center; gap: var(--s-4); min-height: var(--h-sm); }
+  .pairs .dim { margin-right: auto; font-size: var(--fs-sm); }
   .btn.danger { color: var(--c-danger); }
   .tall { height: 224px; margin: var(--s-6) var(--s-5); border-radius: var(--r-md); }
 

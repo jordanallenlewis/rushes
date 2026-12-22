@@ -1530,19 +1530,6 @@ def build_app(cfg: Config) -> Starlette:
         return _ok("serve workers", {"workers": await anyio.to_thread.run_sync(workers.rows), "sharing": sharing_state()})
 
     @handle("serve workers pair")
-    async def workers_pair_start_ep(request: Request) -> Response:
-        from .. import workers  # noqa: PLC0415
-
-        body = await _small_body(request)
-        if set(body) != {"address"} or not isinstance(body["address"], str):
-            raise RushesError("usage", "send the other computer's address", fix='{"address": "192.168.1.20"}')
-        try:
-            url = await anyio.to_thread.run_sync(workers.start, body["address"])
-        except workers.PairError as e:
-            raise _pair_error(e) from e
-        return _ok("serve workers pair", {"address": url, "code_digits": 6})
-
-    @handle("serve workers pair")
     async def workers_pair_ep(request: Request) -> Response:
         from .. import workers  # noqa: PLC0415
 
@@ -1619,13 +1606,16 @@ def build_app(cfg: Config) -> Starlette:
 
     shared: dict[str, Any] = {}  # "on": the running `rushes.worker.Sharing`, "error": why it could not start
     sharing_lock = threading.Lock()
+    paired_news: list[dict] = []  # the last pair made with this computer, announced under Share this computer
 
     def sharing_state() -> dict:
         from .. import lan  # noqa: PLC0415
-        from ..worker import SHARE_ABOUT  # noqa: PLC0415
+        from ..worker import SHARE_ABOUT, share_pairs  # noqa: PLC0415
 
         s = shared.get("on")
         code = s.pairing.current() if s is not None else None
+        pairs = s.pairs() if s is not None else share_pairs().pairs()
+        news = paired_news[-1] if paired_news and any(p["id"] == paired_news[-1]["id"] for p in pairs) else None
         return {
             "on": s is not None,
             "address": s.url if s is not None else None,
@@ -1633,6 +1623,8 @@ def build_app(cfg: Config) -> Starlette:
             "code_s": round(code[1]) if code else None,
             "about": SHARE_ABOUT,
             "error": shared.get("error"),
+            "pairs": pairs,
+            "paired": news,
         }
 
     def set_sharing(on: bool) -> dict:
@@ -1646,10 +1638,14 @@ def build_app(cfg: Config) -> Starlette:
             elif s is not None:
                 shared["on"] = s
             elif on:
+                notes: list[str] = []
                 try:
-                    shared["on"] = Sharing.start(host=cfg.share_host, port=cfg.share_port)
-                except (RuntimeError, OSError) as e:
+                    shared["on"] = s = Sharing.start(host=cfg.share_host, port=cfg.share_port, show=notes.append)
+                except (RuntimeError, OSError, ValueError) as e:
                     shared["error"] = str(e)
+                else:
+                    s.pairing.on_pair = paired_news.append
+                    shared["error"] = next((n for n in notes if "certificate" in n), None)
         return sharing_state()
 
     @handle("serve sharing")
@@ -1660,6 +1656,29 @@ def build_app(cfg: Config) -> Starlette:
         if set(body) != {"on"} or not isinstance(body["on"], bool):
             raise RushesError("usage", "send on: true or false", fix='{"on": true}')
         return _ok("serve sharing", await anyio.to_thread.run_sync(set_sharing, body["on"]))
+
+    @handle("serve sharing code")
+    async def sharing_code_ep(request: Request) -> Response:
+        if body := await _small_body(request):
+            raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
+        s = shared.get("on")
+        if s is None:
+            raise RushesError("usage", "switch on Share this computer first", fix='POST /api/sharing {"on": true}')
+        s.show_code()
+        return _ok("serve sharing code", sharing_state())
+
+    @handle("serve sharing pair remove")
+    async def sharing_pair_remove_ep(request: Request) -> Response:
+        from ..worker import share_pairs  # noqa: PLC0415
+
+        pid = request.path_params["pair"]
+        if body := await _small_body(request):
+            raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
+        s = shared.get("on")
+        pairing = s.pairing if s is not None else share_pairs()
+        if not (pid.isalnum() and len(pid) <= 40) or not await anyio.to_thread.run_sync(pairing.remove, pid):
+            raise _Answer(404, "not_found", "no such pair", "GET /api/sharing lists them")
+        return _ok("serve sharing pair remove", sharing_state())
 
     checking = threading.Lock()
 
@@ -1717,11 +1736,12 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/hardware/release", hardware_release_ep, methods=["POST"]),
         Route("/api/workers", workers_ep, methods=["GET"]),
         Route("/api/workers", workers_pair_ep, methods=["POST"]),
-        Route("/api/workers/pair", workers_pair_start_ep, methods=["POST"]),
         Route("/api/workers/{worker}/test", workers_test_ep, methods=["POST"]),
         Route("/api/workers/{worker}/device", workers_device_ep, methods=["POST"]),
         Route("/api/workers/{worker}/remove", workers_remove_ep, methods=["POST"]),
         Route("/api/sharing", sharing_ep, methods=["GET", "POST"]),
+        Route("/api/sharing/code", sharing_code_ep, methods=["POST"]),
+        Route("/api/sharing/pairs/{pair}/remove", sharing_pair_remove_ep, methods=["POST"]),
         Route("/api/takes", takes_ep, methods=["GET"]),
         Route("/api/takes", take_new_ep, methods=["POST"]),
         Route("/api/takes/example", example_ep, methods=["POST"]),

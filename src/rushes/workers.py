@@ -4,13 +4,16 @@ and which of their devices Rushes may use.
 One file next to the settings, ``workers.json`` (mode 0600: it holds the tokens). A profile never holds a token.
 ``RUSHES_REMOTE_URL`` keeps working as one more entry (`rushes.engines.remote.configs_from_env`), first in the list.
 
-Pairing (`pair`) reads the worker's certificate, sends a proof of the code shown there (`rushes.lan`) and keeps the
-token it gets back with the certificate's sha256. Removing (`remove`) tells the worker to forget the pair when it
-answers, and forgets it here in any case.
+Pairing (`pair`) resolves the typed address once and checks it is on the user's own network, reads the certificate of
+the computer there and runs the code exchange with it (`rushes.lan`): it stores the token and pins the certificate's
+sha256 only after that computer proved it knows the code shown on its screen. Removing (`remove`) tells the worker to
+forget the pair when it answers, and forgets it here in any case. Every change of the file is a read-modify-write
+under a lock shared with other Rushes processes (`rushes.lan.locked`), so the studio and the CLI lose no entry.
 
 Invariants:
 - Only an address on the user's own network can be paired with. Test: tests/test_lan_pairing.py::test_pairing_refuses_a_public_address
 - A device switched off is never offered to a run. Test: tests/test_lan_workers.py::test_a_device_switched_off_is_not_used
+- Two processes changing the file at once keep every entry. Test: tests/test_lan_pairing.py::test_two_processes_keep_every_entry
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ from __future__ import annotations
 import json
 import os
 import platform
-import threading
+import socket
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -28,7 +31,6 @@ from typing import Any
 
 from . import lan, settings
 
-_LOCK = threading.Lock()
 TIMEOUT_S = 10.0
 
 
@@ -43,10 +45,7 @@ def path() -> Path:
 
 def entries() -> list[dict[str, Any]]:
     """The paired workers: ``id``, ``url``, ``token``, ``pin``, ``name`` and ``off`` (backends switched off)."""
-    try:
-        doc = json.loads(path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+    doc = lan._read_json(path())  # noqa: SLF001
     rows = doc.get("workers") if isinstance(doc, dict) else None
     good = []
     for w in rows if isinstance(rows, list) else []:
@@ -67,24 +66,39 @@ def find(worker_id: str) -> dict[str, Any] | None:
     return next((w for w in entries() if w["id"] == worker_id), None)
 
 
+ADDRESS_HELP = "type the other computer's address, for example 192.168.1.20 or gpu-box.local:8792"
+
+
 def address(text: str) -> str:
-    """A typed address as the URL of a shared worker: ``https://host:port``, the share port when none is given."""
+    """A typed address as the URL of a shared worker: ``https://host:port``, the share port when none is given.
+    PairError for anything else (a bad port, a broken IPv6 address, a path)."""
     raw = str(text).strip().rstrip("/")
     if "://" not in raw:
         raw = "https://" + raw
-    p = urllib.parse.urlsplit(raw)
-    if p.scheme != "https" or not p.hostname or p.path not in ("", "/") or p.query or p.username:
-        raise PairError("type the other computer's address, for example 192.168.1.20 or gpu-box.local:8792")
+    try:
+        p = urllib.parse.urlsplit(raw)
+        port = p.port
+    except ValueError as e:
+        raise PairError(ADDRESS_HELP) from e
+    if p.scheme != "https" or not p.hostname or p.path not in ("", "/") or p.query or p.username or port == 0:
+        raise PairError(ADDRESS_HELP)
     host = f"[{p.hostname}]" if ":" in p.hostname else p.hostname
-    return f"https://{host}:{p.port or lan.SHARE_PORT}"
+    return f"https://{host}:{port or lan.SHARE_PORT}"
 
 
-def _own(url: str) -> None:
-    from .engines import remote  # noqa: PLC0415
-
-    why = remote.worker_refusal(remote.RemoteConfig(url=url))
-    if why:
+def _checked(url: str) -> str:
+    """``url`` with its host replaced by the one address it resolves to now, once that address is on the user's own
+    network: pairing connects to the address it checked, never to a second lookup's answer."""
+    p = urllib.parse.urlsplit(url)
+    try:
+        infos = socket.getaddrinfo(p.hostname, p.port, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError) as e:
+        raise PairError(f"the other computer does not answer at {url}: its name is not found ({e})") from e
+    addrs = [str(i[4][0]) for i in infos]
+    if not addrs or not all(lan.private(a) for a in addrs):
         raise PairError("Rushes pairs only with computers on your own network; that address is a public one")
+    host = f"[{addrs[0]}]" if ":" in addrs[0] else addrs[0]
+    return f"https://{host}:{p.port}"
 
 
 def _post(url: str, path_: str, body: dict, pin: str, token: str = "", method: str = "POST") -> dict:
@@ -107,37 +121,47 @@ def _post(url: str, path_: str, body: dict, pin: str, token: str = "", method: s
         raise PairError(f"the other computer does not answer at {url} ({getattr(e, 'reason', e)})") from e
 
 
-def start(text: str) -> str:
-    """Ask the worker at ``text`` to show a pairing code; returns its URL."""
-    url = address(text)
-    _own(url)
-    try:
-        pin = lan.peer_fingerprint(url, TIMEOUT_S)
-    except (OSError, ValueError) as e:
-        raise PairError(f"the other computer does not answer at {url}: is sharing on there? ({e})") from e
-    _post(url, "/v1/pair/start", {}, pin)
-    return url
-
-
 def pair(text: str, code: str, name: str | None = None) -> dict[str, Any]:
-    """Pair with the worker at ``text`` using the ``code`` shown there; the new entry. PairError when it is refused."""
+    """Pair with the worker at ``text`` using the ``code`` shown on its screen; the new entry. PairError when it is
+    refused, when the other side does not prove it knows the code, or when the address is not on this network."""
     url = address(text)
-    _own(url)
     if len(lan.normal_code(code)) != lan.CODE_DIGITS:
         raise PairError(f"the code has {lan.CODE_DIGITS} digits")
+    at = _checked(url)
     try:
-        pin = lan.peer_fingerprint(url, TIMEOUT_S)
+        pin = lan.peer_fingerprint(at, TIMEOUT_S)
     except (OSError, ValueError) as e:
         raise PairError(f"the other computer does not answer at {url}: is sharing on there? ({e})") from e
-    got = _post(url, "/v1/pair", {"proof": lan.proof(code, pin), "name": name or platform.node()[:60]}, pin)
-    token = got.get("token")
+    try:
+        exchange = lan.ClientExchange(code, pin)
+    except RuntimeError as e:
+        raise PairError(str(e)) from e
+    got = _post(at, "/v1/pair", {"msg": exchange.msg.hex(), "name": name or platform.node()[:60]}, pin)
+    left = got.get("tries_left")
+    try:
+        mine = exchange.finish(bytes.fromhex(str(got.get("msg") or "")), str(got.get("confirm") or ""))
+    except (lan.PairingRefused, ValueError) as e:
+        # Nothing is stored or pinned, and the client's own confirmation is never sent: it would let a fake server
+        # test guesses of the code offline.
+        more = f" ({left} {'try' if left == 1 else 'tries'} left)" if isinstance(left, int) and left > 0 else ""
+        raise PairError(
+            f"wrong code{more}, or that address is not the computer showing it: check the code shown on that computer"
+            if left != 0
+            else "wrong code, and no tries are left: show a new code on that computer"
+        ) from e
+    done = _post(at, "/v1/pair/confirm", {"session": str(got.get("session") or ""), "confirm": mine}, pin)
+    token = done.get("token")
     if not isinstance(token, str) or len(token) < 16:
         raise PairError("the other computer did not send a token")
-    entry = {"id": uuid.uuid4().hex[:12], "url": url, "token": token, "pin": pin, "name": "", "off": [], "pair": got.get("id")}
-    with _LOCK:
-        rows = [w for w in entries() if w["url"] != url]  # pairing again replaces the pair with that address
-        _save([*rows, entry])
+    entry = {"id": uuid.uuid4().hex[:12], "url": url, "token": token, "pin": pin, "name": "", "off": [], "pair": done.get("id")}
+    _add(entry)
     return entry
+
+
+def _add(entry: dict[str, Any]) -> None:
+    with lan.locked(path()):
+        rows = [w for w in entries() if w["url"] != entry["url"]]  # pairing again replaces the pair with that address
+        _save([*rows, entry])
 
 
 def remove(worker_id: str) -> bool:
@@ -149,14 +173,14 @@ def remove(worker_id: str) -> bool:
         _post(w["url"], "/v1/pair", {}, w["pin"], w["token"], method="DELETE")
     except PairError:
         pass
-    with _LOCK:
+    with lan.locked(path()):
         _save([x for x in entries() if x["id"] != worker_id])
     return True
 
 
 def set_device(worker_id: str, backend: str, on: bool) -> dict[str, Any]:
     """Switch one of a worker's devices (a backend such as ``cuda``) on or off for Rushes."""
-    with _LOCK:
+    with lan.locked(path()):
         rows = entries()
         w = next((x for x in rows if x["id"] == worker_id), None)
         if w is None:
@@ -247,7 +271,7 @@ def config_of(worker_id: str) -> Any:
 
 def set_name(worker_id: str, name: str) -> None:
     """Keep the name the worker gave in its health answer (shown in the studio)."""
-    with _LOCK:
+    with lan.locked(path()):
         rows = entries()
         for w in rows:
             if w["id"] == worker_id and w["name"] != name:

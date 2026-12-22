@@ -115,8 +115,14 @@ export interface PairedWorker {
   update: string | null;
   devices: { backend: string; memory_gb: number | null; on: boolean }[];
 }
-/** GET /api/sharing: this computer shared on the local network; `code` while a pairing code is open. */
-export interface Sharing { on: boolean; address: string | null; code: string | null; code_s: number | null; about: string; error: string | null; }
+/** A computer paired with this one (GET /api/sharing): when it was added and last used (Unix seconds, null: never). */
+export interface SharingPair { id: string; name: string; added: number | null; used: number | null; }
+/** GET /api/sharing: this computer shared on the local network; `code` while a pairing code is open (opened here only,
+ * POST /api/sharing/code); `pairs` the computers paired with it; `paired` the last one, announced. */
+export interface Sharing {
+  on: boolean; address: string | null; code: string | null; code_s: number | null; about: string; error: string | null;
+  pairs?: SharingPair[]; paired?: SharingPair | null;
+}
 export interface Workers { workers: PairedWorker[]; sharing: Sharing; }
 export interface HardwareChoice { gpu: boolean; worker: boolean; reserve: 'run' | 'studio'; }
 /** POST /api/setup/check: what ran where. `estimate` holds only a speed measured by this check. */

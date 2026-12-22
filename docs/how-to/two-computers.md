@@ -5,13 +5,14 @@ Rushes. You pair them once with a short code. After that, every run sends pieces
 background blur and other model work) to each worker you chose, and to more than one at a time when you pair several.
 
 What crosses the network: the footage each piece needs (for matting, a lossless proxy of the range) and the results.
-Pairing pins the other computer's own certificate, so footage and the token always travel encrypted, and only to that
-computer. Rushes lists and accepts only addresses on your own network (private, link-local, loopback or an overlay
-VPN range).
+Pairing checks that the computer at the address you typed is the one showing the code, and pins its own certificate:
+after that, footage and the token always travel encrypted, and only to that computer. Rushes lists and accepts only
+addresses on your own network (private, link-local, loopback or an overlay VPN range).
 
 ## 1. Install Rushes on both computers
 
-Install the **same Rushes version** on both ([install.md](install.md)), with the `lan` extra on the computer you share:
+Install the **same Rushes version** on both ([install.md](install.md)), with the `lan` extra on both (the certificate,
+and the pairing exchange):
 
 ```bash
 pip install 'rushes[serve,lan]'
@@ -30,25 +31,39 @@ On the computer with the GPU, either:
 
 Sharing is off until you switch it on. It listens on this computer's LAN address (port 8792) and says the address,
 for example `https://192.168.1.20:8792`. It answers only computers on your own network, and only those you pair with
-can send it work. Switching it off (or Ctrl+C) closes the listener; the pairs stay until you remove them.
+can send it work. Switching it off (or Ctrl+C) closes the listener, stops the paired computers' jobs that are running
+here and starts no new one; the pairs stay until you remove them.
 
 ## 3. Pair from the computer you edit on
 
-In the studio: **Hardware**, **Add worker**. Type the other computer's address and choose **Show a code there**. The
-other computer shows a six-digit code for two minutes (in its studio, under Share this computer, or in its terminal).
-Type it and choose **Pair**.
+On the computer you share, open a code: in the studio choose **Show a code** under Share this computer; in the
+terminal, `rushes worker share` prints one when it starts and a new one each time you press Enter. The code lasts two
+minutes. Only the person at that computer opens a code: nothing on the network can open, replace or close one.
 
-From a terminal instead:
+On the computer you edit on, in the studio: **Hardware**, **Add worker**. Type the other computer's address and the
+code it shows, then choose **Pair**. From a terminal instead:
 
 ```bash
-rushes worker pair 192.168.1.20            # the other computer shows a code now
 rushes worker pair 192.168.1.20 --code 123456
 rushes worker list
 ```
 
-A wrong code is refused (three wrong tries close it), and so is an expired or an already used one: ask for a new code.
-Each pair has its own token. If the other computer is set up again, its certificate changes and this computer refuses
-it until you remove it and pair again.
+How pairing works: both computers run SPAKE2 with the code, bound to the certificate this computer sees. The other
+computer first proves that it knows the code, and only then does this computer store anything or pin its certificate;
+then this computer proves it, and only then does the other one send the token for this pair. So a computer in the
+middle with its own certificate, or one that only pretends to share, cannot pair, and nothing it sees lets it try codes
+on its own. Each try is one guess at the other computer: three tries use a code up, and a wrong, expired or already
+used code is refused: open a new one. Each pair has its own token. If the other computer is set up again, its
+certificate changes and this computer refuses it until you remove it and pair again.
+
+On the computer you share, the computers paired with it are listed under Share this computer, with when each was
+added and last used, and each new pair is announced there (and in the terminal of `rushes worker share`). **Remove**
+ends that pair: its jobs here stop, its connections close, and it can no longer use this computer. In a terminal:
+
+```bash
+rushes worker pairs                 # id, name, added, last used
+rushes worker pairs --remove ID
+```
 
 ## 4. Choose the devices
 

@@ -62,7 +62,7 @@ MAX_LEASE_S = 300.0
 MAX_CHUNK = 256 << 20
 MAX_RUN_BODY = 8 << 20  # a run request is JSON with blob references, never file data: a few KB in practice
 JOB_RE = re.compile(r"^[0-9a-f]{32}$")
-PAIR_PATHS = ("/v1/pair/start", "/v1/pair")  # a shared computer's pairing (`rushes.lan`): no token yet
+PAIR_PATHS = ("/v1/pair", "/v1/pair/confirm")  # a shared computer's code exchange (`rushes.lan`): no token yet
 
 
 # Lists of other files (HLS, concat, DASH, XSPF), refused early with a clear message. This is not the guard: ffmpeg also
@@ -1615,7 +1615,8 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             return False
 
         def _pair(self, path: str) -> None:
-            """``/v1/pair/start``: show a code on this computer; ``/v1/pair``: a proof of it for a token."""
+            """``/v1/pair``: the client's SPAKE2 message for the worker's answer and proof; ``/v1/pair/confirm``: the
+            client's proof for a token (`rushes.lan`). A code is opened only on this computer, never from here."""
             n = int(self.headers.get("Content-Length") or 0) if (self.headers.get("Content-Length") or "0").isdigit() else -1
             if n < 0 or n > 4096:
                 self.close_connection = True
@@ -1627,10 +1628,13 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             if not isinstance(body, dict):
                 return self._json(400, {"ok": False, "error": {"kind": "bad_input", "message": "body is not a JSON object"}})
             try:
-                if path == "/v1/pair/start":
-                    worker.pairing.open()
-                    return self._json(200, {"ok": True, "expires_s": lan.CODE_S})
-                token, pid = worker.pairing.pair(str(body.get("proof") or ""), str(body.get("name") or ""))
+                if path == "/v1/pair":
+                    try:
+                        msg = bytes.fromhex(str(body.get("msg") or ""))
+                    except ValueError:
+                        msg = b""
+                    return self._json(200, {"ok": True, **worker.pairing.begin(msg, str(body.get("name") or ""))})
+                token, pid = worker.pairing.confirm(str(body.get("session") or ""), str(body.get("confirm") or ""))
             except lan.PairingRefused as e:
                 return self._json(403, {"ok": False, "error": {"kind": "unavailable", "message": str(e)}})
             _log(f"paired with {self.client_address[0]} ({pid})")
@@ -1754,6 +1758,18 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
     return srv
 
 
+def share_folder() -> Path:
+    """Where a shared computer keeps its certificate and its pairs: ``worker/`` next to the settings."""
+    from . import settings  # noqa: PLC0415
+
+    return settings.path().with_name("worker")
+
+
+def share_pairs(folder: Path | None = None) -> lan.Pairing:
+    """The pairs of this computer (to list or remove one), whether sharing runs or not."""
+    return lan.Pairing((folder or share_folder()) / "pairs.json", "")
+
+
 SHARE_ABOUT = (
     "Computers on this network that you pair with can send footage here and run Rushes' models on this computer's GPU "
     "and processor."
@@ -1763,7 +1779,8 @@ SHARE_ABOUT = (
 @dataclass
 class Sharing:
     """This computer shared on the local network (`start`): a worker over TLS that takes pairs (`rushes.lan`) and
-    answers only private addresses. `stop` closes the listener; the pairs stay until removed."""
+    answers only private addresses. A code is opened here only (`show_code`); `pairs` lists the computers paired with
+    this one and `remove_pair` removes one. `stop` closes the listener; the pairs stay until removed."""
 
     worker: Worker
     server: ThreadingHTTPServer
@@ -1782,10 +1799,10 @@ class Sharing:
         show: Callable[[str], None] = lambda s: None,
         **worker_kw: Any,
     ) -> Sharing:
-        """RuntimeError when there is no private address to share on or no way to make a certificate."""
+        """RuntimeError when there is no private address to share on or no way to make a certificate. ``show`` gets
+        what the person at this computer should read: the address, each code, each new pair."""
         import secrets  # noqa: PLC0415
 
-        from . import settings  # noqa: PLC0415
         from .range_cache import user_cache_dir  # noqa: PLC0415
 
         host = host or lan.lan_address()
@@ -1793,10 +1810,14 @@ class Sharing:
             raise RuntimeError("this computer has no address on a private network to share on")
         if not lan.private(host):
             raise RuntimeError(f"{host} is not on a private network: Rushes shares only on your own network")
-        folder = folder or settings.path().with_name("worker")
-        cert, key, _fp = lan.ensure_cert(folder)
-        pairing = lan.Pairing(folder / "pairs.json", _fp)
+        folder = folder or share_folder()
+        pem, fp, note = lan.ensure_cert(folder)
+        pairing = lan.Pairing(folder / "pairs.json", fp)
+        if note:
+            pairing.forget_all()  # every client pinned the old certificate
+            show(note)
         pairing.on_code = lambda c: show(f"Pairing code: {lan.shown(c)} (for {lan.CODE_S / 60:.0f} minutes)") if c else None
+        pairing.on_pair = lambda row: show(f"Paired with {row.get('name') or 'a computer'} ({row['id']})")
         worker = Worker(
             token=secrets.token_urlsafe(32),  # never shown: a shared computer takes pairs only
             root=root or user_cache_dir() / "worker",
@@ -1804,13 +1825,23 @@ class Sharing:
             lan_only=True,
             **worker_kw,
         )
-        srv = make_server(worker, host, port, lan.server_context(cert, key))
+        srv = make_server(worker, host, port, lan.server_context(pem))
         shown_host = f"[{host}]" if ":" in host else host
         url = f"https://{shown_host}:{srv.server_address[1]}"
         thread = threading.Thread(target=worker.serve, args=(srv,), daemon=True, name="rushes-share")
         thread.start()
         show(f"Sharing this computer at {url}. {SHARE_ABOUT}")
         return cls(worker, srv, thread, url, pairing)
+
+    def show_code(self) -> str:
+        """Open a new pairing code (the one before it closes): only the person at this computer does this."""
+        return self.pairing.open()
+
+    def pairs(self) -> list[dict[str, Any]]:
+        return self.pairing.pairs()
+
+    def remove_pair(self, pair_id: str) -> bool:
+        return self.pairing.remove(pair_id)
 
     def stop(self) -> None:
         self.pairing.close()
@@ -1871,12 +1902,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "share":
         try:
-            sharing = Sharing.start(host=a.host, port=a.port, root=Path(a.root) if a.root else None, show=print)
+            sharing = Sharing.start(
+                host=a.host, port=a.port, root=Path(a.root) if a.root else None, show=lambda t: print(t, flush=True)
+            )
         except (RuntimeError, OSError) as e:
             print(f"rushes worker share: {e}", file=sys.stderr)
             return 1
         try:
-            sharing.thread.join()
+            sharing.show_code()
+            print("Press Enter for a new pairing code; Ctrl+C stops sharing.", flush=True)
+            while sharing.thread.is_alive():
+                if sys.stdin is None or not sys.stdin.readline():  # no terminal: keep sharing, no new codes
+                    sharing.thread.join()
+                    break
+                sharing.show_code()
         except KeyboardInterrupt:
             sharing.stop()
         return 0

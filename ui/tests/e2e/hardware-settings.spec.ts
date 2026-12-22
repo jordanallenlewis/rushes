@@ -188,7 +188,7 @@ test.describe('hardware', () => {
     await expect(page.getByRole('dialog', { name: 'Add worker' })).toBeHidden();
   });
 
-  test('Add worker is a 480 px dialog: the address, a code shown there, Pair; then test, switch and remove it', async ({ page }) => {
+  test('Add worker is a 480 px dialog: the address, the code read from that screen, Pair; then test, switch and remove it', async ({ page }) => {
     await hardware(page);
     const open = page.getByRole('button', { name: 'Add worker' });
     await open.click();
@@ -197,25 +197,23 @@ test.describe('hardware', () => {
     const address = dialog.getByLabel('Address');
     await expect(address).toBeFocused();
     await expect(page.locator('.btn.primary:visible')).toHaveCount(1);
-    const ask = dialog.getByRole('button', { name: 'Show a code there' });
-    await expect(ask).toBeDisabled();
+    const code = dialog.getByLabel('Code shown on that computer');
+    const pair = dialog.getByRole('button', { name: 'Pair', exact: true });
+    await expect(pair).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: 'Show a code there' })).toHaveCount(0); // a code opens over there only
+    await expect(dialog.getByRole('status')).toContainText('Show a code');
     // a letter typed here is the address, not a shortcut of the screen under the dialog
     await address.pressSequentially('gn');
     await expect(page).toHaveURL(/#\/hardware$/);
     await address.fill('down.example');
-    await ask.click();
+    await code.fill('246 810');
+    await pair.click();
     await expect(dialog.getByRole('status')).toContainText('does not answer at https://down.example:8792');
-    await expect(dialog.getByLabel('Code shown on that computer')).toHaveCount(0);
 
     await address.fill('second-box.example');
-    await address.press('Enter');
-    const code = dialog.getByLabel('Code shown on that computer');
-    await expect(code).toBeFocused();
-    const pair = dialog.getByRole('button', { name: 'Pair', exact: true });
-    await expect(pair).toBeDisabled();
     await code.fill('111 111');
     await pair.click();
-    await expect(dialog.getByRole('status')).toHaveText('wrong code: check the code shown on that computer');
+    await expect(dialog.getByRole('status')).toContainText('wrong code (2 tries left)');
     await code.fill('246 810');
     await code.press('Enter');
     await expect(dialog).toBeHidden();
@@ -243,7 +241,7 @@ test.describe('hardware', () => {
     await expect(open).toBeFocused();
   });
 
-  test('Share this computer: off by default, says what others may do, shows the address and a pairing code', async ({ page }) => {
+  test('Share this computer: off by default, says what others may do, shows the address, a code on request and the pairs', async ({ page }) => {
     await hardware(page);
     const share = page.getByTestId('sharing');
     const sw = share.getByRole('switch', { name: 'Share this computer' });
@@ -252,7 +250,18 @@ test.describe('hardware', () => {
     await sw.click();
     await expect(sw).toHaveAttribute('aria-checked', 'true');
     await expect(share.getByTestId('sharing-address')).toHaveText('https://192.168.1.10:8792');
+    await expect(share.getByTestId('sharing-code')).toHaveCount(0); // no code until the person here asks for one
+    await share.getByRole('button', { name: 'Show a code' }).click();
     await expect(share.getByTestId('sharing-code')).toContainText('135 790');
+    await expect(share.getByRole('button', { name: 'New code' })).toBeVisible();
+    // the mock's other computer pairs at once: announced, then listed with when it was added and last used
+    await expect(share.getByTestId('sharing-paired')).toHaveText('Example laptop paired with this computer.');
+    const pairs = share.getByTestId('sharing-pairs');
+    await expect(pairs.locator('li')).toHaveCount(1);
+    await expect(pairs).toContainText('last used never');
+    await pairs.getByRole('button', { name: 'Remove' }).click();
+    await expect(pairs).toHaveCount(0);
+    await expect(page.getByText('Example laptop can no longer use this computer.')).toBeVisible();
     await sw.click();
     await expect(sw).toHaveAttribute('aria-checked', 'false');
     await expect(share.getByTestId('sharing-address')).toHaveCount(0);

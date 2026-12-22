@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Add a worker (Rushes on another computer of this network that shares itself): its address, then the code it shows
-  // on its own screen. Pairing pins its certificate. A server that cannot pair gets the setting to copy instead.
+  // Add a worker (Rushes on another computer of this network that shares itself): its address, then the code read
+  // from its screen (opened there, never from here). Pairing pins its certificate. A server that cannot pair gets the setting to copy instead.
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { WORKERS_DOCS_URL } from '../lib/home';
@@ -8,9 +8,9 @@
   import Icon from './Icon.svelte';
 
   let { onclose, onadded }: { onclose: () => void; onadded: (worker: PairedWorker, all: PairedWorker[]) => void } = $props();
-  let value = $state(''); let code = $state(''); let asking = $state(false); let pairing = $state(false);
-  let asked = $state<string | null>(null); let problem = $state(''); let copied = $state(false);
-  let dialog: HTMLDivElement; let input: HTMLInputElement; let codeInput = $state<HTMLInputElement>();
+  let value = $state(''); let code = $state(''); let pairing = $state(false);
+  let problem = $state(''); let copied = $state(false);
+  let dialog: HTMLDivElement; let input: HTMLInputElement;
   const address = $derived(value.trim());
   const digits = $derived(code.replace(/\D/g, ''));
   const setting = $derived(`RUSHES_REMOTE_URL=${address ? (/^https?:\/\//.test(address) ? address : `http://${address}`) : 'http://computer:8477'}`);
@@ -21,19 +21,12 @@
     return () => requestAnimationFrame(() => opener?.isConnected && opener.focus());
   });
 
-  /** The other computer shows a code now; the field for it comes next. */
-  async function ask() {
-    if (!address || asking) return;
-    asking = true; problem = '';
-    try { asked = (await app.client.pairStart(address)).address; code = ''; requestAnimationFrame(() => codeInput?.focus()); } catch (e) { problem = e instanceof Error ? e.message : 'The other computer could not be asked.'; asked = null; } finally { asking = false; }
-  }
+  /** The code is opened on the other computer (Show a code there); this one only types it. */
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (!app.caps.workers) return;
-    if (!asked) { void ask(); return; }
-    if (digits.length !== 6 || pairing) return;
+    if (!app.caps.workers || !address || digits.length !== 6 || pairing) return;
     pairing = true; problem = '';
-    try { const r = await app.client.pair(asked, digits); onadded(r.worker, r.workers); } catch (err) { problem = err instanceof Error ? err.message : 'The worker could not be paired.'; } finally { pairing = false; }
+    try { const r = await app.client.pair(address, digits); onadded(r.worker, r.workers); } catch (err) { problem = err instanceof Error ? err.message : 'The worker could not be paired.'; } finally { pairing = false; }
   }
   async function copy() {
     try { await navigator.clipboard.writeText(setting); copied = true; setTimeout(() => (copied = false), 1600); } catch { app.toast('info', 'Select the line and press Ctrl+C or Cmd+C to copy it'); }
@@ -60,30 +53,22 @@
     <p class="about">A worker is Rushes on another computer of this network with <b>Share this computer</b> on. It gets the footage its models need, over an encrypted connection.</p>
     <label class="field">
       <span class="label">Address</span>
-      <input class="input mono" bind:this={input} bind:value type="text" inputmode="url" autocomplete="off" spellcheck="false" maxlength="300" placeholder="192.168.1.20" aria-describedby="aw-result" oninput={() => { asked = null; problem = ''; }} />
+      <input class="input mono" bind:this={input} bind:value type="text" inputmode="url" autocomplete="off" spellcheck="false" maxlength="300" placeholder="192.168.1.20" aria-describedby="aw-result" oninput={() => (problem = '')} />
     </label>
     {#if app.caps.workers}
-      {#if asked}
-        <label class="field">
-          <span class="label">Code shown on that computer</span>
-          <input class="input mono code" bind:this={codeInput} bind:value={code} type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456" aria-describedby="aw-result" oninput={() => (problem = '')} />
-        </label>
-      {/if}
+      <label class="field">
+        <span class="label">Code shown on that computer</span>
+        <input class="input mono code" bind:value={code} type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456" aria-describedby="aw-result" oninput={() => (problem = '')} />
+      </label>
       <p id="aw-result" class="result" class:bad={!!problem} role="status" aria-live="polite">
-        {#if asking}Asking the other computer…
-        {:else if pairing}Pairing…
+        {#if pairing}Pairing…
         {:else if problem}<Icon name="warn" size={14} /><span>{problem}</span>
-        {:else if asked}<span class="hint">It shows a 6-digit code for two minutes. Type it here.</span>{/if}
+        {:else}<span class="hint">On that computer: Hardware, Share this computer, <b>Show a code</b> (or <span class="mono">rushes worker share</span>). The code lasts two minutes.</span>{/if}
       </p>
       <div class="actions">
         <a href={WORKERS_DOCS_URL} target="_blank" rel="noopener noreferrer">How to share a computer</a>
         <button type="button" class="btn ghost" onclick={onclose}>Cancel</button>
-        {#if asked}
-          <button type="button" class="btn" disabled={asking} onclick={ask}>New code</button>
-          <button type="submit" class="btn primary" disabled={digits.length !== 6 || pairing}>Pair</button>
-        {:else}
-          <button type="submit" class="btn primary" disabled={!address || asking}>Show a code there</button>
-        {/if}
+        <button type="submit" class="btn primary" disabled={!address || digits.length !== 6 || pairing}>Pair</button>
       </div>
     {:else}
       <p class="about" id="aw-result">This version of Rushes takes the address when the studio starts. Set this where you start Rushes, then start the studio again.</p>

@@ -43,6 +43,7 @@ import os
 import stat
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 
@@ -891,6 +892,13 @@ def cmd_setup(args: argparse.Namespace) -> int:
     return 0
 
 
+def _when(t: object) -> str:
+    """A Unix time as local date and minute, or "never"."""
+    if not isinstance(t, (int, float)) or isinstance(t, bool):
+        return "never"
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
+
+
 def cmd_worker(args: argparse.Namespace) -> int:
     from . import workers  # noqa: PLC0415
 
@@ -909,9 +917,18 @@ def cmd_worker(args: argparse.Namespace) -> int:
             if not workers.remove(args.id):
                 raise RushesError("usage", f"no paired worker {args.id!r}", fix="rushes worker list shows them")
             _out(args, {"removed": args.id}, f"removed {args.id}")
-        elif args.code is None:
-            url = workers.start(args.address)
-            _out(args, {"address": url}, f"{url} shows a code now: rushes worker pair {args.address} --code CODE")
+        elif args.worker_cmd == "pairs":
+            from .worker import share_pairs  # noqa: PLC0415
+
+            pairing = share_pairs()
+            if args.remove:
+                if not pairing.remove(args.remove):
+                    raise RushesError("usage", f"no pair {args.remove!r} on this computer", fix="rushes worker pairs lists them")
+                _out(args, {"removed": args.remove}, f"removed {args.remove}: that computer can no longer use this one")
+                return 0
+            rows = pairing.pairs()
+            lines = [f"{p['id']}  {p['name'] or '-'}  added {_when(p['added'])}  last used {_when(p['used'])}" for p in rows]
+            _out(args, {"pairs": rows}, "\n".join(lines) or "no computer is paired with this one")
         else:
             entry = workers.pair(args.address, args.code)
             _out(args, {"id": entry["id"], "address": entry["url"]}, f"paired with {entry['url']} ({entry['id']})")
@@ -2273,14 +2290,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="show the devices, services and choices; ask and change nothing")
     p.set_defaults(fn=cmd_setup)
 
-    p = sub.add_parser("worker", help="use other computers on your network: share this one, pair, list, remove")
+    p = sub.add_parser(
+        "worker", help="use other computers on your network: share this one and list its pairs; pair, list, remove"
+    )
     wsub = p.add_subparsers(dest="worker_cmd", required=True)
     w = wsub.add_parser("share", help="share this computer's GPU and processor with computers you pair (off: Ctrl+C)")
     w.add_argument("--host", help="the address to listen on (default: this computer's LAN address)")
     w.add_argument("--port", type=int, default=8792)
-    w = wsub.add_parser("pair", help="pair with a computer that shares itself, using the code it shows")
+    w = wsub.add_parser("pair", help="pair with a computer that shares itself, using the code shown on its screen")
     w.add_argument("address", help="its address, e.g. 192.168.1.20 or gpu-box.local:8792")
-    w.add_argument("--code", help="the code it shows (without it: ask it to show one, then pass it here)")
+    w.add_argument("--code", required=True, help="the code it shows (Show a code there, or rushes worker share)")
+    w.add_argument("--json", action="store_true")
+    w = wsub.add_parser("pairs", help="the computers paired with this one, which may use it while it is shared")
+    w.add_argument("--remove", metavar="ID", help="remove this pair: that computer can no longer use this one")
     w.add_argument("--json", action="store_true")
     w = wsub.add_parser("list", help="the workers this computer may use, asked now")
     w.add_argument("--json", action="store_true")
