@@ -12,7 +12,7 @@
   let whereOpen = $state(false);
   let whereButton = $state<HTMLButtonElement>();
 
-  let { s, run, selected = $bindable(null), onclose, onrerun }: { s: Session; run: RunView; selected?: string | null; onclose: () => void; onrerun: () => void } = $props();
+  let { s, run, selected = $bindable(null), onclose, onrerun, readOnly = false }: { s: Session; run: RunView; selected?: string | null; onclose: () => void; onrerun: () => void; readOnly?: boolean } = $props();
   // On a phone the panel is a full-screen sheet: it takes focus while open and gives it back to its toggle.
   const phone = typeof matchMedia === 'function' && matchMedia('(max-width: 600px)').matches;
   let closeButton: HTMLButtonElement;
@@ -58,7 +58,7 @@
       <h3>{focus.name}</h3>
       <dl><dt>Status</dt><dd>{focus.status}</dd>{#if focus.secs != null}<dt>Took</dt><dd>{fmtSecs(focus.secs)}</dd>{/if}{#if focus.backend || focus.lane}<dt>Device</dt><dd>{deviceLabel(focus.backend ?? focus.lane).name}</dd>{/if}{#if focus.fps}<dt>Speed</dt><dd>{focus.fps.toFixed(1)} fps</dd>{/if}{#if focus.message}<dt>Note</dt><dd>{focus.message}</dd>{/if}</dl>
       {#if picture.has(focus.name) && focus.status === 'done'}<BeforeAfter take={s.take} profile={s.profile} stage={focus.name} at={0} compact />{/if}
-      <button class="btn" disabled={!!s.active} onclick={onrerun}><Icon name="rerun" />Re-run {focus.name}</button>
+      <button class="btn" disabled={!!s.active || readOnly} onclick={onrerun}><Icon name="rerun" />Re-run {focus.name}</button>
     </section>
   {/if}
   {#if laneRows.length}<LanePanel rows={laneRows} {run} />{/if}
@@ -71,7 +71,9 @@
 </div>
 
 <style>
-  .details-panel { padding: var(--s-6); display: grid; gap: var(--s-6); }
+  /* one column as wide as the panel (#351): an auto track grew to the stage graph's full width and pushed the header
+     and the cards out of the column; the graph scrolls inside its own box instead */
+  .details-panel { min-width: 0; padding: var(--s-6); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-6); }
   header { display: flex; align-items: center; justify-content: space-between; }
   h2 { font-size: var(--fs-xl); }
   h3 { font-size: var(--fs-lg); }

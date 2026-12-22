@@ -10,6 +10,38 @@
     "engine": {"type": ["string", "null"], "description": "The graphics engine used, null when nothing was rendered."},
     "reason": {"type": ["string", "null"], "description": "Why nothing was rendered (disabled, no cues), else null."},
     "text_probe": {"type": "string", "description": "How text inside the B-roll under floating cards was read: tesseract, or none (no OCR engine or no B-roll clip: not judged)."},
+    "credit": {
+      "type": "object",
+      "description": "The on-screen credit line (graphics.credit, with a text): the intervals it shows over (registered as kind credit in work/overlays/graphics.json, the still clip) and those it could not, with the reason.",
+      "required": ["text", "place", "when", "main", "text_px", "shown", "skipped"],
+      "properties": {
+        "text": {"type": "string"},
+        "place": {"enum": ["top", "bottom"]},
+        "when": {"enum": ["always", "with_source"]},
+        "main": {"type": "boolean"},
+        "text_px": {"type": "integer", "minimum": 1},
+        "reason": {"type": "string", "description": "Why it shows nowhere (no credited footage)."},
+        "clip": {"type": "string"},
+        "shown": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "out0", "out1", "sources", "box"],
+            "properties": {
+              "id": {"type": "string"},
+              "out0": {"type": "number", "minimum": 0},
+              "out1": {"type": "number", "exclusiveMinimum": 0},
+              "sources": {"type": "array", "items": {"type": "string"}, "description": "The credited inserts on screen, main, or always."},
+              "box": {"type": "object"}
+            }
+          }
+        },
+        "skipped": {
+          "type": "array",
+          "items": {"type": "object", "required": ["t0", "t1", "reason"], "properties": {"reason": {"type": "string"}}}
+        }
+      }
+    },
     "cues": {
       "type": "array",
       "items": {
@@ -43,6 +75,15 @@
           "text_overlap": {"type": "number", "minimum": 0, "maximum": 1, "description": "Share of the card's box over text read inside the B-roll under it while it shows (rushes.broll_text). qa's card_broll_text gate fails above 0."},
           "text_trimmed": {"type": "boolean", "description": "The card was shortened to the stretch with no text-carrying B-roll on screen (graphics.avoid_text)."},
           "face_under_text": {"type": "boolean", "description": "A tracked face overlaps the end card's text band."},
+          "phrase": {
+            "type": "object",
+            "description": "A spoken-phrase card (graphics.phrase_cards): what its placement kept clear of, for qa's phrase_cards gate.",
+            "additionalProperties": false,
+            "properties": {
+              "faces": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}, "description": "Face boxes (x, y, w, h) seen while the card shows."},
+              "band": {"type": ["array", "null"], "items": {"type": "number"}, "description": "The caption band (x, y, w, h), null without one."}
+            }
+          },
           "text_surface_alpha": {"type": "number", "minimum": 0, "maximum": 1, "description": "Lowest measured alpha over that band halfway through the clip."},
           "end_settled": {"type": "boolean", "description": "The cue is the last picture of the video: its clip holds, settled, to its final frame (no exit animation), so the held last frame of the master is sharp. qa's final_picture_settled gate checks every cue that reaches the end carries it."},
           "want": {

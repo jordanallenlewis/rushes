@@ -1037,6 +1037,24 @@ def test_a_screen_and_camera_short_reframes_the_speaker_not_the_screen(tmp_path)
 
 
 @ffmpeg_only
+@pytest.mark.parametrize(("rush", "hidden"), [("cam", True), ("main", False)])
+def test_a_camera_short_blurs_the_cameras_redaction_boxes_not_the_screens(tmp_path, rush, hidden):
+    """A redaction box belongs to one rush: with the camera as the base, the camera's box still hides what it covers,
+    and a box drawn on the screen recording does not land on the speaker."""
+    from rushes.artifacts import write_artifact
+
+    ctx = _screen_cam_ctx(tmp_path)
+    box = {"rush": rush, "t0": 0.0, "t1": 1000.0, "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
+    write_artifact(ctx.w("redact.json"), "redact", {"boxes": [box]})
+    it = _run_shorts(ctx)[0]
+    assert it["base"] == "cam"
+    y = round((200 + FACE / 2) * SH / MH)  # a row through the face: a sharp edge unless the box blurs it
+    rows = _frames(Path(it["file"]), SW, SH).astype(int).mean(3)[:, y]
+    steps = np.abs(np.diff(rows, axis=1)).max(1)
+    assert (steps.max() < 40) if hidden else (steps.min() > 80), (steps.min(), steps.max())
+
+
+@ffmpeg_only
 def test_shorts_base_main_keeps_the_screen_and_says_the_pip_is_dropped(tmp_path):
     ctx = _screen_cam_ctx(tmp_path)
     ctx.profile.values["shorts.base"] = "main"

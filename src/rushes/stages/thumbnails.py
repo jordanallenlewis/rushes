@@ -11,13 +11,14 @@ from __future__ import annotations
 import json
 import shutil
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .. import privacy, redact
+from .. import decisions, privacy, redact
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
 from ..damage import hits, take_spans
@@ -34,11 +35,13 @@ from ..thumbs import assemble as assemble_module
 from ..thumbs import staged as staged_module
 from ..thumbs import still as subject_still
 from ..thumbs.assemble import AssembleInputs, assemble, choose_panel_crop, detect_landmarks, plain_brief
+from ..thumbs.band import card_texts, fallback_headlines
 from ..thumbs.compositor import render_brief
 from ..thumbs.concept import scene_prompt, word_key, write_concepts
 from ..thumbs.context import broll_frames
-from ..thumbs.creative import CreativeRequest, CreativeResult, plain_creative, write_creative
+from ..thumbs.creative import CreativeRequest, CreativeResult, plain_creative, transcript_headline, write_creative
 from ..thumbs.cutout import cached_cutout, detect_faces
+from ..thumbs.judge import judge as judge_candidates
 from ..thumbs.pick import (
     EXPRESSION_DISTANCE,
     LIMITS,
@@ -51,7 +54,7 @@ from ..thumbs.pick import (
     presenter_faces,
 )
 from ..thumbs.pictures import phash as _phash
-from ..thumbs.score import Layout, layout_from_render, rank, study
+from ..thumbs.score import Layout, expression_value, layout_from_render, rank, study
 from ..thumbs.score import score as score_candidate
 from ..timeline import from_dicts, screen_indices, video_offset_s
 from ..util import log, run
@@ -817,7 +820,7 @@ def _band_thumbnails(
 ) -> tuple[list[dict], float]:
     """The headline-band style (`rushes.thumbs.band`): one real frame per candidate, one band, one line; or, with
     ``style = "poster"``, the same frames with one to three big words straight on the picture (`rushes.thumbs.poster`)."""
-    from ..thumbs.band import fallback_headlines, headline_words, render_band  # noqa: PLC0415
+    from ..thumbs.band import headline_words, render_band  # noqa: PLC0415
     from ..thumbs.cutout import detect_faces  # noqa: PLC0415
     from ..thumbs.poster import render_poster, resolve_font, trim_words  # noqa: PLC0415
 
@@ -1112,7 +1115,10 @@ def _staged_card(
         composite.masks.get("subject"),
         composite.masks.get("face"),
     )
-    feed = score_candidate(composite.image, layout, score_limits)
+    shown = person is not None and "before" not in scenes  # the presenter's real face is in the picture
+    feed = score_candidate(
+        composite.image, layout, score_limits, expression=expression_value(candidate.get("score")) if shown else None
+    )
     if not composite.words:  # no words is a choice here, not a failed headline
         for gate in ("readable_at_168", "readable_at_320", "headline_words"):
             feed["gates"][gate] = True
@@ -1164,6 +1170,12 @@ def _staged_card(
         "needs_a_look_reasons": list(dict.fromkeys(reasons)),
         "score": feed,
         "staged": {"concept": concept, "scenes": record["scenes"], "side": composite.side},
+        "concept_key": {
+            "frame": candidate.get("t") if person is not None else None,
+            "plate": " | ".join(record["scenes"][panel]["prompt"] for panel in scenes),
+            "headline": composite.words,
+            "side": composite.side,
+        },
     }
 
 
@@ -1186,9 +1198,91 @@ def _readable_first(cards: list[dict]) -> None:
             break
 
 
+CONCEPT_FIELDS = ("frame", "plate", "headline", "side")
+MIN_CONCEPT_DIFFERENCES = 2
+
+
+def concept_differences(a: dict, b: dict) -> int:
+    """In how many of frame, plate or panel, headline and layout side two candidates differ (#304)."""
+    count = 0
+    for field in CONCEPT_FIELDS:
+        left, right = a.get(field), b.get(field)
+        if field == "headline":
+            left, right = word_key(str(left or "")), word_key(str(right or ""))
+        count += left != right
+    return count
+
+
+def _distinct_concepts(cards: list[dict]) -> None:
+    """Gate ``distinct_concept``: every candidate differs from each earlier one in at least two concept fields."""
+    for index, card in enumerate(cards):
+        key = card.get("concept_key")
+        if key is None:
+            continue
+        close = [
+            position
+            for position, other in enumerate(cards[:index], 1)
+            if other.get("concept_key") is not None and concept_differences(key, other["concept_key"]) < MIN_CONCEPT_DIFFERENCES
+        ]
+        card["gates"]["distinct_concept"] = not close
+        if close:
+            card["pass"] = False
+            card["needs_a_look"] = True
+            card["needs_a_look_reasons"] = list(
+                dict.fromkeys(
+                    [
+                        *card["needs_a_look_reasons"],
+                        f"too close to candidate {close[0]}: differs in fewer than two of frame, plate, headline, side",
+                    ]
+                )
+            )
+
+
+def _record_scores(ctx: Ctx, cards: list[dict], verdict: dict) -> None:
+    """Each candidate's scores in ``work/thumbs/decisions.json`` (``rushes.decisions/1``), for review (#304). The run's
+    shared ``work/decisions.json`` is not this stage's to write: thumbnails runs beside other stages (ADR 0020) and
+    writes only its own footprint."""
+    decisions.record(
+        ctx.w("thumbs"),
+        {
+            "id": "thumbnails:scores",
+            "stage": "thumbnails",
+            "kind": "thumbnail_scores",
+            "reason": "feed-size score, its expression term, rank and the pairwise judge's choice",
+            "candidates": [
+                {
+                    "file": Path(card["file"]).name,
+                    "total": (card.get("score") or {}).get("total"),
+                    "rank": (card.get("score") or {}).get("rank"),
+                    "metrics": (card.get("score") or {}).get("metrics"),
+                    "judged_best": card.get("judged_best", False),
+                    "pass": card.get("pass"),
+                }
+                for card in cards
+            ],
+            "judge": {"method": verdict.get("method"), "best": verdict.get("best"), "flags": verdict.get("flags")},
+        },
+    )
+
+
+def _judged(cards: list[dict], cfg: dict, timings: dict[str, float]) -> dict:
+    """The pairwise judge's verdict (#117): mark the judged best card and flag it when it needs a look. Its wall-clock
+    time counts as scoring in ``timings``, never in the verdict: the artifact holds results, which repeat run to run."""
+    started = time.monotonic()
+    verdict = judge_candidates(cards, cfg)
+    timings["score"] = timings.get("score", 0.0) + time.monotonic() - started
+    for index, card in enumerate(cards):
+        card["judged_best"] = index == verdict["best"]
+    if verdict["best"] is not None and verdict["flags"]:
+        best = cards[verdict["best"]]
+        best["needs_a_look"] = True
+        best["needs_a_look_reasons"] = list(dict.fromkeys([*best.get("needs_a_look_reasons", []), *verdict["flags"]]))
+    return verdict
+
+
 @stage(
     "thumbnails",
-    version=12,
+    version=13,
     reads=[
         "thumbnails",
         "scan.secrets",
@@ -1360,7 +1454,10 @@ def thumbnails(ctx: Ctx) -> None:
         }
         if faceless and manual is None:
             _readable_first(cards)
-        write_artifact(ctx.o("thumbnails.json"), "thumbnails", {"items": cards, "lane": "cpu", "timings": timings})
+        verdict = _judged(cards, ctx.profile.tree(), timings)
+        write_artifact(
+            ctx.o("thumbnails.json"), "thumbnails", {"items": cards, "lane": "cpu", "timings": timings, "judge": verdict}
+        )
         return
     candidates = [
         *still_candidates,
@@ -1401,7 +1498,8 @@ def thumbnails(ctx: Ctx) -> None:
     for path, choice in panel_choices.items():
         if choice.crop is None:
             log(f"INFO: thumbnails: skipped screen panel {path.name}: {choice.reason}")
-    broll = broll_frames(broll_doc, ingest)
+    broll = broll_frames(broll_doc, ingest) if bool(ctx.p("thumbnails.broll_plates", True)) else []
+    fallback_texts = fallback_headlines(list(graphics.get("cues") or []), title)
     face_track = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
     matte, matte_reason = (
         _cutout_engine(ctx)
@@ -1513,18 +1611,22 @@ def thumbnails(ctx: Ctx) -> None:
             frames=[Path(candidate["path"]).read_bytes()] if send_frames else [],
             earlier_candidates=prior_directions,
             frame_repeated=bool(candidate.get("repeated_frame")),
+            stat_cards=card_texts(list(graphics.get("cues") or []), "stat-card"),
         )
         # Mixed sets use the local recipe without another provider call or frame disclosure.
         creative = CreativeResult(None, "fallback") if staged_cards else write_creative(cfg, request)
-        creative_brief = dict(creative.brief or plain_creative(request))
+        if creative.brief is None or creative.source == "fallback":
+            # the band's order (#303): the edit's stat card, then its title card, then the title
+            words = fallback_texts[(index - 1) % len(fallback_texts)][0]
+            creative_brief = plain_creative(replace(request, title=" ".join(words)))
+        else:
+            creative_brief = dict(creative.brief)
         if staged_cards:
             used = [word_key(text) for text in prior_headlines]
-            tokens = request.transcript_excerpt.split()
-            for start in range(0, len(tokens), 3):
-                if word_key(" ".join(line["text"] for line in creative_brief["lines"])) not in used:
-                    break
-                request.title = " ".join(tokens[start : start + 3])
-                creative_brief = plain_creative(request)
+            if word_key(" ".join(line["text"] for line in creative_brief["lines"])) in used:
+                # another complete phrase from the transcript, never a raw three-word chunk (#115)
+                fresh = transcript_headline(request, taken=lambda text: word_key(text) in used)
+                creative_brief = fresh or creative_brief
         headline = " ".join(str(line.get("text") or "") for line in creative_brief.get("lines") or []).strip()
         if not _cleared(ctx, headline):
             creative = CreativeResult(None, "fallback", flags=["headline blocked by scan"])
@@ -1619,6 +1721,7 @@ def thumbnails(ctx: Ctx) -> None:
             rendered.image,
             layout_from_render(assembled.brief, rendered, face_present=bool(candidate["face_present"]) and has_matte),
             table(settings, "score") or None,
+            expression=expression_value(candidate["score"]) if candidate["face_present"] else None,
         )
         score_seconds += time.monotonic() - scored_at
         gates.update(feed_score["gates"])
@@ -1684,6 +1787,12 @@ def thumbnails(ctx: Ctx) -> None:
             "needs_a_look_reasons": list(dict.fromkeys(reasons)),
             "frame_scores": candidate["score"],
             "score": feed_score,
+            "concept_key": {
+                "frame": candidate["t"],
+                "plate": " + ".join(str(part) for part in (creative_brief.get("plate"), creative_brief.get("panel")) if part),
+                "headline": headline,
+                "side": creative_brief.get("subject_side"),
+            },
         }
         card["notices"].append(f"frame-and-plate: {staged_why}")
         card["creative"]["attempts"] = [*attempts, *creative.attempts]
@@ -1728,13 +1837,25 @@ def thumbnails(ctx: Ctx) -> None:
 
     if faceless and not still_candidates and manual is None:
         _readable_first(cards)
+    _distinct_concepts(cards)
     for card, position in zip(cards, rank([card["score"] for card in cards]), strict=True):
         card["score"]["rank"] = position
+    judge_timing = {"score": 0.0}
+    verdict = _judged(cards, cfg, judge_timing)
+    _record_scores(ctx, cards, verdict)
     lane = ("gpu (scene)" if staged_cards else "cpu") + (" + remote GPU (cut-out)" if remote_cutout else "")
+    score_seconds += judge_timing["score"]
     render_seconds = time.monotonic() - staged_started - score_seconds
     timings = {"pick": pick_seconds, "score": score_seconds, "cutout": cutout_seconds, "render": render_seconds}
     write_artifact(
         ctx.o("thumbnails.json"),
         "thumbnails",
-        {"items": cards, "lane": lane, "timings": timings, "subject_stills": still_records, "staged": staged_record},
+        {
+            "items": cards,
+            "lane": lane,
+            "timings": timings,
+            "subject_stills": still_records,
+            "staged": staged_record,
+            "judge": verdict,
+        },
     )

@@ -9,6 +9,9 @@ Cues (`cues`), all in output time and snapped to the output frame grid:
   first one that starts after the title card);
 - **callouts** (``graphics.callouts``: phrase -> ``{title, subtitle, template, hold}``): a card, by default
   ``stat-card/<style>``, at the first mention of the phrase that can be shown;
+- **quote cards** (``graphics.quotes``: phrase -> ``{title, subtitle, template, hold}``): a pulled quote, by default
+  ``quote-card/<style>``, from the start of the first kept sentence that says the phrase and can show it (an empty
+  title is that sentence; one too long for the card is skipped with the reason);
 - **link cards** (``graphics.link_cards``, phrases in ``graphics.links``: phrase -> ``{label, url}``): when a
   registered phrase is spoken, at most once per link and at least ``graphics.min_gap`` seconds after the previous
   link card (a mention too soon waits for the link's next mention); the address is shown without its scheme;
@@ -27,6 +30,8 @@ Cues (`cues`), all in output time and snapped to the output frame grid:
   an optional sign-off line sits above them;
 - **subscribe** (``graphics.subscribe``): one silent three-second subscribe-and-bell click after the first salient
   sentence, or near 30%, clear of B-roll and other graphics and outside the first/last 15 seconds;
+- **phrase cards** (``graphics.phrase_cards``, ``graphics.type``; #298): per section, the key phrase of its most salient
+  kept sentence, its word groups timed to the spoken words (`rushes.phrase_cards`; qa gate ``phrase_cards``);
 - the edits file's ``overlays`` (``{sid, kind, params}``): a card of that kind at sentence ``sid``.
 
 The edits file's ``graphics`` overrides (``{kind, sid?, k?, t?, end?, params?, hold?, place?, time?, hide?}``, written by
@@ -43,15 +48,19 @@ earlier cue (``rushes.overlays``: a camera picture-in-picture, another card), an
 (``rushes.caption_band``: an anchor whose box would reach into it is slid beside it or lifted just above it, a
 ``decided`` event; the captions never move for a card). A cue with no clear box is skipped with the reason. Each clip is
 rendered by the ``graphics`` port at the box's pixel size (ProRes 4444 with alpha, exactly the cue's frames at the
-output rate; the passes on it here, backdrop and trim, are lossless: ``LOSSLESS_ALPHA``), copied to
-``work/graphics/<id>.mov`` and registered in ``work/overlays/graphics.json`` (z 20) so the
+output rate), copied to ``work/graphics/<id>.mov`` and registered in ``work/overlays/graphics.json`` (z 20) so the
 render composites it, with the card's smallest text size (``text_px``, `rushes.templates.text_px` at the output height)
 for qa's ``overlay_text_size`` gate. Every template used passes the template lint first. Off by default (``graphics.enabled = false``):
 then only an empty record is written. On, with cues, but HyperFrames not ready (no Node 22.19+, not installed): a
 ``notice`` event (kind warning, fix ``rushes tools install hyperframes``), a WARNING, and every cue skipped with the
 reason; never silently empty.
 
+The credit line (``graphics.credit``, `rushes.credit`) is a still overlay (``work/graphics/credit.png``, z 30) over every
+interval credited footage is on screen, drawn whether or not any card is; qa's ``credit_shown`` gate checks it covers
+them.
+
 Invariants:
+- Show the credit line over credited footage, clear of the caption band. Test: tests/test_credit.py::test_the_credit_shows_over_credited_footage_clear_of_the_caption_band
 - Lift lower thirds clear of the reserved caption band and record the move. Test: tests/test_graphics.py::test_graphics_stage_keeps_the_band_and_records_the_move
 - Warn with an install command when an old Node version prevents rendering. Test: tests/test_graphics.py::test_graphics_on_without_hyperframes_is_a_loud_notice_not_silence
 """
@@ -67,7 +76,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from .. import credit as CR
 from .. import overlays, tools
+from .. import phrase_cards as PC
 from .. import voice_lead as VL
 from ..align import spell_number
 from ..artifacts import read_artifact, write_artifact
@@ -80,11 +91,12 @@ from ..endscreen import MIN_VIDEO_S, fit_signoff
 from ..endscreen_place import band as end_screen_band
 from ..endscreen_place import choose as end_screen_slots
 from ..endscreen_place import norm as slot_norm
-from ..engines.graphics import LOSSLESS_ALPHA, LOSSLESS_ALPHA_PIX, SCRIM_S, SUPPORTED_KINDS, GraphicsReq, fps_arg
+from ..engines.graphics import LOSSLESS, SCRIM_S, SUPPORTED_KINDS, GraphicsReq, fps_arg
 from ..engines.graphics_cinetic import cinetic_status, face_problem
 from ..engines.ports import EngineError
 from ..generate import lumen
 from ..media import cfr_filter, count_frames
+from ..phrases import frequencies
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..render.camera import moved_box
 from ..render.moves_io import load_segments, moves_input
@@ -185,6 +197,12 @@ def _sentence_start(sents: list[dict], pieces: list[Piece], sid: int) -> float |
         if int(s["id"]) == int(sid):
             return to_output(pieces, float(s["t0"]))
     return None
+
+
+def _sentence_holds(s: dict, pieces: list[Piece], t: float) -> bool:
+    """Sentence ``s`` (take time) is in the edit and output time ``t`` falls within it."""
+    t0, t1 = to_output(pieces, float(s["t0"])), to_output(pieces, float(s["t1"]))
+    return t0 is not None and t1 is not None and t0 - 1e-6 <= t <= t1 + 1e-6
 
 
 def _override(overrides: list[dict], kind: str, anchor: dict | None) -> dict | None:
@@ -531,6 +549,30 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
             if not times:
                 skipped.append({"kind": kind, "reason": f"callout {phrase!r}: never said in the edit"})
 
+    for phrase, q in (ctx.p("graphics.quotes") or {}).items():  # a pulled quote at the first sentence that says it
+        q = q or {}
+        template = str(q.get("template") or f"quote-card/{style}")
+        kind = template.split("/", 1)[0]
+        times = _phrase_times(ow, phrase)
+        if not times:
+            skipped.append({"kind": kind, "reason": f"quote {phrase!r}: never said in the edit"})
+            continue
+        n = int(((load_spec(resolve(template)).get("params") or {}).get("title") or {}).get("maxLength") or 0)
+        qh = q.get("hold")
+        for t in times:
+            sent = next((s for s in sents if _sentence_holds(s, pieces, t)), None)
+            if sent is None:
+                continue
+            sid, title = int(sent["id"]), str(q.get("title") or "").strip() or str(sent.get("text") or "").strip()
+            why = f"quote {phrase!r}: sentence {sid}"
+            if n and len(title) > n:
+                skipped.append({"kind": kind, "reason": f"{why}: {len(title)} characters, the card holds {n}; set a title"})
+                break
+            t0 = _sentence_start(sents, pieces, sid)
+            if add(kind, template, {"title": title, "subtitle": q.get("subtitle", "")}, t0, why, {"sid": sid, "k": 0},
+                   cue_hold=float(qh) if qh else None):  # fmt: skip
+                break
+
     ec = ctx.p("graphics.end_card") or {}
     es = ctx.p("graphics.end_screen") or {}
     end_hold, screen = hold, None
@@ -591,10 +633,75 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
         else:
             add("subscribe", "subscribe/clean", {}, picked["t"], why, picked["anchor"])
 
+    if ctx.p("graphics.phrase_cards", False):
+        _phrase_cards(ctx, add, out, skipped, edl, ow, sents, pieces, f"phrase-card/{style}", opening)
+
     out.sort(key=lambda c: (c["f0"], c["kind"]))
     for i, c in enumerate(out):
         c["id"] = f"gfx-{i:03d}-{c['kind']}"
     return out, skipped
+
+
+def _phrase_cards(
+    ctx: Ctx,
+    add: Any,
+    out: list[dict],
+    skipped: list[dict],
+    edl: dict,
+    ow: list,
+    sents: list[dict],
+    pieces: list[Piece],
+    template: str,
+    opening: float,
+) -> None:
+    """One spoken-phrase card per section (``graphics.phrase_cards``, `rushes.phrase_cards`): the key phrase of its most
+    salient kept sentence, its word groups timed to the spoken words. A phrase whose window meets another card waits for
+    the section's next sentence; a section without one records why."""
+    fps = output_fps(edl)
+    spec = load_spec(resolve(template))
+    max_chars = int(((spec.get("params") or {}).get("title") or {}).get("maxLength") or 36)
+    m = spec.get("motion") or {}
+    arrive_s = max((float((w or {}).get("duration", 0.0)) for w in (m.get("weights") or {}).values()), default=0.3)
+    exit_s = float((m.get("exit") or {}).get("duration", 0.233))
+    typ = ctx.p("graphics.type") or {}
+    entrance = str(typ.get("entrance") or "words")
+    accent = typ.get("accent", "none")
+    cps, margin = float(ctx.p("captions.max_cps", 17.0) or 17.0), float(ctx.p("qa.card_reading_margin_s", 0.3) or 0.0)
+    kept = {int(x) for x in edl.get("kept_sentences") or []} if "kept_sentences" in edl else None
+    scores = _salience(ctx)
+    tf = frequencies([str(s.get("text", "")) for s in sents])
+    timed = []
+    for s in sents:
+        t0, t1 = to_output(pieces, float(s["t0"])), to_output(pieces, float(s["t1"]))
+        if (kept is None or int(s["id"]) in kept) and t0 is not None and t1 is not None:
+            timed.append((t0, t1, s))
+    for n, (a, b) in enumerate(PC.sections(edl.get("chapters") or [], float(edl["runtime"]), opening), 1):
+        here = sorted((x for x in timed if a - 1e-6 <= x[0] < b - 1e-6), key=lambda x: (-scores.get(int(x[2]["id"]), 0.0), x[0]))
+        why = "no kept sentence" if not here else f"no sentence holds a phrase of {PC.MIN_WORDS}-{PC.MAX_WORDS} words"
+        for t0, t1, s in here:
+            sid = int(s["id"])
+            ws = [w for w in ow if t0 - 1e-3 <= float(w[0]) <= t1 + 1e-3]
+            ph = PC.candidate(str(s.get("text", "")), max_chars, tf)
+            idx = PC.locate(ws, ph.words) if ph else None
+            if idx is None:
+                continue
+            said = [ws[i] for i in idx]
+            text = " ".join(PC.display(w[2]) for w in said)
+            f0, ons, f1 = PC.timing(said, fps, arrive_s, exit_s, len(text) / cps + margin)  # qa's card_reading_time
+            clash = next((c for c in out if c["f0"] < f1 and f0 < c["f1"]), None)
+            if clash is not None or len(text) > max_chars:
+                why = f"the phrase {text!r} would meet the {clash['kind']}" if clash else f"{text!r} is too long"
+                continue
+            acc = str(accent) if str(accent).isdigit() and int(accent) < len(said) else ""
+            params = {"title": text, "onsets": ",".join(f"{o / fps:.4f}" for o in ons), "accent": acc, "entrance": entrance}
+            src = to_take(pieces, float(said[0][0]))
+            why_cue = f"section {n}: key phrase of sentence {sid}"
+            why_cue += f" (salience {scores[sid]:.2f})" if sid in scores else " (no salience: the first sentence with one)"
+            anchor = {"t": round(src, 6)} if src is not None else None
+            if add("phrase-card", template, params, f0 / fps, why_cue, anchor, cue_hold=(f1 - f0) / fps):
+                break
+        else:
+            skipped.append({"kind": "phrase-card", "reason": f"section {n}: {why}"})
 
 
 def cues(ctx: Ctx) -> list[dict]:
@@ -740,9 +847,9 @@ def _blank_head(clip: Path, frames: int, fps: float, min_variance: float, min_ed
 
 
 def _trim_clip(clip: Path, head: int, tail: int, frames: int, fps: float) -> int:
-    """Remove blank edge frames while preserving the alpha clip, every kept frame exactly (``LOSSLESS_ALPHA``: no
-    generation of its own). The output is conformed to the exact rate: without it the container ends at the start of
-    the last frame, and at many lengths readers drop that frame."""
+    """Remove blank edge frames while preserving the alpha clip, losslessly (``LOSSLESS``: the card keeps its one lossy
+    encode, the engine's). The output is conformed to the exact rate: without it the container ends at the start of the
+    last frame, and at many lengths readers drop that frame."""
     end = frames - tail
     if head < 0 or tail < 0 or end <= head:
         return 0
@@ -758,7 +865,7 @@ def _trim_clip(clip: Path, head: int, tail: int, frames: int, fps: float) -> int
             "-vf",
             f"trim=start_frame={head}:end_frame={end},setpts=PTS-STARTPTS,{cfr_filter(fps)}",
             "-an",
-            *LOSSLESS_ALPHA,
+            *LOSSLESS,
             tmp,
         ]
     )
@@ -924,15 +1031,15 @@ def _slot_alpha(clip: Path, frame: int, slots: list[dict], W: int, H: int) -> fl
 
 def _over_backdrop(clip: Path, loop: Path, frames: int, fps: float, W: int, H: int) -> None:
     """Composite the card clip over the LUMEN loop (scaled to the frame, repeated from its first frame as often as the
-    cue needs: the loop is seamless) into the same clip, exactly ``frames`` long, losslessly (``LOSSLESS_ALPHA``)."""
+    cue needs: the loop is seamless) into the same clip, exactly ``frames`` long, losslessly (``LOSSLESS``)."""
     tmp = clip.with_name(f"{clip.stem}.backdrop.mov")
     graph = (
-        f"[0:v]scale={W}:{H}:flags=lanczos,setsar=1,format={LOSSLESS_ALPHA_PIX}[b];"
-        f"[1:v]setsar=1[c];[b][c]overlay=format=auto,format={LOSSLESS_ALPHA_PIX}"
+        f"[0:v]scale={W}:{H}:flags=lanczos,setsar=1,format=yuva444p10le[b];"
+        "[1:v]setsar=1[c];[b][c]overlay=format=auto,format=yuva444p10le"
     )
     run(
         ["ffmpeg", "-v", "error", "-y", "-stream_loop", "-1", "-r", fps_arg(fps), "-i", loop, "-i", clip]
-        + ["-filter_complex", graph, "-frames:v", str(frames), "-an", *LOSSLESS_ALPHA, tmp]
+        + ["-filter_complex", graph, "-frames:v", str(frames), "-an", *LOSSLESS, tmp]
     )
     tmp.replace(clip)
 
@@ -946,7 +1053,7 @@ def _record(ctx: Ctx, doc: dict) -> None:
     version=8,
     reads=[
         *("graphics", "brand_values", "render.width", "render.height", "generate.providers", "cut.voice_lead_frames"),
-        *("qa.overlay_min_variance", "qa.overlay_min_edge_density"),
+        *("qa.overlay_min_variance", "qa.overlay_min_edge_density", "qa.card_reading_margin_s", "captions.max_cps"),
         *BAND_KEYS,
     ],
     inputs=_inputs,
@@ -961,13 +1068,84 @@ def _record(ctx: Ctx, doc: dict) -> None:
     writes=["work/graphics/**", "work/overlays/graphics.json", "work/generate/lumen/**"],
 )
 def graphics(ctx: Ctx) -> None:
-    """Designed cards (lower third, link, chapter, end) as alpha clips placed clear of the face and other overlays."""
+    """Designed cards (lower third, link, chapter, end) as alpha clips placed clear of the face and other overlays, and
+    the credit line over credited footage (``graphics.credit``)."""
+    doc = _cards(ctx)
+    if ctx.p("graphics.enabled", False) and (rec := _credit(ctx, doc["cues"])) is not None:
+        doc["credit"] = rec
+    _record(ctx, doc)
+
+
+def _credit(ctx: Ctx, cards: list[dict]) -> dict | None:
+    """Draw the ``graphics.credit`` line and register it over every interval credited footage is on screen (or the
+    whole video, ``when = "always"``), at the right of the top or bottom title-safe edge, clear of the caption band
+    (`caption_band.clear_of`) and of the boxes of other overlays shown meanwhile (it takes the left side, else that
+    interval is skipped with the reason, and qa's ``credit_shown`` gate fails). None without a credit text."""
+    from .broll import load_spans  # noqa: PLC0415
+
+    cfg = CR.config(ctx.p("graphics.credit", {}))
+    if not cfg["text"]:
+        return None
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    fps, runtime = output_fps(edl), float(edl["runtime"])
+    W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
+    bdoc = _read(ctx, "broll", {}) or {}
+    spans = load_spans(ctx)
+    if cfg["when"] == "always":
+        plan: list[CR.Interval] = [(0.0, runtime, ("always",))] if runtime > 0 else []
+    else:
+        plan = CR.needed(spans, bdoc.get("inserts") or {}, runtime, bool(cfg["main"]), gap=1.5 / fps)
+    px = CR.text_size(float(cfg["size"]), H)
+    rec: dict[str, Any] = {k: cfg[k] for k in ("text", "place", "when", "main")} | {"text_px": px, "shown": [], "skipped": []}
+    if not plan:
+        rec["reason"] = "no credited footage on screen (no insert with credit = true, graphics.credit.main = false)"
+        log(f"graphics: credit: {rec['reason']}")
+        return rec
+    w, h = CR.measure(cfg["text"], px)
+    if w > W * (1 - 2 * MARGIN_X) or h > H * MARGIN_Y * 2:
+        why = f"the credit line is {w} px wide at {px} px, wider than the title-safe width; shorten graphics.credit.text"
+        rec["skipped"] = [{"t0": round(a, 3), "t1": round(b, 3), "reason": why} for a, b, _ in plan]
+        log(f"WARNING: graphics: {why}")
+        ctx.events.notice("warning", f"graphics: credit not shown: {why}", fix="shorten graphics.credit.text")
+        return rec
+    clip = ctx.w(DIR) / "credit.png"
+    CR.draw(cfg["text"], px, clip)
+    band = reserved(ctx, "graphics")
+    vert = str(cfg["place"])
+    for i, (a, b, src) in enumerate(plan):
+        others = _overlay_boxes(ctx, a, b) + [
+            tuple(c["box"][k] for k in ("x", "y", "w", "h")) for c in cards if c["out0"] < b and a < c["out1"]
+        ]
+        box = None
+        for side in ("right", "left"):
+            box0 = _anchor_box(f"{vert}-{side}", w / W, h / H)
+            moved_box, how = clear_of(box0, band, top=MARGIN_Y, left=MARGIN_X, right=1 - MARGIN_X)
+            if moved_box is not None and not any(_overlaps(moved_box, o) for o in others):
+                if how:
+                    moved(ctx, f"credit line {i} ({vert}-{side})", how, box0, moved_box, band)
+                box = moved_box
+                break
+        if box is None:
+            why = "no place at the top or bottom edge clear of the caption band and the other overlays"
+            rec["skipped"].append({"t0": round(a, 3), "t1": round(b, 3), "sources": list(src), "reason": why})
+            log(f"WARNING: graphics: credit {a:.2f}-{b:.2f}s not shown: {why}")
+            continue
+        oid = f"credit-{i:03d}"
+        overlays.register(ctx, oid, CR.KIND, a, b, box, clip, CR.Z, text_px=px, reason=f"credit: {', '.join(src)}")
+        bx = {"x": box[0], "y": box[1], "w": box[2], "h": box[3]}
+        rec["shown"].append({"id": oid, "out0": round(a, 6), "out1": round(b, 6), "sources": list(src), "box": bx})
+    rec["clip"] = str(clip)
+    log(f"graphics: credit shown over {len(rec['shown'])} interval(s), {len(rec['skipped'])} skipped")
+    return rec
+
+
+def _cards(ctx: Ctx) -> dict:
+    """The cards of work/graphics.json: drawn, placed and registered as overlays; returns the record."""
     gdir = ctx.w(DIR)
     if not ctx.p("graphics.enabled", False):
         shutil.rmtree(gdir, ignore_errors=True)
-        _record(ctx, {"engine": None, "reason": "graphics.enabled = false", "cues": [], "skipped": []})
         log("graphics: disabled (graphics.enabled = false)")
-        return
+        return {"engine": None, "reason": "graphics.enabled = false", "cues": [], "skipped": []}
     edl = read_artifact(ctx.w("edl.json"), "edl")
     fps = output_fps(edl)
     pieces = from_dicts(edl["pieces"], fps)
@@ -982,9 +1160,8 @@ def graphics(ctx: Ctx) -> None:
             ctx.events.notice("warning", msg, fix=fix)
     shutil.rmtree(gdir, ignore_errors=True)
     if not todo:
-        _record(ctx, {"engine": None, "reason": "no cues", "cues": [], "skipped": skipped})
         log(f"graphics: no cues ({len(skipped)} skipped)")
-        return
+        return {"engine": None, "reason": "no cues", "cues": [], "skipped": skipped}
     for tdir in sorted({c["template_dir"] for c in todo}):
         errs = lint_template(Path(tdir))
         if errs:
@@ -1020,8 +1197,7 @@ def graphics(ctx: Ctx) -> None:
             log(f"WARNING: {msg}; run: {g['fix']}")
             ctx.events.notice("warning", msg, fix=g["fix"])
             skipped += [{"kind": c["kind"], "reason": f"{c['why']}: {g['reason']}", "t": c["out0"]} for c in todo]
-            _record(ctx, {"engine": None, "reason": msg, "cues": [], "skipped": skipped})
-            return
+            return {"engine": None, "reason": msg, "cues": [], "skipped": skipped}
     named = (ctx.p("graphics.engine", "auto") or "auto") != "auto"
     brand = ctx.profile.section("brand_values")
     extra: dict[str, Any] = {"scale": min(W, H) / 1080}  # the short side: a portrait card is not drawn 1.8x
@@ -1224,12 +1400,17 @@ def graphics(ctx: Ctx) -> None:
                 **({"end_settled": True} if settled else {}),
                 **({"backdrop": {k: bd[1][k] for k in BACKDROP_KEYS}} if bd is not None else {}),
                 **({"end_screen": {k: v for k, v in screen.items() if k != "band_param"}} if screen else {}),
+                **(
+                    {"phrase": {"faces": [list(f) for f in faces], "band": list(band.box) if band else None}}
+                    if c["kind"] == "phrase-card"
+                    else {}
+                ),
             }
         )
         log(f"graphics: {c['id']} {c['out0']:.2f}-{c['out1']:.2f}s at ({box[0]:.2f}, {box[1]:.2f})")
     probe = text.probe if text is not None else "none"
-    _record(ctx, {"engine": eng.manifest.id, "reason": None, "cues": done, "skipped": skipped, "text_probe": probe})
     log(f"graphics: {len(done)} placed, {len(skipped)} skipped")
+    return {"engine": eng.manifest.id, "reason": None, "cues": done, "skipped": skipped, "text_probe": probe}
 
 
 class _BrollText:
@@ -1285,11 +1466,41 @@ def graphics_gates(doc: dict) -> tuple[dict, dict]:
         if float(c.get("text_overlap") or 0) > 0
     ]
     gates, info = _end_card_gates(doc)
+    pg, pinfo = phrase_card_gate(doc)
+    gates, info = gates | pg, info | pinfo
     if doc.get("text_probe", "none") != "none":
         gates["card_broll_text"] = not on_text
         if on_text:
             info["card_broll_text"] = {"covered": on_text[:20]}
     return gates, info
+
+
+def phrase_card_gate(doc: dict) -> tuple[dict, dict]:
+    """``phrase_cards`` on the spoken-phrase cards of work/graphics.json: each holds at most ``MAX_WORDS`` words and at
+    most one accent word, and its box stays inside the title-safe margins, off every face box seen while it shows and out
+    of the caption band (``phrase``: what placement kept clear of). No phrase card: no gate."""
+    cards = [c for c in doc.get("cues") or [] if c.get("kind") == "phrase-card"]
+    if not cards:
+        return {}, {}
+    bad = []
+    eps = 1e-3  # placement rounds a box to whole pixels
+    for c in cards:
+        p, rec, b = c.get("params") or {}, c.get("phrase") or {}, c.get("box") or {}
+        box = tuple(float(b.get(k, 0.0)) for k in ("x", "y", "w", "h"))
+        why = []
+        if (n := len(str(p.get("title") or "").split())) > PC.MAX_WORDS:
+            why.append(f"{n} words, at most {PC.MAX_WORDS}")
+        if len([a for a in str(p.get("accent") or "").split(",") if a.strip()]) > 1:
+            why.append("more than one accent word")
+        x, y, w, h = box
+        if x < MARGIN_X - eps or y < MARGIN_Y - eps or x + w > 1 - MARGIN_X + eps or y + h > 1 - MARGIN_Y + eps:
+            why.append(f"box {b} leaves the title-safe area")
+        if any(_overlaps(box, tuple(f)) for f in rec.get("faces") or []):
+            why.append("box covers the face")
+        if rec.get("band") and _overlaps(box, tuple(rec["band"])):
+            why.append("box enters the caption band")
+        bad += [{"id": c.get("id"), "why": wy} for wy in why]
+    return {"phrase_cards": not bad}, ({"phrase_cards": {"bad": bad}} if bad else {})
 
 
 def _end_card_gates(doc: dict) -> tuple[dict, dict]:

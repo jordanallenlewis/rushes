@@ -1,1 +1,0 @@
-Graphics and card clips no longer lose quality to Rushes' own passes: padding a short render, the LUMEN backdrop and the blank-frame trim are now lossless, so the graphics engine's render is the only lossy step before the final composite.

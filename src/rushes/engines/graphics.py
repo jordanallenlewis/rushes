@@ -173,19 +173,19 @@ def prepare_project(req: GraphicsReq, dst: Path) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------------------------------------- clip checks
+# Every pass after the engine's own render writes this: FFV1 with alpha, lossless, in the same .mov. A card is then
+# encoded lossily once (the engine's ProRes 4444), never again for a pad, a backdrop or a trim (#386).
+# Intra only (``-g 1``) like the mezzanine, so a later cut or seek stays frame exact. ffmpeg decodes ProRes 4444 to
+# 12 bits, so the pixel format keeps every bit the engine wrote.
+LOSSLESS = ["-c:v", "ffv1", "-level", "3", "-g", "1", "-slices", "4", "-slicecrc", "1", "-pix_fmt", "yuva444p12le"]
 MAX_PAD = 1  # a render may come up at most this many frames short; the gap is filled with transparent frames
-# The passes Rushes runs on a rendered clip (the conform pad, the LUMEN backdrop, the edge trim) write lossless FFV1,
-# intra-only, at ProRes 4444's decoded depth (12-bit 4:4:4 with alpha), in the same .mov: the engine's render is the
-# clip's only lossy generation before the composite (#386).
-LOSSLESS_ALPHA_PIX = "yuva444p12le"
-LOSSLESS_ALPHA = ["-c:v", "ffv1", "-level", "3", "-g", "1", "-slices", "4", "-slicecrc", "1", "-pix_fmt", LOSSLESS_ALPHA_PIX]
 
 
 def conform(clip: Path, n: int, fps: float) -> int:
     """Make ``clip`` hold exactly ``n`` frames: extra frames are dropped (stream copy; ProRes is intra-only). A clip
-    at most ``MAX_PAD`` frames short is padded with fully transparent frames (never a clone of a visible card), its own
-    frames kept exactly (``LOSSLESS_ALPHA``); a
-    shorter one is an engine failure reported as ``gate_failed``. Returns the count before conforming."""
+    at most ``MAX_PAD`` frames short is padded with fully transparent frames (never a clone of a visible card),
+    losslessly (``LOSSLESS``); a shorter one is an engine failure reported as ``gate_failed``. Returns the count
+    before conforming."""
     have = count_frames(clip)
     if have == n:
         return have
@@ -199,9 +199,9 @@ def conform(clip: Path, n: int, fps: float) -> int:
     tmp = clip.with_name(clip.stem + ".conform" + clip.suffix)
     if have > n:
         cmd = ["-i", str(clip), "-map", "0:v:0", "-frames:v", str(n), "-c", "copy"]
-    else:  # the rendered frames pass through untouched (LOSSLESS_ALPHA), the added ones fully transparent
-        pad = f"format={LOSSLESS_ALPHA_PIX},tpad=stop_mode=add:stop={n - have}:color=black@0"
-        cmd = ["-i", str(clip), "-map", "0:v:0", "-vf", pad, "-frames:v", str(n), *LOSSLESS_ALPHA]
+    else:
+        pad = f"format=yuva444p12le,tpad=stop_mode=add:stop={n - have}:color=black@0"
+        cmd = ["-i", str(clip), "-map", "0:v:0", "-vf", pad, "-frames:v", str(n), *LOSSLESS]
     subprocess.run(["ffmpeg", "-v", "error", "-y", *cmd, str(tmp)], check=True, capture_output=True)
     tmp.replace(clip)
     return have
@@ -265,7 +265,7 @@ hyperframes: FnEngine = GRAPHICS.engine(
     backends=("cpu",),
     params={},
     mem_gb=1.0,
-    version=f"hyperframes-{tools.HYPERFRAMES_PIN}+chrome-{tools.CHROME_PIN}+motion2",
+    version=f"hyperframes-{tools.HYPERFRAMES_PIN}+chrome-{tools.CHROME_PIN}+motion3",
 )(_render_hyperframes)
 hyperframes.prober(_hf_probe)
 

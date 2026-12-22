@@ -12,6 +12,7 @@
   import type { TakeRuns } from '../lib/takeRuns.svelte';
   import { bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
+  import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut } from '../lib/motion';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
@@ -69,6 +70,15 @@
   const live = $derived(!!(out?.running || s.active));
   const missingText = $derived(out && !out.text ? KNOWN_TEXT : []);
   const passed = $derived(qa?.gates.filter(([, pass]) => pass).length ?? 0);
+  // a result card asked for this output (#42): select its row once the listing has it
+  $effect(() => {
+    const want = openRequest.output;
+    const hit = want ? outputTarget(want, items) : null;
+    if (!hit) return;
+    openRequest.take('output');
+    pick = hit.id;
+    sub = hit.sub;
+  });
   function select(id: string, focus = false) {
     if (id !== current?.id) sub = 0;
     pick = id;

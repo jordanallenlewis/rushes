@@ -16,7 +16,13 @@ the profile's ``sound.sfx_character``: as long as the pack sound, or shorter to 
 (``soundscape.fit_length``), and placed inside that pause. Its provenance (provider, version, prompt, seed, length,
 cache key) is recorded on the event and in ``assets``. A generator failure keeps the pack sound for that event.
 
+``jokes`` in ``sound.sfx_on`` adds content events: each punchline of ``work/salience.json`` at the end of the line, so
+its sound lands in the pause after it. ``sound.sfx_density`` sets the cap and the minimum gap
+(``soundscape.SFX_DENSITY``); ``sparse`` keeps ``sound.sfx_max_per_min`` and the 1.5 s gap and writes the same record.
+
 Invariants:
+- A punchline's sound starts on the frame after the line, off the words. Test: tests/test_sfx_content.py::test_a_pop_lands_in_the_pause_right_after_each_punchline
+- The sparse density keeps the record and the mix from before the presets. Test: tests/test_sfx_content.py::test_sparse_is_the_record_from_before_the_presets
 - Disabled effects leave the original mix selected and create no effects mix. Test: tests/test_sound_stage.py::test_sfx_off_leaves_the_mix_untouched
 - Place sounds only at eligible picture events within the configured rate limit. Test: tests/test_sound_stage.py::test_sfx_on_picture_events_within_the_cap_never_on_a_cut
 """
@@ -36,7 +42,7 @@ from ..audio import soundscape as ss
 from ..audio.chain import master_limit
 from ..decision_id import assign_ids, ms, rev_of
 from ..pipeline import Ctx, stage
-from ..timeline import from_dicts, output_fps
+from ..timeline import from_dicts, output_fps, to_output
 from ..util import jload, log
 
 GENERATED_KEYS = ("provider", "model", "version", "prompt", "seed", "length_s", "cache_key")
@@ -52,9 +58,32 @@ def _opt(ctx: Ctx, name: str, key: str) -> list[dict]:
     return list((doc or {}).get(key) or [])
 
 
+JOKES = ("salience.json", "sentences.json")  # read only with sound.sfx_on "jokes", so other runs keep their key
+
+
 def _inputs(ctx: Ctx) -> list[Path]:
     fixed = ["mix.wav", "audio.json", "words.json", "edl.json", "graphics.json", "camoverlay.json", "moves.json"]
+    fixed += list(JOKES) if "jokes" in (ctx.p("sound.sfx_on") or []) else []
     return [ctx.w(f) for f in fixed] + soundrun.library_files(ctx, kinds=("sfx",))
+
+
+def _jokes(ctx: Ctx, pieces: list) -> list[dict]:
+    """The punchlines (``work/salience.json`` reason ``punchline``) as events at the end of the line in output time;
+    a line whose end was cut is left out."""
+    sal = _opt(ctx, "salience", "sentences")
+    if not sal or not ctx.w("sentences.json").exists():
+        return []
+    sents = {int(s["id"]): s for s in read_artifact(ctx.w("sentences.json"), "sentences")}
+    out = []
+    for x in sal:
+        s = sents.get(int(x["id"]))
+        if x.get("reason") != "punchline" or s is None:
+            continue
+        t = to_output(pieces, float(s["t1"]))
+        if t is not None:
+            text = " ".join(str(s.get("text", "")).split())
+            out.append({"t": t, "ref": f"sentence-{s['id']}", "reason": f"punchline: {text[:60]}"})
+    return out
 
 
 def _anchor(pieces: list, t: float) -> tuple[str, int] | None:
@@ -71,6 +100,7 @@ def _anchor(pieces: list, t: float) -> tuple[str, int] | None:
     reads=[
         "sound.sfx",
         "sound.sfx_on",
+        "sound.sfx_density",
         "sound.sfx_max_per_min",
         "sound.sfx_mute",
         "sound.sfx_source",
@@ -84,7 +114,8 @@ def _anchor(pieces: list, t: float) -> tuple[str, int] | None:
     inputs=_inputs,
     outputs=["work/sfx.json"],  # and work/mix_sfx.wav when SFX are placed (state "made": missing = re-run)
     needs=[
-        f"work/{f}" for f in ("mix.wav", "audio.json", "words.json", "edl.json", "graphics.json", "camoverlay.json", "moves.json")
+        f"work/{f}"
+        for f in ("mix.wav", "audio.json", "words.json", "edl.json", "graphics.json", "camoverlay.json", "moves.json", *JOKES)
     ],
     writes=["work/mix_sfx.wav"],
 )
@@ -99,13 +130,17 @@ def sfx(ctx: Ctx) -> None:
         log(f"sfx: off (sound.sfx = {style})")
         return
     P = ss.SFX_STYLES[style]
-    cap = int(ctx.p("sound.sfx_max_per_min", 1) or 0) or int(P["cap"])
+    density = str(ctx.p("sound.sfx_density", "sparse") or "sparse")
+    cap, gap = ss.sfx_limits(density, int(ctx.p("sound.sfx_max_per_min", 1) or 0) or int(P["cap"]))
     doc["cap"] = cap
+    if density != "sparse":  # sparse writes the record it always did
+        doc |= {"density": density, "min_gap_s": gap}
     edl = read_artifact(ctx.w("edl.json"), "edl")
     pieces = from_dicts(edl["pieces"], output_fps(edl))
     cams = [o for o in _opt(ctx, "camoverlay", "overlays") if float(o["out0"]) > 0.05]  # an entrance, not the opening
     on = {str(x) for x in (ctx.p("sound.sfx_on") or [])}
-    cands = ss.sfx_candidates(_opt(ctx, "graphics", "cues"), cams, _opt(ctx, "moves", "moves"), style, on)
+    jokes = _jokes(ctx, pieces) if "jokes" in on else []
+    cands = ss.sfx_candidates(_opt(ctx, "graphics", "cues"), cams, _opt(ctx, "moves", "moves"), style, on, jokes)
     for e in cands:
         at = _anchor(pieces, e["t"])
         e["key"] = [e["kind"], at[0], at[1]] if at else [e["kind"], "out", ms(e["t"])]
@@ -114,7 +149,7 @@ def sfx(ctx: Ctx) -> None:
     assign_ids(cands, lambda e: "sfx")
     mute = {str(x) for x in ctx.p("sound.sfx_mute") or []}
     live = [e for e in cands if e["id"] not in mute]
-    kept, dropped = ss.cap_events(live, cap)
+    kept, dropped = ss.cap_events(live, cap, gap)
     dropped += [{**e, "reason": "muted (sound.sfx_mute)"} for e in cands if e["id"] in mute]
     ctx.events.considering(
         f"sounds on {len(cands)} picture event(s), at most {cap} a minute",
@@ -122,7 +157,7 @@ def sfx(ctx: Ctx) -> None:
         criteria=[
             "a picture event (never a plain cut)",
             "priority graphic > transition > punch-in > move",
-            f"{ss.SFX_SPACING:g} s apart",
+            f"{gap:g} s apart",
         ],
     )
     cat = {a.id: a for a in soundrun.catalogue(ctx) if a.kind == "sfx"} if kept else {}
@@ -165,7 +200,7 @@ def sfx(ctx: Ctx) -> None:
     for r in recs:
         ctx.events.decided(
             f"{r['asset']} on the {r['kind']} at {r['t']:.2f} s",
-            f"a {style} sound on a {r['kind']} ({r['ref'] or 'event'})",
+            r.get("reason") or f"a {style} sound on a {r['kind']} ({r['ref'] or 'event'})",
             chosen=r["asset"],
             decision_id=r["id"],
             rejected=["none"],

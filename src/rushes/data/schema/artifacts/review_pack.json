@@ -498,6 +498,10 @@
             ],
             "description": "the plan's sentence (the anchor)"
           },
+          "chosen_by": {
+            "const": "model",
+            "description": "present when a model chose the chapter (plan.json source llm); absent for rules and hand-set chapters"
+          },
           "src": {
             "type": [
               "number",
@@ -1539,6 +1543,53 @@
         "additionalProperties": false
       },
       "description": "The line the video opens on, copied from later in the take (cut.cold_open): reject for none, change with sid for another sentence"
+    },
+    "thread": {
+      "type": "object",
+      "description": "the take's steering thread (thread.json): its newest messages and the command that adds one",
+      "required": [
+        "messages",
+        "say"
+      ],
+      "properties": {
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "from",
+              "text"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "from": {
+                "enum": [
+                  "you",
+                  "rushes"
+                ]
+              },
+              "text": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "applied",
+                  "noted",
+                  "unchanged"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "say": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false

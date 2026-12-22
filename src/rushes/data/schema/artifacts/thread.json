@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rushes.thread/1",
+  "title": "A take's steering thread (<take>/thread.json)",
+  "description": "What the person said about the edit in plain words, in order, and what Rushes did with each message (rushes thread say, the studio's thread). Each message became a normal feedback entry or note in feedback.json and was applied like rushes feedback apply; the thread is the record, edits.json the result.",
+  "type": "object",
+  "required": [
+    "schema",
+    "messages"
+  ],
+  "properties": {
+    "schema": {
+      "const": "rushes.thread/1"
+    },
+    "messages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "from",
+          "text",
+          "at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "m1, m2, ... in the order the messages were written"
+          },
+          "from": {
+            "enum": [
+              "you",
+              "rushes"
+            ],
+            "description": "you: the person steering; rushes: the answer to the message before it"
+          },
+          "text": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "description": "when it was written (UTC, ISO 8601)"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "t": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "the playhead the message was about, output seconds"
+          },
+          "decision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the selected decision id the message was about"
+          },
+          "reply_to": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "applied",
+              "noted",
+              "unchanged"
+            ],
+            "description": "applied: edits.json changed; noted: kept as a note for whoever drives Rushes; unchanged: understood, but the edit already was so"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "each change in plain words"
+          },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the review-pack decision ids the message changed"
+          },
+          "rerun_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the earliest stage the change touches; the re-run's cache keeps every stage before it"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

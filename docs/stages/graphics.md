@@ -22,6 +22,17 @@ browser never touches camera or screen footage (ADR 0008).
    or speech pause nearest 30%. If its three-second window meets B-roll, a chapter card or another graphic, it advances
    to the first clear sentence end or pause. Its whole window stays outside the first and last 15 seconds; a video too
    short to do that records a skip reason. The on-screen clicks are always silent and never become SFX events.
+   With `graphics.phrase_cards = true` each section (the stretch between two chapters, the whole video without
+   them) gets one spoken-phrase card (`phrase-card/<style>`, `rushes.phrase_cards`): the best 2-5 word transcript span
+   of its most salient kept sentence (`work/salience.json`; time order without it), never wrapped or cut, shorter copy
+   instead. Each word arrives at the frame it is spoken; a word under 3 frames after its group's onset joins that
+   group, so every word shows within 2 frames of being said. The words rise 1.5 % of the frame height into their final
+   places (the line is laid out once, so it never re-centres) and sharpen from a 6 px blur (half of it gone in about
+   2.5 frames). `graphics.type.entrance = "line"` brings the whole line with its first word, `"none"` shows it settled;
+   `graphics.type.accent` paints one word in the accent colour. The card holds until the phrase ends (at least its
+   reading time, for `card_reading_time`) and leaves in 7 frames. A phrase whose window meets another card waits for the
+   section's next sentence. qa's `phrase_cards` gate checks at most 5 words, at most one accent word, and a box inside
+   title-safe, off the face boxes seen while it shows and out of the caption band.
 2. **Placement**: the template's anchors (corners, best first) are tried in order; the first box (title-safe margins)
    that overlaps neither a face from the analyze face track during the card's window nor any overlay registered by
    another stage or an earlier card wins. No card enters the caption band (`captions.place = "band"`, the default:
@@ -35,14 +46,19 @@ browser never touches camera or screen footage (ADR 0008).
    `overlay_text_size` gate. The full-frame closing card fades in an 88% dark layer over 0.4 s before the text
    appears. With `graphics.backdrop = "lumen"`, a seamless LUMEN shader loop in the brand colours plays underneath
    and the cue records `backdrop`. Without LUMEN the card stays plain, with a notice
-   ([generate.md](../generate.md#shader-backdrops-lumen)). What Rushes does to a rendered clip afterwards (padding a
-   render one frame short, the backdrop, the trim of blank edge frames) is lossless: FFV1 at 12-bit 4:4:4 with alpha,
-   in the same `.mov`, so the engine's render is the clip's only lossy generation before the composite.
+   ([generate.md](../generate.md#shader-backdrops-lumen)). The engine's ProRes render is the card's only lossy encode:
+   padding a render one frame short, the backdrop and the trim of blank edge frames rewrite the clip losslessly
+   (FFV1 with alpha, intra only), and the render blends cards in 4:4:4 and converts to the delivery format once, at
+   the end, so small text and brand colours are never chroma-subsampled before the blend. A card lands on the
+   delivery's chroma grid (an even row and column in 4:2:0), rounded down, so a thin edge keeps its colour at any size.
 
 ## Templates
 
 `<kind>/<style>` folders with `index.html` and `params.json` (`rushes/data/templates`): `lower-third/clean`,
-`link-card/clean`, `chapter-card/clean`, `end-card/clean`, `title-card/clean`, `stat-card/clean`, `subscribe/clean`. Text comes from parameters with neutral defaults; fonts from
+`lower-third/bar` (the name and role on one line in a bar across the lower edge, under a thin accent rule:
+`lower_third = { template = "lower-third/bar" }`), `link-card/clean`, `chapter-card/clean`, `end-card/clean`,
+`title-card/clean`, `stat-card/clean`, `subscribe/clean`, `phrase-card/clean`, `quote-card/clean` (a pulled quote,
+up to three lines, with who said it; the Cinetic renderer does not draw it, so it always comes from the built-in one). Text comes from parameters with neutral defaults; fonts from
 the brand (`brand_values.font` + `font_dir`) or the bundled Inter (OFL-1.1, `rushes/data/fonts/OFL-inter.txt`); the
 accent colour from `brand_values.accent_color` (kept out of a template that paints text in the accent when it would
 read under 4.5:1 on the surface); the card surface from `brand_values.card_color`, keeping the template's own
@@ -100,12 +116,16 @@ Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (t
 | `graphics.link_cards` | `true` | Link cards for phrases in `graphics.links`. |
 | `graphics.links` | `{}` | Spoken phrase -> `{ label, url }`. |
 | `graphics.chapter_cards` | `true` | A card at each chapter after the first. |
+| `graphics.phrase_cards` | `false` | One spoken-phrase card per section, its words arriving as they are spoken. |
+| `graphics.type` | `{ entrance = "words", accent = "none" }` | How a phrase card's words arrive (`words`, `line`, `none`) and the index of its one accent word. |
 | `graphics.subscribe` | `false` | One silent three-second subscribe-and-bell click after value has landed. |
 | `graphics.end_card` | `{ template = "", title = "", subtitle = "" }` | End card (off while template or title is empty): `end-card/clean` covers the whole frame for the last `graphics.hold` seconds, starting after the last word and the cut's tail beat (`cut.tail`); the cut holds the last picture so its 3 s minimum always fits there and the card runs on over that hold; the background darkens over 0.4 s; the subtitle carries a credit line. |
 | `graphics.end_screen` | `{ layout = "none", side = "auto", hold = 12.0, title = "", subtitle = "", background = "auto" }` | YouTube end screen in place of the end card (`layout = "video+subscribe"` or `"2videos+subscribe"`): `end-screen/clean` over the end card's window (after the last word and the cut's tail beat, over the held last picture the cut reserves for `hold`), 5-20 s, the last shot under a soft grade (or a LUMEN backdrop, or an opaque surface when a face would sit under the elements) with the element areas of `rushes.endscreen` left clear, the video element on the side clear of the face, an optional sign-off line above them. The positions go to `out/meta.json` `end_screen` for YouTube Studio; qa gate `end_screen_clear`. |
 | `graphics.backdrop` | `"plain"` | `lumen`: full-frame cards over a looping LUMEN shader backdrop (`rushes tools install lumen`); `plain`: the template's own surface. |
 | `graphics.title_card` | `{ template = "", title = "", subtitle = "", hold = 0.0 }` | Title card from the first frame for `hold` seconds (0 = `graphics.hold`); off while template or title is empty. Built-in: `title-card/clean`. |
 | `graphics.callouts` | `{}` | Spoken phrase -> `{ title, subtitle, template, hold, at }`: a card (default `stat-card/<style>`, a big figure and a label) at the first mention that can be shown. With `at` (seconds of the recording) the card is placed where the edit shows that moment instead, so footage with little or no speech gets labels too (`orbit = { title = "400 km", subtitle = "above the Pacific", at = 754 }`); a moment the edit leaves out is skipped with the reason in `work/graphics.json`. |
+| `graphics.quotes` | `{}` | Spoken phrase -> `{ title, subtitle, template, hold }`: a pulled quote (default `quote-card/<style>`) from the start of the first kept sentence that says it and can show it; an empty title is that sentence (skipped with the reason when it is longer than the card's 90 characters); no clear box: skipped with the reason. |
+| `graphics.credit` | `{ text = "", place = "bottom", size = 30.0, when = "with_source", main = false }` | On-screen credit line for footage used under attribution terms (off while `text` is empty): a still overlay at the right of the top or bottom title-safe edge (the left when another overlay is there), clear of the caption band, `size` px at 1080 lines. `with_source` shows it over the B-roll spans of every insert with `credit = true` (and, with `main = true`, wherever the main source is on screen); `always` for the whole video. qa gate `credit_shown` ([how-to](../how-to/credit-footage.md)). |
 | `graphics.min_gap` | `20.0` | Seconds between link cards. |
 | `graphics.hold` | `5.0` | Seconds a card stays. |
 
@@ -114,7 +134,8 @@ Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (t
 - Input: `work/edl.json`, `work/words.json`, `work/sentences.json`, optional `work/salience.json`, `work/broll.json`, `work/analysis.json`, `<take>/edits.json`, other
   stages' `work/overlays/<stage>.json`, the templates, the bundled fonts and the brand's `font_dir` files.
 - `work/graphics.json` (`rushes.graphics/1`): each card (template, text, frames, box, clip) and each skipped cue with
-  its reason. `work/graphics/<id>.mov`: the clips. `work/overlays/graphics.json`: the boxes.
+  its reason, and the credit line (`credit`: where it shows, where it could not and why). `work/graphics/<id>.mov`: the
+  clips; `work/graphics/credit.png`: the credit line. `work/overlays/graphics.json`: the boxes.
 
 ## How to drive it
 
