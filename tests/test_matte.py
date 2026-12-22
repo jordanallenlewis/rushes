@@ -236,7 +236,9 @@ def test_a_4k_piece_leaves_room_for_the_next_one_when_memory_is_free(monkeypatch
     monkeypatch.delenv("RUSHES_MATTE_BUDGET_MB", raising=False)
     monkeypatch.setattr(hardware, "mem_headroom_bytes", lambda: 30 * 2**30)
     assert stage_matte._pipeline_budget(3, 3840, 2160) == 3 * piece
-    monkeypatch.setattr(hardware, "mem_headroom_bytes", lambda: 2**30)  # a small or busy machine: one at a time, as before
+    monkeypatch.setattr(hardware, "mem_headroom_bytes", lambda: 13 * 2**30)  # a 16 GB computer: two, not three
+    assert 2 * piece <= stage_matte._pipeline_budget(3, 3840, 2160) < 3 * piece
+    monkeypatch.setattr(hardware, "mem_headroom_bytes", lambda: 6 * 2**30)  # a small or busy one: one at a time, as before
     assert stage_matte._pipeline_budget(3, 3840, 2160) == mt.MATTE_FRAME_BUDGET < 2 * piece
     monkeypatch.setattr(hardware, "mem_headroom_bytes", lambda: 30 * 2**30)
     monkeypatch.setenv("RUSHES_MATTE_BUDGET_MB", "500")
@@ -2241,3 +2243,208 @@ def test_the_room_seen_through_a_bent_arm_is_not_a_pocket():
     assert mt._pocket_share(gaussian_filter(a, 1.5)) == 0.0
     a[100:104, 300:308] = 0.5
     assert mt._pocket_share(a) > 0.0
+
+
+@ffmpeg_only
+@pytest.mark.parametrize(
+    ("stride", "end", "keep"), [(1, 10, True), (2, 10, True), (3, 10, True), (3, 16, True), (2, 10, False), (3, 16, False)]
+)
+def test_remote_two_decodes_match_reference(tmp_path, monkeypatch, stride, end, keep):
+    """Bit for bit the local result, with two decodes; or with four when the piece is too long to keep its frames."""
+    from scipy import ndimage as ndi
+
+    from rushes.engines import matte as mt
+    from rushes.engines.ports import EngineCtx
+    from rushes.picture import alpha, strands
+
+    pytest.importorskip("cv2")
+    # The last case requests more than the clip and its two tail clones.
+    req = MatteReq(_ramp_clip(tmp_path / "clip.mp4", seconds=1 / 3), 1, end, FPS, stride=stride)
+    ctx = EngineCtx("cpu", tmp_path, {"temporal": 0.6}, lambda *_: None, threads=4)
+    yy, xx = np.indices((37, 64))
+
+    def model(x):
+        return np.clip((16 + x[0, 0, 0] / 5 - np.hypot(xx - 32, yy - 18)) / 5, 0, 1).astype(np.float32)
+
+    def flow(left, right, g0, g, g1, fraction, dis):
+        return left, 2 if g.mean() < 0.04 else 0
+
+    def original_guided(a, g, r, eps):
+        def box(x):
+            return ndi.uniform_filter(x, size=2 * r + 1, mode="nearest")
+
+        mi, mp = box(g), box(a)
+        coef = (box(g * a) - mi * mp) / (box(g * g) - mi * mi + np.float32(eps))
+        return box(coef), box(mp - coef * mi), ndi.minimum_filter(a, 3, mode="nearest"), ndi.maximum_filter(a, 3, mode="nearest")
+
+    monkeypatch.setattr(mt, "_flow_reconstruct", flow)
+    with monkeypatch.context() as ref:
+        ref.setattr(alpha, "guided_lo", original_guided)
+        ref.setattr(mt, "luma_lo", lambda y, shape: alpha._block_mean(alpha._luma_rgb(y), shape))
+        ref.setattr(strands, "_cv2", None)
+        local = mt.run_matte(req, ctx, model, 64, lambda w, h: (64, 37))
+        expected = list(read_alpha(local.alpha, raw=True))
+
+    calls = []
+    decode = mt.decode_range
+
+    def counted(*args, **kwargs):
+        calls.append(args)
+        return decode(*args, **kwargs)
+
+    sends = []
+
+    def send(low, timings):
+        path = tmp_path / f"low-{len(sends)}.mkv"
+        frames = (mt._quant_lo(mt.resize(model(x), (low.width, low.height))) for x in mt.read_rgb(low.proxy))
+        n = write_alpha(path, frames, (low.width, low.height), FPS, raw=True)
+        sends.append(n)
+        return mt.MatteLowRes(path, n)
+
+    spills = []
+    temporary = mt.tempfile.TemporaryFile
+
+    def track_spill(*args, **kwargs):
+        f = temporary(*args, **kwargs)
+        if kwargs.get("dir") == ctx.scratch:
+            spills.append(f)
+        return f
+
+    monkeypatch.setattr(mt.tempfile, "TemporaryFile", track_spill)
+    monkeypatch.setattr(mt, "decode_range", counted)
+    if not keep:
+        monkeypatch.setattr(mt, "RETAIN_BYTES", 0)
+    # Leave no bytes for retention except on the short decode at the tail.
+    with mt.frame_budget(mt.MIN_FRAMES * 160 * 90 * 3 if end == 10 else mt.MATTE_FRAME_BUDGET):
+        result = mt.run_matte_remote(req, ctx, send, 64, lambda w, h: (64, 37))
+    assert len(spills) == (2 if stride > 1 and end == 10 and keep else 0)
+    assert all(f.closed for f in spills)
+    assert len(sends) == (1 if stride == 1 else 2)
+    assert np.array_equal(expected, list(read_alpha(result.alpha, raw=True)))
+    assert len(calls) <= (2 if keep else 4)
+
+
+def test_a_long_uncut_shot_does_not_fill_the_disk(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from rushes.engines import matte as mt
+
+    monkeypatch.setattr(mt.shutil, "disk_usage", lambda p: SimpleNamespace(free=2**40))
+    assert mt._retain_limit(tmp_path) == mt.RETAIN_BYTES < 5 * 60 * 30 * 1024 * 576 * 4  # not five minutes of 4K
+    monkeypatch.setattr(mt.shutil, "disk_usage", lambda p: SimpleNamespace(free=2**30))
+    assert mt._retain_limit(tmp_path) == 2**27  # a nearly full disk keeps next to nothing
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("fail", [False, True])
+def test_remote_checks_overlap_in_order(ctx_factory, tmp_path, monkeypatch, fail):
+    import threading
+    from types import SimpleNamespace
+
+    from rushes.engines import Engines
+    from rushes.engines.matte import MatteRes
+    from rushes.stages import matte as stage
+
+    main = _ramp_clip(tmp_path / "take.mp4")
+    ctx, _ = _ctx(ctx_factory, main, 2.0, [(0.0, 0.2), (0.3, 0.5), (0.6, 0.8)])
+    second = threading.Event()
+    cancelled = threading.Event()
+    messages = []
+    original = stage._alpha_stats_samples
+
+    def scan(path, *args):
+        if path.stem == "0000":
+            assert second.wait(5)
+            if fail:
+                raise ValueError("scan failed")
+        elif path.stem == "0001":
+            second.set()
+        return original(path, *args)
+
+    class Bound:
+        backend = "remote:cuda"
+        engine = SimpleNamespace(client=SimpleNamespace(cancel_all=cancelled.set))
+        manifest = SimpleNamespace(id="matte/check-fake", overlap_s=0.0)
+
+        def run(self, req, run_ctx):
+            if fail and req.f0 == 18:
+                assert cancelled.wait(5)
+                raise EngineError("unavailable", "peer disconnected during cancellation")
+            out = tmp_path / f"{req.f0}.mkv"
+            n = req.f1 - req.f0
+            write_alpha(out, [np.zeros((90, 160), np.float32)] * n, (160, 90), FPS)
+            return MatteRes(out, n)
+
+    monkeypatch.setattr(Engines, "select", lambda *a, **kw: Bound())
+    monkeypatch.setattr(stage, "_alpha_stats_samples", scan)
+    monkeypatch.setattr(stage, "log", messages.append)
+    if fail:
+        with pytest.raises(ValueError, match="scan failed"):
+            stage.matte(ctx)
+        assert cancelled.is_set()
+        assert not any("stability" in m for m in messages)
+    else:
+        stage.matte(ctx)
+        assert [m.split()[2] for m in messages if "stability" in m] == ["0000", "0001", "0002"]
+
+
+def test_fractional_luma_only_converts_interpolation_taps(monkeypatch):
+    from rushes.engines import matte as mt
+    from rushes.picture import alpha
+
+    rgb = np.random.default_rng(1).integers(256, size=(216, 384, 3), dtype=np.uint8)
+    shape = (58, 102)
+    expected = alpha._block_mean(alpha._luma_rgb(rgb), shape)
+    original = alpha._luma_rgb
+    pixels = 0
+
+    def counted(x):
+        nonlocal pixels
+        pixels += x.size // 3
+        return original(x)
+
+    monkeypatch.setattr(alpha, "_luma_rgb", counted)
+    assert np.array_equal(mt.luma_lo(rgb, shape), expected)
+    assert pixels <= 4 * np.prod(shape)
+
+
+def test_fast_filters_match_scipy(monkeypatch):
+    from scipy import ndimage as ndi
+
+    from rushes.picture import alpha, strands
+
+    pytest.importorskip("cv2")
+    rng = np.random.default_rng(4)
+    a = rng.random((101, 1024), dtype=np.float32)
+    a[:, 40:80] *= 0.1
+    rgb = rng.random((*a.shape, 3), dtype=np.float32)
+    with monkeypatch.context() as ref:
+        ref.setattr(alpha, "_cv2", None)
+        ref.setattr(strands, "_cv2", None)
+        guided = alpha.guided_lo(a, rgb[..., 0], 5, 1e-3)
+        dropped = strands._evidence(a, rgb, 960)
+
+    def slow(*args, **kwargs):
+        pytest.fail("full scipy morphology")
+
+    for name in ("maximum_filter", "minimum_filter", "distance_transform_edt"):
+        monkeypatch.setattr(ndi, name, slow)
+    assert np.array_equal(guided, alpha.guided_lo(a, rgb[..., 0], 5, 1e-3))
+    assert np.array_equal(dropped, strands._evidence(a, rgb, 960))
+
+
+def test_scan_samples_before_float_conversion(monkeypatch):
+    from rushes.stages import matte as stage
+
+    frames = np.array([[[0, 32767], [32768, 65535]], [[32768, 32767], [32767, 65535]]], np.uint16)
+
+    def raw_alpha(path, raw=False):
+        assert raw
+        return iter(frames)
+
+    grids = []
+    monkeypatch.setattr(stage, "read_alpha", raw_alpha)
+    stats, samples = stage._alpha_stats_samples(Path("alpha"), [True] * 2, [True] * 2, {0}, grids)
+    assert stats == {"area": 0.5, "stability": 0.5}
+    assert np.array_equal(grids, frames.astype(np.float32) / 65535)
+    assert np.array_equal(samples[0], grids[0])
