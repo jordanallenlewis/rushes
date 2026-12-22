@@ -47,6 +47,16 @@ def user_data_dir() -> Path:
     return Path.home() / ".local" / "share" / "rushes"
 
 
+def deep_filter_path() -> Path:
+    return user_data_dir() / "deepfilternet" / ("deep-filter.exe" if os.name == "nt" else "deep-filter")
+
+
+def find_deep_filter() -> str | None:
+    """Resolve the executable offline, including in a process started before installation."""
+    exe = deep_filter_path()
+    return str(exe) if exe.is_file() and os.access(exe, os.X_OK) else shutil.which("deep-filter")
+
+
 def log(*a: Any) -> None:
     if not QUIET:
         print(f"[{time.strftime('%H:%M:%S')}]", *a, file=sys.stderr, flush=True)

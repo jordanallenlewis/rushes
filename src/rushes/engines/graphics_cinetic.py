@@ -36,6 +36,7 @@ from .. import endscreen
 from ..ffpipe import Pipe
 from ..fonts import MEDIUM, REGULAR, covering_font
 from ..templates import load_spec, text_px
+from ..util import user_data_dir
 from .graphics import (
     GRAPHICS,
     SCRIM_S,
@@ -67,12 +68,13 @@ DEFAULT_PALETTE = ("#ededef", "#a9a9b2", "#6b6b75")
 
 # ------------------------------------------------------------------------------------------------- finding Cinetic
 def candidate_dirs() -> list[Path]:
-    """Where Cinetic Studio's ``scripts`` folder may be: ``$RUSHES_CINETIC_DIR`` first, then the agents' skill folders."""
+    """Where Cinetic Studio's ``scripts`` folder may be: ``$RUSHES_CINETIC_DIR`` first, then the private install and skill folders."""
     out: list[Path] = []
     env = os.environ.get(ENV_DIR)
     if env:
         p = Path(env).expanduser()
         out += [p, p / "scripts"]
+    out.append(user_data_dir() / "cinetic-studio" / "scripts")
     home = Path.home()
     for root in (".claude/skills", ".agents/skills", ".codex/skills", ".config/agents/skills"):
         out.append(home / root / "cinetic-studio" / "scripts")

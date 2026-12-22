@@ -19,7 +19,7 @@
   rushes publish <take-dir> --profile ...           upload (private by default, read back)
   rushes cache info|gc [--max-gb N]                 the per-piece range cache of heavy engines; gc prunes it
   rushes project list|rename|delete|restore|trash|hide|unhide|hidden   a take's projects: name, delete (7 days), restore, hide its card
-  rushes tools install|status hyperframes|lumen     pinned outside tools (install is a network use; run never is)
+  rushes tools install|status hyperframes|lumen|deepfilternet|best  pinned outside tools (install is a network use; run never is)
   rushes showcase <run>                             deterministic layer-by-layer reel from a passed run
 
   rushes bench matte --clip PATH [--engines ...]    speed, memory, stability and halo per engine and backend
@@ -1220,6 +1220,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             f"{p['id']} ({'/'.join(p['capabilities'])}{'' if p['available'] else ', unavailable'})" for p in data["generate"]
         )
     )
+    if not caps["tools"].get("deep-filter"):
+        L.append("DeepFilterNet: rushes tools install deepfilternet")
     L.extend(agent_detect.lines(data["agents"], data["local_model"]))
     if caps["node"]:
         L.append(f"node: {caps['node']} (HyperFrames motion graphics need >= 22.19)")
@@ -1397,6 +1399,33 @@ def _offer_private_node(args: argparse.Namespace, why: str) -> None:
 def cmd_tools(args: argparse.Namespace) -> int:
     from . import tools  # noqa: PLC0415
 
+    if args.tool == "best":
+        plan = tools.best_plan()
+        text = tools.plan_text(plan)
+        if args.action == "status" or not plan["items"]:
+            _out(args, plan, text or "All first choices ready")
+            return 0
+        print(text, file=sys.stderr, flush=True)
+        if not args.yes:
+            if args.json or not sys.stdin.isatty():
+                raise RushesError("usage", "installation needs confirmation", fix="rushes tools install best --yes")
+            print("Install these tools? [y/N] ", end="", file=sys.stderr, flush=True)
+            if sys.stdin.readline().strip().lower() not in ("y", "yes"):
+                return 0
+        failures = tools.install_best(plan)
+        if failures:
+            message = ", ".join(f"{name}: {why}" for name, why in failures.items())
+            raise RushesError("stage_failed", f"Installation failed for {message}", fix="rushes tools install best")
+        _out(args, plan, "Installed all listed tools")
+        return 0
+    if args.tool == "deepfilternet":
+        if args.action == "install":
+            tools.install_deepfilternet()
+        from .util import find_deep_filter  # noqa: PLC0415
+
+        path = find_deep_filter()
+        _out(args, {"ok": bool(path), "path": path}, f"DeepFilterNet: {path or 'run rushes tools install deepfilternet'}")
+        return 0
     if args.tool == "lumen":
         from .generate import lumen  # noqa: PLC0415
 
@@ -2524,16 +2553,20 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--json", action="store_true")
     q.set_defaults(fn=cmd_examples)
 
-    p = sub.add_parser(
-        "tools", help="pinned outside tools (HyperFrames, LUMEN): install (the only network use besides models fetch) or status"
-    )
+    p = sub.add_parser("tools", help="install or inspect tools (best lists all missing first choices)")
     p.add_argument("action", choices=["install", "status"])
-    p.add_argument("tool", nargs="?", default="hyperframes", choices=["hyperframes", "lumen"], help="default: hyperframes")
+    p.add_argument(
+        "tool",
+        nargs="?",
+        default="hyperframes",
+        choices=["hyperframes", "lumen", "deepfilternet", "best"],
+        help="default: hyperframes",
+    )
     p.add_argument("--force", action="store_true", help="install: reinstall even when the pinned install is complete")
     p.add_argument(
         "--yes",
         action="store_true",
-        help="install: without Node 22.19+, fetch Rushes' pinned private Node without asking",
+        help="install without asking, including a private Node if needed",
     )
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_tools)

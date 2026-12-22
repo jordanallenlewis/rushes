@@ -6,9 +6,9 @@ Generated from `components/registry.yaml`. Licence tiers: **core** (may be a har
 
 - **Tier:** core
 - **Licence:** MIT OR Apache-2.0 (code and weights)
-- **Pinned:** `v0.5.6 (2023-08; repo active 2026-11)`  **Update source:** `github:Rikorose/DeepFilterNet`
+- **Pinned:** `v0.5.6`  **Update source:** `github:Rikorose/DeepFilterNet`
 - **Repo:** https://github.com/Rikorose/DeepFilterNet  **Home:** https://github.com/Rikorose/DeepFilterNet
-- **Install:** `release binary deep-filter or pip install deepfilternet`
+- **Install:** `rushes tools install deepfilternet`
 - **Used by:** audio  **Formats:** all  **Hardware:** cpu, cuda
 - **Fallback:** ffmpeg arnndn (RNNoise, BSD-3) / GTCRN ONNX (MIT; weights licence unstated)
 

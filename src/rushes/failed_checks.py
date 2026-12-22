@@ -241,6 +241,9 @@ def failed_checks(
             sentence = f"{sentence.rstrip('.')} at {minutes}:{seconds:02d}."
         else:
             at = None
+        facts = {}
+        if gate == "first_choice":
+            facts = {"tool_jobs": _get(info, "first_choice.jobs"), "tool_fix": _get(info, "first_choice.fix")}
         checks.append(
             {
                 "id": gate,
@@ -250,7 +253,7 @@ def failed_checks(
                 "limit": limit,
                 "fixable": bool(key),
                 "profile_key": key,
-                "fix": explain(gate)[1] if h else None,
+                "fix": explain(gate, facts)[1] if h else None,
                 # A name alone cannot identify the take, profile search path or output folder.
                 "command": None,
                 "rerun_from": step,

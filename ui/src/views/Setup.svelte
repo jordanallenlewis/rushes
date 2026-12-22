@@ -30,13 +30,38 @@
     failed = false;
     try { hw = await app.client.hardware(); choice = currentChoice(hw); } catch (e) { failed = true; app.error(e, 'Could not look at this computer’s hardware'); }
   }
+  let plan = $state<Awaited<ReturnType<typeof app.client.setupTools>> | null>(null);
+  let installing = $state(false);
+  let result = $state('');
+  let closed = false;
+  async function loadTools() {
+    try { plan = await app.client.setupTools(); }
+    catch { result = 'Could not list tools. Run rushes tools status best to check.'; }
+  }
+  async function install() {
+    if (installing) return;
+    installing = true;
+    result = '';
+    try {
+      let job = await app.client.installBest();
+      while (!closed && (job.state === 'running' || job.state === 'paused')) {
+        job = await app.client.runInfo(job.run_id);
+        if (job.state === 'running' || job.state === 'paused') await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+      if (closed) return;
+      result = job.state === 'done' ? 'Installation complete.' : job.envelope?.error?.message || job.stderr_tail || 'Installation stopped.';
+      await loadTools();
+    } catch (e) { app.error(e, 'Could not check the installation'); }
+    finally { installing = false; }
+  }
   onMount(() => {
+    void loadTools();
     void load();
     // the list behind the sheet is out of reach while it is open
     const behind = document.querySelector('.app');
     behind?.setAttribute('inert', '');
     title?.focus();
-    return () => behind?.removeAttribute('inert');
+    return () => { closed = true; behind?.removeAttribute('inert'); };
   });
   async function show(next: SetupStep, check = false) { step = next; testing = check; await tick(); title?.focus(); }
   async function saveHardware(): Promise<boolean> {
@@ -117,6 +142,17 @@
         {:else}
           <div class="skeleton tall" aria-busy="true" aria-label="Looking at this computer's hardware"></div>
         {/if}
+        {#if plan?.items.length}
+          <h3>Optional downloads</h3>
+          <ul>
+            {#each plan.items as item (item.id)}
+              <li>{item.name} · {item.size} · {item.licence}</li>
+            {/each}
+          </ul>
+          <button class="btn" disabled={installing} onclick={install}>{installing ? 'Installing…' : 'Install first-choice tools'}</button>
+        {/if}
+        {#each plan?.guides ?? [] as guide}<p class="dim">{guide}</p>{/each}
+        <p role="status">{result}</p>
         {#if app.caps.doctor}<DoctorCheck />{/if}
       {:else if step === 'ai' && !testing}
         <h2 tabindex="-1" bind:this={title}>Choose an AI service, or none</h2>

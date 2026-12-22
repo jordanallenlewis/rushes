@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from . import devices, lease, settings
+from . import devices, lease, settings, tools
 from .contract import RushesError
 from .serve import ai
 
@@ -108,6 +108,12 @@ def _check(ask: Ask) -> None:
     if _yes(ask, "Run a short test of these choices?", True):
         print("  Testing ...")
         print("\n".join(check_lines(devices.check(ai.check_row))))
+
+    plan = tools.best_plan()
+    print(tools.plan_text(plan))
+    if plan["items"] and _yes(ask, "Install these first-choice tools?", False):
+        for name, why in tools.install_best(plan).items():
+            print(f"  Failed to install {name}: {why}")
 
 
 def _footage(ask: Ask) -> None:  # noqa: ARG001 - the last step asks nothing

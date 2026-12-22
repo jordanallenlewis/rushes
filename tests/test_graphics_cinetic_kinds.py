@@ -82,6 +82,7 @@ def test_stage_draws_the_subscribe_card_with_the_builtin_renderer_when_cinetic_i
         assert {"subscribe", "lower-third"} <= kinds, doc
         assert ("graphics/cinetic", "lower-third") in used
         assert ("graphics/hyperframes", "subscribe") in used
+        assert next(c for c in doc["cues"] if c["kind"] == "subscribe")["cinetic_status"] == "unsupported"
         assert all(e != "graphics/cinetic" or k != "subscribe" for e, k in used)
         evs = [json.loads(x) for x in sink.getvalue().splitlines() if x.strip()]
         notes = [e for e in evs if e["type"] == "notice" and "does not draw" in e["message"]]
@@ -140,3 +141,45 @@ def test_a_brand_font_cinetic_refuses_sends_every_card_to_the_builtin_renderer(c
     finally:
         GRAPHICS._engines.clear()  # noqa: SLF001
         GRAPHICS._engines.update(saved)  # noqa: SLF001
+
+
+@pytest.mark.parametrize("fault", ["crash", "timeout", "empty"])
+def test_cinetic_failure_records_the_affected_card(ctx_factory, monkeypatch, fault):
+    import subprocess
+    from dataclasses import replace
+
+    from rushes.stages import graphics, qa
+
+    from .test_graphics import _ctx
+
+    def broken(req, ectx):
+        if fault == "crash":
+            raise RuntimeError("crash")
+        if fault == "timeout":
+            raise subprocess.TimeoutExpired("draw", 1)
+        return None
+
+    cin = fake_engine("graphics/cinetic")
+    cin.fn = broken
+    cin.manifest = replace(cin.manifest, preferred=True)
+    monkeypatch.setitem(GRAPHICS._engines, "graphics/cinetic", cin)
+    monkeypatch.setitem(GRAPHICS._engines, "graphics/hyperframes", fake_engine("graphics/hyperframes"))
+    ctx = _ctx(
+        ctx_factory,
+        sentences=[{"id": 0, "t0": 1.0, "t1": 4.0, "text": "Hello there."}],
+        **{
+            "graphics.engine": "auto",
+            "graphics.lower_third": {"template": "lower-third/clean", "at": "first_sentence", "title": "Title", "subtitle": ""},
+        },
+    )
+    ctx.stage = "graphics"
+    graphics.graphics(ctx)
+    cue = json.loads(ctx.w("graphics.json").read_text())["cues"][0]
+    assert cue["engine"] == "graphics/hyperframes" and cue["cinetic_status"] == "failed"
+    assert fault in cue["engine_reason"].lower()
+    ctx._shared["tool_ready"] = {
+        name: (True, "fix") for name in ("Cinetic", "BiRefNet cut-out", "a video generator", "earshot", "DeepFilterNet")
+    }
+    r = qa.QARun(ctx=ctx, Q={}, master=ctx.o("master.mp4"), probe={})
+    qa.tools_family(r)
+    assert not r.gates["first_choice"] and "Cinetic" in r.info["first_choice"]["jobs"]
