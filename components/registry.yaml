@@ -2714,7 +2714,15 @@ components:
   - cpu
   - cuda
   notes: Rushes probes it directly for the CUDA libraries it was built for before it offers ASR on a GPU.
-  contract: {pending: transcribe}  # no test of the CTranslate2 calls (its own CUDA probe, set_random_seed) yet
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_transcribe.py. The model itself is the faster-whisper entry.
+    entry: rushes.engines.asr:faster_whisper
+    checked: "2026-12-22"
+    seed: 42  # set_random_seed, before the model and so its worker threads are made
+    device_count: get_cuda_device_count
+    # CUDA 12 and cuDNN 9, which CTranslate2 4 loads by name on first use (rushes.engines.asr:cuda_libs_missing)
+    cuda_libraries:
+      linux: [libcublas.so.12, libcublasLt.so.12, libcudnn_ops.so.9, libcudnn_cnn.so.9]
+      win32: [cublas64_12.dll, cublasLt64_12.dll, cudnn_ops64_9.dll, cudnn_cnn64_9.dll]
 - id: tesseract
   stage: screen
   name: Tesseract OCR (the executable)

@@ -2,7 +2,7 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-20 of 42 components that Rushes calls have an invocation contract (48%). See [invocation contracts](../explanation/invocation-contracts.md).
+21 of 42 components that Rushes calls have an invocation contract (50%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
@@ -10,6 +10,7 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | birefnet | contract | rushes.engines.matte_birefnet:_new_session |
 | claude-code-cli | contract | rushes.agent.claude_code:build_argv |
 | codex-cli | contract | rushes.agent.codex:build_argv |
+| ctranslate2 | contract | rushes.engines.asr:faster_whisper |
 | deepfilternet3 | contract | rushes.audio.chain:denoise |
 | faster-whisper | contract | rushes.engines.asr:faster_whisper |
 | ffmpeg | contract | rushes.hardware:encoder_args |
@@ -47,7 +48,6 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | earshot | pending | sfx |
 | pytorch | pending | skin |
 | pytesseract | pending | thumbnails |
-| ctranslate2 | pending | transcribe |
 | ace-step-1-5 | none | not called by Rushes: no call |
 | animation-sfx-skills | none | not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes |
 | audalign | none | not called by Rushes: no import; offsets come from ffprobe start_time and own numpy lag search (sync_probe.py) |
