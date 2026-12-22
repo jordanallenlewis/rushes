@@ -7,15 +7,12 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 
 ## P0: Broken or blocking. Fix now.
 
-- [#318](https://github.com/jordanallenlewis/rushes/issues/318) perf(bokeh): use all cores (and a remote GPU lane) at 4K; about 6 of 24 cores used today  
-  _0.4: Steer the edit_  
-  On a 24-core host rendering a long 4K take (about 14,500 output frames), the bokeh stage (engine depth/flat, lane cpu) runs at about 2.2 fr…
+- [#552](https://github.com/jordanallenlewis/rushes/issues/552) Invocation contracts for every component Rushes calls, with a coverage table  
+  _0.4: Steer the edit; enhancement_  
+  Follow-up to #546.
 - [#590](https://github.com/jordanallenlewis/rushes/issues/590) Desktop app: spike a small native shell around the local studio  
   _0.4: Steer the edit; enhancement; area:ui_  
   The browser studio (rushes serve) already runs locally.
-- [#651](https://github.com/jordanallenlewis/rushes/issues/651) About one in six first runs on the sample take fails its final check  
-  _0.4: Steer the edit; bug_  
-  The fresh-install job "The full README Quickstart" does what a new user does: install, fetch the core models, let Rushes transcribe the sam…
 - [#689](https://github.com/jordanallenlewis/rushes/issues/689) bokeh: a duplicate silhouette of the speaker shows in the blurred background (white or black ghost)  
   _0.4: Steer the edit; bug_  
   Seen on a full-length interview run (NASA climate interview, 8:19, 4K, main at 57e9f1e).
@@ -25,6 +22,24 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#810](https://github.com/jordanallenlewis/rushes/issues/810) desktop: use the graphics card without a terminal step  
   _0.4: Steer the edit_  
   The desktop app installs the engine for the processor only (EXTRAS = all, serve in scripts/desktop_stage.py).
+- [#815](https://github.com/jordanallenlewis/rushes/issues/815) The bundled editing skills guide every AI job, loaded by Rushes itself  
+  _0.4: Steer the edit; enhancement_  
+  Rushes ships editing skills (hooks, retention, titles, thumbnails, descriptions, motion, captions, cutting rules), but no AI job inside Rus…
+- [#816](https://github.com/jordanallenlewis/rushes/issues/816) A finished edit proves that the best tools were used, or says why not  
+  _0.4: Steer the edit; enhancement_  
+  After a run Rushes notes which tool did each job, but only for some jobs, and the note can never fail a run.
+- [#817](https://github.com/jordanallenlewis/rushes/issues/817) A connected agent cannot start an edit before it has read the Rushes skills  
+  _0.4: Steer the edit; enhancement_  
+  An agent such as Claude Code or Codex can drive Rushes over MCP.
+- [#824](https://github.com/jordanallenlewis/rushes/issues/824) feat(profiles): a profile file that is safe to share and looks the same later  
+  _0.4.5: Shared styles; enhancement; area:profiles_  
+  Work packages P1 to P3, on top of the export and import from #396.
+- [#825](https://github.com/jordanallenlewis/rushes/issues/825) feat(profiles): get, try, update and publish styles from rushes.cloud  
+  _0.4.5: Shared styles; enhancement; area:profiles_  
+  Work packages P4 and P5.
+- [#826](https://github.com/jordanallenlewis/rushes/issues/826) feat(ui): browse styles, look at examples and get one in the studio  
+  _0.4.5: Shared styles; enhancement; area:ui_  
+  Work package P6.
 - [#61](https://github.com/jordanallenlewis/rushes/issues/61) Speed: thumbnails, skin evening and background blur dominate a CPU run  
   _0.7: Formats proven on a public benchmark; enhancement; area:workers_  
   On a CPU-only machine the thumbnails stage takes about 20 minutes; skin evening takes about 13 and background blur about 9 on a 60 second i…
@@ -43,9 +58,6 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#315](https://github.com/jordanallenlewis/rushes/issues/315) perf(matte): overlap piece upload, GPU compute and download on a remote worker  
   _0.4: Steer the edit_  
   On a long 4K take (10:31, about 18,900 frames) with matting on a remote GPU worker, the matte stage runs at roughly 1.1–2.4 frames/s and it…
-- [#412](https://github.com/jordanallenlewis/rushes/issues/412) parity: action- and reaction-driven zooms (region and reaction punch-ins, energetic preset)  
-  _0.4: Steer the edit; enhancement_  
-  Camera moves today are driven by what is said (work/salience.json) and capped at 1.06x, which suits a talking head.
 - [#414](https://github.com/jordanallenlewis/rushes/issues/414) parity: layered timeline export with every decision on its own track (Premiere, Resolve, Final Cut)  
   _0.4: Steer the edit; enhancement_  
   The exported timeline (timeline.otio / timeline.edl) carries the cuts.
@@ -55,12 +67,6 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#561](https://github.com/jordanallenlewis/rushes/issues/561) qa: re-transcribe the finished master and compare it with the plan  
   _0.4: Steer the edit; enhancement_  
   After render, run the speech engine on the finished master and compare it with the planned kept sentences and the caption text.
-- [#776](https://github.com/jordanallenlewis/rushes/issues/776) workers: use several computers on your network from one studio  
-  _0.4: Steer the edit; enhancement_  
-  Install Rushes on several computers on the same local network.
-- [#777](https://github.com/jordanallenlewis/rushes/issues/777) ai: give each job to the service that is good at it, and review the draft  
-  _0.4: Steer the edit; enhancement_  
-  Use as little or as much AI as you want.
 - [#784](https://github.com/jordanallenlewis/rushes/issues/784) copilot: a connected AI service directs the edit and sends helpers  
   _0.4: Steer the edit; enhancement_  
   Rushes makes a finished video with local models alone, and that stays the default.
@@ -121,9 +127,6 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#101](https://github.com/jordanallenlewis/rushes/issues/101) macOS and Windows test suites must pass (nightly gate)  
   _0.9: Stable contract and trust; tests; platform:windows; platform:macos; ci_  
   The nightly build (#85, .github/workflows/nightly.yml) runs the full suite on ubuntu, macOS and Windows x Python 3.11 and 3.13.
-- [#552](https://github.com/jordanallenlewis/rushes/issues/552) Invocation contracts for every component Rushes calls, with a coverage table  
-  _0.9: Stable contract and trust; enhancement_  
-  Follow-up to #546.
 - [#370](https://github.com/jordanallenlewis/rushes/issues/370) render: window writes one frame short of the plan on a variable-frame-rate source ("wrote 883 frames, the plan needs 884")  
   _no milestone_  
   On a screen-recording clip with a variable frame rate, the render stage fails with window 0-884: wrote 883 frames, the plan needs 884.
@@ -145,12 +148,6 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#93](https://github.com/jordanallenlewis/rushes/issues/93) Per-stage device override: let the run API and scheduler honour a chosen device  
   _0.4: Steer the edit; enhancement; area:ui; area:workers_  
   Part of #56 (compute choice).
-- [#413](https://github.com/jordanallenlewis/rushes/issues/413) parity: sound effects on content moments (hits, fails, punchlines) with density presets  
-  _0.4: Steer the edit; enhancement_  
-  Sound design today places sounds only on edit events (graphics, transitions, optional moves), at most one per minute.
-- [#589](https://github.com/jordanallenlewis/rushes/issues/589) agent: check vendor terms for driving a user's own agent CLI, and record the outcome  
-  _0.4: Steer the edit; documentation; area:agents_  
-  Rushes can launch an agent CLI that you installed and signed in to yourself.
 - [#595](https://github.com/jordanallenlewis/rushes/issues/595) setup: reserve the selected GPUs and workers for Rushes  
   _0.4: Steer the edit; enhancement_  
   When a person picks a GPU or another computer for Rushes, they expect it to be there for their edit.
@@ -187,6 +184,9 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#578](https://github.com/jordanallenlewis/rushes/issues/578) skills: SKILL.md to make Shorts from a long video  
   _0.5: Short-form action reels; documentation; help wanted; area:agents; area:reels_  
   People often ask for "the best 3 clips of this long video as vertical Shorts".
+- [#812](https://github.com/jordanallenlewis/rushes/issues/812) Zooms that react to detected moments, on-screen text changes and expressions  
+  _0.5: Short-form action reels; enhancement_  
+  Follow-up to #412.
 - [#57](https://github.com/jordanallenlewis/rushes/issues/57) Timeline editor: every AI decision is an editable object  
   _0.6: Edit anything; enhancement; area:ui_  
   Show the cut as a timeline in the studio, like a classic editor.
@@ -220,6 +220,9 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#541](https://github.com/jordanallenlewis/rushes/issues/541) Narration-led shot list: map each script sentence to its proof region and let that drive the take build  
   _0.6: Edit anything; enhancement_  
   Today a screen-recording take is recording-led: the picture is the recording in its own time, and narration and
+- [#813](https://github.com/jordanallenlewis/rushes/issues/813) Ask "why this cut?" while editing and get an answer from the edit's own reasons  
+  _0.6: Edit anything; enhancement_  
+  Follow-up to #777.
 - [#45](https://github.com/jordanallenlewis/rushes/issues/45) Public benchmark set and a QA gate per default format  
   _0.7: Formats proven on a public benchmark; enhancement; help wanted; tests; area:ci_  
   Assemble a public benchmark set (public-domain or openly licensed footage with a SOURCES file) and run every built-in profile on it.
@@ -322,6 +325,9 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#669](https://github.com/jordanallenlewis/rushes/issues/669) qa: check the final hold is still and long enough to read  
   _0.6: Edit anything; enhancement_  
   final figure or address holds still at least the reading time; last frame is one thing.
+- [#814](https://github.com/jordanallenlewis/rushes/issues/814) Measured scores for real AI services in the per-job benchmark  
+  _0.6: Edit anything; enhancement_  
+  Follow-up to #777.
 - [#73](https://github.com/jordanallenlewis/rushes/issues/73) Torch-based matte, depth and speech engines for ZeroGPU-style hosts  
   _0.7: Formats proven on a public benchmark; enhancement; hardware:nvidia_  
   Matte and depth run on ONNX Runtime and transcription on CTranslate2 (faster-whisper).

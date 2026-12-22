@@ -87,29 +87,26 @@ Talking-head, screen tutorial and the review loop work end to end on every suppo
 
 ### 0.4: Steer the edit
 
-144 of 169 done
+151 of 173 done
 
 The web studio lets you steer the edit by conversation or notes, see real progress, open result cards and move between versions.
 
-- [ ] [#318](https://github.com/jordanallenlewis/rushes/issues/318) perf(bokeh): use all cores (and a remote GPU lane) at 4K; about 6 of 24 cores used today (P0)
+- [ ] [#552](https://github.com/jordanallenlewis/rushes/issues/552) Invocation contracts for every component Rushes calls, with a coverage table (P0)
 - [ ] [#590](https://github.com/jordanallenlewis/rushes/issues/590) Desktop app: spike a small native shell around the local studio (P0)
-- [ ] [#651](https://github.com/jordanallenlewis/rushes/issues/651) About one in six first runs on the sample take fails its final check (P0)
 - [ ] [#689](https://github.com/jordanallenlewis/rushes/issues/689) bokeh: a duplicate silhouette of the speaker shows in the blurred background (white or black ghost) (P0)
 - [ ] [#702](https://github.com/jordanallenlewis/rushes/issues/702) perf: skin, bokeh and thumbnail picture work on the GPU (local or remote), render on the fastest encoder (P0)
 - [ ] [#810](https://github.com/jordanallenlewis/rushes/issues/810) desktop: use the graphics card without a terminal step (P0)
+- [ ] [#815](https://github.com/jordanallenlewis/rushes/issues/815) The bundled editing skills guide every AI job, loaded by Rushes itself (P0)
+- [ ] [#816](https://github.com/jordanallenlewis/rushes/issues/816) A finished edit proves that the best tools were used, or says why not (P0)
+- [ ] [#817](https://github.com/jordanallenlewis/rushes/issues/817) A connected agent cannot start an edit before it has read the Rushes skills (P0)
 - [ ] [#147](https://github.com/jordanallenlewis/rushes/issues/147) Skin and background blur should use a free GPU worker instead of only the local CPU (P1)
 - [ ] [#298](https://github.com/jordanallenlewis/rushes/issues/298) graphics: animated spoken-phrase cards and grouped word entrances (P1)
 - [ ] [#315](https://github.com/jordanallenlewis/rushes/issues/315) perf(matte): overlap piece upload, GPU compute and download on a remote worker (P1)
-- [ ] [#412](https://github.com/jordanallenlewis/rushes/issues/412) parity: action- and reaction-driven zooms (region and reaction punch-ins, energetic preset) (P1)
 - [ ] [#414](https://github.com/jordanallenlewis/rushes/issues/414) parity: layered timeline export with every decision on its own track (Premiere, Resolve, Final Cut) (P1)
 - [ ] [#520](https://github.com/jordanallenlewis/rushes/issues/520) render: finished master runs a constant 1-4 frames early against edl.json output times (P1)
 - [ ] [#561](https://github.com/jordanallenlewis/rushes/issues/561) qa: re-transcribe the finished master and compare it with the plan (P1)
-- [ ] [#776](https://github.com/jordanallenlewis/rushes/issues/776) workers: use several computers on your network from one studio (P1)
-- [ ] [#777](https://github.com/jordanallenlewis/rushes/issues/777) ai: give each job to the service that is good at it, and review the draft (P1)
 - [ ] [#784](https://github.com/jordanallenlewis/rushes/issues/784) copilot: a connected AI service directs the edit and sends helpers (P1)
 - [ ] [#93](https://github.com/jordanallenlewis/rushes/issues/93) Per-stage device override: let the run API and scheduler honour a chosen device (P2)
-- [ ] [#413](https://github.com/jordanallenlewis/rushes/issues/413) parity: sound effects on content moments (hits, fails, punchlines) with density presets (P2)
-- [ ] [#589](https://github.com/jordanallenlewis/rushes/issues/589) agent: check vendor terms for driving a user's own agent CLI, and record the outcome (P2)
 - [ ] [#595](https://github.com/jordanallenlewis/rushes/issues/595) setup: reserve the selected GPUs and workers for Rushes (P2)
 - [ ] [#596](https://github.com/jordanallenlewis/rushes/issues/596) setup: find other computers on the network that can lend a GPU (P2)
 - [ ] [#597](https://github.com/jordanallenlewis/rushes/issues/597) setup: connect AI services from one screen (P2)
@@ -140,6 +137,7 @@ The web studio lets you steer the edit by conversation or notes, see real progre
 - [x] [#314](https://github.com/jordanallenlewis/rushes/issues/314) Profile extends replaces whole keyed tables (broll.inserts, graphics.callouts) without notice
 - [x] [#316](https://github.com/jordanallenlewis/rushes/issues/316) Long 4K takes: matte and skin use far more memory than the stage budget (16 parallel 4K encoders)
 - [x] [#317](https://github.com/jordanallenlewis/rushes/issues/317) fix(graphics): the Cinetic engine fails the run on card kinds it does not draw (subscribe)
+- [x] [#318](https://github.com/jordanallenlewis/rushes/issues/318) perf(bokeh): use all cores (and a remote GPU lane) at 4K; about 6 of 24 cores used today
 - [x] [#320](https://github.com/jordanallenlewis/rushes/issues/320) bokeh at 2160p uses about 3 of 24 cores: the 1 GiB frame-pool cap starves the workers
 - [x] [#335](https://github.com/jordanallenlewis/rushes/issues/335) docs: how-to for writing a graphics card template
 - [x] [#339](https://github.com/jordanallenlewis/rushes/issues/339) feat(generate): `voice` provider for a command-line text-to-speech program
@@ -166,6 +164,8 @@ The web studio lets you steer the edit by conversation or notes, see real progre
 - [x] [#408](https://github.com/jordanallenlewis/rushes/issues/408) cut: cold open: lift the strongest line from later in the take to the head of the edit
 - [x] [#409](https://github.com/jordanallenlewis/rushes/issues/409) qa: flag long stretches with no picture change (pattern-interrupt gap)
 - [x] [#410](https://github.com/jordanallenlewis/rushes/issues/410) feat(captions): highlight the spoken word, the keywords, or both
+- [x] [#412](https://github.com/jordanallenlewis/rushes/issues/412) parity: action- and reaction-driven zooms (region and reaction punch-ins, energetic preset)
+- [x] [#413](https://github.com/jordanallenlewis/rushes/issues/413) parity: sound effects on content moments (hits, fails, punchlines) with density presets
 - [x] [#420](https://github.com/jordanallenlewis/rushes/issues/420) cut: 'No room for the release' fails a run when the next piece starts on the release floor
 - [x] [#425](https://github.com/jordanallenlewis/rushes/issues/425) qa: lip_sync should measure the offset the render adds, not the source's absolute probe reading
 - [x] [#426](https://github.com/jordanallenlewis/rushes/issues/426) moves: soft-cut dissolves mix two different poses (double face) when the framing steps at a cut
@@ -237,8 +237,10 @@ The web studio lets you steer the edit by conversation or notes, see real progre
 - [x] [#580](https://github.com/jordanallenlewis/rushes/issues/580) cli: `rushes skills install` copies the bundled agent skills into your agent's folder
 - [x] [#587](https://github.com/jordanallenlewis/rushes/issues/587) doctor: list the AI agent CLIs and local models already on this machine
 - [x] [#588](https://github.com/jordanallenlewis/rushes/issues/588) agent: a second adapter for the agent port, to prove it is vendor-neutral
+- [x] [#589](https://github.com/jordanallenlewis/rushes/issues/589) agent: check vendor terms for driving a user's own agent CLI, and record the outcome
 - [x] [#601](https://github.com/jordanallenlewis/rushes/issues/601) Review: circle something on the frame and attach the note to that spot
 - [x] [#602](https://github.com/jordanallenlewis/rushes/issues/602) Review: dragging a cut edge in Edit cuts is saved as a note and never changes the cut
+- [x] [#651](https://github.com/jordanallenlewis/rushes/issues/651) About one in six first runs on the sample take fails its final check
 - [x] [#663](https://github.com/jordanallenlewis/rushes/issues/663) qa: reading time for cards and end cards, sharing the captions' max_cps
 - [x] [#664](https://github.com/jordanallenlewis/rushes/issues/664) cut: let the voice lead (or trail) a picture change, and measure the offset in the output
 - [x] [#665](https://github.com/jordanallenlewis/rushes/issues/665) audio: dip the music bed before the top-salience moment, with a QA measurement
@@ -259,11 +261,26 @@ The web studio lets you steer the edit by conversation or notes, see real progre
 - [x] [#733](https://github.com/jordanallenlewis/rushes/issues/733) edits schema: allow pull-out and drift move kinds so they can be vetoed
 - [x] [#771](https://github.com/jordanallenlewis/rushes/issues/771) studio: per-project device choices and profile choices are lost when serve starts on another port
 - [x] [#775](https://github.com/jordanallenlewis/rushes/issues/775) llm: use a signed-in agent program (Claude Code, Codex) for the text steps
+- [x] [#776](https://github.com/jordanallenlewis/rushes/issues/776) workers: use several computers on your network from one studio
+- [x] [#777](https://github.com/jordanallenlewis/rushes/issues/777) ai: give each job to the service that is good at it, and review the draft
 - [x] [#778](https://github.com/jordanallenlewis/rushes/issues/778) hardware page: say what each device does instead of "not used"
+
+### 0.4.5: Shared styles
+
+0 of 6 done
+
+Browse styles other people made and use, look at examples, get one with a click, and rate or comment on it. Free, with no account needed to browse or download. Ships before the announcement.
+
+- [ ] [#824](https://github.com/jordanallenlewis/rushes/issues/824) feat(profiles): a profile file that is safe to share and looks the same later (P0)
+- [ ] [#825](https://github.com/jordanallenlewis/rushes/issues/825) feat(profiles): get, try, update and publish styles from rushes.cloud (P0)
+- [ ] [#826](https://github.com/jordanallenlewis/rushes/issues/826) feat(ui): browse styles, look at examples and get one in the studio (P0)
+- [ ] [#827](https://github.com/jordanallenlewis/rushes/issues/827) feat(ui): ratings, comments and reports for shared styles (P0)
+- [ ] [#829](https://github.com/jordanallenlewis/rushes/issues/829) docs: a starter set of polished styles for the first day (P0)
+- [ ] [#828](https://github.com/jordanallenlewis/rushes/issues/828) feat(profiles): a signed list of shared styles that works when the site is down (P1)
 
 ### 0.5: Short-form action reels
 
-2 of 23 done
+2 of 24 done
 
 Action footage (riding, sports, POV cameras) in, a vertical reel out: highlights from motion, telemetry and sound, cuts on the beat, a 9:16 crop that follows the subject, platform safe zones and export presets, measured by QA gates on a 30 s benchmark clip.
 
@@ -284,6 +301,7 @@ Action footage (riding, sports, POV cameras) in, a vertical reel out: highlights
 - [ ] [#415](https://github.com/jordanallenlewis/rushes/issues/415) parity: emphasis effects catalogue (shake, flash, glow, callouts, title pops) placed on moments (P2)
 - [ ] [#416](https://github.com/jordanallenlewis/rushes/issues/416) parity: music that follows the content's energy inside the body, not only intro/body/outro (P2)
 - [ ] [#578](https://github.com/jordanallenlewis/rushes/issues/578) skills: SKILL.md to make Shorts from a long video (P2)
+- [ ] [#812](https://github.com/jordanallenlewis/rushes/issues/812) Zooms that react to detected moments, on-screen text changes and expressions (P2)
 - [ ] [#22](https://github.com/jordanallenlewis/rushes/issues/22) Verify and cite the Instagram Reels and TikTok platform limits (P3)
 - [ ] [#242](https://github.com/jordanallenlewis/rushes/issues/242) docs: how-to for choosing and adding a platform spec (`platforms = [...]`) (P3)
 - [ ] [#566](https://github.com/jordanallenlewis/rushes/issues/566) graphics: show a product logo on the first spoken mention (P3)
@@ -293,7 +311,7 @@ Action footage (riding, sports, POV cameras) in, a vertical reel out: highlights
 
 ### 0.6: Edit anything
 
-0 of 25 done
+0 of 27 done
 
 Every AI decision is an editable object on a timeline; manual edits are locked and survive re-runs.
 
@@ -313,6 +331,7 @@ Every AI decision is an editable object on a timeline; manual edits are locked a
 - [ ] [#393](https://github.com/jordanallenlewis/rushes/issues/393) feat(profiles): learn from my own reference videos: measure pacing, zooms and captions (P2)
 - [ ] [#397](https://github.com/jordanallenlewis/rushes/issues/397) feat(ui): a style panel with progressive disclosure (P2)
 - [ ] [#541](https://github.com/jordanallenlewis/rushes/issues/541) Narration-led shot list: map each script sentence to its proof region and let that drive the take build (P2)
+- [ ] [#813](https://github.com/jordanallenlewis/rushes/issues/813) Ask "why this cut?" while editing and get an answer from the edit's own reasons (P2)
 - [ ] [#87](https://github.com/jordanallenlewis/rushes/issues/87) feat(ui): right-click context menus in the studio (P3)
 - [ ] [#164](https://github.com/jordanallenlewis/rushes/issues/164) Object showcase: cut-out objects on a brand backdrop, one per spoken name (P3)
 - [ ] [#165](https://github.com/jordanallenlewis/rushes/issues/165) Conversation scene: rebuild a chat and follow it message by message (P3)
@@ -322,6 +341,7 @@ Every AI decision is an editable object on a timeline; manual edits are locked a
 - [ ] [#667](https://github.com/jordanallenlewis/rushes/issues/667) sfx/graphics: snap events (never cuts) to the beat under a music bed (P3)
 - [ ] [#668](https://github.com/jordanallenlewis/rushes/issues/668) qa: report subject position on both sides of each cut (info only) (P3)
 - [ ] [#669](https://github.com/jordanallenlewis/rushes/issues/669) qa: check the final hold is still and long enough to read (P3)
+- [ ] [#814](https://github.com/jordanallenlewis/rushes/issues/814) Measured scores for real AI services in the per-job benchmark (P3)
 
 ### 0.7: Formats proven on a public benchmark
 
@@ -359,12 +379,11 @@ Private-by-default publishing with read-back to the main platforms, and captions
 
 ### 0.9: Stable contract and trust
 
-11 of 29 done
+11 of 28 done
 
 Stable CLI, profile schema and output layout with a deprecation policy; install, docs and security work on all three OSes.
 
 - [ ] [#101](https://github.com/jordanallenlewis/rushes/issues/101) macOS and Windows test suites must pass (nightly gate) (P1)
-- [ ] [#552](https://github.com/jordanallenlewis/rushes/issues/552) Invocation contracts for every component Rushes calls, with a coverage table (P1)
 - [ ] [#340](https://github.com/jordanallenlewis/rushes/issues/340) ui: automated accessibility scan in the browser tests, and fix what it finds (P2)
 - [ ] [#19](https://github.com/jordanallenlewis/rushes/issues/19) Write an install how-to with expected rushes doctor output per OS (P3) (in progress)
 - [ ] [#49](https://github.com/jordanallenlewis/rushes/issues/49) Stability contract and deprecation policy (P3)
