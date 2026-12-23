@@ -106,7 +106,7 @@ Every gate is a measurement against a number, so the same master always gets the
 | `platform_<name>` | Duration within the platform's limit, for platforms whose orientation matches the master. |
 | `edl_valid` | The edit list has no validator rejections. |
 | `voice_lead` | With `cut.voice_lead_frames` set: at every measured picture change the voice leads (or trails) the picture by more than 0 and at most 15 frames. Both are measured in the master, the voice in its level and the picture in the difference between frames. A change with no pause in the sound, or no visible step, is listed in `info.voice_lead` as not measured; with none measured there is no gate. |
-| `storyboard_match` | Only with an approved storyboard: the finished video is that storyboard, part by part. What each part asks is worked out again from the approval and the full words, compared with the edit list, pictures, cards, camera moves, captions and music, and then with the finished file itself: its sound against the recording where each part plays, frames inside every picture you placed against that file, every card against its drawing, camera moves and captions in the picture. A difference with a reason ("the clip is 3.1 s, you asked for 4.5 s; the file ends there") is a note in `notices`. One without a reason, and a step that records nothing, fail. `info.storyboard_match` lists every difference and how much was looked at. Speech is compared as a wave, so music, noise removal and a voice finish do not matter; pictures by their points of detail, so a new size, place, colour, caption or camera picture does not; a camera move by how much larger the recording gets; captions by their colours in their place. `nearest` gives how close the weakest right part came to its limit, `how` what was compared in the finished video and what only in the plan of the edit (dissolves, spelling, music). A sound or picture too quiet or plain to compare is not counted in `looked_at`. The title and the thumbnail are made after this check; Review compares them with the finished files when it opens. |
+| `storyboard_match` | Only with an approved storyboard: the finished video is that storyboard, part by part. What each part asks is worked out again from the approval and the full words, compared with the edit list, pictures, cards, camera moves, captions and music, and then with the finished file itself: its sound against the recording where each part plays, frames inside every picture you placed against that file, every card against its drawing, camera moves and captions in the picture. A difference with a reason ("the clip is 3.1 s, you asked for 4.5 s; the file ends there") is a note in `notices`. One without a reason, and a step that records nothing, fail. `info.storyboard_match` lists every difference and how much was looked at. Speech is compared as a wave, so music, noise removal and a voice finish do not matter; pictures by their points of detail, so a new size, place, colour, caption or camera picture does not; a camera move by how much larger the recording gets; captions by their colours in their place, which can only raise a doubt. `nearest` gives how close the weakest right part came to its limit, `how` what was compared in the finished video and what only in the plan of the edit (dissolves, spelling, music). What the finished video does not show clearly is in `unsure` ("could not tell"): Review shows it and it never fails the check ([how sure it is](#how-sure-storyboard_match-is)). The title and the thumbnail are made after this check; Review compares them with the finished files when it opens. |
 | `cold_open_complete` | The line copied to the head of the edit (`cut.cold_open`) plays whole sentences, with no word of it or around it cut off. |
 | `cuts_on_beat` | When the cut was laid on the music (`cut.on_beat`): every cut, and the end, is within 1.5 frames or 40 ms (the larger) of a beat of the music in the finished file. Where the music plays is measured by lining the track up with the delivered sound; where a cut is, from the picture when it shows clearly, else from the edit list. Fails too when the track is not heard where it was planned. `info.cuts_on_beat` has the worst distance and the share within the limit. |
 | `scene_cut_in_piece` | No kept piece crosses a hard picture cut in the source into another shot (a transition or a card), or over damaged source frames, without a picture hold over it (`edl.json` piece `hold`). |
@@ -293,3 +293,41 @@ Registry ids: `ffmpeg-detectors`, `pyloudnorm`, `vmaf-ffmpeg-quality-metrics` (r
 rushes deps check ffmpeg-detectors vmaf-ffmpeg-quality-metrics
 rushes deps bump vmaf-ffmpeg-quality-metrics
 ```
+
+## How sure `storyboard_match` is
+
+A good video that is stopped is worse than a doubt that is shown, so a limit only fails a part where finished edits show a
+clear gap. The numbers below come from ten finished edits of real footage: talks to camera, a screen tutorial, voice over
+pictures with music, walks with noisy sound, highlights without speech, an upright one and one of eight minutes. "Right" is
+the part of the recording that the edit list puts there; "wrong" is the same recording 0.5, 2 and 10 seconds beside it, the
+same words said again, another part, another clip and another recording. Measure again with
+`scripts/bench_storyboard_check.py RUN_FOLDER ...`; it reads finished runs and prints numbers only.
+
+| Compared | Length | Right, lowest | Wrong, highest | Limit | Right ones under it |
+|---|---|---|---|---|---|
+| Sound, a second of words or more | under 1.5 s | 0.91 (1 pair) | 0.12 (2 pairs) | never fails | 0 |
+| | 1.5 to 3 s | 0.84 (37) | 0.16 (233) | 0.35 | 0 |
+| | over 3 s | 0.80 (105) | 0.11 (826) | 0.35 | 0 |
+| Sound, fewer words or none | under 1.5 s | 0.86 (41) | 0.61 (332), one over the limit | never fails | 0 |
+| | 1.5 s and more | 0.73 (38) | 0.19 (414) | never fails | 0 |
+| Picture of a part, against another recording | under 1.5 s | 537 points (9) | 0 (9) | 6 | 0 |
+| | 1.5 to 3 s | 32 (23) | 4 (23) | 6 | 0 |
+| | over 3 s | 314 (56) | 4 (56) | 6 | 0 |
+| Picture laid over the voice, against another clip | all | 58 (17) | 5 (62) | 6 | 0 |
+| Card, distance from its drawing | all | 20 (23) | 13, two of 23 under the limit | 44 | 0 |
+| Camera move, share of the planned growth | all | 0.97 (20) | 0.15 (61) | 0.4 | 0 |
+| Captions, share of their box in their colours | all | 0.012 (68) | 0.20, 25 of 68 over the limit | never fails | 0 |
+
+What cannot be told, and is said so:
+
+- **Which moment of one shot is shown.** Half a second beside the right place the picture still matches in 78 of 88 parts.
+  The sound tells them apart; a part without words is as sure as the edit list there.
+- **Two parts at one place.** They share points as well (up to 722). The right part always shared the most, at the closest
+  520 against 455, so another part is only named when it shares half as many points again. Of 88 parts swapped with their
+  nearest likeness that names 79; the other 9 are "could not tell".
+- **Short and silent parts.** Under 1.5 seconds, or with less than a second of words, the sound can confirm a part but
+  not fail it.
+- **Plain, dark or heavily changed pictures.** Fewer than 200 points of detail, or between 6 and 12 shared ones.
+- **Captions.** Light words cannot be told from a bright picture, nor thin ones from none.
+- **Camera moves under 3 %.** Where nothing moves, up to 0.9 % is measured.
+- **Dissolves, spelling and music** are compared in the plan of the edit only.

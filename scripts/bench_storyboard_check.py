@@ -110,9 +110,9 @@ def pictures(k: int, runs: list[Run], rows: list[dict], most: int) -> None:
             still = check._still(path, t, None)
             if still is None:
                 return
-            same, points = check.picture_match(seen, still)  # noqa: B023
+            points = check.spots(check.details(seen), check.details(still))[0]  # noqa: B023
             detail = min(len(check.details(seen)[0]), len(check.details(still)[0]))  # noqa: B023
-            rows.append({"run": k, "what": "picture", "pair": pair, "s": round(length, 2), "value": points, "same": bool(same),  # noqa: B023
+            rows.append({"run": k, "what": "picture", "pair": pair, "s": round(length, 2), "value": points,  # noqa: B023
                          "detail": detail, "light": round(float(seen.mean()), 1)})  # fmt: skip # noqa: B023
 
         add("right", r.main, mid + r.add)
@@ -152,11 +152,10 @@ def pictures(k: int, runs: list[Run], rows: list[dict], most: int) -> None:
                     seen = frames[share] = r.film.frame(s["f0"] + round(n * share))
                 still = check._still(path, off + (int(x.get("clip_f0") or 0) + round(n * share)) / r.fps if video else None, None)
                 if seen is not None and still is not None:
-                    looks.append(check.picture_match(seen, still))
+                    looks.append(check.spots(check.details(seen), check.details(still))[0])
             if looks:
-                values = [v for _, v in looks if v is not None]
-                rows.append({"run": k, "what": "insert", "pair": pair, "s": round(n / r.fps, 2), "same": any(ok for ok, _ in looks),
-                             "value": max(values, default=None), "looks": [v for _, v in looks]})  # fmt: skip
+                rows.append({"run": k, "what": "insert", "pair": pair, "s": round(n / r.fps, 2),
+                             "value": max(looks), "looks": looks})  # fmt: skip
 
 
 def overlays(k: int, runs: list[Run], rows: list[dict], most: int) -> None:

@@ -125,16 +125,16 @@ def test_the_right_picture_and_a_wrong_one_are_far_apart():
     assert max(max(v) for v in wrong.values()) <= check.SPOTS - 2
 
 
-def test_a_plain_picture_is_compared_by_its_light(tmp_path):
-    def still(src, *vf):
-        f = tmp_path / "plain.png"
-        chain = ["-vf", ",".join(vf)] if vf else []
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", src, *chain, "-frames:v", "1", f], check=True)
-        return check._still(f, None, None)
-
-    grey = still("gradients=s=640x360:c0=navy:c1=orange:x0=0:y0=0:x1=640:y1=360:seed=1")
-    assert check.picture_match(still("gradients=s=640x360:c0=navy:c1=orange:x0=0:y0=0:x1=640:y1=360:seed=1", "eq=contrast=1.1"), grey) == (True, None)  # fmt: skip
-    assert check.picture_match(still("color=c=green:s=640x360"), grey) == (False, None)
+def test_a_plain_picture_is_never_judged(tmp_path):
+    """On finished edits a comparison by light and colour took three of 62 wrong clips for the right one."""
+    film = tmp_path / "film.mp4"
+    grey = "gradients=s=640x360:r=30:d=3:c0=navy:c1=orange:x0=0:y0=0:x1=640:y1=360:seed=1"
+    atomic_ffmpeg(film, "-f", "lavfi", "-i", grey, "-pix_fmt", "yuv420p")
+    look, _ = _look([_piece(0.0, 0, 90)], [], check.Film(film, 30.0, 0, (640, 360)), film)
+    look.files = {"plain.mp4": film}
+    ask = {"id": "beat:00", "shows": [{"file": "plain.mp4", "from": 0.0, "still": False}]}
+    assert look._shown(ask, [{"insert": "plain.mp4", "f0": 0, "f1": 90}]) == ""
+    assert "too little detail" in look.unsure[0]["why"]
 
 
 # ----------------------------------------------------------------------------------------------------------- sounds

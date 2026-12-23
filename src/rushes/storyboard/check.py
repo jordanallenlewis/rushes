@@ -37,24 +37,22 @@ WHAT = {"words": "What is said", "picture": "The picture", "join": "The dissolve
 START_S, LONG_S = 0.3, 0.5
 RATE, VOICE_HZ, LAG_S = 16000, (200, 3400), 0.08
 # The sound of a part and its recording are compared as waves in the range of a voice: music, noise removal and a voice
-# finish leave most of the wave, another sentence shares none of it. Measured in tests/test_storyboard_margins.py: the right
-# part 0.49 at least (music as loud as the voice), another one 0.2 at most.
+# finish leave most of the wave, another sentence shares none of it. On ten finished edits the right part had 0.73 at least
+# and another one 0.16 at most (0.61 once, under 1.5 s); on made-up sound as low as 0.49. docs/stages/qa.md has the numbers.
 SAME_SOUND, NO_SOUND = 0.35, 0.2
 EARLY_S = 0.005  # ffmpeg shows the first frame at or after a time: asked a little early, it is the one meant
 SPOKEN_S, LOOK_S = 1.0, 20.0  # seconds of words after which another sound is a fault, and the most of a stretch compared
 SURE_S = 1.5  # a shorter stretch can be recognised, but its sound alone never makes a fault
 # Pictures: points of detail that lie in the same arrangement in both, however the picture was fitted, moved in on, coloured
-# or written over. The right picture has 26 at least where there is detail, another one 3 at most, also
-# a second view of the same place.
-SPOTS, DETAIL, SPOT_PX = 6, 200, 960
+# or written over. On finished edits the right picture had 32 at least, one of another recording or clip 5 at most. Fewer
+# than ``SPOTS`` is another picture, ``KNOWN`` the approved one, and what lies between cannot be told. Two moments of one
+# place share points as well: which part it is shows only in which one shares most.
+SPOTS, KNOWN, DETAIL, SPOT_PX = 6, 12, 200, 960
 CLEARLY = 1.5  # times as many points as the right part has: then another part is shown
 MOVED = 0.4  # of an approved push-in that has to be in the finished picture
 GROWS = 0.03  # the least growth that can be told from none (measured where nothing moves: 0.9 % at most)
 INK = 0.01  # of a caption's box that has its colours; a bright picture has them too, so this is never a fault
-GRID = (32, 18)
-# A picture with little detail is compared by its light and colour instead. Two pictures are the same with this correlation (moved in on: the second, since one of many crops is easily a bit alike),
-# or with this median distance (8-bit levels).
-LIKE, LIKE_CROP, FAR = 0.6, 0.85, 22.0
+FAR = 22.0  # 8-bit levels: twice as far from its own drawing, a card is not there (finished edits: 20 at most)
 CLEAR_DB = 3.0  # a stretch whose level moves less than this has nothing to compare
 
 
@@ -138,36 +136,6 @@ def _still(path: Path, t: float | None, size: tuple[int, int] | None) -> np.ndar
     return np.asarray(Image.open(io.BytesIO(raw)).convert("RGB")).astype(np.float32)
 
 
-def _small(rgb: np.ndarray) -> np.ndarray:
-    from PIL import Image  # noqa: PLC0415
-
-    return np.asarray(Image.fromarray(rgb.clip(0, 255).astype(np.uint8)).resize(GRID, Image.Resampling.BOX)).astype(np.float32)
-
-
-def _views(rgb: np.ndarray, ratio: float) -> list[tuple[float, np.ndarray]]:
-    """How a picture may lie in the frame (filling it, whole inside it, or moved in on) and how alike it has to be then."""
-    h, w = rgb.shape[:2]
-    out = []
-    cw, ch = min(w, round(h * ratio)), min(h, round(w / ratio))
-    for zoom in (1.0, 1.15, 1.35, 1.7, 2.2):
-        zw, zh = max(8, round(cw / zoom)), max(8, round(ch / zoom))
-        steps = (0.5,) if zoom == 1.0 else (0.0, 0.25, 0.5, 0.75, 1.0)
-        for ax in steps:
-            for ay in steps:
-                x, y = round((w - zw) * ax), round((h - zh) * ay)
-                out.append((LIKE if zoom == 1.0 else LIKE_CROP, _small(rgb[y : y + zh, x : x + zw])))
-    if (w, h) != (cw, ch):  # whole, with something beside it: only the part it covers is compared
-        gw, gh = GRID
-        iw, ih = (gw, max(1, round(gh * ratio * h / w))) if w / h > ratio else (max(1, round(gw * w / h / ratio)), gh)
-        from PIL import Image  # noqa: PLC0415
-
-        inner = np.asarray(Image.fromarray(rgb.clip(0, 255).astype(np.uint8)).resize((iw, ih), Image.Resampling.BOX))
-        whole = np.full((gh, gw, 3), np.nan, np.float32)
-        whole[(gh - ih) // 2 : (gh - ih) // 2 + ih, (gw - iw) // 2 : (gw - iw) // 2 + iw] = inner
-        out.append((LIKE, whole))
-    return out
-
-
 def details(rgb: np.ndarray) -> tuple:
     """The points of detail of a picture (SIFT): where they are and what they look like."""
     import cv2  # noqa: PLC0415
@@ -227,39 +195,6 @@ def growth(film: Film, main: Path, pieces: list[dict], over: list[dict], add: fl
             return None
         size.append(k)
     return size[1] / size[0]
-
-
-def same_picture(seen: np.ndarray, wanted: np.ndarray) -> bool:
-    """Whether a frame of the film shows ``wanted``, however it was fitted, moved in on, coloured or written over."""
-    return picture_match(seen, wanted)[0]
-
-
-def picture_match(seen: np.ndarray, wanted: np.ndarray) -> tuple[bool, int | None]:
-    """``(the same picture, points of detail they share)``; None points: too little detail, compared by light and colour."""
-    a, b = details(seen), details(wanted)
-    n = spots(a, b)[0]
-    if n >= SPOTS or min(len(a[0]), len(b[0])) >= DETAIL:
-        return n >= SPOTS, n
-    return _same_light(seen, wanted), None
-
-
-def _same_light(seen: np.ndarray, wanted: np.ndarray) -> bool:
-    a = _small(seen)
-    for like, b in _views(wanted, seen.shape[1] / seen.shape[0]):
-        there = ~np.isnan(b[..., 0])
-        x, y = a[there], b[there]
-        if float(np.median(np.abs(x - y).mean(axis=1))) <= FAR:
-            return True
-        gx, gy = x.mean(axis=1), y.mean(axis=1)
-        if gx.std() > 4 and gy.std() > 4 and float(np.corrcoef(gx, gy)[0, 1]) >= like and _near_colour(x, y):
-            return True
-    return False
-
-
-def _near_colour(x: np.ndarray, y: np.ndarray) -> bool:
-    """The balance of the colours is alike: a grade moves it a little, another picture a lot."""
-    tone = lambda v: v.mean(axis=0) - v.mean()  # noqa: E731
-    return float(np.abs(tone(x) - tone(y)).max()) <= 30.0
 
 
 def match(
@@ -445,7 +380,7 @@ class _Look:
     def _near(self, what: str, value: float, a: dict) -> None:
         """Keep how close the nearest right part came to being taken for a wrong one."""
         if what not in self.nearest or value < self.nearest[what]["value"]:
-            limit = {"sound": SAME_SOUND, "picture": SPOTS, "caption": INK}[what]
+            limit = {"sound": SAME_SOUND, "picture": KNOWN, "caption": INK}[what]
             self.nearest[what] = {"value": round(value, 2), "limit": limit, "part": self.parts[a["id"]]["n"]}
 
     def _filmed(self, a: dict, rows: list) -> str:
@@ -466,10 +401,7 @@ class _Look:
         shown, there = details(seen), details(own)
         fits = spots(shown, there)[0]
         if fits < SPOTS and min(len(shown[0]), len(there[0])) < DETAIL:
-            if not _same_light(seen, own):
-                self.doubt(a, "The picture", "it has too little detail to be recognised")
-                return ""
-            self.count["pictures"] += 1
+            self.doubt(a, "The picture", "it has too little detail to be recognised")
             return ""
         self.count["pictures"] += 1
         best, who = 0, ""
@@ -478,7 +410,7 @@ class _Look:
                 n = spots(shown, self._detail((g0 + g1) // 2))[0]
                 if n > best:
                     best, who = n, f"part {self.parts[b['id']]['n']}"
-        if fits >= SPOTS and fits >= best:
+        if fits >= KNOWN and fits >= best:
             self._near("picture", fits, a)
         elif best >= SPOTS and best > CLEARLY * fits:
             return f"{who} is seen there instead"
@@ -613,25 +545,26 @@ class _Look:
                 return f"{s['insert']} is shown, which was not approved here"
             if path is None or not Path(path).is_file():
                 continue
-            ok = None
-            clear = False  # what was approved has enough detail to say no
+            most, clear = None, False  # clear: what was approved has enough detail to say no
             f0, n = int(s["f0"]), int(s["f1"]) - int(s["f0"])
             for share in (0.5, 0.25, 0.75):  # one clear look is enough: a flash or a fast move may spoil a frame
                 seen = self.film.frame(f0 + round(n * share))
                 still = _still(path, None if want["still"] else want["from"] + round(n * share) / fps, None)
                 if seen is None or still is None:
                     continue
-                ok, points = picture_match(seen, still)
-                clear |= points is not None or len(details(still)[0]) >= DETAIL
-                if points is not None and ok:
-                    self._near("picture", points, a)
-                if ok:
+                own = details(still)
+                most, clear = max(most or 0, spots(details(seen), own)[0]), clear or len(own[0]) >= DETAIL
+                if most >= KNOWN:
                     break
-            self.count["pictures"] += ok is not None
-            if not ok and not clear:
-                self.doubt(a, "The picture", f"{s['insert']} has too little detail to be recognised")
-            elif ok is False:
+            self.count["pictures"] += most is not None
+            if most is not None and most >= KNOWN:
+                self._near("picture", most, a)
+            elif most is not None and most < SPOTS and clear:
                 return f"the finished video does not show {s['insert']} there"
+            else:
+                self.doubt(
+                    a, "The picture", f"{s['insert']} could not be recognised: it has too little detail or was changed too much"
+                )
         return ""
 
     def _graphics(self, a: dict, state: str) -> str:

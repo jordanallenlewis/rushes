@@ -182,13 +182,14 @@ def test_two_pictures_are_compared_however_they_were_fitted(tmp_path):
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", src, *chain, "-frames:v", "1", f], check=True)
         return check._still(f, None, None)
 
-    a = still("a.png")
-    assert check.same_picture(still("graded.png", "eq=brightness=0.08:contrast=1.1"), a)
-    assert check.same_picture(still("caption.png", "drawbox=x=100:y=300:w=440:h=50:c=white:t=fill"), a)
-    assert check.same_picture(still("tall.png", "crop=202:360,scale=360:640"), a)
-    assert check.same_picture(still("bars.png", "scale=360:-2,pad=360:640:0:(oh-ih)/2"), a)
-    assert not check.same_picture(still("other.png", src="mandelbrot=s=640x360"), a)
-    assert not check.same_picture(still("blue.png", src="color=c=blue:s=640x360"), a)
+    a = check.details(still("a.png"))
+    alike = lambda b: check.spots(check.details(b), a)[0]  # noqa: E731
+    assert alike(still("graded.png", "eq=brightness=0.08:contrast=1.1")) >= check.KNOWN
+    assert alike(still("caption.png", "drawbox=x=100:y=300:w=440:h=50:c=white:t=fill")) >= check.KNOWN
+    assert alike(still("tall.png", "crop=202:360,scale=360:640")) >= check.KNOWN
+    assert alike(still("bars.png", "scale=360:-2,pad=360:640:0:(oh-ih)/2")) >= check.KNOWN
+    assert alike(still("other.png", src="mandelbrot=s=640x360")) < check.SPOTS
+    assert alike(still("blue.png", src="color=c=blue:s=640x360")) < check.SPOTS
 
 
 def test_a_changed_card_makes_only_what_shows_it_again(built, capsys, started):  # noqa: F811
