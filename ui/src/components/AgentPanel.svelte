@@ -524,7 +524,7 @@
   .cand:last-child { padding-bottom: 0; }
   .cand img { grid-column: 1 / -1; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--r-sm); }
   .cand .what { display: grid; gap: var(--s-2); min-width: 0; }
-  .now { flex: none; display: flex; align-items: center; gap: var(--s-4); margin: 0 var(--s-5); padding: var(--s-3) 0 0; color: var(--c-muted); font-size: var(--fs-md); }
+  .now { flex: none; display: flex; align-items: center; gap: var(--s-4); padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-md); }
   .now p { min-height: calc(2 * var(--lh-md)); }
   .now span { display: block; color: var(--c-muted); }
   .now b { color: var(--c-text); font-weight: 500; }
@@ -533,6 +533,6 @@
   @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
   @media (pointer: coarse) { .dots { min-width: var(--h-touch); min-height: var(--h-touch); margin-block: calc((var(--lh-md) - var(--h-touch)) / 2); }
     /* 44 px to touch, without a gap in the sentence */
-    .time { position: relative; } .time::after { content: ''; position: absolute; inset: calc((1lh - var(--h-touch)) / 2) 50%; width: var(--h-touch); translate: -50% 0; }
+    .time { min-width: var(--h-touch); min-height: var(--h-touch); margin: calc((1lh - var(--h-touch)) / 2) -8px; }
     .foldline, .choices .btn, .controls .btn { min-height: var(--h-touch); } }
 </style>
