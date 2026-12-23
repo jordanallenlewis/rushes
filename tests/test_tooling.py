@@ -56,5 +56,6 @@ def test_pull_request_code_never_runs_on_our_own_machines():
             continue
         seen.append(f.name)
         for where in re.findall(r"^\s+runs-on:\s*(.+)$", text, re.M):
-            assert where.startswith(("ubuntu-", "${{ matrix.os }}")), f"{f.name}: runs-on {where}"
+            hosted = where == "windows-latest" or where.startswith(("ubuntu-", "${{ matrix.os }}"))
+            assert hosted, f"{f.name}: runs-on {where}"
     assert "ci.yml" in seen and "fresh-install.yml" in seen
