@@ -1,0 +1,1 @@
+Shared styles are checked more strictly: they cannot choose another program, open web pages, take the name of a built-in profile or hide text, and a `.rushes-profile.toml` file is held to the same rules when you use it without importing it. The lock no longer holds numbers of your own setup.

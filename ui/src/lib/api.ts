@@ -337,7 +337,7 @@ export class Client {
   releaseHardware(): Promise<{ released: string[]; kept: string[] }> {
     return this.post('api/hardware/release');
   }
-  setup(): Promise<{ done: boolean }> {
+  setup(): Promise<{ done: boolean; first?: boolean }> {
     return this.get('api/setup');
   }
   setupTools(): Promise<{ items: { id: string; name: string; size: string; licence: string }[]; guides: string[] }> {

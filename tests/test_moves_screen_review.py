@@ -20,8 +20,8 @@ pytestmark = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 
 @pytest.fixture
 def screen_take(tmp_path, monkeypatch):  # noqa: ANN201
-    """Five cuts of a lossless desktop recording: each screen piece holds one screen reframe."""
-    ctx = _run_folder(tmp_path, src=(1920, 1080))
+    """Five cuts of a lossless desktop recording: the profile asks for close-ups, so each screen piece holds one."""
+    ctx = _run_folder(tmp_path, ["screen.reframe=follow"], src=(1920, 1080))
     analysis = read_artifact(ctx.w("analysis.json"), "analysis")
     for sample in analysis["rushes"]["main"]["faces"]:
         sample["box"] = None

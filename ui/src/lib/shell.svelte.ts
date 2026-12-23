@@ -5,6 +5,7 @@ import { app, type View } from './app.svelte';
 import { readJsonPref, writeJsonPref } from './prefs';
 import { scale } from './tokens';
 import type { Run, Take } from './types';
+import { whileVisible } from './whileVisible';
 
 export const INSPECTOR = { min: 280, max: 420, base: scale.layout.inspector };
 /**
@@ -63,7 +64,7 @@ class Shell {
   talkAsk = $state(0);
   talk(): void { this.talkAsk++; }
   private users = 0;
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private stop: (() => void) | null = null;
 
   /** Watch the window's width (the rail under 1100 px, the phone layout under 600). */
   init(): () => void {
@@ -127,12 +128,12 @@ class Shell {
   watch(every = 5000): () => void {
     if (!this.users++) {
       void this.refresh();
-      this.timer = setInterval(() => void this.refresh(), every);
+      this.stop = whileVisible(() => void this.refresh(), every);
     }
     return () => {
-      if (--this.users || !this.timer) return;
-      clearInterval(this.timer);
-      this.timer = null;
+      if (--this.users || !this.stop) return;
+      this.stop();
+      this.stop = null;
     };
   }
 }

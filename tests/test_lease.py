@@ -23,10 +23,10 @@ from rushes.engines.ports import EngineError
 
 REAL_GPU_PROGRAMS = hardware.gpu_programs
 HOLD = """
-import sys, time
+import os, sys, time
 from rushes import lease
 lease.acquire(sys.argv[1], "test holder", wait_s=float(sys.argv[2]))
-print("held", flush=True)
+print("held", os.getpid(), flush=True)
 time.sleep(600)
 """
 
@@ -41,8 +41,20 @@ def holder_process(device: str, wait_s: float = 0.0) -> subprocess.Popen:
     )
 
 
-def wait_held(p: subprocess.Popen) -> None:
-    assert p.stdout is not None and p.stdout.readline().strip() == "held"
+def wait_held(p: subprocess.Popen) -> int:
+    """The id of the process that holds it: not ``p.pid`` on Windows, where a virtual environment's Python is a launcher."""
+    assert p.stdout is not None
+    said, _, pid = p.stdout.readline().strip().partition(" ")
+    assert said == "held"
+    return int(pid)
+
+
+def end(p: subprocess.Popen) -> None:
+    """Kill it as a crash does. On Windows ``p`` can be a launcher; the pipe ends when the Python behind it is gone too."""
+    p.kill()
+    p.communicate()
+    if os.name == "nt":
+        time.sleep(0.2)  # the system lets go of a dead process's locks a moment later
 
 
 @pytest.fixture(autouse=True)
@@ -88,20 +100,18 @@ def test_a_second_process_waits_and_a_killed_holder_frees_the_device():
     first = holder_process("fake-0")
     second = None
     try:
-        wait_held(first)
+        first_pid = wait_held(first)
         assert not lease.try_acquire("fake-0", "me")
         with pytest.raises(lease.DeviceBusy) as e:
             lease.acquire("fake-0", "me")
-        assert f"pid {first.pid}: test holder" in e.value.holder and "reserved by another Rushes process" in str(e.value)
+        assert f"pid {first_pid}: test holder" in e.value.holder and "reserved by another Rushes process" in str(e.value)
         second = holder_process("fake-0", wait_s=60)
         time.sleep(1.5)
         assert second.poll() is None  # still waiting
-        first.kill()  # a crash: no clean-up runs, the OS drops the lock
-        first.wait()
-        wait_held(second)
-        assert lease.holder("fake-0") == f"pid {second.pid}: test holder"
-        second.kill()
-        second.wait()
+        end(first)  # a crash: no clean-up runs, the OS drops the lock
+        second_pid = wait_held(second)
+        assert lease.holder("fake-0") == f"pid {second_pid}: test holder"
+        end(second)
         assert lease.try_acquire("fake-0", "me")
     finally:
         for p in (first, second):

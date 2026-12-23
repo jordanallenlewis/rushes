@@ -17,6 +17,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `changelog` | array | One line per edit, newest last, so the format's evolution stays readable. |
 | `locks` | array | Keys the creator settled for every video (an "always" note writes one); profile explain marks them [locked]. |
 | `provenance` | object | Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it). |
+| `share` | object | Written by rushes profile export: what a shared style is and where it came from (docs/reference/shared-styles.md). No stage reads it. |
 
 ## [stages]
 
@@ -287,8 +288,8 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `ambience` | string | `auto`, `roomtone`, `pack`, `none` | A continuous room bed in gaps, ducked another 24 dB under actual speech, so no cut drops to digital silence: auto = the take's own room tone when it is within 12 dB of the level, else the pack's room air; roomtone; pack; none. |
 | `ambience_db` | number | -60..-40 | Level of the ambience bed in gaps (dBFS RMS per channel; base defaults to -58, just below the -55 pause-floor ceiling). |
 | `peak_dip_db` | number |  | Dip the music bed (audio.music or the soundscape's) this many dB over the 1.5 s before the top-salience moment (the kept sentence with the highest work/salience.json score, at least 0.5), back over 0.5 s once it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music profiles use 8). |
-| `sfx` | string | `subtle`, `energetic`, `off` | Sound design on the event groups allowed by sfx_on. Taste rule: sound supports, never distracts. subtle uses soft whooshes and clicks; energetic also supports push-ins and Ken Burns moves; off. |
-| `sfx_on` | array |  | Event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), moves (punch-ins, push-ins and Ken Burns), moments (hits, fails, wins, reveals and scene changes in work/moments.json), or jokes (punchlines from work/salience.json and laughter from work/moments.json). The default is graphics only; camera moves stay silent. |
+| `sfx` | string | `subtle`, `energetic`, `off` | Sound design on the event groups allowed by sfx_on. Taste rule: sound supports, never distracts. subtle uses soft whooshes and clicks; energetic also supports push-ins; off. |
+| `sfx_on` | array |  | Event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), moves (punch-ins and push-ins), moments (hits, fails, wins, reveals and scene changes in work/moments.json), or jokes (punchlines from work/salience.json and laughter from work/moments.json). The default is graphics only; camera moves stay silent. |
 | `sfx_density` | string | `sparse`, `lively`, `energetic` | How many SFX and how close: sparse = sfx_max_per_min per 60 s and 1.5 s apart (the limits before the presets); lively = 6 per 60 s, 1 s apart; energetic = 12 per 60 s, 0.6 s apart (gameplay, comedy, reactions). Sounds stay off the words at every density. |
 | `sfx_max_per_min` | integer | 0..30 | At most this many SFX in any 60 s at sfx_density = sparse (base defaults to 1; 0 = the style's: subtle 4, energetic 8). |
 | `sfx_mute` | array |  | SFX decision ids to leave out (from the review pack, e.g. "sfx:0123456789"). |
@@ -431,21 +432,21 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `source` | string | `auto`, `screen`, `camera` | Main picture type. Auto checks each piece for stable, sharp UI detail and leaves uncertain footage as camera. Choose screen or camera to override detection. A separate camera file or picture.layout set to pip always makes the main recording a screen. |
-| `reframe` | string | `auto`, `off` | Screen layouts: auto removes stable browser/OS chrome and follows readable cursor, changed-region, OCR and transcript salience with held framings and eased pans; off leaves screen framing unchanged. |
-| `max_zoom` | number | 1..4 | Largest absolute screen zoom. Auto also clamps this for source resolution; 2.5 is intended for 4K screen captures, which tolerate more upscale than camera footage. |
+| `reframe` | string | `auto`, `follow`, `off` | Screen recordings: auto shows the whole screen, still, and goes closer only while the text being worked on is too small to read. follow asks for close-ups: it goes closer to where the work is, holds each view and eases between them. off leaves the recording as it is. |
+| `max_zoom` | number | 1..4 | Largest absolute screen zoom for a close-up. Auto also clamps this for source resolution; 2.5 is intended for 4K screen captures, which tolerate more upscale than camera footage. |
 | `max_upscale` | number | 1..2 | High-DPI screen sources only (at least 3840x2160): the zoom may go past max_zoom's cap up to this upscale past the source resolution (zoom / headroom), so a small panel fills more of the frame instead of a sparse view. 1.0 = never past max_zoom's cap. Lower sources keep the resolution clamp alone. |
-| `crop_chrome` | boolean |  | Crop stable browser tab/address/bookmark bars, window title bars and OS taskbars before choosing the salient screen region. The crop keeps the source/output aspect inside the detected content rectangle. |
+| `crop_chrome` | boolean or string | `auto`, `true`, `false` | Leave out browser tabs, address bars and system taskbars, decided once for the whole recording. auto does so only when the bars are clearly a browser's or the system's and nothing else is cut off with them; true always leaves out the bars it finds; false keeps them. A program's own menu and toolbars always stay. |
 
 ## [moves]
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `style` | string | `subtle`, `energetic`, `off` | moves: camera moves on the base picture (never on overlays or captions), placed only on what the speaker stresses (key points, numbers, turns, punchlines), plus the flow (moves.flow): subtle (slow push-ins, punch-ins of at most 1.06x softened by a short dissolve), energetic (bigger pushes, more often, and on a picture with no face and no screen a quick region punch-in of up to 1.5x onto where something happens) or off. Each style is a preset of scale ranges, durations, max_per_min, min_gap_s, min_salience, idle_s and max_upscale. |
-| `cover_screen_cuts` | boolean |  | moves: cover every edit cut between screen shots, outside max_per_min and min_gap_s: alternate a small screen reframe (plus a camera-card pop when the card is present), or crossfade when no safe reframe fits. |
+| `cover_screen_cuts` | boolean |  | moves: a cut between two moments of a screen gets a short crossfade when a small part of the screen changes there; the picture itself never moves to hide a cut. false = plain cuts only. |
 | `flow` | boolean |  | moves: keep the camera alive on face pieces: slow continuous push-ins (1.00 -> 1.06-1.10x over a sentence or two, eased), occasional slow pull-outs and gentle sideways drifts, so the frame is never still for longer than idle_s. Counted in max_per_min and min_gap_s; never carries an SFX. |
 | `min_cut_step` | number | 0..0.5 | moves: the smallest instant scale change at a face cut that reads as a deliberate new framing. A smaller one (a 4-6% hard punch, a push-in's reset to wide) reads as an accident and becomes none: a held punch-in or cut cover is left out, a move starts from the framing before the cut and eases on; a visible jump cut nothing else covers then gets a morph cut (an 8-frame blend across the join, audio untouched). 0 = keep the small hard punches. |
 | `idle_s` | number | 0..60 | moves: with flow, the longest a face piece stays still, and the planned length of one flow move. 0 = the style's preset (subtle 8, energetic 6). |
-| `max_per_min` | number | 0..30 | moves: at most this many moves (punch-ins, push-ins, Ken Burns, flow moves) in any 60 s. 0 = the style's preset (subtle 8, energetic 10). |
+| `max_per_min` | number | 0..30 | moves: at most this many moves (punch-ins, push-ins, flow moves) in any 60 s. 0 = the style's preset (subtle 8, energetic 10). |
 | `min_gap_s` | number | 0..120 | moves: least seconds between the starts of two moves. 0 = the style's preset (subtle 6, energetic 4). |
 | `min_salience` | number | 0..1 | moves: the least salience (work/salience.json score, plus up to 0.15 for a pause, loudness or pitch peak) a sentence needs to get a move. Higher = fewer, stronger moments. 0 = the style's preset (subtle 0.5, energetic 0.4). |
 | `max_upscale` | number | 0..2 | moves: the largest effective upscale (scale / source pixels per output pixel) a move may add past the source resolution; qa fails above it. 0 = the style's preset (subtle 1.10, energetic 1.15). A 4K source on a 1080p master has 2x headroom, so its moves stay lossless. |

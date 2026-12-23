@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from .. import privacy
+from ..artifacts import read_artifact
+from ..contract import RushesError
 from ..decision_id import decision_key
 from ..redact import to_output_windows
 from ..timeline import from_dicts
@@ -34,6 +36,19 @@ ROOMTONE_RECORD = {
     "title": "Room tone",
     "licensed": True,
 }
+
+
+def transcript(path: Path) -> list[dict] | None:
+    """Keep unknown timing distinct from a confirmed empty transcript."""
+    try:
+        words = read_artifact(path, "words")
+    except (OSError, RushesError, UnicodeError):
+        return None
+    return words if isinstance(words, list) else None
+
+
+def no_speech(source: list[dict] | None, edited: list) -> bool:
+    return source == [] and not edited
 
 
 def section(ctx: Ctx) -> dict:
@@ -151,7 +166,7 @@ def plan_beds(ctx: Ctx, A: dict, words: list[tuple[float, float]], edl: dict) ->
     pack_amb = next((a for a in cat if a.kind == "ambience" and a.licensed), None)
     level = float(S.get("ambience_db", -58.0))
 
-    def beds_fn(vbus: np.ndarray, sr: int, w: list[tuple[float, float]]) -> tuple[list[np.ndarray], dict]:
+    def beds_fn(vbus: np.ndarray, sr: int, w: list[tuple[float, float]] | None) -> tuple[list[np.ndarray], dict]:
         out: list[np.ndarray] = []
         info: dict = {}
         if any(p["chosen"] for p in picks):
@@ -164,7 +179,7 @@ def plan_beds(ctx: Ctx, A: dict, words: list[tuple[float, float]], edl: dict) ->
                 vbus,
                 sr,
                 act,
-                w,
+                w or [],
                 under_db=under_db,
                 gap_db=gap_db,
                 attack=float(A.get("duck_attack", 0.05)),

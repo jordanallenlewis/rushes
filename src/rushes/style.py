@@ -18,6 +18,7 @@ from collections import Counter
 from pathlib import Path
 
 from .contract import RushesError
+from .profile_history import snapshot
 
 FONT_EXT = {".ttf", ".otf"}
 IMAGE_EXT = {".png", ".svg", ".jpg", ".jpeg", ".webp"}
@@ -207,6 +208,7 @@ def import_kit(folder: Path, out: Path, *, name: str, extends: str, force: bool 
         bak = t.with_name(f"{t.name}.bak-{stamp}")
         shutil.copy2(t, bak)
         backups.append(str(bak))
+    snapshot(out / f"{name}.toml", "before rushes style import --force")  # nothing to keep when the profile is new
     lines = [f"# written by rushes style import from {folder}", "[brand]"]
     lines += [f"{k} = {_toml(v)}" for k, v in brand.items()]
     lines += ["", "[provenance]"] + [f"{k} = {_toml(v)}" for k, v in prov.items()]

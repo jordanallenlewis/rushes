@@ -30,7 +30,7 @@ JSON envelope, unless the privacy check below withholds it. There is no tool log
 | `rushes_run` | `rushes run <take> [--from S] [--to S] [--only S ...] [--force] [--profile/--hardware/--set/--out] --json` |
 | `rushes_run_stage` | `rushes run <take> --only <stage> ... --json` |
 | `rushes_status` | `rushes status <take> ... --json` |
-| `rushes_profile_show` | `rushes profile show <name> ... --json` |
+| `rushes_profile_show` | `rushes profile show <name> ... --json` (without the `description` of a profile that is not built in: it is free text, possibly a stranger's) |
 | `rushes_profile_validate` | `rushes profile validate <name> ... --json` |
 | `rushes_qa_result` | `rushes qa <take> ... --json` (reads `out/qa.json`; `current` is false when qa did not run after the latest render) |
 | `rushes_review` | `rushes review <take> [--frames N] ... --json` |

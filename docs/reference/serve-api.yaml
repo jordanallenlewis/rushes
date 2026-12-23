@@ -272,6 +272,26 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/studio/shown:
+    get:
+      tags: [serve]
+      summary: "Whether the studio's page has drawn itself since this server started: {shown}. The desktop app asks, because a page can finish loading and stay empty"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [serve]
+      summary: "The studio's page says that it is on screen: {shown: true}"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "415": {$ref: "#/components/responses/Error"}
   /api/studio/choices:
     post:
       tags: [serve]
@@ -296,7 +316,7 @@ paths:
   /api/setup:
     get:
       tags: [serve]
-      summary: "Whether the first run was finished or skipped on this computer (settings.toml exists): {done}"
+      summary: "Whether the first run was finished or skipped on this computer (settings.toml exists): {done, first}. first: it was not, and there is no project yet, so the studio opens the setup by itself"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -507,13 +527,13 @@ paths:
   /api/sharing:
     get:
       tags: [serve]
-      summary: "Share this computer: {on, address, code, code_s, about, error, pairs: [{id, name, added, used}], paired}. code is the pairing code to read out while one is open; pairs the computers paired with this one; paired the last new pair, announced"
+      summary: "Share this computer: {on, address, code, code_s, about, jobs, error, restored, waiting, pairs: [{id, name, added, used}], paired}. restored: it was on when Rushes closed and was switched on again at this start; waiting: the same, but the address, port or network is missing (error says which) and it is tried again; jobs is how many jobs of paired computers run here now; code is the pairing code to read out while one is open; pairs the computers paired with this one; paired the last new pair, announced"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
     post:
       tags: [serve]
-      summary: "Switch sharing on (a TLS worker on this computer's LAN address that takes pairs) or off (the listener closes): the new state"
+      summary: "Switch sharing on (a TLS worker on this computer's LAN address that takes pairs) or off (the listener closes): the new state. The choice is kept for the next start (rushes serve and the desktop app)"
       requestBody:
         required: true
         content:
@@ -1656,6 +1676,7 @@ components:
         exit_code: {type: [integer, "null"]}
         events_run: {type: [string, "null"], description: "the `run` id of its rushes.event/1 events"}
         last_event: {type: [object, "null"]}
+        left_s: {type: [number, "null"], description: "seconds until it ends, from its events and the stage times of the run before; null while unknown or not running"}
         envelope: {oneOf: [{type: "null"}, {$ref: "#/components/schemas/Envelope"}]}
         stderr_tail: {type: string, description: last lines of its log}
     Feedback:
