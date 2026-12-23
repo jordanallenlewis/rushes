@@ -78,12 +78,13 @@ def test_a_speaker_band_is_calm_and_legible():
 
 
 def test_scrim_modes():
-    assert cs.scrim_for(0.3, {}) == cs.SCRIM_OPACITY  # auto (default): busy
+    assert cs.scrim_for(0.3, {}) == 0.0
+    assert cs.scrim_for(0.3, {"scrim": "auto"}) == cs.SCRIM_OPACITY
     assert cs.scrim_for(0.05, {}) == 0.0
     assert cs.scrim_for(None, {}) == 0.0  # not measured: nothing to react to
     assert cs.scrim_for(0.0, {"scrim": "always", "scrim_opacity": 0.4}) == 0.4
     assert cs.scrim_for(0.9, {"scrim": "off"}) == 0.0
-    assert cs.scrim_for(0.1, {"scrim_busy": 0.08}) == cs.SCRIM_OPACITY
+    assert cs.scrim_for(0.1, {"scrim": "auto", "scrim_busy": 0.08}) == cs.SCRIM_OPACITY
 
 
 def test_a_cue_over_broll_is_sampled_at_its_start_middle_and_end():
@@ -105,7 +106,7 @@ def test_band_placement_records_busy_and_the_scrim_follows_it():
     act = cs.composite_activity(lambda t: chart_frame() if t >= 5.0 else speaker_frame(), [(5.0, 9.0)])
     placed = place_cues(cues, None, [], act, BASE, W, H)
     assert {p["baseline"] for p in placed} == {0.915}  # the baseline never moves
-    assert [cs.scrim_for(p["busy"], BASE) > 0 for p in placed] == [False, True]
+    assert [cs.scrim_for(p["busy"], BASE | {"scrim": "auto"}) > 0 for p in placed] == [False, True]
 
 
 def _words(text, start=0.0, step=0.3):

@@ -256,18 +256,22 @@ def test_no_line_longer_than_max_chars(ws, shape):
     for c in chunk_words(ws, max_chars, lines):
         rows = split_lines(c, max_chars, lines)
         for row in rows:
-            assert len(text(row)) <= max_chars or len(row) == 1, (text(row), max_chars)
+            assert (
+                len(text(row)) <= max_chars
+                or len(row) == 1
+                or (lines == 1 and any(0 < w[0] - c[0][0] < (g + fl + 1) / R.fps for w in c[1:]))
+            ), (text(row), max_chars)
         if len(rows) > lines:
             assert not fits(c, max_chars, lines)
             assert any(0 < w[0] - c[0][0] < (g + fl + 1) / R.fps for w in c[1:]), text(c)  # a forced merge
 
 
-def test_a_forced_merge_wraps_onto_an_extra_row():
+def test_a_forced_merge_keeps_one_line():
     from rushes.stages.captions import split_lines
 
     ws = [[0.0, 0.12, "a."], [0.13, 0.6, "aaaaaaaaa."]]  # the second phrase starts 4 frames after the first
-    (c,) = chunk_words(ws, 12, 1)
-    assert [text(r) for r in split_lines(c, 12, 1)] == ["a.", "aaaaaaaaa."]
+    (c,) = chunk_words(ws, 12, 1, Reading(max_late_s=0))
+    assert [text(r) for r in split_lines(c, 12, 1)] == ["a. aaaaaaaaa."]
 
 
 def test_jump_cut_run_of_single_words_never_drifts_late():

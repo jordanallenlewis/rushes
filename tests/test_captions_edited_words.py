@@ -2,6 +2,7 @@
 raw transcript. Property: for random takes, EDLs and trims, every caption word is a kept word, in take order, each
 kept word is shown once, and every cue's source range (w0..w1) holds exactly its words and no removed word."""
 
+import pysubs2
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -268,7 +269,7 @@ def test_caption_stage_uses_clean_text_for_ass_srt_vtt_and_shared_transcript(cap
     ctx = caption_take
     captions(ctx)
     expected = "And then look."
-    assert expected in ctx.w("captions.ass").read_text()
+    assert {e.plaintext for e in pysubs2.load(str(ctx.w("captions.ass"))) if e.layer == 1} == {expected}
     assert expected in ctx.o("captions.srt").read_text() and expected in ctx.o("captions.vtt").read_text()
     assert [w[2] for w in read_artifact(ctx.w("words_out.json"), "words_out")] == ["And", "then", "look."]
     [cue] = json.loads(ctx.w("captions.json").read_text())["cues"]
@@ -483,7 +484,7 @@ def test_filler_trim_in_caption_tracks_and_shorts(caption_take, language, reason
     trims["items"][0].update(reason=reason, w0=1, w1=2, words=["you", "know,"], action="cut" if skip else "keep")
     write_artifact(ctx.w("trims.json"), "trims", trims)
     captions(ctx)
-    assert expected in ctx.w("captions.ass").read_text()
+    assert {e.plaintext for e in pysubs2.load(str(ctx.w("captions.ass"))) if e.layer == 1} == {expected}
     assert expected in ctx.o("captions.srt").read_text()
     assert expected in ctx.o("captions.vtt").read_text()
     assert " ".join(w[2] for w in _caption_words(ctx, 0, 2)) == expected
@@ -562,9 +563,9 @@ def test_sidecar_joins_reach_all_caption_tracks_and_description(caption_take):
     transcribe(ctx)
     captions(ctx)
     package(ctx)
+    assert {e.plaintext for e in pysubs2.load(str(ctx.w("captions.ass"))) if e.layer == 1} == {"L’été dure 2,000 jours."}
     for path in [
         ctx.w("transcript.txt"),
-        ctx.w("captions.ass"),
         ctx.o("captions.srt"),
         ctx.o("captions.vtt"),
         ctx.o("description.txt"),
@@ -588,7 +589,8 @@ def test_names_capitals_and_pauses_are_settled_in_every_caption_track(caption_ta
     write_artifact(ctx.w("sentences.json"), "sentences", [{"id": 0, "w0": 0, "w1": 9, "t0": 0.0, "t1": 1.95, "text": said}])
     captions(ctx)
     expected = "We use the ICESat data on all the ice."
-    assert expected in ctx.o("captions.srt").read_text().replace("\n", " ")
+
+    assert " ".join(e.plaintext for e in pysubs2.load(str(ctx.o("captions.srt")))) == expected
     ow = read_artifact(ctx.w("words_out.json"), "words_out")
     assert " ".join(w[2] for w in ow) == expected
     cues = read_artifact(ctx.w("captions.json"), "captions")["cues"]

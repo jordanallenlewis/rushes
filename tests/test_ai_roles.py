@@ -79,18 +79,26 @@ def test_fallback_audit(tmp_path, monkeypatch):
     ]
 
 
-def test_plan_ideas(tmp_path, monkeypatch):
+@pytest.mark.parametrize("cards", [False, True])
+def test_plan_ideas(tmp_path, monkeypatch, cards):
     from rushes.stages.plan import plan
 
-    ctx = _ctx(tmp_path, **{"llm.routing": "local", "llm.pins": ["plan=off"]})
+    ctx = _ctx(tmp_path, **{"llm.routing": "local", "llm.pins": ["plan=off"], "cards.enabled": cards})
     _sentences(ctx)
     monkeypatch.setattr(llm, "detect_local", lambda cfg: ("http://127.0.0.1/v1", "demo", "up"))
     monkeypatch.setattr(llm, "probe", lambda *a, **kw: (True, "demo"))
     ideas = [{"id": 0, "kind": "card", "idea": "A map"}]
-    monkeypatch.setattr(llm.Provider, "complete", lambda *a: json.dumps({"ideas": ideas}))
+
+    def complete(self, system, user, schema):
+        assert ('"card"' in system) == cards
+        kinds = schema["properties"]["ideas"]["items"]["properties"]["kind"]["enum"]
+        assert ("card" in kinds) == cards
+        return json.dumps({"ideas": ideas})
+
+    monkeypatch.setattr(llm.Provider, "complete", complete)
     with disclosure.bound(ctx):
         plan(ctx)
-    assert json.loads(ctx.w("plan.json").read_text())["ideas"] == ideas
+    assert json.loads(ctx.w("plan.json").read_text())["ideas"] == (ideas if cards else [])
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")

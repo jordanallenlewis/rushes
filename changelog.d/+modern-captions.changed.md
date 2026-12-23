@@ -1,0 +1,1 @@
+All built-in profiles now burn one line of bold captions with a crisp outline. Colour follows each spoken word and clears during pauses. Cards, chapter labels, lower thirds and caption backdrops are opt-in. QA checks line count, word timing and unrequested graphics.

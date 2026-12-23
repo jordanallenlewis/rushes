@@ -4,6 +4,22 @@
 
 ## What it does
 
+Every built-in profile burns one line of bold text. Each word lights up from its aligned start until the next word.
+In a pause longer than 0.35 s the light goes out with the word; the line never moves. A crisp dark edge separates both colours from the picture.
+Rushes uses the brand accent when it is bright on the outline (4.5:1) and plainly another colour than the text, otherwise it
+adjusts lightness. It never darkens a yellow to raise its contrast with white text: that turns it into mustard.
+At 1920×1080 the line centres near 84% of frame height, with a 4.2 px stroke. At 1080×1920 the centre is near 68%,
+with a 5.4 px stroke. The portrait profile uses 18 characters, size 0.056, position 0.708 and outline 0.05.
+The renderer measures the whole line once and fits wide text within 68% of landscape width or 80% of portrait width.
+The same scale applies to every colour change. Set `captions.lines = 2` for balanced rows.
+When a cut leaves several zero-duration tokens at one instant, they share one highlighted frame.
+
+The stroke widths were measured with bold Inter rendered over white, dark grey and diagonal stripes,
+then downsampled to a 390 px wide phone view. For near-white glyph edges, the darkest neighbour
+within two pixels had to reach 3:1 contrast for at least 95% of samples. At 0.1 px increments the
+first passing strokes were 2.6 px landscape and 1.9 px portrait. The defaults are wider, because on real sky those were
+still faint. These are source pixels.
+
 Maps the transcript words onto output time, groups them into readable caption chunks, and writes three things: a styled ASS file that `render` burns in, and SRT and VTT tracks for platforms that take separate captions. It also runs a lint pass (line length, lines per cue, reading speed) and reports the results for `qa`.
 
 `captions.mode` selects `running` (that full-caption path, unchanged), `emphasis` (sparse spoken-word cards), or `off`.
@@ -53,14 +69,14 @@ earlier mode, so publishing cannot mistake an empty caption track for an upload.
 Every cue sits on `captions.position` (clamped above a vertical platform's bottom UI), centred, whatever is behind it,
 so captions never jump when a lower third or a camera card appears. The band is the box the widest possible cue can
 draw there: `captions.lines` rows of `captions.max_chars` characters at `captions.size`, plus the largest outline,
-shadow, halo or box padding. With the shipped keys that is about 0.79-0.94 of the frame height (16 %), inside
+shadow, halo or box padding. With the shipped keys that is about 0.80-0.90 of the frame height, inside
 title-safe; in emphasis mode it is the emphasis card's box at `captions.emphasis_position`. The band is reserved:
 no other element may enter it. Lower thirds, link, chapter and end cards, stat callouts (graphics), the chapter
 strip, the camera card and source cards move instead: beside the band if they fit there, else lifted to sit just
 above it, else (source cards) shrunk into the room above it, else left out with the reason. Each move is a `decided`
 event of the stage that made it. In emphasis mode the band only has to be clear while a card shows: with
 `captions.emphasis_overlays = false` the cards are timed around graphics and source cards, so those keep their own
-anchors and only the chapter strip and the camera card keep out of the band. Only the style still follows the picture (the halo below). A cue that an overlay
+anchors and only the chapter strip and the camera card keep out of the band. The optional halo follows picture brightness. A cue that an overlay
 enters anyway (one forced by an edit) keeps its place with a warning, and qa gate `caption_band` fails the run:
 every cue's baseline must be the band's within 2 px at 1080p (scaled with the height) and no overlay box may enter
 the band while a caption shows. `work/captions.json` records the band (`placement.band`: `x`, `y`, `w`, `h`,
@@ -73,13 +89,13 @@ the band while a caption shows. `work/captions.json` records the band (`placemen
 
 Over a B-roll span (`work/broll.json`) the B-roll is the content, so a cue that touches a span keeps the default baseline and never moves up over the picture, busy or not. If an overlay (the speaker's card) blocks the centred cue, the cue steps sideways clear of it, inside a 5% side margin. If no step clears it, it rewraps narrower onto one more row and steps again. If nothing clears it, it stays centred at the bottom with a warning. `placement.cues` marks such cues `over_broll`, with `cx` (the centre, share of the width) and `wrap` (the narrower line length) when they moved.
 
-If no candidate is clear, the least-overlapping one is used and a warning is written to `work/captions.json` (`placement.warnings`) and shown by `qa`. When the mean luma behind the chosen box is above `captions.halo_above`, the cue gets the halo style: a wide, soft, dark glow instead of the plain outline (never a box). Captions stay the last burned layer. The default style (v0.3) is bold white text with a soft dark outline and a soft drop shadow, so it reads over bright windows without a box; `captions.box` adds a translucent box for busier footage. `captions.place = "off"` keeps every cue at `captions.position`.
+If no candidate is clear, the least-overlapping one is used and a warning is written to `work/captions.json` (`placement.warnings`) and shown by `qa`. When the mean luma behind the chosen box is above `captions.halo_above`, the cue gets the halo style: a wide, soft, dark glow instead of the plain outline (never a box). Captions stay the last burned layer. The default halo threshold of 255 disables the effect. `captions.box` adds a translucent box for busier footage. `captions.place = "off"` keeps every cue at `captions.position`.
 
 The picture probe samples the picture under the captions at 320 px wide: the main rush (2 frames a second, at each cue's middle) and, while a B-roll span shows, its rendered clip (`work/broll/span-*.mkv`, near the cue's start, middle and end, since a clip's graphics change while the cue shows). Without any picture it is skipped (faces and overlays still apply).
 
 **Clear of text inside the B-roll.** A B-roll clip often carries its own text where the captions sit: an animated map's year counter and timeline, a chart's axis values, a legend. Covering it hides what the viewer needs to read the picture. When an OCR engine is installed (the `ocr` extra: tesseract), the captions stage reads the lower part of each B-roll clip (up to 6 frames, about one a second) and, for a span whose text meets the captions' columns, raises every cue over that span to one baseline just clear of the text (by at most 20% of the frame height and never into an overlay; otherwise the cue stays and carries a placement warning). A lift that lands on more of the clip's text above (a chart's legend or data labels over its axis) rises again until none meets it (#694). Tokens are kept only when they read as type: at least 50% OCR confidence, a type-sized height, and either a neighbour on the same row or 75% confidence, so map and cloud textures do not count. `placement.text_probe` says how the clips were read (`"none"` without OCR: nothing moves), `placement.text_lifted` counts the raised cues, and each cue over B-roll records `text_overlap` (the share of its box over the clip's text). qa gate `caption_broll_text` checks it. Code: `rushes.broll_text`.
 
-**Scrim over busy detail (`captions.scrim`).** A B-roll clip can carry its own graphics in the caption band (a year counter, a timeline axis, a chart's labels); the caption's glyphs would sit on them. With `captions.scrim = "auto"` (the default) a cue whose box holds detail (strong-edge share above `captions.scrim_busy`, 0.12; a speaker's band measures about 0.05) gets a scrim: a soft, rounded, dark box (`captions.scrim_opacity`, 0.55, in `brand.outline_color`) drawn behind the text on its own layer. Back-to-back cues with a scrim share one, so it never blinks between them. The baseline never moves. `"always"` puts it behind every cue, `"off"` never. `placement.cues` records each cue's measured `busy` and its `scrim` opacity, `placement.scrim` the count. Code: `rushes.caption_scrim`.
+**Scrim over busy detail (`captions.scrim`).** A B-roll clip can carry its own graphics in the caption band (a year counter, a timeline axis, a chart's labels); the caption's glyphs would sit on them. With the optional `captions.scrim = "auto"` a cue whose box holds detail (strong-edge share above `captions.scrim_busy`, 0.12; a speaker's band measures about 0.05) gets a scrim: a soft, rounded, dark box (`captions.scrim_opacity`, 0.55, in `brand.outline_color`) drawn behind the text on its own layer. Back-to-back cues with a scrim share one, so it never blinks between them. The baseline never moves. `"always"` puts it behind every cue, `"off"` never. `placement.cues` records each cue's measured `busy` and its `scrim` opacity, `placement.scrim` the count. Code: `rushes.caption_scrim`.
 
 **The text follows the sentence, not the recogniser's guesses.** Before the words become cues:
 
@@ -129,24 +145,24 @@ The picture probe samples the picture under the captions at 320 px wide: the mai
     not end a sentence, flagged `short` or not;
   - a cue holds for a beat after its last word and never overlaps the next cue.
 - Then the reading rules (Netflix / BBC subtitle practice) time every cue:
-  - a cue lasts at least `captions.min_duration` (0.83 s) and at most `captions.max_duration` (7 s); a longer chunk is
+  - a cue lasts at least `captions.min_duration` (0.5 s) and at most `captions.max_duration` (7 s); a longer chunk is
     split after punctuation or at its widest pause;
-  - consecutive cues are at least `captions.min_gap_frames` (2) output frames apart; a gap under 0.5 s closes to exactly
+  - consecutive cues are at least `captions.min_gap_frames` (0) output frames apart; a gap under 0.5 s closes to exactly
     that (chained cues). Cue times snap to the output frame grid, and the ASS event edges are written frame-exactly
     (a whole centisecond 2-12 ms before the frame time), so libass shows exactly the planned blank frames at any rate
     up to 60 fps (tested by rendering at 24, 29.97 and 60 fps). The gap is for cue files and bare text: where two
     chained cues both sit on a scrim, the burned-in words stay until the next ones, so the plate is never empty;
-  - reading speed is at most `captions.max_cps` (17 characters per second, spaces counted). A cue extends into the gap
+  - reading speed is at most `captions.max_cps` (28 characters per second, spaces counted). A cue extends into the gap
     after it to meet its minimum and its reading speed; when the gap is too short it merges with the neighbour across
     the smaller pause, if the merged text still fits the line limit, the pause is under 1.2 s, the two are not two
     sentences (the cue reads slightly fast instead) and no cut lies between
     them (a join between pieces is a hard edge, and a cue whose words straddle a cut never asks for a merge, so
     trimming a cut regroups only the cues at that cut; output word times are kept to the microsecond so a piece shifted
     by a frame decides every threshold the same way);
-  - a cue never starts more than `captions.max_late` (0.25 s) after its first word. When a cue's minimum would push
+  - a cue never starts more than `captions.max_late` (0 s) after its first word. When a cue's minimum would push
     the next one later than that, it gives way instead: it ends early and is flagged `short` if that takes it under
     the minimum. So lateness never builds up over a run of short phrases or jump cuts;
-  - a cue never shows a sliver over the picture before or after its own: a B-roll span's start or end (at the middle
+  - with a positive lateness allowance, a cue avoids showing a sliver over the picture before or after its own: a B-roll span's start or end (at the middle
     of its crossfade) up to 0.35 s after a cue starts delays the cue to the change (within `max_late` of its first
     word), and one up to 0.35 s before a cue ends ends it there. A cue that spans a change with more on both sides
     stays (one phrase over both pictures). qa fails a remaining flash over the wrong picture (`caption_picture`);
@@ -158,16 +174,11 @@ The picture probe samples the picture under the captions at 320 px wide: the mai
   - no cue is ever shown for less than 0.25 s, even one flagged `short` (only an edit shorter than that shows its cue
     for the whole edit). A phrase that starts too soon after the previous one to be shown on its own (within
     `min_gap_frames` + 0.25 s inside a piece; across a cut or at the end, only when it would otherwise flash or push
-    the next cue too late) joins it, when the joined cue fits `lines` + 1 rows. Otherwise the two stay separate cues
-    (the later one up to `captions.max_late` late), or the boundary between them moves to another word; a cue that
-    then cannot hold its text at `max_cps` is flagged `fast`. The lateness cap is never broken;
-  - no row is longer than `max_chars` unless it is a single word. A forced merge may wrap onto one more row than
-    `lines` for that cue only; more rows only when no split can be shown at all (words a frame or two apart, too long
-    to share a row).
-- The `clean` style fades a cue in only at the start of a block of chained cues and out only at its end, so
-  back-to-back cues cut cleanly instead of dipping.
+    the next cue too late) joins its neighbour. A single-line cue scales to fit even when a long word or
+    a forced merge exceeds the character target. With two lines, a forced merge can use extra rows.
+- Static cues fade in and out only at the ends of a chain.
 - A word is captioned only when at least half of it lies inside kept pieces (its times are clipped to the kept part), so captions follow the cut and a mostly-cut word never leaks in. A word that starts a sentence after a cut gets a capital letter.
-- The `highlight` style writes one ASS event per word state and marks the active word by colour only (`accent_color`),
+- Spoken highlighting writes one ASS event per word state and marks the active word by colour only (`accent_color`),
   at the same weight: a bold active word is wider and would shift the centred line on every word.
 
 Alternatives:
@@ -186,35 +197,35 @@ Alternatives:
 |---|---|---|
 | `captions.mode` | `"running"` | `running`: full readable captions; `emphasis`: sparse exact-word cards; `off`: no captions. |
 | `captions.burn` | `true` | Burn captions into the master (read by `render`). |
-| `captions.style` | `"clean"` | `clean`: the phrase appears. `highlight`: the active word is emphasised. |
-| `captions.highlight` | `"auto"` | What the running captions emphasise. `spoken`: the active word follows the speech word by word (it changes on each word's onset frame and stays lit through a pause until the next word or the cue end). `keywords`: the `accent_numbers` / `accent_words` marks. `both`: the active word plus the keywords in `keyword_colour` (an active keyword shows the active colour). `none`: plain lines. Colour only, so the centred line never reflows. `auto` follows `style` (highlight = spoken, clean = keywords); in Shorts it always follows the speech. A value you set applies to Shorts too. |
-| `captions.animate` | `"none"` | How each burned-in caption enters: `none` (the plain 80 ms fades), `fade` (a slow 250 ms fade-in, for a calm documentary), `pop` (from 80 % scale to full in 120 ms), `bounce` (from 70 % past full and back in 220 ms, playful) or `rise` (up from 0.6 font sizes below its baseline while it fades in). A running cue animates once as it appears; the active word then only changes colour. With `show = "word"` every word enters on its own. |
+| `captions.style` | `"clean"` | Both styles use spoken highlighting by default. |
+| `captions.highlight` | `"spoken"` | What the running captions emphasise. `spoken`: the active word follows the speech word by word (it turns off at the aligned end). `keywords`: the `accent_numbers` / `accent_words` marks. `both`: the active word plus the keywords in `keyword_colour` (an active keyword shows the active colour). `none`: plain lines. Colour only, so the centred line never reflows. `auto` follows `style` (highlight = spoken, clean = keywords); in Shorts it always follows the speech. A value you set applies to Shorts too. |
+| `captions.animate` | `"none"` | How each burned-in caption enters: `none` (no motion), `fade` (a slow 250 ms fade-in, for a calm documentary), `pop` (from 80 % scale to full in 120 ms), `bounce` (from 70 % past full and back in 220 ms, playful) or `rise` (up from 0.6 font sizes below its baseline while it fades in). A running cue animates once as it appears; the active word then only changes colour. With `show = "word"` every word enters on its own. |
 | `captions.case` | `"as_spoken"` | Letter case of the burned-in text: `as_spoken`, `upper` or `lower`. Placement measures the text in that case; `captions.srt` and `captions.vtt` keep the words as spoken. |
 | `captions.show` | `"cue"` | `cue`: the whole phrase. `word`: only the word being spoken, one at a time on the aligned word times (big kinetic type for vertical videos; keywords keep their accent colour). Cue timing and the cue files do not change. |
 | `captions.keyword_colour` | `""` | `highlight = both`: the keywords' colour (`#RRGGBB`); empty = a light tint opposite the accent colour. |
 | `captions.max_chars` | `32` | Maximum characters per caption line. |
 | `captions.lines` | `1` | Lines per caption (1 or 2). |
-| `captions.size` | `0.05` | Font size as a share of the frame height. |
-| `captions.position` | `0.915` | Baseline of the last line as a share of the frame height from the top. |
+| `captions.size` | `0.078` | Font size as a share of the frame height. |
+| `captions.position` | `0.879` | Baseline of the last line as a share of the frame height from the top. |
 | `captions.place` | `"band"` | `band`: every cue at `position` and the caption band reserved (other elements move); `auto`: faces, overlays and busy UI steer each cue; `off`: fixed at `position`, nothing reserved. |
 | `captions.candidates` | `[0.82, 0.7, 0.16]` | Alternative baselines tried after `position`, in order (`place = "auto"` only). |
 | `captions.busy` | `0.06` | Share of strong-edge pixels behind the caption above which a spot is busy UI. |
-| `captions.halo_above` | `150` | Mean background luma (0-255) above which the halo style is used. |
-| `captions.scrim` | `"auto"` | `auto`: a soft dark box behind a cue over busy detail; `always`: behind every cue; `off`: never. |
+| `captions.halo_above` | `255` | Mean background luma (0-255) above which the halo style is used. |
+| `captions.scrim` | `"off"` | `auto`: a soft dark box behind a cue over busy detail; `always`: behind every cue; `off`: never. |
 | `captions.scrim_busy` | `0.12` | Strong-edge share in a cue's box above which `auto` draws the scrim (and qa checks its contrast). |
 | `captions.scrim_opacity` | `0.55` | The scrim's opacity. |
-| `captions.outline` | `0.05` | Outline width as a share of the font size (softened by a small blur). |
+| `captions.outline` | `0.05` | Outline width as a share of the font size. |
 | `captions.bold` | `true` | Bold captions (the whole line; the highlight style still changes colour only). |
-| `captions.shadow` | `0.06` | Soft drop shadow depth as a share of the font size (0 = none). |
+| `captions.shadow` | `0.0` | Soft drop shadow depth as a share of the font size (0 = none). |
 | `captions.box` | `0.0` | Opacity of a translucent dark box behind each line (0 = none; the halo is then not used). |
 | `captions.srt` | `true` | Write `captions.srt`. |
 | `captions.vtt` | `true` | Write `captions.vtt`. |
-| `captions.max_cps` | `17.0` | Maximum reading speed in characters per second; enforced by extending and merging cues. |
-| `captions.min_duration` | `0.83` | Shortest cue (s). |
+| `captions.max_cps` | `28.0` | Maximum reading speed in characters per second; enforced by extending and merging cues. |
+| `captions.min_duration` | `0.5` | Shortest cue (s). |
 | `captions.max_duration` | `7.0` | Longest cue (s). |
-| `captions.min_gap_frames` | `2` | Smallest gap between consecutive cues, in output frames. |
+| `captions.min_gap_frames` | `0` | Smallest gap between consecutive cues, in output frames. |
 | `captions.pause_split` | `0.5` | A pause longer than this (s) ends a caption phrase. |
-| `captions.max_late` | `0.25` | Longest a cue may start after its first word (s). |
+| `captions.max_late` | `0.0` | Longest a cue may start after its first word (s). |
 | `captions.accent_numbers` | `false` | Running captions, highlight = keywords or both: numbers (a digit or a number word) in the accent colour. |
 | `captions.accent_words` | `[]` | Running captions, highlight = keywords or both: phrases in the accent colour wherever a cue holds them whole. |
 | `captions.emphasis_build` | `false` | Reveal an emphasis phrase one spoken word at a time. |

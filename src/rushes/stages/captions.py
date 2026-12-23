@@ -1,13 +1,13 @@
 """captions: output-time words -> readable caption chunks -> styled ASS (burn-in via libass) + SRT/VTT tracks.
 
 Chunking rules (deterministic): phrases split at punctuation and natural pauses (> ``pause_split``, 0.5 s); at most
-max_chars per line; a chunk never ends on a function word (it moves to the next chunk); tiny or function-word-only chunks
+max_chars per line before forced merges; a chunk avoids ending on a function word (it moves to the next chunk); tiny or function-word-only chunks
 join a neighbour.
 
-Reading rules (``Reading``, after chunking): a cue lasts at least ``min_duration`` (0.83 s) and at most
-``max_duration`` (7 s); consecutive cues are at least ``min_gap_frames`` (2) frames apart, and smaller gaps (under
+Reading rules (``Reading``, after chunking): a cue lasts at least ``min_duration`` (0.5 s) and at most
+``max_duration`` (7 s); consecutive cues are at least ``min_gap_frames`` (0) frames apart, and smaller gaps (under
 ``Reading.chain_s``) close to exactly that (chained cues, no fade between them); reading speed is at most ``max_cps``
-(17). A chunk too long is split; a chunk whose window cannot hold its minimum or its characters at the limit merges with
+(28). A chunk too long is split; a chunk whose window cannot hold its minimum or its characters at the limit merges with
 a neighbour when the result still fits; the rest extends into the gap. A cue that still reads faster than the limit is
 the speech itself outrunning it: it keeps its words and is flagged ``fast`` (``late`` when a neighbour's minimum pushed
 its start), never hidden.
@@ -15,6 +15,7 @@ its start), never hidden.
 The take's edits.json ``captions`` overrides (``{t, text?, hide?}``, `apply_overrides`) then change or hide single cues.
 
 Invariants:
+- One-line cues stay on one row across highlight changes. Test: tests/test_modern_captions.py::test_one_line
 - Preserve words with tied frame starts. Test: tests/test_captions_animate.py::test_word_mode_keeps_words_on_the_same_frame
 - Keep repeated words on opposite sides of an edit cut. Test: tests/test_captions_edited_words.py::test_clean_verbatim_keeps_repeat_across_an_edit_cut
 - Before cleanup or overrides, captions contain each kept word once in order. Test: tests/test_captions_edited_words.py::test_captions_show_only_the_edited_words_in_order
@@ -39,7 +40,7 @@ from .. import overlays as overlays_mod
 from .. import trims as trims_mod
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..caption_band import band_for, emphasis_cfg, resolve, vertical_limit
-from ..captions_place import BOX_PAD, HALO_BLUR, HALO_OUTLINE, SOFT_BLUR, cue_box, intersection, place_cues, text_measurer
+from ..captions_place import BOX_PAD, HALO_BLUR, HALO_OUTLINE, cue_box, intersection, place_cues, text_measurer
 from ..contract import RushesError
 from ..fonts import BOLD, REGULAR
 from ..lint import MAX_CPS, MIN_FLASH_S
@@ -1012,7 +1013,7 @@ def fit_reading(
       would start too late, or a cue would still flash. A cut trimmed by a frame regroups captions only in that
       degenerate case (phrases a few frames apart across the cut), where it must.
 
-    A forced merge may wrap onto one extra row (``lines + 1``) for that cue only, each row still within ``max_chars``.
+    In multi-row mode a forced merge may wrap onto one extra row (``lines + 1``) for that cue only, each row still within ``max_chars``.
     Past that the phrases stay separate cues (the later one starts up to ``max_late_s`` late) or, across a cut, the
     pair is re-split at another word; a cue that then cannot hold its text at ``max_cps`` is flagged ``fast``. Only
     when no split can be shown at all (phrases a frame or two apart) does a cue wrap onto more rows."""
@@ -1031,7 +1032,7 @@ def fit_reading(
     # for a merge either (it gives way, ``cue_frames``)
     spans = lambda a: any(mid(out[a][0]) < c <= mid(out[a][-1]) for c in cuts)  # noqa: E731
     room = (r.gap_frames + flash_frames(r.fps) + 1) / r.fps
-    wrap = max(lines, 1) + 1
+    wrap = 1 if lines == 1 and r.max_late_s == 0 else lines + 1
     i = 0
     while i + 1 < len(out):  # inside a piece: no room for a readable cue and the gap before the next cue
         m = out[i] + out[i + 1]
@@ -1203,7 +1204,7 @@ def cue_frames(
             p[0] = max(0, min(p[0], p[1] - floor_f))
             p[1] = max(p[1], p[0] + 1)
             nxt = p[0]
-    if pictures:
+    if pictures and r.max_late_s > 0:
         align_to_pictures(fs, [fr(c[0][0]) for c in chunks], [fr(t) for t in pictures], r)
     out = []
     for (f0, f1), c in zip(fs, chunks):
@@ -1583,16 +1584,44 @@ def chunk_words(
             out.append(c[:j])
             c = c[j:]
         out.append(c)
-    return fit_reading(out, max_chars, lines, rules, cuts, runtime, opens)
+    out = fit_reading(out, max_chars, lines, rules, cuts, runtime, opens)
+    if lines == 1 and rules.max_late_s == 0:
+        # A singleton inside a phrase can borrow words from either side. Keep sentence, pause and edit edges.
+        i = 0
+        while i < len(out):
+            if len(out[i]) != 1:
+                i += 1
+                continue
+            options = []
+            for k in (i - 1, i):
+                if k < 0 or k + 1 >= len(out):
+                    continue
+                a, b = out[k : k + 2]
+                if _ends_sentence(a[-1][2]) or opener(b[0]) or cut_between(a[-1], b[0]) or b[0][0] - a[-1][1] >= rules.pause_s:
+                    continue
+                pair = a + b
+                for j in range(2, len(pair) - 1):
+                    left, right = pair[:j], pair[j:]
+                    if fits_one(left) and fits_one(right) and _clean_break(pair, j):
+                        options.append(((0, abs(len(left) - len(right))), k, [left, right]))
+                if not _too_long(pair, rules):
+                    options.append(((1, len(_txt(pair))), k, [pair]))
+            if options:
+                _, k, parts = min(options, key=lambda o: o[0])
+                out[k : k + 2] = parts
+                i = k + len(parts)
+            else:
+                i += 1
+        _merge_unshowable(out, rules, runtime, max_chars, 1)
+    return out
 
 
 def split_lines(c: list[list], max_chars: int, lines: int) -> list[list[list]]:
     """Rows of a chunk: one, or (``lines`` = 2) the balanced split that keeps both rows within ``max_chars``, never
-    ending the first row on a function word when another split fits. A chunk that fits no such layout (only a forced
-    merge, ``fit_reading``) wraps onto the fewest extra balanced rows that keep every row within ``max_chars``."""
+    ending the first row on a function word when another split fits. Only multi-line mode can add rows for a forced merge."""
     ok = lambda rs: all(len(_txt(r)) <= max_chars or len(r) == 1 for r in rs)  # noqa: E731  (a lone long word is kept)
     rows = _split_rows(c, max_chars, lines)
-    if len(c) < 2 or ok(rows):
+    if lines == 1 or len(c) < 2 or ok(rows):
         return rows
     for n in range(max(lines, 1) + 1, len(c) + 1):
         wrapped = _balanced_rows(c, n)
@@ -1808,6 +1837,49 @@ def highlight_mode(C: dict) -> str:
     return "spoken" if C.get("style") == "highlight" else "keywords"
 
 
+def relative_luminance(hexs: str) -> float:
+    h = hexs.lstrip("#")
+    return sum(w * scrim_mod._lum(int(h[i : i + 2], 16)) for i, w in zip((0, 2, 4), (0.2126, 0.7152, 0.0722)))
+
+
+def _oklab(hexs: str) -> tuple[float, float, float]:
+    r, g, b = (scrim_mod._lum(int(hexs.lstrip("#")[i : i + 2], 16)) for i in (0, 2, 4))
+    l, m, s = (
+        (x * r + y * g + z * b) ** (1 / 3)
+        for x, y, z in ((0.41222, 0.53633, 0.05145), (0.2119, 0.6807, 0.1074), (0.0883, 0.28172, 0.62998))
+    )
+    return (
+        0.21045 * l + 0.79362 * m - 0.00407 * s,
+        1.978 * l - 2.42859 * m + 0.45059 * s,
+        0.0259 * l + 0.78277 * m - 0.80868 * s,
+    )
+
+
+def active_colour(brand: dict) -> str:
+    """The brand accent, or the nearest lightness of its hue that is bright on the opaque edge (4.5:1) and plainly another
+    colour than the text. Not a brightness contrast with the text: next to white that turns every yellow into mustard."""
+    accent = brand.get("accent_color") or EMPHASIS_ACCENT
+    text, edge = brand.get("text_color") or "#FFFFFF", brand.get("outline_color") or "#101010"
+    edge_y, text_lab = relative_luminance(edge), _oklab(text)
+
+    def score(colour: str) -> float:
+        """1 = passes both. The weaker of the two shares otherwise."""
+        y = relative_luminance(colour)
+        contrast = (max(y, edge_y) + 0.05) / (min(y, edge_y) + 0.05)
+        return min(1.0, contrast / 4.5, math.dist(_oklab(colour), text_lab) / 0.14)
+
+    if score(accent) >= 1:
+        return accent
+    hue, light, sat = colorsys.rgb_to_hls(*(int(accent[i : i + 2], 16) / 255 for i in (1, 3, 5)))
+    if sat < 0.1:
+        hue, light, sat = 0.138, 0.6, 1.0
+    options = [
+        "#" + "".join(f"{round(c * 255):02X}" for c in colorsys.hls_to_rgb(hue, l / 100, sat))
+        for l in sorted(range(101), key=lambda l: abs(l / 100 - light))
+    ]
+    return max(options, key=score)
+
+
 def keyword_tint(active_hex: str) -> str:
     """The default ``captions.keyword_colour`` beside an active word in ``active_hex``: the opposite hue, kept light
     (lightness 0.75-0.85, never white) so it reads on the dark outline and never looks like the active word."""
@@ -1816,6 +1888,16 @@ def keyword_tint(active_hex: str) -> str:
     hue, light, sat = colorsys.rgb_to_hls(r, g, b)
     r, g, b = colorsys.hls_to_rgb((hue + 0.5) % 1.0, min(max(light, 0.75), 0.85), sat if sat > 0.2 else 0.6)
     return "#" + "".join(f"{round(v * 255):02X}" for v in (r, g, b))
+
+
+HIGHLIGHT_HOLD_S = 0.35  # a shorter gap between two words is speech, not a pause: the light passes on without going out
+
+
+def lit_until(word: Sequence, following: Sequence | None) -> float:
+    """When the highlight leaves ``word``: at the next word, or at its own end before a real pause."""
+    if following is not None and 0 <= following[0] - word[1] <= HIGHLIGHT_HOLD_S:
+        return following[0]
+    return word[1]
 
 
 def build_subs(
@@ -1831,7 +1913,7 @@ def build_subs(
 ) -> pysubs2.SSAFile:
     """ASS for the chunks. ``placed`` (one dict per chunk from ``captions_place.place_cues``) gives each cue its own
     baseline and style (``halo`` = wide soft dark glow); without it every cue sits at ``captions.position``. Cue times
-    follow ``rules`` (default: the ``[captions]`` keys at 30 fps). The clean style fades a cue in only at the start of a
+    follow ``rules`` (default: the ``[captions]`` keys at 30 fps). Static text fades a cue in only at the start of a
     chained block and out only at its end: back-to-back cues cut, they never dip. Event edges sit on output frames
     (``frame_ms``), so the gap libass shows between cues is exactly the frames ``cue_frames`` planned. ``cx`` centres the
     block elsewhere than the middle (a Short keeps it clear of the right-hand platform buttons)."""
@@ -1845,16 +1927,16 @@ def build_subs(
     subs = pysubs2.SSAFile()
     subs.info.update({"PlayResX": str(W), "PlayResY": str(H), "WrapStyle": "2", "ScaledBorderAndShadow": "yes"})
     fs = int(round(H * C["size"]))
-    box = float(C.get("box", 0.0) or 0.0)  # translucent box opacity (0 = none: a soft outline and shadow instead)
+    box = float(C.get("box", 0.0) or 0.0)  # translucent box opacity (0 = none: the plain outline)
     st = pysubs2.SSAStyle(
         fontname=_caption_family(C, B),
         fontsize=fs,
         primarycolor=_color(B.get("text_color") or "#FFFFFF"),
-        outlinecolor=_color(B.get("outline_color") or "#101010", 0x40),
-        backcolor=_color("#000000", 0x70),  # the drop shadow: half-transparent black, softened by the blur below
+        outlinecolor=_color(B.get("outline_color") or "#101010"),
+        backcolor=_color("#000000", 0x70),  # the drop shadow: half-transparent black
         bold=bool(C.get("bold", False)),  # the whole line: the highlight style stays colour-only (no reflow)
         outline=round(fs * C["outline"], 1),
-        shadow=round(fs * float(C.get("shadow", 0.025)), 1),
+        shadow=round(fs * float(C.get("shadow", 0.0)), 1),
         alignment=pysubs2.Alignment.BOTTOM_CENTER,
         marginl=0,
         marginr=0,
@@ -1873,16 +1955,24 @@ def build_subs(
         halo.outlinecolor = _color(B.get("outline_color") or "#101010", 0x50)
     subs.styles["CapHalo"] = halo
     blur = f"\\blur{round(fs * HALO_BLUR, 1)}" if box <= 0 else ""
-    soft = f"\\blur{round(fs * SOFT_BLUR, 1)}" if box <= 0 else ""  # a soft edge on the outline and shadow, not a sticker
+    measure = text_measurer(st.fontname, st.bold, str(B.get("font_dir") or "")) if C["lines"] == 1 else None
 
     def at(ci: int, tail: bool = False) -> tuple[str, str]:
+        content = chunks[ci]
         if tail and placed and ci + 1 < len(placed):  # the line carries on at the baseline of the picture it moved to
             ci += 1
         p = placed[ci] if placed else None
         y = int(H * (p["baseline"] if p else C["position"]))
         glow = bool(p) and p.get("style") == "halo"
         x = round(W * float(p["cx"])) if p and p.get("cx", 0.5) != 0.5 else (W // 2 if cx is None else cx)
-        return f"{{\\an2\\pos({x},{y}){blur if glow else soft}}}", "CapHalo" if glow else "Cap"
+        tags = blur if glow else ""
+        if measure and not word_mode:
+            # Fixed for every state, including pauses. Reserve room for vertical platform buttons.
+            room = min(W * (0.8 if H > W else 0.68), 2 * min(x, W - x)) - 2 * st.outline
+            width = measure(_txt(content), fs)
+            if width > room:
+                tags += f"\\fscx{max(1, math.floor(100 * room / width))}"
+        return f"{{\\an2\\pos({x},{y}){tags}}}", "CapHalo" if glow else "Cap"
 
     def enter(pos: str, fade_out: int = 0, fade_in: int = 0) -> str:
         """``pos`` with the cue's entrance (``captions.animate``) and its fades (``fade_in`` / ``fade_out`` ms, the
@@ -1900,10 +1990,8 @@ def build_subs(
     ass_c = lambda h: f"&H00{h[4:6]}{h[2:4]}{h[0:2]}&"  # noqa: E731  (ASS colours are BGR)
     mode = highlight_mode(C)
     still = mode in ("keywords", "none")  # the line does not change while it is spoken
-    explicit = str(C.get("highlight") or "auto") in HIGHLIGHTS
-    mark_hex = B.get("accent_color") or EMPHASIS_ACCENT  # accent words: never white on white
-    # the active word: an explicit captions.highlight never goes white on white either; auto keeps the older output
-    acc_ass = ass_c((mark_hex if explicit else B.get("accent_color") or "#FFFFFF").lstrip("#"))
+    mark_hex = B.get("accent_color") or EMPHASIS_ACCENT
+    acc_ass = ass_c(active_colour(B).lstrip("#"))
     mark_ass = ass_c(mark_hex.lstrip("#"))
     if mode == "both":  # keywords take a second colour so the active word stays the one that stands out
         mark_ass = ass_c((C.get("keyword_colour") or keyword_tint(mark_hex)).lstrip("#"))
@@ -1968,7 +2056,9 @@ def build_subs(
                 subs.append(pysubs2.SSAEvent(start=ms(t0), end=ms(t1), style=tsty, layer=1, text=tpos + tfad + text))
             continue
         flat = [w for ln in lines for w in ln]
-        last = ""
+        change = f1
+        if ci in tails:
+            f1 = tails[ci][1]
         at_f = lambda t: min(max(round(t * rules.fps), f0), f1)  # noqa: E731,B023  (word edges inside the cue's frames)
         edges = [f0, *(at_f(w[0]) for w in flat[1:]), f1]
         if word_mode:
@@ -1977,10 +2067,34 @@ def build_subs(
                 latest = f1 - (len(flat) - i) if len(flat) <= f1 - f0 else max(f0, f1 - 1)
                 edges[i] = min(max(edges[i], edges[i - 1] + 1), latest)
         pending = []
-        for i, w in enumerate(flat):  # word states inside the cue (a late cue starts after its first words)
-            s0, s1 = edges[i], edges[i + 1]
+        states = []
+        tied = {}
+        if word_mode:
+            states = [(i, edges[i], edges[i + 1]) for i in range(len(flat))]
+        else:
+            # Zero-duration tokens from a cut may share an instant. Give that group one frame
+            # together so a burst of ties cannot push the following spoken word late.
+            cursor = f0
+            for i, w in enumerate(flat):
+                if i in tied:
+                    continue
+                start = max(cursor, at_f(w[0]))
+                if start >= f1:
+                    break
+                j = i + 1
+                while j < len(flat) and at_f(flat[j][0]) == start and at_f(flat[j][1]) == start and at_f(w[1]) == start:
+                    tied[j] = i
+                    j += 1
+                stop = max(start + 1, min(edges[j], at_f(lit_until(w, flat[j] if j < len(flat) else None))))
+                if cursor < start:
+                    states.append((-1, cursor, start))
+                states.append((i, start, stop))
+                cursor = stop
+            if cursor < f1:
+                states.append((-1, cursor, f1))
+        for i, s0, s1 in states:
             if word_mode:
-                one = esc(w[2])
+                one = esc(flat[i][2])
                 pending.append(f"{{\\1c{mark_ass}}}{one}" if i in marks else one)
             if s1 <= s0:
                 if word_mode and i in marks:
@@ -1990,7 +2104,6 @@ def build_subs(
                 text = " ".join(pending)
                 pending.clear()
                 subs.append(pysubs2.SSAEvent(start=ms(s0), end=ms(s1), style=sty, layer=1, text=enter(pos) + text))
-                last = text
                 continue
             parts, k = [], 0
             for ln in lines:
@@ -1998,16 +2111,19 @@ def build_subs(
                 for x in ln:
                     # colour only, same weight: a bold active word is wider and reflows the centred line (jitter);
                     # a keyword that is also the active word shows the active colour
-                    tint = acc_ass if k == i else mark_ass if k in marks else None
+                    tint = acc_ass if tied.get(k, k) == i else mark_ass if k in marks else None
                     seg.append(f"{{\\1c{tint}}}{esc(x[2])}{{\\1c{txt_ass}}}" if tint else esc(x[2]))
                     k += 1
-                parts.append(" ".join(seg))
-            lead = enter(pos) if i == 0 else pos  # the line enters once; the active word then only changes colour
-            subs.append(pysubs2.SSAEvent(start=ms(s0), end=ms(s1), style=sty, layer=1, text=lead + "\\N".join(parts)))
-            last = "\\N".join(parts)
-        if ci in tails and flat and last:  # a picture change inside the last word: same line, same lit word, new baseline
-            tpos, tsty = at(ci, True)
-            subs.append(pysubs2.SSAEvent(start=ms(tails[ci][0]), end=ms(tails[ci][1]), style=tsty, layer=1, text=tpos + last))
+                # libass rounds each colour run separately. Isolate every space with the unused
+                # secondary alpha so the runs (and subpixel positions) stay identical through pauses.
+                parts.append(r"{\2a&HFF&} {\2a&H00&}".join(seg))
+            text = "\\N".join(parts)
+            if s0 < change:
+                lead = enter(pos) if s0 == f0 else pos
+                subs.append(pysubs2.SSAEvent(start=ms(s0), end=ms(min(s1, change)), style=sty, layer=1, text=lead + text))
+            if s1 > change:
+                tpos, tsty = at(ci, True)
+                subs.append(pysubs2.SSAEvent(start=ms(max(change, s0)), end=ms(s1), style=tsty, layer=1, text=tpos + text))
     return subs
 
 
@@ -2499,7 +2615,7 @@ def _emphasis_captions(
 
 @stage(
     "captions",
-    version=5,
+    version=6,
     key_values=lambda ctx, values: {**names_key(ctx, values), "keep": ctx.edits().get("keep", [])},
     reads=[
         *("captions", "transcribe.language", "brand_values", "render.width", "render.height", "platforms"),
@@ -2678,7 +2794,7 @@ def captions(ctx: Ctx) -> None:
         for cue, c in zip(cues, chunks)
         for e in lint_captions(
             [cue],
-            int(C["max_chars"]),
+            max(int(C["max_chars"]), len(cue[2])) if n_lines == 1 else int(C["max_chars"]),
             float(C["max_cps"]),
             max(n_lines, cue[2].count("\n") + 1) if not fits(c, int(C["max_chars"]), n_lines) else n_lines,
             check_cps=False,
@@ -2690,6 +2806,7 @@ def captions(ctx: Ctx) -> None:
         "captions",
         {
             "chunks": len(chunks),
+            **({"display_words": [w for c in shown for w in c]} if ov else {}),
             "lint": probs,
             "ends_on_function_word": ends,
             "max_line": max((len(ln) for _, _, t in cues for ln in t.split("\n")), default=0),

@@ -1,6 +1,6 @@
 # graphics
 
-**Layer:** picture (after skin, before captions). Off by default (`[graphics] enabled = false`); on in `screen-tutorial` (the lower third, chapter cards off).
+**Layer:** picture (after skin, before captions). Off by default (`[graphics] enabled = false`) in every profile. Chapters appear in the description. The last shot remains on screen while the audio resolves.
 
 ## What it does
 
@@ -113,10 +113,10 @@ Alternatives: Remotion 4.x (plugin only, source-available), Playwright stills (t
 | `graphics.enabled` | `false` | Turn the stage on. |
 | `graphics.engine` | `"auto"` | `auto` draws with Cinetic where it is installed ([how-to](../how-to/graphics.md#4-optional-the-cinetic-renderer)), else with HyperFrames; a card kind Cinetic does not draw goes to HyperFrames. Name one to fix it: `graphics/cinetic`, `graphics/hyperframes`. |
 | `graphics.style` | `"clean"` | Style for rule cues (`<kind>/<style>`). |
-| `graphics.lower_third` | `{ template = "lower-third/clean", at = "first_sentence", title = "", subtitle = "" }` | Empty title: the brand name; empty template or `at = "off"`: none; `at = "after_title"`: the first sentence that starts after the title card. |
-| `graphics.link_cards` | `true` | Link cards for phrases in `graphics.links`. |
+| `graphics.lower_third` | `{ template = "", at = "first_sentence", title = "", subtitle = "" }` | Empty title: the brand name; empty template or `at = "off"`: none; `at = "after_title"`: the first sentence that starts after the title card. |
+| `graphics.link_cards` | `false` | Link cards for phrases in `graphics.links`. |
 | `graphics.links` | `{}` | Spoken phrase -> `{ label, url }`. |
-| `graphics.chapter_cards` | `true` | A card at each chapter after the first. |
+| `graphics.chapter_cards` | `false` | A card at each chapter after the first. |
 | `graphics.phrase_cards` | `false` | One spoken-phrase card per section, its words arriving as they are spoken. |
 | `graphics.type` | `{ entrance = "words", accent = "none" }` | With phrase cards enabled, HyperFrames draws phrases, built-in lower thirds, stats and chapters with the same entrance (`words`, `line`, `none`) and one zero-based accent index. Untimed groups arrive 0.1 s apart. |
 | `graphics.subscribe` | `false` | One silent three-second subscribe-and-bell click after value has landed. |

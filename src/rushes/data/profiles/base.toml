@@ -364,9 +364,9 @@ sources = []
 enabled = false
 engine = "auto"  # Cinetic where it is installed, else HyperFrames
 style = "clean"
-lower_third = { template = "lower-third/clean", at = "first_sentence", title = "", subtitle = "" }
-link_cards = true
-chapter_cards = true
+lower_third = { template = "", at = "first_sentence", title = "", subtitle = "" }
+link_cards = false
+chapter_cards = false
 phrase_cards = false
 type = { entrance = "words", accent = "none" }
 subscribe = false
@@ -390,32 +390,32 @@ mode = "running"
 burn = true
 clean_repeats = false
 style = "clean"
-highlight = "auto"   # spoken / keywords / both / none; auto follows style (highlight = spoken, clean = keywords)
+highlight = "spoken"
 keyword_colour = ""  # highlight = both: the keywords' colour; empty = a light tint opposite the accent
 animate = "none"     # how a cue enters: none / fade / pop / bounce / rise
 case = "as_spoken"   # burned-in letter case: as_spoken / upper / lower (cue files stay as spoken)
 show = "cue"         # cue = the phrase; word = only the spoken word, one at a time
 max_chars = 32
-lines = 2
-size = 0.05          # v0.3: heavier and a touch larger, readable over bright windows (was 0.045, regular weight)
-position = 0.915
-outline = 0.05       # soft (blurred) dark outline, a share of the font size (was 0.035)
+lines = 1
+size = 0.078
+position = 0.879
+outline = 0.05       # crisp stroke as a share of the font size
 bold = true
-shadow = 0.06        # soft drop shadow depth, a share of the font size
+shadow = 0.0
 box = 0.0            # translucent box behind each line: its opacity, 0 = none
 srt = true
 vtt = true
-max_cps = 17.0
-min_duration = 0.83
+max_cps = 28.0
+min_duration = 0.5
 max_duration = 7.0
-min_gap_frames = 2
+min_gap_frames = 0
 pause_split = 0.5
-max_late = 0.25
+max_late = 0.0
 place = "band"       # captions keep one position; everything else keeps out of the caption band
 candidates = [0.82, 0.7, 0.16]
 busy = 0.06
-halo_above = 150
-scrim = "auto"       # a soft dark box behind a cue over busy detail (B-roll graphics in the band); always / off
+halo_above = 255     # lower to opt into a halo
+scrim = "off"
 scrim_busy = 0.12    # strong-edge share in the cue box above which auto draws the scrim (a speaker band: ~0.05)
 scrim_opacity = 0.55
 accent_numbers = false

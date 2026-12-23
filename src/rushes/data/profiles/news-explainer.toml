@@ -55,18 +55,6 @@ transition = "crossfade"
 transition_s = 0.25
 face_height = 0.28
 
-[graphics]
-enabled = true
-chapter_cards = false      # use small chapter labels rather than full cards
-lower_third = { template = "lower-third/clean", at = "off", title = "", subtitle = "" }
-end_card = { template = "", title = "", subtitle = "" }
-hold = 3.0
-
-[captions]
-burn = false               # emphasis comes from designed cards rather than running captions
-srt = true
-vtt = true
-
 [audio]
 target_lufs = -15.0
 true_peak = -1.4

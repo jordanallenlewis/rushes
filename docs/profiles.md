@@ -34,6 +34,8 @@ stable when a project has its own `profiles/talking-head.toml`.
 
 ## Built-in profiles
 
+All formats default to one line of captions with the spoken word in colour. Cards, lower thirds and on-screen chapter labels are opt-in.
+
 | Profile | Best starting point for |
 |---|---|
 | `talking-head` | one speaker on camera with tight pacing |

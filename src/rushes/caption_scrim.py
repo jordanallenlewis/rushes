@@ -2,7 +2,7 @@
 
 A burned caption sits in the fixed caption band (``rushes.caption_band``). Over the speaker that band is calm, but a
 B-roll clip can carry its own graphics there (a year counter, a chart's axis, a timeline): the caption's glyphs then
-collide with them. With ``captions.scrim = "auto"`` (the default) the captions stage measures the composited picture
+collide with them. With ``captions.scrim = "auto"`` the captions stage measures the composited picture
 under each cue's box (the B-roll clip while one shows, else the base picture) and draws a rounded, low-alpha dark box
 behind the cue when the box holds detail (``busy``, the share of strong-edge pixels, above ``captions.scrim_busy``).
 ``"always"`` draws it behind every cue, ``"off"`` never. The baseline never moves: only the backdrop changes.
@@ -32,9 +32,9 @@ EDGE_S = 0.2  # a cue over B-roll is sampled this far inside its start and end, 
 
 def scrim_cfg(C: dict) -> tuple[str, float, float]:
     """``(mode, busy threshold, opacity)`` from the ``[captions]`` keys."""
-    mode = str(C.get("scrim", "auto"))
+    mode = str(C.get("scrim", "off"))
     return (
-        mode if mode in SCRIM_MODES else "auto",
+        mode if mode in SCRIM_MODES else "off",
         float(C.get("scrim_busy", SCRIM_BUSY)),
         min(1.0, max(0.0, float(C.get("scrim_opacity", SCRIM_OPACITY)))),
     )

@@ -1,5 +1,5 @@
 """#410: captions.highlight = spoken | keywords | both. The active word changes on its onset frame (through the ASS
-centisecond round trip), holds through a pause, never makes a zero-length event; ``both`` adds the keyword marks in a
+centisecond round trip), clears during pauses, never makes a zero-length event; ``both`` adds the keyword marks in a
 second colour without reflowing the line; ``auto`` keeps every existing profile's output byte-identical."""
 
 import math
@@ -14,7 +14,7 @@ from rushes import profiles as P
 from rushes.stages.captions import build_subs, highlight_mode, keyword_tint, reading_rules
 
 BRAND = {"accent_color": "#FFD400", "text_color": "#FFFFFF"}
-ACTIVE = "&H0000D4FF&"  # #FFD400 in ASS (BGR)
+ACTIVE = "&H0000D4FF&"  # the brand yellow, as it is
 
 
 def _cap(**kw) -> dict:
@@ -57,14 +57,14 @@ def test_active_word_starts_on_its_onset_frame(fps):
         assert _shown_frame(by_word[w].start, fps) == round(t * fps), (fps, w)  # exact, through the cs rounding
 
 
-def test_last_word_holds_through_a_pause_without_flicker():
+def test_line_holds_unlit_through_a_pause_without_flicker():
     words = _said([(0.0, "before"), (0.4, "the"), (2.6, "pause")])
     subs = _ass([words], _cap(highlight="spoken"))
     evs = [ev for ev in subs if ev.layer == 1]
-    assert [_active(ev) for ev in evs] == ["before", "the", "pause"]
-    assert all(a.end == b.start for a, b in zip(evs, evs[1:]))  # back to back: never a frame with no active word
-    assert evs[1].end - evs[1].start > 2000  # "the" stays lit through the 2 s pause
-    assert evs[-1].end > evs[-1].start
+    assert [_active(ev) for ev in evs] == ["before", "the", None, "pause", None]
+    assert all(a.end == b.start for a, b in zip(evs, evs[1:]))
+    assert evs[2].end - evs[2].start > 1900
+    assert len({ev.plaintext for ev in evs}) == 1
 
 
 def test_words_inside_one_frame_make_no_zero_length_events():
@@ -81,7 +81,7 @@ def test_both_marks_keywords_in_a_second_colour_and_the_active_word_wins():
     evs = [ev for ev in _ass([words], cap) if ev.layer == 1]
     tint = keyword_tint("#FFD400").lstrip("#")
     kw = f"&H00{tint[4:6]}{tint[2:4]}{tint[0:2]}&"
-    assert kw != ACTIVE and [_active(ev) for ev in evs] == ["Sea", "level", "rose", "fast."]
+    assert kw != ACTIVE and [_active(ev) for ev in evs if _active(ev)] == ["Sea", "level", "rose", "fast."]
     assert f"{{\\1c{kw}}}level" in evs[0].text and f"{{\\1c{kw}}}Sea" in evs[1].text  # the other keyword: tint
     assert f"{{\\1c{kw}}}Sea" in evs[2].text and f"{{\\1c{kw}}}level" in evs[2].text
     assert "rose" not in re.findall(r"\}([^{ ]+)", evs[3].text.split("rose")[0])  # plain word stays plain
@@ -104,8 +104,8 @@ def test_style_maps_onto_highlight_and_auto_is_byte_identical(style, mode):
     old = {k: v for k, v in _cap(style=style, accent_numbers=True).items() if k not in ("highlight", "keyword_colour")}
     assert highlight_mode(old) == mode and highlight_mode(old | {"highlight": "auto"}) == mode
     legacy = build_subs([words], {"captions": old, "brand": BRAND}, 1920, 1080).to_string("ass")
-    auto = build_subs([words], {"captions": _cap(style=style, accent_numbers=True), "brand": BRAND}, 1920, 1080)
-    assert auto.to_string("ass") == legacy  # the defaults (highlight = auto) change nothing
+    auto = build_subs([words], {"captions": _cap(style=style, highlight="auto", accent_numbers=True), "brand": BRAND}, 1920, 1080)
+    assert auto.to_string("ass") == legacy  # explicit auto change nothing
     other = "clean" if style == "highlight" else "highlight"
     explicit = build_subs([words], {"captions": old | {"style": other, "highlight": mode}, "brand": BRAND}, 1920, 1080)
     assert explicit.to_string("ass") == legacy  # an explicit highlight wins over the style
@@ -127,6 +127,6 @@ def test_a_short_obeys_an_explicit_highlight():
     words = _said([(0.0, "about"), (0.5, "10"), (1.0, "degrees")])
     # the Short's own settings: the vertical style, with the profile's choice of what to emphasise
     lines = {h: [ev.text for ev in _ass([words], _cap(style="highlight", highlight=h, accent_numbers=True))] for h in every}
-    assert len(lines["auto"]) == len(lines["spoken"]) == 3  # word by word, as before
-    assert len(lines["keywords"]) == 1 and ACTIVE in lines["keywords"][0]  # one still line, only the number coloured
+    assert len(lines["auto"]) == len(lines["spoken"]) == 4  # three words, and the line unlit after the last
+    assert len(lines["keywords"]) == 1 and "&H0000D4FF&" in lines["keywords"][0]  # one still line, only the number coloured
     assert len(lines["none"]) == 1 and "\\1c" not in lines["none"][0]

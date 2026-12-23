@@ -64,8 +64,8 @@ def test_narrated_profiles_use_available_graceful_features():
     essay = P.load("voiceover-essay")
     assert news.get("layout.enabled") is True
     assert essay.get("transcribe.align") == "auto"
-    assert essay.get("chapters.strip") is True
-    assert essay.get("graphics.subscribe") is True
+    assert essay.get("chapters.strip") is False
+    assert essay.get("graphics.subscribe") is False
     assert essay.get("package.category") == "22"
     assert "emphasis" not in essay.get("description").lower()
 
