@@ -998,6 +998,33 @@ def _finish(
     return MatteRes(alpha=out, frames=n)
 
 
+def finish_low(req: MatteReq, ctx: EngineCtx, low: Path, work_width: int, temporal: float) -> MatteRes:
+    """The full-size alpha of ``req`` from its finished low-resolution one ``low`` (the last half of `_remote_piece`)."""
+    from dataclasses import replace  # noqa: PLC0415
+
+    from ..compute import split  # noqa: PLC0415
+
+    t0, t = time.perf_counter(), Timings()
+    ctx = replace(ctx, params={**ctx.params, "temporal": temporal})
+    W, H, lo, *_ = _geometry(req, ctx, work_width)
+    pool_threads, decode_threads, alpha_threads, encode_threads = split((3, 1, 1, 1), total=threads(ctx.threads))
+    plan = _plan(W, H, 1, pool_threads)
+
+    def lows(pool, t: Timings) -> Iterator[tuple]:  # noqa: ANN001
+        decoded = prefetch(
+            _timed(decode_range(req.rush, req.f0, req.f1, req.fps, decode_threads, tail_clone=req.tail_clone), t, "decode"),
+            plan.decode,
+        )
+        alphas = read_alpha(low, raw=True, threads_=alpha_threads)
+        try:
+            for (y, g, _), a in zip(omap(pool, _luma_task(lo, None, t), decoded, plan.ahead), alphas):
+                yield a, y, g
+        finally:
+            alphas.close()
+
+    return _finish(req, ctx, work_width, lows, t, t0, plan.post, pool_threads=pool_threads, encode_threads=encode_threads)
+
+
 def _luma_task(lo: tuple[int, int], in_size: tuple[int, int] | None, t: Timings, pre: Callable | None = None):  # noqa: ANN202
     """Per decoded frame, on the pool: (the frame, its luma at the low resolution, the model's input or None)."""
 
@@ -1684,6 +1711,18 @@ def _retain_limit(scratch: Path) -> int:
         return 0
 
 
+# What the matte stage puts around the parts of a remote piece that hold full-size frames here. While the piece is at the
+# worker it holds none, so the stage lends its memory to the next one (`rushes.stages.matte._Room`).
+HOLDS_FRAMES: contextvars.ContextVar[Callable[[], contextlib.AbstractContextManager]] = contextvars.ContextVar(
+    "rushes_matte_holds_frames", default=contextlib.nullcontext
+)
+# The stage's choice of where a piece is finished: a context whose value is None (here, its frame memory held meanwhile) or
+# a function that has the paired computer's processor do it: ``there(req, low alpha, work_width, temporal, ctx)``.
+FINISH_PLACE: contextvars.ContextVar[Callable[[], contextlib.AbstractContextManager]] = contextvars.ContextVar(
+    "rushes_matte_finish_place", default=contextlib.nullcontext
+)
+
+
 def _remote_piece(
     req: MatteReq, ctx: EngineCtx, send: Send, work_width: int, in_size: InSize, scratch: contextlib.ExitStack
 ) -> MatteRes:
@@ -1760,7 +1799,7 @@ def _remote_piece(
                 with contextlib.closing(omap(pool, fn, frames, plan.ahead)) as out:
                     yield out
 
-    with t.span("proxy"), pass_over(prepare) as prepared:
+    with HOLDS_FRAMES.get()(), t.span("proxy"), pass_over(prepare) as prepared:
         n, _ = write_rgb(proxy, picked(prepared), req.fps, encode_threads)
 
     def guides() -> Iterator[np.ndarray]:
@@ -1838,8 +1877,10 @@ def _remote_piece(
                 raise EngineError("failed", "matte keyframe plan did not include the final frame")
             yield left[2]
 
+        decodes = contextlib.nullcontext() if keep else HOLDS_FRAMES.get()()  # a very long shot is read again here
         try:
-            wrote = write_alpha(candidate, candidates(), lo, req.fps, raw=True, threads_=encode_threads)
+            with decodes:
+                wrote = write_alpha(candidate, candidates(), lo, req.fps, raw=True, threads_=encode_threads)
         finally:
             key_alphas.close()
         if wrote != total:
@@ -1858,7 +1899,7 @@ def _remote_piece(
                     extras.seek((i - 1 - i // stride) * proxy_bytes)
                     yield np.frombuffer(extras.read(proxy_bytes), np.uint8).reshape(size[1], size[0], 3)
 
-            with t.span("proxy"):
+            with contextlib.nullcontext() if keep else HOLDS_FRAMES.get()(), t.span("proxy"):
                 count, _ = write_rgb(refine_proxy, refinements(), req.fps, encode_threads)
             if count != len(refine_indices):
                 refine_proxy.unlink(missing_ok=True)
@@ -1885,31 +1926,52 @@ def _remote_piece(
             pres = omap(pool, task, decoded, plan.ahead)
         else:
             pres = ((y, g, None) for y, g in zip(decoded, guides()))
+        alphas = low_alphas()
+        try:
+            for (y, g, _), a in zip(pres, alphas):
+                yield a, y, g
+        finally:
+            alphas.close()
+
+    def low_alphas() -> Iterator[np.ndarray]:
+        """The worker's alpha per frame, with the in-between frames it inferred after all."""
         alphas = read_alpha(Path(res.alpha), raw=True, threads_=alpha_threads)
         replacements = read_alpha(Path(adaptive.alpha), raw=True, threads_=alpha_threads) if adaptive is not None else None
         refine_set = set(refine_indices)
         try:
-            for i, ((y, g, _), a) in enumerate(zip(pres, alphas)):
+            for i, a in enumerate(alphas):
                 if i in refine_set:
                     assert replacements is not None
                     a = next(replacements)
-                yield a, y, g
+                yield a
         finally:
             alphas.close()
             if replacements is not None:
                 replacements.close()
 
-    return _finish(
-        req,
-        ctx,
-        work_width,
-        lows,
-        t,
-        t0,
-        plan.post,
-        pool_threads=nthreads,
-        encode_threads=encode_threads,
-    )
+    while True:
+        with FINISH_PLACE.get()() as there:
+            if there is None:
+                return _finish(
+                    req,
+                    ctx,
+                    work_width,
+                    lows,
+                    t,
+                    t0,
+                    plan.post,
+                    pool_threads=nthreads,
+                    encode_threads=encode_threads,
+                )
+            low = Path(res.alpha)
+            if refine_indices:
+                low = ctx.scratch / f"alpha-low-{req.f0}-{req.f1}.mkv"
+                write_alpha(low, low_alphas(), lo, req.fps, raw=True, threads_=encode_threads)
+            strength = float(ctx.params.get("temporal", TEMPORAL["temporal"]["default"]))
+            made = there(req, low, work_width, strength, ctx)
+            if made is not None:
+                ctx.log(t.line(made.frames, time.perf_counter() - t0))
+                return made  # None: that computer could not, and is not asked again; the next place is here
 
 
 # ------------------------------------------------------------------------------------------------- fake

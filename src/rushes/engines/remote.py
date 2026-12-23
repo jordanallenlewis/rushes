@@ -77,7 +77,6 @@ from __future__ import annotations
 
 import collections.abc
 import contextlib
-import contextvars
 import dataclasses
 import hashlib
 import http.client
@@ -117,12 +116,6 @@ from .ports import (
     ProviderCreationError,
 )
 
-# What a stage puts around the time a piece is at the worker (upload, its queue, inference, download): the piece decodes
-# and finishes nothing here meanwhile, so `rushes.stages.matte` lends its frame memory to the next piece. Never changes
-# a result.
-AWAY: contextvars.ContextVar[Callable[[], contextlib.AbstractContextManager]] = contextvars.ContextVar(
-    "rushes_remote_away", default=contextlib.nullcontext
-)
 PROTOCOL = 3  # leases/cancel plus batched/concurrent matte proxy inference are required
 PROTOCOL_MINOR = 0
 PREFIX = "remote:"
@@ -1742,10 +1735,6 @@ class RemoteEngine:
 
     def _send(self, req: Any, ctx: EngineCtx, wait_s: int, timings: Any) -> Any:
         """``timings`` (a `rushes.engines.matte.Timings` or None) gets the upload and download seconds."""
-        with AWAY.get()():
-            return self._send_away(req, ctx, wait_s, timings)
-
-    def _send_away(self, req: Any, ctx: EngineCtx, wait_s: int, timings: Any) -> Any:
         matte_types = importlib.import_module("rushes.engines.matte")
 
         if isinstance(req, matte_types.MatteLowReq):

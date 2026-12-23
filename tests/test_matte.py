@@ -231,7 +231,6 @@ def test_a_piece_at_the_worker_lends_its_memory_to_the_next_one():
     at once, and the earliest piece gets the memory first."""
     import threading
 
-    from rushes.engines.remote import AWAY
     from rushes.stages.matte import _Room
 
     room = _Room(lambda: 10, lambda: False)
@@ -249,11 +248,11 @@ def test_a_piece_at_the_worker_lends_its_memory_to_the_next_one():
     def piece(n: int) -> None:
         with room.held(n, 10):
             work(f"prepare {n}")
-            with AWAY.get()():
-                if n == 1:
-                    second_away.set()
-                elif not second_away.wait(20):
-                    order.append("starved")
+        if n == 1:
+            second_away.set()
+        elif not second_away.wait(20):
+            order.append("starved")
+        with room.place(n, 10):
             work(f"finish {n}")
 
     threads = [threading.Thread(target=piece, args=(n,)) for n in (0, 1)]
@@ -266,22 +265,17 @@ def test_a_piece_at_the_worker_lends_its_memory_to_the_next_one():
 
 
 def test_a_stopped_matte_run_leaves_no_piece_waiting_for_memory():
-    from rushes.engines.remote import AWAY
     from rushes.stages.matte import _Room
 
     stopped = [False]
     room = _Room(lambda: 10, lambda: stopped[0])
-    room.take(0, 10)
-    stopped[0] = True
-    with pytest.raises(KeyboardInterrupt), room.held(1, 10):
-        pass
-    room.give(10)
-    stopped[0] = False
-    with pytest.raises(RuntimeError, match="peer"), room.held(1, 10), AWAY.get()():
-        room.take(2, 10)  # the next piece took the memory; the stopped one must not wait to get it back
+    with room.held(0, 10):
         stopped[0] = True
-        raise RuntimeError("peer")
-    assert room.used == 10 and room.waiting == []
+        for wait in (room.held, room.place):
+            with pytest.raises(KeyboardInterrupt), wait(1, 10):
+                pass
+        assert room.used == 10 and room.waiting == []
+    assert room.used == room.finishing == 0
 
 
 def test_a_4k_piece_leaves_room_for_the_next_one_when_memory_is_free(monkeypatch):
