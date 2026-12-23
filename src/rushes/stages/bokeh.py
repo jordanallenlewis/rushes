@@ -51,6 +51,7 @@ Invariants:
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import importlib
 import json
@@ -1111,9 +1112,8 @@ def bokeh(ctx: Ctx) -> None:
         where = {"piece": job["k"], "pieces": len(placed), "before": starts[job["k"]], "frames": p.frames}
         return {**where, "total": total, "t_out0": p.out0, "fps": out_fps}
 
-    def send(job: dict) -> None:
-        """Queue the piece at the worker."""
-        assert remote is not None
+    def request(job: dict) -> tuple:
+        """The piece's request for the worker, where its result goes and its place in the edit."""
         p, s0 = job["p"], job["s0"]
         static = [bool(x) for x in _frame_flags(track, s0, p.frames, out_fps, offset)[0]]
         req = frames_api.BokehReq(
@@ -1129,7 +1129,7 @@ def bokeh(ctx: Ctx) -> None:
             tail_clone,
             job["damaged"],
         )
-        job["future"] = remote.submit(req, job["dst"], **piece_events(job))
+        return req, job["dst"], piece_events(job)
 
     def finish(job: dict) -> None:
         """The piece's result (from the worker, the cache, or made here now), its record and its mezzanine."""
@@ -1150,7 +1150,7 @@ def bokeh(ctx: Ctx) -> None:
                         device_type = device.type if device is not None else None
                     name = f"torch:{device_type}" if device_type else "cpu"
                     lane.record(ctx)["frames_on"] = name
-                    left = sum(1 for j in jobs if j.get("future") is not None and "made" not in j)
+                    left = sum(1 for j in jobs if j["hit"] is None and "made" not in j)
                     frames_api.fell_back(ctx, lane, e, name, left, relane=both is None)
                 elif not isinstance(e, Exception):  # an interruption, not a job cancelled with the others above
                     raise
@@ -1177,10 +1177,12 @@ def bokeh(ctx: Ctx) -> None:
                     "device": device,
                     "t0": p.src0,
                 }
-                with ctx.events.piece(**piece_events(job)):
+                with ctx.events.piece(**piece_events(job), check=job.get("check")):
                     made = _bokeh_piece(
                         job["base"], job["b0"], p.frames, out_fps, job["alpha"], job["depth"], dst, params, fmt, info
                     )
+                if job.get("claim") is not None and not job["claim"]():
+                    raise frames_api.Superseded
             rec |= made
             scratch = ctx.w("scratch") / f"bokeh-{os.getpid()}-{key}.mkv"
             _link(dst, scratch)
@@ -1290,19 +1292,41 @@ def bokeh(ctx: Ctx) -> None:
             if any(mine) and not all(mine):
                 here = f"torch:{device_type}" if device_type else "cpu"
                 ctx.events.set_lane(f"{ports_label(lane.engine, lane.backend)} + {here}")
-        for j, w in zip(todo, mine, strict=True):
-            if w:
-                send(j)
-            else:
-                look_up(j, False)
-        # this machine's share first, finishing what the worker returned in between; then the rest of the worker's
-        for job in [j for j in jobs if j.get("future") is None]:
-            for back in [j for j in jobs if j.get("future") is not None and "made" not in j and j["future"].done()]:
-                finish(back)
-            finish(job)
-        for job in jobs:
-            if "made" not in job:
+        if both is None:
+            for j in todo:
+                req, dst, where = request(j)
+                j["future"] = remote.submit(req, dst, **where)
+            for job in jobs:
                 finish(job)
+        else:
+            shares = frames_api.Shares(todo, [j["p"].frames for j in todo], mine, both)
+            remote.serve(shares, request)
+
+            def back() -> None:
+                """Finish what the worker returned in between."""
+                for j in jobs:
+                    if "made" not in j and (j["hit"] is not None or (j.get("future") is not None and j["future"].done())):
+                        finish(j)
+
+            while True:
+                back()
+                while (job := shares.take(False)) is not None:
+                    look_up(job, False)
+                    job["check"], job["claim"] = shares.check(job), functools.partial(shares.claim, False, job)
+                    try:
+                        finish(job)
+                    except frames_api.Superseded:  # the worker had it first: finished with its other pieces
+                        del job["made"]
+                        look_up(job, True)  # kept under the worker's key
+                    shares.done(False, job)
+                    back()
+                if shares.all_begun():
+                    break  # else the worker was lost: say so, then make what it had not begun
+            for job in jobs:
+                if "made" not in job:
+                    finish(job)
+            if lane is not None:
+                shares.note(ctx, lane)
     finally:
         if remote is not None:
             remote.close(abandon=any("made" not in j for j in jobs))

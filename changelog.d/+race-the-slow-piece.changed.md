@@ -1,0 +1,1 @@
+Skin retouch and background blur no longer wait for one slow piece on a busy computer: when the paired computer has nothing left and could make the piece again sooner than this computer finishes it, it does, and the first copy done is kept.

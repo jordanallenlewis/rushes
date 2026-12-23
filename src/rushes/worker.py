@@ -432,6 +432,19 @@ def release_sessions() -> None:
 RELEASE_HOOKS: list[Callable[[], None]] = []
 
 
+def processor_jobs() -> int:
+    """Pieces this machine's processor works on at once for a client (``RUSHES_WORKER_CPU_JOBS``): one for every eight
+    threads, and as many as half of its memory holds at 4 GB each (a 4K piece takes about 3)."""
+    from .compute import thread_count  # noqa: PLC0415
+    from .hardware import total_ram_gb  # noqa: PLC0415
+
+    try:
+        asked = int(os.environ.get("RUSHES_WORKER_CPU_JOBS") or 0)
+    except ValueError:
+        asked = 0
+    return asked if asked > 0 else max(1, min(thread_count(reserve=0) // 8, int(total_ram_gb() / 8), 4))
+
+
 def worker_engines(engine_ids: Sequence[str] | None = None) -> dict[str, Any]:
     """Build the worker engine registry in this process.
 
@@ -781,6 +794,8 @@ class Worker:
         self._warm_children: list[WarmChild] = []
         self._closed = False
         self.inflight = threading.BoundedSemaphore(max(2, int(max_inflight)))
+        self.cpu_jobs = processor_jobs()
+        self.processor = threading.BoundedSemaphore(self.cpu_jobs)  # jobs for this machine's processor, beside the GPU's
         self.active: dict[str, JobControl] = {}
         self.active_lock = threading.Lock()
         self.pending_cancel: dict[str, float] = {}
@@ -885,6 +900,7 @@ class Worker:
             "components": probed.get("components", []),
             "engines": probed["engines"],
             "device_memory_gb": probed["device_memory_gb"],
+            "cpu_jobs": self.cpu_jobs,
         }
 
     def _device_memory(self, backends: list[str]) -> dict[str, float | None]:
@@ -1421,6 +1437,7 @@ class Worker:
 
             split = isinstance(req, (MatteLowReq, MatteLowBatchReq))
             isolated = self._isolation_enabled(backend)
+            on_processor = backend == "cpu" and bool(getattr(eng, "processor", False))
 
             def job_log(line: object) -> None:
                 text = str(line)[:500]
@@ -1442,7 +1459,7 @@ class Worker:
                 scratch=out,
                 params=params,
                 log=job_log,
-                threads=thread_count(),
+                threads=max(1, thread_count() // self.cpu_jobs) if on_processor else thread_count(),
                 infer_lock=self.gpu if split else None,
                 cancelled=control.event.is_set,
                 warn=job_warn,
@@ -1454,10 +1471,13 @@ class Worker:
             hold = self.sessions.hold(
                 session_key, control, job_log, backend=backend, need_mib=need_mib, report=vram, isolated=isolated
             )
+            slot: contextlib.AbstractContextManager = self.inflight
+            if on_processor:  # it loads no model and touches no GPU: it neither waits for the GPU's jobs nor holds them up
+                hold, slot = contextlib.nullcontext(), self.processor
             try:
-                with self.inflight, self.keep_awake(), hold:
+                with slot, self.keep_awake(), hold:
                     control.check()
-                    gate = contextlib.nullcontext() if split or isolated else self.gpu
+                    gate = contextlib.nullcontext() if split or isolated or on_processor else self.gpu
                     _log(f"job {control.jid[:8]} {eid} on {backend} starts; GPU {_gpu_memory() or 'unknown'}")
                     with gate:
                         reason = self.busy_check()  # again after this request has reached its bounded execution slot
@@ -1627,12 +1647,18 @@ def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> Non
             lines.put(None)
 
     threading.Thread(target=work, daemon=True).start()
+    sampled = time.monotonic()
     try:
         while True:
+            # by the clock, not only when the job is silent: silence is mostly the GPU waiting, so a busy one read as idle
+            if time.monotonic() - sampled >= STREAM_HEARTBEAT_S and (sample := utilization_sample()) is not None:
+                sampled = time.monotonic()
+                write({"utilization": sample})
             try:
                 item = lines.get(timeout=STREAM_HEARTBEAT_S)
             except queue.Empty:
                 sample = utilization_sample()
+                sampled = time.monotonic()
                 item = {"utilization": sample or {}}
             worker.last_request = time.monotonic()
             if item is None:

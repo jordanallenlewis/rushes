@@ -97,7 +97,8 @@ def test_skin_pieces_run_on_the_worker_and_match_the_local_ones(ctx_factory, tmp
     assert skin_stage.skin_gates(doc)[0] == skin_stage.skin_gates(local)[0]
 
 
-def test_a_failing_worker_falls_back_here_and_says_so(ctx_factory, tmp_path, monkeypatch, worker):
+@pytest.mark.parametrize("retry", [False, True])
+def test_a_failing_worker_falls_back_here_and_says_so(ctx_factory, tmp_path, monkeypatch, worker, retry):
     """The second piece comes back, the first and third fail: those two run here, the finished piece is kept, and the
     run has a warning event, a fallback and a notice naming where the work went."""
     real, second_done = frames.skin_piece.fn, threading.Event()
@@ -115,14 +116,19 @@ def test_a_failing_worker_falls_back_here_and_says_so(ctx_factory, tmp_path, mon
         worker.worker.sessions, "hold", lambda *a, **k: contextlib.nullcontext()
     )  # nor the one-job device session
     monkeypatch.setattr(frames.skin_piece, "fn", flaky)
+    if retry:
+        changes = iter([{1: (0.09, "to keep the original skin detail")}, {}])
+        monkeypatch.setattr(skin_stage, "_adjustments", lambda *_: next(changes))
     main = ts._face_clip(tmp_path / "take.mkv", 36)
     ctx, _ = ts._ctx(ctx_factory, main, 1.2, SPANS)
     said = []
     monkeypatch.setattr(ctx.events, "notice", lambda level, msg, **k: said.append((level, msg)))
     assert run_stage(ctx, load_stages()["skin"])
     doc = read_artifact(ctx.w("skin.json"), "skin")
-    assert doc["device"] == "torch:cuda + cpu" and len(list(ctx.w("skin").glob("*.mkv"))) == 3
-    assert [p["frames_on"] for p in doc["pieces"].values()] == ["cpu", "torch:cuda", "cpu"]
+    assert doc["device"] == ("cpu" if retry else "torch:cuda + cpu") and len(list(ctx.w("skin").glob("*.mkv"))) == 3
+    assert [p["frames_on"] for p in doc["pieces"].values()] == ["cpu", "cpu" if retry else "torch:cuda", "cpu"]
+    if retry:
+        assert doc["pieces"]["0001"]["strength"] == 0.09
     rec = load_state(ctx)["stages"]["skin"]
     assert rec["frames_on"] == "cpu"
     assert [(f["from"], f["to"]) for f in rec["fallbacks"]] == [("remote:cuda", "cpu")]

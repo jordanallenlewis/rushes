@@ -48,6 +48,7 @@ sample the picker falls back to distinct pictures sampled across the edit.
 from __future__ import annotations
 
 import functools
+import itertools
 import math
 import os
 import subprocess
@@ -314,6 +315,7 @@ def _ppm_frames(stream) -> Iterator[np.ndarray]:  # noqa: ANN001 - a binary pipe
         yield np.frombuffer(buf, np.uint8).reshape(h, w, 3)
 
 
+SEEK_GAP_S = 5.0  # decode on over a shorter gap between wanted frames; a seek decodes up to a keyframe interval (1-5 s)
 READ_AHEAD = 8  # decoded frames waiting while the caller measures the previous ones (~1.5 MB each at 960 px)
 
 
@@ -383,6 +385,29 @@ def grab_many(
     for t in want:
         by_index.setdefault(frame_index(t, fps), []).append(t)
     order = sorted(by_index)
+    # a refinement pass asks for a few frames beside each other: from a seek on, not from the start of the rush
+    cuts = [i for i in range(1, len(order)) if order[i] - order[i - 1] > SEEK_GAP_S * fps]
+    if order[0] > SEEK_GAP_S * fps or cuts:
+        for a, z in itertools.pairwise([0, *cuts, len(order)]):
+            yield from _grab_run(src, {k: by_index[k] for k in order[a:z]}, w, threads, decode_args, work_height)
+        return
+    yield from _grab_run(src, by_index, w, threads, decode_args, work_height)
+
+
+def _grab_run(
+    src: Path | str,
+    by_index: dict[int, list[float]],
+    w: int,
+    threads: int,
+    decode_args: list[str] | None,
+    work_height: int,
+) -> Iterator[tuple[list[float], np.ndarray | None]]:
+    """`grab_many` for frames near each other: one decode, from a seek to the first of them. ``-ss`` with a time asked for
+    lands on the same frame as in `grab_rgb`, and the others are counted from it."""
+    order = sorted(by_index)
+    first = order[0]
+    seek = ["-ss", f"{max(0.0, by_index[first][0]):.3f}"] if first > 0 else []
+    base = first if seek else 0
     cmd = [
         "ffmpeg",
         "-v",
@@ -390,6 +415,7 @@ def grab_many(
         "-nostdin",
         *(["-threads", str(threads)] if threads else []),
         *(decode_args or []),
+        *seek,
         "-i",
         str(src),
     ]
@@ -398,7 +424,7 @@ def grab_many(
         "0:v:0",
         "-an",
         "-vf",
-        f"select='{_select(order)}',{scale_filter(w, work_height)}",
+        f"select='{_select([k - base for k in order])}',{scale_filter(w, work_height)}",
         "-fps_mode",
         "passthrough",
     ]
@@ -422,7 +448,7 @@ def grab_many(
             log(f"thumbnails: one decode read {done} of {len(order)} frames ({why or 'the rush ended'}); seeking the rest")
     if done == 0 and decode_args:
         log("thumbnails: hardware candidate decode unavailable; retrying in software")
-        yield from grab_many(src, times, w, threads, [], work_height)
+        yield from _grab_run(src, by_index, w, threads, [], work_height)
         return
     for k in order[done:]:  # past the decodable end (or the decode failed): what one seek per time gives
         for t in by_index[k]:
