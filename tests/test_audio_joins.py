@@ -148,7 +148,8 @@ def test_audio_stage_sends_a_sting_bearing_timeline_to_the_finish_chain(tmp_path
     write_artifact(ctx.w("edl.json"), "edl", edl)
     write_artifact(ctx.w("words.json"), "words", [])
 
-    def finish(stage_ctx, _cfg, edit, _words, _edl):
+    def finish(stage_ctx, _cfg, edit, _words, _edl, *, no_speech):
+        assert no_speech
         shutil.copyfile(edit, stage_ctx.w("mix.wav"))
 
     monkeypatch.setattr(audio_stage, "_voice", finish)

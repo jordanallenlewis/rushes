@@ -100,6 +100,7 @@ from .. import holds as holdslib
 from .. import trims as trimlib
 from .. import voice_lead as VL
 from ..artifacts import artifact_names, read_artifact, write_artifact
+from ..audio import soundrun
 from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, tone_ratios
 from ..caption_band import Band
 from ..contract import RushesError
@@ -158,13 +159,17 @@ class QARun:
     def words_out(self) -> list:
         return self.art("work/words_out.json", "words_out", [])
 
+    @functools.cached_property
+    def transcript(self) -> list[dict] | None:
+        return soundrun.transcript(self.ctx.w("words.json"))
+
     @property
     def speech_words(self) -> list:
         """Audible words in edit time, including fillers and restarts hidden only from captions."""
         from .captions import output_words  # noqa: PLC0415
 
         if "speech" not in self._arts:
-            words = self.art("work/words.json", "words", [])
+            words = self.transcript
             pieces = (self.edl or {}).get("pieces")
             self._arts["speech"] = (
                 output_words(words, pieces, set(self.edl.get("trimmed_words") or [])) if words and pieces else self.words_out
@@ -313,6 +318,9 @@ def harshness_check(r: QARun, wav: Path) -> None:
     with no spliced voice, no voice bus or too little speech they are recorded as not checked."""
     import soundfile as sf  # noqa: PLC0415
 
+    if soundrun.no_speech(r.transcript, r.speech_words):
+        r.info["harshness"] = r.info["tone"] = "not checked (no speech in this edit)"
+        return
     voice, bus = r.ctx.w("voice_edit.wav"), r.ctx.w("voice_bus.wav")
     if not voice.exists() or not bus.exists():
         r.info["harshness"] = r.info["tone"] = f"not checked (no {'spliced voice' if not voice.exists() else 'voice bus'})"
@@ -3814,7 +3822,10 @@ def sound_licence_gates(r: QARun) -> None:
     """``sound_licence``: every music, ambience and SFX asset in the master has a licence that allows publishing
     (recorded in work/audio.json and work/sfx.json, the provenance); the records go to ``info.sound_assets``."""
     aj = r.art("work/audio.json", "audio", {}) or {}
-    assets = list(((aj.get("sound") or {}).get("assets")) or [])
+    sound = aj.get("sound") or {}
+    if r.ctx.p("audio.chain") == "simple" and aj.get("chain") != "voice":
+        r.notices.extend(sound.get("skipped") or [])
+    assets = list(sound.get("assets") or [])
     sj = r.art("work/sfx.json", "sfx", None)
     if sj and sj.get("mix") == "work/mix_sfx.wav" and "sfx" not in (r.ctx.p("stages.skip") or []):
         assets += list(sj.get("assets") or [])
@@ -4266,7 +4277,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 
 @stage(
     "qa",
-    version=11,
+    version=12,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),
         *("captions", "graphics", "brand_values", "cards.enabled", "chapters.strip"),
