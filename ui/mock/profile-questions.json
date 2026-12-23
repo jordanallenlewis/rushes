@@ -75,7 +75,7 @@
    "highlight"
   ],
   "default": "clean",
-  "help": "Clean phrases or active-word highlighting."
+  "help": "Both styles colour the spoken word by default."
  },
  {
   "id": "caption_highlight",
@@ -88,8 +88,8 @@
    "both",
    "none"
   ],
-  "default": "auto",
-  "help": "The spoken word, the keywords, both or none; auto follows the caption style."
+  "default": "spoken",
+  "help": "Colour the spoken word during speech. Choose keywords, both, none or the legacy auto style."
  },
  {
   "id": "camoverlay_style",

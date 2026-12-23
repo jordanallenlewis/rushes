@@ -1,4 +1,4 @@
-"""#663: a card's words stay up long enough to read, at the captions' own reading speed."""
+"""#663: a card's words stay up long enough to read, at a calm reading speed."""
 
 from __future__ import annotations
 
@@ -32,9 +32,10 @@ def test_every_text_on_the_card_counts_and_settings_do_not():
     assert card_reading([{"id": "s", "kind": "subscribe", "out0": 0.0, "out1": 0.1, "params": {}}], MAX_CPS, 0.3) == []
 
 
-def test_cards_and_captions_share_one_reading_speed():
-    profile = load("base", hardware="cpu")
-    assert Reading().max_cps == MAX_CPS == profile.get("captions.max_cps")
+def test_a_card_is_read_calmly_even_when_captions_keep_pace_with_fast_speech():
+    assert Reading().max_cps == MAX_CPS < load("base", hardware="cpu").get("captions.max_cps")
+    r = gate([card(2.5)], **{"captions.max_cps": 28.0})  # 60 characters: enough at 28 a second, not at 17
+    assert r.info["card_reading_time"]["max_cps"] == MAX_CPS and r.info["card_reading_time"]["short"]
 
 
 def gate(cues, **keys):

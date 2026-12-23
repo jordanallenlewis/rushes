@@ -85,10 +85,10 @@ def _hl_events():
 
 def test_highlight_never_uses_bold():
     subs = _hl_events()
-    assert len(subs) == 3
+    assert len([ev for ev in subs if "1c" in ev.text]) == 3
     for ev in subs:
         assert "\\b1" not in ev.text and "\\b0" not in ev.text
-        assert "\\1c&H0000D4FF&" in ev.text  # the active word: accent colour (ASS is BGR)
+        assert "1c" not in ev.text or "\\1c&H0000D4FF&" in ev.text
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")

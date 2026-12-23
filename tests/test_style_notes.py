@@ -57,7 +57,7 @@ def test_phrasebook_maps_one_sentence_with_the_mapping_shown(tmp_path):
         "label": "Longest pause kept (s)",
         "sure": True,
     }
-    assert rows["captions.size"]["proposed"] == 0.065 and rows["captions.size"]["phrase"] == "big bold captions"
+    assert rows["captions.size"]["proposed"] == pytest.approx(0.0936) and rows["captions.size"]["phrase"] == "big bold captions"
     assert rows["sound.music"]["proposed"] == "none"
     assert [r["key"] for r in d["unchanged"]] == ["captions.bold"]  # already bold: shown, not proposed
     assert d["unmapped"] == [] and d["blocked_by_lock"] == []
@@ -96,7 +96,7 @@ def test_unknown_phrase_is_unmapped_and_no_model_says_so(tmp_path):
 def test_two_phrases_on_one_key_keep_the_first_and_list_the_conflict(tmp_path):
     _d, prof = _mine(tmp_path)
     d = sn.propose(prof, "big captions, small captions")
-    assert [(r["key"], r["proposed"]) for r in d["rows"]] == [("captions.size", 0.065)]
+    assert [(r["key"], r["proposed"]) for r in d["rows"]] == [("captions.size", pytest.approx(0.0936))]
     assert d["conflicts"][0]["phrase"] == "small captions" and d["conflicts"][0]["kept"] == "big captions"
 
 

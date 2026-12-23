@@ -30,7 +30,7 @@ MAX_TEXT = 2000  # characters: a direction is a sentence or two; anything longer
 NOT_APPLIED = "NOT applied"
 KEPT = "It stays a note for whoever drives Rushes."
 # where the captions' last line sits (captions.position, a share of the height from the top) for a named place
-CAPTION_PLACES = {"top": 0.2, "middle": 0.55, "bottom": 0.915}
+CAPTION_PLACES = {"top": 0.2, "middle": 0.55, "bottom": 0.879}
 # the stage that draws each kind of decision (what a re-run starts from; feedback.EDIT_STAGE for what apply writes)
 STAGE = {"cuts": "cut", "removed": "cut", "graphics": "graphics", "broll": "broll", "moves": "moves"}
 STAGE |= {"captions": "captions", "chapters": "plan", "cards": "cards", "layout": "layout", "intro": "cut", "cold_open": "cut"}

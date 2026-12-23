@@ -28,11 +28,12 @@ warns (a `notice` event with the fix) and skips the cards with the reason; `rush
 
 ## 2. Turn graphics on
 
-`screen-tutorial` has graphics on with the lower third. For any other profile:
+All built-in profiles leave cards and lower thirds off. Enable graphics and choose the items you want.
 
 ```toml
 [graphics]
 enabled = true
+link_cards = true
 subscribe = true
 lower_third = { template = "lower-third/clean", at = "first_sentence", title = "Measuring a warming world", subtitle = "Part 2" }
 end_card = { template = "end-card/clean", title = "Thanks for watching", subtitle = "" }
@@ -52,7 +53,7 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
 - **Link cards**: when a phrase in `graphics.links` is spoken, a card shows the label and the address (without
   `https://`). Each link appears at most once, at least `graphics.min_gap` seconds after the previous card; a mention
   that comes too soon waits for the next one.
-- **Chapter cards**: one at each chapter after the first (`graphics.chapter_cards`, off in `screen-tutorial`).
+- **Chapter cards**: one at each chapter after the first (`graphics.chapter_cards`, off by default).
 - **Subscribe + bell**: `graphics.subscribe = true` adds one subtle, silent three-second click animation. It follows
   the first salient sentence after 20% when `work/salience.json` is available, or a sentence end or pause near 30%,
   and moves later to avoid B-roll and other graphics. It is skipped with a recorded reason if it cannot stay outside

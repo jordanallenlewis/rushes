@@ -98,10 +98,10 @@ test('moving a slider writes the keys the profile builder writes', async ({ page
   const file = page.getByTestId('profile-file');
   await expect(file).toContainText('extends = "builtin:talking-head"');
   await expect(file).toContainText('[cut]\nmax_pause = 0.5\npre_roll = 0.15\npost_roll = 0.2\nmax_cuts_per_min = 20');
-  await expect(file).toContainText('[captions]\nstyle = "highlight"\nhighlight = "both"');
+  await expect(file).toContainText('[captions]\nhighlight = "both"');
   await expect(file).toContainText('[sound]\nambience = "none"');
   // the same text the builder gives for these answers (what `rushes profile new --json` prints)
-  const built = await page.evaluate(() => fetch('api/profile/draft', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ answers: { name: 'Talking head copy', base_profile: 'talking-head', render_width: 1920, render_height: 1080, accent_colour: '', pacing: 'tight', caption_style: 'highlight', caption_highlight: 'both', ambience: false } }) }).then((r) => r.json()).then((b: { data: { toml: string } }) => b.data.toml));
+  const built = await page.evaluate(() => fetch('api/profile/draft', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ answers: { name: 'Talking head copy', base_profile: 'talking-head', render_width: 1920, render_height: 1080, accent_colour: '', pacing: 'tight', caption_style: 'clean', caption_highlight: 'both', ambience: false } }) }).then((r) => r.json()).then((b: { data: { toml: string } }) => b.data.toml));
   expect(await file.textContent()).toBe(built);
 
   // a slider with keys of its own sends them beside the answers, and they land in their sections
@@ -113,7 +113,7 @@ test('moving a slider writes the keys the profile builder writes', async ({ page
   const sent = page.waitForRequest((r) => r.url().includes('/api/profile/save'));
   await saveAs(page, 'Parity check');
   const body = (await sent).postDataJSON() as { answers: Record<string, unknown>; set: Record<string, unknown>; overwrite: boolean };
-  expect(body.answers).toMatchObject({ name: 'Parity check', base_profile: 'talking-head', pacing: 'tight', caption_style: 'highlight', caption_highlight: 'both', ambience: false });
+  expect(body.answers).toMatchObject({ name: 'Parity check', base_profile: 'talking-head', pacing: 'tight', caption_style: 'clean', caption_highlight: 'both', ambience: false });
   expect(body.set).toEqual({ 'moves.style': 'energetic', 'graphics.enabled': false });
   expect(body.overwrite).toBe(false);
   await expect(status(page)).toContainText('Saved as parity-check');

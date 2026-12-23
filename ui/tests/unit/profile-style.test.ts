@@ -78,7 +78,7 @@ describe('the sliders', () => {
 
   it('starts on the builder\'s defaults, and a key slider starts unset', () => {
     const d = fresh();
-    expect(Object.fromEntries(MACROS.map((m) => [m.id, stopOf(m, d)]))).toEqual({ pacing: 1, camera: null, captions: 0, look: null, sound: 1, graphics: null });
+    expect(Object.fromEntries(MACROS.map((m) => [m.id, stopOf(m, d)]))).toEqual({ pacing: 1, camera: null, captions: 1, look: null, sound: 1, graphics: null });
   });
 
   it('moving a slider changes its answers or its keys and nothing else; clearing takes its keys away', () => {
