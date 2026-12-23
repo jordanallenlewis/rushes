@@ -7,6 +7,8 @@ use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use crate::background::OnClose;
+
 /// A version gets this many starts to show the studio; the next start offers the version before it.
 pub const MAX_TRIES: u32 = 2;
 
@@ -93,6 +95,13 @@ pub struct State {
     pub skip: Vec<String>,
     /// The studio's theme the last time it was on screen.
     pub theme: Theme,
+    /// What closing the window does.
+    pub on_close: OnClose,
+    /// It was said that this desktop shows no icon to keep running with.
+    pub told_no_icon: bool,
+    /// The next start shows the window even when the computer started Rushes: an update restarts it with the
+    /// arguments it had.
+    pub show_next: bool,
 }
 
 impl Default for State {
@@ -108,6 +117,9 @@ impl Default for State {
             starting: None,
             skip: Vec::new(),
             theme: Theme::System,
+            on_close: OnClose::Ask,
+            told_no_icon: false,
+            show_next: false,
         }
     }
 }
@@ -237,6 +249,17 @@ pub(crate) mod tests {
         let state = State::load(&path);
         assert!(state.welcomed);
         assert_eq!(state.theme, Theme::System);
+    }
+
+    #[test]
+    fn what_closing_does_survives_a_restart() {
+        let path = folder("on-close").join("state.json");
+        let state = State {
+            on_close: OnClose::Keep,
+            ..State::default()
+        };
+        state.save(&path).unwrap();
+        assert_eq!(State::load(&path).on_close, OnClose::Keep);
     }
 
     #[test]

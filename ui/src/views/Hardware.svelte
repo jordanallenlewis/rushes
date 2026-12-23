@@ -9,6 +9,7 @@
   import { shell } from '../lib/shell.svelte';
   import { chrome, requestGraphicsInstall } from '../lib/platform';
   import type { Hardware, HardwareChoice as Choice, HardwareLive, PairedWorker, Sharing, SharingPair, WorkerTest } from '../lib/types';
+  import { whileVisible } from '../lib/whileVisible';
   import AddWorker from '../components/AddWorker.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
@@ -117,10 +118,10 @@
   // capabilities arrive after the page
   $effect(() => { if (app.caps.setup && !started) { started = true; void load(); void loadWorkers(); if (app.caps.hardware_live) void sample(); } });
   onMount(() => {
-    const fast = setInterval(() => { if (app.caps.hardware_live) void sample(); void loadSharing(); }, 1000);
-    const slow = setInterval(() => { if (app.caps.setup && !saving) void load(true); }, 4000);
-    const workersTick = setInterval(() => void loadWorkers(), 15000);
-    return () => { clearInterval(fast); clearInterval(slow); clearInterval(workersTick); };
+    const fast = whileVisible(() => { if (app.caps.hardware_live) void sample(); void loadSharing(); }, 1000);
+    const slow = whileVisible(() => { if (app.caps.setup && !saving) void load(true); }, 4000);
+    const workersTick = whileVisible(() => void loadWorkers(), 15000);
+    return () => { fast(); slow(); workersTick(); };
   });
 
   /** The controls stay enabled, so the keyboard focus stays where it is; a change made meanwhile is saved after. */

@@ -52,10 +52,37 @@ Then the app does this by itself, each once:
 Then the studio opens. Projects go to a folder `Rushes` in your videos folder until you open another one.
 
 **Open footage** by dropping a folder on the window, or with File, Open Footage. Files dropped while the studio asks for
-footage go into that project. A notification tells you when a run ends while the window is in the background.
+footage go into that project. A notification tells you when a run ends or needs your answer while the window is closed or minimized.
 
 **Links.** `rushes://` opens the app, for example `rushes://take/holiday`. A link only shows a page: it cannot start a
 run or change anything.
+
+## Keep it running in the background
+
+The first time you close the window, Rushes asks: **Keep running** or **Quit**. It remembers the answer. To change it, use
+**Keep Running When the Window Is Closed** in the File menu (on a Mac, in the Rushes menu).
+
+While it keeps running, edits go on and a small Rushes icon stays:
+
+| Computer | Where the icon is |
+|---|---|
+| Windows | At the right end of the taskbar. Windows may put it behind the small arrow there; drag it out to always see it |
+| Mac | In the menu bar. The red button hides the window without a question, as in other Mac apps, and a click on the Dock icon brings it back |
+| Linux | In the bar of desktops that show such icons, for example KDE Plasma, Cinnamon and Ubuntu. GNOME elsewhere needs its AppIndicator extension |
+
+- **Left click** opens the window. Starting Rushes again, a `rushes://` link and footage opened with Rushes do the same.
+- **Right click** shows the menu: Open Rushes, what it is doing ("Editing, about 12 min left"), Share This Computer, and
+  Quit Rushes. The time appears once Rushes knows how long each step takes, which is after the first full run of a project.
+- **A notification** says when a run finishes, fails or needs your answer. Click it to open the window.
+- **On a desktop without a place for icons** there would be no way back, so closing the window quits. Rushes says so once.
+  If the place disappears later, the window comes back by itself.
+
+**Quit ends everything.** It asks first when an edit is going, or when another computer is using this one. Only the Quit of
+the Mac's Dock menu does not ask. Logging out and shutting down are never held up: the edit stops, what is finished is kept,
+and the next run continues from there.
+
+**Start Rushes with This Computer**, in the same menu, is off until you switch it on. Rushes then starts without its window
+when you log in. It is set for you only and needs no administrator. Sharing is off after each start.
 
 ## Always in sync
 
@@ -80,7 +107,7 @@ one, for example with GPU packages you added, put its path in `state.json` (in t
 ## Updates
 
 The app looks for an update soon after the start and every six hours. It downloads it quietly, checks its signature, and
-asks before it restarts. It never interrupts a run. Switch this off in the menu: Look for Updates Automatically. Check
+asks before it restarts. It never interrupts a run, and waits with its question while the window is closed. Switch this off in the menu: Look for Updates Automatically. Check
 for Updates in the same menu always works.
 
 The check is one request to GitHub for `latest.json`. It says nothing about you, your computer's name or your videos;
@@ -96,6 +123,8 @@ GitHub sees your IP address, as with any download.
 - **The `.deb`** is replaced by installing the newer one. The app tells you where it is.
 
 ## Uninstall
+
+Switch off Start Rushes with This Computer first, if you use it.
 
 | Computer | The app | Its data: engine, settings, logs |
 |---|---|---|

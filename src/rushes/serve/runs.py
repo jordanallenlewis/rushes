@@ -23,6 +23,7 @@ from typing import Any, Iterator
 from ..cache import INHERITED_LOCK_ENV, RunLock
 from ..contract import RushesError
 from ..lease import STUDIO_ENV
+from .left import TimeLeft
 
 try:
     import fcntl
@@ -61,6 +62,15 @@ class Run:
     # group id reserved, so the group may still be signalled: children that outlive the leader are killed on cancel.
     reaped: bool = False
     tail: str = ""  # the stderr tail kept when the log is closed (an ended run pruned from the list)
+    left: TimeLeft | None = None
+
+    def left_s(self) -> float | None:
+        """Seconds until this run ends, as the studio estimates it; None while it cannot tell, and when it is not running."""
+        if self.state != "running":
+            return None
+        if self.left is None:
+            self.left = TimeLeft(self.outdir, self.started)
+        return self.left.seconds()
 
     def view(self) -> dict:
         return {
@@ -76,6 +86,7 @@ class Run:
             "exit_code": self.exit_code,
             "events_run": self.events_run,
             "last_event": self.last_event,
+            "left_s": self.left_s(),
             "envelope": self.envelope,
             "stderr_tail": self.stderr_tail(),
         }

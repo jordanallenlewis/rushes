@@ -22,6 +22,18 @@ pub fn get(ready: &Ready, path: &str, timeout: Duration) -> io::Result<Answer> {
     read_answer(stream)
 }
 
+/// `POST` a small JSON body.
+pub fn post(ready: &Ready, path: &str, json: &str, timeout: Duration) -> io::Result<Answer> {
+    let mut stream = connect(ready, timeout)?;
+    write!(
+        stream,
+        "POST {path} HTTP/1.1\r\n{}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{json}",
+        head(ready),
+        json.len()
+    )?;
+    read_answer(stream)
+}
+
 /// `PUT` a file, the way the studio's upload does (`/api/takes/{take}/upload/{name}`).
 pub fn put_file(ready: &Ready, path: &str, file: &Path) -> io::Result<Answer> {
     let mut source = File::open(file)?;
@@ -170,6 +182,21 @@ mod tests {
         assert!(sent.starts_with("GET /api/runs HTTP/1.1\r\n"));
         assert!(sent.contains(&format!("Host: 127.0.0.1:{}\r\n", ready.port)));
         assert!(sent.contains("Authorization: Bearer secret\r\n"));
+    }
+
+    #[test]
+    fn a_change_is_sent_as_json() {
+        let (ready, server) = answering("HTTP/1.1 200 OK\r\n\r\n{}", br#"{"on": true}"#);
+        let answer = post(
+            &ready,
+            "/api/sharing",
+            r#"{"on": true}"#,
+            Duration::from_secs(5),
+        );
+        assert_eq!(answer.unwrap().status, 200);
+        let sent = server.join().unwrap();
+        assert!(sent.starts_with("POST /api/sharing HTTP/1.1\r\n"));
+        assert!(sent.contains("Content-Type: application/json\r\nContent-Length: 12\r\n\r\n"));
     }
 
     #[test]

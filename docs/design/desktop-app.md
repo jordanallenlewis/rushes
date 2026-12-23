@@ -74,8 +74,19 @@ is a smaller way: the one from before is kept, and used when the new one cannot 
 **FFmpeg is not included.** The usual builds are GPL and the project ships only permissive parts. The app finds it, or
 offers winget or Homebrew, or shows the command.
 
-**No tray icon.** Closing the window stops the engine, after a question when a run is going. An app that keeps running
-out of sight needs a reason, and nobody asked for one yet.
+**Closing the window can keep the engine running.** An edit takes long, and a computer can help others while nobody looks
+at it. The first close asks, and an icon in the notification area is the way back. What each event does is one table in
+`core/src/background.rs`. Three rules decide the odd cases: a window is hidden only where something brings it back, Quit
+ends everything and asks when work would be lost, and a logout is never held up by a question.
+
+**The Linux icon goes over D-Bus** (StatusNotifierItem, Tauri's `linux-ksni`) and not through libappindicator. Then a left
+click arrives, and the app can ask whether the desktop shows such icons at all. libappindicator does not say.
+
+**The icon is made from the brand's small mark** when the app starts: white on a dark tile, which can be read on a light
+and on a dark bar. A Mac gets the plain mark as a template image and colours it itself.
+
+**The hidden page rests.** WebKit notices that its window is gone; WebView2 is told. The studio then stops asking the engine
+for its lists (`ui/src/lib/whileVisible.ts`), and the app itself asks half as often.
 
 ## What is open
 

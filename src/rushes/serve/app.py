@@ -1816,6 +1816,7 @@ def build_app(cfg: Config) -> Starlette:
             "code": lan.shown(code[0]) if code else None,
             "code_s": round(code[1]) if code else None,
             "about": SHARE_ABOUT,
+            "jobs": s.jobs() if s is not None else 0,
             "error": shared.get("error"),
             "pairs": pairs,
             "paired": news,
