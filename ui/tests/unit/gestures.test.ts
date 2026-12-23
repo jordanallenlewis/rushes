@@ -52,8 +52,8 @@ describe('captions band: drag vertically to set captions.position', () => {
   it('reads the baseline the captions use (the most common one)', () => {
     const c = (b: number) => ({ placement: { baseline: b } });
     expect(baselineOf([c(0.915), c(0.915), c(0.8)])).toBe(0.915);
-    expect(baselineOf([])).toBe(0.915); // the base profile's captions.position
-    expect(baselineOf([{}, { placement: {} }])).toBe(0.915);
+    expect(baselineOf([])).toBe(0.879); // the base profile's captions.position
+    expect(baselineOf([{}, { placement: {} }])).toBe(0.879);
   });
   it('follows the finger and stays within the profile range', () => {
     expect(dragBaseline(0.9, -0.2)).toBeCloseTo(0.7, 6);

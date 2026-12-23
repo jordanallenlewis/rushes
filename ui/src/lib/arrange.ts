@@ -88,7 +88,7 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000;
 // ---- the captions band (captions.position: the last line's baseline, a share of the frame height from the top)
 export const BASELINE_MIN = 0.1;
 export const BASELINE_MAX = 0.98;
-export const BASELINE_DEFAULT = 0.915; // the base profile's captions.position
+export const BASELINE_DEFAULT = 0.879; // the base profile's captions.position
 
 /** The baseline the captions sit on now: the most common one in the pack's placements. */
 export function baselineOf(captions: { placement?: { baseline?: number } | null }[]): number {
