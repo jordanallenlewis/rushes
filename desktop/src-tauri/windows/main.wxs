@@ -63,9 +63,10 @@
       </DirectorySearch>
     </Property>
     <Property Id="INSTALLDIR" Secure="yes" />
-    <!-- The same folder as before, so a pinned icon and "Start Rushes with This Computer" still find it. -->
+    <!-- An update never moves: two versions share their files' components, which can be in one folder only.
+         The same folder as before, so a pinned icon and "Start Rushes with This Computer" still find it. -->
     <SetProperty Action="FolderFromSetup" Id="INSTALLDIR" Value="[RUSHES_SETUP_FOLDER]" After="AppSearch" Sequence="both">RUSHES_SETUP_FOLDER AND NOT RUSHES_FOLDER AND NOT INSTALLDIR</SetProperty>
-    <SetProperty Action="FolderFromBefore" Id="INSTALLDIR" Value="[RUSHES_FOLDER]" After="FolderFromSetup" Sequence="both">RUSHES_FOLDER AND NOT INSTALLDIR</SetProperty>
+    <SetProperty Action="FolderFromBefore" Id="INSTALLDIR" Value="[RUSHES_FOLDER]" After="FolderFromSetup" Sequence="both">RUSHES_FOLDER</SetProperty>
     <SetProperty Action="SetupToRemove" Id="SETUPBEFORE" Value="[RUSHES_SETUP_FOLDER]" After="FolderFromBefore" Sequence="both">RUSHES_SETUP_FOLDER</SetProperty>
 
     <!-- Settings, Apps -->
@@ -97,11 +98,11 @@
         <File Id="Path" Source="{{main_binary_path}}" KeyPath="yes" Checksum="yes" />
       </Component>
       {{#each binaries as |bin| ~}}
-      <Component Id="{{bin.id}}" Guid="{{bin.guid}}">
+      <!-- * is made from the path, so it stays the same. Tauri's own is a new one in every build (RemoveExistingProducts) -->
+      <Component Id="{{bin.id}}" Guid="*">
         <File Id="Bin_{{bin.id}}" Source="{{bin.path}}" KeyPath="yes" />
       </Component>
       {{/each~}}
-      {{resources}}
       <Component Id="Registry" Guid="665686da-2eec-4068-ac41-4f53ae2b8512">
         <RegistryKey Root="HKMU" Key="Software\\{{manufacturer}}\\{{product_name}}">
           <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
@@ -170,9 +171,7 @@
       {{#each binaries as |bin| ~}}
       <ComponentRef Id="{{bin.id}}" />
       {{/each~}}
-      {{#each resource_file_ids as |resource_file_id| ~}}
-      <ComponentRef Id="{{resource_file_id}}" />
-      {{/each~}}
+      <ComponentGroupRef Id="Engine" />
     </Feature>
 
     <!-- WebView2 shows the app's window. Windows 11 has it; Microsoft's own small program gets it for this person. -->
@@ -190,9 +189,12 @@
     <InstallExecuteSequence>
       <Custom Action="NewerIsThere" After="FindRelatedProducts">RUSHES_NEWER AND NOT RUSHES_GO_BACK AND NOT Installed</Custom>
       <Custom Action="CloseRushes" Before="InstallValidate">1</Custom>
-      <RemoveExistingProducts After="InstallInitialize" />
       <Custom Action="GetWebView2" Before="InstallFinalize"><![CDATA[NOT REMOVE AND (NOT WEBVIEW2 OR WEBVIEW2 = "0.0.0.0")]]></Custom>
-      <Custom Action="OpenRushes" After="InstallFinalize">AUTOLAUNCHAPP AND NOT Installed</Custom>
+      <!-- Only when the new version is complete. Before that, a failure would have to bring the removed version back, and
+           without an administrator Windows Installer may not write its own list of products again: it would be gone.
+           So for a moment both are there, and what both have must be the same component in each (Guid). -->
+      <RemoveExistingProducts After="InstallFinalize" />
+      <Custom Action="OpenRushes" After="RemoveExistingProducts">AUTOLAUNCHAPP AND NOT Installed</Custom>
       <Custom Action="AfterRemove" After="OpenRushes">REMOVE = "ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
     </InstallExecuteSequence>
   </Product>

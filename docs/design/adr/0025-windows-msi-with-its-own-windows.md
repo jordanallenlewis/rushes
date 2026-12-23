@@ -42,6 +42,11 @@ Facts that decided it:
 
 - **The setup program is replaced in the same transaction,** in its folder, so pinned icons and the start with Windows go
   on working, and a failure leaves it as it was. Only names it wrote are removed: the engine's models are in a folder below.
+- **An update removes the old version last,** after the new one is complete. In the other order a failure has to bring the
+  old one back, and Windows Installer cannot do that for a person who is no administrator: its list of products is in the
+  computer's part of the registry. Seen on Windows Server 2025 in CI. The price: files that two versions share must be the
+  same component in both, so `scripts/desktop_stage.py` lists the engine's files instead of Tauri, and an update cannot
+  move to another folder.
 - **Going back** replaces a newer version only with `RUSHES_GO_BACK=1`, which the window and the app set. The app does not
   go back to a version that came as a setup program.
 - **Removing** never deletes projects. It offers to delete the engine, the models and the settings.

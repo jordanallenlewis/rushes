@@ -9,7 +9,7 @@
   binaries/           uv itself, the copy on this machine's PATH, as rushes-uv-<triple>
   icons/              the brand's app icon in every size (tauri icon)
   setup/              on Windows: rushes_setup.dll, the installer's own windows (desktop/setup), built here because the
-                      MSI carries it as a file (windows/setup.wxs)
+                      MSI carries it as a file (windows/setup.wxs), and engine.wxs, the engine's files for the MSI
 
 The wheel is the one the Python package is released from: a wheel of another version than the app, or one without the
 studio, is refused, so an app never carries an engine or a studio from another commit's version.
@@ -168,13 +168,38 @@ def stage_uv(out: Path, triple: str) -> Path:
     return to
 
 
+def engine_wxs(names: list[str]) -> str:
+    """The engine's files for the MSI. WiX makes each Guid="*" from the file's path, so a file that two versions have is the
+    same component in both, and an update can remove the old version after the new one. Tauri's own list has new ones each time."""
+    files = "\n".join(
+        f"""      <Component Id="Engine{i}" Guid="*">
+        <File Id="Engine{i}" Source="$(sys.SOURCEFILEDIR)..\\resources\\engine\\{name}" KeyPath="yes" />
+      </Component>"""
+        for i, name in enumerate(sorted(names))
+    )
+    return f"""<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <DirectoryRef Id="INSTALLDIR">
+      <Directory Id="EngineFolder" Name="engine" />
+    </DirectoryRef>
+    <ComponentGroup Id="Engine" Directory="EngineFolder">
+{files}
+    </ComponentGroup>
+  </Fragment>
+</Wix>
+"""
+
+
 def stage_setup(out: Path) -> Path:
     """The installer's windows, with Microsoft's C library inside: a new computer may not have that one yet."""
     target = ROOT / "desktop" / "target" / "setup"
     env = os.environ | {"RUSTFLAGS": "-C target-feature=+crt-static"}
     cmd = ["cargo", "rustc", "--release", "--locked", "-p", "rushes-setup", "--lib", "--crate-type", "cdylib"]
     subprocess.run([*cmd, "--target-dir", str(target)], cwd=ROOT / "desktop", env=env, check=True)
-    return Path(shutil.copy2(target / "release" / "rushes_setup.dll", fresh(out)))
+    names = [f.name for f in (APP / "resources" / "engine").iterdir()]
+    fresh(out)
+    (out / "engine.wxs").write_text(engine_wxs(names), encoding="utf-8")
+    return Path(shutil.copy2(target / "release" / "rushes_setup.dll", out))
 
 
 def stage_icons(out: Path) -> None:

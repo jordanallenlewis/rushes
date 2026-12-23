@@ -149,7 +149,7 @@ jobs:
           tauri bundle --bundles nsis --config '{"version":"0.0.1"}'
           mv "$(ls desktop/$bundle/nsis/*-setup.exe)" out/before-setup.exe
           python scripts/app_version.py set "$(python scripts/desktop_msi.py following)"
-          tauri bundle --bundles msi
+          tauri build --bundles msi  # without --locked: the version in Cargo.lock is the new one as well
           mv "$(ls desktop/$bundle/msi/*.msi)" out/next.msi
       - name: Let people without administrator rights install for themselves, as Windows 10 and 11 do
         # this is a Windows Server, which forbids that unless told otherwise (learn.microsoft.com/windows/win32/msi/disablemsi)

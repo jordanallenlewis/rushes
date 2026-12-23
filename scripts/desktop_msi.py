@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import hashlib
 import os
 import re
 import secrets
@@ -24,7 +25,6 @@ import shutil
 import struct
 import subprocess
 import sys
-import tempfile
 import time
 import tomllib
 import zlib
@@ -35,6 +35,7 @@ if sys.platform == "win32":  # the pure parts below are tested everywhere
     from ctypes import wintypes
 
     user32, gdi32 = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("gdi32")
+    user32.GetDesktopWindow.restype = wintypes.HWND
     user32.GetDlgItem.restype = user32.GetDC.restype = user32.FindWindowExW.restype = wintypes.HWND
     user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
     user32.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
@@ -92,11 +93,12 @@ def png(width: int, height: int, bgra: bytes) -> bytes:
 
 
 def following(version: str) -> str:
-    """The version after this one, the Python way: 0.4.0b1, 0.4.0b2; 0.4.0, 0.4.1b1."""
-    m = re.fullmatch(r"(\d+\.\d+\.)(\d+)(?:(a|b|rc)(\d+))?", version)
+    """A version after this one, the Python way. Another patch number, so its program has a higher number too: Windows does
+    not know a beta from the next one there."""
+    m = re.fullmatch(r"(\d+\.\d+\.)(\d+)(?:(?:a|b|rc)\d+)?", version)
     if not m:
         raise Failed(f"{version!r} is not a version")
-    return f"{m[1]}{m[2]}{m[3]}{int(m[4]) + 1}" if m[3] else f"{m[1]}{int(m[2]) + 1}b1"
+    return f"{m[1]}{int(m[2]) + 1}b1"
 
 
 def updater_command(msi: Path) -> str:
@@ -120,6 +122,14 @@ def find(name: str, holds: int) -> int | None:
         if user32.IsWindowVisible(window) and user32.GetDlgItem(window, holds):
             return window
     return None
+
+
+def on_screen() -> list[str]:
+    window, found = None, []
+    while window := user32.FindWindowExW(None, window, None, None):
+        if user32.IsWindowVisible(window) and text(window):
+            found.append(text(window))
+    return found
 
 
 def picture(window: int, to: Path) -> None:
@@ -168,7 +178,7 @@ class Screen:
         """Until a window has this title (a pattern); then take its picture."""
         end, seen = time.monotonic() + seconds, None
         while time.monotonic() < end:
-            if (box := find("#32770", 6)) and "uninstall" in text(user32.GetDlgItem(box, 0xFFFF) or box).lower():
+            if box := find("#32770", 6):
                 # `msiexec /x` asks this itself, before our window. Settings does not.
                 self.take(box, "windows-asks")
                 user32.PostMessageW(user32.GetDlgItem(box, 6), BM_CLICK, 0, 0)
@@ -179,7 +189,8 @@ class Screen:
                     self.take(window, name)
                     return window
             time.sleep(0.2)
-        raise Failed(f"no window {title!r} after {seconds:g} s; the last one said {seen!r}")
+        self.take(user32.GetDesktopWindow(), "stuck")
+        raise Failed(f"no window {title!r} after {seconds:g} s; the last one said {seen!r}. On the screen: {on_screen()}")
 
     def take(self, window: int, name: str) -> None:
         self.count += 1
@@ -336,6 +347,20 @@ class Check:
             self.local / "rushes" / "cache" / "models" / "keep.bin",
         ]
 
+    def program(self) -> str:
+        """Which rushes-desktop.exe is there."""
+        return hashlib.sha256((self.old / "rushes-desktop.exe").read_bytes()).hexdigest()
+
+    def fails(self, msi: Path) -> None:
+        """An install that cannot write one of its files, because a folder has its name."""
+        file = self.old / "engine" / "engine.json"
+        content = file.read_bytes()
+        file.unlink()
+        file.mkdir()
+        self.run("/i", str(msi), "/qn", code=1603)
+        file.rmdir()
+        file.write_bytes(content)
+
     def save(self) -> None:
         for file in self.saved():
             file.parent.mkdir(parents=True, exist_ok=True)
@@ -387,6 +412,12 @@ class Check:
         (self.old / "engine" / "rushes-0.0.0-py3-none-any.whl").write_text("the engine before", encoding="utf-8")
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN) as k:
             winreg.SetValueEx(k, "Rushes", 0, winreg.REG_SZ, str(self.old / "rushes-desktop.exe"))
+        self.fails(self.msi)
+        there = entries()
+        expect("after a failure the setup program's version is as before", len(there) == 1 and there[0]["key"] == "Rushes")
+        files = ("uninstall.exe", "rushes-desktop.exe", "rushes-uv.exe", "engine/rushes-0.0.0-py3-none-any.whl")
+        expect("with all its files", all((self.old / f).is_file() for f in files))
+        expect("and Windows Installer has nothing", not installed_for())
         p = subprocess.Popen(updater_command(self.msi))
         self.screen.wait("^Updating to ", "updating-by-itself")
         expect("the update ends well", p.wait(600) == 0)
@@ -399,7 +430,7 @@ class Check:
 
     def newer_and_back(self) -> None:
         print("--- the next version by hand while Rushes is open, and back")
-        first = self.version()
+        first, program = self.version(), self.program()
         p = self.start("/i", str(self.next))
         self.screen.press(self.screen.wait("^Update to ", "update"), MAIN, "Update")
         self.screen.press(self.screen.wait("^Rushes is open$", "rushes-is-open"), MAIN, "Close Rushes")
@@ -407,7 +438,7 @@ class Check:
         expect("the update ends well", p.wait(60) == 0)
         self.installed(self.old)
         newer = self.version()
-        expect(f"{newer} replaced {first}", newer not in ("", first))
+        expect(f"{newer} replaced {first}", newer not in ("", first) and self.program() != program)
         self.run("/i", str(self.msi), "/qn", code=1603)
         expect("an older version does not replace it unasked", self.version() == newer)
         p = self.start("/i", str(self.msi))
@@ -415,16 +446,14 @@ class Check:
         self.screen.press(self.screen.wait("^You are back on ", "went-back", 300), OTHER, "Close")
         expect("going back ends well", p.wait(60) == 0)
         self.installed(self.old)
-        expect(f"{first} is back", self.version() == first)
+        expect(f"{first} is back", self.version() == first and self.program() == program)
 
     def failure(self) -> None:
         print("--- an update that fails")
-        before = self.version()
-        blocked = Path(tempfile.mkdtemp()) / "a-file"
-        blocked.write_text("not a folder", encoding="utf-8")
-        self.run("/i", str(self.next), "/qn", f"INSTALLDIR={blocked}\\Rushes", code=1603)
+        before, program = self.version(), self.program()
+        self.fails(self.next)
         self.installed(self.old)
-        expect("the version before is still there", self.version() == before)
+        expect("the version before is still there", self.version() == before and self.program() == program)
 
     def repair(self) -> None:
         print("--- a missing file")
@@ -437,7 +466,11 @@ class Check:
 
     def remove(self) -> None:
         print("--- removing it, first without and then with what it saved")
-        p = self.start("/x", self.code())
+        command = entries()[0]["UninstallString"]
+        print(f"     (Settings, Uninstall runs {command})")
+        p = subprocess.Popen(command)
+        if "/i" in command.lower():
+            self.screen.press(self.screen.wait("^Rushes is installed$", "uninstall-from-settings"), SIDE, "Remove Rushes")
         self.screen.press(self.screen.wait(r"^Remove Rushes\?$", "remove"), MAIN, "Remove")
         self.screen.press(self.screen.wait("^Rushes is removed$", "removed", 300), MAIN, "Close")
         expect("removing ends well", p.wait(60) == 0)
@@ -446,6 +479,9 @@ class Check:
         expect("it does not start with Windows any more", value(RUN, "Rushes") is None)
         expect("what it saved is still there", all(f.is_file() for f in self.saved()))
         self.run("/i", str(self.msi), "/qn")
+        p = self.start("/x", self.code())
+        self.screen.press(self.screen.wait(r"^Remove Rushes\?$", "remove-by-command"), OTHER, "Cancel")
+        expect("Cancel removes nothing", p.wait(60) == 1602 and len(entries()) == 1)
         self.run("/x", self.code(), "/qn", "RUSHES_REMOVE_DATA=1")
         expect("now that is gone too", not any(f.exists() for f in self.saved()))
 

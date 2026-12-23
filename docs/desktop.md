@@ -130,7 +130,7 @@ msiexec /i Rushes-windows-x64.msi /qn
 
 | Add | What it does |
 |---|---|
-| `INSTALLDIR="D:\Apps\Rushes"` | Another folder than `%LOCALAPPDATA%\Programs\Rushes` |
+| `INSTALLDIR="D:\Apps\Rushes"` | Another folder than `%LOCALAPPDATA%\Programs\Rushes`. Counts for a first install; an update stays where Rushes is |
 | `RUSHES_DESKTOP=""` | No icon on the desktop. Counts for a first install; an update leaves the icon as it is |
 | `RUSHES_GO_BACK=1` | Let this version replace a newer one |
 | `/l*v install.log` | Write down what happens, to add to a report |

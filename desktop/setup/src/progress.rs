@@ -75,7 +75,7 @@ impl Progress {
 pub fn doing(action: &str) -> Option<&'static str> {
     Some(match action {
         "CloseRushes" => "Closing Rushes",
-        "RemoveExistingProducts" => "Replacing the version before",
+        "RemoveExistingProducts" => "Removing the version before",
         "InstallFiles" => "Copying files",
         "GetWebView2" => "Getting WebView2, which shows the window, from Microsoft",
         "RemoveFiles" => "Removing files",

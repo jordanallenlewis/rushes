@@ -108,11 +108,26 @@ def test_it_removes_only_what_it_and_the_setup_program_wrote(package):
     assert not list(package.iter("{http://schemas.microsoft.com/wix/UtilExtension}RemoveFolderEx"))
 
 
-def test_a_failure_brings_the_version_before_back(package):
-    """Removing the version before belongs to the same transaction only right after InstallInitialize."""
+def test_a_failure_never_touches_the_version_before(package):
+    """Without an administrator Windows Installer cannot bring a removed version back: it goes when the new one is there."""
     sequence = package.find(f".//{WIX}InstallExecuteSequence")
-    assert sequence.find(f"{WIX}RemoveExistingProducts").get("After") == "InstallInitialize"
+    assert sequence.find(f"{WIX}RemoveExistingProducts").get("After") == "InstallFinalize"
     assert package.find(f".//{WIX}MajorUpgrade") is None
+
+
+def test_a_file_of_two_versions_is_one_component_in_both(package):
+    """Else removing the old version last would remove the new one's files."""
+    import desktop_stage  # noqa: PLC0415
+
+    text = (APP / "windows" / "main.wxs").read_text(encoding="utf-8")
+    assert "bin.guid" not in text and "{{resources}}" not in text, "Tauri makes new ones in every build"
+    engine = ET.fromstring(desktop_stage.engine_wxs(["rushes-1.whl", "engine.json"]))
+    assert [c.get("Guid") for c in engine.iter(f"{WIX}Component")] == ["*", "*"]
+    assert [f.get("Source") for f in engine.iter(f"{WIX}File")] == [
+        rf"$(sys.SOURCEFILEDIR)..\resources\engine\{name}" for name in ("engine.json", "rushes-1.whl")
+    ]
+    assert "setup/engine.wxs" in CONF["bundle"]["windows"]["wix"]["fragmentPaths"]
+    assert package.find(f".//{WIX}ComponentGroupRef").get("Id") == "Engine"
 
 
 def test_the_command_line_can_set_what_the_docs_name(package):
@@ -164,7 +179,7 @@ def test_a_picture_is_a_png():
     assert zlib.decompress(data[size + 8 : size + 8 + length]) == bytes([0, 3, 2, 1, 6, 5, 4])
 
 
-@pytest.mark.parametrize(("version", "after"), [("0.4.0b1", "0.4.0b2"), ("0.4.0rc9", "0.4.0rc10"), ("0.4.0", "0.4.1b1")])
+@pytest.mark.parametrize(("version", "after"), [("0.4.0b1", "0.4.1b1"), ("0.4.9rc9", "0.4.10b1"), ("0.4.0", "0.4.1b1")])
 def test_the_next_version_for_the_check_is_a_newer_one(version, after):
     import desktop_msi  # noqa: PLC0415
 
