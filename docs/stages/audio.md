@@ -175,7 +175,7 @@ but the edit unexpectedly used `afftdn`, the `first_choice` check fails. Choosin
 
 ## Inputs and outputs
 
-- Input: `work/voice.wav`, `work/edl.json`, and `work/words.json` if present (used to measure room tone in pauses).
+- Input: `work/voice.wav`, `work/edl.json`, `work/music.json` when the cut was laid on the music (the track to play and where it starts), and `work/words.json` if present (used to measure room tone in pauses).
 - `work/mix.wav`: the finished audio, 48 kHz; stereo, the voice centred at -3 dB per channel (both chains). `render` delivers stereo AAC (`-ac 2`, `render.audio_bitrate` 384k); any mono audio is upmixed at -3 dB per channel, so its loudness is kept.
 - `work/audio.json`: measurements before and after (integrated loudness, true peak, loudness range, crest, crest999, window crest, band balance, room-tone floor, clipped samples), every chain stage's numbers (`stages`, including the speech leveller's before/after LRA, gain range and maximum slope), the master limiter's share of time in gain reduction (`limiter_share`), the steps applied, and the gate results.
 - Intermediate files: `work/voice_edit.wav`; voice chain: `work/voice_bus.wav`, `work/fx_bus.wav`; simple chain: `work/voice_clean.wav`, `work/voice_music.wav`.

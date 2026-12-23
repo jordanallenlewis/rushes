@@ -154,7 +154,8 @@ def fake_raises_on_gpu(req: FakeReq, ctx: EngineCtx) -> FakeRes:
 def _normal(res: Any, scratch: Path) -> str:
     if dataclasses.is_dataclass(res) and not isinstance(res, type):
         res = dataclasses.asdict(res)
-    return json.dumps(res, sort_keys=True, default=str).replace(str(scratch.resolve()), "<scratch>")
+    folder = json.dumps(str(scratch.resolve()))[1:-1]  # as JSON writes it: a Windows path has its backslashes doubled
+    return json.dumps(res, sort_keys=True, default=str).replace(folder, "<scratch>")
 
 
 def engine_contract(engine: Any, sample_req: Any) -> None:

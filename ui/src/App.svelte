@@ -75,7 +75,7 @@
 </div>
 
 {#if app.route.view === 'setup'}
-  <Setup />
+  {#key app.route.section}<Setup />{/key}
 {/if}
 {#if app.sheet}
   <ShortcutSheet onclose={() => (app.sheet = false)} />

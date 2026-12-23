@@ -6,6 +6,8 @@ Pure planning lives in ``soundscape``; this module reads the run's profile and f
 
 from __future__ import annotations
 
+import hashlib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -95,6 +97,106 @@ def catalogue(ctx: Ctx) -> list[ss.Asset]:
     return ss.catalogue(soundpack.materialise(), library(ctx), allowed_plugins(ctx))
 
 
+def choose_music(
+    S: dict, cat: list[ss.Asset], runtime: float, words: list[tuple[float, float]], chapters: list[float], whole: bool = False
+) -> list[dict]:
+    """The one rule that picks the music (``sound.music``, ``music_mood``, ``music_where``): one decision per section.
+    ``whole``: one section, so one track, for the whole edit."""
+    music, where = str(S.get("music", "none")), str(S.get("music_where", "all"))
+    book = where == "bookends"
+    split = not whole and (book or bool(S.get("music_sections", True)))
+    secs = ss.sections(runtime, words, chapters, split=split, max_end=float(S.get("bookend_max_s", 20.0)) if book else None)
+    return ss.choose(cat, secs, str(S.get("music_mood", "auto")), None if music == "auto" else music, where=where, words=words)
+
+
+# ------------------------------------------------------------------------------------------------ cuts on the beat
+MUSIC_FILE = "music.json"  # the cut stage's: the track the edit was cut on, where it starts and its beats
+ON_BEAT_HEAD_S = 0.01  # s: a track that starts on a downbeat is not faded in over it
+# What the cut reads to choose the music as the audio stage would.
+MUSIC_READS = (
+    *("audio.chain", "audio.music", "audio.music_generate"),
+    *("sound.library", "sound.music", "sound.music_mood", "sound.music_where", "sound.music_start", "plugins.allow"),
+)
+
+
+@dataclass
+class EditMusic:
+    """The track an edit's cuts can be laid on."""
+
+    asset: ss.Asset
+    pick: dict | None  # the ``sound.music`` decision; None for an ``audio.music`` bed
+    y: np.ndarray  # (n, 2) at SR
+    cycle_s: float  # how long it plays before it starts again, as the audio stage loops it
+
+
+SR = 48000
+
+
+def edit_music(ctx: Ctx, runtime: float, words: list[tuple[float, float]]) -> tuple[EditMusic | None, str]:
+    """``(the music the whole edit gets, "")`` by the rule the audio stage uses, or ``(None, why there is none)``."""
+    from . import chain  # noqa: PLC0415
+
+    S = section(ctx)
+    allowed = allowed_plugins(ctx)
+    if ctx.p("audio.music"):
+        path = Path(str(ctx.p("audio.music"))).expanduser()
+        if not path.is_file():
+            return None, "the music file of audio.music is missing"
+        asset, pick = ss.read_asset(path, "path", allowed, kind="music"), None
+    elif str(ctx.p("audio.music_generate") or "").strip():
+        return None, "the music is generated after the cut"
+    elif str(S.get("music", "none")) == "none":
+        return None, ""
+    elif ctx.p("audio.chain") == "simple" and words:
+        return None, "audio.chain = simple plays no soundscape music under speech"
+    else:
+        cat = catalogue(ctx)
+        pick = choose_music(S, cat, runtime, words, [], whole=True)[0]
+        if pick["chosen"] is None:
+            return None, f"no music under the edit ({pick['reason']})"
+        asset = next(a for a in cat if a.id == pick["chosen"])
+    y = chain._load_stereo(asset.path, SR)
+    if not len(y):
+        return None, f"{asset.path.name} is empty"
+    return EditMusic(asset, pick, y, cycle_s(asset, len(y), pick is None)), ""
+
+
+def cycle_s(asset: ss.Asset, samples: int, plain: bool) -> float:
+    """How long one pass of the track lasts in the mix: the pack's loops and an ``audio.music`` bed repeat as they are
+    (``plain``); any other track gives up the crossfade at its seam (``soundscape.seam_cycle``)."""
+    k = round(ss.LOOP_XFADE * SR)
+    return (samples if plain or asset.origin == "pack" or samples <= 4 * k else samples - k) / SR
+
+
+def planned_track(ctx: Ctx, doc: dict) -> np.ndarray | None:
+    """The samples (at ``SR``) of the track ``work/music.json`` names, or None when that file is gone or another one."""
+    from . import chain  # noqa: PLC0415
+
+    want = doc["asset"]
+    if doc["bed"] == "audio.music":
+        paths = [Path(str(ctx.p("audio.music") or "")).expanduser()]
+    else:
+        paths = [a.path for a in catalogue(ctx) if a.id == want["id"]]
+    for p in paths:
+        if p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest() == want["sha256"]:
+            return chain._load_stereo(p, SR)
+    return None
+
+
+def on_beat_music(ctx: Ctx) -> dict | None:
+    """``work/music.json`` when the cut was laid on its beats, else None."""
+    f = ctx.w(MUSIC_FILE)
+    doc = read_artifact(f, "music") if f.exists() else {}
+    return doc if doc.get("on_beat") else None
+
+
+def music_start(ctx: Ctx) -> float:
+    """Where in its track the music starts (s): where the cut counted the beats from, else ``sound.music_start``."""
+    if doc := on_beat_music(ctx):
+        return float(doc["start_s"])
+    return max(0.0, float(section(ctx).get("music_start", -1.0)))
+
+
 def did(kind: str, key: list) -> str:
     return decision_key(kind, key)
 
@@ -124,14 +226,19 @@ def plan_beds(ctx: Ctx, A: dict, words: list[tuple[float, float]], edl: dict) ->
     runtime = float(edl.get("runtime") or 0.0)
     chapters = [float(c["t"]) for c in edl.get("chapters") or []]
     picks: list[dict] = []
+    planned = on_beat_music(ctx)  # the cut was laid on this track: it is played, and started where the cut counted from
     if music != "none":
-        where = str(S.get("music_where", "all"))
-        book = where == "bookends"
-        split = book or bool(S.get("music_sections", True))
-        secs = ss.sections(runtime, words, chapters, split=split, max_end=float(S.get("bookend_max_s", 20.0)) if book else None)
-        picks = ss.choose(
-            cat, secs, str(S.get("music_mood", "auto")), None if music == "auto" else music, where=where, words=words
-        )
+        if planned and "pick" in planned:
+            pick = {k: v for k, v in planned["pick"].items() if k != "fade"}
+            picks = [pick | {"t0": 0.0, "t1": round(runtime, 4)}]
+            if pick["chosen"] not in by_id:
+                raise RushesError(
+                    "stage_failed",
+                    f"the video was cut on the beat of {pick['chosen']}, which is no longer in the sound library",
+                    fix="put the track back, or run again from the cut",
+                )
+        else:
+            picks = choose_music(S, cat, runtime, words, chapters)
         main = ss.say_section("body")
         for p in picks:
             p["id"] = did("music", p["key"])
@@ -186,6 +293,8 @@ def plan_beds(ctx: Ctx, A: dict, words: list[tuple[float, float]], edl: dict) ->
                 release=float(A.get("duck_release", 0.5)),
                 hold=float(A.get("duck_hold", 1.2)),
                 beat_align=bool(S.get("beat_align", False)),
+                start_s=music_start(ctx),
+                head_s=ON_BEAT_HEAD_S if planned else None,
             )
             if dip := A.get("peak_dip"):  # the dip before the top-salience moment (rushes#665)
                 bed, info["music"]["dip"] = chain.dip_bed(bed, sr, dip)

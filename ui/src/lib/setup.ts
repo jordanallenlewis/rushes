@@ -7,7 +7,14 @@ export const SETUP_STEPS = [
   { id: 'ai', label: 'AI' },
   { id: 'footage', label: 'Footage' },
 ] as const;
-export type SetupStep = (typeof SETUP_STEPS)[number]['id'];
+export const REPORTS_STEP = { id: 'reports', label: 'Reports' } as const;
+export type SetupStep = (typeof SETUP_STEPS)[number]['id'] | typeof REPORTS_STEP.id;
+
+/** The steps to show: the usage reports come before the footage once somebody collects them, or alone after an update. */
+export function setupSteps(reports: boolean, only: boolean): { id: SetupStep; label: string }[] {
+  if (only) return [REPORTS_STEP];
+  return reports ? [...SETUP_STEPS.slice(0, -1), REPORTS_STEP, ...SETUP_STEPS.slice(-1)] : [...SETUP_STEPS];
+}
 
 /** What the form starts with: the choice in use, which on a new computer is "use what is there". */
 export function currentChoice(hw: Hardware): HardwareChoice {

@@ -12,7 +12,8 @@ brand's font, else the bundled OFL Inter).
 Engines: ``graphics/hyperframes`` (the default; the pinned, telemetry-free install from `rushes.tools`, rendered out
 of process in headless Chrome; Apache-2.0) and ``fake_engine()`` (numpy rectangles on the same motion schedule, for
 tests; not registered: tests call ``GRAPHICS.register``). A missing Node or install is ``unavailable`` with the fix
-``rushes tools install hyperframes``; ``rushes run`` never installs or downloads anything.
+``rushes tools install hyperframes``; ``rushes run`` never installs or downloads anything. The page renders without the
+user's secrets and without a network (`rushes.closed`); ``GraphicsRes.network`` says how that was done.
 
 Invariants:
 - Pad a one-frame shortfall with transparency and reject a three-frame shortfall. Test: tests/test_graphics.py::test_conform_pads_short_render_with_transparent_frame_and_fails_beyond
@@ -31,7 +32,7 @@ from typing import Any
 
 import numpy as np
 
-from .. import tools
+from .. import closed, tools
 from ..ffpipe import Pipe
 from ..fonts import BOLD, REGULAR
 from ..media import count_frames, fps_rational, probe, video_stream
@@ -63,6 +64,8 @@ class GraphicsReq:
 class GraphicsRes:
     clip: Path
     frames: int
+    network: str = ""  # how the page was kept off the network: `closed.NAMESPACE` or `closed.SETTINGS`; "" draws no page
+    network_why: str = ""  # with `closed.SETTINGS`: why there was no namespace
 
 
 GRAPHICS: Port[GraphicsReq, GraphicsRes] = Port("graphics")
@@ -158,18 +161,18 @@ def prepare_project(req: GraphicsReq, dst: Path) -> dict[str, Any]:
         "startSettled": req.start_settled,
         "endSettled": req.end_settled,
     }
-    (dst / "fonts.css").write_text(_font_css(req.params, dst))
+    (dst / "fonts.css").write_text(_font_css(req.params, dst), encoding="utf-8")
     js = json.dumps(vars_, ensure_ascii=True).replace("</", "<\\/")
-    (dst / "vars.js").write_text(f"window.RUSHES_VARS = {js};\n")
+    (dst / "vars.js").write_text(f"window.RUSHES_VARS = {js};\n", encoding="utf-8")
     shutil.copyfile(RUNTIME_DIR / "rushes-motion.js", dst / "rushes-motion.js")
-    html = (dst / "index.html").read_text()
+    html = (dst / "index.html").read_text(encoding="utf-8")
     m = re.search(r"<[^>]*\bdata-composition-id\s*=[^>]*>", html)
     if not m:
         raise EngineError("bad_input", f"{req.template}: no composition root", fix="run the template lint")
     root = m.group(0)
     for attr, val in (("data-width", req.width), ("data-height", req.height), ("data-duration", f"{req.duration:.6f}")):
         root = re.sub(rf'{attr}\s*=\s*"[^"]*"', f'{attr}="{val}"', root)
-    (dst / "index.html").write_text(html[: m.start()] + root + html[m.end() :])
+    (dst / "index.html").write_text(html[: m.start()] + root + html[m.end() :], encoding="utf-8")
     assert all((dst / f).is_file() for f in ENGINE_FILES)
     return vars_
 
@@ -246,9 +249,14 @@ def _render_hyperframes(req: GraphicsReq, ctx: EngineCtx) -> GraphicsRes:
     prepare_project(req, project)
     out = ctx.scratch / "clip.mov"
     cmd = hyperframes_command(d, str(st["node"]), project, out, req.fps)
-    env = tools.hyperframes_env(d)
     try:
-        r = subprocess.run(cmd, cwd=str(project), env=env, capture_output=True, text=True, timeout=120 + 30 * req.duration)
+        with closed.closed_proxy() as port, closed.closed_command(cmd) as shut:
+            env = tools.hyperframes_env(d) | closed.node_env(port)
+            limit = 120 + 30 * req.duration
+            # Node writes UTF-8 whatever the system's code page is
+            said = {"capture_output": True, "encoding": "utf-8", "errors": "replace"}
+            r = subprocess.run(shut.command, cwd=str(project), env=env, timeout=limit, **said)
+            network, why = shut.network, shut.why
     except subprocess.TimeoutExpired as e:
         raise EngineError("failed", f"HyperFrames render timed out after {e.timeout:.0f} s") from e
     if r.returncode != 0 or not out.is_file():
@@ -258,7 +266,7 @@ def _render_hyperframes(req: GraphicsReq, ctx: EngineCtx) -> GraphicsRes:
     if have != n:
         ctx.log(f"conformed {have} -> {n} frames")
     check_clip(out, n)
-    return GraphicsRes(out, n)
+    return GraphicsRes(out, n, network, why)
 
 
 hyperframes: FnEngine = GRAPHICS.engine(

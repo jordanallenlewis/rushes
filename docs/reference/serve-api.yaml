@@ -357,6 +357,39 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/telemetry:
+    get:
+      tags: [cli]
+      summary: "rushes telemetry status --json: {collecting, enabled, sending, why, notice_due, waiting, id}. collecting is false while Rushes has no address to send reports to"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [cli]
+      summary: "Usage reports on or off (enabled), the notice was read (seen), a new random id (reset); the answer is GET /api/telemetry's"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: {type: boolean}
+                seen: {type: boolean}
+                reset: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/telemetry/report:
+    get:
+      tags: [cli]
+      summary: "rushes telemetry show --json: {kind: waiting|last|example, reports: [the exact text of each]}"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
   /api/setup/check:
     post:
       tags: [serve]

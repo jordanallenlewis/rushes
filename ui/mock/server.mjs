@@ -731,6 +731,32 @@ const setupRoute = (method, where, command, answer) => route(method, where, asyn
 });
 setupRoute('GET', '/api/setup', 'serve setup', () => ({ done: setupDone, first: !setupDone && !listTakes().length }));
 setupRoute('POST', '/api/setup', 'serve setup', () => ({ done: (setupDone = true) }));
+// Like serve: the anonymous usage reports. Nobody collects them yet; `--reports` is a serve with an address, on which
+// the notice is due. In memory only, and nothing is ever sent.
+CAPS.telemetry = CAPS.setup;
+const usage = { collecting: argv.includes('--reports'), enabled: true, seen: false, id: null };
+const usageId = () => crypto.randomBytes(16).toString('hex');
+const usageStatus = () => {
+  const sending = usage.collecting && usage.enabled && usage.seen;
+  const why = !usage.collecting ? 'Reports are not being collected yet: this version of Rushes has no address to send them to.' : !usage.enabled ? 'You switched reports off.' : usage.seen ? '' : 'Nothing is sent before you have seen the notice.';
+  return { collecting: usage.collecting, enabled: usage.enabled, sending, why, notice_due: usage.collecting && usage.enabled && !usage.seen, waiting: 0, id: usage.id };
+};
+setupRoute('GET', '/api/telemetry', 'telemetry status', usageStatus);
+setupRoute('POST', '/api/telemetry', 'telemetry status', (b) => {
+  if ('enabled' in b) Object.assign(usage, { enabled: b.enabled, id: b.enabled ? usage.id ?? usageId() : null });
+  if (b.reset) usage.id = usage.enabled ? usageId() : null;
+  if (b.seen && usage.collecting) Object.assign(usage, { seen: true, id: usage.enabled ? usage.id ?? usageId() : null });
+  return usageStatus();
+});
+setupRoute('GET', '/api/telemetry/report', 'telemetry show', () => ({
+  kind: 'example',
+  reports: [`${JSON.stringify({
+    schema: 'rushes.telemetry/1', id: usage.id ?? '0'.repeat(32), version: '0.4.0b1', system: 'linux-debian', processor: 'amd-ryzen-9-5950x', graphics: ['nvidia-rtx-4090'],
+    memory_gb: 32, paired: ['cuda'], footage: { length: '5-15-min', resolution: '4k', rate: '26-30' }, outcome: 'finished', planned_s: 1000, actual_s: 430,
+    steps: [{ step: 'transcribe', device: 'cuda', makers: ['asr/faster-whisper'], planned_s: 30, actual_s: 31 }, { step: 'matte', device: 'together', makers: ['matte/birefnet'], planned_s: 900, actual_s: 400 }],
+    features: ['captions'], generators: [], failed_step: 'none', error: 'none',
+  })}\n`],
+}));
 setupRoute('GET', '/api/hardware', 'serve hardware', () => hardware);
 setupRoute('POST', '/api/hardware', 'serve hardware', (b) => {
   if ('gpu' in b) hardware.gpu.chosen = b.gpu;

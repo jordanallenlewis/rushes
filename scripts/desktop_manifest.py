@@ -35,7 +35,7 @@ PLATFORMS = {
 FILES = {
     "linux": [("appimage/*.AppImage", ".AppImage", True), ("deb/*.deb", ".deb", False)],
     "macos": [("dmg/*.dmg", ".dmg", False), ("macos/*.app.tar.gz", ".app.tar.gz", True)],
-    "windows": [("nsis/*-setup.exe", "-setup.exe", True)],
+    "windows": [("msi/*.msi", ".msi", True)],
 }
 
 

@@ -16,7 +16,7 @@ FORBIDDEN = ("rushes_matanyone2", "matanyone2", "sam3")
 def test_no_core_module_imports_the_plugin_or_its_models():
     hits = []
     for py in SRC.rglob("*.py"):
-        for node in ast.walk(ast.parse(py.read_text(), str(py))):
+        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"), str(py))):
             names = []
             if isinstance(node, ast.Import):
                 names = [a.name for a in node.names]

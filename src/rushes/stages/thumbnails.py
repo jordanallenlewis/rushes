@@ -12,14 +12,18 @@ Invariants:
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import itertools
 import json
 import shutil
+import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -1862,24 +1866,11 @@ def thumbnails(ctx: Ctx) -> None:
     compose_intervals: list[tuple[float, float]] = []
     score_intervals: list[tuple[float, float]] = []
 
-    def plate_card(slot: tuple[int, dict]) -> tuple[dict, int, tuple[float, float], tuple[float, float]]:
+    def direct(slot: tuple[int, dict], headlines: list[str], directions: list[dict]) -> SimpleNamespace:
+        """What a slot is offered and what the model wrote for it, after the ``headlines`` and ``directions`` before it."""
         index, candidate = slot
-        if not independent:
-            report(
-                PICK_SHARE + (1 - PICK_SHARE) * ((index - 1) / max(1, len(candidates[:count]))), f"thumbnail {index}: directing"
-            )
         candidate_work = work / f"candidate-{index}"
         candidate_work.mkdir(parents=True, exist_ok=True)
-        cutout_info = None
-        has_matte = candidate["cutout"] is not None and not candidate["cutout_reason"]
-        if has_matte:
-            cutout_path, cutout_info = candidate["cutout"]
-            rgba = np.asarray(Image.open(cutout_path).convert("RGBA"), np.uint8)
-            frame_rgb, alpha = rgba[..., :3], rgba[..., 3].astype(np.float32) / 255.0
-        else:
-            original = np.asarray(Image.open(candidate["path"]).convert("RGB"), np.uint8)
-            frame_rgb, alpha = original, _plain_alpha(original)
-
         plates, panels, offered_plates, offered_panels, asset_notes = _offered_assets(
             ctx, title, (width, height), candidate_work, index, broll, context_paths, panel_choices
         )
@@ -1888,11 +1879,11 @@ def thumbnails(ctx: Ctx) -> None:
             title=title,
             transcript_excerpt=_transcript_excerpt(headline_words, float(candidate["t"] or 0.0)),
             onscreen_text=_onscreen_text(graphics),
-            frame_notes=_frame_notes(candidate["score"], prior_headlines),
+            frame_notes=_frame_notes(candidate["score"], headlines),
             canvas={"width": width, "height": height},
             send_frames=send_frames,
             frames=[Path(candidate["path"]).read_bytes()] if send_frames else [],
-            earlier_candidates=prior_directions,
+            earlier_candidates=directions,
             frame_repeated=bool(candidate.get("repeated_frame")),
             stat_cards=card_texts(list(graphics.get("cues") or []), "stat-card"),
         )
@@ -1907,7 +1898,7 @@ def thumbnails(ctx: Ctx) -> None:
         if fixed_text:
             creative_brief["lines"] = [{"text": fixed_text, "emphasis": True, "color": "white"}]
         elif staged_cards:
-            used = [word_key(text) for text in prior_headlines]
+            used = [word_key(text) for text in headlines]
             if word_key(" ".join(line["text"] for line in creative_brief["lines"])) in used:
                 # another complete phrase from the transcript, never a raw three-word chunk (#115)
                 fresh = transcript_headline(request, taken=lambda text: word_key(text) in used)
@@ -1918,10 +1909,97 @@ def thumbnails(ctx: Ctx) -> None:
             headline = title
             creative_brief = plain_creative(request)
             creative_brief["lines"] = [{"text": headline, "emphasis": True, "color": "white"}]
-        provider_id = None
+        if (side := candidate["score"].get("headline_position")) in ("left", "right"):
+            creative_brief["subject_side"] = "left" if side == "right" else "right"
         topic = creative_brief.get("plate_topic")
-        if _provider_enabled(ctx) and isinstance(topic, str) and topic:
-            generated = _provider_plate(ctx, topic, (width, height), work, provider_cache)
+        topic = topic if _provider_enabled(ctx) and isinstance(topic, str) and topic else None
+        return SimpleNamespace(
+            candidate_work=candidate_work,
+            plates=plates,
+            panels=panels,
+            offered_plates=offered_plates,
+            offered_panels=offered_panels,
+            asset_notes=asset_notes,
+            after=directions,
+            creative=creative,
+            creative_brief=creative_brief,
+            headline=headline,
+            topic=topic,
+        )
+
+    def direction(headline: str, brief: dict) -> dict:
+        return {"headline": headline, "subject_side": brief.get("subject_side"), "mood": brief.get("mood")}
+
+    piped = not independent and not staged_cards and len(slots) > 1
+    ahead: dict[int, tuple[Future, Future]] = {index: (Future(), Future()) for index, _ in slots}
+    stop_ahead = threading.Event()
+
+    def write_ahead() -> None:
+        """Every slot's words in order, each after the ones before it, while earlier slots are drawn and composed."""
+        headlines, directions = list(prior_headlines), list(prior_directions)
+        for index, candidate in slots:
+            if stop_ahead.is_set():
+                ahead[index][0].cancel()
+                continue
+            try:
+                told = direct((index, candidate), list(headlines), list(directions))
+            except BaseException as error:  # noqa: BLE001 - raised where the slot is made
+                # the slots before it are still finished; none after it is made, so each carries the same reason
+                for later in range(index, max(ahead) + 1):
+                    if later in ahead:
+                        ahead[later][0].set_exception(error)
+                return
+            ahead[index][0].set_result(told)
+            if told.headline:
+                headlines.append(told.headline)
+                directions.append(direction(told.headline, told.creative_brief))
+
+    def draw_ahead() -> None:
+        for told, drawn in ahead.values():
+            try:
+                topic = told.result().topic
+                if stop_ahead.is_set():
+                    drawn.cancel()
+                    continue
+                drawn.set_result(topic and _provider_plate(ctx, topic, (width, height), work, provider_cache))
+            except BaseException as error:  # noqa: BLE001 - raised where the slot is made
+                drawn.set_exception(error)
+
+    helpers: list[threading.Thread] = []
+
+    def drop_ahead() -> None:
+        """Make nothing more ahead, and wait for what is being made: two pictures are never drawn at once."""
+        stop_ahead.set()
+        while helpers:
+            helpers.pop().join()
+
+    def plate_card(slot: tuple[int, dict]) -> tuple[dict, int, tuple[float, float], tuple[float, float]]:
+        index, candidate = slot
+        if not independent:
+            report(
+                PICK_SHARE + (1 - PICK_SHARE) * ((index - 1) / max(1, len(candidates[:count]))), f"thumbnail {index}: directing"
+            )
+        told, drawn = (ahead[index][0].result(), None) if helpers else (None, None)
+        if told is not None and told.after == prior_directions:
+            drawn = ahead[index][1].result()
+        else:  # not written ahead, or an earlier slot kept other words: what was made ahead does not fit any more
+            drop_ahead()
+            told = direct(slot, list(prior_headlines), list(prior_directions))
+        candidate_work, plates, panels, asset_notes = told.candidate_work, told.plates, told.panels, told.asset_notes
+        offered_plates, offered_panels, creative = told.offered_plates, told.offered_panels, told.creative
+        creative_brief, headline, topic = told.creative_brief, told.headline, told.topic
+        cutout_info = None
+        has_matte = candidate["cutout"] is not None and not candidate["cutout_reason"]
+        if has_matte:
+            cutout_path, cutout_info = candidate["cutout"]
+            rgba = np.asarray(Image.open(cutout_path).convert("RGBA"), np.uint8)
+            frame_rgb, alpha = rgba[..., :3], rgba[..., 3].astype(np.float32) / 255.0
+        else:
+            original = np.asarray(Image.open(candidate["path"]).convert("RGB"), np.uint8)
+            frame_rgb, alpha = original, _plain_alpha(original)
+        provider_id = None
+        if topic:
+            generated = drawn or _provider_plate(ctx, topic, (width, height), work, provider_cache)
             asset_notes.extend(generated.notices)
             if generated.path is not None and generated.provider != "none":
                 usable_plate, reason = _plate_usable(generated.path, footage=False)
@@ -1955,8 +2033,6 @@ def thumbnails(ctx: Ctx) -> None:
         panel_id = panel_ids[(index - 1) % len(panel_ids)] if panel_ids else None
         creative_brief["plate"] = _temperature_plate(plates, plate_id, creative_brief["lines"])
         creative_brief["panel"] = panel_id
-        if (side := candidate["score"].get("headline_position")) in ("left", "right"):
-            creative_brief["subject_side"] = "left" if side == "right" else "right"
         if candidate["score"].get("head_cropped"):
             creative_brief["head_cropped"] = True
         compose_started = time.monotonic()
@@ -2035,14 +2111,7 @@ def thumbnails(ctx: Ctx) -> None:
         reasons.extend(note for note in asset_notes if note.startswith("provider plate unavailable"))
         if headline and not independent:
             prior_headlines.append(headline)
-            prior_directions.append(
-                {
-                    "headline": headline,
-                    "plate": creative_brief.get("plate"),
-                    "subject_side": creative_brief.get("subject_side"),
-                    "mood": creative_brief.get("mood"),
-                }
-            )
+            prior_directions.append(direction(headline, creative_brief))
         card = {
             "file": str(output),
             "brief": str(brief_file),
@@ -2089,6 +2158,10 @@ def thumbnails(ctx: Ctx) -> None:
         return card, output_hash, (compose_started, composed), (scored_at, scored)
 
     rendered_slots = iter(picture_map(plate_card, slots, workers)) if independent else None
+    for work_ahead in (write_ahead, draw_ahead) if piped else ():
+        target = contextvars.copy_context().run
+        helpers.append(threading.Thread(target=target, args=(work_ahead,), name="rushes-thumbs-ahead", daemon=True))
+        helpers[-1].start()
     for index, candidate in slots:
         try:
             card, value, compose_span, score_span = next(rendered_slots) if rendered_slots else plate_card((index, candidate))
@@ -2101,6 +2174,7 @@ def thumbnails(ctx: Ctx) -> None:
             card["pass"] = all(card["gates"].values())
         except (RushesError, OSError, ValueError, RuntimeError) as error:
             if not staged_cards:
+                drop_ahead()
                 raise
             best = max(staged_cards, key=lambda item: item["score"]["total"])
             staged = best["staged"]

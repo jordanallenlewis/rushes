@@ -13,6 +13,8 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
   word endings, accent timing, closing voice gain, trailing silence, and with ``audio.chain = "voice"`` the voice
   dynamics gates (``crest``, ``pause_floor`` on the delivered AAC,
   ``limiter`` from work/audio.json).
+- ``cuts_on_beat_gate`` (in ``sound_gates``): ``cuts_on_beat``, when the cut was laid on the music (``cut.on_beat``):
+  every cut within 1.5 frames or 40 ms of a beat of the music heard in the delivered sound.
 - ``sound_licence_gates``: ``sound_licence``, every music / ambience / SFX asset of the master licensed for publishing
   (work/audio.json, work/sfx.json), with a fix text; the asset records in ``info.sound_assets``. With music or
   ambience beds, ``pause_floor`` gates the voice's own floor (the beds fill pauses by design).
@@ -106,6 +108,7 @@ from .. import holds as holdslib
 from .. import trims as trimlib
 from .. import voice_lead as VL
 from ..artifacts import artifact_names, read_artifact, write_artifact
+from ..audio import beats as beatlib
 from ..audio import soundrun
 from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, tone_ratios
 from ..caption_band import Band
@@ -528,6 +531,7 @@ def sound_gates(r: QARun) -> None:
     bed_dip_info(r)
     env = trimlib.envelope_file(wav, 0.01)
     delivery_audio_gates(r, wav, env)
+    cuts_on_beat_gate(r, wav)
     sting_clear_of_speech_gate(r, env)
     wav.unlink()
     target = float(ctx.p("audio.target_lufs"))
@@ -2229,6 +2233,76 @@ def shot_rhythm_gate(r: QARun) -> None:
         "end_card_min_s": END_CARD_MIN_S,
         "warnings": warnings,
     }
+
+
+ON_BEAT_FRAMES, ON_BEAT_MS = 1.5, 40.0  # a cut this far from its beat still reads as on it: the larger of the two
+
+
+def seen_cut(change: np.ndarray, frame: int, reach: int = 4) -> int | None:
+    """The master frame a planned cut really is on: the one within ``reach`` whose picture differs most from the frame
+    before it (``change``, one value per frame), when that stands well out of the frames around it."""
+    a, b = max(1, frame - reach), min(len(change), frame + reach + 1)
+    if b - a < 3:
+        return None
+    k = a + int(np.argmax(change[a:b]))
+    rest = np.delete(change[a:b], k - a)
+    return k if change[k] >= 4.0 and change[k] >= 3.0 * float(rest.max()) else None
+
+
+def cuts_on_beat_gate(r: QARun, wav: Path) -> None:
+    """``cuts_on_beat``, when the cut was laid on the music (``cut.on_beat``, work/music.json): every cut of the master,
+    and its end, against the beats of the music that is really in the delivered sound ``wav``. Where the music plays is
+    measured by lining the track up with that sound; where a cut is, from the picture when it shows clearly."""
+    import soundfile as sf  # noqa: PLC0415
+
+    doc = r.art("work/music.json", "music", {}) or {}
+    if doc.get("notice") and not r.edl.get("reject"):
+        r.notices.append(doc["notice"])
+    if not doc.get("on_beat"):
+        return
+    fps, limit = r.fps, max(ON_BEAT_FRAMES * 1000 / r.fps, ON_BEAT_MS)
+    info: dict = {"limit_ms": round(limit, 1)}
+    r.info["cuts_on_beat"] = info
+    r.gates["cuts_on_beat"] = False
+    track = soundrun.planned_track(r.ctx, doc)
+    if track is None:
+        info["problem"] = "the track the video was cut on is gone or changed, so the beats cannot be checked"
+        return
+    head = master_offset_s(r.edl, r.master_json)
+    frames = [p.frames for p in from_dicts(r.edl["pieces"], fps) if p.frames > 0]
+    ends = np.cumsum(frames)
+    total = int(ends[-1])
+    y, sr = sf.read(str(wav), dtype="float32", always_2d=True)
+    y = y[round(head * sr) : round((head + total / fps) * sr)]
+    lags = beatlib.heard_lags(track, soundrun.SR, float(doc["cycle_s"]), float(doc["start_s"]), y, sr)
+    heard = [x for x in lags if x["lag_ms"] is not None]
+    info["music_heard"] = f"{len(heard)} of {len(lags)} stretches"
+    if len(heard) * 2 < len(lags) or not heard:
+        info["problem"] = "the track the video was cut on is not heard where it was planned"
+        return
+    beats = np.asarray(doc["beats"], float)
+    beats = beats + np.interp(beats, [x["t"] for x in heard], [x["lag_ms"] for x in heard]) / 1000
+    pictures = _qa_gray_frames(r.master).astype(np.float32)
+    change = np.concatenate([[0.0], np.abs(np.diff(pictures, axis=0)).mean((1, 2))]) if len(pictures) else np.zeros(0)
+    first = round(head * fps)
+    off, seen = [], 0
+    for planned in ends:
+        at = seen_cut(change, first + int(planned)) if planned != total else None
+        seen += at is not None
+        t = ((at - first) if at is not None else int(planned)) / fps
+        off.append((t, (t - beatlib.nearest(beats, t)) * 1000))
+    worst = max(off, key=lambda x: abs(x[1]))
+    info |= {
+        "worst_ms": round(abs(worst[1]), 1),
+        "worst_at_s": round(worst[0], 3),
+        "share": round(sum(abs(d) <= limit for _, d in off) / len(off), 4),
+        "median_ms": round(float(np.median([abs(d) for _, d in off])), 1),
+        "cuts": len(off) - 1,
+        "seen_in_picture": seen,
+        "music_lag_ms": [min(x["lag_ms"] for x in heard), max(x["lag_ms"] for x in heard)],
+        "off_ms": [round(d, 1) for _, d in off],
+    }
+    r.gates["cuts_on_beat"] = abs(worst[1]) <= limit
 
 
 def scene_cut_in_piece_gate(r: QARun) -> None:
@@ -4380,6 +4454,7 @@ def _needs(profile: object) -> list[str]:
         "work/scan.json",
         "work/captions.json",
         "work/screen.json",
+        "work/music.json",
     ]
     fixed += ["work/captions.ass", "work/cards.json", "work/graphics.json"]
     fixed += ["work/audio.json", "work/transcribe.json", "work/mezz.json", "work/picture.json", "work/analysis.json"]
@@ -4522,6 +4597,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
         "work/words.json",
         "work/sentences.json",
         "work/trims.json",
+        "work/music.json",
     )
     present = [p for f in optional if (p := ctx.outdir / f).exists()]
     alpha_files = [*ctx.w("matte").glob("*.mkv"), *ctx.w("camoverlay").glob("*.mov")]
@@ -4555,6 +4631,8 @@ def cleanup_after_pass(ctx: Ctx) -> None:
 def _qa_key_values(ctx: Ctx, values: dict) -> dict:
     """Recheck the master when tool readiness changes or a recogniser becomes available."""
     values = {**values, "tool_ready": ctx._shared.get("tool_ready")}
+    if soundrun.on_beat_music(ctx) is None:
+        values = {k: v for k, v in values.items() if k not in ("audio.music", "sound.library", "sound.music")}
     if not ctx.p("qa.retranscribe"):
         return values
     from ..speech_check import speech_engine  # noqa: PLC0415
@@ -4584,6 +4662,7 @@ def _uses_asr(ctx: Ctx) -> bool:
         "audio.chain",
         "picture.layout",
         *("audio.denoise", "sound.sfx", "sound.sfx_source"),
+        *("audio.music", "sound.library", "sound.music"),  # cuts_on_beat: the track the cut was laid on
         *("matte.enabled", "matte.engine", "bokeh.enabled", "skin.enabled", "broll.enabled", "broll.inserts", "generate"),
         *("broll.fit", "broll.max_static_s", "broll.static_motion"),
         *("cut.fillers", "cut.repeats", "cut.false_starts", "cut.filler_words", "cut.max_false_start_words"),

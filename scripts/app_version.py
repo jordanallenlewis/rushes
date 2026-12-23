@@ -6,7 +6,7 @@
 
 pyproject.toml has the number. The Python package, the studio and the desktop app are one product built from one commit
 (docs/desktop.md, "Always in sync"), so they never have numbers of their own. Cargo and npm write a pre-release the
-SemVer way: 0.4.0rc1 is 0.4.0-rc.1 there.
+SemVer way: 0.4.0rc1 is 0.4.0-rc.1 there. The Windows installer needs three plain numbers (msi_version below).
 """
 
 from __future__ import annotations
@@ -40,11 +40,30 @@ def python_version(sem: str) -> str:
     return f"{base}{short[word]}{n}"
 
 
+# Windows Installer compares three numbers and knows no word like beta. The third one is Z * 1000 plus this, so a
+# version is always larger than the ones before it: 0.4.0-beta.1 is 0.4.301, 0.4.0 is 0.4.999, 0.4.1-beta.1 is 0.4.1301.
+_MSI = {"a": 0, "b": 300, "rc": 600}
+
+
+def msi_version(version: str) -> str:
+    m = _PYTHON.fullmatch(version)
+    if not m:
+        raise ValueError(f"{version!r} is not X.Y.Z, X.Y.ZaN, X.Y.ZbN or X.Y.ZrcN")
+    major, minor, patch = (int(n) for n in m[1].split("."))
+    if m[2] and not 1 <= int(m[3]) <= 299:
+        raise ValueError(f"{version!r}: Windows Installer has room for {m[2]}1 to {m[2]}299")
+    if major > 255 or minor > 255 or patch > 64:
+        raise ValueError(f"{version!r}: Windows Installer has room for 255.255.64")
+    return f"{major}.{minor}.{patch * 1000 + (_MSI[m[2]] + int(m[3]) if m[2] else 999)}"
+
+
 # Each place: file, the pattern whose group 2 is the number, how many times it occurs, and how it is written there.
 _CARGO = r'(?ms)(^\[workspace\.package\]$.*?^version = ")([^"]+)(")'
 _NPM = r'(?m)(\A\{\n  "name": "[^"]+",\n(?:  "private": true,\n)?  "version": ")([^"]+)(")'
 _LOCK_ROOT = r'(?ms)("packages": \{\n    "": \{\n      "name": "[^"]+",\n      "version": ")([^"]+)(")'
-_CARGO_LOCK = r'(?m)(^name = "rushes-desktop(?:-core)?"\nversion = ")([^"]+)(")'
+_CARGO_LOCK = r'(?m)(^name = "rushes-(?:desktop(?:-core)?|setup)"\nversion = ")([^"]+)(")'
+_MSI_NUMBER = r'("wix": \{\s*"version": ")([^"]+)(")'
+_MSI_NAME = r'(<Property Id="RUSHES_VERSION" Value=")([^"]+)(")'
 Place = tuple[str, str, Callable[[str], str]]
 PLACES: list[Place] = [
     ("pyproject.toml", r'(?ms)(^\[project\]$.*?^version = ")([^"]+)(")', str),
@@ -58,6 +77,8 @@ PLACES: list[Place] = [
     ("desktop/package-lock.json", _NPM, semver),
     ("desktop/package-lock.json", _LOCK_ROOT, semver),
     ("desktop/Cargo.lock", _CARGO_LOCK, semver),
+    ("desktop/src-tauri/tauri.conf.json", _MSI_NUMBER, msi_version),
+    ("desktop/src-tauri/windows/setup.wxs", _MSI_NAME, semver),
 ]
 OPTIONAL = {"desktop/Cargo.lock"}  # written by the first cargo build
 
@@ -90,7 +111,7 @@ def differing(root: Path = ROOT) -> list[str]:
 
 
 def write(version: str, root: Path = ROOT) -> None:
-    semver(version)  # refuses anything else before a file is touched
+    semver(version), msi_version(version)  # refuse anything else before a file is touched
     for name, pattern, written in PLACES:
         path = root / name
         if name in OPTIONAL and not path.is_file():

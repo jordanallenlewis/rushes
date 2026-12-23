@@ -55,6 +55,40 @@ away from the shots already taken, so the edit covers the whole take, unless the
 clearly higher (0.1 on the 0-1 scale). Moments named in `cut.include` (the ignition, the finish line) are taken first
 and count towards the target. A take no longer than the target plus one shortest shot is kept whole.
 
+When the take is several recordings joined by `ingest.clips`, the places where they meet are known from `ingest` and are
+always hard cuts, whether or not the picture shows a change there: no shot runs from one recording into the next, not to
+finish a sentence and not for a `cut.include` moment (which is cut at the join; a part under a second goes). A take that
+is kept whole is cut there too. No shot is shorter than `cut.shot_min_s` while a scene has room for a longer one. A
+montage whose own scenes are all shorter gives shots of at least a second, and only when it has none of those, whole
+scenes. Damaged pictures and dropped sentences are chosen around, so no short remains of a shot are left beside them.
+
+### Cuts on the beat
+
+With music under a highlights edit (`sound.music` or `audio.music`), every cut lands on a beat of it, and so does the
+end. This is `cut.on_beat`: `auto` (the default) does it when the track has a clear beat and the edit has no speech,
+`always` does it with speech too, `off` never. Without music nothing changes. Edits cut on words are never changed.
+
+1. The music is chosen before the cut is final, once, by the audio stage's own rule, for the whole edit. The choice is
+   recorded in `work/music.json` and the audio stage plays that track from that place, so the two cannot disagree.
+2. The beats are tracked one by one through the whole track (`src/rushes/audio/beats.py`), so a recording that drifts is
+   followed, not laid on an even grid. A `bpm` in the licence file settles which pulse is the beat, and `beat0` which
+   beat starts a bar, when a beat really is there. Without a `bpm` the tracker also tests whether the music is twice as
+   fast as it first seems. Bars are taken to have four beats.
+3. The music starts on the first beat of a bar in an energetic part of the track, not in its quiet opening.
+   `sound.music_start` (seconds into the track) chooses the place yourself, moved to the nearest beat.
+4. Each shot lasts a whole number of beats between `cut.shot_min_s` and `cut.shot_max_s`, keeps the best instant of its
+   moment, and stays off joins, damaged pictures and the middle of sentences (`src/rushes/on_beat.py`). Cuts between
+   different places prefer the first beat of a bar. The length is within one bar of `cut.target_s` when the recording
+   has enough good moments; if not, a notice gives the length it has.
+5. A cut is on the frame nearest to its beat, counted from the beat itself, so rounding never adds up.
+
+Every cut is listed in plain words ("cut on the bar, 0:08") in `work/music.json` and `work/decisions.json`. A track with
+no clear beat, or shot limits that hold no whole number of beats, gives a notice and the edit is cut as with `off`. So
+does music made after the cut (`audio.music_generate`). The `cuts_on_beat` gate measures the finished file
+([qa](qa.md)).
+
+### Ends of the edit
+
 Shots start and end mid-action, so the edit fades up from and down to black over `cut.edge_fade`. The shots and the
 weights used are in `work/highlights.json`. Captions, moves, music and the rest of the pipeline work on the result as
 on any other edit: a sentence inside a shot is kept whole and captioned.
@@ -82,6 +116,7 @@ Alternatives:
 | `cut.target_s` | `60` | `highlights` engine: the length of the edit (seconds). |
 | `cut.shot_min_s` | `2.0` | `highlights` engine: the shortest shot (seconds). |
 | `cut.shot_max_s` | `6.0` | `highlights` engine: the longest shot (seconds); a shot grows past it only to hold a whole sentence. |
+| `cut.on_beat` | `"auto"` | `highlights` engine: `auto`, `always` or `off`; every cut on a beat of the music (see above). |
 | `cut.include` | `[]` | `highlights` engine: moments that are always in the edit, `[[start, end], ...]` in seconds of the recording. |
 | `cut.max_pause` | `0.9` | Pauses longer than this (seconds) are tightened (before 0.3.1: 0.75). When `pre_roll + post_roll` is more than this, they share it in proportion: a tightened pause never keeps more than the limit. A pause up to 0.15 s over the limit that still stays in the edit is a review warning with its place (up to 0.05 s: nothing); a longer one fails the cut. |
 | `cut.pre_roll` | `0.35` | Seconds kept before speech starts (breath) at internal cuts. |
@@ -127,6 +162,7 @@ Every number is a profile key; `short-vertical` keeps its tighter values.
 
 - Input: `work/ingest.json`, `work/words.json`, `work/sentences.json`, `work/flags.json`, `work/plan.json`, `work/analysis.json` (scene starts), `work/voice.wav` (the envelope), optional `work/salience.json`, the intro clip when hook-first is requested, and `edits.json` in the take folder.
 - `work/edl.json` (`rushes.edl/2`, schema in `src/rushes/data/schema/artifacts/edl.json`): `pieces` (`rush`, source start and end, output start and end, output-rate frame indices `f0`/`f1`, sentence ids), `out_fps`, `runtime`, `cut_sentences`, `kept_sentences`, `chapters` (with output-time `t`), `warnings`, `reject`. An after-hook intro adds `intro` and leaves its exact frame span between two pieces; `runtime` and every later output time include that span. The EDL also records `edges`, `lead_s`, `tail_s`, `lead_pad_s`, `tail_pad_s`, `fade_in_s`, `fade_out_s`, and the master-time offsets `master_offset_s` (the held first picture or an intro clip joined in front; an after-hook sting is already inside `runtime` and every cue time) and `master_tail_s` (tail pad and outro).
+- `work/music.json` (`rushes.music/1`): with `cut.on_beat`, the track the edit is cut on, where it starts, its beats and each cut, or why the cuts are not on the beat.
 - `work/trims.json` (`rushes.trims/1`): every word-level trim candidate (see above). `edl.json` gains `trimmed_words` (word indices) when a trim is cut, and `stray_words` when a lead or tail reaches over a word of a cut sentence.
 - `out/timeline.otio` when OpenTimelineIO is installed, otherwise `out/timeline.edl`. Written only for a validated EDL, and never for a restricted project (a sentence the scan dropped, or a redaction box): the timeline points at the original media, which still holds what was dropped or blurred. The cut then warns and the scan removes an earlier export; export the rendered master instead.
 

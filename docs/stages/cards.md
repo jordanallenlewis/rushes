@@ -49,7 +49,8 @@ stylesheets, images, SVGs, and fonts whose resolved paths remain inside that fil
 dotfiles, unreferenced files, paths outside the folder, network URLs, and unsupported extensions are refused.
 Resource-hint links are removed before loading.
 
-The browser has QUIC, WebRTC, DNS prefetch, preconnect, speculative loading, and direct network resolution disabled.
+The browser gets none of your environment's keys or proxies. It has QUIC, WebRTC, DNS prefetch, preconnect,
+speculative loading, and direct network resolution disabled.
 It is pointed at a closed loopback proxy. On Linux Rushes also tries a user and network namespace; if namespaces are
 unavailable, local capture continues behind the closed proxy and records that fallback warning in the card reason.
 On non-Linux systems local capture uses the same closed-proxy containment and records the warning. Local HTML remains

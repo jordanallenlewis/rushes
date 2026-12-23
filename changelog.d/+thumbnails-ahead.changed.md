@@ -1,0 +1,1 @@
+Thumbnails with a writing model or an image generator are made faster: the words and the background of the next one are prepared while the one before it is put together. Each request to the model still knows the thumbnails before it, two pictures are never drawn at once, and nothing more is drawn when an earlier thumbnail changes its words.

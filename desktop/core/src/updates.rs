@@ -14,6 +14,17 @@ pub fn manifest_of(version: &str) -> String {
     format!("{RELEASES}/download/v{version}/latest.json")
 }
 
+/// Why Windows cannot go back to a version by itself, from the file it would get. Before the MSI, Rushes came as a setup
+/// program (`.exe`). That would install a second copy beside this one, which its uninstaller knows nothing of.
+pub fn cannot_go_back(version: &str, file: &str) -> Option<String> {
+    file.ends_with(".exe").then(|| {
+        format!(
+            "Version {version} came as an older kind of installer. Remove Rushes in Windows' Settings, Apps, before you \
+             install it. Your projects and settings stay."
+        )
+    })
+}
+
 /// Who asked for the update check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asked {
@@ -87,6 +98,16 @@ mod tests {
                 assert!(offer(Asked::App, &at(25), "0.5.0", id, &[]));
             }
         }
+    }
+
+    #[test]
+    fn windows_goes_back_to_an_msi_only() {
+        let at = "https://example.org/Rushes-windows-x64";
+        assert_eq!(cannot_go_back("0.4.0", &format!("{at}.msi")), None);
+        let why = cannot_go_back("0.4.0-beta.1", &format!("{at}-setup.exe")).unwrap();
+        assert!(
+            why.contains("0.4.0-beta.1") && why.contains("Remove Rushes") && !why.contains("  ")
+        );
     }
 
     #[test]

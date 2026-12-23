@@ -127,8 +127,10 @@ rushes tools status lumen
 
 `rushes tools install lumen` puts the tree in `<user cache>/lumen/lumenshaders@<pin>`. `RUSHES_LUMEN_DIR` moves it, or
 `path` in the provider table points at a checkout of your own (its version then goes into the cache key). Installing is
-a network use; rendering never is. The page runs in a headless Chromium child process with a deadline, every
-non-file request refused (the page asks for web fonts and analytics; the shader needs neither). `Math.random` is
+a network use; rendering never is. The page runs in a headless Chromium child process with a deadline, without your
+API keys and closed off from the network like a [card](how-to/graphics.md#what-a-card-can-reach), every
+request for something outside the LUMEN folder refused (the page asks for web fonts and analytics; the shader needs
+neither). `Math.random` is
 seeded, so LUMEN's own per-style randomizer picks the same form, texture and motion for the same seed. Without a GPU
 Chromium renders through SwiftShader on the CPU, about 0.2 s per 960x540 frame on a laptop-class CPU.
 

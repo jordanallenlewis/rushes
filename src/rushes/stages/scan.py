@@ -492,6 +492,7 @@ def transcript_hits(ctx: Ctx, sentences: list[dict]) -> dict[int, list[dict]]:
     writes=[
         "work/edl.json",
         "work/followed/cut.json",
+        "work/music.json",  # the beats the rebuilt cut is laid on (cut.on_beat)
         "work/scan_frames/**",
         "work/patches/**",  # the clean-frame stills of patch boxes (#483)
         "out/timeline.otio",

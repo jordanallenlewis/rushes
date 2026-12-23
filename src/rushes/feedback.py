@@ -113,17 +113,22 @@ EDIT_STAGE |= {"shorts": "shorts", "moves": "moves", "broll": "broll", "cards": 
 EDIT_STAGE |= {"takes": "retakes"}  # #562: a changed take choice re-runs from retakes
 
 
-def rerun_from(changes: list[dict]) -> str | None:
+def rerun_from(changes: list[dict], ctx: Any = None) -> str | None:
     """The earliest stage (pipeline order) that reads what ``changes`` (apply's ``path`` / ``op`` / ``value``) touch:
     the owner stage of an edits.json section, or for ``profile.<key>`` every stage whose ``reads`` covers the key.
-    None for no change."""
+    The music counts for the cut only with a ``ctx`` whose cuts are laid on it (``cut.on_beat``). None for no change."""
     from .pipeline import STAGE_NAMES, load_stages  # noqa: PLC0415
 
     found: set[str] = set()
     keys = {str(c["path"]).removeprefix("profile.") for c in changes if str(c["path"]).startswith("profile.")}
     if keys:
-        for name, st in load_stages().items():
-            if any(r == k or k.startswith(r + ".") for r in st.reads for k in keys):
+        stages = load_stages()
+        from .stages.cut import music_unread  # noqa: PLC0415
+
+        unread = {"cut": {k for k in keys if music_unread(ctx, k)}}
+        for name, st in stages.items():
+            read = {k for r in st.reads for k in keys if r == k or k.startswith(r + ".")}
+            if read - unread.get(name, set()):
                 found.add(name)
     found |= {EDIT_STAGE[s] for c in changes if (s := str(c["path"]).split(".", 1)[0]) in EDIT_STAGE}
     return min(found, key=STAGE_NAMES.index) if found else None
@@ -1414,7 +1419,7 @@ def apply_to_run(
             else:
                 still_warns = []
     conflicts = [f"{c['id']}: {c['message']} (rev {c['pinned']} -> {c['now']}); not applied" for c in res["conflicts"]]
-    stage = rerun_from(res["changes"]) if changed else None  # a reject or a restore re-runs too, from its stage
+    stage = rerun_from(res["changes"], ctx) if changed else None  # a reject or a restore re-runs too, from its stage
     return {
         "applied": res["applied"],
         "approved": res["approved"],

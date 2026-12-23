@@ -569,12 +569,15 @@ def music_bed(
     hold: float,
     beat_align: bool = False,
     pad: float = SPEECH_PAD,
+    start_s: float = 0.0,
+    head_s: float | None = None,
 ) -> tuple[np.ndarray, dict]:
     """The stereo bed ``(n, 2)``: each section's track looped, levelled to ``gap_db`` under the voice's integrated
     loudness, equal-power crossfades inside the word gaps at section changes (consecutive sections with one track
     play on), head fade ending at the first word, tail fade after the last; ducked ``under_db - gap_db`` while the
     voice speaks (``duck_env``; ``hold`` is the real pause between words: ``act`` was widened by ``pad`` each side). With ``beat_align`` the incoming track starts on the phase that puts one of its beats
-    on the crossfade centre."""
+    on the crossfade centre. ``start_s``: where in its track the first music starts; ``head_s``: the length of the head
+    fade (None: up to the first word)."""
     n = len(voice)
     runtime = n / sr
     bed = np.zeros((n, 2), np.float32)
@@ -608,7 +611,9 @@ def music_bed(
         if r["chosen"] not in gains:
             gains[r["chosen"]] = want - integrated_loudness(_loop_to(y, max(len(y), round(0.5 * sr))), sr)
         s0, s1 = round(a * sr), min(n, round(b * sr))
-        off = 0
+        off = round(start_s * sr) % max(1, len(y)) if i == 0 else 0
+        if off:
+            rec["start_s"] = round(off / sr, 4)
         if beat_align and fin:
             bt = beats_of(assets[r["chosen"]], y, sr)
             if bt:
@@ -630,7 +635,7 @@ def music_bed(
     # the head fade ends at the first word, the tail fade starts after the last (from the words themselves: an edit
     # that opens or closes on a word has no gap there)
     first = min((float(a) for a, _ in words), default=1.5)
-    head = (0.0, max(0.2, min(XFADE_MAX, first)))
+    head = (0.0, max(0.2, min(XFADE_MAX, first)) if head_s is None else head_s)
     kh = round(head[1] * sr)
     bed[:kh] *= _ramp(kh, True)[:, None] ** 2
     tail = close_out(bed, sr, words)

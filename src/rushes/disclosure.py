@@ -74,6 +74,7 @@ OUTBOUND = {
     "rushes.util:<module>": "no take data: imports http.client for its exception types",
     "rushes.lan:<module>": "no take data: the connection that accepts only a paired worker's own certificate",
     "rushes.lan:opener": "no take data: builds the opener rushes.workers:_post and Client._open use",
+    "rushes.telemetry:_post": "no take data: a usage report checked against telemetry.schema.json; not called without an address",
     "rushes.workers:_post": "no take data: pairing messages (code proof, names, token) to a computer the user typed in",
 }
 

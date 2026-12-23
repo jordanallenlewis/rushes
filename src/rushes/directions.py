@@ -194,14 +194,14 @@ def _change(entry: dict, sec: str, say: str, t: float | None = None, e: dict | N
     return {"decision": entry, "say": say, "stage": stage_of(sec, e or {}), "t": t}
 
 
-def stage_of(sec: str, e: dict) -> str | None:
+def stage_of(sec: str, e: dict, ctx: Any = None) -> str | None:
     """Where a re-run starts for a decision of section ``sec``; overlays and sounds by the profile key apply writes."""
     if sec in STAGE:
         return STAGE[sec]
     if sec == "overlays":
         return fb.rerun_from([{"path": f"profile.{e.get('owner')}.enabled"}])
     if sec == "sound":
-        return fb.rerun_from([{"path": "profile.sound.sfx_mute" if e.get("kind") == "sfx" else "profile.sound.music"}])
+        return fb.rerun_from([{"path": "profile.sound.sfx_mute" if e.get("kind") == "sfx" else "profile.sound.music"}], ctx)
     return None
 
 
@@ -466,6 +466,9 @@ def parse_to_run(
     )
     r = parse(text, pack, at=at, selected=selected)
     if r["understood"]:
+        for c in r["changes"]:  # this take's own answer: its cut may not read the music
+            if fb._section(str((c.get("decision") or {}).get("id", ""))) == "sound":
+                c["stage"] = stage_of("sound", _index(pack).get(c["decision"]["id"], ("", {}))[1], ctx)
         return {**r, "via": "rules", "text": text}
     why = r["message"]
     if not llm:
@@ -506,7 +509,7 @@ def parse_to_run(
             {
                 "profile": {k: v},
                 "say": f"Set {k} to {v} (proposed by the language model)",
-                "stage": fb.rerun_from([{"path": f"profile.{k}"}]),
+                "stage": fb.rerun_from([{"path": f"profile.{k}"}], ctx),
                 "t": None,
             }
         )

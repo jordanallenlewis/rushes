@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rushes.music/1",
+  "title": "The music an edit is cut on (work/music.json)",
+  "description": "Written by the cut for the highlights engine with cut.on_beat: the track, chosen once by the audio stage's own rule, where it starts, its beats and the cuts laid on them. The audio stage plays this track from this place; qa checks the finished file against it. on_beat false: the cut ignored the music, and notice says why.",
+  "type": "object",
+  "required": ["schema", "on_beat"],
+  "properties": {
+    "schema": {"const": "rushes.music/1"},
+    "on_beat": {"type": "boolean"},
+    "notice": {"type": "string", "description": "plain words: why the cuts are not on the beat, or why the edit is not the length asked for"},
+    "asset": {"type": "object", "required": ["id", "file", "sha256"], "description": "the track: the provenance record of work/audio.json sound.assets"},
+    "bed": {"enum": ["sound.music", "audio.music"], "description": "the setting that chose it"},
+    "pick": {"type": "object", "required": ["chosen"], "description": "the music decision the audio stage repeats in work/audio.json (sound.music only)"},
+    "cycle_s": {"type": "number", "exclusiveMinimum": 0, "description": "how long the track plays before it repeats"},
+    "beat": {
+      "type": "object",
+      "required": ["bpm", "confidence", "from"],
+      "properties": {
+        "bpm": {"type": "number"},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1, "description": "under 0.5 the track has no reliable beat"},
+        "from": {"enum": ["licence file", "tracker"], "description": "where the tempo comes from; the beats themselves are always tracked"},
+        "drift": {"type": "object", "description": "worst_ms from an even grid, bpm_range over 16-beat stretches"}
+      }
+    },
+    "start_s": {"type": "number", "minimum": 0, "description": "the time in the track that plays on the first frame of the edit"},
+    "start_reason": {"type": "string"},
+    "fps": {"type": "number", "exclusiveMinimum": 0},
+    "beats": {"type": "array", "items": {"type": "number", "minimum": 0}, "description": "beat times in the edit (s), 0 first"},
+    "bars": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "indices into beats: the first beat of each bar"},
+    "cuts": {
+      "type": "array",
+      "description": "every cut of the edit, the end last",
+      "items": {
+        "type": "object",
+        "required": ["t", "frame", "beat_t", "bar", "off_ms", "say"],
+        "properties": {
+          "t": {"type": "number"},
+          "frame": {"type": "integer", "minimum": 1},
+          "beat_t": {"type": "number"},
+          "bar": {"type": "boolean"},
+          "off_ms": {"type": "number", "description": "cut minus beat: the rounding to a frame"},
+          "say": {"type": "string", "description": "in plain words: cut on the bar, 0:08"}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

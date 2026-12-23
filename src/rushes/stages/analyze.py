@@ -2,7 +2,8 @@
 
 One decode of each rush makes a low-rate proxy (``[analyze] fps`` frames per second, at most ``width`` px wide); the
 ``face`` port runs on it, and the same proxy at half width gives screen activity (mean absolute luma difference between
-samples, 0..1) per second and hard cuts (refined to the source frame). The same decode writes every source frame as a
+samples, 0..1) per second and hard cuts (refined to the source frame; where ``ingest.clips`` joined recordings, the
+known joins as well, whatever the picture says). The same decode writes every source frame as a
 tiny grey picture, on which ``rushes.damage`` finds black and banded frames: they are listed under ``damaged`` and left
 out of the activity, the cuts and the light samples. Everything is in **Take time**
 (rush time minus the rush's sync offset from ingest).
@@ -32,6 +33,7 @@ import os  # noqa: F401 - compatibility for callers/tests that patch analyze.os.
 import shutil
 import subprocess
 import threading
+from collections.abc import Collection, Sequence
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from fractions import Fraction
 from pathlib import Path
@@ -218,6 +220,17 @@ def cut_samples(diffs: np.ndarray) -> list[int]:
         if diffs[i] >= SCENE_MIN and diffs[i] >= SCENE_RATIO * base:
             cuts.append(i)
     return cuts
+
+
+def join_samples(joins: Sequence[float], fps: float, first: int, n: int) -> dict[int, float]:
+    """``{sample index: time}`` of the first sample each joined recording gives (``ingest.clips``): the fps filter rounds
+    a picture's time to its grid, so the recording that starts at ``t`` first shows in sample ``near(t * fps)``."""
+    return {k: t for t in joins if 0 < (k := damage.near(Fraction(t) * fps_rational(fps)) - first) < n}
+
+
+def with_joins(cuts: list[int], joins: Collection[int]) -> list[int]:
+    """The detected cuts and the known joins of the take, in order; a detected cut beside a join is that join."""
+    return sorted({c for c in cuts if not any(abs(c - j) <= 1 for j in joins)} | set(joins))
 
 
 def _thread_caps(threads: int | tuple[int, int, int]) -> tuple[int, int, int]:
@@ -541,11 +554,12 @@ def role_key(
     )
 
 
-def _role_key(ctx: Ctx, rush: Path, offset: float, bound, screen: bool = False) -> str:  # noqa: ANN001
+def _role_key(ctx: Ctx, rush: Path, offset: float, bound, screen: bool = False, joins: Sequence[float] = ()) -> str:  # noqa: ANN001
     return role_key(
         source_hash=f"{rush.name}:{rush_hash(rush, hashes_memo(ctx.outdir))}",
         offset=offset,
-        settings={"fps": float(ctx.p("analyze.fps")), "width": int(ctx.p("analyze.width")), "screen": screen},
+        settings={"fps": float(ctx.p("analyze.fps")), "width": int(ctx.p("analyze.width")), "screen": screen}
+        | ({"joins": list(joins)} if joins else {}),
         engine_fp=bound.fingerprint() if bound is not None else None,
         engine_params=bound.params(ctx, record=False) if bound is not None else {},
         ffmpeg_fp=tool_fingerprint("ffmpeg"),
@@ -736,6 +750,7 @@ def analyze_rush(
     slots: threading.Semaphore,
     ffmpeg_threads: int | tuple[int, int, int] = FFMPEG_THREADS,
     screen: bool = False,
+    joins: Sequence[float] = (),
 ) -> dict:  # noqa: ANN001
     fps, width = float(ctx.p("analyze.fps")), int(ctx.p("analyze.width"))
     rush, proxy = prepared["rush"], prepared["proxy"]
@@ -760,7 +775,8 @@ def analyze_rush(
         bad = {k - first for a, b in ranges for k in range(a, b)}
         rows = [r | {"boxes": []} if i in bad else r for i, r in enumerate(rows)]
         diffs = frame_diffs(decode(proxy, fps, max(2, width // 2), "gray"), bad)
-        cuts = cut_samples(diffs)
+        known = join_samples(joins, fps, first, len(diffs))
+        cuts = with_joins(cut_samples(diffs), known)
         track = build_track(rows, fps, cuts)
         for s in track:
             s["t"] = round(s["t"] - offset, 4)
@@ -776,9 +792,15 @@ def analyze_rush(
         grey_file(proxy).unlink(missing_ok=True)
     stats = face_stats(rows, track)
     fr = [s for s in track if s["box"]]
-    refined = list(refine_pool.map(lambda i: refine_cut(rush, *cut_span(i, fps), src_fps, disp, slots, ffmpeg_threads), cuts))
+    seen = [i for i in cuts if i not in known]
+    refined = dict(
+        zip(seen, refine_pool.map(lambda i: refine_cut(rush, *cut_span(i, fps), src_fps, disp, slots, ffmpeg_threads), seen))
+    )
+    # two recordings joined into one take: the cut is known, however alike the pictures are
+    refined |= {i: (damage.near(Fraction(t) * fps_rational(src_fps)), 0.0) for i, t in known.items()}
     scenes = []
-    for i, (frame, score) in zip(cuts, refined):
+    for i in cuts:
+        frame, score = refined[i]
         # the new view starts where the damage between the two samples ends
         frame = next((s["frame"] + s["frames"] for s in spans if s["frame"] <= frame <= s["frame"] + s["frames"]), frame)
         scenes.append({"t": round(frame / src_fps - offset, 4), "frame": frame, "score": round(max(score, float(diffs[i])), 4)})
@@ -851,7 +873,8 @@ def analyze(ctx: Ctx) -> None:
     slots = threading.BoundedSemaphore(jobs)
     offsets = {role: video_offset_s(ing, role) for role in roles}
     screen = {role: role == "main" and bool(ing.get("cam")) for role in roles}  # a separate camera: main is the screen
-    keys = {role: _role_key(ctx, Path(ing[role]), offsets[role], bound, screen[role]) for role in roles}
+    joins = {role: [float(c["t0"]) for c in (ing.get("clips") or [])[1:]] if role == "main" else [] for role in roles}
+    keys = {role: _role_key(ctx, Path(ing[role]), offsets[role], bound, screen[role], joins[role]) for role in roles}
     results: dict[str, dict] = {}
     pending = []
     for role in roles:
@@ -884,10 +907,11 @@ def analyze(ctx: Ctx) -> None:
                 continue
             offset = offsets[role]
             result = analyze_rush(
-                ctx, prepared[role], role, offset, bound, reason, prog, refine_pool, slots, ffmpeg_threads, screen[role]
-            )
+                ctx, prepared[role], role, offset, bound, reason, prog, refine_pool, slots, ffmpeg_threads, screen[role],
+                joins[role],
+            )  # fmt: skip
             results[role] = result
-            final_key = _role_key(ctx, Path(ing[role]), offset, bound, screen[role])
+            final_key = _role_key(ctx, Path(ing[role]), offset, bound, screen[role], joins[role])
             _save_checkpoint(ctx, role, final_key, result)
     out: dict[str, dict] = {}
     for role in roles:
