@@ -15,7 +15,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from rushes import contracts, tools
+from rushes import closed, contracts, tools
 from rushes.engines import graphics
 from rushes.engines import graphics_cinetic as gc
 from rushes.engines.ports import EngineError
@@ -38,7 +38,7 @@ def render(monkeypatch, tmp_path):
     d, seen = tmp_path / "hyperframes", {}
 
     def run(cmd, **kw):
-        seen.update(cmd=cmd, **kw)
+        seen.update(cmd=cmd[cmd.index("/opt/n/bin/node") :], launcher=cmd[: cmd.index("/opt/n/bin/node")], **kw)
         Path(cmd[cmd.index("--output") + 1]).write_bytes(b"clip")
         return _done()
 
@@ -204,17 +204,29 @@ def studio(monkeypatch, tmp_path):
 
 
 def test_the_lumen_browser_honours_the_contract(studio):
-    launch = studio["pw"].chromium.launch.call_args
-    assert contracts.kwarg_mismatches(launch.kwargs, LUMEN["launch"]) == []
+    kw = dict(studio["pw"].chromium.launch.call_args.kwargs)
+    (proxy,) = [a for a in kw["args"] if a.startswith("--proxy-server=")]
+    shut = closed.browser_args(int(proxy.rpartition(":")[2]))
+    assert set(shut) < set(kw["args"])
+    kw["args"] = [a for a in kw["args"] if a not in shut]
+    assert contracts.kwarg_mismatches(kw, LUMEN["launch"]) == []
     studio["page"].goto.assert_called_once_with(studio["index"].as_uri())
     assert studio["frames"] == [0.0, 0.5]  # one whole period: the phase that would repeat frame 0 is left out
 
 
-@pytest.mark.parametrize("url,allowed", [("file:///x/index.html", True), ("https://fonts.example/x.css", False)])
-def test_the_lumen_page_reaches_files_only(studio, url, allowed):
+@pytest.mark.parametrize(
+    "url,allowed",
+    [
+        ("js/engine.js", True),
+        ("file:///x/index.html", False),
+        ("file://server/share/x", False),
+        ("https://fonts.example/x.css", False),
+    ],
+)
+def test_the_lumen_page_reaches_its_own_files_only(studio, url, allowed):
     pattern, handler = studio["page"].route.call_args.args
     route = MagicMock()
-    route.request.url = url
+    route.request.url = url if "://" in url else f"{studio['index'].parent.as_uri()}/{url}"
     handler(route)
     assert pattern == LUMEN["network"]["pattern"]
     assert (route.continue_.called, route.abort.called) == (allowed, not allowed)

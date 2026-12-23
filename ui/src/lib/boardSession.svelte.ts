@@ -15,6 +15,7 @@ const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) =>
 export interface Draft { id: string; side: 'start' | 'end'; t: number }
 
 export class BoardSession {
+  replies = $state<Record<string, string>>({});
   answer = $state.raw<sb.BoardAnswer | null>(null);
   making = $state.raw<sb.Making | null>(null);
   loaded = $state(false);

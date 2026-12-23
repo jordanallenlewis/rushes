@@ -258,7 +258,7 @@ def test_qa_job_report(tmp_path):
         roles.record({"routing": "local", "job": "plan"}, "local", "accepted", True, "v1")
     job_report.finish_report(ctx)
     assert read_artifact(ctx.o("qa.json"), "qa")["ai_jobs"] == [
-        {"job": "plan", "service": "local", "sent": ["text"], "outcome": "accepted", "version": "v1"}
+        {"job": "plan", "service": "local", "sent": ["text"], "outcome": "accepted", "version": "v1", "model": None}
     ]
     ctx.profile.values["llm.routing"] = ""
     job_report.finish_report(ctx)
@@ -353,6 +353,7 @@ def test_draft_audit(sample_take, tmp_path, monkeypatch):
         "job": "review",
         "service": "local",
         "version": "demo",
+        "model": "demo",
         "sent": ["text", "frames"],
         "outcome": "accepted",
     }

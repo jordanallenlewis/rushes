@@ -49,7 +49,7 @@ export function checklist(r: RunView, now: number): ChecklistRow[] {
     const st = r.stages[name];
     const stall = st ? stalled(st, at) : null;
     const state: RowState = !st || st.status === 'waiting' ? 'pending' : stall ? 'stalled' : st.status === 'running' ? 'running' : st.status;
-    return { stage: name, label: headline(name), state, figures: st ? figures(st, at) : [], stall };
+    return { stage: name, label: headline(name, r.cutMode), state, figures: st ? figures(st, at) : [], stall };
   });
 }
 

@@ -203,8 +203,8 @@ describe('run model', () => {
   });
 
   it('plain headlines and device labels', () => {
-    expect(headline('matte')).toBe('Matting the speaker');
-    expect(headline('unknown-stage')).toBe('Running unknown-stage');
+    expect(headline('matte')).toBe('Separating you from the background');
+    expect(headline('unknown-stage')).toBe('Working on the edit');
     expect(deviceLabel('remote:pc-5080')).toEqual({ kind: 'remote', name: 'pc-5080' });
     expect(deviceLabel('gpu:Radeon 890M')).toEqual({ kind: 'gpu', name: 'Radeon 890M' });
     expect(deviceLabel('cpu')).toEqual({ kind: 'cpu', name: 'CPU' });
@@ -290,4 +290,31 @@ describe('notice events', () => {
     expect(s.log[0].text).toBe('notice: slow path');
     expect(s.stages.moves.status).toBe('running');
   });
+});
+
+it('omits disabled work from progress and preserves the critical path through it', () => {
+  const stages = ['ingest', 'matte', 'render'];
+  const graph = { ingest: [], matte: ['ingest'], render: ['matte'] };
+  const run = reduceAll([
+    { ...start(stages, 'r1', graph, 'dag'), unneeded: { matte: 'Off' } } as RushesEvent,
+    st('matte', 1, 3), done('matte', 1, 'skip'),
+  ]);
+  const durations = { ingest: 4, matte: 1000, render: 6 };
+  expect(runEta(run, durations)).toBe(10);
+  expect(run.order).toEqual(['ingest', 'render']);
+  expect(run.stages.render.index).toBe(1);
+  expect(run.doneCount).toBe(0);
+  expect(overallProgress(reduce(run, done('ingest')), durations)).toBe(0.4);
+});
+
+it('renumbers the remaining steps as soon as a stage finds no words', () => {
+  const run = reduceAll([
+    { ...start(['transcribe', 'retakes', 'cut']), cut_mode: 'words' } as RushesEvent,
+    st('transcribe', 0, 3),
+    { ...done('transcribe'), nothing_to_do: { transcribe: 'No words found', retakes: 'No words found' } } as RushesEvent,
+    st('retakes', 1, 3), st('cut', 2, 3),
+  ]);
+  expect(run.order).toEqual(['cut']);
+  expect(run.stages.cut.index).toBe(0);
+  expect(headline('cut', run.cutMode)).toBe('Trimming quiet sections');
 });

@@ -759,7 +759,10 @@ def build_app(cfg: Config) -> Starlette:
     @handle("thread show")
     async def thread_get_ep(request: Request) -> Response:
         t = take_dir(request.path_params["take"])
-        return await cli(["thread", "show", str(t)])
+        from ..conversation import history  # noqa: PLC0415
+
+        in_run(t, "thread.json")
+        return _ok("thread show", await anyio.to_thread.run_sync(history, t))
 
     @handle("thread say")
     async def thread_say_ep(request: Request) -> Response:
@@ -769,7 +772,9 @@ def build_app(cfg: Config) -> Starlette:
         take = request.path_params["take"]
         t = take_dir(take)
         body = await _small_body(request)
-        unknown = sorted(set(body) - {"profile", "text", "at", "id", "propose", "signoff", "no_signoff", "run"})
+        unknown = sorted(
+            set(body) - {"profile", "text", "at", "id", "propose", "signoff", "no_signoff", "run", "mode", "undo", "words"}
+        )
         if unknown:
             raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"profile": "...", "text": "..."}')
         prof = profile_of(request.query_params.get("profile") or body.get("profile"))
@@ -787,8 +792,32 @@ def build_app(cfg: Config) -> Starlette:
         _run_argv(t, run_body)  # a bad signoff choice is refused before anything is written
         from ..cli import call  # noqa: PLC0415
 
-        with runs.hold(take):  # edits.json is the take's: as feedback apply holds it
-            env, _rc = await anyio.to_thread.run_sync(call, [*argv, *profile_flags()])
+        # Questions read edit snapshots and record the conversation and model attempts.
+        with contextlib.nullcontext() if body.get("mode") == "ask" else runs.hold(take):
+            if "mode" in body:
+                from ..conversation import turn  # noqa: PLC0415
+                from ..pipeline import Ctx  # noqa: PLC0415
+                from ..profiles import load  # noqa: PLC0415
+
+                _, run = run_dir(take, prof)
+                in_run(run, "work/draft/review.json")
+                in_run(run, "work/ai_jobs.json")
+                in_run(run, "feedback_log.json")
+                in_run(run, "work/events.ndjson")
+                in_run(run, "work/storyboard/proposal.json")
+                in_run(run, "work/flags.json")
+                for name in ("thread.json", "edits.json", "feedback.json"):
+                    in_run(t, name)
+
+                def converse() -> dict:
+                    ctx = Ctx(t, run, load(prof, profile_dirs()))
+                    return turn(
+                        ctx, body["mode"], body["text"], body.get("at"), body.get("id"), body.get("undo"), body.get("words")
+                    )
+
+                env = envelope("thread say", True, await anyio.to_thread.run_sync(converse))
+            else:
+                env, _rc = await anyio.to_thread.run_sync(call, [*argv, *profile_flags()])
         if not env["ok"] or not env["data"].get("next") or body.get("run") is False:
             if env["ok"]:
                 env["data"]["run"] = None
@@ -1787,6 +1816,35 @@ def build_app(cfg: Config) -> Starlette:
         await anyio.to_thread.run_sync(settings.write, {})  # skipped steps write nothing: every default stands
         return _ok("serve setup", {"done": True})
 
+    @handle("telemetry status")
+    async def telemetry_ep(request: Request) -> Response:
+        """`rushes telemetry status`; a POST decides first: ``enabled`` (on, off), ``seen`` (the notice was read) or
+        ``reset`` (a new id)."""
+        from .. import telemetry  # noqa: PLC0415
+
+        if request.method == "POST":
+            body = await _small_body(request)
+            if set(body) - {"enabled", "seen", "reset"} or not all(isinstance(v, bool) for v in body.values()):
+                raise RushesError("usage", "enabled, seen and reset are true or false", fix='send for example {"enabled": false}')
+
+            def decide() -> None:
+                if "enabled" in body:
+                    telemetry.choose(body["enabled"])
+                if body.get("reset"):
+                    telemetry.reset()
+                if body.get("seen") and telemetry.address():
+                    telemetry.seen()
+
+            await anyio.to_thread.run_sync(decide)
+        return _ok("telemetry status", await anyio.to_thread.run_sync(telemetry.status))
+
+    @handle("telemetry show")
+    async def telemetry_report_ep(request: Request) -> Response:
+        from .. import telemetry  # noqa: PLC0415
+
+        kind, bodies = await anyio.to_thread.run_sync(telemetry.example)
+        return _ok("telemetry show", {"kind": kind, "reports": [b.decode("ascii") for b in bodies]})
+
     @handle("serve hardware")
     async def hardware_ep(request: Request) -> Response:
         from .. import devices  # noqa: PLC0415
@@ -2343,6 +2401,8 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/setup", setup_done_ep, methods=["POST"]),
         Route("/api/setup/tools", setup_tools_ep, methods=["GET", "POST"]),
         Route("/api/setup/check", setup_check_ep, methods=["POST"]),
+        Route("/api/telemetry", telemetry_ep, methods=["GET", "POST"]),
+        Route("/api/telemetry/report", telemetry_report_ep, methods=["GET"]),
         Route("/api/doctor", doctor_ep),
         Route("/api/hardware", hardware_ep, methods=["GET"]),
         Route("/api/hardware", hardware_choose_ep, methods=["POST"]),

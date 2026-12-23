@@ -40,7 +40,7 @@ export function joinAgent(list: Decision[], decided: Decided[]): Map<string, Dec
   const loose: Decided[] = [];
   for (const a of decided) {
     if (!a.decision) continue;
-    if (ids.has(a.decision)) out.set(a.decision, a);
+    if (ids.has(a.decision)) { if (!out.has(a.decision)) out.set(a.decision, a); }
     else if (a.video_t != null) loose.push(a);
   }
   for (const a of loose) {
@@ -62,8 +62,8 @@ export function joinAgent(list: Decision[], decided: Decided[]): Map<string, Dec
 export const isUnsure = (a: Decided | undefined | null): boolean => a?.confidence != null && Number.isFinite(a.confidence) && a.confidence < UNSURE_BELOW;
 
 /** The review decisions the agent's "worth a look" picks point at. */
-export function worthIds(joined: Map<string, Decided>, decided: Decided[]): Set<string> {
-  const picks = new Set(worthALook(decided).map((d) => d.id));
+export function worthIds(joined: Map<string, Decided>): Set<string> {
+  const picks = new Set(worthALook([...joined.values()]).map((d) => d.id));
   const out = new Set<string>();
   for (const [id, a] of joined) if (picks.has(a.id)) out.add(id);
   return out;

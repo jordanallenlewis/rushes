@@ -12,7 +12,7 @@ These links always give the newest version. Every version, with its notes and ch
 
 | Computer | Download | How |
 |---|---|---|
-| Windows 10 or 11 | [Rushes-windows-x64-setup.exe](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-windows-x64-setup.exe) | Run it. It installs for you only and asks for no administrator |
+| Windows 10 or 11 | [Rushes-windows-x64.msi](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-windows-x64.msi) | Open it and press Install. It installs for you only and asks for no administrator |
 | Mac with Apple silicon, macOS 15 or newer | [Rushes-macos-arm64.dmg](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-macos-arm64.dmg) | Open it and drag Rushes to Applications |
 | Linux from 2022 or newer (glibc 2.35) | [Rushes-linux-x86_64.AppImage](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-linux-x86_64.AppImage) | Allow it to run (see below), then double-click it. Updates itself |
 | Debian, Ubuntu | [Rushes-linux-x86_64.deb](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-linux-x86_64.deb) | Double-click it. Does not update itself |
@@ -25,7 +25,17 @@ Ubuntu 24.04 or Debian 13 the optional cut engine `auto-editor` is left out; the
 The installers do not carry a paid certificate from Apple or Microsoft, so the system asks once whether you trust them.
 You need no terminal on any system.
 
-- **Windows** shows "Windows protected your PC" when you run the installer. Press More info, then Run anyway.
+- **Windows** shows "Windows protected your PC" when you open the installer, and names an unknown publisher. Press More
+  info, then Run anyway. Windows counts how often each file is downloaded, so this comes back with every new version you
+  download yourself. Updates that the app installs are not affected.
+  - **Smart App Control,** which some new Windows 11 computers have switched on, can block Rushes completely. Windows has
+    no exception for one program: you would have to
+    [switch it off](https://learn.microsoft.com/windows/apps/develop/smart-app-control/overview) for all, so think about
+    it first.
+  - **A computer from work or school** can forbid installers for one person. Windows then says that the installation is
+    forbidden by system policy, and only the people who look after the computer can change that. Windows Server forbids it
+    from the start for everybody who is no administrator
+    ([DisableMSI](https://learn.microsoft.com/windows/win32/msi/disablemsi)).
 - **Mac** says that Apple could not check Rushes. Press Done, open System Settings, Privacy & Security, scroll down to
   the line about Rushes and press Open Anyway.
 - **Ubuntu, Debian:** double-click the `.deb` and press Install.
@@ -105,6 +115,36 @@ an engine that would refuse each other, or other colours on the start page.
 one, for example with GPU packages you added, put its path in `state.json` (in the data folder below) as
 `"engine": "/path/to/rushes"`, or set `RUSHES_DESKTOP_ENGINE`.
 
+## Windows: options, repair and the command line
+
+The first window has one button to press. **Options** has the folder, the icon on the desktop and the licence.
+
+**Repair or remove:** open the same installer again, or press Modify beside Rushes in Settings, Apps. Repair puts back
+files that are damaged or missing. Projects, settings and models stay.
+
+**Without a window,** for scripts and for people who look after many computers. Run it as the person who will use Rushes:
+
+```powershell
+msiexec /i Rushes-windows-x64.msi /qn
+```
+
+| Add | What it does |
+|---|---|
+| `INSTALLDIR="D:\Apps\Rushes"` | Another folder than `%LOCALAPPDATA%\Programs\Rushes`. Counts for a first install; an update stays where Rushes is |
+| `RUSHES_DESKTOP=""` | No icon on the desktop. Counts for a first install; an update leaves the icon as it is |
+| `RUSHES_GO_BACK=1` | Let this version replace a newer one |
+| `/l*v install.log` | Write down what happens, to add to a report |
+
+`msiexec /fvamus Rushes-windows-x64.msi /qn` repairs, and `msiexec /x Rushes-windows-x64.msi /qn` removes. Add
+`RUSHES_REMOVE_DATA=1` when removing to delete the engine, the models and the settings too. An open Rushes is closed first;
+what an edit has finished is kept.
+
+Windows Installer knows only numbers, so Settings can show 0.4.301 for 0.4.0-beta.1. The installer's own windows and the
+app show the usual version.
+
+**From the setup program** (`Rushes-windows-x64-setup.exe`, test versions before the MSI): install the MSI over it, or let
+the app update itself. It stays in its folder, and Windows lists Rushes once.
+
 ## Updates
 
 If paired computers run different versions, **Hardware** says which one to update. On a desktop installation
@@ -124,20 +164,22 @@ GitHub sees your IP address, as with any download.
   the version that worked, and that computer does not take the bad one by itself again. If only the new engine fails, the app runs the one from
   before and tells you.
 - **If the app does not open at all,** it cannot offer that. Install the version before from the
-  [releases page](https://github.com/jordanallenlewis/rushes/releases) over it. Your projects and settings stay.
+  [releases page](https://github.com/jordanallenlewis/rushes/releases) over it. Your projects and settings stay. On
+  Windows the installer asks whether you want to go back. To a test version that came as a setup program (`.exe`), remove
+  Rushes first.
 - **The `.deb`** is replaced by installing the newer one. The app tells you where it is.
 
 ## Uninstall
 
-Switch off Start Rushes with This Computer first, if you use it.
+On a Mac and on Linux, switch off Start Rushes with This Computer first, if you use it. Windows forgets it by itself.
 
 | Computer | The app | Its data: engine, settings, logs |
 |---|---|---|
-| Windows | Settings, Apps, Rushes, Uninstall | `%LOCALAPPDATA%\cloud.rushes.desktop` |
+| Windows | Settings, Apps, Rushes, Uninstall. It says what stays, and removes the engine, the models and the settings too if you tick that | `%LOCALAPPDATA%\cloud.rushes.desktop`, and the models in `%LOCALAPPDATA%\rushes` |
 | macOS | Drag Rushes from Applications to the Trash | `~/Library/Application Support/cloud.rushes.desktop` and `~/Library/Logs/cloud.rushes.desktop` |
 | Linux | Delete the AppImage, or remove Rushes in your software app | `~/.local/share/cloud.rushes.desktop` |
 
-Delete the data folder as well to get its space back. Your projects are in the folders you chose and are not touched.
+Delete the data folder as well to get its space back (on Windows the tick does that). Your projects are in the folders you chose and are not touched.
 
 ## What is signed, and how to check it
 

@@ -23,7 +23,7 @@ rushes tools install hyperframes --yes
 ```
 
 Your own Node elsewhere? Set `RUSHES_NODE=/path/to/node`; it always wins. HyperFrames always runs with telemetry and
-update checks off and can only load files from the template folder. With graphics on but HyperFrames not ready, a run
+update checks off, without a network and without your API keys ([what a card can reach](#what-a-card-can-reach)). With graphics on but HyperFrames not ready, a run
 warns (a `notice` event with the fix) and skips the cards with the reason; `rushes doctor` shows the same.
 
 ## 2. Turn graphics on
@@ -173,6 +173,35 @@ palette = ["#f2c14e", "#ededef", "#8b8b95"]   # the stroke's colours; empty: the
   `graphics.engine = "graphics/hyperframes"`.
 
 Credit: Cinetic is MIT licensed, copyright Leonxlnx; see its LICENSE in your install.
+
+## What a card can reach
+
+A card is a small web page, so Rushes draws it closed. This holds for the built-in templates and for your own:
+
+- **Your keys stay out.** The renderer gets a short list of variables (`PATH`, the home and temporary folders, the
+  language, fonts, graphics drivers, what Windows needs to start a program). Anything else in your environment, such as
+  an API key or the address of a proxy, is not passed on.
+- **No network.** Everything the page needs must be in the template folder. How that is enforced depends on the system:
+
+| System | How the network is closed |
+|---|---|
+| Linux | The renderer starts in a network namespace that holds nothing but its own loopback, so there is no network to reach. The settings of the next row apply as well |
+| Linux without user namespaces (some containers and distributions), Windows, macOS | By settings: the browser and ffmpeg are pointed at a local port that nothing answers on, and Node refuses every connection and name lookup that is not to this computer. On Windows, a path to a share (`\\server\share`) is refused too, unless your own folders are on that share. The operating system itself does not block the renderer |
+
+`work/graphics.json` says for each card which it was (`network`: `namespace` or `settings`, with the reason in
+`network_why`). A Linux run that gets no namespace also shows a warning. To allow them on Ubuntu 24.04 or newer, see
+`kernel.apparmor_restrict_unprivileged_userns`; in a container, its seccomp profile decides.
+
+"By settings" holds for what a web page can ask for. It is no wall around a program: a flaw in the browser, Node or
+ffmpeg that let a page run its own code would also let it reach the network, and such code could read your files as you
+can. Only use templates you trust, most of all where there is no namespace. A drive letter you connected to a share
+counts as a local folder.
+
+A template that asks for something on the network does not get it: a missing script, picture or video fails the card
+with the renderer's message, a request made by a script simply fails. The Cinetic renderer draws no web page.
+
+`rushes tools install` is the one step that downloads. It keeps your proxy and certificate settings, and passes each
+installer only the sign-in that installer reads itself (npm's, pip's and uv's, git's, or Hugging Face's).
 
 ## Where cards go
 

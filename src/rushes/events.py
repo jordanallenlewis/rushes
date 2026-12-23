@@ -235,6 +235,7 @@ class Events:
         self._run: str | None = None
         self._outdir: Path | None = None
         self._stages: list[str] = []
+        self._unneeded: dict[str, str] = {}
         self._seq = 0
         self._t_run = 0.0
         self._open: dict[str, float] = {}  # open stages (start emitted, no terminal yet) -> their start clock
@@ -368,6 +369,8 @@ class Events:
         mode: str | None = None,
         deps: dict[str, list[str]] | None = None,
         stage_plan: dict[str, dict] | None = None,
+        unneeded: dict[str, str] | None = None,
+        cut_mode: str | None = None,
     ) -> None:
         with self._lock:
             self._outdir = Path(outdir)
@@ -388,6 +391,7 @@ class Events:
             self._last_event, self._last_fraction, self._last_message = {}, {}, {}
             self._last_frame, self._devices, self._kept, self._ended = {}, set(), {}, set()
             self._mode = mode
+            self._unneeded = dict(unneeded or {})
             graph = {k: list(v) for k, v in deps.items()} if deps is not None else None
             self.emit(
                 "run_start",
@@ -399,6 +403,8 @@ class Events:
                 mode=mode,
                 deps=graph,
                 stage_plan=stage_plan or {},
+                unneeded=unneeded or {},
+                cut_mode=cut_mode,
             )
 
     def refused(self, outdir: Path, stages: list[str], err: RushesError, *, take: str, profile: str) -> None:
@@ -448,7 +454,14 @@ class Events:
             self._mine.stage = None
         return self._secs(t0)
 
-    def done(self, cache: str, note: str | None = None, *, stage: str | None = None) -> None:
+    def unneeded(self) -> dict[str, str]:
+        """The same exclusions sent to progress readers, including later discoveries."""
+        with self._lock:
+            return self._unneeded.copy()
+
+    def done(
+        self, cache: str, note: str | None = None, *, nothing_to_do: dict[str, str] | None = None, stage: str | None = None
+    ) -> None:
         """The stage's terminal ``done``: ``cache`` is ``hit`` (reused), ``miss`` (ran) or ``skip`` (the profile leaves
         it off: ``stages.skip`` or ``<stage>.enabled = false``, named in ``note``)."""
         with self._lock:
@@ -456,7 +469,19 @@ class Events:
             if s is None:
                 return
             lane = self._lane.get(s)
-            self.emit("done", s, secs=self._close(s), cache=cache, note=note, lane=lane)
+            nothing_to_do = {
+                n: reason for n, reason in (nothing_to_do or {}).items() if n in self._stages and n not in self._unneeded
+            }
+            self._unneeded.update(nothing_to_do)
+            self.emit(
+                "done",
+                s,
+                secs=self._close(s),
+                cache=cache,
+                note=note,
+                lane=lane,
+                **({"nothing_to_do": nothing_to_do} if nothing_to_do else {}),
+            )
 
     def error(
         self,
@@ -603,7 +628,14 @@ class Events:
             self.emit("gate", stage, gate=name, ok=bool(ok), warn_only=bool(warn_only))
 
     def notice(
-        self, kind: str, message: str, *, fix: str = "", models: list[str] | None = None, stage: str | None = None
+        self,
+        kind: str,
+        message: str,
+        *,
+        fix: str = "",
+        models: list[str] | None = None,
+        stage: str | None = None,
+        video_t: float | None = None,
     ) -> None:
         """Something the user should know or fix while the running stage goes on in a degraded way (a missing model):
         ``kind`` warning or notice, ``message``, ``fix`` (one command, for the GUI to offer), ``models`` it names.
@@ -612,7 +644,9 @@ class Events:
             stage = self._current(stage)
             if stage is None:
                 return
-            extra = {"models": list(models)} if models else {}
+            extra: dict[str, Any] = {"models": list(models)} if models else {}
+            if video_t is not None:
+                extra["video_t"] = video_t
             self.emit("notice", stage, kind=kind, message=message[:2000], fix=fix, **extra)
 
     def device(self, backend: str, engine: str | None = None) -> None:

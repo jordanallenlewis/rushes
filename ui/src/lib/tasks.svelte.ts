@@ -35,9 +35,9 @@ const going = (r: Run) => r.state === 'running' || r.state === 'paused';
 function phaseText(r: Run, view: RunView | undefined, lastSecs: Record<string, number>): string {
   if (isDraft(r)) return 'Draft preview';
   const lead = view ? leadStage(view, lastSecs) : null;
-  const stage = lead?.name ?? r.last_event?.stage ?? null;
+  const stage = view?.order.length ? lead?.name : r.last_event?.stage ?? null;
   const phase = view?.order.length ? currentPhase(phases(view))?.name : stage ? PHASES.find((p) => p.id === phaseOf(stage, []))?.name : null;
-  const doing = stage ? headline(stage) : r.state === 'paused' ? 'Paused' : 'Starting';
+  const doing = stage ? headline(stage, view?.cutMode) : r.state === 'paused' ? 'Paused' : 'Starting';
   return `${phase ? `${phase} · ` : ''}${doing}${r.state === 'paused' && stage ? ' (paused)' : ''}`;
 }
 

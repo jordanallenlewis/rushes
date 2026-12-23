@@ -2,10 +2,10 @@
 
 import json
 import re
-from types import SimpleNamespace
 
 import pytest
 
+from rushes.llm import TierAnswer
 from rushes.pipeline import Ctx
 from rushes.storyboard import board, propose
 from rushes.storyboard.propose import Story, insert_wishes, mend, rules_plan, sentence_case, unsupported
@@ -20,7 +20,8 @@ def answers(monkeypatch, *replies):
         asked.append({"cfg": cfg, "system": system, "user": user, "schema": schema, "label": label})
         reply = left.pop(0) if left else None
         data = reply(asked[-1]) if callable(reply) else reply
-        return SimpleNamespace(data=data, why="" if data is not None else "no model answers", model="m", provider="p")
+        why = "" if data is not None else "no model answers"
+        return TierAnswer(data, "local" if data is not None else None, why, model="m", provider="p")
 
     monkeypatch.setattr(propose, "ask_tiers", ask)
     return asked
@@ -454,3 +455,14 @@ def test_an_answer_that_slipped_goes_to_its_own_beat(tmp_path):
     got = st.on_their_beat(rows, groups, list(range(1, len(groups) + 1)))
     assert {r["beat"]: r["title"] for r in got} == dict(enumerate(begins, 1))
     assert st.on_their_beat([{"beat": 2, "title": "x"}], groups, [1, 2])[0]["beat"] == 2
+
+
+def test_split_only_describes_requested_beats(tmp_path, monkeypatch):
+    st, plan = story(tmp_path)
+    groups = board.group(st.by_n, st.settle(plan))
+    asked = []
+    monkeypatch.setattr(st, "beat_line", lambda i, g, p: f"detail-{i}")
+    monkeypatch.setattr(st, "ask", lambda task, user, *a, **kw: asked.append(user))
+    st.no_room = False
+    st._pictures(plan, groups, [(1, groups[0])], "model")
+    assert "detail-1" in asked[0] and "detail-2" not in asked[0]

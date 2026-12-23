@@ -11,7 +11,7 @@ minor release.
 
 | Command | Tier | Arguments | Flags | What it does |
 |---|---|---|---|---|
-| `run` | stable | `take` | `--copilot` `--events` `--force` `--from` `--hardware` `--height` `--json` `--no-signoff` `--only` `--out` `--profile` `--profile-path` `--replay` `--serial` `--set` `--tier` `--to` `-p` | run the pipeline on a take folder |
+| `run` | stable | `take` | `--copilot` `--events` `--force` `--from` `--hardware` `--height` `--json` `--no-report` `--no-signoff` `--only` `--out` `--profile` `--profile-path` `--replay` `--serial` `--set` `--tier` `--to` `-p` | run the pipeline on a take folder |
 | `draft` | beta | `take` | `--force` `--hardware` `--height` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | fast review proxy (480p/720p, no matte/skin/bokeh, placeholder graphics) in work/draft/, never out/ |
 | `voiceover` | beta | `recording` | `--gap` `--hardware` `--json` `--out` `--profile` `--profile-path` `--script` `--set` `--voice` `-p` | speak a written script, place it at its cue times over a recording and write a narrated take |
 | `eval` | beta | `corpus` | `--force` `--json` `--only` `--out` `--replay` | run a corpus of takes and report each clip's quality criteria (today: the QA gates) |
@@ -22,6 +22,7 @@ minor release.
 | `stages` | beta | - | `--json` | list stages |
 | `profile` | stable | `action` `name` `other` `more` | `--accept` `--answers` `--ask` `--description` `--dir` `--extends` `--file` `--hardware` `--json` `--keep` `--keys` `--lock` `--markdown` `--min-share` `--min-takes` `--output` `--profile-path` `--reject` `--rows` `--set` `--style` `--takes` `--text` `--write` `--yes` `-o` | list, show, explain, diff, validate, create or suggest profiles |
 | `setup` | beta | - | `--json` `--release` | first run: choose the hardware and the AI service, then a short check (change it any time) |
+| `telemetry` | beta | `action` `take` | `--json` `--out` `--profile` `-p` | anonymous usage reports (not collected yet): status, show, on, off, reset |
 | `worker` | beta | `worker_cmd` `address` `id` | `--code` `--host` `--json` `--port` `--remove` | your device mesh: share this device, pair it with others on your network, list, check, prepare, remove |
 | `doctor` | stable | `run` `target` | `--accel` `--json` `--landmarker` `--profile` `--rush` `--wake-remote` | detect hardware, accelerators and tools |
 | `deps` | beta | `action` `ids` | `--dir` `--fail-outdated` `--json` `--tier` `--to` | component registry: check for updates, bump pins, generate docs |
@@ -88,17 +89,17 @@ With `--events -` stdout holds the events, then the envelope as the last line, o
 
 | Type | Fields |
 |---|---|
-| `run_start` | `stages` (in order), `take`, `outdir`, `profile`, `mode` (serial / dag), `deps` (stage -> stages it waits for) |
+| `run_start` | `stages` (in order), `unneeded` (stage to reason), `cut_mode`, `take`, `outdir`, `profile`, `mode` (serial / dag), `deps` (stage -> stages it waits for) |
 | `start` | a stage starts: `stage`, `layer`, `index` of `of`, `lane` (cpu, gpu:<backend>, remote:<machine>) |
 | `progress` | `fraction`, `piece` of `pieces`, `frames`, `fps`, `eta_s`, `message` (each when known) |
 | `preview` | a file to look at: `path` (relative to the run folder), `kind` (image / video), `piece` |
 | `gate` | one quality gate: `gate`, `ok`, `warn_only` |
 | `considering` | agent mind: options a stage weighs: `message`, `candidates`, `criteria`, `scores` |
-| `decided` | agent mind: the choice: `message`, `reason`, `chosen`, `rejected`, `confidence`, `decision_id` (R2 id) |
-| `done` | terminal: `secs`, `cache` (`hit`, `miss` or `skip`) |
+| `decided` | agent mind: the choice: `message`, `reason`, `candidates` (script takes include source, start, duration), `chosen`, `rejected`, `confidence`, `decision_id` (R2 id) |
+| `done` | terminal: `secs`, optional `nothing_to_do` (stage to reason), `cache` (`hit`, `miss` or `skip`) |
 | `error` | terminal: `kind` (an error kind above), `message`, `fix`, `secs`, optional `failed_checks` |
 | `frame` | a live frame: `path` (work/live/<stage>.jpg), `kind` (frame / matte / overlay), `t_out`, `piece` |
 | `device` | where the stage's engine runs: `backend` (cpu, gpu:<backend>, remote:<machine>), `engine` |
-| `notice` | the stage goes on degraded: `kind` (warning / notice), `message`, `fix` (one command), `models` |
+| `notice` | the stage goes on degraded: `kind` (warning / notice), `message`, `fix` (one command), `models`, optional output seconds `video_t` |
 | `waiting` | a stage cannot start yet: `waits_on` (missing inputs, `slot:<lane>`, `memory` or `placement`), `lane` |
 | `run_end` | `ok`, `failed` (the stage, or null), `secs`; a run that could not start (`locked`): `kind`, `message`, `fix` |

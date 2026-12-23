@@ -1,6 +1,9 @@
 """retakes: flag dropped takes, false starts, pure filler and editor talk. Deterministic first; an LLM only adds flags.
 
 Invariants:
+- Model labels belong to the batch it read and are discarded on a terminal capacity failure. Test: tests/test_skills_kept.py::test_retakes_stop_keeps_only_rules
+- Source previews use clip time while saved choices use recording time.
+  Test: tests/test_script_takes.py::test_choice_event_and_conversation_use_the_same_attempt
 - Flag the earlier of two matching takes as a retake. Test: tests/test_cut.py::test_retake_last_take_wins
 - Flag a short unmarked aside immediately before editor talk as editor talk. Test: tests/test_retakes_split.py::test_a_short_aside_before_editor_talk_goes_with_it
 - Preserve an existing filler flag when the next sentence addresses the editor. Test: tests/test_retakes_split.py::test_an_aside_already_flagged_keeps_its_own_flag_and_a_long_sentence_is_not_an_aside
@@ -15,7 +18,7 @@ from pathlib import Path
 
 from .. import script_takes, trims
 from ..artifacts import read_artifact, write_artifact
-from ..llm import LLMError, Provider, ask_json
+from ..llm import LLMError, NoRoom, Provider, ask_json, halves
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..trims import is_filler
 from ..util import log, norm_words, restarts
@@ -107,11 +110,13 @@ def pick_takes(ctx: Ctx, script: Path, sents: list[dict], flags: dict[int, list[
             fix="write one line of the script per text line",
             detail="The script file is empty.",
         )
+    ingest = read_artifact(ctx.w("ingest.json"), "ingest")
+    starts = {c["file"]: c["t0"] for c in ingest.get("clips") or []}
     doc = script_takes.match(
         lines,
         read_artifact(ctx.w("words.json"), "words"),
         sents,
-        read_artifact(ctx.w("ingest.json"), "ingest").get("clips"),
+        ingest.get("clips"),
         mode=str(ctx.p("retakes.script_pick", "last")),
         takes=ctx.edits().get("takes"),
         env=trims.envelope_file(ctx.w("voice.wav"), 0.01) if ctx.w("voice.wav").exists() else None,
@@ -124,7 +129,26 @@ def pick_takes(ctx: Ctx, script: Path, sents: list[dict], flags: dict[int, list[
         takes = [{"t": a["t"], "clip": a["clip"]} for a in row["attempts"]]
         chosen = None if row["chosen"] is None else takes[row["chosen"]]
         rejected = [t for t in takes if t is not chosen]
-        ctx.events.decided(f"take of line {row['line']}", row["why"], chosen=chosen, rejected=rejected, confidence=1.0)
+        candidates = [
+            {
+                "label": f"Take {i + 1}",
+                "source": Path(a["clip"] or ingest["main"]).name,
+                "start": max(0, a["t"] - starts.get(a["clip"], 0)),
+                "duration": max(0, round(a["t1"] - a["t"], 3)),
+                "score": a["score"],
+                "evidence": "Complete line" if a["complete"] else f"Only {a['coverage']:.0%} of the line",
+                "recommended": i == row["chosen"],
+            }
+            for i, a in enumerate(row["attempts"])
+        ]
+        ctx.events.decided(
+            f"take of line {row['line']}",
+            row["why"],
+            chosen=chosen,
+            rejected=rejected,
+            confidence=1.0,
+            candidates=candidates if len(candidates) > 1 else None,
+        )
     if missing := [str(row["line"]) for row in doc["lines"] if row["chosen"] is None]:
         ctx.events.notice("warning", f"retakes: script line(s) {', '.join(missing)} never said in the recording")
     return doc
@@ -155,7 +179,6 @@ def retakes(ctx: Ctx) -> None:
     prov = Provider({**ctx.profile.section("llm"), "job": "retakes"})
     by_model: dict[str, list[str]] = {}  # the labels the model added (flags.json model): chosen_by model in the pack
     if (ctx.p("retakes.llm") or prov.cfg.get("routing")) and prov.enabled and sents:
-        ids = {s["id"] for s in sents}
         system = (
             "You label sentences from an unscripted recording. For each sentence id give zero or more labels from: "
             "false_start (abandoned sentence), tangent (off-topic aside the video is better without), aside_to_editor "
@@ -163,8 +186,12 @@ def retakes(ctx: Ctx) -> None:
             'Reply with JSON only: {"<id>": ["label", ...]} listing only labelled ids.'
         )
         schema = {"type": "object", "additionalProperties": {"type": "array", "items": {"enum": list(LLM_LABELS)}}}
-        for k in range(0, len(sents), 30):
-            batch = sents[k : k + 30]
+        decisions = []
+        batches = [sents[k : k + 30] for k in range(0, len(sents), 30)]
+        while batches:
+            batch = batches.pop(0)
+            ids = {str(s["id"]) for s in batch}
+            smaller = halves(batch)
             user = "\n".join(f"{s['id']}: {s['text']}" for s in batch)
             try:
                 r = ask_json(
@@ -172,22 +199,32 @@ def retakes(ctx: Ctx) -> None:
                     system,
                     user,
                     schema,
-                    check=lambda d: [f"unknown id {x}" for x in d if not str(x).isdigit() or int(x) not in ids],
+                    check=lambda d, ids=ids: [f"unknown id {x}" for x in d if x not in ids],
+                    splits=bool(smaller),
                 )
+            except NoRoom as e:
+                if not smaller:
+                    decisions.clear()
+                    log(f"retakes: stopped ({e}); deterministic flags kept")
+                    break
+                batches[:0] = smaller  # each part carries the skills
+                continue
             except LLMError as e:
                 log(f"retakes: LLM batch skipped ({e}); deterministic flags kept")
                 continue
+            decisions.append((batch, r, prov.choice(system, user, schema)))
+        for batch, reply, choice in decisions:
             added: dict[str, list[str]] = {}
-            for sid, labs in r.items():
+            for sid, labs in reply.items():
                 for lab in labs:
                     if lab not in flags[int(sid)]:
                         flags[int(sid)].append(lab)
-                        added.setdefault(str(int(sid)), []).append(lab)
+                        added.setdefault(sid, []).append(lab)
             by_model |= added
             ctx.events.decided(
                 f"retake labels (sentences {batch[0]['id']}-{batch[-1]['id']})",
                 f"the model labelled {len(added)} of {len(batch)} sentences; the rules' flags are kept",
-                chosen={"tier": "llm", "labels": added, **prov.choice(system, user, schema)},
+                chosen={"tier": "llm", "labels": added, **choice},
             )
     script = script_file(ctx)
     plan = pick_takes(ctx, script, sents, flags) if script is not None else None

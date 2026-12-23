@@ -78,8 +78,8 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from .. import closed, overlays, tools
 from .. import credit as CR
-from .. import overlays, tools
 from .. import phrase_cards as PC
 from .. import voice_lead as VL
 from ..align import spell_number
@@ -933,7 +933,7 @@ def _extra_for(c: dict, extra: dict, warn: Callable[[str], None] = log, *, accen
     accent = brand.get("accent")
     if accent:
         worst = surface_contrast(accent, surface)
-        if not (accent_text or accent_is_text((tdir / "index.html").read_text())) or (
+        if not (accent_text or accent_is_text((tdir / "index.html").read_text(encoding="utf-8"))) or (
             worst is not None and worst >= MIN_CONTRAST
         ):
             colors["accent"] = accent
@@ -958,6 +958,9 @@ def _backdrop(ctx: Ctx, fps: float, W: int, H: int, memo: dict) -> tuple[Path, d
     try:
         seed = lumen.seed_of(settings, str(brand.get("name") or "rushes"))
         memo["loop"] = lumen.loop(settings, (W, H), fps, seed, colours, ctx.w("generate") / "lumen")
+        if msg := closed.warning("graphics", str(memo["loop"][1].get("network_why") or "")):
+            log(f"WARNING: {msg}")
+            ctx.events.notice("warning", msg, fix=closed.WARNING_FIX)
         log(f"graphics: LUMEN backdrop {memo['loop'][1]['model']} seed {seed}, {memo['loop'][1]['frames']} frames per loop")
     except (lumen.LumenError, OSError, ValueError) as e:
         memo["loop"] = None
@@ -1240,7 +1243,7 @@ def _cards(ctx: Ctx) -> dict:
             g = tools.graphics_status(st)  # HyperFrames not ready (Node too old, not installed): loud, never silent
             msg = f"graphics: off, {g['reason']}; {len(todo)} card(s) not drawn"
             log(f"WARNING: {msg}; run: {g['fix']}")
-            ctx.events.notice("warning", msg, fix=g["fix"])
+            ctx.events.notice("warning", msg, fix=g["fix"], video_t=min(c["out0"] for c in todo))
             for c in todo:
                 kind, grouped = card_type(c)
                 status = "unsupported" if grouped or kind not in cinetic_kinds else "unavailable"
@@ -1398,7 +1401,7 @@ def _cards(ctx: Ctx) -> dict:
                 msg = f"graphics: {eng.manifest.id} does not draw {what}; using the built-in renderer"
                 if named:  # the profile asked for this engine by name; with "auto" the mix is the plan, not a problem
                     log(f"WARNING: {msg}")
-                    ctx.events.notice("warning", msg)
+                    ctx.events.notice("warning", msg, video_t=c["out0"])
                 else:
                     log(msg)
         try:
@@ -1429,6 +1432,11 @@ def _cards(ctx: Ctx) -> dict:
                 continue
             use = builtin
             res, _backend, scratch = use.attempt(req, ctx)
+        network, why = getattr(res, "network", ""), getattr(res, "network_why", "")
+        if (msg := closed.warning("graphics", why)) and msg not in told:
+            told.add(msg)
+            log(f"WARNING: {msg}")
+            ctx.events.notice("warning", msg, fix=closed.WARNING_FIX)
         clip = gdir / f"{c['id']}.mov"
         shutil.copyfile(res.clip, clip)
         if scratch is not None:
@@ -1509,6 +1517,7 @@ def _cards(ctx: Ctx) -> dict:
                 "frames": n,
                 "box": bx,
                 "clip": str(clip),
+                **closed.record(network, why),
                 **({"auto_trim": {"head_frames": head, "tail_frames": tail}} if head or tail else {}),
                 **({"text_px": tpx} if tpx is not None else {}),
                 **({"text_overlap": round(overlap, 4)} if overlap is not None else {}),

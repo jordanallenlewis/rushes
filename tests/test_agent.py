@@ -64,6 +64,7 @@ def _args_for(tool: str):
         "dry_run": st.booleans(),
         "draft": st.booleans(),
         "serial": st.booleans(),
+        "no_report": st.booleans(),
         "tier": st.sampled_from(["draft", "full"]),
         "replay": st.sampled_from(["on", "strict"]),
         "height": st.sampled_from([480, 720]),
@@ -497,7 +498,10 @@ def test_mcp_schemas_match_cli_contract(capsys):
         if name == "rushes_guide":
             assert schema == {
                 "type": "object",
-                "properties": {"task": {"type": "string", "enum": ["edit", "feedback", "export"]}, "skill": {"type": "string"}},
+                "properties": {
+                    "task": {"type": "string", "enum": ["edit", "feedback", "export", "recipes"]},
+                    "skill": {"type": "string"},
+                },
                 "required": ["task"],
                 "additionalProperties": False,
             }
@@ -536,7 +540,7 @@ def test_a_new_cli_option_reaches_agents_only_on_purpose():
     from rushes.agent.tools import TOOLS
 
     where = {"take", "profile", "out", "hardware", "set"}
-    run = where | {"force", "serial", "replay"}
+    run = where | {"force", "serial", "replay", "no_report"}  # no_report only keeps more private
     want = dict.fromkeys(("rushes_status", "rushes_qa_result"), where)
     want |= dict.fromkeys(("rushes_contract", "rushes_stages", "rushes_doctor"), set())
     want |= dict.fromkeys(("rushes_profile_show", "rushes_profile_validate"), {"name", "hardware", "set"})

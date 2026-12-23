@@ -50,6 +50,10 @@ them into a folder for that version. The alternatives were worse:
 
 The price is a download on the first start, so the first start needs the internet.
 
+**On Windows one MSI, with windows of its own.** It installs for one person without an administrator, and its windows are
+a small library inside the package, because Windows Installer's own cannot be made to look like Rushes
+([ADR 0025](adr/0025-windows-msi-with-its-own-windows.md)).
+
 **A start is one line.** The engine chooses a free port and makes the token, and writes both as JSON to its standard
 output. They are never in a command line, where other programs could read them, or in a log. The token is for one start
 and is not saved. The app keeps the engine's standard input open: when it closes, because the app quit or crashed, the

@@ -1,294 +1,544 @@
 <script lang="ts">
+  // The agent, in one conversation: what it does now, what it decided and why (one short message each, in its own
+  // words), what it is not sure about, what it asks, and a box to talk to it. Routine choices fold into one quiet line;
+  // a single open question follows the history, beside the answer box.
+  import { tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
+  import type { CopilotLevel } from '../lib/types';
   import type { Session } from '../lib/session.svelte';
-  import { headline, fmtTime, leadStage } from '../lib/runModel';
+  import { headline, fmtTime, leadStage, type RunView } from '../lib/runModel';
   import type { RunSummary } from '../lib/runState';
   import { plainStage } from '../lib/remedies';
-  import type { Candidate } from '../lib/agentModel';
-  import { confidenceWord, groupDecisions, groupSummary, worthALook } from '../lib/decisionGroups';
+  import { videoChoice } from '../lib/agentModel';
+  import type { Candidate, Considering, Decided, Uncertain } from '../lib/agentModel';
+  import { confidenceWord } from '../lib/decisionGroups';
   import { seek } from '../lib/seek.svelte';
+  import type { Operation } from '../lib/editLog';
   import Icon from './Icon.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import ThreadPanel from './ThreadPanel.svelte';
+  import CopilotChoice from './CopilotChoice.svelte';
+  import CopilotPanel from './CopilotPanel.svelte';
+  import HealthLine from './HealthLine.svelte';
+  import { DECISION_ID } from '../lib/changes';
+  import { boardQuestions } from '../lib/boardQuestions';
+  import { autonomy } from '../lib/autonomy.svelte';
+  import { candidateLabel, consideringLine, decisionQuestion, questionLabel, used, decisionRows, plain, routineLine, shouldAsk, spoken, unsure, type Answering, option, wording, type Point, type DecisionRow } from '../lib/conversation';
 
-  // Always visible: what the agent is doing, what is next, what it is preparing, what it is deciding between and
-  // why it decided. Fed only by structured events; before the agent emits its own (A6/A7), the pipeline's own
-  // events fill Now / Up next, labelled as such. The same view renders a finished run's recorded events (audit).
-  // On Review the decision list has its own "Worth a look" filter, so the panel leaves that section out there.
-  let { s, summary, worthALookSection = true }: { s: Session; summary: RunSummary; worthALookSection?: boolean } = $props();
-  let dismissed = $state<string[]>([]);
-  let accepted = $state<string[]>([]);
-  let openGroups = $state<string[]>([]);
+  let { s, summary, readOnly = false, onclose, tabbed = false, copilot = $bindable('off'), count = $bindable(0), blocking = $bindable(false) }: {
+    s: Session; summary: RunSummary; readOnly?: boolean; onclose?: () => void; tabbed?: boolean; copilot?: CopilotLevel; count?: number; blocking?: boolean;
+  } = $props();
+  let menu = $state(false);
+  let controls = $state<HTMLDivElement>();
+  let trigger = $state<HTMLButtonElement>();
+  const closed = $derived(s.answers.closed);
+  const answered = $derived(s.answers.count);
+  let playing = $state('');
+  let player = $state<HTMLVideoElement>();
+  let expanded = $state('');
+  let unavailable = $state(false);
+  let open = $state<string[]>([]);
+  let thread = $state<ReturnType<typeof ThreadPanel>>();
 
-  const a = $derived(s.agent);
+  const a = $derived({
+    ...s.agent,
+    considering: s.agent.considering && s.agent.considering.candidates.length > 1 &&
+      !s.run.unneeded?.[s.agent.considering.stage ?? ''] ? s.agent.considering : null,
+    uncertain: s.agent.uncertain.filter(q => !s.run.unneeded?.[q.stage ?? ''] && new Set(choices(q)).size > 1),
+    decisions: s.agent.decisions.filter(d => videoChoice(d, s.run.unneeded)),
+  });
   const r = $derived(s.run);
-  // Now and Up next come from the same run state as the status strip, so the two can never disagree. The agent's own
-  // `now`/`next` events are not used here: they are recorded narration and can lag the pipeline.
+  const runId = $derived(a.run);
+  $effect(() => {
+    const run = runId;
+    untrack(() => {
+      if (s.answers.run !== run) s.answers = { run, count: 0, closed: {} };
+      playing = expanded = '';
+      open = [];
+    });
+  });
+  // Now comes from the same run state as the status strip, so the two can never disagree. The agent's own `now`/`next`
+  // events are not used here: they are recorded narration and can lag the pipeline.
   const lead = $derived(leadStage(r, s.lastSecs));
   const live = $derived(summary.kind === 'running' || summary.kind === 'starting' || summary.kind === 'paused');
-  const now = $derived(live && lead ? { text: headline(lead.name), stage: plainStage(lead.name).replace(/^the /, '') } : null);
-  const next = $derived(
-    live && lead ? r.order.slice(r.order.indexOf(lead.name) + 1).filter((n) => r.stages[n]?.status === 'waiting').slice(0, 3).map((n) => ({ text: headline(n) })) : [],
-  );
-  // A failed or sign-off-held run already says so in the banner above, so the rail adds no second card.
-  const waitingNow = $derived(live ? a.waiting : null);
-  const quietQuestions = $derived(summary.kind === 'failed' || summary.kind === 'stopped' || summary.kind === 'done');
-  let questionsOpen = $state(false);
-  const groups = $derived(groupDecisions(a.decisions));
-  const skipped = $derived(groups.find((group) => group.id === 'skipped')?.count ?? 0);
-  const shownGroups = $derived(groups.filter((group) => group.id !== 'skipped'));
-  const worth = $derived(worthALook(a.decisions).filter((decision) => !dismissed.includes(decision.id)));
-  const worthIds = $derived(new Set(worth.map((d) => d.id)));
-  const canWrite = $derived(app.caps.feedback);
-  $effect(() => { const run = a.run; if (run) { dismissed = []; accepted = []; openGroups = []; } });
+  const canWrite = $derived(!readOnly && (!!app.caps.thread || (!!app.caps.feedback && s.fbAvailable !== false)));
+  const asking = $derived(!summary.needsYou && canWrite && autonomy.level !== 'hands-off');
+  const plans = $derived(s.board ? boardQuestions(s.board) : []);
+  const boardAsks = $derived(plans.filter(q => asking && shouldAsk(autonomy.level, q.important) && !s.board?.replies[q.id] && !closed[q.id] && !given(q.id)));
+  const questions = $derived(a.uncertain.filter(q => !s.board && asking && canWrite && shouldAsk(autonomy.level, !q.assumption) && !closed[q.id] && !given(q.id)));
+  const decisions = $derived(a.decisions.filter(d => !s.board && unsure(d) && asking).reverse());
+  const doubts = $derived(decisions.filter(d => !closed[key(d)] && !given(key(d)) && !(d.decision && s.fb.votes[d.decision])));
+  const remaining = $derived(boardAsks.length + questions.length + doubts.length);
+  $effect(() => { count = remaining + Number(blocking); });
+  const plan = $derived(boardAsks[0]);
+  const ask = $derived(questions[0]);
+  const doubt = $derived(doubts[0]);
+  const target = $derived.by((): Answering | null => {
+    if (plan) return { id: plan.id, label: plan.label, options: [...plan.options, 'Keep it'], send: reply };
+    if (ask) return { id: ask.id, label: questionLabel(ask), options: ask.default ? [...choices(ask), 'Keep it'] : choices(ask), send: answer };
+    if (doubt) {
+      const q = decisionQuestion(doubt);
+      return { id: key(doubt), label: q.label, options: [q.keep, q.remove, 'Keep it'], send: (value, words) => decide(doubt, value, words) };
+    }
+    return null;
+  });
+  const finished = $derived(app.route.view === 'run' ? [] : r.order.filter(k => r.stages[k]?.status === 'done'));
+  const notices = $derived(s.board ? [] : r.notices);
+  function activity(name: string) { return headline(name, r.cutMode); }
 
-  function pick(id: string, c: Candidate) {
-    if (!canWrite) return app.toast('info', 'Picking for the agent comes with the feedback step (R3).');
-    s.edit((fb, changes) => ({ fb, changes: [...changes.filter((x) => x.id !== id), { id, value: { pick: c.id }, label: `use ${c.label}` }] }));
-    app.toast('ok', `Asked the agent to use ${c.label}; save feedback to send it.`);
+  const lower = (t: string) => (/^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t);
+  const nowLine = $derived.by((): { text: string; detail: string; waiting: boolean } | null => {
+    if (summary.needsYou) return { text: 'Waiting for you', detail: `Sign off the ${summary.needsYou.group} to continue.`, waiting: true };
+    if (s.board?.busy) return { text: 'Making the storyboard', detail: '', waiting: false };
+    if (summary.kind === 'paused') return { text: 'Paused', detail: 'Your work is saved.', waiting: true };
+    if (!live) return null;
+    if (!lead) return { text: summary.headline, detail: '', waiting: false };
+    const next = r.order.slice(r.order.indexOf(lead.name) + 1).find((n) => r.stages[n]?.status === 'waiting');
+    return { text: activity(lead.name), detail: next ? `Next, ${lower(activity(next))}.` : '', waiting: false };
+  });
+
+  // ---- the rows of the log ----
+  type Row = DecisionRow
+    | { key: string; time: number; kind: 'steps' }
+    | { key: string; time: number; kind: 'resolved'; text: string }
+    | { key: string; time: number; kind: 'note'; notice: RunView['notices'][number] }
+    | { key: string; time: number; kind: 'op'; op: Operation & { set: unknown[]; say: string } };
+  const ops = $derived((s.board?.operations ?? []).filter((op): op is Operation & { set: { entry: string }[]; say: string } =>
+    'set' in op && !!op.say && op.set.some(c => /^(beats\/|order\/|title$)/.test(c.entry))));
+  const savedNote = 'Saved as a note. The video has not changed.';
+  const rows = $derived<Row[]>([
+    ...(finished.length ? [{ key: 'steps', time: r.started ?? 0, kind: 'steps' as const }] : []),
+    ...decisionRows(a.decisions.filter(d => !decisions.includes(d))),
+    ...Object.entries(closed).filter(([, v]) => v.line).map(([id, v]) => ({ key: 'closed-' + id, time: v.time, kind: 'resolved' as const, text: v.line })),
+    ...a.uncertain.filter(u => !questions.includes(u) && !closed[u.id] && used(u)).map(u => ({
+      key: 'choice-' + u.id, time: u.t, kind: 'resolved' as const, text: given(u.id) ? savedNote : used(u),
+    })),
+    ...a.resolved.map((u, i) => ({ key: 'resolved-' + i, time: u.t, kind: 'resolved' as const, text: plain(u.question + ' ' + u.answer) })),
+    ...notices.map(notice => ({ key: 'note-' + notice.stage + ':' + notice.message, time: notice.t, kind: 'note' as const, notice })),
+    ...ops.map((op) => ({ key: 'op-' + op.op, time: Date.parse(op.at) / 1000 || 0, kind: 'op' as const, op })),
+  ]);
+  const filled = $derived(!!a.considering || !!a.resolved.length || !!a.uncertain.length || !!decisions.length || !!s.board?.now);
+  const examples = $derived.by(() => {
+    if (summary.needsYou || a.considering || answered) return [];
+    if (s.board) return ['Why this order?', 'Which part is weakest?'];
+    if (lead && /blur|background/i.test(activity(lead.name))) return ['Why blur the background?', 'Use less blur'];
+    if (a.decisions.some(d => d.stage === 'moves')) return ['Why did you zoom in?', 'Fewer zooms'];
+    if (r.stages.captions) return ['How did you place the captions?', 'Bigger captions'];
+    if (r.stages.cut) return ['What did you leave out?', 'Make the opening shorter'];
+    return [];
+  });
+  function choices(q: Uncertain) {
+    return q.default && !option(q.default, q.options) ? [q.default, ...q.options] : q.options;
   }
-  function answer(id: string, value: string | null) {
-    if (!canWrite) return app.toast('info', 'Answering the agent comes with the feedback step (R3).');
-    s.edit((fb, changes) => ({ fb, changes: [...changes.filter((x) => x.id !== id), { id, value: { answer: value ?? 'default' }, label: value ? `answer: ${value}` : 'let the agent decide' }] }));
+  function close(id: string, line: string, question = true) {
+    closed[id] = { time: Date.now() / 1000, line };
+    if (question) s.answers.count++;
+    void advance();
+  }
+  function request(id: string, text: string, words: string, point: Point | null = null) {
+    if (!canWrite || closed[id]) return;
+    const question = target?.id === id;
+    close(id, '', question);
+    const run = runId;
+    function cancel() {
+      if (run !== runId) return;
+      delete closed[id];
+      if (question) s.answers.count--;
+    }
+    if (app.caps.thread) thread?.request(text, words, point, cancel);
+    else {
+      s.edit((fb, changes) => ({ fb, changes: [...changes, { id, answer: true, label: text }] }));
+      void s.saveFeedback().then(ok => {
+        if (run === runId && closed[id]) closed[id].line = ok ? savedNote : 'Could not save the note. The video has not changed.';
+      });
+    }
+  }
+  function answer(value: string, words = value) {
+    if (!ask) return;
+    if (ask.default && option(value, [ask.default, 'Keep it'])) return close(ask.id, 'Kept: ' + lower(ask.default));
+    const subject = questionLabel(ask);
+    const previous = ask.default ? ', instead of ' + lower(ask.default) : '';
+    request(ask.id, subject + ': ' + lower(value) + previous, words);
+  }
+  function pick(c: Considering, cand: Candidate, words = 'Use ' + lower(candidateLabel(cand.label))) {
+    if (cand.recommended) return close(c.id, 'Kept: ' + lower(cand.label), false);
+    request(c.id, c.question + ': use ' + lower(candidateLabel(cand.label)), words);
+  }
+  function matchTake(text: string) {
+    const choices = a.considering ? [a.considering] : a.decisions.flatMap(d => d.takes ? [d.takes] : []).filter(c => !closed[c.id]);
+    if (choices.length !== 1) return false;
+    const c = choices[0];
+    const cand = c.candidates.find(x => option(text, [candidateLabel(x.label), 'Use ' + candidateLabel(x.label)]));
+    if (!cand || closed[c.id]) return false;
+    pick(c, cand, text);
+    return true;
   }
   function rejectGroup(id: string, name: string) {
-    if (!canWrite) return app.toast('info', 'Rejecting decisions comes with the feedback step (R3).');
+    if (!canWrite) return app.toast('info', 'Choose a writable profile to reject decisions.');
     const changeId = `agent-group:${id}`;
     s.edit((fb, changes) => ({ fb, changes: [...changes.filter((x) => x.id !== changeId), { id: changeId, value: { reject: id }, label: `reject: ${name}` }] }));
-    app.toast('ok', `Marked ${name} for a change; save feedback to send it.`);
+    app.toast('ok', `Marked ${name} for a change. Save feedback to send it.`);
   }
-  function show(t: number | undefined) { if (t != null) seek.request(t); }
+  function show(t: number | undefined) {
+    if (t == null) return;
+    if (s.review) s.review.seek(t);
+    else seek.request(t);
+  }
+  /** Change: the box gets the moment as its reference and the caret, so the person says what it should be instead. */
+  function change(d: Decided) {
+    s.point = { at: d.video_t ?? 0, ...(d.decision ? { id: d.decision } : {}), label: decisionQuestion(d).label };
+    thread?.focus();
+  }
+  export function reveal(focus = false) { thread?.reveal(focus); }
+  export function hide() { playing = expanded = ''; menu = false; }
+  function given(id: string) { return s.changes.find(c => c.id === id && c.answer); }
+  function reply(value: string, words = value) {
+    if (!s.board || !plan) return;
+    const { id } = plan;
+    if (plan.current && option(value, [plan.current, 'Keep it'])) return close(id, 'Kept: ' + plan.current);
+    if (plan.choose && (plan.options.includes(value) || id === 'title')) {
+      plan.choose(value);
+      s.board.replies[id] = value;
+      s.answers.count++;
+      void advance();
+    } else request(id, plan.ask + ' ' + value, words, { at: 0, id: 'board:' });
+  }
+  function key(d: Decided) { return `${a.run ?? ''}/${d.id}`; }
+  function decide(d: Decided, value: string, words = value) {
+    const q = decisionQuestion(d);
+    if (option(value, [q.keep, 'Keep it'])) return close(key(d), 'Kept: ' + lower(q.label));
+    const id = d.decision && DECISION_ID.test(d.decision) ? d.decision : undefined;
+    const point = id || d.video_t != null ? { at: d.video_t ?? 0, id } : null;
+    const when = d.video_t == null ? '' : ' at ' + fmtTime(d.video_t);
+    const text = value === q.remove ? value + when : q.label + when + ' — ' + value;
+    request(key(d), text, words, point);
+  }
+  async function advance() {
+    const here = document.activeElement;
+    await tick();
+    if (here && !here.isConnected) thread?.reveal(true);
+  }
+  async function inspect(d: Decided) {
+    if (!onclose) return show(d.video_t);
+    unavailable = false;
+    expanded = expanded === key(d) ? '' : key(d);
+    await tick();
+    thread?.reveal();
+  }
   let confirmReject = $state<{ id: string; name: string; count: number } | null>(null);
-  function toggleGroup(id: string) { openGroups = openGroups.includes(id) ? openGroups.filter((item) => item !== id) : [...openGroups, id]; }
+  const toggle = (key: string) => (open = open.includes(key) ? open.filter((k) => k !== key) : [...open, key]);
   const preview = (p?: string) => (p ? app.client.preview(s.take, s.profile, p) : null);
   const ago = (t: number) => (r.started ? fmtTime(Math.max(0, t - r.started)) : '');
+  /** The kept frame nearest to a moment of the video, for the small picture of an unsure choice. */
+  function frameAt(t: number | undefined): string | null {
+    if (t == null) return null;
+    let best: { src: string; distance: number } | null = null;
+    for (const frames of Object.values(s.frames.byStage)) for (const f of frames) {
+      const distance = Math.abs(f.t_out - t);
+      if (distance < 2 && (!best || distance < best.distance)) best = { src: f.src, distance };
+    }
+    return best?.src ?? null;
+  }
+  const modes = [
+    ['hands-off', 'Hands-off', 'Use my choices and skip sign-off.'],
+    ['guided', 'Guided', 'Ask about important choices while I keep working.'],
+    ['hands-on', 'Hands-on', 'Ask about every choice and wait for sign-off before making the final video.'],
+  ] as const;
 </script>
 
-{#snippet conf(c: ReturnType<typeof confidenceWord>)}
-  {#if c.word}<span class="confidence"><span class="conf-icon" aria-hidden="true">{#if c.badge === 'amber'}<Icon name="warn" size={12} />{:else}<i class:hollow={c.badge === 'hollow'}></i>{/if}</span>{c.word} {c.pct}%</span>{/if}
+{#snippet details(d: Decided)}
+  {@const sure = confidenceWord(d.confidence)}
+  <div class="facts">
+    {#if sure.word}<p>How sure: {sure.word.toLowerCase()}, {sure.pct}%</p>{/if}
+    {#if d.rejected.length}<p>Instead of: {d.rejected.map((x) => x.label + (x.why ? ` (${x.why})` : '')).join('; ')}</p>{/if}
+    <p>{d.stage ? plainStage(d.stage).replace(/^the /, '') : ''}{ago(d.t) ? ` · ${ago(d.t)} into the run` : ''}{d.video_t != null ? ` · at ${fmtTime(d.video_t)} in the video` : ''}</p>
+    {#if d.why}<p>{plain(d.why)}</p>{/if}
+  </div>
 {/snippet}
+
+{#snippet disclosure(d: Decided)}
+  <button class="btn sm ghost" aria-label="Details: {spoken(d).did}" aria-expanded={open.includes(d.id)} onclick={() => toggle(d.id)}>
+    Details<Icon name={open.includes(d.id) ? 'chevron-down' : 'chevron-right'} size={12} />
+  </button>
+{/snippet}
+
+{#snippet said(d: Decided)}
+  {@const words = spoken(d)}
+  <div class="msg" data-testid="agent-decision">
+    <div class="sentence">
+      <p>{#if d.video_t != null && !/\d+:[0-5]\d/.test(words.did)}<button class="btn sm ghost num" onclick={() => show(d.video_t)}>{fmtTime(d.video_t)}</button>{/if}{@render timed(words.did, d.video_t)}{words.why ? ' ' : ''}{#if words.why}<span class="why">{words.why}</span>{/if}</p>
+      <button class="btn sm ghost dots" aria-label="Actions for {words.did}" aria-expanded={open.includes('actions-' + d.id)} onclick={() => toggle('actions-' + d.id)}>…</button>
+    </div>
+    {#if open.includes('actions-' + d.id)}
+      <div class="acts">
+        {#if d.video_t != null && !s.board}<button class="btn sm ghost" onclick={() => show(d.video_t)}>Show me</button>{/if}
+        {#if !readOnly}<button class="btn sm ghost" onclick={() => change(d)}>Change</button>{/if}
+        {@render disclosure(d)}
+      </div>
+    {/if}
+    {#if d.takes && !closed[d.takes.id]}
+      <!-- it is decided: the takes stay one quiet line until somebody wants to hear them -->
+      <button class="foldline" aria-expanded={open.includes('takes-' + d.id)} onclick={() => toggle('takes-' + d.id)}>Compare {d.takes.candidates.length} takes<Icon name={open.includes('takes-' + d.id) ? 'chevron-down' : 'chevron-right'} size={14} /></button>
+      {#if open.includes('takes-' + d.id)}{@render comparison(d.takes)}{/if}
+    {/if}
+    {#if open.includes(d.id)}{@render details(d)}{/if}
+  </div>
+{/snippet}
+
+{#snippet timed(text: string, at?: number)}
+  {#each text.split(/(\b\d+:[0-5]\d\b)/g) as part, i}
+    {#if i % 2 && !s.board}
+      {@const clock = part.split(':').map(Number)}
+      <button class="time" onclick={() => show(at != null && fmtTime(at) === part ? at : clock[0] * 60 + clock[1])}>{part}</button>
+    {:else}{part}{/if}
+  {/each}
+{/snippet}
+
+{#snippet uncertain(d: Decided)}
+  {@const q = decisionQuestion(d)}
+  {@const words = spoken(d)}
+  <div class="msg" data-testid="agent-decision">
+    <p>{@render timed(words.did, d.video_t)} <span class="why">{words.why ? words.why + ' ' : ''}{q.ask}</span></p>
+    {#if d.video_t != null}
+      {@const at = d.video_t}
+      {@const frame = frameAt(at)}
+      <button class="moment" aria-expanded={onclose ? expanded === key(d) : undefined} onclick={() => inspect(d)}>
+        {#if frame && expanded !== key(d)}<img src={frame} alt="" />{:else}<Icon name="eye" />{/if}
+        Preview at {fmtTime(at)}
+      </button>
+      {#if onclose && expanded === key(d)}
+        {#if unavailable}<small>This preview isn’t available yet.</small>
+        {:else if s.review}
+          <!-- svelte-ignore a11y_media_has_caption -->
+          <video aria-label="Preview at {fmtTime(at)}" src={s.review.src} controls playsinline preload="metadata"
+            onloadedmetadata={e => e.currentTarget.currentTime = at + (s.review?.off ?? 0)} onerror={() => unavailable = true}></video>
+        {:else}
+          <img class="preview" src={app.client.beforeAfter(s.take, s.profile, 'render', at, 'after')} alt="Preview at {fmtTime(at)}"
+            onload={() => thread?.reveal()} onerror={e => {
+              if (frame && e.currentTarget.getAttribute('src') !== frame) e.currentTarget.setAttribute('src', frame);
+              else unavailable = true;
+            }} />
+        {/if}
+      {/if}
+    {/if}
+    <div class="choices">
+      <button class="btn sm" onclick={() => decide(d, q.keep)}><Icon name="check" size={14} /><span class="sr-only">Current:</span> {q.keep}</button>
+      <button class="btn sm" onclick={() => decide(d, q.remove)}>{q.remove}</button>
+    </div>
+    <div class="acts">{@render disclosure(d)}</div>
+    {#if open.includes(d.id)}{@render details(d)}{/if}
+  </div>
+{/snippet}
+
+{#snippet row(item: Row)}
+  {#if item.kind === 'decision'}{@render said(item.decision)}
+  {:else if item.kind === 'resolved'}<div class="msg"><small>{@render timed(item.text)}</small></div>
+  {:else if item.kind === 'routine'}
+    <div class="msg fold enter">
+      <button class="foldline" aria-expanded={open.includes(item.key)} onclick={() => toggle(item.key)}><Icon name="check" size={14} />{routineLine(item.group, item.items.length)}</button>
+      {#if open.includes(item.key)}
+        <div class="folded">
+          {#each item.items as d (d.id)}{@render said(d)}{/each}
+          {#if !readOnly}<div class="acts"><button class="btn sm ghost" onclick={() => (confirmReject = { id: item.group.id, name: item.group.name, count: item.items.length })}>Reject all</button></div>{/if}
+        </div>
+      {/if}
+    </div>
+  {:else if item.kind === 'steps'}
+    <div class="msg fold enter">
+      <button class="foldline" aria-expanded={open.includes('steps')} onclick={() => toggle('steps')}><Icon name="check" size={14} />{finished.length} {finished.length === 1 ? 'step' : 'steps'} completed<Icon name={open.includes('steps') ? 'chevron-down' : 'chevron-right'} size={12} /></button>
+      {#if open.includes('steps')}
+        <ul class="folded steps">{#each finished as name}<li>{activity(name)}<span class="num">{r.stages[name].cache === 'hit' ? 'Reused' : fmtTime(r.stages[name].secs ?? 0)}</span></li>{/each}</ul>
+      {/if}
+    </div>
+  {:else if item.kind === 'note'}<HealthLine notice={item.notice} {show} />
+  {:else if item.kind === 'op'}
+    {@const off = s.board?.state.undone.includes(item.op.op)}
+    {@const lines = item.op.say.split('\n')}
+    {#if lines.length > 1}<div class="msg you">{lines.slice(0, -1).join('\n')}</div>{/if}
+    <div class="msg enter"><p class:off>{lines.at(-1)}.</p>
+      <div class="acts"><button class="btn sm" disabled={readOnly} onclick={() => off ? s.board?.putBack(item.op.op) : s.board?.undo(item.op.op)}>{off ? 'Put back' : 'Undo'}</button></div>
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet comparison(c: Considering)}
+  <section class="msg enter" aria-label="Deciding between">
+    <p>{#if c.question.startsWith('Script line ')}Which take should I use for {lower(c.question)}?{:else}{@render timed(consideringLine(c.question))}{/if}</p>
+    {#each c.candidates as cand (cand.id)}
+      {@const name = candidateLabel(cand.label)}
+      {@const playId = c.id + '/' + cand.id}
+      <div class="cand">
+        {#if preview(cand.preview)}<img src={preview(cand.preview)} alt="" />{/if}
+        <div class="what">
+          <b>{name}</b>
+          {#if cand.recommended}<small>Recommended</small>{/if}
+          {#if cand.evidence}<small>{plain(cand.evidence)}</small>{/if}
+        </div>
+        {#if canWrite}<button class="btn sm" onclick={() => pick(c, cand)}>Use {lower(name)}</button>{/if}
+        {#if cand.source && cand.start != null && cand.start >= 0 && cand.duration != null && cand.duration > 0 && app.caps.source_media}
+          {@const start = cand.start}
+          {@const end = start + cand.duration}
+          <button class="btn sm ghost play" aria-label="Play {name} at {fmtTime(start)}, {cand.duration.toFixed(1)} seconds long" onclick={() => {
+            playing = playId;
+            void tick().then(() => {
+              if (player) {
+                player.currentTime = start;
+                void player.play().catch(() => {});
+              }
+            });
+          }}>
+            <Icon name="play" size={14} />{fmtTime(start)} · {cand.duration.toFixed(1)} s
+          </button>
+          {#if playing === playId}
+            <!-- svelte-ignore a11y_media_has_caption -->
+            <video bind:this={player} controls playsinline aria-label={name} src={app.client.source(s.take, cand.source)}
+              ontimeupdate={e => { if (e.currentTarget.currentTime >= end) { e.currentTarget.pause(); e.currentTarget.currentTime = start; } }}></video>
+          {/if}
+        {/if}
+      </div>
+    {/each}
+    {#if c.criteria.length || c.candidates.some(cand => cand.score != null)}
+      <details class="more"><summary>Details <Icon name="chevron-down" size={12} /></summary>
+        {#if c.criteria.length}<p>{c.question} {c.criteria.join(', ')}</p>{/if}
+        {#each c.candidates.filter(cand => cand.score != null) as cand (cand.id)}<p>{candidateLabel(cand.label)}, score: {cand.score}</p>{/each}
+      </details>
+    {/if}
+  </section>
+{/snippet}
+
+{#snippet tail()}
+  {#if app.caps.copilot && !s.active && s.review}
+    <CopilotPanel take={s.take} profile={s.profile} list={s.review.list} seek={s.review.seek} bind:hasCopilot={s.hasCopilot}
+      readOnly={readOnly || !app.caps.feedback || s.fb.dirty || s.review.saving} />
+  {/if}
+  {#if a.considering && !closed[a.considering.id]}{@render comparison(a.considering)}{/if}
+  {#each plans as p}
+    {#if s.board?.replies[p.id]}<div class="msg"><p>You chose “{s.board.replies[p.id]}”.</p></div>
+    {:else if !closed[p.id] && !boardAsks.includes(p) && p.fallback}<div class="msg"><p>{p.fallback}</p></div>{/if}
+  {/each}
+  {#if s.board?.refused}<div role="alert">{s.board.refused}</div>{/if}
+{/snippet}
+
+{#snippet question()}
+  {#if target}
+    {#key target.id}
+      <div class="msg enter" role="group" aria-label={target.label} data-question data-testid="agent-question" tabindex="-1">
+        <small>Optional, {answered + 1} of {answered + remaining}. {live || s.active ? "I'll keep working." : s.board ? '' : 'A change makes a new version.'}</small>
+        {#if plan}
+          <p>{plan.ask}</p>
+          <div class="choices">{#each plan.options as value}<button class="btn sm" onclick={() => reply(value)}>{#if value === plan.current}<Icon name="check" size={14} /><span class="sr-only">Current:</span> {/if}{value}</button>{/each}</div>
+        {:else if ask}
+          <p>{@render timed(wording(ask))}</p>
+          <div class="choices">
+            {#each choices(ask) as value}
+              <button class="btn sm" onclick={() => answer(value)}>{#if ask.default && option(value, [ask.default])}<Icon name="check" size={14} /><span class="sr-only">Current:</span> {/if}{plain(value)}</button>
+            {/each}
+          </div>
+        {:else if doubt}{@render uncertain(doubt)}{/if}
+        <div class="acts"><button class="btn sm ghost" onclick={() => thread?.writeAnswer(target!.id)}>Write another answer</button></div>
+      </div>
+    {/key}
+  {/if}
+{/snippet}
+
+{#snippet current()}
+  {#if nowLine}
+    <!-- the footer's status line is the one that is read out -->
+    <div class="now" data-testid="agent-now" title="{nowLine.text}{nowLine.detail ? ' · ' + nowLine.detail : ''}">
+      {#if nowLine.waiting}<Icon name="pause" size={14} />{:else}<i class="pulse" aria-hidden="true"></i>{/if}
+      <p><b>{nowLine.text}</b>{#if nowLine.detail}<span>{nowLine.detail}</span>{/if}</p>
+    </div>
+  {/if}
+{/snippet}
+
+<svelte:window onpointerdown={e => { if (!controls?.contains(e.target as Node)) menu = false; }}
+  onkeydown={e => { if (menu && e.key === 'Escape') { e.preventDefault(); menu = false; trigger?.focus(); } }} />
 
 <aside class="agent panel" aria-label="Agent">
   <header>
-    <span class="av" aria-hidden="true"><Icon name="bot" size={18} /></span>
-    <div><h2>Agent</h2><p>{a.seen ? (r.ended ? 'recorded run' : 'live') : r.run ? 'pipeline view' : s.active ? 'starting' : 'idle'}</p></div>
+    {#if !tabbed}<h2>Agent</h2>{/if}
+    <div class="controls" bind:this={controls}>
+      <button class="btn sm ghost" bind:this={trigger} aria-expanded={menu} aria-label="How often to ask: {modes.find(m => m[0] === autonomy.level)?.[1]}" title="How often to ask" onclick={() => menu = !menu}>{modes.find(m => m[0] === autonomy.level)?.[1]}<Icon name="chevron-down" size={14} /></button>
+      <div class="settings popover" hidden={!menu}>
+          <fieldset>
+            <legend>How often to ask</legend>
+            {#each modes as mode}
+              <label>
+                <input type="radio" name="frequency" aria-label={mode[1]} checked={autonomy.level === mode[0]}
+                  disabled={mode[0] === 'hands-on' && !app.caps.signoff} onchange={() => autonomy.set(mode[0])} />
+                <span>{mode[1]}<small>{mode[2]}</small></span>
+              </label>
+            {/each}
+          </fieldset>
+          {#if app.caps.copilot && !readOnly}<CopilotChoice take={s.take} profile={s.profile} bind:level={copilot} />{/if}
+      </div>
+      {#if onclose}<button class="btn icon ghost close" aria-label="Close" onclick={onclose}><Icon name="x" /></button>{/if}
+    </div>
   </header>
 
-  <div class="scroll">
-    {#if waitingNow || now || summary.kind === 'idle'}
-    <section>
-      <h3 class="label">Now</h3>
-      {#if waitingNow}
-        <div class="now wait enter" data-testid="agent-now"><Icon name="pause" size={14} /><div><b>{waitingNow.text}</b><span class="st">waiting on {waitingNow.on}</span></div></div>
-      {:else if now}
-        <div class="now enter" data-testid="agent-now"><i class="pulse" aria-hidden="true"></i><div><b>{now.text}</b>{#if now.stage}<span class="st">{now.stage}</span>{/if}</div></div>
-      {:else}
-        <p class="quiet">Waiting for a run.</p>
-      {/if}
-    </section>
-    {/if}
-
-    {#if worth.length && worthALookSection}
-      <section aria-label="Worth a look">
-        <h3 class="label">Worth a look</h3>
-        <ol class="worth">
-          {#each worth as d (d.id)}
-            {@const confidence = confidenceWord(d.confidence)}
-            <li>
-              <b>{d.choice}</b>
-              {@render conf(confidence)}
-              <p>{d.why}</p>
-              <div class="item-actions"><button class="btn sm" disabled={d.video_t == null} title={d.video_t == null ? 'This decision has no video time.' : 'Pin the nearest rendered frame'} onclick={() => show(d.video_t)}>Show me</button><button class="btn sm" onclick={() => (dismissed = [...dismissed, d.id])}>Keep</button></div>
-            </li>
-          {/each}
-        </ol>
-      </section>
-    {/if}
-
-    {#if !waitingNow && next.length}
-      <section>
-        <h3 class="label">Up next</h3>
-        <ol class="queue">
-          {#each next as n, i (i)}<li><span>{n.text}</span></li>{/each}
-        </ol>
-      </section>
-    {/if}
-
-    {#if a.considering}
-      {@const c = a.considering}
-      <section class="deciding enter" aria-label="Deciding between">
-        <h3 class="label">Deciding between</h3>
-        <p class="q">{c.question}</p>
-        {#if c.criteria.length}<p class="crit">by {c.criteria.join(', ')}</p>{/if}
-        <div class="cands">
-          {#each c.candidates as cand (cand.id)}
-            <div class="cand">
-              {#if preview(cand.preview)}<img src={preview(cand.preview)} alt="" />{/if}
-              <div class="what">
-                <b>{cand.label}</b>
-                {#if cand.score != null}<span class="score num" role="meter" aria-label="Score of {cand.label}" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(cand.score * 100)}><span class="meter"><i style="width:{Math.round(cand.score * 100)}%"></i></span>{Math.round(cand.score * 100)}</span>{/if}
-                {#if cand.evidence}<small>{cand.evidence}</small>{/if}
-              </div>
-              <button class="btn" aria-label="Pick this: {cand.label}" onclick={() => pick(c.id, cand)}>Pick this</button>
-            </div>
-          {/each}
-        </div>
-      </section>
-    {/if}
-
-    {#if a.uncertain.length && quietQuestions && !questionsOpen}
-      <button class="qrow" onclick={() => (questionsOpen = true)}><span>Questions for you</span><b class="badge num">{a.uncertain.length}</b><Icon name="chevron-down" size={14} /></button>
-    {:else if a.uncertain.length}
-      <section>
-        <h3 class="label">Questions for you</h3>
-        {#each a.uncertain as u (u.id)}
-          <div class="ask enter">
-            <p><Icon name="question" size={14} /> {u.question}</p>
-            {#if u.default}<small>{u.assumption ? 'Assuming' : 'If you do not answer'}: {u.default}</small>{/if}
-            <div class="opts">
-              {#each u.options as o (o)}<button class="btn sm" onclick={() => answer(u.id, o)}>{o}</button>{/each}
-              <button class="btn sm ghost" onclick={() => answer(u.id, null)}>Let the agent decide</button>
-            </div>
-          </div>
-        {/each}
-      </section>
-    {/if}
-
-    <section aria-label="Agent decisions">
-      <div class="dh">
-        <h3 class="label">Decisions{skipped ? ` · ${skipped} skipped` : ''}</h3>
-      </div>
-      {#if shownGroups.length}
-        <div class="groups">
-          {#each shownGroups as group (group.id)}
-            {#if group.count === 1}
-              {@const d = group.items[0]}
-              {@const confidence = confidenceWord(d.confidence)}
-              <div class="decision-group single" class:accepted={accepted.includes(group.id)}>
-                <button class="decision-title" disabled={d.video_t == null} title={d.video_t == null ? 'This decision has no video time.' : 'Pin the nearest rendered frame'} onclick={() => show(d.video_t)}>{d.choice}</button>
-                {@render conf(confidence)}{#if worthIds.has(d.id) && worthALookSection}<span class="wl">Also in Worth a look</span>{/if}
-                <p class="single-why">{d.why}</p>
-                {#if d.rejected.length}<p class="rej">Instead of: {d.rejected.map((x) => x.label + (x.why ? ` (${x.why})` : '')).join('; ')}</p>{/if}
-                <small class="where-from">{group.name}{ago(d.t) ? ` · ${ago(d.t)}` : ''}</small>
-                {#if d.raw}<details class="raw"><summary>Details</summary><p class="mono">{d.raw}</p></details>{/if}
-                <div class="group-actions"><button class="btn sm" onclick={() => (accepted = [...new Set([...accepted, group.id])])}>{accepted.includes(group.id) ? 'Kept' : 'Keep'}</button><button class="btn sm" onclick={() => rejectGroup(group.id, group.name)}>Reject</button></div>
-              </div>
-            {:else}
-            <div class="decision-group" class:accepted={accepted.includes(group.id)}>
-              <button class="group-row" aria-expanded={openGroups.includes(group.id)} onclick={() => toggleGroup(group.id)}>
-                <span class="group-icon" aria-hidden="true"><Icon name={group.id === 'sound' ? 'note' : group.id === 'titles' ? 'note' : group.id === 'broll' ? 'film' : group.id === 'camera' ? 'eye' : group.id === 'layout' ? 'split' : 'spark'} /></span>
-                <span class="group-copy"><b>{group.name}</b><small>{groupSummary(group)}</small></span>
-                <span class="count num">{group.count}</span>
-                {#if group.unsure}<span class="unsure num"><Icon name="warn" size={13} />{group.unsure} unsure</span>{/if}
-                <Icon name="chevron-down" size={14} />
-              </button>
-              {#if openGroups.includes(group.id)}
-                <div class="group-actions"><button class="btn sm" onclick={() => (accepted = [...new Set([...accepted, group.id])])}>{accepted.includes(group.id) ? 'Kept' : 'Keep all'}</button><button class="btn sm" onclick={() => (confirmReject = { id: group.id, name: group.name, count: group.count })}>Reject all</button></div>
-                <ol class="decs">
-                  {#each group.items as d (d.id)}
-                    {@const confidence = confidenceWord(d.confidence)}
-                    <li class="enter">
-                      <button class="decision-title" disabled={d.video_t == null} title={d.video_t == null ? 'This decision has no video time.' : 'Pin the nearest rendered frame'} onclick={() => show(d.video_t)}>{d.choice}</button>
-                      {@render conf(confidence)}{#if worthIds.has(d.id) && worthALookSection}<span class="wl">Also in Worth a look</span>{/if}
-                      <p>{d.why}</p>
-                      {#if d.rejected.length}<p class="rej">Instead of: {d.rejected.map((x) => x.label + (x.why ? ` (${x.why})` : '')).join('; ')}</p>{/if}
-                      <small>{d.stage ? plainStage(d.stage).replace(/^the /, '') : ''}{ago(d.t) ? ` · ${ago(d.t)}` : ''}</small>
-                      {#if d.raw}<details class="raw"><summary>Details</summary><p class="mono">{d.raw}</p></details>{/if}
-                    </li>
-                  {/each}
-                </ol>
-              {/if}
-            </div>
-            {/if}
-          {/each}
-        </div>
-      {:else}
-        <p class="quiet">{a.seen ? 'No decisions yet.' : 'The agent reports each choice here, with its reasons and the options it turned down.'}</p>
-      {/if}
-    </section>
-
-    {#if app.caps.thread}<ThreadPanel take={s.take} profile={s.profile} onrun={() => void s.refresh()} />{/if}
-  </div>
+  {#if app.route.view !== 'run'}{@render current()}{/if}
+  <ThreadPanel bind:this={thread} {s} {readOnly} take={s.take} profile={s.profile} active={live || !!s.active} onrun={() => s.refresh()}
+    items={rows} item={row} {timed} {tail} {filled} {matchTake} {examples} answering={target} {question} bind:text={s.draft} bind:blocking />
 </aside>
 {#if confirmReject}
   <ConfirmDialog title="Reject {confirmReject.count} {confirmReject.name.toLowerCase()} decisions?" message="This asks the agent to redo all {confirmReject.count} in the next run. You can undo it in Review before saving." confirmLabel="Reject all" cancelLabel="Keep them" destructive onconfirm={() => { const g = confirmReject!; confirmReject = null; rejectGroup(g.id, g.name); }} oncancel={() => (confirmReject = null)} />
 {/if}
 
 <style>
-  .agent { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-  header { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--c-line); }
-  header h2 { font-size: var(--fs-lg); }
-  header p { color: var(--c-muted); font-size: var(--fs-sm); }
-  .av { width: 34px; height: 34px; border-radius: var(--r-md); display: grid; place-items: center; color: var(--c-muted); background: var(--c-raised); }
-  .scroll { overflow: auto; padding: 8px 16px 16px; display: flex; flex-direction: column; gap: 16px; }
-  section h3 { margin: 8px 0 8px; }
-  .now { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: var(--r-sm); background: var(--c-raised); border: 1px solid var(--c-line); }
-  .now b { display: block; font-weight: 600; }
-  .now.wait { color: var(--c-muted); border-color: var(--c-muted); }
-  .now.wait b { color: var(--c-text); }
-  .st { font-size: var(--fs-sm); color: var(--c-muted); }
-  .pulse { width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--c-text); box-shadow: 0 0 0 4px var(--c-hover); animation: pulse 1.6s ease-in-out infinite; flex: none; }
-  .quiet { color: var(--c-muted); font-size: var(--fs-sm); }
-  .queue { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-  .queue li { display: flex; flex-direction: column; padding: 8px 10px; border-left: 2px solid var(--c-line); }
-  /* the choice the agent is weighing: one row per candidate, its score as a bar, and a plain button to overrule */
-  .deciding { padding: var(--s-5); border-radius: var(--r-md); border: 1px solid var(--c-line); }
-  .deciding h3 { margin-top: 0; }
-  .q { font-weight: 600; }
-  .crit { color: var(--c-muted); font-size: var(--fs-sm); margin-bottom: var(--s-4); }
-  .cands { display: grid; }
+  .agent { position: relative; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  header { flex: none; display: flex; align-items: center; gap: var(--s-4); min-height: var(--w-toolbar); padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--c-line); }
+  header h2 { font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 600; }
+  .controls { display: flex; align-items: center; gap: var(--s-3); min-width: 0; margin-left: auto; }
+  .close { margin-right: calc(-1 * var(--s-2)); }
+
+  /* a decision: what it did, then why, in one breath; the why is quieter */
+  .why { color: var(--c-muted); }
+  .settings[hidden] { display: none; }
+  .settings { display: grid; gap: var(--s-2); position: absolute; top: var(--w-toolbar); inset-inline: var(--s-3); z-index: 5; max-height: calc(100% - var(--w-toolbar)); overflow: auto; padding: var(--s-5); }
+  fieldset { border: none; padding: 0; min-width: 0; margin: 0 0 var(--s-4); }
+  legend { font-weight: 600; }
+  label { display: flex; align-items: center; gap: var(--s-3); min-height: var(--h-touch); padding-block: var(--s-2); cursor: pointer; }
+  label small { display: block; color: var(--c-muted); }
+  .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
+  .choices .btn { height: auto; overflow-wrap: anywhere; white-space: normal; padding: var(--s-2); min-height: var(--h-sm); }
+  .choices .btn:only-child { grid-column: 1 / -1; }
+  .off { color: var(--c-faint); text-decoration: line-through; }
+  .sentence { display: flex; gap: var(--s-2); align-items: flex-start; justify-content: space-between; }
+  .time { font: inherit; color: var(--c-text); border: 0; background: transparent; padding: 0; text-decoration: underline; cursor: pointer; }
+  .play { justify-self: start; padding-inline: 0; }
+  /* its middle on the middle of the first line of text, whatever its height */
+  .dots { align-self: flex-start; margin-block: calc((var(--lh-md) - var(--h-sm)) / 2); }
+  .cand video { grid-column: 1 / -1; }
+  .facts { display: flex; flex-direction: column; gap: var(--s-1); margin: 0; padding: 0; list-style: none; color: var(--c-muted); font-size: var(--fs-sm); }
+
+  .moment { display: flex; align-items: center; gap: var(--s-3); min-height: var(--h-touch); padding: 0; border: 0; background: transparent; color: var(--c-text); text-align: left; cursor: pointer; }
+  .moment img { width: 30%; aspect-ratio: 16 / 9; border-radius: var(--r-sm); object-fit: cover; }
+  .preview, video { width: 100%; aspect-ratio: 16 / 9; max-height: 30dvh; object-fit: contain; border-radius: var(--r-sm); }
+  .moment:hover { text-decoration: underline; }
+
+  /* a quiet line that opens: routine choices, finished steps */
+  .fold { gap: var(--s-2); }
+  .foldline { display: inline-flex; align-items: center; gap: var(--s-3); align-self: flex-start; min-height: var(--h-xs); padding: 0; border: 0; background: transparent; color: var(--c-muted); font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+  .fold .foldline :global(svg:first-child) { color: var(--c-success); }
+  .foldline:hover, .foldline[aria-expanded='true'] { color: var(--c-text); }
+  .folded { display: flex; flex-direction: column; gap: var(--s-5); margin: var(--s-2) 0 0 7px; padding: var(--s-2) 0 var(--s-2) var(--s-5); border-left: 1px solid var(--c-line); }
+  .steps { margin-top: var(--s-2); gap: var(--s-2); list-style: none; color: var(--c-muted); font-size: var(--fs-sm); }
+  .steps li { display: flex; justify-content: space-between; gap: var(--s-4); }
+  .steps .num { color: var(--c-faint); }
+
   .cand { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-2) var(--s-5); padding: var(--s-4) 0; border-top: 1px solid var(--c-line); }
   .cand:last-child { padding-bottom: 0; }
   .cand img { grid-column: 1 / -1; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--r-sm); }
-  .cand .what { display: grid; gap: var(--s-1); min-width: 0; }
-  .cand small { color: var(--c-muted); font-size: var(--fs-sm); }
-  .score { display: flex; align-items: center; gap: var(--s-4); font-size: var(--fs-sm); color: var(--c-muted); }
-  .meter { flex: 1; height: 4px; background: var(--c-line); }
-  .meter i { display: block; height: 100%; background: var(--c-text); }
-  .ask { padding: 10px; border-radius: var(--r-sm); background: var(--c-raised); border: 1px solid var(--c-line); margin-bottom: 8px; }
-  .ask p { display: flex; gap: 6px; align-items: flex-start; font-weight: 500; }
-  .ask small { color: var(--c-muted); display: block; margin: 4px 0 8px; }
-  .opts { display: flex; flex-wrap: wrap; gap: 6px; }
-  @media (pointer: coarse) {
-    .opts { gap: 8px; }
-  }
-  .dh { display: flex; align-items: center; justify-content: space-between; }
-  .worth, .decs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-4); }
-  .worth li { padding: var(--s-4); border: 1px solid var(--c-line); border-radius: var(--r-sm); background: var(--c-raised); }
-  .worth b { display: block; }
-  .worth p { margin-top: var(--s-2); color: var(--c-muted); font-size: var(--fs-sm); }
-  .item-actions, .group-actions { display: flex; gap: var(--s-4); margin-top: var(--s-4); }
-  .confidence { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--c-muted); font-size: var(--fs-sm); }
-  .wl { margin-left: var(--s-4); color: var(--c-faint); font-size: var(--fs-sm); }
-  .conf-icon { display: inline-grid; place-items: center; width: 14px; height: 14px; color: var(--c-warning); }
-  .conf-icon i { width: 8px; height: 8px; box-sizing: border-box; border-radius: 50%; background: var(--c-muted); }
-  .conf-icon i.hollow { background: transparent; border: 1.5px solid var(--c-muted); }
-  .decision-group.single { display: flex; flex-direction: column; gap: var(--s-2); }
-  .decision-group.single .rej { color: var(--c-faint); font-size: var(--fs-sm); margin: 0; }
-  .single-why, .where-from { color: var(--c-muted); font-size: var(--fs-sm); margin: 0; }
-  .where-from { color: var(--c-faint); font-size: var(--fs-sm); }
-  .groups { display: flex; flex-direction: column; gap: var(--s-4); }
-  .decision-group { padding: var(--s-4); border: 1px solid var(--c-line); border-radius: var(--r-sm); background: var(--c-raised); }
-  .decision-group.accepted { border-color: var(--c-success); }
-  .group-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; gap: var(--s-4); width: 100%; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--c-text); text-align: left; }
-  .group-copy { display: flex; flex-direction: column; min-width: 0; }
-  .group-copy small { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
-  .group-icon { display: grid; place-items: center; color: var(--c-muted); }
-  .count { color: var(--c-muted); }
-  .unsure { display: flex; align-items: center; gap: var(--s-2); color: var(--c-warning); font-size: var(--fs-sm); }
-  .group-actions { justify-content: flex-end; margin-top: 0; }
-  .decs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-  .decs { margin-top: var(--s-4); }
-  .decs li { padding: var(--s-4); border-top: 1px solid var(--c-line); }
-  .decision-title { min-height: 36px; padding: 0; border: 0; background: transparent; color: var(--c-text); font: inherit; font-weight: 600; text-align: left; }
-  .decision-title:disabled { cursor: default; }
-  .decs p { color: var(--c-muted); font-size: var(--fs-sm); margin-top: 2px; }
-  .decs .rej { color: var(--c-faint); }
-  .decs small { color: var(--c-faint); font-size: var(--fs-sm); }
-  .qrow { display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: 44px; padding: 0 var(--s-5); border: 1px solid var(--c-line); border-radius: var(--r-sm); background: var(--c-raised); color: var(--c-text); font: inherit; text-align: left; }
-  .qrow span { flex: 1; }
-  .badge { min-width: 22px; padding: 0 6px; border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-muted); text-align: center; font-size: var(--fs-sm); }
-  .raw summary { color: var(--c-faint); font-size: var(--fs-sm); margin-top: 4px; }
-  .raw p { color: var(--c-faint); font-size: var(--fs-sm); word-break: break-all; }
-  @media (pointer: coarse) { .item-actions .btn, .group-actions .btn, .decision-title { min-height: 44px; } }
+  .cand .what { display: grid; gap: var(--s-2); min-width: 0; }
+  .now { flex: none; display: flex; align-items: center; gap: var(--s-4); padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--c-line); color: var(--c-muted); font-size: var(--fs-md); }
+  .now p { min-height: calc(2 * var(--lh-md)); }
+  .now span { display: block; color: var(--c-muted); }
+  .now b { color: var(--c-text); font-weight: 500; }
+  .now :global(svg) { flex: none; }
+  .pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c-text); animation: pulse 1.6s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+  @media (pointer: coarse) { .dots { min-width: var(--h-touch); min-height: var(--h-touch); margin-block: calc((var(--lh-md) - var(--h-touch)) / 2); }
+    /* 44 px to touch, without a gap in the sentence */
+    .time { min-width: var(--h-touch); min-height: var(--h-touch); margin: calc((1lh - var(--h-touch)) / 2) -8px; }
+    .foldline, .choices .btn, .controls .btn { min-height: var(--h-touch); } }
 </style>

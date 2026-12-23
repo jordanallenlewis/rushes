@@ -1,4 +1,4 @@
-"""``rushes setup``: the studio's first run in a terminal. Hardware, AI, a short check, then your footage.
+"""``rushes setup``: the studio's first run in a terminal. Hardware, AI, a short check, usage reports, then your footage.
 
 Every question has a working default (Enter) and every step can be skipped (``s``), which writes nothing for it. The
 choices are ordinary profile keys in `rushes.settings`, the same file the studio's setup and settings pages write.
@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from . import devices, lease, settings, tools
+from . import devices, lease, settings, telemetry, tools
 from .contract import RushesError
 from .serve import ai
 
@@ -156,6 +156,13 @@ def _check(ask: Ask) -> None:
             print(f"  Failed to install {name}: {why}")
 
 
+def _reports(ask: Ask) -> None:
+    print("\n".join(f"  {line}" for line in telemetry.TEXT.splitlines()))
+    print("  Look at exactly what is sent: rushes telemetry show. Switch it off at any time: rushes telemetry off")
+    telemetry.choose(_yes(ask, "Send these reports?", telemetry.status()["enabled"]))
+    telemetry.seen()
+
+
 def _footage(ask: Ask) -> None:  # noqa: ARG001 - the last step asks nothing
     print("  Put a recording in a folder, then: rushes run <folder>")
     print("  Or add it in the studio: rushes serve --root <folder of projects> --open")
@@ -170,11 +177,13 @@ STEPS: tuple[tuple[str, Callable[[Ask], None]], ...] = (
 
 
 def run(ask: Ask = input) -> None:
-    """All four steps. The end of the input (Ctrl-D) skips what is left."""
+    """All steps. The end of the input (Ctrl-D) skips what is left. Usage reports are asked about once somebody
+    collects them (`telemetry.address`)."""
+    steps = [*STEPS[:-1], *([("Usage reports", _reports)] if telemetry.address() else []), *STEPS[-1:]]
     print("Rushes setup. Enter takes the answer in brackets; s skips a step. Change it all later with rushes setup.")
     ended = False
-    for i, (name, step) in enumerate(STEPS, 1):
-        print(f"\n{i} of {len(STEPS)}: {name}")
+    for i, (name, step) in enumerate(steps, 1):
+        print(f"\n{i} of {len(steps)}: {name}")
         if ended and step is not _footage:
             print("  Skipped.")
             continue

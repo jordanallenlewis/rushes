@@ -15,7 +15,7 @@ async function small(page: Page): Promise<string[]> {
     const shown = (el: Element) => {
       const r = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
-      if (!(r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && Number(cs.opacity) > 0)) return null;
+      if (!(el.checkVisibility() && r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && Number(cs.opacity) > 0)) return null;
       if (cs.pointerEvents === 'none') return null; // not a tap target on touch (timeline marks)
       // visible part inside clipping ancestors (rows scrolled away inside a list are not on screen)
       let v = { l: r.left, t: r.top, r: r.right, b: r.bottom };
@@ -26,16 +26,17 @@ async function small(page: Page): Promise<string[]> {
         v = { l: Math.max(v.l, q.left), t: Math.max(v.t, q.top), r: Math.min(v.r, q.right), b: Math.min(v.b, q.bottom) };
       }
       if (v.r - v.l < 2 || v.b - v.t < 2 || v.b < 0 || v.t > innerHeight) return null;
-      return r;
+      return { r, seen: new DOMRect(v.l, v.t, v.r - v.l, v.b - v.t) }; // what is scrolled away is near nothing
     };
     const els = [...document.querySelectorAll(sel)];
     const boxes: { el: Element; r: DOMRect }[] = [];
     const out: string[] = [];
     for (const el of els) {
-      const r = shown(el);
-      if (!r) continue;
+      const box = shown(el);
+      if (!box) continue;
+      const { r, seen } = box;
       if (r.width < min - 0.5 || r.height < min - 0.5) out.push(`too small ${Math.round(r.width)}x${Math.round(r.height)}: "${name(el)}"`);
-      boxes.push({ el, r });
+      boxes.push({ el, r: seen });
     }
     for (let i = 0; i < boxes.length; i++)
       for (let j = i + 1; j < boxes.length; j++) {
@@ -71,6 +72,8 @@ for (const [label, path] of views) {
 
 test('iPad touch: open version list targets are 44 px and 8 px apart', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
+  await page.locator('.phases button').first().click();
+  await page.getByText('Outputs and versions').click();
   await page.getByRole('button', { name: /^Versions/ }).click();
   await expect(page.getByLabel('Pick version 1 to compare')).toBeVisible();
   expect(await small(page)).toEqual([]);

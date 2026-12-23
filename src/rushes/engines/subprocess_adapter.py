@@ -51,14 +51,20 @@ ENV_KEEP_WINDOWS = {
     "PATHEXT", "COMSPEC", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "USERNAME",
 }  # fmt: skip
 ENV_PREFIXES = ("LC_", "CUDA_", "NVIDIA_", "HIP_", "ROCR_", "HSA_", "GPU_")
+SIGN_IN = ("_KEY", "_TOKEN", "_SECRET", "_PASSWORD")  # a driver prefix does not let through a sign-in that shares it
 
 
 def scrubbed_env(extra: Sequence[str] = (), prefixes: Sequence[str] = ()) -> dict[str, str]:
     """The plugin's environment: ``ENV_KEEP`` (plus ``ENV_KEEP_WINDOWS`` on Windows), GPU and locale prefixes,
-    ``extra`` names and names starting with ``prefixes``."""
+    ``extra`` names and names starting with ``prefixes``. A sign-in arrives only when ``extra`` or ``prefixes`` ask for it."""
     keep = ENV_KEEP | set(extra) | (ENV_KEEP_WINDOWS if os.name == "nt" else set())
-    pre = ENV_PREFIXES + tuple(prefixes)
-    return {k: v for k, v in os.environ.items() if k.upper() in keep or k in keep or k.startswith(pre)}
+
+    def wanted(k: str) -> bool:
+        if k.upper() in keep or k in keep or (prefixes and k.startswith(tuple(prefixes))):
+            return True
+        return k.startswith(ENV_PREFIXES) and not k.upper().endswith(SIGN_IN)
+
+    return {k: v for k, v in os.environ.items() if wanted(k)}
 
 
 def settings_prefix(exe: str | Path) -> str:

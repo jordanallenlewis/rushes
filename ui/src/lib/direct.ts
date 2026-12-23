@@ -9,14 +9,15 @@ import type { Session } from './session.svelte';
 const asNote = (s: Session, text: string) =>
   s.edit((fb, changes) => ({ fb, changes: [...changes, { id: `direction:${Date.now().toString(36)}`, value: { direction: text }, label: `direction: ${text}` }] }));
 
-/** Propose `text` as a change to the edit. `selected` is what "this" means; else it is what plays at `at`. */
-export async function proposeDirection(s: Session, text: string, at: number, selected: string | null): Promise<boolean> {
+/** Propose `text` as a change to the edit. `selected` is what "this" means; else it is what plays at `at`. Gives what it
+ *  said back (the agent panel shows it as the reply; `quiet` leaves out the toast), or false when nothing was kept. */
+export async function proposeDirection(s: Session, text: string, at: number, selected: string | null, quiet = false): Promise<string | false> {
   const clean = text.trim();
   if (!clean) return false;
+  const say = (tone: 'ok' | 'info', message: string) => { if (!quiet) app.toast(tone, message); return message; };
   if (!app.caps.feedback || s.fbAvailable === false) {
-    app.toast('info', 'Directions in plain words reach the agent with the feedback step (R3); kept as a note for now, NOT applied.');
     asNote(s, clean);
-    return true;
+    return say('info', 'Directions in plain words reach the agent with the feedback step (R3); kept as a note for now, NOT applied.');
   }
   try {
     const a = await app.client.parseDirection(s.take, s.profile, { text: clean, at: Math.round(at * 1000) / 1000, ...(selected ? { id: selected } : {}), propose: true });
@@ -24,12 +25,10 @@ export async function proposeDirection(s: Session, text: string, at: number, sel
       const got = fromDirection(a);
       const ids = new Set(got.map((c) => c.id));
       s.edit((fb, changes) => ({ fb, changes: [...changes.filter((c) => !ids.has(c.id)), ...got] }));
-      app.toast('ok', `Proposed: ${a.message}. Press Apply to make it so.`);
-    } else {
-      asNote(s, clean);
-      app.toast('info', a.message);
+      return say('ok', `Proposed: ${a.message}. Press Apply to make it so.`);
     }
-    return true;
+    asNote(s, clean);
+    return say('info', a.message || 'Kept as a note. Nothing changes until it is understood.');
   } catch (e) {
     app.error(e, 'Could not read the direction');
     return false;

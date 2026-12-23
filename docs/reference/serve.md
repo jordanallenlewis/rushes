@@ -69,13 +69,15 @@ and `contract`. The HTTP status follows the error kind:
 
 | Endpoint | Mirrors |
 |---|---|
-| `GET /api/contract` | `rushes contract` (with `serve.capabilities`: `feedback`, `draft`, `pause`, `open_folder`, `outputs`, `frame_history`, `cam_corner`, `signoff`: run bodies take `"signoff": true`, `new_take`, `upload`, `example`, `source_media`, `ai_services`, `setup`, `thread`, `versions`, `upload_resume`, `doctor`, `keep`) |
+| `GET /api/contract` | `rushes contract` (with `serve.capabilities`: `feedback`, `draft`, `pause`, `open_folder`, `outputs`, `frame_history`, `cam_corner`, `signoff`: run bodies take `"signoff": true`, `new_take`, `upload`, `example`, `source_media`, `ai_services`, `setup`, `thread`, `versions`, `upload_resume`, `doctor`, `keep`, `telemetry`) |
 | `GET /api/ai?profile=` | the AI services the profile's `[llm]` could use: the local model server, the API providers (whether the key's variable is set, never its value) and the agent programs `rushes doctor` lists |
 | `POST /api/ai/signin {service, device?}` | start `cli:claude-code` or `cli:codex` sign-in on the computer running Rushes when the row reports `signin`. Device mode requires both `device` and `terminal` so the program can display instructions directly. Waits up to ten minutes for exit. Check `GET /api/ai` again for status. |
 | `POST /api/ai/test {service, profile?}` | one short text request to `local` (up to three minutes), an API provider, `cli:claude-code` or `cli:codex`; nothing is sent when it is not set up; one at a time (429) |
 | `POST /api/ai/choose {service, model?}` | use `none`, `local`, an API provider, `cli:claude-code` or `cli:codex` on this computer from now on (`llm.*` in `settings.toml`); never a key |
 | `GET /api/setup`, `POST /api/setup {}` | whether the first run is done; finish or skip it |
 | `GET /api/setup/tools`, `POST /api/setup/tools {}` | list missing tools with download sizes and licences, or start the confirmed installation. Poll `GET /api/runs/{run_id}` for its result |
+| `GET /api/telemetry`, `POST /api/telemetry {enabled?, seen?, reset?}` | `rushes telemetry status`, `on`, `off`, `reset`: the [usage reports](telemetry.md), which are not collected yet |
+| `GET /api/telemetry/report` | `rushes telemetry show`: the exact text of a report |
 | `POST /api/setup/check {}` | a short test that says what ran where, with measured times only; one at a time (429) |
 | `GET /api/hardware` | this computer's GPUs and CPU, the worker set up by address, who has the GPU reserved and other programs using a lot of its memory |
 | `GET /api/hardware/live` | one sample per request, with memory in MiB, load in percent and temperature in °C. Unavailable readings are null. The last ten completed stages per device come from run schedules. |
@@ -103,7 +105,7 @@ and `contract`. The HTTP status follows the error kind:
 | `GET /api/takes/{take}/signoff`, `POST .../signoff/{cut,look,package}` | `rushes signoff status`, `rushes signoff <group>` |
 | `GET, POST /api/takes/{take}/feedback`, `POST .../feedback/apply {force?, dry_run?}` | `rushes feedback show`, `rushes feedback save` (checked, then written to `<take>/feedback.json`), `rushes feedback apply` (starts no run; `rerun_from` names the stage to re-run from) |
 | `POST /api/takes/{take}/feedback/parse {text, at?, id?, propose?}` | `rushes feedback parse` (a typed direction as proposed changes in plain words; writes no feedback or edits, only the review pack it reads, as `GET review-pack` does; a body over 64 KB is 413, a `text` over 2000 characters or an `at` that is not a finite number of seconds is a usage error) |
-| `GET, POST /api/takes/{take}/thread {text, at?, id?, propose?, signoff?, no_signoff?, run?}` | `rushes thread show`, `rushes thread say` (the message applied as feedback and recorded with the answer in `<take>/thread.json`; when it changed the edit, the run starts with the body's own `signoff` / `no_signoff`, never one serve picks; `run: false` starts none) |
+| `GET, POST /api/takes/{take}/thread {text, at?, id?, mode?, undo?, propose?, signoff?, no_signoff?, run?}` | `rushes thread show`, `rushes thread say` (Studio modes ask, change or undo a saved reply in [Agent](../how-to/agent-panel.md), otherwise the message is applied as feedback and recorded with the answer in `<take>/thread.json`; when it changed the edit, the run starts with the body's own `signoff` / `no_signoff`, never one serve picks; `run: false` starts none) |
 | `GET /api/takes/{take}/versions`, `GET .../versions/compare?a=&b=`, `POST .../versions/{n}/revert` | `rushes version list`, `rushes version compare`, `rushes version revert` (versions list `size_bytes` and `pinned`; a revert restores the saved edits and outputs as a new turn without starting a run; the kept media are served under `/media/.../preview/versions/<n>/out/`) |
 | `GET /api/takes/{take}/outputs?profile=` | the files directly under `out/`: path, size, mtime, kind |
 | `GET /api/takes/{take}/frames?stage=` | the stage's kept live frames (`work/live/<stage>/<k>.jpg`, the `kept` of its `frame` events) |

@@ -71,7 +71,7 @@ def resolve(name: str, extra: Iterable[Path | str] = ()) -> Path:
 def load_spec(d: Path) -> dict[str, Any]:
     """The template's ``params.json``."""
     try:
-        spec = json.loads((Path(d) / "params.json").read_text())
+        spec = json.loads((Path(d) / "params.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise RushesError("stage_failed", f"{d}: params.json unreadable: {e}", fix="run the template lint") from e
     if not isinstance(spec, dict):
@@ -86,7 +86,10 @@ def text_px(d: Path, scale: float) -> float | None:
     """The smallest font size the template's ``index.html`` sets, in output pixels at ``scale`` (frame height / 1080):
     ``calc(Npx * var(--s))`` is ``N * scale``, a plain ``Npx`` is drawn as is. None when it sets no px font size. qa's
     ``overlay_text_size`` gate holds it against ``qa.min_text_px``."""
-    sizes = [float(a) * float(scale) if a else float(b) for a, b in _FONT_SIZE.findall((Path(d) / "index.html").read_text())]
+    sizes = [
+        float(a) * float(scale) if a else float(b)
+        for a, b in _FONT_SIZE.findall((Path(d) / "index.html").read_text(encoding="utf-8"))
+    ]
     return min(sizes) if sizes else None
 
 

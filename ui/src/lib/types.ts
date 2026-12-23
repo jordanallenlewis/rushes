@@ -48,6 +48,8 @@ export interface Capabilities {
   ai_services?: boolean;
   /** The first run and the settings page: /api/setup, /api/hardware and POST /api/ai/choose. */
   setup?: boolean;
+  /** GET/POST /api/telemetry and GET /api/telemetry/report: the anonymous usage reports. */
+  telemetry?: boolean;
   /** Run bodies take `hardware.where.<stage>` in `set`: "Where steps run" picks a device per heavy stage (#93). */
   stage_devices?: boolean;
   /** GET /api/hardware/live: each device's meters and its last jobs, sampled about once a second. */
@@ -184,6 +186,10 @@ export interface SharingFirewall {
   reached: boolean; permission: boolean;
 }
 export interface Workers { local?: string; workers: PairedWorker[]; sharing: Sharing; }
+/** GET/POST /api/telemetry: `collecting` is false while Rushes has no address to send usage reports to. */
+export interface TelemetryStatus { collecting: boolean; enabled: boolean; sending: boolean; why: string; notice_due: boolean; waiting: number; id: string | null; }
+/** GET /api/telemetry/report: the exact text of what is sent. */
+export interface TelemetryReport { kind: 'waiting' | 'last' | 'example'; reports: string[]; }
 export interface HardwareChoice { gpu: boolean; worker: boolean; reserve: 'run' | 'studio'; }
 /** POST /api/setup/check: what ran where. `estimate` holds only a speed measured by this check. */
 export interface SetupCheck {
@@ -348,6 +354,8 @@ export interface ProfileMissing {
 }
 
 export interface Status {
+  unneeded?: Record<string, string>;
+  cut_mode?: string | null;
   qa_inputs_changed?: boolean;
   profile_missing?: ProfileMissing;
   schema: string;
@@ -410,6 +418,8 @@ interface EventBase {
 }
 export interface RunStartEvent extends EventBase {
   type: 'run_start';
+  unneeded?: Record<string, string>;
+  cut_mode?: string | null;
   stages: string[];
   /** Scheduler mode. Unknown or absent values are treated as serial by the UI. */
   mode?: string | null;
@@ -455,6 +465,7 @@ export interface GateEvent extends EventBase {
 }
 export interface DoneEvent extends EventBase {
   type: 'done';
+  nothing_to_do?: Record<string, string>;
   stage: string;
   secs: number;
   cache: 'hit' | 'miss' | 'skip';
@@ -515,6 +526,7 @@ export interface DeviceEvent extends EventBase {
 /** notice: the stage goes on degraded (a warning or a plain notice), with one command that fixes it. */
 export interface NoticeEvent extends EventBase {
   type: 'notice';
+  video_t?: number;
   stage: string;
   kind: string;
   message: string;
@@ -716,6 +728,7 @@ export interface DirectionAnswer {
 }
 /** One message of a take's steering thread (`<take>/thread.json`, #40). */
 export interface ThreadMessage {
+  undoable?: boolean;
   id: string;
   from: 'you' | 'rushes';
   text: string;

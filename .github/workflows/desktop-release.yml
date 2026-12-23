@@ -109,7 +109,7 @@ jobs:
         include:
           - {os: ubuntu-22.04, triple: x86_64-unknown-linux-gnu, bundles: "appimage,deb"}  # the oldest glibc we support
           - {os: macos-15, triple: aarch64-apple-darwin, bundles: "app,dmg"}
-          - {os: windows-latest, triple: x86_64-pc-windows-msvc, bundles: nsis}
+          - {os: windows-latest, triple: x86_64-pc-windows-msvc, bundles: msi}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -177,6 +177,7 @@ jobs:
           fi
           if [ "$RUNNER_OS" = Windows ] && [ "$SIGN_WINDOWS" = true ]; then
             script="$(cygpath -m "$GITHUB_WORKSPACE/desktop/scripts/sign-windows.ps1")"
+            pwsh -NoProfile -File "$script" "$(cygpath -m "$GITHUB_WORKSPACE/desktop/src-tauri/setup/rushes_setup.dll")"  # Tauri does not know it
             args+=(--config "{\"bundle\":{\"windows\":{\"signCommand\":{\"cmd\":\"pwsh\",\"args\":[\"-NoProfile\",\"-File\",\"$script\",\"%1\"]}}}}")
           fi
           if [ "$SIGN_UPDATES" = true ]; then args+=(--config '{"bundle":{"createUpdaterArtifacts":true}}'); fi
@@ -203,7 +204,7 @@ jobs:
         if: runner.os == 'Windows' && needs.plan.outputs.windows == 'true'
         shell: pwsh
         run: |
-          foreach ($file in @(Get-ChildItem desktop/target/release/bundle/nsis/*-setup.exe) + @(Get-Item desktop/target/release/rushes-desktop.exe)) {
+          foreach ($file in @(Get-ChildItem desktop/target/release/bundle/msi/*.msi) + @(Get-Item desktop/src-tauri/setup/rushes_setup.dll) + @(Get-Item desktop/target/release/rushes-desktop.exe)) {
             $signature = Get-AuthenticodeSignature $file
             "$($file.Name): $($signature.Status)"
             if ($signature.Status -ne 'Valid') { exit 1 }
@@ -222,9 +223,10 @@ jobs:
               hdiutil detach "$at"
               program=/Applications/Rushes.app/Contents/MacOS/rushes-desktop;;
             Windows)
-              # MSYS would turn /S into a path
-              MSYS_NO_PATHCONV=1 "$(ls desktop/target/release/bundle/nsis/*-setup.exe)" /S
-              program="$(cygpath -m "$LOCALAPPDATA")/Rushes/rushes-desktop.exe";;
+              # MSYS would turn /i into a path
+              msi="$(cygpath -w "$(ls desktop/target/release/bundle/msi/*.msi)")"
+              MSYS_NO_PATHCONV=1 msiexec /i "$msi" /qn /l*v install.log || { iconv -f utf-16le -t utf-8 install.log | tail -n 80; exit 1; }
+              program="$(cygpath -m "$LOCALAPPDATA")/Programs/Rushes/rushes-desktop.exe";;
           esac
           ls -l "$program"
           echo "PROGRAM=$program" >> "$GITHUB_ENV"
@@ -267,7 +269,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          (cd out && sha256sum -- *.AppImage *.deb *.dmg *.exe > SHA256SUMS-desktop.txt)
+          (cd out && sha256sum -- *.AppImage *.deb *.dmg *.msi > SHA256SUMS-desktop.txt)
           node desktop/node_modules/@tauri-apps/cli/tauri.js signer sign out/SHA256SUMS-desktop.txt > /dev/null
           # as minisign itself reads it; Tauri writes the same text in base64
           base64 -d out/SHA256SUMS-desktop.txt.sig > out/SHA256SUMS-desktop.txt.minisig
@@ -278,7 +280,7 @@ jobs:
             out/*.AppImage
             out/*.deb
             out/*.dmg
-            out/*.exe
+            out/*.msi
       - name: Upload, the manifest last (from then on apps see the update)
         env:
           GH_TOKEN: ${{ github.token }}

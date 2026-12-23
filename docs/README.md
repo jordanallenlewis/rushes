@@ -60,6 +60,7 @@ to look things up, explanations for the reasons.
 |---|---|
 | [reference/](reference/README.md) | Index of the generated reference pages |
 | [reference/cli.md](reference/cli.md) | Every command and flag, error kinds and exit codes (generated) |
+| [reference/telemetry.md](reference/telemetry.md) | The anonymous usage reports, not switched on yet: every field, its reason, and how to switch them off |
 | [reference/events.md](reference/events.md) | The progress event stream of `rushes run`: types, fields, framing |
 | [profile-reference.md](profile-reference.md) | Every profile key (generated from the schema) |
 | [stages/](stages/README.md) | One page per stage: why this tool, alternatives, keys, inputs/outputs, gates, GPU backends |

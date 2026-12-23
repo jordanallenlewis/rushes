@@ -8,6 +8,7 @@ import math
 import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 from . import disclosure, llm, roles
 from .artifacts import read_artifact
@@ -58,6 +59,30 @@ def evidence(
     return data, images
 
 
+def halves(request: tuple[dict, list[str]]) -> list[tuple[dict, list[str]]]:
+    """Two requests that together say the same: every list is cut in its middle, the pictures beside their times. What is
+    measured over the whole draft (the sound) goes with the first."""
+    data, images = request
+
+    def cut(value: Any, k: int) -> Any:
+        if isinstance(value, list):
+            middle = (len(value) + 1) // 2
+            return value[middle:] if k else value[:middle]
+        if isinstance(value, dict) and any(isinstance(v, list) for v in value.values()):
+            return {key: cut(v, k) for key, v in value.items()}
+        return value
+
+    longest = max(
+        (len(x) for v in data.values() for x in (v.values() if isinstance(v, dict) else [v]) if isinstance(x, list)), default=0
+    )
+    if max(longest, len(images)) < 2:
+        return []
+    parts = [({key: cut(v, k) for key, v in data.items()}, cut(images, k)) for k in (0, 1)]
+    if "sound" in data:
+        parts[1][0]["sound"] = {}
+    return parts
+
+
 def assess(cfg: dict, duration: float, data: dict, images: list[str]) -> list[dict]:
     """Only findings may be returned. A tool request rejects the entire response."""
     text = {"type": "string", "minLength": 1, "maxLength": 300, "pattern": r"\S"}
@@ -84,17 +109,23 @@ def assess(cfg: dict, duration: float, data: dict, images: list[str]) -> list[di
             }
         },
     }
-    answer = llm.ask_tiers(
-        {**cfg, "images": images},
-        PROMPT,
-        json.dumps(data),
-        schema,
-        lambda d: ["invalid time" for f in d["findings"] if not math.isfinite(f["time"])],
-        label="review",
-        retries=0,
-        budget=llm.TierBudget(1 if cfg.get("job") == "critic" else 2, time.monotonic() + float(cfg.get("timeout", 300))),
-    )
-    return answer.data["findings"] if answer.data else []
+    deadline = time.monotonic() + float(cfg.get("timeout", 300))
+
+    def ask(request: tuple[dict, list[str]], splits: bool) -> llm.TierAnswer:
+        return llm.ask_tiers(
+            {**cfg, "images": request[1]},
+            PROMPT,
+            json.dumps(request[0]),
+            schema,
+            lambda d: ["invalid time" for f in d["findings"] if not math.isfinite(f["time"])],
+            label="review",
+            retries=0,
+            budget=llm.TierBudget(1 if cfg.get("job") == "critic" else 2, deadline),
+            splits=splits,
+        )
+
+    answer = llm.in_parts(ask, (data, images), lambda parts: {"findings": [f for d in parts for f in d["findings"]]}, halves)
+    return answer.data["findings"][:20] if answer.data else []
 
 
 def inputs(ctx, dctx, video: dict) -> tuple:

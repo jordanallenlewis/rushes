@@ -157,9 +157,8 @@ def test_desktop_install_without_path_tools(tmp_path, monkeypatch):
     python = tmp_path / "private/bin/python"
     uv = tmp_path / "rushes-uv"
     args = tmp_path / "args"
-    uv.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$RECORD"\n')
+    uv.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{args}"\n')
     uv.chmod(0o700)
-    monkeypatch.setenv("RECORD", str(args))
     monkeypatch.setenv("RUSHES_UV", str(uv))
     monkeypatch.setenv("PATH", str(python.parent))
     monkeypatch.setattr(sys, "executable", str(python))
