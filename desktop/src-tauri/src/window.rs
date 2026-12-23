@@ -55,8 +55,7 @@ pub fn build(app: &AppHandle, hidden: bool) -> tauri::Result<()> {
         })
         .on_page_load(move |_window, page| {
             if matches!(page.event(), PageLoadEvent::Finished) && is_studio(&loads, page.url()) {
-                let app = loads.clone();
-                thread::spawn(move || boot::studio_shown(&app));
+                loads.state::<Shared>().loaded.store(true, Ordering::SeqCst);
             }
         })
         .on_download(move |_webview, event| {

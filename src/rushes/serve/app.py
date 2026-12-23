@@ -1584,6 +1584,18 @@ def build_app(cfg: Config) -> Starlette:
         finally:
             ai_testing.release()
 
+    shown = threading.Event()  # the studio's page drew itself since this server started
+
+    @handle("serve studio shown")
+    async def studio_shown_ep(request: Request) -> Response:
+        """A page can load and stay empty (a script the browser refuses), so the studio says itself that it drew. The
+        desktop app asks here: it gives the page no way to reach it."""
+        if request.method == "POST":
+            if body := await _small_body(request):
+                raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
+            shown.set()
+        return _ok("serve studio shown", {"shown": shown.is_set()})
+
     @handle("serve studio choices")
     async def studio_choices(request: Request) -> Response:
         from . import choices  # noqa: PLC0415
@@ -1965,6 +1977,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/ai/signin", ai_signin_ep, methods=["POST"]),
         Route("/api/ai/test", ai_test_ep, methods=["POST"]),
         Route("/api/ai/choose", ai_choose_ep, methods=["POST"]),
+        Route("/api/studio/shown", studio_shown_ep, methods=["GET", "POST"]),
         Route("/api/studio/choices", studio_choices, methods=["POST"]),
         Route("/api/setup", setup_ep, methods=["GET"]),
         Route("/api/setup", setup_done_ep, methods=["POST"]),

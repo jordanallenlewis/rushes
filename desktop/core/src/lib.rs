@@ -3,6 +3,7 @@
 
 pub mod background;
 pub mod compat;
+pub mod drawn;
 pub mod engine;
 pub mod environment;
 pub mod footage;

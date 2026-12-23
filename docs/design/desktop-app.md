@@ -67,7 +67,10 @@ and nowhere else; other links open in the browser.
 for. Each computer has a random number, mixes it with the version, and decides for itself. Nobody learns who updated. 0
 percent calls a version back.
 
-**Two ways back.** The app notes each start before anything else happens and clears the note when the studio has loaded.
+**Two ways back.** The app notes each start before anything else happens and clears the note when the studio is on
+screen. A loaded page is not enough: it stays empty when its script is refused. So the studio tells the engine that it
+drew, the app asks the engine, and the page still has no way to reach the app (`core/src/drawn.rs`). An empty window ends
+in the start page with a message, and its note stays.
 A new version with two notes and no studio is offered to be replaced by the last one that worked. For the engine there
 is a smaller way: the one from before is kept, and used when the new one cannot be installed or started.
 

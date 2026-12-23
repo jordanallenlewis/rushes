@@ -13,6 +13,8 @@ const MAX_ANSWER: u64 = 16 * 1024 * 1024;
 #[derive(Debug, PartialEq, Eq)]
 pub struct Answer {
     pub status: u16,
+    /// Its `Content-Type`, empty when it says none.
+    pub kind: String,
     pub body: String,
 }
 
@@ -78,10 +80,14 @@ fn parse(bytes: &[u8]) -> Option<Answer> {
     let head = std::str::from_utf8(&bytes[..split]).ok()?;
     let mut lines = head.split("\r\n");
     let status = lines.next()?.split(' ').nth(1)?.parse().ok()?;
-    let chunked = lines.any(|l| {
-        let l = l.to_ascii_lowercase();
-        l.starts_with("transfer-encoding:") && l.contains("chunked")
-    });
+    let (mut chunked, mut kind) = (false, String::new());
+    for (name, value) in lines.filter_map(|l| l.split_once(':')) {
+        match name.to_ascii_lowercase().as_str() {
+            "transfer-encoding" => chunked = value.to_ascii_lowercase().contains("chunked"),
+            "content-type" => kind = value.trim().into(),
+            _ => {}
+        }
+    }
     let body = &bytes[split + 4..];
     let body = if chunked {
         unchunk(body)?
@@ -90,6 +96,7 @@ fn parse(bytes: &[u8]) -> Option<Answer> {
     };
     Some(Answer {
         status,
+        kind,
         body: String::from_utf8_lossy(&body).into_owned(),
     })
 }
@@ -167,7 +174,7 @@ mod tests {
     #[test]
     fn a_question_carries_the_token_and_the_right_host() {
         let (ready, server) = answering(
-            "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}",
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\ncontent-length: 2\r\n\r\n{}",
             b"\r\n\r\n",
         );
         let answer = get(&ready, "/api/runs", Duration::from_secs(5)).unwrap();
@@ -175,6 +182,7 @@ mod tests {
             answer,
             Answer {
                 status: 200,
+                kind: "application/json".into(),
                 body: "{}".into()
             }
         );
