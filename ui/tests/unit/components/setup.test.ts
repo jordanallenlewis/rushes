@@ -53,7 +53,7 @@ it('chooses the paired worker in setup only after the code exchange', async () =
   };
   vi.spyOn(app.client, 'hardware').mockResolvedValue(hardware);
   const save = vi.spyOn(app.client, 'chooseHardware').mockResolvedValue(hardware);
-  const address = 'https://127.0.0.1:8792';
+  const address = 'https://192.0.2.2:8792';
   vi.spyOn(app.client, 'searchWorkers').mockResolvedValue({
     workers: [{ name: 'Rushes-abcd', gpu: 'Test GPU', memory_gb: 8, version: '1.2', address }], note: '',
   });

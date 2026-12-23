@@ -269,11 +269,16 @@ def _confirm(key: bytes, label: bytes, transcript: bytes) -> str:
     return hmac.new(key, label + transcript, hashlib.sha256).hexdigest()
 
 
-def _spake(side: str, code: str, cert_fp: str) -> Any:
+def require_pairing() -> tuple[Any, Any]:
     try:
         from spake2 import SPAKE2_A, SPAKE2_B  # noqa: PLC0415
     except ImportError as e:
-        raise RuntimeError("pairing needs the spake2 package: pip install 'rushes[lan]'") from e
+        raise RuntimeError('Pairing needs spake2. Run pip install "rushes[lan]"') from e
+    return SPAKE2_A, SPAKE2_B
+
+
+def _spake(side: str, code: str, cert_fp: str) -> Any:
+    SPAKE2_A, SPAKE2_B = require_pairing()
     cls = SPAKE2_A if side == "client" else SPAKE2_B
     return cls(normal_code(code).encode(), idA=CLIENT_ID, idB=worker_identity(cert_fp))
 
@@ -399,6 +404,7 @@ class Pairing:
     def open(self) -> str:
         """Open a new code (the one before it is closed) and return it, to be shown on this computer only. Called by
         the person at this computer, never by a request from the network."""
+        require_pairing()
         with self.lock:
             code = "".join(secrets.choice("0123456789") for _ in range(CODE_DIGITS))
             self.code = _Code(code, self.clock() + CODE_S)
@@ -497,6 +503,20 @@ def private(addr: str) -> bool:
         return own_network(addr)
     except ValueError:
         return False
+
+
+def is_this_computer(addr: str) -> bool:
+    """Compare a resolved address with the local route, without sending a packet."""
+    ip = ipaddress.ip_address(addr)
+    if ip.is_loopback or ip.is_unspecified or addr == lan_address():
+        return True
+    with (
+        contextlib.suppress(OSError),
+        socket.socket(socket.AF_INET6 if ip.version == 6 else socket.AF_INET, socket.SOCK_DGRAM) as sock,
+    ):
+        sock.connect((addr, 9))
+        return ipaddress.ip_address(sock.getsockname()[0]) == ip
+    return False
 
 
 def lan_address() -> str | None:

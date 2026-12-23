@@ -7,7 +7,7 @@
   import type { PairedWorker } from '../lib/types';
   import Icon from './Icon.svelte';
 
-  let { onclose, onadded }: { onclose: () => void; onadded: (worker: PairedWorker, all: PairedWorker[]) => void } = $props();
+  let { onclose, onadded, ownAddress }: { ownAddress?: string | null; onclose: () => void; onadded: (worker: PairedWorker, all: PairedWorker[]) => void } = $props();
   let value = $state(''); let code = $state(''); let pairing = $state(false);
   let problem = $state(''); let copied = $state(false);
   let dialog: HTMLDivElement; let input: HTMLInputElement;
@@ -28,6 +28,11 @@
     codeInput?.focus();
   }
   const address = $derived(value.trim());
+  function host(text: string) {
+    try { return new URL(text.includes('://') ? text : `https://${text}`).hostname; }
+    catch { return ''; }
+  }
+  const self = $derived(!!address && (['localhost', '127.0.0.1', '[::1]'].includes(host(address)) || (!!ownAddress && host(ownAddress) === host(address))));
   const digits = $derived(code.replace(/\D/g, ''));
   const setting = $derived(`RUSHES_REMOTE_URL=${address ? (/^https?:\/\//.test(address) ? address : `http://${address}`) : 'http://computer:8477'}`);
 
@@ -40,7 +45,7 @@
   /** The code is opened on the other computer (Show a code there); this one only types it. */
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (!app.caps.workers || !address || digits.length !== 6 || pairing) return;
+    if (!app.caps.workers || !address || self || digits.length !== 6 || pairing) return;
     pairing = true; problem = '';
     try { const r = await app.client.pair(address, digits); onadded(r.worker, r.workers); } catch (err) { problem = err instanceof Error ? err.message : 'The worker could not be paired.'; } finally { pairing = false; }
   }
@@ -87,15 +92,16 @@
         <span class="label">Code shown on that computer</span>
         <input class="input mono code" bind:this={codeInput} bind:value={code} type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456" aria-describedby="aw-result" oninput={() => (problem = '')} />
       </label>
-      <p id="aw-result" class="result" class:bad={!!problem} role="status" aria-live="polite">
+      <p id="aw-result" class="result" class:bad={!!problem || self} role="status" aria-live="polite">
         {#if pairing}Pairing…
+        {:else if self}<span>That’s this computer. Enter the other computer’s address.</span>
         {:else if problem}<Icon name="warn" size={14} /><span>{problem}</span>
         {:else}<span class="hint">On that computer: Hardware, Share this computer, <b>Show a code</b> (or <span class="mono">rushes worker share</span>). The code lasts two minutes.</span>{/if}
       </p>
       <div class="actions">
         <a href={WORKERS_DOCS_URL} target="_blank" rel="noopener noreferrer">How to share a computer</a>
         <button type="button" class="btn ghost" onclick={onclose}>Cancel</button>
-        <button type="submit" class="btn primary" disabled={!address || digits.length !== 6 || pairing}>Pair</button>
+        <button type="submit" class="btn primary" disabled={!address || self || digits.length !== 6 || pairing}>Pair</button>
       </div>
     {:else}
       <p class="about" id="aw-result">This version of Rushes takes the address when the studio starts. Set this where you start Rushes, then start the studio again.</p>

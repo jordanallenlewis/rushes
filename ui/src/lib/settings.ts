@@ -26,9 +26,9 @@ export function sectionOf(named: string | undefined, caps: Caps): SectionId {
 }
 
 /** Where the models run, in a few words, from the hardware choice. */
-export function modelsRunOn(hw: { gpus: { name: string; usable: boolean }[]; gpu: { available: boolean; chosen: boolean; missing: string | null }; worker: { name: string; chosen: boolean } | null }): string {
+export function modelsRunOn(hw: { gpus: { name: string; usable: boolean }[]; gpu: { available: boolean; chosen: boolean; missing: string | null }; worker: { name: string; address?: string; chosen: boolean } | null }): string {
   const parts: string[] = [];
   if (hw.gpu.chosen && hw.gpu.missing === null && hw.gpu.available) parts.push(hw.gpus.find((g) => g.usable)?.name ?? 'the GPU');
-  if (hw.worker?.chosen) parts.push(`${hw.worker.name || 'the worker'} (worker)`);
+  if (hw.worker?.chosen) parts.push(`${hw.worker.name || hw.worker.address || 'No address set'} (worker)`);
   return parts.length ? parts.join(' and ') : 'CPU';
 }

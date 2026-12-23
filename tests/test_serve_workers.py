@@ -12,11 +12,17 @@ pytest.importorskip("httpx")
 pytest.importorskip("cryptography")
 pytest.importorskip("spake2")
 
+from rushes import workers  # noqa: E402
+
 from .test_serve_api import AUTH, make_client  # noqa: E402
 
 
 @pytest.fixture
 def studio(tmp_path, monkeypatch):
+    from rushes import lan
+
+    # The test uses two sides of a pair on loopback.
+    monkeypatch.setattr(lan, "is_this_computer", lambda addr: False)
     monkeypatch.setenv("RUSHES_WORKER_ISOLATE", "0")
     monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "cache"))
     (tmp_path / "root").mkdir()
@@ -37,6 +43,7 @@ def test_capabilities_say_workers_and_sharing_are_real(studio):
 
 def test_share_pair_test_switch_remove_and_stop_sharing(studio):
     assert _ok(studio.get("/api/workers", headers=AUTH)) == {
+        "local": workers.local_name(),
         "workers": [],
         "sharing": _ok(studio.get("/api/sharing", headers=AUTH)),
     }
@@ -66,7 +73,6 @@ def test_share_pair_test_switch_remove_and_stop_sharing(studio):
 
     rows = _ok(studio.post(f"/api/workers/{w['id']}/device", json={"backend": "cuda", "on": False}, headers=AUTH))["workers"]
     assert rows[0]["id"] == w["id"]
-    from rushes import workers
 
     assert workers.find(w["id"])["off"] == ["cuda"]
 

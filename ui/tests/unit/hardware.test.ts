@@ -42,9 +42,9 @@ describe('paired workers as rows', () => {
   it('puts each device of each paired worker after the worker of the hardware choice, with its own switch', () => {
     const two = [paired(), paired({ id: 'def456', name: '', address: 'https://gpu-box-2.local:8792', devices: [{ backend: 'cuda', memory_gb: 8, on: false }, { backend: 'rocm', memory_gb: null, on: true }] })];
     const rows = deviceRows(hw(), null, on, null, two);
-    expect(rows.map((r) => r.id)).toEqual(['nvidia-0', 'worker', 'paired-abc123-cuda', 'paired-def456-cuda', 'paired-def456-rocm', 'cpu', 'intel-0']);
+    expect(rows.map((r) => r.id)).toEqual(['nvidia-0', 'cpu', 'intel-0', 'worker', 'paired-abc123-cuda', 'paired-def456-cuda', 'paired-def456-rocm']);
     expect(row(rows, 'paired-abc123-cuda')).toMatchObject({ name: 'Example GPU 12', kind: 'Worker · CUDA', toggles: 'device', on: true, worker: 'abc123', backend: 'cuda', size: '12 GB', state: { text: 'Ready', tone: 'ready' } });
-    expect(row(rows, 'paired-def456-cuda')).toMatchObject({ name: 'gpu-box-2.local:8792', on: false, state: { text: 'Off', tone: 'muted' } });
+    expect(row(rows, 'paired-def456-cuda')).toMatchObject({ name: 'CUDA GPU', on: false, state: { text: 'Off', tone: 'muted' } });
     expect(row(rows, 'paired-def456-rocm').size).toBe('');
   });
 
@@ -63,7 +63,7 @@ describe('paired workers as rows', () => {
 describe('the devices as rows', () => {
   it('lists the GPU, the worker, the CPU and a GPU Rushes cannot use, each with its kind and its switch', () => {
     const rows = deviceRows(hw(), null, on);
-    expect(rows.map((r) => [r.id, r.kind, r.toggles])).toEqual([['nvidia-0', 'Local GPU', 'gpu'], ['worker', 'Remote worker', 'worker'], ['cpu', 'CPU', null], ['intel-0', 'Built-in graphics', null]]);
+    expect(rows.map((r) => [r.id, r.kind, r.toggles])).toEqual([['nvidia-0', 'Local GPU', 'gpu'], ['cpu', 'CPU', null], ['intel-0', 'Built-in graphics', null], ['worker', 'Remote worker', 'worker']]);
     expect(row(rows, 'nvidia-0')).toMatchObject({ name: 'Example GPU 16', on: true, size: '16 GB', state: { text: 'Ready', tone: 'ready' }, does: 'Runs models and exports video', memory: null, util: null, temp: null });
     expect(row(rows, 'cpu')).toMatchObject({ name: 'Processor', size: '16 cores', state: { text: 'Always used' } });
     expect(row(rows, 'intel-0')).toMatchObject({ state: { text: 'Not used', tone: 'muted' }, about: expect.stringContaining('uses Example GPU 16') });
@@ -241,6 +241,89 @@ it('explains the processor fallback without an install button when no graphics p
   } finally {
     cleanup();
     app.caps.setup = before;
+    vi.restoreAllMocks();
+  }
+});
+
+it('groups devices, keeps offline computers, and edits all three kinds of names', async () => {
+  const before = { ...app.caps };
+  Object.assign(app.caps, { setup: true, workers: true, sharing: true });
+  const machine = hw({ name: 'Desk', worker: { ...hw().worker!, name: 'Farm', machine: 'Example GPU 24' } });
+  const workers = [
+    paired({ name: 'Spare', state: 'missing', machine: 'Example GPU 12', devices: [{ backend: 'cuda', name: 'Example GPU 12', memory_gb: 12, on: true }], components: [{ kind: 'CPU', name: 'Spare CPU' }] }),
+    paired({ id: 'old', name: 'Older', state: 'update', devices: [] }),
+  ];
+  const sharing = { on: true, address: 'https://192.0.2.1:8792', code: null, code_s: null, about: '', error: null };
+  vi.spyOn(app.client, 'hardware').mockImplementation(async () => ({ ...machine }));
+  vi.spyOn(app.client, 'workers').mockImplementation(async () => ({ workers: workers.map((w) => ({ ...w })), sharing }));
+  vi.spyOn(app.client, 'sharing').mockResolvedValue(sharing);
+  const rename = vi.spyOn(app.client, 'renameComputer').mockImplementation(async (id, name) => {
+    if (id === 'local') machine.name = name;
+    else if (id === 'env') machine.worker!.name = name;
+    else workers[0].name = name;
+    return { name };
+  });
+  try {
+    const { container } = render(HardwareView);
+    await screen.findByRole('button', { name: 'Rename Spare' });
+    const groups = [...container.querySelectorAll('[data-computer]')];
+    expect(groups.map((g) => g.querySelector('h2')?.textContent)).toEqual(['Desk', 'Farm', 'Spare', 'Older']);
+    expect(groups[2]).toHaveTextContent(/Offline since \d\d:\d\d/);
+    expect(groups[2]).toHaveTextContent('Spare CPU');
+    expect(groups[3]).toHaveTextContent('Another version');
+    const picks = container.querySelectorAll('.pick');
+    await fireEvent.keyDown(picks[2], { key: 'ArrowDown' });
+    expect(picks[3]).toHaveFocus();
+    await fireEvent.click(picks[4]);
+    expect(await screen.findByRole('heading', { name: 'Spare · Example GPU 12' })).toBeVisible();
+    const cancel = screen.getByRole('button', { name: 'Rename Desk' });
+    await fireEvent.click(cancel);
+    const draft = screen.getByLabelText('Computer name');
+    expect(draft).toHaveFocus();
+    await fireEvent.input(draft, { target: { value: '🎬'.repeat(60) } });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    await fireEvent.input(draft, { target: { value: '🎬'.repeat(61) } });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await fireEvent.keyDown(draft, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Rename Desk' })).toHaveFocus();
+    expect(rename).not.toHaveBeenCalled();
+    for (const [id, label] of [['local', 'Desk'], ['env', 'Farm'], ['abc123', 'Spare']]) {
+      await fireEvent.click(screen.getByRole('button', { name: 'Rename ' + label }));
+      const input = screen.getByLabelText('Computer name');
+      await fireEvent.input(input, { target: { value: label + ' 2' } });
+      await fireEvent.submit(input.closest('form')!);
+      expect(await screen.findByRole('button', { name: 'Rename ' + label + ' 2' })).toBeVisible();
+      expect(rename).toHaveBeenCalledWith(id, label + ' 2');
+    }
+    await fireEvent.click(screen.getByRole('button', { name: 'Add worker' }));
+    await fireEvent.input(screen.getByLabelText('Address'), { target: { value: '192.0.2.1' } });
+    expect(screen.getByText(/That’s this computer/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Pair' })).toBeDisabled();
+  } finally {
+    cleanup();
+    app.caps = before;
+    vi.restoreAllMocks();
+  }
+});
+
+
+it.each(['Pairing needs spake2. Run pip install "rushes[lan]"', 'Close any other program using port 8792.'])('shows a sharing failure without a code or address: %s', async (error) => {
+  const before = { ...app.caps };
+  Object.assign(app.caps, { setup: true, workers: true, sharing: true });
+  const sharing = { on: false, address: null, code: null, code_s: null, about: '', error: null };
+  vi.spyOn(app.client, 'hardware').mockResolvedValue(hw());
+  vi.spyOn(app.client, 'workers').mockResolvedValue({ workers: [], sharing });
+  vi.spyOn(app.client, 'setSharing').mockResolvedValue({ ...sharing, error });
+  try {
+    render(HardwareView);
+    await fireEvent.click(await screen.findByRole('switch', { name: 'Share this computer' }));
+    expect(await screen.findByText(error)).toBeVisible();
+    expect(screen.queryByTestId('sharing-code')).toBeNull();
+    expect(screen.queryByTestId('sharing-show-code')).toBeNull();
+    expect(screen.queryByTestId('sharing-address')).toBeNull();
+  } finally {
+    cleanup();
+    app.caps = before;
     vi.restoreAllMocks();
   }
 });

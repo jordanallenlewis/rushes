@@ -301,6 +301,9 @@ export class Client {
   pair(address: string, code: string): Promise<{ worker: PairedWorker; workers: PairedWorker[] }> {
     return this.post('api/workers', { address, code });
   }
+  renameComputer(id: string, name: string): Promise<{ name: string }> {
+    return this.post(`api/workers/${encodeURIComponent(id)}/name`, { name });
+  }
   workerTest(id: string): Promise<WorkerTest & { worker: PairedWorker }> {
     return this.post(`api/workers/${encodeURIComponent(id)}/test`, {});
   }

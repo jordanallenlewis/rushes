@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import socket
 import urllib.error
 import urllib.parse
@@ -86,7 +87,7 @@ def address(text: str) -> str:
     return f"https://{host}:{port or lan.SHARE_PORT}"
 
 
-def _checked(url: str) -> list[str]:
+def _checked(url: str, *, studio: bool = False) -> list[str]:
     """``url`` with its host replaced by each address it resolves to now, once every one is on the user's own network:
     pairing connects to an address it checked, never to a second lookup's answer."""
     p = urllib.parse.urlsplit(url)
@@ -95,15 +96,17 @@ def _checked(url: str) -> list[str]:
     except (OSError, UnicodeError) as e:
         raise PairError(f"the other computer does not answer at {url}: its name is not found ({e})") from e
     addrs = list(dict.fromkeys(str(i[4][0]) for i in infos))
+    if studio and any(lan.is_this_computer(a) for a in addrs):
+        raise PairError("That address belongs to this computer. Enter the other computer’s address.")
     if not addrs or not all(lan.private(a) for a in addrs):
         raise PairError("Rushes pairs only with computers on your own network; that address is a public one")
     return [f"https://{f'[{a}]' if ':' in a else a}:{p.port}" for a in addrs]
 
 
-def _reach(url: str) -> tuple[str, str]:
+def _reach(url: str, *, studio: bool = False) -> tuple[str, str]:
     """``(checked URL, certificate sha256)`` of the first address of ``url`` that answers."""
     err: Exception | None = None
-    for at in _checked(url):
+    for at in _checked(url, studio=studio):
         try:
             return at, lan.peer_fingerprint(at, TIMEOUT_S)
         except (OSError, ValueError) as e:
@@ -137,18 +140,18 @@ def _post(url: str, path_: str, body: dict, pin: str, token: str = "", method: s
         raise PairError(f"the other computer does not answer at {url} ({getattr(e, 'reason', e)})") from e
 
 
-def pair(text: str, code: str, name: str | None = None) -> dict[str, Any]:
+def pair(text: str, code: str, name: str | None = None, *, studio: bool = False) -> dict[str, Any]:
     """Pair with the worker at ``text`` using the ``code`` shown on its screen; the new entry. PairError when it is
     refused, when the other side does not prove it knows the code, or when the address is not on this network."""
     url = address(text)
     if len(lan.normal_code(code)) != lan.CODE_DIGITS:
         raise PairError(f"the code has {lan.CODE_DIGITS} digits")
-    at, pin = _reach(url)
+    at, pin = _reach(url, studio=studio)
     try:
         exchange = lan.ClientExchange(code, pin)
     except RuntimeError as e:
         raise PairError(str(e)) from e
-    got = _post(at, "/v1/pair", {"msg": exchange.msg.hex(), "name": name or platform.node()[:60]}, pin)
+    got = _post(at, "/v1/pair", {"msg": exchange.msg.hex(), "name": name or local_name()}, pin)
     left = got.get("tries_left")
     try:
         mine = exchange.finish(bytes.fromhex(str(got.get("msg") or "")), str(got.get("confirm") or ""))
@@ -227,6 +230,46 @@ def update_side(theirs: str, ours: str | None = None) -> str | None:
     return "this computer" if _version_tuple(theirs) > _version_tuple(ours) else "the worker"
 
 
+def host_name() -> str:
+    """This computer's own name, without the suffix a network adds ("desk.local" is "desk")."""
+    return re.sub(r"\.(local|lan|home|localdomain|home\.arpa)\.?$", "", platform.node(), flags=re.IGNORECASE)[:60]
+
+
+def local_name(gpu: str = "") -> str:
+    return settings.computer_names().get("local") or host_name() or gpu or lan.lan_address() or "This computer"
+
+
+def _components(known: dict) -> list[dict]:
+    """Only display fields from the authenticated health response."""
+    from .engines import remote  # noqa: PLC0415
+
+    parts = known.get("components")
+    if not isinstance(parts, list):
+        return []
+    return [
+        {"kind": part["kind"], "name": remote.printable(part["name"], 120), "backend": part.get("backend")}
+        for part in parts[:32]
+        if isinstance(part, dict)
+        and isinstance(part.get("name"), str)
+        and part.get("kind") in ("GPU", "CPU", "Built-in graphics")
+    ]
+
+
+def identity(st: Any, address: str, stored: dict | None = None) -> dict:
+    """Display names never replace the machine label used by schedules and benchmarks."""
+    from .engines import remote  # noqa: PLC0415
+
+    known = (st.client.known() if st.client else None) or {}
+    machine = st.machine or remote.printable(remote.redact_url(known.get("machine", "")), 80)
+    gpu = next((part["name"] for part in _components(known) if part["kind"] != "CPU"), "")
+    reported = remote.printable(known.get("computer", ""), 60)
+    chosen = stored.get("name") if stored is not None else settings.computer_names().get("env")
+    if chosen and chosen in {machine, *(part["name"] for part in _components(known))}:
+        chosen = ""  # before computers had names, pairing stored the graphics card's here: nobody chose it
+    default = reported or machine or gpu or address
+    return {"name": chosen or default, "default_name": default, "machine": machine}
+
+
 def row(cfg: Any, *, patient: bool = False) -> dict[str, Any]:
     """What the studio shows of one worker, asked once with a short timeout (``patient``: a run's, for one that was just
     switched on and still looks at its devices): its address, name, version, state, why,
@@ -235,25 +278,40 @@ def row(cfg: Any, *, patient: bool = False) -> dict[str, Any]:
     from .engines import remote  # noqa: PLC0415
 
     st = remote.doctor_probe_config(cfg, wake=patient)
+    known = (st.client.known() if st.client else None) or {}
     devices = []
-    backends = sorted({b for e in st.engines.values() for b in e.get("backends", []) if b != "cpu"})
+    engines = st.engines or known.get("engines", {})
+    backends = sorted(
+        {
+            b
+            for e in engines.values()
+            if isinstance(e, dict) and isinstance(e.get("backends"), list)
+            for b in e["backends"]
+            if isinstance(b, str) and b in remote.ENGINE_BACKENDS and b != "cpu"
+        }
+    )
+    extra = _components(known)
     for b in backends:
-        mem = st.device_memory_gb.get(b)
+        mem = (st.device_memory_gb or known.get("device_memory_gb", {})).get(b)
+        match = next((d for d in extra if d["backend"] == b), {})
+        if match:
+            extra.remove(match)
+        if not match and len(backends) == 1 and (st.machine or known.get("machine")):
+            match = {"name": st.machine or remote.printable(remote.redact_url(known["machine"]), 80), "kind": "GPU"}
         devices.append(
-            {"backend": b, "memory_gb": round(mem, 1) if isinstance(mem, (int, float)) else None, "on": b not in cfg.off}
+            {**match, "backend": b, "memory_gb": round(mem, 1) if isinstance(mem, (int, float)) else None, "on": b not in cfg.off}
         )
     side = update_side(st.version) if st.state in ("ok", "busy") else None
     state = st.state if st.state in ("ok", "busy") else ("update" if st.state == "protocol" else "missing")
     why = st.reason
     if side and st.version:
         state, why = "update", f"it runs Rushes {st.version} and this computer {__version__}: update {side}"
-    if cfg.worker_id and st.machine:
-        set_name(cfg.worker_id, st.machine)
-    stored = find(cfg.worker_id) if cfg.worker_id else None
+    stored = (find(cfg.worker_id) or {}) if cfg.worker_id else None
     return {
         "id": cfg.worker_id or ENV_ID,
         "address": remote.display_url(cfg.url),
-        "name": st.machine or (stored or {}).get("name") or "",
+        **identity(st, remote.display_url(cfg.url), stored),
+        "components": [{"name": d["name"], "kind": d["kind"]} for d in extra],
         "source": "paired" if cfg.worker_id else "environment",
         "version": st.version,
         "state": state,
@@ -283,10 +341,17 @@ def config_of(worker_id: str) -> Any:
 
 
 def set_name(worker_id: str, name: str) -> None:
-    """Keep the name the worker gave in its health answer (shown in the studio)."""
+    """Only an explicit rename changes a local alias. Empty restores the reported name."""
+    if worker_id in ("local", ENV_ID):
+        if worker_id == ENV_ID and not os.environ.get("RUSHES_REMOTE_URL", "").strip():
+            raise PairError("No worker address is set.")
+        settings.write({}, names={worker_id: name})
+        return
     with lan.locked(path()):
         rows = entries()
         for w in rows:
-            if w["id"] == worker_id and w["name"] != name:
+            if w["id"] == worker_id:
                 w["name"] = name
                 _save(rows)
+                return
+        raise PairError("That computer is not paired.")

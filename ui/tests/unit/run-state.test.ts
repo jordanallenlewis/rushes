@@ -239,3 +239,12 @@ describe('compute line', () => {
     ]);
   });
 });
+
+it('preserves local and remote display names in status and device details', () => {
+  const names = { local: 'edit-1', workers: [{ name: 'left_box', machine: 'Model A', address: '' }, { name: 'right', machine: 'Model B', address: '' }] };
+  for (const [backend, label] of [['gpu:cuda', 'edit-1 · GPU'], ['cpu', 'edit-1 · CPU'], ['remote:Model A', 'left_box · GPU']]) {
+    const r = fold([start(['skin']), begin('skin'), event('device', 'skin', { backend })]);
+    expect(computeLine(r, {}, names)).toContain(label);
+    expect(computeRows(r, {}, names)[0].device).toBe(label);
+  }
+});

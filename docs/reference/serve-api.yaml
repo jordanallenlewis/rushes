@@ -353,7 +353,7 @@ paths:
   /api/hardware:
     get:
       tags: [serve]
-      summary: "This computer's GPUs and CPU and the worker set up by address: {gpus: [{id, name, memory_gb, backend, usable, why}], gpu: {available, chosen, missing}, cpu: {cores}, worker: {address, name, memory_gb, state: ok|busy|missing, why, chosen} or null, reserve: run|studio, reserved: {studio, run}, programs: {known, big: [{pid, name, mib}]}}"
+      summary: "This computer's GPUs and CPU and the worker set up by address: {name, address, gpus: [{id, name, memory_gb, backend, usable, why}], gpu: {available, chosen, missing}, cpu: {cores}, worker: {address, name, default_name, machine, memory_gb, state: ok|busy|missing, why, chosen} or null, reserve: run|studio, reserved: {studio, run}, programs: {known, big: [{pid, name, mib}]}}"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -395,7 +395,7 @@ paths:
   /api/workers:
     get:
       tags: [serve]
-      summary: "Every worker this computer may use (RUSHES_REMOTE_URL first, then the paired ones), asked now: {workers: [{id, address, name, source, version, state (ok, busy, missing, update), why, update, devices: [{backend, memory_gb, on}]}], sharing}. Never a token"
+      summary: "Every worker this computer may use (RUSHES_REMOTE_URL first, then the paired ones), asked now: {local, workers: [{id, address, name, default_name, machine, source, version, state (ok, busy, missing, update), why, update, devices: [{backend, name, kind, memory_gb, on}], components: [{name, kind}]}], sharing}. Never a token"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -425,6 +425,28 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/workers/{worker}/name:
+    post:
+      tags: [serve]
+      summary: "Save a local display name for local (this computer), env (RUSHES_REMOTE_URL) or a paired worker ID. Returns {name}. An empty name restores the default."
+      parameters: [{name: worker, in: path, required: true, schema: {type: string}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: {type: string, maxLength: 60, description: Printable characters only}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
   /api/workers/{worker}/test:
     post:
       tags: [serve]
@@ -517,6 +539,7 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
   /api/sharing/pairs/{pair}/remove:
     post:
       tags: [serve]

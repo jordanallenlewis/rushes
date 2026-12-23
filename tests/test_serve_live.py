@@ -180,7 +180,7 @@ def test_existing_worker_routes_with_live_readings(tmp_path, monkeypatch):
     from rushes.engines import remote
 
     cfg = remote.RemoteConfig("https://worker.example", worker_id="abc")
-    monkeypatch.setattr(workers, "pair", lambda address, code: {"id": "abc"})
+    monkeypatch.setattr(workers, "pair", lambda address, code, **kw: {"id": "abc"})
     monkeypatch.setattr(remote, "configs_from_env", lambda: [cfg])
     monkeypatch.setattr(
         remote, "doctor_probe_config", lambda cfg, wake: remote.RemoteStatus("ok", engines={"test": {"backends": ["rocm"]}})
