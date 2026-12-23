@@ -376,9 +376,9 @@ def client(tmp_path):
 
 
 def test_the_studios_first_run_skipped(client):
-    assert client.get("/api/setup").json()["data"] == {"done": False}
+    assert client.get("/api/setup").json()["data"] == {"done": False, "first": True}
     assert client.post("/api/setup", json={}).json()["data"] == {"done": True}
-    assert client.get("/api/setup").json()["data"] == {"done": True} and settings.read() == {}
+    assert client.get("/api/setup").json()["data"] == {"done": True, "first": False} and settings.read() == {}
 
 
 def test_the_studio_chooses_devices_and_releases_them(client, gpu, worker):

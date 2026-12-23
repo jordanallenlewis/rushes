@@ -18,8 +18,10 @@ import os
 import platform
 import re
 import subprocess
+import threading
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -83,8 +85,6 @@ def _cmd_bounded(args: list[str], timeout: int = 10) -> str:
     """`_cmd` that returns after ``timeout`` (plus a second) whatever happens: `subprocess.run` waits for a killed
     process to end, and a tool stuck in the kernel (nvidia-smi on a wedged driver) never does. The stuck call is left
     in a daemon thread; the caller gets ``""``."""
-    import threading  # noqa: PLC0415
-
     out: list[str] = []
     t = threading.Thread(target=lambda: out.append(_cmd(args, timeout)), name="rushes-cmd", daemon=True)
     t.start()
@@ -182,16 +182,14 @@ def detect(probe_encoders: bool = True, accel: str = "auto") -> dict:
 
     ff = {"present": bool(which("ffmpeg"))}
     if ff["present"]:
-        ff["version"] = _cmd(["ffmpeg", "-version"]).splitlines()[0] if _cmd(["ffmpeg", "-version"]) else "?"
-        hw = _cmd(["ffmpeg", "-hide_banner", "-hwaccels"]).split()
-        ff["hwaccels"] = [h for h in hw if h not in ("Hardware", "acceleration", "methods:")]
-        enc = _cmd(["ffmpeg", "-hide_banner", "-encoders"])
+        asks = (["-version"], ["-hide_banner", "-hwaccels"], ["-hide_banner", "-encoders"], ["-hide_banner", "-filters"])
+        with ThreadPoolExecutor(len(asks), thread_name_prefix="rushes-ffmpeg") as pool:
+            version, hw, enc, filters = pool.map(lambda ask: _cmd(["ffmpeg", *ask]), asks)
+        ff["version"] = version.splitlines()[0] if version else "?"
+        ff["hwaccels"] = [h for h in hw.split() if h not in ("Hardware", "acceleration", "methods:")]
         all_enc = {e for accel in ENCODERS.values() for e in accel.values()}
         ff["encoders"] = sorted(e for e in all_enc if re.search(rf"\s{e}\s", enc))
-        ff["filters"] = {
-            f: bool(re.search(rf"\s{f}\s", _cmd(["ffmpeg", "-hide_banner", "-filters"])))
-            for f in ("ass", "loudnorm", "ebur128", "libvmaf", "lut3d")
-        }
+        ff["filters"] = {f: bool(re.search(rf"\s{f}\s", filters)) for f in ("ass", "loudnorm", "ebur128", "libvmaf", "lut3d")}
         ff["working_encoders"] = working_encoders(ff["encoders"]) if probe_encoders else {}
 
     tools = {}
@@ -373,51 +371,50 @@ def _probe_key(ver: list[str], listed: list[str]) -> str:
     return json.dumps([ver, listed, render_node(), devs, _group_ids()])
 
 
+def _encoder_works(enc: str) -> bool:
+    """A 0.2 s test encode with ``enc``."""
+    accel = next(a for a, m in ENCODERS.items() if enc in m.values())
+    pre, vf, _ = encoder_args(accel, enc)
+    source = ["-f", "lavfi", "-i", "testsrc2=s=256x144:d=0.2:r=30", "-vf", ",".join(["format=yuv420p"] + vf)]
+    cmd = ["ffmpeg", "-v", "error", *pre, *source, "-c:v", enc, "-f", "null", "-"]
+    try:
+        return subprocess.run(cmd, capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+_PROBING = threading.Lock()
+
+
 def working_encoders(listed: list[str]) -> dict[str, bool]:
     """Probe each listed hardware encoder with a 0.2 s test encode (listing != working). Cached per ffmpeg build, GPU
-    device access and group ids (`_probe_key`), for at most `PROBE_TTL_S`."""
-    ver = _cmd(["ffmpeg", "-version"]).splitlines()[:1]
-    key = _probe_key(ver, listed)
-    cf = encoder_probe_file()
-    try:
-        c = json.loads(cf.read_text())
-        saved = c.get("saved_at")
-        fresh = isinstance(saved, (int, float)) and 0 <= _wall() - saved < PROBE_TTL_S
-        if c.get("key") == key and fresh:
-            return c["result"]
-    except (OSError, ValueError, AttributeError):
-        pass
-    res = {}
-    for enc in listed:
-        accel = next(a for a, m in ENCODERS.items() if enc in m.values())
-        pre, vf, _ = encoder_args(accel, enc)
-        cmd = [
-            "ffmpeg",
-            "-v",
-            "error",
-            *pre,
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=256x144:d=0.2:r=30",
-            "-vf",
-            ",".join(["format=yuv420p"] + vf),
-            "-c:v",
-            enc,
-            "-f",
-            "null",
-            "-",
-        ]
+    device access and group ids (`_probe_key`), for at most `PROBE_TTL_S`. Two callers at once share one probe. The
+    encoders of one kind of device are tried one after the other, and the kinds side by side: starting ffmpeg a dozen
+    times in a row takes most of a minute on a computer whose virus scanner reads it for the first time."""
+    with _PROBING:
+        ver = _cmd(["ffmpeg", "-version"]).splitlines()[:1]
+        key = _probe_key(ver, listed)
+        cf = encoder_probe_file()
         try:
-            res[enc] = subprocess.run(cmd, capture_output=True, timeout=30).returncode == 0
-        except (OSError, subprocess.TimeoutExpired):
-            res[enc] = False
-    try:
-        cf.parent.mkdir(parents=True, exist_ok=True)
-        cf.write_text(json.dumps({"key": key, "saved_at": _wall(), "result": res}))
-    except OSError:
-        pass
-    return res
+            c = json.loads(cf.read_text())
+            saved = c.get("saved_at")
+            fresh = isinstance(saved, (int, float)) and 0 <= _wall() - saved < PROBE_TTL_S
+            if c.get("key") == key and fresh:
+                return c["result"]
+        except (OSError, ValueError, AttributeError):
+            pass
+        kinds = [[e for e in listed if e in m.values()] for m in ENCODERS.values()]
+        with ThreadPoolExecutor(len(kinds), thread_name_prefix="rushes-encoders") as pool:
+            works = {}
+            for some in pool.map(lambda kind: {e: _encoder_works(e) for e in kind}, kinds):
+                works |= some
+        res = {e: works[e] for e in listed}
+        try:
+            cf.parent.mkdir(parents=True, exist_ok=True)
+            cf.write_text(json.dumps({"key": key, "saved_at": _wall(), "result": res}))
+        except OSError:
+            pass
+        return res
 
 
 def encoder_args(accel: str, enc: str, quality: int = 20) -> tuple[list[str], list[str], list[str]]:

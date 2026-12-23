@@ -74,6 +74,11 @@ in the start page with a message, and its note stays.
 A new version with two notes and no studio is offered to be replaced by the last one that worked. For the engine there
 is a smaller way: the one from before is kept, and used when the new one cannot be installed or started.
 
+**The first start reads ahead.** After an install or an update nothing is in the system's memory yet, and a virus scanner
+looks at every new file. So on the first start of a version the engine loads its large libraries before it says that it
+is ready, while the start page still shows (at most 45 seconds), and looks at the hardware in the background after that
+(`src/rushes/serve/warm.py`). The studio opens the setup without waiting for either.
+
 **FFmpeg is not included.** The usual builds are GPL and the project ships only permissive parts. The app finds it, or
 offers winget or Homebrew, or shows the command.
 

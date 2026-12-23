@@ -39,10 +39,11 @@
 
   // The first run is offered on a computer that has not finished or skipped it, and only before there is a project.
   // It opens by itself once; after that the empty list offers it.
-  let setup = $state(false);
-  $effect(() => { if (app.caps.setup) app.client.setup().then((s) => (setup = !s.done)).catch(() => undefined); });
+  // It is asked at once and by itself: on a computer's first start everything else can take long.
+  let setup = $state(false); let first = $state(false);
+  onMount(() => { app.client.setup().then((s) => { setup = !s.done; first = !!s.first; }).catch(() => undefined); }); // an older serve has none
   $effect(() => {
-    if (behind || !setup || takes?.length !== 0 || recall('rushes.firstrun')) return;
+    if (behind || !setup || !(first || takes?.length === 0) || recall('rushes.firstrun')) return;
     keep('rushes.firstrun', 'shown');
     app.go({ view: 'setup', take: null });
   });

@@ -724,7 +724,7 @@ const setupRoute = (method, where, command, answer) => route(method, where, asyn
   if (!b) return fail(res, 400, command, 'usage', 'bad JSON', 'send a JSON body');
   send(res, 200, env(command, answer(b)));
 });
-setupRoute('GET', '/api/setup', 'serve setup', () => ({ done: setupDone }));
+setupRoute('GET', '/api/setup', 'serve setup', () => ({ done: setupDone, first: !setupDone && !listTakes().length }));
 setupRoute('POST', '/api/setup', 'serve setup', () => ({ done: (setupDone = true) }));
 setupRoute('GET', '/api/hardware', 'serve hardware', () => hardware);
 setupRoute('POST', '/api/hardware', 'serve hardware', (b) => {
