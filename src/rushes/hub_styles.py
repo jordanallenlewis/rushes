@@ -163,15 +163,15 @@ def say(v: Any) -> str:
     return '""' if v == "" else share.clean(str(v))[:80]
 
 
-def changes(here: Here) -> list[dict[str, Any]]:
+def in_words(shared: share.Shared) -> list[dict[str, Any]]:
     """What the style sets differently from the built-in profile it builds on, in words."""
     from .style_notes import about, label  # noqa: PLC0415
 
-    base = str(here.shared.values["extends"]).removeprefix("builtin:")
+    base = str(shared.values["extends"]).removeprefix("builtin:")
     usual = share._builtin_flat(P.BUILTIN, base)  # noqa: SLF001
     return [
         {"key": k, "label": label(k), "about": about(k), "value": v, "usual": usual.get(k)}
-        for k, v in sorted(here.shared.values.items())
+        for k, v in sorted(shared.values.items())
         if k not in ("extends", "description") and v != usual.get(k)
     ]
 
@@ -179,7 +179,7 @@ def changes(here: Here) -> list[dict[str, Any]]:
 def _facts(here: Here) -> tuple[dict[str, Any], list[str]]:
     """What a person should know before they use a style, as data and as lines."""
     ref, _, version = here.name.rpartition("@")
-    table, rows = here.shared.share, changes(here)
+    table, rows = here.shared.share, in_words(here.shared)
     check = share.check_lock(share.load_text(here.shared.installed()), here.lock)
     author = ref.partition("/")[0]
     text = hub.words(here.shared.values.get("description"), share.MAX_DESCRIPTION)
@@ -221,6 +221,21 @@ def _facts(here: Here) -> tuple[dict[str, Any], list[str]]:
         lines += [f"This Rushes no longer has: {', '.join(check.gone)}"]
     lines += here.notes
     return data, lines
+
+
+def compare(text: str, profile: str, paths: list[str] | None = None) -> dict[str, Any]:
+    """What the style does differently from a profile of this computer: only settings a style can carry, in words."""
+    from .style_notes import about, label  # noqa: PLC0415
+
+    old = P.load(profile, paths)
+    here = bring(text)
+    data, _ = _facts(here)
+    rows = [(k, a, b) for k, a, b in P.diff(old, P.load(P.HUB + here.name)) if k in here.lock.shared]
+    keep = ("style", "version", "works_best_with", "not_carried", "gone", "notes")
+    return {k: data[k] for k in keep} | {
+        "with": profile,
+        "changes": [{"key": k, "label": label(k), "about": about(k), "from": a, "to": b} for k, a, b in rows],
+    }
 
 
 # ------------------------------------------------------------------------------------------------ your profiles
@@ -384,7 +399,7 @@ def update(name: str) -> Plan | dict[str, Any]:
     )
 
 
-def _repoint(f: Path, old: str, new: str) -> dict[str, Any]:
+def _repoint(f: Path, old: str, new: str, why: str = "") -> dict[str, Any]:
     from . import profile_history as H  # noqa: PLC0415
     from .profile_edit import _set_in_table, toml_value  # noqa: PLC0415
 
@@ -407,7 +422,7 @@ def _repoint(f: Path, old: str, new: str) -> dict[str, Any]:
         raise RushesError(
             "usage", f"{f.name} is laid out in a way Rushes cannot change", fix=f'write extends = "hub:{new}" by hand'
         )
-    H.snapshot(f, f"before rushes profile update to {new}")
+    H.snapshot(f, why or f"before rushes profile update to {new}")
     _write(f, text)
     try:
         P.load(str(f))
@@ -415,6 +430,33 @@ def _repoint(f: Path, old: str, new: str) -> dict[str, Any]:
         _write(f, before.decode("utf-8"))
         raise
     return {"back": f"rushes profile restore {f.stem}@{len(H.versions(f))}"}
+
+
+def before(name: str) -> int | None:
+    """The version of its style a profile of yours had before the one it has now, when it is still on this computer."""
+    from . import profile_history as H  # noqa: PLC0415
+
+    f, full = _my_file(name)
+    ref, _, now = full.rpartition("@")
+    for v in reversed(H.versions(f)):
+        was, _, n = _based_on(Path(v["path"])).rpartition("@")
+        if was == ref and n and int(n) < int(now):
+            old = f"{ref}@{n}"
+            here = share.hub_file(P.HUB + old).is_file() and hub.blocked_here(_file_sha(old)) is None
+            return int(n) if here else None
+    return None
+
+
+def back(name: str) -> dict[str, Any]:
+    """Undo an update: the version before, with everything you changed yourself left as it is now. Asks nobody."""
+    hub.person_only("change a style")
+    f, full = _my_file(name)
+    n = before(name)
+    if n is None:
+        raise RushesError("usage", f"there is no older version of {name} to go back to", fix=f"rushes profile history {name}")
+    ref = full.rpartition("@")[0]
+    _repoint(f, full, f"{ref}@{n}", f"before going back to {ref}@{n}")
+    return {"profile": name, "style": ref, "from": int(full.rpartition("@")[2]), "version": n, "done": True}
 
 
 def overview() -> list[dict[str, Any]]:
@@ -571,6 +613,7 @@ def publish(
         "lock_says_you_set": sorted(lock.local),
         "left_out": [{"key": x.key, "class": x.cls, "why": x.why} for x in made.left_out],
         "changed_settings": diff,
+        "settings": in_words(made.shared),
         "seen": seen,
         "done": False,
     }
@@ -658,8 +701,52 @@ def rate(
     return {"style": ref, **body, "done": True}
 
 
-def report(text: str, reason: str, note: str | None = None) -> dict:
-    """Tell the people who run the hub about a style. It is not public, and nothing disappears by itself."""
+def unrate(text: str) -> dict:
+    """Take your rating of a style back."""
+    hub.person_only("remove a rating")
+    ref, _ = split(text)
+    hub.as_person("DELETE", f"/hub/v1/profiles/{ref}/rating")
+    return {"style": ref, "done": True}
+
+
+def _my_lines(text: str) -> str:
+    """A comment as it is sent: cleaned line by line and free of anything private."""
+    rows = [_my_words("a comment", x, hub.MAX_COMMENT) for x in text.strip().splitlines()]
+    said = "\n".join(x for x in rows if x)
+    if not said:
+        raise RushesError("usage", "write something first", fix="a comment has at least one word")
+    if len(said) > hub.MAX_COMMENT or said.count("\n") >= hub.MAX_LINES:
+        raise RushesError(
+            "usage", f"a comment has at most {hub.MAX_COMMENT} characters and {hub.MAX_LINES} lines", fix="make it shorter"
+        )
+    return said
+
+
+def _comment_id(v: str) -> str:
+    if not hub._ID.match(v):  # noqa: SLF001
+        raise RushesError("usage", "that is not the id of a comment or rating", fix="use the id the list gives")
+    return v
+
+
+def comment(text: str, said: str, reply_to: str | None = None) -> dict:
+    """Say something about a style, or answer someone. Public, with your handle."""
+    hub.person_only("comment on a style")
+    ref, _ = split(text)
+    body = {"text": _my_lines(said)} | ({"reply_to": _comment_id(reply_to)} if reply_to else {})
+    hub.as_person("POST", f"/hub/v1/profiles/{ref}/comments", body)
+    return {"style": ref, "comments": hub.comments(ref), "done": True}
+
+
+def uncomment(which: str) -> dict:
+    """Delete a comment of yours. Its answers stay."""
+    hub.person_only("delete a comment")
+    hub.as_person("DELETE", f"/hub/v1/comments/{_comment_id(which)}")
+    return {"id": which, "done": True}
+
+
+def report(text: str, reason: str, note: str | None = None, *, kind: str = "style", which: str = "") -> dict:
+    """Tell the people who run the hub about a style, or a comment or rating on it (``kind`` and its id in ``which``).
+    It is not public, and nothing disappears by itself."""
     hub.person_only("report a style")
     ref, version = split(text)
     if reason not in hub.REASONS:
@@ -667,6 +754,9 @@ def report(text: str, reason: str, note: str | None = None) -> dict:
     note = share.clean(note or "")
     if len(note) > hub.MAX_NOTE:
         raise RushesError("usage", f"the note is longer than {hub.MAX_NOTE} characters", fix="make it shorter")
-    body = {"type": "style", "target": ref, "reason": reason, "note": note} | ({"version": version} if version else {})
+    if kind not in ("style", "comment", "rating"):
+        raise RushesError("usage", "a style, a comment or a rating can be reported", fix="type: style, comment or rating")
+    target = ref if kind == "style" else _comment_id(which)
+    body = {"type": kind, "target": target, "reason": reason, "note": note} | ({"version": version} if version else {})
     hub.as_person("POST", "/hub/v1/reports", body)
     return {"style": ref, "version": version, "reason": reason, "done": True}

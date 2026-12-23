@@ -289,7 +289,8 @@ def state() -> dict[str, Any]:
         "address": hub.address(),
         "has_key": bool(hub.KEYS or hub.os.environ.get("RUSHES_HUB_KEY")),
         "handle": hub.account() if hub.address() else "",
-        "profiles": hub_styles.mine(),
+        "profiles": (mine := hub_styles.mine()),
+        "back": {k: n for k in mine if (n := hub_styles.before(k))},
     }
 
 

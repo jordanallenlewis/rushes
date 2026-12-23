@@ -67,6 +67,14 @@ MAX_ABOUT = 200  # good_for, not_for
 MAX_CHANGES = 120
 MAX_RATING = 500  # good, better
 MAX_NOTE = 1000
+MAX_COMMENT = 1000
+MAX_LINES = 20  # of a comment
+# The settings a card may carry, so that a page can say in words what a style does. Others are dropped.
+FACTS = (
+    "cut.max_pause", "cut.key_pause", "cut.fillers", "retakes.enabled", "captions.burn", "captions.style",
+    "captions.max_chars", "captions.lines", "captions.size", "captions.position", "captions.animate", "render.width",
+    "render.height", "render.fps", "moves.style", "sound.music", "shorts.enabled", "shorts.count",
+)  # fmt: skip
 
 STEP_S = 10.0  # the longest silence, and the longest wait for a connection
 TOTAL_S = 25.0  # one whole answer
@@ -79,6 +87,8 @@ COPY_EVERY_S = 3600.0
 FIRST_DAYS = 3  # the first list a computer takes from a key is at most this old
 VERSIONS = 200
 CARDS = 100
+COMMENTS = 500
+VIDEOS = 6  # an author's videos on one page
 
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _WORD = re.compile(r"[a-z][a-z0-9_]{0,39}\Z")
@@ -87,6 +97,7 @@ _HOST = re.compile(r"[a-z0-9]([a-z0-9.-]{0,98}[a-z0-9])?\Z")
 _RELEASE = re.compile(r"[0-9][0-9a-z.]{0,39}\Z")
 _KEY = re.compile(r"[a-z0-9_]{1,60}(\.[a-z0-9_]{1,60}){0,3}\Z")
 _ID = re.compile(r"[A-Za-z0-9_-]{1,80}\Z")
+_PREVIEW = re.compile(r"/hub/v1/previews/([0-9a-f]{64})/(clip|poster)\Z")
 
 
 class HubError(RushesError):
@@ -321,6 +332,14 @@ def words(v: Any, most: int) -> str:
     return share.clean(v[: most * 4])[:most]
 
 
+def many_words(v: Any, most: int) -> str:
+    """``words`` for a text that may have lines of its own."""
+    if not isinstance(v, str):
+        return ""
+    rows = [words(x, most) for x in v[: most * 4].splitlines()[: MAX_LINES * 2]]
+    return "\n".join(x for x in rows if x)[:most]
+
+
 def _whole(v: Any, lo: int = 0, hi: int = 999_999) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi else None
 
@@ -347,6 +366,52 @@ def _builtin(v: Any) -> str:
     return v if isinstance(v, str) and v in share._builtin_names() else ""  # noqa: SLF001
 
 
+def _facts(v: Any) -> dict[str, Any]:
+    """The settings in ``FACTS``, each a number, a switch or one plain word."""
+    out: dict[str, Any] = {}
+    for k in FACTS if isinstance(v, dict) else ():
+        x = v.get(k)
+        if isinstance(x, bool) or (isinstance(x, int | float) and abs(x) < 1e6) or (isinstance(x, str) and _FACT.match(x)):
+            out[k] = x
+    return out
+
+
+_FACT = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}\Z")
+
+
+def _videos(v: Any) -> list[dict[str, str]]:
+    """Links to videos the author made with the style: https pages on the public internet. Nothing here opens one."""
+    out: list[dict[str, str]] = []
+    for x in v[:VIDEOS] if isinstance(v, list) else ():
+        url = x.get("url") if isinstance(x, dict) else None
+        if not isinstance(url, str) or not re.fullmatch(r"https://[\x21-\x7e]{4,300}", url):
+            continue
+        try:
+            p = urllib.parse.urlsplit(url)
+            host = p.hostname or ""
+            good = p.port is None and not p.username and not p.password
+        except ValueError:
+            continue
+        if good and _HOST.match(host) and re.search(r"\.[a-z][a-z0-9-]*\Z", host):  # a name with a dot, never a number
+            out.append({"title": words(x.get("title"), 100), "url": url, "site": host.removeprefix("www.")})
+    return out
+
+
+def _seen_preview(ref: str, path: Any) -> bool:
+    """Whether the hub names a preview for ``ref``. Its address is kept, so that a page of pictures asks once for each."""
+    m = _PREVIEW.match(path) if isinstance(path, str) else None
+    if m is None:
+        return False
+    if len(_previews) > 5000:
+        _previews.clear()
+    _previews[(address(), ref, m[2])] = (time.monotonic(), m[0])
+    return True
+
+
+_previews: dict[tuple[str, str, str], tuple[float, str]] = {}
+PREVIEW_S = 600.0
+
+
 def _card(d: dict[str, Any]) -> dict[str, Any] | None:
     """One style of a list, made of known shapes only; None when it has no usable name or version."""
     ref, version = good_id(d.get("id")), _whole(d.get("version"), 1)
@@ -369,7 +434,19 @@ def _card(d: dict[str, Any]) -> dict[str, Any] | None:
         "comments": _whole(d.get("comments"), 0, 10**9) or 0,
         "published_at": _match(d.get("published_at"), _TIME),
         "updated_at": _match(d.get("updated_at"), _TIME),
+        "facts": _facts(d.get("facts")),
+        "poster": (poster := _seen_preview(ref, d.get("poster"))),
+        # a list that does not say whether there is a clip: where there is a picture, asking for one is worth it
+        "clip": _seen_preview(ref, d.get("clip")) if "clip" in d else poster,
     }
+
+
+def _facts_of_lock(d: dict[str, Any]) -> dict[str, Any]:
+    """The same from the lock of a style in the file of all styles, which has no facts of its own."""
+    try:
+        return _facts(share.read_lock(str(d.get("lock")).encode()).shared)
+    except RushesError:
+        return {}
 
 
 def _version(d: dict[str, Any]) -> dict[str, Any] | None:
@@ -719,6 +796,7 @@ def search(q: str = "", *, kind: str = "", pace: str = "", sort: str = "best", p
         out = {"styles": cards, "page": page, "more": d.get("more") is True, "copy_of": None}
     except HubError as e:
         kept, rows = _offline(e)
+        by_id = {str(x.get("id")): x for x in rows}
         cards = [_about(x, c) for x in rows if (c := _card(x))]
         hit = lambda c: all(w in f"{c['id']} {c['description']} {c['good_for']}".lower() for w in q.lower().split())  # noqa: E731
         cards = [c for c in cards if hit(c) and (not kind or c["kind"] == kind) and (not pace or c["pace"] == pace)]
@@ -729,7 +807,8 @@ def search(q: str = "", *, kind: str = "", pace: str = "", sort: str = "best", p
         }[sort]
         cards.sort(key=order)
         at = (page - 1) * 24
-        return {"styles": cards[at : at + 24], "page": page, "more": len(cards) > at + 24, "copy_of": kept.created_at}
+        shown = [c | {"facts": c["facts"] or _facts_of_lock(by_id[c["id"]])} for c in cards[at : at + 24]]
+        return {"styles": shown, "page": page, "more": len(cards) > at + 24, "copy_of": kept.created_at}
     keep_copy()
     return out
 
@@ -761,16 +840,35 @@ def style(ref: str) -> dict[str, Any]:
             ) from None
         versions = [_version(d | {"published_at": d.get("updated_at"), "release": "", "changes": ""}) or {}]
         preview, measured = {}, {}
+        card = card | {"facts": card["facts"] or _facts_of_lock(d)}
     if card is None or card["id"] != ref or not versions:
         raise _bad("it is about another style")
     versions.sort(key=lambda v: -v["version"])
     return _about(d, card) | {
         "version": versions[0]["version"],
         "versions": versions,
-        "poster": isinstance(preview.get("poster"), str),
+        "poster": _seen_preview(ref, preview.get("poster")),
+        "clip": _seen_preview(ref, preview.get("clip")),
+        "videos": _videos(d.get("videos")),
         "measured": measured,
         "copy_of": copy_of,
     }
+
+
+def person(who: str, page: int = 1) -> dict[str, Any]:
+    """The styles of one person: ``{handle, styles, page, more, copy_of}``."""
+    if not share.HANDLE.match(who):
+        raise RushesError("usage", "that is not a person's handle", fix="small letters, digits and single dashes")
+    try:
+        d = _call("GET", f"/hub/v1/people/{who}?page={page}")
+    except HubError as e:
+        if e.code == "not_found":
+            raise HubError("not_found", f"nobody called @{who} shares styles", "rushes profile search", "usage") from None
+        kept, rows = _offline(e)
+        cards = [c | {"facts": _facts_of_lock(x)} for x in rows if (c := _card(x)) and c["handle"] == who]
+        return {"handle": who, "styles": cards[:CARDS], "page": 1, "more": False, "copy_of": kept.created_at}
+    cards = [c for x in _rows(d, "styles", CARDS) if (c := _card(x)) and c["handle"] == who]
+    return {"handle": who, "styles": cards, "page": page, "more": d.get("more") is True, "copy_of": None}
 
 
 def not_there(ref: str) -> HubError:
@@ -803,6 +901,38 @@ def ratings(ref: str) -> dict[str, Any]:
         if _one_of(a.get("aspect"), ASPECTS)
     ]
     return {"ratings": out, "aspects": counted}
+
+
+def comments(ref: str) -> list[dict[str, Any]]:
+    """What people say about a style, the oldest first, each with its replies. A comment that is gone but was answered has
+    no handle and no text."""
+    if not good_id(ref):
+        raise RushesError("usage", "that is not the name of a shared style", fix="write handle/name")
+    d = _call("GET", f"/hub/v1/profiles/{ref}/comments")
+    left = COMMENTS
+
+    def one(c: dict[str, Any]) -> dict[str, Any] | None:
+        nonlocal left
+        who, text = c.get("handle"), many_words(c.get("text"), MAX_COMMENT)
+        known = isinstance(who, str) and bool(share.HANDLE.match(who)) and bool(text)
+        if left <= 0 or not _match(c.get("id"), _ID):
+            return None
+        left -= 1
+        return {
+            "id": c["id"],
+            "handle": who if known else None,
+            "author": known and c.get("author") is True,
+            "text": text if known else None,
+            "at": _match(c.get("at"), _TIME),
+        }
+
+    out = []
+    for c in _rows(d, "comments", COMMENTS):
+        if row := one(c):
+            replies = [x for r in _rows(c, "replies", COMMENTS) if (x := one(r)) and x["text"]]
+            if row["text"] or replies:
+                out.append(row | {"replies": replies})
+    return out
 
 
 def _aspects(v: Any) -> dict[str, str]:
@@ -843,17 +973,45 @@ POSTER_PIXELS = 2048
 _PICTURES = ("JPEG", "PNG", "WEBP")
 
 
+CLIP_BYTES = 8 << 20
+
+
+def _preview(ref: str, what: str) -> str:
+    """Where the hub keeps the clip or the poster of a style: what a list said lately, else asked now."""
+    if not good_id(ref):
+        raise RushesError("usage", "that is not the name of a shared style", fix="write handle/name")
+    key = (address(), ref, what)
+    kept = _previews.get(key)
+    if kept is None or time.monotonic() - kept[0] > PREVIEW_S:
+        _previews.pop(key, None)
+        preview = _call("GET", f"/hub/v1/profiles/{ref}").get("preview")
+        for k in ("poster", "clip") if isinstance(preview, dict) else ():
+            _seen_preview(ref, preview.get(k))
+        kept = _previews.get(key)
+    if kept is None and what == "clip" and (known := _previews.get((address(), ref, "poster"))):
+        kept = (known[0], known[1].removesuffix("poster") + "clip")
+    if kept is None:
+        raise HubError("not_found", "this style has no preview yet", "", "usage")
+    return kept[1]
+
+
 def poster(ref: str) -> bytes:
     """A style's preview picture as a new JPEG made here from its pixels: whatever else was in the file is gone."""
-    d = _call("GET", f"/hub/v1/profiles/{ref}") if good_id(ref) else {}
-    path = (d.get("preview") or {}).get("poster") if isinstance(d.get("preview"), dict) else None
-    m = re.fullmatch(r"/hub/v1/previews/([0-9a-f]{64})/poster", path) if isinstance(path, str) else None
-    if m is None:
-        raise HubError("not_found", "this style has no preview picture yet", "", "usage")
-    a = _ask("GET", m[0], limit=POSTER_BYTES)
+    a = _ask("GET", _preview(ref, "poster"), limit=POSTER_BYTES)
     if a.status != 200:
         raise refusal(a)
     return repaint(a.body)
+
+
+def clip(ref: str) -> bytes:
+    """A style's preview clip, an MP4 of at most ``CLIP_BYTES``. Hubs make these themselves, from public sample footage;
+    it is not in the signed list, so it is shown and never kept."""
+    a = _ask("GET", _preview(ref, "clip"), limit=CLIP_BYTES)
+    if a.status != 200:
+        raise refusal(a)
+    if a.body[4:8] != b"ftyp":
+        raise _bad("the clip is no MP4")
+    return a.body
 
 
 def repaint(raw: bytes) -> bytes:

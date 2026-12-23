@@ -41,6 +41,7 @@ class FakeHub:
         self.blocked: dict[str, str] = {}
         self.answers: dict[str, Any] = {}
         self.asked: list[tuple[str, str, dict[str, str], bytes]] = []
+        self.said: list[dict[str, Any]] = []
         self.pending = 0
         self.with_snapshot = True
         fake = self
@@ -168,6 +169,12 @@ class FakeHub:
             return 200, {"handle": "example", "scope": "hub"}, None
         if parts == ["reports"]:
             return 201, {"id": "r1"}, None
+        if parts[:1] == ["people"]:
+            theirs = [self.card(k) for k in self.styles if k.startswith(parts[1] + "/") and k not in self.withdrawn]
+            return (200, {"handle": parts[1], "styles": theirs, "page": 1, "more": False}, None) if theirs else no
+        if parts[:1] == ["comments"] and method == "DELETE":
+            had, self.said = self.said, [c for c in self.said if c["id"] != parts[1]]
+            return (200, {"deleted": True}, None) if len(had) != len(self.said) else no
         if parts[:1] != ["profiles"] or len(parts) < 3:
             return no
         name = "/".join(parts[1:3])
@@ -175,6 +182,16 @@ class FakeHub:
             return self._publish(name, json.loads(body))
         if name not in self.styles:
             return no
+        if method == "DELETE" and parts[3:] == ["rating"]:
+            return 200, {"deleted": True}, None
+        if parts[3:] == ["comments"]:
+            if method == "GET":
+                return 200, {"comments": self.said}, None
+            d = json.loads(body)
+            row = {"id": f"c{len(self.said) + 1}", "handle": "example", "author": True, "text": d["text"], "at": when()}
+            of = [c for c in self.said if c["id"] == d.get("reply_to")]
+            (of[0]["replies"] if of else self.said).append(row if of else row | {"replies": []})
+            return 201, {"comment": row}, None
         if method == "DELETE":
             self.withdrawn.add(name)
             return 200, {"withdrawn": True}, None

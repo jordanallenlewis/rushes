@@ -55,11 +55,11 @@ def _sign_in(api):
 def test_every_route_needs_the_token_and_the_own_page(api, fake_hub):
     from rushes.serve.spec import ENDPOINTS
 
-    ours = [(m, p) for m, p, _ in ENDPOINTS if p.startswith("/api/hub") or p.split("/")[-1] in ("update", "publish")]
+    ours = [(m, p) for m, p, _ in ENDPOINTS if p.startswith("/api/hub") or p.split("/")[-1] in ("update", "publish", "back")]
     ours.append(("POST", "/api/profiles/{profile}/remove"))
-    assert len(ours) == 17
+    assert len(ours) == 25
     for m, p in ours:
-        p = p.format(handle="example", name="quick-cuts", profile="mine")
+        p = p.format(handle="example", name="quick-cuts", profile="mine", id="c1")
         assert api.request(m, p, json={} if m == "POST" else None).status_code == 401, p
         assert (
             api.request(m, p, json={} if m == "POST" else None, headers=AUTH | {"Origin": "https://evil.example"}).status_code
@@ -173,6 +173,115 @@ def test_a_picture_comes_from_here(api, fake_hub):
     n = len(fake_hub.asked)
     api.get(f"{ONE}/poster.jpg", headers=AUTH)
     assert len(fake_hub.asked) == n
+
+
+def _with_preview(fake_hub, **preview):
+    _, doc, _ = fake_hub.reply("GET", f"/hub/v1/profiles/{REF}", b"", {})
+    fake_hub.answers[f"/hub/v1/profiles/{REF}"] = (200, doc | {"preview": preview}, None)
+
+
+def test_a_clip_comes_from_here_in_parts(api, fake_hub):
+    path, mp4 = f"/hub/v1/previews/{'b' * 64}/clip", b"\0\0\0\x20ftypisom" + bytes(range(200))
+    _with_preview(fake_hub, clip=path)
+    fake_hub.answers[path] = (200, mp4, {"Content-Type": "text/html"})
+    assert _get(api, ONE)["clip"] is True and _get(api, ONE)["poster"] is False
+    r = api.get(f"{ONE}/clip.mp4", headers=AUTH)
+    assert r.status_code == 200 and r.content == mp4 and r.headers["content-type"] == "video/mp4"
+    assert r.headers["accept-ranges"] == "bytes" and r.headers["x-content-type-options"] == "nosniff"
+    n = len(fake_hub.asked)
+    for asked, want in (("bytes=0-3", mp4[:4]), ("bytes=100-", mp4[100:]), ("bytes=-5", mp4[-5:]), ("bytes=200-9999", mp4[200:])):
+        r = api.get(f"{ONE}/clip.mp4", headers=AUTH | {"Range": asked})
+        assert (r.status_code, r.content) == (206, want), asked
+        assert r.headers["content-range"].endswith(f"/{len(mp4)}")
+    assert api.get(f"{ONE}/clip.mp4", headers=AUTH | {"Range": "bytes=9999-"}).status_code == 416
+    assert len(fake_hub.asked) == n
+    _post(api, "/api/hub", {"enabled": False})
+    assert _get(api, f"{ONE}/clip.mp4", 409)["code"] == "off"
+
+
+def test_what_is_no_clip_is_not_passed_on(api, fake_hub):
+    path = f"/hub/v1/previews/{'b' * 64}/clip"
+    _with_preview(fake_hub, clip=path)
+    fake_hub.answers[path] = (200, b"<html><script>alert(1)</script>", {"Content-Type": "video/mp4"})
+    assert _get(api, f"{ONE}/clip.mp4", 502)["code"] == "bad_answer"
+    fake_hub.answers[path] = (200, b"\0\0\0\x20ftyp" + b"\0" * (hub.CLIP_BYTES + 1), None)
+    assert api.get(f"{ONE}/clip.mp4", headers=AUTH).status_code == 502
+    _with_preview(fake_hub, clip="https://evil.example/x")
+    hub._previews.clear()
+    assert _get(api, ONE)["clip"] is False and _get(api, f"{ONE}/clip.mp4", 404)["code"] == "not_found"
+
+
+def test_compare_with_a_profile_of_yours(api, fake_hub):
+    d = _get(api, f"{ONE}/compare?with=short-vertical")
+    rows = {c["key"]: c for c in d["changes"]}
+    assert d["with"] == "short-vertical" and rows["cut.max_pause"]["from"] == 0.45 and rows["cut.max_pause"]["to"] == 1.5
+    assert rows["cut.max_pause"]["label"] == "Longest pause kept (s)" and "render.width" in rows
+    assert not list(user_profiles_dir().iterdir())
+    for bad in ("", "nope", "../x", "hub:example/quick-cuts@1"):
+        _get(api, f"{ONE}/compare?with={bad}", 400)
+
+
+def test_back_after_an_update_keeps_your_own_changes(api, fake_hub):
+    _post(api, f"{ONE}/get", {"name": "mine", "yes": True})
+    assert _get(api, "/api/hub")["back"] == {}
+    _post(api, "/api/profiles/mine/back", {}, 400)
+    fake_hub.add(f"{REF}@2", "[cut]\nmax_pause = 1.8\n")
+    _post(api, "/api/profiles/mine/update", {"yes": True})
+    f = user_profiles_dir() / "mine.toml"
+    f.write_text(f.read_text() + "\n[captions]\nsize = 0.07\n")
+    assert _get(api, "/api/hub")["back"] == {"mine": 1}
+    n = len(fake_hub.asked)
+    d = _post(api, "/api/profiles/mine/back")
+    assert (d["from"], d["version"]) == (2, 1) and hub_styles.mine() == {"mine": f"{REF}@1"}
+    assert "size = 0.07" in f.read_text() and len(fake_hub.asked) == n
+    assert _get(api, "/api/hub")["back"] == {}  # version 2 is newer, not older: update takes it again
+
+
+def test_no_way_back_to_a_blocked_version(api, fake_hub):
+    sha = fake_hub.add(f"{REF}@1")
+    _post(api, f"{ONE}/get", {"name": "mine", "yes": True})
+    fake_hub.add(f"{REF}@2", "[cut]\nmax_pause = 1.8\n")
+    fake_hub.blocked[sha] = "harmful"
+    _post(api, "/api/profiles/mine/update", {"yes": True})
+    assert _get(api, "/api/hub")["back"] == {}
+    _post(api, "/api/profiles/mine/back", {}, 400)
+
+
+def test_comments_answers_and_reports(api, fake_hub):
+    talk = f"{ONE}/comments"
+    fake_hub.said = [
+        {"id": "c1", "handle": "sam", "author": False, "text": "Nice\u202e<b>x</b>\n\nSecond line", "at": "2026-12-01T10:00:00Z",
+         "replies": [{"id": "c2", "handle": None, "author": False, "text": None, "at": None}]},
+        {"id": "c3", "handle": None, "author": True, "text": None, "at": None, "replies": []},
+        {"id": "../x", "handle": "sam", "text": "bad id", "replies": []},
+    ]  # fmt: skip
+    [c] = _get(api, talk)["comments"]
+    assert c["text"] == "Nice <b>x</b>\nSecond line" and c["replies"] == [] and c["handle"] == "sam"
+    assert _post(api, talk, {"text": "Hello"}, 409)["code"] == "signed_out"
+    _sign_in(api)
+    done = _post(api, talk, {"text": "Thank you\nIt is slow on purpose", "reply_to": "c1"})
+    assert done["comments"][0]["replies"][-1]["text"] == "Thank you\nIt is slow on purpose"
+    assert done["comments"][0]["replies"][-1]["author"] is True
+    for bad in ({"text": " "}, {"text": "x" * 1001}, {"text": "x\n" * 30}, {}, {"text": "a", "reply_to": "../x"},
+                {"text": "see /" + "home/someone/secret.txt"}):  # fmt: skip
+        r = api.post(talk, json=bad, headers=AUTH)
+        assert r.status_code == 400, (bad, r.text)
+    assert _post(api, "/api/hub/comments/c1/remove")["done"]
+    assert _post(api, f"{ONE}/rating/remove")["done"]
+    assert _post(api, f"{ONE}/report", {"reason": "spam", "type": "comment", "id": "c1"})["done"]
+    import json
+
+    sent = json.loads(fake_hub.asked[-1][3])
+    assert (sent["type"], sent["target"]) == ("comment", "c1")
+    for bad in ({"reason": "spam", "type": "person", "id": "sam"}, {"reason": "spam", "type": "comment"}):
+        _post(api, f"{ONE}/report", bad, 400)
+
+
+def test_the_styles_of_one_person(api, fake_hub):
+    d = _get(api, "/api/hub/people/example")
+    assert d["handle"] == "example" and [s["id"] for s in d["styles"]] == [REF]
+    assert _get(api, "/api/hub/people/nobody", 404)["code"] == "not_found"
+    _get(api, "/api/hub/people/NO", 400)
 
 
 def test_try_starts_a_draft_with_the_style(fake_hub, tmp_path, monkeypatch):

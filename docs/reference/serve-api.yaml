@@ -732,6 +732,25 @@ paths:
         "409": {$ref: "#/components/responses/Error"}
         "502": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
+  /api/profiles/{profile}/back:
+    post:
+      tags: [cli]
+      summary: "Undo an update of a shared style: the version before; everything you changed yourself stays as it is now {style, from, version, done}. Asks no hub"
+      parameters: [{$ref: "#/components/parameters/profile_path"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "502": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
   /api/profiles/{profile}/remove:
     post:
       tags: [cli]
@@ -768,7 +787,7 @@ paths:
   /api/hub:
     get:
       tags: [cli]
-      summary: "rushes profile hub: whether shared styles are on here and who is signed in {enabled, address, has_key, handle, profiles, signin: {state: waiting|done|failed, code, link, message} or null}. Asks nobody. Never the sign-in itself"
+      summary: "rushes profile hub: whether shared styles are on here and who is signed in {enabled, address, has_key, handle, profiles, back: {profile: the version an update can be undone to}, signin: {state: waiting|done|failed, code, link, message} or null}. Asks nobody. Never the sign-in itself"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -788,7 +807,7 @@ paths:
   /api/hub/styles:
     get:
       tags: [cli]
-      summary: "rushes profile search: {styles: [card], page, more, copy_of}. copy_of is the date of the copy on this computer when the hub could not be asked, else null"
+      summary: "rushes profile search: {styles: [card], page, more, copy_of}. A card has facts (a few settings with their values, for a line in words), poster and clip (whether to ask for one). copy_of is the date of the copy on this computer when the hub could not be asked, else null"
       parameters: [{name: q, in: query, schema: {type: string, maxLength: 200}}, {name: kind, in: query, schema: {enum: [camera, screen, narrated, vertical]}}, {name: pace, in: query, schema: {enum: [tight, natural, loose]}}, {name: sort, in: query, schema: {enum: [best, new, name], default: best}}, {name: page, in: query, schema: {type: integer, minimum: 1, maximum: 50}}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -800,7 +819,7 @@ paths:
   /api/hub/styles/{handle}/{name}:
     get:
       tags: [cli]
-      summary: "rushes profile look: the card with good_for, not_for, licence, versions, ratings, aspects, poster (whether there is a picture), yours (your profiles that build on it)"
+      summary: "rushes profile look: the card with good_for, not_for, licence, versions, ratings, aspects, poster and clip (whether there is one), videos (links the author gave: [{title, url, site}]), yours (your profiles that build on it) and your_versions"
       parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -818,6 +837,96 @@ paths:
       responses:
         "200": {description: the picture, content: {image/jpeg: {}}}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "502": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/hub/styles/{handle}/{name}/clip.mp4:
+    get:
+      tags: [media]
+      summary: "The style's preview clip (MP4, at most 8 MB), fetched by this server and passed on with Range support"
+      parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}, {$ref: "#/components/parameters/range"}]
+      responses:
+        "200": {description: the clip, content: {video/mp4: {}}}
+        "206": {description: a part of the clip}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "416": {description: not a part of the clip}
+        "502": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/hub/styles/{handle}/{name}/compare:
+    get:
+      tags: [cli]
+      summary: "What the style does differently from a profile of this computer {with, version, changes: [{key, label, about, from, to}], works_best_with, not_carried}. It fetches and checks the style, and writes no profile"
+      parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}, {name: with, in: query, required: true, schema: {type: string}}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "502": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/hub/styles/{handle}/{name}/comments:
+    get:
+      tags: [serve]
+      summary: "What people say about it, the oldest first {comments: [{id, handle, author, text, at, replies}]}. handle and text are null for a comment that is gone but was answered"
+      parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "502": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [serve]
+      summary: "Comment, or answer a comment (reply_to), in your name and public {comments}"
+      parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false, required: [text], properties: {text: {type: string, maxLength: 1000}, reply_to: {type: string}}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "502": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/hub/comments/{id}/remove:
+    post:
+      tags: [serve]
+      summary: "Delete a comment of yours. Its answers stay"
+      parameters: [{name: id, in: path, required: true, schema: {type: string, pattern: "^[A-Za-z0-9_-]{1,80}$"}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "502": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/hub/people/{handle}:
+    get:
+      tags: [serve]
+      summary: "The styles of one person {handle, styles: [card], page, more, copy_of}"
+      parameters: [{$ref: "#/components/parameters/hub_handle"}, {name: page, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 1}}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
         "502": {$ref: "#/components/responses/Error"}
@@ -898,6 +1007,25 @@ paths:
         "409": {$ref: "#/components/responses/Error"}
         "502": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
+  /api/hub/styles/{handle}/{name}/rating/remove:
+    post:
+      tags: [serve]
+      summary: "Take your rating back"
+      parameters: [{$ref: "#/components/parameters/hub_handle"}, {$ref: "#/components/parameters/hub_name"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "502": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
   /api/hub/styles/{handle}/{name}/report:
     post:
       tags: [cli]
@@ -907,7 +1035,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, additionalProperties: false, required: [reason], properties: {version: {type: integer, minimum: 1}, reason: {enum: [harmful, harassment, impersonation, private, spam, broken, other]}, note: {type: string, maxLength: 1000}}}
+            schema: {type: object, additionalProperties: false, required: [reason], properties: {version: {type: integer, minimum: 1}, reason: {enum: [harmful, harassment, impersonation, private, spam, broken, other]}, note: {type: string, maxLength: 1000}, type: {enum: [style, comment, rating], default: style}, id: {type: string, description: of the comment or rating}}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}

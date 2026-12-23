@@ -1,7 +1,7 @@
 """The studio's routes for shared styles from the internet: the commands of ``rushes.hub_cli``, one route each.
 
 The page never talks to the hub and never gets the sign-in: this server asks, checks and cleans (``rushes.hub``). A
-preview picture is painted again here. What writes comes in two steps: the same request first answers with what would
+preview picture is painted again here; a preview clip is passed on in memory, so that nobody outside learns who looked. What writes comes in two steps: the same request first answers with what would
 happen, and does it with ``"yes": true``. Publishing asks for more: the hash of exactly what was shown (``seen``), the
 style's name typed by the person (``confirm``), and a request that comes from the studio's own page.
 
@@ -16,6 +16,7 @@ Invariants:
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -39,6 +40,7 @@ STATUS = {
     "rate_limited": 429, "daily_limit": 429,
 }  # fmt: skip
 AT_ONCE = 4  # requests of the page that wait for the hub at the same time
+MEDIA_AT_ONCE = 4  # and pictures and clips, apart, so that a page of them holds up no search
 STYLE = "/api/hub/styles/{handle}/{name}"
 
 
@@ -91,14 +93,33 @@ def _only(body: dict[str, Any], **kinds: type) -> dict[str, Any]:
     return body
 
 
+MEDIA_HEAD = {"Cache-Control": "private, max-age=600"}
+
+
+def part(data: bytes, asked: str | None) -> Response:
+    """A clip, or the one part of it a player asks for."""
+    head = MEDIA_HEAD | {"Accept-Ranges": "bytes"}
+    m = re.fullmatch(r"bytes=(\d{0,12})-(\d{0,12})", asked or "")
+    if m is None or not (m[1] or m[2]):
+        return Response(data, media_type="video/mp4", headers=head)
+    size = len(data)
+    first = int(m[1]) if m[1] else max(0, size - int(m[2]))
+    last = min(int(m[2]), size - 1) if m[1] and m[2] else size - 1
+    if first > last or first >= size:
+        return Response(status_code=416, headers=head | {"Content-Range": f"bytes */{size}"})
+    head["Content-Range"] = f"bytes {first}-{last}/{size}"
+    return Response(data[first : last + 1], 206, media_type="video/mp4", headers=head)
+
+
 def routes(
     handle: Callable, small_body: Callable, ok: Callable, as_json: Callable, take_dir: Callable, runs: Any, profile_dirs: Callable
 ) -> list[Route]:
     limiter = anyio.CapacityLimiter(AT_ONCE)
     signing = SignIn()
-    pictures = _LRU(64)
+    pictures, clips = _LRU(256), _LRU(6)
+    media = anyio.CapacityLimiter(MEDIA_AT_ONCE)
 
-    def on(path: str, command: str, *methods: str) -> Callable:
+    def on(path: str, command: str, *methods: str, limiter: anyio.CapacityLimiter = limiter) -> Callable:
         """A route whose handler returns the data. Its work runs in a thread, a few at a time."""
 
         def deco(fn: Callable) -> Route:
@@ -121,6 +142,9 @@ def routes(
         ref = f"{request.path_params['handle']}/{request.path_params['name']}"
         hub_styles.split(ref)
         return f"{ref}@{version}" if version else ref
+
+    def names() -> set[str]:
+        return {n for n, _file, _about in list_profiles(profile_dirs())}
 
     def step(plan: hub_styles.Plan, body: dict[str, Any]) -> dict[str, Any]:
         """What would happen, or with ``yes`` what did."""
@@ -159,18 +183,54 @@ def routes(
             said = {"ratings": [], "aspects": []} if d["copy_of"] else hub.ratings(d["id"])
         except HubError:  # the style is what was asked for
             said = {"ratings": [], "aspects": []}
-        yours = [k for k, v in hub_styles.mine().items() if v.rpartition("@")[0] == d["id"]]
-        return d | said | {"yours": yours}
+        mine = {k: v.rpartition("@") for k, v in hub_styles.mine().items()}
+        yours = [k for k, v in mine.items() if v[0] == d["id"]]
+        return d | said | {"yours": yours, "your_versions": {k: int(mine[k][2]) for k in yours}}
 
-    @on(STYLE + "/poster.jpg", "serve hub picture")
-    def _poster(r: Request, _b: dict) -> Response:
+    @on("/api/hub/people/{handle}", "serve hub person")
+    def _person(r: Request, _b: dict) -> dict:
+        page = r.query_params.get("page", "1")
+        if not (page.isascii() and page.isdigit() and len(page) <= 2 and 1 <= int(page) <= 50):
+            raise RushesError("usage", "pages go from 1 to 50", fix="?page=2")
+        return hub.person(r.path_params["handle"], int(page))
+
+    @on(STYLE + "/compare", "profile diff")
+    def _compare(r: Request, _b: dict) -> dict:
+        profile = r.query_params.get("with", "")
+        if profile not in names():
+            raise RushesError("usage", "that is not the name of a profile", fix="GET /api/profiles lists them")
+        return hub_styles.compare(style(r), profile, profile_dirs())
+
+    @on(STYLE + "/comments", "serve hub comments")
+    def _comments(r: Request, _b: dict) -> dict:
+        return {"comments": hub.comments(style(r))}
+
+    @on(STYLE + "/comments", "serve hub comment", "POST")
+    def _comment(r: Request, b: dict) -> dict:
+        _only(b, text=str, reply_to=str)
+        return hub_styles.comment(style(r), b.get("text", ""), b.get("reply_to"))
+
+    @on("/api/hub/comments/{id}/remove", "serve hub comment", "POST")
+    def _uncomment(r: Request, b: dict) -> dict:
+        _only(b)
+        return hub_styles.uncomment(r.path_params["id"])
+
+    def remembered(r: Request, where: _LRU, ask: Callable[[str], bytes]) -> bytes:
         hub._on()  # noqa: SLF001 - switched off is also off for what is remembered
         ref = style(r)
-        kept = pictures.get((hub.address(), ref))
+        kept = where.get((hub.address(), ref))
         if kept is None or time.monotonic() - kept[0] > 600:
-            kept = (time.monotonic(), hub.poster(ref))
-            pictures.put((hub.address(), ref), kept)
-        return Response(kept[1], media_type="image/jpeg", headers={"Cache-Control": "private, max-age=600"})
+            kept = (time.monotonic(), ask(ref))
+            where.put((hub.address(), ref), kept)
+        return kept[1]
+
+    @on(STYLE + "/poster.jpg", "serve hub picture", limiter=media)
+    def _poster(r: Request, _b: dict) -> Response:
+        return Response(remembered(r, pictures, hub.poster), media_type="image/jpeg", headers=MEDIA_HEAD)
+
+    @on(STYLE + "/clip.mp4", "serve hub clip", limiter=media)
+    def _clip(r: Request, _b: dict) -> Response:
+        return part(remembered(r, clips, hub.clip), r.headers.get("range"))
 
     @on(STYLE + "/get", "profile get", "POST")
     def _get(r: Request, b: dict) -> dict:
@@ -201,8 +261,14 @@ def routes(
 
     @on(STYLE + "/report", "profile report", "POST")
     def _report(r: Request, b: dict) -> dict:
-        _only(b, version=int, reason=str, note=str)
-        return hub_styles.report(style(r, b.get("version")), b.get("reason", ""), b.get("note"))
+        _only(b, version=int, reason=str, note=str, type=str, id=str)
+        about = {"kind": b.get("type", "style"), "which": b.get("id", "")}
+        return hub_styles.report(style(r, b.get("version")), b.get("reason", ""), b.get("note"), **about)
+
+    @on(STYLE + "/rating/remove", "serve hub rating", "POST")
+    def _unrate(r: Request, b: dict) -> dict:
+        _only(b)
+        return hub_styles.unrate(style(r))
 
     @on(STYLE + "/withdraw", "profile withdraw", "POST")
     def _withdraw(r: Request, b: dict) -> dict:
@@ -230,6 +296,11 @@ def routes(
         plan = hub_styles.update(r.path_params["profile"])
         return plan if isinstance(plan, dict) else step(plan, b)
 
+    @on("/api/profiles/{profile}/back", "profile restore", "POST")
+    def _back(r: Request, b: dict) -> dict:
+        _only(b)
+        return hub_styles.back(r.path_params["profile"])
+
     @on("/api/profiles/{profile}/remove", "profile remove", "POST")
     def _remove(r: Request, b: dict) -> dict:
         _only(b, yes=bool)
@@ -239,7 +310,7 @@ def routes(
     def _publish(r: Request, b: dict) -> dict:
         _only(b, name=str, changes=str, good_for=str, not_for=str, base=int, seen=str, confirm=str)
         profile = r.path_params["profile"]
-        if profile not in {n for n, _file, _about in list_profiles(profile_dirs())}:  # a name, never a path
+        if profile not in names():  # a name, never a path
             raise RushesError("usage", "that is not the name of a profile", fix="GET /api/profiles lists them")
         texts = {k: b.get(k) for k in ("changes", "good_for", "not_for", "base")}
         plan = hub_styles.publish(profile, b.get("name"), paths=profile_dirs(), **texts)

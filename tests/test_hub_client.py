@@ -248,3 +248,36 @@ def test_every_request_is_the_same_few_facts(fake_hub):
     assert head <= {"accept", "accept-encoding", "user-agent", "host", "connection"}
     assert fake_hub.asked[0][2]["User-Agent"] == "rushes-hub/1"
     assert share.SLUG  # the names come from one place
+
+
+def test_a_card_carries_only_known_facts_and_safe_videos(fake_hub):
+    fake_hub.about["example/quick-cuts"] = {
+        "facts": {"cut.max_pause": 0.4, "captions.burn": True, "sound.music": "none", "moves.style": "<b>", "ai.provider": "x"},
+        "videos": [
+            {"title": "One\u202e", "url": "https://www.example.org/watch?v=1"},
+            {"title": "", "url": "http://example.org/a"},
+            {"title": "", "url": "https://127.0.0.1/a"},
+            {"title": "", "url": "https://localhost/a"},
+            {"title": "", "url": "https://user:pw@example.org/a"},
+            {"title": "", "url": "https://example.org:8443/a"},
+            {"title": "", "url": "javascript:alert(1)"},
+            "x",
+        ],
+    }
+    [card] = hub.search()["styles"]
+    assert card["facts"] == {"cut.max_pause": 0.4, "captions.burn": True, "sound.music": "none"}
+    assert card["poster"] is False and card["clip"] is False
+    assert hub.style("example/quick-cuts")["videos"] == [
+        {"title": "One", "url": "https://www.example.org/watch?v=1", "site": "example.org"}
+    ]
+
+
+def test_the_copy_on_this_computer_has_facts_too(fake_hub):
+    hub.search()
+    hub.index()
+    hub.keep_copy()
+    fake_hub.close()
+    d = hub.search()
+    assert d["copy_of"] and d["styles"][0]["facts"]["cut.max_pause"] == 1.5
+    assert hub.style("example/quick-cuts")["facts"]["cut.max_pause"] == 1.5
+    assert [c["id"] for c in hub.person("example")["styles"]] == ["example/quick-cuts"]
