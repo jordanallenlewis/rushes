@@ -88,8 +88,15 @@ def set_keys(
     history first (``rushes.profile_history``, with ``reason``)."""
     from .cache import atomic_write  # noqa: PLC0415
     from .profile_history import snapshot  # noqa: PLC0415
+    from .profiles import hub_ref  # noqa: PLC0415
 
     path = Path(path)
+    if ref := hub_ref(path):
+        raise RushesError(
+            "usage",
+            f"{ref} is a shared style, and its versions never change",
+            fix=f"make your own: rushes profile new my-style --extends hub:{ref}, then change that",
+        )
     text = path.read_text()
     for key, value, provenance in changes:
         text = _edit(path, text, key, value, provenance, lock, effective_locks)
