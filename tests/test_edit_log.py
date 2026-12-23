@@ -252,3 +252,13 @@ def test_several_at_once_or_none(tmp_path):
     with pytest.raises(RushesError):
         edit_log.record(tmp_path, [OPS["title"]], refuse)
     assert (tmp_path / "edit-log.ndjson").read_bytes() == before
+
+
+def test_a_changed_row_is_checked_again():
+    good = {**OPS["show"]}
+    edit_log.add_up({}, [good])
+    with pytest.raises(RushesError):
+        edit_log.add_up({}, [{**good, "by": "nobody"}])
+    good["at"] = "yesterday"
+    with pytest.raises(RushesError):
+        edit_log.add_up({}, [good])

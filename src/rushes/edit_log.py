@@ -79,7 +79,20 @@ def _check_value(entry: str, value: object) -> None:
         raise _error(f"Invalid value for {entry}.")
 
 
+_CHECKED: set[str] = set()  # rows that were found right: a long history is not checked again for every new edit
+
+
 def _check(row: dict) -> None:
+    known = repr(row)
+    if known in _CHECKED:
+        return
+    _check_row(row)
+    if len(_CHECKED) > 20_000:
+        _CHECKED.clear()
+    _CHECKED.add(known)
+
+
+def _check_row(row: dict) -> None:
     if not isinstance(row, dict) or row.get("schema") != SCHEMA:
         raise _error("This version of the edit log is missing or unknown.")
     error = next(_validator("edit_log").iter_errors(row), None)

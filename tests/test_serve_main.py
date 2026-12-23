@@ -84,3 +84,16 @@ def test_concurrent_first_start_uses_one_stored_token(tmp_path, monkeypatch):
 
     assert len(set(tokens)) == 1
     assert serve_main.token_path(root).read_text().strip() == tokens[0]
+
+
+def test_answers_are_sent_at_once(tmp_path, monkeypatch):
+    """asyncio sets TCP_NODELAY only on a socket that names TCP; without it every small answer waits about 40 ms."""
+    import socket
+
+    uvicorn = __import__("pytest").importorskip("uvicorn")
+    monkeypatch.setenv("RUSHES_DATA", str(tmp_path / "user-data"))
+    got = {}
+    monkeypatch.setattr(uvicorn.Server, "run", lambda self, sockets=None: got.setdefault("proto", sockets[0].proto))
+    args = build_parser().parse_args(["serve", "--root", str(tmp_path)])
+    args.fn(args)
+    assert got["proto"] == socket.IPPROTO_TCP

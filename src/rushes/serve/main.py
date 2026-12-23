@@ -140,7 +140,8 @@ def serve(args) -> int:  # noqa: ANN001
     if not 0 <= args.port <= 65535:
         raise RushesError("usage", f"--port {args.port}", fix="0 (a free port) or 1-65535")
     fam = socket.AF_INET6 if ":" in host else socket.AF_INET
-    sock = socket.socket(fam, socket.SOCK_STREAM)
+    # named TCP: asyncio sends small answers at once (TCP_NODELAY) only then, else each one waits about 40 ms
+    sock = socket.socket(fam, socket.SOCK_STREAM, socket.IPPROTO_TCP)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         sock.bind((host, args.port))
