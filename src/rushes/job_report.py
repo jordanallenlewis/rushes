@@ -160,7 +160,6 @@ def _prove(report: dict, lost: list[str], fails: bool) -> None:
         into.append("first_choice")
     report["pass"] = not report.get("failed")
     if fails and not any(c["id"] == "first_choice" for c in report.get("failed_checks", [])):
-        from .failed_checks import failed_checks  # noqa: PLC0415
+        from .toolreport import failed_check  # noqa: PLC0415 - its wording must not be in the key of every stage
 
-        checks = failed_checks(["first_choice"], {"first_choice": report["info"]["skills"]})
-        report.setdefault("failed_checks", []).extend(checks)
+        report.setdefault("failed_checks", []).extend(failed_check(report["info"]["skills"]))
