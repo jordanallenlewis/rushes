@@ -1,1 +1,0 @@
-A new agent skill, `skills/review-and-apply-notes/`, turns a person's notes on a finished video into one `edits.json` or profile change each, re-runs, compares the review pack before and after, and reports in plain words.

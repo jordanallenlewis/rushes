@@ -1,1 +1,0 @@
-`rushes serve --supervised API` for a program that runs the studio for its user, such as the desktop app: a token for that start only, a refusal that says which side is too old, and a server that stops, runs included, when the program is gone.

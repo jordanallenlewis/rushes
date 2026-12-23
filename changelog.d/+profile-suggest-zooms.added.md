@@ -1,1 +1,0 @@
-`rushes profile suggest <video>... --style` also measures how often your own videos zoom: at each shot change it matches the frames either side (OpenCV feature matching), counts two shots of one scene at a different size as a punch-in or -out, and proposes `zooms_per_min` with the other `style.targets`. Still local files only, and only numbers are kept.

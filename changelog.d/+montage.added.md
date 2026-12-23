@@ -1,1 +1,0 @@
-`rushes montage` builds an opener or closer for a release or promo video from a wall of your outputs (a folder, or the take's earlier runs, set in `montage.source`): the grid multiplies on the beat, can tilt back like a floor and resolve into your logo (`montage.resolve_to`), keeps clear of the caption read, and lists every file it used in its manifest.

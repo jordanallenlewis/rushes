@@ -1,1 +1,0 @@
-The studio has an AI services screen: one list of the local model server, the API providers and the agent programs on this computer, each with what it would be sent, one next step and, for models, a button that sends one short test request. "No AI" is listed as an equal choice, and Rushes never asks for a key or a password.

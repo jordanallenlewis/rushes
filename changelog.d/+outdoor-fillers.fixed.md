@@ -1,1 +1,0 @@
-Fillers, repeats and false starts are now cut in takes recorded outdoors: the end of a word is judged against the noise around it, so a street no longer counts as the word still sounding. Words that run straight into a filler stay whole.

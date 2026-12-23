@@ -1,1 +1,0 @@
-A slow pull-out squeezed into a few frames before the next move is no longer planned (it failed `moves_smooth` as a visible step): the cut stays clean instead, and `moves_smooth` now also limits how fast a camera move may change per frame.

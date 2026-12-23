@@ -1,1 +1,0 @@
-English takes now load the English-only faster-whisper model (`small.en` for `small`; `transcribe.english_only`), and every built-in model name is pinned to a Hugging Face commit instead of the repository's main branch.

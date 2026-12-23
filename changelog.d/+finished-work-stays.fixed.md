@@ -1,1 +1,0 @@
-Switching off your remote worker no longer makes finished work old: after a small change such as a caption, a finished cut-out is kept instead of being redone on the CPU with a smaller model, and the run no longer stops because the worker is missing. Use `--force` to redo a finished stage on another device.

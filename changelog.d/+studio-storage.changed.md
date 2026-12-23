@@ -1,1 +1,0 @@
-Studio shows version sizes and keeps ten copies by default. Set `RUSHES_VERSION_LIMIT=0` to keep all copies, or add a `.pinned` file inside a version folder to protect it. Abandoned uploads expire after seven days. New projects now show loading and retry states for footage and profile selection.

@@ -1,1 +1,0 @@
-`rushes log <folder>` writes a footage log of a folder of rushes (per clip: length, speech, pauses, repeated attempts, shake and tilt flags, probable mishearings, first and last line), offline, and `rushes log <folder> --find "phrase"` returns the clip and time range of a spoken line.

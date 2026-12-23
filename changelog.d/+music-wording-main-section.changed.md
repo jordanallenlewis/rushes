@@ -1,1 +1,0 @@
-The music choice reads "music under the main section" (not "music for the body", which read as the speaker's body), and its reason says what it weighed and the speech pace under it: "calm track at 72 bpm, inside the 60-95 range, under speech at 148 words a minute".

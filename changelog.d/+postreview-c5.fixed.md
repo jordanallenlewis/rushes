@@ -1,1 +1,0 @@
-Review packs and cut drags now follow the current edit, and B-roll changes preserve reading time. Feedback respects profile locks and negation, saves note batches together, and keeps private details out of shared reports and note history identifiers.

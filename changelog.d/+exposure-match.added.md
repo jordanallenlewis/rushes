@@ -1,1 +1,0 @@
-Camera exposure now matches sustained lighting changes within each fixed camera setup. Choose `picture.exposure = "match"` to skip the whole-take lift or `"off"` to preserve deliberate lighting changes.

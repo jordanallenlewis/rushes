@@ -1,1 +1,0 @@
-Transcription preserves neighbouring words during retries, falls back when speech detection finds no clips, and refreshes timings when the Whisper model changes. Captions retain short words, sidecar spacing and list commas, use matching fonts, and follow the current edit alongside thumbnails and QA.

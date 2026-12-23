@@ -1,1 +1,0 @@
-Thumbnail headlines are never a fragment any more: a bare date or number ("1880 TO 2023", "20TH CENTURY"), a phrase ending on "from" or "was", or a dated headline without a subject and a claim ("1980S WE WENT") is rejected, so the writer retries before the plain fallback, and concept words and transcript fallbacks obey the same check.

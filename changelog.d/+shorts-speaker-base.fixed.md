@@ -1,1 +1,0 @@
-On a screen + camera take, a reframed Short now crops the speaker's camera (with its retouch and grade) instead of a narrow slice of the screen recording; `shorts.base = "main"` keeps the old picture.

@@ -1,1 +1,0 @@
-With on-screen text scanning on (`scan.ocr`), the scan decodes all its sampled frames of a recording in one ffmpeg pass instead of starting ffmpeg once per frame, which is much faster on long screen recordings.

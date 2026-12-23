@@ -1,1 +1,0 @@
-Keep the best take of each scripted line: set `retakes.script` to a text file with one line per row, and Rushes keeps the last complete take of each (or the best one, `retakes.script_pick = "best"`), cuts the others and logs a table with the reasons and runners-up. `edits.json` `takes` chooses another. `ingest.clips` joins several recordings into one first.
