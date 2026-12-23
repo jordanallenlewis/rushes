@@ -198,8 +198,10 @@ def test_studio_owner(parts, tmp_path, monkeypatch):
     pairs = lambda: [{"id": "one"}]
     fake = SimpleNamespace(
         worker=SimpleNamespace(preparation=parts),
-        pairing=SimpleNamespace(current=lambda: None, on_pair=None),
+        pairing=SimpleNamespace(current=lambda: None, asks=list, on_pair=None),
+        server=SimpleNamespace(server_address=("192.0.2.1", 8792)),
         pairs=pairs,
+        jobs=lambda: 0,
         url="https://192.0.2.1",
     )
     monkeypatch.setattr(worker.Sharing, "start", lambda **kw: fake)

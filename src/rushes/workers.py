@@ -7,7 +7,8 @@ One file next to the settings, ``workers.json`` (mode 0600: it holds the tokens)
 Pairing (`pair`) resolves the typed address once and checks it is on the user's own network, reads the certificate of
 the computer there and runs the code exchange with it (`rushes.lan`): it stores the token and pins the certificate's
 sha256 only after that computer proved it knows the code shown on its screen. Removing (`remove`) tells the worker to
-forget the pair when it answers, and forgets it here in any case. Every change of the file is a read-modify-write
+forget the pair, now or as soon as it answers, and forgets it here in any case. Pairing gives both devices the right to
+use each other (`rushes.mesh`); each owner's switch decides whether their device is used at all. Every change of the file is a read-modify-write
 under a lock shared with other Rushes processes (`rushes.lan.locked`), so the studio and the CLI lose no entry.
 
 Invariants:
@@ -18,11 +19,16 @@ Invariants:
 
 from __future__ import annotations
 
+import contextlib
+import errno
+import http.client
 import json
 import os
 import platform
 import re
+import secrets
 import socket
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -30,7 +36,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from . import lan, settings
+from . import lan, mesh, settings
 
 TIMEOUT_S = 10.0
 
@@ -39,18 +45,26 @@ class PairError(Exception):
     """Pairing or removing did not work; ``str(e)`` is for the person."""
 
 
+class NoAnswer(PairError):
+    """The other device did not answer, or its answer broke off: what it did is not known."""
+
+
+class Unpaired(PairError):
+    """The other device, known by its certificate, says for sure that it does not know this pair (any more)."""
+
+
 def path() -> Path:
     given = os.environ.get("RUSHES_WORKERS")
     return Path(given) if given else settings.path().with_name("workers.json")
 
 
 def entries() -> list[dict[str, Any]]:
-    """The paired workers: ``id``, ``url``, ``token``, ``pin``, ``name`` and ``off`` (backends switched off)."""
-    doc = lan._read_json(path())  # noqa: SLF001
-    rows = doc.get("workers") if isinstance(doc, dict) else None
+    """The paired workers: ``id``, ``url``, ``token``, ``pin``, ``name`` and ``off`` (backends switched off), and for a
+    pair in both directions its ``link``, the name that device gave itself (``peer``) and whether it is shared
+    (``sharing``: false = its owner said no). A pair that is not finished is not one."""
     good = []
-    for w in rows if isinstance(rows, list) else []:
-        if isinstance(w, dict) and all(isinstance(w.get(k), str) and w[k] for k in ("id", "url", "token", "pin")):
+    for w in mesh.access_rows(lan._read_json(path())):  # noqa: SLF001
+        if "pending" not in w:
             w["off"] = sorted({str(b) for b in w.get("off") or [] if isinstance(b, str)})
             w["name"] = str(w.get("name") or "")
             good.append(w)
@@ -58,9 +72,10 @@ def entries() -> list[dict[str, Any]]:
 
 
 def _save(rows: list[dict[str, Any]]) -> None:
-    f = path()
-    f.parent.mkdir(parents=True, exist_ok=True)
-    lan._write_private(f, (json.dumps({"workers": rows}, indent=2) + "\n").encode())  # noqa: SLF001
+    """Replace the entries; pending pairs and notices in the file stay."""
+    doc = lan.read_doc(path())
+    pending = [w for w in mesh.access_rows(doc) if "pending" in w]
+    mesh.write_access(path(), [*rows, *pending], mesh.notices(doc))
 
 
 def find(worker_id: str) -> dict[str, Any] | None:
@@ -117,44 +132,101 @@ def _reach(url: str, *, studio: bool = False) -> tuple[str, str]:
 ANSWER_BYTES = 64 * 1024  # the most read of an answer: the other side may be anything on the network
 
 
-def _post(url: str, path_: str, body: dict, pin: str, token: str = "", method: str = "POST") -> dict:
+def _post(  # noqa: PLR0913
+    url: str,
+    path_: str,
+    body: dict,
+    pin: str,
+    token: str = "",
+    method: str = "POST",
+    *,
+    source: str | None = None,
+    timeout: float = TIMEOUT_S,
+) -> dict:
+    """``source``: call from the address this device listens on, which is where the other one will look for it; from
+    any address when that one does not lead there."""
     headers = {"Content-Type": "application/json", "User-Agent": "rushes-remote/1"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url + path_, json.dumps(body).encode(), headers, method=method)
     try:
-        with lan.opener(pin).open(req, timeout=TIMEOUT_S) as r:
+        with lan.opener(pin, source or "").open(req, timeout=timeout) as r:
             got = json.loads(r.read(ANSWER_BYTES) or b"{}")
             if not isinstance(got, dict):
                 raise ValueError("not a Rushes answer")
             return got
     except urllib.error.HTTPError as e:
         try:
-            err = (json.loads(e.read(ANSWER_BYTES) or b"{}").get("error") or {}).get("message")
-        except (ValueError, AttributeError):
-            err = None
+            said = json.loads(e.read(ANSWER_BYTES) or b"{}")
+            err = (said.get("error") or {}).get("message")
+        except (ValueError, AttributeError, OSError, http.client.HTTPException):
+            said, err = {}, None
+        if e.code == 401 and said.get("paired") is False:
+            raise Unpaired("the other device does not know this pair any more: it was removed there") from e
         raise PairError(err or f"the other computer answered {e.code}") from e
-    except (urllib.error.URLError, OSError, ValueError) as e:
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
         if isinstance(e, lan.CertificateChanged) or isinstance(getattr(e, "reason", None), lan.CertificateChanged):
             raise PairError("the other computer's certificate changed: remove it here and pair again") from e
-        raise PairError(f"the other computer does not answer at {url} ({getattr(e, 'reason', e)})") from e
+        if source and isinstance(getattr(e, "reason", e), OSError) and _no_way_from(source, getattr(e, "reason", e)):
+            return _post(url, path_, body, pin, token, method, timeout=timeout)
+        raise NoAnswer(f"the other computer does not answer at {url} ({getattr(e, 'reason', e)})") from e
 
 
-def pair(text: str, code: str, name: str | None = None, *, studio: bool = False) -> dict[str, Any]:
-    """Pair with the worker at ``text`` using the ``code`` shown on its screen; the new entry. PairError when it is
-    refused, when the other side does not prove it knows the code, or when the address is not on this network."""
+def _no_way_from(source: str, e: BaseException) -> bool:
+    """The call never left: this computer cannot reach that address from ``source``."""
+    away = {errno.EADDRNOTAVAIL, errno.ENETUNREACH, errno.EHOSTUNREACH, errno.EINVAL, errno.EAFNOSUPPORT, 10049, 10051, 10065}
+    return bool(source) and getattr(e, "errno", None) in away
+
+
+BROKEN = "the connection broke before both devices were paired, so neither is. Show a new code there and try again"
+CONFIRM_PAUSES = (0.0, 0.5, 1.5)  # the last steps are asked again on a broken connection: both give the same answer
+
+
+def _persist(*args: Any, **kw: Any) -> dict:
+    """`_post`, again after each of `CONFIRM_PAUSES` while the other device does not answer."""
+    for pause in CONFIRM_PAUSES:
+        time.sleep(pause)
+        try:
+            return _post(*args, **kw)
+        except NoAnswer as e:
+            err = e
+    raise err
+
+
+def pair(
+    text: str, code: str, name: str | None = None, *, studio: bool = False, files: mesh.Files | None = None
+) -> dict[str, Any]:
+    """Pair with the device at ``text`` using the ``code`` shown on its screen, so that each may use the other; the new
+    entry. PairError when it is refused, when the other side does not prove it knows the code, when the address is not
+    on this network, or when the connection breaks: then neither device keeps anything that counts. A device with an
+    older Rushes pairs in one direction (the entry has no ``link``). ``reached`` in the entry: whether that device could
+    reach this one just now (absent: this one is not shared)."""
     url = address(text)
     if len(lan.normal_code(code)) != lan.CODE_DIGITS:
         raise PairError(f"the code has {lan.CODE_DIGITS} digits")
     at, pin = _reach(url, studio=studio)
+    files = files or mesh.Files.at()
+    name = mesh.said_name(name or local_name())
     try:
         exchange = lan.ClientExchange(code, pin)
+        own = files.pin()
     except RuntimeError as e:
         raise PairError(str(e)) from e
-    got = _post(at, "/v1/pair", {"msg": exchange.msg.hex(), "name": name or local_name()}, pin)
+    listening = files.listening()
+    source = listening[0] if listening else None
+    offer = {"cert": own, "port": listening[1] if listening else 0, "sharing": listening is not None}
+    first: dict[str, Any] = {"msg": exchange.msg.hex(), "name": name}
+    if own != pin:  # a device has no second direction with itself
+        first |= {"v": lan.VERSION, "offer": offer}
+    got = _post(at, "/v1/pair", first, pin, source=source)
     left = got.get("tries_left")
+    both = own != pin and got.get("v") == lan.VERSION
+    theirs = secrets.token_urlsafe(32)  # what that device will show here; only its sha256 stays on this one
     try:
-        mine = exchange.finish(bytes.fromhex(str(got.get("msg") or "")), str(got.get("confirm") or ""))
+        if both:
+            mine = exchange.finish_both(got, offer, name, theirs)
+        else:
+            mine = exchange.finish(bytes.fromhex(str(got.get("msg") or "")), str(got.get("confirm") or ""))
     except (lan.PairingRefused, ValueError) as e:
         # Nothing is stored or pinned, and the client's own confirmation is never sent: it would let a fake server
         # test guesses of the code offline.
@@ -164,33 +236,80 @@ def pair(text: str, code: str, name: str | None = None, *, studio: bool = False)
             if left != 0
             else "wrong code, and no tries are left: show a new code on that computer"
         ) from e
-    done = _post(at, "/v1/pair/confirm", {"session": str(got.get("session") or ""), "confirm": mine}, pin)
+    proof = {"session": str(got.get("session") or ""), "confirm": mine}
+    if not both:
+        done = _post(at, "/v1/pair/confirm", proof, pin)
+        entry = _entry(url, pin, done)
+        _add(entry, files)
+        return entry
+    link = exchange.link
+    files.reserve(link=link, name=str(got.get("name") or ""), token=theirs, pin=pin)
+    try:
+        done = _persist(at, "/v1/pair/confirm", proof | {"token": theirs}, pin, source=source)
+        entry = _entry(url, pin, done) | {"link": link, "peer": mesh.said_name(got.get("name")), "sharing": True}
+        replaced = files.decide(link, entry)
+        # The other device keeps the pair only once this one has used its token: until then nothing there counts.
+        body = {"link": link, "port": offer["port"] or None, "sharing": offer["sharing"], "name": name}
+        answer = _persist(at, "/v1/pair/here", body, pin, entry["token"], source=source)
+    except BaseException as e:
+        files.forget(link=link, tell=True)  # the notice takes back whatever that device kept
+        if isinstance(e, (NoAnswer, Unpaired)):
+            raise PairError(BROKEN) from e
+        if isinstance(e, lan.PairingRefused):
+            raise PairError(str(e)) from e
+        raise
+    if replaced:
+        with contextlib.suppress(OSError):
+            mesh.send_notices(files, only=replaced)
+    return entry | ({"reached": answer["reached"] is True} if "reached" in answer else {})
+
+
+def _entry(url: str, pin: str, done: dict[str, Any]) -> dict[str, Any]:
     token = done.get("token")
     if not isinstance(token, str) or len(token) < 16:
         raise PairError("the other computer did not send a token")
-    entry = {"id": uuid.uuid4().hex[:12], "url": url, "token": token, "pin": pin, "name": "", "off": [], "pair": done.get("id")}
-    _add(entry)
-    return entry
+    return {"id": uuid.uuid4().hex[:12], "url": url, "token": token, "pin": pin, "name": "", "off": [], "pair": done.get("id")}
 
 
-def _add(entry: dict[str, Any]) -> None:
-    with lan.locked(path()):
-        rows = [w for w in entries() if w["url"] != entry["url"]]  # pairing again replaces the pair with that address
-        _save([*rows, entry])
+def _add(entry: dict[str, Any], files: mesh.Files | None = None) -> None:
+    """A pair in one direction. Pairing again replaces the pair with that address."""
+    with (files or mesh.Files.at()).change() as d:
+        for w in [w for w in d.access if "pending" not in w and w["url"] == entry["url"]]:
+            d.access.remove(w)
+            if w.get("link"):  # that device runs an older Rushes now: what this one gave it before is void
+                d.grants = [g for g in d.grants if g.get("link") != w["link"]]
+        d.access.append(entry)
 
 
 def remove(worker_id: str) -> bool:
-    """Forget a worker here, after asking it to forget this pair (best effort: it may be asleep)."""
-    w = find(worker_id)
-    if w is None:
-        return False
+    """End the pair with a device, both directions: here now, there when it answers (it may be asleep: then it is told as
+    soon as it is reachable, `rushes.mesh.Keeper`)."""
+    return find(worker_id) is not None and mesh.end(mesh.Files.at(), worker=worker_id)
+
+
+def use_both_ways(worker_id: str) -> dict[str, Any]:
+    """Offer a device this one already uses, by a pair in one direction, to use this one too: its owner has to agree
+    there. The number both screens show, and the state (``waiting``, or ``agreed``)."""
+    files = mesh.Files.at()
+    if (w := find(worker_id)) is None:
+        raise PairError("that device is not paired with this one")
+    listening = files.listening()
+    if listening is None:
+        raise PairError("switch on Others may use this device first")
     try:
-        _post(w["url"], "/v1/pair", {}, w["pin"], w["token"], method="DELETE")
-    except PairError:
-        pass
-    with lan.locked(path()):
-        _save([x for x in entries() if x["id"] != worker_id])
-    return True
+        own = files.pin()
+        o = files.offer(worker_id, own)
+    except (KeyError, RuntimeError, lan.PairingRefused) as e:
+        raise PairError(str(e)) from e
+    body = {"link": o["link"], "token": o["token"], "cert": own, "port": listening[1], "sharing": True, "name": local_name()}
+    try:
+        got = _post(w["url"], "/v1/pair/offer", body, w["pin"], w["token"], source=listening[0])
+    except PairError as e:
+        files.answered(worker_id, o["link"], False)
+        if "not found" in str(e):
+            raise PairError("update Rushes on that device first: its version pairs in one direction only") from e
+        raise
+    return {"number": o["number"], "state": str(got.get("state") or "waiting")}
 
 
 def set_device(worker_id: str, backend: str, on: bool) -> dict[str, Any]:
@@ -265,7 +384,7 @@ def identity(st: Any, address: str, stored: dict | None = None) -> dict:
     known = (st.client.known() if st.client else None) or {}
     machine = st.machine or remote.printable(remote.redact_url(known.get("machine", "")), 80)
     gpu = next((part["name"] for part in _components(known) if part["kind"] != "CPU"), "")
-    reported = remote.printable(known.get("computer", ""), 60)
+    reported = remote.printable(known.get("computer", "") or (stored or {}).get("peer", ""), 60)
     chosen = stored.get("name") if stored is not None else settings.computer_names().get("env")
     if chosen and chosen in {machine, *(part["name"] for part in _components(known))}:
         chosen = ""  # before computers had names, pairing stored the graphics card's here: nobody chose it
@@ -273,14 +392,23 @@ def identity(st: Any, address: str, stored: dict | None = None) -> dict:
     return {"name": chosen or default, "default_name": default, "machine": machine}
 
 
-def row(cfg: Any, *, patient: bool = False) -> dict[str, Any]:
+def quiet(cfg: Any) -> bool:
+    """That device's owner has not switched on Others may use this device (it said so itself)."""
+    return bool(cfg.worker_id) and (find(cfg.worker_id) or {}).get("sharing") is False
+
+
+def row(cfg: Any, *, patient: bool = False, ask: bool = True) -> dict[str, Any]:
     """What the studio shows of one worker, asked once with a short timeout (``patient``: a run's, for one that was just
     switched on and still looks at its devices): its address, name, version, state, why,
-    which side to update, and each device with its memory and its switch. Never the token."""
+    which side to update, and each device with its memory and its switch. Never the token. ``ask`` False: a device that said
+    it is not shared, listed with that reason and what was known of it."""
     from . import __version__  # noqa: PLC0415
     from .engines import remote  # noqa: PLC0415
 
-    st = remote.doctor_probe_config(cfg, wake=patient)
+    if ask:
+        st = remote.doctor_probe_config(cfg, wake=patient)
+    else:
+        st = remote.RemoteStatus("off", mesh.NOT_SHARED, worker=remote.display_url(cfg.url), client=remote.Client(cfg))
     known = (st.client.known() if st.client else None) or {}
     devices = []
     engines = st.engines or known.get("engines", {})
@@ -309,7 +437,7 @@ def row(cfg: Any, *, patient: bool = False) -> dict[str, Any]:
         extra = [d for d in extra if d is not part]
         devices.append({**part, "backend": "cpu", "memory_gb": None, "on": "cpu" not in cfg.off})
     side = update_side(st.version) if st.state in ("ok", "busy") else None
-    state = st.state if st.state in ("ok", "busy") else ("update" if st.state == "protocol" else "missing")
+    state = st.state if st.state in ("ok", "busy", "off") else ("update" if st.state == "protocol" else "missing")
     why = st.reason
     if side and st.version:
         state, why = "update", f"it runs Rushes {st.version} and this computer {__version__}: update {side}"
@@ -325,23 +453,44 @@ def row(cfg: Any, *, patient: bool = False) -> dict[str, Any]:
         "why": why,
         "update": side,
         "devices": devices,
+        # a pair in both directions; what an offer for the other direction waits for, or what became of it
+        "both": bool((stored or {}).get("link")),
+        "offer": ((stored or {}).get("offer") or {}).get("number"),
+        "said": (stored or {}).get("said"),
     }
 
 
-def rows() -> list[dict[str, Any]]:
+def _configs() -> list[Any]:
     from .engines import remote  # noqa: PLC0415
 
     try:
-        cfgs = remote.configs_from_env()
+        return remote.configs_from_env(quiet=True)
     except OSError:
-        cfgs = [c for c in remote.configs_from_env({}) if c.worker_id]  # an unreadable token file: the paired ones
-    return [row(c) for c in cfgs]
+        return [c for c in remote.configs_from_env({}, quiet=True) if c.worker_id]  # an unreadable token file: the paired ones
+
+
+def rows() -> list[dict[str, Any]]:
+    """Every device this one may use, asked now; one whose owner does not share it is listed with that reason."""
+    return [row(c, ask=not quiet(c)) for c in _configs()]
+
+
+def look_again() -> None:
+    """Without a studio running (the command line): ask the devices that said they are not shared whether they are now,
+    and those that were offered the other direction what their owner said."""
+    files = mesh.Files.at()
+    for w in entries():
+        with contextlib.suppress(PairError):
+            if w.get("offer"):
+                mesh.ask_again(files, w)
+            elif w.get("link") and w.get("sharing") is False:
+                mesh.hello(files, w, files.listening(), timeout=5.0)
+                files.edit(w["id"], sharing=True)
 
 
 def config_of(worker_id: str) -> Any:
     from .engines import remote  # noqa: PLC0415
 
-    cfg = next((c for c in remote.configs_from_env() if (c.worker_id or ENV_ID) == worker_id), None)
+    cfg = next((c for c in remote.configs_from_env(quiet=True) if (c.worker_id or ENV_ID) == worker_id), None)
     if cfg is None:
         raise PairError("that worker is not set up on this computer")
     return cfg

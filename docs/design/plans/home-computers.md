@@ -203,6 +203,39 @@ jobs and its hosted project run, closes its open connections and deletes its fil
 side, which then shows "Gaming PC was disconnected". A check per request is not enough by itself, because one run is
 one long request.
 
+### 5.4 Both directions from one code
+
+What is built (`rushes.lan`, `rushes.mesh`). One code makes a **link**: each device gets a token for the other and pins
+the other's certificate. A is the device where the code is typed, B the one that shows it.
+
+| Step | Message | Protected by | When it fails |
+|---|---|---|---|
+| 1 | A to B `/v1/pair`: SPAKE2 message, name, `v: 2`, and the offer: A's certificate sha256, its port, whether it is shared | nothing yet; what B reads here is proven in step 2 | nothing is stored anywhere |
+| 1 | B to A: SPAKE2 message, name, proof | B's proof is an HMAC with the SPAKE2 key over both certificates, both messages, both names and the offer. A relay's certificate or one changed field breaks it | A stops: wrong code or wrong device. Nothing is stored |
+| 2 | A to B `/v1/pair/confirm`: A's proof and the token B will use for A | A's proof covers the same text and the token's sha256; TLS with B's certificate, which step 1 proved | B counts a try and stores nothing. A has a pending row, which counts for nothing |
+| 2 | B to A: the token A will use for B | the same connection | B has pending rows, which end after 60 s. The same proof gets the same answer again, so a lost answer is asked for again |
+| 3 | A writes its rows, then A to B `/v1/pair/here` with the new token | the token and the pinned certificate | A takes its rows back and says that nothing was paired. A kept notice ends whatever B still holds |
+| 3 | B's rows count now. B calls A once to see whether it can | A's token and certificate | the pair stands, and A says that B does not reach it (a firewall) |
+
+- **One decision.** A's write in step 3 decides. Before it neither direction works. After it B follows, at once or with
+  the next hello of A. Each device writes two files (who may use it, whom it may use); the first is always written
+  before the second, and the next start finishes or undoes what a crash left between them.
+- **Listening is the owner's.** The offer says whether A is shared. The dialog holds that switch, and pairing works with it
+  off: B then lists A as not shared, with that reason, and does not ask it.
+- **Moving.** Each device says hello to the devices it is linked with when something changes, and every two minutes. B takes only
+  the port from the message and the address from the connection, so a device can say where it is and nothing else. A wrong
+  address leads nowhere, because the certificate is pinned. A studio on a server and the desktop app do the same.
+  When both devices get a new address at the same time, pair again.
+- **Removing** ends both directions here at once and sends a notice, kept until the other device takes it. That device also
+  learns it from the answer to its own hello.
+- **Versions.** An older device sends or answers no `v`, and the pair is made in one direction as before, with that said.
+- **Pairs made before** keep their one direction. The other one takes a click on each device: A offers (token and
+  certificate, over the pinned connection), B's owner agrees. Both screens show six digits made from both certificates and
+  the token, because the old token alone could be a stolen one.
+- **Loops.** Work that came from another device is never sent on. A device refuses work while its own edit runs, and
+  the asking device then does it itself at once, so two devices never wait for each other.
+- **Three devices.** A link holds for two devices. Nothing tells a device about the others of its mesh.
+
 ## 6. What a worker says about itself
 
 `Worker.health()` grows. Old fields keep their meaning. Protocol minor 1: an older studio ignores the new fields.

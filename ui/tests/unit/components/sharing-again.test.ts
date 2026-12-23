@@ -8,7 +8,7 @@ const OFF: Sharing = { on: false, address: null, code: null, code_s: null, about
 const show = async (sharing: Sharing) => {
   vi.spyOn(app.client, 'workers').mockResolvedValue({ workers: [], sharing });
   render(Hardware);
-  return screen.findByRole('switch', { name: 'Share this computer' });
+  return screen.findByRole('switch', { name: 'Others may use this device' });
 };
 
 beforeEach(() => {

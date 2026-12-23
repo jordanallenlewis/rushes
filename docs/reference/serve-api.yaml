@@ -415,13 +415,13 @@ paths:
   /api/workers:
     get:
       tags: [serve]
-      summary: "Every worker this computer may use (RUSHES_REMOTE_URL first, then the paired ones), asked now: {local, workers: [{id, address, name, default_name, machine, source, version, state (ok, busy, missing, update), why, update, devices: [{backend, name, kind, memory_gb, on}], components: [{name, kind}]}], sharing}. Never a token"
+      summary: "Every worker this computer may use (RUSHES_REMOTE_URL first, then the paired ones), asked now: {local, workers: [{id, address, name, default_name, machine, source, version, state (ok, busy, missing, update, off), why, update, devices: [{backend, name, kind, memory_gb, on}], components: [{name, kind}], both, offer, said}], sharing}. both: each may use the other; state off: its owner does not share it now (why says so); offer: the number to compare while its owner is asked for the other direction; said: what became of that. Never a token"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
     post:
       tags: [serve]
-      summary: "Pair with the computer at address using the code read from its screen (it opens there: Show a code, POST /api/sharing/code on that computer): {worker, workers}. Stored only after that computer proved it knows the code (SPAKE2 bound to its certificate). A wrong, expired or used code, a public address or a changed certificate is a 400 that says which"
+      summary: "Pair with the device at address using the code read from its screen (it opens there: Show a code, POST /api/sharing/code on that device), so that each may use the other: {worker, workers, pair: {both, reached}, sharing}. share: true also switches this device's sharing on, as POST /api/sharing does. both false: that device runs an older Rushes and paired in one direction; reached false: it could not reach this device just now, null: not tried. Stored only after that computer proved it knows the code (SPAKE2 bound to its certificate). A wrong, expired or used code, a public address or a changed certificate is a 400 that says which"
       requestBody:
         required: true
         content:
@@ -433,6 +433,7 @@ paths:
               properties:
                 address: {type: string}
                 code: {type: string}
+                share: {type: boolean}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -514,6 +515,22 @@ paths:
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/workers/{worker}/both:
+    post:
+      tags: [serve]
+      summary: "Offer a device this one uses by a pair in one direction to use this one too. Switches this device's sharing on, and asks that device's owner, who has to agree there: {number, state, workers, sharing}. Both screens show the number"
+      parameters: [{name: worker, in: path, required: true, schema: {type: string}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
   /api/workers/{worker}/test:
     post:
       tags: [serve]
@@ -554,7 +571,7 @@ paths:
   /api/workers/{worker}/remove:
     post:
       tags: [serve]
-      summary: "Forget a paired worker here and ask it to forget this pair (when it answers): {workers}"
+      summary: "End the pair with a device, both directions: here now, there at once or as soon as it is reachable: {workers}"
       parameters: [{name: worker, in: path, required: true, schema: {type: string}}]
       requestBody:
         required: true
@@ -570,7 +587,7 @@ paths:
   /api/sharing:
     get:
       tags: [serve]
-      summary: "Share this computer: {on, address, code, code_s, about, jobs, error, restored, waiting, pairs: [{id, name, added, used}], paired}. restored: it was on when Rushes closed and was switched on again at this start; waiting: the same, but the address, port or network is missing (error says which) and it is tried again; jobs is how many jobs of paired computers run here now; code is the pairing code to read out while one is open; pairs the computers paired with this one; paired the last new pair, announced"
+      summary: "Share this computer: {on, address, code, code_s, about, jobs, error, restored, waiting, pairs: [{id, name, added, used, both}], paired, asks: [{id, name, address, number, left_s}]}. both: this device may use that one too; declined: its owner switched sharing off; asks: paired devices whose owner offers the other direction, answered with .../answer. restored: it was on when Rushes closed and was switched on again at this start; waiting: the same, but the address, port or network is missing (error says which) and it is tried again; jobs is how many jobs of paired computers run here now; code is the pairing code to read out while one is open; pairs the computers paired with this one; paired the last new pair, announced"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -610,7 +627,7 @@ paths:
   /api/sharing/pairs/{pair}/remove:
     post:
       tags: [serve]
-      summary: "Remove a computer paired with this one: its jobs here stop, its connections close, its token is refused. The new sharing state"
+      summary: "Remove a device paired with this one, both directions: its jobs here stop, its connections close, its token is refused, and it is told at once or as soon as it is reachable. The new sharing state"
       parameters: [{name: pair, in: path, required: true, schema: {type: string}}]
       requestBody:
         required: true
@@ -622,6 +639,26 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/sharing/pairs/{pair}/answer:
+    post:
+      tags: [serve]
+      summary: "The owner's answer to a paired device that offers the other direction (asks of GET /api/sharing): with allow true each may use the other. The new sharing state"
+      parameters: [{name: pair, in: path, required: true, schema: {type: string}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [allow]
+              properties:
+                allow: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}
   /api/takes:
     get:

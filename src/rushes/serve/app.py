@@ -148,7 +148,7 @@ class Config:
     profile_paths: tuple[str, ...] = ()
     runs: Runs | None = field(default=None)
     upload_max: int = 64 * 1024**3  # bytes per uploaded file (413 past it)
-    share_host: str | None = None  # Share this computer listens here (None: this computer's LAN address)
+    share_host: str | None = None  # sharing listens here (None: this device's LAN address)
     share_port: int = 8792  # rushes.lan.SHARE_PORT
     share_again: bool = False  # switch sharing on again when the owner left it on (`rushes serve` and the app)
 
@@ -1715,7 +1715,7 @@ def build_app(cfg: Config) -> Starlette:
         body = await _small_body(request)
         sharing = shared.get("on")
         if not sharing:
-            raise RushesError("usage", "Sharing is off.", fix="Share this computer first.")
+            raise RushesError("usage", "Sharing is off.", fix="Switch on Others may use this device first.")
         parts = sharing.worker.preparation
         if set(body) == {"automatic"} and isinstance(body["automatic"], bool):
             with parts.lock:
@@ -1752,15 +1752,50 @@ def build_app(cfg: Config) -> Starlette:
         from .. import workers  # noqa: PLC0415
 
         body = await _small_body(request)
-        if set(body) != {"address", "code"} or not all(isinstance(body[k], str) for k in body):
+        share = body.pop("share", False)
+        if set(body) != {"address", "code"} or not all(isinstance(body[k], str) for k in body) or not isinstance(share, bool):
             raise RushesError("usage", "send the address and the code", fix='{"address": "...", "code": "123456"}')
 
         def pair() -> dict:
-            entry = workers.pair(body["address"], body["code"], studio=True)
-            return {"worker": workers.row(workers.config_of(entry["id"]), patient=True), "workers": workers.rows()}
+            started = share and share_for_now()
+            try:
+                entry = workers.pair(body["address"], body["code"], studio=True)
+            except BaseException:
+                if started:  # it was off before, and nobody is paired who could use it
+                    stop_again()
+                raise
+            if share:
+                set_sharing(True)  # the owner's switch in that dialog: kept for the next start
+            keeper.nudge()
+            made = {"both": bool(entry.get("link")), "reached": entry.get("reached")}
+            row = workers.row(workers.config_of(entry["id"]), patient=True)
+            return {"worker": row, "workers": workers.rows(), "pair": made, "sharing": sharing_state()}
 
         try:
             return _ok("serve workers pair", await anyio.to_thread.run_sync(pair))
+        except workers.PairError as e:
+            raise _pair_error(e) from e
+
+    @handle("serve workers both")
+    async def workers_both_ep(request: Request) -> Response:
+        """The other direction for a pair made before: this owner's click. The other one's comes on that device."""
+        from .. import workers  # noqa: PLC0415
+
+        wid = worker_id(request)
+        if body := await _small_body(request):
+            raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
+
+        def both() -> dict:
+            if workers.find(wid) is None:
+                raise _Answer(404, "not_found", "that device is not paired here", "GET /api/workers lists them")
+            sharing = set_sharing(True)
+            if not sharing["on"]:
+                raise workers.PairError(sharing["error"] or "this device cannot be shared now")
+            offer = workers.use_both_ways(wid)
+            return {**offer, "workers": workers.rows(), "sharing": sharing}
+
+        try:
+            return _ok("serve workers both", await anyio.to_thread.run_sync(both))
         except workers.PairError as e:
             raise _pair_error(e) from e
 
@@ -1777,6 +1812,7 @@ def build_app(cfg: Config) -> Starlette:
             await anyio.to_thread.run_sync(workers.set_name, wid, name)
         except workers.PairError as e:
             raise _Answer(404, "not_found", str(e), "GET /api/workers lists them") from e
+        keeper.nudge()
         return _ok("serve computer name", {"name": name})
 
     @handle("serve workers test")
@@ -1839,11 +1875,15 @@ def build_app(cfg: Config) -> Starlette:
 
     shared: dict[str, Any] = {}  # "on": the running `rushes.worker.Sharing`, "error": why it could not start
     sharing_lock = threading.Lock()
-    paired_news: list[dict] = []  # the last pair made with this computer, announced under Share this computer
+    from ..mesh import Keeper  # noqa: PLC0415
+
+    keeper = Keeper()  # started with the server (`lifespan`)
+    paired_news: list[dict] = []  # the last pair made with this computer, announced beside the switch
 
     def sharing_state() -> dict:
         from .. import lan  # noqa: PLC0415
-        from ..worker import SHARE_ABOUT, share_pairs  # noqa: PLC0415
+        from ..worker import SHARE_ABOUT, share_folder, share_pairs  # noqa: PLC0415
+        from . import share_again  # noqa: PLC0415
 
         s = shared.get("on")
         code = s.pairing.current() if s is not None else None
@@ -1861,9 +1901,31 @@ def build_app(cfg: Config) -> Starlette:
             "waiting": s is None and "waiting" in shared,
             "pairs": pairs,
             "paired": news,
+            "asks": s.pairing.asks() if s is not None else [],
+            "declined": s is None and share_again.declined(share_folder()),
             "automatic": s.worker.preparation.automatic if s else False,
             "preparation": s.worker.preparation.snapshot() if s else None,
         }
+
+    def busy_here() -> str:
+        """This device's own edit comes first: a run of this studio, whatever it uses, or one that holds the GPU."""
+        from ..worker import OWN_EDIT, own_edit  # noqa: PLC0415
+
+        return OWN_EDIT if any(r.state == "running" and not r.exited for r in runs.list()) else own_edit()
+
+    def share_for_now() -> bool:
+        """Switch sharing on for a pair about to be made; whether this did it."""
+        with sharing_lock:
+            if "on" not in shared:
+                shared.pop("error", None)
+                start_sharing()
+                return "on" in shared
+        return False
+
+    def stop_again() -> None:
+        with sharing_lock:
+            if s := shared.pop("on", None):
+                s.stop()
 
     def start_sharing() -> None:
         """Caller holds ``sharing_lock``."""
@@ -1871,7 +1933,7 @@ def build_app(cfg: Config) -> Starlette:
 
         notes: list[str] = []
         try:
-            shared["on"] = s = Sharing.start(host=cfg.share_host, port=cfg.share_port, show=notes.append)
+            shared["on"] = s = Sharing.start(host=cfg.share_host, port=cfg.share_port, show=notes.append, busy_check=busy_here)
         except (RuntimeError, OSError, ValueError) as e:
             shared["error"] = str(e)
         else:
@@ -1900,6 +1962,7 @@ def build_app(cfg: Config) -> Starlette:
                     share_again.forget(share_folder())
             except OSError as e:
                 shared["error"] = f"this choice could not be saved for the next start ({e.strerror or e})"
+        keeper.nudge()  # the devices this one is paired with learn it now
         return sharing_state()
 
     def share_again_now() -> bool:
@@ -1956,7 +2019,7 @@ def build_app(cfg: Config) -> Starlette:
         try:
             if s is None:
                 lan.require_pairing()
-                raise RushesError("usage", "switch on Share this computer first", fix='POST /api/sharing {"on": true}')
+                raise RushesError("usage", "switch on Others may use this device first", fix='POST /api/sharing {"on": true}')
             s.show_code()
         except RuntimeError as e:
             raise _Answer(503, "missing_tool", str(e), "Restart Rushes after installing.") from e
@@ -1964,16 +2027,37 @@ def build_app(cfg: Config) -> Starlette:
 
     @handle("serve sharing pair remove")
     async def sharing_pair_remove_ep(request: Request) -> Response:
-        from ..worker import share_pairs  # noqa: PLC0415
+        from .. import mesh  # noqa: PLC0415
 
         pid = request.path_params["pair"]
         if body := await _small_body(request):
             raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
         s = shared.get("on")
-        pairing = s.pairing if s is not None else share_pairs()
-        if not (pid.isalnum() and len(pid) <= 40) or not await anyio.to_thread.run_sync(pairing.remove, pid):
+
+        def remove() -> bool:
+            return s.remove_pair(pid) if s is not None else mesh.end(mesh.Files.at(), pair=pid)
+
+        if not (pid.isalnum() and len(pid) <= 40) or not await anyio.to_thread.run_sync(remove):
             raise _Answer(404, "not_found", "no such pair", "GET /api/sharing lists them")
         return _ok("serve sharing pair remove", sharing_state())
+
+    @handle("serve sharing pair answer")
+    async def sharing_pair_answer_ep(request: Request) -> Response:
+        """The owner's answer to a paired device that asks for the other direction (`rushes.lan.Pairing.ask`)."""
+        from .. import lan  # noqa: PLC0415
+
+        pid = request.path_params["pair"]
+        body = await _small_body(request)
+        if set(body) != {"allow"} or not isinstance(body["allow"], bool):
+            raise RushesError("usage", "send allow: true or false", fix='{"allow": true}')
+        s = shared.get("on")
+        try:
+            if s is None:
+                raise lan.PairingRefused("that question is no longer open: ask again on the other device")
+            await anyio.to_thread.run_sync(s.pairing.answer, pid, body["allow"])
+        except lan.PairingRefused as e:
+            raise RushesError("usage", str(e), fix="GET /api/sharing lists the open ones") from e
+        return _ok("serve sharing pair answer", sharing_state())
 
     checking = threading.Lock()
 
@@ -2042,12 +2126,14 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/workers/{worker}/readiness", readiness_ep, methods=["GET", "POST"]),
         Route("/api/sharing/preparation", approval_ep, methods=["POST"]),
         Route("/api/workers/{worker}/name", computer_name_ep, methods=["POST"]),
+        Route("/api/workers/{worker}/both", workers_both_ep, methods=["POST"]),
         Route("/api/workers/{worker}/test", workers_test_ep, methods=["POST"]),
         Route("/api/workers/{worker}/device", workers_device_ep, methods=["POST"]),
         Route("/api/workers/{worker}/remove", workers_remove_ep, methods=["POST"]),
         Route("/api/sharing", sharing_ep, methods=["GET", "POST"]),
         Route("/api/sharing/code", sharing_code_ep, methods=["POST"]),
         Route("/api/sharing/pairs/{pair}/remove", sharing_pair_remove_ep, methods=["POST"]),
+        Route("/api/sharing/pairs/{pair}/answer", sharing_pair_answer_ep, methods=["POST"]),
         Route("/api/takes", takes_ep, methods=["GET"]),
         Route("/api/takes", take_new_ep, methods=["POST"]),
         Route("/api/takes/example", example_ep, methods=["POST"]),
@@ -2135,11 +2221,13 @@ def build_app(cfg: Config) -> Starlette:
         closing = threading.Event()
         if cfg.share_again:
             threading.Thread(target=keep_sharing, args=(closing,), daemon=True, name="rushes-share-again").start()
+            keeper.start()
         async with anyio.create_task_group() as tg:
             tg.start_soon(periodic_cleanup)
             yield
             tg.cancel_scope.cancel()
         closing.set()
+        keeper.stop()
         lease.release_all_of(lease.STUDIO)
         runs.shutdown()  # no orphan run keeps a folder locked after the server stops
 

@@ -777,10 +777,12 @@ const liveRoute = (method, where, cap, command, answer) => route(method, where, 
 liveRoute('GET', '/api/hardware/live', 'hardware_live', 'serve hardware live', () => liveSample());
 // Like serve's /api/workers (#776): the worker RUSHES_REMOTE_URL names, plus workers paired with a code. A host that
 // ends in .example answers (down.* does not) and is showing the code 246 810 on its own screen (a code opens only on
-// the computer that shares itself); this computer can be shared too, with its own code and pairs.
+// the device that shares itself); this one can be shared too, with its own code and pairs. A pair works both ways; an
+// address that starts with old- is a device with an older Rushes, one with blocked- does not reach this one.
 const PAIR_CODE = '246810';
 const paired = [];
-const sharing = { on: false, address: null, code: null, code_s: null, error: null, restored: false, waiting: false, pairs: [], paired: null, about: "Computers on this network that you pair with can send footage here and run Rushes' models on this computer's GPU and processor." };
+const SHARE_ABOUT = "Devices on this network that you pair with can send footage here and run Rushes' models on this device's GPU and processor. Your own edits come first.";
+const sharing = { asks: [], declined: false, on: false, address: null, code: null, code_s: null, error: null, restored: false, waiting: false, pairs: [], paired: null, about: SHARE_ABOUT };
 function hostOf(text) {
   const t = String(text ?? '').trim();
   try { return new URL(/^[a-z]+:\/\//i.test(t) ? t : `https://${t}`).hostname; } catch { return ''; }
@@ -801,10 +803,27 @@ liveRoute('POST', '/api/workers', 'workers', 'serve workers pair', (b) => {
   if (String(b.code).replace(/\D/g, '') !== PAIR_CODE) return { refused: 'wrong code (2 tries left), or that address is not the computer showing it: check the code shown on that computer' };
   const address = `https://${host}:8792`;
   const big = host.startsWith('gpu-box');
-  const w = { id: `w${Date.now().toString(36)}`, address, name: big ? 'Example GPU 24' : 'Example GPU 12', source: 'paired', version: '0.4.0', state: 'ok', why: '', update: null, devices: [{ backend: 'cuda', memory_gb: big ? 24 : 12, on: true }] };
+  const old = host.startsWith('old-');
+  if (b.share) Object.assign(sharing, { on: true, declined: false, address: 'https://studio-pc.local:8792' });
+  const w = { id: `w${Date.now().toString(36)}`, both: !old, offer: null, said: '', address, name: big ? 'Example GPU 24' : 'Example GPU 12', source: 'paired', version: '0.4.0', state: 'ok', why: '', update: null, devices: [{ backend: 'cuda', memory_gb: big ? 24 : 12, on: true }] };
   w.devices[0].name = w.machine = w.name;
   paired.splice(0, paired.length, ...paired.filter((x) => x.address !== address), w);
-  return { worker: w, workers: workerRows() };
+  if (!old) sharing.pairs = [...sharing.pairs, { id: `p-${w.id}`, name: w.name, added: Math.round(Date.now() / 1000), used: null, both: true }];
+  return { worker: w, workers: workerRows(), pair: { both: !old, reached: old || !sharing.on ? null : !host.startsWith('blocked-') }, sharing };
+});
+liveRoute('POST', '/api/workers/{worker}/both', 'workers', 'serve workers both', (b, p) => {
+  const w = paired.find((x) => x.id === p.worker);
+  if (!w) return { refused: 'that device is not paired here', status: 404 };
+  Object.assign(sharing, { on: true, declined: false, address: 'https://studio-pc.local:8792' });
+  w.offer = '482 913';
+  return { number: w.offer, state: 'waiting', workers: workerRows(), sharing };
+});
+liveRoute('POST', '/api/sharing/pairs/{pair}/answer', 'sharing', 'serve sharing pair answer', (b, p) => {
+  const ask = sharing.asks.find((x) => x.id === p.pair);
+  if (!ask) return { refused: 'that question is no longer open: ask again on the other device' };
+  sharing.asks = sharing.asks.filter((x) => x !== ask);
+  if (b.allow) sharing.pairs = sharing.pairs.map((x) => (x.id === p.pair ? { ...x, both: true } : x));
+  return sharing;
 });
 CAPS.readiness = CAPS.workers;
 const prepared = new Set();
@@ -847,20 +866,21 @@ liveRoute('POST', '/api/workers/{worker}/device', 'workers', 'serve workers devi
 liveRoute('POST', '/api/workers/{worker}/remove', 'workers', 'serve workers remove', (b, p) => {
   const at = paired.findIndex((x) => x.id === p.worker);
   if (at < 0) return { refused: 'no such worker', status: 404 };
+  sharing.pairs = sharing.pairs.filter((x) => x.id !== `p-${paired[at].id}`);
   paired.splice(at, 1);
   return { workers: workerRows() };
 });
 CAPS.sharing = CAPS.workers;
 liveRoute('GET', '/api/sharing', 'sharing', 'serve sharing', () => sharing);
 liveRoute('POST', '/api/sharing', 'sharing', 'serve sharing', (b) => Object.assign(sharing, b.on === true
-  ? { on: true, address: 'https://studio-pc.local:8792', restored: false }
-  : { on: false, automatic: false, preparation: null, address: null, code: null, code_s: null, error: null, restored: false, waiting: false }));
+  ? { on: true, declined: false, address: 'https://studio-pc.local:8792', restored: false }
+  : { on: false, declined: true, asks: [], automatic: false, preparation: null, address: null, code: null, code_s: null, error: null, restored: false, waiting: false }));
 // Show a code: the mock's other computer then pairs at once (as if someone typed it there), so the list and the
 // announcement show.
 liveRoute('POST', '/api/sharing/code', 'sharing', 'serve sharing code', () => {
-  if (!sharing.on) return { refused: 'switch on Share this computer first' };
+  if (!sharing.on) return { refused: 'switch on Others may use this device first' };
   const added = Math.round(Date.now() / 1000);
-  const pair = { id: `p${added.toString(36)}`, name: 'Example laptop', added, used: null };
+  const pair = { id: `p${added.toString(36)}`, name: 'Example laptop', added, used: null, both: true };
   if (!sharing.automatic) sharing.preparation = { key: 'one', pair: pair.id, state: 'waiting', total: 224005088, parts: readiness('other').parts };
   return Object.assign(sharing, { code: '135 790', code_s: 120, pairs: [...sharing.pairs, pair], paired: pair });
 });
@@ -868,7 +888,17 @@ liveRoute('POST', '/api/sharing/pairs/{pair}/remove', 'sharing', 'serve sharing 
   if (!sharing.pairs.some((x) => x.id === p.pair)) return { refused: 'no such pair', status: 404 };
   sharing.pairs = sharing.pairs.filter((x) => x.id !== p.pair);
   if (sharing.paired?.id === p.pair) sharing.paired = null;
+  const at = paired.findIndex((x) => `p-${x.id}` === p.pair);
+  if (at >= 0) paired.splice(at, 1);
   return sharing;
+});
+// POST /mock/ask {}: a laptop paired in one direction asks for the other one, for tests.
+route('POST', '/mock/ask', async (req, res) => {
+  const id = 'pask';
+  Object.assign(sharing, { on: true, address: 'https://studio-pc.local:8792' });
+  sharing.pairs = [...sharing.pairs.filter((x) => x.id !== id), { id, name: 'Example laptop', added: Math.round(Date.now() / 1000), used: null, both: false }];
+  sharing.asks = [{ id, name: 'Example laptop', address: 'https://laptop.example:8792', number: '482 913', left_s: 290 }];
+  send(res, 200, env('mock ask', {}));
 });
 route('POST', '/mock/hardware', async (req, res) => {
   const b = await body(req);

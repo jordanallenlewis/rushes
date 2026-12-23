@@ -152,9 +152,9 @@
   async function removePaired(w: PairedWorker) {
     try {
       paired = (await app.client.removeWorker(w.id)).workers;
-      said = `${w.name || w.address} was removed. It no longer takes footage from this computer.`;
+      said = `${w.name || w.address} was removed. Neither device can use the other now.`;
       selected = rows[0]?.id ?? null;
-    } catch (e) { app.error(e, 'Could not remove the worker'); }
+    } catch (e) { app.error(e, 'Could not remove the device'); }
   }
   async function decide(body: Parameters<typeof app.client.decide>[0]) {
     sharingBusy = true;
@@ -173,13 +173,38 @@
     sharingBusy = true;
     try { sharing = await app.client.showSharingCode(); } catch (e) { app.error(e, 'Could not show a code'); } finally { sharingBusy = false; }
   }
-  /** Remove a computer paired with this one: its runs here stop and it can no longer use this computer. */
+  /** Remove a device paired with this one: its runs here stop, and neither can use the other. */
   async function removePair(p: SharingPair) {
     try {
       sharing = await app.client.removeSharingPair(p.id);
-      said = `${p.name || 'That computer'} can no longer use this computer.`;
+      said = `${p.name || 'That device'} was removed. Neither device can use the other now.`;
+      void loadWorkers();
     } catch (e) { app.error(e, 'Could not remove the pair'); }
   }
+  /** The other direction for a device paired in one: this owner's click. The other owner agrees on that device. */
+  async function bothWays(w: PairedWorker) {
+    if (sharingBusy) return;
+    sharingBusy = true;
+    try { const r = await app.client.useBothWays(w.id); paired = r.workers; sharing = r.sharing; }
+    catch (e) { app.error(e, 'Could not ask that device'); }
+    finally { sharingBusy = false; }
+  }
+  async function answer(id: string, allow: boolean) {
+    if (sharingBusy) return;
+    sharingBusy = true;
+    try { sharing = await app.client.answerPair(id, allow); said = allow ? 'Agreed. You may use each other in a moment.' : 'Nothing was changed.'; }
+    catch (e) { app.error(e, 'Could not answer'); }
+    finally { sharingBusy = false; }
+  }
+  // a device that pairs with this one shows in the list at once: this one may use it too
+  const pairsNow = $derived((sharing?.pairs ?? []).map((p) => `${p.id}${p.both ? '+' : ''}`).join());
+  let pairsSeen: string | null = null;
+  $effect(() => {
+    const now = pairsNow;
+    if (!sharing) return;
+    if (pairsSeen !== null && pairsSeen !== now) void untrack(loadWorkers);
+    pairsSeen = now;
+  });
   function when(t: number | null): string {
     return t ? new Date(t * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'never';
   }
@@ -214,7 +239,8 @@
     select(rows[to].id, false);
     list?.querySelectorAll<HTMLElement>('.pick')[to]?.focus();
   }
-  function added(worker: PairedWorker, all: PairedWorker[]) {
+  function added(worker: PairedWorker, all: PairedWorker[], now?: Sharing) {
+    sharing = now ?? sharing;
     paired = all; adding = !!app.caps.readiness; tested = null;
     said = `${worker.name || worker.address} was paired. It applies to the next run.`;
     const first = deviceRows(hw!, live, choice, offlineSince, all).find((r) => r.worker === worker.id);
@@ -240,7 +266,7 @@
     { id: 'hardware.keep', get title() { return `${KEEP}: turn ${choice.reserve === 'studio' ? 'off' : 'on'}`; }, group: 'Hardware', icon: 'lock', aliases: ['reserve', 'reservation'], when: () => canKeep, run: () => set({ reserve: choice.reserve === 'studio' ? 'run' : 'studio' }) },
     { id: 'hardware.release', title: 'Release the GPU', group: 'Hardware', icon: 'undo', aliases: ['free', 'reservation'], when: () => !!reserved && !busy, run: () => void release() },
     { id: 'hardware.test-worker', title: 'Test the connection to the worker', group: 'Hardware', icon: 'link', aliases: ['ping', 'check'], when: () => (!!hw?.worker || !!pairedOf) && !!app.caps.workers, run: () => { if (!pairedOf) select('worker'); void testWorker(); } },
-    { id: 'hardware.share', get title() { return `Share this computer: turn ${sharingWanted ? 'off' : 'on'}`; }, group: 'Hardware', icon: 'link', aliases: ['lan', 'network', 'pair'], when: () => !!app.caps.sharing && !!sharing, run: () => void share(!sharing?.on) },
+    { id: 'hardware.share', get title() { return `Others may use this device: turn ${sharingWanted ? 'off' : 'on'}`; }, group: 'Hardware', icon: 'link', aliases: ['share', 'lan', 'network', 'pair'], when: () => !!app.caps.sharing && !!sharing, run: () => void share(!sharing?.on) },
   ]));
 </script>
 
@@ -316,10 +342,20 @@
           <p class="mono url" data-testid="worker-url">{pairedOf.address}</p>
           <p class="note">Paired: an encrypted connection to the certificate it had when you paired. It gets the footage its models need.{pairedOf.version ? ` Rushes ${pairedOf.version}.` : ''}</p>
           {#if pairedOf.state === 'missing' || pairedOf.state === 'update'}<p class="note bad"><Icon name="warn" size={12} />{pairedOf.why}</p>{/if}
+          {#if pairedOf.state === 'off'}<p class="note" data-testid="worker-off">Not used now: {pairedOf.why}.</p>{/if}
+          {#if pairedOf.both}<p class="note" data-testid="worker-both">You may use each other.{sharing && !sharing.on ? ' It cannot use this device while Others may use this device is off.' : ''}</p>
+          {:else if pairedOf.offer}<p class="note" role="status" data-testid="worker-offer">Its screen shows <b class="mono">{pairedOf.offer}</b> now. Agree there when the number is the same.</p>
+          {:else if pairedOf.both === false}
+            <p class="note" data-testid="worker-oneway">One way: this device uses that one. {pairedOf.said ?? ''}</p>
+            {#if app.caps.sharing}
+              <button class="btn" data-testid="worker-use-both" disabled={sharingBusy} onclick={() => bothWays(pairedOf!)}>Use both ways</button>
+              <p class="note">Asks that device’s owner, who agrees there. It switches on Others may use this device.</p>
+            {/if}
+          {/if}
           <button class="btn" disabled={testing} data-command="hardware.test-worker" onclick={testWorker}>{testing ? 'Testing…' : 'Test connection'}</button>
           <p class="result" class:bad={tested && !tested.ok} role="status" aria-live="polite">{#if tested}{tested.message}{/if}</p>
-          <button class="btn ghost danger" data-testid="worker-remove" onclick={() => removePaired(pairedOf!)}>Remove this worker</button>
-          <p class="note">Removing forgets the pair here and on that computer when it answers.</p>
+          <button class="btn ghost danger" data-testid="worker-remove" onclick={() => removePaired(pairedOf!)}>Remove this device</button>
+          <p class="note">Removing ends the pair on both devices: there at once, or as soon as it is reachable.</p>
         </section>
       {:else if current.id === 'cpu'}
         <section aria-labelledby="hw-cpu">
@@ -351,7 +387,7 @@
 
 <Toolbar crumbs={[{ label: 'Hardware' }]}>
   {#snippet trailing()}
-    <button class="btn" data-command="hardware.add-worker" onclick={() => (adding = true)}><Icon name="plus" size={14} />Add worker</button>
+    <button class="btn" data-command="hardware.add-worker" onclick={() => (adding = true)}><Icon name="plus" size={14} />Add device</button>
     <button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{open ? 'Hide' : 'Show'} the inspector" aria-pressed={open} title="{open ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector('hardware')}><Icon name="inspector" /></button>
   {/snippet}
 </Toolbar>
@@ -367,6 +403,14 @@
       {:else if chrome === 'native' && !hw.gpu.available && !hw.gpus.length}
         <p class="note pad">No supported graphics card was found. Local models run on the processor.</p>
       {/if}
+      {#each sharing?.asks ?? [] as a (a.id)}
+        <section class="ask" role="alert" data-testid="sharing-ask">
+          <p><b>{a.name}</b> asks that you may use each other. It uses this device already. Only agree when its screen shows <b class="mono">{a.number}</b>.</p>
+          <p class="note">Steps of your edits, with the footage they need, may then run there. <span class="mono">{a.address}</span></p>
+          <button class="btn primary" disabled={sharingBusy} onclick={() => answer(a.id, true)}>Agree</button>
+          <button class="btn" disabled={sharingBusy} onclick={() => answer(a.id, false)}>Not now</button>
+        </section>
+      {/each}
       <div class="cols" aria-hidden="true"><span>Device</span><span>Memory</span><span>Load</span><span>Temp</span><span>State</span><span class="use">Use</span></div>
       <ul class="devices" bind:this={list} aria-label="Devices">
         {#each groups as group (group.id)}
@@ -416,7 +460,7 @@
       {#if app.caps.sharing && sharing}
         <section class="share" aria-labelledby="hw-share" data-testid="sharing">
           <div class="opt">
-            <span id="hw-share" class="name">Share this computer</span>
+            <span id="hw-share" class="name">Others may use this device</span>
             <button class="switch" role="switch" aria-checked={sharingWanted} aria-labelledby="hw-share" aria-describedby="hw-share-about" disabled={sharingBusy} data-command="hardware.share" onclick={() => share(!sharingWanted)}></button>
           </div>
           <p class="note" id="hw-share-about">{sharing.about}</p>
@@ -426,27 +470,27 @@
           {#if sharing.on}
             {#if app.caps.readiness}
               <div class="opt">
-                <span id="hw-install">Paired computers may add missing Rushes parts</span>
+                <span id="hw-install">Paired devices may add missing Rushes parts</span>
                 <button class="switch" role="switch" aria-checked={!!sharing.automatic} aria-labelledby="hw-install" disabled={sharingBusy} onclick={() => decide({ automatic: !sharing?.automatic })}></button>
               </div>
               {@const request = sharing.preparation}
               {#if request?.state === 'waiting'}
-                <p role="status">{sharing.pairs?.find(p => p.id === request.pair)?.name || 'A paired computer'} wants to download {request.parts.map(p => p.name + ' (' + p.licence + ')').join(', ')} · {(request.total / 1e6).toFixed(1)} MB</p>
+                <p role="status">{sharing.pairs?.find(p => p.id === request.pair)?.name || 'A paired device'} wants to download {request.parts.map(p => p.name + ' (' + p.licence + ')').join(', ')} · {(request.total / 1e6).toFixed(1)} MB</p>
                 <button class="btn primary" disabled={sharingBusy} onclick={() => decide({ key: request.key, allow: true })}>Allow</button>
                 <button class="btn" disabled={sharingBusy} onclick={() => decide({ key: request.key, allow: false })}>Not now</button>
               {:else if request?.state === 'downloading'}
                 <progress aria-label="Adding parts" value={request.done} max={request.total}></progress>
               {:else if request?.message}<p class="note">{request.message}</p>{/if}
             {/if}
-            <p class="note">Other computers add it with this address: <span class="mono" data-testid="sharing-address">{sharing.address}</span></p>
+            <p class="note">Other devices add it with this address: <span class="mono" data-testid="sharing-address">{sharing.address}</span></p>
             {#if sharing.code}<p class="code" data-testid="sharing-code" aria-live="polite">Pairing code <b class="mono">{sharing.code}</b> <span class="dim">for {sharing.code_s} s</span></p>{/if}
-            <p class="note"><button class="btn sm" data-testid="sharing-show-code" disabled={sharingBusy} onclick={showCode}>{sharing.code ? 'New code' : 'Show a code'}</button> Type the code on the other computer, under Add worker.</p>
+            <p class="note"><button class="btn sm" data-testid="sharing-show-code" disabled={sharingBusy} onclick={showCode}>{sharing.code ? 'New code' : 'Show a code'}</button> Type the code on the other device, under Add device. <b data-testid="sharing-both">Both devices may then use each other.</b></p>
           {/if}
-          {#if sharing.paired}<p class="note ok" role="status" data-testid="sharing-paired"><Icon name="check" size={12} />{sharing.paired.name || 'A computer'} paired with this computer.</p>{/if}
+          {#if sharing.paired}<p class="note ok" role="status" data-testid="sharing-paired"><Icon name="check" size={12} />{sharing.paired.name || 'A device'} paired with this device.{sharing.paired.both ? ' You may use each other.' : ''}</p>{/if}
           {#if sharing.pairs?.length}
-            <ul class="pairs" aria-label="Computers paired with this one" data-testid="sharing-pairs">
+            <ul class="pairs" aria-label="Who may use this device" data-testid="sharing-pairs">
               {#each sharing.pairs as p (p.id)}
-                <li><span class="name">{p.name || 'A computer'}</span><span class="dim">added {when(p.added)} · last used {when(p.used)}</span><button class="btn sm danger" onclick={() => removePair(p)}>Remove</button></li>
+                <li><span class="name">{p.name || 'A device'}</span><span class="dim">{p.both === false ? 'one way · ' : ''}added {when(p.added)} · last used {when(p.used)}</span><button class="btn sm danger" onclick={() => removePair(p)}>Remove</button></li>
               {/each}
             </ul>
           {/if}
@@ -508,6 +552,8 @@
   .noswitch { width: 28px; }
   .said { display: flex; align-items: center; gap: var(--s-2); min-height: var(--h-sm); margin-top: var(--s-4); padding: 0 var(--s-5); color: var(--c-success); }
   .foot { padding: 0 var(--s-5); color: var(--c-muted); font-size: var(--fs-sm); }
+  .ask { margin: var(--s-4) 0; padding: var(--s-5); border: 1px solid var(--c-line-strong); border-radius: var(--r-md); }
+  .ask .btn { margin-top: var(--s-4); }
   .share { margin-top: var(--s-6); padding: var(--s-5); border-top: 1px solid var(--c-line); }
   .share .code { margin-top: var(--s-4); font-size: var(--fs-lg); }
   .share .ok { display: flex; align-items: center; gap: var(--s-2); color: var(--c-success); }

@@ -17,16 +17,17 @@ it('keeps keyboard focus in setup and announces search and check results', async
     ok: true, rows: [], estimate: { speed: 5, encoder: 'x' },
     edit: { state: 'ok', where: 'CPU', text: 'Sample cut', seconds: 60, cuts: 3 },
   });
+  vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList); // jsdom draws nothing
   render(Setup);
   const sheet = screen.getByRole('dialog', { name: 'Set up Rushes' });
   expect(screen.getByRole('heading', { level: 2 })).toHaveFocus();
   expect(screen.getByRole('navigation', { name: 'Setup steps' }).querySelector('[aria-current=step]')).toHaveTextContent('Hardware');
-  await fireEvent.click(await screen.findByRole('button', { name: 'Add worker' }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Add device' }));
   expect(sheet.inert).toBe(true);
-  const dialog = screen.getByRole('dialog', { name: 'Add worker' });
+  const dialog = screen.getByRole('dialog', { name: 'Add device' });
   expect(screen.getByLabelText('Address')).toHaveFocus();
   await fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true });
-  const find = screen.getByRole('button', { name: 'Find computers' });
+  const find = screen.getByRole('button', { name: 'Find devices' });
   expect(find).toHaveFocus();
   await fireEvent.click(find);
   expect((await screen.findByText('No computers found.')).closest('[role=status]')).toBeTruthy();
@@ -60,13 +61,13 @@ it('chooses the paired worker in setup only after the code exchange', async () =
   const worker = { id: 'one', source: 'paired' as const, address, name: 'Test GPU', version: '1.2', state: 'ok' as const, why: '', update: null, devices: [] };
   const pair = vi.spyOn(app.client, 'pair').mockResolvedValue({ worker, workers: [worker] });
   render(Setup);
-  await fireEvent.click(await screen.findByRole('button', { name: 'Add worker' }));
-  await fireEvent.click(screen.getByRole('button', { name: 'Find computers' }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Add device' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Find devices' }));
   await fireEvent.click(await screen.findByRole('button', { name: /Rushes-abcd/ }));
   expect(save).not.toHaveBeenCalled();
   await fireEvent.input(screen.getByLabelText(/Code shown/), { target: { value: '123456' } });
   await fireEvent.click(screen.getByRole('button', { name: 'Pair' }));
   expect((await screen.findByText(/Paired with/)).closest('[role=status]')).toBeTruthy();
-  expect(pair).toHaveBeenCalledWith(address, '123456');
+  expect(pair).toHaveBeenCalledWith(address, '123456', false);
   expect(save).toHaveBeenCalledWith({ worker: true });
 });

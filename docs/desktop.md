@@ -71,7 +71,7 @@ While it keeps running, edits go on and a small Rushes icon stays:
 | Linux | In the bar of desktops that show such icons, for example KDE Plasma, Cinnamon and Ubuntu. GNOME elsewhere needs its AppIndicator extension |
 
 - **Left click** opens the window. Starting Rushes again, a `rushes://` link and footage opened with Rushes do the same.
-- **Right click** shows the menu: Open Rushes, what it is doing ("Editing, about 12 min left"), Share This Computer, and
+- **Right click** shows the menu: Open Rushes, what it is doing ("Editing, about 12 min left"), Others May Use This Device, and
   Quit Rushes. The time appears once Rushes knows how long each step takes, which is after the first full run of a project.
 - **A notification** says when a run finishes, fails or needs your answer. Click it to open the window.
 - **On a desktop without a place for icons** there would be no way back, so closing the window quits. Rushes says so once.

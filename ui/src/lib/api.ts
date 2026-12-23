@@ -38,6 +38,7 @@ import type {
   Workers,
   PairedWorker,
   Sharing,
+  NewPair,
   KeyValue,
   ProfilePreview,
   SetupCheck,
@@ -299,9 +300,18 @@ export class Client {
   searchWorkers(): Promise<{ workers: { name: string; address: string; gpu: string; memory_gb: number | null; version: string }[]; note: string }> {
     return this.post('api/workers/search', {});
   }
-  /** Pair with the code read from that computer's screen: a token for this pair only, and its certificate pinned. */
-  pair(address: string, code: string): Promise<{ worker: PairedWorker; workers: PairedWorker[] }> {
-    return this.post('api/workers', { address, code });
+  /** Pair with the code read from that device's screen, so that each may use the other. `share`: switch on Others may use
+   * this device as well. */
+  pair(address: string, code: string, share = false): Promise<{ worker: PairedWorker; workers: PairedWorker[]; pair?: NewPair; sharing?: Sharing }> {
+    return this.post('api/workers', { address, code, ...(share ? { share } : {}) });
+  }
+  /** Offer a device this one uses to use this one too; its owner agrees there. Switches this device's sharing on. */
+  useBothWays(id: string): Promise<{ number: string; workers: PairedWorker[]; sharing: Sharing }> {
+    return this.post(`api/workers/${encodeURIComponent(id)}/both`, {});
+  }
+  /** This owner's answer to a paired device that offers the other direction. */
+  answerPair(id: string, allow: boolean): Promise<Sharing> {
+    return this.post<Sharing>(`api/sharing/pairs/${encodeURIComponent(id)}/answer`, { allow });
   }
   renameComputer(id: string, name: string): Promise<{ name: string }> {
     return this.post(`api/workers/${encodeURIComponent(id)}/name`, { name });

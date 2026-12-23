@@ -129,13 +129,21 @@ export interface PairedWorker {
   machine?: string; default_name?: string;
   components?: { name: string; kind: string }[];
   id: string; address: string; name: string; source: 'paired' | 'environment'; version: string;
-  state: 'ok' | 'busy' | 'missing' | 'update'; why: string;
+  state: 'ok' | 'busy' | 'missing' | 'update' | 'off'; why: string;
   /** Which computer to update when the versions differ: "this computer" or "the worker". */
   update: string | null;
   devices: { name?: string; kind?: string; backend: string; memory_gb: number | null; on: boolean }[];
+  /** Each device may use the other. False: this one may use that one only. */
+  both?: boolean;
+  /** This device offered the other direction: the number its owner sees there. `said`: what became of that. */
+  offer?: string | null; said?: string;
 }
+/** What a new pair can do. `reached`: whether that device could reach this one just now (null: not tried). */
+export interface NewPair { both: boolean; reached: boolean | null; }
+/** A device paired in one direction whose owner offers the other one (POST /api/sharing/pairs/{id}/answer). */
+export interface SharingAsk { id: string; name: string; address: string; number: string; left_s: number; }
 /** A computer paired with this one (GET /api/sharing): when it was added and last used (Unix seconds, null: never). */
-export interface SharingPair { id: string; name: string; added: number | null; used: number | null; }
+export interface SharingPair { id: string; name: string; added: number | null; used: number | null; both?: boolean; }
 /** GET /api/sharing: this computer shared on the local network; `code` while a pairing code is open (opened here only,
  * POST /api/sharing/code); `pairs` the computers paired with it; `paired` the last one, announced. */
 export interface Part { id: string; name: string; licence: string; size: number | null; download: boolean; fix?: string; }
@@ -153,6 +161,9 @@ export interface Sharing {
   /** The owner left it on, and Rushes switched it on again at this start (`restored`) or keeps trying (`waiting`). */
   restored?: boolean; waiting?: boolean;
   pairs?: SharingPair[]; paired?: SharingPair | null;
+  asks?: SharingAsk[];
+  /** The owner switched sharing off, so the pairing dialog does not suggest it. */
+  declined?: boolean;
 }
 export interface Workers { local?: string; workers: PairedWorker[]; sharing: Sharing; }
 export interface HardwareChoice { gpu: boolean; worker: boolean; reserve: 'run' | 'studio'; }

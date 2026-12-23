@@ -582,6 +582,8 @@ def _worker_gone(ask: bool) -> str | None:
             return f"the worker you chose cannot be used ({remote.printable(remote.redact_url(str(e)))})"
         cfg = None
     cfgs = ([cfg] if cfg is not None else []) + [c for c in paired if cfg is None or c.url != cfg.url]
+    if not cfgs and remote.paired_configs(quiet=True):
+        return "no paired device is shared now: switch on Others may use this device there"
     if not cfgs:
         return "the worker you chose has no address here (RUSHES_REMOTE_URL is not set)"
     if not ask:

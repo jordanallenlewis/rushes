@@ -19,13 +19,17 @@ and allow only the client with ``--allow-ip`` and the host firewall. Request and
 ``unavailable`` (its first output line is the reason), and the client falls back to its own backends. ``--idle-exit``
 stops the worker after that many seconds without a request, so a supervisor can start it on demand.
 
-``python -m rushes.worker share`` (``rushes worker share``, Share this computer in the studio) is the same worker over
+``python -m rushes.worker share`` (``rushes worker share``, Others may use this device in the studio) is the same worker over
 TLS for computers paired with a code (`Sharing`, `rushes.lan`, docs/how-to/two-computers.md). It holds its work folder
 with a lock and binds its port before it cleans anything; it gives a caller without a token `UNAUTHENTICATED_S` seconds
 per request and caps connections in total and per address; removing a pair or switching sharing off cancels that pair's
-jobs, closes its connections and starts no new GPU process.
+jobs, closes its connections and starts no new GPU process. Work of a paired device never leaves this one again
+(`rushes.engines.remote.SERVING`), and it is refused while this device's own edit runs (`own_edit`): the other device then
+does that work itself, at once.
 
 Invariants:
+- A device's own edit comes first, and a refused device does not wait. Test: tests/test_mesh_work.py::test_the_own_edit_comes_first_and_nobody_waits
+- Work that came from another device is never sent on. Test: tests/test_mesh_work.py::test_work_from_another_device_is_never_sent_on
 - Kept uploads never fill the owner's disk. Test: tests/test_remote.py::test_kept_uploads_leave_room_on_the_disk
 - A second start fails and touches nothing. Test: tests/test_lan_sharing.py::test_a_second_start_fails_and_touches_nothing
 - A silent caller is cut; a paired upload is not. Test: tests/test_lan_sharing.py::test_a_silent_caller_is_cut_but_a_paired_upload_is_not
@@ -60,9 +64,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import __version__, discovery, lan
+from . import __version__, discovery, lan, mesh
 from .engines.ports import PORTS, EngineCtx, EngineError, ProviderCreationError
-from .engines.remote import PROTOCOL, PROTOCOL_MINOR, SHA_RE, decode_value, encode_value, safe_relpath, type_name
+from .engines.remote import (
+    PROTOCOL,
+    PROTOCOL_MINOR,
+    SERVING,
+    SERVING_ENV,
+    SHA_RE,
+    decode_value,
+    encode_value,
+    safe_relpath,
+    type_name,
+)
 from .events import relay
 
 STREAM_HEARTBEAT_S = 5.0  # detects a disconnected streaming client promptly even when an engine is quiet
@@ -77,6 +91,9 @@ MAX_CHUNK = 256 << 20
 MAX_RUN_BODY = 8 << 20  # a run request is JSON with blob references, never file data: a few KB in practice
 JOB_RE = re.compile(r"^[0-9a-f]{32}$")
 PAIR_PATHS = ("/v1/pair", "/v1/pair/confirm")  # a shared computer's code exchange (`rushes.lan`): no token yet
+HERE_PATH, OFFER_PATH = "/v1/pair/here", "/v1/pair/offer"  # a paired device about its own link (`rushes.mesh`)
+OWN_EDIT = "its owner's own edit comes first"
+OWN_EDIT_S = 30.0  # a device refused for that asks again after this long
 # A shared computer (`Sharing`) answers on the local network, in the studio's own process: a caller that has not shown a
 # token gets `UNAUTHENTICATED_S` seconds per request (the TLS handshake included), and connections are capped in total
 # and per address. Once a request carries a pair's token it has no time limit, so a long upload or run is never cut.
@@ -506,6 +523,7 @@ def _run_engine_child(  # noqa: PLR0913
     The result is sent and the pipe closed before any teardown, then the process leaves with ``os._exit`` so a crash in
     CUDA runtime teardown at interpreter exit (seen with CTranslate2 on Windows) cannot lose it."""
     _child_stderr_to_file(scratch)
+    _serving()
     status = 0
     try:
         eng = worker_engines(engine_ids).get(eid)
@@ -526,6 +544,12 @@ def _run_engine_child(  # noqa: PLR0913
             sys.stderr.flush()
         if CHILD_HARD_EXIT:
             os._exit(status)
+
+
+def _serving() -> None:
+    """In a job's own process: whatever it runs stays on this device."""
+    if multiprocessing.parent_process() is not None:
+        os.environ[SERVING_ENV] = "1"
 
 
 def _run_engine_child_job(  # noqa: PLR0913
@@ -616,6 +640,7 @@ def _run_engine_child_loop(  # noqa: PLR0913
     ``gpu_runtime`` it loads the GPU runtime first (`preload_gpu_runtime`): a spawned process starts without the one
     its parent loaded."""
     _child_stderr_to_path(stderr_path)
+    _serving()
     if gpu_runtime and backend != "cpu":
         preload_gpu_runtime()
     try:
@@ -705,6 +730,21 @@ def busy_from_cmd(cmd: str) -> Callable[[], str]:
         return (p.stdout.strip().splitlines() or [f"busy (exit {p.returncode})"])[0][:300]
 
     return check
+
+
+def own_edit() -> str:
+    """Why this device takes no work of others now: a Rushes run of its own holds its graphics chip, or its studio keeps
+    it (`rushes.lease`). "" when none does."""
+    from . import lease  # noqa: PLC0415
+
+    return OWN_EDIT if lease.busy(lease.LEASE, owner="a paired device") else ""
+
+
+def _busy(reason: str) -> EngineError:
+    e = EngineError("unavailable", f"worker busy: {reason}")
+    if reason == OWN_EDIT:
+        e.own_work = True  # type: ignore[attr-defined] - sent as a field of its own (`_stream_run`)
+    return e
 
 
 class keep_awake:  # noqa: N801 - used as a context manager
@@ -1415,6 +1455,13 @@ class Worker:
         started: Callable[[JobControl], None] | None = None,
     ) -> dict:
         """Run one job; returns the result line. ``emit`` sends log lines while it runs."""
+        serving = SERVING.set(True)
+        try:
+            return self._run(msg, emit, started)
+        finally:
+            SERVING.reset(serving)
+
+    def _run(self, msg: dict, emit: Callable[[dict], None], started: Callable[[JobControl], None] | None) -> dict:
         if msg.get("rushes_worker") != PROTOCOL:
             raise EngineError(
                 "protocol",
@@ -1439,7 +1486,7 @@ class Worker:
                 raise EngineError("unavailable", f"{eid}: backend {backend!r} is not available on this worker")
             reason = self.busy_check()
             if reason:
-                raise EngineError("unavailable", f"worker busy: {reason}")
+                raise _busy(reason)
             control.check()
             self._sweep_jobs()
             if job.exists():
@@ -1521,7 +1568,7 @@ class Worker:
                     with gate:
                         reason = self.busy_check()  # again after this request has reached its bounded execution slot
                         if reason:
-                            raise EngineError("unavailable", f"worker busy: {reason}")
+                            raise _busy(reason)
                         self.stats["runs"] += 1
                         t0 = time.monotonic()
                         try:
@@ -1678,6 +1725,8 @@ def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> Non
             err = {"kind": e.kind, "message": e.message, "fix": e.fix}
             if isinstance(e, ProviderCreationError):
                 err["provider_creation_failed"] = True  # optional field: the client may ask again after a pause
+            if getattr(e, "own_work", False):
+                err |= {"busy": True, "own_work": True, "retry_after": OWN_EDIT_S}
             if controls and controls[0].event.is_set() and controls[0].reason.startswith("lease expired"):
                 err["lease_expired"] = True  # optional field: the client may re-lease (older clients ignore it)
             result.append({"ok": False, "error": err})
@@ -1772,11 +1821,22 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             got = self.headers.get("Authorization", "")
             if hmac.compare_digest(got.encode(), f"Bearer {worker.token}".encode()):
                 return self._authenticated(None)
-            if worker.pairing is not None and got.startswith("Bearer ") and (pid := worker.pairing.check(got[7:])):
-                self.bearer = got[7:]
-                return self._authenticated(pid)
-            self._json(401, {"ok": False, "error": {"kind": "unavailable", "message": "bad or missing token"}})
+            self.bearer = got[7:] if got.startswith("Bearer ") else ""
+            if worker.pairing is not None and self.bearer:
+                if pid := worker.pairing.check(self.bearer):
+                    return self._authenticated(pid)
+                if (self.command, path) in (("POST", HERE_PATH), ("DELETE", "/v1/pair")):
+                    return True  # the token of a pair that is not finished opens these two, which look at it themselves
+            self._no_token()
             return False
+
+        def _no_token(self) -> None:
+            """401; with ``paired: false`` when it is sure that the token belongs to no pair here, so that the other
+            device can forget it (this device is known there by its certificate)."""
+            doc: dict[str, Any] = {"ok": False, "error": {"kind": "unavailable", "message": "bad or missing token"}}
+            if worker.pairing is not None and self.bearer and worker.pairing.unknown(self.bearer):
+                doc["paired"] = False
+            self._json(401, doc)
 
         def _prepare(self, body: dict | None = None) -> None:
             if not self.pair_id or not worker.lan_only or not lan.private(self.client_address[0]):
@@ -1809,19 +1869,35 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             if path == "/v1/prepare":
                 return self._prepare(body)
             try:
+                if path == HERE_PATH:
+                    return self._json(200, worker.pairing.here(self.bearer, self.client_address[0], body))
+                if path == OFFER_PATH:
+                    if not self.pair_id:
+                        return self._no_token()
+                    return self._json(200, worker.pairing.ask(self.pair_id, self.client_address[0], body))
                 if path == "/v1/pair":
                     try:
                         msg = bytes.fromhex(str(body.get("msg") or ""))
                     except ValueError:
                         msg = b""
-                    return self._json(200, {"ok": True, **worker.pairing.begin(msg, str(body.get("name") or ""))})
-                token, pid = worker.pairing.confirm(str(body.get("session") or ""), str(body.get("confirm") or ""))
+                    return self._json(
+                        200, {"ok": True, **worker.pairing.begin(msg, str(body.get("name") or ""), body.get("offer"))}
+                    )
+                address = self.client_address[0]
+                made = worker.pairing.confirm(
+                    str(body.get("session") or ""), str(body.get("confirm") or ""), token=body.get("token"), address=address
+                )
+            except lan.NotPaired:
+                return self._no_token()
             except RuntimeError as e:
                 return self._json(503, {"ok": False, "error": {"kind": "unavailable", "message": str(e)}})
             except lan.PairingRefused as e:
                 return self._json(403, {"ok": False, "error": {"kind": "unavailable", "message": str(e)}})
-            _log(f"paired with {self.client_address[0]} ({pid})")
-            self._json(200, {"ok": True, "token": token, "id": pid})
+            except OSError as e:
+                why = f"that device could not read or write its pairs ({e.strerror or type(e).__name__})"
+                return self._json(503, {"ok": False, "error": {"kind": "unavailable", "message": why}})
+            _log(f"paired with {address} ({made['id']})")
+            self._json(200, {"ok": True, **made})
 
         def _route(self) -> tuple[str, dict[str, list[str]]]:
             u = urllib.parse.urlsplit(self.path)
@@ -1894,10 +1970,11 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             if not self._gate():
                 return
             path, _ = self._route()
-            if path == "/v1/pair" and worker.pairing is not None:  # the client removes its own pair
-                got = self.headers.get("Authorization", "")
-                pid = worker.pairing.check(got[7:]) if got.startswith("Bearer ") else None
-                return self._json(200, {"ok": bool(pid and worker.pairing.remove(pid))})
+            if path == "/v1/pair" and worker.pairing is not None:  # the other device ends its own pair
+                try:
+                    return self._json(200, {"ok": True}) if worker.pairing.drop(self.bearer) else self._no_token()
+                except OSError:
+                    return self._json(503, {"ok": False, "error": {"kind": "unavailable", "message": "try again later"}})
             m = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})", path)
             if m:
                 if not worker.cancel_job(m.group(1)):
@@ -1908,7 +1985,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             if not self._gate():
                 return
             path, _ = self._route()
-            if (path in PAIR_PATHS or path == "/v1/prepare") and worker.pairing is not None:
+            if (path in PAIR_PATHS or path in ("/v1/prepare", HERE_PATH, OFFER_PATH)) and worker.pairing is not None:
                 return self._pair(path)
             heartbeat = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})/heartbeat", path)
             if heartbeat:
@@ -2069,8 +2146,8 @@ def share_pairs(folder: Path | None = None) -> lan.Pairing:
 
 
 SHARE_ABOUT = (
-    "Computers on this network that you pair with can send footage here and run Rushes' models on this computer's GPU "
-    "and processor. With discovery installed, sharing announces the GPU, memory and Rushes version on this network."
+    "Devices on this network that you pair with can send footage here and run Rushes' models on this device's GPU "
+    "and processor. Your own edits come first. With discovery installed, it announces the GPU, memory and Rushes version on this network."
 )
 
 
@@ -2149,6 +2226,7 @@ class Sharing:
             ) from None
         try:
             pairing = lan.Pairing(folder / "pairs.json", fp)
+            worker_kw.setdefault("busy_check", own_edit)
             worker = Worker(
                 token=secrets.token_urlsafe(32),  # never shown: a shared computer takes pairs only
                 root=root,
@@ -2174,7 +2252,14 @@ class Sharing:
             pairing.forget_all()  # every client pinned the old certificate
             show(note)
         pairing.on_code = lambda c: show(f"Pairing code: {lan.shown(c)} (for {lan.CODE_S / 60:.0f} minutes)") if c else None
-        pairing.on_pair = lambda row: show(f"Paired with {row.get('name') or 'a computer'} ({row['id']})")
+        pairing.on_pair = lambda row: show(
+            f"Paired with {row.get('name') or 'a device'} ({row['id']})"
+            + (": you may use each other" if row.get("both") else ": it may use this device")
+        )
+        pairing.on_ask = lambda row: show(
+            f"{row['name']} at {row['address']} asks that you may use it too. Only when its screen shows {row['number']}: "
+            f"type both {row['id']}, or not {row['id']}"
+        )
         shown_host = f"[{host}]" if ":" in host else host
         url = f"https://{shown_host}:{srv.server_address[1]}"
         thread = threading.Thread(target=worker.serve, args=(srv,), daemon=True, name="rushes-share")
@@ -2182,6 +2267,8 @@ class Sharing:
         threading.Thread(target=worker._probe_engines, daemon=True, name="rushes-probe").start()  # ready when asked
         sharing = cls(worker, srv, thread, url, pairing, hold)
         threading.Thread(target=sharing._watch, daemon=True, name="rushes-share-pairs").start()
+        with contextlib.suppress(OSError):
+            pairing.files.listens((host, srv.server_address[1]))
         sharing.announcement = discovery.announce(host, srv.server_address[1])
         show(f"Sharing this computer at {url}. {SHARE_ABOUT}")
         return sharing
@@ -2199,9 +2286,12 @@ class Sharing:
             return len(self.worker.owners)
 
     def remove_pair(self, pair_id: str) -> bool:
-        """Remove a pair: its token is refused from now on, its jobs here are cancelled and its connections close."""
-        removed = self.pairing.remove(pair_id)
+        """Remove a pair: its token is refused from now on, its jobs here are cancelled and its connections close. The
+        other device forgets it too, at once or when it is reachable (`rushes.mesh`)."""
+        removed, told = self.pairing.files.forget(pair=pair_id, tell=True)
         self._end(pair_id, "that computer's pair was removed here")
+        if told:
+            mesh.send_notices(self.pairing.files, only=told)
         return removed
 
     def _end(self, pair_id: str | None, reason: str) -> None:
@@ -2229,6 +2319,8 @@ class Sharing:
             with contextlib.suppress(Exception):
                 self.announcement.close()
             self.announcement = None
+        with contextlib.suppress(OSError):
+            self.pairing.files.listens(None)
         self.pairing.close()
         self.worker.close()
         self._end(None, "sharing was switched off on that computer")
@@ -2295,7 +2387,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="free GPU memory a kept-warm model must leave after a job, or it is released "
         f"(default: RUSHES_WORKER_WARM_HEADROOM_GB or {WARM_HEADROOM_GB:g})",
     )
-    sh = sub.add_parser("share", help="share this computer with others on the local network (pair with a code)")
+    sh = sub.add_parser("share", help="let paired devices on the local network use this one (pair with a code)")
     sh.add_argument("--host", default=None, help="the address to listen on (default: this computer's LAN address)")
     sh.add_argument("--port", type=int, default=lan.SHARE_PORT)
     sh.add_argument("--root", default=None, help="work folder (default: <user cache>/rushes/worker-share)")
@@ -2310,6 +2402,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         try:
             sharing.worker.preparation.notify = lambda line: print(line, flush=True)
+            keeper = mesh.Keeper(sharing.pairing.files).start()
             sharing.show_code()
             print("Press Enter for a new pairing code; Ctrl+C stops sharing.", flush=True)
             while sharing.thread.is_alive():
@@ -2317,7 +2410,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                     sharing.thread.join()
                     break
                 action, _, key = line.strip().partition(" ")
-                if action in ("allow", "no"):
+                if action in ("both", "not"):
+                    try:
+                        sharing.pairing.answer(key, action == "both")
+                    except lan.PairingRefused as e:
+                        print(e, flush=True)
+                elif action in ("allow", "no"):
                     try:
                         sharing.worker.preparation.decide(key, action == "allow")
                     except ValueError as e:
@@ -2326,6 +2424,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     sharing.show_code()
         except KeyboardInterrupt:
             sharing.stop()
+            keeper.last_word()
         return 0
     try:
         policy = VramPolicy.from_env(a.keep_warm, a.warm_headroom_gb)

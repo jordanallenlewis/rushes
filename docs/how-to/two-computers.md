@@ -1,7 +1,8 @@
 # Two computers: make one video with both
 
 Use a second computer on your local network, for example a desktop with a GPU, from the one you edit on. Both run
-Rushes. You pair them once with a short code. After that, every run sends pieces of its heavy steps (matting, skin,
+Rushes. You pair them once with a short code, and then each may use the other. Devices paired this way are your
+**device mesh**. After that, every run sends pieces of its heavy steps (matting, skin,
 background blur and other model work) to each worker you chose, and to more than one at a time when you pair several.
 
 Matte inference sends a lossless proxy of the requested range. Finishing a matte on a worker's processor sends
@@ -44,7 +45,7 @@ computer sees the name you chose for this one. Network discovery still uses a ra
 
 On the computer with the GPU, either:
 
-- in the studio (`rushes serve --open`): **Hardware**, then switch on **Share this computer**, or
+- in the studio (`rushes serve --open`): **Hardware**, then switch on **Others may use this device**, or
 - in a terminal: `rushes worker share`
 
 Sharing is off until you switch it on. It listens on this computer's LAN address (port 8792) and says the address,
@@ -55,7 +56,7 @@ studio while `rushes worker share` runs (or the other way round) says so and cha
 
 ### After a restart
 
-The studio and the desktop app remember **Share this computer** for this computer. Left on, it is switched on again a few
+The studio and the desktop app remember **Others may use this device**. Left on, it is switched on again a few
 seconds after the next start, and **Hardware** says so. Switched off, it stays off.
 
 - It comes back only when a computer is paired, and never with a pairing code open: only paired computers get in.
@@ -66,16 +67,16 @@ seconds after the next start, and **Hardware** says so. Switched off, it stays o
 `rushes worker share` in a terminal is not remembered: it shares until you stop it.
 
 If sharing says it needs `spake2`, run `pip install "rushes[lan]"` in the environment that runs Rushes, then
-restart Rushes. If the port is taken, close the other listener before trying again. In **Add worker**, enter
+restart Rushes. If the port is taken, close the other listener before trying again. In **Add device**, enter
 the address shown on the other computer.
 
 ## 3. Pair from the computer you edit on
 
-On the computer you share, open a code: in the studio choose **Show a code** under Share this computer; in the
+On the computer you share, open a code: in the studio choose **Show a code** under Others may use this device; in the
 terminal, `rushes worker share` prints one when it starts and a new one each time you press Enter. The code lasts two
 minutes. Only the person at that computer opens a code: nothing on the network can open, replace or close one.
 
-On the computer you edit on, in the studio: **Hardware**, **Add worker**, **Find computers**. Select a computer
+On the computer you edit on, in the studio: **Hardware**, **Add device**, **Find devices**. Select a device
 or type its address. Check the address against the sharing screen, enter the code it shows, then choose **Pair**. From a terminal instead:
 
 ```bash
@@ -83,6 +84,30 @@ rushes worker search
 rushes worker pair ADDRESS --code 123456
 rushes worker list
 ```
+
+### Each may use the other
+
+The one code pairs both directions, and both screens say so before you confirm. The dialog also holds the switch
+**Others may use this device** for the device you are on:
+
+- On (suggested the first time): the other device can use this one too.
+- Off: this device uses the other one. The other one lists it as **Not shared**, with the reason, until you switch it on.
+
+Each device's own edits come first. While one runs, the device takes no work from others, and the device that asked does
+that work itself. Work is never passed on to a third device, and two devices paired with the same third one are not
+paired with each other.
+
+If the dialog says that the other device does not reach this one, allow Rushes in this device's firewall for private
+networks.
+
+**An older Rushes on the other device** pairs in one direction. Update Rushes there, then use the next section.
+
+### Pairs made before
+
+A pair made with an older Rushes keeps working in its one direction. To add the other one, select the device in
+**Hardware** and choose **Use both ways**. The other device shows the question with a number: choose **Agree** there when
+both screens show the same number. In a terminal: `rushes worker both ID`, and on a device shared with
+`rushes worker share`, type `both` and the id it prints.
 
 **Discovery and security.** Only while sharing, Rushes announces a random name, local address and port, GPU,
 memory when known and Rushes version over mDNS on the listener's IPv4 interface. It omits the computer's system
@@ -93,15 +118,17 @@ For IPv6, another interface or networks that block multicast, type the address.
 
 How pairing works: both computers run SPAKE2 with the code, bound to the certificate this computer sees. The other
 computer first proves that it knows the code, and only then does this computer store anything or pin its certificate;
-then this computer proves it, and only then does the other one send the token for this pair. So a computer in the
+then this computer proves it, and only then do the two exchange one token for each direction. The proofs cover the
+certificates of both. When the connection breaks in between, neither device is paired. So a computer in the
 middle with its own certificate, or one that only pretends to share, cannot pair, and nothing it sees lets it try codes
 on its own. Each try is one guess at the other computer: three tries use a code up, and a wrong, expired or already
 used code is refused: open a new one. Each pair has its own token. If the other computer is set up again, its
 certificate changes and this computer refuses it until you remove it and pair again.
 
-On the computer you share, the computers paired with it are listed under Share this computer, with when each was
+On the computer you share, the devices paired with it are listed under Others may use this device, with when each was
 added and last used, and each new pair is announced there (and in the terminal of `rushes worker share`). **Remove**
-ends that pair: its jobs here stop, its connections close, and it can no longer use this computer. In a terminal:
+ends that pair on both devices: its jobs here stop, its connections close, and neither can use the other. A device that
+is off learns it when it is back. In a terminal:
 
 ```bash
 rushes worker pairs                 # id, name, added, last used
@@ -122,7 +149,7 @@ computer receiving the download if needed. A retry skips verified files.
 
 **On the shared computer**, open **Hardware** and choose **Allow** or **Not now**. Requests expire after five minutes.
 If you started sharing in a terminal, type the decision and request number it prints. To allow further requests
-while the studio shares this computer, switch on **Paired computers may add missing Rushes parts**.
+while the studio shares this computer, switch on **Paired devices may add missing Rushes parts**.
 It starts off each time. Turn it off to ask again, remove a pair to revoke access, or stop sharing.
 
 Only missing, permissively licensed models with checked downloads are offered. For optional software, follow
@@ -145,8 +172,8 @@ report goes to standard output. Press Enter to skip an item.
 ## 4. Choose the devices
 
 Each device of each worker is one row on the Hardware screen, with its own switch, its memory and its state (Ready,
-Busy, Off, Offline, Update ...). **Test connection** asks it now and sends no footage. A switch applies to the next
-run. **Remove this worker** forgets the pair here and asks the other computer to forget it too.
+Busy, Off, Not shared, Offline, Update ...). **Test connection** asks it now and sends no footage. A switch applies to the next
+run. **Remove this device** ends the pair on both devices.
 
 A worker set with `RUSHES_REMOTE_URL` ([../remote-workers.md](../remote-workers.md)) keeps working and is one more row.
 

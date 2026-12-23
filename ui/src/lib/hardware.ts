@@ -130,6 +130,7 @@ export function deviceRows(hw: Hardware, live: HardwareLive | null, choice: Hard
 
 /** A paired worker's state, whatever its device's switch says: one that does not answer or needs an update says so. */
 function pairedState(w: PairedWorker, on: boolean): DeviceRow['state'] {
+  if (w.state === 'off') return { text: 'Not shared', tone: 'muted' };
   if (w.state === 'missing') return { text: 'Offline', tone: 'danger' };
   if (w.state === 'update') return { text: w.update ? `Update ${w.update}` : 'Another version', tone: 'danger' };
   if (!on) return { text: 'Off', tone: 'muted' };
@@ -144,7 +145,7 @@ export function pairedRows(paired: PairedWorker[], live: HardwareLive | null = n
     const base = { does: '', about: '', warning: null, worker: w.id };
     function sample(id: string, on: boolean) {
       const reading = live?.devices.find((d) => d.id === id) ?? (id.endsWith('-cpu') ? undefined : live?.devices.find((d) => d.id === `paired-${w.id}`));
-      const state = w.state === 'update' ? 'update' : reading?.state === 'offline' ? 'missing' : reading?.state === 'busy' ? 'busy' : w.state;
+      const state = w.state === 'update' || w.state === 'off' ? w.state : reading?.state === 'offline' ? 'missing' : reading?.state === 'busy' ? 'busy' : w.state;
       return { id, ...meters(reading), state: pairedState({ ...w, state }, on) };
     }
     if (!w.devices.length && !w.components?.length) {
@@ -183,7 +184,7 @@ export function computerGroups(hw: Hardware, rows: DeviceRow[], workers: PairedW
     const devices = rows.filter((r) => r.worker === w.id);
     const sample = live?.devices.find((d) => d.id === `paired-${w.id}` || d.id.startsWith(`paired-${w.id}-`));
     let state = pairedState(w, true);
-    if (w.state !== 'update' && sample?.state === 'offline') state = { text: sample.since ? `Offline since ${clock(sample.since)}` : 'Offline', tone: 'danger' };
+    if (w.state !== 'update' && w.state !== 'off' && sample?.state === 'offline') state = { text: sample.since ? `Offline since ${clock(sample.since)}` : 'Offline', tone: 'danger' };
     else if (w.state === 'ok' && sample?.state === 'busy') state = busy(sample)!;
     groups.push({ id: w.id, name: w.name || w.machine || w.address, state, devices });
   }

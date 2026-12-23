@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import HardwareView from '../../src/views/Hardware.svelte';
 import * as platform from '../../src/lib/platform';
 import { app, hashFor, parseHash } from '../../src/lib/app.svelte';
-import { clock, deviceRows, gb, jobTime, lastJobs, otherApps, workerUrl } from '../../src/lib/hardware';
+import { clock, deviceRows, gb, jobTime, lastJobs, otherApps, pairedRows, workerUrl } from '../../src/lib/hardware';
 import { modelsRunOn, sectionOf, sectionShown, SETTINGS_SECTIONS } from '../../src/lib/settings';
 import type { DeviceLive, Hardware, HardwareChoice, HardwareGpu, HardwareLive, PairedWorker } from '../../src/lib/types';
 
@@ -295,9 +295,9 @@ it('groups devices, keeps offline computers, and edits all three kinds of names'
       expect(await screen.findByRole('button', { name: 'Rename ' + label + ' 2' })).toBeVisible();
       expect(rename).toHaveBeenCalledWith(id, label + ' 2');
     }
-    await fireEvent.click(screen.getByRole('button', { name: 'Add worker' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Add device' }));
     await fireEvent.input(screen.getByLabelText('Address'), { target: { value: '192.0.2.1' } });
-    expect(screen.getByText(/That’s this computer/)).toBeVisible();
+    expect(screen.getByText(/That’s this device/)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Pair' })).toBeDisabled();
   } finally {
     cleanup();
@@ -316,7 +316,7 @@ it.each(['Pairing needs spake2. Run pip install "rushes[lan]"', 'Close any other
   vi.spyOn(app.client, 'setSharing').mockResolvedValue({ ...sharing, error });
   try {
     render(HardwareView);
-    await fireEvent.click(await screen.findByRole('switch', { name: 'Share this computer' }));
+    await fireEvent.click(await screen.findByRole('switch', { name: 'Others may use this device' }));
     expect(await screen.findByText(error)).toBeVisible();
     expect(screen.queryByTestId('sharing-code')).toBeNull();
     expect(screen.queryByTestId('sharing-show-code')).toBeNull();
@@ -326,4 +326,10 @@ it.each(['Pairing needs spake2. Run pip install "rushes[lan]"', 'Close any other
     app.caps = before;
     vi.restoreAllMocks();
   }
+});
+
+it('lists a device whose owner does not share it with that state, whatever its last sample said', () => {
+  const quiet = { id: 'q', source: 'paired' as const, address: 'https://192.0.2.2:8792', name: 'Tower', version: '1.2', state: 'off' as const, why: 'its owner has not switched on Others may use this device', update: null, devices: [] };
+  const [row] = pairedRows([quiet], { at: 0, devices: [{ id: 'paired-q', state: 'offline', doing: null, since: 1, used_mib: null, total_mib: null, util: null, temp_c: null }], jobs: {} });
+  expect(row.state).toEqual({ text: 'Not shared', tone: 'muted' });
 });

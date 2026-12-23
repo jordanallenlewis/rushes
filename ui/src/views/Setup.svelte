@@ -160,7 +160,7 @@
           <div class="skeleton tall" aria-busy="true" aria-label="Looking at this computer's hardware"></div>
         {/if}
         {#if app.caps.workers}
-          <p class="note"><button class="btn" disabled={busy} onclick={() => (adding = true)}>Add worker</button> Find computers on this network or type an address.</p>
+          <p class="note"><button class="btn" disabled={busy} onclick={() => (adding = true)}>Add device</button> Find devices on this network or type an address.</p>
           <p role="status">{paired}</p>
         {/if}
         {#if !plan && !result}<p class="dim">Looking for optional tools…</p>{/if}
