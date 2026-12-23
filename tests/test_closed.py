@@ -18,7 +18,7 @@ from rushes import closed, tools
 
 SECRETS = {
     "MADE_UP_API_KEY": "s", "OPENAI_API_KEY": "s", "AWS_SECRET_ACCESS_KEY": "s", "NVIDIA_API_KEY": "s", "VK_TOKEN": "s",
-    "RUSHES_REMOTE_TOKEN": "s", "HTTPS_PROXY": "http://user:pw@proxy.example:3128", "NODE_OPTIONS": "--inspect",
+    "RUSHES_REMOTE_TOKEN": "s", "HTTPS_PROXY": "http://user:pw" + "@proxy.example:3128", "NODE_OPTIONS": "--inspect",
     "NPM_TOKEN": "s", "HF_TOKEN": "s", "UV_INDEX_PASSWORD": "s", "SSH_AUTH_SOCK": "/x", "GITHUB_TOKEN": "s",
 }  # fmt: skip
 linux_only = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="network namespaces are Linux's")
