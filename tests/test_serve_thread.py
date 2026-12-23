@@ -80,3 +80,19 @@ def test_thread_body_rules(root):
         r = c.post("/api/takes/take1/thread", json=body, headers=AUTH)
         assert r.status_code == 400, body
     assert not (root / "take1" / "thread.json").exists()
+
+
+def test_conversation_undo_after_restart(root, monkeypatch):
+    monkeypatch.setenv("RUSHES_SETTINGS", str(root.parent / "settings.toml"))
+    c = make_client(root)
+    endpoint = "/api/takes/take1/thread"
+    body = {"text": "remove this", "id": _graphic(c), "mode": "change", "run": False}
+    first = c.post(endpoint, json=body, headers=AUTH)
+    assert first.status_code == 200, first.text
+    c = make_client(root)
+    reply = c.get(endpoint, headers=AUTH).json()["data"]["messages"][-1]
+    assert reply["undoable"]
+    undone = c.post(endpoint, json={"mode": "undo", "undo": reply["id"], "text": "Undo"}, headers=AUTH)
+    assert undone.status_code == 200, undone.text
+    assert not undone.json()["data"]["run"]
+    assert not json.loads((root / "take1" / "edits.json").read_text()).get("graphics")

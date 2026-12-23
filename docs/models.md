@@ -228,7 +228,7 @@ In Studio, choose **Off**, **Advise** or **Run it** on the last step of a new pr
 tab. Studio remembers the choice for that project. If the control is unavailable, check the profile’s
 allowed services and local model under **Settings → AI services**.
 
-After the run, open **Review → Co-pilot**. Expand **Edit brief** for the full plan. Select a critic’s
+After the run, open **Review → [Agent](how-to/agent-panel.md) → Co-pilot**. Expand **Edit brief** for the full plan. Select a critic’s
 time to jump to that moment in the player. **Apply** and **Undo** change one edit at a time and leave
 your pending feedback alone. Run again with the co-pilot off to update the video.
 

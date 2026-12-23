@@ -39,6 +39,7 @@ describe('agent model', () => {
     expect(s.uncertain).toHaveLength(1);
     expect(s.uncertain[0].default).toBe('cut it');
     s = agentReduce(s, e('resolved', { id: 'u1' }));
+    expect(s.resolved[0]).toMatchObject({ question: 'Keep the cough at 0:12?', answer: 'cut it' });
     expect(s.uncertain).toHaveLength(0);
     s = agentReduce(s, e('now', { text: 'x' }));
     s = agentReduce(s, { ...e('run_start', { stage: null }), run: 'r2' });

@@ -48,12 +48,13 @@ export interface AgentView {
   decisions: Decided[];
   waiting: { on: string; text: string } | null;
   uncertain: Uncertain[];
+  resolved: { question: string; answer: string; t: number }[];
   seen: boolean; // any agent event at all (else the panel explains it is quiet)
   run: string | null;
 }
 
 export function emptyAgent(): AgentView {
-  return { now: null, next: [], preparing: [], considering: null, decisions: [], waiting: null, uncertain: [], seen: false, run: null };
+  return { now: null, next: [], preparing: [], considering: null, decisions: [], waiting: null, uncertain: [], resolved: [], seen: false, run: null };
 }
 
 type Loose = { type: string; run: string; stage: string | null; t: number; seq: number; [k: string]: unknown };
@@ -158,12 +159,16 @@ export function agentReduce(s: AgentView, ev: { type: string; run?: string }): A
           ...s.uncertain.filter((u) => u.id !== str(e.id)),
           {
             id: str(e.id, `u${e.seq}`), question: str(e.question ?? e.text), default: str(e.default) || null,
-            options: (e.options as string[]) ?? [], assumption: e.type === 'assumption' || e.assumption === true, stage: e.stage, t: e.t,
+            options: strings(e.options), assumption: e.type === 'assumption' || e.assumption === true, stage: e.stage, t: e.t,
           },
         ],
       };
-    case 'resolved':
-      return { ...s, uncertain: s.uncertain.filter((u) => u.id !== str(e.id)) };
+    case 'resolved': {
+      const item = s.uncertain.find(u => u.id === str(e.id));
+      if (!item) return s;
+      const answer = str(e.answer) || str(e.text) || item.default || 'Decided';
+      return { ...s, uncertain: s.uncertain.filter(u => u !== item), resolved: [...s.resolved, { question: item.question, answer, t: e.t }] };
+    }
     case 'run_end':
       // The run is over: the agent waits on the user. A `waiting` event after run_end (or one already set by the
       // agent for the review) wins; this is the fallback when none comes.

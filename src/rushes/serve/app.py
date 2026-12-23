@@ -671,7 +671,10 @@ def build_app(cfg: Config) -> Starlette:
     @handle("thread show")
     async def thread_get_ep(request: Request) -> Response:
         t = take_dir(request.path_params["take"])
-        return await cli(["thread", "show", str(t)])
+        from ..conversation import history  # noqa: PLC0415
+
+        in_run(t, "thread.json")
+        return _ok("thread show", await anyio.to_thread.run_sync(history, t))
 
     @handle("thread say")
     async def thread_say_ep(request: Request) -> Response:
@@ -681,7 +684,7 @@ def build_app(cfg: Config) -> Starlette:
         take = request.path_params["take"]
         t = take_dir(take)
         body = await _small_body(request)
-        unknown = sorted(set(body) - {"profile", "text", "at", "id", "propose", "signoff", "no_signoff", "run"})
+        unknown = sorted(set(body) - {"profile", "text", "at", "id", "propose", "signoff", "no_signoff", "run", "mode", "undo"})
         if unknown:
             raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"profile": "...", "text": "..."}')
         prof = profile_of(request.query_params.get("profile") or body.get("profile"))
@@ -700,7 +703,26 @@ def build_app(cfg: Config) -> Starlette:
         from ..cli import call  # noqa: PLC0415
 
         with runs.hold(take):  # edits.json is the take's: as feedback apply holds it
-            env, _rc = await anyio.to_thread.run_sync(call, [*argv, *profile_flags()])
+            if "mode" in body:
+                from ..conversation import turn  # noqa: PLC0415
+                from ..pipeline import Ctx  # noqa: PLC0415
+                from ..profiles import load  # noqa: PLC0415
+
+                _, run = run_dir(take, prof)
+                in_run(run, "work/draft/review.json")
+                in_run(run, "feedback_log.json")
+                in_run(run, "work/events.ndjson")
+                in_run(run, "work/storyboard/proposal.json")
+                for name in ("thread.json", "edits.json", "feedback.json"):
+                    in_run(t, name)
+
+                def converse() -> dict:
+                    ctx = Ctx(t, run, load(prof, profile_dirs()))
+                    return turn(ctx, body["mode"], body["text"], body.get("at"), body.get("id"), body.get("undo"))
+
+                env = envelope("thread say", True, await anyio.to_thread.run_sync(converse))
+            else:
+                env, _rc = await anyio.to_thread.run_sync(call, [*argv, *profile_flags()])
         if not env["ok"] or not env["data"].get("next") or body.get("run") is False:
             if env["ok"]:
                 env["data"]["run"] = None

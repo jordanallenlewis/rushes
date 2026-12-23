@@ -410,7 +410,14 @@ def describe(entry: dict, pack: dict) -> str:
 
 
 def parse_to_run(
-    ctx: Any, base_profile: Any, text: str, *, at: float | None = None, selected: str | None = None, llm: bool = False
+    ctx: Any,
+    base_profile: Any,
+    text: str,
+    *,
+    at: float | None = None,
+    selected: str | None = None,
+    llm: bool = False,
+    structure_only: bool = False,
 ) -> dict:
     """``rushes feedback parse``: the current review pack of the run, then ``parse``; with ``llm`` and a language model
     set up in the profile (``[llm]``; never from edits.json), what the parser does not understand goes to the model
@@ -453,6 +460,12 @@ def parse_to_run(
     )
     t = float(at or 0.0)
     for_agent = {"notes": [{"t": t, "text": text, "near": fb._near(pack, t)}], "text": None, "unmapped": []}
+    if structure_only:
+        # Automatic directions expose only validated references and times to the proposer.
+        # Keep the real pack for validation and human-readable explanations.
+        for_agent["structure_only"] = True
+        if selected and selected in _index(pack):
+            for_agent["notes"][0]["near"] = [selected]
     with disclosure.bound(ctx):
         props, prof, warns = fb.propose(provider, pack, for_agent, take_prof)
     changes = []

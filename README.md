@@ -76,7 +76,8 @@ Privacy & Security, and press Open Anyway ([the steps](docs/desktop.md#the-first
 
 1. **You're in the pilot seat, or hands-off.** Watch the run in the studio, change any decision (a cut, a
    caption, a card) by clicking, by a note, from the command line or through your own AI agent, and only what changed
-   re-renders. The optional [co-pilot](docs/models.md#co-pilot) can write an edit brief, suggest changes or apply
+   re-renders. In [Agent](docs/how-to/agent-panel.md), ask about a choice, point to a moment, request a change
+   and undo it after reopening the project. The optional [co-pilot](docs/models.md#co-pilot) can write an edit brief, suggest changes or apply
    them and have a fresh critic check the draft before the final quality checks. In Studio, choose the level
    for each project, then open Review to apply or undo individual changes and jump to the critic’s findings.
 2. **Local-first and vendor-neutral.** It runs on your CPU or your own GPU (NVIDIA, AMD, Intel, Apple), with open

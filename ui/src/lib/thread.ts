@@ -5,6 +5,8 @@
 import type { RunRequest, ThreadMessage } from './types';
 
 export interface ThreadSay {
+  mode?: 'ask' | 'change' | 'undo';
+  undo?: string;
   profile: string;
   text: string;
   /** The playhead, output seconds: what "this" is when nothing is selected. */

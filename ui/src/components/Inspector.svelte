@@ -44,11 +44,13 @@
     </div>
   {/if}
   <div class="pane" id="insp-pane" role={item ? 'tabpanel' : undefined} aria-labelledby={item ? `insp-tab-${tab}` : undefined}>
-    {#if tab === 'item' && item}{@render item()}{:else}{@render agent()}{/if}
+    {#if tab === 'item' && item}{@render item()}{/if}
+    <div class="conversation" hidden={tab !== 'agent'}>{@render agent()}</div>
   </div>
 </aside>
 
 <style>
+  .conversation:not([hidden]) { display: contents; }
   .inspector { position: relative; flex: none; display: flex; flex-direction: column; width: var(--inspector-w); min-width: 0; min-height: 0; border-left: 1px solid var(--c-line); background: var(--c-surface); }
   .edge { position: absolute; z-index: 5; top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; touch-action: none; }
   .edge::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background var(--m-fast) var(--ease); }

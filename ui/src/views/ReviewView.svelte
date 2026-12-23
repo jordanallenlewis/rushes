@@ -1,5 +1,4 @@
 <script lang="ts">
-  import CopilotPanel from '../components/CopilotPanel.svelte';
   import { applies, draftCorrection } from '../lib/changes';
   import { onMount, tick, untrack } from 'svelte';
   import { openRequest } from '../lib/openRequest.svelte';
@@ -52,7 +51,7 @@
     dismissed = [...dismissed, f];
   }
   let pack = $state<ReviewPack | null>(null);
-  let hasCopilot = $state(false);
+
   let packError = $state<string | null>(null);
   let signoff = $state<SignoffStatus | null>(null);
   let source = $state<'draft' | 'master' | 'ba'>('master');
@@ -220,9 +219,14 @@
     if (video.paused) void video.play();
     else video.pause();
   }
+  $effect(() => {
+    s.review = { list, seek, saving };
+    return () => { s.review = null; };
+  });
   function seek(x: number) {
     unskim();
     t = Math.min(Math.max(0, x), duration || 0);
+    s.point = { at: t };
     if (video && Math.abs(video.currentTime - (t + off)) > 0.01) video.currentTime = t + off;
   }
   // Skimming: the picture shows the moment you point at on the timeline; the playhead and its timecode stay.
@@ -260,6 +264,7 @@
   function pick(d: Decision, focus = false) {
     seek(d.t0 + 0.001);
     picked = d.id;
+    s.point = { id: d.id, at: d.t0, label: d.text?.slice(0, 36) || 'Selection' };
     if (focus) void focusRow(d.id);
   }
   // Keys keep the focus on the row they act on, so the next key lands where you are looking. A focus that is
@@ -715,11 +720,7 @@
     </div>
   {:else}
     {#if learnAsk && s.profile}<StyleOffer profile={s.profile} client={app.client} ask={learnAsk} />{/if}
-    {#if app.caps.copilot && !s.active}
-      <CopilotPanel take={s.take} profile={s.profile} {list} {seek} bind:hasCopilot
-        readOnly={!!s.profileMissing || !app.caps.feedback || s.fb.dirty || saving} />
-    {/if}
-    {#if !hasCopilot && pack?.findings?.length && source === 'draft'}
+    {#if !s.hasCopilot && pack?.findings?.length && source === 'draft'}
       <details class="findings">
         <summary>Draft suggestions ({pack.findings.length - dismissed.length})</summary>
         {#each pack.findings.filter(f => !dismissed.includes(f)) as f}
@@ -860,7 +861,7 @@
 
   <Timeline
     {duration}
-    bind:time={t}
+    bind:time={() => t, (value) => { t = value; s.point = { at: value }; }}
     bind:span
     peaks={s.peaks}
     words={s.words}

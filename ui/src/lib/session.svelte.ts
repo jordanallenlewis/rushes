@@ -24,6 +24,10 @@ export function usable(ev: unknown): ev is RushesEvent {
 }
 
 export class Session {
+  point = $state<import('./conversation').Point | null>(null);
+  board = $state.raw<import('./boardSession.svelte').BoardSession | null>(null);
+  review = $state.raw<{ list: import('./reviewModel').Decision[]; seek: (time: number) => void; saving: boolean } | null>(null);
+  hasCopilot = $state(false);
   run = $state<RunView>(emptyRun());
   agent = $state<AgentView>(emptyAgent());
   conn = $state<Conn>('connecting');

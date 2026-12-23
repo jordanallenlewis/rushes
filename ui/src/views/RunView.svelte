@@ -37,6 +37,7 @@
     return best ?? r.current ?? [...r.order].reverse().find((name: string) => !!r.stages[name]?.frame) ?? null;
   });
   $effect(() => { const follow = following; untrack(() => (holdStage = follow ? null : (holdStage ?? autoStage))); });
+  $effect(() => { if (!following && pinned) s.point = { at: pinned.t_out }; });
   const scrubStage = $derived(!following && holdStage ? holdStage : autoStage);
   const kept = $derived(scrubStage ? (s.frames.byStage[scrubStage] ?? []) : []);
   $effect(() => { const first = reducedMotion && !following && !pinned ? kept[0] : null; if (first) untrack(() => (pinned = first)); });

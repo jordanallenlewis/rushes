@@ -46,9 +46,9 @@
   let moreWrap = $state<HTMLDivElement>();
   let menu = $state<HTMLDivElement>();
   let confirmState = $state<null | { title: string; message: string; confirmLabel: string; cancelLabel?: string; destructive?: boolean; action: () => void }>(null);
-  // the storyboard has a pane of its own, and nothing in it is about a run
   const onBoard = $derived(app.route.view === 'storyboard' && !!app.caps.storyboard);
-  const inspectorOpen = $derived(!onBoard && shell.inspector());
+  let sheet = $state<HTMLDialogElement>();
+  const inspectorOpen = $derived(shell.inspector());
   const inspectorKeys = $derived(commands.shown('panel.inspector', 'Mod+Alt+I'));
   const undoKeys = $derived(commands.shown('review.undo', 'Mod+Z'));
   const redoKeys = $derived(commands.shown('review.redo', 'Mod+Shift+Z'));
@@ -88,7 +88,7 @@
     return argv?.length ? 'guided' : startedMode;
   });
   const paused = $derived(s.active?.state === 'paused');
-  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, questions: s.agent.uncertain, stopped, videoSecs: s.duration }));
+  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, questions: autonomy.level === 'hands-off' ? [] : s.agent.uncertain.filter(q => !s.changes.some(c => c.id === q.id)), stopped, videoSecs: s.duration }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
@@ -105,7 +105,7 @@
       { id: 'view.review', title: 'Review view', group: 'Project', keys: '2', icon: 'eye', menu: 'View', aliases: ['decisions', 'notes'], run: () => app.go({ view: 'review' }) },
       { id: 'view.outputs', title: 'Outputs: everything the run made', group: 'Project', keys: '3', icon: 'film', menu: 'View', aliases: ['export', 'video', 'files', 'thumbnails'], run: () => app.go({ view: 'outputs' }) },
       { id: 'view.storyboard', title: 'Storyboard view', group: 'Project', keys: '4', icon: 'grid', menu: 'View', aliases: ['parts', 'story', 'preview'], when: () => !!app.caps.storyboard, run: () => app.go({ view: 'storyboard' }) },
-      { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Project', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['agent panel', 'assistant', 'right pane'], when: () => !onBoard, run: () => shell.toggleInspector() },
+      { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Project', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['agent panel', 'assistant', 'right pane'], run: () => shell.phone ? sheet?.showModal() : shell.toggleInspector() },
       { id: 'run.start', get title() { return hasRun ? (run.ended ? 'Run again' : 'Run from the start') : 'Start the run'; }, group: 'Run', icon: 'play', menu: 'Run', aliases: ['render', 'go', 'restart'], when: () => !s.active && !s.loadError && !readOnly, run: () => void startFromHeader() },
       { id: 'run.pause', get title() { return paused ? 'Resume this run' : 'Pause this run'; }, group: 'Run', keys: 'P', icon: 'pause', menu: 'Run', when: () => !!s.active, run: () => void confirmKeyControl() },
       { id: 'run.cancel', title: 'Cancel this run', group: 'Run', icon: 'stop', menu: 'Run', aliases: ['stop', 'abort'], when: () => !!s.active, run: () => cancelRun() },
@@ -180,6 +180,10 @@
   function outside(e: PointerEvent) { if (moreOpen && moreWrap && !moreWrap.contains(e.target as Node)) moreOpen = false; }
   // The strip's own primary button holds the handler; make sure the Run view (and so the strip) is showing first.
   async function phoneAction() {
+    if (summary.kind === 'needs-you' && !summary.needsYou?.group) {
+      sheet?.showModal();
+      return;
+    }
     if (app.route.view !== 'run') { app.go({ view: 'run' }); await tick(); await new Promise((resolve) => requestAnimationFrame(resolve)); }
     (document.querySelector('.status-strip .btn.primary') as HTMLButtonElement | null)?.click();
   }
@@ -213,7 +217,7 @@
     {:else if live && !paused && !s.loadError}<button class="btn bar-action" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
     {:else if live && paused}<button class="btn primary bar-action" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
     {:else if summary.kind === 'idle' && !s.loadError && !readOnly}{#if !onBoard}<button class="btn primary bar-action" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Run</button>{/if}{/if}
-    {#if !onBoard}<button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{inspectorOpen ? 'Hide' : 'Show'} the inspector" aria-pressed={inspectorOpen} title="{inspectorOpen ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector()}><Icon name="inspector" /></button>{/if}
+    <button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{inspectorOpen ? 'Hide' : 'Show'} the inspector" aria-pressed={inspectorOpen} title="{inspectorOpen ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector()}><Icon name="inspector" /></button>
     <div class="more-wrap" bind:this={moreWrap}>
       <button class="btn icon ghost" bind:this={moreButton} aria-label="More: cancel run, output folder, shortcuts" aria-haspopup="menu" aria-expanded={moreOpen} onclick={openMore}><Icon name="more" /></button>
       {#if moreOpen}
@@ -233,7 +237,7 @@
           <button class="danger" role="menuitem" data-command="project.delete" onclick={() => { closeMore(false); deleting = true; }}>Delete project…</button>{/if}
           <button class="phone-profile" role="menuitem" onclick={chooseProfile}>Change profile ({profile})</button>
           <button role="menuitem" data-command="help.shortcuts" onclick={() => { closeMore(); app.sheet = true; }}>Keyboard shortcuts</button>
-          {#if !onBoard}<button class="agent-toggle" role="menuitem" data-command="panel.inspector" onclick={() => { closeMore(); shell.toggleInspector(); }}>{inspectorOpen ? 'Hide' : 'Show'} agent panel</button>{/if}
+          <button class="agent-toggle" role="menuitem" data-command="panel.inspector" onclick={() => { closeMore(); shell.toggleInspector(); }}>{inspectorOpen ? 'Hide' : 'Show'} agent panel</button>
         </div>
       {/if}
     </div>
@@ -251,21 +255,30 @@
     {#if onReview || onOutputs || onBoard}<div hidden>{@render choice()}</div>{/if}
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.status === 404 ? `No take called ${take}` : `No profile called ${profile}`}><p>{s.loadError.message}</p>{#if s.loadError.fix}<p class="fix">{s.loadError.fix}</p>{/if}<button class="btn" onclick={() => app.go({ view: 'takes', take: null })}>Back to all takes</button></EmptyState></div>
-    {:else if onBoard}<StoryboardView {take} {profile} {readOnly} />
+    {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} />
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} />
     {:else}
       <RunView {s} {summary} {startRun} {readOnly} master={!!row?.master} {choice} />{/if}
   </div>
-  {#if !onBoard}<div class="side" class:open={inspectorOpen}>
-    <Inspector label="Run assistant" fallback={onReview || onOutputs ? 'item' : 'agent'} item={onReview || onOutputs ? shell.slots.item : undefined}>
-      {#snippet agent()}
-        {#if summary.failure}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
-        <div class="agent-panel"><AgentPanel {s} {summary} worthALookSection={!onReview} /></div>
-        <HealthLine notices={run.notices} />
-      {/snippet}
-    </Inspector>
-  </div>{/if}
+  {#snippet conversation()}
+    {#if summary.failure && !onBoard}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
+    <div class="agent-panel"><AgentPanel {s} {readOnly} {summary} worthALookSection={!onReview} /></div>
+    {#if !onBoard}<HealthLine notices={run.notices} />{/if}
+  {/snippet}
+  {#if shell.phone}
+    {#if (onReview || onOutputs) && shell.slots.item}
+      <div class="phone-item">{@render shell.slots.item()}</div>
+    {/if}
+    <dialog bind:this={sheet} aria-label="Agent">
+      <button class="btn close" onclick={() => sheet?.close()}>Close</button>
+      {@render conversation()}
+    </dialog>
+  {:else}
+    <div class="side" class:open={inspectorOpen}>
+      <Inspector label="Run assistant" fallback={onReview || onOutputs ? 'item' : 'agent'} item={onReview || onOutputs ? shell.slots.item : undefined} agent={conversation} />
+    </div>
+  {/if}
 </div>
 
 <nav class="phone-bar" aria-label="Take controls">
@@ -275,6 +288,7 @@
     <button role="tab" aria-selected={app.route.view === 'review'} aria-current={app.route.view === 'review' ? 'page' : undefined} class:attention={awaitsReview} aria-label={awaitsReview ? 'Review, waiting for your sign-off' : undefined} onclick={() => app.go({ view: 'review' })}><Icon name="eye" />Review</button>
     <button role="tab" aria-selected={app.route.view === 'outputs'} aria-current={app.route.view === 'outputs' ? 'page' : undefined} onclick={() => app.go({ view: 'outputs' })}><Icon name="film" />Outputs</button>
   </div>
+  <button onclick={() => sheet?.showModal()} aria-haspopup="dialog"><Icon name="bot" />Agent</button>
   {#if onBoard}<!-- the storyboard is about what comes before a run: no run control beside its own -->
   {:else if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
   {:else if summary.kind === 'paused'}<button class="btn primary primary-control" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
@@ -291,6 +305,10 @@
 {#if confirmState}<ConfirmDialog title={confirmState.title} message={confirmState.message} confirmLabel={confirmState.confirmLabel} cancelLabel={confirmState.cancelLabel} destructive={confirmState.destructive} oncancel={() => closeConfirm()} onconfirm={() => closeConfirm(true)} />{/if}
 
 <style>
+  .phone-item { border-top: 1px solid var(--c-line); }
+  dialog[open] { display: flex; flex-direction: column; width: 100%; max-width: 100%; height: 90dvh; margin: auto 0 0; padding: 0 0 env(safe-area-inset-bottom); border: 0; border-radius: var(--r-md) var(--r-md) 0 0; background: var(--c-surface); color: var(--c-text); }
+  dialog::backdrop { background: rgb(0 0 0 / 45%); }
+  .close { position: absolute; right: var(--s-4); top: var(--s-3); z-index: 1; }
   .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-sm); font-style: italic; }
   .tabs button { min-width: 76px; }
   /* the state in words sits in the status bar; a phone has no status bar, so it keeps a short pill up here */
