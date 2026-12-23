@@ -39,6 +39,7 @@ from ..media import (
     video_stream,
 )
 from ..pipeline import Ctx
+from ..source_tags import DROP
 from ..util import log, run
 
 LOOK_DIR = ".look"
@@ -298,7 +299,7 @@ def copy_args(row: dict, start: float, end: float, dst: Path, threads: int) -> l
         *("ffmpeg", "-v", "error", "-nostdin", "-y", "-threads", str(threads)),
         *("-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", row["path"], "-map", "0:v:0", "-an", "-sn", "-dn"),
         *("-vf", vf + ",format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-threads", str(threads)),
-        *("-g", str(COPY_GOP), "-keyint_min", str(COPY_GOP), "-sc_threshold", "0", "-map_metadata", "-1"),
+        *("-g", str(COPY_GOP), "-keyint_min", str(COPY_GOP), "-sc_threshold", "0", *DROP),
         *("-movflags", "+faststart", "-f", "mp4", str(dst)),
     ]
 

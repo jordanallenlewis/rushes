@@ -37,6 +37,7 @@ EXPECTED = {
         "creative",
         "judge",
         "review",
+        "storyboard",
         "feedback",
         "directions",
         "style",
@@ -48,6 +49,7 @@ def test_wire(site, tmp_path, monkeypatch):
     from rushes.stages.package import package
     from rushes.stages.plan import plan
     from rushes.stages.retakes import retakes
+    from rushes.storyboard.propose import Story
     from rushes.thumbs import concept, creative, judge
     from tests.test_feedback import _synthetic_run
     from tests.test_plan_package_text import _sentences
@@ -100,6 +102,8 @@ def test_wire(site, tmp_path, monkeypatch):
             roles.pick(cfg, [{"text": marker}] * 2)
         elif site == "ideas":
             roles.ideas(cfg, [{"id": 0, "text": marker}])
+        elif site == "storyboard":
+            Story(ctx, {"files": []}, [], lambda *a, **k: None).ask("story", marker, {"type": "object"})
         elif site == "review":
             draft_review.review(cfg, take, 5, [], [], {"note": marker})
         elif site == "judge":
@@ -180,6 +184,7 @@ roles:pick ask_tiers shorts
 roles:tiers Provider run
 copilot:_ask ask_tiers copilot
 draft_review:assess ask_tiers {**cfg, 'images': images}
+storyboard/propose:ask ask_tiers cfg
 thumbs/concept:write_concepts ask_tiers _llm_settings(cfg, remaining)
 thumbs/creative:write_creative ask_tiers _llm_settings(cfg, timeout_s)
 thumbs/creative:_ask_codex Provider concept
