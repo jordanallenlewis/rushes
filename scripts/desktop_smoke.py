@@ -19,6 +19,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 IDENTIFIER = "cloud.rushes.desktop"
@@ -52,6 +54,40 @@ def engines(data: Path) -> list[str]:
         cmd = ["ps", "-axww", "-o", "args="]
     lines = subprocess.run(cmd, capture_output=True, text=True, errors="replace").stdout.splitlines()
     return [line for line in lines if str(data / "engines") in line]
+
+
+def answers(data: Path, root: Path, seconds: float = 180) -> str | None:
+    """What is wrong when the app's own engine, started the way the app starts it, does not answer the first questions of
+    the studio. The page alone proves little: it is on screen before the engine has loaded its libraries, and an engine
+    that stood still after that passed this test. /api/hardware and /api/doctor load them."""
+    names = ("Scripts/python.exe",) if sys.platform == "win32" else ("bin/python",)
+    found = [p for name in names for p in sorted((data / "engines").glob(f"*/{name}"))]
+    if not found:
+        return "the app left no engine behind"
+    cmd = [str(found[-1]), "-P", "-m", "rushes", "serve", "--root", str(root), "--supervised", "1", "--json"]
+    engine = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    end = time.monotonic() + seconds
+    try:
+        ready = json.loads(engine.stdout.readline() or b"{}")
+        if "token" not in ready:
+            return "the engine did not start"
+        for path in ("/api/hardware", "/api/doctor"):
+            url = f"http://127.0.0.1:{ready['port']}{path}"
+            ask = urllib.request.Request(url, headers={"Authorization": f"Bearer {ready['token']}"})
+            try:
+                with urllib.request.urlopen(ask, timeout=max(1, end - time.monotonic())) as reply:
+                    reply.read()
+            except urllib.error.HTTPError as e:
+                return f"{path} answered {e.code}"
+            except OSError as e:  # a timeout too
+                return f"{path} did not answer in {seconds:g} s: the engine stands still ({e})"
+        engine.stdin.close()  # as when the app ends
+        engine.wait(30)
+    except subprocess.TimeoutExpired:
+        return "the engine outlived its supervisor"
+    finally:
+        engine.kill()
+    return None
 
 
 def show_logs(program_says: Path) -> None:
@@ -96,6 +132,8 @@ def main(argv: list[str] | None = None) -> int:
             time.sleep(1)
         if left := engines(data):
             problem = f"the engine outlived the app: {left[0]}"
+    if problem is None:
+        problem = answers(data, scratch)
     fetched = sorted(p.name for p in (data / "ffmpeg").glob("*"))
     print(f"FFmpeg: {had_ffmpeg or 'none before, the app fetched ' + ', '.join(fetched)}")
     if problem is None and not had_ffmpeg and len(fetched) != 2:
