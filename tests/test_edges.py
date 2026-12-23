@@ -414,6 +414,34 @@ def test_gate_fails_a_start_inside_the_word():
     assert not ok and info["start"]["ok"] is False
 
 
+def _room_sound(level: float) -> np.ndarray:
+    """What a removed filler leaves behind: sound from 9.1 s to 9.5 s, half a second of quiet, then the first word."""
+    env = _env()
+    env[910:950] = level
+    return env
+
+
+GATE = {"min_tail_s": 0.3, "master_s": 11.0, "last_word_out_s": 10.3}
+
+
+def test_gate_takes_faint_room_sound_before_the_first_word_for_what_it_is():
+    bus = env_of(11.0, [(0.8, 10.3)], floor=-50.0, level=-10.0)
+    ok, info = edges.edges_gate(_edl(), _room_sound(-45.0), bus_env=bus, **GATE)
+    assert ok and info["start"]["room_sound"] and info["start"]["lead_s"] == 0.8, info
+
+
+@pytest.mark.parametrize("why", ["as loud as speech", "heard in the finished voice", "finished voice unknown", "no quiet"])
+def test_gate_still_fails_a_start_inside_other_speech(why):
+    bus = env_of(11.0, [(0.8, 10.3)], floor=-50.0, level=-10.0)
+    env = _room_sound(-30.0 if why == "as loud as speech" else -45.0)
+    if why == "heard in the finished voice":
+        bus[:30] = -14.0
+    if why == "no quiet":
+        env[950:1000] = -45.0
+    ok, info = edges.edges_gate(_edl(), env, bus_env=None if why == "finished voice unknown" else bus, **GATE)
+    assert not ok and info["start"]["whole_ok"] is False
+
+
 def test_gate_fails_before_the_scene_start():
     ok, info = edges.edges_gate(_edl(scene_start=9.5), _env(), min_tail_s=0.3, master_s=11.0, last_word_out_s=10.3)
     assert not ok and info["start"]["scene_ok"] is False
