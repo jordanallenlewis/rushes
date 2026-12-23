@@ -31,6 +31,7 @@ from .board import Plan
 from .propose import NEEDS_MOST, Story, _obj, _text, mend, no_numbers, unsupported
 
 ROUNDS, MISSES, QUESTIONS_MOST = 12, 4, 2
+FACELESS_S = 20.0  # somebody who tells something should be seen at least this often
 SAME_VIEW_S = 25.0  # one unchanged picture for longer than this is a fault
 FLASH_S = 1.6  # a spoken beat shorter than this is gone before it is heard
 
@@ -113,6 +114,19 @@ def faults(story: Story, plan: Plan) -> list[dict]:
         if text[0] and same > SAME_VIEW_S:
             add("pictures", since, f"the same picture for {same:.0f} s, from beat {since} to beat {i}", 1.0)
             same, since = 0.0, i + 1
+    away, start = 0.0, 1
+    talks = any((s["face"] or 0) >= 0.5 for r in story.look["files"] if r["role"] == "talk" for s in r["shots"])
+    for i, g in enumerate(groups, 1):
+        shown = plan.notes.get(g[0], {}).get("seen") or {}
+        length = board._length(by_n, g)
+        if shown.get("kind") in ("clip", "still") and shown.get("hold", length) >= length - 1.0:
+            start = start if away else i
+            away += length
+        else:
+            away = 0.0
+        if talks and away > FACELESS_S:
+            add("pictures", start, f"nobody is seen speaking for {away:.0f} s, from beat {start} to beat {i}", 1.2)
+            away = 0.0
     needs = [i for i, g in enumerate(groups, 1) if (plan.notes.get(g[0], {}).get("seen") or {}).get("kind") == "missing"]
     if len(needs) > NEEDS_MOST:
         add("missing shots", needs[-1], f"{len(needs)} shots asked for are too many", 1.0)

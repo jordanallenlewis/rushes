@@ -588,7 +588,8 @@ def show(doc: dict, width: int = 92) -> str:
     if doc["made"]["by"] == "rules":
         lines += textwrap.wrap(doc["made"].get("note") or RULES_NOTE, width) + [""]
     if m := doc.get("music"):
-        lines += [f"Music: {m['track'] or ' '.join(x for x in (m['mood'], 'music') if x)}, low under the voice", ""]
+        track = m["track"] or (f"{m['mood']} music" if m["mood"] else "yes")
+        lines += [f"Music: {track}, low under the voice", ""]
     titles = {c["beat"]: c["title"] for c in doc["chapters"]}
     for k, b in enumerate(beats, 1):
         if b["id"] in titles:

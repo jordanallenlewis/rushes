@@ -138,3 +138,13 @@ def test_a_sentence_torn_apart_is_a_fault(tmp_path):
     plan.order = [1, 3, 2, *plan.order[3:]]
     plan.starts = set(plan.order)
     assert any("torn" in f["what"] and f["check"] == "order" for f in review.faults(st, plan))
+
+
+def test_somebody_who_speaks_is_seen_now_and_then(tmp_path):
+    st, plan = story(tmp_path, spoken(TEXT * 3), **{"retakes.enabled": False})
+    st.settle(plan)
+    for g in board.group(st.by_n, plan):
+        plan.notes[g[0]] = {"seen": {"kind": "clip", "file": "a.mp4", "from": 0.0}}
+    assert any("nobody is seen" in f["what"] for f in review.faults(st, plan))
+    plan.notes.clear()
+    assert not any("nobody is seen" in f["what"] for f in review.faults(st, plan))

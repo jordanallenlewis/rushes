@@ -694,7 +694,7 @@ class Story:
             needs = sum(1 for k, n in plan.notes.items() if k != part[0] and (n.get("seen") or {}).get("kind") == "missing")
             if needs >= NEEDS_MOST:
                 self.refuse(f'asking for "{say}": there are {NEEDS_MOST} wishes already')
-            elif why := (unsupported(say, source) if 8 <= len(say) <= 110 else "it does not say what to film"):
+            elif why := (unsupported(say, source) if 8 <= len(say) <= 110 and "?" not in say else "it does not say what to film"):
                 self.refuse(f'asking for "{say}": {why}')
             else:
                 word, t, left = self._word(part, from_word)
