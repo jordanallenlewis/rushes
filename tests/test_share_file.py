@@ -58,7 +58,7 @@ def test_the_file_is_written_again_from_its_values(tmp_path):
 def test_every_shared_key_fits_in_one_file():
     """The limits of size and number of keys leave room for a style that sets everything."""
     flat = P.load("builtin:base").values
-    keys = {k: v for k, v in share.effective(P.load("builtin:base"))["shared"].items()}
+    keys = {k: v for k, v in share.effective(P.load("builtin:base")).items()}
     text = share.Shared({"extends": "builtin:base", **keys}, tomllib.loads(style())["share"]).text()
     assert len(keys) > 200 and len(text.encode()) < share.MAX_BYTES / 2
     assert share.read(text.encode()).values["captions.size"] == flat["captions.size"]
@@ -171,16 +171,18 @@ def test_eq_refuses_anything_else(eq):
 
 # ---------------------------------------------------------------------------------------------- the round trip
 def _copies(tmp_path):
-    """Every built-in profile as if it were a person's own, on top of the built-in base."""
+    """Every built-in profile as if it were a person's own, on top of the built-in base: ``own-<name>``, because an
+    imported style never takes a built-in's name."""
     d = tmp_path / "own"
     d.mkdir()
     for name in BUILT_IN:
         if name != "base":
-            shutil.copy(P.BUILTIN / f"{name}.toml", d / f"{name}.toml")
+            shutil.copy(P.BUILTIN / f"{name}.toml", d / f"{name}.toml")  # the parent of the ones that extend it
+            shutil.copy(P.BUILTIN / f"{name}.toml", d / f"own-{name}.toml")
     return d
 
 
-@pytest.mark.parametrize("name", [n for n in BUILT_IN if n != "base"])
+@pytest.mark.parametrize("name", [f"own-{n}" for n in BUILT_IN if n != "base"])
 def test_every_built_in_makes_the_round_trip(tmp_path, capsys, name):
     d, dest = _copies(tmp_path), tmp_path / "dest"
     f = tmp_path / f"{name}.rushes-profile.toml"
@@ -198,7 +200,7 @@ def test_every_built_in_makes_the_round_trip(tmp_path, capsys, name):
 
 @pytest.mark.e2e
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
-@pytest.mark.parametrize("name", [n for n in BUILT_IN if n != "base"])
+@pytest.mark.parametrize("name", [f"own-{n}" for n in BUILT_IN if n != "base"])
 def test_every_shared_built_in_makes_a_video_that_passes(tmp_path, sample_take, capsys, name):
     """The sample through the imported style, with the settings of the session's sample run (tests/conftest.py)."""
     d, dest = _copies(tmp_path), tmp_path / "dest"
@@ -212,7 +214,7 @@ def test_every_shared_built_in_makes_a_video_that_passes(tmp_path, sample_take, 
     qa = json.loads((ctx.outdir / "out" / "qa.json").read_text())
     # The built-in gameplay fails this check on the sample by itself: it cuts by silence, which does not limit the time
     # between two words (cut.engine). Sharing it neither causes nor hides that.
-    known = ["pauses"] if name == "gameplay" else []
+    known = ["pauses"] if name == "own-gameplay" else []
     assert qa["failed"] == known, qa["info"]["long_pauses"]
 
 
@@ -248,20 +250,21 @@ def test_coupled_checks_are_unshared_settings_that_follow_shared_ones():
 
 
 # ---------------------------------------------------------------------------------------------- the lock
-def test_the_lock_has_every_shared_and_local_setting_and_no_text(tmp_path):
+def test_the_lock_has_every_shared_setting_and_only_names_a_few_of_the_others(tmp_path):
     body = MINE + '[picture]\nlut = "~/looks/warm.cube"\n[audio]\neq = [[200, 1.0, -1.0]]\n[package]\ntags = ["cats"]\n'
     out = _export(tmp_path, body + '[graphics.lower_third]\ntemplate = "lower-third/bar"\ntitle = "Someone"\n[llm]\nseed = 5\n')
     lock = json.loads(out.lock)
-    assert lock["shared"]["captions.size"] == 0.05 and lock["shared"]["graphics.lower_third"] == {"template": "lower-third/bar"}
+    assert (
+        set(lock) == {"format", "schema", "shared", "local"}
+        and lock["shared"]["captions.size"] == 0.05
+        and lock["shared"]["graphics.lower_third"] == {"template": "lower-third/bar"}
+    )
     assert lock["shared"]["cut.fillers"] == "remove"  # a value of the built-in it extends
-    assert lock["local"]["picture.lut"] == "set" and lock["local"]["render.intro"] == "not set"
-    assert lock["local"]["package.tags"] == "set" and lock["local"]["graphics.lower_third"] == {"title": "set"}
-    assert lock["local"]["audio.eq"] == [[200, 1, -1]] and lock["local"]["qa.max_pause"] == 1.2
+    assert lock["local"] == {"audio.eq": "set", "picture.lut": "set"}  # that they are set, and nothing about the rest
     assert [x for x in ("looks", "cats", "Someone", '"llm.', '"scan.', '"plugins.', '"hardware.') if x in out.lock] == []
     base = P.load("builtin:base").values
-    for part in ("shared", "local"):
-        keys = [k for k in base if part in share._flat_rules().get(k, ()) and k not in ("name", "description")]
-        assert set(keys) <= set(lock[part]), part
+    keys = {k for k in base if "shared" in share._flat_rules().get(k, ()) and k != "description"}
+    assert keys <= set(lock["shared"])
 
 
 def test_equal_values_have_equal_hashes(tmp_path):
@@ -298,15 +301,70 @@ PAUSE = ("max_pause = 0.9", "max_pause = 0.7")
 
 
 def test_a_changed_built_in_is_found_and_the_look_kept(tmp_path, monkeypatch, capsys, exported):
-    made = share.effective(P.load("mine", [str(tmp_path / "own")]))["shared"]
+    made = share.effective(P.load("mine", [str(tmp_path / "own")]))
     _changed_rushes(tmp_path, monkeypatch, fillers=FILLERS, pause=PAUSE)
     assert main(["profile", "import", str(exported), "--dir", str(tmp_path / "p")]) == 0
     said = capsys.readouterr().out
     assert "Rushes changed 2 settings this style builds on since it was made; kept as it was made" in said
     assert 'cut.fillers: "remove" -> "keep"' in said
     prof = P.load("mine", [str(tmp_path / "p")])
-    assert share.effective(prof)["shared"] == made  # "as it was made" gives equal effective values
+    assert share.effective(prof) == made  # "as it was made" gives equal effective values
     assert prof.get("cut.fillers") == "remove" and prof.get("cut.max_pause") == 0.9
+
+
+@pytest.mark.parametrize("keep", ["made", "today"])
+def test_an_installed_style_and_a_later_rushes(tmp_path, monkeypatch, capsys, exported, keep):
+    """Import first, then upgrade: "made" stays as it was, "today" is the choice that follows Rushes."""
+    assert main(["profile", "import", str(exported), "--dir", str(tmp_path / "p"), "--keep", keep]) == 0
+    before = share.effective(P.load("mine", [str(tmp_path / "p")]))
+    _changed_rushes(tmp_path, monkeypatch, fillers=FILLERS, pause=PAUSE)
+    after = share.effective(P.load("mine", [str(tmp_path / "p")]))
+    differ = {k for k in before if before[k] != after[k]}
+    assert differ == (set() if keep == "made" else {"cut.fillers", "cut.max_pause"})
+
+
+def test_the_report_has_the_check_that_is_installed(tmp_path, monkeypatch, capsys):
+    """The check follows the pauses as they were made, not the ones of a later Rushes the report first compared with."""
+    (tmp_path / "own").mkdir()
+    (tmp_path / "own" / "mine.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 1.5\n')
+    f = tmp_path / "mine.rushes-profile.toml"
+    assert main(["profile", "export", "mine", "--profile-path", str(tmp_path / "own"), "-o", str(f)]) == 0
+    key_pause = P.load("builtin:talking-head").get("cut.key_pause")
+    _changed_rushes(tmp_path, monkeypatch, key=("[cut]\n", "[cut]\nkey_pause = 1.8\n"))
+    capsys.readouterr()
+    argv = ["profile", "import", str(f), "--dir", str(tmp_path / "p"), "--yes"]
+    assert main([*argv, "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+    prof = P.load("mine", [str(tmp_path / "p")])
+    assert data["checks"] == {"qa.max_pause": 1.6} and prof.get("qa.max_pause") == 1.6
+    assert data["lock"]["changed"] == [["cut.key_pause", key_pause, 1.8]] and prof.get("cut.key_pause") == key_pause
+    assert main(argv) == 0 and "this check follows the style: qa.max_pause = 1.6" in capsys.readouterr().out
+
+
+def test_the_files_are_the_bytes_that_were_hashed_on_every_system(tmp_path, monkeypatch, capsys):
+    """Windows writes a text's line ends as CR LF; the files are written as bytes."""
+    from pathlib import Path
+
+    def windows(self, data, encoding=None, errors=None, newline=None):  # noqa: ANN001, ANN202
+        return self.write_bytes(data.replace("\n", "\r\n").encode())
+
+    d = tmp_path / "own"
+    d.mkdir()
+    (d / "mine.toml").write_text(MINE)
+    monkeypatch.setattr(Path, "write_text", windows)
+    f = tmp_path / "mine.rushes-profile.toml"
+    assert main(["profile", "export", "mine", "--profile-path", str(d), "-o", str(f)]) == 0
+    assert main(["profile", "import", str(f), "--dir", str(tmp_path / "p")]) == 0
+    for made in (f, tmp_path / "mine@1.lock.json", tmp_path / "p" / "mine.toml"):
+        assert b"\r" not in made.read_bytes(), made
+
+
+def test_the_version_a_style_needs_is_one_that_has_been_reached():
+    """A release that reads shared styles never says a file of its own needs a newer one (0.4.0b1 counts as 0.4.0)."""
+    from rushes import __version__
+
+    numbers = lambda v: tuple(int(n) for n in re.match(r"(\d+)\.(\d+)\.(\d+)", v).groups())  # noqa: E731
+    assert numbers(__version__) >= numbers(share.NEEDS)
 
 
 def test_todays_values_can_be_chosen(tmp_path, monkeypatch, capsys, exported):
@@ -322,17 +380,30 @@ def test_differences_that_depend_on_your_settings_are_listed_apart(tmp_path):
     out = _export(tmp_path, MINE + '[audio]\nmusic = "bed.wav"\n[transcribe]\nsentence_gap = 2.0\n')
     check = share.check_lock(share.load_text(out.shared.text()), share.read_lock(out.lock.encode()))
     assert check.changed == [] and check.added == check.gone == []
-    assert check.local == [("audio.music", "set", "not set"), ("transcribe.sentence_gap", 2, 1.6)]
+    assert check.local == ["audio.music"]  # what a viewer hears; how speech was read on one computer is not told
 
 
-def test_a_setting_of_another_rushes_is_reported_not_written(tmp_path):
+def test_a_setting_of_another_rushes_is_reported_not_written(tmp_path, capsys):
     out = _export(tmp_path)
     doc = json.loads(out.lock)
     doc["shared"]["cut.setting_of_old"] = 3
     del doc["shared"]["moves.flow"]
     lock = share.read_lock(json.dumps(doc).encode())
     check = share.check_lock(share.load_text(out.shared.text()), lock)
-    assert check.gone == ["cut.setting_of_old"] and check.added == ["moves.flow"] and check.as_made() == {}
+    assert check.gone == ["cut.setting_of_old"] and check.added == ["moves.flow"] and check.changed == []
+    out.shared.share["values_sha256"] = lock.sha256
+    f = tmp_path / "old.rushes-profile.toml"
+    f.write_bytes(out.shared.text().encode())
+    (tmp_path / "old@1.lock.json").write_text(json.dumps(doc))
+    argv = ["profile", "import", str(f), "--dir", str(tmp_path / "p")]
+    assert main(argv) == 0
+    said = capsys.readouterr().out  # the words a person reads name both, not only the JSON
+    assert "no longer has these settings" in said and "  cut.setting_of_old\n" in said
+    assert "newer than the style" in said and "  moves.flow" in said
+    assert "setting_of_old" not in (tmp_path / "p" / "old.toml").read_text()
+    assert main([*argv, "--yes", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]["lock"]
+    assert data["gone"] == ["cut.setting_of_old"] and data["added"] == ["moves.flow"]
 
 
 @pytest.mark.parametrize(
@@ -343,6 +414,10 @@ def test_a_setting_of_another_rushes_is_reported_not_written(tmp_path):
         (lambda d: d["shared"].update({"picture.lut": "x"}), "picture.lut"),
         (lambda d: d["shared"].update({"picture.eq": "movie=x"}), "picture.eq"),
         (lambda d: d["local"].update({"picture.lut": "looks/warm"}), "picture.lut"),
+        (lambda d: d["local"].update({"audio.eq": [[200, 1, -1]]}), "audio.eq"),
+        (lambda d: d["local"].update({"transcribe.language": "set"}), "transcribe.language"),
+        (lambda d: d["shared"].update({"cut.of_tomorrow": "/ho" + "me/someone/x"}), "private text"),
+        (lambda d: d["shared"].update({"cut.tail": 1e999}), "not a valid lock file|not a number"),
         (lambda d: d["local"].update({"llm.provider": "set"}), "llm.provider"),
         (lambda d: d["local"].update({"graphics.lower_third": {"title": "Someone"}}), "graphics.lower_third"),
         (lambda d: d["local"].update({"A name": 1}), "not the name of a setting"),
@@ -390,6 +465,7 @@ def _value(node: dict) -> st.SearchStrategy:
     if "const" in node:
         return st.just(node["const"])
     lo, hi = node.get("minimum", -1000), node.get("maximum", 100000)
+    hi = max(hi, lo)
     whole = st.integers(math.ceil(lo), math.floor(hi)) if math.ceil(lo) <= math.floor(hi) else st.nothing()
     texts = st.sampled_from(["", "auto", "~/looks/x.cube", "https://example.com/x", "me@example.com", "studio-box.lan", "word"])
     by_type = {

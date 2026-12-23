@@ -75,17 +75,18 @@ Shared profiles are CC0-1.0. They are settings, and forks and copies stay simple
 | Class | Rule | In the shared file | In the lock (3.3) |
 |---|---|---|---|
 | **Shared** | A number, on/off, fixed choice or colour that shapes cut, picture, sound, captions or graphics | Yes | Yes |
-| **Local** | Changes the result, but belongs to one video, one computer or a file | No | Yes: the value, or only "set" for a path or text |
+| **Local** | Changes the result, but belongs to one video, one computer or a file | No | No; for the 12 in `LOCK_TELLS`, which a viewer sees or hears, only the word "set" |
 | **Never** | Private, spends money, contacts a service, runs a program, or protects the person | No | No |
 
 By section (each key is still listed one by one in `share.py`):
 
 | Sections | Class | Exceptions |
 |---|---|---|
-| `cut` | Shared, with `fillers`, `false_starts`, `repeats` and the trim limits | Local: `include`, `selector*`, `target_s`, `shot_min_s`, `shot_max_s`, `filler_words` |
+| `cut` | Shared (`cut.engine = "auto-editor"` stays: it starts another program), with `fillers`, `false_starts`, `repeats` and the trim limits | Local: `include`, `selector*`, `target_s`, `shot_min_s`, `shot_max_s`, `filler_words` |
 | `retakes`, `plan`, `chapters` | Shared | Local: `retakes.filler_words`, `retakes.editor_phrases` (free text can remove sentences). Never: every `*.llm` |
-| `picture`, `matte`, `skin`, `bokeh`, `cards` | Shared. `picture.eq` is free text, so only `name=number` pairs of the known `eq` options pass | Local: `picture.lut`, `skin.device`. Never: `picture.plugins`, `cards.sources` (web addresses) |
-| `audio`, `sound` | Shared | Local: `audio.eq` (made for one voice and microphone), `audio.music`, `sound.library`, `sound.sfx_source`, `sound.sfx_mute`. Never: `audio.music_generate*` |
+| `picture`, `matte`, `skin`, `bokeh` | Shared. `picture.eq` is free text, so only `name=number` pairs of the known `eq` options pass | Local: `picture.lut`, `skin.device`. Never: `picture.plugins` |
+| `cards` | Local: they are made from web pages, and an agent session refuses the section | Never: `cards.enabled`, `cards.sources` |
+| `audio`, `sound` | Shared (`audio.denoise = "deepfilternet"` stays, for the same reason) | Local: `audio.eq` (made for one voice and microphone), `audio.music`, `sound.library`, `sound.sfx_source`, `sound.sfx_mute`. Never: `audio.music_generate*` |
 | `captions` | Shared, with `animate`, `case`, `keyword_colour` | Local: `accent_words` (phrases of one video) |
 | `graphics`, `transitions`, `layout`, `moves`, `camoverlay`, `screen`, `intro`, `broll` | Shared, with `moves.flow` and the numbers and choices of `broll` | From `lower_third`, `title_card`, `end_card` and `end_screen` only the template, place and times, and only built-in templates. Local: their texts, `callouts`, `graphics.links`, `broll.inserts`, `broll.library`, `screen.source` |
 | `thumbnails`, `shorts` | Shared, with `thumbnails.style`, `shorts.enabled` | Local: `thumbnails.creative` (a brief for one video) |
@@ -127,13 +128,18 @@ and direction-changing characters are removed, by the rule of `remote.printable`
 `extends = "builtin:talking-head"` is short and readable, but a built-in changes between releases: its changelog shows
 filler cuts (`cut.fillers`) switched on, and new pause lengths. So the export and the hub keep a second file:
 
-`<slug>@<version>.lock.json`: every **shared and local** key with its effective value at publish time, sorted. A local
-key that is a path or a text has only "set" or "not set". Its SHA-256 is `values_sha256`.
+`<slug>@<version>.lock.json`: every **shared** key with its effective value at publish time, sorted. Of the local keys it
+names the few in `LOCK_TELLS` that the author had set, without their values: numbers such as an equalizer curve or a
+camera delay would identify a person's setup. Its SHA-256 is `values_sha256`.
 
 On install, `share.check_lock` loads the profile with the installed Rushes and compares. If nothing differs, done. If
 something does, the page says so: "Rushes changed 3 settings this style builds on since it was made", lists them, and
-offers **Keep it as it was made** (default; writes those shared keys) or **Use today's values**. Differences in local
-keys are listed apart, as "depends on your own settings", because the style cannot set them.
+offers **Keep it as it was made** (default) or **Use today's values**. "As it was made" writes every shared key of the
+lock, also those equal to today's defaults, so that an update of Rushes after the install changes nothing. A `hub:` style
+gets the lock's values on every load. The local keys are listed apart, because the style cannot set them.
+
+The importer cannot tell whether the lock's other values really were the defaults of `made_with`. The hub can: it must
+make the lock itself, with that version of Rushes, and refuse a file whose hash differs.
 
 Also part of "the same look": `llm.seed` and `style.lock` from #395, once they exist. AI steps can still vary between
 runs. The page says so and shows the style-match score range instead of promising identical videos.
@@ -371,7 +377,7 @@ colour comes from the shared tokens.
 |---|---|---|
 | Nobody publishes at first | Seed the hub with strong profiles made by the project, credited to it | Count before the hub opens |
 | A key on the list turns out to be unsafe | Every key classified; review rule as in `test_setkeys.py`; signed block list | Property test: random profiles over every schema key; only shared ones survive export; an unclassified key fails |
-| A style loses what defines it | Classes by what a key does, not by who may change it; the lock covers local keys too | Round trip of the built-ins (3.2) |
+| A style loses what defines it | Classes by what a key does, not by who may change it; the lock names what the style could not carry | Round trip of the built-ins (3.2) |
 | A look drifts because code changed, not values | The lock covers values only, so previews are rendered again for each release and compared | Nightly: 10 profiles, style-match difference under 5 points |
 | Text used to attack the page | Plain text only; the CSP | Script tags in every text field, in end-to-end tests |
 | TOML tricks | Size limit before parsing, rewrite from values | Fuzzing of `share.read` |

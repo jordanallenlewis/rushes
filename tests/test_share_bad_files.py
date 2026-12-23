@@ -24,7 +24,7 @@ def test_the_files_are_200_and_always_the_same(tmp_path):
         assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes() == body
         digest.update(f"{name}\0{code}\0{key}\0".encode() + body)
     # the hub uses the same files: a change here is a change there
-    assert digest.hexdigest() == "e3da4ae1996513f898dba6c6f822282ea7937a5f445e32176247f8a00bfaf461"
+    assert digest.hexdigest() == "8a17fd81be10db7ba1df5998c7c9aa507a906b095be1a5e0dfd17888d17625cc"
 
 
 def test_the_file_they_are_made_from_is_right():

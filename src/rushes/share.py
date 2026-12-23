@@ -2,19 +2,23 @@
 
 A shared style is one small text file of settings, ``<slug>.rushes-profile.toml``: a normal profile with a ``[share]``
 table (docs/reference/shared-styles.md, docs/design/plans/profile-sharing.md). Beside it travels
-``<slug>@<version>.lock.json``, every setting's effective value on the day the file was made.
+``<slug>@<version>.lock.json``, every shared setting's effective value on the day the file was made.
 
 ``RULES`` puts every key of the profile schema in one of three classes:
 
 - ``shared``: it shapes the edit and its value is a number, a switch, a fixed choice or a colour. In the file.
-- ``local``: it changes the result but belongs to one video, one computer or a file. Not in the file; the lock says its
-  value, or only "set" for a text or a path.
+- ``local``: it changes the result but belongs to one video, one computer or a file. Not in the file. For the few a
+  viewer sees or hears (``LOCK_TELLS``) the lock says that the author had set it, never to what.
 - ``never``: it is private, spends money, contacts a service, runs a program, or protects the person. In neither.
 
 Invariants:
 
 - There is no default class: a key without a rule fails a test, and a file that holds one is refused.
-- Every shared number has a minimum and a maximum here. Text is shared only through a check of its own.
+- Every shared number has a minimum and a maximum here, every shared list a most. Text is shared only through a check of
+  its own. Numbers are finite; the ones between 0 and ``TINY`` are refused, because code divides by them.
+- No shared value starts a program that is not already part of a run, opens a page or names a file.
+- A style read with its lock has every shared value of the lock, today's defaults or not (``resolved``).
+- The description is its author's text: shown as plain text, read by no stage and put into no prompt.
 - A file is never copied through. ``read`` checks it and ``Shared.text`` writes it again from the parsed values.
 - The size is checked before the text is parsed; ``read`` and ``read_lock`` raise ``ShareError`` and nothing else.
 - This module opens no connection. A ``hub:`` style is read from this computer's own folder, checked by hash.
@@ -49,7 +53,7 @@ FORMAT = 1  # version of the [share] table and of the lock
 SCHEMA = 1  # version of the profile keys (#50); an older file would be migrated, a newer one is refused
 LICENCE = "CC0-1.0"
 NEEDS = "0.4.0"  # the first Rushes version that reads a [share] table
-SUFFIX = ".rushes-profile.toml"
+SUFFIX = P.SHARED_SUFFIX
 
 MAX_BYTES = 64 * 1024
 MAX_KEYS = 400
@@ -58,13 +62,19 @@ MAX_DEPTH = 4
 MAX_STRING = 300
 MAX_LIST = 100
 MAX_DESCRIPTION = 200
+MAX_DOTS = 400  # in one line: the TOML parser's time and memory grow with the square of a dotted key's parts
+MAX_NUMBER, TINY = 1e15, 1e-6
 
-SET, NOT_SET = "set", "not set"
+SET = "set"
 
 _NAME = r"[a-z0-9]+(?:-[a-z0-9]+)*"  # no "--": it separates the two in a run folder's name
 HANDLE = re.compile(rf"(?=.{{3,30}}\Z){_NAME}\Z")
 SLUG = re.compile(rf"(?=.{{1,60}}\Z){_NAME}\Z")
 _REF = re.compile(rf"({_NAME})/({_NAME})@([1-9][0-9]{{0,5}})\Z")
+
+
+# Names that open a device instead of a file on Windows, with any ending.
+_DEVICES = frozenset({"con", "prn", "aux", "nul", "conin$", "conout$", *(f"{d}{n}" for d in ("com", "lpt") for n in range(10))})
 
 
 # ------------------------------------------------------------------------------------------------ problems
@@ -103,13 +113,57 @@ _DOTTED = re.compile(r"(?<![\w.])(?:[\w-]*[^\W\d][\w-]*\.)+[^\W\d_]\w+", re.I)  
 _COMMON_NAMES = frozenset({"root", "user", "admin", "home", "runner", "ubuntu", "debian", "localhost", "rushes", "computer"})
 
 
+_JOINERS = "\u200c\u200d"
+# Letters and marks that show nothing, though Unicode does not call them format characters.
+_BLANK = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0")
+
+
 def clean(text: str) -> str:
     """``text`` without control, direction-changing and other invisible characters (the rule of
-    ``engines.remote.printable``); the two joiners that some scripts and emoji need stay."""
+    ``engines.remote.printable``), so that nothing is in it that a reader does not see. The two joiners and the emoji
+    selectors that some scripts and emoji need stay, one at a time and only after a visible character."""
     from .engines.remote import printable  # noqa: PLC0415
 
-    seen = "".join(c for c in printable(text, len(text)) if unicodedata.category(c) != "Cf" or c in "\u200c\u200d")
-    return seen.strip()
+    out: list[str] = []
+    for c in printable(text, len(text)):
+        if c in _JOINERS or "\ufe00" <= c <= "\ufe0f":
+            last = out[-1] if out else " "
+            joined = last in _JOINERS or "\ufe00" <= last <= "\ufe0f"
+            if not (last.isspace() or joined and (c not in _JOINERS or last in _JOINERS)):
+                out.append(c)
+        elif c in _BLANK or "\U000e0100" <= c <= "\U000e01ef" or unicodedata.category(c) in ("Cf", "Co", "Cn", "Cs"):
+            continue
+        else:
+            out.append(c)
+    return "".join(out).strip().strip(_JOINERS).strip()
+
+
+def name_problem(name: str, dest: Path | None = None) -> str | None:
+    """Why ``name`` cannot be the name an imported style is installed under, or None. ``dest`` is the folder it goes to:
+    its own name there is fine (the caller asks before it replaces a file), one that only looks the same is not."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name):
+        return "is not a plain profile name (letters, digits, dash, dot and underscore, at most 64)"
+    low = name.lower()
+    if low.split(".")[0] in _DEVICES:
+        return "is the name of a device on Windows"
+    if name.endswith(".") or low.endswith(".toml"):
+        return "has an ending that a file name loses or hides"
+    if "--" in name:
+        return "holds '--', which marks a style kept by version (hub:)"
+    if low.startswith("brand"):
+        return "is a name for brand files"
+    alike = {_skeleton(b): b for b in _builtin_names()}
+    if (b := alike.get(_skeleton(name))) is not None:
+        return f"is, or looks like, the built-in profile {b}; yours would be used in its place"
+    if dest is not None and dest.is_dir():
+        for f in sorted(dest.glob("*.toml")):
+            if f.stem != name and _skeleton(f.stem) == _skeleton(name):
+                return f"looks like your profile {f.stem}"
+    return None
+
+
+def _skeleton(name: str) -> str:
+    return re.sub(r"[-_.]", "", name.lower()).translate(str.maketrans("01i", "oll"))
 
 
 def local_names() -> tuple[str, ...]:
@@ -163,13 +217,13 @@ RULES: dict[str, Rule] = {}
 
 def _classify(cls: str, section: str, why: str, plain: str = "", **limits: Any) -> None:
     """Put keys of ``section`` in one class. ``plain`` lists switches and choices; ``limits`` gives a number its own
-    ``(minimum, maximum)`` or a text its check. ``*`` in ``section`` stands for any entry name."""
+    ``(minimum, maximum)``, a text or a list its check, and ``(minimum, maximum, check)`` both. ``*`` in ``section`` stands for any entry name."""
     for name, how in (dict.fromkeys(plain.split()) | limits).items():
         key = f"{section}.{name}" if section else name
         if key in RULES:
             raise ValueError(f"{key} is already in the class {RULES[key].cls!r}")
-        lo, hi = how if isinstance(how, tuple) else (None, None)
-        RULES[key] = Rule(cls, why, lo, hi, how if callable(how) else None)
+        lo, hi, check = (*how, None)[:3] if isinstance(how, tuple) else (None, None, how)
+        RULES[key] = Rule(cls, why, lo, hi, check)
 
 
 _shared = functools.partial(_classify, "shared")
@@ -190,6 +244,8 @@ def _template(v: Any) -> Verdict:
 
 def _platforms(v: Any) -> Verdict:
     known = {f.stem for f in (P.BUILTIN / "platforms").glob("*.toml")}
+    if len(set(v)) < len(v):
+        return "list", "holds an item twice"
     return None if all(x in known for x in v) else ("own", "a platform file of your own; only the built-in ones travel")
 
 
@@ -203,8 +259,29 @@ def _cold_open(v: Any) -> Verdict:
     return None if v in ("off", "auto") else ("own", "a phrase of one video")
 
 
-def _font(v: Any) -> Verdict:
-    ok = isinstance(v, str) and re.fullmatch(r"(?:[^\W_][\w &'+-]{0,59})?", v)
+def _at_most(count: int) -> Callable[[Any], Verdict]:
+    def check(v: Any) -> Verdict:
+        if len(v) > count:
+            return "list", f"holds more than {count} items"
+        return ("list", "holds an item twice") if len({str(x) for x in v}) < len(v) else None
+
+    return check
+
+
+def _off_or(least: float) -> Callable[[Any], Verdict]:
+    return lambda v: None if v == 0 or v >= least else ("limit", f"must be 0 or at least {least:g} in a shared style")
+
+
+def _even(v: Any) -> Verdict:
+    return None if v % 2 == 0 else ("limit", "must be an even number of pixels")
+
+
+def _program(name: str) -> Callable[[Any], Verdict]:
+    return lambda v: None if v != name else ("own", f"starts {name}, a program that has to be installed")
+
+
+def _font(v: Any) -> Verdict:  # it reaches CSS, the caption file and fontconfig: no quote, comma, colon, dot or slash
+    ok = isinstance(v, str) and re.fullmatch(r"(?:[^\W_][\w +-]{0,59})?", v)
     return None if ok else ("choice", "is not the plain name of a font family")
 
 
@@ -235,7 +312,7 @@ _EQ = {  # option of ffmpeg's eq filter -> (minimum, maximum) for a simple grade
 def _eq(v: Any) -> Verdict:
     seen = set()
     for pair in v.split(":") if v else []:
-        m = re.fullmatch(r"([a-z_]+)=(-?\d{1,3}(?:\.\d{1,6})?)", pair)
+        m = re.fullmatch(r"([a-z_]+)=(-?[0-9]{1,3}(?:\.[0-9]{1,6})?)", pair)
         if not m or m[1] not in _EQ or m[1] in seen:
             return "choice", f"takes only name=number pairs joined by ':', each name once: {', '.join(_EQ)}"
         seen.add(m[1])
@@ -262,7 +339,8 @@ _never("brand_values", "says who you are", "name credits links")
 _shared(
     "cut",
     "how tightly the talk is cut",
-    "engine lead_pad fillers repeats false_starts",
+    "lead_pad fillers repeats false_starts",
+    engine=_program("auto-editor"),
     cold_open=_cold_open,
     cold_open_max_s=(2, 30),
     voice_lead_frames=(-12, 12),
@@ -311,11 +389,11 @@ _local("picture", "a colour table file of yours", "lut")
 _never("picture", "names code to run", "plugins")
 _shared("matte", "whether the person is cut out, and how carefully", "enabled stride refine")
 _shared("skin", "how the face is retouched", "enabled rushes protect_beard", strength=(0, 0.8), feather=(0.015, 0.05))
-_shared("skin", "how the face is retouched", redness=(0, 1), work_height=(0, 2160))
+_shared("skin", "how the face is retouched", redness=(0, 1), work_height=(0, 2160, _off_or(240)))
 _local("skin", "the device of one computer", "device")
 _shared("bokeh", "how the background is blurred", "enabled grain", strength=(0, 1.5), keep_sharp=(0, 1), face_sharpen=(0, 1))
-_shared("cards", "how source cards look", "enabled accent", tilt_deg=(3, 6), min_s=(3, 6), max_s=(3, 6))
-_never("cards", "web addresses", "sources")
+_never("cards", "opens web pages", "enabled sources")
+_local("cards", "how cards made from web pages look; a style does not switch those on", "accent tilt_deg min_s max_s")
 _shared("screen", "how a screen recording is framed", "reframe crop_chrome", max_zoom=(1, 4), max_upscale=(1, 2))
 _local("screen", "says what one recording shows", "source")
 
@@ -406,7 +484,7 @@ _shared("graphics.end_card", "the card's template", template=_template)
 _shared("graphics.end_screen", "the end screen's shape and time", "layout side background", hold=(5, 20))
 _shared("graphics.type", "how words enter on a card", "entrance", accent=(0, 4))
 _shared("graphics.credit", "where a credit line sits", "place when", size=(16, 80))
-_shared("graphics.params", "colours and layout of the cards", "palette endscreen_layout")
+_shared("graphics.params", "colours and layout of the cards", "endscreen_layout", palette=_at_most(8))
 for _card in ("lower_third", "title_card", "end_card", "end_screen"):
     _local(f"graphics.{_card}", "the text of one video", "title subtitle")
 _local("graphics.credit", "names the footage of one video", "text main")
@@ -429,7 +507,7 @@ _shared(
     min_gap_frames=(0, 30),
     pause_split=(0.1, 5),
     max_late=(0, 1),
-    candidates=(0.1, 0.98),
+    candidates=(0.1, 0.98, _at_most(12)),
     busy=(0, 1),
     halo_above=(0, 255),
     scrim_busy=(0, 1),
@@ -443,7 +521,8 @@ _local("captions", "phrases of one video", "accent_words")
 _shared(
     "audio",
     "how the voice is finished and how music gives way to it",
-    "denoise compress deess joins chain deplosive expander deesser warmth warmth_guard warmth_mud_cut tone_match",
+    "compress deess joins chain deplosive expander deesser warmth warmth_guard warmth_mud_cut tone_match",
+    denoise=_program("deepfilternet"),  # auto uses it where it is installed
     target_lufs=(-24, -10),
     true_peak=(-9, -1.2),  # the mix stays under the true-peak gate
     highpass=(0, 200),
@@ -466,7 +545,8 @@ _never("audio", "starts a paid or remote generator", "music_generate music_gener
 _shared(
     "sound",
     "how much music and how many effects",
-    "music_mood music_sections music_where beat_align ambience sfx sfx_on sfx_density sfx_character",
+    "music_mood music_sections music_where beat_align ambience sfx sfx_density sfx_character",
+    sfx_on=_at_most(5),
     music=_music,
     bookend_max_s=(8, 60),
     music_under_db=(12, 40),
@@ -480,7 +560,8 @@ _local("sound", "a generator of one computer", "sfx_source")
 _local("sound", "decisions about one video", "sfx_mute")
 
 # ---- what comes out
-_shared("render", "size, shape and frame rate", "upscale", width=(240, 3840), height=(240, 3840), fps=(0, 60))
+_shared("render", "size, shape and frame rate", "upscale", width=(240, 3840, _even), height=(240, 3840, _even))
+_shared("render", "size, shape and frame rate", fps=(0, 60, _off_or(10)))
 _shared("render", "how the intro and outro join", bumper_transition_s=(0, 1))
 _shared("render", "how a brand mark sits", "watermark_corner", watermark_size=(0.02, 0.5), watermark_opacity=(0.05, 1))
 _local("render", "a mark of yours, on one video", "watermark watermark_image watermark_start watermark_end")
@@ -494,7 +575,7 @@ _shared(
     width=(320, 3840),
     height=(180, 3840),
     max_candidates=(3, 240),
-    work_height=(0, 2160),
+    work_height=(0, 2160, _off_or(240)),
     skin_finish=(0, 0.2),
     min_phash_distance=(1, 32),
     min_eye_open=(0, 1.5),
@@ -530,8 +611,8 @@ _shared(
     count=(0, 10),
     min_s=(3, 180),
     max_s=(5, 180),
-    width=(240, 2160),
-    height=(240, 3840),
+    width=(240, 2160, _even),
+    height=(240, 3840, _even),
     group_s=(0, 60),
     move_s=(0.05, 5),
     max_speed=(0.05, 5),
@@ -613,6 +694,23 @@ _never(
 )
 
 
+# The local settings a viewer sees or hears. A lock names the ones the author had set, so that the person who gets the
+# style knows what is missing. No value and no other key: numbers such as a microphone's equalizer or a camera's delay
+# would identify a setup.
+LOCK_TELLS = frozenset(
+    "picture.lut audio.eq audio.music sound.library broll.library render.intro render.outro render.watermark "
+    "render.watermark_image brand_values.logo brand_values.font_dir brand_values.templates_dir".split()
+)
+
+# Settings where the first may not be larger than the second (``profiles.validate`` has a few more).
+ORDERED = (
+    ("captions.min_duration", "captions.max_duration"),
+    ("layout.min_s", "layout.max_s"),
+    ("layout.min_screen_s", "layout.max_screen_s"),
+    ("plan.chapter_min_gap", "plan.chapter_every"),
+)
+
+
 # ------------------------------------------------------------------------------------------------ walking the schema
 def _children(node: dict) -> tuple[dict, dict | None]:
     """``(named children, the node of any other entry)`` of an object in the profile schema."""
@@ -650,7 +748,7 @@ class LeftOut(NamedTuple):
 @dataclass
 class _Sifted:
     tree: dict[str, Any] = field(default_factory=dict)  # only what may be shared
-    own: dict[str, Any] = field(default_factory=dict)  # only what is local
+    own: dict[str, Any] = field(default_factory=dict)  # only what is local, for the author's own computer
     left: list[LeftOut] = field(default_factory=list)
     problems: list[Problem] = field(default_factory=list)
 
@@ -669,8 +767,14 @@ def _numbers_in(v: Any) -> list[float]:
     return [v] if isinstance(v, int | float) and not isinstance(v, bool) else []
 
 
+def _number_ok(v: float) -> bool:
+    return v == 0 or TINY <= abs(v) <= MAX_NUMBER  # false for infinity and "not a number" too
+
+
 def _value_problem(rule: Rule, node: dict, v: Any) -> Verdict:
     """What is wrong with one shared value: its type and choices (the schema's), its own limits, its own check."""
+    if not all(_number_ok(n) for n in _numbers_in(v)):
+        return "limit", "is not a number a setting can have"
     if rule.lo is not None and rule.hi is not None:
         bad = [n for n in _numbers_in(v) if not rule.lo <= n <= rule.hi]
         if bad:
@@ -791,7 +895,7 @@ class Shared:
     values: dict[str, Any]
     share: dict[str, Any]
 
-    def text(self) -> str:
+    def text(self, *notes: str) -> str:
         """The file, written from the values alone."""
         from .profile_history import dumps  # noqa: PLC0415
 
@@ -799,13 +903,15 @@ class Shared:
         head |= {f"share.{k}": self.share[k] for k in _SHARE if k in self.share}
         rest = {k: v for k, v in sorted(self.values.items()) if k not in head}
         note = f"A Rushes style. Needs Rushes {NEEDS} or newer: rushes profile import <this file>"
-        return dumps(head | rest, [note])
+        return dumps(head | rest, [note, *notes])
 
-    def installed(self, kept: dict[str, Any] | None = None) -> str:
-        """The profile written on this computer: the file, the settings ``kept`` as they were made, and the checks that
-        follow from them."""
-        values = {**self.values, **(kept or {})}
-        return Shared({**values, **derived(values)}, self.share).text()
+    def installed(self, lock: Lock | None = None) -> str:
+        """The profile written on this computer: the file's settings and the checks that follow from them. With its
+        ``lock`` every shared setting is written out, so that no later Rushes changes the look; without, whatever the
+        file does not set follows the built-in profile."""
+        values = resolved(self, lock) if lock else self.values
+        notes = ("Every setting is written out, so the look stays as it was made.",) if lock else ()
+        return Shared({**values, **derived(values)}, self.share).text(*notes)
 
 
 def _is(kind: type, ok: Callable[[Any], Any]) -> Callable[[Any], bool]:
@@ -820,7 +926,7 @@ def _families() -> set[str]:
 
 def _ref_ok(v: str) -> bool:
     m = _REF.match(v)
-    return bool(m and HANDLE.match(m[1]) and SLUG.match(m[2]))
+    return bool(m and HANDLE.match(m[1]) and SLUG.match(m[2]) and not {m[1], m[2]} & _DEVICES)  # both are folder names
 
 
 def _id_ok(v: str) -> bool:
@@ -837,7 +943,7 @@ _SHARE: dict[str, tuple[bool, Callable[[Any], bool], str]] = {  # key -> (requir
     "id": (True, _is(str, _id_ok), "handle/name in small letters, digits and dashes, or empty"),
     "version": (True, _is(int, lambda v: 1 <= v <= 999_999), "a whole number from 1"),
     "schema": (True, _is(int, lambda v: v == SCHEMA), f"the version of the settings, {SCHEMA}"),
-    "made_with": (True, _is(str, re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}[a-z0-9.+-]{0,24}\Z").match), "a Rushes version"),
+    "made_with": (True, _is(str, re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}[a-z0-9.-]{0,24}\Z").match), "a Rushes version"),
     "licence": (True, _is(str, lambda v: v == LICENCE), LICENCE),
     "parent": (False, _is(str, _ref_ok), "handle/name@version of the style it came from"),
     "values_sha256": (True, _is(str, re.compile(r"[0-9a-f]{64}\Z").match), "the SHA-256 of the lock file"),
@@ -896,6 +1002,8 @@ def _shape_problems(doc: dict[str, Any], max_keys: int) -> list[Problem]:
                 out.append(Problem("string", clean(key), f"is longer than {MAX_STRING} characters"))
         elif not isinstance(v, bool | int | float):
             out.append(Problem("choice", clean(key), "must be a number, a switch or a text"))
+        elif not _number_ok(v):
+            out.append(Problem("limit", clean(key), "is not a number a setting can have"))
     return out
 
 
@@ -923,6 +1031,8 @@ def _decode(raw: bytes, parse: Callable[[str], Any], kind: str, max_keys: int = 
 
 def read(raw: bytes) -> Shared:
     """Check a shared file's bytes. Everything that is wrong is in ``ShareError.problems``."""
+    if len(raw) <= MAX_BYTES and any(line.count(b".") > MAX_DOTS for line in raw.split(b"\n")):  # before it is parsed
+        raise _refuse("depth", f"tables are nested more than {MAX_DEPTH} deep, or a line holds more than {MAX_DOTS} dots")
     doc = _decode(raw, tomllib.loads, "TOML")
     table = doc.pop("share", None)
     problems = _share_problems(table)
@@ -948,6 +1058,8 @@ def _check_whole(values: dict[str, Any]) -> None:
 
     flat = _over_builtin(values)
     errors = P.validate(P.Profile("shared", Path("shared"), flat, dict.fromkeys(flat, "this file")))
+    num = lambda k: float(flat.get(k) or 0)  # noqa: E731
+    errors += [f"{a} is larger than {b}" for a, b in ORDERED if num(a) > num(b)]
     if bad := [Problem("together", "", e) for e in errors] + [Problem("private", "", r) for r in refusals(values)]:
         raise ShareError(bad)
 
@@ -973,42 +1085,20 @@ def _plain(v: Any) -> Any:
     return int(v) if isinstance(v, float) and v.is_integer() else v
 
 
-def _marked(node: dict, v: Any) -> Any:
-    """A local value as the lock may say it: a number, a switch or a fixed choice; "set" for a text, a path or a
-    table of them."""
-    if isinstance(v, bool | int | float) or (isinstance(v, str) and v in (*node.get("enum", []), SET, NOT_SET)):
-        return v
-    if isinstance(v, list) and 0 < len(v) <= MAX_LIST and all(isinstance(n, int | float) for n in _flat_list(v)):
-        return v
-    named, _other = _children(node)
-    if isinstance(v, dict) and named and all(k in named for k in v):
-        return {k: _marked(named[k], x) for k, x in v.items()}
-    return SET if v else NOT_SET
-
-
-def _flat_list(v: Any) -> list:
-    return [y for x in v for y in _flat_list(x)] if isinstance(v, list) else [v]
-
-
-def _node_of(key: str) -> dict:
-    node = _schema()
-    for part in key.split("."):
-        named, other = _children(node)
-        node = named.get(part) or other or {}
-    return node
-
-
-def effective(prof: P.Profile) -> dict[str, dict[str, Any]]:
-    """``{"shared": {...}, "local": {...}}``: every such key of a loaded profile with its effective value."""
+def effective(prof: P.Profile) -> dict[str, Any]:
+    """Every shared setting of a loaded profile with its effective value, as flat keys."""
     settings = {k: v for k, v in prof.values.items() if k in _flat_rules() and k not in ("name", "description", "brand")}
-    sifted = _sift(P.unflatten(settings), check=False)
-    shared = P.flatten(sifted.tree)
-    local = {k: _marked(_node_of(k), v) for k, v in P.flatten(sifted.own).items()}
-    return {"shared": _plain(dict(sorted(shared.items()))), "local": _plain(dict(sorted(local.items())))}
+    return _plain(dict(sorted(P.flatten(_sift(P.unflatten(settings), check=False).tree).items())))
 
 
-def lock_text(shared: dict[str, Any], local: dict[str, Any]) -> str:
-    """The lock file. It holds values only, so two styles with the same values have the same hash."""
+def _told(own: dict[str, Any], base: str) -> dict[str, str]:
+    """The lock's ``local`` part: which of ``LOCK_TELLS`` the author's own layers set (flat), over ``base``."""
+    usual = _builtin_flat(P.BUILTIN, base)
+    return {k: SET for k in sorted(LOCK_TELLS & own.keys()) if own[k] and own[k] != usual.get(k)}
+
+
+def lock_text(shared: dict[str, Any], local: dict[str, str]) -> str:
+    """The lock file. It holds settings only, so two styles with the same values have the same hash."""
     doc = {"format": FORMAT, "schema": SCHEMA, "shared": _plain(shared), "local": _plain(local)}
     return json.dumps(doc, indent=1, sort_keys=True) + "\n"
 
@@ -1020,7 +1110,7 @@ def sha256(data: str | bytes) -> str:
 @dataclass
 class Lock:
     shared: dict[str, Any]
-    local: dict[str, Any]
+    local: dict[str, str]  # LOCK_TELLS -> "set"
 
     @property
     def sha256(self) -> str:
@@ -1033,7 +1123,7 @@ def _no_constant(name: str) -> None:
 
 def read_lock(raw: bytes) -> Lock:
     """Check a lock file. "Keep it as it was made" writes its shared values into a profile, so they pass the same
-    checks as a shared file's; a setting this Rushes does not know stays and is only reported."""
+    checks as a shared file's; the name of a setting this Rushes does not know is only reported."""
     doc = _decode(raw, functools.partial(json.loads, parse_constant=_no_constant), "lock", MAX_LOCK_KEYS)
     _newer("format", doc.get("format"), FORMAT)
     _newer("settings", doc.get("schema"), SCHEMA)
@@ -1048,40 +1138,59 @@ def read_lock(raw: bytes) -> Lock:
         elif key in known and part == "shared":
             sifted = _sift(P.unflatten({key: v}))
             problems += [Problem(x.cls, x.key, _why_not(x)) for x in sifted.left] + sifted.problems
-        elif key in known and ("local" not in known[key] or _marked(_node_of(key), v) != v):
-            problems.append(Problem("local", key, f'a lock says only "{SET}" or "{NOT_SET}" here'))
+        elif part == "local" and ((key in known and key not in LOCK_TELLS) or v != SET):
+            problems.append(Problem("local", key, f'a lock says only "{SET}" here, and only of a few settings'))
+        elif part == "shared" and key not in known and any(text_problem(x) for x in _texts(v)):
+            problems.append(Problem("unknown", key, "is not a setting Rushes knows, and holds private text"))
     if problems:
         raise ShareError(problems)
     return Lock(doc["shared"], doc["local"])
 
 
+def _texts(v: Any) -> Iterator[str]:
+    if isinstance(v, dict):
+        v = [*v, *v.values()]
+    if isinstance(v, list):
+        for x in v:
+            yield from _texts(x)
+    elif isinstance(v, str):
+        yield v
+
+
+def resolved(shared: Shared, lock: Lock) -> dict[str, Any]:
+    """Every shared setting of a style as it was made: the lock's values, the ones equal to today's defaults too. A
+    setting this Rushes no longer has is left out."""
+    match_lock(shared, lock)
+    known, today = _flat_rules(), _builtin_flat(P.BUILTIN, str(shared.values["extends"]).removeprefix("builtin:"))
+    values = {**shared.values, **{k: copy.deepcopy(v) for k, v in lock.shared.items() if k in known}}
+    for k in values.keys() - shared.values.keys():  # a card's table is one setting: keep its empty texts beside the look
+        if isinstance(values[k], dict) and k not in P.MERGED_KEYS:
+            values[k] = {**today.get(k, {}), **values[k]}
+    for k in P.MERGED_KEYS & shared.values.keys():  # an empty entry removes a built-in's: the lock cannot say that
+        values[k] = {**shared.values[k], **values[k]}
+    _check_whole(values)
+    return values
+
+
 @dataclass
 class LockCheck:
-    """What differs between the day a style was made and today: ``(key, as it was made, today)`` rows."""
+    """What differs between the day a style was made and today."""
 
-    changed: list[tuple[str, Any, Any]]  # shared settings: the installed Rushes changed them
-    local: list[tuple[str, Any, Any]]  # these depend on your own settings; a style cannot set them
-    added: list[str]  # shared settings that did not exist yet
-    gone: list[str]  # settings this Rushes no longer has
-
-    def as_made(self) -> dict[str, Any]:
-        """ "Keep it as it was made": the shared settings to write so that they are what they were."""
-        return {k: made for k, made, _now in self.changed}
+    changed: list[tuple[str, Any, Any]]  # shared settings the installed Rushes changed: (key, as it was made, today)
+    local: list[str]  # settings the author had set that a style cannot carry
+    added: list[str]  # shared settings that did not exist yet: they have today's value
+    gone: list[str]  # settings this Rushes no longer has: they cannot be kept
 
 
 def check_lock(prof: P.Profile, lock: Lock) -> LockCheck:
-    """Compare a style loaded with the installed Rushes with its lock."""
+    """Compare a style, loaded with the installed Rushes and without its lock, with that lock."""
     now, known = effective(prof), _flat_rules()
-
-    def rows(made: dict[str, Any], have: dict[str, Any], unset: Any) -> list[tuple[str, Any, Any]]:
-        pairs = [(k, _plain(v), have.get(k, unset)) for k, v in sorted(made.items()) if k in known]
-        return [(k, v, today) for k, v, today in pairs if v != today]
-
+    made = {k: _plain(v) for k, v in sorted(lock.shared.items()) if k in known}
     return LockCheck(
-        changed=rows(lock.shared, now["shared"], None),
-        local=rows(lock.local, now["local"], NOT_SET),
-        added=sorted(set(now["shared"]) - set(lock.shared)),
-        gone=sorted((set(lock.shared) | set(lock.local)) - set(known)),
+        changed=[(k, v, now.get(k)) for k, v in made.items() if v != now.get(k)],
+        local=sorted(k for k in lock.local if k in known),
+        added=sorted(now.keys() - lock.shared.keys()),
+        gone=sorted((lock.shared.keys() | lock.local.keys()) - known.keys()),
     )
 
 
@@ -1148,14 +1257,14 @@ def export(prof: P.Profile, *, names: tuple[str, ...] | None = None) -> Export:
     names = local_names() if names is None else names
     problems = sifted.problems + [
         Problem(bad[0], key, bad[1])
-        for key in ("description", "brand_values.font")
+        for key in ("description", "brand_values.font", "thumbnails.poster.font")
         if (bad := text_problem(str(_at(sifted.tree, key) or ""), names)) and not any(p.key == key for p in sifted.problems)
     ]
     if problems:
         raise ShareError(problems, fix="change those values in your profile, then export again")
     values = P.flatten(sifted.tree)
     shared = Shared(values, {})
-    lock = lock_text(effective(load_text(shared.text()))["shared"], effective(prof)["local"])
+    lock = lock_text(effective(load_text(shared.text())), _told(P.flatten(sifted.own), base.stem))
     locked = P._locked(dict.fromkeys(k for k, c in _flat_rules().items() if "shared" in c), prof.get("locks") or [])
     needs = sorted(f for f, when in _BEST_WITH.items() if when(_over_builtin(values)))
     shared.share = {
@@ -1163,7 +1272,7 @@ def export(prof: P.Profile, *, names: tuple[str, ...] | None = None) -> Export:
         "id": "",
         "version": 1,
         "schema": SCHEMA,
-        "made_with": __version__,
+        "made_with": __version__.partition("+")[0],  # what follows describes one checkout
         "licence": LICENCE,
         "values_sha256": sha256(lock),
         **({"parent": parent} if parent else {}),
@@ -1171,7 +1280,20 @@ def export(prof: P.Profile, *, names: tuple[str, ...] | None = None) -> Export:
         **({"fixed": locked[:MAX_LIST]} if locked else {}),
     }
     checked = read(shared.text().encode())  # exactly what the other side will check
-    return Export(slug_of(prof.name), checked, lock, sorted(x for x in sifted.left if x.key != "share"))
+    return Export(slug_of(prof.name), checked, lock, _left(sifted, doc, base.stem))
+
+
+def _left(sifted: _Sifted, doc: dict[str, Any], base: str) -> list[LeftOut]:
+    """What a style of ``doc`` does not hold, without the local settings that are empty there and in the built-in."""
+    usual = P.unflatten(_builtin_flat(P.BUILTIN, base))
+    same = lambda x: x.cls == "local" and not (v := _at(doc, x.key)) and v == _at(usual, x.key)  # noqa: E731
+    return sorted(x for x in sifted.left if x.key != "share" and not same(x))
+
+
+def yours(data: dict[str, Any]) -> list[LeftOut]:
+    """The settings of a profile's own file that no shared style can bring back when it replaces that file."""
+    skip = {"name", "provenance", *(c.check for c in COUPLED)}
+    return [x for x in _left(_sift(data, check=False), data, "base") if x.key not in skip]
 
 
 def _at(tree: dict[str, Any], key: str) -> Any:
@@ -1212,47 +1334,84 @@ def store(raw: bytes, name: str, lock: bytes) -> Path:
     if (shared.share["id"], shared.share["version"]) != (f"{handle}/{slug}", version):
         raise _refuse("share", f"is another style than {handle}/{slug}@{version}", "share.id")
     match_lock(shared, made)
+    resolved(shared, made)
     dest = hub_file(name)
-    text = shared.text()
+    body = shared.text().encode()
     files = {
-        dest: text,
-        dest.with_suffix(".lock.json"): lock_text(made.shared, made.local),
-        dest.with_suffix(".sha256"): sha256(text) + "\n",
+        dest: body,
+        dest.with_suffix(".lock.json"): lock_text(made.shared, made.local).encode(),
+        dest.with_suffix(".sha256"): f"{sha256(body)}\n".encode(),
     }
-    if dest.exists():
-        if dest.read_text(encoding="utf-8") != text:
-            raise _refuse("share", f"{handle}/{slug}@{version} is already here with other values", "share.version")
-        return dest
+    if dest.exists() and dest.read_bytes() != body:
+        raise _refuse("share", f"{handle}/{slug}@{version} is already here with other values", "share.version")
     dest.parent.mkdir(parents=True, exist_ok=True)
     for f, content in reversed(files.items()):  # the style itself last: it is there only when it is complete
+        if f.exists():
+            if f.read_bytes() == content:
+                continue
+            os.chmod(f, 0o644)  # a damaged file beside the style: Windows does not replace a read-only one
         with atomic_write(f) as tmp:
-            Path(tmp).write_text(content, encoding="utf-8")
+            Path(tmp).write_bytes(content)  # the bytes that were hashed: no line ending of this system
         os.chmod(f, 0o444)
     return dest
 
 
 def match_lock(shared: Shared, lock: Lock) -> None:
-    """Refuse a lock that is not this very version's."""
+    """Refuse a lock that is not this very version's, or that says other values than the file a person can read."""
     if lock.sha256 != shared.share["values_sha256"]:
         raise _refuse("lock", "the lock file belongs to another version of this style", "share.values_sha256")
+    for key, v in shared.values.items():
+        if key in ("extends", "description") or v == "platform":  # the lock has the platform's number
+            continue
+        made = lock.shared.get(key)
+        if key in P.MERGED_KEYS and isinstance(made, dict):
+            made = {k: made.get(k, {}) for k in v}
+        if made != v:
+            raise _refuse("lock", "the lock file says another value than the style", key)
 
 
 @functools.lru_cache(maxsize=32)
-def _read_once(raw: bytes) -> Shared:
+def _read_once(raw: bytes, _builtin: Path) -> Shared:
     return read(raw)
 
 
+@functools.lru_cache(maxsize=32)
+def _resolved_once(raw: bytes, lock: bytes, builtin: Path) -> dict[str, Any]:
+    return resolved(_read_once(raw, builtin), read_lock(lock))
+
+
+def _file_bytes(file: Path) -> bytes:
+    with file.open("rb") as h:
+        return h.read(MAX_BYTES + 1)  # one byte more than allowed is enough to refuse it
+
+
+def unpacked(file: Path) -> dict[str, Any]:
+    """The nested values of a shared file that is used where it lies (``--profile x.rushes-profile.toml``): the rules
+    hold without an import too."""
+    try:
+        shared = read(_file_bytes(file))
+    except OSError as e:
+        raise P.ProfileError(f"{file} cannot be read ({e.strerror})") from e
+    except ShareError as e:
+        raise P.ProfileError(
+            f"{file} is not a valid shared style: {e.message} (a profile of your own has a name that ends in .toml alone)"
+        ) from e
+    return {**P.unflatten(shared.values), "share": shared.share}
+
+
 def stored(file: Path) -> dict[str, Any]:
-    """The nested values of a style in the ``hub`` folder, checked by hash and by the rules on every load."""
+    """The nested values of a style in the ``hub`` folder as it was made (``resolved``), checked by hash and by the rules
+    on every load."""
     ref = P.hub_ref(file)
     try:
-        raw = file.read_bytes()
+        raw = _file_bytes(file)
         want = file.with_suffix(".sha256").read_text(encoding="utf-8").strip()
-        if sha256(raw) != want:
+        if len(raw) <= MAX_BYTES and sha256(raw) != want:
             raise P.ProfileError(f"{ref} was changed on this computer: remove {file} and get the style again")
-        shared = _read_once(raw)
+        shared = _read_once(raw, P.BUILTIN)
+        values = _resolved_once(raw, _file_bytes(file.with_suffix(".lock.json")), P.BUILTIN)
     except OSError as e:
         raise P.ProfileError(f"{ref} cannot be read ({e.strerror}): get the style again") from e
     except ShareError as e:
         raise P.ProfileError(f"{ref} is not a valid shared style: {e.message}") from e
-    return {**copy.deepcopy(P.unflatten(shared.values)), "share": dict(shared.share)}
+    return {**P.unflatten(values), "share": dict(shared.share)}

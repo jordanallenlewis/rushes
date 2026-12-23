@@ -152,7 +152,7 @@ LIMIT = [
 
 CHOICE = [
     ("cut.engine", '"magic"'), ("cut.fillers", "true"), ("cut.max_pause", '"0.4"'), ("cut.max_pause", "2026-01-01"),
-    ("captions.lines", "1.5"), ("captions.keyword_colour", '"red"'), ("cards.accent", '"url(x)"'), ("moves.flow", '"yes"'),
+    ("captions.lines", "1.5"), ("captions.keyword_colour", '"red"'), ("brand_values.accent_color", '"url(x)"'), ("moves.flow", '"yes"'),
     ("graphics.lower_third", '"clean"'), ("brand_values.font", '"../fonts/x"'), ("audio.breaths_db", "3.0"),
     ("picture.eq", '"contrast=1.1,movie=x"'), ("picture.eq", '"contrast=random(1)"'), ("picture.eq", '"eval=frame"'),
 ]  # fmt: skip
@@ -193,7 +193,7 @@ def descriptions() -> list[tuple[str, str, str]]:
 
 def together() -> list[tuple[str, str, str, str]]:
     return [
-        ("cards-min-over-max", style("[cards]\nmin_s = 5.0\nmax_s = 4.0"), "together", ""),
+        ("captions-min-over-max", style("[captions]\nmin_duration = 2.0\nmax_duration = 1.0"), "together", ""),
         ("shorts-min-over-max", style("[shorts]\nmin_s = 90\nmax_s = 30"), "together", ""),
         ("face-min-over-max", style("[thumbnails.score]\nmin_face_share = 0.9\nmax_face_share = 0.4"), "together", ""),
     ]

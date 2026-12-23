@@ -2,8 +2,10 @@
 in agent sessions, and never a reason to open a connection or to run a stage again."""
 
 import json
+import shutil
 import socket
 import stat
+from pathlib import Path
 
 import pytest
 
@@ -47,6 +49,50 @@ def test_a_stored_style_loads_under_its_own_name(tmp_path):
     assert prof.get("qa.max_pause") == 1.6 and prof.source["qa.max_pause"] == str(f.resolve())  # the check follows
     assert prof.shared_styles == ["example/quick-cuts@4"]
     assert P.load(str(f)).name == "example--quick-cuts"  # the same file by its path
+
+
+def _later_rushes(tmp_path, monkeypatch):
+    later = tmp_path / "later" / "profiles"
+    shutil.copytree(P.BUILTIN, later)
+    f = later / "talking-head.toml"
+    f.write_text(f.read_text().replace('fillers = "remove"', 'fillers = "keep"').replace("strength = 0.21", "strength = 0.4"))
+    monkeypatch.setattr(P, "BUILTIN", later)
+
+
+def test_a_version_looks_the_same_with_a_later_rushes(tmp_path, monkeypatch, data_dir):
+    _put(tmp_path)
+    (data_dir / "mine.toml").write_text('extends = "hub:example/quick-cuts@4"\n[skin]\nstrength = 0.1\n')
+    before = {n: share.effective(P.load(n)) for n in ("hub:example/quick-cuts@4", "mine")}
+    _later_rushes(tmp_path, monkeypatch)
+    assert P.load("builtin:talking-head").get("cut.fillers") == "keep"
+    assert {n: share.effective(P.load(n)) for n in before} == before and before["mine"]["skin.strength"] == 0.1
+
+
+def test_the_stored_files_are_the_bytes_that_were_hashed(tmp_path, monkeypatch):
+    """Windows writes a text's line ends as CR LF, and the check on load reads bytes."""
+
+    def windows(self, data, encoding=None, errors=None, newline=None):  # noqa: ANN001, ANN202
+        return self.write_bytes(data.replace("\n", "\r\n").encode())
+
+    monkeypatch.setattr(Path, "write_text", windows)
+    f = _put(tmp_path)
+    assert b"\r" not in f.read_bytes() + f.with_suffix(".lock.json").read_bytes() + f.with_suffix(".sha256").read_bytes()
+    assert P.load("hub:example/quick-cuts@4").get("cut.max_pause") == 1.5
+
+
+def test_a_missing_or_changed_lock_stops_the_load_and_getting_it_again_repairs_it(tmp_path):
+    f = _put(tmp_path)
+    lock = f.with_suffix(".lock.json")
+    good = lock.read_bytes()
+    lock.chmod(0o644)
+    lock.write_bytes(good.replace(b'"cut.tail"', b'"cut.tall"'))
+    with pytest.raises(P.ProfileError, match="another version"):
+        P.load("hub:example/quick-cuts@4")
+    lock.unlink()
+    with pytest.raises(P.ProfileError, match="cannot be read"):
+        P.load("hub:example/quick-cuts@4")
+    assert _put(tmp_path) == f and lock.read_bytes() == good
+    P.load("hub:example/quick-cuts@4")
 
 
 def test_two_styles_at_version_4_get_two_run_folders(tmp_path):

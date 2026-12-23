@@ -32,6 +32,7 @@ from .util import is_loopback, log, user_data_dir
 DATA = Path(__file__).resolve().parent / "data"
 BUILTIN = DATA / "profiles"
 HUB = "hub:"
+SHARED_SUFFIX = ".rushes-profile.toml"  # a file made to be given to others: held to rushes.share's rules wherever it lies
 
 
 class ProfileError(Exception):
@@ -171,6 +172,11 @@ def hub_ref(p: Path) -> str:
     return f"{handle}/{slug}@{Path(version).stem}"
 
 
+def shared_file(p: Path) -> bool:
+    """Whether ``p`` came from someone else by its place or its name: only ``rushes.share`` reads those."""
+    return bool(hub_ref(p)) or p.name.lower().endswith(SHARED_SUFFIX)
+
+
 def name_of(p: Path) -> str:
     """A profile's name, which is also its run folder: the file name, or ``<handle>--<name>`` for a shared style (its
     file name is only the version, so two styles would share a folder)."""
@@ -228,9 +234,11 @@ def list_profiles(extra: list[str] | None = None) -> list[tuple[str, Path, str]]
             if q.stem in seen or q.stem == "brand" or q.name.startswith("brand"):
                 continue
             try:
-                desc = tomllib.loads(q.read_text()).get("description", "")
+                desc = (_read(q) if shared_file(q) else tomllib.loads(q.read_text())).get("description", "")
             except tomllib.TOMLDecodeError as e:
                 desc = f"(invalid TOML: {e})"
+            except ProfileError:
+                desc = "(not a valid shared style)"
             seen[q.stem] = (q.stem, q, desc)
     return list(seen.values())
 
@@ -238,6 +246,8 @@ def list_profiles(extra: list[str] | None = None) -> list[tuple[str, Path, str]]
 def _read(p: Path) -> dict[str, Any]:
     if hub_ref(p):
         return _share().stored(p)  # checked by hash and by the rules for shared files, every time
+    if shared_file(p):
+        return _share().unpacked(p)
     try:
         return tomllib.loads(p.read_text())
     except tomllib.TOMLDecodeError as e:
@@ -423,7 +433,7 @@ def load(
                 )
             brand_file = (_home(f)[0] / data["brand"]).expanduser().resolve()
         _layer(flat, source, data, str(f), entries)
-        if hub_ref(f):  # the checks that follow from a shared style's own settings (share.COUPLED)
+        if shared_file(f):  # the checks that follow from a shared style's own settings (share.COUPLED)
             _merge_values(flat, source, _share().derived({"extends": data["extends"], **flatten(data)}), str(f))
         if f == chain[-1]:  # base.toml: this computer's choices go right above it
             _layer(flat, source, *_settings_layer())
