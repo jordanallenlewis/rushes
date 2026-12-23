@@ -139,7 +139,22 @@ def test_music_swap_reruns_audio_only_among_the_early_stages(ctx_factory, take):
     for name, s in st.items():
         if name in ("audio", "sfx"):
             continue
-        assert a.profile.subset(s.reads) == b.profile.subset(s.reads), name
+        assert _key_values(a, s) == _key_values(b, s), name
+
+
+def _key_values(ctx, s):  # noqa: ANN001, ANN202
+    values = ctx.profile.subset(s.reads)
+    return s.key_values(ctx, values) if s.key_values else values
+
+
+@pytest.mark.parametrize("on_beat, same", [("auto", False), ("off", True)])
+def test_a_music_swap_makes_a_new_cut_only_when_the_cuts_are_laid_on_the_music(ctx_factory, take, on_beat, same):
+    x, words = take
+    keys = {"cut.engine": "highlights", "cut.on_beat": on_beat}
+    a = _ctx(ctx_factory, x, words, **keys)
+    b = _ctx(ctx_factory, x, words, **keys, **{"sound.music": "warm-keys"})
+    cut = load_stages()["cut"]
+    assert (_key_values(a, cut) == _key_values(b, cut)) is same
 
 
 def test_measured_master_voice_to_music_while_speaking(ctx_factory, take):

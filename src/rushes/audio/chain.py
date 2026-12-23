@@ -988,7 +988,8 @@ def music_bed(
     on each side of the words (``speech_activity``), so ``duck_hold`` measures the real pause between words. The bed
     fades out at its end, after the last word (``close_out``), never stopping mid-phrase."""
     y = _load_stereo(path, sr)
-    y = np.tile(y, (-(-len(voice) // max(1, len(y))), 1))[: len(voice)]
+    start = round(float(C.get("music_start_s") or 0.0) * sr) % max(1, len(y))  # where in the track the music starts
+    y = np.tile(y, (-(-(len(voice) + start) // max(1, len(y))), 1))[start : start + len(voice)]
     duck = float(C["duck_db"])
     want = integrated_loudness(voice, sr) - (float(C["music_duck_db"]) - duck)
     g0 = want - integrated_loudness(y, sr)
@@ -1001,6 +1002,7 @@ def music_bed(
     return bed, {
         "file": Path(path).name,
         "fade_out": [fade[0], round(fade[1], 4)],
+        **({"start_s": round(start / sr, 4)} if start else {}),
         "gain_db": round(g0, 2),
         "duck_db": duck,
         "duck_hold": hold,

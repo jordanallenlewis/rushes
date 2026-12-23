@@ -155,6 +155,12 @@ def look(frames: np.ndarray) -> dict[str, np.ndarray]:
     return {"view": view, "detail": detail, "fade": fade}
 
 
+def steps_between(flags: np.ndarray) -> list[tuple[float, float]]:
+    """The stretches of the take (s) whose score steps are flagged."""
+    edges = np.flatnonzero(np.diff(np.concatenate([[False], np.asarray(flags, bool), [False]]).astype(int)))
+    return [(a * STEP, b * STEP) for a, b in zip(edges[::2], edges[1::2])]
+
+
 def _sentence_edges(a: float, b: float, sentences: Sequence[dict], limit: float, duration: float) -> tuple[float, float]:
     """Move [a, b) so no sentence is split: grow over a sentence it cuts while the shot stays under ``limit``, else
     give the sentence up (the edge moves out of it)."""
@@ -205,7 +211,7 @@ def split_at_joins(pieces: Sequence[dict], joins: Sequence[float], fps: float) -
     return out
 
 
-def _parts(sentences: Sequence[dict], joins: Sequence[float]) -> list[dict]:
+def sentence_parts(sentences: Sequence[dict], joins: Sequence[float]) -> list[dict]:
     """The sentences with one that runs over a join cut there: two recordings, two stretches of speech."""
     out = []
     for s in sentences:
@@ -240,7 +246,7 @@ def choose(
     gives shots of at least ``SHORT_SHOT_S`` (or ``shot_min_s``, when that is less), and only under that whole scenes."""
     shot_max_s = max(shot_max_s, shot_min_s)
     sents = sorted(sentences, key=lambda s: float(s["t0"]))
-    edges = _parts(sents, joins)
+    edges = sentence_parts(sents, joins)
 
     def sids(a: float, b: float) -> list[int]:
         return [int(s["id"]) for s in sents if a - 0.01 <= float(s["t0"]) and float(s["t1"]) <= b + 0.01]

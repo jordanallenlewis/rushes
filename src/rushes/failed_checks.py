@@ -54,6 +54,7 @@ _MEASURES = {
     "frame_count": ("frame_count.value", "frame_count.expected"),
     "static_stretch": ("static_stretch.longest_s", "qa.max_static_s"),
     "audio_offset": ("audio_offset_ms.value", "audio_offset_ms.tolerance"),
+    "cuts_on_beat": ("cuts_on_beat.worst_ms", "cuts_on_beat.limit_ms"),
     "lip_sync": ("lip_sync.render_shift_ms", "lip_sync.tolerance_ms"),
     "true_peak": ("loudness.TP", "qa.max_true_peak"),
     "no_clipping": ("loudness.clipped", 0),
