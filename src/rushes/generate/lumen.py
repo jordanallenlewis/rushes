@@ -28,10 +28,12 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
@@ -225,7 +227,8 @@ def _run(job: dict[str, Any], timeout_s: float) -> dict[str, Any]:
     """Run one render job in a child process with a deadline; its JSON result, or `LumenError`."""
     try:
         with closed.closed_command([sys.executable, "-m", "rushes.generate.lumen", json.dumps(job)]) as shut:
-            r = subprocess.run(shut.command, env=closed.page_env(), capture_output=True, text=True, timeout=timeout_s)
+            said = {"capture_output": True, "encoding": "utf-8", "errors": "replace"}
+            r = subprocess.run(shut.command, env=closed.page_env(), timeout=timeout_s, **said)
             network = closed.record(shut.network, shut.why)
     except subprocess.TimeoutExpired as e:
         raise LumenError(f"LUMEN render took longer than {timeout_s:.0f} s") from e
@@ -358,6 +361,13 @@ _SETUP = """(job) => {
 _FRAME = """(phase) => { Engine.renderAt(phase); return Engine.canvas().toDataURL("image/png"); }"""
 
 
+def _own_file(url: str, checkout: Path) -> bool:
+    """Whether a page of ``checkout`` may load ``url``: files of that folder only. Any other ``file:`` address could be a
+    private file or, on Windows, a share on another computer (``file://server/share``)."""
+    path, folder = (urllib.parse.unquote(u).replace("\\", "/") for u in (url, checkout.as_uri() + "/"))
+    return path.casefold().startswith(folder.casefold()) and ".." not in re.split(r"[/?#]", path)
+
+
 def _child(job: dict[str, Any]) -> dict[str, Any]:  # pragma: no cover - the child process; the real-LUMEN test runs it
     from playwright.sync_api import sync_playwright  # noqa: PLC0415 - the cards extra
 
@@ -368,7 +378,7 @@ def _child(job: dict[str, Any]) -> dict[str, Any]:  # pragma: no cover - the chi
         browser = pw.chromium.launch(headless=True, args=args)
         try:
             page = browser.new_page(viewport={"width": 1280, "height": 800})
-            page.route("**/*", lambda route: route.continue_() if route.request.url.startswith("file:") else route.abort())
+            page.route("**/*", lambda route: route.continue_() if _own_file(route.request.url, index.parent) else route.abort())
             page.route_web_socket("**/*", lambda ws: ws.close())  # `route` does not see WebSockets
             page.add_init_script(_SEEDED_RANDOM % (int(job["seed"]) & 0xFFFFFFFF))
             page.goto(index.as_uri())

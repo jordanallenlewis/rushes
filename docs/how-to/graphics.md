@@ -186,11 +186,16 @@ A card is a small web page, so Rushes draws it closed. This holds for the built-
 | System | How the network is closed |
 |---|---|
 | Linux | The renderer starts in a network namespace that holds nothing but its own loopback, so there is no network to reach. The settings of the next row apply as well |
-| Linux without user namespaces (some containers and distributions), Windows, macOS | By settings: the browser and ffmpeg are pointed at a local port that nothing answers on, and Node refuses every connection and name lookup that is not to this computer. The operating system itself does not block the renderer |
+| Linux without user namespaces (some containers and distributions), Windows, macOS | By settings: the browser and ffmpeg are pointed at a local port that nothing answers on, and Node refuses every connection and name lookup that is not to this computer. On Windows, a path to a share (`\\server\share`) is refused too, unless your own folders are on that share. The operating system itself does not block the renderer |
 
 `work/graphics.json` says for each card which it was (`network`: `namespace` or `settings`, with the reason in
 `network_why`). A Linux run that gets no namespace also shows a warning. To allow them on Ubuntu 24.04 or newer, see
 `kernel.apparmor_restrict_unprivileged_userns`; in a container, its seccomp profile decides.
+
+"By settings" holds for what a web page can ask for. It is no wall around a program: a flaw in the browser, Node or
+ffmpeg that let a page run its own code would also let it reach the network, and such code could read your files as you
+can. Only use templates you trust, most of all where there is no namespace. A drive letter you connected to a share
+counts as a local folder.
 
 A template that asks for something on the network does not get it: a missing script, picture or video fails the card
 with the renderer's message, a request made by a script simply fails. The Cinetic renderer draws no web page.

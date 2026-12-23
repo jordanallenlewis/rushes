@@ -6,7 +6,8 @@ here (HyperFrames, the LUMEN page) or takes its environment from here (the sourc
 - `page_env`: the few variables a browser, Node, Python and ffmpeg need. A name that is not on the list never arrives,
   whatever it holds. `install_env` adds what a download needs (proxies, certificates, the package manager's settings).
 - `closed_proxy`: a loopback port that is taken but never answers. The browser and ffmpeg are pointed at it on every
-  system, and `NODE_GUARD` refuses every connection and name lookup of Node itself that is not to this computer.
+  system, and `NODE_GUARD` refuses every connection and name lookup of Node itself that is not to this computer, and on
+  Windows every path to one (``\\\\server\\share``), also in the Node programs and threads that Node starts.
 - `closed_command`: on Linux the program also starts in a network namespace that holds nothing but its own loopback, so
   no setting has to be trusted. Where the system does not allow that (some containers, some distributions), and on
   Windows and macOS, the settings above close it alone; `Closed.network` says which it was, for the run's record.
@@ -16,6 +17,8 @@ This file is also run by path as the small launcher that enters the namespace (s
 Invariants:
 - A variable that is not listed never reaches a page renderer. Test: tests/test_closed.py::test_an_unlisted_variable_never_reaches_a_child
 - A page reaches no address outside its own render server, with and without the namespace. Test: tests/test_closed.py::test_a_page_reaches_nothing
+- The settings alone close a page on every system. Test: tests/test_closed.py::test_the_settings_alone_close_a_page_on_every_system
+- A path to another computer does not exist for the renderer on Windows. Test: tests/test_closed.py::test_a_path_to_another_computer_does_not_exist
 - A missing namespace is reported, never silent. Test: tests/test_closed.py::test_without_a_namespace_the_program_still_runs_and_says_so
 """
 

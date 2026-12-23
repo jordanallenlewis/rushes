@@ -440,7 +440,7 @@ def _run(cmd: list[str], cwd: Path, env: dict[str, str]) -> str:
     for a in cmd:
         if "@latest" in a or a in FORBIDDEN:
             raise RushesError("internal", f"refusing to run {' '.join(cmd)}: unpinned or uploading command")
-    r = subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True)
+    r = subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
         raise RushesError("stage_failed", f"{' '.join(cmd[:3])} failed: {(r.stderr or r.stdout).strip()[-800:]}")
     return r.stdout

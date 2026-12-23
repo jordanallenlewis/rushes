@@ -214,11 +214,19 @@ def test_the_lumen_browser_honours_the_contract(studio):
     assert studio["frames"] == [0.0, 0.5]  # one whole period: the phase that would repeat frame 0 is left out
 
 
-@pytest.mark.parametrize("url,allowed", [("file:///x/index.html", True), ("https://fonts.example/x.css", False)])
-def test_the_lumen_page_reaches_files_only(studio, url, allowed):
+@pytest.mark.parametrize(
+    "url,allowed",
+    [
+        ("js/engine.js", True),
+        ("file:///x/index.html", False),
+        ("file://server/share/x", False),
+        ("https://fonts.example/x.css", False),
+    ],
+)
+def test_the_lumen_page_reaches_its_own_files_only(studio, url, allowed):
     pattern, handler = studio["page"].route.call_args.args
     route = MagicMock()
-    route.request.url = url
+    route.request.url = url if "://" in url else f"{studio['index'].parent.as_uri()}/{url}"
     handler(route)
     assert pattern == LUMEN["network"]["pattern"]
     assert (route.continue_.called, route.abort.called) == (allowed, not allowed)

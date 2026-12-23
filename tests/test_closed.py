@@ -170,7 +170,7 @@ def test_a_missing_program_is_an_error_not_a_hang():
 
 GUARDED = """
 import http from "node:http"; import net from "node:net"; import dns from "node:dns/promises"; import dgram from "node:dgram";
-import { Worker } from "node:worker_threads"; import { execFileSync } from "node:child_process";
+import { Worker } from "node:worker_threads"; import { execFile, execFileSync } from "node:child_process";
 const code = (e) => e.cause?.code ?? e.code;
 const said = {};
 const local = http.createServer((q, r) => r.end("ok")).listen(0, "127.0.0.1", async () => {
@@ -185,6 +185,15 @@ const local = http.createServer((q, r) => r.end("ok")).listen(0, "127.0.0.1", as
   const ask = `require("net").connect(80,"203.0.113.7").on("error",(e)=>`;
   said.worker = await new Promise((ok) => new Worker(ask + `require("worker_threads").parentPort.postMessage(e.code))`, { eval: true }).on("message", ok));
   said.child = execFileSync(process.execPath, ["-e", ask + "console.log(e.code))"]).toString().trim();
+  // a child, a program or a thread that is given an environment of its own is closed too
+  const bare = { SystemRoot: process.env.SystemRoot, NODE_OPTIONS: "" };
+  said.bareChild = execFileSync(process.execPath, ["-e", ask + "console.log(e.code))"], { env: bare }).toString().trim();
+  said.bareAsync = await new Promise((ok) => execFile(process.execPath, ["-e", ask + "console.log(e.code))"], { env: bare }, (_e, out) => ok(out.trim())));
+  said.bareWorker = await new Promise((ok) => new Worker(ask + `require("worker_threads").parentPort.postMessage(e.code))`, { eval: true, env: {} }).on("message", ok));
+  // a lookup of its own cannot send "localhost" elsewhere
+  const elsewhere = (_n, o, cb) => (o.all ? cb(null, [{ address: "203.0.113.7", family: 4 }]) : cb(null, "203.0.113.7", 4));
+  local.on("connection", (s) => s.on("error", () => 0));
+  said.lookupOwn = await new Promise((ok) => net.connect({ host: "localhost", port: at, lookup: elsewhere }).on("connect", () => ok("here")).on("error", (e) => ok(code(e))));
   console.log(JSON.stringify(said)); process.exit(0);
 });
 """
@@ -210,7 +219,53 @@ def test_node_connects_to_this_computer_only(tmp_path, monkeypatch):
     said = json.loads(r.stdout)
     assert (said.pop("127.0.0.1"), said.pop("localhost")) == ("ok", "ok")
     assert (said.pop("lookup"), said.pop("resolve")) == ("ENOTFOUND", "ENOTFOUND")
+    assert said.pop("lookupOwn") == "here"
     assert set(said.values()) == {"ENETUNREACH"}, said
+
+
+SHARES = r"""
+import fs from "node:fs"; import fsp from "node:fs/promises"; import net from "node:net"; import { execFile, spawnSync } from "node:child_process";
+import { promisify } from "node:util"; import { createServer } from "node:net";
+const said = {}, refused = (e) => (String(e.message).includes("refused") ? "refused" : `asked Windows: ${e.code}`);
+const on = (s) => new Promise((ok) => s.on("connect", () => ok("connected")).on("error", (e) => ok(refused(e))));
+const share = "\\\\192.0.2.1\\share\\x.png"; // an address for documentation: nobody answers there
+for (const [name, path] of Object.entries({ share, slashes: "//192.0.2.1/share/x.png", mixed: "\\/192.0.2.1/share", long: "\\\\?\\UNC\\192.0.2.1\\share\\x",
+  device: "\\\\.\\UNC\\192.0.2.1\\share", global: "\\\\?\\GLOBALROOT\\Device\\Mup\\192.0.2.1\\share", up: "\\\\.\\C:\\..\\UNC\\192.0.2.1\\share",
+  url: new URL("file://192.0.2.1/share/x.png"), bytes: Buffer.from(share) })) said[name] = await fsp.readFile(path).then(() => "read", refused);
+said.callback = await new Promise((ok) => fs.stat(share, (e) => ok(refused(e))));
+said.native = await new Promise((ok) => fs.realpath.native(share, (e) => ok(refused(e))));
+said.stream = await new Promise((ok) => fs.createReadStream(share).on("error", (e) => ok(refused(e))));
+said.copyTo = await fsp.copyFile(process.argv[1], share).then(() => "copied", refused);
+said.module = await import("file://192.0.2.1/share/x.mjs").then(() => "ran", refused);
+said.pipe = await on(net.connect({ path: "\\\\192.0.2.1\\pipe\\x" }));
+said.argument = await new Promise((ok) => { try { execFile("ffmpeg", ["-i", "file:" + share], () => ok("started")); } catch (e) { ok(refused(e)); } });
+try { spawnSync("cmd", ["/c", "exit"], { cwd: share }); said.folder = "started"; } catch (e) { said.folder = refused(e); }
+said.other = await fsp.stat("\\\\localhost\\not-given\\x").then(() => "read", refused);
+said.exists = [fs.existsSync(share), await promisify(fs.exists)(share), fs.statSync(share, { throwIfNoEntry: false }) ?? null];
+const pipe = `\\\\.\\pipe\\rushes-test-${process.pid}`;
+said.works = [fs.existsSync("\\\\?\\" + process.argv[1]), await new Promise((ok) => createServer((c) => c.end()).listen(pipe, () => on(net.connect(pipe)).then(ok))),
+  await fsp.stat("\\\\localhost\\given\\x").then(() => "read", refused)];
+console.log(JSON.stringify(said)); process.exit(0);
+"""
+
+
+@pytest.mark.node
+@pytest.mark.skipif(os.name != "nt", reason="only Windows opens a connection for a path")
+def test_a_path_to_another_computer_does_not_exist(tmp_path):
+    """Windows would connect to it and offer the user's sign-in. A share that Rushes itself was given still works."""
+    node, why = tools.find_node()
+    if node is None:
+        pytest.skip(why)
+    script = tmp_path / "shares.mjs"
+    script.write_text(SHARES)
+    env = closed.page_env() | {"NODE_OPTIONS": closed.node_env(9)["NODE_OPTIONS"], "HOME": r"\\localhost\given\home"}
+    r = subprocess.run([node, str(script)], env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    said = json.loads(r.stdout)
+    assert said.pop("exists") == [False, False, None]
+    works = said.pop("works")
+    assert works[:2] == [True, "connected"] and works[2].startswith("asked Windows")
+    assert set(said.values()) == {"refused"}, said
 
 
 # ------------------------------------------------------------------------------------------------- a real page
@@ -288,6 +343,58 @@ def test_a_page_reaches_nothing(tmp_path, namespace, shut):
         assert got["hits"] == []
     else:
         assert any("/fetch" in h for h in got["hits"]) and any("/socket" in h for h in got["hits"])
+
+
+LOCAL_TRIES = """<script>
+fetch("http://127.0.0.1:PORT/fetch", {mode: "no-cors"}).catch(() => 0);
+fetch("http://localhost:PORT/name", {mode: "no-cors"}).catch(() => 0);
+navigator.sendBeacon("http://127.0.0.1:PORT/beacon", "x");
+new WebSocket("ws://127.0.0.1:PORT/socket");
+</script>"""
+
+
+@pytest.mark.node
+@pytest.mark.parametrize("shut", [True, False])
+def test_the_settings_alone_close_a_page_on_every_system(tmp_path, monkeypatch, shut):
+    """Not even another port of this computer hears from a card, so nothing beyond it does. The second case is the
+    control: without the settings the same page is heard."""
+    from rushes.engines import graphics
+    from rushes.engines.ports import EngineCtx
+    from rushes.templates import resolve
+
+    st = tools.hyperframes_status()
+    if not st["ok"]:
+        pytest.skip(st["reason"])
+    monkeypatch.setattr(closed.sys, "platform", "win32" if os.name == "nt" else "darwin")  # no namespace
+    if not shut:
+        monkeypatch.setattr(closed, "node_env", lambda _port: {"PRODUCER_RESTRICT_PAGE_NETWORK": "false"})
+    hits: list[str] = []
+    with socket.create_server(("127.0.0.1", 0)) as web:
+
+        def answer() -> None:
+            while True:
+                try:
+                    c, _ = web.accept()
+                    with c:
+                        hits.append(c.recv(300).split(b" HTTP")[0].decode(errors="replace"))
+                        c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                except OSError:
+                    if web.fileno() == -1:
+                        return
+
+        threading.Thread(target=answer, daemon=True).start()
+        template = tmp_path / "a template"
+        shutil.copytree(resolve("lower-third/clean"), template)
+        page = template / "index.html"
+        tries = LOCAL_TRIES.replace("PORT", str(web.getsockname()[1]))
+        page.write_text(page.read_text(encoding="utf-8").replace("</head>", tries + "</head>", 1), encoding="utf-8")
+        req = graphics.GraphicsReq(template, {"title": "T"}, 0.5, 30.0, 320, 96)
+        res = graphics.hyperframes.run(req, EngineCtx(backend="cpu", scratch=tmp_path / "s", params={}, log=lambda _s: None))
+    assert (res.frames, res.network) == (15, closed.SETTINGS)
+    if shut:
+        assert hits == []
+    else:
+        assert any("/fetch" in h for h in hits) and any("/socket" in h for h in hits)
 
 
 def test_a_plugin_gets_the_driver_settings_but_no_sign_in_that_shares_their_prefix(monkeypatch):

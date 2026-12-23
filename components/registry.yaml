@@ -1349,7 +1349,7 @@ components:
     # without a GPU, Chromium gives WebGL2 through SwiftShader only with the unsafe flag
     # (beside these: the switches of rushes.closed.browser_args, which leave the browser no network)
     launch: {headless: true, args: [--enable-unsafe-swiftshader, --mute-audio]}
-    # file: URLs load; every other request is aborted and every WebSocket closed
+    # files of the LUMEN folder load; every other request is aborted and every WebSocket closed
     network: {pattern: "**/*"}
     # the studio's own controls: stop its loop and resize handling, lock the style, then draw each phase
     page: [detachStageResize(), Engine.setPlaying(false), Engine.suspend(), P.lockStyle = true, P.synthOn = false,

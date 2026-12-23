@@ -933,7 +933,7 @@ def _extra_for(c: dict, extra: dict, warn: Callable[[str], None] = log, *, accen
     accent = brand.get("accent")
     if accent:
         worst = surface_contrast(accent, surface)
-        if not (accent_text or accent_is_text((tdir / "index.html").read_text())) or (
+        if not (accent_text or accent_is_text((tdir / "index.html").read_text(encoding="utf-8"))) or (
             worst is not None and worst >= MIN_CONTRAST
         ):
             colors["accent"] = accent

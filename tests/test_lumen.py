@@ -342,6 +342,19 @@ def test_run_turns_a_hang_or_a_crash_into_a_lumen_error(monkeypatch):
         lumen._run({}, 5)  # noqa: SLF001
 
 
+@pytest.mark.parametrize("url,own", [
+    ("js/engine.js", True), ("index.html?x=1", True), ("../secret.txt", False), ("%2e%2e/secret.txt", False), ("..%5Csecret.txt", False),
+    ("file:///etc/passwd", False), ("file:///C:/Windows/win.ini", False), ("file://server/share/x.png", False),
+    ("file:////server/share/x.png", False), ("https://example.com/x.js", False),
+])  # fmt: skip
+def test_the_page_loads_files_of_its_own_folder_only(tmp_path, url, own):
+    """On Windows ``file://server/share`` is a connection to another computer."""
+    folder = tmp_path / "lumen tree@1"
+    address = url if "://" in url else f"{folder.as_uri()}/{url}"
+    assert lumen._own_file(address, folder) is own  # noqa: SLF001
+    assert not lumen._own_file(f"{folder.as_uri()}-other/x.js", folder)  # noqa: SLF001
+
+
 def test_png_frames_must_be_png_data_urls():
     assert lumen._png("data:image/png;base64,aGk=") == b"hi"  # noqa: SLF001
     with pytest.raises(lumen.LumenError):

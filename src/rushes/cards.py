@@ -13,8 +13,8 @@ import importlib.metadata
 import ipaddress
 import json
 import os
+import queue
 import re
-import selectors
 import shutil
 import signal
 import socket
@@ -1549,6 +1549,16 @@ def _serve_browser_fetch(
         }
 
 
+def _read_lines(pipe, lines: queue.SimpleQueue) -> None:  # noqa: ANN001
+    """Every line of ``pipe``, then an empty one for its end."""
+    try:
+        for line in pipe:
+            lines.put(line)
+    except (OSError, ValueError):  # the pipe broke or was closed: its end
+        pass
+    lines.put(b"")
+
+
 def _run_browser(request: dict, timeout_ms: int, *, resolver=None, fetcher=None) -> dict:  # noqa: ANN001
     """Run one browser operation in a killable process group and serve its HTTP requests."""
     timeout_ms = min(max(int(timeout_ms), 1), int(MAX_CARD_SECONDS * 1000))
@@ -1570,23 +1580,24 @@ def _run_browser(request: dict, timeout_ms: int, *, resolver=None, fetcher=None)
             start_new_session=os.name == "posix",
             creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0,
         )
-        selector = None
+        lines: queue.SimpleQueue[bytes] = queue.SimpleQueue()
+        # a thread reads the pipe: Windows can wait on sockets only, so a selector fails there
+        reader = threading.Thread(target=_read_lines, args=(process.stdout, lines), daemon=True)
         tracked: set[int] = set()
         try:
-            selector = selectors.DefaultSelector()
             if process.stdout is None:
                 raise RuntimeError("browser worker response pipe is unavailable")
-            selector.register(process.stdout, selectors.EVENT_READ)
+            reader.start()
             while process.poll() is None:
                 if not sys.platform.startswith("linux"):
                     tracked.update(_descendant_processes({process.pid, *tracked}))
                 remaining = _remaining_seconds(deadline, time.monotonic)
-                events = selector.select(remaining if sys.platform.startswith("linux") else min(remaining, 0.1))
-                if not events:
+                try:
+                    line = lines.get(timeout=remaining if sys.platform.startswith("linux") else min(remaining, 0.1))
+                except queue.Empty:
                     if process.poll() is None and time.monotonic() >= deadline:
-                        raise TimeoutError("source card browser deadline exceeded")
+                        raise TimeoutError("source card browser deadline exceeded") from None
                     continue
-                line = process.stdout.readline()
                 if not line:
                     try:
                         process.wait(timeout=_remaining_seconds(deadline, time.monotonic))
@@ -1609,10 +1620,10 @@ def _run_browser(request: dict, timeout_ms: int, *, resolver=None, fetcher=None)
             _remaining_seconds(deadline, time.monotonic)
         finally:
             _kill_browser_tree(process, tracked)
-            if selector is not None:
-                selector.close()
+            if reader.ident is not None:
+                reader.join(timeout=5)  # the pipe ends with the processes that held it
             for pipe in (process.stdin, process.stdout):
-                if pipe is not None:
+                if pipe is not None and not (pipe is process.stdout and reader.is_alive()):
                     try:
                         pipe.close()
                     except OSError:
