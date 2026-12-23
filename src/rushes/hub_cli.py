@@ -1,0 +1,312 @@
+"""The ``rushes profile`` commands for shared styles on the internet: words for the terminal, ``--json`` for programs.
+
+What they do is in ``rushes.hub_styles``. A command that changes something shows it first and asks; ``--yes`` answers in
+advance, except for ``publish``: that one only a person at a terminal can confirm, by typing the style's name.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+import webbrowser
+from pathlib import Path
+from typing import Any
+
+from . import hub, hub_styles, settings
+from .contract import RushesError
+
+ACTIONS = {
+    "search": "find shared styles on the internet",
+    "look": "one shared style: its versions and ratings",
+    "get": "a profile of yours that builds on a shared style",
+    "try": "a quick draft of one take with a shared style; installs nothing",
+    "update": "the newest version of a style you got (without a name: what is new)",
+    "fork": "copy a shared style into a profile of your own",
+    "remove": "delete a profile you got",
+    "publish": "share a profile of yours with everyone",
+    "withdraw": "take back a style of yours",
+    "rate": "rate a shared style",
+    "report": "report a shared style",
+    "sign-in": "sign in to the hub, with a code you confirm in the browser",
+    "sign-out": "forget the sign-in on this computer",
+    "hub": "show the hub's state, or switch it on or off",
+}
+
+
+def add_arguments(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("shared styles on the internet (docs/reference/shared-styles.md)")
+    g.add_argument("--kind", choices=hub.KINDS, help="search: only this kind of video")
+    g.add_argument("--pace", choices=hub.PACES, help="search: only this pace")
+    g.add_argument("--sort", choices=hub.SORTS, default="best", help="search: the order (default best)")
+    g.add_argument("--page", type=int, default=1, help="search: the page of the list (default 1)")
+    g.add_argument("--as", dest="as_", metavar="NAME", help="publish: the style's name on the hub (default: the profile's)")
+    g.add_argument("--changes", help="publish: one line on what changed")
+    g.add_argument("--good-for", help="publish: what the style is good for")
+    g.add_argument("--not-for", help="publish: what it is not for")
+    g.add_argument("--stars", type=int, help="rate: 1 to 5")
+    g.add_argument("--aspect", action="append", default=[], help="rate: for example pacing=well, captions=so-so, sound=badly")
+    g.add_argument("--good", help="rate: what it does well")
+    g.add_argument("--better", help="rate: what could be better")
+    g.add_argument("--reason", choices=hub.REASONS, help="report: why")
+    g.add_argument("--note", help="report: more about it, for the people who run the hub")
+
+
+# ------------------------------------------------------------------------------------------------ helpers
+def _asks(args: argparse.Namespace) -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty() and not args.json
+
+
+def _yes(question: str) -> bool:
+    return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+
+
+def _go(args: argparse.Namespace, out: Any, plan: hub_styles.Plan, done: str) -> int:
+    """Show a plan, ask, do it. Without a person or ``--yes`` it is only shown."""
+    if not args.yes:
+        if not _asks(args):
+            out(args, plan.data, "\n".join([*plan.lines, "nothing done: add --yes to do it"]))
+            return 0
+        print("\n".join(plan.lines))
+        if not _yes(plan.question):
+            out(args, plan.data, "nothing done")
+            return 0
+        shown: list[str] = []
+    else:
+        shown = plan.lines
+    data = plan.do()
+    out(args, data, "\n".join([*shown, done.format(**data)]))
+    return 0
+
+
+def _stars(card: dict[str, Any]) -> str:
+    r = card["rating"]
+    return f"{r['average']} of 5 ({r['count']})" if r["average"] else f"new ({r['count']} rated)" if r["count"] else "new"
+
+
+def _copy_line(d: dict[str, Any]) -> list[str]:
+    return [f"The hub cannot be reached. This is the copy of {d['copy_of'][:10]}."] if d["copy_of"] else []
+
+
+# ------------------------------------------------------------------------------------------------ the commands
+def run(args: argparse.Namespace, out: Any) -> int:
+    """One of ``ACTIONS``. At a terminal an error also says what to do about it; ``--json`` has that in ``fix``."""
+    try:
+        return _run(args, out)
+    except RushesError as e:
+        if e.fix and not args.json:
+            e.message += f"\nfix: {e.fix}"
+        raise
+
+
+def _run(args: argparse.Namespace, out: Any) -> int:
+    a, more = args.action, [x for x in (args.name, args.other, *args.more) if x]
+    if a == "search":
+        return _search(args, out, " ".join(more))
+    if a in ("sign-in", "sign-out", "hub"):
+        return {"sign-in": _sign_in, "sign-out": _sign_out, "hub": _hub}[a](args, out, more)
+    if a == "update" and not more:
+        return _overview(args, out)
+    least, most, usage = {
+        "get": (1, 2, "get handle/name [my-name]"),
+        "try": (2, 2, "try handle/name <take>"),
+        "fork": (2, 2, "fork handle/name my-name"),
+    }.get(a, (1, 1, f"{a} {'my-profile' if a in ('publish', 'update', 'remove') else 'handle/name'}"))
+    if not least <= len(more) <= most:
+        raise RushesError("usage", f"rushes profile {a} takes {usage.partition(' ')[2]}", fix=f"rushes profile {usage}")
+    name = more[0]
+    if a == "look":
+        return _look(args, out, name)
+    if a == "get":
+        plan = hub_styles.get(name, more[1] if len(more) > 1 else None)
+        return _go(args, out, plan, "you have it: rushes run <take> --profile {profile}")
+    if a == "fork":
+        return _go(args, out, hub_styles.fork(name, more[1]), "{profile} is yours: {file}")
+    if a == "try":
+        return _try(args, name, more[1])
+    if a == "remove":
+        return _go(args, out, hub_styles.remove(name), "deleted")
+    if a == "withdraw":
+        return _go(args, out, hub_styles.withdraw(name), "withdrawn")
+    if a == "update":
+        plan = hub_styles.update(name)
+        if isinstance(plan, dict):
+            why = (
+                f"; the version you have was BLOCKED by the people who run the hub: {plan['blocked']}"
+                if plan["blocked"] is not None
+                else ""
+            )
+            out(args, plan, f"{name}: {plan['note']} ({plan['style']}, version {plan['from']}){why}")
+            return 0
+        return _go(args, out, plan, "updated. Back again: {back}")
+    if a == "rate":
+        pairs = [x.partition("=") for x in args.aspect]
+        d = hub_styles.rate(name, args.stars, {k.strip(): v.strip() for k, _, v in pairs}, args.good, args.better)
+        out(args, d, f"rated {d['style']}: {d['stars']} of 5, for version {d['version']}. Everyone can see it with your handle.")
+        return 0
+    if a == "report":
+        d = hub_styles.report(name, args.reason, args.note)
+        out(args, d, f"reported {d['style']}. A person will look at it.")
+        return 0
+    return _publish(args, out, name)
+
+
+def _search(args: argparse.Namespace, out: Any, q: str) -> int:
+    if not 1 <= args.page <= 50:
+        raise RushesError("usage", "pages go from 1 to 50", fix="--page 2")
+    d = hub.search(q, kind=args.kind or "", pace=args.pace or "", sort=args.sort, page=args.page)
+    lines = _copy_line(d)
+    for c in d["styles"]:
+        facts = ", ".join(x for x in (c["kind"], c["pace"], _stars(c)) if x)
+        lines += [f"{c['id']:<32} {facts}", *([f"    {c['description']}"] if c["description"] else [])]
+    if not d["styles"]:
+        lines += ["nothing found" if q or args.kind or args.pace else "nobody has shared a style yet"]
+    else:
+        lines += [f"more: --page {args.page + 1}"] if d["more"] else []
+        lines += ["look at one: rushes profile look handle/name"]
+    out(args, d, "\n".join(lines))
+    return 0
+
+
+def _look(args: argparse.Namespace, out: Any, text: str) -> int:
+    ref, version = hub_styles.split(text)
+    d = hub.style(ref)
+    if version:
+        d["versions"] = [v for v in d["versions"] if v["version"] == version]
+        if not d["versions"]:
+            raise RushesError("usage", f"{ref} offers no version {version}", fix=f"rushes profile look {ref}")
+    try:
+        d |= hub.ratings(ref) if not d["copy_of"] else {"ratings": [], "aspects": []}
+    except hub.HubError:  # the style is what was asked for
+        d |= {"ratings": [], "aspects": []}
+    lines = [
+        *_copy_line(d),
+        f"{d['id']}, version {d['version']}, by {d['handle']}: {_stars(d)}",
+        *([f"  {d['description']}"] if d["description"] else []),
+        *([f"  good for: {d['good_for']}"] if d["good_for"] else []),
+        *([f"  not for: {d['not_for']}"] if d["not_for"] else []),
+        f"  {', '.join(x for x in (d['kind'], d['pace'], 'on ' + d['extends'] if d['extends'] else '') if x)}; licence {d['licence']}",
+        *([f"  the same settings as {d['same_as']}, which was first"] if d["same_as"] else []),
+        "Versions:",
+        *(f"  {v['version']}  {v['published_at'][:10]}  {v['changes'] or ', '.join(v['changed_settings'][:6])}".rstrip() for v in d["versions"]),
+    ]  # fmt: skip
+    lines += ["What people say:"] if d["aspects"] or d["ratings"] else []
+    lines += [f"  {x['aspect']}: {x['well']} well, {x['so-so']} so-so, {x['badly']} badly" for x in d["aspects"]]
+    for r in d["ratings"][:5]:
+        lines += [f"  {r['stars']} of 5 by {r['handle']}, version {r['version']}"]
+        lines += [f"    {label}: {r[k]}" for k, label in (("good", "does well"), ("better", "could be better")) if r[k]]
+    out(args, d, "\n".join([*lines, f"get it: rushes profile get {d['id']}"]))
+    return 0
+
+
+def _overview(args: argparse.Namespace, out: Any) -> int:
+    rows = hub_styles.overview()
+    lines = []
+    for r in rows:
+        new = r["newest"]
+        if new is None:
+            said = "no longer on the hub; yours keeps working"
+        elif new == 0:
+            said = "the hub cannot be asked right now"
+        else:
+            said = "current" if new <= r["version"] else f"version {new} is there"
+        if r["blocked"] is not None:
+            said += f"; BLOCKED by the people who run the hub: {r['blocked']}"
+        lines += [f"{r['profile']:<24} {r['style']}@{r['version']}  {said}"]
+    out(args, rows, "\n".join(lines) or "none of your profiles builds on a shared style")
+    return 0
+
+
+def _try(args: argparse.Namespace, text: str, take: str) -> int:
+    from .cli import cmd_draft  # noqa: PLC0415
+
+    hub.person_only("try a style")
+    if not Path(take).is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="rushes profile try handle/name <take>")
+    here = hub_styles.bring(text)
+    if not args.json:
+        print("\n".join([f"A quick draft of {take} with {here.name}. No profile is installed.", *here.notes]), flush=True)
+    args.take, args.profile, args.out, args.height, args.force = take, f"hub:{here.name}", None, None, False
+    return cmd_draft(args)
+
+
+def _publish(args: argparse.Namespace, out: Any, name: str) -> int:
+    base = None
+    while True:
+        plan = hub_styles.publish(
+            name, args.as_, changes=args.changes, good_for=args.good_for, not_for=args.not_for, base=base, paths=args.profile_path
+        )
+        ref = plan.data["style"]
+        if not _asks(args):
+            text = "nothing published: run this at a terminal and type the style's name. No flag and no program does it for you"
+            out(args, plan.data, "\n".join([*plan.lines, "", text]))
+            return 0
+        print("\n".join(plan.lines))
+        if input(f"Type {ref} to publish it, anything else to stop: ").strip() != ref:
+            out(args, plan.data, "nothing published")
+            return 0
+        try:
+            d = plan.do()
+        except hub.HubError as e:
+            if e.code != "version_conflict" or not e.more.get("latest") or e.more["latest"] == plan.data["base"]:
+                raise
+            base = e.more["latest"]
+            print(f"\nNot published. The hub has version {base} already: withdrawn, or sent from another computer. Look again:\n")
+            continue
+        said = "published" if d["created"] else "this version was published before"
+        out(args, d, "\n".join([f"{said}: {d['page']}", *([f"careful: {d['note']}"] if d["note"] else [])]))
+        return 0
+
+
+# ------------------------------------------------------------------------------------------------ the account and the switch
+def _sign_in(args: argparse.Namespace, out: Any, _more: list[str]) -> int:
+    s = hub.sign_in()
+    print(
+        f"Open {s.link}\nand confirm the code {s.code}. Only do this because you started it, just now.",
+        file=sys.stderr,
+        flush=True,
+    )
+    if _asks(args):
+        webbrowser.open(s.link)
+    while True:
+        time.sleep(s.every)
+        if s.ask():
+            out(args, {"handle": s.handle}, f"signed in as @{s.handle}")
+            return 0
+
+
+def _sign_out(args: argparse.Namespace, out: Any, _more: list[str]) -> int:
+    was = hub.sign_out()
+    where = f"To end it on the hub as well, remove the app on your page there: {hub.address()}/hub"
+    out(args, {"signed_out": was}, f"signed out on this computer. {where}" if was else "you were not signed in")
+    return 0
+
+
+def state() -> dict[str, Any]:
+    """Whether the hub can be used here, from local files only."""
+    return {
+        "enabled": hub.enabled(),
+        "address": hub.address(),
+        "has_key": bool(hub.KEYS or hub.os.environ.get("RUSHES_HUB_KEY")),
+        "handle": hub.account() if hub.address() else "",
+        "profiles": hub_styles.mine(),
+    }
+
+
+def switch(on: bool) -> dict[str, Any]:
+    hub.person_only("switch the hub on or off")
+    settings.write({}, hub=on)
+    return state()
+
+
+def _hub(args: argparse.Namespace, out: Any, more: list[str]) -> int:
+    if more and more not in (["on"], ["off"]):
+        raise RushesError("usage", "the hub is on or off", fix="rushes profile hub off")
+    d = switch(more == ["on"]) if more else state()
+    who = f"signed in as @{d['handle']}" if d["handle"] else "not signed in"
+    lines = [f"shared styles on the internet: {'on' if d['enabled'] else 'off'}"]
+    lines += [f"address: {d['address']} ({who})"] if d["address"] else ["RUSHES_HUB_URL switches it off"]
+    lines += [] if d["has_key"] else ["this Rushes has no key for the hub's list yet, so it installs nothing from it"]
+    lines += [f"{k} builds on {v}" for k, v in d["profiles"].items()]
+    out(args, d, "\n".join(lines))
+    return 0

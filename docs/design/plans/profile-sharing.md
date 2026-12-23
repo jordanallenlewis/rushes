@@ -1,7 +1,9 @@
 # Profile sharing: share, rate and improve editing styles
 
-Status: the file, its checks, the lock and `hub:` names are built (`P1`, `P2`, and the history of `P3`; see
-[shared styles](../../reference/shared-styles.md)). `rushes profile migrate`, the hub and the UI are not. Work packages `P*` are listed with their dependencies and checks in
+Status: the file, its checks, the lock and `hub:` names are built (`P1`, `P2`, and the history of `P3`; see [shared
+styles](../../reference/shared-styles.md)). The client of the hub is built too (`P4`, `P5` and the commands of `P12`;
+[what it does](../../reference/shared-styles.md#on-the-internet)). `rushes profile migrate` and the pages of the
+studio are not. Work packages `P*` are listed with their dependencies and checks in
 [onboarding-build-order.md](onboarding-build-order.md). Related issues: #388 (house style), #391 to #397, #50.
 
 In the UI a profile is a "style". Files and the CLI keep "profile".

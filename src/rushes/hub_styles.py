@@ -1,0 +1,673 @@
+"""What a person does with shared styles from the hub: get one, try it, update it, make it their own, publish, take back.
+
+``rushes.hub`` asks the hub; here is what happens with the answer. The commands (``rushes.hub_cli``) and the studio
+(``rushes.serve.shared``) call the same functions, so both say and do the same.
+
+Everything that writes comes in two steps: a ``Plan`` says in full what would happen, and ``Plan.do`` does it once the
+person said yes. A plan may already have fetched the style into this computer's folder of shared styles, where it does
+nothing until a profile names it.
+
+- **Get** writes a thin profile of yours: ``extends = "hub:handle/name@4"`` and nothing else. Your changes go into it and
+  win over the style. The style itself stays as its author made it (``rushes.share``).
+- **Update** changes the number in that line, after showing what is different. Never by itself.
+- **Fork** copies every value into a profile of yours that no longer follows anyone.
+- **Publish** sends what ``rushes profile export`` would write. ``seen`` is the hash of exactly what the person was shown:
+  if anything of it changed since, nothing is sent.
+
+Invariants:
+- A file is written only from a style that is in the signed list, is not blocked and passes every rule here. Test: tests/test_hub_styles.py::test_only_the_listed_file_is_installed
+- An update keeps the person's own changes, and the old file is in its history. Test: tests/test_hub_styles.py::test_an_update_keeps_your_own_changes
+- Nothing is published without the hash of what was shown, nor by an agent session. Test: tests/test_hub_account.py::test_publishing_needs_what_was_shown
+- A blocked style that is here warns and keeps working. Test: tests/test_hub_styles.py::test_a_blocked_style_warns_and_keeps_working
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import tomllib
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from . import hub, share
+from . import profiles as P
+from .contract import RushesError
+from .hub import HubError
+from .profile_builder import user_profiles_dir
+
+
+@dataclass
+class Plan:
+    data: dict[str, Any]  # what would happen, for a page or for --json
+    lines: list[str]  # the same for a terminal
+    question: str
+    _act: Callable[[], dict[str, Any]]
+
+    def do(self) -> dict[str, Any]:
+        self.data = {**self.data, **self._act(), "done": True}
+        return self.data
+
+
+def split(text: str) -> tuple[str, int | None]:
+    """``handle/name`` and the version, from ``handle/name``, ``handle/name@4`` or the same with ``hub:`` in front."""
+    ref, at, version = str(text).strip().removeprefix(P.HUB).partition("@")
+    if not hub.good_id(ref) or (at and not re.fullmatch(r"[1-9][0-9]{0,5}", version)):
+        raise RushesError(
+            "usage",
+            f"{share.clean(str(text))[:80]!r} is not the name of a shared style",
+            fix="write handle/name or handle/name@version, for example example/quick-cuts@4",
+        )
+    return ref, int(version) if version else None
+
+
+# ------------------------------------------------------------------------------------------------ bringing a style here
+@dataclass
+class Here:
+    """One version of a style in this computer's own folder, checked."""
+
+    name: str  # handle/name@version
+    shared: share.Shared
+    lock: share.Lock
+    notes: list[str]
+
+
+def _receipt(ref: str) -> Path:
+    return share.hub_file(P.HUB + ref).with_suffix(".hub.json")
+
+
+def _file_sha(ref: str) -> str:
+    """The SHA-256 the hub lists a stored style under (its own file, as it was downloaded)."""
+    try:
+        got = json.loads(_receipt(ref).read_text(encoding="utf-8"))["file_sha256"]
+        return got if isinstance(got, str) else ""
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        return share.hub_file(P.HUB + ref).with_suffix(".sha256").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _open(ref: str, notes: list[str]) -> Here:
+    f = share.hub_file(P.HUB + ref)
+    P.load(P.HUB + ref)  # by hash and by every rule, as a run would
+    raw = share._file_bytes  # noqa: SLF001
+    return Here(ref, share.read(raw(f)), share.read_lock(raw(f.with_suffix(".lock.json"))), notes)
+
+
+def blocked(ref: str, why: str) -> HubError:
+    return HubError(
+        "blocked", f"{ref} was blocked by the people who run the hub: {why or 'no reason given'}",
+        "choose another style: rushes profile search", "profile_invalid",
+    )  # fmt: skip
+
+
+def bring(text: str) -> Here:
+    """The style ``text`` names, on this computer: the newest version the hub offers, or the one asked for."""
+    ref, version = split(text)
+    if version is None:
+        version = hub.style(ref)["version"]
+    full = f"{ref}@{version}"
+    there = share.hub_file(P.HUB + full).is_file()
+    try:
+        listed = hub.index()
+    except HubError:
+        if there and (why := hub.blocked_here(_file_sha(full))) is None:
+            return _open(full, ["The hub cannot be asked right now. This version was here already."])
+        if there:
+            raise blocked(full, str(why)) from None
+        raise
+    notes = [f"This is from the copy of {listed.created_at[:10]}: {listed.copy_because}."] if listed.copy_because else []
+    if full not in listed.files:
+        raise HubError(
+            "not_listed",
+            f"{full} is not in the hub's signed list of styles",
+            "if it was published just now, try again in five minutes; otherwise it was taken down",
+            "usage",
+        )
+    if (why := listed.blocked.get(listed.files[full][0])) is not None:
+        raise blocked(full, why)
+    if there and _file_sha(full) == listed.files[full][0]:
+        return _open(full, notes)
+    if listed.too_old():
+        raise HubError(
+            "expired",
+            f"the hub's list of styles is of {listed.created_at[:10]}, and a style is only installed from one of the last "
+            f"{hub.INSTALL_DAYS} days",
+            "try again when the hub can be reached; check this computer's date",
+        )
+    raw, lock = hub.download(full, listed)
+    share.store(raw, P.HUB + full, lock)
+    _write(_receipt(full), json.dumps({"hub": listed.hub, "file_sha256": listed.files[full][0], "list": listed.sequence}) + "\n")
+    hub.keep_copy()
+    return _open(full, notes)
+
+
+def _write(f: Path, text: str) -> None:
+    from .cache import atomic_write  # noqa: PLC0415
+
+    with atomic_write(f) as tmp:
+        Path(tmp).write_bytes(text.encode())
+
+
+# ------------------------------------------------------------------------------------------------ saying what it is
+def say(v: Any) -> str:
+    """A setting's value for a person."""
+    if isinstance(v, bool):
+        return "on" if v else "off"
+    if isinstance(v, dict | list):
+        text = share.clean(json.dumps(v, ensure_ascii=False))
+        return text if len(text) <= 60 else f"{text[:57]}..."
+    return '""' if v == "" else share.clean(str(v))[:80]
+
+
+def changes(here: Here) -> list[dict[str, Any]]:
+    """What the style sets differently from the built-in profile it builds on, in words."""
+    from .style_notes import about, label  # noqa: PLC0415
+
+    base = str(here.shared.values["extends"]).removeprefix("builtin:")
+    usual = share._builtin_flat(P.BUILTIN, base)  # noqa: SLF001
+    return [
+        {"key": k, "label": label(k), "about": about(k), "value": v, "usual": usual.get(k)}
+        for k, v in sorted(here.shared.values.items())
+        if k not in ("extends", "description") and v != usual.get(k)
+    ]
+
+
+def _facts(here: Here) -> tuple[dict[str, Any], list[str]]:
+    """What a person should know before they use a style, as data and as lines."""
+    ref, _, version = here.name.rpartition("@")
+    table, rows = here.shared.share, changes(here)
+    check = share.check_lock(share.load_text(here.shared.installed()), here.lock)
+    author = ref.partition("/")[0]
+    text = hub.words(here.shared.values.get("description"), share.MAX_DESCRIPTION)
+    data = {
+        "style": ref,
+        "version": int(version),
+        "author": author,
+        "licence": table["licence"],
+        "description": text,
+        "extends": str(here.shared.values["extends"]).removeprefix("builtin:"),
+        "made_with": table["made_with"],
+        "parent": table.get("parent"),
+        "changes": rows,
+        "works_best_with": table.get("works_best_with", []),
+        "fixed": table.get("fixed", []),
+        "not_carried": check.local,
+        "changed_since": [{"key": k, "made": a, "today": b} for k, a, b in check.changed],
+        "gone": check.gone,
+        "notes": here.notes,
+    }
+    lines = [
+        f"{ref}, version {version}, by {author}",
+        *([f"  {text}"] if text else []),
+        f"  licence {table['licence']}: anyone may use and change it; made with Rushes {table['made_with']}",
+        f"  builds on the built-in profile {data['extends']}" + (f"; made from {data['parent']}" if data["parent"] else ""),
+        f"It changes {len(rows)} setting{'s' * (len(rows) != 1)}:",
+        *(f"  {r['label']}: {say(r['value'])} (usually {say(r['usual'])})" for r in rows),
+    ]
+    if data["works_best_with"]:
+        lines += [f"It looks best with these switched on: {', '.join(data['works_best_with'])}"]
+    if data["fixed"]:
+        lines += [f"The author recommends keeping: {', '.join(data['fixed'])}"]
+    if check.local:
+        lines += ["The author also set these, which a style never carries, so yours can look or sound different:"]
+        lines += [f"  {', '.join(check.local)}"]
+    if check.changed:
+        lines += [f"Rushes changed {len(check.changed)} of its settings since then; the style keeps them as they were made."]
+    if check.gone:
+        lines += [f"This Rushes no longer has: {', '.join(check.gone)}"]
+    lines += here.notes
+    return data, lines
+
+
+# ------------------------------------------------------------------------------------------------ your profiles
+_OURS = re.compile(r"Shared style [a-z0-9/-]+, version [0-9]+, by [a-z0-9-]+\Z")  # a description this module wrote
+
+
+def _described(ref: str) -> str:
+    name, _, version = ref.rpartition("@")
+    return f"Shared style {name}, version {version}, by {name.partition('/')[0]}"
+
+
+def _new_file(name: str) -> Path:
+    """The file of a new profile, once its name is one that can be used and is free."""
+    folder = user_profiles_dir()
+    if why := share.name_problem(name, folder):
+        raise RushesError(
+            "usage", f"the name {share.clean(name)[:80]!r} {why}", fix="give another name at the end of the command"
+        )
+    f = folder / f"{name}.toml"
+    if f.exists() or f.is_symlink():
+        raise RushesError(
+            "usage", f"you have a profile {name} already", fix="give another name at the end of the command, or update that one"
+        )
+    return f
+
+
+def _create(f: Path, text: str) -> dict[str, Any]:
+    f.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(f, "xb") as h:  # never over a file that came in between
+            h.write(text.encode())
+    except FileExistsError:
+        raise RushesError("usage", f"you have a profile {f.stem} already", fix="choose another name") from None
+    try:
+        P.load(str(f))
+    except BaseException:
+        f.unlink(missing_ok=True)
+        raise
+    return {"profile": f.stem, "file": str(f)}
+
+
+def _based_on(f: Path) -> str:
+    """``handle/name@version`` when a profile's file builds directly on a shared style, else ""."""
+    try:
+        parent = tomllib.loads(f.read_text(encoding="utf-8")).get("extends")
+    except (OSError, ValueError):
+        return ""
+    ref = parent.removeprefix(P.HUB) if isinstance(parent, str) and parent.startswith(P.HUB) else ""
+    return ref if ref and share._ref_ok(ref) else ""  # noqa: SLF001
+
+
+def mine() -> dict[str, str]:
+    """Your profiles that build on a shared style: name -> ``handle/name@version``."""
+    folder = user_profiles_dir()
+    found = {f.stem: _based_on(f) for f in sorted(folder.glob("*.toml"))} if folder.is_dir() else {}
+    return {k: v for k, v in found.items() if v}
+
+
+def _my_file(name: str) -> tuple[Path, str]:
+    have = mine()
+    if name not in have:
+        raise RushesError(
+            "usage",
+            f"{share.clean(name)[:80]!r} is not a profile of yours that builds on a shared style",
+            fix=f"yours are: {', '.join(have)}" if have else "get one first: rushes profile search",
+        )
+    return user_profiles_dir() / f"{name}.toml", have[name]
+
+
+def _own_settings(f: Path) -> dict[str, Any]:
+    own = P.flatten(tomllib.loads(f.read_text(encoding="utf-8")))
+    return {k: v for k, v in own.items() if k not in ("extends", "description", "name") and not k.startswith("provenance")}
+
+
+def get(text: str, name: str | None = None) -> Plan:
+    """A profile of yours that builds on the style."""
+    hub.person_only("install a style")
+    f = _new_file(name or split(text)[0].partition("/")[2])
+    here = bring(text)
+    data, lines = _facts(here)
+    body = (
+        f"# Your changes go below and win over the shared style. New version: rushes profile update {f.stem}\n"
+        f'description = "{_described(here.name)}"\n'
+        f'extends = "{P.HUB}{here.name}"\n'
+    )
+    return Plan(
+        data | {"profile": f.stem, "file": str(f), "done": False},
+        [*lines, f"It becomes your profile {f.stem}. Nothing else of yours changes."],
+        f"get it as {f.stem}?",
+        lambda: _create(f, body),
+    )
+
+
+def fork(text: str, name: str) -> Plan:
+    """A copy of every value in a profile of yours that follows nobody. It names what it was made from."""
+    hub.person_only("copy a style")
+    f = _new_file(name)
+    here = bring(text)
+    data, lines = _facts(here)
+    table = {**here.shared.share, "id": "", "version": 1, "parent": here.name}
+    body = share.Shared(here.shared.values, table).installed(here.lock)
+    return Plan(
+        data | {"profile": f.stem, "file": str(f), "done": False},
+        [*lines, f"All its settings are copied into {f.stem}, which is yours from then on: updates do not reach it."],
+        f"copy it into {f.stem}?",
+        lambda: _create(f, body),
+    )
+
+
+def update(name: str) -> Plan | dict[str, Any]:
+    """The newest version for a profile of yours, or ``{"current": True}`` when there is none newer."""
+    from .style_notes import label  # noqa: PLC0415
+
+    hub.person_only("update a style")
+    f, old = _my_file(name)
+    ref, _, had = old.rpartition("@")
+    why = None
+    try:
+        newest = hub.style(ref)["version"]
+    except HubError as e:
+        if e.code != "not_found":
+            raise
+        newest = 0
+    listed = hub.index()  # also the newest block list
+    why = hub.blocked_here(_file_sha(old))
+    base = {"profile": name, "style": ref, "from": int(had), "blocked": why}
+    if newest <= int(had):
+        note = "it is no longer on the hub; yours keeps working" if newest == 0 else "you have the newest version"
+        return base | {"to": None, "current": why is None, "note": note, "done": False, "copy": listed.copy_because}
+    here = bring(f"{ref}@{newest}")
+    data, _ = _facts(here)
+    own = _own_settings(f)
+    rows = P.diff(P.load(P.HUB + old, validate_it=False), P.load(P.HUB + here.name))
+    rows = [(k, a, b) for k, a, b in rows if k not in ("description", "brand")]
+    wins = [k for k, _a, _b in rows if k in own]
+    lines = [
+        f"{name}: {ref} version {had} -> {newest}" + (f" (the version you have was blocked: {why})" if why is not None else ""),
+        *([f"  {data['description']}"] if data["description"] else []),
+        f"It changes {len(rows)} setting{'s' * (len(rows) != 1)}:",
+        *(f"  {label(k)}: {say(a)} -> {say(b)}" + (f"  (yours stays: {say(own[k])})" if k in own else "") for k, a, b in rows),
+        f"Your own settings stay: {', '.join(own)}" if own else "You changed nothing yourself.",
+        *here.notes,
+    ]
+    return Plan(
+        base
+        | {
+            "to": newest,
+            "current": False,
+            "changes": [
+                {"key": k, "label": label(k), "from": a, "to": b, "yours": own.get(k), "yours_wins": k in own} for k, a, b in rows
+            ],
+            "yours": own,
+            "yours_win": wins,
+            "file": str(f),
+            "notes": here.notes,
+            "done": False,
+        },
+        lines,
+        f"update {name} to version {newest}?",
+        lambda: _repoint(f, old, here.name),
+    )
+
+
+def _repoint(f: Path, old: str, new: str) -> dict[str, Any]:
+    from . import profile_history as H  # noqa: PLC0415
+    from .profile_edit import _set_in_table, toml_value  # noqa: PLC0415
+
+    before = f.read_bytes()
+    text = before.decode("utf-8")
+    was = tomllib.loads(text)
+    if was.get("extends") != P.HUB + old:
+        raise RushesError("locked", f"{f.name} was changed in the meantime", fix="look at the update again")
+    lines = _set_in_table(text.splitlines(), None, "extends", toml_value(P.HUB + new))
+    want = {**was, "extends": P.HUB + new}
+    if _OURS.match(str(was.get("description", ""))):
+        lines = _set_in_table(lines, None, "description", toml_value(_described(new)))
+        want["description"] = _described(new)
+    text = "\n".join(lines) + "\n"
+    try:
+        good = tomllib.loads(text) == want
+    except tomllib.TOMLDecodeError:
+        good = False
+    if not good:
+        raise RushesError(
+            "usage", f"{f.name} is laid out in a way Rushes cannot change", fix=f'write extends = "hub:{new}" by hand'
+        )
+    H.snapshot(f, f"before rushes profile update to {new}")
+    _write(f, text)
+    try:
+        P.load(str(f))
+    except BaseException:
+        _write(f, before.decode("utf-8"))
+        raise
+    return {"back": f"rushes profile restore {f.stem}@{len(H.versions(f))}"}
+
+
+def overview() -> list[dict[str, Any]]:
+    """Each of your profiles that builds on a shared style. ``newest`` is the newest version on the hub, None when the hub
+    no longer has the style, 0 when that cannot be told right now; ``blocked`` is why yours was blocked, or None."""
+    have = mine()
+    if not have:
+        return []
+    hub.index()
+    newest: dict[str, int | None] = {}
+    for full in have.values():
+        ref = full.rpartition("@")[0]
+        if ref not in newest:
+            try:
+                newest[ref] = hub.style(ref)["version"]
+            except HubError as e:
+                if e.code not in ("not_found", "unreachable"):
+                    raise
+                newest[ref] = None if e.code == "not_found" else 0
+    hub.keep_copy()
+    out = []
+    for name, full in have.items():
+        ref, _, had = full.rpartition("@")
+        out.append(
+            {
+                "profile": name,
+                "style": ref,
+                "version": int(had),
+                "newest": newest[ref],
+                "blocked": hub.blocked_here(_file_sha(full)),
+            }
+        )
+    return out
+
+
+def remove(text: str) -> Plan:
+    """Delete a profile of yours that builds on a shared style, or one stored version nobody here uses."""
+    from . import profile_history as H  # noqa: PLC0415
+
+    hub.person_only("remove a style")
+    if "/" in text:
+        ref, version = split(text)
+        full = f"{ref}@{version}"
+        f = share.hub_file(P.HUB + full) if version else None
+        if f is None or not f.is_file():
+            raise RushesError("usage", f"{ref}{f'@{version}' if version else ''} is not on this computer", fix="name its version")
+        if users := [k for k, v in mine().items() if v == full]:
+            raise RushesError("usage", f"your profile {users[0]} builds on it", fix=f"rushes profile remove {users[0]}")
+
+        def drop() -> dict[str, Any]:
+            for x in (f, f.with_suffix(".lock.json"), f.with_suffix(".sha256"), _receipt(full)):
+                if x.exists():
+                    os.chmod(x, 0o644)  # Windows does not delete a read-only file
+                    x.unlink()
+            return {}
+
+        return Plan({"style": ref, "version": version, "file": str(f), "done": False}, [f"The copy of {full} is deleted."], "delete it?", drop)  # fmt: skip
+    f, full = _my_file(text)
+    own = _own_settings(f)
+
+    def delete() -> dict[str, Any]:
+        kept = H.snapshot(f, "before rushes profile remove")
+        f.unlink()
+        return {"kept": str(kept) if kept else None}
+
+    lines = [f"Your profile {text} ({full}) is deleted. Finished videos and their folders stay."]
+    lines += [f"You changed these in it: {', '.join(own)}. A copy stays in the profile's history."] if own else []
+    return Plan({"profile": text, "style": full.rpartition("@")[0], "yours": own, "file": str(f), "done": False}, lines, "delete it?", delete)  # fmt: skip
+
+
+def warnings(prof: P.Profile) -> list[str]:
+    """For ``rushes run``: a style in ``prof`` that the hub has blocked, by the last list this computer saw. It only
+    reads local files, and the style goes on working until the person decides."""
+    out = []
+    for f in prof.chain:
+        ref = P.hub_ref(Path(f))
+        why = hub.blocked_here(_file_sha(ref)) if ref else None
+        if why is not None:
+            names = [k for k, v in mine().items() if v == ref]
+            name = prof.name if prof.name in names else names[0] if names else ""
+            todo = f"rushes profile update {name}, or rushes profile remove {name}" if name else "use another style"
+            out.append(f"the shared style {ref} was blocked by the people who run the hub ({why}). It still works here: {todo}")
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ in your name
+def _my_words(name: str, text: str | None, most: int) -> str:
+    """A text of the person that becomes public: cleaned, short enough and without anything private."""
+    said = share.clean(text or "")
+    if len(said) > most:
+        raise RushesError("usage", f"{name} is longer than {most} characters", fix="make it shorter")
+    if bad := share.text_problem(said, share.local_names()):
+        raise RushesError("usage", f"{name} {bad[1]}", fix="take it out: this text is public")
+    return said
+
+
+def _own_name(text: str) -> tuple[str, int | None]:
+    """A style of the person who is signed in, named with or without the handle."""
+    handle = hub.handle()
+    ref, version = split(text if "/" in text else f"{handle}/{text}")
+    if ref.partition("/")[0] != handle:
+        raise HubError("not_yours", f"{ref} is not a style of yours (@{handle})", "", "usage")
+    return ref, version
+
+
+def publish(
+    profile: str, name: str | None = None, *, changes: str | None = None, good_for: str | None = None,
+    not_for: str | None = None, base: int | None = None, paths: list[str] | None = None,
+) -> Plan:  # fmt: skip
+    """Exactly what would become public. ``Plan.data["seen"]`` is its hash; ``Plan.do`` sends that and nothing else."""
+    hub.person_only("publish a style")
+    prof = P.load(profile, paths)
+    made = share.export(prof)
+    slug = name or made.slug
+    if not share.SLUG.match(slug):
+        raise RushesError(
+            "usage", "a style's name is small letters, digits and single dashes", fix="give one with --as quick-cuts"
+        )
+    if why := share.name_problem(slug):
+        raise RushesError("usage", f"the name {slug!r} {why}", fix="give another one with --as")
+    if bad := share.text_problem(slug.replace("-", " "), share.local_names()):
+        raise RushesError("usage", f"the name {slug!r} {bad[1]}", fix="give another one with --as")
+    ref, _ = _own_name(slug)
+    texts = {
+        "changes": _my_words("--changes", changes, hub.MAX_CHANGES),
+        "good_for": _my_words("--good-for", good_for, hub.MAX_ABOUT),
+        "not_for": _my_words("--not-for", not_for, hub.MAX_ABOUT),
+    }
+    latest = 0
+    try:
+        now = hub.style(ref)
+        if now["copy_of"]:
+            raise HubError("unreachable", "the hub cannot be reached", "try again later; nothing was published")
+        latest = now["version"]
+    except HubError as e:
+        if e.code != "not_found":
+            raise
+    base = latest if base is None else base
+    before = _public_values(ref, latest) if latest else {}
+    new = made.shared.values
+    diff = sorted(k for k in before.keys() | new.keys() if before.get(k) != new.get(k)) if before else []
+    lock = share.read_lock(made.lock.encode())
+    file = made.shared.text()
+    body = {"file": file, "lock": made.lock, "base": base, "licence": share.LICENCE, **{k: v for k, v in texts.items() if v}}
+    seen = share.sha256(json.dumps([hub.address(), ref, body], sort_keys=True))
+    data = {
+        "style": ref,
+        "version": base + 1,
+        "base": base,
+        "licence": share.LICENCE,
+        **texts,
+        "file": file,
+        "lock": made.lock,
+        "lock_says_you_set": sorted(lock.local),
+        "left_out": [{"key": x.key, "class": x.cls, "why": x.why} for x in made.left_out],
+        "changed_settings": diff,
+        "seen": seen,
+        "done": False,
+    }
+    who = ref.partition("/")[0]
+    lines = [
+        f"This becomes public at {hub.address()} as {ref}, version {base + 1}, by @{who}:",
+        "",
+        *(f"  | {row}" for row in file.splitlines()),
+        "",
+        *(f"{label}: {texts[k]}" for k, label in (("changes", "What changed"), ("good_for", "Good for"), ("not_for", "Not for")) if texts[k]),
+        "The hub fills in the id and the version of the file.",
+        f"With it goes its lock: the {len(lock.shared)} look settings of the file and of {new['extends']}, with their values.",
+        *([f"The lock also says that you set, without the value: {', '.join(sorted(lock.local))}"] if lock.local else []),
+        *([f"Changed since version {latest}: {', '.join(diff)}"] if diff else []),
+        f"Licence {share.LICENCE}: anyone may use and change it, for good. You can withdraw it later; copies people have stay.",
+        "Left out:" if made.left_out else "Nothing was left out.",
+        *(f"  {x.key}: {x.why}" for x in made.left_out),
+    ]  # fmt: skip
+    return Plan(data, lines, "publish it?", lambda: _send(ref, body, new))
+
+
+def _public_values(ref: str, version: int) -> dict[str, Any]:
+    """The settings of a published version, for comparing only; {} when it cannot be read."""
+    try:
+        a = hub._ask("GET", f"/hub/v1/profiles/{ref}/versions/{version}.toml", limit=share.MAX_BYTES)  # noqa: SLF001
+        return share.read(a.body).values if a.status == 200 else {}
+    except RushesError:
+        return {}
+
+
+def _send(ref: str, body: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
+    d = hub.as_person("POST", f"/hub/v1/profiles/{ref}/versions", body)
+    version = body["base"] + 1
+    public = _public_values(ref, version)
+    note = ""
+    if not public:
+        note = "it could not be read back yet: look at its page"
+    elif public != values:
+        note = f"the hub shows other settings than you sent: look at its page, or rushes profile withdraw {ref}"
+    return {"created": d.get("created") is True, "page": f"{hub.address()}/styles/{ref}", "note": note}
+
+
+def withdraw(text: str) -> Plan:
+    """Take a style, or one version of it, out of the hub."""
+    hub.person_only("withdraw a style")
+    ref, version = _own_name(text)
+    path = f"/hub/v1/profiles/{ref}" + (f"/versions/{version}" if version else "")
+
+    def act() -> dict[str, Any]:
+        hub.as_person("DELETE", path)
+        return {}
+
+    what = f"{ref}, version {version}," if version else ref
+    lines = [f"{what} leaves every list and page of the hub. People who use it keep it."]
+    return Plan({"style": ref, "version": version, "done": False}, lines, f"withdraw {ref}?", act)
+
+
+def rate(
+    text: str, stars: Any, aspects: dict[str, Any] | None = None, good: str | None = None, better: str | None = None
+) -> dict:
+    """Your rating of a style, or a new one in place of the old. Public, with your handle."""
+    hub.person_only("rate a style")
+    ref, version = split(text)
+    if not isinstance(stars, int) or isinstance(stars, bool) or not 1 <= stars <= 5:
+        raise RushesError("usage", "give 1 to 5 stars", fix="--stars 4")
+    aspects = aspects or {}
+    if any(k not in hub.ASPECTS or v not in hub.VERDICTS for k, v in aspects.items()):
+        raise RushesError(
+            "usage", "an aspect is not one of the known ones",
+            fix=f"--aspect pacing=well; aspects: {', '.join(hub.ASPECTS)}; each {', '.join(hub.VERDICTS)}",
+        )  # fmt: skip
+    if ref.partition("/")[0] == hub.account():
+        raise HubError("own_style", "you cannot rate your own style", "", "usage")
+    if version is None:
+        used = [int(v.rpartition("@")[2]) for v in mine().values() if v.rpartition("@")[0] == ref]
+        version = max(used) if used else hub.style(ref)["version"]
+    body = {
+        "stars": stars,
+        "version": version,
+        "aspects": aspects,
+        "good": _my_words("--good", good, hub.MAX_RATING),
+        "better": _my_words("--better", better, hub.MAX_RATING),
+    }
+    hub.as_person("PUT", f"/hub/v1/profiles/{ref}/rating", body)
+    return {"style": ref, **body, "done": True}
+
+
+def report(text: str, reason: str, note: str | None = None) -> dict:
+    """Tell the people who run the hub about a style. It is not public, and nothing disappears by itself."""
+    hub.person_only("report a style")
+    ref, version = split(text)
+    if reason not in hub.REASONS:
+        raise RushesError("usage", "say why", fix=f"--reason, one of: {', '.join(hub.REASONS)}")
+    note = share.clean(note or "")
+    if len(note) > hub.MAX_NOTE:
+        raise RushesError("usage", f"the note is longer than {hub.MAX_NOTE} characters", fix="make it shorter")
+    body = {"type": "style", "target": ref, "reason": reason, "note": note} | ({"version": version} if version else {})
+    hub.as_person("POST", "/hub/v1/reports", body)
+    return {"style": ref, "version": version, "reason": reason, "done": True}

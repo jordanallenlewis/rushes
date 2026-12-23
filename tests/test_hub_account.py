@@ -7,7 +7,10 @@ import stat
 
 import pytest
 
-from rushes import hub, settings
+from rushes import hub, hub_cli, hub_styles, settings
+from rushes.cli import main
+from rushes.contract import RushesError
+from rushes.profile_builder import user_profiles_dir
 from tests.hub_fake import TOKEN, FakeHub
 
 
@@ -52,7 +55,8 @@ def test_the_sign_in_goes_nowhere_else(fake_hub, tmp_path, monkeypatch):
     other = FakeHub(tmp_path)
     try:
         monkeypatch.setenv("RUSHES_HUB_URL", other.url)
-        assert hub.account() == "" and _code(hub.as_person, "GET", "/hub/v1/me") == "signed_out" and not other.asked
+        assert hub.account() == "" and _code(hub.as_person, "GET", "/hub/v1/me") == "signed_out"
+        assert [p for _, p, _, _ in other.asked] == ["/hub/v1"] and "Authorization" not in other.asked.pop()[2]
         monkeypatch.setenv("RUSHES_HUB_URL", fake_hub.url)
         fake_hub.answers["/hub/v1/me"] = (307, b"", {"Location": f"{other.url}/hub/v1/me"})
         assert _code(hub.as_person, "GET", "/hub/v1/me") == "bad_answer" and not other.asked
@@ -110,3 +114,110 @@ def test_an_agent_session_has_no_name_on_the_hub(fake_hub, monkeypatch):
     fake_hub.asked.clear()
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     assert _code(hub.as_person, "GET", "/hub/v1/me") == "agent" and not fake_hub.asked
+
+
+# ---- publishing, rating, reporting
+REF = "example/my-show"
+MY = 'description = "My show"\nextends = "talking-head"\n[cut]\nmax_pause = 0.4\n[scan]\nwords = ["zanzibar", "somebody"]\n'
+
+
+def _mine(name="my-show", text=MY):
+    f = user_profiles_dir() / f"{name}.toml"
+    f.write_text(text)
+    return f
+
+
+def _posts(fake_hub):
+    return [(m, p) for m, p, _, _ in fake_hub.asked if m != "GET" and "/device" not in p]
+
+
+def test_the_person_sees_all_of_it_and_only_that_is_sent(fake_hub):
+    signed_in(fake_hub)
+    _mine()
+    plan = hub_styles.publish("my-show", changes="first one", good_for="talks")
+    text = "\n".join(plan.lines)
+    assert all(row in text for row in plan.data["file"].splitlines()) and "scan.words" in text and "first one" in text
+    assert "zanzibar" not in text + json.dumps(plan.data) and "somebody" not in text + json.dumps(plan.data)
+    assert _posts(fake_hub) == []
+    d = plan.do()
+    assert d["created"] and d["page"].endswith(f"/styles/{REF}") and not d["note"]
+    sent = json.loads(next(b for m, p, _, b in fake_hub.asked if m == "POST" and p.endswith("/versions")))
+    assert sent == {"file": plan.data["file"], "lock": plan.data["lock"], "base": 0, "licence": "CC0-1.0",
+                    "changes": "first one", "good_for": "talks"}  # fmt: skip
+    assert not [1 for m, p, _, b in fake_hub.asked if b"zanzibar" in b or b"somebody" in b or TOKEN.encode() in b]
+
+
+def test_publishing_needs_what_was_shown(fake_hub, monkeypatch, capsys):
+    signed_in(fake_hub)
+    f = _mine()
+    for argv in (["publish", "my-show"], ["publish", "my-show", "--yes"], ["publish", "my-show", "--yes", "--json"]):
+        assert main(["profile", *argv]) == 0  # no person at a terminal: it only shows
+        assert '"done": true' not in capsys.readouterr().out
+    monkeypatch.setattr(hub_cli, "_asks", lambda _a: True)
+    for typed in ("", "y", "yes", "my-show"):
+        monkeypatch.setattr("builtins.input", lambda _q, t=typed: t)
+        assert main(["profile", "publish", "my-show", "--yes"]) == 0
+    assert _posts(fake_hub) == []
+    seen = hub_styles.publish("my-show").data["seen"]
+    assert hub_styles.publish("my-show").data["seen"] == seen
+    f.write_text(MY.replace("0.4", "0.5"))
+    assert hub_styles.publish("my-show").data["seen"] != seen
+    assert hub_styles.publish("my-show", good_for="talks").data["seen"] != hub_styles.publish("my-show").data["seen"]
+    monkeypatch.setattr("builtins.input", lambda _q: REF)
+    assert main(["profile", "publish", "my-show"]) == 0 and [m for m, _ in _posts(fake_hub)] == ["POST"]
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    assert _code(hub_styles.publish, "my-show") == "agent"
+
+
+def test_a_version_the_person_did_not_know_of_is_shown_again(fake_hub, monkeypatch, capsys):
+    signed_in(fake_hub)
+    _mine()
+    hub_styles.publish("my-show").do()
+    fake_hub.withdrawn.add(REF)  # the hub hides it, but its number is taken
+    _mine(text=MY.replace("0.4", "0.5"))
+    asked = []
+    monkeypatch.setattr(hub_cli, "_asks", lambda _a: True)
+    monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or REF)
+    assert main(["profile", "publish", "my-show"]) == 0
+    assert len(asked) == 2 and "version 2" in capsys.readouterr().out and max(fake_hub.styles[REF]) == 2
+
+
+def test_private_words_stop_a_publish(fake_hub):
+    signed_in(fake_hub)
+    _mine()
+    for kw in (
+        {"good_for": "see https://evil.example"},
+        {"changes": "mail me@example.org"},
+        {"not_for": "x" * 201},
+        {"name": "Bad Name"},
+    ):
+        with pytest.raises(RushesError):
+            hub_styles.publish("my-show", **kw)
+    assert _posts(fake_hub) == []
+
+
+def test_a_hub_that_shows_something_else_is_told(fake_hub):
+    signed_in(fake_hub)
+    _mine()
+    plan = hub_styles.publish("my-show")
+    other = fake_hub.styles["example/quick-cuts"][1][0]
+    fake_hub.answers[f"/hub/v1/profiles/{REF}/versions/1.toml"] = (200, other, None)
+    assert "other settings" in plan.do()["note"]
+
+
+def test_withdraw_rate_and_report(fake_hub):
+    fake_hub.add("sam/loud@1")
+    assert _code(hub_styles.rate, "sam/loud", 4) == "signed_out"
+    signed_in(fake_hub)
+    fake_hub.asked.clear()
+    assert hub_styles.rate("sam/loud", 4, {"pacing": "well"}, "calm")["version"] == 1
+    assert hub_styles.report("sam/loud@1", "spam", "why")["done"]
+    assert _code(hub_styles.withdraw, "sam/loud") == "not_yours"
+    plan = hub_styles.withdraw("quick-cuts")
+    assert [m for m, _ in _posts(fake_hub)] == ["PUT", "POST"]
+    plan.do()
+    assert "example/quick-cuts" in fake_hub.withdrawn
+    for bad in ((0, {}), (6, {}), (None, {}), (True, {}), (3, {"evil": "well"}), (3, {"pacing": "great"})):
+        with pytest.raises(RushesError):
+            hub_styles.rate("sam/loud", *bad)
+    assert _code(hub_styles.rate, "example/quick-cuts", 5) == "own_style"

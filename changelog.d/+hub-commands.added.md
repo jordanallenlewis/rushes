@@ -1,0 +1,1 @@
+Shared styles from the internet: `rushes profile search`, `look`, `try`, `get`, `update`, `fork`, `remove`, `publish`, `withdraw`, `rate`, `report`, `sign-in` and `sign-out`. Updates keep your own changes on top, and publishing always shows everything first. The site is not open yet, and the commands say so.

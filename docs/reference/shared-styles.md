@@ -5,9 +5,10 @@ paths, no media, no web or e-mail addresses, no programs, no account keys and no
 page describes the file, what may be in it, its lock, and the commands. Why it is built this way is in the
 [design](../design/plans/profile-sharing.md).
 
-There is no online place to publish or fetch styles yet. Send the files any way you like.
+You can send the files any way you like. A **hub** is a site where people publish, find and rate styles. The commands for
+it are [below](#on-the-internet); the hub they ask, `rushes.cloud`, is not open yet, and they say so.
 
-## Commands
+## Files
 
 ```bash
 rushes profile export my-show                     # writes my-show.rushes-profile.toml and my-show@1.lock.json
@@ -171,4 +172,59 @@ one version looks the same with every Rushes; your own file wins over it. Rushes
 there. A run never downloads a style. The run folder of a style used directly is `_rushes/example--quick-cuts`, and
 `state.json` records the version in `shared_styles`.
 
-The commands that fetch styles into this folder come with the hub ([plan](../design/plans/profile-sharing.md)).
+`rushes profile get` and `try` put styles into this folder.
+
+## On the internet
+
+Looking around and getting a style need no account. Every command takes `--json`. A run never uses the network for a
+style, and Rushes never contacts the hub by itself.
+
+```bash
+rushes profile search quick cuts --kind camera      # find styles
+rushes profile look example/quick-cuts              # one style: versions, ratings
+rushes profile try example/quick-cuts my-take       # a quick draft with it; installs nothing
+rushes profile get example/quick-cuts               # shows what it changes, asks, then writes a profile of yours
+rushes profile update                               # what is new
+rushes profile update quick-cuts                    # shows the difference, asks, then takes the new version
+```
+
+| Command | What it does |
+|---|---|
+| `search [words]` | `--kind`, `--pace`, `--sort best\|new\|name`, `--page` |
+| `look handle/name` | Description, versions, ratings |
+| `get handle/name[@version] [my-name]` | A thin profile of yours: `extends = "hub:handle/name@4"`. Your changes go into that file and win over the style. It never replaces a profile you have |
+| `try handle/name <take>` | A [quick draft](../how-to/draft.md) of one take |
+| `update [my-profile]` | A new version is only taken when you say so. Your own settings stay; the old file is in its [history](../profiles.md#history-export-and-import) |
+| `fork handle/name my-name` | Copies every setting into a profile of yours that follows nobody |
+| `remove my-profile` | Deletes a profile you got; a copy stays in the history. `remove handle/name@4` deletes a stored version nothing here uses |
+| `sign-in`, `sign-out` | A code that you confirm in the browser. Rushes never sees a password. The sign-in is kept in `hub.json` beside your settings, readable only by you |
+| `publish my-profile` | Shows the whole file and everything that was left out, then asks you to type the style's name. `--as`, `--changes`, `--good-for`, `--not-for` |
+| `withdraw name[@version]` | Takes a style of yours out of the hub. Copies people have stay |
+| `rate handle/name --stars 4` | `--aspect pacing=well` (`well`, `so-so`, `badly`), `--good`, `--better`. Public, with your handle |
+| `report handle/name --reason spam` | `--note`. Read by the people who run the hub |
+| `hub`, `hub off`, `hub on` | The state, and the one switch for all of this (`[hub] enabled = false` in `settings.toml`) |
+
+`get`, `update`, `fork`, `remove` and `withdraw` ask before they do anything; `--yes` answers in advance. Without a
+terminal and without `--yes` they only show. **Nothing but a person at a terminal, or in the studio, can publish**:
+`--yes` does not count there, and an [agent session](../agents.md) can only search and look, without the texts other
+people wrote.
+
+### What makes it safe
+
+- The hub signs a list of all versions with their SHA-256. Rushes has the public key built in and refuses a list that is
+  not signed by it, a list with a lower number than one the same key signed before, and, for a new install, a list more
+  than three days old. **Until the key exists, Rushes refuses every list and installs nothing.**
+- A file is installed only when it is byte for byte the one in the list, and passes every rule on this page again.
+- The list also names blocked files. A blocked style cannot be installed. One you have keeps working, offline too, and
+  `rushes run` warns until you update or remove it.
+- The list and one file with all styles are kept in your cache folder. `search`, `look` and `get` use them when the hub
+  cannot be reached. Any copy of these two files, on any site, serves as well as the original.
+- Every answer is limited in size and time, redirects are refused, and texts lose control and invisible characters.
+
+| Variable | Meaning |
+|---|---|
+| `RUSHES_HUB_URL` | Another hub, or a mirror (`https://…`). `none` switches everything off |
+| `RUSHES_HUB_KEY` | The public key of that hub: 32 bytes in base64 |
+
+What a hub answers is described in [hub-api.yaml](hub-api.yaml). Checking the list needs the `hub`
+[extra](../how-to/install.md).

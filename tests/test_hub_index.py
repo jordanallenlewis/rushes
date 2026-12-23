@@ -132,8 +132,24 @@ def test_a_changed_copy_is_not_believed(fake_hub):
 
 
 def test_a_list_past_its_date_brings_nothing_new(fake_hub):
-    fake_hub.expires = when(-1)
-    assert hub.index().expired()
+    for made, ends, old in ((0, 14, False), (-2.9, 11, False), (-3.1, 11, True), (-1, -0.1, True), (2, 16, True)):
+        body = fake_hub.body() | {"created_at": when(made), "expires_at": when(ends)}
+        fake_hub.answers[INDEX] = (200, fake_hub.signed(body), None)
+        assert hub.index().too_old() is old, made
+
+
+def test_a_stolen_key_cannot_use_up_the_numbers_of_the_next_one(fake_hub, monkeypatch):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    sha = "a" * 64
+    fake_hub.sequence, fake_hub.blocked = 2**50, {sha: "a lie"}
+    assert hub.index().sequence == 2**50 and hub.blocked_here(sha) == "a lie"
+    fake_hub.key, fake_hub.sequence, fake_hub.blocked = Ed25519PrivateKey.generate(), 7, {}
+    monkeypatch.setenv("RUSHES_HUB_KEY", fake_hub.public)  # the update of Rushes with the new key
+    assert hub.blocked_here(sha) == "a lie"  # until the new key says something
+    assert hub.index().sequence == 7 and hub.blocked_here(sha) is None
+    fake_hub.sequence = 6
+    assert "older" in hub.index().copy_because
 
 
 def test_the_copy_is_searched_and_read_when_the_hub_is_down(fake_hub):
@@ -186,3 +202,31 @@ def test_a_bad_key_is_said(fake_hub, monkeypatch):
     monkeypatch.setenv("RUSHES_HUB_KEY", "nonsense")
     with pytest.raises(RushesError, match="not a public key"):
         hub.index()
+
+
+def test_without_cryptography_the_program_says_what_to_install(fake_hub, monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "cryptography.exceptions", None)
+    with pytest.raises(hub.HubError, match="cryptography") as e:
+        hub.index()
+    assert e.value.fix == "pip install 'rushes[hub]'"
+    assert hub.search()["styles"]  # looking around works
+
+
+def test_the_copy_follows_the_list(fake_hub):
+    """Another command fetched a newer list: the file of all styles must not stay behind it for an hour."""
+    import os
+    import time
+
+    hub.search()
+    fake_hub.add("example/loud-show@1", "[captions]\nsize = 0.06\n", "Loud")
+    hub.index()
+    asked = hub._copies() / "asked"
+    os.utime(asked, (time.time() - 120,) * 2)
+    hub.search()
+    n = len(fake_hub.asked)
+    hub.search()
+    assert len(fake_hub.asked) == n + 1  # nothing more to fetch
+    fake_hub.close()
+    assert len(hub.search()["styles"]) == 2

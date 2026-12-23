@@ -17,7 +17,7 @@ sign-in is in ``hub.json`` next to the settings, mode 0600.
 Invariants:
 - A run opens no connection for shared styles: no stage's code reaches this module. Test: tests/test_hub_client.py::test_no_stage_can_reach_the_hub
 - Switched off, nothing is asked: every request goes through ``_ask``. Test: tests/test_hub_client.py::test_switched_off_nothing_is_asked
-- A list with a wrong signature, a lower number than one seen, or past its date brings nothing new here. Test: tests/test_hub_index.py::test_a_list_that_is_not_the_hubs_is_refused
+- A list with a wrong signature, a lower number than its key signed before, or more than three days old installs nothing. Test: tests/test_hub_index.py::test_a_list_that_is_not_the_hubs_is_refused
 - An answer is limited in size and in time, and a redirect is refused. Test: tests/test_hub_client.py::test_a_hostile_answer_is_a_plain_error
 - Nothing the hub says reaches the terminal with control characters in it, or becomes a path. Test: tests/test_hub_client.py::test_what_a_hub_says_is_cleaned
 - The sign-in goes only to the hub it came from, and is never in a message. Test: tests/test_hub_account.py::test_the_sign_in_goes_nowhere_else
@@ -70,12 +70,13 @@ MAX_NOTE = 1000
 
 STEP_S = 10.0  # the longest silence, and the longest wait for a connection
 TOTAL_S = 25.0  # one whole answer
-COPY_S = 8.0  # keeping a copy for later never holds anyone up
+COPY_S = 4.0  # keeping a copy for later never holds anyone up
 JSON_BYTES = 4 << 20
 INDEX_BYTES = 16 << 20
 SNAPSHOT_BYTES = 16 << 20
 SNAPSHOT_OPEN_BYTES = 128 << 20  # unpacked
 COPY_EVERY_S = 3600.0
+INSTALL_DAYS = 3  # a new install needs a list at most this old
 VERSIONS = 200
 CARDS = 100
 
@@ -399,6 +400,10 @@ def _about(d: dict[str, Any], card: dict[str, Any]) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------------------------------------ the signed list
+def _seconds(t: str) -> float:
+    return datetime.datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp()
+
+
 @dataclass(frozen=True)
 class Index:
     """The hub's list, after its signature was checked."""
@@ -410,11 +415,15 @@ class Index:
     files: dict[str, tuple[str, str]]  # "handle/name@version" -> SHA-256 of the file and of the lock
     blocked: dict[str, str]  # SHA-256 of a file -> why
     snapshot: dict[str, Any] | None
+    signed_by: tuple[str, ...] = ()  # the ids of the keys whose signature is good
     copy_because: str = ""  # it is the copy on this computer, and why
 
-    def expired(self, now: float | None = None) -> bool:
-        end = datetime.datetime.fromisoformat(self.expires_at.replace("Z", "+00:00")).timestamp()
-        return end <= (time.time() if now is None else now)
+    def expired(self) -> bool:
+        return _seconds(self.expires_at) <= time.time()
+
+    def too_old(self) -> bool:
+        """Too old to install something new from: a block of the last days could be missing. (Or this computer's clock is wrong.)"""
+        return self.expired() or not -86400 <= time.time() - _seconds(self.created_at) <= INSTALL_DAYS * 86400
 
     def versions(self, ref: str) -> list[int]:
         """Every version of a style that can still be fetched, withdrawn ones too, the newest first."""
@@ -465,21 +474,21 @@ def verify(signed: bytes, keys: tuple[bytes, ...]) -> Index:
         ) from None
     doc = _json(signed)
     text, by_id = doc.get("index"), {key_id(k): k for k in keys}
-    good = False
+    good: list[str] = []
     for s in _rows(doc, "signatures", 4) if isinstance(text, str) else []:
         key, given = by_id.get(str(s.get("key_id"))), s.get("signature")
         if key is None or not isinstance(given, str):
             continue
         with contextlib.suppress(InvalidSignature, ValueError):
             Ed25519PublicKey.from_public_bytes(key).verify(base64.b64decode(given, validate=True), CONTEXT + text.encode())
-            good = True
+            good.append(str(s["key_id"]))
     if not good:
         raise HubError(
             "bad_signature",
             "the list of shared styles is not signed by the hub, so it was refused",
             "try again later or on another network; if it stays, update Rushes",
         )
-    return _index(_json(text.encode()))  # type: ignore[union-attr]
+    return replace(_index(_json(text.encode())), signed_by=tuple(good))  # type: ignore[union-attr]
 
 
 def _index(d: dict[str, Any]) -> Index:
@@ -506,7 +515,7 @@ def _index(d: dict[str, Any]) -> Index:
         snap = {"sha256": snap["sha256"], "bytes": size} if _match(snap.get("sha256"), _SHA) and size else None
     try:
         out = Index(name, sequence, made, ends, files, blocked, snap if isinstance(snap, dict) else None)
-        out.expired()
+        out.too_old()
     except ValueError:
         raise _bad("its list has no real date") from None
     return out
@@ -518,7 +527,7 @@ def _seen_file() -> Path:
 
 
 def _seen() -> dict[str, dict[str, Any]]:
-    """For each hub, the highest list number accepted and that list's blocked files."""
+    """For each key (its id), the highest list number accepted and that list's blocked files."""
     try:
         doc = json.loads(_seen_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -527,31 +536,39 @@ def _seen() -> dict[str, dict[str, Any]]:
 
 
 def _accept(index: Index) -> None:
-    """Take a list as the newest, or refuse it because a newer one was here before."""
+    """Take a list as the newest, or refuse it because its key signed a newer one that was here before. The number is kept
+    for each key: whoever stole a key cannot use up the numbers of the key that replaces it."""
     from .cache import atomic_write, file_lock  # noqa: PLC0415
 
     f = _seen_file()
     with file_lock(f.with_name(f".{f.name}.lock")):
         seen = _seen()
-        had = _whole(seen.get(index.hub, {}).get("sequence"), 0, 2**53) or 0
-        if index.sequence < had:
+        had = {k: _whole(seen.get(k, {}).get("sequence"), 0, 2**53) or 0 for k in index.signed_by}
+        if all(index.sequence < n for n in had.values()):
             raise HubError(
                 "old_index",
-                f"the list of shared styles is older than one this computer has seen ({index.sequence}, not {had}), so it was refused",
+                f"the list of shared styles is older than one this computer has seen ({index.sequence}, not {min(had.values())}), "
+                "so it was refused",
                 "try again later or on another network",
             )
-        if index.sequence == had:
+        new = {k for k, n in had.items() if index.sequence > n}
+        if not new:
             return
         # with reasons cleaned: `rushes run` shows them
-        seen[index.hub] = {"sequence": index.sequence, "created_at": index.created_at, "blocked": index.blocked}
+        seen |= {k: {"hub": index.hub, "sequence": index.sequence, "blocked": index.blocked} for k in new}
         with atomic_write(f) as tmp:
             Path(tmp).write_text(json.dumps(seen), encoding="utf-8")
 
 
 def blocked_here(file_sha256: str) -> str | None:
-    """Why a file is on the block list this computer saw last, or None. Reads local files only."""
-    for hub in _seen().values():
-        blocked = hub.get("blocked")
+    """Why a file is on the block list this computer saw last, or None. Reads local files only. The lists of a key this
+    program no longer believes count only until a key it believes has signed one."""
+    seen = _seen()
+    with contextlib.suppress(RushesError):
+        ours = {key_id(k) for k in _keys()}
+        seen = {k: v for k, v in seen.items() if k in ours} or seen
+    for row in seen.values():
+        blocked = row.get("blocked")
         if isinstance(blocked, dict) and file_sha256 in blocked:
             return share.clean(str(blocked[file_sha256]))[:200] or "no reason given"
     return None
@@ -615,7 +632,6 @@ def index(*, total: float = TOTAL_S) -> Index:
     try:
         a = _ask("GET", "/hub/v1/index.json", etag=tag, limit=INDEX_BYTES, total=total)
         if a.status == 304 and kept:
-            _keep(folder / "asked", b"")
             return replace(kept, copy_because="")
         if a.status != 200:
             raise refusal(a)
@@ -626,7 +642,6 @@ def index(*, total: float = TOTAL_S) -> Index:
         return replace(kept, copy_because=e.message)
     _keep(folder / "index.json", a.body)
     _keep(folder / "etag", a.etag.encode())
-    _keep(folder / "asked", b"")
     return got
 
 
@@ -657,13 +672,14 @@ def _snapshot(index: Index, *, ask: bool = True, total: float = TOTAL_S) -> list
 
 
 def keep_copy() -> None:
-    """After the hub answered: have its list and all styles here for the day it does not. Now and then, quickly, and
-    never a reason for an error."""
+    """After the hub answered: have its list and all styles here for the day it does not. Once an hour, and sooner when
+    the list here names another file of all styles than the one here. Quickly, and never a reason for an error."""
     with contextlib.suppress(HubError, RushesError, OSError):
-        asked = _copies() / "asked"
-        if asked.exists() and time.time() - asked.stat().st_mtime < COPY_EVERY_S:
+        asked, kept = _copies() / "asked", _copy()
+        whole = kept is not None and (kept.snapshot is None or bool(_snapshot(kept, ask=False)))
+        if asked.exists() and time.time() - asked.stat().st_mtime < (COPY_EVERY_S if whole else 60):
             return
-        _keep(asked, b"")  # also when it fails: the next try is in an hour
+        _keep(asked, b"")  # also when it fails: not again at once
         _snapshot(index(total=COPY_S), total=COPY_S)
 
 
@@ -890,12 +906,23 @@ def account() -> str:
     return str(handle) if ok else ""
 
 
+def handle() -> str:
+    """The handle signed in with. HubError when there is none, or when the hub is not open to anyone."""
+    person_only("do anything in your name on the hub")
+    if name := account():
+        return name
+    a = _ask("GET", "/hub/v1")
+    raise (
+        refusal(a)
+        if a.status == 404
+        else HubError("signed_out", "you are not signed in to the hub", "rushes profile sign-in", "usage")
+    )
+
+
 def as_person(method: str, path: str, body: dict | None = None) -> dict[str, Any]:
     """A request in the person's name. A sign-in the hub no longer knows is forgotten."""
     person_only("do anything in your name on the hub")
-    _on()
-    if not account():
-        raise HubError("signed_out", "you are not signed in to the hub", "rushes profile sign-in", "usage")
+    handle()
     try:
         return _call(method, path, body=body, token=_accounts()[address()]["token"])
     except HubError as e:
