@@ -10,18 +10,18 @@ from rushes.contract import RushesError
 from tests.test_plan_package_text import _ctx
 
 EXPECTED = {
-    "plan": "hook-writing script-structure retention-editing",
+    "plan": "hook-writing script-structure retention-editing pacing-and-cuts hook-and-retention",
     "retakes": "video-use",
     "package": "title-craft description-seo",
     "shorts": "hook-writing retention-editing",
-    "ideas": "retention-editing motion-doctrine",
+    "ideas": "retention-editing motion-doctrine graphics-and-text",
     "concept": "thumbnail-design title-craft",
     "judge": "thumbnail-design",
     "copilot": "hook-writing script-structure retention-editing video-use",
-    "critic": "video-use captions-overlay retention-editing",
-    "storyboard": "hook-writing script-structure retention-editing",
+    "critic": "video-use captions-overlay retention-editing review-checklist",
+    "storyboard": "hook-writing script-structure retention-editing pacing-and-cuts hook-and-retention",
     "review": "video-use captions-overlay",
-    "notes": "video-use captions-overlay",
+    "notes": "video-use captions-overlay audio-and-sfx",
 }
 
 
@@ -261,11 +261,15 @@ def test_inventory():
 
     assert set(guides.JOBS) == set(roles.JOBS)
     assigned = {s for names in guides.JOBS.values() for s in names}
-    assert assigned | set(guides.REFERENCE) | set(guides.TOOL_SKILLS) == {s.name for s in skills_install.discover()} | {
-        "video-use"
-    }
+    upstream = {"video-use", *guides.UPSTREAM_VIDEO_EDITOR}  # rules without a SKILL.md
+    known = assigned | set(guides.REFERENCE) | set(guides.TOOL_SKILLS) | set(guides.RECIPES)
+    assert known == {s.name for s in skills_install.discover()} | upstream
+    folder = guides.source("vlog").parents[1]
+    files = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
+    texts = {f"{n}/{kind}.md" for n in guides.UPSTREAM_VIDEO_EDITOR for kind in ("RULES", "SHORT")}
+    assert files == {"LICENSE", "UPSTREAM.md"} | texts  # no sounds, graphics or scripts from there
     assert all(guides.REFERENCE.values())
-    for name in assigned:
+    for name in assigned | set(guides.RECIPES):
         path = guides.source(name)
         short = path.with_name("SHORT.md").read_text()
         assert hashlib.sha256(path.read_bytes()).hexdigest() in short
@@ -436,8 +440,71 @@ TERMS = {
     "motion-doctrine": ("50%", "0.3-0.75", "800ms", "500ms"),
     "thumbnail-design": ("168x94", "3 elements", "bottom 25%", "40-60%"),
     "captions-overlay": ("drop", "rail", "embed", "5-8%", "80px", "H / 2"),
+    "pacing-and-cuts": ("200-400 ms", "0.33 seconds a word", "reference and not a target", "Never cut inside a word"),
+    "hook-and-retention": ("first seconds", "without a logo, a greeting", "5-20 seconds", "at least 3"),
+    "graphics-and-text": ("at most 0.5 seconds before its word", "never crosses a cut", "middle 80 %", "4.5:1"),
+    "audio-and-sfx": ("18-25 dB", "12-24 dB", "2-4 frames", "-14 LUFS", "digital silence"),
+    "vlog": ("Events set the pace, not a clock", "3-5 shots", "Blur bystanders"),
+    "talking-head-recipe": ("200-400 ms", "110-120 %", "or a blink"),
+    "review-checklist": ("Report only what you can point to", "never runs across a cut", "No greeting and no logo"),
     "video-use": ("Never cut inside a word", "30-200ms", "30ms", "verbatim", "word.start"),
 }
+
+
+# What an upstream skill says against a house rule, and the words of the rule that take it back.
+CONTRADICTIONS = [
+    ("retention-editing", "full", "Use them every 15-30 seconds", "There is no quota"),
+    ("retention-editing", "full", "Text overlay appears within the first 10 seconds", "never repeats what the voice says"),
+    ("retention-editing", "full", "Key numbers/stats have text overlays", "a number or a key term"),
+    ("retention-editing", "full", "End screen is properly timed", "no end screen unless the person asks"),
+    ("retention-editing", "short", "a change every 3-5 seconds", "every so many seconds"),
+    ("retention-editing", "short", "about 2-4 per minute", "so many a minute"),
+    ("hook-writing", "full", "3-5 words on screen matching the spoken hook", "also not a hook"),
+    ("hook-writing", "short", "Align the spoken hook, first visual and on-screen words", "also not a hook"),
+    ("script-structure", "full", "RECAP + CTA", "No recap"),
+    ("pacing-and-cuts", "full", "first 3 min every 10–15 s", "every so many seconds"),
+    ("hook-and-retention", "full", "A visible marker in the video (a title card", "chapter card"),
+    ("graphics-and-text", "full", "| Lines | **≤ 2** |", "Never two lines"),
+    ("graphics-and-text", "full", "Text for what is not said: a name, a number", "a number or a key term"),
+    ("talking-head-recipe", "full", "leaving the last 5–20 s for the end screen", "no end screen unless the person asks"),
+    ("review-checklist", "full", "free space for the end screen", "no end screen unless the person asks"),
+    ("captions-overlay", "full", "word-by-word line", "one line, the spoken word highlighted"),
+    ("captions-overlay", "short", "Put it behind the subject", "never words behind the speaker"),
+]
+
+
+def _plain(text):
+    return " ".join(text.split())
+
+
+@pytest.mark.parametrize("job", EXPECTED)
+@pytest.mark.parametrize("form", ["short", "full"])
+def test_house_rules_override_every_skill(job, form):
+    from rushes import skill_guides as guides
+
+    text = _plain(guides.guidance(job, form)[0])
+    rules = _plain(guides.house())
+    assert text.count(rules) == 1 and "override every editing skill above" in rules
+    for name in guides.JOBS[job]:
+        skill = _plain((guides.full_form if form == "full" else guides.short_form)(name)[0])
+        assert text.index(skill) + len(skill) < text.index(rules)  # nothing a skill says comes after them
+    assert "End of guidance" in text[text.index(rules) + len(rules) :]
+
+
+@pytest.mark.parametrize("name, form, said, rule", CONTRADICTIONS)
+def test_each_contradiction_is_taken_back(name, form, said, rule):
+    """When an upstream skill is updated, a line that is gone fails here, so the list stays true."""
+    from rushes import skill_guides as guides
+
+    skill = _plain((guides.full_form if form == "full" else guides.short_form)(name)[0])
+    assert said.casefold() in skill.casefold() and rule in _plain(guides.house())
+
+
+def test_the_house_rules_have_one_place():
+    from rushes import skill_guides as guides
+
+    assert "(HOUSE.md)" in guides.source("rushes").read_text()
+    assert guides.reminder(("notes",)).endswith(guides.house())
 
 
 def test_full_sources():
@@ -474,15 +541,15 @@ def test_context_selection(tmp_path, monkeypatch):
         p.complete("job", "data")
         assert skill_guides.full_form("title-craft")[0] in calls[-1]
         before = reply_cache.request_params(cfg)
-        props["default_generation_settings"]["n_ctx"] = 4096
+        props["default_generation_settings"]["n_ctx"] = 8192
         assert before != reply_cache.request_params(cfg)
         p.complete("job", "data")
         assert skill_guides.short_form("title-craft")[0] in calls[-1]
-        for user, most in (("data " * 20000, 1000), ("data", 4090)):
+        for user, most in (("data " * 20000, 1000), ("data", 8190)):
             p.cfg["max_tokens"] = most
             with pytest.raises(llm.NoRoom, match="context") as full:
                 p.complete("job", user)
-            assert {r["form"] for r in full.value.rows} == {"none"} and full.value.need > 4096
+            assert {r["form"] for r in full.value.rows} == {"none"} and full.value.need > 8192
     assert len(calls) == 2  # nothing is sent without the skills
     assert [r["skills"][0]["form"] for r in ctx._shared["ai_jobs"]] == ["full", "short"]
     for term in ("Never invent facts", "job instructions", "output format", "user profile"):

@@ -96,6 +96,7 @@ def test_resources(tmp_path, transport):
                 uri = next(r.uri for r in resources.resources if str(r.uri) == f"rushes://guide/edit/{part}")
                 page = json.loads((await client.read_resource(uri)).contents[0].text)
                 assert page["skills"] == {part: skill_guides.full_form(part)[0]}
+                assert page["house_rules"] == skill_guides.house()
             assert page["next"] is None
             for task in ("feedback", "export"):
                 name = "rushes_feedback_apply" if task == "feedback" else "rushes_export"

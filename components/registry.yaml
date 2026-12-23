@@ -2593,6 +2593,30 @@ components:
   - cpu
   notes: 30 ms fades, subtitles last, word-boundary snapping, captions on output-time offsets.
   contract: {none: "vendored into Rushes and tested as its own code"}
+- id: agent-video-editor-skill
+  stage: skills
+  name: agent-video-editor (pacing, hook, graphics, audio, vlog, talking head, review checklist)
+  repo: https://github.com/kmilo93sd/agent-video-editor
+  homepage: https://github.com/kmilo93sd/agent-video-editor
+  licence: MIT
+  licence_flags: []
+  licence_fit_for_core: core
+  pinned_version: '8e32c0a'
+  update_source:
+    type: github-commits
+    id: kmilo93sd/agent-video-editor
+  install: "vendored in skills/agent-video-editor (seven RULES.md, no sounds, graphics or scripts), commit 8e32c0a"
+  auto_bump: false  # vendored: re-vendor the files and move the pin together, by hand
+  used_by:
+  - plan
+  - qa
+  fallback: n/a
+  format_coverage:
+  - all
+  hardware_profiles:
+  - cpu
+  notes: Every number names its source and what kind of source it is. The house rules in skills/rushes/HOUSE.md override it.
+  contract: {none: "not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes"}
 - id: scarlet-editing-intent-skills
   stage: skills
   name: Scarlet editing-intent skills (talking-head, frame-screen, music-under-speech, dialogue-pass, punch-in, hook, b-roll...)

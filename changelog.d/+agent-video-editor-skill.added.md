@@ -1,0 +1,1 @@
+New editing guidance from agent-video-editor (MIT): pacing and hook for the storyboard and the plan, graphics for the ideas, audio for notes, a checklist for the critic, and recipes for a vlog and a talking head for agent programs.

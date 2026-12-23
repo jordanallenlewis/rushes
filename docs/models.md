@@ -192,6 +192,11 @@ in the user message. The job instructions, output format and profile take priori
 authorizes an unsupported claim. The `notes` job uses the video editing and caption guides for reviewer
 feedback, typed directions and style requests that the built-in rules could not interpret.
 
+After the last skill every job gets the house rules ([HOUSE.md](../skills/rushes/HOUSE.md)): one caption line with the
+spoken word highlighted, no cards unless you ask for one, a reason for every change on screen and no quota, no text that
+repeats the voice, and an ending on footage. Where a skill says otherwise, the house rules hold. Your own words override
+both.
+
 Signed-in programs and hosted APIs receive full skill texts with interactive steps and response templates
 removed. For a local server Rushes checks the context window, budgets the request and reply, then tries
 the full set followed by the short set. It uses the local tokenizer when available and otherwise budgets

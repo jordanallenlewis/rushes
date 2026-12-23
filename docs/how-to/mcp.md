@@ -77,12 +77,13 @@ A missing guide blocks the command and `error.fix` gives the exact call. Status,
 
 An agent program shortens a long conversation by itself, and a guide it read early can be lost. Every result therefore has
 a second text after the JSON envelope. The tools that edit repeat the short form of the editing skills. Every tool of a
-take repeats your rules (`style.notes` and `locks` of the profile) and what is decided in the project. The privacy check
+take repeats your rules (`style.notes` and `locks` of the profile) and what is decided in the project. The house rules
+([HOUSE.md](../../skills/rushes/HOUSE.md)) come after the skills and override them. The privacy check
 reads that text too, and a withheld result carries nothing of the project. The envelope itself is unchanged.
 
 | Tool | What it does |
 |---|---|
-| `rushes_guide` | Read the bundled skills for `edit`, `feedback` or `export`. |
+| `rushes_guide` | Read the bundled skills for `edit`, `feedback` or `export`, or an optional recipe (`recipes`: vlog, talking head). |
 | `rushes_contract` | List commands, input schemas, error kinds and exit codes. |
 | `rushes_doctor` | Check hardware and installed tools. |
 | `rushes_stages` | List stages and the profile keys they read. |

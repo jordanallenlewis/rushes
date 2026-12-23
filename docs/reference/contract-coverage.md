@@ -49,6 +49,7 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | svt-av1 | covered by | ffmpeg |
 | tesseract | covered by | pytesseract |
 | ace-step-1-5 | none | not called by Rushes: no call |
+| agent-video-editor-skill | none | not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes |
 | animation-sfx-skills | none | not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes |
 | audalign | none | not called by Rushes: no import; offsets come from ffprobe start_time and own numpy lag search (sync_probe.py) |
 | auto-editor-official-skills | none | not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes |
