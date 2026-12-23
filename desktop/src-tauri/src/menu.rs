@@ -4,19 +4,28 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use tauri::menu::{AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager, Wry};
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
 
+use rushes_desktop_core::background::OnClose;
+
 use crate::shared::{lock, Shared};
-use crate::{boot, update, window};
+use crate::{boot, tray, update, window};
 
 const DOCS: &str = "https://github.com/jordanallenlewis/rushes/tree/main/docs";
 const AUTO_UPDATE: &str = "auto-update";
+const KEEP_RUNNING: &str = "keep-running";
+const AT_LOGIN: &str = "at-login";
 
 /// Zoom in percent.
 static ZOOM: AtomicU32 = AtomicU32::new(100);
 
-/// The check box, kept to show the choice made on the first screen.
-struct AutoUpdate(CheckMenuItem<Wry>);
+/// The check boxes, kept to show a choice that was made elsewhere.
+struct Boxes {
+    auto_update: CheckMenuItem<Wry>,
+    keep_running: CheckMenuItem<Wry>,
+    at_login: CheckMenuItem<Wry>,
+}
 
 pub fn build(app: &AppHandle, auto_update: bool) -> tauri::Result<Menu<Wry>> {
     let mac = cfg!(target_os = "macos");
@@ -45,6 +54,22 @@ pub fn build(app: &AppHandle, auto_update: bool) -> tauri::Result<Menu<Wry>> {
         auto_update,
         None::<&str>,
     )?;
+    let keep = CheckMenuItem::with_id(
+        app,
+        KEEP_RUNNING,
+        "Keep Running When the Window Is Closed",
+        true,
+        false,
+        None::<&str>,
+    )?;
+    let login = CheckMenuItem::with_id(
+        app,
+        AT_LOGIN,
+        "Start Rushes with This Computer",
+        true,
+        app.autolaunch().is_enabled().unwrap_or(false),
+        None::<&str>,
+    )?;
     let quit = item("quit", "Quit Rushes", Some("CmdOrCtrl+Q"))?;
 
     let menu = Menu::new(app)?;
@@ -60,6 +85,8 @@ pub fn build(app: &AppHandle, auto_update: bool) -> tauri::Result<Menu<Wry>> {
                 &auto,
                 &line()?,
                 &settings,
+                &keep,
+                &login,
                 &line()?,
                 &PredefinedMenuItem::hide(app, None)?,
                 &PredefinedMenuItem::hide_others(app, None)?,
@@ -81,7 +108,7 @@ pub fn build(app: &AppHandle, auto_update: bool) -> tauri::Result<Menu<Wry>> {
         ],
     )?;
     if !mac {
-        file.append_items(&[&line()?, &settings, &line()?, &quit])?;
+        file.append_items(&[&line()?, &settings, &keep, &login, &line()?, &quit])?;
     }
     menu.append(&file)?;
     if mac {
@@ -142,14 +169,51 @@ pub fn build(app: &AppHandle, auto_update: bool) -> tauri::Result<Menu<Wry>> {
         help.append_items(&[&line()?, &check, &auto, &line()?, &about])?;
     }
     menu.append(&help)?;
-    app.manage(AutoUpdate(auto));
+    app.manage(Boxes {
+        auto_update: auto,
+        keep_running: keep,
+        at_login: login,
+    });
     Ok(menu)
 }
 
 /// The first screen changed the choice.
 pub fn show_auto_update(app: &AppHandle) {
     let on = lock(&app.state::<Shared>().state).auto_update;
-    let _ = app.state::<AutoUpdate>().0.set_checked(on);
+    let _ = app.state::<Boxes>().auto_update.set_checked(on);
+}
+
+/// What closing does now. It cannot be chosen where no icon would bring the window back.
+pub fn show_on_close(app: &AppHandle, icon: bool) {
+    let mac = cfg!(target_os = "macos");
+    let on = match lock(&app.state::<Shared>().state).on_close {
+        OnClose::Keep => true,
+        OnClose::Ask => mac,
+        OnClose::Quit => false,
+    };
+    let keep = &app.state::<Boxes>().keep_running;
+    let can = icon || mac;
+    if keep.is_checked().ok() != Some(on && can) {
+        let _ = keep.set_checked(on && can);
+    }
+    if keep.is_enabled().ok() != Some(can) {
+        let _ = keep.set_enabled(can);
+    }
+}
+
+/// Registered for this user only, so it needs no administrator.
+fn start_at_login(app: &AppHandle) {
+    let at_login = app.state::<Boxes>().at_login.clone();
+    let on = at_login.is_checked().unwrap_or(false);
+    let start = app.autolaunch();
+    if let Err(e) = if on { start.enable() } else { start.disable() } {
+        let _ = at_login.set_checked(!on);
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let text = format!("The system did not accept it: {e}");
+            window::say(&app, "Start Rushes with This Computer", &text);
+        });
+    }
 }
 
 pub fn chosen(app: &AppHandle, id: &str) {
@@ -182,9 +246,21 @@ pub fn chosen(app: &AppHandle, id: &str) {
         "logs" => boot::show_logs(app),
         "update" => update::by_hand(app),
         AUTO_UPDATE => {
-            let on = app.state::<AutoUpdate>().0.is_checked().unwrap_or(true);
+            let on = app
+                .state::<Boxes>()
+                .auto_update
+                .is_checked()
+                .unwrap_or(true);
             app.state::<Shared>().change(|s| s.auto_update = on);
         }
+        KEEP_RUNNING => {
+            let keep = app.state::<Boxes>().keep_running.is_checked();
+            let app = app.clone();
+            std::thread::spawn(move || window::set_on_close(&app, keep.unwrap_or(false)));
+        }
+        AT_LOGIN => start_at_login(app),
+        "tray-open" => window::bring_forward(app),
+        "tray-share" => tray::switch_sharing(app),
         "quit" => window::quit(app),
         _ => {}
     }

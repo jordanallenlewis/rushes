@@ -48,6 +48,7 @@ def test_share_pair_test_switch_remove_and_stop_sharing(studio):
         "sharing": _ok(studio.get("/api/sharing", headers=AUTH)),
     }
     on = _ok(studio.post("/api/sharing", json={"on": True}, headers=AUTH))
+    assert on["jobs"] == 0
     assert on["on"] and on["address"].startswith("https://127.0.0.1:") and "pair" in on["about"]
     address = on["address"]
 

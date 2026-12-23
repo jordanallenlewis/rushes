@@ -924,6 +924,7 @@ def load_state(ctx: Ctx) -> dict:
         "history": [],
         "notes": [],
         "files": {},
+        **({"shared_styles": ctx.profile.shared_styles} if ctx.profile.shared_styles else {}),
     }
     # Under the state lock: a stage thread reading while another one replaces the file would race it (and on Windows
     # the open fails outright mid-replace); jload also rides out other processes (the UI server, a second CLI).
@@ -939,6 +940,10 @@ def load_state(ctx: Ctx) -> dict:
     # A later showcase must use the effective values of this run, including --set and per-take edits. The profile name
     # alone cannot reproduce a custom path or command-line override.
     st["profile_values"] = ctx.profile.values
+    if ctx.profile.shared_styles:  # the run folder has the style's name, not its version
+        st["shared_styles"] = ctx.profile.shared_styles
+    else:
+        st.pop("shared_styles", None)
     return st
 
 

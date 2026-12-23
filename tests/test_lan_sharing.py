@@ -296,6 +296,7 @@ def test_removing_a_pair_or_switching_sharing_off_ends_its_work(share, monkeypat
     ta, out_a = _run_in_thread(_client(s, a))
     tb, out_b = _run_in_thread(_client(s, b))
     assert began.acquire(timeout=10) and began.acquire(timeout=10)
+    assert s.jobs() == 2  # the desktop app asks before it closes on them
 
     pa = next(p["id"] for p in s.pairs() if p["name"] == "a")
     assert share_pairs(s.pairing.store.parent).remove(pa)  # `rushes worker pairs --remove`, another process
@@ -308,6 +309,7 @@ def test_removing_a_pair_or_switching_sharing_off_ends_its_work(share, monkeypat
     tb.join(10)
     assert not tb.is_alive() and isinstance(out_b[0], EngineError)
     assert _soon(lambda: ended[1:] == ["sharing was switched off on that computer"])
+    assert _soon(lambda: s.jobs() == 0)
     assert s.worker._closed  # noqa: SLF001
 
 

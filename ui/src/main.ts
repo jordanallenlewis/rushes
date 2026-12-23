@@ -4,6 +4,7 @@ import { mount } from 'svelte';
 import App from './App.svelte';
 import { appearance } from './lib/theme.svelte';
 import { app } from './lib/app.svelte';
+import { sayShown } from './lib/shown';
 import { stageDevices } from './lib/stageDevices.svelte';
 import { profileStore } from './lib/profiles.svelte';
 
@@ -13,4 +14,5 @@ appearance.init();
 const choices = Promise.all([stageDevices.connect(app.client), profileStore.connect(app.client)]);
 void Promise.race([choices, new Promise((done) => setTimeout(done, 3000))]).then(() => {
   mount(App, { target: document.getElementById('app')! });
+  void sayShown(app.client);
 });

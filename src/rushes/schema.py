@@ -898,13 +898,13 @@ SPEC: dict[str, dict[str, tuple]] = {
         "sfx": (
             S,
             "Sound design on the event groups allowed by sfx_on. Taste rule: sound supports, never distracts. "
-            "subtle uses soft whooshes and clicks; energetic also supports push-ins and Ken Burns moves; off.",
+            "subtle uses soft whooshes and clicks; energetic also supports push-ins; off.",
             {"enum": ["subtle", "energetic", "off"]},
         ),
         "sfx_on": (
             L,
             "Event groups allowed to carry SFX: graphics, transitions (camera-overlay entrances), moves "
-            "(punch-ins, push-ins and Ken Burns), moments (hits, fails, wins, reveals and scene changes in "
+            "(punch-ins and push-ins), moments (hits, fails, wins, reveals and scene changes in "
             "work/moments.json), or jokes (punchlines from work/salience.json and laughter from work/moments.json). "
             "The default is graphics only; camera moves stay silent.",
             {"items": {"type": S, "enum": ["graphics", "transitions", "moves", "jokes", "moments"]}, "uniqueItems": True},
@@ -1611,13 +1611,14 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "reframe": (
             S,
-            "Screen layouts: auto removes stable browser/OS chrome and follows readable cursor, changed-region, OCR "
-            "and transcript salience with held framings and eased pans; off leaves screen framing unchanged.",
-            {"enum": ["auto", "off"]},
+            "Screen recordings: auto shows the whole screen, still, and goes closer only while the text being worked on "
+            "is too small to read. follow asks for close-ups: it goes closer to where the work is, holds each view and "
+            "eases between them. off leaves the recording as it is.",
+            {"enum": ["auto", "follow", "off"]},
         ),
         "max_zoom": (
             F,
-            "Largest absolute screen zoom. Auto also clamps this for source resolution; 2.5 is intended for 4K "
+            "Largest absolute screen zoom for a close-up. Auto also clamps this for source resolution; 2.5 is intended for 4K "
             "screen captures, which tolerate more upscale than camera footage.",
             {"minimum": 1, "maximum": 4},
         ),
@@ -1629,10 +1630,11 @@ SPEC: dict[str, dict[str, tuple]] = {
             {"minimum": 1, "maximum": 2},
         ),
         "crop_chrome": (
-            B,
-            "Crop stable browser tab/address/bookmark bars, window title bars and OS taskbars before choosing the "
-            "salient screen region. The crop keeps the source/output aspect inside the detected content rectangle.",
-            {},
+            [B, S],
+            "Leave out browser tabs, address bars and system taskbars, decided once for the whole recording. auto does so "
+            "only when the bars are clearly a browser's or the system's and nothing else is cut off with them; true "
+            "always leaves out the bars it finds; false keeps them. A program's own menu and toolbars always stay.",
+            {"enum": ["auto", True, False]},
         ),
     },
     "moves": {
@@ -1648,8 +1650,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "cover_screen_cuts": (
             B,
-            "moves: cover every edit cut between screen shots, outside max_per_min and min_gap_s: alternate a small "
-            "screen reframe (plus a camera-card pop when the card is present), or crossfade when no safe reframe fits.",
+            "moves: a cut between two moments of a screen gets a short crossfade when a small part of the screen "
+            "changes there; the picture itself never moves to hide a cut. false = plain cuts only.",
             {},
         ),
         "flow": (
@@ -1676,7 +1678,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "max_per_min": (
             F,
-            "moves: at most this many moves (punch-ins, push-ins, Ken Burns, flow moves) in any 60 s. 0 = the style's "
+            "moves: at most this many moves (punch-ins, push-ins, flow moves) in any 60 s. 0 = the style's "
             "preset (subtle 8, energetic 10).",
             {"minimum": 0, "maximum": 30},
         ),
@@ -2780,6 +2782,30 @@ TOP: dict[str, tuple] = {
         D,
         "Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it).",
         {"additionalProperties": {"type": S}},
+    ),
+    "share": (
+        D,
+        "Written by rushes profile export: what a shared style is and where it came from (docs/reference/shared-styles.md). "
+        "No stage reads it.",
+        {
+            "additionalProperties": False,
+            "properties": {
+                "format": {"type": I, "description": "Version of this table."},
+                "id": {"type": S, "description": "handle/name on a hub; empty in a file exported without one."},
+                "version": {"type": I, "description": "Version of the style: whole numbers, counted by the hub."},
+                "schema": {"type": I, "description": "Version of the profile settings."},
+                "made_with": {"type": S, "description": "Rushes version that wrote the file."},
+                "licence": {"type": S, "description": "Always CC0-1.0."},
+                "parent": {"type": S, "description": "handle/name@version it was forked from; information only."},
+                "values_sha256": {"type": S, "description": "SHA-256 of the lock file."},
+                "works_best_with": {
+                    "type": L,
+                    "items": {"type": S},
+                    "description": "Engine families the look needs; advice, not a switch.",
+                },
+                "fixed": {"type": L, "items": {"type": S}, "description": "Settings the author recommends keeping; advice."},
+            },
+        },
     ),
 }
 

@@ -724,7 +724,7 @@ const setupRoute = (method, where, command, answer) => route(method, where, asyn
   if (!b) return fail(res, 400, command, 'usage', 'bad JSON', 'send a JSON body');
   send(res, 200, env(command, answer(b)));
 });
-setupRoute('GET', '/api/setup', 'serve setup', () => ({ done: setupDone }));
+setupRoute('GET', '/api/setup', 'serve setup', () => ({ done: setupDone, first: !setupDone && !listTakes().length }));
 setupRoute('POST', '/api/setup', 'serve setup', () => ({ done: (setupDone = true) }));
 setupRoute('GET', '/api/hardware', 'serve hardware', () => hardware);
 setupRoute('POST', '/api/hardware', 'serve hardware', (b) => {
@@ -780,7 +780,7 @@ liveRoute('GET', '/api/hardware/live', 'hardware_live', 'serve hardware live', (
 // the computer that shares itself); this computer can be shared too, with its own code and pairs.
 const PAIR_CODE = '246810';
 const paired = [];
-const sharing = { on: false, address: null, code: null, code_s: null, error: null, pairs: [], paired: null, about: "Computers on this network that you pair with can send footage here and run Rushes' models on this computer's GPU and processor." };
+const sharing = { on: false, address: null, code: null, code_s: null, error: null, restored: false, waiting: false, pairs: [], paired: null, about: "Computers on this network that you pair with can send footage here and run Rushes' models on this computer's GPU and processor." };
 function hostOf(text) {
   const t = String(text ?? '').trim();
   try { return new URL(/^[a-z]+:\/\//i.test(t) ? t : `https://${t}`).hostname; } catch { return ''; }
@@ -788,6 +788,10 @@ function hostOf(text) {
 const envRow = () => hardware.worker && { id: 'env', address: hardware.worker.address, name: hardware.worker.name, machine: hardware.worker.machine, source: 'environment', version: '0.4.0', state: hardware.worker.state, why: hardware.worker.why, update: null, devices: [{ backend: 'cuda', memory_gb: hardware.worker.memory_gb, on: hardware.worker.chosen }] };
 const workerRows = () => [envRow(), ...paired].filter(Boolean);
 const workerById = (id) => (id === 'env' ? envRow() : paired.find((w) => w.id === id));
+// the page says that it drew (only the desktop app asks)
+let drew = false;
+liveRoute('GET', '/api/studio/shown', 'setup', 'serve studio shown', () => ({ shown: drew }));
+liveRoute('POST', '/api/studio/shown', 'setup', 'serve studio shown', () => ({ shown: (drew = true) }));
 liveRoute('GET', '/api/workers', 'workers', 'serve workers', () => ({ local: hardware.name, workers: workerRows(), sharing }));
 liveRoute('POST', '/api/workers/search', 'workers', 'serve workers search', () => ({ workers: [], note: 'No computers found.' }));
 liveRoute('POST', '/api/workers', 'workers', 'serve workers pair', (b) => {
@@ -830,8 +834,8 @@ liveRoute('POST', '/api/workers/{worker}/remove', 'workers', 'serve workers remo
 CAPS.sharing = CAPS.workers;
 liveRoute('GET', '/api/sharing', 'sharing', 'serve sharing', () => sharing);
 liveRoute('POST', '/api/sharing', 'sharing', 'serve sharing', (b) => Object.assign(sharing, b.on === true
-  ? { on: true, address: 'https://studio-pc.local:8792' }
-  : { on: false, address: null, code: null, code_s: null }));
+  ? { on: true, address: 'https://studio-pc.local:8792', restored: false }
+  : { on: false, address: null, code: null, code_s: null, error: null, restored: false, waiting: false }));
 // Show a code: the mock's other computer then pairs at once (as if someone typed it there), so the list and the
 // announcement show.
 liveRoute('POST', '/api/sharing/code', 'sharing', 'serve sharing code', () => {

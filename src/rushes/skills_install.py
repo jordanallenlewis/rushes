@@ -156,9 +156,13 @@ def check_installed() -> dict:
         missing, outdated = [], []
         for skill in skills:
             target = root / skill.name
-            if not (target / "SKILL.md").is_file():
-                if skill in defaults or target.exists():
-                    missing.append(skill.name)
+            try:
+                if not (target / "SKILL.md").is_file():
+                    if skill in defaults or target.exists():
+                        missing.append(skill.name)
+                    continue
+            except OSError:  # Windows: a link that this session may not follow
+                outdated.append(skill.name)
                 continue
             files = [p for p in skill.path.rglob("*") if p.is_file()]
             if skill.licence_dir:

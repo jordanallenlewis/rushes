@@ -702,14 +702,16 @@ GATE_HELP: dict[str, GateHelp] = {
         "Text on the recorded screen is hard to read.",
         "screen.reframe",
         "Text in screen-layout segments renders below about 1.2% of the frame height, so normal UI copy is hard to read.",
-        'Keep screen.reframe = "auto", raise screen.max_zoom, or use a higher-resolution screen capture; this gate is '
+        'Nothing has to move: a still screen is fine when you can read it. For a closer view set screen.reframe = "follow", '
+        "raise screen.max_zoom, or record with a larger font or interface size; this gate is "
         "a warning by default.",
     ),
     "no_os_chrome": GateHelp(
         "The edges of a window are still visible.",
         "screen.crop_chrome",
         "A browser tab/address band, window title bar or OS taskbar is still visible in sampled screen-layout frames.",
-        'Keep screen.crop_chrome = true and screen.reframe = "auto", then re-run from moves; inspect work/screen.json '
+        "Set screen.crop_chrome = true to leave the bars out, or false to keep them, then re-run from moves; look at "
+        "chrome_crop in work/screen.json "
         "if the detected content rectangle is wrong.",
         rerun_from="moves",
     ),

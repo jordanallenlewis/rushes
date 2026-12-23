@@ -1,0 +1,174 @@
+# Shared styles
+
+A shared style is a profile in a form that is safe to give to anyone: one small text file of settings. It holds no
+paths, no media, no web or e-mail addresses, no programs, no account keys and no names of a computer or its user. This
+page describes the file, what may be in it, its lock, and the commands. Why it is built this way is in the
+[design](../design/plans/profile-sharing.md).
+
+There is no online place to publish or fetch styles yet. Send the files any way you like.
+
+## Commands
+
+```bash
+rushes profile export my-show                     # writes my-show.rushes-profile.toml and my-show@1.lock.json
+rushes profile import my-show.rushes-profile.toml # checks both files, then writes my-show.toml into your profiles
+```
+
+| Flag | Command | What it does |
+|---|---|---|
+| `-o FILE` | export | The file to write. The lock goes beside it |
+| `--yes` | export, import | Replace files that exist. Import keeps the old profile in its [history](../profiles.md#history-export-and-import) |
+| `--lock FILE` | import | The lock, when it is not beside the file under its usual name |
+| `--keep made` | import | Write out every setting as it was made. Later versions of Rushes do not change the look (default) |
+| `--keep today` | import | Settings the file does not name follow the installed Rushes, now and after each update |
+| `--dir DIR` | import | The folder to write into (default: your profiles folder) |
+
+Export lists every setting it left out, with the reason. If a setting may be shared but its value is wrong or private (a
+web address in the description, a number outside the limits), the export stops and names the setting.
+
+The profile's name is the name of the file. Rename the file (and its lock) to install it under another name. Import
+refuses a name that is, or looks like, a built-in profile's; that looks like another profile of yours; that is a device on
+Windows (`con`, `aux`, `lpt1`); or that is not made of plain letters, digits, dashes, dots and underscores.
+
+Import never replaces a profile without asking. It names the settings of yours that would go, such as your own privacy
+words, because no style can bring them back. `--yes` is your answer in advance.
+
+The rules hold without an import too: a file whose name ends in `.rushes-profile.toml` is checked the same way when you
+use it directly, and Rushes does not edit it.
+
+## The file
+
+`<name>.rushes-profile.toml`, a normal profile with a `[share]` table:
+
+```toml
+description = "Fast talking head, big captions, no music"
+extends = "builtin:talking-head"
+
+[share]
+format = 1
+id = ""
+version = 1
+schema = 1
+made_with = "0.4.0"
+licence = "CC0-1.0"
+values_sha256 = "…"
+
+[captions]
+size = 0.055
+
+[cut]
+max_pause = 0.4
+```
+
+| Key of `[share]` | Meaning |
+|---|---|
+| `format` | Version of this table: 1 |
+| `id` | `handle/name` on a hub; empty in a file you export yourself |
+| `version` | A whole number. A version never changes; a fix is a new version |
+| `schema` | Version of the profile settings: 1. A file for a newer one is refused: "Update Rushes to use this style" |
+| `made_with` | The Rushes version that wrote the file |
+| `licence` | Always `CC0-1.0`: anyone may use and change the settings |
+| `values_sha256` | SHA-256 of the lock file |
+| `parent` | Optional. The style it was made from, `handle/name@version`. Information only |
+| `works_best_with` | Optional. Engine families the look needs, such as `matte`. Advice only |
+| `fixed` | Optional. Settings the author locked and recommends keeping. Advice only: nothing is locked for you |
+
+No stage reads `[share]`, so it never makes a stage run again. Rushes versions before 0.4.0 refuse the table, and so does
+the beta 0.4.0b1.
+
+A style always builds on a built-in profile, never on another person's style, so nobody else's update can change it.
+
+## What may be in it
+
+Every setting is in one of three classes. The list, with a reason for each, is `RULES` in `src/rushes/share.py`.
+
+| Class | What | In the file | In the lock |
+|---|---|---|---|
+| Shared | A number, switch, fixed choice or colour that shapes the cut, picture, sound, captions or cards | Yes | Yes |
+| Local | It belongs to one video, one computer or a file of yours: logo, music, texts on cards, checks | No | No. For 12 of them it says that you had one, see [the lock](#the-lock) |
+| Never | It is private, costs money, contacts a service, runs a program or protects you: AI services, publishing, the privacy check | No | No |
+
+A shared style can never switch off the privacy check or loosen a quality check. One check follows the style: when it
+sets `cut.max_pause` or `cut.key_pause`, `qa.max_pause` becomes the longer of the two plus 0.1 s, at least the built-in
+value and at most 2.0 s. Otherwise a calm style would fail that check on every video.
+
+What a style cannot do, on any computer: start or choose a program, plugin or script; open a page or an address; name a
+file, a folder, a model, a variable or another computer; use an AI service or a generator; or replace a check.
+Some settings are left out for this reason alone:
+
+| Left out | What you can do instead |
+|---|---|
+| `cut.engine = "auto-editor"`, `audio.denoise = "deepfilternet"` | They start a program that has to be installed. `denoise = "auto"` uses it where it is |
+| `[cards]` (cards made from web pages) | They open web pages. The person who uses the style switches them on |
+| Templates, music and platform files of your own | Only the built-in ones travel |
+
+A style can switch on work that Rushes does on the computer itself, such as the person cut-out, more thumbnails or
+shorts. If you have set up an AI service, a generator or a second computer for that work, it is used as for any profile
+of yours: your settings decide, and their limits hold.
+
+The description is free text by the author. Rushes shows it as plain text and puts it into no prompt. An agent session
+does not get to see it.
+
+Fonts travel by name. Install a missing font yourself. Your brand's colours and font name go into the file; its name,
+links, credits and logo do not.
+
+### Limits
+
+| What | Most |
+|---|---|
+| Size of the file | 64 KB, checked before it is read |
+| Settings | 400 |
+| Nesting | 4 levels |
+| One text | 300 characters |
+| Description | 200 characters |
+| One list | 100 items; for a setting 5 to 12 |
+| Dots in one line | 400 |
+
+Each shared number also has its own minimum and maximum, often narrower than the ones for your own profile. Frame sizes
+are even, `render.fps` is 0 or at least 10, and a minimum is not larger than its maximum. Infinity, "not a number" and
+numbers closer to 0 than 0.000001 are refused.
+
+The file is always written again from its values, on export and on import. Comments, odd spacing and characters you
+cannot see never pass through.
+
+## The lock
+
+A style is short because it builds on a built-in profile. Built-in profiles change between releases, and the look would
+change with them. So `<name>@<version>.lock.json` keeps the value of every shared setting on the day the style was made. Send it together
+with the style.
+
+By default import writes all these values into your profile, also the ones that are the same today. A later Rushes then
+changes nothing. `--keep today` writes only what the file names; the rest follows the installed Rushes. Import lists:
+
+- settings Rushes has **changed** since the style was made, with both values;
+- settings this Rushes **no longer has**: that part of the look cannot be kept;
+- settings that are **newer** than the style: they have today's value;
+- settings the author had set that **a style never carries**, so your video can look or sound different there.
+
+For the last list the lock has the word "set" and nothing else, and only for what a viewer sees or hears: your colour
+table, equalizer, music and its folder, B-roll folder, intro, outro, watermark (text and picture), logo, font folder and
+template folder. No number or name of yours is in it. An equalizer curve, for example, would tell your microphone and
+voice.
+
+A lock is refused when it belongs to another version, or when it says another value than the file. Without a lock the
+import works, and says that settings the file does not name change with Rushes.
+
+## Styles kept by version
+
+`hub:handle/name@version` names one version of a style kept on this computer:
+
+```toml
+# ~/.config/rushes/profiles/my-cuts.toml
+extends = "hub:example/quick-cuts@4"
+
+[captions]
+size = 0.06
+```
+
+It works wherever a profile name does, also in `extends` and in agent sessions. The files are in
+`<user data>/hub/example/quick-cuts/`: read-only and checked by hash and by all rules each time they are loaded. Every shared setting has the lock's value, so
+one version looks the same with every Rushes; your own file wins over it. Rushes only reads them
+there. A run never downloads a style. The run folder of a style used directly is `_rushes/example--quick-cuts`, and
+`state.json` records the version in `shared_styles`.
+
+The commands that fetch styles into this folder come with the hub ([plan](../design/plans/profile-sharing.md)).

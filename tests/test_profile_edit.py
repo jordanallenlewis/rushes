@@ -25,6 +25,15 @@ max_pause = 0.6
 """
 
 
+def test_any_text_can_be_written_and_read_back(tmp_path):
+    """An emoji has no short escape in TOML: written as in JSON, the profile no longer loaded."""
+    f = tmp_path / "mine.toml"
+    f.write_text(PROFILE)
+    text = 'Fast \U0001f3ac "cuts" \\ é\n\t\u200b'
+    profile_edit.set_keys(f, [("package.title", text, "p")])
+    assert profiles.load("mine", [str(tmp_path)]).get("package.title") == text
+
+
 @pytest.mark.parametrize(("key", "value"), [("captions.size", 0.06), ("cut.post_roll", 0.2), ("sound.music", "none")])
 def test_set_key_edits_lines_and_keeps_comments(tmp_path, key, value):
     f = tmp_path / "mine.toml"

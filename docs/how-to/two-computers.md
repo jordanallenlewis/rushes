@@ -54,6 +54,18 @@ can send it work. Switching it off (or Ctrl+C) closes the listener, stops the pa
 here and starts no new one; the pairs stay until you remove them. One sharing runs at a time: switching it on in the
 studio while `rushes worker share` runs (or the other way round) says so and changes nothing.
 
+### After a restart
+
+The studio and the desktop app remember **Share this computer** for this computer. Left on, it is switched on again a few
+seconds after the next start, and **Hardware** says so. Switched off, it stays off.
+
+- It comes back only when a computer is paired, and never with a pairing code open: only paired computers get in.
+- It comes back only in a network where you switched it on, told by its address range (such as `192.168.1.x`). In another
+  one, Hardware says so; switch sharing off and on to share there too.
+- If the address or the port is missing, for example before the Wi-Fi is up, Hardware says which and Rushes keeps trying.
+
+`rushes worker share` in a terminal is not remembered: it shares until you stop it.
+
 If sharing says it needs `spake2`, run `pip install "rushes[lan]"` in the environment that runs Rushes, then
 restart Rushes. If the port is taken, close the other listener before trying again. In **Add worker**, enter
 the address shown on the other computer.

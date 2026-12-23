@@ -4,9 +4,10 @@ import pytest
 
 from rushes.artifacts import read_artifact
 from rushes.picture.moves import gates
-from rushes.pipeline import load_stages, run_stage
+from rushes.pipeline import load_stages, load_state, run_stage
 from rushes.stages.cut import timeline
 from rushes.storyboard import bind, follow, pins
+from rushes.util import run
 
 from .conftest import has_ffmpeg
 from .test_graphics import _ctx as cards_ctx
@@ -178,7 +179,7 @@ def moved(tmp_path, asks_of, *overrides):
     ctx = _run_folder(tmp_path, overrides)
     pieces = read_artifact(ctx.w("edl.json"), "edl")["pieces"]
     pins.write(ctx.work, {"moves": asks_of(pieces)})
-    run_stage(ctx, load_stages()["moves"])
+    assert run_stage(ctx, load_stages()["moves"]), load_state(ctx)["stages"]["moves"].get("error")
     ok, info = gates(read_artifact(ctx.w("moves.json"), "moves"))
     assert all(ok.values()), (ok, info)
     rows = read_artifact(ctx.work / "followed/moves.json", "followed")["rows"]
@@ -189,6 +190,37 @@ def test_the_camera_moves_in_where_approved(tmp_path):
     doc, rows = moved(tmp_path, lambda p: [camera(3, p)], "moves.max_per_min=0.1")
     assert [m["piece"] for m in doc["moves"] if "approved storyboard" in m["reason"]] == [3]
     assert rows[0]["state"] == "followed"
+
+
+@pytest.mark.parametrize("bars", ["shown", "cut-off", "cut-off-large"])
+def test_an_approved_move_on_a_screen_wins_over_the_still_screen(tmp_path, monkeypatch, bars):
+    """A screen recording stays whole and still (#912), except in the part the person approved a camera move for."""
+    from rushes.stages import moves as stage
+
+    from .test_screen_reframe import fake_desktop
+
+    (tmp_path / "take").mkdir()
+    fake_desktop((1920, 1080), (1100, 530)).save(tmp_path / "desktop.png")
+    still_image = ["-loop", "1", "-framerate", "2", "-i", str(tmp_path / "desktop.png"), "-t", "40", "-c:v", "libx264rgb"]
+    run(["ffmpeg", "-v", "error", *still_image, "-crf", "0", "-threads", "2", str(tmp_path / "take/main.mp4")])
+    monkeypatch.setattr(stage, "ocr_boxes", lambda _im: ([], "heuristic"))
+    still = ("camoverlay.enabled=false", "screen.source=screen", "moves.max_upscale=1.1")
+    if bars != "shown":  # the screen is held without its browser bars; the approved move starts from that view
+        still = (*still[:2], "screen.crop_chrome=true", f"moves.max_upscale={1.1 if bars == 'cut-off' else 1.6}")
+    doc, rows = moved(tmp_path, lambda p: [camera(1, p), camera(3, p)], *still)
+    if bars == "cut-off":
+        assert {r["state"] for r in rows} == {"not_possible"} and "no spare pixels" in rows[0]["why"], rows
+        assert all(m["kind"] == "screen-reframe" for m in doc["moves"])
+        return
+    assert [r["state"] for r in rows] == ["followed", "followed"], rows
+    if bars == "cut-off-large":
+        assert len(doc["moves"]) == 5, "the other parts keep their one view"
+        for m in (m for m in doc["moves"] if m["piece"] in (1, 3)):
+            assert m["kind"] == "push-in" and 1.2 < m["scale0"] < m["scale1"] and m["centre"][0] == m["centre"][1]
+        return
+    assert {m["piece"] for m in doc["moves"]} == {1, 3}, "every other screen stays still"
+    for m in doc["moves"]:
+        assert m["kind"] == "push-in" and m["scale0"] == 1.0 < m["scale1"] and m["centre"] == [[0.5, 0.5], [0.5, 0.5]]
 
 
 def test_moves_switched_off_is_a_reason(tmp_path):

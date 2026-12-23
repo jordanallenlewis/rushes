@@ -1,5 +1,6 @@
 //! The one window: where it may go, what is dropped on it, and how it closes.
 
+use rushes_desktop_core::background::{self, Do, Event, Now, OnClose, Phase, HIDDEN_ARG};
 use rushes_desktop_core::engine::Ready;
 use rushes_desktop_core::state::Theme;
 use rushes_desktop_core::{footage, http, links};
@@ -11,11 +12,13 @@ use tauri::{
     AppHandle, DragDropEvent, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     Window, WindowEvent,
 };
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_dialog::{
+    DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
+};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::boot;
 use crate::shared::{lock, Shared};
+use crate::{boot, menu, tray};
 
 const LABEL: &str = "main";
 /// The app's own page (../shell), as Tauri serves it.
@@ -25,7 +28,8 @@ const START_PAGE: &str = if cfg!(windows) {
     "tauri://localhost/index.html"
 };
 
-pub fn build(app: &AppHandle) -> tauri::Result<()> {
+/// `hidden`: the computer started Rushes, and only the icon shows.
+pub fn build(app: &AppHandle, hidden: bool) -> tauri::Result<()> {
     let (goes, opens, loads, saves) = (app.clone(), app.clone(), app.clone(), app.clone());
     let theme = lock(&app.state::<Shared>().state).theme;
     WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
@@ -33,6 +37,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .theme(native(theme))
         .inner_size(1440.0, 900.0)
         .min_inner_size(720.0, 560.0)
+        .visible(!hidden)
         .on_navigation(move |url| {
             if is_studio(&goes, url) && url.path() == "/desktop/install-graphics" {
                 boot::retry_graphics(&goes);
@@ -50,8 +55,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         })
         .on_page_load(move |_window, page| {
             if matches!(page.event(), PageLoadEvent::Finished) && is_studio(&loads, page.url()) {
-                let app = loads.clone();
-                thread::spawn(move || boot::studio_shown(&app));
+                loads.state::<Shared>().loaded.store(true, Ordering::SeqCst);
             }
         })
         .on_download(move |_webview, event| {
@@ -69,6 +73,9 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             true
         })
         .build()?;
+    if hidden {
+        rest(app, true);
+    }
     Ok(())
 }
 
@@ -181,12 +188,43 @@ pub fn bring_forward(app: &AppHandle) {
     if let Some(window) = window(app) {
         let _ = window.unminimize();
         let _ = window.show();
+        rest(app, false);
         let _ = window.set_focus();
     }
 }
 
-pub fn is_in_front(app: &AppHandle) -> bool {
-    window(app).is_some_and(|w| w.is_focused().unwrap_or(false))
+/// Hide the window; the engine goes on. Not for the main thread.
+fn hide(app: &AppHandle) {
+    let Some(window) = window(app) else { return };
+    // a full screen that is hidden leaves its black space behind on a Mac, and leaving it takes a moment
+    if cfg!(target_os = "macos") && window.is_fullscreen().unwrap_or(false) {
+        let _ = window.set_fullscreen(false);
+        thread::sleep(std::time::Duration::from_millis(1200));
+    }
+    let _ = window.hide();
+    rest(app, true);
+}
+
+/// Let the page rest while its window is hidden: a hidden page draws nothing, its timers slow down, and the studio
+/// stops asking the engine (ui/src/lib/whileVisible.ts). WebKit sees by itself that the window is gone. WebView2 has to
+/// be told.
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn rest(app: &AppHandle, resting: bool) {
+    #[cfg(windows)]
+    if let Some(window) = window(app) {
+        let page: &tauri::Webview = window.as_ref();
+        let _ = if resting { page.hide() } else { page.show() };
+    }
+}
+
+/// The window was put away, and only the icon (or the Dock) brings it back.
+pub fn is_away(app: &AppHandle) -> bool {
+    window(app).is_some_and(|w| !w.is_visible().unwrap_or(true))
+}
+
+/// The user cannot see the studio: put away, or minimized.
+pub fn is_hidden(app: &AppHandle) -> bool {
+    is_away(app) || window(app).is_some_and(|w| w.is_minimized().unwrap_or(false))
 }
 
 // ------------------------------------------------------------------------------------------------ links, files, drops
@@ -213,6 +251,9 @@ pub fn paths_in(args: impl Iterator<Item = String>) -> Vec<PathBuf> {
 
 /// Rushes was started while it is open.
 pub fn opened_again(app: &AppHandle, args: &[String]) {
+    if args.iter().any(|a| a == HIDDEN_ARG) {
+        return; // by the computer, after the user was faster
+    }
     bring_forward(app);
     let paths = paths_in(args.iter().skip(1).cloned());
     if !paths.is_empty() {
@@ -235,6 +276,7 @@ pub fn choose_folder(app: &AppHandle) {
 /// Open footage where it is. Files dropped on the studio's "Add footage" step go into that project instead, as they
 /// do in a browser.
 pub fn open_paths(app: &AppHandle, paths: Vec<PathBuf>) {
+    bring_forward(app);
     let app = app.clone();
     thread::spawn(move || {
         let shared = app.state::<Shared>();
@@ -305,7 +347,7 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
         }
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            quit(app);
+            close(app);
         }
         _ => {}
     }
@@ -369,34 +411,122 @@ pub fn ask(app: &AppHandle, title: &str, text: &str, yes: &str, no: &str) -> boo
         .blocking_show()
 }
 
-/// Whether the engine may be stopped: always without a run, else the user decides.
+/// Whether the engine may be stopped: always when it does nothing, else the user decides.
 pub fn may_stop_runs(app: &AppHandle, yes: &str, what: &str) -> bool {
-    let going = match app.state::<Shared>().live_runs() {
-        0 => return true,
-        1 => "A run is still going.".to_string(),
-        n => format!("{n} runs are still going."),
+    let work = app.state::<Shared>().work();
+    let Some(going) = work.going() else {
+        return true;
     };
-    let text = format!(
-        "{going} {what} What is finished so far is kept, and the next run continues from there."
-    );
-    ask(app, "Stop the run?", &text, yes, "Keep it running")
+    let mut text = format!("{going} {what}");
+    if work.runs > 0 {
+        text.push_str(" What is finished so far is kept, and the next run continues from there.");
+    }
+    ask(app, "Rushes is working", &text, yes, "Keep it running")
 }
 
-/// Close the app, unless a run is going and the user wants to keep it.
+/// Closing the window: hide it, ask once what it should do, or quit (background::decide).
+pub fn close(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || {
+        let shared = app.state::<Shared>();
+        let Ok(_one_question) = shared.closing.try_lock() else {
+            return;
+        };
+        let now = Now {
+            setting: lock(&shared.state).on_close,
+            // as the engine said a moment ago: a busy one must not hold up a click. `quit_now` asks it again
+            work: lock(&shared.going).work(),
+            icon: tray::is_shown(&app),
+            mac: cfg!(target_os = "macos"),
+            engine: boot::phase(&shared) != Phase::NeedsYou,
+        };
+        let keep = match background::decide(Event::Close, now) {
+            Do::Hide => true,
+            Do::AskKeep => match ask_keep(&app) {
+                Some(keep) => {
+                    set_on_close(&app, keep);
+                    keep
+                }
+                None => return,
+            },
+            Do::AskStop | Do::Quit | Do::End => {
+                if background::misses_icon(now) && !lock(&shared.state).told_no_icon {
+                    shared.change(|s| s.told_no_icon = true);
+                    say(
+                        &app,
+                        "Rushes closes completely",
+                        "This desktop has no place for the icons of programs that keep running, so there would be no way back to Rushes. On GNOME, the AppIndicator extension adds one.",
+                    );
+                }
+                false
+            }
+        };
+        if keep {
+            hide(&app);
+        } else {
+            quit_now(&app, &shared);
+        }
+    });
+}
+
+/// `None`: the window stays open.
+fn ask_keep(app: &AppHandle) -> Option<bool> {
+    const KEEP: &str = "Keep running";
+    const QUIT: &str = "Quit";
+    let place = if cfg!(windows) {
+        "The Rushes icon at the right end of the taskbar brings the window back. Windows may put it behind the small arrow there."
+    } else {
+        "The Rushes icon in your desktop's bar brings the window back."
+    };
+    let answer = app
+        .dialog()
+        .message(format!(
+            "Edits then go on while the window is closed. {place}\n\nRushes remembers your answer. You can change it in the File menu."
+        ))
+        .title("Keep Rushes running?")
+        .kind(MessageDialogKind::Info)
+        .buttons(MessageDialogButtons::YesNoCancelCustom(
+            KEEP.into(),
+            QUIT.into(),
+            "Cancel".into(),
+        ))
+        .blocking_show_with_result();
+    match answer {
+        MessageDialogResult::Yes => Some(true),
+        MessageDialogResult::No => Some(false),
+        MessageDialogResult::Custom(label) if label == KEEP => Some(true),
+        MessageDialogResult::Custom(label) if label == QUIT => Some(false),
+        _ => None,
+    }
+}
+
+pub fn set_on_close(app: &AppHandle, keep: bool) {
+    let choice = if keep { OnClose::Keep } else { OnClose::Quit };
+    app.state::<Shared>().change(|s| s.on_close = choice);
+    menu::show_on_close(app, tray::is_shown(app));
+}
+
+/// End everything, unless something is going and the user wants to keep it.
 pub fn quit(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
         let shared = app.state::<Shared>();
-        if shared.quitting.load(Ordering::SeqCst)
-            || !may_stop_runs(&app, "Stop and quit", "Quitting stops it.")
-        {
-            return;
-        }
-        shared.quitting.store(true, Ordering::SeqCst);
-        if let Some(window) = window(&app) {
-            let _ = window.hide(); // stopping the engine takes a moment
-        }
-        shared.stop_engine();
-        app.exit(0);
+        if let Ok(_one_question) = shared.closing.try_lock() {
+            quit_now(&app, &shared);
+        };
     });
+}
+
+fn quit_now(app: &AppHandle, shared: &Shared) {
+    if shared.quitting.load(Ordering::SeqCst)
+        || !may_stop_runs(app, "Stop and quit", "Quitting stops it.")
+    {
+        return;
+    }
+    shared.quitting.store(true, Ordering::SeqCst);
+    if let Some(window) = window(app) {
+        let _ = window.hide(); // stopping the engine takes a moment
+    }
+    shared.stop_engine();
+    app.exit(0);
 }

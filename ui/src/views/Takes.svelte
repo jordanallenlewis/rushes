@@ -14,6 +14,7 @@
   import { projectFromFiles } from '../lib/dropped';
   import { fmtTime } from '../lib/runModel';
   import { takeSources } from '../lib/sources';
+  import { whileVisible } from '../lib/whileVisible';
   import DeleteDialog from '../components/DeleteDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
@@ -39,14 +40,15 @@
 
   // The first run is offered on a computer that has not finished or skipped it, and only before there is a project.
   // It opens by itself once; after that the empty list offers it.
-  let setup = $state(false);
-  $effect(() => { if (app.caps.setup) app.client.setup().then((s) => (setup = !s.done)).catch(() => undefined); });
+  // It is asked at once and by itself: on a computer's first start everything else can take long.
+  let setup = $state(false); let first = $state(false);
+  onMount(() => { app.client.setup().then((s) => { setup = !s.done; first = !!s.first; }).catch(() => undefined); }); // an older serve has none
   $effect(() => {
-    if (behind || !setup || takes?.length !== 0 || recall('rushes.firstrun')) return;
+    if (behind || !setup || !(first || takes?.length === 0) || recall('rushes.firstrun')) return;
     keep('rushes.firstrun', 'shown');
     app.go({ view: 'setup', take: null });
   });
-  onMount(() => { void load(); void loadTrash(); const timer = setInterval(load, 4000); return () => clearInterval(timer); });
+  onMount(() => { void load(); void loadTrash(); return whileVisible(() => void load(), 4000); });
   $effect(() => { if (!behind) document.title = tabTitle(null); });
 
   // Projects (#256, #257): rename, delete one or several (select mode), and the trash of the last 7 days.

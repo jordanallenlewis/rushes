@@ -2,13 +2,14 @@
 import { app } from './app.svelte';
 import { orderRuns, runTime, type RunRow } from './runs';
 import type { Status } from './types';
+import { whileVisible } from './whileVisible';
 
 export class TakeRuns {
   rows = $state<RunRow[]>([]);
   times = $state<Record<string, number | null>>({});
   statuses = $state<Record<string, Status | null>>({});
   loaded = $state(false);
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private stop: (() => void) | null = null;
 
   constructor(readonly take: string) {}
 
@@ -45,9 +46,9 @@ export class TakeRuns {
   }
   open(every = 5000): void {
     void this.refresh();
-    this.timer = setInterval(() => void this.refresh(), every);
+    this.stop = whileVisible(() => void this.refresh(), every);
   }
   close(): void {
-    if (this.timer) clearInterval(this.timer);
+    this.stop?.();
   }
 }

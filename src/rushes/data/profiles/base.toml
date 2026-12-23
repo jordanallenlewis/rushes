@@ -338,7 +338,7 @@ source = "auto"
 reframe = "auto"
 max_zoom = 2.5
 max_upscale = 1.3  # high-DPI sources only: a small capped upscale past the max_zoom cap reads better than a sparse view
-crop_chrome = true
+crop_chrome = "auto"
 
 [moves]
 style = "subtle"

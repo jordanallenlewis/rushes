@@ -281,6 +281,8 @@ def _denoise(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     if cfg("audio.denoise", "auto") == "off":
         return _row(job, best, None, "off", "audio.denoise is off")
     audio = _load(outdir, "work/audio.json")  # the voice chain writes ``stages``, the simple chain a list of ``steps``
+    if audio.get("no_speech"):
+        return _row(job, best, None, "idle", "no speech in this edit")
     steps = [str(x) for x in audio.get("steps") or [] if str(x).startswith("denoise")]
     done = str((audio.get("stages") or {}).get("denoise") or "") or (steps[0] if steps else "")
     if ("DeepFilterNet" in done or "afftdn" in done) and not _voice_delivered(outdir):
@@ -303,6 +305,8 @@ def _denoise(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
 def _loudness(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     job, best = "loudness", "ffmpeg-normalize"
     audio = _load(outdir, "work/audio.json")
+    if audio.get("no_speech") and audio.get("stages", {}).get("master"):
+        return _row(job, best, None, "idle", "the built-in master bus set loudness for an edit without speech")
     step = next((s for s in audio.get("steps", []) if s.startswith("loudness:")), "")
     if not step:
         return _row(job, best, None, "fallback", "no normalized mix was recorded")

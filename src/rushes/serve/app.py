@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import ipaddress
+import itertools
 import json
 import math
 import mimetypes
@@ -172,6 +173,7 @@ class Config:
     upload_max: int = 64 * 1024**3  # bytes per uploaded file (413 past it)
     share_host: str | None = None  # Share this computer listens here (None: this computer's LAN address)
     share_port: int = 8792  # rushes.lan.SHARE_PORT
+    share_again: bool = False  # switch sharing on again when the owner left it on (`rushes serve` and the app)
 
 
 def _desktop_help(value: Any, key: str = "") -> Any:
@@ -1712,6 +1714,18 @@ def build_app(cfg: Config) -> Starlette:
         finally:
             ai_testing.release()
 
+    shown = threading.Event()  # the studio's page drew itself since this server started
+
+    @handle("serve studio shown")
+    async def studio_shown_ep(request: Request) -> Response:
+        """A page can load and stay empty (a script the browser refuses), so the studio says itself that it drew. The
+        desktop app asks here: it gives the page no way to reach it."""
+        if request.method == "POST":
+            if body := await _small_body(request):
+                raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
+            shown.set()
+        return _ok("serve studio shown", {"shown": shown.is_set()})
+
     @handle("serve studio choices")
     async def studio_choices(request: Request) -> Response:
         from . import choices  # noqa: PLC0415
@@ -1725,7 +1739,9 @@ def build_app(cfg: Config) -> Starlette:
     async def setup_ep(request: Request) -> Response:
         from .. import settings  # noqa: PLC0415
 
-        return _ok("serve setup", {"done": settings.exists()})
+        done = settings.exists()
+        # `first`: the studio opens the setup by itself, without waiting for anything else
+        return _ok("serve setup", {"done": done, "first": not done and not await anyio.to_thread.run_sync(_takes, root, runs)})
 
     @handle("serve setup")
     async def setup_tools_ep(request: Request) -> Response:
@@ -1924,36 +1940,90 @@ def build_app(cfg: Config) -> Starlette:
             "code": lan.shown(code[0]) if code else None,
             "code_s": round(code[1]) if code else None,
             "about": SHARE_ABOUT,
+            "jobs": s.jobs() if s is not None else 0,
             "error": shared.get("error"),
+            "restored": s is not None and "restored" in shared,
+            "waiting": s is None and "waiting" in shared,
             "pairs": pairs,
             "paired": news,
         }
 
-    def set_sharing(on: bool) -> dict:
+    def start_sharing() -> None:
+        """Caller holds ``sharing_lock``."""
         from ..worker import Sharing  # noqa: PLC0415
 
+        notes: list[str] = []
+        try:
+            shared["on"] = s = Sharing.start(host=cfg.share_host, port=cfg.share_port, show=notes.append)
+        except (RuntimeError, OSError, ValueError) as e:
+            shared["error"] = str(e)
+        else:
+            s.pairing.on_pair = paired_news.append
+            shared["error"] = next((n for n in notes if "certificate" in n), None)
+
+    def set_sharing(on: bool) -> dict:
+        """The owner's switch: what it is set to is kept for the next start."""
+        from ..worker import share_folder  # noqa: PLC0415
+        from . import share_again  # noqa: PLC0415
+
         with sharing_lock:
-            shared.pop("error", None)
-            s = shared.pop("on", None)
-            if s is not None and not on:
-                s.stop()
-            elif s is not None:
-                shared["on"] = s
-            elif on:
-                notes: list[str] = []
-                try:
-                    shared["on"] = s = Sharing.start(host=cfg.share_host, port=cfg.share_port, show=notes.append)
-                except (RuntimeError, OSError, ValueError) as e:
-                    shared["error"] = str(e)
-                else:
-                    s.pairing.on_pair = paired_news.append
-                    shared["error"] = next((n for n in notes if "certificate" in n), None)
+            for k in ("error", "restored"):
+                shared.pop(k, None)
+            if on:
+                if "on" not in shared:
+                    start_sharing()
+            else:
+                shared.pop("waiting", None)
+                if s := shared.pop("on", None):
+                    s.stop()
+            try:
+                if s := shared.get("on"):
+                    share_again.remember(share_folder(), s.server.server_address[0])
+                elif not on:
+                    share_again.forget(share_folder())
+            except OSError as e:
+                shared["error"] = f"this choice could not be saved for the next start ({e.strerror or e})"
         return sharing_state()
+
+    def share_again_now() -> bool:
+        """One try to bring sharing back as the owner left it; whether to try again later."""
+        from ..worker import share_folder  # noqa: PLC0415
+        from . import share_again  # noqa: PLC0415
+
+        with sharing_lock:
+            if "on" in shared:
+                return False
+            wanted, why = share_again.why_not(share_folder(), cfg.share_host)
+            if wanted and why is None:
+                start_sharing()
+            elif why:
+                shared["error"] = why
+            if wanted and "on" not in shared:
+                shared["waiting"] = True
+                return True
+            if shared.pop("waiting", None) and not wanted:
+                shared.pop("error", None)
+            if "on" in shared:
+                shared["restored"] = True
+            return False
+
+    def keep_sharing(closing: threading.Event) -> None:
+        from .share_again import PAUSES  # noqa: PLC0415
+
+        last = None
+        for pause in itertools.chain(PAUSES, itertools.repeat(PAUSES[-1])):
+            if closing.wait(pause) or not share_again_now():
+                break
+            if (why := shared.get("error")) != last:
+                last = why
+                log(f"sharing is not on again yet: {why}")
+        if "restored" in shared:
+            log("sharing was on before and is on again")
 
     @handle("serve sharing")
     async def sharing_ep(request: Request) -> Response:
         if request.method == "GET":
-            return _ok("serve sharing", sharing_state())
+            return _ok("serve sharing", await anyio.to_thread.run_sync(sharing_state))  # it imports the worker
         body = await _small_body(request)
         if set(body) != {"on"} or not isinstance(body["on"], bool):
             raise RushesError("usage", "send on: true or false", fix='{"on": true}')
@@ -2039,6 +2109,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/ai/signin", ai_signin_ep, methods=["POST"]),
         Route("/api/ai/test", ai_test_ep, methods=["POST"]),
         Route("/api/ai/choose", ai_choose_ep, methods=["POST"]),
+        Route("/api/studio/shown", studio_shown_ep, methods=["GET", "POST"]),
         Route("/api/studio/choices", studio_choices, methods=["POST"]),
         Route("/api/setup", setup_ep, methods=["GET"]),
         Route("/api/setup", setup_done_ep, methods=["POST"]),
@@ -2151,10 +2222,14 @@ def build_app(cfg: Config) -> Starlette:
         except ProfileError as e:
             log(f"WARNING: {e}; the GPU is not reserved for the studio")
         await anyio.to_thread.run_sync(cleanup)
+        closing = threading.Event()
+        if cfg.share_again:
+            threading.Thread(target=keep_sharing, args=(closing,), daemon=True, name="rushes-share-again").start()
         async with anyio.create_task_group() as tg:
             tg.start_soon(periodic_cleanup)
             yield
             tg.cancel_scope.cancel()
+        closing.set()
         lease.release_all_of(lease.STUDIO)
         makers.shutdown()
         runs.shutdown()  # no orphan run keeps a folder locked after the server stops

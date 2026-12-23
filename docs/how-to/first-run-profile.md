@@ -110,12 +110,13 @@ This command never creates or changes a profile. Copy the proposals you want int
 
 ## Share a profile
 
-Run `rushes profile export my-channel` and send the resulting `my-channel.rushes-profile.toml` file.
-The recipient can run `rushes profile import my-channel.rushes-profile.toml`.
+Run `rushes profile export my-channel` and send the two files it writes: `my-channel.rushes-profile.toml` and
+`my-channel@1.lock.json`. The recipient puts them in one folder and runs
+`rushes profile import my-channel.rushes-profile.toml`.
 
-A voice provider's `command` can start a program on the recipient's computer, and `env` can give it access to
-environment variables. Export leaves these and other [program settings](../profiles.md#history-export-and-import)
-out. If import names a blocked key, ask the sender for a fresh export. Configure trusted programs locally.
+The style holds only settings that shape the look. Export lists what stays on your computer, such as your logo, your
+texts, AI services and programs. If import names a setting that does not belong in a shared style, ask the sender for a
+fresh export. The rules are in [shared styles](../reference/shared-styles.md).
 
 ## Browser API
 

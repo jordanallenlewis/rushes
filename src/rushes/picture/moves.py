@@ -1,6 +1,6 @@
 """Plan the camera moves on the base picture (DESIGN 10.10b; PF1 hide jump cuts). Pure: no files, no ffmpeg.
 
-Three kinds, all on the output frame grid, rendered by ``rushes.render.camera``, each placed only on a moment the
+Two kinds, all on the output frame grid, rendered by ``rushes.render.camera``, each placed only on a moment the
 speaker stresses (intentional, driven by the content, and few). A moment is a sentence whose salience
 (``work/salience.json``) plus up to ``prosody.LIFT_WEIGHT`` for how it is said (a pause before it, a loudness or pitch
 peak: ``rushes.picture.prosody``) reaches the style's ``min_salience``:
@@ -12,9 +12,9 @@ peak: ``rushes.picture.prosody``) reaches the style's ``min_salience``:
 - **push-in**: on a face piece long enough for it, a slow eased push (``ease-in-out``) toward the face that starts at
   least ``PUSH_LEAD_S`` before a salient sentence and ends on the piece's last frame. Its end
   scale stays ``MIN_STEP`` below the next punch-in, so the cut after it still changes framing.
-- **ken-burns**: the same slow push, centred, on confirmed screen pieces while a salient
-  sentence is said, capped where on-screen text would go soft (``text_cap``, from OCR line heights); without that
-  evidence only lossless moves (scale up to the headroom), so an equal-size screen gets none.
+
+A screen piece gets none of these: a screen recording stays whole and still (``rushes.stages.moves.screen_plan`` decides
+the close-ups it needs).
 
 With ``moves.flow`` the face pieces no moment took get the **flow** (``_plan_flow``): one slow continuous eased path of
 push-ins, drifts and pull-outs (kinds ``push-in`` / ``drift`` / ``pull-out``, ``flow`` true), so the frame is never still
@@ -26,9 +26,10 @@ A jump cut no move changes the framing across gets a **cut cover** (the quiet ca
 ``cover:``; never animated, no SFX, outside ``max_per_min`` and ``min_gap_s``). A visible face jump gets a static
 reframe or a clean cut. Only closely matching face boxes may dissolve on the same rush, and only where the body did
 not move (``cfg["join_motion"]``, ``pose_distance`` over ``POSE_MATCH``: a straight cut); a big pose jump
-(``POSE_JUMP``) gets the static reframe like a big face jump (#695). Screen-main cuts
-alternate a subtle screen reframe and, when visible, pulse the camera overlay; without safe scale headroom they
-crossfade. A jump the face does not make (under ``SEE_PX``) stays as it is, with the reason in ``cuts``. qa's
+(``POSE_JUMP``) gets the static reframe like a big face jump (#695). Cuts between two moments of
+one screen never move the picture: a small, scattered change gets a short dissolve, anything else a plain cut
+(``screen_distance``).
+A jump the face does not make (under ``SEE_PX``) stays as it is, with the reason in ``cuts``. qa's
 ``moves_jump_cuts`` only checks cuts with no exemption and no dissolve. Each move's ``reason`` quotes the moment
 ("punch-in on a key point: 'The key thing to take away...'", "push-in before the number '1.5 degrees'") and carries a
 ``moment`` record. Energetic region and reaction punch-ins can use local motion or a loudness peak on a tracked face
@@ -90,6 +91,7 @@ MORPH_FRAMES = 8  # a morph cut: the frames around a visible jump nothing else c
 # dissolve mixes them, so where the hands, arms or shoulders moved it shows two poses at once (ghosted hands)
 POSE_STEP = 24  # a pixel whose luma (0..255, small gray frames) changes by more than this has moved
 POSE_MATCH = 0.03  # over this share of the picture moved, no dissolve: a straight cut is cleaner
+SCREEN_SAME = 0.002  # a screen that changes less than this across a cut looks the same: nothing to cover
 POSE_JUMP = 0.08  # from this share on the pose visibly jumps: a deliberate punch-in (static reframe) when there is room
 MIN_GLIDE_S = 1.5  # a framing change that is not deliberate is a slow move over at least this long, never a step
 DELIBERATE_STEP = 0.12  # qa report: a scale step under this at a visible jump reads as an accident, not a new shot
@@ -128,7 +130,6 @@ class Style:
     push: tuple[float, float]  # push-in end scale range
     push_dur: tuple[float, float]  # push-in length range, seconds (shorter pieces get no push)
     punch: tuple[float, float]  # the two punch-in scales (smaller, larger)
-    kb: float  # Ken Burns end scale
     max_per_min: float  # moves (all kinds) per 60 s window
     min_gap_s: float  # least seconds between the starts of two moves
     min_salience: float  # least salience (plus delivery lift) a moment needs to get a move
@@ -148,7 +149,6 @@ STYLES: dict[str, Style] = {
         push=(1.06, 1.08),
         push_dur=(6.0, 12.0),
         punch=(1.04, 1.06),
-        kb=1.04,
         max_per_min=8,
         min_gap_s=6.0,
         min_salience=0.5,
@@ -159,7 +159,6 @@ STYLES: dict[str, Style] = {
         push=(1.06, 1.10),
         push_dur=(4.0, 8.0),
         punch=(1.04, 1.06),
-        kb=1.06,
         max_per_min=10,
         min_gap_s=4.0,
         min_salience=0.4,
@@ -271,8 +270,7 @@ def plan(
     prosody: dict | None = None,
 ) -> Plan:
     """Plan the moves of one edit. ``cfg``: ``style``, ``max_per_min`` (0 = style), ``max_upscale`` (0 = style),
-    ``over_headroom``, ``headroom``, ``min_gap_s`` / ``min_salience`` (None = style) and optionally ``text_cap``
-    (largest legible Ken Burns scale). ``salience`` is work/salience.json's sentences, ``prosody`` the delivery cues
+    ``over_headroom``, ``headroom``, ``min_gap_s`` / ``min_salience`` (None = style). ``salience`` is work/salience.json's sentences, ``prosody`` the delivery cues
     per sentence id (``rushes.picture.prosody``)."""
     from ..review_pack import assign_ids, ms, rev_of  # noqa: PLC0415 (ids follow R2's decision-id scheme)
 
@@ -388,10 +386,6 @@ def plan(
         c = [m for m in salient if i["a"] - 1e-6 <= m["t0"] < i["b"] - 1.0]
         return max(c, key=lambda m: m["score"], default=None)
 
-    def over(i: dict) -> dict | None:
-        c = [m for m in salient if m["t0"] < i["b"] and m["t1"] > i["a"]]
-        return max(c, key=lambda m: m["score"], default=None)
-
     # candidates, one per piece and kind
     cands: list[dict] = []
     for k, i in enumerate(info):
@@ -451,13 +445,6 @@ def plan(
                 # An infeasible punch must not consume the piece or a rate-limit slot.
                 if move := _region_move(out, k, p, i, candidate, fps, S, head, cfg):
                     cands.append(candidate | {"move": move, "t": move["out0"]})
-        elif i["kind"] == "screen":
-            mo = over(i)
-            if mo and dur >= S.push_dur[0]:  # the push starts just before the sentence (or its part in this piece)
-                t_m = i["o0"] + max(0.0, mo["t0"] - i["a"])
-                length = max(S.push_dur[0], min(dur, i["o1"] - (t_m - PUSH_LEAD_S)))
-                cands.append({"kind": "ken-burns", "k": k, "score": mo["score"], "mo": mo, "t": i["o1"] - length,
-                              "length": length})  # fmt: skip
 
     # accepted best first under: moves.max_per_min in any 60 s, the minimum gap, one move per piece, no two punch-ins
     # side by side (a punch-in is covered back to wide by the next cut), a push-in keeps room under the next punch-in
@@ -467,10 +454,19 @@ def plan(
     push_room = S.push[0] <= lo_p - MIN_STEP + 1e-9
     for k in dict.fromkeys((cfg.get("asked_push") or {}).values()):  # approved: no budget or gap turns it down
         i = info[k]
-        length = min(i["o1"] - i["o0"], S.push_dur[1])
-        kd = "ken-burns" if i["kind"] == "screen" else "push-in"
+        length = i["o1"] - i["o0"]
+        if i["kind"] != "screen":  # on a screen it starts from the view that is held there, so it takes the whole shot
+            length = min(length, S.push_dur[1])
         if style != "off":
-            chosen[k] = {"kind": kd, "k": k, "score": 1.0, "mo": None, "t": i["o1"] - length, "length": length, "asked": True}
+            chosen[k] = {
+                "kind": "push-in",
+                "k": k,
+                "score": 1.0,
+                "mo": None,
+                "t": i["o1"] - length,
+                "length": length,
+                "asked": True,
+            }
             taken.append(chosen[k]["t"])
     for c in sorted(cands, key=lambda c: (-c["score"], c["t"])):
         k, kd = c["k"], c["kind"]
@@ -511,7 +507,6 @@ def plan(
         scale[k] = want if last_tight is None or abs(want - last_tight) > 1e-9 else alt
         last_tight = scale[k]
 
-    text_cap = cfg.get("text_cap")
     moves: list[dict] = []
     for k in sorted(chosen):
         c, i, p = chosen[k], info[k], pieces[k]
@@ -539,24 +534,18 @@ def plan(
             if s1 < least - 1e-9:
                 out.considered.append(_skip(p, "push-in", f"no room for a push-in (scale cap {min(cap, nxt - MIN_STEP):.3f})"))
                 continue
-            c0, c1 = _centre(i["box"], 1.0), _centre(i["box"], s1)
+            c0, c1, s0 = _centre(i["box"], 1.0), _centre(i["box"], s1), 1.0
+            if c.get("asked") and i["kind"] == "screen":  # the approved move wins over the whole, still screen (#912)
+                s0, centre = (cfg.get("asked_view") or {}).get(k, (1.0, (0.5, 0.5)))
+                c0 = c1 = (float(centre[0]), float(centre[1]))
+                s1 = min(s1 * s0, max(s0, capped(s1 * s0)))
+                if s1 < s0 * least - 1e-9:
+                    out.considered.append(_skip(p, "push-in", f"no spare pixels past the view held there ({s0:.2f}x)"))
+                    continue
             why = "the approved storyboard moves in here" if c.get("asked") else _say("push-in", mo, W, (f1 - f0) / fps, s1)
-            m = _move("push-in", k, p, f0, f1, 1.0, s1, c0, c1, "ease-in-out", why, c["score"], head)
-        elif c["kind"] in BOX_PUNCHES:
+            m = _move("push-in", k, p, f0, f1, s0, s1, c0, c1, "ease-in-out", why, c["score"], head)
+        else:  # BOX_PUNCHES
             m = c["move"]
-        else:
-            f0 = max(int(p["f0"]), f1 - round(c["length"] * fps))
-            # no OCR line heights known: lossless only (a 4K or 1440p screen still moves; an equal-size one does not)
-            legible = float(text_cap) if text_cap else max(1.0, head)
-            lim = min(S.kb, legible, capped(S.kb))
-            if lim < 1.01:
-                out.considered.append(_skip(p, "ken-burns", f"text would go soft (cap {lim:.3f})"))
-                continue
-            s1 = 1.0 + (lim - 1.0) * max(0.5, min(1.0, span))
-            why = (
-                "the approved storyboard moves in here" if c.get("asked") else _say("ken-burns", mo, W, (f1 - f0) / fps, s1, lim)
-            )
-            m = _move("ken-burns", k, p, f0, f1, 1.0, s1, (0.5, 0.5), (0.5, 0.5), "ease-in-out", why, c["score"], head)
         if mo:
             m["moment"] = {key: mo[key] for key in ("sid", "score", "reason", "cues", "text", "delivery", "source")}
         moves.append(m)
@@ -722,8 +711,6 @@ def plan(
         if f in dis_at and why is None:
             cut["cover"] = "dissolve"
             cut["coverage"] = "crossfade" if screen_cut else "dissolve"
-        elif screen_cut and why is None:
-            cut["coverage"] = "screen-zoom"
         elif why is None:
             cut["coverage"] = "framing-change"
         if f in soft_at and why is None:
@@ -740,8 +727,6 @@ def plan(
             ["what is said at the cut (salience)", "how it is said (pause, loudness, pitch)", "minimum gap and per-minute cap",
              "differs from the previous punch-in", "within the headroom cap"]
             if m["kind"] == "punch-in"
-            else ["screen cut coverage", "alternates wide and a subtle screen reframe", "headroom cap", "camera overlay visibility"]
-            if m["kind"] == "cut-cover" and m.get("cover") == "screen-zoom"
             else ["the face jumps across the cut", "room for a static reframe (neighbouring framing)", "headroom cap", "B-roll opaque part"]
             if m["kind"] == "cut-cover"
             else ["longest still stretch (moves.idle_s)", "per-minute cap and minimum gap", "headroom cap",
@@ -779,6 +764,13 @@ def plan(
                 "candidates": [{"scale": 1.0, "score": 0.0}, {"scale": 1.0, "score": round(d["score"], 3)}],
                 "criteria": ["the scale step at the cut", "the frames beside the cut", "B-roll opaque part", "review vetoes"]
                 if d.get("soften")
+                else [
+                    "how much of the screen changes at the cut",
+                    "the picture stays still",
+                    "B-roll opaque part",
+                    "review vetoes",
+                ]
+                if d.get("screen")
                 else [
                     "the face jumps across the cut",
                     "no room for a static reframe",
@@ -877,7 +869,7 @@ def _region_move(out: Plan, k: int, p: dict, i: dict, c: dict, fps: float, S: St
 
 def reframe(m: dict, fr: dict, cap: float, head: float) -> None:
     """A reviewer's framing (edits.json moves ``centre`` / ``scale``) on a planned move, in place: a punch-in holds the
-    new scale and centre, a push-in or Ken Burns ends on them (its start stays as planned). The scale is kept within
+    new scale and centre, a push-in ends on them (its start stays as planned). The scale is kept within
     1..``cap`` (the headroom cap the plan used) and the centre is clamped so the crop stays inside the picture."""
     m["reviewed"] = True
     m.pop("path", None)  # an explicit sampled path would override the reviewed scale and centre in the renderer
@@ -1257,6 +1249,22 @@ def pose_distance(a, b) -> float | None:  # noqa: ANN001 - two (h, w) gray uint8
     return round(float((np.abs(x - y) > POSE_STEP).mean()), 4)
 
 
+def screen_distance(a, b) -> float | None:  # noqa: ANN001 - two (h, w) gray uint8 frames
+    """How much a screen changes across a join: ``pose_distance`` of the whole, or of its busiest part (a quarter as wide
+    and high) when that part alone changes too much to dissolve. A presenter's picture in the corner is a small share of
+    the screen, and a dissolve would still ghost the face."""
+    import numpy as np  # noqa: PLC0415
+    import scipy.ndimage as ndi  # noqa: PLC0415
+
+    whole = pose_distance(a, b)
+    if whole is None:
+        return None
+    moved = np.abs(np.asarray(a, dtype=np.int16) - np.asarray(b, dtype=np.int16)) > POSE_STEP
+    part = tuple(max(1, n // 4) for n in moved.shape)
+    busiest = round(float(ndi.uniform_filter(moved.astype(np.float64), part, mode="constant").max()), 4)
+    return busiest if busiest > POSE_MATCH else whole
+
+
 def _body(info: list[dict], k: int) -> float | None:
     """The measured pose distance at the cut into piece ``k`` (``pose_distance``), None when unmeasured."""
     v = info[k].get("body")
@@ -1590,30 +1598,12 @@ def _plan_covers(out, pieces, info, moves, fps, frames, S, cap, head):  # noqa: 
             if abs(start[k] - end[k - 1]) >= MIN_STEP - 1e-9:
                 continue
             p = pieces[k]
-            screen_cov = min(S.kb, cap)
-            room = screen_cov >= 1.0 + MIN_STEP - 1e-9 and k not in fixed
-            if room:
-                centre = tuple((cfg.get("screen_centres") or {}).get(k, (0.5, 0.5)))
-                why = f"screen reframe {screen_cov:.2f}x: alternates the framing across the edit cut"
-                m = _move(
-                    "cut-cover",
-                    k,
-                    p,
-                    int(p["f0"]),
-                    int(p["f1"]),
-                    screen_cov,
-                    screen_cov,
-                    centre,
-                    centre,
-                    "hold",
-                    why,
-                    1.0,
-                    head,
-                )
-                m["cover"] = "screen-zoom"
-                covers.append(m)
-                fixed.add(k)
-                start[k] = end[k] = screen_cov
+            body = _body(info, k)  # how much of the picture differs between the two sides of the cut
+            if body is not None and body < SCREEN_SAME:
+                seen[k] = "plain cut: the screen looks the same on both sides"
+                continue
+            if body is not None and body > POSE_MATCH:  # a dissolve would show two pages, or two poses, at once
+                seen[k] = f"plain cut: too much of one part of the screen changes here for a dissolve ({body:.0%})"
                 continue
             want = max(DISSOLVE_FRAMES, round(float(cfg.get("transition_s") or 0.0) * fps))
             side = max(1, min(want // 2, int(p["f1"]) - int(p["f0"]), int(pieces[k - 1]["f1"]) - int(pieces[k - 1]["f0"])))
@@ -1632,7 +1622,7 @@ def _plan_covers(out, pieces, info, moves, fps, frames, S, cap, head):  # noqa: 
                     "frames": total_frames,
                     "out0": _round(o - side / fps),
                     "out1": _round(o + side / fps),
-                    "reason": f"{total_frames}-frame crossfade: no safe screen zoom fits within moves.max_upscale",
+                    "reason": f"{total_frames}-frame crossfade: the screen changes a little at the cut; the picture stays still",
                     "score": 1.0,
                     "screen": True,
                 }
@@ -1763,7 +1753,7 @@ _LABEL = {
 }
 
 
-def _say(kind: str, mo: dict, words: list[dict], secs: float = 0.0, s1: float = 1.0, lim: float = 0.0) -> str:
+def _say(kind: str, mo: dict, words: list[dict], secs: float = 0.0, s1: float = 1.0) -> str:
     """The human reason of a move: what it is on, in the speaker's words, and the delivery that backs it."""
     q = _quote(mo["text"])
     label = _LABEL.get(mo["reason"], "a point")
@@ -1772,16 +1762,12 @@ def _say(kind: str, mo: dict, words: list[dict], secs: float = 0.0, s1: float = 
         text = f"push-in before the {noun} '{n}'" if kind == "push-in" else f"{kind} on the {noun} '{n}'"
     elif kind == "push-in":
         text = f"push-in toward {label}: '{q}'"
-    elif kind == "ken-burns":
-        text = f"ken-burns on the screen during {label}: '{q}'"
     else:
         text = f"punch-in on {label}: '{q}'"
     if mo["delivery"]:
         text += f" ({', '.join(mo['delivery'])})"
     if kind == "push-in":
         text += f"; {(s1 - 1) * 100:.0f}% over {secs:.1f} s toward the face"
-    elif kind == "ken-burns":
-        text += f"; {(s1 - 1) * 100:.0f}% over {secs:.1f} s (text-legibility cap {lim:.2f}x)"
     return text
 
 

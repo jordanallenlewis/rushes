@@ -4,8 +4,8 @@
   desktop_smoke.py PROGRAM [--minutes 15]
 
 PROGRAM is the installed app's program. It runs on a computer without the app's data folder: the app has to fetch FFmpeg
-(when the computer has none) and its engine by itself. state.json gets "good" only when the studio's page has loaded in the
-window (desktop/src-tauri/src/boot.rs). Then the app is closed, and its engine has to be gone too. It needs a desktop
+(when the computer has none) and its engine by itself. state.json gets "good" only when the studio's page has drawn itself
+in the window (desktop/core/src/drawn.rs). Then the app is closed, and its engine has to be gone too. It needs a desktop
 session: a Windows service session and a Linux without a display have none.
 """
 

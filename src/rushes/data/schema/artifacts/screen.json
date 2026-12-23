@@ -8,8 +8,30 @@
   "properties": {
     "schema": {"const": "rushes.screen/1"},
     "enabled": {"type": "boolean"},
-    "reframe": {"enum": ["auto", "off"]},
-    "crop_chrome": {"type": "boolean"},
+    "reframe": {"enum": ["auto", "follow", "off"]},
+    "crop_chrome": {"enum": ["auto", true, false]},
+    "chrome_crop": {
+      "description": "Whether browser bars and taskbars are left out, decided once for the whole recording, and why.",
+      "type": "object",
+      "required": ["crop", "reason"],
+      "properties": {"crop": {"type": "boolean"}, "reason": {"type": "string"}}
+    },
+    "framing": {
+      "description": "The views of the screen in order, each held until the next, with its reason in plain words.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["piece", "f", "view", "zoom", "centre", "reason"],
+        "properties": {
+          "piece": {"type": "integer", "minimum": 0},
+          "f": {"type": "integer", "minimum": 0},
+          "view": {"enum": ["whole", "close"]},
+          "zoom": {"type": "number", "minimum": 1},
+          "centre": {"type": "array", "items": {"type": "number"}},
+          "reason": {"type": "string"}
+        }
+      }
+    },
     "max_zoom": {"type": "number", "minimum": 1, "maximum": 4},
     "zoom_cap": {
       "description": "The largest zoom the screen views used: screen.max_zoom clamped for the source resolution, at least the chrome crop and, on a high-DPI source, up to headroom x screen.max_upscale (#485).",
