@@ -13,7 +13,7 @@ from rushes.media import count_frames
 from rushes.pipeline import Ctx, load_state, run
 from rushes.profiles import load
 
-from .conftest import SAMPLE_SET, has_ffmpeg
+from .conftest import PHONE_TAGS, SAMPLE_SET, has_ffmpeg
 
 pytestmark = [pytest.mark.e2e, pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")]
 
@@ -69,6 +69,16 @@ def test_sample_take_end_to_end(sample_run):
     for k in ("ingest", "transcribe", "retakes", "plan", "cut", "audio"):
         assert st[k]["at"] == after[k]["at"], f"{k} should be cached"
     assert st["captions"]["key"] != after["captions"]["key"] and st["render"]["key"] != after["render"]["key"]
+
+
+def test_no_output_repeats_what_the_phone_wrote_into_the_take(sample_run):
+    """Every file under out/, whatever makes it: a new output is covered the day it is added."""
+    marks = [v.encode() for v in PHONE_TAGS.values()]
+    take = (sample_run.take / "take.mp4").read_bytes()
+    assert all(m in take for m in marks)
+    files = [f for f in (sample_run.out / "out").rglob("*") if f.is_file()]
+    assert sample_run.out / "out" / "master.mp4" in files
+    assert [f.name for f in files if any(m in f.read_bytes() for m in marks)] == []
 
 
 def test_publish_dry_run_is_private(sample_run):

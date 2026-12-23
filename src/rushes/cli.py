@@ -1897,6 +1897,9 @@ def cmd_export(args: argparse.Namespace) -> int:
     info = nle.export_zip(ctx, args.format, dst)
     tracks = ", ".join(f"{k} ({v})" for k, v in info["tracks"].items())
     warn = f"; {len(info['missing'])} media file(s) missing, left offline" if info["missing"] else ""
+    if info["withheld"]:
+        names = ", ".join(Path(m).name for m in info["withheld"])
+        warn += f"; left out because the location and device data in it could not be removed (relink the original): {names}"
     _out(args, info, f"{args.format}: {dst} ({info['frames']} frames at {info['fps']:g} fps; tracks {tracks}){warn}")
     return 0
 

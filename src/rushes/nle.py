@@ -26,6 +26,7 @@ Invariants:
 - Offline media keep relative relink targets. Test: tests/test_nle_export.py::test_missing_media_stays_relative
 - Every clip sits at the frame the plan gives it (master time), and a re-read gives the plan's clip counts back. Test: tests/test_nle_export.py::test_otio_round_trip_matches_the_plan
 - In FCPXML every connected clip sits at its plan frame through its parent's local time, on a frame boundary. Test: tests/test_nle_export.py::test_fcp_zip_fcpxml_round_trip_with_relative_media
+- A recording's location, device and time data never goes into the zip. Test: tests/test_source_tags.py::test_the_recordings_in_an_nle_zip_are_cleaned_without_a_new_encode
 - A restricted project (a scan drop, a redaction) is never exported: the files point at the original media. Test: tests/test_nle_export.py::test_a_restricted_project_is_not_exported
 """
 
@@ -33,6 +34,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import zipfile
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -42,7 +44,8 @@ from xml.sax.saxutils import escape
 
 from .artifacts import read_artifact
 from .contract import RushesError
-from .media import fps_rational
+from .media import fps_rational, probe
+from .source_tags import carries_source_tags, clean_copy
 from .timeline import from_dicts, master_offset_s, output_fps
 
 if TYPE_CHECKING:
@@ -734,16 +737,25 @@ def write_layered(ctx: Ctx) -> Path | None:
     return dst
 
 
+def _tagged(media: str) -> bool:
+    """Does this file carry what a camera or phone wrote into it? A file ffprobe cannot read is no recording."""
+    try:
+        return carries_source_tags(probe(media))
+    except (subprocess.CalledProcessError, ValueError):
+        return False
+
+
 def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
     """A zip for ``fmt`` (``FORMATS``): the timeline, every media file under ``media/`` (relative paths, stored, not
-    recompressed) and ``captions.srt``. Returns what went in."""
+    recompressed) and ``captions.srt``. A recording goes in as a stream copy without its location, device and time data
+    (`rushes.source_tags`), or not at all. Returns what went in."""
     kind = FORMATS[fmt]
     if why := restricted(ctx):
         from . import privacy  # noqa: PLC0415
 
         raise RushesError("usage", f"no editable-timeline export: the project is restricted ({why})", fix=privacy.EXPORT_FIX)
     tl = build(ctx, bake_moves=kind == "otio")
-    urls, names, missing = {}, set(), []
+    urls, names, missing, withheld = {}, set(), [], []
     for m in tl.media():
         p = Path(m)
         if not p.is_file():
@@ -769,8 +781,19 @@ def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
         if tl.captions is not None:
             z.write(tl.captions, "captions.srt")
         for m, rel in urls.items():
-            if m not in missing:
+            if m in missing:
+                continue
+            if not _tagged(m):
                 z.write(m, rel, compress_type=zipfile.ZIP_STORED)
+                continue
+            clean = dst.with_name(f".{dst.stem}.media{Path(m).suffix}")  # one recording at a time: they are large
+            try:
+                if clean_copy(Path(m), clean):
+                    z.write(clean, rel, compress_type=zipfile.ZIP_STORED)
+                else:
+                    withheld.append(m)
+            finally:
+                clean.unlink(missing_ok=True)
     part.replace(dst)
     return {
         "file": str(dst),
@@ -779,8 +802,9 @@ def export_zip(ctx: Ctx, fmt: str, dst: Path) -> dict:
         "tracks": {t.name: len(t.clips) for t in tl.tracks},
         "frames": tl.frames,
         "fps": tl.fps,
-        "media": len(urls) - len(missing),
+        "media": len(urls) - len(missing) - len(withheld),
         "missing": missing,
+        "withheld": withheld,
         "captions": tl.captions is not None,
         "notes": tl.notes,
     }
