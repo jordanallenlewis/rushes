@@ -4,6 +4,7 @@ Fast hardware that waits is a defect of Rushes or of its set-up, so the run says
 utilisation figure nobody reads. Read from what the run already wrote: the stage records and ``work/utilization.json``.
 
 Invariants:
+- Every paired computer is named, with what it did or why it did nothing. Test: tests/test_idle.py::test_every_paired_computer_is_named
 - A device is named only with a reason read from the run, never a guess. Test: tests/test_idle.py::test_each_idle_device_is_named_with_the_reason_the_run_recorded
 """
 
@@ -71,6 +72,58 @@ def find(state: dict[str, dict], utilization: dict, desc: dict, paired: bool) ->
         if here and not g.get("usable") and g.get("why"):
             name = g["kind"] if g["name"] == g["kind"] else f"{g['kind']}: {g['name']}"
             add(", ".join(s for s, _ in here), name, sum(t for _, t in here), str(g["why"]).rstrip("."))
+    return out
+
+
+TOO_SLOW = "too_slow"
+CACHED = "already_made"
+NO_WORK = "no_work"
+
+
+def _unused(step: str, rec: dict, row: dict) -> dict[str, Any]:
+    """Why a computer that could take pieces of ``step`` made none."""
+    fell = next((f for f in rec.get("fallbacks") or [] if str(f.get("from") or "").find("remote") >= 0), None)
+    if fell is not None:
+        return {"code": "stopped", "why": f"{step} moved to another device ({fell.get('error') or fell.get('kind')})", "fix": ""}
+    cache = rec.get("range_cache") or {}
+    if cache.get("hits") and not cache.get("misses"):
+        return {"code": CACHED, "why": "every piece was ready from an earlier run", "fix": ""}
+    return {"code": TOO_SLOW, "why": f"{row['name']} would have finished a piece after the others were through", "fix": ""}
+
+
+def computers(state: dict[str, dict], paired: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """For every computer in ``paired`` (``id``, ``name``): ``did``, the steps it worked for with its pieces, frames and
+    seconds, and ``idle``, the steps it could have helped with a ``code``, the ``why`` and the ``fix`` (and ``models``)
+    that `rushes.engines.remote.left_out` recorded. ``state``: the stage records of this run (``mesh``)."""
+    out = []
+    for c in paired:
+        did, idle, name = [], [], c["name"]
+        for step, rec in state.items():
+            row = (rec.get("mesh") or {}).get(c["id"])
+            if not row:
+                continue
+            name = row.get("name") or name
+            made = {e: n for e, n in (row.get("engines") or {}).items() if n.get("pieces")}
+            for engine, n in made.items():
+                did.append({"step": step, "engine": engine, **n})
+            for engine, why in (row.get("left_out") or {}).items():
+                idle.append({"step": step, "engine": engine, **why})
+            if not made and not row.get("left_out"):
+                idle.append({"step": step, "engine": next(iter(row.get("engines") or {}), ""), **_unused(step, rec, row)})
+        if not did and not idle:
+            idle.append({"step": "", "engine": "", "code": NO_WORK, "why": "no step of this run had work for it", "fix": ""})
+        out.append({"id": c["id"], "name": name, "did": did, "idle": idle})
+    return out
+
+
+def computer_lines(rows: list[dict[str, Any]]) -> list[str]:
+    out = []
+    for r in rows:
+        parts = [f"{d['step']} {d['pieces']} piece(s), {d['frames']} frames" for d in r["did"]]
+        for i in r["idle"]:
+            where = f"idle during {i['step']}: " if i["step"] else "idle: "
+            parts.append(where + i["why"] + (f" ({i['fix']})" if i.get("fix") else ""))
+        out.append(f"{r['name']}: " + "; ".join(parts))
     return out
 
 

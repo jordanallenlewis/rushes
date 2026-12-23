@@ -124,6 +124,16 @@ The kind of hardware an **Engine** runs on for one **Run** (CPU, or a GPU API su
 video encoder block such as NVENC or VAAPI).
 _Avoid_: device, accelerator, engine
 
+**Device mesh**:
+This computer and every computer paired with it, planned and used together for one **Run**. Any number and mix; one
+computer alone is a mesh of one.
+_Avoid_: cluster, pool, farm, grid
+
+**Device**:
+One member of the **Device mesh**: a computer with its processor, graphics cards and memory.
+_Avoid_: worker, node, machine, computer (in sentences about the mesh); the kind of hardware an **Engine** uses is a
+**Backend**
+
 **Component**:
 Any third-party tool, library, model or agent skill Rushes uses, recommends or has rejected, with its licence and
 **Pin**. Every **Engine** is built on one or more **Components**.

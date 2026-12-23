@@ -68,6 +68,7 @@ from .. import join_style as J
 from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, rush_hash
 from ..engines import BoundEngine, EngineError
+from ..engines.lanes import ARRIVED, Outlook
 from ..engines.matte import (
     FINISH_PLACE,
     HOLDS_FRAMES,
@@ -182,15 +183,17 @@ class _Room:
             self._give(weight)
 
     @contextlib.contextmanager
-    def place(self, order: int, weight: int) -> Iterator[Callable | None]:
-        """Where the piece is finished: None (here, its memory held) or a paired computer's processor."""
+    def place(self, order: int, weight: int, frames: int | None = None) -> Iterator[Callable | None]:
+        """Where the piece is finished: None (here, its memory held) or a paired computer's processor. ``frames``: its
+        length, so a slower computer only takes what it finishes in time."""
         client = None
+        size = () if frames is None else (frames,)
         with self.changed:
             self.waiting.append(order)
             try:
                 while True:
                     self._check_stopped()
-                    if self.finishing and self.there is not None and (client := self.there.take()) is not None:
+                    if self.finishing and self.there is not None and (client := self.there.take(*size)) is not None:
                         break
                     if self._fits(order, weight):
                         self.used += weight
@@ -201,10 +204,15 @@ class _Room:
                 self.waiting.remove(order)
                 self.changed.notify_all()
         if client is None:
+            timed = self.there.here(frames) if self.there is not None and frames is not None else None
+            made_here = False
             try:
                 yield None
+                made_here = True
                 self.finished["here"] += 1
             finally:
+                if timed is not None and self.there is not None:
+                    self.there.here_done(timed, done=made_here)
                 with self.changed:
                     self.finishing -= 1
                 self._give(weight)
@@ -212,8 +220,12 @@ class _Room:
         assert self.there is not None
         there = self.there
 
+        ok = False
+
         def finish(*args: Any) -> Any:
+            nonlocal ok
             made = there.finish(client, *args)
+            ok = made is not None
             if made is not None:
                 self.finished["worker"] += 1
             return made
@@ -221,7 +233,7 @@ class _Room:
         try:
             yield finish
         finally:
-            there.give(client)
+            there.give(client, done=True) if ok and frames is not None else there.give(client)
             with self.changed:
                 self.changed.notify_all()
 
@@ -1233,6 +1245,13 @@ def matte(ctx: Ctx) -> None:
         in_work = 1 + ahead + (there.places if there is not None else 0)  # a piece finished there holds no memory here
         room = _Room(lambda: _pipeline_budget(1 + ahead, width, height), lambda: failed.is_set() or run_cancelled(ctx), there)
         splits = getattr(getattr(active.engine, "inner", None), "remote_split", None) is not None
+        # what each computer still has before it: a slower one takes a piece only while there is enough (`engines.lanes`)
+        coming = Outlook({item[0]: item[3].frames for item in runnable})
+        unfinished = Outlook({item[0]: item[3].frames for item in runnable})
+        if callable(expect := getattr(active.engine, "expect", None)):
+            expect(coming.left)
+        if there is not None:
+            there.board.ahead = unfinished.left
         failure_lock = threading.Lock()
         fallback_errors: list[EngineError] = []
         overlap = math.ceil(active.manifest.overlap_s * out_fps - 1e-9)
@@ -1259,10 +1278,21 @@ def matte(ctx: Ctx) -> None:
                         if client is not None and not splits:
                             hooks.enter_context(room.held(ordinal, limit))  # it says nothing of when it holds frames
                         elif client is not None:
-                            for var, make in ((HOLDS_FRAMES, room.held), (FINISH_PLACE, room.place)):
-                                hooks.callback(var.reset, var.set(functools.partial(make, ordinal, limit)))
+
+                            def finish_place() -> contextlib.AbstractContextManager:
+                                unfinished.arrived(ordinal, p.frames)
+                                return room.place(ordinal, limit, p.frames)
+
+                            hooks.callback(HOLDS_FRAMES.reset, HOLDS_FRAMES.set(functools.partial(room.held, ordinal, limit)))
+                            hooks.callback(FINISH_PLACE.reset, FINISH_PLACE.set(finish_place))
+                        if client is not None:
+                            hooks.callback(ARRIVED.reset, ARRIVED.set(functools.partial(coming.arrived, ordinal)))
                         with frame_budget(limit, frame_pool):
-                            return active.run(request(s0, s1, stride), ctx)
+                            try:
+                                return active.run(request(s0, s1, stride), ctx)
+                            finally:  # one found in the cache reached no computer
+                                coming.arrived(ordinal)
+                                unfinished.arrived(ordinal)
 
         def stop_peers(future: Future) -> None:
             if future.cancelled():
@@ -1284,7 +1314,8 @@ def matte(ctx: Ctx) -> None:
             nonlocal submit_at
             if executor is None:
                 return
-            while submit_at < len(runnable) and len(futures) < in_work and not failed.is_set():
+            # a finished piece that waits for its turn holds nothing: a slow computer's early piece never stops the others
+            while submit_at < len(runnable) and sum(not f.done() for f in futures.values()) < in_work and not failed.is_set():
                 item = runnable[submit_at]
                 ordinal, span = item[0], (item[5], item[6])
                 if futures and span in active_ranges:
@@ -1375,6 +1406,7 @@ def matte(ctx: Ctx) -> None:
                         except TimeoutError:
                             if run_cancelled(ctx):
                                 raise KeyboardInterrupt("matte run cancelled") from None
+                            fill()
                         except BaseException:
                             drain()
                             raise

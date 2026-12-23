@@ -534,7 +534,7 @@ def cmd_status(args: argparse.Namespace) -> int:
             remote_waited_s=float(rec.get("waited_s") or 0.0),
         )
     if sched:
-        st["schedule"] = {"mode": sched.get("mode"), "deps": sched.get("deps") or {}}
+        st["schedule"] = {"mode": sched.get("mode"), "deps": sched.get("deps") or {}, "plan": sched.get("plan")}
     from . import history  # noqa: PLC0415
     from .util import log  # noqa: PLC0415
 
@@ -551,9 +551,18 @@ def cmd_status(args: argparse.Namespace) -> int:
         "\n".join(
             f"{k:<11} {s.get('status', '-'):<8} {s.get('at', ''):<21} {s.get('secs', ''):<7} {s.get('lane') or ''}"
             for k, s in rows
-        ),
+        )
+        + "".join(f"\n{line}" for line in _plan_lines(sched)),
     )
     return 0
+
+
+def _plan_lines(sched: dict) -> list[str]:
+    """The plan of the last (or the running) run, with the real times where there are some (`rushes.runplan`)."""
+    from .runplan import lines  # noqa: PLC0415
+
+    found = lines(sched.get("plan") or {})
+    return ["", "plan", *(f"  {line}" for line in found)] if found else []
 
 
 def cmd_stages(args: argparse.Namespace) -> int:

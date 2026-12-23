@@ -30,6 +30,11 @@ taken only while the worker was silent, so a busy GPU read 0 %.
    kept (`engines/frames.py`, `Shares`).
 3. **The other processor is a device.** It has its own places and its own switch, and does not queue behind the GPU.
 4. **A device that could have helped and did not is named** in the run's report with the recorded reason (`idle.py`).
+   So is every paired device, with what it did.
+5. **Any device mesh.** Any number and mix of devices. A piece goes to the device that finishes it first, by learned speed and
+   connection, and to a slow one only while the others have enough left (`engines/lanes.py`). No rule names a device.
+6. **Plan the run before the heavy work** (`runplan.py`): what there is, what each step takes there, what overlaps, and
+   the longest chain, which goes first when that saves at least 5 % and 10 s. The next run starts from the real times.
 
 ## 3. The paired processor
 
@@ -41,7 +46,8 @@ bounded by memory). An older worker has no such engine and gets nothing.
 
 The first engine is `matte_finish/tiles`: lifting the GPU's small alpha onto the 4K frames, smoothing, feathering and
 encoding, about 1 s of processor time per frame and the limit once the GPU is fed. The rush it needs goes there
-anyway for skin. A piece goes there only while this computer is finishing another.
+anyway for skin. A piece goes there only while this computer is finishing another. With several paired devices the one
+that would be done first takes it, and an idle one goes before the second place of a busy one.
 
 **Same picture.** The result shares the range cache with a piece finished here, so the two must agree: within one
 16-bit level, the tolerance the matte post-processing already has between processors. Engine versions are hashes of the
@@ -61,7 +67,7 @@ the run. **Private.** Footage goes only to a computer the user paired, as before
 | 5 | skin, bokeh | Take over and race while running | built |
 | 6 | matte | Finish on the paired processor | built |
 | 7 | all | Name idle devices | built |
-| 8 | qa | The alpha checks as a processor engine: the worker made most of the files and still holds them | next |
+| 8 | qa | The search for holes in the mattes as a processor engine (`qa_alpha/screen`); what could fail is measured here | built |
 | 9 | render | Windows of the final picture on the paired processor; needs every overlay there | after 8, if measured |
 | 10 | skin, bokeh | Two pieces on a 16 GB GPU at once | only if the reading of 1 shows room |
 

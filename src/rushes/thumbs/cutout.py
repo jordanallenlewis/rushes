@@ -342,17 +342,18 @@ def _run_matte(
     on_backend: Callable[[str], None] | None = None,
 ) -> tuple[Any, str]:
     """The mattes and the backend that made them; ``engine_params`` keeps what that backend really ran with. A worker
-    whose card is too small for the 2048 px model runs the 1024 px one before this computer does: the local fallback
-    uses that model too, on its processor (160 s instead of seconds for three stills)."""
+    whose card is too small for the 2048 px model (it says so before loading it) runs the 1024 px one before this
+    computer does: the local fallback uses that model too, on its processor (160 s instead of seconds for three stills)."""
     last: EngineError | None = None
     tried = ""
-    attempts: list[tuple[str, dict[str, Any]]] = []
+    attempts: list[tuple[str, dict[str, Any], bool]] = []  # backend, params, and whether a smaller model comes next
     for b in matte.backends[matte.backends.index(matte.backend) :]:
         params = dict((engine_params or {}).get(b) or matte.manifest.param_defaults())
-        attempts.append((b, params))
-        if b.startswith("remote:") and params.get("model") == "hr-matting":
-            attempts.append((b, {**params, "model": "portrait"}))
-    for b, params in attempts:
+        large = b.startswith("remote:") and params.get("model") == "hr-matting"
+        attempts.append((b, params, large))
+        if large:
+            attempts.append((b, {**params, "model": "portrait"}, False))
+    for b, params, must_fit in attempts:
         if b == tried and last is not None and last.kind != "oom":
             continue  # the worker did not answer: a smaller model does not help
         tried = b
@@ -361,8 +362,15 @@ def _run_matte(
         if "temporal" in params:
             params["temporal"] = 0.0
         ectx = EngineCtx(
-            backend=b, scratch=d, params=params, log=lambda s, _id=matte.manifest.id: log(f"{_id}: {s}"), threads=threads
+            backend=b,
+            scratch=d,
+            params=params,
+            log=lambda s, _id=matte.manifest.id: log(f"{_id}: {s}"),
+            threads=threads,
+            must_fit=must_fit,
         )
+        if last is not None and b == "cpu" and callable(warn := getattr(matte.engine, "warn", None)):
+            warn(f"thumbnails: the subject is cut out on this computer's processor, which takes longer: {last.message}")
         if on_backend is not None:
             on_backend(b)
         try:
@@ -373,7 +381,11 @@ def _run_matte(
         except EngineError as e:
             if e.kind not in ("unavailable", "oom"):
                 raise
-            log(f"WARNING: thumbnails: cut-out on {b} with {params.get('model') or 'its model'} failed ({e.message})")
+            model = params.get("model") or "its model"
+            if must_fit and e.kind == "oom":
+                log(f"thumbnails: no room for {model} on {b} ({e.message}); portrait is next")
+            else:
+                log(f"WARNING: thumbnails: cut-out on {b} with {model} failed ({e.message})")
             last = e
     raise last or EngineError("unavailable", f"{matte.manifest.id}: no backend left")
 
