@@ -78,17 +78,26 @@ def _receipt(ref: str) -> Path:
     return share.hub_file(P.HUB + ref).with_suffix(".hub.json")
 
 
-def _file_sha(ref: str) -> str:
-    """The SHA-256 the hub lists a stored style under (its own file, as it was downloaded)."""
+def _origin(ref: str) -> tuple[str, str]:
+    """The hub a stored style is from, and the SHA-256 it is listed under there (its own file, as it was downloaded)."""
+    from .cache import read_text_shared  # noqa: PLC0415
+
     try:
-        got = json.loads(_receipt(ref).read_text(encoding="utf-8"))["file_sha256"]
-        return got if isinstance(got, str) else ""
+        d = json.loads(read_text_shared(_receipt(ref), encoding="utf-8"))
+        if isinstance(d["hub"], str) and isinstance(d["file_sha256"], str):
+            return d["hub"], d["file_sha256"]
     except (OSError, ValueError, KeyError, TypeError):
         pass
     try:
-        return share.hub_file(P.HUB + ref).with_suffix(".sha256").read_text(encoding="utf-8").strip()
+        return "", share.hub_file(P.HUB + ref).with_suffix(".sha256").read_text(encoding="utf-8").strip()
     except OSError:
-        return ""
+        return "", ""
+
+
+def _why_blocked(ref: str) -> str | None:
+    """Why a style that is on this computer was blocked, by the last list seen here, or None."""
+    of, sha = _origin(ref)
+    return hub.blocked_here(sha, ref, of)
 
 
 def _open(ref: str, notes: list[str]) -> Here:
@@ -105,42 +114,60 @@ def blocked(ref: str, why: str) -> HubError:
     )  # fmt: skip
 
 
+def _newest(ref: str) -> int:
+    """The newest version the hub offers. A style that is gone because it was blocked is said to be blocked."""
+    try:
+        return hub.style(ref)["version"]
+    except HubError as e:
+        if e.code != "not_found":
+            raise
+        try:
+            listed = hub.index()
+        except HubError:
+            raise e from None
+        out = [int(k.rpartition("@")[2]) for k in listed.blocked_ids if k.rpartition("@")[0] == ref]
+        if out and max(out) > max(listed.versions(ref), default=0):
+            raise blocked(f"{ref}@{max(out)}", listed.blocked_ids[f"{ref}@{max(out)}"]) from None
+        raise
+
+
 def bring(text: str) -> Here:
     """The style ``text`` names, on this computer: the newest version the hub offers, or the one asked for."""
     ref, version = split(text)
-    if version is None:
-        version = hub.style(ref)["version"]
-    full = f"{ref}@{version}"
+    full = f"{ref}@{_newest(ref) if version is None else version}"
     there = share.hub_file(P.HUB + full).is_file()
     try:
         listed = hub.index()
-    except HubError:
-        if there and (why := hub.blocked_here(_file_sha(full))) is None:
-            return _open(full, ["The hub cannot be asked right now. This version was here already."])
-        if there:
-            raise blocked(full, str(why)) from None
-        raise
+    except HubError as e:
+        if not there:
+            raise
+        if (why := _why_blocked(full)) is not None:
+            raise blocked(full, why) from None
+        return _open(full, [f"This version was here already ({e.message})."])
     notes = [f"This is from the copy of {listed.created_at[:10]}: {listed.copy_because}."] if listed.copy_because else []
-    if full not in listed.files:
+    file_sha = listed.files.get(full, ("", ""))[0]
+    if (why := listed.blocked_ids.get(full, listed.blocked.get(file_sha))) is None and there:
+        why = _why_blocked(full)  # a version of someone who left: only its hash is listed
+    if why is not None:
+        raise blocked(full, why)
+    if not file_sha and listed.copy_code:
+        raise HubError(
+            listed.copy_code,
+            f"{full} is not in the copy of {listed.created_at[:10]}, and {listed.copy_because}",
+            "try again later",
+        )
+    if not file_sha:
         raise HubError(
             "not_listed",
             f"{full} is not in the hub's signed list of styles",
-            "if it was published just now, try again in five minutes; otherwise it was taken down",
+            "if it was published just now, try again in five minutes; otherwise it is gone",
             "usage",
         )
-    if (why := listed.blocked.get(listed.files[full][0])) is not None:
-        raise blocked(full, why)
-    if there and _file_sha(full) == listed.files[full][0]:
+    if there and _origin(full)[1] == file_sha:
         return _open(full, notes)
-    if listed.expired():
-        raise HubError(
-            "expired",
-            f"the hub's list of styles ended on {listed.expires_at[:10]}, so nothing new is taken from it",
-            "try again when the hub can be reached; check this computer's date",
-        )
     raw, lock = hub.download(full, listed)
     share.store(raw, P.HUB + full, lock)
-    _write(_receipt(full), json.dumps({"hub": listed.hub, "file_sha256": listed.files[full][0], "list": listed.sequence}) + "\n")
+    _write(_receipt(full), json.dumps({"hub": listed.hub, "file_sha256": file_sha, "list": listed.sequence}) + "\n")
     hub.keep_copy()
     return _open(full, notes)
 
@@ -264,8 +291,10 @@ def _create(f: Path, text: str) -> dict[str, Any]:
 
 def _based_on(f: Path) -> str:
     """``handle/name@version`` when a profile's file builds directly on a shared style, else ""."""
+    from .cache import read_text_shared  # noqa: PLC0415
+
     try:
-        parent = tomllib.loads(f.read_text(encoding="utf-8")).get("extends")
+        parent = tomllib.loads(read_text_shared(f, encoding="utf-8")).get("extends")
     except (OSError, ValueError):
         return ""
     ref = parent.removeprefix(P.HUB) if isinstance(parent, str) and parent.startswith(P.HUB) else ""
@@ -337,19 +366,20 @@ def update(name: str) -> Plan | dict[str, Any]:
     hub.person_only("update a style")
     f, old = _my_file(name)
     ref, _, had = old.rpartition("@")
-    why = None
     try:
         newest = hub.style(ref)["version"]
     except HubError as e:
         if e.code != "not_found":
             raise
         newest = 0
-    listed = hub.index()  # also the newest block list
-    why = hub.blocked_here(_file_sha(old))
+    old_list = hub.refresh()
+    why = _why_blocked(old)
     base = {"profile": name, "style": ref, "from": int(had), "blocked": why}
     if newest <= int(had):
         note = "it is no longer on the hub; yours keeps working" if newest == 0 else "you have the newest version"
-        return base | {"to": None, "current": why is None, "note": note, "done": False, "copy": listed.copy_because}
+        if why is not None:
+            note = f"version {had} was blocked by the people who run the hub: {why}. Yours keeps working until you remove it"
+        return base | {"to": None, "current": why is None, "note": note, "done": False, "copy": old_list}
     here = bring(f"{ref}@{newest}")
     data, _ = _facts(here)
     own = _own_settings(f)
@@ -398,7 +428,7 @@ def _repoint(f: Path, old: str, new: str) -> dict[str, Any]:
     if _OURS.match(str(was.get("description", ""))):
         lines = _set_in_table(lines, None, "description", toml_value(_described(new)))
         want["description"] = _described(new)
-    text = "\n".join(lines) + "\n"
+    text = ("\r\n" if b"\r\n" in before else "\n").join([*lines, ""])  # the line ends of the person's editor
     try:
         good = tomllib.loads(text) == want
     except tomllib.TOMLDecodeError:
@@ -423,7 +453,7 @@ def overview() -> list[dict[str, Any]]:
     have = mine()
     if not have:
         return []
-    hub.index()
+    hub.refresh()
     newest: dict[str, int | None] = {}
     for full in have.values():
         ref = full.rpartition("@")[0]
@@ -431,7 +461,7 @@ def overview() -> list[dict[str, Any]]:
             try:
                 newest[ref] = hub.style(ref)["version"]
             except HubError as e:
-                if e.code not in ("not_found", "unreachable"):
+                if e.code not in ("not_found", *hub.DOWN):
                     raise
                 newest[ref] = None if e.code == "not_found" else 0
     hub.keep_copy()
@@ -444,7 +474,7 @@ def overview() -> list[dict[str, Any]]:
                 "style": ref,
                 "version": int(had),
                 "newest": newest[ref],
-                "blocked": hub.blocked_here(_file_sha(full)),
+                "blocked": _why_blocked(full),
             }
         )
     return out
@@ -491,7 +521,7 @@ def warnings(prof: P.Profile) -> list[str]:
     out = []
     for f in prof.chain:
         ref = P.hub_ref(Path(f))
-        why = hub.blocked_here(_file_sha(ref)) if ref else None
+        why = _why_blocked(ref) if ref else None
         if why is not None:
             names = [k for k, v in mine().items() if v == ref]
             name = prof.name if prof.name in names else names[0] if names else ""
@@ -543,15 +573,13 @@ def publish(
         "good_for": _my_words("--good-for", good_for, hub.MAX_ABOUT),
         "not_for": _my_words("--not-for", not_for, hub.MAX_ABOUT),
     }
-    latest = 0
-    try:
-        now = hub.style(ref)
-        if now["copy_of"]:
-            raise HubError("unreachable", "the hub cannot be reached", "try again later; nothing was published")
-        latest = now["version"]
-    except HubError as e:
-        if e.code != "not_found":
-            raise
+    mine_there = hub.my_styles().get(slug, {"status": "", "latest": 0})
+    if mine_there["status"] == "removed":
+        raise HubError(
+            "removed", f"{ref} was taken down by the people who run the hub, and nothing more can be published under that name",
+            "the reason is on your page there; another style can have another name: --as", "usage",
+        )  # fmt: skip
+    latest = mine_there["latest"]
     base = latest if base is None else base
     before = _public_values(ref, latest) if latest else {}
     new = made.shared.values
@@ -564,6 +592,7 @@ def publish(
         "style": ref,
         "version": base + 1,
         "base": base,
+        "status": mine_there["status"],
         "licence": share.LICENCE,
         **texts,
         "file": file,
@@ -581,6 +610,7 @@ def publish(
         *(f"  | {row}" for row in file.splitlines()),
         "",
         *(f"{label}: {texts[k]}" for k, label in (("changes", "What changed"), ("good_for", "Good for"), ("not_for", "Not for")) if texts[k]),
+        *(["You had withdrawn this style. This makes it public again."] if mine_there["status"] == "withdrawn" else []),
         "The hub fills in the id and the version of the file.",
         f"With it goes its lock: the {len(lock.shared)} look settings of the file and of {new['extends']}, with their values.",
         *([f"The lock also says that you set, without the value: {', '.join(sorted(lock.local))}"] if lock.local else []),
@@ -617,6 +647,15 @@ def withdraw(text: str) -> Plan:
     """Take a style, or one version of it, out of the hub."""
     hub.person_only("withdraw a style")
     ref, version = _own_name(text)
+    slug, there = ref.partition("/")[2], hub.my_styles()
+    if slug not in there:
+        have = ", ".join(sorted(k for k, v in there.items() if v["status"] == "public"))
+        raise HubError("not_found", f"you have not published a style {slug}", f"yours are: {have}" if have else "", "usage")
+    if version and version > there[slug]["latest"]:
+        raise HubError("not_found", f"{ref} has no version {version}: the newest is {there[slug]['latest']}", "", "usage")
+    if there[slug]["status"] in ("withdrawn", "removed"):
+        gone = "withdrawn already" if there[slug]["status"] == "withdrawn" else "taken down by the people who run the hub"
+        raise HubError("gone", f"{ref} is {gone}: nobody can find it", "", "usage")
     path = f"/hub/v1/profiles/{ref}" + (f"/versions/{version}" if version else "")
 
     def act() -> dict[str, Any]:
@@ -625,7 +664,9 @@ def withdraw(text: str) -> Plan:
 
     what = f"{ref}, version {version}," if version else ref
     lines = [f"{what} leaves every list and page of the hub. People who use it keep it."]
-    return Plan({"style": ref, "version": version, "done": False}, lines, f"withdraw {ref}?", act)
+    return Plan(
+        {"style": ref, "version": version, "latest": there[slug]["latest"], "done": False}, lines, f"withdraw {ref}?", act
+    )
 
 
 def rate(

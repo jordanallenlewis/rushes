@@ -36,7 +36,7 @@ from .media import _LRU
 STATUS = {
     "off": 409, "signed_out": 409, "version_conflict": 409, "changed": 409, "confirm": 403, "closed": 503, "unreachable": 503, "no_key": 503, "no_index": 503,
     "expired": 503, "bad_answer": 502, "bad_signature": 502, "old_index": 502, "not_found": 404, "agent": 403,
-    "rate_limited": 429, "daily_limit": 429,
+    "rate_limited": 429, "daily_limit": 429, "hub_full": 503, "busy": 503, "resting": 503, "gone": 409, "removed": 409,
 }  # fmt: skip
 AT_ONCE = 4  # requests of the page that wait for the hub at the same time
 STYLE = "/api/hub/styles/{handle}/{name}"
@@ -222,7 +222,7 @@ def routes(
     def _sign_out(_r: Request, b: dict) -> dict:
         _only(b)
         signing.stop()
-        return {"signed_out": hub.sign_out()}
+        return hub.sign_out()
 
     @on("/api/profiles/{profile}/update", "profile update", "POST")
     def _update(r: Request, b: dict) -> dict:

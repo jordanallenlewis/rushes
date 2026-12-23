@@ -197,9 +197,9 @@ rushes profile update quick-cuts                    # shows the difference, asks
 | `update [my-profile]` | A new version is only taken when you say so. Your own settings stay; the old file is in its [history](../profiles.md#history-export-and-import) |
 | `fork handle/name my-name` | Copies every setting into a profile of yours that follows nobody |
 | `remove my-profile` | Deletes a profile you got; a copy stays in the history. `remove handle/name@4` deletes a stored version nothing here uses |
-| `sign-in`, `sign-out` | A code that you confirm in the browser. Rushes never sees a password. The sign-in is kept in `hub.json` beside your settings, readable only by you |
+| `sign-in`, `sign-out` | A code that you confirm in the browser. Rushes never sees a password. The sign-in is kept in `hub.json` beside your settings, readable only by you. `sign-out` ends it here and on the hub; when the hub cannot be asked, it says so, and you can remove the app on your page there |
 | `publish my-profile` | Shows the whole file and everything that was left out, then asks you to type the style's name. `--as`, `--changes`, `--good-for`, `--not-for` |
-| `withdraw name[@version]` | Takes a style of yours out of the hub. Copies people have stay |
+| `withdraw name[@version]` | Takes a style of yours out of the hub. Copies people have stay. Publishing it again makes it public again, with the next number |
 | `rate handle/name --stars 4` | `--aspect pacing=well` (`well`, `so-so`, `badly`), `--good`, `--better`. Public, with your handle |
 | `report handle/name --reason spam` | `--note`. Read by the people who run the hub |
 | `hub`, `hub off`, `hub on` | The state, and the one switch for all of this (`[hub] enabled = false` in `settings.toml`) |
@@ -213,13 +213,15 @@ people wrote.
 
 - The hub signs a list of all versions with their SHA-256. Rushes has the public key built in and refuses a list that is
   not signed by it, a list with a lower number than one the same key signed before, and a first list that is more than
-  three days old. A list past its date installs nothing new. **Until the key
+  three days old. A list past its date is refused, and nothing new is installed until there is a newer one. **Until the key
   exists, Rushes refuses every list and installs nothing.**
 - A file is installed only when it is byte for byte the one in the list, and passes every rule on this page again.
-- The list also names blocked files. A blocked style cannot be installed. One you have keeps working, offline too, and
+- The list also names blocked versions, with a reason. `get`, `try` and `update` say it and stop. A version whose author
+  has left is known by its SHA-256. One you have keeps working, offline too, and
   `rushes run` warns until you update or remove it.
 - The list and one file with all styles are kept in your cache folder. `search`, `look` and `get` use them when the hub
-  cannot be reached. Any copy of these two files, on any site, serves as well as the original.
+  cannot be reached, is busy or has answered enough for one day. Any copy of these two files, on any site, serves as well as the original.
+- A preview picture is shown only when it is byte for byte the one in the list, and then painted again on your computer.
 - Every answer is limited in size and time, redirects are refused, and texts lose control and invisible characters.
 
 | Variable | Meaning |

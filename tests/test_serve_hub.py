@@ -131,7 +131,7 @@ def test_the_page_never_gets_the_sign_in(api, fake_hub):
     for path in ("/api/hub", "/api/hub/styles", ONE, "/api/hub/updates", "/api/contract"):
         seen.append(api.get(path, headers=AUTH).text)
     assert TOKEN not in str(seen) and "d" * 43 not in str(seen)
-    assert _post(api, "/api/hub/signout")["signed_out"] and _get(api, "/api/hub")["handle"] == ""
+    assert _post(api, "/api/hub/signout") == {"signed_out": True, "told": True} and _get(api, "/api/hub")["handle"] == ""
 
 
 def test_publishing_from_the_page(api, fake_hub):
@@ -164,10 +164,9 @@ def test_rate_and_report(api, fake_hub):
 def test_a_picture_comes_from_here(api, fake_hub):
     from PIL import Image
 
-    path, raw = f"/hub/v1/previews/{'a' * 64}/poster", io.BytesIO()
+    raw = io.BytesIO()
     Image.new("RGB", (64, 36), "red").save(raw, "PNG")
-    fake_hub.answers[f"/hub/v1/profiles/{REF}"] = (200, fake_hub.card(REF) | {"preview": {"poster": path}}, None)
-    fake_hub.answers[path] = (200, raw.getvalue(), {"Content-Type": "text/html"})
+    fake_hub.posters[REF] = raw.getvalue()
     r = api.get(f"{ONE}/poster.jpg", headers=AUTH)
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content[:3] == b"\xff\xd8\xff"
     n = len(fake_hub.asked)

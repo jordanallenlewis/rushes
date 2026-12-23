@@ -1,7 +1,10 @@
 """Getting, trying, updating and removing shared styles (#825), and what may never happen while doing it."""
 
 import json
+import os
 import socket
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -201,6 +204,70 @@ def test_a_blocked_style_warns_and_keeps_working(fake_hub, monkeypatch):
     assert len(said) == 1 and "blocked" in said[0] and "rushes profile remove mine" in said[0] and "\x1b" not in said[0]
     assert P.load("mine").get("cut.max_pause") == 1.5  # until the person decides
     assert "blocked" in call(["profile", "validate", "mine"])[0]["warnings"][0]
+
+
+def test_blocked_is_said_with_its_reason_by_name_and_version(fake_hub):
+    _got_and_changed(fake_hub)
+    fake_hub.blocked = {share.sha256(fake_hub.styles[REF][1][0]): "loud\x1b[2J flashes"}
+    fake_hub.withdrawn.add(REF)
+    fake_hub.sequence += 1
+    share_file = share.hub_file(f"hub:{REF}@1")
+    for text in (f"{REF}@1", REF):  # also when the style's own page is gone
+        for f in (hub_styles.get, hub_styles.fork):
+            with pytest.raises(hub.HubError) as e:
+                f(text, "again")
+            said = e.value.message + e.value.fix
+            assert e.value.code == "blocked" and "flashes" in said and f"{REF}@1" in said and "\x1b" not in said
+        assert _code(hub_styles.bring, text) == "blocked"  # what "try" does
+    d = hub_styles.update("mine")
+    assert not d["current"] and "flashes" in d["note"] and d["blocked"]
+    assert "flashes" in hub_styles.overview()[0]["blocked"] and share_file.is_file()
+    fake_hub.withdrawn.clear()
+    fake_hub.add(f"{REF}@2", SLOWER)
+    assert "flashes" in "\n".join(hub_styles.update("mine").lines)  # a good newer one is the way out
+
+
+def test_a_blocked_newest_version_is_not_brought(fake_hub):
+    _got_and_changed(fake_hub)
+    fake_hub.blocked = {fake_hub.add(f"{REF}@2", SLOWER): "loud"}
+    assert _code(hub_styles.update, "mine") == "blocked" and P.load("mine").get("cut.max_pause") == 1.5
+
+
+def test_a_blocked_style_whose_author_left(fake_hub):
+    _got_and_changed(fake_hub)
+    sha = share.sha256(fake_hub.styles[REF][1][0])
+    fake_hub.gone.add(REF)
+    fake_hub.sequence += 1
+    d = hub_styles.update("mine")
+    assert d["blocked"] is None and "no longer on the hub" in d["note"] and hub_styles.warnings(P.load("mine")) == []
+    fake_hub.blocked = {sha: "loud"}
+    fake_hub.sequence += 1
+    assert "loud" in hub_styles.update("mine")["note"]
+    assert "loud" in hub_styles.warnings(P.load("mine"))[0]
+    assert _code(hub_styles.get, f"{REF}@1", "again") == "blocked" and _code(hub_styles.get, REF, "again") == "not_found"
+
+
+def test_the_style_it_came_from_may_have_left(fake_hub, capsys):
+    card = fake_hub.card(REF)
+    row = {"version": 1, "release": "0.4.0", "extends": "talking-head", "parent": None, "parent_left": True, "changes": "",
+           "changed_settings": [], "file_sha256": card["file_sha256"], "published_at": card["published_at"]}  # fmt: skip
+    fake_hub.answers[f"/hub/v1/profiles/{REF}"] = (200, card | {"versions": [row], "preview": None}, None)
+    assert main(["profile", "look", REF]) == 0 and "someone who has left the hub" in capsys.readouterr().out
+
+
+def test_line_ends_and_a_console_without_every_letter(fake_hub, tmp_path):
+    """Windows: an editor's line ends stay as they are, and a console that lacks a letter shows a question mark."""
+    f = _got_and_changed(fake_hub)
+    f.write_bytes(f.read_bytes().replace(b"\n", b"\r\n"))
+    fake_hub.add(f"{REF}@2", SLOWER)
+    hub_styles.update("mine").do()
+    raw = f.read_bytes()
+    assert raw.count(b"\n") == raw.count(b"\r\n") and f"{REF}@2".encode() in raw
+    fake_hub.about[REF] = {"description": "\u6620\u753b \u2026"}
+    env = os.environ | {"PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+    r = subprocess.run([sys.executable, "-m", "rushes", "profile", "look", REF], env=env, capture_output=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert b"??" in r.stdout
 
 
 def test_validate_and_run_open_no_connection(fake_hub, monkeypatch):

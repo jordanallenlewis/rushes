@@ -11,7 +11,7 @@ from rushes import hub, hub_cli, hub_styles, settings
 from rushes.cli import main
 from rushes.contract import RushesError
 from rushes.profile_builder import user_profiles_dir
-from tests.hub_fake import TOKEN, FakeHub
+from tests.hub_fake import TOKEN, FakeHub, drip
 
 
 def _code(f, *a, **kw):
@@ -40,7 +40,46 @@ def test_sign_in_waits_for_the_person_and_keeps_the_token_to_itself(fake_hub, tm
         assert stat.S_IMODE(f.stat().st_mode) == 0o600
     others = [x for x in tmp_path.rglob("*") if x.is_file() and x != f]
     assert not [x for x in others if TOKEN.encode() in x.read_bytes()] and TOKEN not in caplog.text
-    assert hub.sign_out() and not hub.sign_out() and TOKEN not in f.read_text()
+    assert hub.sign_out() == {"signed_out": True, "told": True} and TOKEN not in f.read_text() and not fake_hub.tokens
+    assert hub.sign_out() == {"signed_out": False, "told": False}
+
+
+def test_sign_out_works_without_the_hub_and_says_so(fake_hub, monkeypatch, capsys):
+    down = "/hub/v1/device/token"
+    for said, told in (
+        ((503, {"error": "resting", "message": "x"}, None), False),
+        ((200, b"<html>", None), True),
+        ((401, {"error": "bad_token", "message": "over"}, None), True),
+        ((302, b"", {"Location": "https://evil.example/"}), False),
+        (drip(0.05), False),
+    ):
+        fake_hub.answers.pop(down, None)
+        signed_in(fake_hub)
+        fake_hub.answers[down] = said
+        monkeypatch.setattr(hub, "SIGN_OUT_S", 0.5)
+        assert hub.sign_out() == {"signed_out": True, "told": told} and hub.account() == ""
+    fake_hub.answers.clear()
+    signed_in(fake_hub)
+    fake_hub.close()
+    assert main(["profile", "sign-out"]) == 0
+    text = capsys.readouterr().out
+    assert "signed out on this computer" in text and "was not told" in text and f"{fake_hub.url}/hub" in text
+    assert TOKEN not in settings.path().with_name("hub.json").read_text() + text
+
+
+def test_a_busy_hub_does_not_end_a_sign_in(fake_hub):
+    s = hub.sign_in()
+    for said in ((503, {"error": "busy", "message": "x"}, {"Retry-After": "7"}), (429, b"", None), (502, b"<html>", None)):
+        fake_hub.answers["/hub/v1/device/token"] = said
+        assert not s.ask() and s.every <= 60
+    fake_hub.answers["/hub/v1/device/token"] = (503, {"error": "busy", "message": "x"}, {"Retry-After": "9999"})
+    assert not s.ask() and s.every == 60
+    fake_hub.answers.clear()
+    assert s.ask()
+    fake_hub.answers["/hub/v1/device"] = (503, {"error": "busy", "message": "x"}, {"Retry-After": "90"})
+    with pytest.raises(hub.HubError, match="too many people") as e:
+        hub.sign_in()
+    assert e.value.code == "busy" and "in 2 minutes" in e.value.fix
 
 
 def test_the_sign_in_goes_nowhere_else(fake_hub, tmp_path, monkeypatch):
@@ -173,13 +212,63 @@ def test_a_version_the_person_did_not_know_of_is_shown_again(fake_hub, monkeypat
     signed_in(fake_hub)
     _mine()
     hub_styles.publish("my-show").do()
-    fake_hub.withdrawn.add(REF)  # the hub hides it, but its number is taken
     _mine(text=MY.replace("0.4", "0.5"))
     asked = []
+
+    def typed(q):
+        asked.append(q)
+        if len(asked) == 1:  # meanwhile, on another computer
+            fake_hub.styles[REF][2] = fake_hub.styles[REF][1]
+        return REF
+
+    monkeypatch.setattr(hub_cli, "_asks", lambda _a: True)
+    monkeypatch.setattr("builtins.input", typed)
+    assert main(["profile", "publish", "my-show"]) == 0
+    text = capsys.readouterr().out
+    assert (
+        len(asked) == 2 and "another version came in between" in text and "version 3" in text and max(fake_hub.styles[REF]) == 3
+    )
+
+
+def test_a_conflict_without_end_ends(fake_hub, monkeypatch):
+    signed_in(fake_hub)
+    _mine()
+    asked = []
+    fake_hub.answers[f"/hub/v1/profiles/{REF}/versions"] = (409, {"error": "version_conflict", "message": "x"}, None)
     monkeypatch.setattr(hub_cli, "_asks", lambda _a: True)
     monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or REF)
-    assert main(["profile", "publish", "my-show"]) == 0
-    assert len(asked) == 2 and "version 2" in capsys.readouterr().out and max(fake_hub.styles[REF]) == 2
+    assert main(["profile", "publish", "my-show"]) != 0 and len(asked) == 4
+
+
+def test_the_number_of_a_withdrawn_style_goes_on(fake_hub):
+    signed_in(fake_hub)
+    _mine()
+    hub_styles.publish("my-show").do()
+    hub_styles.withdraw("my-show").do()
+    assert _code(hub_styles.withdraw, "my-show") == "gone" and _code(hub_styles.withdraw, "never-was") == "not_found"
+    _mine(text=MY.replace("0.4", "0.5"))
+    plan = hub_styles.publish("my-show")
+    assert plan.data["base"] == 1 and "public again" in "\n".join(plan.lines)
+    assert plan.do()["created"] and max(fake_hub.styles[REF]) == 2 and REF not in fake_hub.withdrawn
+    assert _code(hub_styles.withdraw, "my-show@3") == "not_found"
+    fake_hub.removed.add(REF)
+    n = len(_posts(fake_hub))
+    assert _code(hub_styles.publish, "my-show") == "removed" and _code(hub_styles.withdraw, "my-show") == "gone"
+    assert len(_posts(fake_hub)) == n
+
+
+def test_nobody_there_is_a_no(fake_hub, monkeypatch, capsys):
+    """An empty input that calls itself a terminal, as on Windows."""
+
+    def empty(_q):
+        raise EOFError
+
+    signed_in(fake_hub)
+    _mine()
+    monkeypatch.setattr(hub_cli, "_asks", lambda _a: True)
+    monkeypatch.setattr("builtins.input", empty)
+    assert main(["profile", "publish", "my-show"]) == 0 and main(["profile", "get", "example/quick-cuts"]) == 0
+    assert _posts(fake_hub) == [] and not (user_profiles_dir() / "quick-cuts.toml").exists()
 
 
 def test_private_words_stop_a_publish(fake_hub):

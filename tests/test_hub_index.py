@@ -2,6 +2,7 @@
 
 import base64
 import json
+import shutil
 
 import pytest
 
@@ -132,8 +133,35 @@ def test_a_changed_copy_is_not_believed(fake_hub):
 
 
 def test_a_list_past_its_date_brings_nothing_new(fake_hub):
-    fake_hub.expires = when(-1)
-    assert hub.index().expired()
+    good = hub.index()
+    sha = share.sha256(fake_hub.styles["example/quick-cuts"][1][0])
+    fake_hub.sequence, fake_hub.expires, fake_hub.blocked = 9, when(-1), {sha: "harmful"}
+    kept = hub.index()  # the copy here is not past its date yet
+    assert kept.sequence == good.sequence and "ended on" in kept.copy_because
+    assert hub.blocked_here(sha) == "harmful"  # what it blocks counts all the same
+    shutil.rmtree(hub._copies())
+    assert _code(hub.index) == "expired" and "harmful" in hub.blocked_here(sha)
+
+
+def test_blocked_versions_are_known_by_name_and_by_hash(fake_hub):
+    sha = share.sha256(fake_hub.styles["example/quick-cuts"][1][0])
+    fake_hub.blocked, fake_hub.sequence = {sha: "harmful", "a" * 64: "left"}, 5
+    got = hub.index()
+    assert got.blocked_ids == {"example/quick-cuts@1": "harmful"} and got.blocked["a" * 64] == "left"
+    ref = "example/quick-cuts@1"
+    assert hub.blocked_here("", ref, "test.hub") == "harmful" and hub.blocked_here("", ref, "other.hub") is None
+    body = fake_hub.body()
+    odd = [
+        {"id": "../x", "version": 1},
+        {"id": "a/b", "version": "1\x1b"},
+        {"id": 4, "version": None},
+        {"id": "a/b", "version": True},
+    ]
+    body["blocked"] = [{"file_sha256": "b" * 64, "reason": "x\x1b[2J", **o} for o in odd] + [7, {"file_sha256": "../"}]
+    fake_hub.sequence += 1
+    fake_hub.answers[INDEX] = (200, fake_hub.signed(body | {"sequence": 6}), None)
+    got = hub.index()
+    assert got.blocked_ids == {} and list(got.blocked) == ["b" * 64] and "\x1b" not in got.blocked["b" * 64]
 
 
 def test_the_first_list_is_at_most_three_days_old(fake_hub):
