@@ -12,7 +12,7 @@ from rushes import firewall as fw
 from rushes import worker  # loaded before a test pretends to be Windows
 
 HOST, PORT = "169.254.1.20", 8792
-EXE = r"C:\Users\someone\AppData\Local\app\python\python.exe"
+EXE = r"C:\Apps\rushes\python\python.exe"
 BLOCK_TCP = "TCP Query User{11111111-2222-3333-4444-555555555555}" + EXE.lower()
 BLOCK_UDP = BLOCK_TCP.replace("TCP", "UDP", 1)
 HEAD = "v2.33|Action={}|Active=TRUE|Dir=In|"
@@ -82,7 +82,7 @@ def test_a_public_network_gets_the_steps_not_a_rule():
         ({"x": allow("Protocol=6|LPort=80|")}, {}, "ask"),
         ({"x": allow("Protocol=17|")}, {}, "ask"),
         ({"x": allow("Protocol=6|Profile=Domain|")}, {}, "ask"),
-        ({"x": allow("LA4=100.64.0.1|", "")}, {}, "ask"),
+        ({"x": allow("LA4=198.51.100.1|", "")}, {}, "ask"),
         ({"x": allow("Protocol=6|", r"C:\other\python.exe")}, {}, "ask"),
         ({"x": allow("Protocol=6|").replace("Active=TRUE", "Active=FALSE")}, {}, "ask"),
         ({"x": allow("Protocol=6|").replace("Dir=In", "Dir=Out")}, {}, "ask"),
