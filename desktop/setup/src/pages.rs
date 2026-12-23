@@ -355,9 +355,9 @@ mod tests {
         Facts {
             job,
             version: "0.4.0-beta.2".into(),
-            folder: r"C:\Users\Sam\AppData\Local\Programs\Rushes".into(),
+            folder: r"D:\Programs\Rushes".into(),
             desktop: true,
-            projects: Some(r"C:\Users\Sam\Videos\Rushes".into()),
+            projects: Some(r"D:\Videos\Rushes".into()),
             data: Some(3_100_000_000),
             remove_data: false,
             can_repair: true,
@@ -427,9 +427,7 @@ mod tests {
     #[test]
     fn removing_says_what_stays_and_offers_the_rest() {
         let v = view(&Page::Start, &facts(Job::Remove));
-        assert!(v
-            .text
-            .contains(r"Your projects stay, in C:\Users\Sam\Videos\Rushes"));
+        assert!(v.text.contains(r"Your projects stay, in D:\Videos\Rushes"));
         let (label, what) = v.check.unwrap();
         assert_eq!(what, Check::RemoveData);
         assert!(label.ends_with("(3.1 GB)"), "{label}");

@@ -103,7 +103,7 @@ fn source(product: &str, opened: &str) -> Option<PathBuf> {
     if opened.is_file() && !is_windows_copy(&opened) {
         return Some(opened);
     }
-    let folder = product_info(product, w!("LastUsedSource"))?; // n;1;C:\Users\Sam\Downloads\
+    let folder = product_info(product, w!("LastUsedSource"))?; // n;1;D:\Downloads\
     let folder = folder.splitn(3, ';').nth(2)?.to_string();
     let file = Path::new(&folder).join(product_info(product, w!("PackageName"))?);
     file.is_file().then_some(file)

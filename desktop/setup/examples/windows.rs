@@ -47,9 +47,9 @@ fn main() {
     let facts = Facts {
         job,
         version: "0.4.0-beta.2".into(),
-        folder: r"C:\Users\Sam\AppData\Local\Programs\Rushes".into(),
+        folder: r"D:\Programs\Rushes".into(),
         desktop: true,
-        projects: Some(r"C:\Users\Sam\Videos\Rushes".into()),
+        projects: Some(r"D:\Videos\Rushes".into()),
         data: Some(3_100_000_000),
         remove_data: false,
         can_repair: true,
