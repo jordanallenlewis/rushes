@@ -25,6 +25,7 @@ from ..decision_id import decision_key, ms, rev_of
 from ..phrases import is_function
 
 BEAT_MIN_S, BEAT_GOOD_S, BEAT_MAX_S = 4.0, 9.0, 12.0
+BEAT_LONG_S = 6.5  # from here on two beats are better than one, where the words allow a break
 UNIT_S = 5.0  # a sentence longer than this is offered in clauses
 UNIT_MIN_S = 1.4
 LOOK_MIN_S, LOOK_MAX_S = 2.0, 6.0  # beats without speech
@@ -266,7 +267,7 @@ def _best(units: dict[int, dict], row: list[int], starts: set[int]) -> list[list
                 break  # without speech every shot is a beat of its own
             if any(units[b]["file"] != units[a]["file"] or b < a for a, b in zip(part, part[1:])):
                 break
-            c = cost[i] + max(0.0, BEAT_MIN_S - s) * 0.9 + max(0.0, s - BEAT_GOOD_S) * 0.5
+            c = cost[i] + max(0.0, BEAT_MIN_S - s) * 0.9 + max(0.0, s - BEAT_LONG_S) * 0.5
             if i:
                 a, b = units[row[i - 1]], units[row[i]]
                 c += 0.0 if a["last"] else 1.2 if _CLAUSE.search(a["text"]) or broll.norm(b["text"].split()[0]) in _TURN else 3.0
