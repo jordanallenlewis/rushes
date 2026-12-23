@@ -26,6 +26,8 @@ Engines: ``matte/birefnet`` (``matte_birefnet``) and ``matte/mediapipe`` (``matt
 
 Invariants:
 - Keep all frame queues within the effective byte budget or refuse the request. Test: tests/test_matte.py::test_matte_plan_fits_its_byte_budget_or_refuses
+- Retained guides cannot occupy a lent frame budget. Test: tests/test_matte_finish.py::test_a_prefetched_piece_cannot_keep_the_next_pieces_frame_budget
+- Check the worker's low alpha before finishing. Test: tests/test_matte_finish.py::test_finish_checks_the_low_alpha_before_decoding
 - Remote stride reconstruction and refinement reuse the proxy pass. Test: tests/test_matte.py::test_remote_two_decodes_match_reference
 - Low-resolution luma must equal block means of full-frame luma bit for bit. Test: tests/test_matte.py::test_luma_lo_is_the_block_mean_of_the_whole_frame_luma
 """
@@ -1007,6 +1009,12 @@ def finish_low(req: MatteReq, ctx: EngineCtx, low: Path, work_width: int, tempor
     t0, t = time.perf_counter(), Timings()
     ctx = replace(ctx, params={**ctx.params, "temporal": temporal})
     W, H, lo, *_ = _geometry(req, ctx, work_width)
+    if req.f1 - req.f0 > MAX_LOW_FRAMES:
+        raise EngineError("bad_input", f"matte finish exceeds {MAX_LOW_FRAMES} frames")
+    _check_low(MatteLowReq(low, *lo, req.fps), None)
+    vs = video_stream(probe_media(low))
+    if not vs or (int(vs["width"]), int(vs["height"])) != lo:
+        raise EngineError("bad_input", f"expected a {lo[0]}x{lo[1]} low-resolution alpha")
     pool_threads, decode_threads, alpha_threads, encode_threads = split((3, 1, 1, 1), total=threads(ctx.threads))
     plan = _plan(W, H, 1, pool_threads)
 
@@ -1752,7 +1760,8 @@ def _remote_piece(
 
     def store(nbytes: int):  # noqa: ANN202
         nonlocal spare
-        if nbytes <= spare:
+        # These files outlive the proxy pass. A shared budget belongs to the next piece by then.
+        if HOLDS_FRAMES.get() is contextlib.nullcontext and nbytes <= spare:
             spare -= nbytes
             return scratch.enter_context(tempfile.SpooledTemporaryFile(max_size=max(1, nbytes), dir=ctx.scratch))
         return scratch.enter_context(tempfile.TemporaryFile(dir=ctx.scratch))

@@ -264,6 +264,15 @@ def test_a_piece_at_the_worker_lends_its_memory_to_the_next_one():
     assert set(order) == {"prepare 0", "finish 0", "prepare 1", "finish 1"}
 
 
+def test_freed_memory_goes_to_the_earliest_waiter_even_when_empty():
+    from rushes.stages.matte import _Room
+
+    room = _Room(lambda: 10, lambda: False)
+    room.waiting = [2, 1]
+    assert not room._fits(2, 10)
+    assert room._fits(1, 12)  # a piece larger than the whole budget runs alone
+
+
 def test_a_stopped_matte_run_leaves_no_piece_waiting_for_memory():
     from rushes.stages.matte import _Room
 
@@ -276,6 +285,9 @@ def test_a_stopped_matte_run_leaves_no_piece_waiting_for_memory():
                 pass
         assert room.used == 10 and room.waiting == []
     assert room.used == room.finishing == 0
+    for wait in (room.held, room.place):
+        with pytest.raises(KeyboardInterrupt), wait(1, 10):
+            pass
 
 
 def test_a_4k_piece_leaves_room_for_the_next_one_when_memory_is_free(monkeypatch):

@@ -401,6 +401,21 @@ def test_cloth_fault_touching_a_moving_gap_counts_even_in_the_same_component():
     assert got["hole_pixels"] == 600
 
 
+def test_picture_scale_uses_single_precision_before_the_threshold():
+    alpha = np.ones((41, 53), np.float32)
+    alpha[15:25, 15:25] = 0
+    picture = np.full(alpha.shape, 0.7)
+    picture[15:25, 15:25] = 0.1
+    picture[0, 0] = np.nextafter(1.5, 2.0)
+    assert interior_dips(alpha, picture)["hole_pixels"] == 100
+
+
+def test_picture_must_match_even_without_a_thick_dip():
+    for picture in (np.zeros((4, 3)), np.zeros((3, 3, 2))):
+        with pytest.raises(ValueError, match="matching alpha"):
+            interior_dips(np.ones((3, 3)), picture)
+
+
 def test_opencv_and_scipy_measure_the_same_dips(monkeypatch):
     """The fast silhouette is the same mask, on frames with many soft regions, gaps and cut-off subjects."""
     from rushes.picture import alpha_health

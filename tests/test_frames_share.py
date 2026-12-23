@@ -76,6 +76,75 @@ def _shares(monkeypatch, frames_each: list[int], there: list[bool], speeds: tupl
     return clock, frames.Shares(jobs, frames_each, there, speeds)
 
 
+def test_last_worker_piece_has_a_future_before_request_construction():
+    import threading
+    from types import SimpleNamespace
+
+    started, resume = threading.Event(), threading.Event()
+    job = {}
+    shares = frames.Shares([job], [10], [True], (10.0, 1.0))
+    ctx = SimpleNamespace(_shared={})
+    remote = frames.Remote(ctx, SimpleNamespace(engine=SimpleNamespace(cancel_all=lambda *_: None)))
+
+    def request(_job):  # noqa: ANN001, ANN202
+        started.set()
+        assert resume.wait(5)
+        raise RuntimeError("request failed")
+
+    try:
+        remote.serve(shares, request)
+        assert started.wait(5) and shares.all_begun()
+        future = job["future"]
+        resume.set()
+        with pytest.raises(RuntimeError, match="request failed"):
+            future.result(5)
+    finally:
+        resume.set()
+        remote.close()
+
+
+def test_cancelling_a_losing_copy_leaves_the_next_skin_batch_usable():
+    from types import SimpleNamespace
+
+    from rushes.engines.remote import RemoteEngine
+
+    client = SimpleNamespace(cancel_all=lambda owner, _reason: owner.set())
+    engine = RemoteEngine(frames.skin_piece, client)
+    bound = frames.BoundEngine(engine, ("remote:cuda",))
+    ctx = SimpleNamespace(_shared={}, cancelled=lambda: False)
+    first = frames.Remote(ctx, bound)
+    first.shares = frames.Shares([{}], [10], [True], (10.0, 1.0))
+    first.shares.take(True)
+    first.close()
+    assert first.bound.engine._cancelled.is_set()
+    retry = frames.Remote(ctx, bound)
+    try:
+        assert not retry.bound.engine._cancelled.is_set()
+    finally:
+        retry.close()
+
+
+def test_stop_interrupts_a_piece_taken_over_here():
+    from types import SimpleNamespace
+
+    from rushes.pipeline import cancel_run
+
+    ctx = SimpleNamespace(_shared={})
+    remote = frames.Remote(ctx, SimpleNamespace(engine=SimpleNamespace(cancel_all=lambda *_: None)))
+    shares = frames.Shares([{}, {}], [10, 10], [True, True], (1.0, 10.0))
+    job = shares.take(False)
+    try:
+        remote.width = 0
+        remote.serve(shares, lambda _: ())
+        cancel_run(ctx)
+        with pytest.raises(KeyboardInterrupt):
+            shares.check(job)(1)
+        with pytest.raises(KeyboardInterrupt):
+            shares.take(False)
+    finally:
+        remote.close()
+
+
 def test_a_lane_that_runs_dry_takes_what_the_other_would_finish_later(monkeypatch):
     """The worker measured slower than it is (its own bench was old): it ends early and takes over what this computer
     has not begun, but leaves the piece this computer is about to finish."""
@@ -138,6 +207,20 @@ def test_the_worker_starts_over_a_piece_this_machine_is_far_too_slow_with(monkey
         seen(61)
     assert not shares.done(False, here) and shares.done(True, here)
     assert shares.count == {True: 2, False: 0}
+
+
+def test_a_losing_worker_copy_does_not_count_as_a_second_finished_piece(monkeypatch):
+    from types import SimpleNamespace
+
+    clock, shares = _shares(monkeypatch, [100], [False], (100.0, 1.0))
+    job = shares.take(False)
+    clock.now = 10.0
+    shares.check(job)(1)
+    assert shares.race() is job and shares.done(False, job)
+    # The stage records its split before close cancels the unfinished duplicate.
+    record = {}
+    shares.note(SimpleNamespace(stage="skin"), SimpleNamespace(record=lambda _: record))
+    assert record["shared"]["worker"] == 0 and record["shared"]["here"] == 1
 
 
 @pytest.mark.parametrize("worker_first", [True, False])

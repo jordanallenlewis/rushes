@@ -25,6 +25,7 @@ face track has no face, and pieces where the landmarker finds no face on any fra
 a face inside a processed piece are copied unchanged. Off in the base profile: then only an empty record is written.
 
 Invariants:
+- A weaker retry after a worker failure runs here. Test: tests/test_frames_remote.py::test_a_failing_worker_falls_back_here_and_says_so
 - Check cached and fresh blends before delivery. Test: tests/test_skin.py::test_skin_remeasures_weaker_pieces_even_from_cache
 - Disabled skin processing runs no landmark detection and writes no mezzanine. Test: tests/test_skin.py::test_skin_disabled_writes_an_empty_record
 - Mark faceless pieces as skipped and write no processed clip for them. Test: tests/test_skin.py::test_skin_skips_pieces_without_face
@@ -1869,7 +1870,7 @@ def skin(ctx: Ctx) -> None:
     total = sum(q.frames for q, _, _ in placed)
     before = 0
 
-    def look_up(job: dict, there: bool) -> bool:
+    def look_up(job: dict, there: bool, *, reuse: bool = True) -> bool:
         """The job's range-cache key when the worker (``there``) or this machine makes it, and its cached piece when
         there is one (True)."""
         matte_file = job["matte"]
@@ -1888,6 +1889,8 @@ def skin(ctx: Ctx) -> None:
         }
         job["ckey"] = cache.key(rhash or "", job["s0"], job["s1"], ALGO, material, engine="skin")
         job["on"], job["info"], job["there"] = on, job_info, there
+        if not reuse:
+            return False  # a worker result is already in place
         hit = cache.get(job["ckey"])
         meta = (cache.record(job["ckey"]) or {}).get("meta") if hit else None
         if hit is not None and meta:
@@ -2028,9 +2031,8 @@ def skin(ctx: Ctx) -> None:
             while (job := shares.take(False)) is not None:
                 if shares.lost is not None and not frames_api.may_fall_back(ctx, shares.lost):
                     return  # the run was cancelled or may not go on here
-                look_up(job, False)
                 try:
-                    rec = retouch(job)
+                    rec = {} if look_up(job, False) else retouch(job)
                 except frames_api.Superseded:
                     rec = {}
                 if shares.done(False, job):  # else the worker had it first
@@ -2055,11 +2057,12 @@ def skin(ctx: Ctx) -> None:
             return {k_: fut.result() for k_, fut in futures.items()}
 
     def render_batch(there_jobs: list[dict], here_jobs: list[dict]) -> None:
-        nonlocal device, here_name, both
+        nonlocal device, here_name, both, lane, unavailable
         done_jobs: dict[int, dict] = {}
         batch, there_first = [*there_jobs, *here_jobs], [True] * len(there_jobs) + [False] * len(here_jobs)
         # the worker's share is queued first, this machine's runs meanwhile, then the worker's comes back in order
         lost = None
+        shares = None
         if lane is not None and (there_jobs or (both is not None and here_jobs)):
             log(f"skin: {len(there_jobs)} piece(s) to retouch on the remote worker")
             remote = frames_api.Remote(ctx, lane)
@@ -2088,15 +2091,13 @@ def skin(ctx: Ctx) -> None:
                         if both is None or j.get("future") is not None:
                             made = j["future"].result()
                             if not j["there"]:
-                                look_up(j, True)  # this machine's piece, taken over: kept under the worker's key
+                                look_up(j, True, reuse=False)
                             keep(j, made)
                 except BaseException as e:  # noqa: BLE001 - the worker's jobs end with the stage, whatever stopped it
                     lost = e
                     if not frames_api.may_fall_back(ctx, e):
                         raise
                 settled = lost is None
-                if both is not None:
-                    shares.note(ctx, lane)
             finally:
                 remote.close(abandon=not settled)
         else:
@@ -2107,6 +2108,8 @@ def skin(ctx: Ctx) -> None:
                 if made is None or j.get("cached"):
                     continue
                 if made.done() and not made.cancelled() and made.exception() is None:
+                    if not j["there"]:
+                        look_up(j, True, reuse=False)
                     keep(j, made.result())
             rest = [j for j in there_jobs if not j.get("cached")]
             if here_name is None:
@@ -2116,6 +2119,7 @@ def skin(ctx: Ctx) -> None:
             lane.record(ctx)["frames_on"] = here_name
             frames_api.fell_back(ctx, lane, lost, here_name, len(rest), relane=was_alone)
             why = open_here() if models is None else None
+            unavailable = why
             for j in rest:
                 j["reason"] = why
                 if why is None:
@@ -2124,6 +2128,10 @@ def skin(ctx: Ctx) -> None:
         for job in batch:
             if job["reason"] is None and not job.get("cached"):
                 keep(job, done_jobs[job["k"]])
+        if shares is not None:
+            shares.note(ctx, lane)
+        if lost is not None:
+            lane = None
 
     scenes = [float(scene["t"]) for scene in (track or {}).get("scenes") or []]
     try:
@@ -2144,7 +2152,10 @@ def skin(ctx: Ctx) -> None:
                 job["params"] = {**params, "strength": strength}
                 job["cached"] = False
                 job.pop("here", None), job.pop("future", None)
-                if not look_up(job, job["there"]):
+                if unavailable:
+                    job["reason"] = unavailable
+                    continue
+                if not look_up(job, lane is not None and job["there"]):
                     (there_jobs if job["there"] else here_jobs).append(job)
             render_batch(there_jobs, here_jobs)
     finally:

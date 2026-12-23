@@ -110,6 +110,49 @@ class _There:
         return req if self.ok else None
 
 
+@pytest.mark.parametrize("fps,frames,size", [(0.0, 1, (32, 18)), (30.0, mt.MAX_LOW_FRAMES + 1, (32, 18)), (30.0, 1, (33, 18))])
+def test_finish_checks_the_low_alpha_before_decoding(monkeypatch, fps, frames, size):
+    monkeypatch.setattr(mt, "display_size", lambda _: (64, 36))
+    monkeypatch.setattr(mt, "probe_media", lambda _: {"streams": [{"codec_type": "video", "width": size[0], "height": size[1]}]})
+    monkeypatch.setattr(mt, "_finish", lambda *a, **kw: pytest.fail("started processing invalid input"))
+    ctx = EngineCtx("cpu", Path("scratch"), {}, lambda _: None)
+    with pytest.raises(EngineError) as error:
+        mt.finish_low(mt.MatteReq(Path("rush"), 0, frames, fps), ctx, Path("low"), 32, 0.6)
+    assert error.value.kind == "bad_input"
+
+
+def test_a_prefetched_piece_cannot_keep_the_next_pieces_frame_budget(monkeypatch):
+    import contextlib
+    import io
+
+    monkeypatch.setattr(mt, "display_size", lambda _: (3840, 2160))
+    monkeypatch.setattr(mt, "_retain_limit", lambda _: mt.RETAIN_BYTES)
+    monkeypatch.setattr(mt.tempfile, "TemporaryFile", lambda **kw: io.BytesIO())
+    monkeypatch.setattr(mt.tempfile, "SpooledTemporaryFile", lambda **kw: pytest.fail("retained in lent memory"))
+
+    class Prepared(Exception):  # noqa: N818
+        pass
+
+    def stop(*args):  # noqa: ANN002, ANN202
+        raise Prepared
+
+    monkeypatch.setattr(mt, "write_rgb", stop)
+    monkeypatch.setattr(mt, "decode_range", lambda *a, **kw: iter(()))
+    ctx = EngineCtx("cpu", Path("scratch"), {}, lambda _: None, threads=1)
+    req = mt.MatteReq(Path("rush"), 0, 16, 30.0, stride=3)
+    token = mt.HOLDS_FRAMES.set(lambda: contextlib.nullcontext())
+    try:
+        with mt.frame_budget(16 * 3840 * 2160 * 3), pytest.raises(Prepared):
+            mt.run_matte_remote(req, ctx, stop, 1024, lambda *_: (1024, 1024))
+    finally:
+        mt.HOLDS_FRAMES.reset(token)
+
+
+def test_an_older_worker_without_finish_gets_no_processor_work():
+    client = SimpleNamespace(cfg=SimpleNamespace(off=(), pin=""), blocked_engines=set(), health_or_known=lambda: {"engines": {}})
+    assert not offers_processor(finish, client)
+
+
 def test_the_first_piece_is_finished_here_and_the_next_one_there():
     there = _There()
     room = _Room(lambda: 10, lambda: False, there)

@@ -31,8 +31,8 @@ Protocol 3 includes client job ids, renewable leases/cancellation, tiny-matte ba
 requests. An engine may split its work (``remote_split``). ``matte/birefnet`` does: the client makes a lossless
 proxy of just the requested range (each frame as the model is given it: squashed to the model's S x S input) and
 sends a ``rushes.engines.matte:MatteLowReq``; the worker returns the 16-bit low-resolution alpha, and the client lifts
-it onto its own full-resolution frames (guided upsample, temporal filter, feather, encode). Whole rush files are no
-longer sent for it. A client and worker with different protocol majors refuse each other up front with a clear error.
+it onto full-resolution frames or sends the whole rush and low alpha to a worker for `matte_finish/tiles`.
+A client and worker with different protocol majors refuse each other up front with a clear error.
 
 The worker must run the same engine **version** (it is part of the cache fingerprint); a mismatch fails the probe.
 A remote GPU result counts as the ``gpu`` backend class, like a local GPU result (ADR 0011).
@@ -77,6 +77,7 @@ from __future__ import annotations
 
 import collections.abc
 import contextlib
+import copy
 import dataclasses
 import hashlib
 import http.client
@@ -1600,6 +1601,12 @@ class RemoteEngine:
         if lanes > 1 and self._pieces:  # which worker ran how many pieces: never in a key
             out["worker_pieces"] = dict(sorted(self._pieces.items()))
         return {**out, "worker_inference_batches": sorted(self._batches, reverse=True)} if self._batches else out
+
+    def for_frame_batch(self) -> RemoteEngine:
+        """Share worker availability and measurements, with a separate cancellation owner for each batch."""
+        batch = copy.copy(self)
+        batch._cancelled = threading.Event()
+        return batch
 
     def cancel_all(self, reason: str = "the run was cancelled") -> None:
         """Stop this wrapper's current and not-yet-posted jobs, including a call still uploading its blobs."""

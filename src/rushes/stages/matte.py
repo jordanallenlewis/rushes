@@ -40,6 +40,7 @@ pixels over time. This keeps desk microphones and arms opaque without widening t
 Invariants:
 - Publish overlapping remote piece checks in EDL order. Test: tests/test_matte.py::test_remote_checks_overlap_in_order
 - A remote piece holds frame memory only while it is prepared or finished here. Test: tests/test_matte.py::test_a_piece_at_the_worker_lends_its_memory_to_the_next_one
+- The earliest waiting piece takes newly freed memory first. Test: tests/test_matte.py::test_freed_memory_goes_to_the_earliest_waiter_even_when_empty
 - Skip faceless pieces without writing a matte file. Test: tests/test_matte.py::test_matte_skips_pieces_without_face
 - Record no engine when no planned range consumes alpha. Test: tests/test_matte.py::test_matte_with_no_alpha_consumer_selects_no_engine
 """
@@ -151,12 +152,11 @@ class _Room:
         self.changed = threading.Condition()
 
     def _fits(self, order: int, weight: int) -> bool:
-        return not self.used or (min(self.waiting) == order and self.used + weight <= self.budget())
+        return min(self.waiting) == order and (not self.used or self.used + weight <= self.budget())
 
-    def _wait(self) -> None:
+    def _check_stopped(self) -> None:
         if self.stopped():
             raise KeyboardInterrupt("matte run cancelled while a piece waited for memory")
-        self.changed.wait(0.2)
 
     def _give(self, weight: int) -> None:
         with self.changed:
@@ -168,8 +168,10 @@ class _Room:
         with self.changed:
             self.waiting.append(order)
             try:
+                self._check_stopped()
                 while not self._fits(order, weight):
-                    self._wait()
+                    self.changed.wait(0.2)
+                    self._check_stopped()
                 self.used += weight
             finally:
                 self.waiting.remove(order)
@@ -187,13 +189,14 @@ class _Room:
             self.waiting.append(order)
             try:
                 while True:
+                    self._check_stopped()
                     if self.finishing and self.there is not None and (client := self.there.take()) is not None:
                         break
                     if self._fits(order, weight):
                         self.used += weight
                         self.finishing += 1
                         break
-                    self._wait()
+                    self.changed.wait(0.2)
             finally:
                 self.waiting.remove(order)
                 self.changed.notify_all()

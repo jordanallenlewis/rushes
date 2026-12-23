@@ -1,6 +1,7 @@
 """Health measurements for subject alpha mattes.
 
 Invariants:
+- Judge the picture scale at float32 precision. Test: tests/test_alpha_health.py::test_picture_scale_uses_single_precision_before_the_threshold
 - A moving gap needs overlapping camera and alpha evidence in an adjacent frame. Test: tests/test_alpha_health.py::test_moving_gap_needs_matching_picture
 - A clean soft silhouette must score zero interior dips. Test: tests/test_alpha_health.py::test_clean_soft_silhouette_has_no_interior_dips
 - Repair weak alpha on dark clothing while preserving visible background inside it. Test: tests/test_alpha_health.py::test_repair_preserves_background_inside_black_pocket
@@ -91,7 +92,7 @@ def _picture_scale(picture: np.ndarray) -> float:
     p = np.asarray(picture)
     if np.issubdtype(p.dtype, np.integer):
         return float(np.iinfo(p.dtype).max)
-    return 255.0 if p.size and float(np.nanmax(p[..., :3] if p.ndim == 3 else p)) > 1.5 else 1.0
+    return 255.0 if p.size and np.float32(np.nanmax(p[..., :3] if p.ndim == 3 else p)) > 1.5 else 1.0
 
 
 def _picture_array(picture: np.ndarray, shape: tuple[int, ...], scale: float | None = None) -> np.ndarray:
@@ -431,6 +432,10 @@ def interior_dips(
             "largest_hole_component": 0,
             "holes": 0,
         }
+    if picture is not None:
+        picture = np.asarray(picture)
+        if picture.shape[:2] != a.shape or not (picture.ndim == 2 or (picture.ndim == 3 and picture.shape[2] >= 3)):
+            raise ValueError("interior_dips: picture must be an HxW, HxWx3, or HxWx4 array matching alpha")
     margin = max(1.0, 0.015 * min(a.shape))
     filled, interior = _silhouette(a > 0.5, margin)
     low_labels, opening = soft_components(a, margin)
@@ -443,8 +448,6 @@ def interior_dips(
     inside[0] = False
     candidates = np.flatnonzero(inside & ~opening)
     if len(candidates):  # each region is judged in its own box: a noisy 4K matte has hundreds
-        if picture is not None and np.shape(picture)[:2] != a.shape:
-            _picture_array(picture, a.shape)  # raises: the picture does not match
         scale = _picture_scale(picture) if picture is not None else 1.0
         reach = _gap_reach(a.shape) + 1 + TEXTURE_SIZE // 2
         boxes = find_objects(low_labels)
