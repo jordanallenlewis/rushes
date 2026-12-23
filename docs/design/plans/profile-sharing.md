@@ -136,7 +136,10 @@ On install, `share.check_lock` loads the profile with the installed Rushes and c
 something does, the page says so: "Rushes changed 3 settings this style builds on since it was made", lists them, and
 offers **Keep it as it was made** (default) or **Use today's values**. "As it was made" writes every shared key of the
 lock, also those equal to today's defaults, so that an update of Rushes after the install changes nothing. A `hub:` style
-gets the lock's values on every load. The local keys are listed apart, because the style cannot set them.
+gets the lock's values on every load. The values the author had not set stay apart from the author's own (`[share.made]`,
+`share.parted`) and count as inherited: some stages, such as the Shorts' captions, use a setting of their own unless the
+profile chose one, and a lock must not look like a choice. An export of an installed style holds the author's settings
+again and the same lock. The local keys are listed apart, because the style cannot set them.
 
 The importer cannot tell whether the lock's other values really were the defaults of `made_with`. The hub can: it must
 make the lock itself, with that version of Rushes, and refuse a file whose hash differs.
