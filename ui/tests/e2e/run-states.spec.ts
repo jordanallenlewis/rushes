@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { phoneBarDistinct } from './util';
+import { phoneBarDistinct, resetFeedback } from './util';
 
 async function startRun(page: Page) {
   await page.goto('#/take/sample-take/talking-head/run');
@@ -14,7 +14,9 @@ async function startRun(page: Page) {
 // First in this file: the recorded run is finished, and the tests below start another one.
 test.describe('phone, finished run', () => {
   test.use({ viewport: { width: 393, height: 852 }, hasTouch: true });
+  test.beforeEach(async ({ page }) => resetFeedback(page));
   test('a finished run offers the video, with one name per button', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('rushes.autonomy', 'hands-off'));
     await page.goto('#/take/sample-take/talking-head/run');
     const bar = page.getByRole('navigation', { name: 'Take controls' });
     await expect(bar.getByRole('button', { name: 'Watch' })).toBeVisible();
@@ -27,17 +29,55 @@ test.describe('phone, finished run', () => {
     await expect(bar.getByRole('button', { name: 'Watch' })).toHaveCount(0);
   });
 
-  // #236: no two items of the bar share a name in any state; a done run that waits for sign-off marks the Review tab
-  // rather than adding a second Review.
-  test('done, not signed: the slot offers the video and the Review tab says it waits', async ({ page }) => {
+  test('a completed run with optional questions offers Watch and never claims to wait for review', async ({ page }) => {
     await page.goto('#/take/sample-take/talking-head/run');
+    const bar = page.getByRole('navigation', { name: 'Take controls' });
+    await expect(page.getByRole('button', { name: 'Agent, 2 questions' })).toBeVisible();
     expect(await phoneBarDistinct(page)).toBe('Watch');
-    const review = page.getByRole('navigation', { name: 'Take controls' }).getByRole('tab', { name: /Review/ });
-    await expect(review).toHaveClass(/attention/);
-    await expect(review).toHaveAccessibleName('Review, waiting for your sign-off');
+    await expect(bar.getByRole('tab', { name: 'Review' })).not.toHaveClass(/attention/);
+    await expect(page.getByText('Waiting for you')).toHaveCount(0);
   });
 
-  test('done and signed: the slot offers the video and the Review tab is plain', async ({ page }) => {
+  test('Pause stays available while optional changes queue and questions go through', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+    const active = { run_id: 'active-test', take: 'sample-take', profile: 'talking-head', state: 'running', argv: [] };
+    await page.route('**/api/runs', route => route.fulfill({ json: {
+      rushes_json: 1, command: 'serve runs', ok: true, warnings: [], data: [active],
+    } }));
+    await page.goto('#/take/sample-take/talking-head/run');
+    await expect(page.locator('.status-pill')).toContainText('Running');
+    const bar = page.getByRole('navigation', { name: 'Take controls' });
+    await expect(bar.getByRole('button', { name: 'Pause' })).toBeVisible();
+    expect(await phoneBarDistinct(page)).toBe('Pause');
+    const answer = page.getByRole('button', { name: /^Agent, / });
+    await answer.click();
+    const prompt = page.getByTestId('agent-question');
+    await expect(prompt).toBeFocused();
+    await expect(prompt).toBeInViewport();
+    await expect(prompt).toContainText("I'll keep working.");
+    await expect(page.getByText('Changes wait until this run ends')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Queue', exact: true })).toBeDisabled();
+    await prompt.getByText('Key lines only').click();
+    const box = page.getByLabel('Message to Rushes');
+    const asked = page.waitForRequest(r => r.method() === 'POST' && r.url().includes('/thread'));
+    await box.fill('Why this opening?');
+    await box.press('Enter');
+    expect((await asked).postDataJSON()).toMatchObject({ mode: 'ask' });
+    const remove = prompt.getByRole('button', { name: 'Remove zoom' });
+    await expect(remove).toBeInViewport();
+    expect((await remove.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await remove.click();
+    const queued = page.getByRole('log').locator('.you').filter({ hasText: 'Remove zoom' }).filter({ hasText: 'Queued' });
+    await queued.getByRole('button', { name: 'Cancel' }).click();
+    await expect(remove).toBeVisible();
+    await page.keyboard.press('Escape');
+    await answer.click();
+    await expect(prompt).toBeFocused();
+    await expect(remove).toBeInViewport();
+  });
+
+  test('signed and hands-off offers the video and the Review tab is plain', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('rushes.autonomy', 'hands-off'));
     await page.route(/\/api\/takes\/sample-take\/signoff\?/, async (route) => {
       const res = await route.fetch();
       const env = await res.json();
@@ -101,7 +141,7 @@ test('the Details panel of a finished run fits its column at 1920x1080', async (
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto('#/take/sample-take/talking-head/run');
   await expect(page.locator('.status-strip h1')).toContainText('Finished');
-  await page.getByRole('button', { name: 'Details' }).click();
+  await page.getByRole('button', { name: 'Details', exact: true }).click();
   const panel = page.getByRole('dialog', { name: 'Run details' });
   await expect(panel).toBeVisible();
   await expect(panel.getByLabel('Pipeline stages')).toBeVisible();
@@ -147,7 +187,7 @@ test('running and paused states keep one clear action', async ({ page }) => {
   await cancel.getByRole('button', { name: 'Keep running' }).click();
   await expect(cancel).toBeHidden();
 
-  await page.getByRole('button', { name: 'Details' }).click();
+  await page.getByRole('button', { name: 'Details', exact: true }).click();
   await expect(page.getByLabel('Pipeline stages')).toBeVisible();
   expect(await page.locator('.btn.primary:visible').count()).toBeLessThanOrEqual(1);
   await page.getByRole('button', { name: 'Pause' }).first().click();

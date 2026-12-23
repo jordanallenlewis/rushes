@@ -1,10 +1,8 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
   import { onMount, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
-  import { shell } from '../lib/shell.svelte';
   import { newestFrame, type KeptFrame } from '../lib/frameStrip';
   import { seek } from '../lib/seek.svelte';
   import { withSchedStatus } from '../lib/runModel';
@@ -19,7 +17,7 @@
   import ResultCards from '../components/ResultCards.svelte';
   import VersionHistory from '../components/VersionHistory.svelte';
 
-  let { s, summary, startRun, master, readOnly = false, choice }: { choice?: Snippet; master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[] }) => Promise<void> } = $props();
+  let { s, summary, startRun, master, readOnly = false }: { master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[] }) => Promise<void> } = $props();
   let names = $state<ComputerNames>();
   $effect(() => {
     if (app.caps.workers) void app.client.workers().then((result) => { names = result; }).catch(() => {});
@@ -41,6 +39,11 @@
     return best ?? r.current ?? [...r.order].reverse().find((name: string) => !!r.stages[name]?.frame) ?? null;
   });
   $effect(() => { const follow = following; untrack(() => (holdStage = follow ? null : (holdStage ?? autoStage))); });
+  // Only scrubbing adds a reference. Previewing a question leaves the answer chip in place.
+  function scrub(frame: KeptFrame | null) {
+    pinned = frame;
+    if (frame) s.point = { at: frame.t_out };
+  }
   const scrubStage = $derived(!following && holdStage ? holdStage : autoStage);
   const kept = $derived(scrubStage ? (s.frames.byStage[scrubStage] ?? []) : []);
   $effect(() => { const first = reducedMotion && !following && !pinned ? kept[0] : null; if (first) untrack(() => (pinned = first)); });
@@ -90,7 +93,7 @@
   }
   async function signOff() {
     const group = summary.needsYou?.group;
-    if (!group) { shell.setInspector(true); shell.setTab('agent'); return; }
+    if (!group) return;
     busy = true;
     try {
       s.signoff = await app.client.sign(s.take, s.profile, group, '');
@@ -108,7 +111,6 @@
 
 {#if !r.run && (s.conn === 'live' || s.conn === 'norun') && !s.status}
   <div class="panel fill"><EmptyState icon="play" title="This take has not run yet"><p>Press <b>Run</b> at the top right. Progress and choices appear here while it works.</p>{#if s.sources.length}<div class="sources" aria-label="Sources of this take"><SourceList sources={s.sources} /></div>{/if}</EmptyState></div>
-{@render choice?.()}
 {:else}
   <div class="run-view">
     <div class="top">
@@ -121,13 +123,12 @@
     />
     <!-- Details lists every step itself: while it is open, the closed rows make room so the video stays whole -->
     {#if !detailsOpen}<ProgressChecklist run={s.run} />{/if}
-    <div hidden={detailsOpen}>{@render choice?.()}</div>
     {#if !s.active && lastTurn}<ResultCards turn={lastTurn} take={s.take} profile={s.profile} />{/if}
     {#if !detailsOpen && !s.active && !readOnly && app.caps.versions && s.status?.versions?.length}<VersionHistory take={s.take} profile={s.profile} versions={s.status.versions} onreverted={() => void s.refresh()} />{/if}
     {#if detailsOpen}<Details {names} {s} run={r} bind:selected {readOnly} onclose={() => (detailsOpen = false)} onrerun={rerun} />{/if}
     </div>
     <div class="preview"><LiveFrame {s} {master} pinned={following ? null : pinned} pinnedStage={scrubStage} /></div>
-    <LiveScrub frames={kept} stage={scrubStage ?? 'run'} duration={s.duration} peaks={s.peaks} decisions={s.agent.decisions} bind:following bind:pinned />
+    <LiveScrub frames={kept} stage={scrubStage ?? 'run'} duration={s.duration} peaks={s.peaks} decisions={s.agent.decisions} bind:following bind:pinned={() => pinned, scrub} />
   </div>
 {/if}
 

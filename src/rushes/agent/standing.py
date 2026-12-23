@@ -55,7 +55,7 @@ def text(tool: str, args: dict, env: dict) -> str:
 
 
 def _project(args: dict) -> str:
-    from .. import conversation, profiles  # noqa: PLC0415
+    from .. import profiles, standing  # noqa: PLC0415
     from ..artifacts import read_artifact  # noqa: PLC0415
 
     take = Path(args["take"])
@@ -67,7 +67,7 @@ def _project(args: dict) -> str:
         run = Path(args["out"]) if "out" in args else take / "_rushes" / profile.name
         path = run / "work" / "draft" / "review.json"
         pack = read_artifact(path, "review_pack") if path.exists() else {}
-        said = conversation.standing(take, run, pack, profile)
+        said = standing.standing(take, run, pack, profile)
     except (RushesError, profiles.ProfileError, OSError, ValueError, KeyError):
         return ""  # the tool's own result tells what is wrong with the project
     if not said.decided:

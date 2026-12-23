@@ -24,6 +24,13 @@ export function usable(ev: unknown): ev is RushesEvent {
 }
 
 export class Session {
+  draft = $state('');
+  // Keep dismissals across desktop and phone layouts for this run only.
+  answers = $state<{ run: string | null; count: number; closed: Record<string, { time: number; line: string }> }>({ run: null, count: 0, closed: {} });
+  point = $state<import('./conversation').Point | null>(null);
+  board = $state.raw<import('./boardSession.svelte').BoardSession | null>(null);
+  review = $state.raw<{ list: import('./reviewModel').Decision[]; seek: (time: number) => void; saving: boolean; src: string; off: number } | null>(null);
+  hasCopilot = $state(false);
   run = $state<RunView>(emptyRun());
   agent = $state<AgentView>(emptyAgent());
   conn = $state<Conn>('connecting');
@@ -252,14 +259,28 @@ export class Session {
     this.canRedo = this.redoStack.length > 0;
   }
 
-  async loadFeedback(): Promise<void> {
-    if (this.fb.dirty) return; // unsaved edits (also those made from the Run page rail) must survive switching views
+  async loadFeedback(changedId?: string): Promise<void> {
+    if (this.fb.dirty && !changedId) return; // unsaved edits (also those made from the Run page rail) must survive switching views
     try {
       const f = await app.client.feedback(this.take, this.profile);
-      this.fb = fromFeedback(f);
-      this.changes = changesFrom(f);
+      if (this.fb.dirty && !changedId) return;
+      const saved = fromFeedback(f);
       this.fbText = plainText(f);
-      this.savedKey = JSON.stringify(this.feedbackFile());
+      const changes = changesFrom(f);
+      this.savedKey = JSON.stringify(this.fileOf(saved, changes));
+      // A thread removal (or its Undo) writes this vote independently of local answers.
+      // A later Save or local Undo must preserve it without discarding the other drafts.
+      if (changedId) {
+        const sync = (fb: FeedbackState) => {
+          const votes = { ...fb.votes };
+          if (saved.votes[changedId]) votes[changedId] = saved.votes[changedId];
+          else delete votes[changedId];
+          return { ...fb, votes };
+        };
+        for (const step of [...this.undoStack, ...this.redoStack]) step.fb = sync(step.fb);
+        if (this.fb.dirty) this.settle(sync(this.fb), this.changes);
+        else this.settle(saved, changes);
+      } else this.settle(saved, changes);
       this.fbAvailable = true;
     } catch (e) {
       this.fbAvailable = e instanceof ApiError && e.notYet ? false : null;

@@ -68,7 +68,7 @@ export interface RunView {
   secs: number | null;
   endError: RunError | null;
   /** Stages that went on degraded (notice events), newest last; one per stage and message. */
-  notices: { stage: string; kind: string; message: string; fix: string | null; t: number }[];
+  notices: { stage: string; kind: string; message: string; fix: string | null; t: number; video_t?: number }[];
 }
 
 /** The default layer of each stage, used before its `start` event says so. */
@@ -209,7 +209,7 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
       const kind = ev.kind === 'warning' ? 'warning' : 'notice';
       const fix = typeof ev.fix === 'string' && ev.fix ? ev.fix : null;
       const keep = s.notices.filter((n) => !(n.stage === name && n.message === ev.message));
-      next.notices = [...keep, { stage: name, kind, message: ev.message, fix, t: ev.t }].slice(-20);
+      next.notices = [...keep, { stage: name, kind, message: ev.message, fix, t: ev.t, video_t: typeof ev.video_t === 'number' && Number.isFinite(ev.video_t) && ev.video_t >= 0 ? ev.video_t : undefined }].slice(-20);
       next.log = log(s, ev, `${kind}: ${ev.message}`);
       break;
     }
@@ -327,8 +327,10 @@ export function overallProgress(s: RunView, lastSecs: Record<string, number>): n
 const HEADLINES: Record<string, string> = {
   ingest: 'Reading the footage', analyze: 'Looking at the picture', transcribe: 'Transcribing the words',
   retakes: 'Finding retakes', plan: 'Planning the edit', cut: 'Cutting on the words', scan: 'Scanning the screen',
-  picture: 'Planning the picture', audio: 'Mixing the sound', matte: 'Matting the speaker', skin: 'Evening the skin',
+  picture: 'Planning the picture', audio: 'Mixing the sound', matte: 'Separating you from the background', skin: 'Evening the skin',
   bokeh: 'Softening the background', camoverlay: 'Placing the camera', graphics: 'Drawing the graphics',
+  broll: 'Adding supporting footage', cards: 'Showing sources', layout: 'Arranging the picture',
+  moves: 'Adjusting the framing', sfx: 'Adding sound effects', chapterstrip: 'Adding chapter names',
   captions: 'Placing the captions', render: 'Rendering the video', qa: 'Checking the result',
   package: 'Writing title and description', thumbnails: 'Making thumbnails', shorts: 'Cutting the shorts',
 };

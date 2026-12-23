@@ -57,6 +57,7 @@ class NoRoom(LLMError):
     def __init__(self, message: str, rows: list[dict] | None = None, need: int = 0):
         super().__init__(message)
         self.rows, self.need = rows or [], need
+        self.notice = message
 
 
 STRUCTURED_MODES = ("auto", "json_schema", "grammar", "tool", "none")
@@ -420,7 +421,7 @@ def ask_json(
         return ask_json_detail(provider, system, user, schema, check, retries).data
     except NoRoom as e:
         if not splits:
-            _stopped(provider.cfg, e)
+            e.notice = _stopped(provider.cfg, e)
         raise
 
 

@@ -73,10 +73,14 @@ Every event has `schema`, `type`, `seq`, `t` (Unix seconds), `run` and `stage` (
 | `frame` | a live frame: `path` (`work/live/<stage>.jpg`, run-relative), `kind` (`frame`, `matte`: the source with the mask laid over it, `overlay`), and when known `t_out` (output seconds) and `piece` |
 | `device` | where the stage's engine runs: `backend` (`cpu`, `gpu:<backend>` such as `gpu:vulkan`, or `remote:<machine>`, the worker's own label, never a host name) and `engine` (`<family>/<name>`); once per engine and backend in a stage, so a fallback shows as a second `device` |
 | `considering` | agent mind: `message` (what is being decided), `candidates`, `criteria`, `scores` (one per candidate) |
-| `decided` | agent mind: `message`, `reason`, `chosen` (null: nothing placed), `rejected`, `confidence` (0-1), `decision_id` (the R2 id, e.g. `move:0123456789`) |
+| `decided` | agent mind: `message`, `reason`, `chosen` (null: nothing placed), `rejected`, `confidence` (0-1), `decision_id` (the R2 id, e.g. `move:0123456789`), optional `candidates` |
 | `done` | `secs`, `cache`: `hit` (cached result reused), `miss` (the stage ran), `skip` (the profile leaves the stage off); `note`: why, when known: `stages.skip`, `profile: <stage>.enabled = false` (a stage switched off in its section, such as `profile: matte.enabled = false`; it still writes its empty record, so its `secs` is not zero), `take store` (a hit copied from another profile's run of the take) |
 | `error` | `kind` (an [error kind](cli.md#error-kinds-and-exit-codes)), `message`, `fix`, `secs`, optional [`failed_checks`](cli.md#commands) with the full list of failed checks |
 | `run_end` | `ok`, `failed` (the stage, or `null`), `secs`; when the run could not start: `kind` (`locked`), `message`, `fix` |
+
+An optional `video_t` gives the output video time in seconds for a notice or decision. Event time `t` measures run time and cannot locate a video frame.
+
+For a scripted line with multiple attempts, `retakes` sends `take of line N` with candidates in recording order. Each has a label, source filename, clip-relative start and duration in seconds, score, short evidence and a recommended flag for the chosen attempt. The chosen and rejected offsets remain in joined recording time.
 
 New optional fields may be added within version 1. A change to an existing field, or a new required field, means
 `rushes.event/2`.

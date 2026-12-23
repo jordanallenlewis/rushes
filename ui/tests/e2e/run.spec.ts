@@ -14,20 +14,28 @@ async function cancelLiveRun(page: import('@playwright/test').Page) {
 }
 
 // First in the file: it reads the recorded run, before any test here starts a new one.
-test('agent panel shows decisions with reasons from a recorded run (audit view)', async ({ page }) => {
+test('agent panel says each decision with its reason from a recorded run (audit view)', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
   const agent = page.getByRole('complementary', { name: 'Agent' });
-  await expect(agent).toContainText('Keep the second attempt');
-  await expect(agent).toContainText('Instead of: First attempt (false start)');
+  const decision = (text: string) => agent.getByTestId('agent-decision').filter({ hasText: text });
+  await expect(agent).toContainText('I kept the second take because you finished the sentence and spoke more steadily.');
+  const retake = decision('I kept the second take');
+  await retake.getByRole('button', { name: /^Actions for/ }).click();
+  await retake.getByRole('button', { name: /^Details:/ }).click(); // what it turned down, how sure, the raw record: behind Details
+  await expect(retake).toContainText('Instead of: First attempt (false start)');
   // serve's own shapes (events.py): decided with message / chosen / reason / decision_id, and a notice
-  await agent.getByRole('button', { name: /Camera moves/ }).click(); // two camera moves group; the single decisions show inline
-  await expect(agent).toContainText('Push in to 112% at 0:12');
-  await expect(agent).toContainText('covers the jump cut at 0:12');
-  await agent.getByText('Details', { exact: true }).first().click(); // the raw record lives behind the card's details
-  await expect(agent).toContainText('punch-in at 12.40 s: kind punch-in');
-  await expect(page.getByRole('button', { name: /note.*no face track on part 4 of the video/i })).toBeVisible();
-  await agent.getByRole('button', { name: /^Questions for you/ }).click(); // a finished run folds its questions away
-  await expect(agent.getByRole('button', { name: 'Let the agent decide' })).toBeVisible();
+  await expect(agent).toContainText('I zoomed in at 0:12 to hide the cut.');
+  const timed = decision('I zoomed in at 0:12');
+  await timed.getByRole('button', { name: /^Actions for/ }).click();
+  await timed.getByRole('button', { name: 'Details' }).click();
+  await expect(timed).toContainText('punch-in at 12.40 s: kind punch-in');
+  await expect(timed).toContainText('How sure: fairly sure, 87%');
+  // a note is a message of its own, and a question stays open at the bottom with its choices
+  await expect(agent.getByTestId('agent-notes')).toContainText(/I lost track of your face/i);
+  const question = agent.getByTestId('agent-question').filter({ hasText: 'Which lines should have captions?' });
+  await expect(question.getByRole('button', { name: 'Key lines only' })).toBeVisible();
+  await expect(question.getByRole('button', { name: /Current:.*Every sentence/ })).toBeVisible();
+  await expect(agent.getByRole('textbox')).toHaveCount(1);
 });
 
 // These two read the recorded run as well, so they too come before any test here starts a run.
@@ -83,7 +91,7 @@ test('after the run the agent waits for the review', async ({ page }) => {
 
 test('run view follows a live run: stages, frame, device, pause and cancel', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
-  await page.getByRole('button', { name: 'Details' }).click();
+  await page.getByRole('button', { name: 'Details', exact: true }).click();
   await expect(page.getByLabel('Pipeline stages')).toBeVisible();
   await waitIdle(page);
   // This mock serves capabilities.signoff: hands-on sends `signoff: true` and the server takes it.
@@ -117,13 +125,14 @@ test('agent panel: deciding between, and pick this instead', async ({ page }) =>
   await startExistingRun(page);
   const deciding = page.getByRole('region', { name: 'Deciding between' });
   await expect(deciding).toBeVisible({ timeout: 20_000 });
-  // two rows, each with its score as a bar, and a plain 28 px button to overrule the agent
-  await expect(deciding.getByRole('meter')).toHaveCount(2);
-  const pick = deciding.getByRole('button', { name: /^Pick this/ }).first();
-  expect((await pick.boundingBox())!.height).toBe(28);
-  await expect(pick).not.toHaveClass(/primary/);
-  await pick.click();
-  await expect(page.getByRole('status').filter({ hasText: 'Asked the agent to use' })).toBeVisible();
+  await expect(deciding.getByRole('meter')).toHaveCount(0);
+  await expect(deciding.getByText('Recommended')).toBeVisible();
+  await expect(deciding.getByRole('button', { name: /Play Take 1/ })).toBeVisible();
+  await deciding.locator('summary').first().click();
+  await expect(deciding.getByText(/score: 0.41/)).toBeVisible();
+  await deciding.getByRole('button', { name: 'Use take 1' }).click();
+  await expect(page.getByRole('log').getByText('Queued')).toBeVisible();
+  await page.getByRole('log').getByRole('button', { name: 'Cancel' }).click();
   await cancelLiveRun(page);
 });
 
@@ -142,7 +151,7 @@ test('live scrub: scrub back through rendered frames, then go live; lanes show w
   await page.goto('#/take/sample-take/talking-head/run');
   await waitIdle(page);
   await startExistingRun(page);
-  await page.getByRole('button', { name: 'Details' }).click();
+  await page.getByRole('button', { name: 'Details', exact: true }).click();
   const lanes = page.getByRole('region', { name: 'Machine lanes' });
   await expect(lanes).toBeVisible({ timeout: 20_000 });
   await expect(lanes.getByLabel('Lane Editing desk · CPU')).toBeVisible();

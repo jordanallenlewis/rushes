@@ -14,6 +14,7 @@ export interface Decision {
   t1: number;
   label: string;
   text: string;
+  reason?: string;
   stale: boolean;
   /** Whether feedback can approve / reject it (rushes.feedback/1 ids; a word trim is shown, not voted on). */
   votable: boolean;
@@ -55,7 +56,7 @@ export function decisions(pack: ReviewPack): Decision[] {
   for (const m of Array.isArray(pack.moves) ? pack.moves : []) {
     if (typeof m?.out0 !== 'number') continue;
     const zoom = typeof m.scale0 === 'number' && typeof m.scale1 === 'number' ? `Zoom ${Math.round(m.scale0 * 100)}% to ${Math.round(m.scale1 * 100)}%` : '';
-    out.push({ id: m.id, rev: m.rev, kind: 'move', t0: m.out0, t1: typeof m.out1 === 'number' ? m.out1 : m.out0, label: `Camera ${String(m.kind).replace(/[-_]+/g, ' ')}`, text: trim(`${zoom}${m.reason ? `${zoom ? ' · ' : ''}${m.reason}` : ''}`), stale: !!m.stale, votable: true });
+    out.push({ id: m.id, rev: m.rev, kind: 'move', t0: m.out0, t1: typeof m.out1 === 'number' ? m.out1 : m.out0, label: /^(punch-in|region-punch-in|reaction-punch-in|push-in|pull-out|screen-zoom|ken-burns)$/.test(m.kind) ? 'Camera zoom' : 'Camera movement', text: zoom, reason: m.reason, stale: !!m.stale, votable: true });
   }
   for (const c of pack.chapters)
     out.push({ id: c.id, rev: c.rev, kind: 'chapter', t0: c.t, t1: c.t, label: 'Chapter', text: c.title, stale: c.stale, votable: true });
@@ -113,7 +114,7 @@ export function emptyFeedback(): FeedbackState {
 }
 
 /** Toggle: the same action twice clears the vote. */
-export function vote(s: FeedbackState, d: Decision, action: 'approve' | 'reject'): FeedbackState {
+export function vote(s: FeedbackState, d: Pick<Decision, 'id' | 'rev'>, action: 'approve' | 'reject'): FeedbackState {
   const votes = { ...s.votes };
   if (votes[d.id]?.action === action) delete votes[d.id];
   else votes[d.id] = { action, rev: d.rev, note: votes[d.id]?.note };

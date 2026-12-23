@@ -218,6 +218,24 @@ def parse(text: str, pack: dict, *, at: float | None = None, selected: str | Non
     s, question = _words(text)
     if question:
         return no(f"“{text.strip()}” reads as a question, not a direction")
+    if selected and (
+        match := re.fullmatch(r"remove (zoom|camera move|dissolve|all music|background sound)(?: at [0-9]+:[0-5][0-9])?", s)
+    ):
+        hit = _index(pack).get(selected)
+        sound = {"all music": "music", "background sound": "ambience"}.get(match[1])
+        if not hit or hit[1].get("stale") or hit[0] != ("sound" if sound else "moves") or (sound and hit[1]["kind"] != sound):
+            return {**no("The selected choice is no longer available"), "unavailable": True}
+        sec, item = hit
+        entry = {"id": selected, "rev": item["rev"], "action": "reject"}
+        change = _change(entry, sec, text, item.get("out0"), item)
+        return {"understood": True, "changes": [change], "message": text}
+    if match := re.fullmatch(
+        r"captions: (key lines only|every sentence|off)(?:, instead of (?:every sentence|key lines only|off))?", s
+    ):
+        mode = {"key lines only": "emphasis", "every sentence": "running", "off": "off"}[match[1]]
+        say = f"Captions: {match[1]}"
+        change = {"profile": {"captions.mode": mode}, "say": say, "stage": "captions", "t": None}
+        return {"understood": True, "changes": [change], "message": say}
     parts = _JOIN.split(s)
     changes: list[dict] = []
     for part in parts:
@@ -418,19 +436,21 @@ def parse_to_run(
     selected: str | None = None,
     llm: bool = False,
     messages: list[dict] | None = None,
+    structure_only: bool = False,
 ) -> dict:
     """``rushes feedback parse``: the current review pack of the run, then ``parse``; with ``llm`` and a language model
     set up in the profile (``[llm]``; never from edits.json), what the parser does not understand goes to the model
     through ``feedback.propose``, each proposal checked like a feedback entry; it gets the person's rules, what is
-    decided and the ``messages`` of the thread so far (``rushes.conversation``). Refuses a text over ``MAX_TEXT``
+    decided and the ``messages`` of the thread so far (``rushes.standing``). Refuses a text over ``MAX_TEXT``
     characters and an ``at`` that is not a finite number of seconds. Writes no feedback and no edits; building the pack
     rewrites ``work/draft/review.json`` and ``review.md``, as ``rushes review-pack`` and GET review-pack do."""
-    from . import conversation, disclosure, job_report, review_pack  # noqa: PLC0415
+    from . import disclosure, job_report, review_pack  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
     from .contract import RushesError  # noqa: PLC0415
     from .llm import Provider  # noqa: PLC0415
     from .overlays import live  # noqa: PLC0415
     from .profiles import with_take_values  # noqa: PLC0415
+    from .standing import standing  # noqa: PLC0415
 
     if len(text) > MAX_TEXT:
         raise RushesError("usage", f"the direction is over {MAX_TEXT} characters", fix="say it in a sentence or two")
@@ -461,10 +481,18 @@ def parse_to_run(
     )
     t = float(at or 0.0)
     for_agent = {"notes": [{"t": t, "text": text, "near": fb._near(pack, t)}], "text": None, "unmapped": []}
-    standing = conversation.standing(take, run, pack, base_profile, messages)
-    with disclosure.bound(ctx):
-        props, prof, warns = fb.propose(provider, pack, for_agent, take_prof, standing)
-    job_report.keep_notes(ctx)
+    context = standing(take, run, pack, base_profile, messages, structure_only=structure_only)
+    if structure_only:
+        # Automatic directions expose only validated references and times to the proposer.
+        # Keep the real pack for validation and human-readable explanations.
+        for_agent["structure_only"] = True
+        if selected and selected in _index(pack):
+            for_agent["notes"][0]["near"] = [selected]
+    try:
+        with disclosure.bound(ctx):
+            props, prof, warns = fb.propose(provider, pack, for_agent, take_prof, context)
+    finally:
+        job_report.keep_notes(ctx)
     changes = []
     for p in props:
         entry = {k: v for k, v in p.items() if k not in ("why", "proposed")}

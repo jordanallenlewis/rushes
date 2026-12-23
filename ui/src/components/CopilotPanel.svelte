@@ -68,7 +68,7 @@
 </script>
 
 {#if report}
-  <details class="panel copilot">
+  <details class="copilot">
     <summary>Co-pilot · {report.level === 'advise' ? 'Advise' : 'Run it'} · {items.length} {items.length === 1 ? 'suggestion' : 'suggestions'} · {applied} applied{!report.brief?.topic ? ' · No brief returned' : failed ? ' · Some requests failed' : ''}</summary>
     {#if !report.brief?.topic || failed}<p>The service couldn’t finish every request. The regular run continued.</p>{/if}
     {#if report.brief?.topic}
@@ -111,14 +111,12 @@
 {/if}
 
 <style>
-  .copilot { flex: none; max-height: 32vh; overflow: auto; overflow-wrap: anywhere; padding: var(--s-4); }
+  .copilot { overflow-wrap: anywhere; padding-block: var(--s-3); border-block: 1px solid var(--c-line); }
   summary { cursor: pointer; font-weight: 600; padding-block: var(--s-2); }
   .item { display: flex; gap: var(--s-3); align-items: baseline; padding-block: var(--s-3); border-top: 1px solid var(--c-line); }
   .reason { flex: 1; min-width: 0; }
   small { display: block; }
   p { margin: var(--s-2) 0; }
-  @media (max-width: 540px) {
-    .item { flex-wrap: wrap; }
-    .reason { flex-basis: 100%; order: -1; }
-  }
+  .item { flex-wrap: wrap; }
+  .reason { flex-basis: 100%; order: -1; }
 </style>

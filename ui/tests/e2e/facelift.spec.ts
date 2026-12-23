@@ -456,7 +456,7 @@ test.describe('app shell', () => {
   test('the status bar says what the project is doing and gives up to three shortcuts', async ({ page }) => {
     await review(page);
     const bar = page.locator('footer.statusbar');
-    await expect(bar.getByRole('status')).toHaveText(/Done|Running|Stopped|Needs you|Paused/);
+    await expect(bar.getByRole('status')).toHaveText(/Done|Running|Stopped|Waiting for you|Paused/);
     await expect(bar.getByRole('list', { name: 'Shortcuts' }).getByRole('listitem')).toHaveText(['SpacePlay', 'AKeep', 'RReject']);
     await page.keyboard.press('1');
     await expect(bar.getByRole('list', { name: 'Shortcuts' }).getByRole('listitem').first()).toHaveText('SpacePreview');
@@ -566,7 +566,7 @@ test.describe('review', () => {
     });
     expect(twice).toEqual([]);
     await page.getByRole('tab', { name: 'Agent', exact: true }).click();
-    await expect(page.getByRole('region', { name: 'Agent decisions' })).toBeVisible();
+    await expect(page.getByRole('log', { name: 'Conversation with the agent' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Worth a look' })).toHaveCount(0);
   });
 
@@ -578,13 +578,14 @@ test.describe('review', () => {
     await expect(rows.first()).toContainText('unsure');
     await rows.first().locator('button.body').click();
     const item = page.getByLabel('Selected decision');
-    await expect(item.getByRole('heading')).toHaveText('Camera punch in');
+    await expect(item.getByRole('heading')).toHaveText('Camera zoom');
     await expect(item.getByRole('meter', { name: 'How sure the agent was' })).toHaveAttribute('aria-valuenow', '62');
     await expect(item).toContainText('Unsure · 62%');
-    await expect(item).toContainText('tightens a long pause');
+    await expect(item).toContainText('to make a long pause feel shorter.');
     await expect(item.getByRole('button', { name: 'Use this instead' })).toBeVisible();
     await expect(item.getByRole('button', { name: 'Keep', exact: true })).toHaveClass(/primary/);
-    await expect(decisions(page).getByRole('tab', { name: /^Worth a look/ })).toContainText(/[1-3]/);
+    await expect(decisions(page).getByRole('tab', { name: /^Worth a look/ })).toContainText('2');
+    await expect(decisions(page).getByRole('tab', { name: /^Unsure/ })).toContainText('1');
   });
 
   test('ten decisions kept or rejected from the keyboard in under 15 s, and the focus stays in the list', async ({ page }) => {
@@ -610,7 +611,7 @@ test.describe('review', () => {
     await expect(page.getByRole('button', { name: /^Apply \d+ changes?$/ })).toBeEnabled();
   });
 
-  test('Apply is off with the reason while nothing is pending; N and D put the caret in the one bar', async ({ page }) => {
+  test('Apply is off with the reason while nothing is pending; N puts the caret in the note bar, D in the agent’s one box', async ({ page }) => {
     await review(page);
     const apply = page.getByRole('button', { name: 'Apply', exact: true });
     await expect(apply).toBeDisabled();
@@ -619,10 +620,10 @@ test.describe('review', () => {
     await expect(page.getByLabel('Note at the playhead')).toBeFocused();
     await page.keyboard.press('Escape');
     await page.keyboard.press('d');
-    await expect(page.getByLabel('Direction for the agent')).toBeFocused();
-    await expect(page.getByRole('radio', { name: 'Direct' })).toHaveAttribute('aria-checked', 'true');
-    expect(await page.getByRole('region', { name: 'Shape the video' }).locator('input:not([type="range"])').count()).toBe(1);
-    expect((await page.locator('.shape .bar').boundingBox())!.height).toBe(36);
+    await expect(page.getByLabel('Message to Rushes')).toBeFocused();
+    await expect(page.getByRole('radio', { name: 'Direct' })).toHaveCount(0);
+    await expect(page.getByLabel('Note at the playhead')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Add note', exact: true })).toBeVisible();
     expect((await page.locator('.ctrl').boundingBox())!.height).toBe(40);
   });
 
@@ -770,7 +771,7 @@ test.describe('run', () => {
   test('dark mode: nothing on the run screen is blue or purple; colour is only success, warning, danger', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'dark' });
     await open(page);
-    await page.getByRole('button', { name: 'Details' }).click(); // the steps and the lanes too
+    await page.getByRole('button', { name: 'Details', exact: true }).click(); // the steps and the lanes too
     await expect(page.getByLabel('Pipeline stages')).toBeVisible();
     const media = await page.getByLabel('Live frame').boundingBox();
     const shot = (await page.screenshot()).toString('base64');

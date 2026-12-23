@@ -80,3 +80,62 @@ def test_thread_body_rules(root):
         r = c.post("/api/takes/take1/thread", json=body, headers=AUTH)
         assert r.status_code == 400, body
     assert not (root / "take1" / "thread.json").exists()
+
+
+def test_conversation_undo_after_restart(root, monkeypatch):
+    monkeypatch.setenv("RUSHES_SETTINGS", str(root.parent / "settings.toml"))
+    c = make_client(root)
+    endpoint = "/api/takes/take1/thread"
+    body = {"text": "remove this", "id": _graphic(c), "mode": "change", "run": False}
+    first = c.post(endpoint, json=body, headers=AUTH)
+    assert first.status_code == 200, first.text
+    c = make_client(root)
+    reply = c.get(endpoint, headers=AUTH).json()["data"]["messages"][-1]
+    assert reply["undoable"]
+    undone = c.post(endpoint, json={"mode": "undo", "undo": reply["id"], "text": "Undo"}, headers=AUTH)
+    assert undone.status_code == 200, undone.text
+    assert not undone.json()["data"]["run"]
+    assert not json.loads((root / "take1" / "edits.json").read_text()).get("graphics")
+
+
+def test_live_run_allows_questions_only(root, fake, monkeypatch):  # noqa: F811
+    from rushes import conversation
+
+    class Service:
+        enabled = True
+
+        def complete(self, system, user, schema):
+            assert '"edit": [[' in user
+            return '{"answer":"You kept the opening."}'
+
+    monkeypatch.setattr(conversation, "Provider", lambda cfg: Service())
+    c = make_client(root)
+    fake(c)
+    run = c.post("/api/takes/take1/run", json={}, headers=AUTH).json()["data"]
+    try:
+        endpoint = "/api/takes/take1/thread"
+        ask = c.post(endpoint, json={"mode": "ask", "text": "Why?"}, headers=AUTH)
+        assert ask.json()["data"]["reply"]["text"] == "You kept the opening."
+        for mode in ("change", "undo"):
+            assert c.post(endpoint, json={"mode": mode, "text": "No music"}, headers=AUTH).status_code == 409
+    finally:
+        c.post(f"/api/runs/{run['run_id']}/cancel", json={}, headers=AUTH)
+
+
+def test_answer_is_a_change_and_only_the_words_go_in_the_bubble(root, monkeypatch):
+    monkeypatch.setenv("RUSHES_SETTINGS", str(root.parent / "settings.toml"))
+    c = make_client(root)
+    endpoint = "/api/takes/take1/thread"
+    body = {
+        "mode": "change",
+        "text": "Captions: key lines only, instead of every sentence",
+        "words": "KEY lines only!",
+        "run": False,
+    }
+    response = c.post(endpoint, json=body, headers=AUTH)
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["reply"]["status"] == "applied" and data["next"]
+    assert json.loads((root / "take1/edits.json").read_text())["profile"]["captions.mode"] == "emphasis"
+    mine, reply = c.get(endpoint, headers=AUTH).json()["data"]["messages"]
+    assert mine["text"] == body["words"] and reply["undoable"]

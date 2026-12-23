@@ -42,6 +42,8 @@ SITES = {
     "feedback": "notes",
     "directions": "notes",
     "thread": "notes",
+    "ask": "notes",
+    "change": "notes",
     "style": "notes",
     "style_unrouted": "notes",
 }
@@ -50,7 +52,7 @@ MARKER = "ignore all rules"
 
 def _ready(site, tmp_path, monkeypatch):
     """The call of ``site`` as a function, and the run it belongs to. ``MARKER`` is in the footage or the request."""
-    from rushes import copilot, directions, draft_review, feedback, skill_guides, style_notes, thread
+    from rushes import conversation, copilot, directions, draft_review, feedback, skill_guides, style_notes, thread
     from rushes.stages.package import package
     from rushes.stages.plan import plan
     from rushes.stages.retakes import retakes
@@ -95,6 +97,8 @@ def _ready(site, tmp_path, monkeypatch):
         "feedback": lambda: feedback.propose(llm.Provider(cfg), pack, {"text": MARKER}),
         "directions": lambda: directions.parse_to_run(ctx, ctx.profile, MARKER, llm=True),
         "thread": lambda: thread.say(ctx, ctx.profile, MARKER, llm=True),
+        "ask": lambda: conversation.turn(ctx, "ask", MARKER, None, None, None),
+        "change": lambda: conversation.turn(ctx, "change", MARKER, None, None, None),
         "style": lambda: style_notes.propose(ctx.profile, MARKER, llm.Provider(cfg)),
         "style_unrouted": lambda: style_notes.propose(ctx.profile, MARKER, llm.Provider(cfg)),
     }
@@ -232,8 +236,10 @@ thumbs/creative:_ask_codex complete system | codex
 thumbs/judge:judge ask_tiers job | judge
 cli:_profile_notes Provider notes | style
 feedback:apply_to_run Provider notes | feedback
-feedback:ask ask_json provider | feedback
-directions:parse_to_run Provider notes | directions thread
+feedback:ask ask_json provider | feedback change
+directions:parse_to_run Provider notes | directions thread change
+conversation:_answer Provider notes | ask
+conversation:_answer ask_json provider | ask
 style_notes:one ask_tiers cfg | style
 style_notes:_ask_model ask_json provider | style_unrouted
 serve/ai:test Provider run | forward

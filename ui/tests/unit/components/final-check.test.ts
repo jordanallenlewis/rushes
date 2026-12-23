@@ -17,7 +17,7 @@ function failure(checks: FailedCheck[]) {
   run.ok = false;
   run.failed = 'qa';
   run.endError = { kind: 'gate_failed', message: 'gates failed: ' + checks.map((c) => c.id).join(', '), fix: '', failed_checks: checks };
-  return summarize({ r: run, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, questions: [], stopped: null }).failure!;
+  return summarize({ r: run, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, stopped: null }).failure!;
 }
 
 const five = [

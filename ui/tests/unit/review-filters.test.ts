@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Decided } from '../../src/lib/agentModel';
+import events from '../../mock/fixtures/agent-events.json';
+import { agentReduce, emptyAgent, type Decided } from '../../src/lib/agentModel';
 import { filterDecisions, isUnsure, joinAgent, nextOpen, rowState, worthIds } from '../../src/lib/reviewFilters';
 import { emptyFeedback, vote, type Decision } from '../../src/lib/reviewModel';
 import { defaultSpan, flags, windowAt } from '../../src/lib/timelineFlags';
@@ -49,7 +50,7 @@ describe('filters', () => {
     expect(filterDecisions(list, 'unsure', joined).map((d) => d.id)).toEqual(['move:b']);
   });
   it('worth a look maps the agent picks to their rows', () => {
-    const worth = worthIds(joined, [...joined.values()]);
+    const worth = worthIds(joined);
     expect(worth.has('move:b')).toBe(true);
     expect(filterDecisions(list, 'worth', joined, worth).every((d) => worth.has(d.id))).toBe(true);
   });
@@ -106,4 +107,24 @@ describe('timeline flags and the detail window', () => {
     }
     expect(windowAt(12, 30, 30)).toEqual({ t0: 0, t1: 30 });
   });
+});
+
+it('ranks only choices that actually have review rows and keeps the newest confidence', () => {
+  const account = said('recent', 'move:b', 0.62, 21);
+  const joined = joinAgent(list, [account, said('older', 'move:b', 0.98), ...[1, 2, 3].map(n => said('extra' + n, 'music:' + n, 0.1))]);
+  expect(joined.get('move:b')).toBe(account);
+  expect([...worthIds(joined)]).toEqual(['move:b']);
+  expect(filterDecisions(list, 'unsure', joined)).toEqual([list[5]]);
+  expect(worthIds(joinAgent(list, [said('unmatched', 'move:x', 0.62, 45)])).size).toBe(0);
+});
+
+it('counts the recorded zoom decisions only when Review includes those moves', () => {
+  const { decisions } = events.render.reduce((agent, e, seq) =>
+    agentReduce(agent, { ...e, ...{ seq, t: seq, stage: 'render' } }), emptyAgent());
+  const moves = [dec('move:5d1e7c3a90', 'move', 8.6, 12.4), dec('move:7a2f10c3d4', 'move', 21, 24)];
+  for (const rows of [moves, [list[0]]]) {
+    const joined = joinAgent(rows, decisions);
+    expect(filterDecisions(rows, 'worth', joined, worthIds(joined))).toEqual(rows === moves ? moves : []);
+    expect(filterDecisions(rows, 'unsure', joined)).toEqual(rows === moves ? [moves[1]] : []);
+  }
 });

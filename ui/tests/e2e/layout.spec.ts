@@ -71,7 +71,7 @@ async function problems(page: Page): Promise<string[]> {
 
 test('run view: no clipped or overlapping controls at 1080p', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
-  await page.getByRole('button', { name: 'Details' }).click();
+  await page.getByRole('button', { name: 'Details', exact: true }).click();
   await expect(page.getByLabel('Pipeline stages')).toBeVisible();
   await page.waitForTimeout(800);
   expect(await problems(page)).toEqual([]);
@@ -112,6 +112,7 @@ test('take list: no clipped controls at 1080p', async ({ page }) => {
 test('the check itself catches a clipped control', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
   await expect(page.getByRole('region', { name: 'Decisions' }).locator('li.dec').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Add note', exact: true }).click();
   // a picture that takes more height than the pane has pushes the bar under it out of the pane
   await page.addStyleTag({ content: '.viewer .stagewrap { flex: none !important; height: 1000px !important; }' });
   await page.waitForTimeout(300);

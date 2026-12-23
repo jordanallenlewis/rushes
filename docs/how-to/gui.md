@@ -143,9 +143,8 @@ undoes the earlier change in `edits.json` instead of adding the opposite.
 
 ## Type a direction
 
-In the review view, the **Shape** panel has a box for a direction in plain words. "This" is the decision you picked
-in the list, while the playhead is on it; otherwise it is what is on screen at the playhead. Rushes reads these
-itself:
+In Review, open [Agent](agent-panel.md) and select a decision. The **About** chip gives “this” a target.
+Remove the chip to clear the reference. Rushes understands directions such as these.
 
 - "2 seconds longer", "half a second shorter": a graphic or a B-roll insert stays on screen longer or shorter; a piece
   of the cut ends later or earlier (whole sentences, as when you drag its edge).
@@ -156,11 +155,9 @@ itself:
 The whole direction must be one of these forms ("please" is fine). A sentence with more in it, such as "do not remove
 this" or "why did you remove this?", or a name that is not in the video, is not read as a change.
 
-**Propose** adds the change to the proposed edits and says what it will do, for example *Keep the map insert on
-screen 2 s longer (5.5 s)*. Nothing changes until **Apply**, and you can drop it like any other change. When a
-language model is set up in the profile (`[llm]`), it reads what Rushes does not; its proposals show the same way.
-Otherwise the studio keeps your words as a note and says plainly that they were **NOT applied**. See
-[Give feedback on a draft](feedback.md#typed-directions).
+Send the direction and check the outcome. During a run, changes wait in the queue and questions go through
+immediately. An applied change has **Undo**. If Rushes only saves a note, the video stays the same.
+For the separate feedback workflow see [Give feedback on a draft](feedback.md#typed-directions).
 
 ## If the page says the UI is not built
 
