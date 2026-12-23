@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rushes.keep/1",
+  "title": "What to keep from a finished video (<run>/keep.json)",
+  "description": "The answers to \"Keep any of this for your next video?\" (rushes keep). While the file exists the question is not asked again for this video; it can still be opened.",
+  "type": "object",
+  "required": [
+    "schema",
+    "at",
+    "answers"
+  ],
+  "properties": {
+    "schema": {
+      "const": "rushes.keep/1"
+    },
+    "at": {
+      "type": "string"
+    },
+    "answers": {
+      "type": "object",
+      "description": "per profile key; empty when the question was closed",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "answer",
+          "value"
+        ],
+        "properties": {
+          "answer": {
+            "enum": [
+              "always",
+              "video",
+              "again"
+            ]
+          },
+          "value": {},
+          "profile": {
+            "type": "string",
+            "description": "always: the profile it was saved in"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

@@ -68,6 +68,44 @@ In the studio, the same rows come to you: after you apply feedback in Review, a 
 offer lists them with the takes behind each, with Accept and "Not this" per row (a built-in profile offers only "Not
 this": duplicate it to keep the change). The Style tab in Profiles shows them too.
 
+### Keep choices from a finished video
+
+One video is enough when you say so yourself. When a finished video is signed off
+([cut, look and package](sign-off.md)), Rushes asks once: "Keep any of this for your next video?" It lists what you
+decided while editing that video, and you answer each line on its own: always, only this video, or ask me again.
+
+```bash
+rushes keep take-01 --profile my-style
+```
+
+In the studio the question opens on the video's Outputs page, with one scene before and after your changes when a
+picture can show them.
+
+- **Only your own decisions.** What Rushes, an agent or a language model chose is not in the list. Rushes records who
+  made each edit from this version on, so edits from before it, and a `feedback.json` you wrote by hand, are not
+  offered.
+- **Nothing about the video's subject.** Only settings that are on or off, a number, or one of a fixed list of words.
+  Titles, names, tags, your own word lists and a track you picked stay with the video. The length of one card or one
+  camera move you took out counts only when you did the same to at least three of them.
+- **Last one wins.** A setting you changed three times is listed once, with the value the video was finished with.
+- **Nothing without an answer.** Closing the question saves nothing. It does not come back for this video, but you can
+  open it again on the Outputs page or with `rushes keep`.
+- **Your profile, or a new one.** "Always" goes into the profile in use, or into a new one under a name you give. A
+  built-in profile is never changed: you save a copy. A [locked key](../profiles.md#locked-keys) is not offered.
+- **One step back.** The old version is in the profile's history: "Undo" in the studio, or
+  `rushes profile restore my-style@<n>`.
+
+The answers are kept in `<run>/keep.json` (`rushes.keep/1`): the keys, the answer to each and the value it was for.
+
+A program uses the same command with `--json`: without an answer it only lists, and `--picture` adds the scene as two
+files.
+
+```bash
+rushes keep take-01 --profile my-style --json
+rushes keep take-01 --profile my-style --json --rev <rev> --always captions.position,cut.max_pause --video sound.music
+rushes keep take-01 --profile talking-head --json --always captions.position --as my-clips
+```
+
 ## 3. Write the targets
 
 Add a `[style.targets]` table. Each metric gets a `value`, and optionally a `tolerance` (how far off still counts as

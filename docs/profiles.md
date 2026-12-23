@@ -66,8 +66,8 @@ Add a line to `changelog = [...]` in the profile for each change so the format's
 
 ## History, export and import
 
-Every write by a Rushes command (`profile notes --write`, `profile learn --write`, an "always" note, the studio's
-profile builder, `profile restore`, `profile import`) first keeps the old file in
+Every write by a Rushes command (`profile notes --write`, `profile learn --write`, `keep`, an "always" note, the
+studio's profile builder, `profile restore`, `profile import`) first keeps the old file in
 `<profiles folder>/.history/<name>/<UTC time>.toml`, with a one-line reason beside it. Your own edits in an editor are
 not tracked; keep the folder in git for that.
 

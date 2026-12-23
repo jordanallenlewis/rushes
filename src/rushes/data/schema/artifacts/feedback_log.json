@@ -77,6 +77,7 @@
               "additionalProperties": false
             }
           },
+          "by": {"enum": ["person", "agent", "model"], "description": "who made it (rushes.origin); absent: not known"},
           "previous": {
             "type": "object",
             "description": "Only for scoped feedback. Prior values at the affected anchors for individual undo."
@@ -84,6 +85,22 @@
           "at": {
             "type": "string"
           }
+        },
+        "additionalProperties": false
+      }
+    },
+    "settings": {
+      "type": "array",
+      "description": "Each per-take profile value that was set, oldest first, with who set it. edits.json profile holds the value in use.",
+      "items": {
+        "type": "object",
+        "required": ["key", "value", "source", "at"],
+        "properties": {
+          "key": {"type": "string"},
+          "value": {},
+          "source": {"type": "string"},
+          "by": {"enum": ["person", "agent", "model"], "description": "who made it (rushes.origin); absent: not known"},
+          "at": {"type": "string"}
         },
         "additionalProperties": false
       }
