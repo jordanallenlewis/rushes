@@ -1551,7 +1551,16 @@ components:
   hardware_profiles:
   - cpu
   notes: Plus ffprobe stream checks and a per-platform spec check (resolution, fps, duration, size).
-  contract: {pending: qa}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_ffmpeg_detectors.py. signalstats and astats are not run.
+    entry: rushes.media:detect_runs
+    checked: "2026-12-22"
+    argv: {"-hide_banner": true, "-f": "null"}
+    picture: "scale=320:-2,blackdetect=d={max_black:.2f}:pix_th=0.06,freezedetect=n=0.002:d={shortest:.2f}"
+    opening: "scale=320:-2,blackdetect=d=0.1:pix_th=0.06"
+    silence: "silencedetect=noise={db}dB:d={max_pause}"
+    loudness: "ebur128=peak=true:framelog=verbose"  # peak=true is the true peak
+    loudness_argv: {"-v": verbose, "-nostats": true}  # the per-window lines are logged at verbose
+    probe_argv: {"-v": error, "-show_streams": true, "-show_format": true, "-of": json}  # ffprobe, media.probe
 - id: vmaf-ffmpeg-quality-metrics
   stage: qa
   name: VMAF / ffmpeg-quality-metrics
@@ -1574,7 +1583,14 @@ components:
   - cpu
   - cuda
   notes: Debian ffmpeg lacks the libvmaf filter.
-  contract: {pending: qa}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_vmaf_ffmpeg_quality_metrics.py; ffmpeg's libvmaf only
+    entry: rushes.stages.qa:vmaf_scores
+    checked: "2026-12-22"
+    inputs: [master, mezzanine]  # libvmaf takes the distorted picture first, the reference second
+    argv: {"-hide_banner": true, "-f": "null"}
+    # frames are paired by number: Matroska's millisecond timestamps do not equal the master's
+    graph: "[0:v]trim=start_frame={a}:end_frame={b},settb=AVTB,setpts=N/{rate}/TB,scale={w}:{h}:flags=bicubic,format=yuv420p[d];\
+      [1:v]settb=AVTB,setpts=N/{rate}/TB,scale={w}:{h}:flags=bicubic,format=yuv420p[r];[d][r]libvmaf"
 - id: gitleaks
   stage: qa
   name: gitleaks (secrets on OCR text)
@@ -2785,7 +2801,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Called as an external program (through pytesseract); never vendored.
-  contract: {pending: qa}
+  contract: {covered_by: pytesseract}  # every run of the executable is one of pytesseract's calls
 - id: libass
   stage: captions
   name: libass (subtitle renderer inside FFmpeg)

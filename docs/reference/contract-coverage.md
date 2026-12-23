@@ -2,7 +2,7 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-24 of 42 components that Rushes calls have an invocation contract (57%). See [invocation contracts](../explanation/invocation-contracts.md).
+27 of 42 components that Rushes calls have an invocation contract (64%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
@@ -12,6 +12,7 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | colour-science-ffmpeg-lut3d | contract | rushes.stages.picture:picture |
 | faster-whisper | contract | rushes.engines.asr:faster_whisper |
 | ffmpeg | contract | rushes.hardware:encoder_args |
+| ffmpeg-detectors | contract | rushes.media:detect_runs |
 | flux2-klein | contract | rushes.generate.scene:SceneProvider.generate |
 | gitleaks | contract | rushes.detect:gitleaks_scan |
 | google-api-python-client | contract | rushes.publish.youtube:upload |
@@ -25,11 +26,13 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | pytorch | contract | rushes.picture.skin_torch |
 | rapidocr | contract | rushes.stages.scan:_ocr_engine |
 | video-depth-anything | contract | rushes.engines.depth:vda_small |
+| vmaf-ffmpeg-quality-metrics | contract | rushes.stages.qa:vmaf_scores |
 | wangp | contract | rushes.generate.wangp:WanGPProvider.generate |
 | whisper-cpp | contract | rushes.stages.transcribe:whisper_cpp |
 | zeroconf | contract | rushes.discovery:announce |
 | hardware-encoder-auto-select | covered by | ffmpeg |
 | svt-av1 | covered by | ffmpeg |
+| tesseract | covered by | pytesseract |
 | deepfilternet3 | pending | audio |
 | ffmpeg-normalize | pending | audio |
 | ffmpeg-voice-chain | pending | audio |
@@ -42,9 +45,6 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | lumen | pending | graphics |
 | node | pending | graphics |
 | ffprobe-start-time-offsets-ffmpeg-axcorr | pending | ingest |
-| ffmpeg-detectors | pending | qa |
-| tesseract | pending | qa |
-| vmaf-ffmpeg-quality-metrics | pending | qa |
 | earshot | pending | sfx |
 | opentimelineio | pending | timeline |
 | ctranslate2 | pending | transcribe |
