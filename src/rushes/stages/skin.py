@@ -2036,8 +2036,6 @@ def skin(ctx: Ctx) -> None:
                 if shares.done(False, job):  # else the worker had it first
                     made[job["k"]] = rec
                     job["here"] = True
-                else:
-                    look_up(job, True)  # kept under the worker's key
 
         if conc <= 1:
             if shares is not None:
