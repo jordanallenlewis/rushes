@@ -288,6 +288,12 @@
      "items": {
       "$ref": "#/$defs/seen"
      }
+    },
+    "then": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
     }
    },
    "additionalProperties": true

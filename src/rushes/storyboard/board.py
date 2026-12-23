@@ -407,11 +407,23 @@ def seen(choice: dict | None, us: list[dict], shots: dict[int, dict], rows: dict
         filmed["shows"] = main["shows"]
     if main and main.get("still"):
         filmed["shot"] = main["n"]
+    turns = [n for n in dict.fromkeys(u["shot"] for u in us) if n in shots]
+    if len(turns) > 1 and main and turns[0] != main["n"]:  # told from its beginning, not from its longest part
+        us = [u for u in us if u["shot"] == turns[0]]
+        return seen(choice, us, shots, rows, length) | ({} if choice else {"then": _views(turns[1:], shots)})
+    if len(turns) > 1:
+        filmed["then"] = _views(turns[1:], shots)
     if not choice:
         return filmed
     if choice["kind"] == "missing":
         return {**choice, "hold": min(length, choice.get("hold") or 3.0), "until_then": filmed}
     return {**choice, "hold": round(min(length, choice.get("hold") or length), 2), "otherwise": filmed}
+
+
+def _views(turns: list[int], shots: dict[int, dict]) -> list[str]:
+    """Where the camera goes during a beat, in words."""
+    face = lambda s: s["face"] is None or s["face"] >= 0.5  # noqa: E731
+    return [shots[n].get("shows") or ("the speaker" if face(shots[n]) else "what the speaker talks about") for n in turns]
 
 
 def _run_on(beats: list[dict], files: list[dict]) -> None:
@@ -539,6 +551,12 @@ def _file_text(name: str) -> str:
 
 
 def seen_text(s: dict, before: dict | None = None) -> str:
+    """What a beat shows, in words; ``before`` is what the beat before it shows, so that nothing is described twice."""
+    text = _seen_text(s, before)
+    return "\n".join([text, *(f"then the camera turns: {_lower(x)}" for x in s.get("then", []))])
+
+
+def _seen_text(s: dict, before: dict | None) -> str:
     shows = s.get("shows", "").rstrip(".")
     kind = s["kind"]
     if before and kind in ("speaker", "scene") and before.get("shot") == s.get("shot") and "shot" in s:

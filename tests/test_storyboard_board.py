@@ -127,3 +127,14 @@ def test_the_comma_of_a_stumble_goes_with_it():
         board._clean(words, [i for i, w in enumerate(words) if "um" not in w["w"]])
         == "The boat was under water for eleven years."
     )
+
+
+def test_a_turn_of_the_camera_inside_a_beat_is_told():
+    look = spoken(["The boat stands over there , and that is the shed ."])
+    turn = look["files"][0]["words"][6]["t0"]
+    look["files"][0]["shots"] = [shot(0, turn - 0.1, shows="A man by the road"), shot(turn - 0.1, 60, 0.0, shows="A red shed")]
+    units, _ = _laid(look)
+    doc = _laid(look, Plan(order=[u["n"] for u in units], starts={1}, fixed=True))[1]
+    assert len(units) == 2
+    assert "A man by the road" in doc["beats"][0]["seen"]["shows"] and doc["beats"][0]["seen"]["then"] == ["A red shed"]
+    assert "then the camera turns: a red shed" in board.show(doc)

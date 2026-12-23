@@ -479,7 +479,7 @@ def improve(story: Story, plan: Plan, document: Callable[..., dict], maker: Any)
             misses += 1
             closed.add(got["check"])
             maker.tell("checked", fault=row)
-    plan = _reasons(story, story.apply_house(plan))
+    plan = _reasons(story, _reasons(story, story.apply_house(plan)))  # what is still bare gets one more try
     found += [dict(f, kept=False, by="rules", did="still open") for f in faults(story, plan)]
     maker.seconds["improving"] = round(time.monotonic() - started, 2)
     return doc()
