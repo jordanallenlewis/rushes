@@ -48,8 +48,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 | `broll.push_in = 1.12` | A still picture moves slowly, so it does not look frozen. |
 | `transitions.broll_in = {"style": "dissolve", "duration_s": 0.8}` | Pictures melt into each other. Slow enough to notice. |
 | `transitions.broll_out = {"style": "dissolve", "duration_s": 0.8}` | And melt back. At the same speed. |
-| `sound.music = "calm-pad"` | One calm track for the whole story. |
-| `sound.music_under_db = 20.0` | Present under the voice, never over it. |
+| `sound.music_under_db = 20.0` | Present under the voice, never over it. The track is calm: the built-in `voiceover-essay` asks for that mood. |
 | `sound.music_gap_db = 10.0` | It rises clearly between sentences. |
 | `thumbnails.style = "poster"` | Words on a real picture. |
 | `thumbnails.poster.look = "thin"` | A darkened picture with wide, thin letters, like a book cover. |

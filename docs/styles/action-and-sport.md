@@ -1,6 +1,6 @@
 # Action and sport
 
-The best shots of a long recording, picked by movement and sound. Strong contrast, real sound, a driving track and very large capitals when somebody shouts.
+The best shots of a long recording, picked by movement and sound and cut on the beat of a driving track. Strong contrast, real sound, and very large capitals when somebody shouts.
 
 File: [`action-and-sport.rushes-profile.toml`](../../examples/styles/action-and-sport.rushes-profile.toml). It builds on the built-in `vlog`; what the
 file does not name comes from there. [How to use a starter style](README.md#use-one).
@@ -28,13 +28,17 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 - No speech recognition: nothing is missing unless somebody talks. The shots are picked by picture and sound.
 - No sound in the recording: shots are picked by movement alone.
 - Recording of about a minute or less: it is kept whole, without a choice of shots.
-- **No title:** nobody speaks, so Rushes has no words for the cover and writes "Untitled video" on it. Set `package.title` in your own profile.
+- No title: nobody speaks, so Rushes has no words for the cover, and the picture stands alone. Set `package.title` in your own profile to get big words on it.
+- No track with a clear beat (your own library, a slow or soft track): the cuts ignore the music, and Rushes says so.
 
 ## Why it looks and sounds like this
 
 | Setting | Reason |
 |---|---|
 | `cut.engine = "highlights"` | Picks shots by movement, loudness and sudden sounds. The edit is about one minute long. |
+| `cut.on_beat = "always"` | Every cut and the end land on a beat of the track, bigger changes on the first beat of a bar. Also when somebody shouts: a spoken sentence is still never split. |
+| `cut.shot_min_s = 1.0` | No shot under one second: shorter ones cannot be read. |
+| `cut.shot_max_s = 2.5` | Two to four beats a shot with the track that comes with Rushes. Only a whole spoken sentence may take longer. |
 | `captions.size = 0.095` | The largest captions of the set, because the picture moves. |
 | `captions.max_chars = 12` | One or two words at a time. |
 | `captions.case = "upper"` | Capitals: these are shouts. |
@@ -52,7 +56,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 | `audio.breaths_db = 0.0` | Hard breathing belongs here. |
 | `audio.expander = false` | Quiet moments keep their sound. |
 | `audio.denoise = "off"` | Tyres, water and the crowd are the sound, not noise. |
-| `sound.music = "upbeat-pulse"` | 112 beats a minute with a clear pulse. No soft bed. |
+| `sound.music_mood = "upbeat"` | A driving track, from 100 beats a minute. Of the tracks that come with Rushes that is `upbeat-pulse`, 112 beats a minute with a clear pulse. |
 | `sound.music_under_db = 14.0` | Loud, just under a shout. |
 | `sound.music_gap_db = 6.0` | Louder still between shouts. |
 | `sound.ambience = "none"` | No added room noise. |
@@ -63,9 +67,9 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 
 ## What it cannot do yet
 
-- **Cut on the beat of the music.** This was wanted for this style and does not exist. The picker likes sudden sounds in the recording, so many shots hold a hit, but a cut does not land on a beat of the track. `sound.beat_align` sounds like it would help; it only lines up a second track with a change of music.
 - Slow a shot down.
-- **Fast cuts by itself.** Shots may last 2 to 6 seconds, and in our test with a made-up recording all of them came out at 6 seconds or longer. A shared style cannot carry shot lengths. For a quicker edit set `cut.shot_max_s = 2.5` in your own profile, and `cut.target_s` for another length.
+- Put a hit in the recording exactly on a beat. The hit is in the shot; the cut is on the beat.
+- Know how long your video should be. It is about one minute; set `cut.target_s` in your own profile for another length.
 
 ## Best clip for a preview
 

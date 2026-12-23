@@ -9,7 +9,7 @@ version = 1
 schema = 1
 made_with = "0.4.0b1"
 licence = "CC0-1.0"
-values_sha256 = "266ec864db6f8c6fa4e30a93afa7e47124a9eff66dfb1ae97b69ee95c8419a09"
+values_sha256 = "9edce3ab417649e0d611f20789d66f7d662f0742c3e865c9cd60daf71973c5ac"
 
 [brand_values]
 accent_color = "#FF8F70"
@@ -37,8 +37,8 @@ enabled = false
 
 [sound]
 ambience = "roomtone"
-music = "warm-keys"
 music_gap_db = 10.0
+music_mood = "warm"
 music_under_db = 20.0
 sfx = "off"
 

@@ -9,7 +9,7 @@ version = 1
 schema = 1
 made_with = "0.4.0b1"
 licence = "CC0-1.0"
-values_sha256 = "f68f9d6dc9bba96da9a0cfec21a9c4930e76972680152c2356566eda56052494"
+values_sha256 = "a050ac7e0be9fea97dd0abfc833736b5ff4712fe955c8de61f388fa7c5d44a8f"
 
 [brand_values]
 accent_color = "#4FD8FF"
@@ -48,7 +48,6 @@ reframe = "off"
 enabled = false
 
 [sound]
-music = "focus-drone"
 music_under_db = 30.0
 sfx = "off"
 

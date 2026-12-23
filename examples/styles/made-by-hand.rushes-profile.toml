@@ -9,7 +9,7 @@ version = 1
 schema = 1
 made_with = "0.4.0b1"
 licence = "CC0-1.0"
-values_sha256 = "7f1f706deeb15ceb032672c40af474b5c9b4d0b0c6a096a4aa62aadf554f71b1"
+values_sha256 = "875079e0d0bcdd66d892e66b61ea5f58aa93962f0acd3efe62b243fe363d5bc9"
 
 [audio]
 chain = "simple"

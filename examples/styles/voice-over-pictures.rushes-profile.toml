@@ -9,7 +9,7 @@ version = 1
 schema = 1
 made_with = "0.4.0b1"
 licence = "CC0-1.0"
-values_sha256 = "34bcc84bb59d19e09ab59b7008990f5c5eeffeb7efe8fd68d6358cb2344086ec"
+values_sha256 = "27924088d2fec23ac50ec26c139b9523c27b7357d39e795ef2f30a19a9e9ccc7"
 
 [brand_values]
 accent_color = "#FFB84D"
@@ -37,7 +37,6 @@ eq = "contrast=1.08:saturation=0.78:gamma_r=1.03:gamma_b=0.95"
 reframe = "off"
 
 [sound]
-music = "calm-pad"
 music_gap_db = 10.0
 music_under_db = 20.0
 

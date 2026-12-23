@@ -46,7 +46,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 | `brand_values.accent_color = "#FFE500"` | Pure yellow, the strongest contrast with black. |
 | `picture.eq = "contrast=1.1:saturation=1.16"` | More contrast and colour for small screens outdoors. |
 | `screen.reframe = "off"` | If you put a screen recording in, it is shown whole. |
-| `sound.music = "upbeat-pulse"` | The track with a clear pulse. |
+| `sound.music_mood = "upbeat"` | A track with a clear pulse. Of the tracks that come with Rushes that is `upbeat-pulse`. |
 | `sound.music_under_db = 20.0` | Louder than in a wide video. Phones have small speakers. |
 | `sound.ambience = "none"` | No room noise. |
 | `sound.sfx = "energetic"` | Short sounds are part of this kind of video. |
@@ -59,7 +59,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 
 ## What it cannot do yet
 
-- Cut on the beat of the music.
+- Cut on the beat of the music. That works for shots chosen by picture and sound (see [action-and-sport](action-and-sport.md)); here the words decide where a cut is.
 - Hold every piece to one second. A line of one word with a pause on both sides can come out shorter, because the limit on pauses wins over `cut.min_piece`.
 - Turn the last picture into the first for an endless loop.
 

@@ -9,7 +9,7 @@ version = 1
 schema = 1
 made_with = "0.4.0b1"
 licence = "CC0-1.0"
-values_sha256 = "befeddc78646e21a68d728054aa5cfc6844755fb7c5a98bd7b81f359a79a967c"
+values_sha256 = "e418cdb7a7701c67aa9e4d1faab4588b8567117b8140f3bdd54753a906f102eb"
 
 [audio]
 breaths_db = 0.0
@@ -31,6 +31,9 @@ size = 0.095
 
 [cut]
 engine = "highlights"
+on_beat = "always"
+shot_max_s = 2.5
+shot_min_s = 1.0
 
 [moves]
 style = "off"
@@ -50,8 +53,8 @@ enabled = false
 
 [sound]
 ambience = "none"
-music = "upbeat-pulse"
 music_gap_db = 6.0
+music_mood = "upbeat"
 music_under_db = 14.0
 sfx = "off"
 

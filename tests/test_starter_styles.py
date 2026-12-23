@@ -20,6 +20,10 @@ from rushes.captions_place import text_measurer
 from rushes.cli import main
 from rushes.pipeline import REGISTRY
 from rushes.stages.captions import _oklab, active_colour, relative_luminance
+from rushes.stages.cut import build_edl
+
+from .conftest import has_ffmpeg
+from .test_highlights import _ride_ctx
 
 ROOT = Path(__file__).parents[1]
 STYLES = ROOT / "examples" / "styles"
@@ -169,15 +173,49 @@ def test_no_setting_waits_for_another_one_that_is_off(styles, name):
                 assert acts(styles[name]), f"{key} does nothing in {name}"
 
 
-def test_named_music_is_what_plays(styles):
-    """A mood does not always win the track of that mood, so a style that wants one track names it."""
+PLAYS = {
+    "action-and-sport": "upbeat-pulse",
+    "calm-and-slow": "calm-pad",
+    "fast-upright-short": "upbeat-pulse",
+    "made-by-hand": None,
+    "product-demo": "upbeat-pulse",
+    "screen-lesson": "focus-drone",
+    "talk-to-camera": "warm-keys",
+    "travel-day": "warm-keys",
+    "two-person-interview": None,
+    "voice-over-pictures": "calm-pad",
+}
+
+
+def test_the_mood_of_a_style_plays_the_track_its_page_names(styles):
+    """In every section, not only in the one whose usual tempo suits the mood."""
     pack = [("calm-pad", 72, "calm"), ("warm-keys", 84, "warm"), ("upbeat-pulse", 112, "upbeat"), ("focus-drone", 60, "focus")]
     tracks = [Asset(i, Path(i), "music", "pack", {"bpm": b, "mood": m, "licence": "CC0-1.0"}) for i, b, m in pack]
+    secs = [{"name": n, "t0": i * 40.0, "t1": i * 40.0 + 40} for i, n in enumerate(("intro", "body", "outro"))]
     for name, prof in styles.items():
-        music = prof.get("sound.music")
-        assert music == "none" or music in {t.id for t in tracks}, name
+        music, mood = prof.get("sound.music"), prof.get("sound.music_mood")
+        assert music == ("none" if PLAYS[name] is None else "auto"), name
         if music != "none":
-            assert choose(tracks, [{"name": "body", "t0": 0.0, "t1": 40.0}], forced=music)[0]["chosen"] == music
+            assert mood != "auto", name
+            for plan in (secs, secs[1:2]):
+                assert {c["chosen"] for c in choose(tracks, plan, mood)} == {PLAYS[name]}, name
+        if "sound.music_mood" in own(name):
+            assert f"`{PLAYS[name]}`" in (PAGES / f"{name}.md").read_text(encoding="utf-8"), name
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_action_cuts_short_shots_on_the_beat(tmp_path, styles):
+    """On made-up signals of a ride: every shot is one to two and a half seconds and ends on a beat of the track."""
+    settings = {k: v for k, v in own("action-and-sport").items() if k.split(".")[0] in ("cut", "sound", "audio")}
+    ctx = _ride_ctx(tmp_path, **{"sound.music": styles["action-and-sport"].get("sound.music")}, **settings)
+    ctx.profile.values["render.fps"] = 30.0
+    edl = build_edl(ctx)
+    music = json.loads(ctx.w("music.json").read_text(encoding="utf-8"))
+    assert music["on_beat"] and music["asset"]["id"] == "upbeat-pulse"
+    lengths = [p["out1"] - p["out0"] for p in edl["pieces"]]
+    assert len(lengths) >= 12 and min(lengths) >= 1.0 and max(lengths) <= 2.5 + 1 / 30
+    ends = [round(p["out1"], 3) for p in edl["pieces"]]
+    assert all(min(abs(e - b) for b in music["beats"]) <= 0.5 / 30 + 0.002 for e in ends)
 
 
 # ------------------------------------------------------------------------------------------------ the house rules
@@ -198,7 +236,7 @@ def test_the_house_rules(styles, name):
     assert p.get("screen.reframe") == "off"
     if name == "screen-lesson":
         assert p.get("screen.crop_chrome") is False
-    # no cut under one second where somebody speaks, and shots of two seconds and more where nobody does
+    # no cut under one second, whether somebody speaks or not
     if p.get("cut.engine") == "highlights":
         assert float(p.get("cut.shot_min_s")) >= 1.0
     else:
@@ -211,7 +249,8 @@ def test_the_house_rules(styles, name):
         assert [p.get(f"sound.{k}") for k in ("music", "ambience", "sfx")] == ["none", "none", "off"]
     # action: a driving track or none, and never a bed of room noise
     if name in WITHOUT_SPEECH:
-        assert p.get("sound.music") in ("upbeat-pulse", "none")
+        assert p.get("sound.music") == "none" or p.get("sound.music_mood") == "upbeat"
+        assert p.get("cut.on_beat") == "always" and float(p.get("cut.shot_max_s")) <= 3.0
         assert p.get("sound.ambience") == "none"
 
 
@@ -319,7 +358,15 @@ def test_a_copy_in_other_colours_counts_as_the_same_style(styles):
 
 
 def test_the_styles_do_not_all_sound_alike(styles):
-    keys = ("sound.music", "sound.music_where", "sound.music_under_db", "sound.ambience", "sound.sfx", "audio.denoise")
+    keys = (
+        "sound.music",
+        "sound.music_mood",
+        "sound.music_where",
+        "sound.music_under_db",
+        "sound.ambience",
+        "sound.sfx",
+        "audio.denoise",
+    )
     heard = {n: tuple(str(p.get(k)) for k in keys) for n, p in styles.items()}
     assert len(set(heard.values())) == len(NAMES), json.dumps(heard, indent=1)
 

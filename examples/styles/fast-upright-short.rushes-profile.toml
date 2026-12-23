@@ -9,7 +9,7 @@ version = 1
 schema = 1
 made_with = "0.4.0b1"
 licence = "CC0-1.0"
-values_sha256 = "768616a0eb06c83f16331a54526afa95a40f53c38a441e7d6e5fd77c91df40b6"
+values_sha256 = "bc4b347730d0f11f983e4950c44553a791fe45fe53fcadc02b8d4d902d3d6338"
 
 [brand_values]
 accent_color = "#FFE500"
@@ -36,7 +36,7 @@ reframe = "off"
 
 [sound]
 ambience = "none"
-music = "upbeat-pulse"
+music_mood = "upbeat"
 music_under_db = 20.0
 sfx = "energetic"
 sfx_density = "lively"

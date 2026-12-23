@@ -53,8 +53,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 | `screen.crop_chrome = false` | Address bars and tabs stay, because lessons often point at them. |
 | `moves.style = "off"` | No camera moves on a screen, not even to hide a cut. |
 | `chapters.strip = true` | A small label names each part, so people find their place. |
-| `sound.music = "focus-drone"` | A very even track that asks for no attention. |
-| `sound.music_under_db = 30.0` | So quiet that it only fills the silence. |
+| `sound.music_under_db = 30.0` | So quiet that it only fills the silence. The track is a very even one: the built-in `screen-tutorial` asks for the mood `focus`. |
 | `sound.sfx = "off"` | No clicks or whooshes that could be mistaken for the program. |
 | `shorts.enabled = false` | An upright crop would cut off most of the screen. |
 | `thumbnails.style = "band"` | A real picture of the screen with one line on a solid band. A busy screen needs the band. |

@@ -53,7 +53,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 | `moves.flow = false` | No slow drift: the product stands still, so its shape can be read. |
 | `chapters.strip = true` | A small label names the feature. |
 | `chapters.strip_style = "plain"` | Plain letters without a pill, for a clean picture. |
-| `sound.music = "upbeat-pulse"` | The most active track that comes with Rushes. |
+| `sound.music_mood = "upbeat"` | An active track. Of the tracks that come with Rushes that is `upbeat-pulse`. |
 | `sound.ambience = "none"` | No room noise under a clean demo. |
 | `sound.sfx = "off"` | Effects would cover the real click of the product. |
 | `thumbnails.style = "poster"` | Words straight on the picture. |

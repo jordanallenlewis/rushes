@@ -9,7 +9,7 @@ version = 1
 schema = 1
 made_with = "0.4.0b1"
 licence = "CC0-1.0"
-values_sha256 = "91aad8aa951cffe52e73237637b58f655b5be940864a5181a107ac03945903a7"
+values_sha256 = "ac5bc4fdcb5c0f004571069dfe29d375ed1a02e18a5f67ec9624ca76a66e3f97"
 
 [audio]
 duck_attack = 0.4
@@ -53,8 +53,8 @@ reframe = "off"
 enabled = false
 
 [sound]
-music = "calm-pad"
 music_gap_db = 16.0
+music_mood = "calm"
 music_under_db = 26.0
 sfx = "off"
 

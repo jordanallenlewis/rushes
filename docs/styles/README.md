@@ -10,7 +10,7 @@ somebody. They differ in what you see and hear, not only in colour.
 | [Two-person interview](two-person-interview.md) | Opens on the best answer, long human pauses, no music | `podcast-2cam` |
 | [Product demo](product-demo.md) | Bright picture, short lines that slide up, quick zooms into detail shots | `talking-head` |
 | [Voice over pictures](voice-over-pictures.md) | Muted film colours, pictures that drift and melt into each other | `voiceover-essay` |
-| [Action and sport](action-and-sport.md) | The best shots by movement and sound, very large capitals, real sound | `vlog` |
+| [Action and sport](action-and-sport.md) | Short shots cut on the beat, very large capitals, real sound | `vlog` |
 | [Travel day](travel-day.md) | Warm light, lower-case captions, long looks, the sound of the place | `vlog` |
 | [Made by hand](made-by-hand.md) | A still frame, captions at the top, tool sounds instead of music | `vlog` |
 | [Calm and slow](calm-and-slow.md) | Pauses that stay, small lower-case captions, soft colours, slow fades | `talking-head` |
@@ -22,11 +22,12 @@ The files are in [examples/styles](../../examples/styles/). Download one, then:
 
 ```bash
 rushes run ./my-take --profile talk-to-camera.rushes-profile.toml     # use it as it is
-rushes profile import talk-to-camera.rushes-profile.toml --keep today # or add it to your own styles, to change it
+rushes profile import talk-to-camera.rushes-profile.toml              # or add it to your own styles, to change it
 ```
 
-Use `--keep today`. The files come without a [lock](../reference/shared-styles.md#the-lock), so a style follows the
-version of Rushes you have.
+The files come without a [lock](../reference/shared-styles.md#the-lock), so a style follows the version of Rushes you
+have. To keep the look of one version, export the style yourself: that writes a lock beside it. The style looks the same
+with and without one.
 
 ## Your own pictures
 
@@ -35,7 +36,7 @@ day. Put the clips into the take folder and name them in a profile of your own t
 
 ```toml
 # my-kettle.toml
-extends = "product-demo"   # after `rushes profile import product-demo.rushes-profile.toml --keep today`
+extends = "product-demo"   # after `rushes profile import product-demo.rushes-profile.toml`
 
 [broll.inserts]
 dial = { file = "insert-dial*", kind = "footage", phrases = ["turn the dial"] }
@@ -60,9 +61,13 @@ dial = { file = "insert-dial*", kind = "footage", phrases = ["turn the dial"] }
 
 ## Good to know
 
-- **Lengths do not travel.** `cut.target_s`, `cut.shot_min_s` and `cut.shot_max_s` belong to one video. No shared style
-  can carry them.
-- **Your own pictures do not travel.** See below.
+- **The length of the video does not travel.** `cut.target_s` belongs to one video. How long a shot lasts
+  (`cut.shot_min_s`, `cut.shot_max_s`) is part of a style and does.
+- **Your own pictures do not travel.** Name them in your own profile, as [above](#your-own-pictures).
+- **Music.** A style asks for a mood, not for one track. Without a music library of your own that is always a track that
+  comes with Rushes; with one, the best fit of all of them plays.
+- **A cover needs a title.** Rushes takes it from what is said. Where nobody speaks, set `package.title`; otherwise the
+  cover is a picture without words.
 - **Shorts from a wide style** take `captions.size` and `captions.max_chars` from that style when its file sets them.
   Change them in your own copy only together with a look at a Short, or its captions are pressed together.
 

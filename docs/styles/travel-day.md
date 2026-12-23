@@ -47,7 +47,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 | `screen.reframe = "off"` | A map on a screen is shown whole. |
 | `transitions.broll_in = {"style": "slide", "duration_s": 0.4}` | The next place slides in, like turning a page. Quick enough to stay light. |
 | `transitions.broll_out = {"style": "dissolve", "duration_s": 0.5}` | And melts back to you. Half a second. |
-| `sound.music = "warm-keys"` | Keys with warmth, at walking pace. |
+| `sound.music_mood = "warm"` | Warm, at walking pace. Of the tracks that come with Rushes that is `warm-keys`. |
 | `sound.music_under_db = 20.0` | Under the voice. |
 | `sound.music_gap_db = 10.0` | It rises in the long looks. |
 | `sound.ambience = "roomtone"` | The sound of the place carries over the cuts. |

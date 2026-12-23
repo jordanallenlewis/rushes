@@ -9,7 +9,7 @@ version = 1
 schema = 1
 made_with = "0.4.0b1"
 licence = "CC0-1.0"
-values_sha256 = "97e2cb059955977b7776901308016810c0833d44a563220ff032d65d6f4c57b3"
+values_sha256 = "83fe34aa1dbea2f323db9c600a702715bba88d40b75aed19455f9017715233f1"
 
 [brand_values]
 accent_color = "#FF9FB8"

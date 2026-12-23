@@ -44,7 +44,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 | `brand_values.accent_color = "#FFC83D"` | Amber stands out from skin and from most rooms. |
 | `picture.eq = "contrast=1.04:saturation=1.06"` | A small lift. Skin stays skin. |
 | `screen.reframe = "off"` | If you put a screen recording in, it is shown whole. |
-| `sound.music = "warm-keys"` | A warm track fits a person talking. It is named because a mood does not always pick the track of that mood. |
+| `sound.music_mood = "warm"` | A warm track fits a person talking. Of the tracks that come with Rushes that is `warm-keys`. |
 | `sound.music_where = "bookends"` | Nothing plays under the talk itself, so every word is clear. |
 | `sound.bookend_max_s = 12.0` | The opening track is gone before the point is made. |
 | `thumbnails.style = "poster"` | A real frame of you with big words. It needs no cut-out model, so the cover is complete on the first day. |

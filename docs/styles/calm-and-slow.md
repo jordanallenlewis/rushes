@@ -56,7 +56,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 | `audio.duck_attack = 0.4` | The music steps back slowly. |
 | `audio.duck_release = 2.0` | And comes back slowly. |
 | `audio.duck_hold = 3.0` | It does not swell in every breath. |
-| `sound.music = "calm-pad"` | The calmest track, 72 beats a minute with no drums. |
+| `sound.music_mood = "calm"` | A calm track from the first second to the last. Of the tracks that come with Rushes that is `calm-pad`, 72 beats a minute with no drums. |
 | `sound.music_under_db = 26.0` | Far under the voice. |
 | `sound.music_gap_db = 16.0` | It hardly rises in the pauses. |
 | `sound.sfx = "off"` | No effects. |
