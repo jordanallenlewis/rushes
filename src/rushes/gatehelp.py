@@ -290,6 +290,16 @@ GATE_HELP: dict[str, GateHelp] = {
         "times in a transcript.json sidecar, or accept it by lowering qa.min_align_coverage / raising "
         "qa.max_align_spread.",
     ),
+    "cuts_on_beat": GateHelp(
+        "Some cuts are not on the beat of the music.",
+        "cut.on_beat",
+        "The video was cut to its music, but in the finished file a cut is further from the nearest beat than a viewer "
+        "forgives, or the track is not heard where it was planned.",
+        "Read out/qa.json info.cuts_on_beat for the worst cut. Re-run from the cut (rushes run --from cut), so the cut and "
+        "the sound use the same track; set sound.music_start to begin at a steadier part of it, choose a track with a "
+        "clearer beat, or set cut.on_beat = off.",
+        rerun_from="cut",
+    ),
     "shot_rhythm": GateHelp(
         "The cuts have a uniform rhythm or the last shot is short for an end card.",
         None,

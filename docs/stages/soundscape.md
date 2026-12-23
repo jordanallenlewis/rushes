@@ -40,6 +40,9 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
   - **Beat alignment.** With `sound.beat_align`, the incoming track starts on the phase that puts one of its beats on
     the crossfade centre. The beats come from the licence file's `bpm` and `beat0`, or from a small built-in tracker
     (spectral flux onset envelope, autocorrelation tempo, comb phase).
+  - **Cuts on the beat.** When the cut was laid on the music (`cut.on_beat`, [cut](cut.md#cuts-on-the-beat)), the bed is
+    the one track recorded in `work/music.json`, for the whole edit, started at the recorded place without a fade in. The
+    first frame of the edit is then a beat. Otherwise a `sound.music_start` of 0 or more is where the first track starts.
 - **Room ambience** (mixed in `audio`). A continuous stereo bed at `sound.ambience_db` (-58 dBFS RMS per channel in
   gaps), ducked a further 24 dB under actual speech with a fast envelope. This is just below the `pause_floor`
   ceiling of -55 dBFS: enough to keep a gap or cut above digital silence without sounding like a bed.
@@ -216,6 +219,7 @@ master can end a few tenths of a LU under the target, never with the limiter pum
 | `sound.bookend_max_s` | `20.0` | With bookends, the longest the intro and the outro may be (s, 8-60). |
 | `sound.music_under_db` | `20.0` | Music under the voice while it speaks (dB). |
 | `sound.music_gap_db` | `12.0` | Music under the voice's loudness between phrases (dB). At least 10 keeps the gaps under the loudness gate's relative threshold; more than `music_under_db` is clamped to it, with a notice. |
+| `sound.music_start` | `-1` | Where in its track the music starts (s). -1: an energetic bar when the cuts are on the beat, else the start of the track. |
 | `sound.beat_align` | `false` | Section changes on a beat of the incoming track. |
 | `sound.ambience` | `"none"` | auto, roomtone, pack, none. |
 | `sound.ambience_db` | `-58.0` | Ambience level in gaps, dBFS RMS per channel; ducked another 24 dB under speech. |
@@ -228,7 +232,8 @@ master can end a few tenths of a LU under the target, never with the limiter pum
 
 ## Inputs and outputs
 
-- `audio`: also reads the library's files, which are hashed, so a changed track re-runs the stage. It writes the beds'
+- `audio`: also reads the library's files, which are hashed, so a changed track re-runs the stage (and the cut, when the
+  cuts are laid on the music), and `work/music.json`. It writes the beds'
   levels, decisions and assets under `sound` in `work/audio.json`.
 - `sfx`: reads `work/mix.wav`, `work/audio.json`, `work/edl.json`, `work/graphics.json`, `work/camoverlay.json` and
   `work/moves.json`. It writes `work/sfx.json` (`rushes.sfx/1`), plus `work/mix_sfx.wav` when it placed a sound.

@@ -29,6 +29,7 @@ import importlib
 import math
 import re
 from bisect import bisect_right
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -36,8 +37,11 @@ import numpy as np
 from .. import cold_open, damage, decisions, highlights, privacy, selector
 from .. import edges as edgelib
 from .. import holds as holdslib
+from .. import on_beat as onbeat
 from .. import trims as trimlib
 from ..artifacts import read_artifact, write_artifact
+from ..audio import beats as beatlib
+from ..audio import soundrun
 from ..contract import RushesError
 from ..decision_id import decision_key, ms
 from ..endscreen import MAX_S as END_SCREEN_MAX_S
@@ -176,9 +180,53 @@ def highlight_frames(ctx: Ctx, duration: float) -> np.ndarray | None:
     return np.frombuffer(r.stdout[: n * w * h * 3], np.uint8).reshape(n, h, w, 3)
 
 
-def highlight_pieces(ctx: Ctx, duration: float, sents: list[dict]) -> list[dict]:
-    """The highlights engine (``rushes.highlights``): ``cut.target_s`` seconds of the best shots by picture activity
-    (work/analysis.json), sound (work/voice.wav) and speech, never splitting a sentence. Writes work/highlights.json."""
+def clip_joins(ing: dict) -> list[float]:
+    """Where one recording ends and the next starts in a take joined from several (``ingest.clips``), in Take time."""
+    off = video_offset_s(ing, "main")
+    return [float(c["t0"]) - off for c in (ing.get("clips") or [])[1:]]
+
+
+@dataclass
+class HighlightChoice:
+    """What the highlights engine knows about a take, read once: ``shots`` chooses, as often as it is asked."""
+
+    duration: float
+    fps: float
+    score: np.ndarray
+    weights: dict[str, float]
+    picture: dict[str, np.ndarray] | None
+    scenes: list[float]
+    joins: list[float]
+    sentences: list[dict]
+    include: list[list[float]]
+    blocked: list[tuple[float, float]]
+    target_s: float
+    shot_s: tuple[float, float]
+
+    def shots(
+        self, target_s: float | None = None, shot_s: tuple[float, float] | None = None, include=(), blocked=()
+    ) -> list[dict]:  # noqa: ANN001
+        lo, hi = shot_s or self.shot_s
+        return highlights.choose(
+            self.duration,
+            self.score,
+            target_s=target_s or self.target_s,
+            shot_min_s=lo,
+            shot_max_s=hi,
+            scenes=self.scenes,
+            sentences=self.sentences,
+            include=[*self.include, *include],
+            picture=self.picture,
+            joins=self.joins,
+            blocked=[*self.blocked, *blocked],
+            fps=self.fps,
+        )
+
+
+def highlight_choice(ctx: Ctx, ing: dict, sents: list[dict], blocked: list[tuple[float, float]]) -> HighlightChoice:
+    """The highlights engine's signals: the picture's activity (work/analysis.json), the sound (work/voice.wav) and the
+    speech. ``blocked``: stretches no shot may touch."""
+    duration, fps = float(ing["duration"]), float(ing["fps"])
     main: dict = {}
     if ctx.w("analysis.json").exists():
         try:
@@ -190,31 +238,179 @@ def highlight_pieces(ctx: Ctx, duration: float, sents: list[dict]) -> list[dict]
     score, used = highlights.scores(sig)
     target = float(ctx.p("cut.target_s", 60.0))
     lo, hi = float(ctx.p("cut.shot_min_s", 2.0)), float(ctx.p("cut.shot_max_s", 6.0))
-    scenes = [float(x["t"]) for x in main.get("scenes") or []]
-    include = ctx.p("cut.include", []) or []
     frames = highlight_frames(ctx, duration) if duration > target + lo else None  # else the take is kept whole
-    picture = highlights.look(frames) if frames is not None else None
-    pieces = highlights.choose(
-        duration,
-        score,
-        target_s=target,
-        shot_min_s=lo,
-        shot_max_s=hi,
-        scenes=scenes,
+    return HighlightChoice(
+        duration=duration,
+        fps=fps,
+        score=score,
+        weights=used,
+        picture=highlights.look(frames) if frames is not None else None,
+        scenes=[float(x["t"]) for x in main.get("scenes") or []],
+        joins=clip_joins(ing),
         sentences=sents,
-        include=include,
-        picture=picture,
+        include=[[float(a), float(b)] for a, b in ctx.p("cut.include", []) or []],
+        blocked=blocked,
+        target_s=target,
+        shot_s=(lo, hi),
     )
+
+
+def highlight_pieces(ctx: Ctx, choice: HighlightChoice) -> list[dict]:
+    """The highlights engine (``rushes.highlights``): ``cut.target_s`` seconds of the best shots, never splitting a
+    sentence and never running from one joined recording into the next. Writes work/highlights.json."""
+    pieces, target, duration = choice.shots(), choice.target_s, choice.duration
     jsave(
         ctx.w("highlights.json"),
-        {"target_s": target, "shot_s": [lo, hi], "weights": used, "shots": pieces, "source_s": round(duration, 3)}
-        | {"variety": picture is not None},
+        {"target_s": target, "shot_s": list(choice.shot_s), "weights": choice.weights, "shots": pieces}
+        | {"source_s": round(duration, 3), "variety": choice.picture is not None},
     )
     log(
         f"cut (highlights): {len(pieces)} shots, {sum(p['src1'] - p['src0'] for p in pieces):.1f}s of {duration:.1f}s "
-        f"(target {target:g}s; signals {', '.join(f'{k} {v:.2f}' for k, v in used.items()) or 'none: the take start'})"
+        f"(target {target:g}s; signals {', '.join(f'{k} {v:.2f}' for k, v in choice.weights.items()) or 'none: the take start'})"
     )
     return [{k: p[k] for k in ("src0", "src1", "sids")} for p in pieces]
+
+
+NO_BEAT_CUTS = "The cuts are not on the beat of the music: "
+MAX_BEAT_TRIES = 6  # times the engine is asked for more seconds when shots that fit no whole beats leave the edit short
+
+
+def beat_cuts(
+    ctx: Ctx, choice: HighlightChoice, pieces: list[dict], words: list[dict], keep: list[list[float]], out_fps: float
+) -> tuple[list[dict] | None, str]:
+    """The highlights edit with every cut on a beat of its music (``cut.on_beat``, ``rushes.on_beat``), whole output
+    frames, or None and the notice why not ("" when nobody needs telling). The music is chosen here, by the audio
+    stage's own rule, and recorded with its start and its beats in work/music.json, which the audio stage plays from.
+    ``pieces``: the edit as it would be without; ``keep``: sentences edits.json keeps, as moments."""
+    mode = str(ctx.p("cut.on_beat", "off"))
+    f = ctx.w(soundrun.MUSIC_FILE)
+    f.unlink(missing_ok=True)  # a rebuilt cut never leaves an older plan to the audio stage
+    if mode == "off":
+        return None, ""
+
+    def inside(w: dict) -> bool:
+        return any(p["src0"] < float(w["t1"]) and float(w["t0"]) < p["src1"] for p in pieces)
+
+    def no(doc: dict, reason: str) -> tuple[None, str]:
+        note = NO_BEAT_CUTS + reason
+        write_artifact(f, "music", {"on_beat": False} | doc | {"notice": note})
+        return None, note
+
+    heard = [w for w in words if inside(w)]
+    if heard and mode == "auto":  # the words set the rhythm of an edit with speech
+        return None, ""
+    if heard and ctx.p("render.intro") and ctx.p("intro.place", "after_hook") == "after_hook":
+        return no({}, "an intro clip is placed after the opening words and moves them (intro.place).")
+    out_words = [
+        (t0, t1) for t0, t1, _ in words_in_pieces(words, frame_pieces([(p["src0"], p["src1"]) for p in pieces], out_fps))
+    ]
+    music, why = soundrun.edit_music(ctx, choice.target_s, out_words)
+    if music is None:
+        return (None, "") if not why else no({}, why + ".")
+    meta, name = music.asset.meta, music.asset.path.name
+    beats = beatlib.track(music.y, soundrun.SR, music.asset.bpm, float(meta["beat0"]) if "beat0" in meta else None)
+    doc: dict = {
+        "on_beat": False,
+        "asset": music.asset.record(),
+        "bed": "sound.music" if music.pick else "audio.music",
+        "cycle_s": round(music.cycle_s, 6),
+    }
+    if music.pick:
+        doc["pick"] = music.pick
+    if beats is not None:
+        doc["beat"] = {"bpm": beats.bpm, "confidence": beats.confidence, "from": beats.source} | beats.facts
+
+    if beats is None or not beats.reliable:
+        return no(doc, f"{name} has no steady beat to cut on. Choose a track with a clear beat, or set cut.on_beat = off.")
+    doc["beat"]["drift"] = beats.drift()
+    lo, hi = choice.shot_s
+    limits = onbeat.whole_beats(beats.period, lo, hi, out_fps)
+    if limits is None:
+        return no(
+            doc,
+            f"no whole number of beats at {beats.bpm:g} bpm lasts between cut.shot_min_s ({lo:g} s) and cut.shot_max_s "
+            f"({hi:g} s). Allow a wider range.",
+        )
+    room_s = choice.target_s + 4 * onbeat.BAR * beats.period
+    asked = float(ctx.p("sound.music_start", -1.0))
+    if asked >= 0:
+        start, start_why = beatlib.nearest(beats.times, asked % music.cycle_s), "the beat nearest to sound.music_start"
+    else:
+        start, start_why = beatlib.energetic_start(music.y, soundrun.SR, beats, choice.target_s)
+    times, down = beatlib.on_lane(beats, music.cycle_s, start, room_s)
+    blocked = [] if heard else [(float(w["t0"]), float(w["t1"])) for w in words]  # an edit without speech stays one
+    if choice.picture is not None:
+        blocked += highlights.steps_between(choice.picture["fade"])
+    named = [*choice.include, *keep]
+    spans = highlights.scene_spans(choice.duration, choice.scenes, choice.joins, out_fps)
+    best: onbeat.Fit | None = None
+    ask, bar = choice.target_s, onbeat.BAR * beats.period
+    for _ in range(MAX_BEAT_TRIES):
+        shots = choice.shots(ask, limits, include=keep, blocked=blocked)
+        for s in shots:
+            for a, b in named:
+                x, y = max(a, s["src0"]), min(b, s["src1"])
+                if y > x:
+                    m = s.get("must", (x, y))
+                    s["must"] = (min(m[0], x), max(m[1], y))
+        got = onbeat.fit(
+            shots,
+            choice.score,
+            times,
+            down,
+            fps=out_fps,
+            target_s=choice.target_s,
+            shot_min_s=lo,
+            shot_max_s=hi,
+            spans=spans,
+            sentences=highlights.sentence_parts(choice.sentences, choice.joins),
+            blocked=[*choice.blocked, *blocked],
+        )
+        if got is not None and (
+            best is None or abs(_end(got, times) - choice.target_s) < abs(_end(best, times) - choice.target_s)
+        ):
+            best = got
+        short = choice.target_s - (_end(got, times) if got is not None else 0.0)
+        if got is not None and short <= bar:
+            break
+        ask += max(short, limits[0]) if got is not None else limits[0]
+    if best is None:
+        return no(doc, "the chosen moments leave no room for shots of whole beats. Allow a wider range of shot lengths.")
+    shut = [*choice.blocked, *blocked]
+    if any(min(p["src1"], b) - max(p["src0"], a) > 1e-3 for p in best.pieces for a, b in shut):  # never, by construction
+        return no(doc, "a shot of whole beats would show a part that has to stay out.")
+    cuts = onbeat.say(best, times, down, out_fps)
+    n = best.at[-1] + 1
+    doc |= {
+        "on_beat": True,
+        "start_s": round(start, 6),
+        "start_reason": start_why,
+        "fps": out_fps,
+        "beats": [round(float(t), 5) for t in times[:n]],
+        "bars": [i for i in range(n) if down[i]],
+        "cuts": cuts,
+    }
+    if abs(_end(best, times) - choice.target_s) > bar:
+        doc["notice"] = (
+            f"The edit is {_end(best, times):.1f} s, not {choice.target_s:g} s: the recording has no more good moments with "
+            "room for whole beats."
+        )
+    write_artifact(f, "music", doc)
+    inner = cuts[:-1]
+    bars = sum(c["bar"] for c in inner)
+    why = (
+        f"{len(inner)} cuts on the beat of {name} ({beats.bpm:g} bpm), {bars} of them on a bar; the music starts at "
+        f"{mmss(start)}, {start_why}"
+    )
+    did = decision_key("beat", ["cuts", music.asset.id])
+    decisions.record(ctx.work, {"id": did, "stage": "cut", "kind": "beat", "reason": why, "cuts": cuts})
+    ctx.events.decided("cuts on the beat", why, chosen="on the beat", decision_id=did, rejected=["cuts at any time"])
+    log(f"cut (highlights): {why}; " + "; ".join(c["say"] for c in cuts))
+    return best.pieces, doc.get("notice", "")
+
+
+def _end(fit: onbeat.Fit, times: np.ndarray) -> float:
+    return float(times[fit.at[-1]])
 
 
 def auto_editor_pieces(src: Path, ctx: Ctx, E: dict, db: float) -> list[dict]:
@@ -583,13 +779,17 @@ def drop_slivers(
     return out
 
 
-def merge_small(pieces: list[dict], E: dict, forbidden: list[tuple[float, float]] | None = None) -> list[dict]:
-    """Join abutting pieces; grow pieces shorter than min_piece into the free space around them (never into cut speech)."""
-    forbidden = forbidden or []
+def merge_small(
+    pieces: list[dict], E: dict, forbidden: list[tuple[float, float]] | None = None, joins: list[float] | None = None
+) -> list[dict]:
+    """Join abutting pieces; grow pieces shorter than min_piece into the free space around them (never into cut speech).
+    ``joins``: where two recordings meet; pieces on either side of one stay two."""
+    forbidden = (forbidden or []) + [(j, j) for j in joins or []]
 
     out: list[dict] = []
     for p in pieces:
-        if out and p["src0"] - out[-1]["src1"] <= 0.02:
+        apart = out and any(out[-1]["src1"] - 0.02 <= j <= p["src0"] + 0.02 for j in joins or [])
+        if out and not apart and p["src0"] - out[-1]["src1"] <= 0.02:
             out[-1]["src1"] = max(out[-1]["src1"], p["src1"])
             out[-1]["sids"] += [s for s in p["sids"] if s not in out[-1]["sids"]]
         else:
@@ -1363,6 +1563,7 @@ def build_edl(
     ed = ctx.edits()
     prohibit = privacy.scan_drops(ctx, sents) if prohibit is None else set(prohibit)
     keep_ids = {int(x) for x in ed.get("keep", [])} - prohibit  # a keep never reaches a prohibited sentence
+    choice: HighlightChoice | None = None
     env, floor, frag, key_sids = None, edgelib.FLOOR_MIN, {"start": None, "end": None}, set()
     if eng == "words" and ctx.w("voice.wav").exists():
         env = voice_envelope(ctx.w("voice.wav"))
@@ -1478,6 +1679,10 @@ def build_edl(
     order = {}
     if script and eng == "words":
         sents, order = script_selection(script, sents, words, keep_ids | cut)
+    excluded = prohibit if eng == "words" else prohibit | ({int(x) for x in ed.get("cut", [])} - keep_ids)
+    drops = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in excluded]
+    frame_drops = [(math.floor(a * ing["fps"]) / ing["fps"], math.ceil(b * ing["fps"]) / ing["fps"]) for a, b in drops]
+    joins = clip_joins(ing) if eng == "highlights" else []
     db = float(ctx.p("cut.silence_db", -35))
     sent_of = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
     # Keep the original spans for captions and output mapping. Only the recording itself can cap
@@ -1509,13 +1714,13 @@ def build_edl(
                 'kept; lower cut.silence_db, or set cut.engine = "highlights" to choose the best moments'
             )
     elif eng == "highlights":
-        pieces = highlight_pieces(ctx, ing["duration"], sents)
+        gone = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in on_damage - keep_ids]
+        choice = highlight_choice(ctx, ing, sents, sorted([*frame_drops, *avoid, *gone]))
+        pieces = highlight_pieces(ctx, choice)
     elif eng == "auto-editor":
         pieces = auto_editor_pieces(ctx.w("voice.wav"), ctx, E, db)
     else:
         pieces = [{"src0": 0.0, "src1": ing["duration"], "sids": [s["id"] for s in sents]}]
-    excluded = prohibit if eng == "words" else prohibit | ({int(x) for x in ed.get("cut", [])} - keep_ids)
-    drops = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in excluded]
     if eng != "words":
         # Union explicit keeps with the engine's selection before subtracting forbidden spans.
         pieces.extend(dict(src0=s["t0"], src1=s["t1"], sids=[s["id"]]) for s in sents if s["id"] in keep_ids)
@@ -1561,9 +1766,15 @@ def build_edl(
     if eng == "words" and env is not None and pieces and not reorder:
         edge_info = fit_edges(forbidden)
     forbidden += avoid
-    pieces = merge_small(pieces, E, forbidden)
+    if joins:  # a sentence edits.json keeps may run over a join
+        pieces = highlights.split_at_joins(pieces, joins, float(ing["fps"]))
+    if eng == "highlights":  # what is left of a named moment between two exclusions may be a flash
+        floor_s = min(highlights.SHORT_SHOT_S, float(ctx.p("cut.shot_min_s", 2.0))) - 1e-6
+        asked_s = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in keep_ids]
+        long = [p for p in pieces if p["src1"] - p["src0"] >= floor_s or any(a < p["src1"] and p["src0"] < b for a, b in asked_s)]
+        pieces = long or pieces
+    pieces = merge_small(pieces, E, forbidden, joins)
     snap(pieces, ing["fps"], ing["duration"])
-    frame_drops = [(math.floor(a * ing["fps"]) / ing["fps"], math.ceil(b * ing["fps"]) / ing["fps"]) for a, b in drops]
     pieces = privacy.without_spans(pieces, frame_drops)
     kept_words = [w for w in words if sent_of.get(w["i"]) in kept and w["i"] not in removed]
     pieces = drop_slivers(pieces, kept_words, ing["fps"], ing["duration"], forbidden)
@@ -1606,6 +1817,13 @@ def build_edl(
             warn_edges.append(f"{what} {why}")
             ctx.events.decided(what, why, chosen=chosen, rejected=["fail the cut"], confidence=1.0)
     out_fps = float(ctx.p("render.fps", 0) or 0) or float(ing["fps"])  # frame indices at the output rate
+    if choice is not None and pieces:
+        kept_moments = [[float(s["t0"]), float(s["t1"])] for s in sents if s["id"] in keep_ids]
+        laid, note = beat_cuts(ctx, choice, pieces, words, kept_moments, out_fps)
+        if laid is not None:
+            pieces = [dict(p, sids=[]) for p in laid]
+        if note:
+            warn_edges.append(note)
     E["frame"] = 1.0 / max(float(ing["fps"]), out_fps)
     if reorder and pieces:
         pieces = assemble_script(pieces, kept_words, sent_of, order, ing["fps"])
@@ -1877,9 +2095,21 @@ def build_edl(
     return edl
 
 
+def _beat_wanted(ctx: Ctx) -> bool:
+    """Whether the cut chooses the music: only then does a changed track make a new cut."""
+    return ctx.p("cut.engine", "words") == "highlights" and ctx.p("cut.on_beat", "off") != "off"
+
+
+def music_unread(ctx: Ctx | None, key: str) -> bool:
+    """Whether ``key`` is a setting of the music that this take's cut does not use, as in most takes (``ctx`` None)."""
+    music = any(key == p or key.startswith(p + ".") for p in soundrun.MUSIC_READS)
+    return music and (ctx is None or not _beat_wanted(ctx))
+
+
 def _cut_key_values(ctx: Ctx, values: dict) -> dict:
-    """``render.export_timeline = "layered"`` is the render's (it writes the layered timeline after the master); the
+    """The music's keys count only when the cuts are laid on it (``music_unread``). ``render.export_timeline = "layered"`` is the render's (it writes the layered timeline after the master); the
     cut exports its own timeline either way, so layered keys the cut as true does."""
+    values = {k: v for k, v in values.items() if not music_unread(ctx, k)}
     if values.get("render.export_timeline") == "layered":
         return {**values, "render.export_timeline": True}
     return values
@@ -1901,6 +2131,8 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
         )
     ]
     files += [ctx.w("salience.json"), ctx.take / "edits.json"]
+    if _beat_wanted(ctx):
+        files += soundrun.library_files(ctx, ("music",))
     if ctx.p("intro.place", "after_hook") == "after_hook" and ctx.p("render.intro"):
         files.append(Path(str(ctx.p("render.intro"))).expanduser())
     elif ctx.p("render.intro"):  # joined in front: its length is the master offset
@@ -1955,6 +2187,7 @@ def end_card_hold(ctx: Ctx) -> float:
         "graphics.end_screen",
         "review.signoff",
         "transcribe.language",
+        *soundrun.MUSIC_READS,
     ],
     inputs=_cut_inputs,
     outputs=["work/edl.json", "work/trims.json"],
@@ -1964,7 +2197,8 @@ def end_card_hold(ctx: Ctx) -> float:
         "work/qa-heal.json",
     ],
     tool="ffmpeg",
-    writes=["work/auto-editor.v3", "work/selection.json", "work/highlights.json", "out/timeline.edl", "out/timeline.otio"],
+    writes=["work/auto-editor.v3", "work/selection.json", "work/highlights.json", "work/music.json", "work/decisions.json"]
+    + ["out/timeline.edl", "out/timeline.otio"],
     key_values=_cut_key_values,
 )
 def cut(ctx: Ctx) -> None:
