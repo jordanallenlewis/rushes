@@ -2,12 +2,12 @@
 import { ApiError, Client } from './api';
 import type { Capabilities } from './types';
 
-export type View = 'takes' | 'new' | 'setup' | 'settings' | 'hardware' | 'profiles' | 'run' | 'review' | 'outputs';
+export type View = 'takes' | 'new' | 'setup' | 'settings' | 'hardware' | 'profiles' | 'storyboard' | 'run' | 'review' | 'outputs';
 export interface Route {
   view: View;
   take: string | null;
   profile: string;
-  /** The part of the settings that is open (#/settings/appearance), or the profile that is (#/profiles/vlog). */
+  /** new: `footage` adds files to a project whose storyboard asked for a shot, and goes back to it. The part of the settings that is open (#/settings/appearance), or the profile that is (#/profiles/vlog). */
   section?: string;
 }
 
@@ -18,7 +18,7 @@ export function parseHash(hash: string): Route {
   } catch {
     return { view: 'takes', take: null, profile: 'talking-head' };
   }
-  if (parts[0] === 'new') return { view: 'new', take: parts[1] || null, profile: 'talking-head' };
+  if (parts[0] === 'new') return { view: 'new', take: parts[1] || null, profile: parts[3] || 'talking-head', ...(parts[2] === 'footage' ? { section: 'footage' } : {}) };
   if (parts[0] === 'setup') return { view: 'setup', take: null, profile: 'talking-head' };
   if (parts[0] === 'hardware') return { view: 'hardware', take: null, profile: 'talking-head' };
   if (parts[0] === 'profiles') return { view: 'profiles', take: null, profile: 'talking-head', section: parts[1] || undefined };
@@ -26,14 +26,14 @@ export function parseHash(hash: string): Route {
   if (parts[0] === 'ai') return { view: 'settings', take: null, profile: 'talking-head', section: 'ai' };
   if (parts[0] === 'settings') return { view: 'settings', take: null, profile: 'talking-head', section: parts[1] || undefined };
   if (parts[0] === 'take' && parts[1]) {
-    const view = parts[3] === 'review' ? 'review' : parts[3] === 'outputs' ? 'outputs' : 'run';
+    const view = (['storyboard', 'review', 'outputs'] as const).find((v) => v === parts[3]) ?? 'run';
     return { view, take: parts[1], profile: parts[2] || 'talking-head' };
   }
   return { view: 'takes', take: null, profile: 'talking-head' };
 }
 
 export function hashFor(r: Partial<Route>): string {
-  if (r.view === 'new') return r.take ? `#/new/${encodeURIComponent(r.take)}` : '#/new';
+  if (r.view === 'new') return !r.take ? '#/new' : `#/new/${encodeURIComponent(r.take)}${r.section === 'footage' ? `/footage/${encodeURIComponent(r.profile ?? 'talking-head')}` : ''}`;
   if (r.view === 'settings' || r.view === 'profiles') return r.section ? `#/${r.view}/${encodeURIComponent(r.section)}` : `#/${r.view}`;
   if (r.view === 'setup' || r.view === 'hardware') return `#/${r.view}`;
   if (!r.take || r.view === 'takes') return '#/';

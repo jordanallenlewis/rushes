@@ -41,6 +41,7 @@ from ..setkeys import is_safe_set_key
 from ..util import jload, log
 from . import guard, home, spec
 from . import media as media_mod
+from . import storyboard as story_mod
 from .guard import Refused, check_host, check_origin, confine, cookie_name, safe_name, token_ok
 from .runs import Runs
 from .tokens import TokenReader
@@ -316,6 +317,7 @@ def build_app(cfg: Config) -> Starlette:
     cfg.runs = runs
     heavy = anyio.Semaphore(HEAVY_JOBS)  # ffmpeg work on GET (before / after, peaks): never more than this at once
     sockets: dict[Path, int] = {}  # open event sockets per run folder
+    boards, makers = story_mod.Boards(), story_mod.Makers(root)
 
     def take_dir(take: str) -> Path:
         if not safe_name(take, spaces=True):
@@ -973,6 +975,9 @@ def build_app(cfg: Config) -> Starlette:
         # its process runs) refuses the delete and no run of these folders starts until the delete is over; the CLI
         # delete inside then takes the folders' run locks, which a run started by this server holds from acceptance on.
         with runs.hold_folders([t / "_rushes" / prof for prof in profiles]):
+            if body.get("dry_run") is not True:
+                for prof in profiles:
+                    makers.stop(take, prof)
             return await cli(argv)
 
     @handle("project hide")
@@ -1172,6 +1177,65 @@ def build_app(cfg: Config) -> Starlette:
             return Response(None, media_type="image/jpeg", headers=headers | {"Content-Length": str(len(jpg))})
         return Response(jpg, media_type="image/jpeg", headers=headers)
 
+    # -------------------------------------------------------------------------------- storyboard
+
+    @handle("storyboard show")
+    async def storyboard_ep(request: Request) -> Response:
+        take, prof = request.path_params["take"], profile_of(request.query_params.get("profile"))
+        t, run = run_dir(take, prof)
+        rev, stamp = request.query_params.get("rev"), request.query_params.get("stamp") or ""
+        if rev and not story_mod.REV.fullmatch(rev):
+            raise RushesError("usage", "rev is not a version of the storyboard", fix="take it from GET /storyboard")
+        making = makers.view(take, prof)
+        got = await anyio.to_thread.run_sync(story_mod.view, boards, t, run, prof, profile_dirs(), making, rev, stamp)
+        return _ok("storyboard show", got)
+
+    @handle("storyboard edit")
+    async def storyboard_edits_ep(request: Request) -> Response:
+        take, prof = request.path_params["take"], profile_of(request.query_params.get("profile"))
+        t, run = run_dir(take, prof)
+        body = await _small_body(request)
+        return _ok("storyboard edit", await anyio.to_thread.run_sync(story_mod.edit, boards, t, run, prof, body))
+
+    @handle("storyboard make")
+    async def storyboard_make_ep(request: Request) -> Response:
+        take = request.path_params["take"]
+        body = await _small_body(request)
+        prof = profile_of(body.get("profile"))
+        run_dir(take, prof)
+        if body.get("stop") is True:
+            return _ok("storyboard make", {"making": makers.stop(take, prof)})
+        return _ok("storyboard make", {"making": await anyio.to_thread.run_sync(makers.start, take, prof, profile_flags())}, 202)
+
+    LIGHT = {"Cache-Control": "private, max-age=3600"}  # the folder's name is the hash of what is in it
+
+    def light_key(request: Request) -> tuple[Path, str]:
+        t, key = take_dir(request.path_params["take"]), request.path_params["key"]
+        if not story_mod.KEY.fullmatch(key):
+            raise _NotFound(f"light copy {key!r}", "take the address from GET /api/takes/{take}/storyboard")
+        return t, key
+
+    @handle("serve media")
+    async def light_ep(request: Request) -> Response:
+        t, key = light_key(request)
+        part = request.path_params["path"]
+        missing = ("this light copy is not there yet", "it is made while the storyboard is made")
+        if not story_mod.PART.fullmatch(part):
+            raise _NotFound(*missing, plain=True)
+        kind = "audio/wav" if part.endswith(".wav") else "video/mp4"
+        return _send_beneath(t, f"_rushes/{story_mod.read.LOOK_DIR}/{key}/{part}", missing, LIGHT, kind)
+
+    @handle("serve media")
+    async def light_still_ep(request: Request) -> Response:
+        t, key = light_key(request)
+        at = _float(request.query_params.get("at") or "0", "at")
+        try:
+            async with heavy:
+                jpg = await anyio.to_thread.run_sync(story_mod.still, t, key, at)
+        except (Refused, OSError, subprocess.SubprocessError):
+            raise _NotFound("no picture there yet", "it is made while the storyboard is made", plain=True) from None
+        return Response(jpg, media_type="image/jpeg", headers=LIGHT)
+
     # -------------------------------------------------------------------------------- events
 
     async def events_ws(ws: WebSocket) -> None:
@@ -1182,10 +1246,13 @@ def build_app(cfg: Config) -> Starlette:
         except (_NotFound, RushesError):
             await ws.close(code=1008)
             return
+        # accepted first: a browser is told the code only of a socket that was open (else it sees a plain failure)
         if not run.is_dir():  # never run with this profile: nothing to follow (reconnect after starting a run)
+            await ws.accept()
             await ws.close(code=4404)
             return
         if sockets.get(run, 0) >= WS_PER_TAKE or sum(sockets.values()) >= WS_TOTAL:
+            await ws.accept()
             await ws.close(code=1013)  # try again later
             return
         sockets[run] = sockets.get(run, 0) + 1
@@ -2064,10 +2131,16 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/signoff/{group}", signoff_ep, methods=["POST"]),
         Route("/api/takes/{take}/qa", qa_ep),
         Route("/api/takes/{take}/open", open_ep, methods=["POST"]),
+        Route("/api/takes/{take}/storyboard", storyboard_ep, methods=["GET"]),
+        Route("/api/takes/{take}/storyboard/edits", storyboard_edits_ep, methods=["POST"]),
+        Route("/api/takes/{take}/storyboard/make", storyboard_make_ep, methods=["POST"]),
         Route("/api/takes/{take}/data/{name}", data_ep),
         # before /media/{take}/{profile}/...: "source" in the profile place is the take's own files
         Route("/media/{take}/source/{name}", source_ep, methods=["GET", "HEAD"]),
         Route("/media/{take}/source/{name}/poster.jpg", source_poster_ep, methods=["GET", "HEAD"]),
+        # "@" starts no profile name, so this never hides one
+        Route("/media/{take}/@light/{key}/still.jpg", light_still_ep),
+        Route("/media/{take}/@light/{key}/{path:path}", light_ep, methods=["GET", "HEAD"]),
         Route("/media/{take}/{profile}/master", master_ep),
         Route("/media/{take}/{profile}/draft", draft_ep),
         Route("/media/{take}/{profile}/preview/{path:path}", preview_ep),
@@ -2116,10 +2189,11 @@ def build_app(cfg: Config) -> Starlette:
             tg.cancel_scope.cancel()
         closing.set()
         lease.release_all_of(lease.STUDIO)
+        makers.shutdown()
         runs.shutdown()  # no orphan run keeps a folder locked after the server stops
 
     app = Starlette(routes=routes, lifespan=lifespan)
-    app.state.runs = runs
+    app.state.runs, app.state.makers = runs, makers
     app.add_middleware(Guard, cfg=cfg)
     return app
 
@@ -2389,6 +2463,7 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
                     "master": bool((f := _inside(od, "out/master.mp4")) and f.is_file()),
                     "draft": bool((f := _inside(od, "work/draft/draft.mp4")) and f.is_file()),
                     "running": live.run_id if live else None,
+                    "storyboard": bool((f := _inside(od, "work/storyboard/proposal.json")) and f.is_file()),
                     "updated": _updated(od),
                     **_named(entry.name, od),
                 }

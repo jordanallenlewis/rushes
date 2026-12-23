@@ -88,7 +88,7 @@ def _load_to_read(args: argparse.Namespace, take: Path):  # noqa: ANN202
     readable from its run folder: the values the run recorded in state.json stand in for the profile (the built-in
     base profile where it recorded none), and the note says that re-running needs the profile. Without a run folder,
     or when the profile exists but does not load (a missing parent included), it fails as ``_load`` does."""
-    from .profiles import Profile, ProfileNotFound, find, load  # noqa: PLC0415
+    from .profiles import Profile, ProfileNotFound, asked_name, find, load  # noqa: PLC0415
     from .util import jload  # noqa: PLC0415
 
     try:
@@ -100,7 +100,7 @@ def _load_to_read(args: argparse.Namespace, take: Path):  # noqa: ANN202
             pass
         else:
             raise  # the profile is there; something it extends is not
-        name = Path(args.profile).stem if args.profile.endswith(".toml") else args.profile
+        name = asked_name(args.profile)
         state = _outdir(take, name, args.out) / "state.json"
         if not state.is_file():
             raise
@@ -625,7 +625,9 @@ def cmd_profile(args: argparse.Namespace) -> int:
         return 0
     if not args.name:
         raise RushesError("usage", "profile name required", fix=f"rushes profile {a} <name>")
-    if a in ("history", "restore", "import"):
+    if a == "import":
+        return _profile_import(args)
+    if a in ("history", "restore"):
         return _profile_history(args, a)
     if a == "diff":
         if not args.other:
@@ -646,15 +648,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
     if a == "learn":
         return _profile_learn(args, prof)
     if a == "export":
-        from .profile_history import EXPORT_SUFFIX, export  # noqa: PLC0415
-
-        text, _values = export(prof)
-        out = Path(args.output or f"{prof.name}{EXPORT_SUFFIX}")
-        if out.exists() and not args.yes:
-            raise RushesError("usage", f"{out} exists", fix="pick another -o file, or add --yes to replace it")
-        out.write_text(text)
-        _out(args, {"path": str(out.resolve()), "profile": prof.name}, f"exported {prof.name} to {out}")
-        return 0
+        return _profile_export(args, prof)
     if a == "validate":
         errs = P.validate(prof)
         if errs and args.json:
@@ -671,7 +665,10 @@ def cmd_profile(args: argparse.Namespace) -> int:
         _out(args, {"errors": errs, "warnings": warns}, text, warnings=warns)
         return EXIT["profile_invalid"] if errs else 0
     if a == "show":
-        _out(args, prof.tree(), "\n".join(f"{k} = {json.dumps(v)}" for k, v in sorted(prof.values.items())))
+        shown = dict(prof.values)
+        if os.environ.get("RUSHES_AGENT_GUARD") == "1" and prof.source.get("description") not in (None, str(prof.chain[-1])):
+            shown.pop("description", None)  # someone's free text: an agent's model would read it as part of its task
+        _out(args, P.unflatten(shown), "\n".join(f"{k} = {json.dumps(v)}" for k, v in sorted(shown.items())))
         return 0
     if a == "explain":
         from .style_notes import about, label  # noqa: PLC0415
@@ -768,10 +765,7 @@ def _load_ref(ref: str, extra: list[str]):  # noqa: ANN202 - rushes.profiles.Pro
 
 
 def _profile_history(args: argparse.Namespace, a: str) -> int:
-    """``rushes profile history | restore | import``."""
-    import re  # noqa: PLC0415
-    import tomllib  # noqa: PLC0415
-
+    """``rushes profile history | restore``."""
     from . import profile_history as H  # noqa: PLC0415
     from . import profiles as P  # noqa: PLC0415
 
@@ -781,55 +775,148 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
         lines = [f"@{v['n']}  {v['at']}  {v['reason']}" for v in vs] or [f"no saved versions of {path.stem} yet"]
         _out(args, {"profile": path.stem, "file": str(path), "versions": vs}, "\n".join(lines))
         return 0
-    if a == "restore":
-        name, n = H.split_ref(args.name)
-        if n is None:
-            raise RushesError(
-                "usage", "restore needs a version", fix=f"rushes profile restore {name}@<n> (see rushes profile history {name})"
-            )
-        path = P.find(name, args.profile_path)
-        if P.BUILTIN.resolve() in path.resolve().parents:
-            raise RushesError("usage", f"{name} is a built-in profile", fix="restore a version of your own profile")
-        H.restore(path, n)
-        P.load(name, args.profile_path)  # the restored file still loads
-        _out(args, {"profile": name, "restored": n, "file": str(path)}, f"restored {name}@{n} into {path}")
-        return 0
-    src = Path(args.name).expanduser()
-    if not src.is_file():
-        raise RushesError("usage", f"profile file not found: {src}", fix="rushes profile import <file.rushes-profile.toml>")
-    try:
-        incoming = P.load(str(src.resolve()), args.profile_path)
-    except P.ProfileError as e:
-        raise RushesError("profile_invalid", f"{src.name} is not a valid profile: {e}", fix="ask for a new export") from None
-    text = src.read_text()
-    data = tomllib.loads(text)
-    flat = P.flatten(data)
-    # Check the exact text we will install and any inherited user layers, excluding machine settings.
-    parents = {str(f) for f in incoming.chain[1:] if not f.is_relative_to(P.BUILTIN.resolve())}
-    inherited = {k: v for k, v in incoming.values.items() if incoming.source[k] in parents}
-    # A parent may also name a signed-in program: check that value as if the file held it.
-    programs = {k: inherited[k] for k in ("llm.provider", "thumbnails.creative.provider") if k in inherited}
-    if refused := H.refusals(programs | flat, inherited=inherited):
+    name, n = H.split_ref(args.name)
+    if n is None:
         raise RushesError(
-            "usage", f"{src.name} holds values that do not travel: " + "; ".join(refused), fix="ask for a new export"
+            "usage", "restore needs a version", fix=f"rushes profile restore {name}@<n> (see rushes profile history {name})"
         )
-    name = str(data.get("name") or src.name.removesuffix(H.EXPORT_SUFFIX).removesuffix(".toml"))
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name):
-        raise RushesError("usage", f"{src.name}: profile name {name!r} is not a plain file name", fix="fix name in the file")
+    path = P.find(name, args.profile_path)
+    if P.BUILTIN.resolve() in path.resolve().parents:
+        raise RushesError("usage", f"{name} is a built-in profile", fix="restore a version of your own profile")
+    H.restore(path, n)
+    P.load(name, args.profile_path)  # the restored file still loads
+    _out(args, {"profile": name, "restored": n, "file": str(path)}, f"restored {name}@{n} into {path}")
+    return 0
+
+
+def _style_name(file: Path) -> str:
+    """The profile name of a shared file: its file name without the ending."""
+    from .profiles import SHARED_SUFFIX  # noqa: PLC0415
+
+    return file.name.removesuffix(SHARED_SUFFIX).removesuffix(".toml")
+
+
+def _profile_export(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
+    """``rushes profile export``: the shared file and its lock, and what stays on this computer."""
+    from . import share  # noqa: PLC0415
+    from .cache import atomic_write  # noqa: PLC0415
+
+    made = share.export(prof)
+    out = Path(args.output or f"{made.slug}{share.SUFFIX}")
+    lock = out.with_name(share.lock_name(_style_name(out), made.shared.share["version"]))
+    if there := [f for f in (out, lock) if f.exists()]:
+        if not args.yes:
+            raise RushesError("usage", f"{there[0]} exists", fix="pick another -o file, or add --yes to replace it")
+    for f, text in ((lock, made.lock), (out, made.shared.text())):
+        with atomic_write(f) as tmp:
+            Path(tmp).write_bytes(text.encode())  # the lock is checked by its hash: the same bytes on every system
+    d = {
+        "path": str(out.resolve()),
+        "profile": prof.name,
+        "lock": str(lock.resolve()),
+        "needs": share.NEEDS,
+        "left_out": [{"key": x.key, "class": x.cls, "why": x.why} for x in made.left_out],
+    }
+    lines = [f"exported {prof.name} to {out}", f"its lock is {lock}: send both", f"needs Rushes {share.NEEDS} or newer"]
+    words = _style_name(out).replace("-", " ").replace("_", " ").replace(".", " ")
+    if (share.text_problem(words, share.local_names()) or ("",))[0] == "name":
+        lines += [f"{out.name} holds the name of this computer or of its user: rename both files if that is private"]
+    lines += ["not in the file:"] if made.left_out else []
+    _out(args, d, "\n".join([*lines, *(f"  {x.key}: {x.why}" for x in made.left_out)]))
+    return 0
+
+
+def _lock_lines(check, today: bool) -> list[str]:  # noqa: ANN001 - rushes.share.LockCheck
+    """What a style's lock says about the installed Rushes, in words."""
+    lines = []
+    if n := len(check.changed):
+        said = "today's values are used" if today else "kept as it was made (--keep today uses today's values)"
+        what = "1 setting" if n == 1 else f"{n} settings"
+        lines = [f"Rushes changed {what} this style builds on since it was made; {said}:"]
+        lines += [f"  {k}: {json.dumps(made)} -> {json.dumps(now)}" for k, made, now in check.changed]
+    if check.gone:
+        lines += ["this Rushes no longer has these settings, so that part of the look cannot be kept:"]
+        lines += [f"  {k}" for k in check.gone]
+    if check.added:
+        lines += ["these settings are newer than the style and have today's values:", *(f"  {k}" for k in check.added)]
+    if check.local:
+        lines += ["the author also set these, which a style never carries, so yours can look or sound different:"]
+        lines += [f"  {k}" for k in check.local]
+    return lines
+
+
+def _profile_import(args: argparse.Namespace) -> int:
+    """``rushes profile import``: check a shared file, compare it with its lock, and write it from its values."""
+    from . import profile_history as H  # noqa: PLC0415
+    from . import profiles as P  # noqa: PLC0415
+    from . import share  # noqa: PLC0415
     from .profile_builder import user_profiles_dir  # noqa: PLC0415
 
+    src = Path(args.name).expanduser()
     dest_dir = Path(args.dir).expanduser() if args.dir else user_profiles_dir()
+    if not src.is_file():
+        raise RushesError("usage", f"profile file not found: {src}", fix="rushes profile import <file.rushes-profile.toml>")
+
+    def raw(f: Path) -> bytes:
+        with f.open("rb") as h:
+            return h.read(share.MAX_BYTES + 1)  # one byte more than allowed is enough to refuse it
+
+    name = _style_name(src)
+    if why := share.name_problem(name, dest_dir):
+        raise RushesError("usage", f"the file name {share.clean(name)[:80]!r} {why}", fix="rename the file and its lock file")
+    check = None
+    try:
+        style = share.read(raw(src))
+        lock = Path(args.lock).expanduser() if args.lock else src.with_name(share.lock_name(name, style.share["version"]))
+        if args.lock and not lock.is_file():
+            raise RushesError("usage", f"lock file not found: {lock}", fix="leave --lock out, or pass the .lock.json file")
+        text = style.installed()
+        if lock.is_file():
+            made = share.read_lock(raw(lock))
+            share.match_lock(style, made)
+            check = share.check_lock(share.load_text(text), made)
+            text = text if args.keep == "today" else style.installed(made)
+        incoming = share.load_text(text)
+    except share.ShareError as e:
+        raise RushesError("profile_invalid", f"{src.name} is not a valid profile: {e.message}", fix=e.fix) from None
+    except P.ProfileError as e:
+        raise RushesError("profile_invalid", f"{src.name} is not a valid profile: {e}", fix="ask for a new export") from None
+    checked = {
+        "lock": None
+        if check is None
+        else {
+            "keep": args.keep,
+            "changed": [list(r) for r in check.changed],
+            "local": check.local,
+            "added": check.added,
+            "gone": check.gone,
+        },
+        # from the profile that is installed, so after the lock's values are in it
+        "checks": {c.check: incoming.get(c.check) for c in share.COUPLED if incoming.source.get(c.check) == str(incoming.path)},
+    }
+    said = (
+        _lock_lines(check, args.keep == "today")
+        if check
+        else ["no lock file beside it: settings the file does not name follow this Rushes and change with it"]
+    )
+    usual = P.load(str(style.values["extends"]))
+    said += [f"this check follows the style: {k} = {json.dumps(v)}" for k, v in checked["checks"].items() if v != usual.get(k)]
     dest = dest_dir / f"{name}.toml"
     rows: list = []
     if dest.exists():
         rows = P.diff(P.load(str(dest.resolve()), args.profile_path, validate_it=False), incoming)
+        if lost := share.yours(P._read(dest)):  # a style cannot hold them, so an update would switch them off unseen
+            said += [f"your own settings in {dest.name} that go (the old file stays in its history):"]
+            said += [f"  {x.key}" for x in lost]
+        checked["replaces"] = [x.key for x in lost]
         if not args.yes:
             if not (sys.stdin.isatty() and not args.json):
-                d = {"profile": name, "file": str(dest), "written": False, "diff": [list(r) for r in rows]}
+                d = {"profile": name, "file": str(dest), "written": False, "diff": [list(r) for r in rows], **checked}
                 lines = [f"{k}: {json.dumps(x)} -> {json.dumps(y)}" for k, x, y in rows] or ["identical"]
-                _out(args, d, "\n".join([f"{dest} exists; it would change:", *lines, "nothing written: add --yes to replace it"]))
+                lines = [*said, f"{dest} exists; it would change:", *lines, "nothing written: add --yes to replace it"]
+                _out(args, d, "\n".join(lines))
                 return 0
-            print("\n".join(f"{k}: {json.dumps(x)} -> {json.dumps(y)}" for k, x, y in rows) or "identical")
+            print("\n".join([*said, *([f"{k}: {json.dumps(x)} -> {json.dumps(y)}" for k, x, y in rows] or ["identical"])]))
             if input(f"replace {dest}? [y/N] ").strip().lower() not in ("y", "yes"):
                 _out(args, {"profile": name, "written": False}, "nothing written")
                 return 0
@@ -838,9 +925,9 @@ def _profile_history(args: argparse.Namespace, a: str) -> int:
     from .cache import atomic_write  # noqa: PLC0415
 
     with atomic_write(dest) as tmp:
-        Path(tmp).write_text(text)
-    d = {"profile": name, "file": str(dest), "written": True, "diff": [list(r) for r in rows]}
-    _out(args, d, f"imported {name} into {dest}")
+        Path(tmp).write_bytes(text.encode())
+    d = {"profile": name, "file": str(dest), "written": True, "diff": [list(r) for r in rows], **checked}
+    _out(args, d, "\n".join([f"imported {name} into {dest}", *said]))
     return 0
 
 
@@ -1896,6 +1983,32 @@ def cmd_log(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_storyboard(args: argparse.Namespace) -> int:
+    from .artifacts import read_artifact  # noqa: PLC0415
+    from .storyboard import board, propose  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    if not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the recordings")
+    prof = _load(args)
+    outdir = _outdir(take, prof.name, args.out)
+    if args.action == "show":
+        path = outdir / "work" / "storyboard" / "proposal.json"
+        if not path.exists():
+            raise RushesError(
+                "usage",
+                "no storyboard yet for this take and profile",
+                fix=f"rushes storyboard make {args.take} -p {args.profile}",
+            )
+        doc = read_artifact(path, "storyboard")
+    else:
+        with propose.listener(args.events) as tell:
+            maker = propose.Maker(take, prof, outdir, tell)
+            doc = maker.make(model=not args.sketch, improve=not args.no_improve)
+    _out(args, doc, board.show(doc), warnings=doc["problems"])
+    return 0
+
+
 def cmd_export(args: argparse.Namespace) -> int:
     from . import nle  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
@@ -2500,6 +2613,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("-o", "--output", help="export: the file to write (default <name>.rushes-profile.toml)")
     p.add_argument("--yes", action="store_true", help="export, import: replace an existing file (import keeps it in history)")
+    p.add_argument("--lock", help="import: the style's lock file (default: <name>@<version>.lock.json beside the file)")
+    p.add_argument(
+        "--keep",
+        choices=["made", "today"],
+        default="made",
+        help="import: made = write out every setting as it was made, so later versions of Rushes do not change the look "
+        "(default); today = settings the file does not name follow the installed Rushes",
+    )
     p.add_argument("--description")
     p.add_argument("--ask", action="store_true", help="new: ask first-run questions (default destination: user profiles folder)")
     p.add_argument("--answers", help="new: read the first-run answers from a JSON object instead of prompting")
@@ -2831,6 +2952,24 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--find", metavar="PHRASE", help="where a spoken phrase is: clip and time range, from the last log")
     p.add_argument("--limit", type=int, default=10, help="--find or --shot: at most this many hits (default 10)")
     p.set_defaults(fn=cmd_log)
+
+    p = sub.add_parser(
+        "storyboard",
+        help="the video as a storyboard before anything is rendered: what is heard, seen and why, beat by beat "
+        "(make: read the recordings and propose one; show: print the last one)",
+    )
+    p.add_argument("action", choices=["make", "show"])
+    p.add_argument("take", help="folder with the recordings: videos, sounds and pictures")
+    common(p)
+    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.add_argument("--sketch", action="store_true", help="make: rules only, no model (order and cuts, no reasons)")
+    p.add_argument("--no-improve", action="store_true", help="make: stop after the first proposal, without the self-check")
+    p.add_argument(
+        "--events",
+        metavar="TARGET",
+        help="make: stream each step and each better storyboard as JSON lines: - (stdout, envelope last), fd:N or a file path",
+    )
+    p.set_defaults(fn=cmd_storyboard)
 
     p = sub.add_parser("mcp", help="serve the Rushes tools to an agent over MCP on stdio (spike; needs rushes[agent])")
     p.add_argument("--list", action="store_true", help="print the tool table instead of serving")

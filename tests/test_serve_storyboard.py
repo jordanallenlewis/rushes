@@ -1,0 +1,286 @@
+"""rushes serve: the storyboard, its edits in process, and the light copies the page plays (#849)."""
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("starlette")
+pytest.importorskip("httpx")
+
+from rushes.cache import EditsLock, RunLock, rush_hash
+from rushes.storyboard import read
+
+from .conftest import has_ffmpeg
+from .test_serve_api import AUTH, make_client
+
+DATA = json.loads((Path(__file__).parent / "data/storyboard-edits.json").read_text())
+A, B, C, D = (b["id"] for b in DATA["board"]["beats"])
+E = DATA["board"]["left_out"][0]["id"]
+URL = "/api/takes/harbour/storyboard"
+
+
+@pytest.fixture
+def take(tmp_path):
+    t = tmp_path / "root" / "harbour"
+    (run := t / "_rushes" / "talking-head" / "work" / "storyboard").mkdir(parents=True)
+    (t / "harbour.mov").write_bytes(b"not a video, only a name")
+    (run / "proposal.json").write_text(json.dumps(DATA["board"]))
+    key = f"{rush_hash(t / 'harbour.mov', t / '_rushes/hashes.json')[:20]}-r{read.RECIPE}"
+    look = t / "_rushes" / read.LOOK_DIR / key
+    (look / "light").mkdir(parents=True)
+    row = {
+        "name": "harbour.mov",
+        "kind": "video",
+        "duration": 21.0,
+        "picture_s": 21.0,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0,
+    }
+    (look / "file.json").write_text(json.dumps(row))
+    (look / "light/000.mp4").write_bytes(bytes(range(256)) * 8)
+    (look / "light/000.json").write_text("{}")
+    (look / "voice24.wav").write_bytes(b"RIFF" + bytes(400))
+    words = [{"w": w, "t0": a, "t1": b} for v in DATA["words"].values() for w, a, b in v["words"]]
+    (look / "words-1.json").write_text(json.dumps({"words": sorted(words, key=lambda w: w["t0"])}))
+    return t
+
+
+@pytest.fixture
+def client(take):
+    c = make_client(take.parent)
+    c.headers.update(AUTH)
+    return c
+
+
+def show(c, **query):
+    r = c.get(URL, params=query)
+    assert r.status_code == 200, r.text
+    return r.json()["data"]
+
+
+def send(c, *operations, **body):
+    return c.post(f"{URL}/edits", json={"operations": list(operations), **body})
+
+
+def change(op, entry, to):
+    return {"op": op, "say": "x", "set": [{"entry": entry, "to": to}]}
+
+
+def test_the_board_with_all_the_page_needs(client):
+    got = show(client)
+    assert got["state"] == "ready" and got["rev"] == got["newest"]
+    assert got["board"] == DATA["board"] and got["words"] == DATA["words"] and got["captions"] == DATA["captions"]
+    (row,) = got["files"].values()
+    assert row["light"] == [True] and row["voice"] and row["fps"] == 30.0
+    assert "/" not in json.dumps(got["files"])  # no path of this computer
+    assert show(client, stamp=got["stamp"]) == {"same": True, "stamp": got["stamp"], "making": None}
+
+
+def test_no_storyboard_yet(client, take):
+    (take / "_rushes/talking-head/work/storyboard/proposal.json").unlink()
+    assert show(client)["state"] == "none"
+    r = send(client, change("a", "title", "New"))
+    assert r.status_code == 400 and "no storyboard" in r.json()["error"]["message"]
+    assert client.get("/api/takes/nobody/storyboard").status_code == 404
+    assert client.get("/api/takes/..%2f..%2fetc/storyboard").status_code == 404
+
+
+def test_a_board_of_another_version_can_be_made_again(client, take):
+    path = take / "_rushes/talking-head/work/storyboard/proposal.json"
+    for text in (json.dumps({**DATA["board"], "from_the_future": 1}), "{"):
+        path.write_text(text)
+        got = show(client)
+        assert got["state"] == "none" and "another version" in got["problem"]
+
+
+def test_an_edit_and_its_undo(client, take):
+    r = send(client, change("a", f"beats/{A}/keep", {"keep": False}))
+    assert r.status_code == 200, r.text
+    (row,) = r.json()["data"]["operations"]
+    assert row["by"] == "person" and row["at"] and row["op"] == "a"
+    r = send(client, {"op": "b", "undo": "a"}, seen=1)
+    assert [x["op"] for x in r.json()["data"]["operations"]] == ["b"]
+    r = send(client, {"op": "c", "undo": "b"}, seen=0)  # another page made two edits meanwhile: they come along
+    assert [x["op"] for x in r.json()["data"]["operations"]] == ["a", "b", "c"]
+    assert not (take / "edits.json").exists()
+    assert [x["op"] for x in show(client)["log"]["operations"]] == ["a", "b", "c"]
+
+
+@pytest.mark.parametrize(
+    "operations",
+    [
+        [change("n", "beats/beat:nobody/keep", {"keep": False})],
+        [change("n", "profile/sound.music", False)],
+        [change("n", "storyboard/talking-head", {"rev": "00000000"})],
+        [change("n", "storyboard/talking-head", {"rev": "../../../x"})],
+        [change("n", "title", "fine"), change("m", f"beats/{A}/end", {"t1": 99})],
+        [change("a", "title", "the id is taken")],
+        [{"op": "n", "undo": "nobody"}],
+        [{"op": "n", "set": []}],
+        [{**change("n", "title", "x"), "by": "agent"}],
+        [{**change("n", "title", "x"), "say": "x" * 201}],
+        [change("../n", "title", "x")],
+        [change(f"n{i}", f"beats/{k}/keep", {"keep": False}) for i, k in enumerate((A, B, C, D))],
+        [],
+        ["x"],
+    ],
+)
+def test_a_refused_edit_changes_nothing(client, take, operations):
+    assert send(client, change("a", "title", "First")).status_code == 200
+    before = (take / "edit-log.ndjson").read_bytes()
+    r = send(client, *operations)
+    assert r.status_code == 400 and r.json()["error"]["message"], r.text
+    assert "beats/" not in r.json()["error"]["message"]
+    assert (take / "edit-log.ndjson").read_bytes() == before
+
+
+def test_a_body_too_large_is_refused(client, take):
+    assert send(client, change("a", "title", "x" * 70_000)).status_code == 413
+    assert client.post(f"{URL}/edits", content=b"[]", headers={"Content-Type": "application/json"}).status_code == 400
+    assert not (take / "edit-log.ndjson").exists()
+
+
+def test_an_edit_during_a_run_is_accepted(client, take):
+    with RunLock(take / "_rushes" / "talking-head"), EditsLock(take, shared=True):
+        assert send(client, change("a", f"order/{D}", {"rank": 1})).status_code == 200
+
+
+def test_a_better_version_never_moves_what_was_edited(client, take):
+    first = show(client)
+    pin = {"op": "p", "set": [{"entry": "storyboard/talking-head", "to": {"rev": first["rev"]}}]}
+    assert send(client, pin, change("a", f"beats/{A}/keep", {"keep": False})).status_code == 200
+    better = json.loads(json.dumps(DATA["board"]))
+    del better["beats"][0]
+    path = take / "_rushes/talking-head/work/storyboard/proposal.json"
+    path.write_text(json.dumps(better))
+    got = show(client)
+    assert got["rev"] == first["rev"] != got["newest"] and got["board"] == DATA["board"]
+    assert show(client, rev=got["newest"])["board"] == better
+    assert send(client, change("s", "storyboard/talking-head", {"rev": got["newest"]})).status_code == 200
+    assert show(client)["board"] == better
+    assert send(client, {"op": "u", "undo": "s"}).status_code == 200
+    assert show(client)["board"] == DATA["board"]
+
+
+def test_how_long_it_took_is_no_new_version(client, take):
+    first = show(client)["rev"]
+    doc = {**DATA["board"], "made": {"by": "local", "seconds": {"done": 12.0}}}
+    (take / "_rushes/talking-head/work/storyboard/proposal.json").write_text(json.dumps(doc))
+    assert show(client)["newest"] == first
+
+
+def test_an_edit_answers_within_50_ms(client):
+    """Slice 5: p95 <= 50 ms, with a history longer than a session makes."""
+    for i in range(10):
+        send(client, *(change(f"w{i}-{k}", f"order/{D}", {"rank": k}) for k in range(20)))
+    took = []
+    for i in range(40):
+        t = time.perf_counter()
+        assert send(client, change(f"e{i}", f"order/{C}", {"rank": i}), seen=200 + i).status_code == 200
+        took.append((time.perf_counter() - t) * 1000)
+    p95 = sorted(took)[37]
+    print(f"edit request p50 {sorted(took)[20]:.1f} ms, p95 {p95:.1f} ms")
+    assert p95 <= (250 if os.environ.get("CI") else 50)
+
+
+# ------------------------------------------------------------------------------------------------------------- media
+def key_of(client):
+    return next(iter(show(client)["files"].values()))["key"]
+
+
+def test_only_light_copies_are_served(client, take):
+    key = key_of(client)
+    base = f"/media/harbour/@light/{key}"
+    r = client.get(f"{base}/light/000.mp4", headers={"Range": "bytes=10-19"})
+    assert r.status_code == 206 and r.content == bytes(range(10, 20)) and r.headers["content-type"] == "video/mp4"
+    assert client.get(f"{base}/voice24.wav").headers["content-type"] == "audio/wav"
+    look = take / "_rushes" / read.LOOK_DIR / key
+    (look / "light/001.mp4").symlink_to(take / "harbour.mov")
+    (look.parent / ("0" * 20 + "-r3")).symlink_to(look)
+    for path in ("file.json", "words-1.json", "light/000.json", "light/001.mp4", "light/002.mp4", "light/../file.json", "../x"):
+        assert client.get(f"{base}/{path}").status_code == 404, path
+    for other in ("0" * 20 + "-r3", "..", "x", key + "x"):
+        assert client.get(f"/media/harbour/@light/{other}/light/000.mp4").status_code == 404, other
+        assert client.get(f"/media/harbour/@light/{other}/still.jpg?at=1").status_code == 404, other
+    assert client.get(f"{base}/still.jpg?at=1").status_code == 404  # it does not decode
+    assert client.get(f"{base}/still.jpg?at=nan").status_code == 400
+    client.headers.pop("Authorization")
+    assert client.get(f"{base}/light/000.mp4").status_code == 401
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_a_still_from_the_light_copy(client, take):
+    import subprocess
+
+    key = key_of(client)
+    dst = take / "_rushes" / read.LOOK_DIR / key / "light/000.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=960x540:d=2", "-pix_fmt", "yuv420p", dst], check=True
+    )
+    r = client.get(f"/media/harbour/@light/{key}/still.jpg?at=1.04")
+    assert r.status_code == 200 and r.content.startswith(b"\xff\xd8")
+    dst.unlink()
+    assert client.get(f"/media/harbour/@light/{key}/still.jpg?at=1.0").content == r.content  # kept
+
+
+# ------------------------------------------------------------------------------------------------------------ making
+MAKER = """
+import json, sys, time
+def tell(**x): print(json.dumps({"type": "storyboard", **x}), flush=True)
+tell(step="file", file="harbour.mov", kind_of="video", duration=21.0)
+tell(step="words", file="harbour.mov", words=33)
+tell(step="sketch", complete=False, board={})
+if "fail" in sys.argv[1]:
+    print(json.dumps({"ok": False, "error": {"message": "nothing to build from"}})); sys.exit(2)
+if "slow" in sys.argv[1]: time.sleep(60)
+tell(step="improved", fault={}, board={})
+tell(step="done", board={})
+print(json.dumps({"ok": True, "data": {}}))
+"""
+
+
+def made(client, tmp_path, how):
+    (tmp_path / "maker.py").write_text(MAKER)
+    client.app.state.makers.prefix = [sys.executable, str(tmp_path / "maker.py"), how]
+    r = client.post(f"{URL}/make", json={"profile": "talking-head"})
+    assert r.status_code == 202, r.text
+
+
+def until(client, test):
+    end = time.monotonic() + 15
+    while not test(got := show(client)["making"]):
+        assert time.monotonic() < end, got
+        time.sleep(0.02)
+    return got
+
+
+def test_making_is_told_step_by_step(client, tmp_path):
+    made(client, tmp_path, "ok")
+    got = until(client, lambda m: m["state"] != "running")
+    assert got["state"] == "done" and got["step"] == "done" and got["improved"] == 1
+    assert got["files"] == [{"name": "harbour.mov", "kind": "video", "duration": 21.0, "words": 33, "pictures": False}]
+
+
+def test_making_that_fails_says_why(client, tmp_path):
+    made(client, tmp_path, "fail")
+    assert until(client, lambda m: m["state"] == "failed")["error"] == "nothing to build from"
+
+
+def test_making_can_be_stopped_and_started_once(client, tmp_path):
+    made(client, tmp_path, "slow")
+    until(client, lambda m: m["step"] == "sketch-pictures")
+    started = show(client)["making"]["started"]
+    made(client, tmp_path, "slow")
+    assert show(client)["making"]["started"] == started
+    client.post(f"{URL}/make", json={"profile": "talking-head", "stop": True})
+    assert until(client, lambda m: m["state"] != "running")["state"] == "stopped"
+
+
+def test_the_project_list_knows_a_storyboard(client):
+    (row,) = client.get("/api/takes").json()["data"][0]["runs"]
+    assert row["storyboard"] is True and row["status"] == "none"

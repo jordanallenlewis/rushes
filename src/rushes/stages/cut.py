@@ -18,6 +18,8 @@ Invariants:
 - Both pass-through and silence cuts exclude scan-prohibited sentences. Test: tests/test_declared_reads.py::test_a_non_word_engine_never_keeps_a_scan_drop
 - No piece shows a damaged source frame: long damage leaves the edit, a held picture covers the rest. Test: tests/test_damage.py::test_no_damaged_frame_is_on_screen
 - Repair tight releases without silently clipping words. Test: tests/test_dialogue_joins.py::test_tight_cuts_keep_whole_words_or_explain_the_repair
+- List a cut sentence's words that a lead or tail still holds, so no caption writes them. Test: tests/test_tail_fillers.py::test_a_filler_with_no_room_before_it_is_heard_but_not_written
+- A tightened pause keeps no more than its limit, whatever the rolls add up to. Test: tests/test_pause_limit.py::test_no_setting_leaves_a_pause_the_validator_refuses
 - Reject a piece that keeps only part of a required sentence. Test: tests/test_cut.py::test_validator_rejects_partial_sentence
 """
 
@@ -46,18 +48,30 @@ from ..media import conformed_frame_count, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
 from ..templates import load_spec
 from ..templates import resolve as resolve_template
-from ..timeline import frame_pieces, from_dicts, master_offset_s, planned_bumpers, to_output, video_offset_s
+from ..timeline import (
+    frame_pieces,
+    from_dicts,
+    master_offset_s,
+    planned_bumpers,
+    runs,
+    to_output,
+    video_offset_s,
+    words_in_pieces,
+)
 from ..util import jload, jsave, log, mmss, run, stderr_of, which
 from ..voice_activity import voice_envelope
 
 CUT_REPAIR = "Cut repair: "
+PAUSE_SLACK = 0.05  # s over the limit nobody hears: such a pause is not cut, and not reported when it stays
+PAUSE_NOTE = 0.15  # s over the limit that is a note in the review; a longer leftover is a silence the cut missed
 CUT_FLAGS = {"retake", "other_take", "filler", "editor", "fragment", "false_start", "tangent", "aside_to_editor", "scan"}
 
 
 def build_pieces(words: list[dict], kept_sids: set[int], sents: list[dict], E: dict) -> list[dict]:
     """Kept words -> pieces [{src0, src1, sids}]. Pauses above max_pause are tightened; cut speech is never re-included.
     After a key point (``E["key_sids"]``, see ``rushes.edges.KeyPoints``) a pause up to ``E["key_pause"]`` stays whole, and
-    a longer one is tightened to ``E["key_post"]`` of quiet instead of ``post_roll``."""
+    a longer one is tightened to ``E["key_post"]`` of quiet instead of ``post_roll``.
+    A tightened pause never keeps more than its limit: rolls that add up to more share it in proportion (#901)."""
     sent_of = {}
     for s in sents:
         for i in range(s["w0"], s["w1"] + 1):
@@ -92,14 +106,18 @@ def build_pieces(words: list[dict], kept_sids: set[int], sents: list[dict], E: d
         contiguous = w["i"] == p["i"] + 1
         gap = w["t0"] - p["t1"]
         key = sent_of[p["i"]] in keys and sid != sent_of[p["i"]]  # the pause after a key point's last word
-        if contiguous and gap <= (key_max if key else maxp):
+        most, tail, lead = key_max if key else maxp, key_post if key else post, pre
+        wide = contiguous and tail + lead > most  # the rolls alone would keep more than the limit
+        if wide:
+            tail, lead = most * tail / (tail + lead), most * lead / (tail + lead)
+        if contiguous and gap <= most + (PAUSE_SLACK + 1e-9 if wide else 0.0):
             cur["last"] = w
             if sid != cur["sids"][-1]:
                 cur["sids"].append(sid)
             continue
-        cur["src1"] = min(p["t1"] + (key_post if key else post), hi_bound(p["t1"]), (w["t0"] - 0.05) if contiguous else 1e12)
+        cur["src1"] = min(p["t1"] + tail, hi_bound(p["t1"]), (w["t0"] - 0.05) if contiguous else 1e12)
         pieces.append(cur)
-        cur = {"src0": max(w["t0"] - pre, lo_bound(w["t0"]), cur["src1"] if contiguous else 0.0), "sids": [sid], "last": w}
+        cur = {"src0": max(w["t0"] - lead, lo_bound(w["t0"]), cur["src1"] if contiguous else 0.0), "sids": [sid], "last": w}
     if cur:
         cur["src1"] = min(cur["last"]["t1"] + post, hi_bound(cur["last"]["t1"]))
         pieces.append(cur)
@@ -237,7 +255,7 @@ def snap(pieces: list[dict], fps: float, duration: float) -> None:
     pieces overlap (a cut sentence ends where the next starts), the earlier piece gives way: its end moves back to the
     later start, never the later start forward into its first word."""
     for i, p in enumerate(pieces):
-        p["src0"] = max(0.0, math.floor(p["src0"] * fps + 1e-6) / fps)
+        p["src0"] = round(max(0.0, math.floor(p["src0"] * fps + 1e-6) / fps), 4)  # as stored: the piece before may end here
         p["src1"] = min(duration, math.ceil(p["src1"] * fps - 1e-6) / fps)
         if i and p["src0"] < pieces[i - 1]["src1"]:
             prev = pieces[i - 1]
@@ -300,6 +318,8 @@ def protect_joins(
     build_edl to resolve by dropping a whole phrase and rebuilding. Never restore a discarded sentence.
     ``releases`` (index of a removal's first word -> time): where a word-level trim measured that the kept word before it
     has already sunk into the background (``rushes.trims.refine``); there the floor is that instant when it is sooner.
+    Where there is room, a tail ends before the letters of a discarded filler as well as before its measured sound, and a
+    lead starts after that sound (#894); a release or an onset is never shortened for it.
     Each fallback, and a release shorter than the one measured, leaves a note (``kind: "release"``)."""
     floor = edgelib.speech_relative_floor(env)
 
@@ -429,6 +449,9 @@ def protect_joins(
             if not tight:
                 need = max(release, end + breath - (start - q["src0"]))
                 hi = math.floor(min(limit, max(p["src1"], need) + 0.08) * fps + SRC_ROUND * fps + 1e-6)
+                if between and between[0]["i"] not in removed:
+                    # A discarded filler's letters can come before its measured sound (``ceiling``): end before both.
+                    hi = min(hi, max(want_f, math.floor(between[0]["t0"] * fps + 1e-6)))
                 # The post-roll is required; the decay past it is preferred but may not run into a measured bound.
                 lo = max(floor_f, min(want_f, hi))
                 first = min(hi, max(lo, math.ceil(max(need, p["src1"] - 0.03) * fps - 1e-6)))
@@ -447,6 +470,11 @@ def protect_joins(
                         "wanted_s": round(release - end, 3),
                     }
                 )
+        if between and between[-1]["i"] not in removed:
+            onset = edgelib.onset_back(env, start, floor, lo=q["src0"])
+            clear = edgelib.after_filler(env, q["src0"], onset, between[-1], floor, fps)
+            if q["src0"] < clear <= min(onset, start - trimlib.HEAD):
+                q["src0"] = round(clear, 4)
         if start - q["src0"] + p["src1"] - end < breath - 0.0001:
             if between and between[-1]["i"] in removed:
                 # As for the release above: the trim measured where the removed word ends (the piece start it chose);
@@ -634,7 +662,7 @@ def validate(
         details = []
     source = sorted(pieces, key=lambda p: p["src0"])
     for a, b in zip(source, source[1:]):
-        if b["src0"] < a["src1"] - 1e-6:
+        if b["src0"] < a["src1"] - 2 * SRC_ROUND - 1e-6:  # two stored times: each off by its rounding at most
             rej.append(f"pieces overlap at {b['src0']:.2f}s")
             details.append(f"Two clips overlap at {mmss(b['src0'])}.")
     short = next((p for p in pieces if p["src1"] - p["src0"] < 0.12 - 1e-6), None)
@@ -685,19 +713,40 @@ def validate(
         return max(E["max_pause"], E.get("key_pause", 0.0)) if key else E["max_pause"]
 
     inside = [
-        (w1["t1"], round(w2["t0"] - w1["t1"], 2))
+        (w1["t1"], w2["t0"] - w1["t1"], w2["t0"] - w1["t1"] - allowed(w1, w2))
         for p in pieces
         for w1, w2 in zip(words, words[1:])
-        if p["src0"] <= w1["t1"] and w2["t0"] <= p["src1"] and w2["t0"] - w1["t1"] > allowed(w1, w2) + 0.05
+        if p["src0"] <= w1["t1"] and w2["t0"] <= p["src1"] and w2["t0"] - w1["t1"] > allowed(w1, w2) + PAUSE_SLACK + 1e-9
     ]
-    if inside:
-        rej.append(f"{len(inside)} pauses above {E['max_pause']}s left inside pieces: {[duration for _, duration in inside[:5]]}")
-        details.append(f"A pause at {mmss(inside[0][0])} is longer than the selected limit.")
+    for long, out in ((False, warn), (True, rej)):  # a little over the limit is a note, a silence the cut missed fails
+        if some := [(t, gap) for t, gap, over in inside if (over > PAUSE_NOTE + 1e-9) is long]:
+            places = ", ".join(f"{gap:.2f}s at {mmss(t)}" for t, gap in some[:5])
+            out.append(f"{len(some)} pauses above {E['max_pause']}s left inside pieces: {places}")
+            if long:
+                details.append(f"A pause at {mmss(some[0][0])} is longer than the selected limit.")
     runtime = sum(p["src1"] - p["src0"] for p in pieces)
     cpm = (len(pieces) - 1 - trim_joins(pieces, trim_spans)) / max(runtime / 60, 1e-6)  # trim joins: their own count
     if runtime > 60 and cpm > E["max_cuts_per_min"]:
         warn.append(f"{cpm:.1f} cuts per minute (profile cut.max_cuts_per_min = {E['max_cuts_per_min']})")
     return rej, warn
+
+
+def reject_fix(reason: str) -> str:
+    """What helps against the validator's ``reason``."""
+    if "pauses above" in reason:
+        return "a long silence stayed in the edit: check the transcript at that place, or raise cut.max_pause"
+    if "sentence" in reason or "boundary" in reason:
+        return "a word is only partly inside the edit: check edits.json keep/cut for that sentence, or raise cut.pre_roll"
+    if "removed word" in reason:
+        return "keep that word with edits.json keep_trims, or cut its sentence with edits.json cut"
+    return "check edits.json keep/cut for the sentences at that place"
+
+
+def stray_words(pieces: list[dict], words: list[dict], kept: set[int], sent_of: dict[int, int]) -> set[int]:
+    """Indices of the words of cut sentences that the pieces still hold by the captions' own rule
+    (``timeline.words_in_pieces``): the lead or tail kept around the sentence next to them reaches over them."""
+    cut = [w for w in words if sent_of.get(w["i"]) not in kept]
+    return {w["i"] for ps in runs(from_dicts(pieces)) for w in cut if words_in_pieces([w], ps)}
 
 
 def trim_joins(pieces: list[dict], spans: list[tuple[float, float]] | None) -> int:
@@ -1778,6 +1827,8 @@ def build_edl(
     dropped.difference_update(removed)
     if dropped:
         edl["caption_dropped_words"] = sorted(dropped)
+    if eng == "words" and (stray := stray_words(pieces, words, kept, sent_of) - left_out):
+        edl["stray_words"] = sorted(stray)  # heard at the edge of a piece, never written
     write_artifact(ctx.w("edl.json"), "edl", edl)
     joins = trim_joins(pieces, [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"])
     share = aligned_share(words)
@@ -1817,7 +1868,7 @@ def build_edl(
             title="Rushes could not finish the cut",
             detail=details[0] if details else "",
             reportable=True,
-            fix="a word is only partly inside the edit: check edits.json keep/cut for that sentence, or raise cut.pre_roll",
+            fix=reject_fix(rej[0]),
         )
     if ctx.p("render.export_timeline", True) and not restricted:  # only a validated, unrestricted EDL is exported
         off = master_offset_s(edl)

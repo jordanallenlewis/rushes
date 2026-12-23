@@ -24,7 +24,7 @@
         const state = projectState(t.videos.length, run);
         const profile = run?.profile ?? 'talking-head';
         const dot = run?.running ? 'live' : run?.status === 'failed' ? 'danger' : state.kind === 'done' ? 'success' : state.kind === 'stopped' ? 'warning' : 'none';
-        const href = run ? `#/take/${encodeURIComponent(t.take)}/${encodeURIComponent(profile)}/${run.running ? 'run' : state.kind === 'done' || state.kind === 'review' ? 'review' : 'run'}` : app.caps.new_take ? `#/new/${encodeURIComponent(t.take)}` : `#/take/${encodeURIComponent(t.take)}/${profile}/run`;
+        const href = run ? `#/take/${encodeURIComponent(t.take)}/${encodeURIComponent(profile)}/${state.action.id === 'storyboard' ? 'storyboard' : run.running ? 'run' : state.kind === 'done' || state.kind === 'review' ? 'review' : 'run'}` : app.caps.new_take ? `#/new/${encodeURIComponent(t.take)}` : `#/take/${encodeURIComponent(t.take)}/${profile}/run`;
         return { take: t.take, name: projectName(t.take, run).name, state: state.label, dot, href, at: run ? (runTime(run) ?? 0) : 0, live: !!run?.running };
       })
       .sort((a, b) => Number(b.live) - Number(a.live) || b.at - a.at || a.take.localeCompare(b.take))

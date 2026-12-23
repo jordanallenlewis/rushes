@@ -1,7 +1,7 @@
 """moves: camera moves on the base picture (DESIGN 10.10b) and jump-cut cover (PF1), planned after the cut.
 
 Reads the EDL, the transcript, the analyze face track of the main rush, the picture plan (fit) and the source size;
-plans slow push-ins, punch-ins at jump cuts and Ken Burns on screen pieces (``rushes.picture.moves``), only where
+plans slow push-ins and punch-ins at jump cuts (``rushes.picture.moves``), only where
 what is said (``work/salience.json``) and how (pause, loudness, pitch: ``rushes.picture.prosody``) call for one, plus
 the flow on the other face pieces (``moves.flow``, ``moves.idle_s``: slow eased push-ins, drifts, pull-outs), under
 ``moves.style`` (``subtle`` / ``energetic`` / ``off``), ``moves.max_per_min``, ``moves.min_gap_s``,
@@ -12,7 +12,12 @@ Every move is an R2 decision (``move:<hash>``) with a reason, listed in the revi
 ``considering`` / ``decided`` event pair (the agent mind). qa runs ``moves_gates`` (jitter, softness, jump-cut
 framing, the scale step per cut) and ``notices`` (effective upscale, planning warnings) on the artifact.
 
+A screen recording stays whole and still. ``screen_plan`` goes closer only when the text being worked on is too small
+to read, or when the person asks (``screen.reframe = "follow"``, a framing in edits.json), and says why.
+
 Invariants:
+- A screen with readable text gets no move at all, on any kind of screen. Test: tests/test_still_screen.py::test_a_readable_screen_stays_whole_and_still
+- Small text gets one held close-up, large enough to be worth it. Test: tests/test_still_screen.py::test_small_text_gets_a_close_up_that_stays
 - Classify and frame screen pieces in one pass. Test: tests/test_scan_one_pass.py::test_auto_classification_and_framing_share_a_pass
 - Reuse scan frames and OCR by source time across edits. Test: tests/test_scan_one_pass.py::test_moves_reuses_scan_samples_after_a_recut
 - Turning moves off leaves both moves and cuts empty and emits no decisions. Test: tests/test_moves_stage.py::test_off_writes_no_moves_and_no_decisions
@@ -21,6 +26,7 @@ Invariants:
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import tempfile
@@ -40,30 +46,35 @@ from ..pipeline import Ctx, stage
 from ..render.camera import clamp_centre
 from ..render.moves_io import load_segments, moves_input  # noqa: F401 (re-exported)
 from ..screen import (
+    CLEAR_LETTERS,
+    MIN_CLOSE,
     MIN_FILL,
+    SMALL_LETTERS,
+    aim,
+    calm_views,
     content_fill,
+    crop_window,
     cut_text,
     main_role,
     median_chrome_bounds,
     ocr_boxes,
-    score_salient_region,
     screen_evidence,
     select_readable_region,
-    smooth_reframes,
     snap_view,
+    text_lines,
+    text_subject,
+    working_text,
 )
 from ..screen_samples import PROXY_FILTER, SCREEN_SAMPLE_W, clock, decode_frames, seek_time
 from ..timeline import output_fps, video_offset_s
 from ..util import fhash, jload, jsonable, log, run
 
 HEADROOM_SIZE = "moves.headroom_size"  # set by the draft tier only: the master's frame, so the draft plans its moves
-LEGIBLE_PX = 18.0  # on-screen text lines shorter than this (output pixels) keep Ken Burns inside the headroom
-INPUTS = ["ingest", "edl", "analysis", "words", "sentences", "flags", "picture", "scan", "salience"]
+INPUTS = ["ingest", "edl", "analysis", "words", "sentences", "flags", "picture", "salience"]
 SCREEN_SAMPLES = 18
 SCREEN_CHROME_SAMPLES = 7
 SCREEN_REFLOW_S = 4.0
-SCREEN_TRANSITION_S = 0.8
-SCREEN_TEXT_SHARE = 0.012
+SCREEN_TRANSITION_S = 1.2  # a close-up eases in and out over this long
 HIGH_DPI = (3840, 2160)  # a screen source at least this large may upscale a little past the zoom cap (screen.max_upscale)
 MAX_SCREEN_ZOOM = 4.0  # the largest screen zoom at all (screen.max_zoom's own limit)
 
@@ -73,29 +84,13 @@ def _read(ctx: Ctx, name: str):  # noqa: ANN202
     return read_artifact(f, name) if f.exists() else None
 
 
-def legible_cap(line_px: float | None, head: float, kb: float) -> float | None:
-    """The largest legible Ken Burns scale from the OCR line height in output pixels (None: no OCR lines known)."""
-    if line_px is None:
-        return None
-    if line_px < LEGIBLE_PX:
-        return max(1.0, min(head, kb))  # small text: lossless only
-    return kb
-
-
-def _line_px(scan: dict | None, src_h: int, head: float) -> float | None:
-    hs = sorted(float(h["box"]["h"]) for h in (scan or {}).get("hits") or [] if h.get("source") == "ocr" and h.get("box"))
-    if not hs or not src_h:
-        return None
-    return hs[len(hs) // 2] * src_h / max(1e-9, head)
-
-
 def master_size(ctx: Ctx) -> tuple[int, int]:
     """The frame the moves are planned for: the master's, also in the draft tier (which renders smaller and sets
     ``moves.headroom_size``), so a draft shows exactly the moves the master will have."""
     hs = ctx.p(HEADROOM_SIZE)
     if hs:
         return int(hs[0]), int(hs[1])
-    return int(ctx.p("render.width")), int(ctx.p("render.height"))
+    return int(ctx.p("render.width", 1920)), int(ctx.p("render.height", 1080))
 
 
 def decoded_size(ing: dict) -> tuple[int, int]:
@@ -299,12 +294,12 @@ POSE_W = 160  # the frames either side of a join are compared this wide, in gray
 
 
 def join_motion(
-    ing: dict, pieces: list[dict], fps: float, src: tuple[int, int], skip: set[int], d: Path | None = None
+    ing: dict, pieces: list[dict], fps: float, src: tuple[int, int], screens: set[int], d: Path | None = None
 ) -> dict[int, float]:
-    """``{piece k: pose distance at the cut into k}`` (``rushes.picture.moves.pose_distance``) for every join of two
-    main-rush pieces, the screen pieces ``skip`` aside: the last frame before the cut against the first after it, so
-    the planner never dissolves across a moved body and covers a big pose jump. A frame that cannot be read leaves
-    its join unmeasured. Every join's frames come from one decode (``d``: the folder for it, `_screen_frames`)."""
+    """``{piece k: change at the cut into k}`` (``rushes.picture.moves.pose_distance``, ``screen_distance`` between two
+    screens) for every join of two main-rush pieces of the same kind (both or neither in ``screens``): the last frame
+    before the cut against the first after it, so the planner never dissolves across a moved body, covers a big pose
+    jump and leaves a screen's invisible cut alone. A frame that cannot be read leaves its join unmeasured. Every join's frames come from one decode (``d``: the folder for it, `_screen_frames`)."""
     path = Path(str(ing.get("main") or ""))
     if not path.is_file():
         return {}
@@ -319,7 +314,7 @@ def join_motion(
     joins = [
         k
         for k in range(1, len(pieces))
-        if not {k - 1, k} & skip and all(str(q.get("rush", "main")) == "main" for q in pieces[k - 1 : k + 1])
+        if (k - 1 in screens) == (k in screens) and all(str(q.get("rush", "main")) == "main" for q in pieces[k - 1 : k + 1])
     ]
     times = []
     for k in joins:  # the last frame before the cut, the first after it: every join from one decode
@@ -329,7 +324,8 @@ def join_motion(
     out: dict[int, float] = {}
     for k in joins:
         fa, fb = gray(next(frames)), gray(next(frames))
-        d = M.pose_distance(fa, fb) if fa is not None and fb is not None else None
+        distance = M.screen_distance if k in screens else M.pose_distance
+        d = distance(fa, fb) if fa is not None and fb is not None else None
         if d is not None:
             out[k] = d
     return out
@@ -463,26 +459,24 @@ def _terms(words: list[dict], t: float) -> list[str]:
     return [str(w.get("w") or "") for w in words if float(w.get("t0", -99)) <= t + 3 and float(w.get("t1", 99)) >= t - 3]
 
 
-def _screen_move(
-    piece: dict, k: int, f0: int, f1: int, s0: float, s1: float, c0, c1, ease: str, head: float, score: float
-) -> dict:  # noqa: ANN001, PLR0913
+def _screen_move(piece: dict, k: int, f0: int, f1: int, a: dict, b: dict, ease: str, head: float) -> dict:
+    """One ``screen-reframe`` record from the view ``a`` to the view ``b`` (``{zoom, centre, reason, score}``)."""
     fps = (int(piece["f1"]) - int(piece["f0"])) / max(1e-9, float(piece["out1"]) - float(piece["out0"]))
-    out0 = float(piece["out0"]) + (f0 - int(piece["f0"])) / fps
-    out1 = float(piece["out0"]) + (f1 - int(piece["f0"])) / fps
+    s0, s1 = float(a["zoom"]), float(b["zoom"])
     src0 = float(piece["src0"]) + (f0 - int(piece["f0"])) / fps
     move = {
         "kind": "screen-reframe",
         "piece": k,
-        "out0": round(out0, 6),
-        "out1": round(out1, 6),
+        "out0": round(float(piece["out0"]) + (f0 - int(piece["f0"])) / fps, 6),
+        "out1": round(float(piece["out0"]) + (f1 - int(piece["f0"])) / fps, 6),
         "f0": int(f0),
         "f1": int(f1),
-        "scale0": round(float(s0), 6),
-        "scale1": round(float(s1), 6),
-        "centre": [[round(float(v), 6) for v in c0], [round(float(v), 6) for v in c1]],
+        "scale0": round(s0, 6),
+        "scale1": round(s1, 6),
+        "centre": [[round(float(v), 6) for v in a["centre"]], [round(float(v), 6) for v in b["centre"]]],
         "ease": ease,
-        "reason": "screen reframe: chrome-free readable UI, following changed/cursor/text salience",
-        "score": round(float(score), 3),
+        "reason": str(b.get("reason") or "back to the whole screen"),
+        "score": round(float(b.get("score", 0.0)), 3),
         "upscale": round(max(s0, s1) / max(1e-9, head), 6),
         "rush": str(piece.get("rush", "main")),
         "src0": round(src0, 6),
@@ -493,18 +487,25 @@ def _screen_move(
     return move
 
 
+def _is_whole(t: dict) -> bool:
+    return abs(float(t["zoom"]) - 1.0) < 1e-6 and max(abs(float(v) - 0.5) for v in t["centre"]) < 1e-6
+
+
+def _same_view(a: dict, b: dict) -> bool:
+    return a["zoom"] == b["zoom"] and list(a["centre"]) == list(b["centre"])
+
+
 def _moves_for_targets(
     pieces: list[dict], targets: list[dict], head: float, fps: float, shown: list[dict] | None = None
 ) -> list[dict]:
-    """Static holds joined by short eased pans; every screen frame has exactly one absolute transform. ``shown`` (when
-    given) gets, per move, the target it holds or pans to. A target vetoed in review (``review`` starting "vetoed")
-    holds no move of its own: its frames show the source as recorded."""
-    out = []
+    """Static holds joined by eased moves, from the views ``targets`` (``{piece, f, zoom, centre}``, each held from
+    its frame ``f`` on). The whole screen needs no move: the picture stays as recorded. A view that changes at a cut
+    between two screen pieces eases in after the cut when the piece has room, so the cut itself never jumps. ``shown``
+    (when given) gets, per move, the target it holds or eases to."""
+    out: list[dict] = []
     tags: list[dict] = []
 
     def add(m: dict, t: dict, hold: bool) -> None:
-        if hold and str(t.get("review", "")).startswith("vetoed"):
-            return
         if t.get("review"):
             m["reason"] += f"; {t['review']}"
             m["rev"] = rev_of([m["scale0"], m["scale1"], m["ease"], m["f1"] - m["f0"], m["centre"]])
@@ -513,29 +514,38 @@ def _moves_for_targets(
         out.append(m)
         tags.append(t)
 
-    for k in sorted({int(t["piece"]) for t in targets}):
-        p = pieces[k]
+    ease_n = max(2, round(SCREEN_TRANSITION_S * fps))
+    before: dict | None = None  # the view the piece before ends on, when it is a screen too
+    for k, p in enumerate(pieces):
         pts = sorted((t for t in targets if int(t["piece"]) == k), key=lambda t: t["f"])
         if not pts:
+            before = None
             continue
-        if all(abs(float(t["zoom"]) - 1.0) < 1e-6 and max(abs(float(t["centre"][i]) - 0.5) for i in (0, 1)) < 1e-6 for t in pts):
-            continue
-        cur_f, cur = int(p["f0"]), pts[0]
-        for nxt in pts[1:]:
-            transition = max(2, min(round(SCREEN_TRANSITION_S * fps), (int(nxt["f"]) - cur_f) // 2))
-            a, b = max(cur_f, int(nxt["f"]) - transition // 2), min(int(p["f1"]), int(nxt["f"]) + transition // 2)
-            if a > cur_f:
-                c = cur["centre"]
-                add(_screen_move(p, k, cur_f, a, cur["zoom"], cur["zoom"], c, c, "hold", head, cur["score"]), cur, True)
+        f0, f1 = int(p["f0"]), int(p["f1"])
+        cur_f, cur = f0, pts[0]
+        rest = [(int(t["f"]), t) for t in pts[1:]]
+        if (
+            before is not None
+            and not (before.get("review") or cur.get("review"))  # a review choice changes its own view, no other move
+            and not _same_view(before, cur)
+            and f1 - f0 >= 2 * ease_n
+        ):
+            rest.insert(0, (f0 + ease_n // 2, cur))
+            cur = before
+        for f, nxt in rest:
+            if _same_view(cur, nxt):
+                continue
+            n = max(2, min(ease_n, 2 * (f - cur_f), 2 * (f1 - f)))
+            a = max(cur_f, f - n // 2)
+            b = min(f1, a + n)
+            if a > cur_f and not _is_whole(cur):
+                add(_screen_move(p, k, cur_f, a, cur, cur, "hold", head), cur, True)
             if b > a:
-                m = _screen_move(
-                    p, k, a, b, cur["zoom"], nxt["zoom"], cur["centre"], nxt["centre"], "ease-in-out", head, nxt["score"]
-                )
-                add(m, nxt, False)
+                add(_screen_move(p, k, a, b, cur, nxt, "ease-in-out", head), nxt, False)
             cur_f, cur = b, nxt
-        if int(p["f1"]) > cur_f:
-            c = cur["centre"]
-            add(_screen_move(p, k, cur_f, int(p["f1"]), cur["zoom"], cur["zoom"], c, c, "hold", head, cur["score"]), cur, True)
+        if f1 > cur_f and not _is_whole(cur):
+            add(_screen_move(p, k, cur_f, f1, cur, cur, "hold", head), cur, True)
+        before = cur
     assign_ids(out, lambda _m: "move")
     for m in out:
         m.pop("_ord", None)
@@ -544,12 +554,37 @@ def _moves_for_targets(
     return out
 
 
-def _review_targets(targets: list[dict], moves: list[dict], shown: list[dict], edits: list[dict], max_zoom: float) -> list[dict]:
+def _review_targets(
+    pieces: list[dict], targets: list[dict], moves: list[dict], shown: list[dict], edits: list[dict], max_zoom: float
+) -> list[dict]:
     """Apply edits.json ``moves`` review decisions on ``screen-reframe`` moves (#469) to the targets they show, in place:
     a veto leaves that target's view out (the source as recorded), a framing gives it the reviewer's scale (1 to
-    ``max_zoom``) and centre (the crop kept inside the picture). Returns one record per vetoed view."""
+    ``max_zoom``) and centre (the crop kept inside the picture). A framing at a moment that has no move, on a screen
+    that stays whole, is a close-up the reviewer asks for: it is held from there to the next view or the piece's end.
+    Returns one record per vetoed view."""
     reviewed = [v for v in edits if v.get("kind") == "screen-reframe"]
     vetoed = []
+    max_zoom = max(1.0, max_zoom)
+
+    def frame(t: dict, v: dict) -> None:
+        s = min(max(1.0, float(v.get("scale", t["zoom"]))), max_zoom)
+        c = clamp_centre(tuple(float(x) for x in v.get("centre", t["centre"])), s)
+        t.update(zoom=round(s, 6), centre=[round(c[0], 6), round(c[1], 6)], review="framed in review")
+        for key in ("fill", "cut_text"):  # measured on the planned view, not the reviewer's
+            t.pop(key, None)
+
+    def held(t: dict) -> list[dict]:
+        """``t`` and the samples after it in its piece that keep the same view: one move shows them all."""
+        rest = sorted((o for o in targets if o["piece"] == t["piece"] and o["f"] > t["f"]), key=lambda o: o["f"])
+        same = [t]
+        for o in rest:
+            if not _same_view(t, o):
+                break
+            same.append(o)
+        return same
+
+    framings = [v for v in reviewed if not v.get("hide") and ("centre" in v or "scale" in v)]
+    asked = [v for v in framings if not any(abs(float(v["t"]) - float(m["src0"])) < M.VETO_TOL for m in moves)]
     for m, t in zip(moves, shown):
         v = next((v for v in reviewed if abs(float(v["t"]) - float(m["src0"])) < M.VETO_TOL), None)
         if v is None or t.get("review"):
@@ -558,13 +593,25 @@ def _review_targets(targets: list[dict], moves: list[dict], shown: list[dict], e
             why = f"vetoed in review ({m['id']})"
             vetoed.append({"piece": int(t["piece"]), "out_t": round(float(t["out"]), 3), "zoom": round(float(t["zoom"]), 4),
                            "centre": [round(float(c), 4) for c in t["centre"]], "reason": why})  # fmt: skip
-            t.update(zoom=1.0, centre=[0.5, 0.5], review=why)
-        elif "centre" in v or "scale" in v:
-            s = min(max(1.0, float(v.get("scale", t["zoom"]))), max(1.0, max_zoom))
-            c = clamp_centre(tuple(float(x) for x in v.get("centre", t["centre"])), s)
-            t.update(zoom=round(s, 6), centre=[round(c[0], 6), round(c[1], 6)], review="framed in review")
-            t.pop("fill", None)  # measured on the planned view, not the reviewer's
-            t.pop("cut_text", None)
+            for o in held(t):
+                o.update(zoom=1.0, centre=[0.5, 0.5], review=why)
+        elif v in framings:
+            for o in held(t):
+                frame(o, v)
+    for v in asked:
+        k = next((k for k, p in enumerate(pieces) if float(p["src0"]) - M.VETO_TOL <= float(v["t"]) < float(p["src1"])), None)
+        views = sorted((t for t in targets if t["piece"] == k), key=lambda t: t["f"])
+        if not views:  # not a screen piece
+            continue
+        p = pieces[int(k)]
+        per_s = (int(p["f1"]) - int(p["f0"])) / max(1e-9, float(p["src1"]) - float(p["src0"]))
+        f = int(p["f0"]) + max(0, round((float(v["t"]) - float(p["src0"])) * per_s))
+        t = next((t for t in views if t["f"] == f), None)
+        if t is None:
+            t = {**[t for t in views if t["f"] <= f][-1], "f": f, "out": float(p["out0"]) + float(v["t"]) - float(p["src0"])}
+            targets.append(t)
+        t["reason"] = "closer because the edit asks for it"
+        frame(t, v)
     return vetoed
 
 
@@ -656,6 +703,82 @@ def classify_pieces(
     return out
 
 
+def _scan_words(lines: list, size: tuple[int, int]) -> list[dict]:
+    """The lines the privacy scan read on a frame, as boxes in ``size`` pixels."""
+    scales = list(zip("xywh", size * 2, strict=True))
+    return [{"text": text, "box": [round(box[key] * scale) for key, scale in scales]} for text, box in lines]
+
+
+def _spoken_boxes(boxes: list[dict], terms: list[str], size: tuple[int, int]) -> list[list[float]]:
+    """The normalised boxes of the words read on the screen that are being said around now."""
+    said = {re.sub(r"\W+", "", t).casefold() for t in terms}
+    said = {t for t in said if len(t) >= 5}  # "the", "then", "file" are said about anything
+    out = []
+    for word in boxes:
+        read = {re.sub(r"\W+", "", t).casefold() for t in str(word.get("text") or "").split()}  # a word or a whole line
+        if read & said:
+            x, y, w, h = (float(v) for v in word["box"])
+            out.append([x / size[0], y / size[1], w / size[0], h / size[1]])
+    return out
+
+
+def _close_view(
+    ctx: Ctx, frame: Image.Image, content: list[int], zoom: float, max_zoom: float, boxes: list[dict], terms: list[str],
+    changed: np.ndarray | None, src: tuple[int, int], head: float,
+) -> dict:  # fmt: skip
+    """The best close-up of one sample at ``zoom`` or a little more, its edges moved off lines of text (#484)."""
+    picked = select_readable_region(
+        frame,
+        content,
+        zoom,
+        max_zoom,
+        output_size=(max(2, round(src[0] / head)), max(2, round(src[1] / head))),
+        boxes=boxes,
+        terms=terms,
+        changed=changed,
+        overlay_box=_overlay_box(ctx),
+        initial_overlay_box=_overlay_box(ctx, legacy=True),
+        aspect=src[0] / max(1, src[1]),
+    )
+    pw, ph = frame.size
+    zoom = min(max_zoom, max(1.0, float(picked["zoom"])))
+    centre = clamp_centre(tuple(picked["centre"]), zoom)
+    view = _view(frame.size, zoom, centre)
+    x, y, w, h = content
+    inside = x <= view[0] and y <= view[1] and view[0] + view[2] <= x + w and view[1] + view[3] <= y + h
+    snapped = snap_view(frame, view, content if inside else None)
+    if snapped != view:
+        centre = clamp_centre(((snapped[0] + snapped[2] / 2) / pw, (snapped[1] + snapped[3] / 2) / ph), zoom)
+        view = snapped
+    keep = ("score", "line_px", "text_height_share", "text_height_method", "warning")
+    return {
+        **{k: picked[k] for k in keep},
+        "zoom": round(zoom, 6),
+        "centre": [round(float(v), 6) for v in centre],
+        "fill": content_fill(frame, view),
+        "cut_text": cut_text(frame, view),
+    }
+
+
+def _settle(pieces: list[dict], rows: list[dict]) -> list[dict]:
+    """The samples with their final views (``rushes.screen.calm_views``), settled over each run of neighbouring screen
+    pieces, so two moments of one screen never get two almost equal views. Each row holds from its frame ``f`` on."""
+    out: list[dict] = []
+    stretch: list[dict] = []
+    for i, row in enumerate(rows):
+        p = pieces[row["piece"]]
+        first = i == 0 or rows[i - 1]["piece"] != row["piece"]
+        last = i + 1 == len(rows) or rows[i + 1]["piece"] != row["piece"]
+        row["t0"] = float(p["out0"]) if first else float(row["out"])
+        row["t1"] = float(p["out1"]) if last else float(rows[i + 1]["out"])
+        row["f"] = int(p["f0"]) if first else int(row["f"])
+        if stretch and row["piece"] - stretch[-1]["piece"] > 1:  # the camera is on in between
+            out += calm_views(stretch, min_hold_s=SCREEN_REFLOW_S)
+            stretch = []
+        stretch.append(row)
+    return out + calm_views(stretch, min_hold_s=SCREEN_REFLOW_S)
+
+
 def screen_plan(
     ctx: Ctx,
     ing: dict,
@@ -674,7 +797,7 @@ def screen_plan(
     base = {
         "enabled": mode != "off",
         "reframe": mode,
-        "crop_chrome": bool(ctx.p("screen.crop_chrome", True)),
+        "crop_chrome": ctx.p("screen.crop_chrome", "auto"),
         "max_zoom": float(ctx.p("screen.max_zoom", 2.5)),
         "source_size": list(src),
         "content_rect": [0, 0, src[0], src[1]],
@@ -682,12 +805,18 @@ def screen_plan(
         "segments": [],
         "decisions": [],
         "warnings": [],
+        "framing": [],  # the views in order, each with its reason in plain words
         "rejected": [],  # screen views refused at planning time, with the reason (#468: a flat crop)
     }
 
     path = Path(str(ing.get("main") or ""))
     off = video_offset_s(ing, "main")
     role = main_role(ing, ctx.p("picture.layout", "single"), ctx.p("screen.source", "auto"))
+    quality_cap = max(1.0, base["max_zoom"] * min(1.0, src[0] / 3840, src[1] / 2160))
+    if src[0] >= HIGH_DPI[0] and src[1] >= HIGH_DPI[1]:  # #485: a small capped upscale past it on high-DPI sources
+        quality_cap = max(quality_cap, min(MAX_SCREEN_ZOOM, head * float(ctx.p("screen.max_upscale", 1.3))))
+    follow = mode == "follow"
+    measure = not follow and quality_cap >= MIN_CLOSE - 1e-9  # the text is read at full size when a close-up could help
     first_frames = {}
     screen_pieces = set()
     pieces = edl.get("pieces") or []
@@ -699,6 +828,8 @@ def screen_plan(
                 native.update((t + off, t + dt + off))
         points = _candidate_points(pieces, set(range(len(pieces))), possible=role == "auto" and len(pieces) > 1)
         proxies = {q["src"] + off for q in points}
+        if measure:
+            native |= proxies
     with tempfile.TemporaryDirectory() as tmp:
         decode, timestamps, scan_lines = _screen_batch(ctx, path, src, native, proxies, Path(tmp))
         classified = classify_pieces(path, off, src, pieces, role, read=decode) if mode != "off" else []
@@ -724,7 +855,8 @@ def screen_plan(
             if frame is None:
                 frame = decode(path, q["src"] + off, src, True)
             if frame is not None:
-                valid.append((q, frame))
+                full = decode(path, q["src"] + off, src) if measure else None
+                valid.append((q | {"lines": text_lines(full) if full else [], "size": full.size if full else (1, 1)}, frame))
     sampled = {q["piece"] for q, _ in valid}
     for k in sorted(screen_pieces - sampled):
         base["warnings"].append(f"screen analysis could not decode piece {k}")
@@ -739,11 +871,7 @@ def screen_plan(
         pts = timestamps.get(seek, seek)
         if pts not in results:
             if src[0] >= 1280 and pts in scan_lines:
-                words_at_frame = [
-                    {"text": text, "box": [round(box[key] * scale) for key, scale in zip("xywh", frame.size * 2, strict=True)]}
-                    for text, box in scan_lines[pts]
-                ]
-                results[pts] = words_at_frame, "rapidocr"
+                results[pts] = _scan_words(scan_lines[pts], frame.size), "rapidocr"
             else:
                 results[pts] = ocr_boxes(frame) if src[0] >= 1280 else ([], "heuristic")
         b, engine = results[pts]
@@ -751,9 +879,16 @@ def screen_plan(
         engines.append(engine)
     # One recording-wide vote, including the single-frame fallback for a short recording.
     indices = np.linspace(0, len(valid) - 1, min(SCREEN_CHROME_SAMPLES, len(valid))).round().astype(int)
-    detected = median_chrome_bounds([valid[i][1] for i in indices], [boxes[i] for i in indices])
+    votes = []
+    for i in indices:  # bars do not come and go: a scan reading from a few seconds away names them as well
+        near = min(scan_lines, key=lambda t: abs(t - valid[i][0]["src"] - off), default=None)
+        if boxes[i] or near is None or abs(near - valid[i][0]["src"] - off) > SCREEN_REFLOW_S:
+            votes.append(boxes[i])
+        else:
+            votes.append(_scan_words(scan_lines[near], valid[i][1].size))
+    detected = median_chrome_bounds([valid[i][1] for i in indices], votes)
     pw, ph = valid[0][1].size
-    proxy_rect = detected["content"] if base["crop_chrome"] else [0, 0, pw, ph]
+    proxy_rect = detected["content"] if base["crop_chrome"] is not False else [0, 0, pw, ph]
     sx, sy = src[0] / pw, src[1] / ph
     base["content_rect"] = [
         round(proxy_rect[0] * sx),
@@ -766,131 +901,104 @@ def screen_plan(
     base["chrome"] = {**detected, "content": base["content_rect"]}
     used = set(engines) - {"heuristic"}
     base["ocr_engine"] = "mixed" if len(used) > 1 else next(iter(used), "heuristic")
-    chrome_scale = max(pw / max(1, proxy_rect[2]), ph / max(1, proxy_rect[3]))
-    quality_cap = max(1.0, base["max_zoom"] * min(1.0, src[0] / 3840, src[1] / 2160))
-    if src[0] >= HIGH_DPI[0] and src[1] >= HIGH_DPI[1]:  # #485: a small capped upscale past it on high-DPI sources
-        quality_cap = max(quality_cap, min(MAX_SCREEN_ZOOM, head * float(ctx.p("screen.max_upscale", 1.3))))
-    max_zoom = max(chrome_scale, quality_cap)
+    aspect = src[0] / max(1, src[1])
+    window, why_crop = crop_window([valid[i][1] for i in indices], detected, base["crop_chrome"], aspect)
+    base["chrome_crop"] = {"crop": window is not None, "reason": why_crop}
+    # The view everything starts from and returns to: the whole screen, or the whole screen without its browser bars.
+    rest = {"zoom": 1.0, "centre": [0.5, 0.5], "close": False, "subject": None}
+    if window:
+        zoom = max(1.0, pw / window[2], ph / window[3])
+        rest["zoom"] = round(zoom, 6)
+        rest["centre"] = list(clamp_centre(((window[0] + window[2] / 2) / pw, (window[1] + window[3] / 2) / ph), zoom))
+    max_zoom = max(rest["zoom"], quality_cap)
     base["zoom_cap"] = round(max_zoom, 6)
+    # No close-up is worth it when the recording has too few pixels for one; asked for by name, it goes as far as it can.
+    room = max_zoom >= rest["zoom"] * (1.05 if follow else MIN_CLOSE) - 1e-9
+    W, H = master_size(ctx)
+    shown_h = (src[1] / head) / max(1.0, min(H, W * 9 / 16))  # the picture's height against a full 16:9 view of it
     planned = []
     prev_gray = None
-    held_by_piece: dict[int, dict] = {}
-    overlay_box = _overlay_box(ctx)
     for (q, frame), b in zip(valid, boxes):
-        heights = sorted(float(x["box"][3]) for x in b if not x["box"][1] < proxy_rect[1])
-        line = heights[len(heights) // 2] if heights else None
-        readable = SCREEN_TEXT_SHARE / max(1e-9, line / ph) if line else (1.6 if src[0] >= 3000 else 1.0)
-        desired = min(max_zoom, max(chrome_scale, readable, 1.6 if src[0] >= 3000 else 1.0))
         gray = np.asarray(frame.convert("L"), np.float32)
         changed = None if prev_gray is None else np.clip(np.abs(gray - prev_gray) / 48.0, 0, 1)
         prev_gray = gray
         terms = _terms(words, q["src"])
-        picked = select_readable_region(
-            frame,
-            proxy_rect,
-            desired,
-            max_zoom,
-            output_size=(max(2, round(src[0] / head)), max(2, round(src[1] / head))),
-            boxes=b,
-            terms=terms,
-            changed=changed,
-            overlay_box=overlay_box,
-            initial_overlay_box=_overlay_box(ctx, legacy=True),
-            aspect=src[0] / max(1, src[1]),
-        )
-        zoom = min(max_zoom, max(chrome_scale, float(picked["zoom"])))
-        centre = clamp_centre(tuple(picked["centre"]), zoom)
-        region = picked["region"]
-        fill = content_fill(frame, _view(frame.size, zoom, centre))
-        if fill < MIN_FILL:  # empty canvas (#468): the content rect, else the whole frame, never a blank crop
-            wide = clamp_centre(
-                ((proxy_rect[0] + proxy_rect[2] / 2) / pw, (proxy_rect[1] + proxy_rect[3] / 2) / ph), chrome_scale
-            )
-            alt = next(
-                (
-                    (z, c)
-                    for z, c in ((chrome_scale, wide), (1.0, (0.5, 0.5)))
-                    if content_fill(frame, _view(frame.size, z, c)) >= MIN_FILL
-                ),
-                (1.0, (0.5, 0.5)),
-            )
-            base["rejected"].append(
-                {
-                    "piece": int(q["piece"]),
-                    "out_t": round(q["out"], 3),
-                    "zoom": round(zoom, 4),
-                    "centre": [round(v, 4) for v in centre],
-                    "fill": fill,
-                    "reason": f"flat crop: {fill:.1%} of the view holds content (under {MIN_FILL:.0%}); "
-                    f"{'the content rect' if alt[0] > 1.0 else 'the whole frame'} instead",
-                }
-            )
-            zoom, centre = alt[0], clamp_centre(alt[1], alt[0])
-            region = _view(frame.size, zoom, centre)
-            fill = content_fill(frame, region)
-        # no crop edge through a line of text (#484): the view moves a little until its edges lie in empty gutters
-        view = _view(frame.size, zoom, centre)
-        inside = proxy_rect[0] <= view[0] and proxy_rect[1] <= view[1]
-        inside = (
-            inside and view[0] + view[2] <= proxy_rect[0] + proxy_rect[2] and view[1] + view[3] <= proxy_rect[1] + proxy_rect[3]
-        )
-        snapped = snap_view(frame, view, proxy_rect if inside else None)
-        if snapped != view:
-            centre = clamp_centre(((snapped[0] + snapped[2] / 2) / pw, (snapped[1] + snapped[3] / 2) / ph), zoom)
-            region, fill = snapped, content_fill(frame, snapped)
-        edge = cut_text(frame, _view(frame.size, zoom, centre))
-        prior = held_by_piece.get(int(q["piece"]))
-        held_score = None
-        if prior is not None:
-            held_score = score_salient_region(
-                frame,
-                prior["region"],
-                boxes=b,
-                terms=terms,
-                changed=changed,
-                overlay_box=overlay_box,
-                nested=float(prior["zoom"]) > float(prior["start_zoom"]) + 0.01,
-            )
-        content_changed = bool(changed is not None and float(np.mean(changed >= 0.5)) >= 0.25)
-        row = {**q, "t": q["out"], "zoom": zoom, "centre": list(centre), "score": picked["score"], "line_px": picked["line_px"], "ocr_words": picked["ocr_words"], "text_height_share": picked["text_height_share"], "text_height_method": picked["text_height_method"], "readability_limited": picked["readability_limited"], "region": region, "start_zoom": desired, "content_changed": content_changed, "fill": fill, "cut_text": edge}  # fmt: skip
-        if held_score is not None:
-            row["held_score"] = held_score
-            # the held view went blank on this frame (#468): it must give way, whatever the scores say
-            row["held_flat"] = content_fill(frame, _view(frame.size, float(prior["zoom"]), prior["centre"])) < MIN_FILL
-        planned.append(row)
-        if prior is None:
-            held_by_piece[int(q["piece"])] = row
+        lines, size = q.pop("lines"), q.pop("size")
+        text = working_text(lines, size, changed=changed, spoken=_spoken_boxes(b, terms, frame.size))
+        share = text["letter_share"]
+        px = None if share is None else share * shown_h * rest["zoom"] * 1080  # small letters, on a 1080p picture
+        small = px is not None and px < SMALL_LETTERS * 1080
+        row = {**q, **rest, "ocr_words": len(b), "letter_share": share, "located": text["located"]}
+        if window:
+            row["fill"] = content_fill(frame, _view(frame.size, rest["zoom"], rest["centre"]))
+        if not room:
+            row["why"] = "the recording has no spare pixels for a useful close-up"
+        elif px is None:
+            row["why"] = "no small text was found on it"
         else:
-            same = (
-                abs(float(row["zoom"]) - float(prior["zoom"])) <= 0.01
-                and max(abs(float(a) - float(b)) for a, b in zip(row["centre"], prior["centre"])) <= 0.01
-            )
-            improvement = float(row["score"]) - float(held_score)
-            clearly_better = improvement >= max(1.0, abs(float(held_score)) * 0.08)
-            if not same and (clearly_better or content_changed or row.get("held_flat")):
-                held_by_piece[int(q["piece"])] = row
-        if picked["warning"] and picked["warning"] not in base["warnings"]:
-            base["warnings"].append(picked["warning"])
-    planned = [
-        q
-        for k in sorted(sampled)
-        for q in smooth_reframes([x for x in planned if x["piece"] == k], min_interval_s=SCREEN_REFLOW_S, max_zoom=max_zoom)
-    ]
+            row["why"] = f"its text is large enough to read (small letters {px:.0f} px high on a 1080p picture)"
+        if room and (small or follow):
+            least = rest["zoom"] * MIN_CLOSE
+            wish = rest["zoom"] * CLEAR_LETTERS * 1080 / px if small and px else least
+            view = _close_view(ctx, frame, proxy_rect, min(max_zoom, max(least, wish)), max_zoom, b, terms, changed, src, head)
+            if view["warning"] and view["warning"] not in base["warnings"]:
+                base["warnings"].append(view["warning"])
+            if view["fill"] < MIN_FILL:  # empty canvas (#468): never a blank close-up
+                base["rejected"].append(
+                    {
+                        "piece": int(q["piece"]),
+                        "out_t": round(q["out"], 3),
+                        "zoom": round(view["zoom"], 4),
+                        "centre": [round(v, 4) for v in view["centre"]],
+                        "fill": view["fill"],
+                        "reason": f"flat crop: {view['fill']:.1%} of the view holds content (under {MIN_FILL:.0%}); "
+                        "the whole screen instead",
+                    }
+                )
+            elif view["zoom"] >= least - 1e-6 or follow:
+                subject = text_subject(text["lines"], size, view["zoom"])
+                centre = aim(view["zoom"], view["centre"], subject)
+                if centre != list(view["centre"]):
+                    view |= {"centre": centre, "fill": content_fill(frame, _view(frame.size, view["zoom"], centre))}
+                what = "the text being worked on" if text["located"] else "the text on the screen"
+                why = f"{what} is too small to read at normal size (small letters {px or 0:.0f} px high on a 1080p picture)"
+                row |= view | {"close": True, "subject": subject, "why": why if small else "screen.reframe = follow asks"}
+        planned.append(row)
+    planned = _settle(edl["pieces"], planned)
+    for t in planned:
+        if t["close"]:
+            t["reason"] = f"closer ({t['zoom']:.2f}x) because {t['why']}"
+        else:
+            t["reason"] = why_crop if window else "back to the whole screen"
     shown: list[dict] = []
     moves = _moves_for_targets(edl["pieces"], planned, head, fps, shown)
     if any(v.get("kind") == "screen-reframe" for v in edits or []):  # review decisions on the screen reframes (#469)
-        base["rejected"] += _review_targets(planned, moves, shown, edits or [], max_zoom)
+        base["rejected"] += _review_targets(edl["pieces"], planned, moves, shown, edits or [], max_zoom)
         moves = _moves_for_targets(edl["pieces"], planned, head, fps)
+    planned.sort(key=lambda t: (t["piece"], t["f"]))
+    for t in planned:
+        view = [round(float(t["zoom"]), 4), [round(float(v), 4) for v in t["centre"]]]
+        if base["framing"] and [base["framing"][-1]["zoom"], base["framing"][-1]["centre"]] == view:
+            continue
+        close = bool(t["close"] or (t.get("review") and not _is_whole(t)))
+        why = t["reason"] if close or window else f"the whole screen stays in view and still: {t['why']}"
+        base["framing"].append(
+            {
+                "piece": int(t["piece"]),
+                "f": int(t["f"]),
+                "view": "close" if close else "whole",
+                "zoom": view[0],
+                "centre": view[1],
+                "reason": why + (f"; {t['review']}" if t.get("review") else ""),
+            }
+        )
     base["samples"] = [
         {
             "src_t": round(q["src"], 3),
             "out_t": round(q["out"], 3),
             "piece": q["piece"],
-            "ocr_words": q["ocr_words"],
-            "line_px": q["line_px"],
-            "text_height_share": q["text_height_share"],
-            "text_height_method": q["text_height_method"],
-            **{k: q[k] for k in ("fill", "cut_text") if q.get(k) is not None},
+            **{k: q.get(k) for k in ("ocr_words", "letter_share", "located", "line_px")},
+            **{k: q[k] for k in ("text_height_share", "text_height_method", "fill", "cut_text") if q.get(k) is not None},
         }
         for q in planned
     ]
@@ -908,6 +1016,27 @@ def screen_plan(
     ]
     # region picking, chrome bounds and OCR answer in numpy scalars: plain Python values in the artifact and the moves
     return jsonable(base), jsonable(moves), screen_pieces
+
+
+def _framing_decision(view: dict, moves: list[dict], pieces: list[dict]) -> dict:
+    """The agent-mind record of one view of the screen: the whole screen, or a close-up with its move's decision id."""
+    p = pieces[int(view["piece"])]
+    at = next((m for m in moves if m["piece"] == view["piece"] and m["f1"] > view["f"]), None) if view["zoom"] > 1 else None
+    other = {"kind": "screen-reframe"} if view["view"] == "whole" else {"kind": "whole screen"}
+    return {
+        "subject": f"screen view at {float(p['out0']):.2f} s",
+        "candidates": [
+            {"scale": 1.0, "score": float(view["view"] == "whole")},
+            {"scale": MIN_CLOSE, "score": float(view["view"] == "close")},
+        ],
+        "criteria": ["the size of the text being worked on", "what the person asked for", "spare pixels in the recording"],
+        "scores": [float(view["view"] == "whole"), float(view["view"] == "close")],
+        "chosen": {"kind": view["view"], "scale0": view["zoom"], "scale1": view["zoom"]},
+        "reason": view["reason"],
+        "rejected": [other],
+        "confidence": 1.0,
+        "decision_id": at["id"] if at else None,
+    }
 
 
 @stage(
@@ -929,11 +1058,11 @@ def screen_plan(
     outputs=["work/moves.json", "work/screen.json"],
     needs=["work/scan_frames/**", *(f"work/{n}.json" for n in (*INPUTS, "broll", "cards", "layout")), "work/voice.wav"],
     writes=["work/edits_moves.json", "work/moves_frames/**"],
-    version=7,
+    version=8,
     tool="ffmpeg",
 )
 def moves(ctx: Ctx) -> None:
-    """Plan camera moves on the base picture: push-ins, punch-ins at jump cuts, Ken Burns (applied by render)."""
+    """Plan camera moves on the base picture: push-ins, punch-ins at jump cuts, screen close-ups (applied by render)."""
     style = str(ctx.p("moves.style", "subtle"))
     ing, edl = _read(ctx, "ingest"), _read(ctx, "edl")
     fps = output_fps(edl, ing)
@@ -956,9 +1085,6 @@ def moves(ctx: Ctx) -> None:
         "covered": _covered(ctx),
         "cards": _cards(ctx),
     }
-    if style != "off":
-        kb = M.STYLES[style].kb
-        cfg["text_cap"] = legible_cap(_line_px(_read(ctx, "scan"), src[1], head), head, kb)
     an = _read(ctx, "analysis") or {}
     main = (an.get("rushes") or {}).get("main") or {}
     faces = main.get("faces") if main.get("face_engine") else None
@@ -972,7 +1098,7 @@ def moves(ctx: Ctx) -> None:
         cfg["source_size"] = list(src)
         faced = {k for k, p in enumerate(edl["pieces"]) if faces and M._face(faces, float(p["src0"]), float(p["src1"]))[0]}
         cfg["region_events"] = region_events(ing, edl["pieces"], set(screen_pieces) | faced, src)  # no face, no screen
-    if faces is not None:  # the body across each face cut picks cut, dissolve or punch-in (#695)
+    if faces is not None or screen_pieces:  # what moves at each cut picks cut, dissolve or punch-in (#695)
         cfg["join_motion"] = join_motion(ing, edl["pieces"], fps, src, set(screen_pieces), ctx.w("moves_frames"))
     sal = _read(ctx, "salience")
     pro = (
@@ -994,13 +1120,9 @@ def moves(ctx: Ctx) -> None:
         prosody=pro,
     )
     if screen_moves:
-        transformed = {m["piece"] for m in screen_moves}
-        plan.moves = [
-            m for m in plan.moves if not (int(m.get("piece", -1)) in transformed and m.get("kind") in ("ken-burns", "cut-cover"))
-        ] + screen_moves
+        plan.moves += screen_moves
         plan.moves.sort(key=lambda m: (int(m["f0"]), int(m["f1"]), str(m["kind"])))
-        # The screen path itself covers a cut when its framing changes there. A held salient view is an intentional
-        # exemption; a dissolve planned by the existing cut-cover path remains authoritative.
+        # A view that changes at a cut covers it; a dissolve the planner put there stays.
         segs = M.segments(plan.moves)
         sc, _cx, _cy = M.sample(segs, int(plan.frames)) if plan.frames else ([], [], [])
         dissolved = {int(d["f"]) for d in plan.dissolves if not d.get("soften")}  # a soft cut covers nothing itself
@@ -1012,11 +1134,13 @@ def moves(ctx: Ctx) -> None:
                 cut["exempt"] = None
                 cut["coverage"] = "screen-reframe"
             else:
-                cut["exempt"] = "screen reframe holds the salient region across this cut"
+                cut["exempt"] = cut["exempt"] or "the screen keeps the same view across this cut"
                 cut.pop("coverage", None)
     plan.warnings.extend(screen_doc.get("warnings") or [])
     for r in screen_doc.get("rejected") or []:  # refused screen views (a flat crop, a review veto) are decisions too
         plan.considered.append(M._skip(edl["pieces"][int(r["piece"])], "screen-reframe", f"{r['reason']} at {r['out_t']:.2f} s"))
+    for v in screen_doc.get("framing") or []:  # why the screen is shown the way it is, in plain words
+        plan.considered.append(_framing_decision(v, screen_moves, edl["pieces"]))
     for k, c in enumerate(plan.considered):  # agent mind: one considering + decided pair per choice
         ctx.events.considering(c["subject"], c["candidates"], c["criteria"], c["scores"])
         ctx.events.decided(

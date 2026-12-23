@@ -1,0 +1,222 @@
+// One open storyboard: what the server has, the edits on their way, and what the two add up to.
+// An edit is shown first and sent after; when the server refuses it, it is taken back and the page says why.
+import type { Client, EditSent } from './api';
+import { ApiError } from './api';
+import { addUp, type EditState, type Names, type Operation } from './editLog';
+import * as sb from './storyboard';
+
+const FAST = 700;
+const SLOW = 5000;
+const NOTHING: EditState = { entries: {}, undone: [], waiting: {}, changed: {}, order: [] };
+/** Works on a plain http address in the local network as well, where crypto.randomUUID does not exist. */
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
+
+/** A side of a part while it is being dragged or stepped: shown, not an edit yet. */
+export interface Draft { id: string; side: 'start' | 'end'; t: number }
+
+export class BoardSession {
+  answer = $state.raw<sb.BoardAnswer | null>(null);
+  making = $state.raw<sb.Making | null>(null);
+  loaded = $state(false);
+  /** Why the storyboard could not be read. */
+  failed = $state<string | null>(null);
+  /** What the server said to the last edit it refused. */
+  refused = $state<string | null>(null);
+  draft = $state.raw<Draft | null>(null);
+  private known = $state.raw<Operation[]>([]);
+  private waiting = $state.raw<Operation[]>([]);
+  private sending = false;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private open_ = false;
+  private asked = 0;
+  /** Until when missing pictures are asked for quickly; a clip that cannot be prepared must not keep the page busy. */
+  private hurry = 0;
+
+  constructor(readonly client: Client, readonly take: string, readonly profile: string) {}
+
+  // ---- what the page shows ----
+
+  readonly operations = $derived([...this.known, ...this.waiting]);
+  readonly state: EditState = $derived.by(() => {
+    if (!this.answer || this.answer.state !== 'ready') return NOTHING;
+    try {
+      return addUp(this.answer.log.start, this.operations);
+    } catch {
+      return NOTHING; // a log from a newer Rushes: the proposal is shown, and the server refuses edits in words
+    }
+  });
+  readonly entries = $derived.by(() => {
+    const d = this.draft;
+    if (!d) return this.state.entries;
+    return { ...this.state.entries, [`beats/${d.id}/${d.side}`]: { [d.side === 'start' ? 't0' : 't1']: d.t } };
+  });
+  readonly doc = $derived(this.answer?.state === 'ready' ? this.answer.board : null);
+  readonly now: sb.Resolved | null = $derived(this.doc && this.answer ? sb.resolve(this.doc, this.answer.words, this.entries) : null);
+  readonly beats = $derived(new Map(this.doc ? sb.beatsOf(this.doc).map((b) => [b.id, b]) : []));
+  readonly names: Names = $derived(Object.fromEntries([...this.beats].map(([id, b]) => [id, sb.nameOf(b)])));
+  readonly steps = $derived(sb.nextSteps(this.operations, this.state.undone));
+  readonly busy = $derived(this.making?.state === 'running');
+  /** A better version waits: the page never changes under a person's hands. */
+  readonly newer = $derived(!!this.answer && this.answer.state === 'ready' && this.answer.newest !== this.answer.rev && !this.busy);
+  readonly media: sb.Media = {
+    light: (key, piece) => this.client.light(this.take, key, `light/${String(piece).padStart(3, '0')}.mp4`),
+    voice: (key) => this.client.light(this.take, key, 'voice24.wav'),
+    still: (key, at) => this.client.light(this.take, key, 'still.jpg', Math.round(at * 10) / 10),
+  };
+
+  poster(id: string): string | null {
+    const beat = this.beats.get(id);
+    const part = this.now?.parts.find((p) => p.id === id);
+    if (!beat || !part || !this.answer) return null;
+    const at = sb.posterOf(beat, part);
+    const file = this.answer.files[at.file];
+    return file && (file.kind === 'still' || file.light[Math.floor(at.at / 30)]) ? this.media.still(file.key, at.at) : null;
+  }
+
+  // ---- the server ----
+
+  open(): void {
+    this.open_ = true;
+    this.hurry = Date.now() + 60_000;
+    void this.refresh();
+  }
+  close(): void {
+    this.open_ = false;
+    if (this.timer) clearTimeout(this.timer);
+  }
+
+  async refresh(): Promise<void> {
+    if (this.timer) clearTimeout(this.timer);
+    const mine = ++this.asked;
+    try {
+      const got = await this.client.storyboard(this.take, this.profile, this.answer?.stamp ? { stamp: this.answer.stamp } : {});
+      if (mine !== this.asked || !this.open_) return;
+      if (this.busy) this.hurry = Date.now() + 60_000;
+      this.making = got.making;
+      // an edit is on its way: what was read may be from before it. The next look has both.
+      if (!got.same && !this.sending) this.take_(got);
+      this.failed = null;
+      this.loaded = true;
+    } catch (e) {
+      if (mine !== this.asked || !this.open_) return;
+      this.failed = e instanceof ApiError && e.status !== 0 ? e.message : 'Rushes is not reachable.';
+      this.loaded = true;
+    }
+    this.timer = setTimeout(() => void this.refresh(), this.busy || this.loading ? FAST : SLOW);
+  }
+  /** Pictures of the board that are still being made. */
+  private get loading(): boolean {
+    const a = this.answer;
+    if (!a || a.state !== 'ready' || Date.now() > this.hurry) return false;
+    return a.board.beats.some((b) => [b.seen, ...(b.seen?.more ?? [])].some((s) => s?.file && !a.files[s.file]));
+  }
+  private take_(got: sb.BoardAnswer): void {
+    this.answer = got;
+    this.known = got.state === 'ready' ? got.log.operations : [];
+  }
+
+  async make(): Promise<void> {
+    this.making = (await this.client.storyboardMake(this.take, this.profile)).making;
+    await this.refresh();
+  }
+  async stop(): Promise<void> {
+    this.making = (await this.client.storyboardMake(this.take, this.profile, true)).making;
+  }
+
+  // ---- edits ----
+
+  edit(say: string, set: Record<string, unknown>, needs?: string[]): void {
+    this.settle();
+    this.push({ say, set: Object.entries(set).map(([entry, to]) => ({ entry, to })), ...(needs?.length ? { needs } : {}) });
+  }
+  undo(op: string | null = this.steps.undo): void {
+    this.settle();
+    if (op) this.push({ undo: op });
+  }
+  redo(): void {
+    this.settle();
+    if (this.steps.redo) this.push({ undo: this.steps.redo });
+  }
+  /** Bring an undone edit back: undo the undo that is in force. */
+  putBack(op: string): void {
+    this.settle();
+    const off = new Set(this.state.undone);
+    const by = this.operations.filter((r) => 'undo' in r && r.undo === op && !off.has(r.op)).at(-1);
+    if (by) this.push({ undo: by.op });
+  }
+
+  private push(what: { say?: string; set: { entry: string; to: unknown }[]; needs?: string[] } | { undo: string }): void {
+    if (!this.answer || this.answer.state !== 'ready') return;
+    this.refused = null;
+    const row = (x: typeof what): Operation => ({ schema: 'rushes.edit_log/1', op: newId(), by: 'person', at: new Date().toISOString(), ...x });
+    const rows = [row(what)];
+    const pin = `storyboard/${this.profile}`;
+    // the first edit notes which version it was made on, so that a later one never moves things under the person
+    if (!('undo' in what) && !Object.hasOwn(this.state.entries, pin) && !what.set.some((c) => c.entry === pin)) {
+      rows.unshift(row({ set: [{ entry: pin, to: { rev: this.answer.rev } }] }));
+    }
+    this.waiting = [...this.waiting, ...rows];
+    void this.send();
+  }
+
+  private async send(): Promise<void> {
+    if (this.sending) return;
+    this.sending = true;
+    let switched = false;
+    while (this.waiting.length) {
+      const next = this.waiting[0];
+      const quiet = !('undo' in next) && !next.say ? 2 : 1; // the note of the version goes with the edit it belongs to
+      const rows = this.waiting.slice(0, quiet);
+      try {
+        const got = await this.client.storyboardEdit(this.take, this.profile, rows.map(({ schema: _s, by: _b, at: _a, ...sent }) => sent as EditSent), this.known.length);
+        this.known = [...this.known, ...got.operations];
+        const there = new Set(got.operations.map((r) => r.op));
+        this.waiting = this.waiting.filter((r) => !there.has(r.op));
+        switched ||= rows.some((r) => this.touchesVersion(r));
+      } catch (e) {
+        const gone = new Set(rows.map((r) => r.op));
+        const kept: Operation[] = [];
+        for (const r of this.waiting) {
+          if (gone.has(r.op) || ('undo' in r && gone.has(r.undo))) gone.add(r.op);
+          else kept.push(r);
+        }
+        this.waiting = kept;
+        this.refused = e instanceof ApiError && e.status !== 0 ? e.message : 'Rushes is not reachable, so this change was not kept.';
+      }
+    }
+    this.sending = false;
+    if (switched) await this.refresh();
+  }
+  private touchesVersion(row: Operation): boolean {
+    if (!('undo' in row)) return row.set.some((c) => c.entry.startsWith('storyboard/')) && !!row.say;
+    const target = this.operations.find((r) => r.op === row.undo);
+    return !!target && this.touchesVersion(target);
+  }
+
+  // ---- shortening: shown at once, one edit when the hand rests ----
+
+  private rest: ReturnType<typeof setTimeout> | null = null;
+  shorten(id: string, side: Draft['side'], t: number, restMs: number | null = 700): void {
+    if (this.draft && (this.draft.id !== id || this.draft.side !== side)) this.settle();
+    this.draft = { id, side, t };
+    if (this.rest) clearTimeout(this.rest);
+    this.rest = restMs === null ? null : setTimeout(() => this.settle(), restMs);
+  }
+  /** Make an edit of what is being shortened. */
+  settle(): void {
+    if (this.rest) clearTimeout(this.rest);
+    this.rest = null;
+    const d = this.draft;
+    if (!d) return;
+    this.draft = null;
+    const beat = this.beats.get(d.id);
+    if (!beat) return;
+    const field = d.side === 'start' ? 't0' : 't1';
+    const key = `beats/${d.id}/${d.side}`;
+    const before = (this.state.entries[key] as Record<string, number> | undefined)?.[field] ?? beat.at[field];
+    if (Math.abs(before - d.t) < 1e-3) return;
+    const less = d.side === 'start' ? d.t > before : d.t < before;
+    const keep = `beats/${d.id}/keep`;
+    this.push({ say: `${less ? 'Shortened' : 'Lengthened'} “${sb.nameOf(beat)}”`, set: [{ entry: key, to: { [field]: d.t } }], ...(!beat.keep && Object.hasOwn(this.state.entries, keep) ? { needs: [keep] } : {}) });
+  }
+}

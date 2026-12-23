@@ -550,6 +550,21 @@ def overshoot_cut(scene_starts: list[float], word: dict, env: np.ndarray, floor:
     return max(t0, c - SCENE_END_GUARD)
 
 
+def after_filler(env: np.ndarray, start: float, onset: float, w: dict, floor: float, fps: float, hop: float = HOP) -> float:
+    """Where a lead from ``start`` to the kept word's ``onset`` is clear of the cut filler ``w`` before that word: the end
+    of the last sound in it, up to the next frame. An aligned filler only knows the gap it sits in (``gap_t0``/``gap_t1``),
+    so its sound can come after its letters. ``start`` when the word is no such filler, nothing sounds there, or the sound
+    runs into the onset. Not rounded: the frame snap that follows would step back a frame."""
+    if "gap_t1" not in w:
+        return start
+    a, b = math.ceil(max(start, float(w["gap_t0"])) / hop - 1e-6), math.floor(onset / hop + 1e-6)
+    hot = np.flatnonzero(env[a:b] > floor + VOICED_DB)
+    if not len(hot) or a + int(hot[-1]) >= b - 1:
+        return start
+    clear = (a + int(hot[-1]) + 1) * hop
+    return math.ceil(clear * fps - 1e-6) / fps if fps > 0 else clear
+
+
 def fit_edges(
     pieces: list[dict],
     words: list[dict],
@@ -607,6 +622,10 @@ def fit_edges(
     lo = min(lo, w0["t0"])
     onset = onset_back(env, w0["t0"], floor, lo=lo, hop=hop)
     p0["src0"] = max(lo, onset - max(lead_in, min_lead_s))
+    if w0["i"] > 0 and sent_of.get(words[w0["i"] - 1]["i"]) not in kept:  # the sound of a cut filler before the first word
+        clear = after_filler(env, p0["src0"], onset, words[w0["i"] - 1], floor, fps, hop)
+        if p0["src0"] < clear <= onset - max(min_lead_s, BUS_HEAD_S):
+            p0["src0"] = clear
     if voice is not None and fps > 0:
         samples, sr = voice
         # Include the frame snap and enough preceding room tone to recognise a click right at the cut.
@@ -727,6 +746,20 @@ def bus_threshold(bus: np.ndarray) -> float:
     return max(floor + VOICED_DB, float(np.median(voiced)) - 16.0 if len(voiced) else floor + VOICED_DB)
 
 
+FAINT_DB = 16.0  # sound this far under the first word's own level is the room, not a word (`bus_threshold` uses the same)
+
+
+def faint_before(env: np.ndarray, src0: float, onset: float, thr: float, *, quiet_s: float, hop: float = HOP) -> bool:
+    """Is what sounds at ``src0`` only the room, before the first word the cut found at ``onset``? It is when it stays
+    ``FAINT_DB`` under that word and the last ``quiet_s`` before the word are quiet. A clipped word is as loud as speech."""
+    a, b = _i(src0, len(env), hop), _i(onset, len(env), hop)
+    quiet = max(1, int(round(quiet_s / hop)))
+    if b - a <= quiet:
+        return False
+    word = float(np.max(env[b : b + 30]))
+    return bool(np.all(env[b - quiet : b] <= thr) and np.max(env[a : b - quiet]) <= word - FAINT_DB)
+
+
 def edges_gate(
     edl: dict,
     env: np.ndarray,
@@ -744,7 +777,8 @@ def edges_gate(
     hop: float = HOP,
 ) -> tuple[bool, dict]:
     """The qa gate ``edges_clean`` on the finished edit; ``env`` is the source voice's envelope, ``bus_env`` the finished
-    voice's (``work/voice_bus.wav``). Start: the first piece starts at least ``min_lead_s`` before the voice onset, at or
+    voice's (``work/voice_bus.wav``). Start: the first piece starts at least ``min_lead_s`` before the voice onset (faint
+    room sound before the onset the cut found is no onset when the finished voice starts quiet: `faint_before`), at or
     after the scene start, the first 0.15 s of the voice are quiet, no black frames in the first 0.2 s. End: the last kept
     word is a sentence end at least ``MIN_SOURCE_END`` before the source end, the level drops under floor + 6 dB within the
     tail, the master runs at least ``min_tail_s`` past the word, the last 0.1 s of the voice are quiet. A fragment the user
@@ -760,7 +794,20 @@ def edges_gate(
     src0, src1 = float(pieces[0]["src0"]), float(pieces[-1]["src1"])
     index = _i(src0, len(env), hop)
     voiced_at_start = bool(np.any(env[index : index + 3] > thr))
-    if voiced_at_start:
+    bus_ok = None
+    if bus_env is not None and len(bus_env):
+        head = int(round((BUS_HEAD_S - lead_pad_s) / hop))  # the silent held picture is the first part of the quiet head
+        bus_ok = head <= 0 or bool(np.max(bus_env[:head]) <= bus_threshold(bus_env))
+    found = e.get("onset")
+    faint = bool(
+        voiced_at_start
+        and bus_ok
+        and found is not None
+        and faint_before(env, src0, float(found), thr, quiet_s=min_lead_s, hop=hop)
+    )
+    if faint:
+        lead = float(found) - src0
+    elif voiced_at_start:
         onset = onset_back(env, src0, floor, lo=0.0, hop=hop)
         lead = onset - src0
     else:
@@ -769,14 +816,14 @@ def edges_gate(
     start = {
         "lead_s": None if lead == float("inf") else round(lead + lead_pad_s, 3),
         # A held picture buys time but cannot put back the beginning of a word.
-        "whole_ok": lead >= -1e-6 and not (index > 0 and bool(np.all(env[index - 1 : index + 1] > thr))),
+        "whole_ok": faint or (lead >= -1e-6 and not (index > 0 and bool(np.all(env[index - 1 : index + 1] > thr)))),
         "lead_ok": lead + lead_pad_s >= min_lead_s - 1e-6,
         "scene_ok": src0 >= float(e.get("scene_start", 0.0)) - 1e-3,
     }
-    if bus_env is not None and len(bus_env):
-        bthr = bus_threshold(bus_env)
-        head = int(round((BUS_HEAD_S - lead_pad_s) / hop))  # the silent held picture is the first part of the quiet head
-        start["bus_ok"] = head <= 0 or bool(np.max(bus_env[:head]) <= bthr)
+    if faint:
+        start["room_sound"] = True
+    if bus_ok is not None:
+        start["bus_ok"] = bus_ok
     if black_ok is not None:
         start["black_ok"] = bool(black_ok)
     # voice already sounding at the source's first frame: only an explicit keep says the first word is whole (the held

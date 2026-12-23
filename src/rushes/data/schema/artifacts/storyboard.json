@@ -1,0 +1,654 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "rushes.storyboard/1",
+ "title": "Storyboard proposal (work/storyboard/proposal.json)",
+ "description": "The video in beats of one idea each: what is heard, what is seen and why. Times in at are seconds of the recording, times in plays are seconds of the finished video.",
+ "type": "object",
+ "required": [
+  "schema",
+  "take",
+  "profile",
+  "title",
+  "point",
+  "seconds",
+  "beats",
+  "left_out",
+  "chapters",
+  "questions",
+  "review",
+  "made"
+ ],
+ "properties": {
+  "schema": {
+   "const": "rushes.storyboard/1"
+  },
+  "take": {
+   "type": "string"
+  },
+  "profile": {
+   "type": "string"
+  },
+  "title": {
+   "type": "string"
+  },
+  "point": {
+   "type": "string"
+  },
+  "seconds": {
+   "type": "number"
+  },
+  "beats": {
+   "type": "array",
+   "items": {
+    "$ref": "#/$defs/beat"
+   }
+  },
+  "left_out": {
+   "type": "array",
+   "items": {
+    "$ref": "#/$defs/left"
+   }
+  },
+  "chapters": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "id",
+     "beat",
+     "title"
+    ],
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "beat": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  "music": {
+   "anyOf": [
+    {
+     "type": "null"
+    },
+    {
+     "type": "object",
+     "required": [
+      "track",
+      "mood",
+      "where"
+     ],
+     "properties": {
+      "track": {
+       "type": "string"
+      },
+      "mood": {
+       "type": "string"
+      },
+      "where": {
+       "type": "string"
+      }
+     },
+     "additionalProperties": false
+    }
+   ]
+  },
+  "spelling": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "heard",
+     "write"
+    ],
+    "properties": {
+     "heard": {
+      "type": "string"
+     },
+     "write": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  "unused": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "Recordings no beat uses yet."
+  },
+  "problems": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "questions": {
+   "type": "array",
+   "maxItems": 2,
+   "items": {
+    "type": "object",
+    "required": [
+     "beat",
+     "ask"
+    ],
+    "properties": {
+     "beat": {
+      "type": "integer"
+     },
+     "ask": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  "review": {
+   "type": "array",
+   "description": "What the storyboard's own check found, what it did about it and whether that was kept.",
+   "items": {
+    "type": "object",
+    "required": [
+     "check",
+     "what",
+     "kept"
+    ],
+    "properties": {
+     "check": {
+      "type": "string"
+     },
+     "beat": {
+      "type": "integer"
+     },
+     "what": {
+      "type": "string"
+     },
+     "kept": {
+      "type": "boolean"
+     },
+     "did": {
+      "type": "string"
+     },
+     "by": {
+      "enum": [
+       "rules",
+       "model"
+      ]
+     }
+    },
+    "additionalProperties": true
+   }
+  },
+  "made": {
+   "type": "object",
+   "required": [
+    "by"
+   ],
+   "properties": {
+    "by": {
+     "type": "string"
+    },
+    "note": {
+     "type": "string"
+    },
+    "calls": {
+     "type": "integer"
+    },
+    "model_seconds": {
+     "type": "number"
+    },
+    "refused": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "seconds": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "number"
+     }
+    }
+   },
+   "additionalProperties": true
+  },
+  "waiting": {
+   "type": "boolean"
+  },
+  "opening": {
+   "type": [
+    "integer",
+    "null"
+   ],
+   "minimum": 1
+  },
+  "openings": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "first": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "heard": {
+      "type": "string"
+     },
+     "how": {
+      "enum": [
+       "as it is",
+       "start",
+       "move",
+       "again"
+      ]
+     },
+     "why": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "first",
+     "heard",
+     "how",
+     "why"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "alternative_titles": {
+   "type": "array",
+   "maxItems": 2,
+   "uniqueItems": true,
+   "items": {
+    "type": "string"
+   }
+  },
+  "thumbnail": {
+   "anyOf": [
+    {
+     "type": "null"
+    },
+    {
+     "type": "object",
+     "properties": {
+      "shot": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "file": {
+       "type": "string"
+      },
+      "time": {
+       "type": "number",
+       "minimum": 0
+      },
+      "idea": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "shot",
+      "file",
+      "time",
+      "idea"
+     ],
+     "additionalProperties": false
+    }
+   ]
+  }
+ },
+ "additionalProperties": false,
+ "$defs": {
+  "seen": {
+   "type": "object",
+   "required": [
+    "kind"
+   ],
+   "properties": {
+    "kind": {
+     "enum": [
+      "speaker",
+      "scene",
+      "sound",
+      "clip",
+      "still",
+      "screen",
+      "missing"
+     ]
+    },
+    "file": {
+     "type": "string"
+    },
+    "from": {
+     "type": "number"
+    },
+    "hold": {
+     "type": "number"
+    },
+    "shot": {
+     "type": "integer"
+    },
+    "shows": {
+     "type": "string"
+    },
+    "say": {
+     "type": "string"
+    },
+    "why": {
+     "type": "string"
+    },
+    "start": {
+     "type": "object",
+     "required": [
+      "word",
+      "t"
+     ],
+     "properties": {
+      "word": {
+       "type": "string"
+      },
+      "t": {
+       "type": "number"
+      }
+     },
+     "additionalProperties": false
+    },
+    "until_then": {
+     "$ref": "#/$defs/seen"
+    },
+    "otherwise": {
+     "$ref": "#/$defs/seen"
+    },
+    "more": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/seen"
+     }
+    },
+    "then": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "additionalProperties": true
+  },
+  "at": {
+   "type": "object",
+   "required": [
+    "file",
+    "t0",
+    "t1"
+   ],
+   "properties": {
+    "file": {
+     "type": "string"
+    },
+    "t0": {
+     "type": "number"
+    },
+    "t1": {
+     "type": "number"
+    },
+    "words": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "end": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "additionalProperties": false
+  },
+  "heard": {
+   "type": "object",
+   "required": [
+    "text",
+    "trims"
+   ],
+   "properties": {
+    "text": {
+     "type": "string"
+    },
+    "trims": {
+     "type": "array",
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "minItems": 2,
+      "maxItems": 2
+     }
+    }
+   },
+   "additionalProperties": false
+  },
+  "beat": {
+   "type": "object",
+   "required": [
+    "id",
+    "rev",
+    "rank",
+    "keep",
+    "at",
+    "plays",
+    "title",
+    "heard",
+    "seen",
+    "next",
+    "cards",
+    "why",
+    "from",
+    "open"
+   ],
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "rev": {
+     "type": "string"
+    },
+    "rank": {
+     "type": "number"
+    },
+    "keep": {
+     "const": true
+    },
+    "units": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     }
+    },
+    "at": {
+     "$ref": "#/$defs/at"
+    },
+    "plays": {
+     "type": "object",
+     "required": [
+      "from",
+      "s"
+     ],
+     "properties": {
+      "from": {
+       "type": "number"
+      },
+      "s": {
+       "type": "number"
+      }
+     },
+     "additionalProperties": false
+    },
+    "title": {
+     "type": "string"
+    },
+    "heard": {
+     "$ref": "#/$defs/heard"
+    },
+    "seen": {
+     "$ref": "#/$defs/seen"
+    },
+    "next": {
+     "type": "object",
+     "required": [
+      "join"
+     ],
+     "properties": {
+      "join": {
+       "enum": [
+        "none",
+        "cut",
+        "dissolve",
+        "dip",
+        "whip",
+        "zoom",
+        "slide",
+        "end"
+       ]
+      },
+      "why": {
+       "type": "string"
+      }
+     },
+     "additionalProperties": true
+    },
+    "cards": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "required": [
+       "kind",
+       "text"
+      ],
+      "properties": {
+       "kind": {
+        "enum": [
+         "title-card",
+         "end-card",
+         "callout"
+        ]
+       },
+       "text": {
+        "type": "string"
+       },
+       "sub": {
+        "type": "string"
+       },
+       "t": {
+        "type": "number"
+       }
+      },
+      "additionalProperties": false
+     }
+    },
+    "camera": {
+     "anyOf": [
+      {
+       "type": "null"
+      },
+      {
+       "type": "object",
+       "required": [
+        "kind"
+       ],
+       "properties": {
+        "kind": {
+         "type": "string"
+        }
+       },
+       "additionalProperties": false
+      }
+     ]
+    },
+    "why": {
+     "type": "string"
+    },
+    "from": {
+     "type": "string"
+    },
+    "open": {
+     "type": "array"
+    },
+    "long": {
+     "type": "string"
+    },
+    "chapter": {
+     "type": "string"
+    },
+    "moved": {
+     "type": "boolean"
+    },
+    "alternatives": {
+     "type": "array",
+     "maxItems": 3
+    },
+    "again": {
+     "type": "boolean",
+     "description": "This line plays here and once more in its own place."
+    }
+   },
+   "additionalProperties": false
+  },
+  "left": {
+   "type": "object",
+   "required": [
+    "id",
+    "rev",
+    "rank",
+    "keep",
+    "at",
+    "heard",
+    "why",
+    "s"
+   ],
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "rev": {
+     "type": "string"
+    },
+    "rank": {
+     "type": "number"
+    },
+    "keep": {
+     "const": false
+    },
+    "units": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     }
+    },
+    "at": {
+     "$ref": "#/$defs/at"
+    },
+    "heard": {
+     "$ref": "#/$defs/heard"
+    },
+    "why": {
+     "type": "string"
+    },
+    "s": {
+     "type": "number"
+    }
+   },
+   "additionalProperties": false
+  }
+ }
+}

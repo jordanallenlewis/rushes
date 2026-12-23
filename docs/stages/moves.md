@@ -25,7 +25,6 @@ is placed on something the speaker says, and its reason says what, in the speake
 |---|---|---|
 | **Punch-in** (cut-in) | a salient sentence starts within 2.5 s of a jump cut (a piece start): the framing tightens for that piece (1.04x or 1.06x, never more) and the cut back to wide is covered by the same change. With the flow on, only where the face visibly jumps at the cut (a hard punch only covers a jump cut) | `punch-in on a key point: 'The key thing to take away...' (after a 0.9 s pause, pitch peak)` |
 | **Push-in** | a face piece of at least 6 s with a salient sentence in it: an eased push toward the face that starts at least 1 s before the sentence and ends on the piece's last frame at 1.06x at most, so the cut back to wide steps at most 6% | `push-in before the number '1.5 degrees'; 6% over 7.2 s toward the face` |
-| **Ken Burns** | a confirmed screen piece of at least 6 s with a salient sentence in it: the push starts 1 s before the sentence (or before its part in this piece) and ends on the piece's last frame | `ken-burns on the screen during a turn in the argument: 'But it turns out that...'` |
 
 Every move records its moment (`moment`: sentence id, score, salience reason, cues, text, delivery cues) in
 `work/moves.json`. An empty plan always says why (#452): on a take with face pieces and no camera move, and no planning
@@ -100,15 +99,24 @@ fails one that leaves fewer than 720 source lines, or an artifact without `sourc
 
 ### Screen reframing (hands-off default)
 
-`screen.reframe = "auto"` is independent of decorative camera moves and remains active with `moves.style = "off"`.
+**A screen recording stays whole and still.** That is the default for every kind of screen: a program, a browser, a
+design tool, slides, a terminal. The picture goes closer only for a reason, and the reason is written down in plain words
+(`work/screen.json` `framing`, the decision record and the move itself):
+
+- the text being worked on is too small to read at normal size, or
+- the person asks: `screen.reframe = "follow"` in the profile, or a framing on the moment in `edits.json`.
+
+A salient sentence, a cut or a long still stretch is no reason. `screen.reframe = "auto"` does not depend on
+`moves.style`. `screen.reframe = "off"` disables the screen framing and the QA path even for an explicit screen.
+
 With `screen.source = "auto"`, each edit piece gets its own decision. A separate camera file
 assigns the main file to the screen. `picture.layout = "pip"` alone does not: one recording can hold full-frame camera
 shots and screen, so its pieces are measured. Set `screen.source` to `"camera"` or
 `"screen"` to override detection. Use `"screen"` for a recording of a full-screen player whose controls stay hidden.
-`screen.reframe = "off"` disables the screen framing and QA path even for an explicit screen.
 
 Auto compares two native frames up to 0.2 seconds apart. It looks for exactly matching pixels, flat runs in both
-directions and sharp steps that persist at the same coordinates. A moving video can also qualify through a stable
+directions and sharp steps that persist at the same coordinates. A flat, still page with lines of text on it is a screen even with
+few sharp steps (a nearly empty page, a 4K recording). A moving video can also qualify through a stable
 progress track on a flat control strip. Uncertain pieces stay camera footage. Neither a missing face nor OCR or
 chrome detections can turn a camera shot into a screen.
 
@@ -116,54 +124,55 @@ chrome detections can turn a camera shot into a screen.
 1 when all required cues for either pattern meet their thresholds. Screen pieces share 18 framing targets by
 duration, at least four seconds apart within a piece. Each piece gets at least one target, even when there are
 more than 18 screen pieces. Up to seven usable targets spread across the screen pieces determine one shared
-content rectangle. With only one usable target, its detected bands alone determine the crop, as before.
-Camera pieces neither contribute to the rectangle nor receive the crop. Only visible screen intervals are sampled for readability and OS chrome in QA.
+content rectangle. Camera pieces neither contribute to the rectangle nor receive a crop. Only visible screen intervals are sampled for readability and OS chrome in QA.
 The main source file is a stage input, so a changed screen recording invalidates this analysis.
 Screen classification and framing share one ffmpeg pass. On screens at least 1280 pixels wide, framing reuses
 RapidOCR lines from matching privacy scan frames, including frames with no text. Other targets use optional
 Tesseract word boxes. The `ocr_engine` field reports `mixed` when both contribute.
 
-- With `screen.crop_chrome = true`, the shared thumbnail/screen detector removes stable browser tab, address and
-  bookmark bars, window title bars, and bottom or side OS taskbars. Optional OCR recognises browser words and clocks;
-  full-width/height separators plus band texture are the offline fallback. The crop fits the output aspect inside the
-  detected content rectangle.
-- The first target uses the established cursor, changed-pixel, transcript-matching OCR and general UI/text-density
-  score unchanged. If that crop needs tightening, every later crop stays inside it; only its final edge-safe shift may
-  extend by up to 8% of the first crop. Those nested steps penalise empty canvas (a regular faint dot grid does not
-  count as detail), dense content under the real camera-overlay box, and strong edges or connected detail crossing any
-  crop border. This keeps the original subject while avoiding bisected words, avatars and panel borders.
-- Body text is targeted at 1.2% or more of output height, with a 15% planning margin. A 4K screen with no OCR evidence
-  starts at 1.6x. Each sample measures the selected crop with the same OCR/edge-component estimator used by the QA
-  gate and tightens only as far as needed inside its first region. There are at most five extra region
-  evaluations and no extra OCR pass. The absolute zoom is capped by `screen.max_zoom` (2.5x by default) and scaled
-  down for sources below 4K; if the cap cannot reach the target, the best framing is kept and `work/screen.json`
-  records a warning instead of failing moves. On a high-DPI source (at least 3840x2160) the cap is at least
-  headroom x `screen.max_upscale` (1.3 by default, #485): a 4K screen on a 1080p master may zoom to 2.6x, a small
-  upscale that reads better than a sparse view of a small panel. `1.0` keeps the `screen.max_zoom` cap; sources
-  below 4K never get it. `work/screen.json` `zoom_cap` records the cap used.
-- Identical consecutive samples collapse to one held framing. A different target produces a short eased pan only
-  when its score is clearly better than the held crop rescored on that same current frame; a large page change takes
-  the new target directly. The minimum interval remains about four seconds, and the camera never continuously wanders.
+- **When text is too small.** The stage measures the small letters (the height of an x) on frames at the recording's own
+  size, from the shapes on the screen, without OCR. Under 0.52% of the picture height (5.6 px on a 1080p picture, about
+  a 10 px font) they are too small; from there a close-up brings them to 0.75% (8 px). What counts is the text being
+  worked on: the lines that changed since the last sample or hold the words being said. When nothing says where the work
+  is, it is all the text on the screen. A few tiny marks among larger text count as part of that text.
+- **A close-up is worth its size.** It is at least 1.25x; anything smaller is a nudge, so the whole screen stays. The
+  zoom is capped by `screen.max_zoom` (2.5x, scaled down for sources below 4K: a 1080p recording reaches 1.25x). On a
+  source of at least 3840x2160 the cap is at least headroom x `screen.max_upscale` (1.3, #485), so a 4K screen on a
+  1080p master may reach 2.6x. `work/screen.json` `zoom_cap` records the cap used. When the recording has too few pixels
+  the screen stays whole, and the reason says so.
+- **It stays as long as its subject.** Views are settled over each run of neighbouring screen pieces, not piece by piece.
+  A close-up holds while its subject is still inside it, a view seen before is used again exactly, and near-equal views
+  become one. A view that would last under 4 s gives way to its neighbour.
+- **It moves calmly.** One eased move of 1.2 s. When a cut comes with a new view, the move starts after the cut, so the
+  picture never jumps at the cut itself.
+- **`follow`** goes closer (1.25x or more) to where the work is even when the text is readable, with the same rules.
+
+**Browser and system bars** (`screen.crop_chrome`) are decided once for the whole recording; `chrome_crop` in
+`work/screen.json` gives the answer and why. Leaving a bar out needs a small zoom, because the crop keeps the picture's
+shape, and that also takes a strip off the sides. A bar at the edge is seldom worth that, so `"auto"` (the default)
+leaves bars out only when they are clearly a browser's or the system's (an address, browser menus, a clock) and nothing
+else is cut off with them. `true` always leaves out what it finds, with the same crop from start to end; `false` keeps
+everything. A program's own menu and toolbars ("File", "Edit", "Window", "Help" with no address or clock beside them)
+are part of the program: no setting counts these words as a bar.
+
 - No view of empty canvas (#468). A crop whose region has under 2% non-flat pixels (a pixel is flat when its 3x3
-  neighbourhood spans 6 luma levels or less) is refused at planning time: the sample shows the chrome-free content
-  rect instead, or the whole frame when that is blank too, and `work/screen.json` `rejected` records the refused view
-  with its fill and reason. A held view whose area goes blank on a later sample gives way to the new target whatever
-  the scores say.
+  neighbourhood spans 6 luma levels or less) is refused at planning time: the whole screen stays, and `work/screen.json` `rejected` records the refused view
+  with its fill and reason.
 - What a view contains (#484). Every sample records `fill` (the share of the view holding content) and `cut_text`
   (the share of its four edges that run through content) in `work/screen.json` `samples`, and each hold carries its
-  `fill` in `work/moves.json`. Before that, a view whose edge cuts through a line of text moves (same zoom, at most 8%
+  `fill` in `work/moves.json`. Before that, a close-up whose edge cuts through a line of text moves (same zoom, at most 8%
   of its size, inside the content rect when it was inside it) to the nearest position where its edges lie in empty
   gutters; a view already clean is kept exactly. qa notices a hold of 8 s or more on a view under 5% fill
   (`info.moves.sparse_screen_holds`): `moves: sparse screen view at 12.40 s: held 9.0 s with 3% of it holding content`.
 - Review decisions apply to screen reframes too (#469). Each hold and pan is a `move:` id of kind `screen-reframe` in
   the review pack; an edits.json `moves` veto (`rushes feedback apply` of a reject) leaves the view that move shows
   out (the source shows as recorded; a pan into it or out of it still eases), and a framing (`centre`, `scale`) gives
-  that view the reviewer's crop, the scale kept within the screen zoom cap and the crop inside the picture. Both are
+  that view the reviewer's crop, the scale kept within the screen zoom cap and the crop inside the picture. A framing
+  at a moment that has no move is a close-up someone asks for: it holds from there to the end of its piece. Both are
   applied to the planned views before the holds and pans are built, so the other moves keep their ids; a vetoed view
   is listed in `work/screen.json` `rejected` and as a decision.
 
-These absolute `screen-reframe` holds and pans replace the older decorative Ken Burns/cut-cover transform on the same
-screen piece. They live in `work/moves.json`, so render still has one authoritative transform path and applies one
+The whole screen needs no move at all. A close-up is a `screen-reframe` hold with eased moves around it. They live in `work/moves.json`, so render still has one authoritative transform path and applies one
 source-resolution perspective crop before the picture fit.
 
 - **Punch-in scales and framing.** The scale is the style's larger one (1.06x) for a moment of 0.75 or more (or right
@@ -173,10 +182,7 @@ source-resolution perspective crop before the picture fit.
   0.04 below the next punch-in, so that cut still changes framing (in practice a push-in no longer leads straight into a punch-in), and at most 1.06x.
 - **Jump cuts are covered by the quiet category, not by more moves.** Moves are rare on purpose, so the jump cuts
   between them are handled by **cut covers** (below). `moves_jump_cuts` only checks cuts with no exemption and no
-  dissolve, so the gate stays honest: it still fails when a planned cover does not change the framing, and when a cut recorded as `no visible jump` carries a measured face jump (`cuts[].jump_px`) of 6 px or more. On a screen-main take, coverage does not require a face in the screen recording. Without `salience.json` no decorative move is placed but the covers still are.
-- **Ken Burns text cap.** Capped where on-screen text would go soft. With OCR line heights (scan) under 18 output
-  pixels the move stays lossless; without that evidence it is lossless only, up to the headroom: a 4K or 1440p screen
-  on a 1080p master still moves, an equal-size screen gets no Ken Burns.
+  dissolve, so the gate stays honest: it still fails when a planned cover does not change the framing, and when a cut recorded as `no visible jump` carries a measured face jump (`cuts[].jump_px`) of 6 px or more. Without `salience.json` no decorative move is placed but the covers still are.
 - **Framing:** the crop is centred on the piece's median face box from the analyze track with the eye line on the
   upper third, and clamped inside the picture, so a move is never off-frame. Through a move the crop centre follows the
   share of the crop-width change, so every frame's rectangle mixes the start and end ones: a face at the picture's
@@ -203,7 +209,7 @@ Otherwise the existing reframe or plain cut stands. Transitions to other rushes 
 
 **The body across the cut** (#695). A still face says nothing about the hands: a dissolve between two talking-head
 pieces whose hands, arms or shoulders moved shows two poses at once (ghosted hands and faces). So the stage measures
-every join of two main-rush pieces (screen pieces aside): the last frame before the cut against the first after it,
+every join of two main-rush pieces (two camera pieces, or two screen pieces: see below): the last frame before the cut against the first after it,
 160 px wide in gray, as the share of the picture whose luma changes by more than 24 (`pose_distance`, recorded as
 `cuts[].pose`). Over 0.03 (`POSE_MATCH`) no dissolve of any kind is made there (cover, soft cut, morph cut or card
 dissolve): the cut stays straight, with `clean cut: the body moves at the cut (5% of the picture changes)...` as its
@@ -228,13 +234,13 @@ Moves never run on a B-roll insert's own picture. A screen recording's push towa
 box or `.focus.json` track) and its optional tilt or fan entry are planned by the broll stage on the same renderer
 (`rushes.render.camera`): see [broll](broll.md) "Focus push for screen recordings".
 
-With `moves.cover_screen_cuts = true` (the default), every visible cut between screen pieces gets deterministic
-coverage even though the main rush has no face. The planner alternates wide screen framing with a subtle zoom toward
-the known salient region (centred when none is known), capped by `moves.max_upscale`. When the camera overlay is
-visible it remains unchanged: the screen reframe alone covers the screen cut. If no safe framing change fits, the
-base picture crossfades for `layout.transition_s`. These covers remain outside `max_per_min` and `min_gap_s`, and
-`cuts[].coverage` records `screen-zoom`, `screen-reframe`, or `crossfade` for QA and review. This safety
-switch remains active when `moves.style = "off"`; set `moves.cover_screen_cuts = false` to disable it explicitly.
+**A cut between two moments of a screen** never moves the picture. The share of the screen that differs across the cut
+decides: under 0.2% it looks the same and stays a plain cut. When any part of the screen (a quarter as wide and high)
+changes by over 3%, a dissolve would show two pages, or ghost a presenter's face in the corner, so it stays a plain cut
+too; in between (or unmeasured) the picture crossfades for `layout.transition_s`. `cuts[].coverage` records
+`crossfade`, `cuts[].exempt` the reason for a plain cut. This works with `moves.style = "off"` too and does not count in
+`max_per_min` or `min_gap_s`; `moves.cover_screen_cuts = false` gives plain cuts only. (Older runs may hold
+`screen-zoom` covers and `ken-burns` moves; both are still read.)
 
 ### Density: why these defaults
 
@@ -244,10 +250,10 @@ matters", which only works if few have one, so the salience threshold still keep
 the other half: a slow continuous drift the viewer does not read as an event, but whose absence reads as a static,
 locked-off shot. The budget is shared, with the moments first. The defaults:
 
-| `moves.style` | max_per_min (any 60 s) | min_gap_s | min_salience | idle_s (flow) | push-in | push length | punch-in scales | Ken Burns | cut cover | max_upscale |
-|---|---|---|---|---|---|---|---|---|---|---|
-| `subtle` (default) | 8 | 6 | 0.5 | 8 | 1.06-1.08x | 6-12 s | 1.04x / 1.06x | 1.04x | 1.06x | 1.10 |
-| `energetic` (short-vertical) | 10 | 4 | 0.4 | 6 | 1.06-1.10x | 4-8 s | 1.04x / 1.06x | 1.06x | 1.06x | 1.15 |
+| `moves.style` | max_per_min (any 60 s) | min_gap_s | min_salience | idle_s (flow) | push-in | push length | punch-in scales | cut cover | max_upscale |
+|---|---|---|---|---|---|---|---|---|---|
+| `subtle` (default) | 8 | 6 | 0.5 | 8 | 1.06-1.08x | 6-12 s | 1.04x / 1.06x | 1.06x | 1.10 |
+| `energetic` (short-vertical) | 10 | 4 | 0.4 | 6 | 1.06-1.10x | 4-8 s | 1.04x / 1.06x | 1.06x | 1.15 |
 
 - `max_per_min` counts every move (the moments' moves and each flow move; a flow move that runs across cuts counts
   once) in any 60 s window; `min_gap_s` is the least time between two moves' starts. The salience threshold keeps the
@@ -357,12 +363,13 @@ why.
   a new shot": the review of the NASA example found exactly those cuts. Each one is a line in qa's notices
   (`moves: visible jump cut at 37.84 s (the face moves 15 px): chapter start`).
 - `screen_readable`: sampled rendered screen text is estimated at 1.2% or more of master height, from OCR boxes or an
-  edge-component estimate. The edge estimate leaves out straight edges longer than a text line (column boundaries,
+  edge-component estimate. A warning is no reason to move: a still screen is fine when it can be read. The edge estimate leaves out straight edges longer than a text line (column boundaries,
   table rules, box outlines) first, so text set against them is measured rather than merged into a shape too big to
   be text. The gate's limit and method are unchanged. It warns by default, so uncertain/no-OCR
   evidence or text that remains too small at `screen.max_zoom` does not stop a hands-off run.
-- `no_os_chrome`: sampled master frames on screen segments contain no detected browser/OS chrome. This is a failure;
-  the default `screen.crop_chrome = true` means a hands-off rerun from moves performs the crop again.
+- `no_os_chrome`: sampled master frames on screen segments contain no detected browser/OS chrome. This is a failure,
+  only for bars the moves stage left out or did not judge. Bars it kept on purpose (`chrome_crop`) are reported as
+  `info.screen.chrome_kept` with the reason and never fail.
   OS chrome is recognised by what it shows: a clock, browser or menu words, or a busy edge strip (a dock or taskbar).
   "File", "Edit", "View", "Window" and "Help" alone are the recorded program's own menu bar; they count only next to a
   clock or browser words (an address, bookmarks, history) at the top of the frame.
@@ -378,5 +385,6 @@ rushes run <take> --set moves.flow=false
 rushes run <take> --set moves.idle_s=10
 rushes run <take> --set moves.style=off
 rushes run <take> --set moves.over_headroom=warn --set moves.max_upscale=1.15
+rushes run <take> --set screen.reframe=follow   # close-ups on a screen recording
 rushes run <take> --set screen.reframe=off
 ```

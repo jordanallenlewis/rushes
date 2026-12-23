@@ -31,6 +31,7 @@
   import OutputsView from './OutputsView.svelte';
   import ReviewView from './ReviewView.svelte';
   import RunView from './RunView.svelte';
+  import StoryboardView from './StoryboardView.svelte';
 
   let { take, profile }: { take: string; profile: string } = $props();
   // svelte-ignore state_referenced_locally
@@ -45,11 +46,14 @@
   let moreWrap = $state<HTMLDivElement>();
   let menu = $state<HTMLDivElement>();
   let confirmState = $state<null | { title: string; message: string; confirmLabel: string; cancelLabel?: string; destructive?: boolean; action: () => void }>(null);
-  const inspectorOpen = $derived(shell.inspector());
+  // the storyboard has a pane of its own, and nothing in it is about a run
+  const onBoard = $derived(app.route.view === 'storyboard' && !!app.caps.storyboard);
+  const inspectorOpen = $derived(!onBoard && shell.inspector());
   const inspectorKeys = $derived(commands.shown('panel.inspector', 'Mod+Alt+I'));
   const undoKeys = $derived(commands.shown('review.undo', 'Mod+Z'));
   const redoKeys = $derived(commands.shown('review.redo', 'Mod+Shift+Z'));
   const onReview = $derived(app.route.view === 'review' && !s.loadError);
+  const onRun = $derived(!onBoard && app.route.view !== 'review' && app.route.view !== 'outputs');
   const onOutputs = $derived(app.route.view === 'outputs' && !s.loadError);
   // the open view's own toolbar actions; a phone has no room for them up there, and the view shows them itself
   const viewHasActions = $derived(onReview && !!shell.slots.actions);
@@ -100,7 +104,8 @@
       { id: 'view.run', title: 'Run view', group: 'Project', keys: '1', icon: 'gauge', menu: 'View', aliases: ['progress'], run: () => app.go({ view: 'run' }) },
       { id: 'view.review', title: 'Review view', group: 'Project', keys: '2', icon: 'eye', menu: 'View', aliases: ['decisions', 'notes'], run: () => app.go({ view: 'review' }) },
       { id: 'view.outputs', title: 'Outputs: everything the run made', group: 'Project', keys: '3', icon: 'film', menu: 'View', aliases: ['export', 'video', 'files', 'thumbnails'], run: () => app.go({ view: 'outputs' }) },
-      { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Project', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['agent panel', 'assistant', 'right pane'], run: () => shell.toggleInspector() },
+      { id: 'view.storyboard', title: 'Storyboard view', group: 'Project', keys: '4', icon: 'grid', menu: 'View', aliases: ['parts', 'story', 'preview'], when: () => !!app.caps.storyboard, run: () => app.go({ view: 'storyboard' }) },
+      { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Project', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['agent panel', 'assistant', 'right pane'], when: () => !onBoard, run: () => shell.toggleInspector() },
       { id: 'run.start', get title() { return hasRun ? (run.ended ? 'Run again' : 'Run from the start') : 'Start the run'; }, group: 'Run', icon: 'play', menu: 'Run', aliases: ['render', 'go', 'restart'], when: () => !s.active && !s.loadError && !readOnly, run: () => void startFromHeader() },
       { id: 'run.pause', get title() { return paused ? 'Resume this run' : 'Pause this run'; }, group: 'Run', keys: 'P', icon: 'pause', menu: 'Run', when: () => !!s.active, run: () => void confirmKeyControl() },
       { id: 'run.cancel', title: 'Cancel this run', group: 'Run', icon: 'stop', menu: 'Run', aliases: ['stop', 'abort'], when: () => !!s.active, run: () => cancelRun() },
@@ -180,10 +185,11 @@
   }
   function chooseProfile() { closeMore(false); (document.querySelector('.crumb .cur') as HTMLButtonElement | null)?.click(); }
   // "Done · checks passed": the status bar says all of it; a phone has no status bar and shows only the first part.
-  const pill = $derived.by(() => { const [main, ...rest] = summary.pill.label.split(' · '); return { main, detail: rest.join(' · ') }; });
-  const statusIcon = $derived(summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
+  const own = $derived(['running', 'starting', 'needs-you'].includes(summary.kind) ? null : shell.doing); // a run that is going says more
+  const pill = $derived.by(() => { if (own) return { main: own, detail: '' }; const [main, ...rest] = summary.pill.label.split(' · '); return { main, detail: rest.join(' · ') }; });
+  const statusIcon = $derived(own ? 'dot-lg' : summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
   $effect(() => {
-    const tone = summary.pill.tone === 'success' ? 'success' : summary.pill.tone === 'danger' ? 'danger' : summary.pill.tone === 'running' ? 'running' : 'neutral';
+    const tone = own ? 'running' : summary.pill.tone === 'success' ? 'success' : summary.pill.tone === 'danger' ? 'danger' : summary.pill.tone === 'running' ? 'running' : 'neutral';
     shell.status = { text: pill.main, detail: pill.detail || undefined, tone, icon: statusIcon, note: s.conn !== 'live' && s.conn !== 'norun' && !s.loadError ? 'Reconnecting' : undefined };
   });
 </script>
@@ -194,7 +200,8 @@
   {#snippet tail()}{#if named.untitled && row}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} />{/snippet}
   {#snippet centre()}
     <div class="seg tabs" role="tablist" aria-label="Views of this project">
-      <button role="tab" data-command="view.run" title="Run (1)" aria-selected={app.route.view === 'run'} onclick={() => app.go({ view: 'run' })}>Run</button>
+      {#if app.caps.storyboard}<button role="tab" data-command="view.storyboard" title="Storyboard (4)" aria-selected={onBoard} onclick={() => app.go({ view: 'storyboard' })}>Storyboard</button>{/if}
+      <button role="tab" data-command="view.run" title="Run (1)" aria-selected={onRun} onclick={() => app.go({ view: 'run' })}>Run</button>
       <button role="tab" data-command="view.review" title="Review (2)" aria-selected={app.route.view === 'review'} onclick={() => app.go({ view: 'review' })}>Review</button>
       <button role="tab" data-command="view.outputs" title="Outputs (3)" aria-selected={app.route.view === 'outputs'} onclick={() => app.go({ view: 'outputs' })}>Outputs</button>
     </div>
@@ -205,8 +212,8 @@
     {#if viewHasActions}{#if viewActions}{@render viewActions()}{/if}
     {:else if live && !paused && !s.loadError}<button class="btn bar-action" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
     {:else if live && paused}<button class="btn primary bar-action" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
-    {:else if summary.kind === 'idle' && !s.loadError && !readOnly}<button class="btn primary bar-action" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Run</button>{/if}
-    <button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{inspectorOpen ? 'Hide' : 'Show'} the inspector" aria-pressed={inspectorOpen} title="{inspectorOpen ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector()}><Icon name="inspector" /></button>
+    {:else if summary.kind === 'idle' && !s.loadError && !readOnly}{#if !onBoard}<button class="btn primary bar-action" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Run</button>{/if}{/if}
+    {#if !onBoard}<button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{inspectorOpen ? 'Hide' : 'Show'} the inspector" aria-pressed={inspectorOpen} title="{inspectorOpen ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector()}><Icon name="inspector" /></button>{/if}
     <div class="more-wrap" bind:this={moreWrap}>
       <button class="btn icon ghost" bind:this={moreButton} aria-label="More: cancel run, output folder, shortcuts" aria-haspopup="menu" aria-expanded={moreOpen} onclick={openMore}><Icon name="more" /></button>
       {#if moreOpen}
@@ -226,7 +233,7 @@
           <button class="danger" role="menuitem" data-command="project.delete" onclick={() => { closeMore(false); deleting = true; }}>Delete project…</button>{/if}
           <button class="phone-profile" role="menuitem" onclick={chooseProfile}>Change profile ({profile})</button>
           <button role="menuitem" data-command="help.shortcuts" onclick={() => { closeMore(); app.sheet = true; }}>Keyboard shortcuts</button>
-          <button class="agent-toggle" role="menuitem" data-command="panel.inspector" onclick={() => { closeMore(); shell.toggleInspector(); }}>{inspectorOpen ? 'Hide' : 'Show'} agent panel</button>
+          {#if !onBoard}<button class="agent-toggle" role="menuitem" data-command="panel.inspector" onclick={() => { closeMore(); shell.toggleInspector(); }}>{inspectorOpen ? 'Hide' : 'Show'} agent panel</button>{/if}
         </div>
       {/if}
     </div>
@@ -236,20 +243,21 @@
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
 
 <div class="body" class:agent={inspectorOpen}>
-  <div class="view" class:flush={onReview || onOutputs}>
+  <div class="view" class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
     {#snippet choice()}
       {#if app.caps.copilot && !s.loadError && !readOnly && !live}<CopilotChoice {take} {profile} bind:level={copilot} />{/if}
     {/snippet}
     <!-- Run again in the header needs the saved choice on every tab -->
-    {#if onReview || onOutputs}<div hidden>{@render choice()}</div>{/if}
+    {#if onReview || onOutputs || onBoard}<div hidden>{@render choice()}</div>{/if}
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.status === 404 ? `No take called ${take}` : `No profile called ${profile}`}><p>{s.loadError.message}</p>{#if s.loadError.fix}<p class="fix">{s.loadError.fix}</p>{/if}<button class="btn" onclick={() => app.go({ view: 'takes', take: null })}>Back to all takes</button></EmptyState></div>
+    {:else if onBoard}<StoryboardView {take} {profile} {readOnly} />
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} />
     {:else}
       <RunView {s} {summary} {startRun} {readOnly} master={!!row?.master} {choice} />{/if}
   </div>
-  <div class="side" class:open={inspectorOpen}>
+  {#if !onBoard}<div class="side" class:open={inspectorOpen}>
     <Inspector label="Run assistant" fallback={onReview || onOutputs ? 'item' : 'agent'} item={onReview || onOutputs ? shell.slots.item : undefined}>
       {#snippet agent()}
         {#if summary.failure}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
@@ -257,16 +265,18 @@
         <HealthLine notices={run.notices} />
       {/snippet}
     </Inspector>
-  </div>
+  </div>{/if}
 </div>
 
 <nav class="phone-bar" aria-label="Take controls">
   <div class="phone-tabs" role="tablist" aria-label="Take views">
-    <button role="tab" aria-selected={app.route.view === 'run'} aria-current={app.route.view === 'run' ? 'page' : undefined} onclick={() => app.go({ view: 'run' })}><Icon name="gauge" />Run</button>
+    {#if app.caps.storyboard}<button role="tab" aria-selected={onBoard} aria-current={onBoard ? 'page' : undefined} onclick={() => app.go({ view: 'storyboard' })}><Icon name="grid" />Storyboard</button>{/if}
+    <button role="tab" aria-selected={onRun} aria-current={onRun ? 'page' : undefined} onclick={() => app.go({ view: 'run' })}><Icon name="gauge" />Run</button>
     <button role="tab" aria-selected={app.route.view === 'review'} aria-current={app.route.view === 'review' ? 'page' : undefined} class:attention={awaitsReview} aria-label={awaitsReview ? 'Review, waiting for your sign-off' : undefined} onclick={() => app.go({ view: 'review' })}><Icon name="eye" />Review</button>
     <button role="tab" aria-selected={app.route.view === 'outputs'} aria-current={app.route.view === 'outputs' ? 'page' : undefined} onclick={() => app.go({ view: 'outputs' })}><Icon name="film" />Outputs</button>
   </div>
-  {#if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
+  {#if onBoard}<!-- the storyboard is about what comes before a run: no run control beside its own -->
+  {:else if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
   {:else if summary.kind === 'paused'}<button class="btn primary primary-control" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
   {:else if summary.kind === 'needs-you' && !readOnly}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name={summary.needsYou?.group ? 'check' : 'person'} />{summary.needsYou?.group ? 'Sign off' : 'Answer'}</button>
   {:else if summary.failure?.checks && app.route.view !== 'run'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'run' })}><Icon name="octagon" />Checks</button>
@@ -309,6 +319,7 @@
   .fix { color: var(--c-muted); }
   .phone-bar { display: none; }
   .phone-tabs { display: contents; }
+  @media (min-width: 1100px) and (max-width: 1399px) { .untitled { display: none; } }
   @media (max-width: 1399px) {
     /* no room beside the view: the inspector opens over it, from the right */
     .side.open { position: fixed; z-index: 30; top: var(--w-toolbar); right: 0; bottom: var(--w-statusbar); box-shadow: var(--e-dialog); }

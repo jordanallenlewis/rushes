@@ -44,7 +44,7 @@ the row is listed as `blocked_by_lock`.
 
 ### Learn from your corrections
 
-When you make the same fix take after take (drag the captions up, reject the music, reject every Ken Burns move,
+When you make the same fix take after take (drag the captions up, reject the music, reject every punch-in,
 shorten the lower thirds), `rushes profile learn` reads those corrections from the takes that used the profile and
 proposes the profile change, with its evidence:
 
@@ -88,7 +88,7 @@ music_share = { value = 0.9, tolerance = 0.1 }
 | `runtime_s` | output runtime in seconds |
 | `cuts_per_min` | joins between kept pieces per minute |
 | `mean_piece_s` | mean length of a kept piece, in output seconds |
-| `zooms_per_min` | camera moves (push-in, punch-in, Ken Burns) per minute |
+| `zooms_per_min` | camera moves (push-in, punch-in) per minute |
 | `broll_per_min` | B-roll spans per minute |
 | `broll_share` | share of the runtime under B-roll, 0-1 |
 | `graphics_per_min` | graphics cards per minute |
