@@ -121,7 +121,7 @@ export function dragEdge(pack: ReviewPack, piece: CutEntry, edge: 'in' | 'out', 
   ].filter(Boolean);
   const label =
     `Piece ${outN(piece)} ${edge === 'in' ? 'starts' : 'ends'} ${Math.abs(moved).toFixed(2)} s ${moved < 0 ? 'earlier' : 'later'}: ${what.join(', ')}` +
-    (fx.back.some((r) => r.reasons?.includes('retake')) ? ' (said again later, so the repeats check will fail)' : '') +
+    (fx.back.some((r) => r.reasons?.includes('retake')) ? ' (said again later; listen for a repeat)' : '') +
     (clamped ? ` (${clamped})` : '');
   return { edges, ...fx, clamped, label };
 }

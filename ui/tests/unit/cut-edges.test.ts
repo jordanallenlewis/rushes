@@ -23,7 +23,7 @@ describe('a dragged cut edge', () => {
     expect(d.back.map((r) => r.sid)).toEqual([1]);
     expect(d.gone).toEqual([]);
     expect(d.clamped).toBeNull();
-    expect(d.label).toBe('Piece 2 starts 1.40 s earlier: brings back “five six seven eight.” (said again later, so the repeats check will fail)');
+    expect(d.label).toBe('Piece 2 starts 1.40 s earlier: brings back “five six seven eight.” (said again later; listen for a repeat)');
   });
 
   it('leaves out the sentences whose middle the end no longer reaches', () => {

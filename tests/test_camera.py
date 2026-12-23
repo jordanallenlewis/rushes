@@ -104,6 +104,34 @@ def test_move_filter_matches_reference_path(tmp_path, segs):
         assert abs(gx - ex) < 0.5 and abs(gy - ey) < 0.5, (k, gx, ex, gy, ey)
 
 
+@pytest.mark.parametrize("hold", [True, False])
+def test_a_long_sampled_move_renders(tmp_path, hold):
+    """A path with a point per frame, as the region punch-in writes it: zoom in, hold and out again over 20 s, or five
+    seconds that never hold. ffmpeg's parser gives up near 100 nested calls and a command has a length limit. Every
+    frame shows its own part of a horizontal ramp."""
+    from rushes.render.camera import move_segments
+
+    W, H, n, e = 320, 180, 1200 if hold else 300, 24
+    path = []
+    for k in range(n):
+        u = min(1.0, k / (e - 1), (n - 1 - k) / (e - 1)) if hold else k / (n - 1)
+        path.append([k, round(1.0 + 0.5 * u, 6), *(round(c, 6) for c in clamp_centre((0.35, 0.5), 1.5))])
+    segs = move_segments([{"path": path}])
+    out = tmp_path / "o.raw"
+    vf = f"geq=lum=X*200/W:cb=128:cr=128,format=yuv444p,{move_filter(segs, 0, n)}"
+    r = subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=black:s={W}x{H}:r=60:d={n / 60}", "-vf", vf,
+         "-frames:v", str(n), "-f", "rawvideo", "-pix_fmt", "yuv444p", str(out)],
+        capture_output=True, text=True,
+    )  # fmt: skip
+    assert r.returncode == 0, r.stderr[-500:]
+    luma = np.fromfile(out, np.uint8).reshape(n, 3, H, W)[:, 0, H // 2, 2:12].mean(axis=1)
+    sc, cx, cy = sample(segs, n)
+    assert sc == pytest.approx([q[1] for q in path])
+    want = np.array([(rect(sc[k], cx[k], cy[k])[0] + 7 / W / sc[k]) * 200 for k in range(n)])
+    assert np.abs(luma - want).max() < 2.0
+
+
 box_st = st.tuples(st.floats(0, 0.8), st.floats(0, 0.8), st.floats(0.01, 0.2), st.floats(0.01, 0.2))
 
 

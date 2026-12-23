@@ -1,0 +1,1 @@
+A long punch-in on something on screen no longer stops the render. A last sentence that ends on a "d" or "t" is no longer cut as unfinished. In Review, clicking one of two lines removed at the same cut now selects the one you clicked, and moving a cut no longer claims a check will fail. A rejection that was already applied from the command line is no longer offered again.
