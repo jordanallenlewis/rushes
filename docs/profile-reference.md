@@ -17,6 +17,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `changelog` | array | One line per edit, newest last, so the format's evolution stays readable. |
 | `locks` | array | Keys the creator settled for every video (an "always" note writes one); profile explain marks them [locked]. |
 | `provenance` | object | Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it). |
+| `share` | object | Written by rushes profile export: what a shared style is and where it came from (docs/reference/shared-styles.md). No stage reads it. |
 
 ## [stages]
 

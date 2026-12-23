@@ -8,6 +8,9 @@ A profile holds everything that makes one kind of video look and feel right. Pro
 Search path, first match wins: --profile-path dirs, $RUSHES_PROFILE_PATH (os.pathsep-separated), ./profiles,
 ~/.config/rushes/profiles, then the built-in profiles shipped with Rushes. ``~/.config/rushes/settings.toml``
 (`rushes.settings`) holds this computer's device and AI choices.
+
+``builtin:<name>`` names a built-in profile; ``hub:<handle>/<name>@<version>`` a shared style that is already on this
+computer (`rushes.share`). Loading a profile never opens a connection.
 """
 
 from __future__ import annotations
@@ -24,10 +27,11 @@ from typing import Any
 import jsonschema
 
 from .schema import BRAND, SPEC, TOP, json_schema
-from .util import is_loopback, log
+from .util import is_loopback, log, user_data_dir
 
 DATA = Path(__file__).resolve().parent / "data"
 BUILTIN = DATA / "profiles"
+HUB = "hub:"
 
 
 class ProfileError(Exception):
@@ -149,7 +153,50 @@ def _agent_guard(layers: list[Path]) -> None:
             )
 
 
+def _share() -> Any:
+    return importlib.import_module("rushes.share")  # kept out of the static stage-code graph
+
+
+def hub_dir() -> Path:
+    """Where shared styles are kept: ``<user data>/hub/<handle>/<name>/<version>.toml``."""
+    return user_data_dir() / "hub"
+
+
+def hub_ref(p: Path) -> str:
+    """``<handle>/<name>@<version>`` of a file in the shared styles' folder, "" for any other file."""
+    try:
+        handle, slug, version = Path(p).resolve().relative_to(hub_dir().resolve()).parts
+    except ValueError:
+        return ""
+    return f"{handle}/{slug}@{Path(version).stem}"
+
+
+def name_of(p: Path) -> str:
+    """A profile's name, which is also its run folder: the file name, or ``<handle>--<name>`` for a shared style (its
+    file name is only the version, so two styles would share a folder)."""
+    ref = hub_ref(p)
+    return ref.rpartition("@")[0].replace("/", "--") if ref else Path(p).stem
+
+
+def asked_name(name: str) -> str:
+    """The name of the profile someone asked for, whether or not it is on this computer."""
+    if name.startswith(HUB):
+        return name_of(_share().hub_file(name))
+    return Path(name).stem if name.endswith(".toml") else name
+
+
+def _find_hub(name: str, sub: str) -> Path:
+    if sub:
+        raise ProfileError(f"'{name}' is a shared style, not a {sub.rstrip('/')} file")
+    f = _share().hub_file(name)
+    if not f.is_file():
+        raise ProfileNotFound(f"the shared style {name.removeprefix(HUB)} is not on this computer (a run never downloads one)")
+    return f.resolve()
+
+
 def find(name: str, extra: list[str] | None = None, sub: str = "") -> Path:
+    if name.startswith(HUB):
+        return _find_hub(name, sub)
     if name.startswith("builtin:"):
         builtin_name = name.removeprefix("builtin:")
         if not builtin_name or Path(builtin_name).name != builtin_name or Path(builtin_name).suffix:
@@ -189,6 +236,8 @@ def list_profiles(extra: list[str] | None = None) -> list[tuple[str, Path, str]]
 
 
 def _read(p: Path) -> dict[str, Any]:
+    if hub_ref(p):
+        return _share().stored(p)  # checked by hash and by the rules for shared files, every time
     try:
         return tomllib.loads(p.read_text())
     except tomllib.TOMLDecodeError as e:
@@ -284,6 +333,11 @@ class Profile:
     def tree(self) -> dict[str, Any]:
         return unflatten(self.values)
 
+    @property
+    def shared_styles(self) -> list[str]:
+        """The shared styles it is built from, ``<handle>/<name>@<version>``, nearest first."""
+        return [ref for f in self.chain if (ref := hub_ref(f))]
+
 
 # Tables keyed by entry name merge across profile layers (#314): a layer's entry replaces the entry of the same name
 # below it, the other entries stay, and an empty entry (`[broll.inserts.intro]` with nothing in it, or `intro = {}`)
@@ -298,7 +352,10 @@ def _layer(
     label: str,
     entries: dict[str, dict[str, str]] | None = None,
 ) -> None:
-    layer = {k: v for k, v in flatten(data).items() if k != "extends" and not k.startswith("provenance.")}
+    # [provenance] and [share] say where values came from: no stage can read them, so they change no cache key
+    layer = {
+        k: v for k, v in flatten(data).items() if k not in ("extends", "share") and not k.startswith(("provenance.", "share."))
+    }
     for k in MERGED_KEYS & layer.keys():
         below, mine = flat.get(k), layer[k]
         if not (isinstance(below, dict) and isinstance(mine, dict)):
@@ -336,6 +393,8 @@ def load(
             raise ProfileError("extends loop: " + " -> ".join(str(x) for x in chain + [p]))
         chain.append(p)
         ext = _read(p).get("extends")
+        if ext and not isinstance(ext, str):
+            raise ProfileError(f"{p}: extends must be the name of a profile, in quotes")
         if ext:
             # a profile may extend a same-named built-in (e.g. a private talking-head.toml extending the built-in one)
             home, stem = _home(p)
@@ -364,6 +423,8 @@ def load(
                 )
             brand_file = (_home(f)[0] / data["brand"]).expanduser().resolve()
         _layer(flat, source, data, str(f), entries)
+        if hub_ref(f):  # the checks that follow from a shared style's own settings (share.COUPLED)
+            _merge_values(flat, source, _share().derived({"extends": data["extends"], **flatten(data)}), str(f))
         if f == chain[-1]:  # base.toml: this computer's choices go right above it
             _layer(flat, source, *_settings_layer())
     if brand_file is not None:
@@ -394,7 +455,7 @@ def load(
     if os.environ.get("RUSHES_AGENT_GUARD") == "1" and (blocked := _locked(cli_values, flat.get("locks") or [])):
         # an agent's --set is a proposal, and no proposal changes a key the creator owns (style.lock); theirs may
         raise ProfileError(
-            f"blocked_by_lock: {', '.join(blocked)} locked in profile '{path.stem}' (locks); an agent may not change it"
+            f"blocked_by_lock: {', '.join(blocked)} locked in profile '{name_of(path)}' (locks); an agent may not change it"
         )
     _merge_values(flat, source, cli_values, "--set")
     if (
@@ -411,16 +472,17 @@ def load(
         if key not in _WARNED_DEPRECATED:  # a long-lived process (the studio) loads profiles many times a second
             _WARNED_DEPRECATED.add(key)
             log(f"WARNING: profile key {key} is no longer used and is ignored")
+    own_name = name_of(path)
     if source.get("name") != str(path):
-        flat["name"] = path.stem
+        flat["name"] = own_name
         source["name"] = str(path)
     entries = {k: v for k, v in entries.items() if source.get(k) != "--set"}  # --set replaces the whole table
-    prof = Profile(name=path.stem, path=path, values=flat, source=source, chain=chain, entries=entries)
+    prof = Profile(name=own_name, path=path, values=flat, source=source, chain=chain, entries=entries)
     prof.provenance = {k: note for k, (layer, note) in provenance.items() if source.get(k) == layer}  # not if overridden
     if validate_it:
         errs = validate(prof)
         if errs:
-            raise ProfileError(f"profile '{path.stem}' is invalid:\n  " + "\n  ".join(errs))
+            raise ProfileError(f"profile '{own_name}' is invalid:\n  " + "\n  ".join(errs))
     for plat in flat.get("platforms", []) or []:
         try:
             prof.platforms[plat] = _read(find(plat, extra, sub="platforms"))
@@ -443,6 +505,8 @@ def _home(p: Path) -> tuple[Path, str]:
 def _find_extends(ext: str, profile: Path, extra: list[str] | None) -> Path:
     """The profile ``profile`` extends. With a narrowed search path (agent sessions), a path-like ``extends`` resolves
     against the extending profile's own folder and must stay inside a folder on that path; never against the cwd."""
+    if ext.startswith(HUB):  # before the path check: it holds a "/", and names one checked file, never a path
+        return find(ext, extra)
     path_like = Path(ext).suffix == ".toml" or "/" in ext or os.sep in ext or ext.startswith("~")
     if set(SEARCH_KINDS) <= _search_kinds() or not path_like:
         return find(ext, extra)
