@@ -22,7 +22,9 @@ info:
     other bytes. Unknown fields in an answer are to be ignored.
 
     **Limits.** A hub limits what one account and one address can add in a day (429, `daily_limit`) and how fast anyone
-    may ask (429, `rate_limited`, with `Retry-After`).
+    may ask (429, `rate_limited`, with `Retry-After`). When the hub as a whole can take no more, the answer is 503:
+    `hub_full` (nothing was stored), `busy` (too many apps are being connected, with `Retry-After`), or `resting` (read
+    enough for one day; files of versions still download).
 servers:
   - url: https://rushes.cloud
 security: [{}]
@@ -337,9 +339,13 @@ paths:
         1. Find a signature whose `key_id` belongs to a public key the client carries. The id is the first 16 hexadecimal
            digits of the SHA-256 of the 32-byte public key. Check the signature. Without a good one, stop.
         2. Only then parse `index`. Refuse another `format`.
-        3. Refuse a `sequence` lower than the highest one ever accepted from this hub; keep the new one.
-        4. Refuse it after `expires_at` for anything new. What is installed goes on working.
-        5. Refuse a version whose `file_sha256` is in `blocked`, and a download whose SHA-256 is not the one listed.
+        3. Refuse it after `expires_at` for anything new. What is installed goes on working.
+        4. Keep the highest accepted `sequence` for each `key_id`, apart for each hub. Refuse a `sequence` lower than the
+           number kept for any of the keys whose signature on this index is valid; an equal one is fine. After accepting,
+           keep this `sequence` for every one of those keys.
+        5. If no number is kept for any of those keys (a new install, or a new key), refuse an index whose `created_at` is
+           more than 3 days ago. Someone in between could otherwise show a new install an old block list.
+        6. Refuse a version whose `file_sha256` is in `blocked`, and a download whose SHA-256 is not the one listed.
 
         A new index follows within minutes after a version is published or blocked, and every night. `ETag` and
         `If-None-Match` work.
@@ -368,6 +374,7 @@ paths:
           application/json: {schema: {$ref: "#/components/schemas/DeviceAsk"}}
       responses:
         "200": {description: "Show user_code and verification_uri, then ask for the token every interval seconds", content: {application/json: {schema: {$ref: "#/components/schemas/Device"}}}}
+        "503": {description: "busy: too many codes are waiting for an answer. Try again after Retry-After seconds", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         default: {$ref: "#/components/responses/Error"}
   /hub/v1/device/token:
     post:
@@ -497,7 +504,8 @@ components:
         published_at: {$ref: "#/components/schemas/Time"}
         updated_at: {$ref: "#/components/schemas/Time"}
         facts: {type: object, description: "Some of the settings, by their full name"}
-        poster: {type: [string, "null"]}
+        clip: {type: [string, "null"], description: "Path of a short preview clip, null while there is none"}
+        poster: {type: [string, "null"], description: "Path of a picture from it"}
     List:
       type: object
       required: [styles, page, more]
@@ -509,7 +517,8 @@ components:
         version: {type: integer, minimum: 1}
         release: {type: string, description: The Rushes release it was made with}
         extends: {type: string}
-        parent: {type: [string, "null"], description: "handle/name@version it was made from"}
+        parent: {type: [string, "null"], description: "handle/name@version it was made from. Null when it was made from nothing here, or by someone who left"}
+        parent_left: {type: boolean, description: True when it was made from a style of someone who has left the hub since. The file itself still names it, because a published version never changes}
         changes: {type: string}
         changed_settings: {type: array, items: {type: string}, description: Counted by the hub against the version before}
         file: {type: string, description: Path of the style file}
@@ -595,7 +604,7 @@ components:
         snapshot:
           type: [object, "null"]
           required: [path, sha256, bytes, created_at, styles, complete]
-          properties: {path: {type: string}, sha256: {$ref: "#/components/schemas/Sha256"}, bytes: {type: integer}, created_at: {$ref: "#/components/schemas/Time"}, styles: {type: integer}, complete: {type: boolean, description: False when the hub has more styles than fit}}
+          properties: {path: {type: string}, sha256: {$ref: "#/components/schemas/Sha256"}, bytes: {type: integer}, created_at: {$ref: "#/components/schemas/Time"}, styles: {type: integer}, complete: {type: boolean, description: False when the hub has more styles than fit; the index itself always lists all}}
     DeviceAsk: {type: object, properties: {system: {enum: [linux, mac, windows], description: Shown to the person who confirms}}}
     Device:
       type: object
