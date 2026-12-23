@@ -77,8 +77,13 @@
     talked = asked;
     untrack(() => void talk());
   });
+  function openSheet() {
+    if (!sheet || sheet.open) return;
+    sheet.showModal();
+    sheet.focus();
+  }
   async function talk() {
-    if (shell.phone) { if (!sheet?.open) sheet?.showModal(); }
+    if (shell.phone) openSheet();
     else { shell.setInspector(true); shell.setTab('agent'); }
     await tick();
     document.querySelector<HTMLTextAreaElement>(shell.phone ? 'dialog [data-agent-box]' : '.side [data-agent-box]')?.focus();
@@ -137,7 +142,7 @@
       { id: 'view.review', title: 'Review view', group: 'Project', keys: '2', icon: 'eye', menu: 'View', aliases: ['decisions', 'notes'], run: () => app.go({ view: 'review' }) },
       { id: 'view.outputs', title: 'Outputs: everything the run made', group: 'Project', keys: '3', icon: 'film', menu: 'View', aliases: ['export', 'video', 'files', 'thumbnails'], run: () => app.go({ view: 'outputs' }) },
       { id: 'view.storyboard', title: 'Storyboard view', group: 'Project', keys: '4', icon: 'grid', menu: 'View', aliases: ['parts', 'story', 'preview'], when: () => !!app.caps.storyboard, run: () => app.go({ view: 'storyboard' }) },
-      { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Project', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['agent panel', 'assistant', 'right pane'], run: () => shell.phone ? sheet?.showModal() : shell.toggleInspector() },
+      { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Project', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['agent panel', 'assistant', 'right pane'], run: () => shell.phone ? openSheet() : shell.toggleInspector() },
       { id: 'run.start', get title() { return hasRun ? (run.ended ? 'Run again' : 'Run from the start') : 'Start the run'; }, group: 'Run', icon: 'play', menu: 'Run', aliases: ['render', 'go', 'restart'], when: () => !s.active && !s.loadError && !readOnly, run: () => void startFromHeader() },
       { id: 'run.pause', get title() { return paused ? 'Resume this run' : 'Pause this run'; }, group: 'Run', keys: 'P', icon: 'pause', menu: 'Run', when: () => !!s.active, run: () => void confirmKeyControl() },
       { id: 'run.cancel', title: 'Cancel this run', group: 'Run', icon: 'stop', menu: 'Run', aliases: ['stop', 'abort'], when: () => !!s.active, run: () => cancelRun() },
@@ -213,7 +218,7 @@
   // The strip's own primary button holds the handler; make sure the Run view (and so the strip) is showing first.
   async function phoneAction() {
     if (summary.kind === 'needs-you' && !summary.needsYou?.group) {
-      sheet?.showModal();
+      openSheet();
       return;
     }
     if (app.route.view !== 'run') { app.go({ view: 'run' }); await tick(); await new Promise((resolve) => requestAnimationFrame(resolve)); }
@@ -250,6 +255,8 @@
     {:else if live && paused}<button class="btn primary bar-action" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
     {:else if summary.kind === 'idle' && !s.loadError && !readOnly}{#if !onBoard}<button class="btn primary bar-action" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Run</button>{/if}{/if}
     <button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{inspectorOpen ? 'Hide' : 'Show'} the inspector" aria-pressed={inspectorOpen} title="{inspectorOpen ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector()}><Icon name="inspector" /></button>
+    <!-- a phone's bottom bar holds the views and one next step (#236): the agent's sheet opens from up here -->
+    {#if shell.phone}<button class="btn icon ghost" aria-label="Agent" title="Agent" aria-haspopup="dialog" onclick={openSheet}><Icon name="bot" /></button>{/if}
     <div class="more-wrap" bind:this={moreWrap}>
       <button class="btn icon ghost" bind:this={moreButton} aria-label="More: cancel run, output folder, shortcuts" aria-haspopup="menu" aria-expanded={moreOpen} onclick={openMore}><Icon name="more" /></button>
       {#if moreOpen}
@@ -301,7 +308,7 @@
     {#if (onReview || onOutputs) && shell.slots.item}
       <div class="phone-item">{@render shell.slots.item()}</div>
     {/if}
-    <dialog bind:this={sheet} aria-label="Agent" style:--keyboard="{keyboard}px">
+    <dialog bind:this={sheet} tabindex="-1" aria-label="Agent" style:--keyboard="{keyboard}px">
       {@render conversation()}
     </dialog>
   {:else}
@@ -318,7 +325,6 @@
     <button role="tab" aria-selected={app.route.view === 'review'} aria-current={app.route.view === 'review' ? 'page' : undefined} class:attention={awaitsReview} aria-label={awaitsReview ? 'Review, waiting for your sign-off' : undefined} onclick={() => app.go({ view: 'review' })}><Icon name="eye" />Review</button>
     <button role="tab" aria-selected={app.route.view === 'outputs'} aria-current={app.route.view === 'outputs' ? 'page' : undefined} onclick={() => app.go({ view: 'outputs' })}><Icon name="film" />Outputs</button>
   </div>
-  <button onclick={() => sheet?.showModal()} aria-haspopup="dialog"><Icon name="bot" />Agent</button>
   {#if onBoard}<!-- the storyboard is about what comes before a run: no run control beside its own -->
   {:else if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
   {:else if summary.kind === 'paused'}<button class="btn primary primary-control" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
@@ -338,7 +344,9 @@
   .phone-item { border-top: 1px solid var(--c-line); }
   /* the phone's sheet: the box at its foot stays above the keyboard (--keyboard is how much of the screen it covers) */
   dialog[open] { display: flex; flex-direction: column; width: 100%; max-width: 100%; height: min(90dvh, calc(100dvh - var(--keyboard, 0px) - var(--s-8))); max-height: none; margin: auto 0 var(--keyboard, 0px); padding: 0 0 env(safe-area-inset-bottom); border: 0; border-radius: var(--r-lg) var(--r-lg) 0 0; background: var(--c-surface); color: var(--c-text); overflow: hidden; }
-  dialog::backdrop { background: rgb(0 0 0 / 45%); }
+  dialog::backdrop { background: color-mix(in srgb, var(--c-bg) 78%, transparent); }
+  /* the sheet itself takes the focus when it opens: no ring on its first control, no keyboard */
+  dialog:focus { outline: none; }
   .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-sm); font-style: italic; }
   .tabs button { min-width: 76px; }
   /* the state in words sits in the status bar; a phone has no status bar, so it keeps a short pill up here */
