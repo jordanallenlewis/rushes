@@ -16,6 +16,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from .cache import read_text_shared
 from .contract import RushesError
 
 _HEADER = re.compile(r"^\s*\[\s*([^\[\]]+?)\s*\]\s*(#.*)?$")
@@ -99,12 +100,12 @@ def set_keys(
         )
     if shared_file(path):
         raise RushesError("usage", f"{path.name} is a shared style", fix="import it (rushes profile import), then change yours")
-    text = path.read_text()
+    text = read_text_shared(path)
     for key, value, provenance in changes:
         text = _edit(path, text, key, value, provenance, lock, effective_locks)
     snapshot(path, reason)
     with atomic_write(path) as tmp:
-        Path(tmp).write_text(text)
+        Path(tmp).write_text(text, encoding="utf-8")
 
 
 def _edit(path: Path, text: str, key: str, value: Any, provenance: str, lock: bool, effective_locks: tuple[str, ...]) -> str:

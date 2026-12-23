@@ -36,7 +36,7 @@ class FakeAgent:
     @classmethod
     def from_file(cls, path: Path, **kw: Any) -> FakeAgent:
         """A JSON list of [tool, arguments] calls, or {"calls": [...], "pass_env": [names]}."""
-        data = json.loads(Path(path).read_text())
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
         if isinstance(data, dict):
             kw.setdefault("pass_env", data.get("pass_env") or ())
             data = data.get("calls") or []

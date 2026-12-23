@@ -30,6 +30,7 @@ import json
 import math
 from pathlib import Path
 
+from .cache import read_text_shared
 from .media import cfr_filter
 from .render.camera import IDENTITY, Seg, clamp_centre, ease, sample, zoom_box
 
@@ -81,7 +82,7 @@ def track(static, clip: str | Path) -> tuple[list[dict], str | None]:  # noqa: A
     if f is None:
         return [], None
     try:
-        raw = json.loads(f.read_text())
+        raw = json.loads(read_text_shared(f))
     except (OSError, ValueError) as e:
         raise ValueError(f"{f.name}: not readable JSON ({e})") from None
     rows = raw.get("focus") if isinstance(raw, dict) else raw

@@ -65,7 +65,7 @@ import numpy as np
 
 from .. import hardware, mezzanine
 from ..artifacts import read_artifact, write_artifact
-from ..cache import hashes_memo, rush_hash
+from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
 from ..damage import frame_ranges, piece_offsets
 from ..engines.depth import DepthReq, read_depth, release_models
@@ -139,7 +139,7 @@ FLICKER_EPS = 0.05 / 255
 def _inputs(ctx: Ctx) -> list[Path]:
     paths = [ctx.w(n) for n in ("ingest.json", "edl.json", "analysis.json", "layout.json", "matte.json", "skin.json")]
     try:
-        ing = json.loads(ctx.w("ingest.json").read_text())
+        ing = json.loads(read_text_shared(ctx.w("ingest.json")))
     except (OSError, ValueError):
         return paths
     paths += broll_input(ctx)  # B-roll spans (only when one is placed): pieces hidden under one are skipped

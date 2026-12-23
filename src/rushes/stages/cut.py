@@ -1079,7 +1079,7 @@ def write_cmx_edl(
             f"{i:03d}  AX       AA/V  C        {tc(p['src0'])} {tc(p['src1'])} {tc(p['out0'] + offset)} {tc(p['out1'] + offset)}"
         )
         lines.append(f"* FROM CLIP NAME: {clip_name}")
-    path.write_text("\n".join(lines) + "\n")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def write_otio(

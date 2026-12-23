@@ -89,7 +89,7 @@ def report(paths: Iterable[Path | str]) -> dict[str, Any]:
     """Fit on every labelled cache in ``paths`` and compare with the hand-tuned weights."""
     pairs: list[Pair] = []
     for path in paths:
-        pairs += labelled_pairs(json.loads(Path(path).read_text()))
+        pairs += labelled_pairs(json.loads(Path(path).read_text(encoding="utf-8")))
     fitted = fit(pairs)
     return {
         "pairs": len(pairs),

@@ -280,7 +280,7 @@ def loop(
     meta_path = clip.with_suffix(".mkv.json")
     if clip.is_file() and meta_path.is_file():
         try:
-            return clip, json.loads(meta_path.read_text())
+            return clip, json.loads(meta_path.read_text(encoding="utf-8"))
         except ValueError:
             pass
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -310,7 +310,7 @@ def loop(
         "asset": clip.name,
         **{k: got[k] for k in ("network", "network_why") if k in got},
     }
-    meta_path.write_text(json.dumps(meta, indent=2) + "\n")
+    meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     return clip, meta
 
 

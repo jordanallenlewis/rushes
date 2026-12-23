@@ -17,7 +17,7 @@ NETWORK_NAMESPACE_WARNING = "network namespace unavailable; using the closed-loo
 
 def _write_result(path: Path, result: dict) -> None:
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(result))
+    temporary.write_text(json.dumps(result), encoding="utf-8")
     temporary.replace(path)
 
 
@@ -27,7 +27,7 @@ def _playwright_manager():  # noqa: ANN202
 
         class WedgedManager:
             def start(self) -> None:
-                Path(wedge_file).write_text(str(os.getpgrp() if os.name == "posix" else os.getpid()))
+                Path(wedge_file).write_text(str(os.getpgrp() if os.name == "posix" else os.getpid()), encoding="utf-8")
                 while True:
                     time.sleep(60)
 
@@ -210,7 +210,7 @@ def _capture(request: dict) -> dict:
             processes = []
             for pid in descendants:
                 try:
-                    name = (Path("/proc") / str(pid) / "comm").read_text().strip()
+                    name = (Path("/proc") / str(pid) / "comm").read_text(encoding="utf-8").strip()
                 except OSError:
                     result = subprocess.run(  # noqa: S603 - fixed process-inspection command used only by a test hook
                         ["ps", "-o", "comm=", "-p", str(pid)],
@@ -218,10 +218,12 @@ def _capture(request: dict) -> dict:
                         capture_output=True,
                         text=True,
                         timeout=1,
+                        encoding="utf-8",
+                        errors="replace",
                     )
                     name = Path(result.stdout.strip()).name
                 processes.append({"pid": pid, "name": name})
-            Path(wedge_file).write_text(json.dumps({"worker": os.getpid(), "descendants": processes}))
+            Path(wedge_file).write_text(json.dumps({"worker": os.getpid(), "descendants": processes}), encoding="utf-8")
             while True:
                 time.sleep(60)
         _guarded_goto(page, target, timeout_ms)
@@ -317,7 +319,7 @@ def _capture_local(request: dict) -> dict:
         page.route_web_socket("**/*", lambda websocket: websocket.close())
         wedge_file = os.environ.get("_RUSHES_TEST_CARDS_WEDGE_PAGE")
         if wedge_file:
-            Path(wedge_file).write_text(str(os.getpid()))
+            Path(wedge_file).write_text(str(os.getpid()), encoding="utf-8")
             while True:
                 time.sleep(60)
         page.goto(source.as_uri(), wait_until="domcontentloaded", timeout=timeout_ms)
@@ -351,7 +353,7 @@ def main() -> int:
 
     request_path, result_path = map(Path, sys.argv[1:3])
     try:
-        request = json.loads(request_path.read_text())
+        request = json.loads(request_path.read_text(encoding="utf-8"))
         detached_file = os.environ.get("_RUSHES_TEST_CARDS_DETACHED_CHILD")
         if detached_file:
             child = subprocess.Popen(  # noqa: S603 - fixed interpreter used only by the containment regression hook
@@ -361,7 +363,7 @@ def main() -> int:
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
             )
-            Path(detached_file).write_text(str(child.pid))
+            Path(detached_file).write_text(str(child.pid), encoding="utf-8")
             value = {}
         else:
             if request["operation"] == "info":

@@ -733,7 +733,7 @@ def write_layered(ctx: Ctx) -> Path | None:
         dst.unlink(missing_ok=True)
         return None
     tl = build(ctx, bake_moves=True)
-    dst.write_text(otio_json(tl, {m: r for m in tl.media() if (r := _relative(m, dst.parent))}))
+    dst.write_text(otio_json(tl, {m: r for m in tl.media() if (r := _relative(m, dst.parent))}), encoding="utf-8")
     return dst
 
 

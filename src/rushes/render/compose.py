@@ -439,7 +439,7 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
     g.append(f"[{cur}]" + ",".join(tail) + "[v]")
     dst.parent.mkdir(parents=True, exist_ok=True)
     gf = dst.with_suffix(".filter")
-    gf.write_text(";\n".join(g))
+    gf.write_text(";\n".join(g), encoding="utf-8")
     tmp = dst.with_name(dst.stem + ".part" + dst.suffix)
     cmd = ["ffmpeg", "-v", "error", "-y", "-copyts", "-start_at_zero"]
     for i in inputs:
@@ -468,7 +468,7 @@ def concat_windows(parts: list[tuple[Path, int]], fps: float, dst: Path) -> None
         lines += [f"file '{str(Path(p).resolve())}'".replace("\\", "/"), f"duration {frames / fps:.9f}"]
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.stem + ".part" + dst.suffix)
-    tmp.write_text("\n".join(lines) + "\n")
+    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
     tmp.replace(dst)
 
 

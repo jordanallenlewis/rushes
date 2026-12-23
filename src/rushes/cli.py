@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .cache import read_text_shared
 from .contract import EXIT, RushesError, contract, emit, envelope
 from .profiles import ProfileError
 
@@ -333,7 +334,7 @@ def cmd_voiceover(args: argparse.Namespace) -> int:
         )
     prof = _load(args)
     try:
-        doc = build(recording, script.read_text(), out, ctx=prof, voice_description=args.voice or "", gap_s=args.gap)
+        doc = build(recording, read_text_shared(script), out, ctx=prof, voice_description=args.voice or "", gap_s=args.gap)
     except ValueError as e:
         raise RushesError("bad_input", str(e), fix="fix the script: one '<m:ss> text' line per section, cues in order") from None
     except RuntimeError as e:
@@ -1003,7 +1004,7 @@ def _profile_builder_answers(args: argparse.Namespace) -> dict:
     initial: dict = {}
     if args.answers:
         try:
-            initial = json.loads(Path(args.answers).read_text())
+            initial = json.loads(read_text_shared(Path(args.answers)))
         except OSError as e:
             raise ProfileBuilderError(f"Could not read answers file: {e}") from e
         except json.JSONDecodeError as e:
@@ -1093,7 +1094,7 @@ def _sync_video(target: Path, requested: str | None) -> tuple[Path, str | None]:
     ingest_files = sorted(target.glob("_rushes/*/work/ingest.json"), key=lambda p: p.stat().st_mtime_ns, reverse=True)
     for ingest in ingest_files:
         try:
-            doc = json.loads(ingest.read_text())
+            doc = json.loads(read_text_shared(ingest))
         except (OSError, ValueError):
             continue
         role = requested or ("cam" if doc.get("cam") else "main")
@@ -1608,7 +1609,7 @@ def cmd_deps(args: argparse.Namespace) -> int:
         dest = Path(args.dir or "docs/components")
         dest.mkdir(parents=True, exist_ok=True)
         for name, md in deps.docs_markdown().items():
-            (dest / name).write_text(md)
+            (dest / name).write_text(md, encoding="utf-8")
         _out(args, {"dir": str(dest)}, f"wrote {dest}")
         return 0
     raise RushesError("usage", f"unknown deps action {args.action}")
@@ -3315,6 +3316,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .util import utf8_output  # noqa: PLC0415
+
+    utf8_output()
     raw = list(sys.argv[1:] if argv is None else argv)
     _Parser.json_mode = "--json" in raw or _events_on_stdout(raw)  # --events -: stdout is JSON lines only
     args = None

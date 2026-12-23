@@ -89,7 +89,8 @@ def install_dir() -> Path:
 
 def _version(node: str) -> tuple[int, int, int] | None:
     try:
-        probe = subprocess.run([node, "--version"], env=closed.page_env(), capture_output=True, text=True, timeout=20)
+        said = {"capture_output": True, "encoding": "utf-8", "errors": "replace"}
+        probe = subprocess.run([node, "--version"], env=closed.page_env(), timeout=20, **said)
         out = probe.stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
@@ -99,7 +100,7 @@ def _version(node: str) -> tuple[int, int, int] | None:
 
 def _manifest(d: Path) -> dict[str, Any]:
     try:
-        return json.loads((d / MANIFEST).read_text())
+        return json.loads((d / MANIFEST).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
@@ -382,7 +383,9 @@ def hyperframes_status() -> dict[str, Any]:
     node, why = find_node(d)
     st["node"] = node
     try:
-        st["version"] = json.loads((d / "node_modules" / "hyperframes" / "package.json").read_text()).get("version")
+        st["version"] = json.loads((d / "node_modules" / "hyperframes" / "package.json").read_text(encoding="utf-8")).get(
+            "version"
+        )
     except (OSError, ValueError):
         pass
     ch = chrome_path(d)
@@ -465,7 +468,7 @@ def install_hyperframes(force: bool = False) -> dict[str, Any]:
     env["PATH"] = str(Path(node).parent) + os.pathsep + env.get("PATH", "")
     log(f"hyperframes {HYPERFRAMES_PIN}: npm ci into {d}")
     _run([*npm_cmd, "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--omit=dev"], d, env)
-    got = json.loads((d / "node_modules" / "hyperframes" / "package.json").read_text()).get("version")
+    got = json.loads((d / "node_modules" / "hyperframes" / "package.json").read_text(encoding="utf-8")).get("version")
     if got != HYPERFRAMES_PIN:
         raise RushesError("stage_failed", f"installed hyperframes {got}, expected {HYPERFRAMES_PIN}", fix="re-run with --force")
     browsers = d / "node_modules" / "@puppeteer" / "browsers" / "lib" / "main-cli.js"
@@ -485,7 +488,9 @@ def install_hyperframes(force: bool = False) -> dict[str, Any]:
         )
     cfg = d / "config"
     cfg.mkdir(exist_ok=True)
-    (cfg / "config.json").write_text(json.dumps({"telemetryEnabled": False, "telemetryNoticeShown": True}) + "\n")
+    (cfg / "config.json").write_text(
+        json.dumps({"telemetryEnabled": False, "telemetryNoticeShown": True}) + "\n", encoding="utf-8"
+    )
     man = {
         "hyperframes": HYPERFRAMES_PIN,
         "lock_sha256": _sha256(LOCK_DIR / "package-lock.json"),
@@ -494,7 +499,7 @@ def install_hyperframes(force: bool = False) -> dict[str, Any]:
         "chrome_digest": digest,
         "node": node,
     }
-    (d / MANIFEST).write_text(json.dumps(man, indent=1) + "\n")
+    (d / MANIFEST).write_text(json.dumps(man, indent=1) + "\n", encoding="utf-8")
     st = hyperframes_status()
     if not st["ok"]:
         raise RushesError("stage_failed", f"hyperframes install incomplete: {st['reason']}")

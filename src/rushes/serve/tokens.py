@@ -27,7 +27,7 @@ def read_token(path: Path) -> str:
     if path.is_symlink():
         return ""
     try:
-        value = path.read_text().strip()
+        value = path.read_text(encoding="utf-8").strip()
     except OSError:
         return ""
     return value if _valid(value) else ""
@@ -49,7 +49,7 @@ def _write_private(path: Path, value: str) -> None:
     fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     tmp = Path(name)
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(value + "\n")
             f.flush()
             os.fsync(f.fileno())

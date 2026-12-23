@@ -61,7 +61,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from ..mediapipe_runtime import mediapipe_available
+from ..mediapipe_runtime import mediapipe_available, model_option
 from ..util import log
 from . import pictures
 
@@ -840,9 +840,7 @@ def _landmarker_measure() -> Measure | None:
     import mediapipe as mp  # noqa: PLC0415
     from mediapipe.tasks.python import BaseOptions, vision  # noqa: PLC0415
 
-    opts = vision.FaceLandmarkerOptions(
-        base_options=BaseOptions(model_asset_path=str(path)), num_faces=1, output_face_blendshapes=True
-    )
+    opts = vision.FaceLandmarkerOptions(base_options=BaseOptions(**model_option(path)), num_faces=1, output_face_blendshapes=True)
     lm = vision.FaceLandmarker.create_from_options(opts)
 
     def measure(t: float, rgb: np.ndarray) -> dict | None:

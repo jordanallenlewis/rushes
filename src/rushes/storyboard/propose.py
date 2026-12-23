@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import broll, edit_log, job_report
+from ..cache import read_text_shared
 from ..contract import RushesError
 from ..llm import ask_tiers, halves
 from ..phrases import is_function
@@ -476,7 +477,7 @@ class Story:
         for s in shots:
             kept = self._kept(s)
             if kept.is_file():
-                s |= json.loads(kept.read_text())
+                s |= json.loads(read_text_shared(kept))
             else:
                 todo.append(s)
         for k in range(0, len(todo), DESCRIBE_MOST):
@@ -522,7 +523,7 @@ class Story:
                 s = shots[row["n"] - 1]
                 new = {"shows": row["shows"].strip().rstrip("."), "text": row["text"].strip(" \"'")}
                 s |= new
-                self._kept(s).write_text(json.dumps(new))
+                self._kept(s).write_text(json.dumps(new), encoding="utf-8")
 
     def _views(self, shots: list[dict], images: list[str]) -> None:
         """Without a word spoken: what is plainly there, apart from what the model takes it for."""
@@ -535,7 +536,7 @@ class Story:
                 s = shots[row["n"] - 1]
                 new = {k: " ".join(row[k].split()).strip(" .\"'") for k in ("shows", "name", "text", "guess", "other")}
                 s |= new
-                self._kept(s).write_text(json.dumps(new))
+                self._kept(s).write_text(json.dumps(new), encoding="utf-8")
 
     # -- the story
     def _waiting(self, plan: Plan, ids: list[int], total: float) -> Plan:

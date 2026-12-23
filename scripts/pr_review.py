@@ -431,7 +431,7 @@ def gather(gh: GitHub, number: int) -> tuple[dict, dict]:
     kw = {
         "behind_by": behind,
         "licences": {d: licence(*d) for d in new_dependencies(files)},
-        "scrub_text": (HERE / "scrub_check.sh").read_text() if (HERE / "scrub_check.sh").exists() else None,
+        "scrub_text": (HERE / "scrub_check.sh").read_text(encoding="utf-8") if (HERE / "scrub_check.sh").exists() else None,
         "sizes": {f["filename"]: gh.size(f["filename"], head) for f in files
                   if f["status"] != "removed" and f.get("patch") is None},
     }
@@ -490,7 +490,7 @@ def main(argv: list[str] | None = None) -> int:
     url = post(gh, a.pr, data["pr"], r, text)
     print(f"{'pass' if r.ok else 'fail'}: {url}")
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
-        Path(summary).open("a").write(text.replace(MARKER, ""))
+        Path(summary).open("a", encoding="utf-8").write(text.replace(MARKER, ""))
     return 0  # the check run carries the verdict; this job itself only fails on an error
 
 

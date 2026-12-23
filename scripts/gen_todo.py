@@ -39,7 +39,9 @@ def default_repo() -> str:
     """owner/name from GITHUB_REPOSITORY (set in Actions) or the `origin` remote of the checkout."""
     if os.environ.get("GITHUB_REPOSITORY"):
         return os.environ["GITHUB_REPOSITORY"]
-    url = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
+    url = subprocess.run(
+        ["git", "remote", "get-url", "origin"], capture_output=True, text=True, encoding="utf-8", errors="replace"
+    ).stdout.strip()
     m = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$", url)
     return m.group(1) if m else ""
 

@@ -396,7 +396,16 @@ def call_tool(
 def _run_child(argv: list[str], root: Path, timeout: float | None, on_start: Callable[[subprocess.Popen], None] | None) -> dict:
     limit = timeout if timeout is not None else tool_timeout()
     child = [sys.executable, "-m", "rushes.agent.child", "--parent", str(os.getpid()), *argv]
-    p = procs.popen(child, cwd=root, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
+    p = procs.popen(
+        child,
+        cwd=root,
+        stdout=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     try:
         if on_start:
             on_start(p)

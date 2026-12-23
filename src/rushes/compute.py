@@ -85,7 +85,7 @@ def affinity_cpus() -> set[int]:
 def cgroup_quota(proc_cgroup: str | Path = "/proc/self/cgroup", cgroup_root: str | Path = "/sys/fs/cgroup") -> float | None:
     """The cgroup-v2 ``cpu.max`` quota in CPUs, including a systemd slice quota; None means unlimited/unknown."""
     try:
-        lines = Path(proc_cgroup).read_text().splitlines()
+        lines = Path(proc_cgroup).read_text(encoding="utf-8").splitlines()
         rel = next(line.split("::", 1)[1] for line in lines if line.startswith("0::"))
         parts = Path(rel.lstrip("/")).parts
         root = Path(cgroup_root)
@@ -94,7 +94,7 @@ def cgroup_quota(proc_cgroup: str | Path = "/proc/self/cgroup", cgroup_root: str
         for n in range(len(parts) + 1):
             path = root.joinpath(*parts[:n], "cpu.max")
             try:
-                quota, period, *_ = path.read_text().split()
+                quota, period, *_ = path.read_text(encoding="utf-8").split()
                 if quota != "max" and float(period) > 0:
                     limits.append(float(quota) / float(period))
             except (OSError, ValueError):

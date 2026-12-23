@@ -50,14 +50,14 @@ from scipy import ndimage as ndi
 
 from .. import mezzanine
 from ..artifacts import read_artifact, write_artifact
-from ..cache import hashes_memo, rush_hash
+from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..engines.matte import PREROLL_S, TAIL_CLONE, read_alpha
 from ..engines.ports import device_label
 from ..events import tick
 from ..frame_pool import frame_workers, ordered_frame_pipeline
 from ..hardware import cap_shared_gpu_memory, mezzanine_encoder, mezzanine_pix_fmt, shared_memory_gpu
 from ..media import cfr_filter, fps_rational, output_colour, probe, video_stream
-from ..mediapipe_runtime import mediapipe_available
+from ..mediapipe_runtime import mediapipe_available, model_option
 from ..picture import skin as picture_skin
 from ..picture.skin import (
     CARRY,
@@ -112,7 +112,7 @@ SHIMMER_MAX = 0.25 / 255  # mean frame-to-frame change of the retouch layer insi
 def _inputs(ctx: Ctx) -> list[Path]:
     paths = [ctx.w(n) for n in ("ingest.json", "edl.json", "analysis.json", "matte.json", "layout.json")]
     try:
-        ing = json.loads(ctx.w("ingest.json").read_text())
+        ing = json.loads(read_text_shared(ctx.w("ingest.json")))
     except (OSError, ValueError):
         return paths
     role = skin_role(ing, str(ctx.p("skin.rushes", "auto") or "auto"))
@@ -166,7 +166,7 @@ class _Landmarker:
 
         self.mp = mp
         opts = vision.FaceLandmarkerOptions(
-            base_options=BaseOptions(model_asset_path=str(path)),
+            base_options=BaseOptions(**model_option(path)),
             running_mode=vision.RunningMode.VIDEO,
             num_faces=1,
             min_face_detection_confidence=0.4,
@@ -205,7 +205,7 @@ class _Segmenter:
 
         self.mp = mp
         opts = vision.ImageSegmenterOptions(
-            base_options=BaseOptions(model_asset_path=str(path)), output_confidence_masks=True, output_category_mask=False
+            base_options=BaseOptions(**model_option(path)), output_confidence_masks=True, output_category_mask=False
         )
         self.seg = vision.ImageSegmenter.create_from_options(opts)
         self.path = path

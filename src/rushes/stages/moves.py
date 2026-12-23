@@ -40,6 +40,7 @@ from PIL import Image
 
 from .. import join_style as J
 from ..artifacts import read_artifact, schema_id, write_artifact
+from ..cache import read_text_shared
 from ..decision_id import assign_ids, ms, rev_of
 from ..picture import moves as M
 from ..pipeline import Ctx, stage
@@ -136,7 +137,7 @@ def move_edits(ctx: Ctx) -> list:
         return []
     want = {"schema": schema_id("edits_moves"), "moves": vetoes}
     try:
-        same = json.loads(p.read_text()) == want
+        same = json.loads(read_text_shared(p)) == want
     except (OSError, ValueError):
         same = False
     if not same:

@@ -51,6 +51,8 @@ def display_size(path: Path) -> tuple[int, int]:
             capture_output=True,
             check=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         ).stdout
     except (OSError, subprocess.CalledProcessError) as e:
         raise VideoError("bad_input", f"ffprobe could not read {Path(path).name}: {e}") from e

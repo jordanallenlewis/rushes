@@ -30,6 +30,7 @@ from .. import join_style as J
 from .. import layout as LAY
 from .. import overlays, redact
 from ..artifacts import read_artifact, schema_id, write_artifact
+from ..cache import read_text_shared
 from ..engines.face import display_size
 from ..exposure_match import grade, source_filter
 from ..hardware import mezzanine_encoder
@@ -58,7 +59,7 @@ def layout_edits(ctx: Ctx) -> list[Path]:
         return []
     want = {"schema": schema_id("edits_layout"), "layout": items}
     try:
-        same = json.loads(p.read_text()) == want
+        same = json.loads(read_text_shared(p)) == want
     except (OSError, ValueError):
         same = False
     if not same:
@@ -75,7 +76,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
         paths.append(ctx.w("salience.json"))
     paths += broll_input(ctx) + layout_edits(ctx)
     try:
-        ing = json.loads(ctx.w("ingest.json").read_text())
+        ing = json.loads(read_text_shared(ctx.w("ingest.json")))
     except (OSError, ValueError):
         return paths
     return paths + ([Path(ing["cam"])] if ing.get("cam") and Path(ing["cam"]).is_file() else [])
@@ -201,7 +202,7 @@ def render_face(
     graph = ";".join(chains)
     graph += ";" + "".join(f"[s{k}]" for k in range(len(sources))) + f"concat=n={len(sources)}:v=1:a=0[v]"
     gf = dst.with_suffix(".filter")
-    gf.write_text(graph)
+    gf.write_text(graph, encoding="utf-8")
     cmd += [filter_script_flag(), str(gf), "-map", "[v]", "-an", *enc.cargs, *colour.args()]
     cmd += ["-pix_fmt", "yuv420p", "-fps_mode", "passthrough", "-frames:v", str(n), str(tmp)]
     r = ff.ffmpeg(cmd)

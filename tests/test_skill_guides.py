@@ -277,7 +277,7 @@ def test_inventory():
     assert all(guides.REFERENCE.values())
     for name in assigned | set(guides.RECIPES):
         path = guides.source(name)
-        short = path.with_name("SHORT.md").read_text()
+        short = path.with_name("SHORT.md").read_text(encoding="utf-8")
         assert hashlib.sha256(path.read_bytes()).hexdigest() in short
         body = short.partition("\n")[2]
         assert 150 <= len(body.split()) <= 300, name
@@ -297,7 +297,7 @@ def test_selective_cache_and_missing(tmp_path, monkeypatch):
 
     before = key("plan"), key("package")
     path = guides.source("title-craft").with_name("SHORT.md")
-    path.write_text(path.read_text() + "\nUse specifics.")
+    path.write_text(path.read_text(encoding="utf-8") + "\nUse specifics.", encoding="utf-8")
     assert key("plan") == before[0] and key("package") != before[1]
     path.unlink()
     with pytest.raises(RushesError, match="title-craft"):
@@ -388,7 +388,7 @@ def test_replay_is_specific_to_one_jobs_guidance(tmp_path, monkeypatch):
     with reply_cache.using(reply_cache.ReplyStore(tmp_path)):
         assert ask("plan") == ask("package") == {}
     path = skill_guides.source("description-seo").with_name("SHORT.md")
-    path.write_text(path.read_text() + "Use a clear lead.")
+    path.write_text(path.read_text(encoding="utf-8") + "Use a clear lead.", encoding="utf-8")
     with reply_cache.using(reply_cache.ReplyStore(tmp_path, "strict")):
         assert ask("plan") == {}
         with pytest.raises(RushesError):

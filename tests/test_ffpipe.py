@@ -116,7 +116,7 @@ c = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 @pytest.mark.parametrize("module", sorted(p.relative_to(SRC).as_posix() for p in SRC.rglob("*.py") if "vendor" not in p.parts))
 def test_no_streaming_popen_pipes_stderr(module):
     """A Popen that streams stdin or stdout must not also pipe stderr (the V4 skin stall): use rushes.ffpipe.Pipe."""
-    assert streaming_popen_with_piped_stderr((SRC / module).read_text()) == [], module
+    assert streaming_popen_with_piped_stderr((SRC / module).read_text(encoding="utf-8")) == [], module
 
 
 # ------------------------------------------------------------------------------------------------- readers' ends

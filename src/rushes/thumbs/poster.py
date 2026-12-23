@@ -89,7 +89,14 @@ def resolve_font(name: str, base: Path | None = None, look: str = "bold") -> tup
         return (path, None) if path.exists() else (default, f"font file not found: {name}; used {default.name}")
     if shutil.which("fc-match"):
         try:
-            out = subprocess.run(["fc-match", "-f", "%{file}|%{family}", name], capture_output=True, text=True, timeout=10)
+            out = subprocess.run(
+                ["fc-match", "-f", "%{file}|%{family}", name],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                encoding="utf-8",
+                errors="replace",
+            )
             file, _, family = out.stdout.partition("|")
             wanted = name.lower().split(":")[0]
             if file and Path(file).exists() and any(wanted == f.strip().lower() for f in family.split(",")):

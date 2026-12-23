@@ -229,7 +229,7 @@ def _job(
         traceback.print_exc()
         doc = {"ok": False, "kind": "failed", "message": f"{type(e).__name__}: {e}"}
     doc["peak_rss_gb"] = _peak_rss_gb()
-    result.write_text(json.dumps(doc, default=str))
+    result.write_text(json.dumps(doc, default=str), encoding="utf-8")
 
 
 def _isolated(
@@ -257,7 +257,7 @@ def _isolated(
     proc.start()
     proc.join()
     if result.exists():
-        doc = json.loads(result.read_text())
+        doc = json.loads(result.read_text(encoding="utf-8"))
         return doc, doc.pop("peak_rss_gb", None)
     code = proc.exitcode or 0
     if code < 0:
@@ -401,7 +401,7 @@ def bench(
                 row["fps"] = round(res["frames"] / res["wall_s"], 3)
                 row["rtf"] = round(res["wall_s"] / info["seconds"], 3)
                 row["peak_rss_gb"] = None if peak is None else round(peak, 3)
-                row["alpha"] = str(dst.relative_to(out))
+                row["alpha"] = dst.relative_to(out).as_posix()
                 if utilization:
                     row["utilization"] = res.get("utilization") or {}
                     row["utilization_gate"] = utilization_gate(row)
@@ -469,7 +469,7 @@ def _write(out: Path, stage: str, info: dict, rows: list[dict]) -> dict:
     plugins = sorted({(r["engine"], r["terms"]) for r in rows if r.get("terms")})
     if plugins:  # a plugin's licence travels with every result it produced, as in qa.json
         doc["plugins"] = [{"engine": e, "terms": t} for e, t in plugins]
-    (out / f"bench-{stage}.json").write_text(json.dumps(doc, indent=2))
+    (out / f"bench-{stage}.json").write_text(json.dumps(doc, indent=2), encoding="utf-8")
     return doc
 
 

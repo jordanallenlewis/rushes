@@ -197,7 +197,7 @@ def splice(
     if joins == "fade" and not words and not tight_head:
         graph = splice_graph(pieces, fade_ms)
         gf = dst.with_suffix(".filter")
-        gf.write_text(graph)
+        gf.write_text(graph, encoding="utf-8")
         run(
             [
                 "ffmpeg",

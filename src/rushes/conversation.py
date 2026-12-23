@@ -181,7 +181,7 @@ def _undo(ctx: Any, reply: dict) -> None:
     receipt = _receipt(ctx.take, reply)
     if not receipt.is_file():
         raise RushesError("usage", "This change is no longer available.", fix="Reload the conversation.")
-    changes = json.loads(receipt.read_text())
+    changes = json.loads(receipt.read_text(encoding="utf-8"))
     if changes["profile"] != ctx.profile.name:
         raise RushesError("usage", "This edit belongs to another profile.", fix="Open the original profile.")
     with RunLock(ctx.outdir), EditsLock(ctx.take, shared=False):

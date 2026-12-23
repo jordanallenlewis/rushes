@@ -955,8 +955,8 @@ def build(
     p["inputs"] = inputs
     p["missing"] = missing
     p["links"] = {
-        "draft": str(videos[0].relative_to(run)) if videos else None,
-        "review": str(review_md.relative_to(run)) if review_md.exists() else None,
+        "draft": videos[0].relative_to(run).as_posix() if videos else None,
+        "review": review_md.relative_to(run).as_posix() if review_md.exists() else None,
     }
     if take is not None:  # the steering thread (#40): what was said so far, and how to say more
         tp = Path(take) / "thread.json"  # rushes.thread's file, read here: that module would key every stage on the CLI
@@ -967,7 +967,7 @@ def build(
         }
     dest.mkdir(parents=True, exist_ok=True)
     write_artifact(dest / "review.json", "review_pack", p)
-    (dest / "review.md").write_text(markdown(p))
+    (dest / "review.md").write_text(markdown(p), encoding="utf-8")
     return {**p, "path": str(dest / "review.json"), "summary": str(dest / "review.md")}
 
 

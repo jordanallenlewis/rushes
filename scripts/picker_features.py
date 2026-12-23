@@ -24,13 +24,13 @@ def main() -> None:
     ap.add_argument("--stride", type=float, default=0.5)
     ap.add_argument("--words")
     a = ap.parse_args()
-    ana = json.loads(Path(a.analysis).read_text())
+    ana = json.loads(Path(a.analysis).read_text(encoding="utf-8"))
     rush = Path(a.rush)
     r = P._rush_entry(ana, rush)
     off = float(r.get("offset") or 0.0)
     faces = [s for s in (r.get("faces") or []) if s.get("box")]
     looks = P.look_scores(faces)
-    words = json.loads(Path(a.words).read_text()) if a.words else None
+    words = json.loads(Path(a.words).read_text(encoding="utf-8")) if a.words else None
     words = words.get("words", words) if isinstance(words, dict) else words
     meas = P.default_measure()
     t0, t1 = float(faces[0]["t"]), float(faces[-1]["t"])
@@ -66,7 +66,7 @@ def main() -> None:
                 }
             )
     rows.sort(key=lambda x: x["t"])
-    Path(a.out).write_text(json.dumps({"schema": "rushes.picker-features/1", "stride": a.stride, "rows": rows}))
+    Path(a.out).write_text(json.dumps({"schema": "rushes.picker-features/1", "stride": a.stride, "rows": rows}), encoding="utf-8")
     print(len(rows), "frames ->", a.out)
 
 

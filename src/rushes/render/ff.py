@@ -30,7 +30,7 @@ def ffmpeg(cmd: Iterable[Any], *, stall_s: float | None = None, **k: Any) -> sub
     if k:
         if "input" not in k:
             k.setdefault("stdin", subprocess.DEVNULL)
-        return subprocess.run(args, capture_output=True, text=True, **k)
+        return subprocess.run(args, capture_output=True, encoding="utf-8", errors="replace", **k)
     return ffprogress.run(args, stall_s=stall_s)
 
 

@@ -20,7 +20,7 @@ UI = Path(__file__).resolve().parents[1] / "ui"
 
 
 def _meta_csp() -> str:
-    html = (UI / "index.html").read_text()
+    html = (UI / "index.html").read_text(encoding="utf-8")
     m = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', html)
     assert m, "ui/index.html has no CSP meta tag"
     return m.group(1)
@@ -36,7 +36,7 @@ def test_every_authed_response_carries_it(tmp_path):
     root.mkdir()
     ui = tmp_path / "ui"
     ui.mkdir()
-    (ui / "index.html").write_text("<html>ui</html>")
+    (ui / "index.html").write_text("<html>ui</html>", encoding="utf-8")
     c = make_client(root, ui_dir=ui)
     for path in ("/", "/api/takes", "/api/contract"):
         r = c.get(path, headers=AUTH)
@@ -44,4 +44,4 @@ def test_every_authed_response_carries_it(tmp_path):
 
 
 def test_mock_sends_the_same_policy():
-    assert CSP in (UI / "mock" / "server.mjs").read_text()
+    assert CSP in (UI / "mock" / "server.mjs").read_text(encoding="utf-8")

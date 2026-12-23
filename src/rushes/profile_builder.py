@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from . import profiles
+from .cache import read_text_shared
 
 
 class ProfileBuilderError(profiles.ProfileError):
@@ -591,7 +592,7 @@ def _face_corner(video: Path, analysis_path: Path | None) -> dict[str, Any]:
     if analysis_path is None:
         return _proposal("auto", 0.2, "no analyze artifact was found, so automatic corner avoidance is safest")
     try:
-        doc = json.loads(analysis_path.read_text())
+        doc = json.loads(read_text_shared(analysis_path))
         rushes = doc.get("rushes") or {}
         rush = next((r for r in rushes.values() if Path(str(r.get("rush", ""))).name == video.name), None)
         rush = rush or rushes.get("main") or next(iter(rushes.values()), {})

@@ -676,7 +676,7 @@ def test_removed_sentences_say_why():
 
 # ------------------------------------------------------------------------------------------------ schema and content
 def _schema() -> dict:
-    return json.loads((SCHEMA_DIR / "review_pack.json").read_text())
+    return json.loads((SCHEMA_DIR / "review_pack.json").read_text(encoding="utf-8"))
 
 
 def test_schema_is_valid_and_matches_the_artifact_name():
@@ -803,7 +803,7 @@ def _write_run(run, e, gspecs=None, oks=None, state=True):
             "overlays/camoverlay.json": "camoverlay",
         }
         files = {f"work/{k}": {"stage": v, "key": "k", "id": [0, 0]} for k, v in prod.items()}
-        (run / "state.json").write_text(json.dumps({"schema": "rushes.state/2", "stages": {}, "files": files}))
+        (run / "state.json").write_text(json.dumps({"schema": "rushes.state/2", "stages": {}, "files": files}), encoding="utf-8")
     return inp
 
 
@@ -836,7 +836,7 @@ def test_build_writes_draft_review_from_work_files(tmp_path):
     assert {g["reason"] for g in doc["graphics"]} == {"placed after value landed"}
     assert doc["missing"] == [] and doc["warnings"] == [] and doc["links"] == {"draft": None, "review": None}
     assert not any(x["stale"] for k in KINDS for x in doc[k])
-    text = md.read_text()
+    text = md.read_text(encoding="utf-8")
     for x in doc["cuts"] + doc["captions"] + doc["graphics"]:
         assert f"`{x['id']}`" in text
     before = rj.read_bytes()
@@ -868,7 +868,7 @@ def test_entries_from_files_older_than_the_edl_are_stale(tmp_path):
     assert "work/graphics.json (graphics stage) is older than work/edl.json" in warn
     assert "--force --only graphics`" in warn and "--force --only camoverlay`" in warn  # a command that re-runs it
     assert "work/overlays/camoverlay.json (camoverlay stage)" in warn and "captions.json" not in warn
-    assert "(stale)" in (w / "draft" / "review.md").read_text()
+    assert "(stale)" in (w / "draft" / "review.md").read_text(encoding="utf-8")
     _bump(w / "edl.json", 30)  # now everything downstream is older
     assert all(x["stale"] for x in build(run)["captions"])
 
@@ -883,7 +883,7 @@ def test_stale_uses_the_edl_fingerprint_each_consumer_recorded(tmp_path):
     run = tmp_path / "run"
     _write_run(run, _fixed_edit(), GSPECS, [0])
     w = run / "work"
-    st = json.loads((run / "state.json").read_text())
+    st = json.loads((run / "state.json").read_text(encoding="utf-8"))
 
     def record_cut():
         st["files"]["work/edl.json"] = {"stage": "cut", "key": "cut-key-1", "id": _file_id(w / "edl.json")}
@@ -891,12 +891,12 @@ def test_stale_uses_the_edl_fingerprint_each_consumer_recorded(tmp_path):
     record_cut()
     fp = run_file_fp(run, st["files"], w / "edl.json", "graphics")
     st["stages"] = {s: {"status": "done", "key": s, "inputs": {"work/edl.json": fp}} for s in ("captions", "graphics")}
-    (run / "state.json").write_text(json.dumps(st))
+    (run / "state.json").write_text(json.dumps(st), encoding="utf-8")
     edl = read_artifact(w / "edl.json", "edl")
     write_artifact(w / "edl.json", "edl", edl)  # rushes run --force --only cut: same EDL, same key, newer file
     _bump(w / "edl.json", 50)
     record_cut()
-    (run / "state.json").write_text(json.dumps(st))
+    (run / "state.json").write_text(json.dumps(st), encoding="utf-8")
     p = build(run)
     assert not any(x["stale"] for x in p["captions"] + p["graphics"])
     assert all(x["stale"] for x in p["overlays"])  # camoverlay recorded no inputs: the mtime fallback still applies
@@ -946,7 +946,7 @@ def test_edits_cut_from_the_take_folder_is_a_reason(tmp_path):
     take.mkdir()
     _write_run(run, e, [], [])
     sid = next(s["id"] for s in e[1] if s["id"] not in e[5])
-    (take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut": [sid]}))
+    (take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut": [sid]}), encoding="utf-8")
     p = build(run, take=take)
     assert "edits.json" in next(r for r in p["removed"] if r["sid"] == sid)["reasons"]
 
@@ -1035,7 +1035,7 @@ def test_sample_run_changed_cut_changes_only_its_ids(sample_run, capsys):
     a = _sample_pack(sample_run, capsys)
     k = len(a["cuts"]) // 2
     sid = a["cuts"][k]["sids"][-1]
-    (sample_run.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut": [sid]}))
+    (sample_run.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut": [sid]}), encoding="utf-8")
     rc = main(["run", str(sample_run.take), *SAMPLE_ARGS, "--out", str(sample_run.out), "--only", "cut", "captions", "--json"])
     assert rc == 0, capsys.readouterr().out
     capsys.readouterr()
@@ -1150,7 +1150,7 @@ def test_pack_lists_static_stretches_only_for_the_checked_edit(tmp_path):
     write_artifact(run / "out/qa.json", "qa", report)
     got = rp.build(run)
     assert "out/qa.json" in got["inputs"]
-    text = (run / "work/draft/review.md").read_text()
+    text = (run / "work/draft/review.md").read_text(encoding="utf-8")
     assert "1.000–4.500 s" in text and "6.000–9.000 s" in text
     assert "out/qa.json" not in rp.build(run, draft=True)["inputs"]
     _bump(run / "work/edl.json", 60)

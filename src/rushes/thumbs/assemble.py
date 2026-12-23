@@ -12,7 +12,7 @@ import cv2  # type: ignore[import-not-found]
 import numpy as np
 from PIL import Image, ImageFont
 
-from ..mediapipe_runtime import mediapipe_available
+from ..mediapipe_runtime import mediapipe_available, model_option
 from .compositor import FONT
 
 
@@ -84,7 +84,7 @@ def detect_landmarks(frame_rgb: np.ndarray) -> np.ndarray | None:
         import mediapipe as mp  # noqa: PLC0415
         from mediapipe.tasks.python import BaseOptions, vision  # noqa: PLC0415
 
-        options = vision.FaceLandmarkerOptions(base_options=BaseOptions(model_asset_path=str(model)), num_faces=1)
+        options = vision.FaceLandmarkerOptions(base_options=BaseOptions(**model_option(model)), num_faces=1)
         with vision.FaceLandmarker.create_from_options(options) as landmarker:
             result = landmarker.detect(
                 mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(frame_rgb, dtype=np.uint8))

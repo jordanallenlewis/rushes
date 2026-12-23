@@ -94,7 +94,7 @@ def render_proxy(ingest: dict, voice: Path, edl: dict, dst: Path, height: int, b
              "-ac", "2", *DROP, str(f)]
         )  # fmt: skip
         listing.append(f"file '{f.name}'")
-    (seg / "list.txt").write_text("\n".join(listing) + "\n")
+    (seg / "list.txt").write_text("\n".join(listing) + "\n", encoding="utf-8")
     run(
         [
             "ffmpeg",

@@ -111,6 +111,7 @@ from ..artifacts import artifact_names, read_artifact, write_artifact
 from ..audio import beats as beatlib
 from ..audio import soundrun
 from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, tone_ratios
+from ..cache import read_text_shared
 from ..caption_band import Band
 from ..contract import RushesError
 from ..exposure import decide as exposure_decide
@@ -2848,10 +2849,10 @@ def picture_layer_gates(ctx: Ctx, Q: dict) -> tuple[Gates, dict]:
         except (ImportError, AttributeError) as err:
             info.setdefault("picture_gates", {})[e.artifact] = f"not checked ({e.module}.{e.fn} unavailable: {err})"
             continue
-        doc = read_artifact(f, e.artifact) if e.artifact in artifact_names() else json.loads(f.read_text())
+        doc = read_artifact(f, e.artifact) if e.artifact in artifact_names() else json.loads(read_text_shared(f))
         if e.artifact == "moves":  # a cut inside a presenter card is covered only by camoverlay's card dissolve
             cam = ctx.w("camoverlay.json")
-            doc = {**doc, "_camoverlay": json.loads(cam.read_text()) if cam.exists() else {}}
+            doc = {**doc, "_camoverlay": json.loads(read_text_shared(cam)) if cam.exists() else {}}
         args = e.args(Q)
         if e.artifact == "matte":
             args = (*args, _visible_matte_frames(ctx, doc))
@@ -4354,7 +4355,7 @@ def _idle_stages(r: QARun) -> set[str]:
         p = r.ctx.w(f"{n}.json")
         if not p.exists():
             continue
-        doc = json.loads(p.read_text())
+        doc = json.loads(read_text_shared(p))
         if doc.get("reason") and not (doc.get("pieces") or doc.get("cues")):
             idle.add(n)
     return idle

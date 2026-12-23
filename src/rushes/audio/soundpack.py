@@ -273,7 +273,7 @@ def materialise(root: Path | None = None) -> Path:
     for rid in RECIPES:
         f = tmp / f"{rid}.flac"
         sf.write(str(f), render(rid), SR, subtype="PCM_24")
-        (tmp / f"{rid}.licence.json").write_text(json.dumps(licence_doc(rid, _sha(f)), indent=2) + "\n")
+        (tmp / f"{rid}.licence.json").write_text(json.dumps(licence_doc(rid, _sha(f)), indent=2) + "\n", encoding="utf-8")
     try:
         os.replace(tmp, dest)
     except OSError:  # another process finished first: keep theirs

@@ -92,17 +92,27 @@ def log(*a: Any) -> None:
         print(f"[{time.strftime('%H:%M:%S')}]", *a, file=sys.stderr, flush=True)
 
 
+def utf8_output() -> None:
+    """Windows gives a program whose output goes to a file or another program the computer's old code page: a name or a
+    caption outside it would end the command with an error. Write UTF-8 there, as everywhere else."""
+    if sys.platform != "win32":
+        return
+    for stream in (sys.stdout, sys.stderr):
+        if (getattr(stream, "encoding", None) or "utf-8").lower().replace("-", "") != "utf8" and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+
+
 def run(cmd: Iterable[Any], **k: Any) -> subprocess.CompletedProcess:
     k.setdefault("check", True)
     return subprocess.run([str(c) for c in cmd], **k)
 
 
 def out(cmd: Iterable[Any], **k: Any) -> str:
-    return subprocess.run([str(c) for c in cmd], capture_output=True, text=True, check=True, **k).stdout
+    return run(cmd, capture_output=True, encoding="utf-8", errors="replace", **k).stdout
 
 
 def stderr_of(cmd: Iterable[Any]) -> str:
-    return subprocess.run([str(c) for c in cmd], capture_output=True, text=True).stderr
+    return run(cmd, capture_output=True, encoding="utf-8", errors="replace", check=False).stderr
 
 
 def ffmpeg_major(version_line: str) -> int | None:
@@ -119,7 +129,9 @@ def filter_script_flag() -> str:
     only has the old one. Git snapshots and unparsable versions are new builds, so they get the new form.
     """
     try:
-        first = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, timeout=30).stdout
+        first = subprocess.run(
+            ["ffmpeg", "-version"], capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace"
+        ).stdout
     except (OSError, subprocess.SubprocessError):
         return "-/filter_complex"
     major = ffmpeg_major(first.splitlines()[0] if first else "")
@@ -162,7 +174,7 @@ def jsave(p: str | Path, d: Any) -> None:
     from .cache import atomic_write  # noqa: PLC0415
 
     with atomic_write(p) as tmp:
-        tmp.write_text(json.dumps(d, indent=1, ensure_ascii=False, default=_json_default))
+        tmp.write_text(json.dumps(d, indent=1, ensure_ascii=False, default=_json_default), encoding="utf-8")
 
 
 def now() -> str:

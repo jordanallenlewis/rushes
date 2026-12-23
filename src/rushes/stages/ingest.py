@@ -279,7 +279,9 @@ def _generated_still(ctx: Ctx, name: str, prompt: str, size: tuple[int, int], se
         cmd += ["-pix_fmt", "yuv420p", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2"]
         try:
             with atomic_write(clip) as temp:
-                subprocess.run([*cmd, "-f", "mp4", str(temp)], capture_output=True, text=True, check=True)
+                subprocess.run(
+                    [*cmd, "-f", "mp4", str(temp)], capture_output=True, text=True, check=True, encoding="utf-8", errors="replace"
+                )
         except (OSError, subprocess.CalledProcessError) as e:  # a generator never fails a run: the insert is left out
             log(
                 f"ingest: broll {name}: could not encode the generated still: {str(getattr(e, 'stderr', '') or e).strip()[-300:]}"

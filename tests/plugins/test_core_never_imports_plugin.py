@@ -32,10 +32,10 @@ def test_no_core_module_imports_the_plugin_or_its_models():
 
 
 def test_rushes_does_not_depend_on_the_plugin():
-    meta = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    meta = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     deps = list(meta.get("dependencies", [])) + [d for ds in meta.get("optional-dependencies", {}).values() for d in ds]
     assert not [d for d in deps if "matanyone" in d.lower() or "sam3" in d.lower()]
-    wheel = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["hatch"]["build"]["targets"]["wheel"]
+    wheel = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["hatch"]["build"]["targets"]["wheel"]
     assert wheel["packages"] == ["src/rushes"]  # the plugins/ folder is never inside the rushes wheel
 
 

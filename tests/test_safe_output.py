@@ -21,7 +21,7 @@ def test_only_the_cut_the_scan_and_safe_output_build_an_edl():
         rel = f.relative_to(SRC).as_posix()
         if rel in ALLOWED:
             continue
-        for node in ast.walk(ast.parse(f.read_text(), str(f))):
+        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"), str(f))):
             name = None
             if isinstance(node, ast.Call):
                 fn = node.func

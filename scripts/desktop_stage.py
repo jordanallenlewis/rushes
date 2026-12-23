@@ -96,7 +96,7 @@ def check_platforms(requirements: Path) -> None:
     for name, macos in SUPPORTED:
         env = os.environ | ({"MACOSX_DEPLOYMENT_TARGET": macos} if macos else {})
         args = [*cmd, "--only-binary", ":all:", "--python-platform", name, "-r", str(requirements)]
-        r = subprocess.run(args, env=env, capture_output=True, text=True)
+        r = subprocess.run(args, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode:
             raise Refused(f"the engine cannot be installed on {name} {macos or ''}: {r.stderr.strip()}")
         print(f"the engine's packages exist for {name} {macos or ''}".rstrip())

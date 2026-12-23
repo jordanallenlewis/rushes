@@ -82,8 +82,8 @@ def worker_isolation(req: WorkerIsolationReq, ctx: EngineCtx) -> WorkerIsolation
         marker = ctx.scratch.parent / "provider-failed-once"
         if req.action == "provider_always" or not marker.exists():
             tick(2, force=True)
-            marker.write_text("failed")
-            (ctx.scratch / "partial").write_text("discard me")
+            marker.write_text("failed", encoding="utf-8")
+            (ctx.scratch / "partial").write_text("discard me", encoding="utf-8")
             ctx.log("fake provider creation failed")
             if ctx.diagnostics is not None:
                 ctx.diagnostics({"provider_failure_pid": os.getpid()})
@@ -154,8 +154,10 @@ def fake_raises_on_gpu(req: FakeReq, ctx: EngineCtx) -> FakeRes:
 def _normal(res: Any, scratch: Path) -> str:
     if dataclasses.is_dataclass(res) and not isinstance(res, type):
         res = dataclasses.asdict(res)
-    folder = json.dumps(str(scratch.resolve()))[1:-1]  # as JSON writes it: a Windows path has its backslashes doubled
-    return json.dumps(res, sort_keys=True, default=str).replace(folder, "<scratch>")
+    text = json.dumps(res, sort_keys=True, default=str)
+    for folder in (scratch.resolve(), scratch):  # as JSON writes it (Windows: two backslashes), long or short name
+        text = text.replace(json.dumps(str(folder))[1:-1], "<scratch>")
+    return text
 
 
 def engine_contract(engine: Any, sample_req: Any) -> None:

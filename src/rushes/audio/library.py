@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..cache import atomic_write
+from ..cache import atomic_write, read_text_shared
 from . import soundscape as ss
 
 TAGS = "rushes-tags.csv"
@@ -64,7 +64,7 @@ def folder_licence(path: Path, root: Path) -> dict | None:
         f = d / FOLDER_LICENCE
         if f.is_file():
             try:
-                doc = json.loads(f.read_text())
+                doc = json.loads(read_text_shared(f))
             except ValueError:
                 return {"problem": f"{f.name} in {d.name} is not valid JSON"}
             return doc if isinstance(doc, dict) else {"problem": f"{f.name} in {d.name} is not a JSON object"}
@@ -227,7 +227,9 @@ def read_table(folder: Path) -> dict[str, dict] | None:
     f = Path(folder) / TAGS
     if not f.is_file():
         return None
-    return {r["file"]: {k: (v or "").strip() for k, v in r.items() if k} for r in csv.DictReader(io.StringIO(f.read_text()))}
+    return {
+        r["file"]: {k: (v or "").strip() for k, v in r.items() if k} for r in csv.DictReader(io.StringIO(read_text_shared(f)))
+    }
 
 
 def write_table(folder: Path, rows: list[dict]) -> None:
@@ -237,7 +239,7 @@ def write_table(folder: Path, rows: list[dict]) -> None:
     for r in sorted(rows, key=lambda r: r["file"]):
         w.writerow({k: r.get(k, "") for k in COLUMNS})
     with atomic_write(Path(folder) / TAGS) as tmp:
-        tmp.write_text(buf.getvalue())
+        tmp.write_text(buf.getvalue(), encoding="utf-8")
 
 
 def table_meta(row: dict) -> dict:
@@ -264,7 +266,7 @@ def import_library(
     folder = Path(folder).resolve()
     old = read_table(folder) or {}
     auto_f = folder / AUTO
-    last_auto = json.loads(auto_f.read_text()) if auto_f.is_file() else {}
+    last_auto = json.loads(auto_f.read_text(encoding="utf-8")) if auto_f.is_file() else {}
     rows, auto, out = [], {}, {"tagged": [], "corrected": [], "untagged": [], "unlicensed": []}
     for path in sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in ss.AUDIO_EXT):
         rel = path.relative_to(folder).as_posix()
@@ -284,5 +286,5 @@ def import_library(
         out[state].append({"file": rel, **({"problem": why} if why else {})})
     write_table(folder, rows)
     with atomic_write(auto_f) as tmp:
-        tmp.write_text(json.dumps(auto, indent=1, sort_keys=True) + "\n")
+        tmp.write_text(json.dumps(auto, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     return out | {"table": str(folder / TAGS)}

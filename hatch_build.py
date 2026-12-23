@@ -31,7 +31,7 @@ def npm_cache_dir() -> Path | None:
 def _npm(npm: str, args: list[str], ui: Path, cache: Path | None) -> None:
     """Run one npm step in ``ui`` (output streams through; stderr kept for the error), with the private cache."""
     cmd = [npm, *args] + (["--cache", str(cache)] if cache is not None else [])
-    r = subprocess.run(cmd, cwd=ui, stderr=subprocess.PIPE, text=True, errors="replace")
+    r = subprocess.run(cmd, cwd=ui, stderr=subprocess.PIPE, text=True, errors="replace", encoding="utf-8")
     sys.stderr.write(r.stderr or "")
     if r.returncode == 0:
         return

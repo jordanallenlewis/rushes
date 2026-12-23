@@ -127,7 +127,7 @@ def footage(ctx: Any) -> Footage:
 def _edit_s(ctx: Any) -> float:
     """The length of the finished video; 0 before the cut."""
     try:
-        return float(json.loads(ctx.w("edl.json").read_text())["runtime"])
+        return float(json.loads(ctx.w("edl.json").read_text(encoding="utf-8"))["runtime"])
     except (OSError, ValueError, KeyError, TypeError):
         return 0.0
 

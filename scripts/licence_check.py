@@ -112,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--pyproject", default=str(Path(__file__).resolve().parents[1] / "pyproject.toml"))
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
-    proj = tomllib.loads(Path(a.pyproject).read_text())["project"]
+    proj = tomllib.loads(Path(a.pyproject).read_text(encoding="utf-8"))["project"]
     opt = proj.get("optional-dependencies", {})
     reqs: list[str] = []
     for x in a.extras:

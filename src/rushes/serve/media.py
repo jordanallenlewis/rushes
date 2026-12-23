@@ -19,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..cache import read_text_shared
 from ..contract import RushesError
 from ..util import jload, which
 from . import guard
@@ -362,7 +363,7 @@ def peaks(run: Path, n: int, rerun: str, fallback: Callable[[int], dict] | None 
     doc = None
     if cache.is_file():
         try:
-            doc = json.loads(cache.read_text())
+            doc = json.loads(read_text_shared(cache))
         except ValueError:
             doc = None
         if not isinstance(doc, dict) or doc.get("stamp") != stamp:

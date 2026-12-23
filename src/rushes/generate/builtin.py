@@ -99,7 +99,7 @@ class NoneProvider(Provider):
 def _manifests() -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for path in sorted(DATA.glob("*.toml")):
-        doc = tomllib.loads(path.read_text())
+        doc = tomllib.loads(path.read_text(encoding="utf-8"))
         for item in doc.get("provider", []):
             out.append(dict(item))
     return out

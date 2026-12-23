@@ -25,7 +25,7 @@ def _cpu_times(path: str | Path = "/proc/stat", cpus: set[int] | None = None) ->
     """(busy, total) jiffies for the process affinity CPUs."""
     wanted = affinity_cpus() if cpus is None else cpus
     try:
-        rows = Path(path).read_text().splitlines()
+        rows = Path(path).read_text(encoding="utf-8").splitlines()
     except OSError:
         return None
     busy = total = 0
@@ -69,7 +69,7 @@ def gpu_busy() -> dict[str, float]:
     out: dict[str, float] = {}
     for p in sorted(Path("/sys/class/drm").glob("card*/device/gpu_busy_percent")):
         with contextlib.suppress(OSError):
-            value = _number(p.read_text())
+            value = _number(p.read_text(encoding="utf-8"))
             if value is not None:
                 out[p.parts[-3]] = value
     if out:
@@ -81,7 +81,9 @@ def gpu_busy() -> dict[str, float]:
         commands.append(("amd", ["rocm-smi", "--showuse", "--json"]))
     for kind, cmd in commands:
         try:
-            raw = subprocess.run(cmd, capture_output=True, text=True, timeout=0.5, check=False).stdout
+            raw = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=0.5, check=False, encoding="utf-8", errors="replace"
+            ).stdout
             if kind == "nvidia":
                 for i, line in enumerate(raw.splitlines()):
                     if (value := _number(line)) is not None:
@@ -279,7 +281,9 @@ def summary(doc: dict) -> str:
 def _output(cmd: list[str]) -> str:
     if shutil.which(cmd[0]):
         with contextlib.suppress(OSError, subprocess.TimeoutExpired, UnicodeError):
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=0.6, check=False)
+            result = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=0.6, check=False, encoding="utf-8", errors="replace"
+            )
             if not result.returncode:
                 return result.stdout
     return ""
@@ -295,7 +299,7 @@ def _reading(value: str, scale: int = 1) -> float | None:
 
 def _sensor(path: Path, scale: int = 1) -> float | None:
     try:
-        return _reading(path.read_text(), scale)
+        return _reading(path.read_text(encoding="utf-8"), scale)
     except OSError:
         return None
 
@@ -337,12 +341,12 @@ def meters(drm: Path = Path("/sys/class/drm")) -> dict[str, dict]:
     host: dict = {}
     out = {"cpu": host}
     with contextlib.suppress(OSError, KeyError):
-        mem = dict(re.findall(r"^(MemTotal|MemAvailable):\s+(\d+)", Path("/proc/meminfo").read_text(), re.M))
+        mem = dict(re.findall(r"^(MemTotal|MemAvailable):\s+(\d+)", Path("/proc/meminfo").read_text(encoding="utf-8"), re.M))
         host["total_mib"] = int(mem["MemTotal"]) // 1024
         host["used_mib"] = host["total_mib"] - int(mem["MemAvailable"]) // 1024
     for name in Path("/sys/class/hwmon").glob("hwmon*/name"):
         with contextlib.suppress(OSError):
-            if name.read_text().strip() in ("coretemp", "k10temp", "zenpower"):
+            if name.read_text(encoding="utf-8").strip() in ("coretemp", "k10temp", "zenpower"):
                 host["temp_c"] = _sensor(name.parent / "temp1_input", 1000)
                 break
     vendors = {"0x1002": "amd", "0x8086": "intel", "0x10de": "nvidia"}
@@ -351,7 +355,7 @@ def meters(drm: Path = Path("/sys/class/drm")) -> dict[str, dict]:
         if not p.parent.name[4:].isdigit():
             continue
         try:
-            vendor = vendors[(p / "vendor").read_text().strip()]
+            vendor = vendors[(p / "vendor").read_text(encoding="utf-8").strip()]
         except (KeyError, OSError):
             continue
         i = counts.get(vendor, 0)

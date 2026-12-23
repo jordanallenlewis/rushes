@@ -32,6 +32,7 @@ from PIL import Image, ImageDraw
 
 from .. import decisions, privacy, redact
 from ..artifacts import read_artifact, write_artifact
+from ..cache import read_text_shared
 from ..contract import RushesError
 from ..damage import hits, take_spans
 from ..detect import scan_text
@@ -152,7 +153,7 @@ def _cutout_engine(ctx: Ctx) -> tuple[BoundEngine | None, str | None]:
 def _cutout_unused(ctx: Ctx) -> str | None:
     path = ctx.w("analysis.json")
     try:
-        rushes = json.loads(path.read_text()).get("rushes") or {}
+        rushes = json.loads(read_text_shared(path)).get("rushes") or {}
     except (OSError, ValueError, AttributeError):
         return None if path.exists() else "no analysis"
     source = str(ctx.p("thumbnails.presenter_source", "auto") or "auto")
@@ -177,8 +178,8 @@ def _matte_fp_file(ctx: Ctx) -> Path:
         except RushesError as error:
             body = f"matte unavailable: {error.message}\n"
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists() or path.read_text() != body:
-        path.write_text(body)
+    if not path.exists() or read_text_shared(path) != body:
+        path.write_text(body, encoding="utf-8")
     return path
 
 
@@ -1273,7 +1274,9 @@ def _band_thumbnails(
         output.parent.mkdir(parents=True, exist_ok=True)
         result.image.save(output, quality=94, subsampling=0)
         brief_file = work / f"brief_{index}.json"
-        brief_file.write_text(json.dumps({**result.brief, "frame": str(item["path"])}, indent=2, sort_keys=True) + "\n")
+        brief_file.write_text(
+            json.dumps({**result.brief, "frame": str(item["path"])}, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
         headline = " ".join(line_words)
         prior_headlines.append(headline)
         prior_directions.append({"headline": headline, "plate": item["kind"], "subject_side": None, "mood": None})
@@ -1504,7 +1507,7 @@ def _staged_card(
         "notes": composite.notes,
     }
     record_file = work / f"staged_{index + 1}.json"
-    record_file.write_text(json.dumps(record, indent=2, sort_keys=True, default=str) + "\n")
+    record_file.write_text(json.dumps(record, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
     return {
         "file": str(output),
         "brief": str(record_file),
@@ -2266,7 +2269,7 @@ def thumbnails(ctx: Ctx) -> None:
         rendered = render_brief(assembled.brief, base_dir=candidate_work, strict=False)
         composed = time.monotonic()
         brief_file = work / f"brief_{index}.json"
-        brief_file.write_text(json.dumps(assembled.brief, indent=2, sort_keys=True) + "\n")
+        brief_file.write_text(json.dumps(assembled.brief, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         output = ctx.o(f"thumbnail_{index}.jpg")
         output.parent.mkdir(parents=True, exist_ok=True)
         rendered.image.save(output, quality=94, subsampling=0)

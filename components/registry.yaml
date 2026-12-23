@@ -2930,12 +2930,12 @@ components:
       Sobel: 4, blur: 2, boxFilter: 3, circle: 5, connectedComponentsWithStats: 1, convertScaleAbs: 1, convexHull: 1,
       copyMakeBorder: 6, cvtColor: 2, dilate: 2, distanceTransform: 3, ellipse: 8, erode: 2,
       estimateAffinePartial2D: 2, fillConvexPoly: 3, floodFill: 4, getPerspectiveTransform: 2, getRotationMatrix2D: 3,
-      getStructuringElement: 2, imwrite: 3, inpaint: 4, integral: 1, magnitude: 2, morphologyEx: 3, polylines: 6,
+      getStructuringElement: 2, imencode: 3, inpaint: 4, integral: 1, magnitude: 2, morphologyEx: 3, polylines: 6,
       rectangle: 5, remap: 4, resize: 2, setNumThreads: 1, threshold: 4, warpAffine: 3, warpPerspective: 3}
     keywords: {resize: [interpolation], connectedComponentsWithStats: [connectivity]}
     connectivity: 8
     threads: 1  # frame workers own the parallelism
-    # frames are RGB; BGRA only to hand a frame to imwrite
+    # frames are RGB; BGRA only to hand a frame to imencode
     colour_codes: [COLOR_RGB2BGRA, COLOR_RGB2GRAY, COLOR_RGB2HSV, COLOR_HSV2RGB, COLOR_RGB2LAB, COLOR_LAB2RGB,
       COLOR_RGB2YCrCb]
     never: [imshow, namedWindow, waitKey, imread, VideoCapture, VideoWriter]  # headless; ffmpeg reads the media

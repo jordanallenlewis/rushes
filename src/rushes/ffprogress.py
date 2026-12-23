@@ -46,7 +46,8 @@ def run(
     that many seconds and return a `Stalled`."""
     report = piece_open()
     if (not report and cancel is None and stall_s is None) or not args:
-        return subprocess.run(args, capture_output=True, text=text, stdin=subprocess.DEVNULL)  # noqa: S603
+        words = {"encoding": "utf-8", "errors": "replace"} if text else {}
+        return subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, **words)  # noqa: S603
     scratch = scratch or (piece_scratch() if report else None)  # never the system temp folder when the run has one
     if scratch is not None:
         scratch.mkdir(parents=True, exist_ok=True)

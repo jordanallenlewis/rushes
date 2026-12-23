@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..mediapipe_runtime import mediapipe_available
+from ..mediapipe_runtime import mediapipe_available, model_option
 from .matte import MATTE, OVERLAP_S, TEMPORAL, MatteReq, MatteRes, Model, low_size, run_matte
 from .ports import EngineCtx, EngineError
 
@@ -90,7 +90,7 @@ def mediapipe_matte(req: MatteReq, ctx: EngineCtx) -> MatteRes:
     if name not in MODELS:
         raise EngineError("bad_input", f"matte/mediapipe: unknown mediapipe_model {name!r}; one of {', '.join(MODELS)}")
     opts = vision.ImageSegmenterOptions(
-        base_options=BaseOptions(model_asset_path=str(_model(name))),
+        base_options=BaseOptions(**model_option(_model(name))),
         output_confidence_masks=True,
         output_category_mask=False,
     )

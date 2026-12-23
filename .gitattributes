@@ -1,0 +1,3 @@
+# The same bytes in every checkout: Git for Windows otherwise writes CRLF, which breaks the shell scripts, the file
+# hashes the skills and components are checked against, and everything built from the checkout.
+* text=auto eol=lf

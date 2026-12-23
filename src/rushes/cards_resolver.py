@@ -12,7 +12,7 @@ from pathlib import Path
 
 def _write_result(path: Path, result: dict) -> None:
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(result))
+    temporary.write_text(json.dumps(result), encoding="utf-8")
     temporary.replace(path)
 
 
@@ -21,7 +21,7 @@ def main() -> int:
     result_path = Path(raw_result)
     wedge_file = os.environ.get("_RUSHES_TEST_CARDS_WEDGE_DNS")
     if wedge_file:
-        Path(wedge_file).write_text(str(os.getpid()))
+        Path(wedge_file).write_text(str(os.getpid()), encoding="utf-8")
         while True:
             time.sleep(60)
     try:

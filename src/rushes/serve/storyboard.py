@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import edit_log
-from ..cache import atomic_write, rush_hashes
+from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
 from ..storyboard import edits, read
@@ -89,7 +89,7 @@ class Boards:
         if not old:
             return
         try:
-            used = (take / edit_log.LOG).read_text(encoding="utf-8")
+            used = read_text_shared(take / edit_log.LOG)
         except OSError:
             used = ""
         for p in old:

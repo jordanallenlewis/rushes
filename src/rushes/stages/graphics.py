@@ -85,6 +85,7 @@ from .. import voice_lead as VL
 from ..align import spell_number
 from ..artifacts import read_artifact, write_artifact
 from ..broll_text import card_blocks, clear_window, text_overlap
+from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import Band, clear_of, moved, reserved
 from ..captions_place import font_file
@@ -241,7 +242,7 @@ def _salience(ctx: Ctx) -> dict[int, float]:
     if not p.exists():
         return {}
     try:
-        raw = json.loads(p.read_text())
+        raw = json.loads(read_text_shared(p))
     except (OSError, ValueError):
         return {}
     rows = raw.get("sentences", raw.get("scores", raw)) if isinstance(raw, dict) else raw
@@ -1261,7 +1262,7 @@ def _cards(ctx: Ctx) -> dict:
         extra |= {"font_family": brand["font"], "font_dir": str(brand["font_dir"])}
     gdir.mkdir(parents=True, exist_ok=True)
     segs = load_segments(ctx)  # cards keep clear of the face where the camera moves put it
-    heal = json.loads(ctx.w("qa-heal.json").read_text()).get("overlays", {}) if ctx.w("qa-heal.json").exists() else {}
+    heal = json.loads(read_text_shared(ctx.w("qa-heal.json"))).get("overlays", {}) if ctx.w("qa-heal.json").exists() else {}
     band = reserved(ctx, "graphics")  # the captions' fixed strip: cards keep out of it, the captions never move
     done = []
     backdrops: dict = {}

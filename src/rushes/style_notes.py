@@ -72,7 +72,7 @@ MODEL_KEYS = (
 @cache
 def phrasebook() -> tuple[dict, ...]:
     """The phrasebook entries with compiled patterns; a bad entry is an error naming it."""
-    raw = tomllib.loads(PHRASEBOOK.read_text())["phrase"]
+    raw = tomllib.loads(PHRASEBOOK.read_text(encoding="utf-8"))["phrase"]
     out = []
     for i, e in enumerate(raw):
         if e.get("op") == "none" and "pattern" in e:
@@ -129,7 +129,7 @@ def label(key: str) -> str:
 
 @cache
 def _labels() -> dict[str, str]:
-    return dict(tomllib.loads(PHRASEBOOK.read_text())["labels"])
+    return dict(tomllib.loads(PHRASEBOOK.read_text(encoding="utf-8"))["labels"])
 
 
 def _bounds(key: str) -> tuple[float | None, float | None]:

@@ -52,7 +52,7 @@ def engines(data: Path) -> list[str]:
         cmd = ["powershell", "-NoProfile", "-Command", ask]
     else:
         cmd = ["ps", "-axww", "-o", "args="]
-    lines = subprocess.run(cmd, capture_output=True, text=True, errors="replace").stdout.splitlines()
+    lines = subprocess.run(cmd, capture_output=True, text=True, errors="replace", encoding="utf-8").stdout.splitlines()
     return [line for line in lines if str(data / "engines") in line]
 
 

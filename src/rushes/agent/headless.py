@@ -92,7 +92,9 @@ class HeadlessCLI:
     def _run(self, session: AgentSession, exe: str, workdir: Path, on_event: Callable[[AgentEvent], None] | None) -> AgentResult:
         events: list[AgentEvent] = []
         argv = self.build_argv(session, exe)
-        p = procs.popen(argv, cwd=workdir, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        p = procs.popen(
+            argv, cwd=workdir, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace"
+        )
         assert p.stdin is not None and p.stdout is not None
         expired = threading.Event()
 

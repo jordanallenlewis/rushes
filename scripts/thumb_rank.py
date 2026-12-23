@@ -28,7 +28,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     rows = [("reference", name, s) for name, s in score_targets(args.targets, {"ocr": args.ocr}).items()]
     for run in args.runs:
-        for item in json.loads(run.read_text())["items"]:
+        for item in json.loads(run.read_text(encoding="utf-8"))["items"]:
             if item.get("score"):
                 rows.append(("output", f"{run}:{Path(item['file']).name}", item["score"]))
     floor = min(s["total"] for kind, _, s in rows if kind == "reference")

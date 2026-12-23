@@ -43,7 +43,7 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from . import lease, overlays, procs
 from .artifacts import read_artifact, stale_reason, write_artifact
-from .cache import RunLock, hashes_memo, rush_hashes, stage_key
+from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_key
 from .contract import RushesError
 from .events import Events
 from .profiles import Profile
@@ -675,7 +675,7 @@ def edits_fp(p: Path) -> str:
     """The key of the take's edits.json: its content without ``EDITS_KEY_EXCLUDED`` (a file that does not parse is
     keyed whole, so the stage that reads it reports the error)."""
     try:
-        data = json.loads(p.read_text())
+        data = json.loads(read_text_shared(p))
     except (OSError, ValueError):
         return fhash([p])
     if not isinstance(data, dict):
@@ -1718,7 +1718,7 @@ class Schedule:
 
         try:
             with atomic_write(self.ctx.w(SCHEDULE_FILE)) as tmp:
-                tmp.write_text(json.dumps(self.doc, indent=1))
+                tmp.write_text(json.dumps(self.doc, indent=1), encoding="utf-8")
         except OSError as e:  # the schedule is for people and the GUI: never fail a run over it
             log(f"schedule: cannot write work/{SCHEDULE_FILE} ({e})")
 
@@ -1726,7 +1726,7 @@ class Schedule:
 def load_schedule(outdir: Path) -> dict:
     """The last run's work/schedule.json, or {}."""
     try:
-        return json.loads((Path(outdir) / "work" / SCHEDULE_FILE).read_text())
+        return json.loads(read_text_shared(Path(outdir) / "work" / SCHEDULE_FILE))
     except (OSError, ValueError):
         return {}
 

@@ -66,7 +66,7 @@ import numpy as np
 
 from .. import join_style as J
 from ..artifacts import read_artifact, write_artifact
-from ..cache import hashes_memo, rush_hash
+from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..engines import BoundEngine, EngineError
 from ..engines.lanes import ARRIVED, Outlook
 from ..engines.matte import (
@@ -241,7 +241,7 @@ class _Room:
 def _inputs(ctx: Ctx) -> list[Path]:
     paths = [ctx.w(f"{n}.json") for n in ("ingest", "edl", "analysis", "broll", "layout", "moves")]
     try:
-        ing = json.loads(ctx.w("ingest.json").read_text())
+        ing = json.loads(read_text_shared(ctx.w("ingest.json")))
     except (OSError, ValueError):
         return paths
     return paths + [Path(ing[role]) for role in ("main", "cam") if ing.get(role) and Path(ing[role]).is_file()]

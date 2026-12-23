@@ -371,7 +371,7 @@ def config_from_env(env: Mapping[str, str] = os.environ) -> RemoteConfig | None:
     token = env.get("RUSHES_REMOTE_TOKEN") or ""
     tf = env.get("RUSHES_REMOTE_TOKEN_FILE")
     if not token and tf:
-        token = Path(tf).read_text().strip()
+        token = Path(tf).read_text(encoding="utf-8").strip()
     fams = env.get("RUSHES_REMOTE_FAMILIES")
     families = frozenset(f.strip() for f in fams.split(",") if f.strip()) if fams else None
     timeout = float(env.get("RUSHES_REMOTE_PROBE_TIMEOUT") or 10.0)
@@ -445,7 +445,7 @@ def command_waker(cmd: str) -> Callable[[], None]:
         import subprocess  # noqa: PLC0415
 
         try:
-            p = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=600)  # noqa: S603 - the user's command
+            p = subprocess.run(shlex.split(cmd), capture_output=True, timeout=600, encoding="utf-8", errors="replace")  # noqa: S603 - the user's command
             if p.returncode != 0:
                 log(redact_url(f"remote: wake command exited {p.returncode}: {(p.stderr or p.stdout).strip()[:200]}"))
         except (OSError, subprocess.TimeoutExpired) as e:
@@ -836,7 +836,7 @@ class Client:
         file, a file that is not a well-formed answer (corrupt, another protocol), or one older than `KNOWN_MAX_AGE_S`."""
         if self._known is None:
             try:
-                doc = json.loads(self._known_file().read_text())
+                doc = json.loads(self._known_file().read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 return None
             self._known = doc if _known_ok(doc) else None
@@ -885,7 +885,7 @@ class Client:
     def busy_mark(self) -> str:
         """The reason of a busy mark (`mark_busy`) that has not expired; "" when there is none."""
         try:
-            doc = json.loads(self._busy_file().read_text())
+            doc = json.loads(self._busy_file().read_text(encoding="utf-8"))
             until, reason = float(doc["until"]), doc.get("reason")
         except (OSError, ValueError, TypeError, KeyError):
             return ""
@@ -1236,7 +1236,7 @@ def _write_private(f: Path, doc: dict, what: str) -> None:
     try:
         f.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as out:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
             out.write(json.dumps(doc, sort_keys=True))
         os.replace(tmp, f)
     except OSError as e:

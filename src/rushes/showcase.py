@@ -156,7 +156,7 @@ def _ass_seconds(value: str) -> float:
 def _ass_events(path: Path) -> list[float]:
     out: list[float] = []
     try:
-        lines = path.read_text(errors="replace").splitlines()
+        lines = path.read_text(errors="replace", encoding="utf-8").splitlines()
     except OSError:
         return out
     for line in lines:
@@ -506,7 +506,8 @@ def _ass_label(path: Path, label: str, width: int, height: int, duration: float)
         "Format: Name,Fontname,Fontsize,PrimaryColour,BackColour,Bold,Alignment,MarginL,MarginR,MarginV,BorderStyle,Outline,Shadow\n"
         f"Style: Label,Inter,{max(20, height // 28)},&H00FFFFFF,&H80000000,-1,7,28,28,28,3,1,0\n"
         "[Events]\nFormat: Layer, Start, End, Style, Text\n"
-        f"Dialogue: 0,0:00:00.00,{stamp},Label,{safe}\n"
+        f"Dialogue: 0,0:00:00.00,{stamp},Label,{safe}\n",
+        encoding="utf-8",
     )
 
 

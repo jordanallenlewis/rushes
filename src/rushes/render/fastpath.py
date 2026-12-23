@@ -189,7 +189,7 @@ def encode(
     for ch in choices:
         accel, enc, pre, vf_tail, cargs = ch.accel, ch.encoder, list(ch.pre), list(ch.vf_tail), list(ch.cargs)
         gtxt = graph if not vf_tail else graph.replace("format=yuv420p[v]", "format=yuv420p," + ",".join(vf_tail) + "[v]")
-        gf.write_text(gtxt)
+        gf.write_text(gtxt, encoding="utf-8")
         cmd = ["ffmpeg", "-v", "error", "-y", *pre]
         for i in inputs:
             cmd += i
