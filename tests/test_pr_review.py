@@ -333,3 +333,13 @@ def test_a_whole_private_range_names_no_computer():
     assert not says(f"BLOCKS = ('{ten}/8', '172.16" + f".0.0/12', '{home}/16', '100.64" + ".0.0/10')")
     for line in (f"{home}/24", ten, f"{ten}/8 and 10.1" + ".2.3", f"{home}/160"):
         assert says(line), line
+
+
+def test_a_version_of_a_shared_style_is_no_email_address():
+    def says(line):
+        r = run(files=GOOD_FILES + [f("docs/x.md", patch="@@ -0,0 +1 @@\n+" + line + "\n")])
+        return "an email address" in joined(r.must)
+
+    assert not says("quick-cuts@4.toml and mine@1.lock.json")
+    for line in ("someone@4.toml.org", "someone@mail.toml.org", "someone@12.dev"):
+        assert says(line), line

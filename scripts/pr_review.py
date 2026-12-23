@@ -68,7 +68,8 @@ PRIVATE_IP = re.compile(r"\b(10(\.\d{1,3}){3}|192\.168(\.\d{1,3}){2}|172\.(1[6-9
 # The reserved private ranges as a whole (RFC 1918, RFC 6598) name no computer: firewall code and its docs need them.
 PRIVATE_BLOCK = re.compile(r"(?<![\d.])(10\.0\.0\.0/8|172\.16\.0\.0/12|192\.168\.0\.0/16|100\.64\.0\.0/10)(?!\d)")
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-EMAIL_OK = re.compile(r"(@users\.noreply\.github\.com|@example\.(com|org|net)|@localhost|noreply@|@test\b)", re.I)
+# `name@3.toml` is a version of a shared style, not an address.
+EMAIL_OK = re.compile(r"(@users\.noreply\.github\.com|@example\.(com|org|net)|@localhost|noreply@|@test\b|@\d+\.(lock\.json|toml)$)", re.I)
 HOME_PATH = re.compile(r"(/ho" r"me/[a-z_][a-z0-9_-]*/|/Users/[A-Za-z][^/\s]*/|[A-Z]:\\Users\\[^\\\s]+\\)")
 KEYS = re.compile(r"(BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})")
 SCRUB_ALLOWED_FILES = {"scripts/scrub_check.sh", "scripts/pr_review.py", "tests/test_pr_review.py",
