@@ -431,8 +431,8 @@ def choose(story: Story, plan: Plan, promise: dict, spare: float) -> None:
 
 
 def _settled(story: Story, plan: Plan, code: dict[str, dict], best: str, start: str) -> str:
-    """A line from later goes to the front only when it beats the best straight start twice, each shown first once: a story
-    that begins at its beginning needs no reason, a line out of its place does."""
+    """A line from later goes to the front only when it also beats the best straight start by what is heard: asked twice, each
+    shown first once, and it has to win once more after it was chosen from the list (two votes of three)."""
     from .propose import _obj, _text  # noqa: PLC0415
 
     if best not in code or start not in code or code[best]["how"] in ("as it is", "start"):
@@ -441,9 +441,9 @@ def _settled(story: Story, plan: Plan, code: dict[str, dict], best: str, start: 
     for a, b in ((best, start), (start, best)):
         user = DUEL_TASK.format(a=heard[a], b=heard[b])
         got = story.ask("opening again", user, _obj(difference=_text(160), better={"enum": ["1", "2"]}), most=120)
-        if not got or {"1": a, "2": b}[got["better"]] != best:
-            return start
-    return best
+        if got and {"1": a, "2": b}[got["better"]] == best:
+            return best
+    return start
 
 
 def first_words(story: Story, plan: Plan) -> str:

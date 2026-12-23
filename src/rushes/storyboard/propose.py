@@ -700,10 +700,16 @@ class Story:
     def hear_again(self) -> None:
         """First of all the words themselves: a line with a wrong word in it is neither a promise nor an opening."""
         word = _text(24)
-        rows = {"type": "array", "maxItems": 4, "items": _obj(sentence=_text(120), heard=word, write=word)}
-        got = self.ask("words", f"{self.material()}\n\n{MISHEARD_TASK}", _obj(misheard=rows), most=300)
+        lines = [u for u in self.recorded if not u["flag"]]
+        if not lines:
+            return
+        item = _obj(line={"enum": [u["n"] for u in lines]}, meant=_text(200), heard=word, write=word, sure={"type": "boolean"})
+        rows = {"type": "array", "minItems": 1, "maxItems": 4, "items": item}
+        told = "\n".join(f"{u['n']}. {u['text']}" for u in lines)
+        got = self.ask("words", MISHEARD_TASK.format(lines=told), _obj(misheard=rows), most=450)
         for row in (got or {}).get("misheard", []):
-            self._misheard(row["heard"].strip(" .,?!"), row["write"].strip(" .,?!"))
+            if row.get("sure", True):
+                self._misheard(row["heard"].strip(" .,?!"), row["write"].strip(" .,?!"))
         for heard, write in self.signs().items():
             self._name(self.spelling, heard, write)
 
@@ -712,11 +718,11 @@ class Story:
         import difflib  # noqa: PLC0415
 
         said = [w["w"].strip('.,!?;:"') for r in self.look["files"] for w in r["words"]]
-        near = difflib.SequenceMatcher(None, heard.lower(), write.lower()).ratio() >= 0.4
-        plain = all(
-            re.fullmatch(r"[a-z]{3,}", w) and not is_function(w) and not _facts(w) and not _NOT.search(w) for w in (heard, write)
-        )
-        if plain and near and heard != write and heard[:1] == write[:1] and said.count(heard) == 1 and heard not in self.spelling:
+        near = difflib.SequenceMatcher(None, heard.lower(), write.lower()).ratio() >= 0.4 and heard[:1] == write[:1]
+        plain = all(re.fullmatch(r"[a-z]{3,}", w) and not _facts(w) and not _NOT.search(w) for w in (heard, write))
+        line = next((u["text"].lower() for u in self.recorded if re.search(rf"\b{re.escape(heard)}\b", u["text"])), "")
+        twice = re.search(rf"\b{re.escape(write)}\b", line)  # the right word is already in that line: not the same one again
+        if plain and near and heard != write and not is_function(heard) and not twice and said.count(heard) == 1:
             self.spelling[heard] = write
         else:
             self.refuse(f'writing "{heard}" as "{write}": that is not surely the same word misheard')
@@ -1140,12 +1146,15 @@ NAMES_TASK = """
 - names: only when a sign or title in a picture shows how a name is written that the words spell differently: heard = as \
 written in the words, write = as on the sign. Usually empty."""
 
-MISHEARD_TASK = """The words come from a quick recogniser that sometimes takes one word for another that sounds like it. Read every \
-sentence: is there a plain word that makes no sense where it stands, while a word that sounds nearly the same does, given what \
-the recording is about?
-- misheard: sentence = the words around it, heard = the one wrong word as written, write = the right word. Example, from another \
-recording: "we painted the whole of the boat" about a boat: heard "whole", write "hull". No names, no better wording, no grammar. \
-Empty when every sentence makes sense."""
+MISHEARD_TASK = """This was written down by a quick speech recogniser. Now and then it took one word for another that sounds \
+like it, for example "we painted the whole of the boat" for "we painted the hull of the boat". Find the words that make no \
+sense where they stand.
+
+{lines}
+
+For the 1 to 4 lines most likely to hold such a mistake give: line = its number, meant = what the speaker really said, as a \
+whole line, heard = the one wrong word, write = the right word, sure = whether the line is nonsense without the change. \
+Leave names, grammar and style alone."""
 
 CHAPTERS_TASK = """
 - chapters: 2 to 6 chapters where the subject changes; the first one starts with the opening; title = 2 to 5 words."""

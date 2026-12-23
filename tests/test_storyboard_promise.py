@@ -85,14 +85,14 @@ def test_a_chapter_does_not_begin_at_the_copy(tmp_path):
     assert [c["title"] for c in doc["chapters"]] == ["The hull"] and doc["beats"][0]["id"] != doc["chapters"][0]["beat"]
 
 
-@pytest.mark.parametrize("judge", ["1", "2"])
-def test_a_later_line_must_win_twice_to_go_first(tmp_path, monkeypatch, judge):
+@pytest.mark.parametrize("wins", [True, False])
+def test_a_later_line_must_win_again_to_go_first(tmp_path, monkeypatch, wins):
     st, plan = story(tmp_path, spoken(WALK))
     n = next(k for k, u in st.by_n.items() if u["text"].startswith("The hull"))
-    asked = by_kind(monkeypatch, opening=open_on(st, n), story=understood(ending=last(st)),
-                    **{"opening again": {"difference": "d", "better": judge}})  # fmt: skip
-    new = st.understand(plan)
-    assert board.group(st.by_n, new)[0][0] == 1 and len([r for r in asked if "again" in r["label"]]) == (2 if judge == "1" else 1)
+    judge = lambda r: {"difference": "d", "better": "1" if ('1: "The hull' in r["user"]) == wins else "2"}  # noqa: E731
+    asked = by_kind(monkeypatch, opening=open_on(st, n), story=understood(ending=last(st)), **{"opening again": judge})
+    first = st.by_n[board.group(st.by_n, st.understand(plan))[0][0]]
+    assert (first.get("again") == n) == wins and len([r for r in asked if "again" in r["label"]]) == (1 if wins else 2)
 
 
 def test_a_long_sentence_opens_with_its_first_statement(tmp_path):
