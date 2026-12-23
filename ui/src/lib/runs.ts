@@ -25,8 +25,16 @@ export function orderRuns(rows: RunRow[], times: Record<string, number | null | 
 }
 
 /** The run a take view should open on: the running run, else the newest. */
+/** The view that shows a run best when its project is opened. */
+export function viewOf(run: RunRow): 'storyboard' | 'run' | 'review' {
+  if (!run.running && run.status === 'none' && run.storyboard) return 'storyboard';
+  return !run.running && run.status === 'done' ? 'review' : 'run';
+}
+
 export function leadRun(rows: RunRow[], times: Record<string, number | null | undefined> = {}): RunRow | undefined {
-  return orderRuns(rows, times)[0];
+  const [first, ...rest] = orderRuns(rows, times);
+  // nothing was run yet: the profile that has a storyboard says more than one that has nothing
+  return first?.status === 'none' && !first.running && !first.storyboard ? (rest.find((r) => r.status === 'none' && r.storyboard) ?? first) : first;
 }
 
 export interface Interrupted {

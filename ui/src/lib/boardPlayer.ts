@@ -34,6 +34,8 @@ export interface Source {
   /** 24 kHz mono 16-bit WAV. */
   voice?: string;
 }
+/** look: `title` is large and centred, `callout` stands at the left; without one it is a plain note. */
+export interface Card { at: number; dur: number; title: string; text?: string; box: Box; look?: 'title' | 'callout' }
 /** A board laid out in output time. `shots` follow each other without gaps; `inserts` lie over them. */
 export interface PlayBoard {
   width: number;
@@ -42,7 +44,7 @@ export interface PlayBoard {
   sources: Record<string, Source>;
   shots: Shot[];
   inserts?: Insert[];
-  cards?: { at: number; dur: number; title: string; text?: string; box: Box }[];
+  cards?: Card[];
   /** y: the baseline's share of the height; size: the text's share of the height. */
   captions?: { at: number; dur: number; lines: string[]; y: number; size: number }[];
   /** gain: the level alone; under: what is left of it under speech. */
@@ -211,6 +213,9 @@ const div = (parent: HTMLElement, style: Partial<CSSStyleDeclaration> = {}, text
 };
 const FILL = { position: 'absolute', inset: '0', overflow: 'hidden' } as const;
 const CHIP = { position: 'absolute', padding: 'var(--s-1) var(--s-3)', borderRadius: 'var(--r-sm)', background: 'var(--c-media-scrim, rgb(0 0 0 / .72))', color: 'var(--c-on-media, white)', fontSize: 'var(--fs-sm)' } as const;
+const LETTERS = { position: 'absolute', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '1cqmin', color: 'var(--c-on-media, white)', textShadow: '0 0 3cqmin rgb(0 0 0 / .7), 0 0.3cqmin 0.8cqmin rgb(0 0 0 / .5)', pointerEvents: 'none', textWrap: 'balance' } as const;
+const TITLE = { alignItems: 'center', textAlign: 'center', padding: '0 8%' } as const;
+const CALLOUT = { alignItems: 'flex-start', textAlign: 'left' } as const;
 const round = (n: number) => Math.round(n * 1000) / 1000;
 
 export function createBoardPlayer(container: HTMLElement, options: { videos?: number } = {}): BoardPlayer {
@@ -535,7 +540,8 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
       Object.assign(img.style, { width: '100%', height: '100%', objectFit: 'cover' });
     }
     if (cue.kind === 'missing') {
-      Object.assign(inner.style, { display: 'grid', placeItems: 'center', background: 'var(--c-surface, black)', color: 'var(--c-text, white)', fontSize: 'var(--fs-lg)', textAlign: 'center' });
+      const small = !!cue.box; // over the speaker, who is what plays until somebody films it
+      Object.assign(inner.style, { display: 'grid', placeContent: 'center', gap: '1cqmin', padding: '3cqmin', background: small ? 'var(--c-media-scrim, rgb(0 0 0 / .72))' : 'var(--c-surface, black)', color: small ? 'var(--c-on-media, white)' : 'var(--c-text, white)', border: '1px dashed currentColor', borderRadius: 'var(--r-md)', fontSize: small ? '3.9cqmin' : 'var(--fs-lg)', lineHeight: '1.3', textAlign: 'center', textWrap: 'balance' });
       div(inner, {}, `Missing shot: ${cue.say ?? ''}`);
     }
     const note = div(wrap, { ...CHIP, right: 'var(--s-3)', top: 'var(--s-3)' });
@@ -602,10 +608,11 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
       if (t < card.at || t >= card.at + card.dur) continue;
       on.add(card);
       if (shown.has(card)) continue;
-      const e = div(overlays, { ...CHIP, fontSize: 'var(--fs-lg)', overflow: 'hidden' });
+      const e = div(overlays, card.look ? { ...LETTERS, ...(card.look === 'title' ? TITLE : CALLOUT) } : { ...CHIP, fontSize: 'var(--fs-lg)', overflow: 'hidden' });
       boxed(e, card.box);
-      div(e, { fontWeight: '600' }, card.title);
-      if (card.text) div(e, {}, card.text);
+      const [big, small] = card.look === 'title' ? ['9cqmin', '4.4cqmin'] : ['7cqmin', '4cqmin'];
+      div(e, { fontWeight: '650', ...(card.look && { fontSize: big, lineHeight: '1.1', letterSpacing: '-0.02em' }) }, card.title);
+      if (card.text) div(e, card.look ? { fontSize: small, lineHeight: '1.3', opacity: '0.85' } : {}, card.text);
       shown.set(card, e);
     }
     for (const caption of board?.captions ?? []) {

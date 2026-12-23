@@ -92,6 +92,7 @@
   function act(r: Row) {
     const { t, state, profile } = r;
     if (state.action.id === 'add' || state.action.id === 'start') return app.caps.new_take ? app.go({ view: 'new', take: t.take }) : undefined;
+    if (state.action.id === 'storyboard') return app.go({ view: 'storyboard', take: t.take, profile });
     if (state.action.id === 'watch') return app.go({ view: 'run', take: t.take, profile });
     if (state.action.id === 'review') return app.go({ view: 'review', take: t.take, profile });
     if (state.action.id === 'open') return app.go({ view: app.caps.outputs ? 'outputs' : 'review', take: t.take, profile });
