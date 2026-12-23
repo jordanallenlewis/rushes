@@ -216,6 +216,15 @@ def merge(plan: Plan, first: int, second: int) -> None:
 
 
 # -------------------------------------------------------------------------------------------------------- the repairs
+def _beside_its_own(by_n: dict[int, dict], order: list[int], out: dict, n: int) -> list[int]:
+    """Where a shot that comes back goes: next to its nearest neighbour from the same recording, never past the ending."""
+    kept = [m for m in order if m not in out]
+    own = [m for m in kept if by_n[m]["file"] == by_n[n]["file"]]
+    near = min(own, key=lambda m: abs(m - n), default=kept[-1])
+    at = order.index(near) + (near < n and near != kept[-1])
+    return [*order[:at], n, *order[at:]]
+
+
 def repair(story: Story, plan: Plan, fault: dict) -> tuple[Plan | None, str]:
     """(the plan with the repair a look proposed, what was done) or (None, why it cannot be done)."""
     new = plan.copy()
@@ -244,6 +253,8 @@ def repair(story: Story, plan: Plan, fault: dict) -> tuple[Plan | None, str]:
         if by_n[first]["text"] and min(back) < (plan.opening or 0) and not by_n[kept[0]].get("again"):
             return None, "the video starts after that on purpose"
         for n in back:
+            if not by_n[n]["text"]:
+                new.order = _beside_its_own(by_n, [m for m in new.order if m != n], new.drop, n)
             new.drop.pop(n)
         did = f'brought back "{_short(by_n, back)}"'
     elif kind == "open_on":
@@ -272,6 +283,8 @@ def repair(story: Story, plan: Plan, fault: dict) -> tuple[Plan | None, str]:
         if first == kept[-1]:
             return None, "it ends there already"
         new.drop.pop(first, None)
+        if not by_n[first]["text"]:  # a picture has no place in a sentence: it can simply go last
+            new.order = [*(n for n in new.order if n != first), first]
         order = [n for n in new.order if n not in new.drop]
         if first not in order:
             return None, "there is no such part to end on"

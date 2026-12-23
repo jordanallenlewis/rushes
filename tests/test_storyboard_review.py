@@ -231,3 +231,17 @@ def test_a_card_nobody_asked_for_is_a_fault(setup):
     assert not any(f["check"] == "joins and cards" for f in review.faults(st, new))
     st.cards = {"callout"}
     assert not any(f["check"] == "joins and cards" for f in review.faults(st, plan))
+
+
+def test_a_picture_that_comes_back_joins_its_recording_and_never_follows_the_ending(tmp_path):
+    look = silent()
+    look["files"][0]["shots"] = [shot(k * 3.0, k * 3.0 + 3, None) for k in range(4)]
+    st, plan = story(tmp_path, look)
+    a = [n for n, u in st.by_n.items() if u["file"] == look["files"][0]["name"]]
+    other = next(n for n, u in st.by_n.items() if u["file"] != look["files"][0]["name"])
+    plan.drop, plan.order = {a[1]: "x"}, [a[0], a[2], other, a[3], a[1]]
+    new, _ = review.repair(st, plan, fault(fix="restore", first=a[1], last=a[1]))
+    assert [n for n in new.order if n not in new.drop] == [a[0], a[1], a[2], other, a[3]]
+    plan.order, plan.drop = [a[0], a[2], a[1], other], {a[1]: "x"}
+    new, _ = review.repair(st, plan, fault(fix="end_on", first=a[0], last=a[0]))
+    assert [n for n in new.order if n not in new.drop] == [a[2], other, a[0]]  # moved there, nothing lost

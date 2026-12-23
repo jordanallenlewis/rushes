@@ -323,8 +323,8 @@ OPENING_TASK = """The promise of the video: {what}
 These are all the ways it can open. For each you see what somebody has heard after five seconds:
 {rows}
 
-- openings: for every letter one short sentence: what does somebody who knows nothing now know, or want to know? Be \
-strict: if he does not understand what it is about, say so.
+- openings: for every letter one short sentence of at most 16 words about the line itself: what it makes clear to a stranger, \
+or what it leaves unclear. Be strict. Write "Names the place but not why it matters", not "He knows ...".
 - best: the letter of the opening that makes the promise or leads straight to it, is clear with nothing before it, and makes \
 somebody need the next line. Weak are: excuses, greetings, plans ("first I will ..."), what somebody cannot do, words such \
 as "there" or "that" for something nobody has seen yet. A plain strong fact beats a slow start. Do not choose a later line \
@@ -409,25 +409,34 @@ def choose(story: Story, plan: Plan, promise: dict, spare: float) -> None:
                "move": "this line first, then from the beginning", "again": "this line first, then from the beginning"}  # fmt: skip
         told = "\n".join(f'{c} ({how[w["how"]]}): "{heard[c]} ..."' for c, w in code.items())
         letters = {"enum": list(code)}
-        item = _obj(opening=letters, why=_text(130))
+        item = _obj(opening=letters, why=_text(160))
         schema = _obj(openings={"type": "array", "minItems": len(rows), "maxItems": len(rows), "items": item}, best=letters,
                       best_start={"enum": [c for c, w in code.items() if w["how"] in ("as it is", "start")]})  # fmt: skip
         task = OPENING_TASK.format(what=promise["what"] or "not decided", rows=told)
         got = story.ask("opening", f"{story.material()}\n\n{task}", schema, most=200 + 60 * len(rows))
         if got:
             best = _settled(story, plan, code, got["best"], got["best_start"])
-            whys = {r["opening"]: " ".join(r["why"].split()) for r in got["openings"]}
+            whys = {r["opening"]: whole(r["why"], 160) for r in got["openings"]}
     source = story.source()
     plan.openings = [
         {
             "first": w["first"],
             "heard": heard[c],
             "how": w["how"],
-            "why": "" if text_problem(whys.get(c, ""), source, 130) else whys[c],
+            "why": "" if text_problem(whys.get(c, ""), source, 160) else whys[c],
         }
         for c, w in code.items()
     ]
     open_with(story, plan, code[best])
+
+
+def whole(text: str, most: int) -> str:
+    """The text without a last sentence that the length limit cut off; "" when nothing whole is left."""
+    text = " ".join(text.split())
+    if len(text) < most - 1 or text.endswith((".", "!", "?")):
+        return text
+    ends = [m.end() for m in re.finditer(r"[.!?](?=\s)", text)]
+    return text[: ends[-1]] if ends else ""
 
 
 def _settled(story: Story, plan: Plan, code: dict[str, dict], best: str, start: str) -> str:

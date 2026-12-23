@@ -170,3 +170,19 @@ def test_a_title_the_video_does_not_keep_is_a_fault(tmp_path):
     assert promise.mismatch(st, plan) is None
     plan.title = "Why the keel is not original"
     assert "first two beats" in promise.mismatch(st, plan) or "little" in promise.mismatch(st, plan)
+
+
+def test_a_reason_cut_off_by_its_length_limit_is_not_shown_half():
+    assert promise.whole("Names the place. It is a slow start ona", 39) == "Names the place."
+    assert promise.whole("Names the place but not why it matt", 35) == ""
+    assert promise.whole("Short and without a full stop", 160) == "Short and without a full stop"
+
+
+def test_another_way_to_open_shows_whole_sentences(tmp_path):
+    st, plan = story(tmp_path, spoken(WALK))
+    doc = board.lay_out(st.look, st.units, plan, st.prof)
+    rows = [
+        {"first": 2, "heard": h, "how": "move", "why": "Clear."} for h in ("The hull was painted red. And a", "We went out one")
+    ]
+    text = " ".join(board.show({**doc, "openings": rows, "opening": 1}).split())
+    assert '"The hull was painted red.": Clear.' in text and '"We went out one ...": Clear.' in text

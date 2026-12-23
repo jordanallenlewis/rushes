@@ -761,7 +761,8 @@ def _promise_text(doc: dict, width: int) -> list[str]:
     if others := [o for o in doc.get("openings", []) if o["first"] != doc.get("opening") and o["why"]]:
         lines.append("OTHER WAYS TO OPEN")
         for o in others[:3]:
-            lines += textwrap.wrap(f'"{o["heard"]} ...": {o["why"]}', width, **bullet)
+            said = re.match(r"(?:\S+\s+){4,}?\S*[.!?](?=\s|$)", o["heard"])  # whole sentences, not the start of the next one
+            lines += textwrap.wrap(f'"{said[0] if said else o["heard"] + " ..."}": {o["why"]}', width, **bullet)
         lines.append("")
     return lines
 
