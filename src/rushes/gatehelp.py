@@ -453,7 +453,8 @@ GATE_HELP: dict[str, GateHelp] = {
         "The video shows a card the profile did not ask for.",
         "graphics.enabled",
         "Cards are off unless the profile turns them on; out/qa.json lists each one that got in.",
-        "Re-run from the graphics stage, or turn that card on in the profile if you want it.",
+        "Re-run from the graphics stage. If you want the card, turn it on in the profile; for none at all set "
+        "graphics.enabled = false.",
         rerun_from="graphics",
     ),
     "caption_sentences": GateHelp(
