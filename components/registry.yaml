@@ -1114,7 +1114,21 @@ components:
   - rocm
   notes: Never bundled or redistributed (its licence forbids embedding in paid products). docs/how-to/wangp.md. Issue
     259.
-  contract: {pending: generate}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_wangp.py
+    entry: rushes.generate.wangp:WanGPProvider.generate
+    checked: "2026-12-22"
+    endpoint: /mcp
+    headers: {Content-Type: application/json, Accept: "application/json, text/event-stream"}
+    protocol_version: "2025-06-18"
+    # streamable HTTP: every request after initialize names the session and the negotiated protocol version
+    session_headers: {Mcp-Session-Id: s1, MCP-Protocol-Version: "2025-06-18"}
+    generate: {wait: false}
+    get_job: {event_limit: 3}
+    settings:
+      image: [template, prompt, negative_prompt, seed, resolution]
+      video-clip: [template, prompt, negative_prompt, seed, resolution, video_length]
+      music: [template, prompt, alt_prompt, seed, duration_seconds]
+      voice: [template, prompt, alt_prompt, seed]
 - id: flux2-klein
   stage: thumbnails
   name: FLUX.2 [klein] 4B (local scene model, via diffusers)
@@ -1140,7 +1154,15 @@ components:
   notes: Optional generate provider local:flux2-klein (rushes/generate/scene.py). Staged thumbnail scenes with no people;
     the real presenter is composited from the take, never generated. Needs a GPU with 10 GB (peak about 9 GB with model
     CPU offload).
-  contract: {pending: generate}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_flux2_klein.py
+    entry: rushes.generate.scene:SceneProvider.generate
+    checked: "2026-12-22"
+    load: {dtype: bfloat16, local_files_only: true}  # `torch_dtype` is deprecated in diffusers 0.43
+    offload: model
+    call: {num_inference_steps: 4, guidance_scale: 1.0}  # the distilled model's own; guidance above 1 is ignored
+    call_arguments: [prompt, width, height, num_inference_steps, guidance_scale, generator]
+    size_multiple: 16
+    generator_device: cpu
 - id: kenney-audio-packs
   stage: sfx
   name: Kenney audio packs

@@ -108,7 +108,7 @@ class SceneProvider(Provider):
             if model not in _PIPES:
                 torch = importlib.import_module("torch")
                 pipeline = getattr(importlib.import_module("diffusers"), PIPELINE)
-                pipe = pipeline.from_pretrained(model, torch_dtype=torch.bfloat16, local_files_only=True)
+                pipe = pipeline.from_pretrained(model, dtype=torch.bfloat16, local_files_only=True)
                 pipe.enable_model_cpu_offload()
                 _PIPES[model] = pipe
             return _PIPES[model]
