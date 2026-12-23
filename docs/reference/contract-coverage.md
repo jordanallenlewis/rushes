@@ -2,39 +2,42 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-12 of 42 components that Rushes calls have an invocation contract (29%). See [invocation contracts](../explanation/invocation-contracts.md).
+27 of 42 components that Rushes calls have an invocation contract (64%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
+| auto-editor | contract | rushes.stages.cut:auto_editor_pieces |
 | birefnet | contract | rushes.engines.matte_birefnet:_new_session |
+| cinetic | contract | rushes.engines.graphics_cinetic:render_brief |
 | claude-code-cli | contract | rushes.agent.claude_code:build_argv |
 | codex-cli | contract | rushes.agent.codex:build_argv |
+| ctranslate2 | contract | rushes.engines.asr:faster_whisper |
+| deepfilternet3 | contract | rushes.audio.chain:denoise |
+| earshot | contract | rushes.generate.earshot_sfx:EarshotProvider.generate |
 | faster-whisper | contract | rushes.engines.asr:faster_whisper |
 | ffmpeg | contract | rushes.hardware:encoder_args |
+| ffmpeg-normalize | contract | rushes.stages.audio:audio |
+| ffmpeg-voice-chain | contract | rushes.stages.audio:audio |
+| ffprobe-start-time-offsets-ffmpeg-axcorr | contract | rushes.stages.ingest:ingest |
 | google-api-python-client | contract | rushes.publish.youtube:upload |
+| hyperframes | contract | rushes.engines.graphics:hyperframes_command |
+| libass | contract | rushes.render.compose:ass_filter |
 | local-llm-via-llama-cpp-server | contract | rushes.llm:Provider.complete |
+| lumen | contract | rushes.generate.lumen:_child |
 | mediapipe | contract | rushes.engines.face:mediapipe |
+| node | contract | rushes.tools:find_node |
+| opentimelineio | contract | rushes.stages.cut:write_otio |
+| playwright | contract | rushes.cards_browser:_capture |
+| pysubs2-libass | contract | rushes.stages.captions:build_subs |
 | video-depth-anything | contract | rushes.engines.depth:vda_small |
 | whisper-cpp | contract | rushes.stages.transcribe:whisper_cpp |
 | hardware-encoder-auto-select | covered by | ffmpeg |
 | svt-av1 | covered by | ffmpeg |
-| deepfilternet3 | pending | audio |
-| ffmpeg-normalize | pending | audio |
-| ffmpeg-voice-chain | pending | audio |
-| libass | pending | captions |
-| pysubs2-libass | pending | captions |
-| playwright | pending | cards |
-| auto-editor | pending | cut |
 | onnxruntime | pending | foundation |
 | opencv-python-headless | pending | foundation |
 | zeroconf | pending | foundation |
 | flux2-klein | pending | generate |
 | wangp | pending | generate |
-| cinetic | pending | graphics |
-| hyperframes | pending | graphics |
-| lumen | pending | graphics |
-| node | pending | graphics |
-| ffprobe-start-time-offsets-ffmpeg-axcorr | pending | ingest |
 | open-clip-siglip-2 | pending | log |
 | onnxconverter-common | pending | matte |
 | colour-science-ffmpeg-lut3d | pending | picture-filters |
@@ -43,11 +46,8 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | vmaf-ffmpeg-quality-metrics | pending | qa |
 | gitleaks | pending | scan |
 | rapidocr | pending | scan |
-| earshot | pending | sfx |
 | pytorch | pending | skin |
 | pytesseract | pending | thumbnails |
-| opentimelineio | pending | timeline |
-| ctranslate2 | pending | transcribe |
 | ace-step-1-5 | none | not called by Rushes: no call |
 | animation-sfx-skills | none | not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes |
 | audalign | none | not called by Rushes: no import; offsets come from ffprobe start_time and own numpy lag search (sync_probe.py) |

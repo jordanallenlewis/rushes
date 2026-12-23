@@ -105,6 +105,7 @@ _PLAYWRIGHT_DISABLED_BROWSER_FEATURES = (
     "LensOverlay",
     "MediaRouter",
     "PaintHolding",
+    "SuppressFullscreenFromUnfocusedView",
     "ThirdPartyStoragePartitioning",
     "AvoidCorsURLLoaderRestartOnRedirect",
     "TcpPortRandomizationWin",
@@ -115,7 +116,7 @@ _PLAYWRIGHT_DISABLED_BROWSER_FEATURES = (
     "msForceBrowserSignIn",
     "msEdgeUpdateLaunchServicesPreferredVersion",
 )
-_PLAYWRIGHT_DEFAULTS_MINOR = (1, 65)
+_PLAYWRIGHT_DEFAULTS_MINOR = (1, 66)  # tests/contracts/test_cards.py holds it to the locked version
 _RUSHES_DISABLED_BROWSER_FEATURES = (
     "NetworkPrediction",
     "NoStatePrefetch",

@@ -30,6 +30,7 @@ Invariants:
 - Reframing a Short must ignore the master punch-in. Test: tests/test_shorts.py::test_punched_in_master_short_keeps_the_face_and_never_moves_twice
 - Shifting the same sentences in output time must preserve the Short ID. Test: tests/test_shorts.py::test_short_id_anchors_on_take_time_not_output_time
 - Preserve channel count and respect the true peak ceiling when mastering a Short. Test: tests/test_shorts.py::test_short_audio_hits_target_loudness_and_true_peak
+- A Short burns its captions with the brand's faces and the bundled Inter, as the master does. Test: tests/contracts/test_captions.py::test_a_short_burns_with_the_brand_face_and_inter
 """
 
 from __future__ import annotations
@@ -50,7 +51,17 @@ from ..contract import RushesError
 from ..hardware import mezzanine_encoder, mezzanine_pix_fmt
 from ..media import audio_streams, count_frames, fps_rational, output_colour, probe, video_stream
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
-from ..render.compose import Source, WindowSources, _esc, compose_window, concat_windows, encode_delivery, held_runs, run_chain
+from ..render.compose import (
+    Source,
+    WindowSources,
+    _esc,
+    ass_filter,
+    compose_window,
+    concat_windows,
+    encode_delivery,
+    held_runs,
+    run_chain,
+)
 from ..render.fastpath import cut_chain, delivery_choices, encode
 from ..render.windows import limit_runs, overlay_frames, split_windows
 from ..shorts_layout import caption_band, layout_gates, place_overlays, safe_box
@@ -68,7 +79,7 @@ from .captions import (
 )
 from .cut import out_time
 from .picture import fit_chain
-from .render import caption_fontsdir
+from .render import burn_fontsdir
 
 CONN = re.compile(r"^(and|so|but|this|that|it|which|also|then|or|because)\b", re.I)
 REFS = re.compile(r"\b(as i said|earlier|like i mentioned|that one|this one|these|those)\b", re.I)
@@ -76,6 +87,7 @@ PAD_IN, PAD_OUT = 0.2, 0.35  # s of the master kept before the first and after t
 FADE_IN, FADE_OUT = 0.05, 0.25  # s
 CAP_SIZE = 0.045  # caption font, a share of the Short's height
 CAP_CHARS = 16  # characters per caption line in a Short
+FONTS_DIR = "short-fonts"  # work/short-fonts/: the burn's font folder, apart from the render's (the two run side by side)
 MAX_RUNS = 8  # pieces (open decoders) per window part, as the master's render
 PIP_DROPPED = (
     "picture.layout = pip: the camera picture-in-picture is not carried into a reframed Short "
@@ -239,7 +251,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
 
 @stage(
     "shorts",
-    version=5,
+    version=6,
     reads=[
         "llm",
         "scan.words",
@@ -488,7 +500,6 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
     ass = ctx.w(f"short{k}.ass")
     rules, rt = reading_rules(cfg["captions"], f), T1 - T0
     short_caption_subs(ctx, T0, T1, cfg, W, H, sorted(joins), rt, rules=rules).save(str(ass))
-    fd = caption_fontsdir(ctx)
     intro = _intro_run(ctx, edl, F0, F1)
     fit_boxes, fit_t1 = _fit_redactions(boxes, T0, T1, F0, F1, intro_frame_range(edl), f)
     blur = redact_mod.short_graph(fit_boxes, "bin", "bout", *src_size, T0, fit_t1, fps)
@@ -530,7 +541,7 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
         graph += f";{''.join(labels)}concat=n={len(labels)}:v=1:a=0[joined]"
         last = "joined"
         inputs.append(["-i", src.path])
-    graph += f";[{last}]ass='{_esc(ass)}'" + (f":fontsdir='{_esc(fd)}'" if fd else "") + ",format=yuv420p[v]"
+    graph += f";[{last}]{ass_filter(ass, burn_fontsdir(ctx, ctx.w(FONTS_DIR)))},format=yuv420p[v]"
     dst = ctx.o(f"short_{k}.mp4")
     frames = F1 - F0
     used = encode(ctx, graph, inputs, aud, fps, frames, dst, colour)
@@ -705,7 +716,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         pre=list(plan.get("pre" if role == "main" else "cam_pre") or []),
         match=exposure_match.timeline(plan, role, pieces, fps, S0),
         fit="pad",
-        fontsdir=caption_fontsdir(ctx),
+        fontsdir=burn_fontsdir(ctx, ctx.w(FONTS_DIR)),
         colour=colour,
         base_size=(sw, sh),  # no camera moves: Shorts ignore work/moves.json (the base picture, reframed here)
         post=post,

@@ -141,7 +141,14 @@ components:
   hardware_profiles:
   - cpu
   notes: ASWF project. The edit decision list exported as OTIO lets a human open any auto-edit in Resolve/Kdenlive/Premiere.
-  contract: {pending: timeline}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_timeline.py
+    entry: rushes.stages.cut:write_otio
+    checked: "2026-12-22"
+    # one video track; every time is a RationalTime at the output frame rate; write_to_file picks the otio_json
+    # adapter from the suffix
+    timeline: {name: rushes edit}
+    track: {name: V1}
+    suffix: .otio
 - id: ffprobe-start-time-offsets-ffmpeg-axcorr
   stage: ingest
   name: ffprobe start_time offsets + ffmpeg axcorrelate
@@ -163,7 +170,14 @@ components:
   hardware_profiles:
   - cpu
   notes: Same-clock OBS files need no correlation; separate devices do.
-  contract: {pending: ingest}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_ingest.py
+    entry: rushes.stages.ingest:ingest
+    checked: "2026-12-22"
+    # the probe returns the container's and each stream's start_time; axcorrelate is not called: ingest extracts the
+    # sound as below and correlates it in NumPy
+    probe: {"-v": error, "-show_streams": true, "-show_format": true, "-of": json}
+    voice: {"-map": "0:a:{track}", "-ac": "1", "-ar": "48000", "-c:a": pcm_f32le}
+    sync: {"-map": "0:a:0", "-ac": "1", "-ar": "8000", "-t": "180", "-c:a": pcm_f32le}  # each extra file
 - id: audalign
   stage: ingest
   name: audalign
@@ -378,7 +392,13 @@ components:
   - cpu
   notes: Since 2020, 163 releases; bus factor 1. Asymmetric --margin, speed-up instead of cut, exports Resolve/Premiere/FCP/ Kdenlive/EDL timelines. Ships official agent skills (5 SKILL.md, Unlicense).
     Does not detect fillers or retakes.
-  contract: {pending: cut}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_cut.py
+    entry: rushes.stages.cut:auto_editor_pieces
+    checked: "2026-12-22"
+    # threshold = cut.silence_db as a 0-1 amplitude; margin = before,after; v3 is the timeline Rushes reads back;
+    # --smooth is left at upstream's default (mincut 0.2s, minclip 0.1s)
+    argv: {"--edit": "audio:threshold={threshold}", "--margin": "{pre}s,{post}s", "--export": v3, "-o": "{out}",
+           "--no-open": true, "--smooth": false}
 - id: retake-false-start-detector
   stage: retakes
   name: Retake / false-start detector (home)
@@ -872,7 +892,13 @@ components:
   - cpu
   - cuda
   notes: ~22x real time on one desktop core. No permissive CPU successor beats it (DPDFNet is NC-ND).
-  contract: {pending: audio}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_audio.py
+    entry: rushes.audio.chain:denoise
+    checked: "2026-12-22"
+    # the voice chain: -D trims the model's delay, -a caps the reduction at the measured dB, no post-filter
+    argv: {"-D": true, "-a": "{cap}", "-o": "{out}", "--pf": false}
+    # audio.chain = simple (rushes.stages.audio:audio): uncapped; its delay is measured and removed afterwards
+    simple: {"-o": "{out}", "-D": false, "-a": false, "--pf": false}
 - id: earshot
   stage: sfx
   name: earshot (sound effects from words)
@@ -894,7 +920,12 @@ components:
   hardware_profiles:
   - cpu
   notes: Optional local:earshot provider for the sfx capability (docs/generate.md). CPU only, no model download for make.
-  contract: {pending: sfx}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_sfx.py. $ names a caller-supplied value.
+    entry: rushes.generate.earshot_sfx:EarshotProvider.generate
+    checked: "2026-12-22"  # against Rushes' call; upstream's make() signature is checked only where earshot is installed
+    call: "earshot.make.make(prompt, output)"
+    kwargs: {seed: $seed, dur: $seconds, sr: $rate, mono: true}  # one channel, the length and rate the edit asks for
+    options: [theme, bright, hard, ring, size, space, width, energy, motion]  # nothing else is passed through
 - id: ffmpeg-voice-chain
   stage: audio
   name: ffmpeg voice chain (highpass, adeclick, deesser, acompressor, alimiter)
@@ -916,7 +947,30 @@ components:
   hardware_profiles:
   - cpu
   notes: No mature open dedicated mouth-click / breath / plosive tool exists; adeclick + expander + 80-100 Hz highpass.
-  contract: {pending: audio}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_audio.py. adeclick is not called: clicks are lowered in Rushes.
+    entry: rushes.stages.audio:audio
+    checked: "2026-12-22"
+    codec: {"-c:a": pcm_f32le}  # every intermediate stays 32-bit float
+    chain:  # audio.chain = simple with every step on, in this order; apad keeps the tail afftdn delays
+      - apad: {pad_len: "8192"}
+      - highpass: {f: "{highpass}", poles: "2"}
+      - afftdn: {nr: "10", nf: "-50", tn: "1"}
+      - deesser: {i: "0.4"}
+      - acompressor: {threshold: -24dB, ratio: "2", attack: "20", release: "300", knee: "2.8", detection: rms,
+                      makeup: "1"}
+    voice_denoise:  # audio.chain = voice (rushes.audio.chain:denoise): reduction and noise floor from the take
+      - afftdn: {nr: "{cap}", nf: "{nf}"}
+    loudness_measure:  # without ffmpeg-normalize (rushes.stages.audio:loudnorm_2pass), first pass
+      - loudnorm: {I: "{target}", TP: "{tp}", LRA: "11", print_format: json}
+    loudness_apply:  # second pass: the first pass's numbers, linear, back from loudnorm's 192 kHz
+      - loudnorm: {I: "{target}", TP: "{tp}", LRA: "11", measured_I: "{i}", measured_TP: "{mtp}", measured_LRA: "{lra}",
+                   measured_thresh: "{thresh}", offset: "{offset}", linear: "true"}
+      - aresample: {"": "48000"}
+    trim:  # one linear gain when the measured loudness still misses, with a true-peak limiter at 192 kHz
+      - volume: {"": "{gain}dB"}
+      - aresample: {"": "192000"}
+      - alimiter: {limit: "{limit}", level: "false", latency: "true"}
+      - aresample: {"": "48000"}
 - id: lsp-plugins
   stage: audio
   name: LSP Plugins
@@ -984,7 +1038,13 @@ components:
   hardware_profiles:
   - cpu
   notes: '161 releases. Per-profile targets: -14 LUFS YouTube/Shorts reference, -16 for speech-heavy long form.'
-  contract: {pending: audio}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_audio.py
+    entry: rushes.stages.audio:audio
+    checked: "2026-12-22"
+    # EBU R128, two passes, linear where the input allows it (never --dynamic or --lower-only). -ar is needed: EBU mode
+    # otherwise writes 192 kHz. -f: a re-run overwrites the mix.
+    argv: {"-nt": ebu, "-t": "{target}", "-tp": "{tp}", "-lrt": "11", "-ar": "48000", "-c:a": pcm_f32le, "-f": true,
+           "--dynamic": false, "--lower-only": false}
 - id: pyloudnorm
   stage: audio
   name: pyloudnorm
@@ -1206,7 +1266,17 @@ components:
   hardware_profiles:
   - cpu
   notes: 'Never vendored: graphics/cinetic imports kinetic.py and lettering.py from the user''s install at run time ($RUSHES_CINETIC_DIR or an agent skills folder). Its Python tools make no network calls; its Remotion kit (not used) fetches sounds and logos only when asked. Credit Cinetic (MIT) when it draws your cards.'
-  contract: {pending: graphics}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_graphics.py; kinetic.py and its lettering.py
+    entry: rushes.engines.graphics_cinetic:render_brief
+    checked: "2026-12-22"
+    # each line is shaped, placed with its visible ink centred on the point, and its words read into their slots
+    shape: [file, text]
+    place: {align: 0.5, center_ink: true}
+    read: {half_frames: 2.4}  # the arrival motion halves every 2.4 frames (passed in seconds)
+    draw: [start_color, blur]
+    # Skia's premultiplied pixels go in unpremultiplied; the card keeps its alpha in ProRes 4444
+    frames_in: {"-f": rawvideo, "-pix_fmt": rgba, "-s": "{size}", "-r": "{fps}"}
+    frames_out: {"-c:v": prores_ks, "-profile:v": "4444", "-pix_fmt": yuva444p10le}
 - id: lumen
   stage: motion
   name: LUMEN (generative shader backdrops)
@@ -1232,7 +1302,18 @@ components:
   - vulkan
   notes: Optional local:lumen provider (docs/generate.md). Its own page is driven headless (Playwright Chromium, network
     refused, seeded); SwiftShader on CPU, about 0.2 s per 960x540 frame. Nothing vendored.
-  contract: {pending: graphics}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_graphics.py
+    entry: rushes.generate.lumen:_child
+    checked: "2026-12-22"
+    # without a GPU, Chromium gives WebGL2 through SwiftShader only with the unsafe flag
+    launch: {headless: true, args: [--enable-unsafe-swiftshader, --mute-audio]}
+    # file: URLs load; every other request is aborted and every WebSocket closed
+    network: {pattern: "**/*"}
+    # the studio's own controls: stop its loop and resize handling, lock the style, then draw each phase
+    page: [detachStageResize(), Engine.setPlaying(false), Engine.suspend(), P.lockStyle = true, P.synthOn = false,
+           P.genomeOn = false, randomizeAll(), Engine.setSize(job.width, Engine.renderAt(phase), 'toDataURL("image/png")']
+    frames_in: {"-f": image2pipe, "-c:v": png, "-framerate": "{fps}"}
+    frames_out: {"-frames:v": "{frames}", "-c:v": ffv1, "-pix_fmt": yuv444p, "-f": matroska}
 - id: hyperframes
   stage: motion
   name: HyperFrames
@@ -1261,7 +1342,21 @@ components:
   - cpu
   notes: 'HTML/CSS/GSAP seeked in headless Chrome + ffmpeg. ~450 blocks; Apache skills. Corporate open-core (HeyGen); media-use skill has PostHog telemetry and provider hooks: disable. Needs Node >= 22.19 (check with
     rushes doctor). Not yet benchmarked inside Rushes.'
-  contract: {pending: graphics}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_graphics.py
+    entry: rushes.engines.graphics:hyperframes_command
+    checked: "2026-12-22"
+    # mov is the format with alpha (ProRes 4444); --fps takes integers or NTSC rationals; one worker, software Chrome
+    subcommand: render
+    argv: {"--format": mov, "--fps": "{fps}", "--output": "{out}", "--workers": "1", "--quiet": true,
+           "--no-browser-gpu": true}
+    # every call: no telemetry, update check, self-install, optional download, skills sync or preview discovery, and the
+    # page reaches only the local render server
+    env: {HYPERFRAMES_NO_TELEMETRY: "1", DO_NOT_TRACK: "1", HYPERFRAMES_NO_UPDATE_CHECK: "1",
+          HYPERFRAMES_NO_AUTO_INSTALL: "1", HYPERFRAMES_NO_OPTIONAL_INSTALL: "1", HYPERFRAMES_SKIP_SKILLS: "1",
+          HYPERFRAMES_NO_PREVIEW_DISCOVERY: "1", PRODUCER_RESTRICT_PAGE_NETWORK: "true"}
+    folders: {HYPERFRAMES_CONFIG_DIR: config, HYPERFRAMES_CACHE_DIR: cache, HYPERFRAMES_HISTORY_ROOT: cache/history}
+    # at install: the pinned headless Chrome, through the @puppeteer/browsers that the lock file brings
+    browser: {install: "chrome-headless-shell@{chrome}", --path: "{dir}"}
 - id: node
   stage: motion
   name: Node.js (a private runtime for HyperFrames)
@@ -1306,7 +1401,15 @@ components:
   notes: HyperFrames needs Node >= 22.19 and Debian 13 ships Node 20, so `rushes tools install hyperframes` offers this
     pinned build, verified against the sha256 above and unpacked into the user data folder (~/.local/share/rushes/node/<version>).
     RUSHES_NODE always wins; then the node recorded at install, this private build, node on PATH.
-  contract: {pending: graphics}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_graphics.py
+    entry: rushes.tools:find_node
+    checked: "2026-12-22"
+    # RUSHES_NODE, the node recorded at install, the private build, node on PATH: the first that is new enough
+    version: [--version]
+    minimum: "22.19.0"
+    # its npm installs exactly the shipped lock file: no install scripts, no development dependencies
+    npm: {ci: true, --ignore-scripts: true, --no-audit: true, --no-fund: true, --omit=dev: true}
+    env: {NPM_CONFIG_UPDATE_NOTIFIER: "false", NPM_CONFIG_FUND: "false", NPM_CONFIG_AUDIT: "false"}
 - id: remotion
   stage: motion
   name: Remotion
@@ -1442,7 +1545,13 @@ components:
   hardware_profiles:
   - cpu
   notes: Burn ASS with ffmpeg ass=; always also export SRT/VTT for platform caption tracks. Per-word highlight = one Dialogue per word-state, \kt needs libass >= 0.17.0.
-  contract: {pending: captions}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_captions.py. The burn itself is the libass entry.
+    entry: rushes.stages.captions:build_subs
+    checked: "2026-12-22"
+    # PlayRes = the output size, so sizes are output pixels; WrapStyle 2: only Rushes' own line breaks; outlines and
+    # shadows scale with PlayRes
+    script_info: {PlayResX: "{width}", PlayResY: "{height}", WrapStyle: "2", ScaledBorderAndShadow: "yes"}
+    save: {captions.srt: {}, captions.vtt: {format_: vtt}}  # .ass and .srt come from the file name
 - id: pycaps
   stage: captions
   name: pycaps
@@ -1721,7 +1830,23 @@ components:
   hardware_profiles:
   - cpu
   notes: Fresh credential-free browser context per capture; 4K device scale, dark mode, timeout; cached by URL and date.
-  contract: {pending: cards}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_cards.py. $ names a caller-supplied value.
+    entry: rushes.cards_browser:_capture
+    checked: "2026-12-22"
+    launch: {headless: true, timeout: $timeout_ms}
+    # beside these: one proxy on a closed loopback port, and one --disable-features that replaces Playwright's own
+    # default (matched as an exact string, so the list in rushes/cards.py is that of the locked Playwright minor)
+    args: ["--disable-background-networking", "--disable-preconnect", "--disable-quic", "--disable-webrtc",
+           "--dns-prefetch-disable",
+           "--disable-blink-features=SpeculationRules,SpeculationRulesFetchFromHeader,SpeculationRulesPrefetchProxy,SpeculationRulesPrefetchWithSubresources",
+           "--enforce-webrtc-ip-permission-check", "--host-resolver-rules=MAP * ~NOTFOUND",
+           "--proxy-bypass-list=<-loopback>", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+           "--webrtc-ip-handling-policy=disable_non_proxied_udp"]
+    context: {viewport: {width: 1920, height: 1080}, device_scale_factor: 2, color_scheme: dark, locale: en-US,
+              java_script_enabled: false, storage_state: null, service_workers: block}
+    goto: {wait_until: domcontentloaded, timeout: $timeout_ms}
+    screenshot: {full_page: true, animations: disabled, timeout: $timeout_ms}
+    routes: "**/*"  # every request and websocket of the page goes through Rushes' guard
 - id: deepgaze-iie
   stage: thumbnail
   name: DeepGaze IIE (saliency)
@@ -2679,7 +2804,15 @@ components:
   - cpu
   - cuda
   notes: Rushes probes it directly for the CUDA libraries it was built for before it offers ASR on a GPU.
-  contract: {pending: transcribe}  # no test of the CTranslate2 calls (its own CUDA probe, set_random_seed) yet
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_transcribe.py. The model itself is the faster-whisper entry.
+    entry: rushes.engines.asr:faster_whisper
+    checked: "2026-12-22"
+    seed: 42  # set_random_seed, before the model and so its worker threads are made
+    device_count: get_cuda_device_count
+    # CUDA 12 and cuDNN 9, which CTranslate2 4 loads by name on first use (rushes.engines.asr:cuda_libs_missing)
+    cuda_libraries:
+      linux: [libcublas.so.12, libcublasLt.so.12, libcudnn_ops.so.9, libcudnn_cnn.so.9]
+      win32: [cublas64_12.dll, cublasLt64_12.dll, cudnn_ops64_9.dll, cudnn_cnn64_9.dll]
 - id: tesseract
   stage: screen
   name: Tesseract OCR (the executable)
@@ -2723,8 +2856,14 @@ components:
   - all
   hardware_profiles:
   - cpu
-  notes: Burns the ASS captions pysubs2 writes; used through FFmpeg's subtitles filter.
-  contract: {pending: captions}  # no test yet that the subtitles filter gets the ASS file as stated
+  notes: Burns the ASS captions pysubs2 writes; used through FFmpeg's ass filter.
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_captions.py
+    entry: rushes.render.compose:ass_filter
+    checked: "2026-12-22"
+    options: {ass: "{ass}", fontsdir: "{fonts}"}
+    # libass takes one font folder, so it holds the brand's faces and the bundled Inter the layout was measured with
+    # (rushes.stages.render:burn_fontsdir), in the master, the drafts and the Shorts alike
+    fonts: [Inter-400.ttf, Inter-700.ttf]
 - id: codex-cli
   stage: thumbnails
   name: Codex CLI (optional generate and creative-thumbnail provider)

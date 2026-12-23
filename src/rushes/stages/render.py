@@ -60,14 +60,15 @@ def caption_fontsdir(ctx: Ctx) -> str:
     return ctx.p("brand_values.font_dir") or str(INTER_DIR)
 
 
-def burn_fontsdir(ctx: Ctx) -> str:
-    """libass accepts one folder. Include the same Inter fallback used for measurement."""
+def burn_fontsdir(ctx: Ctx, folder: Path | None = None) -> str:
+    """libass accepts one folder. Include the same Inter fallback used for measurement. A brand folder is copied into
+    ``folder`` (the render's own scratch by default; a stage that runs beside the render names one of its own)."""
     from ..captions_place import font_file  # noqa: PLC0415
 
     brand = Path(caption_fontsdir(ctx)).expanduser()
     if brand == INTER_DIR or not brand.is_dir():
         return str(INTER_DIR)
-    folder = ctx.w(RENDER_DIR) / "fonts"
+    folder = folder or ctx.w(RENDER_DIR) / "fonts"
     if folder.exists():
         shutil.rmtree(folder)
     folder.mkdir(parents=True)

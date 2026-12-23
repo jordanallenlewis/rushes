@@ -48,6 +48,15 @@ def test_every_contract_has_its_test():
     names = {"ffmpeg": "encoders", "whisper-cpp": "whisper_cpp", "faster-whisper": "faster_whisper", "birefnet": "birefnet"}
     names |= dict.fromkeys(("claude-code-cli", "codex-cli", "local-llm-via-llama-cpp-server"), "llm")  # one file per family
     names["google-api-python-client"] = "publish"
+    names |= dict.fromkeys(("deepfilternet3", "ffmpeg-normalize", "ffmpeg-voice-chain"), "audio")
+    names |= dict.fromkeys(("libass", "pysubs2-libass"), "captions")
+    names["ffprobe-start-time-offsets-ffmpeg-axcorr"] = "ingest"
+    names["auto-editor"] = "cut"
+    names["opentimelineio"] = "timeline"
+    names["ctranslate2"] = "transcribe"
+    names["playwright"] = "cards"
+    names["earshot"] = "sfx"
+    names |= dict.fromkeys(("cinetic", "hyperframes", "lumen", "node"), "graphics")
     for cid in contracts.covered():
         assert (root / "tests" / "contracts" / f"test_{names.get(cid, cid.replace('-', '_'))}.py").exists(), cid
     assert set(names) <= set(contracts.covered())
