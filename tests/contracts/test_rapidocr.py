@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from rushes import contracts
+from rushes import contracts, signs
 from rushes.stages import qa, scan
 from rushes.thumbs import assemble
 
@@ -50,6 +50,7 @@ def _frame(tmp_path: Path) -> Path:
 
 
 READERS = {
+    "transcribe": lambda tmp: signs.lettering(_rgb(), signs.engine()),
     "scan": lambda tmp: scan._ocr_hits(scan._ocr_engine(), _frame(tmp), 0.0, "main", (True, True, []), (0.0, 1.0)),
     "qa master": lambda tmp: qa.reocr_hits(qa._reocr_engine(), [(0.0, _frame(tmp))], (True, True, []), set()),
     "qa captions": lambda tmp: qa.caption_ocr_text(_rgb()),
@@ -69,7 +70,7 @@ def kind(picture: object) -> str:
 @pytest.mark.parametrize("reader", sorted(READERS))
 def test_every_reader_honours_the_contract(seen, tmp_path, reader):
     READERS[reader](tmp_path)
-    assert seen["built"] == [CONTRACT["constructor"]]
+    assert seen["built"] == [CONTRACT["sign_constructor" if reader == "transcribe" else "constructor"]]
     ((picture, options),) = seen["read"]
     assert kind(picture) == CONTRACT["readers"][reader] and options == CONTRACT["call"]
 

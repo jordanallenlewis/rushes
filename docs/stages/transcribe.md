@@ -6,6 +6,25 @@
 
 Produces a word-timed transcript in master-audio time, then groups the words into sentences. A sentence ends at `.`, `?` or `!`, or at a long pause after at least four words, because unscripted speech runs on. Later stages cut, caption and chapter by sentence id, so this stage defines the units the whole pipeline works with.
 
+## Camera signs
+
+Rushes skips the picture pass unless speech contains repeated candidates and RapidOCR is installed.
+It samples the separate camera or, for a single recording, the main picture unless
+`screen.source = "screen"`. It skips the bottom 26% to exclude burned captions. One decode pass supplies up to
+108 small frames. Rushes detects scene changes on those samples and reads the sharper frames in each scene,
+up to 36 OCR calls per take. Brief signs can be missed, especially on long recordings.
+
+A spelling needs two distinct frames, at least 95% confidence and letters at least 6.5% of the frame height.
+Rushes looks for two or more similar-sounding mentions within 25 seconds of a sighting. A word before “sign”
+can count when another mention looks like a name or has low speech confidence. An ordinary use such as
+“watch telly tonight” stays as spoken. Conflicting signs and spellings reserved by your vocabulary or
+`lint.proper` are skipped. Short or vowelless capitals are treated as acronyms. Possessives keep their suffix.
+
+The run notice points to `work/signs.json`, which caches repeated readings with take times, camera frame numbers
+and scores. `work/transcribe.json` records each change. Corrections go into `work/words.json` before sentence
+grouping, so captions, chapters, titles and descriptions share the spelling. Supplied transcripts bypass the
+pass and manual caption edits still apply last. Without RapidOCR the transcript follows the usual speech-only path.
+
 ## Status
 
 **Full.** Three engines work: whisper.cpp, faster-whisper, and a sidecar transcript you supply. English words can be force-aligned on the audio for tighter boundaries (`transcribe.align`, below). Planned: speaker labels, and Parakeet through onnx-asr (a CPU-friendly engine that leaves the GPU free).
@@ -37,6 +56,7 @@ Whisper models tend to drop fillers and repeats, so filler handling does not rel
 | `transcribe.english_only` | `true` | With `transcribe.language = en`, faster-whisper loads the English-only model of `tiny`, `base`, `small` or `medium` (`small` -> `small.en`; on a generated names-heavy clip with the same vocabulary its word error rate was 0.214 against 0.286). `false`: the multilingual model as named. `transcribe.json` `model` says which ran. Every model name the built-in profiles load is pinned to a Hugging Face commit, so a run gets the weights Rushes was tested with. |
 | `transcribe.whisper_cpp_model` | `""` | Path to a ggml model for whisper.cpp. The environment variable `RUSHES_WHISPER_MODEL` overrides it. |
 | `transcribe.language` | `"en"` | Spoken language code, or `auto`. |
+| `transcribe.sign_names` | `true` | Use camera signs for English names with `rushes[ocr]`. Set to `false` to skip the picture pass. |
 | `transcribe.vocabulary` | `[]` | Names and terms the recogniser should spell right. Sent with the `lint.proper` spellings and the run's own names (those in `package.title`, the cards, `graphics.callouts` and the `broll.inserts` phrases) to every 30 s window (faster-whisper `hotwords`, whisper.cpp `--prompt` with `--carry-initial-prompt`); at most 40 terms. Listed in `transcribe.json` `vocabulary`. |
 | `transcribe.batched` | `"auto"` | faster-whisper batched decoding (`BatchedInferencePipeline`) over speech clips of at most 30 s, found with faster-whisper's own VAD and padded by 400 ms so short fillers stay in. `auto`: on CUDA only (on a CPU it was slower than decoding one window after another); `on`; `off`. `transcribe.json` `decode` says which ran. |
 | `transcribe.sentence_gap` | `1.6` | A pause longer than this (seconds) also ends a sentence once it has 4 or more words. |

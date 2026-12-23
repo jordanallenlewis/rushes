@@ -1798,6 +1798,7 @@ components:
   install: pip install rapidocr onnxruntime
   used_by:
   - scan
+  - transcribe
   - screen
   - thumbnail-qa
   fallback: tesseract-ocr (Debian)
@@ -1814,7 +1815,9 @@ components:
     constructor: {}  # the PP-OCR models in the wheel, on the CPU
     call: {}
     # what each reader hands over. RapidOCR converts a file or a Pillow image from RGB; an array it takes as BGR.
-    readers: {scan: path, qa master: path, qa captions: image, thumbnail: image}
+    sign_constructor:
+      params: {Global.log_level: error, EngineConfig.onnxruntime.intra_op_num_threads: 2, EngineConfig.onnxruntime.inter_op_num_threads: 1}
+    readers: {scan: path, transcribe: image, qa master: path, qa captions: image, thumbnail: image}
 - id: pytesseract
   stage: thumbnails
   name: pytesseract (Tesseract Python adapter)

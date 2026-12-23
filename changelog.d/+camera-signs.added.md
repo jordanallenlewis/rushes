@@ -1,0 +1,1 @@
+With the OCR extra installed, Rushes uses repeated camera signs to spell nearby English names consistently in captions, chapters, titles and descriptions. Set `transcribe.sign_names = false` to skip the check.
