@@ -442,9 +442,10 @@ def _punctuate(ow: list[list]) -> list[list]:
 
 
 def caption_skip(edl: dict) -> set[int]:
-    """Word indices the captions leave out: the words a trim removed (``trimmed_words``) and the fillers (with
-    ``captions.clean_repeats`` also the restarts) the cut had to keep (``caption_dropped_words``: heard, not written)."""
-    return set(edl.get("trimmed_words") or []) | set(edl.get("caption_dropped_words") or [])
+    """Word indices the captions leave out: the words a trim removed (``trimmed_words``), the fillers (with
+    ``captions.clean_repeats`` also the restarts) the cut had to keep (``caption_dropped_words``: heard, not written) and
+    the words of cut sentences in the lead or tail of a piece (``stray_words``)."""
+    return {i for key in ("trimmed_words", "caption_dropped_words", "stray_words") for i in edl.get(key) or []}
 
 
 _PREPOSITIONS = frozenset("of to in on at for with from by about across into over through under during without".split())

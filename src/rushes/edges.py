@@ -550,6 +550,21 @@ def overshoot_cut(scene_starts: list[float], word: dict, env: np.ndarray, floor:
     return max(t0, c - SCENE_END_GUARD)
 
 
+def after_filler(env: np.ndarray, start: float, onset: float, w: dict, floor: float, fps: float, hop: float = HOP) -> float:
+    """Where a lead from ``start`` to the kept word's ``onset`` is clear of the cut filler ``w`` before that word: the end
+    of the last sound in it, up to the next frame. An aligned filler only knows the gap it sits in (``gap_t0``/``gap_t1``),
+    so its sound can come after its letters. ``start`` when the word is no such filler, nothing sounds there, or the sound
+    runs into the onset. Not rounded: the frame snap that follows would step back a frame."""
+    if "gap_t1" not in w:
+        return start
+    a, b = math.ceil(max(start, float(w["gap_t0"])) / hop - 1e-6), math.floor(onset / hop + 1e-6)
+    hot = np.flatnonzero(env[a:b] > floor + VOICED_DB)
+    if not len(hot) or a + int(hot[-1]) >= b - 1:
+        return start
+    clear = (a + int(hot[-1]) + 1) * hop
+    return math.ceil(clear * fps - 1e-6) / fps if fps > 0 else clear
+
+
 def fit_edges(
     pieces: list[dict],
     words: list[dict],
@@ -607,6 +622,10 @@ def fit_edges(
     lo = min(lo, w0["t0"])
     onset = onset_back(env, w0["t0"], floor, lo=lo, hop=hop)
     p0["src0"] = max(lo, onset - max(lead_in, min_lead_s))
+    if w0["i"] > 0 and sent_of.get(words[w0["i"] - 1]["i"]) not in kept:  # the sound of a cut filler before the first word
+        clear = after_filler(env, p0["src0"], onset, words[w0["i"] - 1], floor, fps, hop)
+        if p0["src0"] < clear <= onset - max(min_lead_s, BUS_HEAD_S):
+            p0["src0"] = clear
     if voice is not None and fps > 0:
         samples, sr = voice
         # Include the frame snap and enough preceding room tone to recognise a click right at the cut.
