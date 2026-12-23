@@ -1,0 +1,188 @@
+"""The hub's signed list (#825): who signed it, that it never goes back, when it ends, and the copy on this computer."""
+
+import base64
+import json
+
+import pytest
+
+from rushes import hub, share
+from rushes.contract import RushesError
+from tests.hub_fake import when
+
+INDEX = "/hub/v1/index.json"
+REF = "example/quick-cuts@1"
+
+
+def _code(f, *a, **kw):
+    with pytest.raises(hub.HubError) as e:
+        f(*a, **kw)
+    return e.value.code
+
+
+def test_without_a_key_the_list_is_refused_and_not_even_asked_for(fake_hub, monkeypatch):
+    monkeypatch.delenv("RUSHES_HUB_KEY")
+    with pytest.raises(hub.HubError, match="no key to check") as e:
+        hub.index()
+    assert e.value.code == "no_key" and "Update Rushes".lower() in e.value.fix.lower()
+    assert [p for _, p, _, _ in fake_hub.asked] == ["/hub/v1"]  # whether it is open at all
+    fake_hub.answers["/hub/v1"] = fake_hub.answers["/hub/v1/profiles"] = (404, b"<html>", None)
+    assert _code(hub.index) == _code(hub.search) == "closed"
+
+
+def test_a_signed_list_is_read(fake_hub):
+    got = hub.index()
+    assert got.sequence == fake_hub.sequence and list(got.files) == [REF] and not got.copy_because and not got.expired()
+    assert got.versions("example/quick-cuts") == [1]
+
+
+def test_the_built_in_key_only_takes_the_built_in_hubs_list(fake_hub, monkeypatch):
+    monkeypatch.delenv("RUSHES_HUB_KEY")
+    monkeypatch.setattr(hub, "KEYS", (fake_hub.public,))
+    assert _code(hub.index) == "bad_answer"
+    fake_hub.name = hub.NAME
+    assert hub.index().hub == hub.NAME
+
+
+def _flip(b: bytes) -> bytes:
+    doc = json.loads(b)
+    doc["index"] = doc["index"].replace('"sequence": 2', '"sequence": 3')
+    return json.dumps(doc).encode()
+
+
+def _signature(b: bytes, **change) -> bytes:
+    doc = json.loads(b)
+    doc["signatures"][0] |= change
+    return json.dumps(doc).encode()
+
+
+def test_a_list_that_is_not_the_hubs_is_refused(fake_hub):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    good, other = fake_hub.signed(), Ed25519PrivateKey.generate()
+    forged = json.loads(fake_hub.signed(key=other))["signatures"][0]["signature"]
+    for bad in (
+        fake_hub.signed(key=other),
+        _signature(good, signature=forged),  # another key's signature under the hub's key id
+        _signature(good, signature="!"),
+        _signature(good, signature=base64.b64encode(b"\0" * 64).decode()),
+        _signature(good, key_id="0" * 16),
+        _flip(good),
+        fake_hub.signed(context=b""),  # signed for something else
+        json.dumps({"index": json.loads(good)["index"], "signatures": []}).encode(),
+        json.dumps({"index": json.loads(json.loads(good)["index"]), "signatures": json.loads(good)["signatures"]}).encode(),
+    ):
+        fake_hub.answers[INDEX] = (200, bad, None)
+        assert _code(hub.index) == "bad_signature"
+    assert not hub._seen()  # and leaves no trace
+    two = json.loads(good)
+    two["signatures"].insert(0, {"key_id": "f" * 16, "signature": forged})  # the time of two keys: one of them is known
+    fake_hub.answers[INDEX] = (200, json.dumps(two).encode(), None)
+    assert hub.index().sequence == 2
+
+
+def test_signed_nonsense_is_refused(fake_hub):
+    good = fake_hub.body()
+    row = good["versions"][0]
+    for change, code in (
+        ({"format": 2}, "bad_answer"),
+        ({"sequence": 0}, "bad_answer"),
+        ({"sequence": "9"}, "bad_answer"),
+        ({"hub": "../../x"}, "bad_answer"),
+        ({"expires_at": "2026-02-31T00:00:00Z"}, "bad_answer"),
+        ({"expires_at": "soon"}, "bad_answer"),
+        ({"versions": {}}, "bad_answer"),
+        ({"versions": [row, row | {"file_sha256": "0" * 64}]}, "bad_answer"),
+    ):
+        fake_hub.answers[INDEX] = (200, fake_hub.signed(good | change), None)
+        assert _code(hub.index) == code, change
+    odd = [row | {"id": i} for i in ("../x/y", "con/aux", "a/b\x1b", 4)] + [
+        row | {"version": v} for v in (0, "1/../2", 1.5, None)
+    ]
+    fake_hub.answers[INDEX] = (200, fake_hub.signed(good | {"versions": [*odd, row]}), None)
+    assert list(hub.index().files) == [REF]
+
+
+def test_the_list_never_goes_back_even_with_an_empty_cache(fake_hub, tmp_path):
+    import shutil
+
+    old = fake_hub.signed()
+    fake_hub.sequence = 9
+    fake_hub.blocked = {"a" * 64: "harmful"}
+    assert hub.index().sequence == 9
+    fake_hub.answers[INDEX] = (200, old, None)
+    got = hub.index()  # a replayed list: the copy is newer
+    assert got.sequence == 9 and "older" in got.copy_because and "a" * 64 in got.blocked
+    shutil.rmtree(tmp_path / "user-cache")
+    assert _code(hub.index) == "old_index"
+    assert hub.blocked_here("a" * 64) == "harmful" and hub.blocked_here("b" * 64) is None
+
+
+def test_the_same_number_again_is_fine_and_costs_little(fake_hub):
+    hub.index()
+    assert hub.index().sequence == fake_hub.sequence
+    assert fake_hub.asked[-1][2]["If-None-Match"]  # "not changed", and the copy was checked again
+
+
+def test_a_changed_copy_is_not_believed(fake_hub):
+    hub.index()
+    f = hub._copies() / "index.json"
+    f.write_bytes(f.read_bytes().replace(b"quick-cuts", b"quick-cutz"))
+    fake_hub.answers[INDEX] = (500, b"", None)
+    assert _code(hub.index) == "unreachable"
+
+
+def test_a_list_past_its_date_brings_nothing_new(fake_hub):
+    fake_hub.expires = when(-1)
+    assert hub.index().expired()
+
+
+def test_the_copy_is_searched_and_read_when_the_hub_is_down(fake_hub):
+    fake_hub.about["example/loud-show"] = {"description": "Loud", "pace": "tight", "rating": {"count": 1, "average": 5}}
+    fake_hub.add("example/loud-show@1", "[captions]\nsize = 0.06\n", "Loud")
+    hub.search()  # keeps the copy
+    assert [p for _, p, _, _ in fake_hub.asked if "snapshot" in p]
+    fake_hub.close()
+    d = hub.search()
+    assert [c["id"] for c in d["styles"]] == ["example/loud-show", "example/quick-cuts"] and d["copy_of"]
+    assert (
+        [c["id"] for c in hub.search("LOUD")["styles"]]
+        == ["example/loud-show"]
+        == [c["id"] for c in hub.search(pace="tight")["styles"]]
+    )
+    assert hub.style("example/quick-cuts")["version"] == 1
+    assert _code(hub.style, "example/nothing") == "unreachable"
+    raw, lock = hub.download(REF, hub.index())
+    assert share.read(raw).share["id"] == "example/quick-cuts" and share.read_lock(lock)
+
+
+def test_a_snapshot_that_is_not_the_listed_one_is_refused(fake_hub):
+    index = hub.index()
+    path = f"/hub/v1/snapshot/{index.snapshot['sha256']}.json.gz"
+    fake_hub.answers[path] = (200, b"x" * index.snapshot["bytes"], None)
+    assert _code(hub._snapshot, index) == "bad_answer"
+
+
+def test_a_small_file_that_unpacks_to_a_huge_one_is_refused(fake_hub, monkeypatch):
+    import gzip
+
+    bomb = gzip.compress(b" " * (4 << 20))
+    monkeypatch.setattr(hub, "SNAPSHOT_OPEN_BYTES", 1 << 20)
+    fake_hub.snapshot = lambda: bomb
+    index = hub.index()
+    assert _code(hub._snapshot, index) == "bad_answer"
+
+
+def test_a_mirror_of_files_only_serves_as_well(fake_hub):
+    """A mirror is a plain copy of the signed list and the file of all styles: no search, no accounts."""
+    page = (404, b"<html>", None)
+    fake_hub.answers |= {"/hub/v1/profiles": page, "/hub/v1/profiles/example/quick-cuts": page}
+    fake_hub.answers |= {f"/hub/v1/profiles/example/quick-cuts/versions/1.{e}": page for e in ("toml", "lock.json")}
+    assert [c["id"] for c in hub.search()["styles"]] == ["example/quick-cuts"]
+    assert hub.style("example/quick-cuts")["version"] == 1
+    assert hub.download(REF, hub.index())[0] == fake_hub.styles["example/quick-cuts"][1][0]
+
+
+def test_a_bad_key_is_said(fake_hub, monkeypatch):
+    monkeypatch.setenv("RUSHES_HUB_KEY", "nonsense")
+    with pytest.raises(RushesError, match="not a public key"):
+        hub.index()

@@ -171,11 +171,12 @@ reinstall with the full list: `pipx install --force "rushes[...]"`. `--force` ke
 | `matte` | Cut-out of the person (ONNX Runtime, MediaPipe) | camera overlay, [background blur](background-blur.md) |
 | `ocr` | Reading on-screen text (RapidOCR, Tesseract) | screen recordings, thumbnail checks |
 | `serve` | The local web studio (`rushes serve`) | [the studio](gui.md) |
+| `hub` | The signature check of the list of [shared styles](../reference/shared-styles.md) (cryptography). Part of `serve` and `all` | `rushes profile get` |
 | `cut`, `audio`, `thumbs`, `graphics`, `cards`, `publish`, `agent` | Alternative cut engine, loudness tools, better thumbnails, on-screen text reading (RapidOCR, Tesseract) for graphics, cards, YouTube upload, MCP server | named in the stage and how-to pages |
 | `cinetic`, `llm-anthropic`, `generate-local` | Cinetic Studio renderer, Anthropic model provider, local image generation | named in the stage and how-to pages |
 | `cuda`, `rocm`, `directml`, `apple` | GPU backends for your vendor | [Hardware](../hardware.md) |
 | `gpu` | PyTorch for skin and bokeh frames on a GPU | [Hardware](../hardware.md) |
-| `all` | `asr`, `align`, `cut`, `audio`, `ocr`, `matte`, `face`, `thumbs`, `graphics`, `cards`, `publish`. Not `serve`, `agent`, `cinetic`, `llm-anthropic`, `generate-local` or `gpu`. | |
+| `all` | `asr`, `align`, `cut`, `audio`, `ocr`, `matte`, `face`, `thumbs`, `graphics`, `cards`, `publish`, `hub`. Not `serve`, `agent`, `cinetic`, `llm-anthropic`, `generate-local` or `gpu`. | |
 
 The use-case pages say which of these they add to the second install, for example "plus `matte` and `ocr`".
 

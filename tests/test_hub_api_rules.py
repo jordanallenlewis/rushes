@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from rushes import share
+from rushes import hub, share
 
 API = yaml.safe_load((Path(__file__).resolve().parents[1] / "docs" / "reference" / "hub-api.yaml").read_text(encoding="utf-8"))
 SCHEMAS = API["components"]["schemas"]
@@ -34,3 +34,29 @@ def test_the_limits_and_the_licence_are_the_same():
     assert SCHEMAS["Card"]["properties"]["description"]["maxLength"] == share.MAX_DESCRIPTION
     sent = _body("/hub/v1/profiles/{handle}/{name}/versions", "post")
     assert sent["licence"]["const"] == SCHEMAS["About"]["properties"]["licence"]["const"] == share.LICENCE
+
+
+def test_the_choices_are_the_same():
+    assert tuple(SCHEMAS["Kind"]["enum"]) == hub.KINDS and tuple(SCHEMAS["Pace"]["enum"]) == hub.PACES
+    asked = {p["name"]: p["schema"] for p in API["paths"]["/hub/v1/profiles"]["get"]["parameters"] if "name" in p}
+    assert tuple(asked["sort"]["enum"]) == hub.SORTS
+    assert tuple(SCHEMAS["Aspect"]["enum"]) == hub.ASPECTS
+    assert tuple(SCHEMAS["Aspects"]["additionalProperties"]["enum"]) == hub.VERDICTS
+    assert tuple(_body("/hub/v1/reports", "post")["reason"]["enum"]) == hub.REASONS
+
+
+def test_the_lengths_are_the_same():
+    sent, mine = (
+        _body("/hub/v1/profiles/{handle}/{name}/versions", "post"),
+        _body("/hub/v1/profiles/{handle}/{name}/rating", "put"),
+    )
+    assert sent["changes"]["maxLength"] == hub.MAX_CHANGES
+    assert sent["good_for"]["maxLength"] == sent["not_for"]["maxLength"] == hub.MAX_ABOUT
+    assert mine["good"]["maxLength"] == mine["better"]["maxLength"] == hub.MAX_RATING
+    assert _body("/hub/v1/reports", "post")["note"]["maxLength"] == hub.MAX_NOTE
+
+
+def test_the_signed_bytes_and_the_sign_in_are_described():
+    text = (Path(__file__).resolve().parents[1] / "docs" / "reference" / "hub-api.yaml").read_text(encoding="utf-8")
+    assert hub.CONTEXT.decode().strip() in text and hub.GRANT in text
+    assert SCHEMAS["Index"]["properties"]["format"]["const"] == 1

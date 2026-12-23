@@ -40,10 +40,14 @@ each of them off:
 | Source cards | you turn on `[cards]` | a request to the page you list, or whose address is spoken in the recording |
 | An AI agent you connect (`rushes agent`, `rushes mcp`) | you start it | what the Rushes tools return, after the same check; files the agent opens by itself are not covered |
 | Publishing | you run `rushes publish` | the finished video and its text |
+| Shared styles | you use one of the `rushes profile` commands for them (`search`, `look`, `get`, `try`, `update`, `fork`, `publish`, `withdraw`, `rate`, `report`, `sign-in`) or the same in the studio; never by itself and never during a run | the words you search for and the style's name. After you sign in and only for what you confirm: the style you publish, your rating, your report. No take data |
 | Downloads | `rushes models fetch`, `rushes tools install`, example footage, update checks; a speech model the first time it is used | no take data |
 
 Rushes looks for a language model server on your own machine (ports 8080, 11434 and 1234 on `127.0.0.1`) unless
 `llm.provider = "none"`.
+
+`rushes profile hub off` switches everything about shared styles off. The list that says which styles are real is signed;
+Rushes checks the signature, and every rule for a [shared style](docs/reference/shared-styles.md) again, on your computer.
 
 Rushes has no telemetry. Two libraries it uses do, in their newer releases, and Rushes keeps both quiet: ONNX Runtime
 reports usage to Microsoft unless `ORT_DISABLE_TELEMETRY=1` is set, so Rushes sets it (a value you set yourself is

@@ -1,0 +1,973 @@
+"""The hub's client: finding shared styles on the internet, and the signed list that says which files are real.
+
+A hub is a site where people share styles (docs/reference/hub-api.yaml describes one; anyone may run one). This module is
+the only one that talks to it, and only when the person asked for something about shared styles: ``rushes profile
+search | look | get | try | update | fork | publish | withdraw | rate | report | sign-in``, or the same in the studio.
+What is done with a style once it is here is in ``rushes.hub_styles``.
+
+**Never trust a hub.** What it says is shown, cleaned and cut to length. What gets installed is only a file whose SHA-256
+is in the hub's signed list (``index``), that is not on the list's block list, and that passes every rule for shared
+styles again on this computer (``rushes.share``). The keys that may sign are in ``KEYS``; without one the list is refused.
+So any copy of the list and of the files is as good as the original, from a mirror or from this computer's cache.
+
+Files: the last good list and all styles in one file are in the user's cache folder; the highest list number seen and
+the block list are in the data folder (``hub-seen.json``), so that emptying the cache takes no protection away; the
+sign-in is in ``hub.json`` next to the settings, mode 0600.
+
+Invariants:
+- A run opens no connection for shared styles: no stage's code reaches this module. Test: tests/test_hub_client.py::test_no_stage_can_reach_the_hub
+- Switched off, nothing is asked: every request goes through ``_ask``. Test: tests/test_hub_client.py::test_switched_off_nothing_is_asked
+- A list with a wrong signature, a lower number than one seen, or past its date brings nothing new here. Test: tests/test_hub_index.py::test_a_list_that_is_not_the_hubs_is_refused
+- An answer is limited in size and in time, and a redirect is refused. Test: tests/test_hub_client.py::test_a_hostile_answer_is_a_plain_error
+- Nothing the hub says reaches the terminal with control characters in it, or becomes a path. Test: tests/test_hub_client.py::test_what_a_hub_says_is_cleaned
+- The sign-in goes only to the hub it came from, and is never in a message. Test: tests/test_hub_account.py::test_the_sign_in_goes_nowhere_else
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import datetime
+import hashlib
+import http.client
+import io
+import json
+import os
+import re
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zlib
+from collections.abc import Iterator
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+from . import settings, share
+from .contract import RushesError
+from .util import user_cache_dir, user_data_dir
+
+URL = "https://rushes.cloud"  # the hub's address; RUSHES_HUB_URL names another one, or "none"
+NAME = "rushes.cloud"  # what that hub's list says it is the list of
+# The public halves of the keys that may sign that list: the one in use and the next, 32 bytes each in base64. Empty until
+# the release key exists: until then every list is refused. RUSHES_HUB_KEY gives the key of a hub of your own.
+KEYS: tuple[str, ...] = ()
+CONTEXT = b"rushes-hub-index-v1\n"
+
+KINDS = ("camera", "screen", "narrated", "vertical")
+PACES = ("tight", "natural", "loose")
+SORTS = ("best", "new", "name")
+ASPECTS = ("pacing", "captions", "picture", "movement", "graphics", "sound", "shorts", "easy")
+VERDICTS = ("well", "so-so", "badly")
+REASONS = ("harmful", "harassment", "impersonation", "private", "spam", "broken", "other")
+MAX_ABOUT = 200  # good_for, not_for
+MAX_CHANGES = 120
+MAX_RATING = 500  # good, better
+MAX_NOTE = 1000
+
+STEP_S = 10.0  # the longest silence, and the longest wait for a connection
+TOTAL_S = 25.0  # one whole answer
+COPY_S = 8.0  # keeping a copy for later never holds anyone up
+JSON_BYTES = 4 << 20
+INDEX_BYTES = 16 << 20
+SNAPSHOT_BYTES = 16 << 20
+SNAPSHOT_OPEN_BYTES = 128 << 20  # unpacked
+COPY_EVERY_S = 3600.0
+VERSIONS = 200
+CARDS = 100
+
+_SHA = re.compile(r"[0-9a-f]{64}\Z")
+_WORD = re.compile(r"[a-z][a-z0-9_]{0,39}\Z")
+_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z\Z")
+_HOST = re.compile(r"[a-z0-9]([a-z0-9.-]{0,98}[a-z0-9])?\Z")
+_RELEASE = re.compile(r"[0-9][0-9a-z.]{0,39}\Z")
+_KEY = re.compile(r"[a-z0-9_]{1,60}(\.[a-z0-9_]{1,60}){0,3}\Z")
+_ID = re.compile(r"[A-Za-z0-9_-]{1,80}\Z")
+
+
+class HubError(RushesError):
+    """The hub could not be used. ``code`` is a word that does not change: ``off``, ``closed``, ``unreachable``,
+    ``bad_answer``, ``no_key``, ``no_index``, ``expired``, ``blocked``, ``signed_out``, ``agent``, or the hub's own word."""
+
+    def __init__(self, code: str, message: str, fix: str = "", kind: str = "engine_unavailable", **more: Any):
+        super().__init__(kind, message, fix=fix)
+        self.code = code
+        self.more = more
+
+
+def _bad(what: str) -> HubError:
+    return HubError("bad_answer", f"the hub's answer makes no sense ({what}), so nothing was done with it", "try again later")
+
+
+# ------------------------------------------------------------------------------------------------ where, and whether at all
+def _loopback(host: str | None) -> bool:
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
+def address() -> str:
+    """The hub's address, "" for none. Only https, or this computer itself."""
+    given = os.environ.get("RUSHES_HUB_URL", "").strip()
+    if given.lower() in ("none", "off"):
+        return ""
+    url = (given or URL).rstrip("/")
+    try:
+        p = urllib.parse.urlsplit(url)
+        good = p.scheme == "https" or (p.scheme == "http" and _loopback(p.hostname))
+        good = good and bool(p.hostname) and p.port != 0 and not (p.username or p.password or p.query or p.fragment)
+    except ValueError:
+        good = False
+    if not good or not re.fullmatch(r"[\x21-\x7e]{1,300}", url):
+        raise RushesError(
+            "usage", "RUSHES_HUB_URL is not the address of a hub", fix="use https://…, or none to switch shared styles off"
+        )
+    return url
+
+
+def enabled() -> bool:
+    return bool(address()) and settings.hub_on()
+
+
+def in_agent_session() -> bool:
+    return os.environ.get("RUSHES_AGENT_GUARD") == "1"
+
+
+def person_only(what: str) -> None:
+    """An agent session may read about styles. What changes profiles, or says something in the person's name, is theirs."""
+    if in_agent_session():
+        raise HubError(
+            "agent", f"an agent session cannot {what}: that is for the person to do", "run the command yourself", "usage"
+        )
+
+
+def _on() -> str:
+    if not enabled():
+        raise HubError("off", "shared styles on the internet are switched off", "rushes profile hub on", "usage")
+    return address()
+
+
+# ------------------------------------------------------------------------------------------------ one request
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_a: Any, **_kw: Any) -> None:
+        return None  # it becomes an HTTPError with its 3xx status
+
+
+class _Line:
+    """The connection of one request, so that it can be cut when its time is over, wherever it hangs."""
+
+    def __init__(self) -> None:
+        self.socks: list[Any] = []
+
+    def _note(self, cls: type) -> Any:
+        line = self
+
+        class Conn(cls):  # type: ignore[misc, valid-type]
+            def connect(self) -> None:
+                super().connect()
+                line.socks.append(self.sock)
+
+        return Conn
+
+    def handlers(self) -> list[urllib.request.BaseHandler]:
+        plain, tls = self._note(http.client.HTTPConnection), self._note(http.client.HTTPSConnection)
+
+        class Http(urllib.request.HTTPHandler):
+            def http_open(self, req: urllib.request.Request) -> Any:
+                return self.do_open(plain, req)
+
+        class Https(urllib.request.HTTPSHandler):
+            def https_open(self, req: urllib.request.Request) -> Any:
+                return self.do_open(tls, req)
+
+        return [Http(), Https()]
+
+    def cut(self) -> None:
+        for s in self.socks:
+            with contextlib.suppress(OSError, ValueError):
+                s.shutdown(2)
+
+
+@dataclass(frozen=True)
+class Answer:
+    status: int
+    body: bytes
+    etag: str
+
+
+def _ask(
+    method: str, path: str, *, body: dict | None = None, token: str = "", etag: str = "", limit: int = JSON_BYTES,
+    total: float = TOTAL_S,
+) -> Answer:  # fmt: skip
+    """One request to the hub: no redirect, no more than ``limit`` bytes and ``total`` seconds. ``HubError`` for no answer
+    and for one that no hub gives; a refusal in the hub's own words comes back as an ``Answer`` like any other."""
+    base = _on()
+    head = {"Accept": "*/*", "Accept-Encoding": "identity", "User-Agent": "rushes-hub/1"}
+    data = None
+    if body is not None:
+        data, head["Content-Type"] = json.dumps(body).encode(), "application/json"
+    if token:
+        head["Authorization"] = f"Bearer {token}"
+    if etag:
+        head["If-None-Match"] = etag
+    line = _Line()
+    direct = [urllib.request.ProxyHandler({})] if _loopback(urllib.parse.urlsplit(base).hostname) else []
+    end = time.monotonic() + total
+    timer = threading.Timer(total, line.cut)
+    timer.daemon = True
+    timer.start()
+    try:
+        opener = urllib.request.build_opener(*direct, _NoRedirect(), *line.handlers())
+        req = urllib.request.Request(base + path, data, head, method=method)
+        try:
+            r = opener.open(req, timeout=min(STEP_S, total))
+        except urllib.error.HTTPError as e:
+            r = e
+        with r:
+            status = int(r.status or 0)
+            if 300 <= status < 400 and status != 304:
+                raise _bad("it points to another address")
+            if (r.headers.get("Content-Encoding") or "identity").lower() != "identity":
+                raise _bad("it is packed")
+            got = bytearray()
+            while chunk := r.read1(65536):
+                got += chunk
+                if len(got) > limit:
+                    raise _bad("it is far too large")
+                if time.monotonic() > end:
+                    break
+            if time.monotonic() > end or getattr(r, "length", None):  # cut off, by the clock or by the other side
+                raise TimeoutError("not a whole answer")
+            tag = r.headers.get("ETag") or ""
+            return Answer(status, bytes(got), tag if re.fullmatch(r"[\x21-\x7e]{1,200}", tag) else "")
+    except HubError:
+        raise
+    except (OSError, http.client.HTTPException, ValueError, AttributeError) as e:  # AttributeError: cut in mid-handshake
+        slow = time.monotonic() > end or isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
+        raise HubError(
+            "unreachable",
+            f"the hub {'is too slow right now' if slow else 'cannot be reached'}",
+            "check your connection or try again later; styles you have keep working",
+        ) from None
+    finally:
+        timer.cancel()
+
+
+def _no_constant(name: str) -> None:
+    raise ValueError(name)
+
+
+def _json(raw: bytes) -> dict[str, Any]:
+    try:
+        doc = json.loads(raw.decode("utf-8"), parse_constant=_no_constant)
+    except (ValueError, RecursionError):
+        raise _bad("it is not JSON") from None
+    if not isinstance(doc, dict):
+        raise _bad("it is not an object")
+    return doc
+
+
+def _call(method: str, path: str, *, body: dict | None = None, token: str = "") -> dict[str, Any]:
+    """A request whose answer is JSON. A refusal is raised as ``HubError`` with the hub's own word as its code."""
+    a = _ask(method, path, body=body, token=token)
+    if 200 <= a.status < 300:
+        return _json(a.body)
+    raise refusal(a)
+
+
+def refusal(a: Answer) -> HubError:
+    """What an answer that is not a yes means, for a person."""
+    try:
+        doc = _json(a.body)
+    except HubError:
+        doc = {}
+    word = doc.get("error")
+    word = word if isinstance(word, str) and _WORD.match(word) else ""
+    if not word:
+        if a.status == 404:  # a hub says "not_found" in JSON; a site without one says it with a page
+            return HubError(
+                "closed",
+                "shared styles are not open yet",
+                "you can send styles as files today: rushes profile export, rushes profile import",
+            )
+        if a.status >= 500 or a.status == 429:
+            return HubError("unreachable", "the hub has a problem right now", "try again later; styles you have keep working")
+        return _bad(f"status {a.status}")
+    said = words(doc.get("message"), 300) or f"the hub said no ({word})"
+    problems = [
+        {"code": p["code"], "key": words(p.get("key"), 80), "text": words(p.get("text"), 200)}
+        for p in _rows(doc, "problems", 40)
+        if isinstance(p.get("code"), str) and _WORD.match(p["code"])
+    ]
+    fix = {
+        410: "choose another style: rushes profile search",
+        401: "rushes profile sign-in",
+        429: "wait a little, then try again",
+        503: "try again later",
+    }.get(a.status, "change what it names, then try again")
+    kind = "engine_unavailable" if a.status >= 500 or a.status == 429 else "usage"
+    code = "signed_out" if a.status == 401 else word
+    return HubError(code, said, fix, kind, problems=problems, latest=_whole(doc.get("latest")), status=a.status)
+
+
+# ------------------------------------------------------------------------------------------------ what an answer may hold
+def words(v: Any, most: int) -> str:
+    """Someone else's text for showing: one line, no control or invisible characters, at most ``most`` characters. An
+    agent session gets none of it: a model would read it as part of its task."""
+    if not isinstance(v, str) or in_agent_session():
+        return ""
+    return share.clean(v[: most * 4])[:most]
+
+
+def _whole(v: Any, lo: int = 0, hi: int = 999_999) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi else None
+
+
+def _one_of(v: Any, of: tuple[str, ...]) -> str:
+    return v if isinstance(v, str) and v in of else ""
+
+
+def _match(v: Any, what: re.Pattern[str]) -> str:
+    return v if isinstance(v, str) and what.match(v) else ""
+
+
+def _rows(doc: dict[str, Any], key: str, most: int) -> list[dict[str, Any]]:
+    v = doc.get(key)
+    return [x for x in v[:most] if isinstance(x, dict)] if isinstance(v, list) else []
+
+
+def good_id(v: Any) -> str:
+    """``handle/name``, or "" for anything that could be a path or a device."""
+    return v if isinstance(v, str) and share._ref_ok(f"{v}@1") else ""  # noqa: SLF001
+
+
+def _builtin(v: Any) -> str:
+    return v if isinstance(v, str) and v in share._builtin_names() else ""  # noqa: SLF001
+
+
+def _card(d: dict[str, Any]) -> dict[str, Any] | None:
+    """One style of a list, made of known shapes only; None when it has no usable name or version."""
+    ref, version = good_id(d.get("id")), _whole(d.get("version"), 1)
+    if not ref or version is None:
+        return None
+    rating = d.get("rating") if isinstance(d.get("rating"), dict) else {}
+    average = rating.get("average")
+    average = round(float(average), 1) if isinstance(average, int | float) and 1 <= average <= 5 else None
+    handle, _, name = ref.partition("/")
+    return {
+        "id": ref,
+        "handle": handle,
+        "name": name,
+        "version": version,
+        "description": words(d.get("description"), share.MAX_DESCRIPTION),
+        "extends": _builtin(d.get("extends")),
+        "kind": _one_of(d.get("kind"), KINDS),
+        "pace": _one_of(d.get("pace"), PACES),
+        "rating": {"count": _whole(rating.get("count"), 0, 10**9) or 0, "average": average},
+        "comments": _whole(d.get("comments"), 0, 10**9) or 0,
+        "published_at": _match(d.get("published_at"), _TIME),
+        "updated_at": _match(d.get("updated_at"), _TIME),
+    }
+
+
+def _version(d: dict[str, Any]) -> dict[str, Any] | None:
+    n = _whole(d.get("version"), 1)
+    if n is None:
+        return None
+    parent = d.get("parent")
+    changed = d.get("changed_settings")
+    return {
+        "version": n,
+        "release": _match(d.get("release"), _RELEASE),
+        "extends": _builtin(d.get("extends")),
+        "parent": parent if isinstance(parent, str) and share._ref_ok(parent) else None,  # noqa: SLF001
+        "changes": words(d.get("changes"), MAX_CHANGES),
+        "changed_settings": [k for k in changed[:400] if _match(k, _KEY)] if isinstance(changed, list) else [],
+        "file_sha256": _match(d.get("file_sha256"), _SHA),
+        "published_at": _match(d.get("published_at"), _TIME),
+    }
+
+
+def _about(d: dict[str, Any], card: dict[str, Any]) -> dict[str, Any]:
+    return card | {
+        "good_for": words(d.get("good_for"), MAX_ABOUT),
+        "not_for": words(d.get("not_for"), MAX_ABOUT),
+        "licence": share.LICENCE,  # the only one there is: the file is refused when it says another
+        "same_as": good_id(d.get("same_as")) or None,
+    }
+
+
+# ------------------------------------------------------------------------------------------------ the signed list
+@dataclass(frozen=True)
+class Index:
+    """The hub's list, after its signature was checked."""
+
+    hub: str
+    sequence: int
+    created_at: str
+    expires_at: str
+    files: dict[str, tuple[str, str]]  # "handle/name@version" -> SHA-256 of the file and of the lock
+    blocked: dict[str, str]  # SHA-256 of a file -> why
+    snapshot: dict[str, Any] | None
+    copy_because: str = ""  # it is the copy on this computer, and why
+
+    def expired(self, now: float | None = None) -> bool:
+        end = datetime.datetime.fromisoformat(self.expires_at.replace("Z", "+00:00")).timestamp()
+        return end <= (time.time() if now is None else now)
+
+    def versions(self, ref: str) -> list[int]:
+        """Every version of a style that can still be fetched, withdrawn ones too, the newest first."""
+        found = [int(v) for v in (k.rpartition("@")[2] for k in self.files if k.rpartition("@")[0] == ref)]
+        return sorted((v for v in found if self.files[f"{ref}@{v}"][0] not in self.blocked), reverse=True)
+
+
+def key_id(public: bytes) -> str:
+    return hashlib.sha256(public).hexdigest()[:16]
+
+
+def no_key() -> HubError:
+    return HubError(
+        "no_key",
+        "this Rushes has no key to check the hub's list of styles with, so it refuses the list and installs nothing",
+        "update Rushes; for a hub of your own, put its public key into RUSHES_HUB_KEY",
+    )
+
+
+def _keys() -> tuple[bytes, ...]:
+    """The public keys whose list is believed: the ones in this program, or the one of a hub of your own."""
+    given = os.environ.get("RUSHES_HUB_KEY", "").split()
+    out = []
+    for k in given or KEYS:
+        try:
+            raw = base64.b64decode(k, validate=True)
+        except ValueError:
+            raw = b""
+        if len(raw) != 32:
+            raise RushesError("usage", "RUSHES_HUB_KEY is not a public key", fix="use the 32 bytes in base64 the hub names")
+        out.append(raw)
+    if not out:
+        raise no_key()
+    return tuple(out)
+
+
+def verify(signed: bytes, keys: tuple[bytes, ...]) -> Index:
+    """The list in ``signed``, once a key in ``keys`` has signed its very bytes. Nothing in it is read before that."""
+    try:
+        from cryptography.exceptions import InvalidSignature  # noqa: PLC0415
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey  # noqa: PLC0415
+    except ImportError:
+        raise HubError(
+            "no_key",
+            "checking the hub's list of styles needs the cryptography package",
+            "pip install 'rushes[hub]'",
+            "missing_tool",
+        ) from None
+    doc = _json(signed)
+    text, by_id = doc.get("index"), {key_id(k): k for k in keys}
+    good = False
+    for s in _rows(doc, "signatures", 4) if isinstance(text, str) else []:
+        key, given = by_id.get(str(s.get("key_id"))), s.get("signature")
+        if key is None or not isinstance(given, str):
+            continue
+        with contextlib.suppress(InvalidSignature, ValueError):
+            Ed25519PublicKey.from_public_bytes(key).verify(base64.b64decode(given, validate=True), CONTEXT + text.encode())
+            good = True
+    if not good:
+        raise HubError(
+            "bad_signature",
+            "the list of shared styles is not signed by the hub, so it was refused",
+            "try again later or on another network; if it stays, update Rushes",
+        )
+    return _index(_json(text.encode()))  # type: ignore[union-attr]
+
+
+def _index(d: dict[str, Any]) -> Index:
+    if d.get("format") != 1:
+        raise HubError("bad_answer", "the hub's list is made for a newer Rushes", "update Rushes")
+    name, sequence = _match(d.get("hub"), _HOST), _whole(d.get("sequence"), 1, 2**53)
+    made, ends = _match(d.get("created_at"), _TIME), _match(d.get("expires_at"), _TIME)
+    if not (name and sequence and made and ends and isinstance(d.get("versions"), list) and isinstance(d.get("blocked"), list)):
+        raise _bad("its list lacks a part")
+    files: dict[str, tuple[str, str]] = {}
+    for v in _rows(d, "versions", 10**6):
+        ref = f"{v.get('id')}@{v.get('version')}"
+        hashes = (_match(v.get("file_sha256"), _SHA), _match(v.get("values_sha256"), _SHA))
+        if not share._ref_ok(ref) or not all(hashes):  # noqa: SLF001 - a name this computer could not keep
+            continue
+        if files.setdefault(ref, hashes) != hashes:
+            raise _bad("its list names one version twice")
+    blocked = {
+        b["file_sha256"]: words(b.get("reason"), 200) for b in _rows(d, "blocked", 10**6) if _match(b.get("file_sha256"), _SHA)
+    }
+    snap = d.get("snapshot")
+    if isinstance(snap, dict):
+        size = _whole(snap.get("bytes"), 1, SNAPSHOT_BYTES)
+        snap = {"sha256": snap["sha256"], "bytes": size} if _match(snap.get("sha256"), _SHA) and size else None
+    try:
+        out = Index(name, sequence, made, ends, files, blocked, snap if isinstance(snap, dict) else None)
+        out.expired()
+    except ValueError:
+        raise _bad("its list has no real date") from None
+    return out
+
+
+# ---- what was seen: it outlives the cache
+def _seen_file() -> Path:
+    return user_data_dir() / "hub-seen.json"
+
+
+def _seen() -> dict[str, dict[str, Any]]:
+    """For each hub, the highest list number accepted and that list's blocked files."""
+    try:
+        doc = json.loads(_seen_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in doc.items() if isinstance(v, dict)} if isinstance(doc, dict) else {}
+
+
+def _accept(index: Index) -> None:
+    """Take a list as the newest, or refuse it because a newer one was here before."""
+    from .cache import atomic_write, file_lock  # noqa: PLC0415
+
+    f = _seen_file()
+    with file_lock(f.with_name(f".{f.name}.lock")):
+        seen = _seen()
+        had = _whole(seen.get(index.hub, {}).get("sequence"), 0, 2**53) or 0
+        if index.sequence < had:
+            raise HubError(
+                "old_index",
+                f"the list of shared styles is older than one this computer has seen ({index.sequence}, not {had}), so it was refused",
+                "try again later or on another network",
+            )
+        if index.sequence == had:
+            return
+        # with reasons cleaned: `rushes run` shows them
+        seen[index.hub] = {"sequence": index.sequence, "created_at": index.created_at, "blocked": index.blocked}
+        with atomic_write(f) as tmp:
+            Path(tmp).write_text(json.dumps(seen), encoding="utf-8")
+
+
+def blocked_here(file_sha256: str) -> str | None:
+    """Why a file is on the block list this computer saw last, or None. Reads local files only."""
+    for hub in _seen().values():
+        blocked = hub.get("blocked")
+        if isinstance(blocked, dict) and file_sha256 in blocked:
+            return share.clean(str(blocked[file_sha256]))[:200] or "no reason given"
+    return None
+
+
+# ---- the copy for when the hub cannot be reached
+def _copies() -> Path:
+    where = hashlib.sha256(address().encode()).hexdigest()[:16]  # an address is no file name
+    return user_cache_dir() / "hub" / where
+
+
+def _keep(f: Path, data: bytes) -> None:
+    from .cache import atomic_write  # noqa: PLC0415
+
+    with contextlib.suppress(OSError), atomic_write(f) as tmp:  # a full disk takes nothing away but the copy
+        Path(tmp).write_bytes(data)
+
+
+def _read(f: Path, limit: int) -> bytes:
+    try:
+        with f.open("rb") as h:
+            data = h.read(limit + 1)
+    except OSError:
+        return b""
+    return data if len(data) <= limit else b""
+
+
+def _checked(signed: bytes) -> Index:
+    index = verify(signed, _keys())
+    if not os.environ.get("RUSHES_HUB_KEY") and index.hub != NAME:
+        raise _bad("its list is another hub's")
+    _accept(index)
+    return index
+
+
+def _copy() -> Index | None:
+    """The list kept on this computer, checked like a new one."""
+    raw = _read(_copies() / "index.json", INDEX_BYTES)
+    if not raw:
+        return None
+    try:
+        got = _checked(raw)
+    except HubError as e:
+        if e.code == "no_key":
+            raise
+        return None
+    return replace(got, copy_because="the hub was not asked")
+
+
+def index(*, total: float = TOTAL_S) -> Index:
+    """The hub's signed list, checked. When the hub gives none that is good, the copy on this computer (``copy_because``)."""
+    _on()
+    try:
+        _keys()
+    except HubError:
+        a = _ask("GET", "/hub/v1")  # a hub that is not open is the first thing to know
+        raise (refusal(a) if a.status == 404 else no_key()) from None
+    folder = _copies()
+    kept = _copy()
+    tag = _read(folder / "etag", 200).decode("ascii", "ignore") if kept else ""
+    try:
+        a = _ask("GET", "/hub/v1/index.json", etag=tag, limit=INDEX_BYTES, total=total)
+        if a.status == 304 and kept:
+            _keep(folder / "asked", b"")
+            return replace(kept, copy_because="")
+        if a.status != 200:
+            raise refusal(a)
+        got = _checked(a.body)
+    except HubError as e:
+        if kept is None or e.code == "closed":
+            raise
+        return replace(kept, copy_because=e.message)
+    _keep(folder / "index.json", a.body)
+    _keep(folder / "etag", a.etag.encode())
+    _keep(folder / "asked", b"")
+    return got
+
+
+def _snapshot(index: Index, *, ask: bool = True, total: float = TOTAL_S) -> list[dict[str, Any]]:
+    """Every style in one file, by the hash in the signed list: the copy here, else the hub's (``ask``)."""
+    if index.snapshot is None:
+        return []
+    sha, f = index.snapshot["sha256"], _copies() / "snapshot.json.gz"
+    raw = _read(f, SNAPSHOT_BYTES)
+    if share.sha256(raw) != sha:
+        if not ask:
+            return []
+        a = _ask("GET", f"/hub/v1/snapshot/{sha}.json.gz", limit=index.snapshot["bytes"], total=total)
+        if a.status != 200:
+            raise refusal(a)
+        if share.sha256(a.body) != sha:
+            raise _bad("the file of all styles is not the one in its list")
+        raw = a.body
+        _keep(f, raw)
+    try:
+        unpack = zlib.decompressobj(31)
+        text = unpack.decompress(raw, SNAPSHOT_OPEN_BYTES)
+        if not unpack.eof:
+            raise _bad("the file of all styles is far too large")
+    except zlib.error:
+        raise _bad("the file of all styles is broken") from None
+    return _rows(_json(text), "styles", 10**5)
+
+
+def keep_copy() -> None:
+    """After the hub answered: have its list and all styles here for the day it does not. Now and then, quickly, and
+    never a reason for an error."""
+    with contextlib.suppress(HubError, RushesError, OSError):
+        asked = _copies() / "asked"
+        if asked.exists() and time.time() - asked.stat().st_mtime < COPY_EVERY_S:
+            return
+        _keep(asked, b"")  # also when it fails: the next try is in an hour
+        _snapshot(index(total=COPY_S), total=COPY_S)
+
+
+# ------------------------------------------------------------------------------------------------ reading
+def _offline(e: HubError) -> tuple[Index, list[dict[str, Any]]]:
+    """The styles of the copy on this computer, or the error that made it necessary. A closed hub is no hub that is down.
+    A plain copy of the hub's files has no search: what it has is the list, and with it all styles in one file."""
+    if e.code == "closed":
+        try:
+            listed = index()
+        except HubError as f:
+            raise (e if f.code in ("closed", "no_key", "no_index") else f) from None
+        return listed, [r for r in _snapshot(listed) if r.get("file_sha256") not in listed.blocked]
+    if e.code not in ("unreachable", "bad_answer", "rate_limited", "daily_limit"):
+        raise e
+    try:
+        kept = _copy()
+        rows = _snapshot(kept, ask=False) if kept else []
+    except HubError:
+        raise e from None
+    if not kept or not rows:
+        raise e
+    return kept, [r for r in rows if r.get("file_sha256") not in kept.blocked]
+
+
+def search(q: str = "", *, kind: str = "", pace: str = "", sort: str = "best", page: int = 1) -> dict[str, Any]:
+    """``{styles, page, more, copy_of}``; ``copy_of`` is the date of the copy when the hub could not be asked, else None."""
+    q = " ".join(share.clean(q[:200]).split())[:40]
+    ask = {"q": q, "kind": kind, "pace": pace, "sort": sort, "page": str(page)}
+    try:
+        d = _call("GET", "/hub/v1/profiles?" + urllib.parse.urlencode({k: v for k, v in ask.items() if v}))
+        cards = [c for x in _rows(d, "styles", CARDS) if (c := _card(x))]
+        out = {"styles": cards, "page": page, "more": d.get("more") is True, "copy_of": None}
+    except HubError as e:
+        kept, rows = _offline(e)
+        cards = [_about(x, c) for x in rows if (c := _card(x))]
+        hit = lambda c: all(w in f"{c['id']} {c['description']} {c['good_for']}".lower() for w in q.lower().split())  # noqa: E731
+        cards = [c for c in cards if hit(c) and (not kind or c["kind"] == kind) and (not pace or c["pace"] == pace)]
+        order = {
+            "best": lambda c: (-(c["rating"]["average"] or 0), -c["rating"]["count"], c["id"]),
+            "new": lambda c: ([-ord(x) for x in c["published_at"]], c["id"]),
+            "name": lambda c: (c["name"], c["handle"]),
+        }[sort]
+        cards.sort(key=order)
+        at = (page - 1) * 24
+        return {"styles": cards[at : at + 24], "page": page, "more": len(cards) > at + 24, "copy_of": kept.created_at}
+    keep_copy()
+    return out
+
+
+def style(ref: str) -> dict[str, Any]:
+    """One style with its versions, the newest first."""
+    if not good_id(ref):
+        raise RushesError(
+            "usage", "that is not the name of a shared style", fix="write handle/name, for example example/quick-cuts"
+        )
+    try:
+        d = _call("GET", f"/hub/v1/profiles/{ref}")
+        card, copy_of = _card(d), None
+        versions = [v for x in _rows(d, "versions", VERSIONS) if (v := _version(x))]
+        preview = d.get("preview") if isinstance(d.get("preview"), dict) else {}
+        measured = preview.get("measured") if isinstance(preview.get("measured"), dict) else {}
+        measured = {
+            k: v for k, v in list(measured.items())[:40] if _match(k, _KEY) and isinstance(v, int | float) and abs(v) < 1e9
+        }
+    except HubError as e:
+        if e.code == "not_found":
+            raise not_there(ref) from None
+        kept, rows = _offline(e)
+        d = next((x for x in rows if x.get("id") == ref), {})
+        card, copy_of = _card(d), kept.created_at
+        if card is None:
+            raise HubError(
+                "unreachable", f"the hub cannot be reached, and {ref} is not in the copy of {copy_of[:10]}", e.fix
+            ) from None
+        versions = [_version(d | {"published_at": d.get("updated_at"), "release": "", "changes": ""}) or {}]
+        preview, measured = {}, {}
+    if card is None or card["id"] != ref or not versions:
+        raise _bad("it is about another style")
+    versions.sort(key=lambda v: -v["version"])
+    return _about(d, card) | {
+        "version": versions[0]["version"],
+        "versions": versions,
+        "poster": isinstance(preview.get("poster"), str),
+        "measured": measured,
+        "copy_of": copy_of,
+    }
+
+
+def not_there(ref: str) -> HubError:
+    return HubError("not_found", f"there is no shared style {ref}: it may have been withdrawn", "rushes profile search", "usage")
+
+
+def ratings(ref: str) -> dict[str, Any]:
+    """The newest ratings and the aspects counted."""
+    d = _call("GET", f"/hub/v1/profiles/{ref}/ratings")
+    out = []
+    for r in _rows(d, "ratings", 100):
+        stars, version, handle = _whole(r.get("stars"), 1, 5), _whole(r.get("version"), 1), r.get("handle")
+        if stars is None or version is None or not isinstance(handle, str) or not share.HANDLE.match(handle):
+            continue
+        out.append(
+            {
+                "id": _match(r.get("id"), _ID),
+                "handle": handle,
+                "stars": stars,
+                "version": version,
+                "aspects": _aspects(r.get("aspects")),
+                "good": words(r.get("good"), MAX_RATING),
+                "better": words(r.get("better"), MAX_RATING),
+                "rated_at": _match(r.get("rated_at"), _TIME),
+            }
+        )
+    counted = [
+        {"aspect": a["aspect"], **{v: _whole(a.get(v), 0, 10**9) or 0 for v in VERDICTS}}
+        for a in _rows(d, "aspects", len(ASPECTS))
+        if _one_of(a.get("aspect"), ASPECTS)
+    ]
+    return {"ratings": out, "aspects": counted}
+
+
+def _aspects(v: Any) -> dict[str, str]:
+    return {k: x for k, x in v.items() if _one_of(k, ASPECTS) and _one_of(x, VERDICTS)} if isinstance(v, dict) else {}
+
+
+def download(ref: str, index: Index) -> tuple[bytes, bytes]:
+    """The file and the lock of ``handle/name@version``, byte for byte the ones in the signed list: from the hub, else
+    from the file of all styles."""
+    want = index.files[ref]
+    name, _, version = ref.rpartition("@")
+    try:
+        out = []
+        for ending, sha in zip(("toml", "lock.json"), want, strict=True):
+            a = _ask("GET", f"/hub/v1/profiles/{name}/versions/{version}.{ending}", limit=share.MAX_BYTES)
+            if a.status != 200:
+                raise refusal(a)
+            if share.sha256(a.body) != sha:
+                raise HubError(
+                    "bad_answer",
+                    f"what the hub sent as {ref} is not the file in its signed list, so it was refused",
+                    "try again later or on another network",
+                )
+            out.append(a.body)
+        return out[0], out[1]
+    except HubError as e:
+        with contextlib.suppress(HubError):
+            for d in _snapshot(index, ask=e.code != "unreachable"):
+                pair = tuple(str(d.get(k)).encode("utf-8", "replace") for k in ("file", "lock"))
+                if d.get("id") == name and (share.sha256(pair[0]), share.sha256(pair[1])) == want:
+                    return pair[0], pair[1]
+        raise
+
+
+# ------------------------------------------------------------------------------------------------ preview pictures
+POSTER_BYTES = 1 << 20
+POSTER_PIXELS = 2048
+_PICTURES = ("JPEG", "PNG", "WEBP")
+
+
+def poster(ref: str) -> bytes:
+    """A style's preview picture as a new JPEG made here from its pixels: whatever else was in the file is gone."""
+    d = _call("GET", f"/hub/v1/profiles/{ref}") if good_id(ref) else {}
+    path = (d.get("preview") or {}).get("poster") if isinstance(d.get("preview"), dict) else None
+    m = re.fullmatch(r"/hub/v1/previews/([0-9a-f]{64})/poster", path) if isinstance(path, str) else None
+    if m is None:
+        raise HubError("not_found", "this style has no preview picture yet", "", "usage")
+    a = _ask("GET", m[0], limit=POSTER_BYTES)
+    if a.status != 200:
+        raise refusal(a)
+    return repaint(a.body)
+
+
+def repaint(raw: bytes) -> bytes:
+    from PIL import Image  # noqa: PLC0415
+
+    try:
+        with Image.open(io.BytesIO(raw), formats=_PICTURES) as im:  # the size is read from its head, before any pixel
+            if not (0 < im.width <= POSTER_PIXELS and 0 < im.height <= POSTER_PIXELS):
+                raise _bad("the picture has an odd size")
+            flat = Image.new("RGB", im.size)
+            flat.paste(im.convert("RGB"))
+    except HubError:
+        raise
+    except Exception:  # noqa: BLE001 - a broken picture fails in many ways, all of them "no picture"
+        raise _bad("the picture is broken") from None
+    out = io.BytesIO()
+    flat.save(out, "JPEG", quality=88)
+    return out.getvalue()
+
+
+# ------------------------------------------------------------------------------------------------ the person's sign-in
+def _account_file() -> Path:
+    return settings.path().with_name("hub.json")
+
+
+def _accounts() -> dict[str, dict[str, Any]]:
+    from .lan import _read_json  # noqa: PLC0415
+
+    doc = _read_json(_account_file())
+    return {k: v for k, v in doc.items() if isinstance(v, dict)} if isinstance(doc, dict) else {}
+
+
+@contextlib.contextmanager
+def _accounts_open() -> Iterator[dict[str, dict[str, Any]]]:
+    """Change the file the way ``rushes.workers`` changes its own: under a lock, mode 0600, in one replace."""
+    from .lan import _write_private, locked  # noqa: PLC0415
+
+    f = _account_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with locked(f):
+        rows = _accounts()
+        yield rows
+        _write_private(f, (json.dumps(rows, indent=2) + "\n").encode())
+
+
+_TOKEN = re.compile(r"[A-Za-z0-9._~+/=-]{16,400}\Z")
+
+
+def account() -> str:
+    """The handle signed in with at this hub, or "". No request."""
+    row = _accounts().get(address(), {})
+    handle = row.get("handle")
+    ok = _match(row.get("token"), _TOKEN) and isinstance(handle, str) and share.HANDLE.match(handle)
+    return str(handle) if ok else ""
+
+
+def as_person(method: str, path: str, body: dict | None = None) -> dict[str, Any]:
+    """A request in the person's name. A sign-in the hub no longer knows is forgotten."""
+    person_only("do anything in your name on the hub")
+    _on()
+    if not account():
+        raise HubError("signed_out", "you are not signed in to the hub", "rushes profile sign-in", "usage")
+    try:
+        return _call(method, path, body=body, token=_accounts()[address()]["token"])
+    except HubError as e:
+        if e.code == "signed_out":
+            sign_out()
+            raise HubError("signed_out", "the hub no longer knows this sign-in", "rushes profile sign-in", "usage") from None
+        raise
+
+
+def sign_out() -> bool:
+    """Forget the sign-in on this computer. Whether there was one."""
+    if address() not in _accounts():
+        return False
+    with _accounts_open() as rows:
+        rows.pop(address(), None)
+    return True
+
+
+@dataclass
+class SignIn:
+    """One sign-in under way (RFC 8628). ``code`` and ``link`` are for the person; ``secret`` never leaves this program."""
+
+    code: str
+    link: str
+    ends: float
+    every: float
+    secret: str = field(repr=False)
+    handle: str = ""
+
+    def ask(self) -> bool:
+        """Whether the person has said yes in the browser; HubError when they said no or the code is too old."""
+        if time.monotonic() > self.ends:
+            raise HubError("expired_token", "the code is too old: nobody confirmed it in time", "rushes profile sign-in", "usage")
+        a = _ask("POST", "/hub/v1/device/token", body={"device_code": self.secret, "grant_type": GRANT})
+        d = _json(a.body)
+        if a.status == 200:
+            token = _match(d.get("access_token"), _TOKEN)
+            if not token or d.get("scope") != "hub":
+                raise _bad("it gave no sign-in")
+            me = _call("GET", "/hub/v1/me", token=token)
+            handle = me.get("handle")
+            if not isinstance(handle, str) or not share.HANDLE.match(handle):
+                raise HubError("no_handle", "choose a handle on the hub's website first", "then: rushes profile sign-in", "usage")
+            with _accounts_open() as rows:
+                rows[address()] = {"token": token, "handle": handle}
+            self.handle = handle
+            return True
+        error = d.get("error")
+        if error == "slow_down":
+            self.every = min(60.0, self.every + 5)
+        elif error == "access_denied":
+            raise HubError("access_denied", "the sign-in was refused in the browser", "rushes profile sign-in", "usage")
+        elif error != "authorization_pending":
+            raise HubError("expired_token", "the code is no longer valid", "rushes profile sign-in", "usage")
+        return False
+
+
+GRANT = "urn:ietf:params:oauth:grant-type:device_code"
+
+
+def sign_in() -> SignIn:
+    """Ask for a code that the person confirms in the browser."""
+    person_only("sign in")
+    system = {"darwin": "mac", "win32": "windows"}.get(sys.platform, "linux")
+    d = _call("POST", "/hub/v1/device", body={"system": system})
+    secret, code = d.get("device_code"), d.get("user_code")
+    every, lasts = _whole(d.get("interval"), 1, 60), _whole(d.get("expires_in"), 30, 3600)
+    if not (_match(secret, _TOKEN) and isinstance(code, str) and re.fullmatch(r"[A-Z0-9]{3,8}(-[A-Z0-9]{3,8})?", code) and lasts):
+        raise _bad("it gave no code")
+    # The page is always the hub's own, whatever the answer says: a person types their password near it.
+    p = urllib.parse.urlsplit(address())
+    path = urllib.parse.urlsplit(str(d.get("verification_uri"))[:300]).path
+    path = path if re.fullmatch(r"(/[A-Za-z0-9_-]{1,40}){1,4}", path) else "/hub/device"
+    link = f"{p.scheme}://{p.netloc}{path}?code={code}"
+    return SignIn(code, link, time.monotonic() + lasts, float(every or 5), str(secret))

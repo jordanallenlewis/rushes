@@ -3883,6 +3883,7 @@ align = [
 ]
 all = [
     { name = "auto-editor" },
+    { name = "cryptography" },
     { name = "faster-whisper" },
     { name = "ffmpeg-normalize" },
     { name = "google-api-python-client" },
@@ -3952,6 +3953,9 @@ graphics = [
     { name = "pytesseract" },
     { name = "rapidocr" },
 ]
+hub = [
+    { name = "cryptography" },
+]
 lan = [
     { name = "cryptography" },
     { name = "spake2" },
@@ -3977,6 +3981,7 @@ rocm = [
     { name = "onnxruntime-rocm", marker = "sys_platform == 'linux'" },
 ]
 serve = [
+    { name = "cryptography" },
     { name = "segno" },
     { name = "starlette" },
     { name = "uvicorn" },
@@ -4015,7 +4020,9 @@ requires-dist = [
     { name = "accelerate", marker = "extra == 'generate-local'", specifier = ">=1.10" },
     { name = "anthropic", marker = "extra == 'llm-anthropic'", specifier = ">=2.20.0" },
     { name = "auto-editor", marker = "extra == 'cut'", specifier = ">=29" },
+    { name = "cryptography", marker = "extra == 'hub'", specifier = ">=42" },
     { name = "cryptography", marker = "extra == 'lan'", specifier = ">=42" },
+    { name = "cryptography", marker = "extra == 'serve'", specifier = ">=42" },
     { name = "diffusers", marker = "extra == 'generate-local'", specifier = ">=0.43" },
     { name = "faster-whisper", marker = "extra == 'asr'", specifier = ">=1.2" },
     { name = "faster-whisper", marker = "extra == 'cuda'", specifier = ">=1.2" },
@@ -4052,7 +4059,7 @@ requires-dist = [
     { name = "rapidocr", marker = "extra == 'ocr'", specifier = ">=3.0" },
     { name = "requests", marker = "extra == 'asr'", specifier = ">=2.32" },
     { name = "requests", marker = "extra == 'cuda'", specifier = ">=2.32" },
-    { name = "rushes", extras = ["asr", "align", "cut", "audio", "ocr", "matte", "face", "thumbs", "graphics", "cards", "publish"], marker = "extra == 'all'" },
+    { name = "rushes", extras = ["asr", "align", "cut", "audio", "ocr", "matte", "face", "thumbs", "graphics", "cards", "publish", "hub"], marker = "extra == 'all'" },
     { name = "scipy", specifier = ">=1.11" },
     { name = "segno", marker = "extra == 'serve'", specifier = ">=1.6" },
     { name = "skia-python", marker = "extra == 'cinetic'", specifier = ">=87.6" },
@@ -4067,7 +4074,7 @@ requires-dist = [
     { name = "websockets", marker = "extra == 'serve'", specifier = ">=14" },
     { name = "zeroconf", marker = "extra == 'discovery'", specifier = ">=0.154.1" },
 ]
-provides-extras = ["asr", "cut", "audio", "cinetic", "matte", "ocr", "audiotag", "align", "face", "thumbs", "graphics", "cards", "publish", "llm-anthropic", "generate-local", "gpu", "agent", "discovery", "lan", "cuda", "rocm", "directml", "apple", "all", "serve"]
+provides-extras = ["asr", "cut", "audio", "cinetic", "matte", "ocr", "audiotag", "align", "face", "thumbs", "graphics", "cards", "publish", "llm-anthropic", "generate-local", "gpu", "agent", "discovery", "lan", "hub", "cuda", "rocm", "directml", "apple", "all", "serve"]
 
 [package.metadata.requires-dev]
 desktop-cuda = [
