@@ -315,11 +315,14 @@ class Stage:
     idle: Callable[["Ctx"], Any] | None = None  # called when the stage does not run (cache hit, stages.skip)
     cpu_cost: int = 1  # relative weight when concurrently admitted stages divide the run's CPU budget
     edits: list[str] = field(default_factory=list)  # the sections of the take's edits.json it reads
+    pins: list[str] = field(default_factory=list)  # other steps whose part of the approved storyboard it reads too
 
     def input_paths(self, ctx: "Ctx") -> list[Path]:
+        pins = [p for n in (self.name, *self.pins) if (p := ctx.outdir / "work" / "pins" / f"{n}.json").is_file()]
         if callable(self.inputs):
-            return list(self.inputs(ctx))
-        return [ctx.take / p.removeprefix("<take>/") if p.startswith("<take>/") else ctx.outdir / p for p in self.inputs]
+            return [*self.inputs(ctx), *pins]
+        own = [ctx.take / p.removeprefix("<take>/") if p.startswith("<take>/") else ctx.outdir / p for p in self.inputs]
+        return own + pins
 
     def need_list(self, profile: Profile) -> list[str]:
         """The declared needs for ``profile`` (run-folder relative globs)."""
@@ -360,6 +363,7 @@ def stage(
     idle: Callable | None = None,
     cpu_cost: int = 1,
     edits: list[str] | None = None,
+    pins: list[str] | None = None,
 ) -> Callable:
     def deco(fn: Callable) -> Callable:
         doc = (inspect.getdoc(fn) or "").splitlines()
@@ -384,6 +388,7 @@ def stage(
             idle=idle,
             cpu_cost=max(1, int(cpu_cost)),
             edits=list(edits or []),
+            pins=list(pins or []),
         )
         return fn
 

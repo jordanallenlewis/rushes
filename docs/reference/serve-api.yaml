@@ -1080,7 +1080,8 @@ paths:
         unchanged storyboard is {same: true, stamp, making}. making: null, or {state: running|done|failed|stopped,
         step: files|reading|sketch-pictures|read|sketch|story|done, started, files: [{name, kind, duration, words,
         pictures}], improved, problems, error}. approval: {state: none|approved|changed, seen, at, by: person|profile,
-        changes: [{id, n, title, what: changed|added|removed}]}; seen is the version shown, for POST .../approve.
+        changes: [{id, n, title, what: changed|added|removed|unsupported, why?}]}; unsupported: the full words of the
+        recording do not say what the part says, with why. seen is the version shown, for POST .../approve.
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {$ref: "#/components/parameters/profile"}

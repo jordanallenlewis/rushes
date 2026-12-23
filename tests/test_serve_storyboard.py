@@ -308,6 +308,24 @@ def test_the_person_approves_what_the_page_shows(client, take):
     assert show(client)["approval"]["state"] == "none"
 
 
+def test_a_part_the_recording_does_not_say_is_named(client, take):
+    from rushes.storyboard import approve
+
+    run = take / "_rushes/talking-head"
+    got = show(client)
+    assert decide(client, seen=got["approval"]["seen"]).status_code == 200
+    doc = approve.load(run)
+    part = doc["parts"][0]
+    doc["unsupported"] = [{"id": part["id"], "rev": part["rev"], "why": "no words are heard there", "accepted": False}]
+    approve.write_artifact(run / approve.FILE, "storyboard_approved", doc)
+    now = show(client, stamp=show(client)["stamp"] + "x")["approval"]
+    assert now["state"] == "changed"
+    assert [(c["n"], c["what"], c["why"]) for c in now["changes"]] == [(1, "unsupported", "no words are heard there")]
+    assert decide(client, seen=got["approval"]["seen"]).status_code == 400  # a page that did not show it
+    assert decide(client, seen=now["seen"]).status_code == 200
+    assert show(client)["approval"]["state"] == "approved"
+
+
 @pytest.mark.parametrize("body", [{}, {"seen": 1}, {"seen": "../../x"}, {"seen": "00000000", "by": "agent"}, {"withdraw": "yes"}])
 def test_an_approval_of_nothing_is_refused(client, take, body):
     assert decide(client, **body).status_code == 400

@@ -4,7 +4,7 @@
   "title": "Approved storyboard (<run>/storyboard.json)",
   "description": "The storyboard as it was when it was approved: the parts in playing order, each with a hash of what was seen. Times t0, t1 and trims are seconds of the named recording.",
   "type": "object",
-  "required": ["schema", "at", "by", "profile", "proposal", "title", "parts", "music", "spelling", "chapters"],
+  "required": ["schema", "at", "by", "profile", "proposal", "title", "parts", "music", "spelling", "chapters", "heard", "unsupported"],
   "properties": {
     "schema": { "const": "rushes.storyboard_approved/1" },
     "at": { "type": "string" },
@@ -15,6 +15,17 @@
     "music": { "type": ["object", "null"] },
     "spelling": { "type": "array", "items": { "type": "object", "required": ["heard", "write"] } },
     "chapters": { "type": "array", "items": { "type": "object", "required": ["beat", "title"] } },
+    "heard": { "type": "object", "description": "Recording -> every word as first heard, [text, t0, t1]: the full words are matched with these.", "additionalProperties": { "type": "array" } },
+    "unsupported": {
+      "type": "array",
+      "description": "Parts the full words do not support, with the reason; accepted: a person approved the part knowing it.",
+      "items": {
+        "type": "object",
+        "required": ["id", "rev", "why", "accepted"],
+        "properties": { "id": { "type": "string" }, "rev": { "type": "string" }, "why": { "type": "string" }, "accepted": { "type": "boolean" } },
+        "additionalProperties": false
+      }
+    },
     "parts": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/part" } }
   },
   "additionalProperties": false,

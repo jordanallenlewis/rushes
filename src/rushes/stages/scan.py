@@ -488,8 +488,10 @@ def transcript_hits(ctx: Ctx, sentences: list[dict]) -> dict[int, list[dict]]:
     inputs=["work/edl.json", "work/sentences.json", "work/ingest.json", TAKE_EDITS],
     outputs=["work/scan.json", "work/redact.json"],
     tool="ffmpeg",
+    pins=["cut"],
     writes=[
         "work/edl.json",
+        "work/followed/cut.json",
         "work/scan_frames/**",
         "work/patches/**",  # the clean-frame stills of patch boxes (#483)
         "out/timeline.otio",

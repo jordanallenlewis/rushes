@@ -51,15 +51,25 @@ export interface Approval {
   state: 'none' | 'approved' | 'changed';
   /** The version of what is shown: approving sends it back, so nothing unseen is ever approved. */
   seen: string; at: string | null; by: 'person' | 'profile' | null;
-  changes: { id: string; n: number; title: string; what: 'changed' | 'added' | 'removed' }[];
+  changes: { id: string; n: number; title: string; what: 'changed' | 'added' | 'removed' | 'unsupported'; why?: string }[];
 }
 /** The changes since the approval, in a few words. */
 export function changedParts(rows: Approval['changes'], most = 3): string {
-  const said = { changed: '', added: ' (new)', removed: ' (removed)' };
+  const said = { changed: '', added: ' (new)', removed: ' (removed)', unsupported: '' };
   const names = rows.map((r) => (r.id ? `“${r.title}”${said[r.what]}` : r.title));
   const head = names.slice(0, most), more = names.length - head.length;
   if (more > 0) return `${head.join(', ')} and ${more} more`;
   return head.length > 1 ? `${head.slice(0, -1).join(', ')} and ${head.at(-1)}` : (head[0] ?? '');
+}
+
+/** Why the approval waits, in one or two sentences. */
+export function whyAgain(rows: Approval['changes']): string {
+  const odd = rows.filter((r) => r.what === 'unsupported'), changed = rows.filter((r) => r.what !== 'unsupported');
+  const first = odd[0];
+  if (!first) return `Changed since you approved it: ${changedParts(changed)}. Only what depends on that is made again.`;
+  const more = odd.length > 1 ? ` ${odd.length - 1} more ${odd.length > 2 ? 'parts have' : 'part has'} the same problem.` : '';
+  const also = changed.length ? ` Also changed: ${changedParts(changed)}.` : ' Change it, or approve it as it is.';
+  return `Part ${first.n} (“${first.title}”) does not fit the recording: ${first.why}.${more}${also}`;
 }
 
 export const LEAD_S = 0.08;

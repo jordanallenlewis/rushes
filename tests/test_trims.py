@@ -805,6 +805,9 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.lint",
         "rushes.trims",
         "rushes.edges",
+        "rushes.storyboard",  # the approved storyboard decides which words play
+        "rushes.storyboard.follow_cut",
+        "rushes.storyboard.pins",
         "rushes.voice_activity",  # which sound counts as voice at the edges (a loud, steady background does not)
         "rushes.decision_id",
         "rushes.intro",

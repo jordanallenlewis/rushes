@@ -68,8 +68,9 @@
       "properties": {
         "id": {"type": "string", "pattern": "^cold_open:[0-9a-f]{10,}$"},
         "key": {"type": "array"},
+        "words": {"type": "array", "items": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2}, "description": "first and last word of each stretch that is copied, when it is not whole sentences (an approved storyboard)"},
         "sids": {"type": "array", "items": {"type": "integer"}, "minItems": 1},
-        "source": {"enum": ["auto", "phrase", "edits"]},
+        "source": {"enum": ["auto", "phrase", "edits", "storyboard"]},
         "reason": {"type": "string"},
         "text": {"type": "string"},
         "pieces": {"type": "integer", "minimum": 1, "description": "how many pieces at the head are the copy"},
