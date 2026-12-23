@@ -1365,7 +1365,7 @@ components:
   - node22
   - telemetry
   licence_fit_for_core: core
-  pinned_version: "0.10.25"
+  pinned_version: "0.10.63"
   auto_bump: false   # the version ships in rushes/data/node/hyperframes (package.json + lock) and sets the Chrome pin in rushes/tools.py
   update_source:
     type: npm
