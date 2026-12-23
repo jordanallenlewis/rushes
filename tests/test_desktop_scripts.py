@@ -242,3 +242,19 @@ def test_graphics_downloads_are_separate_and_locked(tmp_path):
         assert "onnxruntime" not in names
         assert "nvidia-cublas-cu12" in names
         assert ("nvidia-curand" in names) == (system == "linux")
+
+
+@pytest.mark.skipif(not shutil.which("dpkg-deb"), reason="needs dpkg-deb")
+@pytest.mark.parametrize("version,want", [("1.2.3-beta.1", "1.2.3~beta.1"), ("1.2.3", "1.2.3")])
+def test_a_beta_package_counts_as_older_than_the_finished_one(tmp_path, version, want):
+    control = tmp_path / "package" / "DEBIAN" / "control"
+    control.parent.mkdir(parents=True)
+    control.write_text(f"Package: rushes\nVersion: {version}\nArchitecture: all\nMaintainer: Rushes\nDescription: test\n")
+    (tmp_path / "package" / "file").write_text("kept")
+    deb = tmp_path / "Rushes_1.2.3_all.deb"
+    subprocess.run(["dpkg-deb", "--root-owner-group", "-b", tmp_path / "package", deb], check=True, capture_output=True)
+    subprocess.run([ROOT / "scripts" / "deb_version.sh", deb], check=True, capture_output=True)
+    field = subprocess.run(["dpkg-deb", "-f", deb, "Version"], check=True, capture_output=True, text=True)
+    assert field.stdout.strip() == want
+    listing = subprocess.run(["dpkg-deb", "-c", deb], check=True, capture_output=True, text=True)
+    assert "./file" in listing.stdout

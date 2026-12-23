@@ -187,6 +187,9 @@ jobs:
             xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait --timeout 45m
             xcrun stapler staple "$dmg"
           fi
+      - name: A version Debian sorts before the finished one (Linux)
+        if: runner.os == 'Linux'
+        run: scripts/deb_version.sh desktop/target/release/bundle/deb/*.deb
       - name: The signatures hold (macOS)
         if: runner.os == 'macOS' && needs.plan.outputs.apple == 'true'
         run: |
