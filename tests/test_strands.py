@@ -96,7 +96,7 @@ def test_qa_matte_strands_gate_fails_on_a_ghost_line_and_passes_when_dropped(ctx
         for path in (ctx.w("matte/0000.mkv"), ctx.w("skin/0000.mkv")):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
-        monkeypatch.setattr(matte, "read_alpha", lambda path, a=a: iter([a]))
+        monkeypatch.setattr(matte, "read_alpha", lambda path, a=a, **kw: iter([a]))
         monkeypatch.setattr(qa, "_alpha_health_pictures", lambda path: iter([rgb]))
         qa.interior_alpha_family(r)
         results.append((r.gates["matte_strands"], r.info["matte_strands"]))

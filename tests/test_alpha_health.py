@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from scipy.ndimage import gaussian_filter, uniform_filter1d
 
 from rushes.picture.alpha_health import FRAGMENT_FRACTION_LIMIT, fragment_residue, interior_dips, repair_interior
@@ -398,3 +399,21 @@ def test_cloth_fault_touching_a_moving_gap_counts_even_in_the_same_component():
     got = interior_dips(soft, blurred, neighbours=((opened, room),))
     assert got["dip_pixels"] == 150
     assert got["hole_pixels"] == 600
+
+
+def test_opencv_and_scipy_measure_the_same_dips(monkeypatch):
+    """The fast silhouette is the same mask, on frames with many soft regions, gaps and cut-off subjects."""
+    from rushes.picture import alpha_health
+
+    pytest.importorskip("cv2")
+    rng = np.random.default_rng(7)
+    frames = []
+    for n in range(24):
+        a = gaussian_filter(rng.random((160, 220)).astype(np.float32), 2 + n % 5)
+        a = np.clip((a - a.min()) / np.ptp(a) * 2.5 - 0.4, 0, 1).astype(np.float32)
+        colour = np.stack([gaussian_filter(rng.random(a.shape), 4) for _ in range(3)], -1)
+        frames.append((a, (np.clip((colour - 0.4) * 5, 0, 1) * 255).astype(np.uint8)))
+    fast = [interior_dips(a, p) for a, p in frames]
+    monkeypatch.setattr(alpha_health, "cv2", None)
+    assert fast == [interior_dips(a, p) for a, p in frames]
+    assert any(m["dip_pixels"] for m in fast) and any(m["hole_pixels"] for m in fast)

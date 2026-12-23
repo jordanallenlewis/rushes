@@ -24,6 +24,11 @@ from scipy.ndimage import (
     uniform_filter,
 )
 
+try:  # the matte extra brings it
+    import cv2
+except ImportError:  # pragma: no cover - depends on the environment
+    cv2 = None
+
 DIP_FRACTION_LIMIT = 0.0005
 FRAGMENT_FRACTION_LIMIT = 0.005
 CHROMA_STEP = 0.03
@@ -34,6 +39,7 @@ OPEN_BRIGHTNESS_STEPS = 3.0  # in a core below 0.5, this much brighter or darker
 CLEAR_ALPHA = 0.05  # below this the matte shows the room: an enclosed component reaching it may be a real hole
 THIN_UNLIKE_SHARE = 0.05  # a thin contour is filled when at most this share of it looks like none of its sides
 COVERED_UNLIKE_SHARE = 0.15  # ... or this much, when the matte says subject (over 0.5) and the patch as a whole looks like it
+TEXTURE_SIZE = 7  # px of the box the local contrast is measured in
 EDGE_STEP = 0.25  # added_edge_steps: a jump between neighbouring soft-edge samples at least this big is a hard step
 EDGE_STEP_GAIN = 0.10  # ... counted only where it is this much steeper than the same neighbours in the matte given
 # ... after scaling the matte's own jump by the steepest slope a smooth, monotonic alpha remap may have: the cut-out's
@@ -48,6 +54,8 @@ MIN_ADDED_STEPS = 8  # ... and at least this many in that frame: one isolated st
 
 
 def _largest(mask: np.ndarray) -> int:
+    if not mask.any():
+        return 0
     labels, count = label(mask)
     if not count:
         return 0
@@ -78,18 +86,26 @@ def solidify_shallow_interior(alpha: np.ndarray, solid: float = 0.99, core: floa
     return out
 
 
-def _picture_array(picture: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
-    """RGB float picture at ``shape``; health callers already have matching frames, so never resample evidence."""
+def _picture_scale(picture: np.ndarray) -> float:
+    """What a picture's values are divided by to reach 0..1, judged on the whole frame."""
+    p = np.asarray(picture)
+    if np.issubdtype(p.dtype, np.integer):
+        return float(np.iinfo(p.dtype).max)
+    return 255.0 if p.size and float(np.nanmax(p[..., :3] if p.ndim == 3 else p)) > 1.5 else 1.0
+
+
+def _picture_array(picture: np.ndarray, shape: tuple[int, ...], scale: float | None = None) -> np.ndarray:
+    """RGB float picture at ``shape``; health callers already have matching frames, so never resample evidence.
+    ``scale``: `_picture_scale` of the whole frame, when ``picture`` is a crop of it."""
     p = np.asarray(picture)
     if p.ndim == 2:
         p = np.repeat(p[..., None], 3, axis=2)
     if p.ndim != 3 or p.shape[:2] != shape or p.shape[2] < 3:
         raise ValueError("interior_dips: picture must be an HxW, HxWx3, or HxWx4 array matching alpha")
     p = p[..., :3].astype(np.float32)
-    if np.issubdtype(np.asarray(picture).dtype, np.integer):
-        p /= np.float32(np.iinfo(np.asarray(picture).dtype).max)
-    elif p.size and float(np.nanmax(p)) > 1.5:
-        p /= np.float32(255)
+    scale = _picture_scale(picture) if scale is None else scale
+    if scale != 1.0:
+        p /= np.float32(scale)
     return np.clip(p, 0.0, 1.0)
 
 
@@ -107,8 +123,8 @@ def soft_components(a: np.ndarray, margin: float) -> tuple[np.ndarray, np.ndarra
 
 def _texture(picture: np.ndarray) -> np.ndarray:
     grey = picture @ np.array([0.299, 0.587, 0.114], np.float32)
-    mean = uniform_filter(grey, size=7, mode="nearest")
-    variance = uniform_filter(grey * grey, size=7, mode="nearest") - mean * mean
+    mean = uniform_filter(grey, size=TEXTURE_SIZE, mode="nearest")
+    variance = uniform_filter(grey * grey, size=TEXTURE_SIZE, mode="nearest") - mean * mean
     return np.sqrt(np.maximum(variance, 0.0))
 
 
@@ -246,22 +262,28 @@ def _opening_core(component: np.ndarray, alpha: np.ndarray, shape: tuple[int, ..
     return sample if sample.any() else core
 
 
-def _looks_like_gap(component: np.ndarray, alpha: np.ndarray, picture: np.ndarray, texture: np.ndarray) -> bool:
+def _looks_like_gap(
+    component: np.ndarray,
+    core_sample: np.ndarray,
+    alpha: np.ndarray,
+    picture: np.ndarray,
+    texture: np.ndarray,
+    shape: tuple[int, ...],
+) -> bool:
     """Whether one enclosed soft region contains a coherent, visibly non-subject opening.
 
-    The component's deepest half must be thick enough not to be a contour or scattered model noise. Its camera pixels
+    The component's deepest half (``core_sample``, from `_opening_core`) is thick enough not to be a contour or scattered
+    model noise. Its camera pixels
     must then differ from the nearby solid subject in chroma and brightness, or in texture. The caller excludes the
     component as a whole, including its antialiased edge. This deliberately uses no learned labels: the alpha proposes
     a region and the picture only answers whether that region really shows different material.
 
     Where the core is below 0.5, a large difference in brightness is enough: a lit grey wall behind a grey shirt has its hue.
+    The arrays may be a crop, `_gap_reach` pixels around the component, of a frame of ``shape``.
     """
-    radius = max(2, round(0.006 * min(alpha.shape)))
-    core_sample = _opening_core(component, alpha, alpha.shape)
-    if core_sample is None:
-        return False
+    radius = _gap_reach(shape)
     ring = binary_dilation(component, iterations=radius) & ~component & (alpha >= 0.95)
-    if np.count_nonzero(ring) < max(9, round(alpha.size * 0.00001)):
+    if np.count_nonzero(ring) < max(9, round(math.prod(shape) * 0.00001)):
         return False
 
     return _gap_material(core_sample, ring, alpha, picture, texture)
@@ -276,22 +298,29 @@ def _gap_material(core_sample: np.ndarray, ring: np.ndarray, alpha: np.ndarray, 
 
 
 def _moving_gap_pixels(
-    component: np.ndarray,
+    labels: np.ndarray,
+    k: int,
+    box: tuple[slice, slice],
     alpha: np.ndarray,
     picture: np.ndarray,
+    scale: float,
     neighbours: tuple[tuple[np.ndarray, np.ndarray], ...],
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """An opening can shrink to a soft sliver whose own rim already shows the room. Look for that same
-    material in a wider opening one frame away. Only inspect the patch and its immediate surroundings."""
+    material in a wider opening one frame away. Only inspect the patch (label ``k``, in ``box``) and its immediate
+    surroundings."""
     minimum = max(9, round(alpha.size * 0.00001))
-    if np.count_nonzero(component) < minimum:
+    if np.count_nonzero(labels[box] == k) < minimum:
         return None
-    y, x = np.nonzero(component)
     radius = max(2, round(0.015 * min(alpha.shape)))
-    crop = np.s_[max(0, y.min() - radius) : y.max() + radius + 1, max(0, x.min() - radius) : x.max() + radius + 1]
-    patch = component[crop]
+    crop = tuple(slice(max(0, b.start - radius), b.stop + radius) for b in box)
+    patch = labels[crop] == k
+    y, x = np.nonzero(patch)
+    now = None
     for other, camera in neighbours:
         a = other[crop]
+        if a.dtype == np.uint16:  # a stored matte as read
+            a = a.astype(np.float32) / np.float32(65535)
         overlap = patch & (a < 0.5)
         if np.count_nonzero(overlap) <= len(y) / 2 or np.median(a[patch]) >= np.median(alpha[crop][patch]):
             continue
@@ -302,14 +331,39 @@ def _moving_gap_pixels(
         if np.count_nonzero(ring) < minimum:
             continue
         p = _picture_array(camera[crop], a.shape)
+        if now is None:
+            now = _picture_array(np.asarray(picture)[crop], a.shape, scale)
         # Cloth covering the opening now must not inherit the previous frame's exemption.
-        if np.median(np.abs(p[core] - picture[crop][core]).mean(axis=1)) > BRIGHTNESS_STEP:
+        if np.median(np.abs(p[core] - now[core]).mean(axis=1)) > BRIGHTNESS_STEP:
             continue
         if _gap_material(core, ring, a, p, _texture(p)):
             # An adjoining fault can share the label. Keep counting pixels that were solid in the neighbour.
-            soft = other[y, x] < 0.9
-            return y[soft], x[soft]
+            soft = a[y, x] < 0.9
+            return y[soft] + crop[0].start, x[soft] + crop[1].start
     return None
+
+
+def _gap_reach(shape: tuple[int, ...]) -> int:
+    """How far around a region `_looks_like_gap` reads the solid subject."""
+    return max(2, round(0.006 * min(shape)))
+
+
+def _silhouette(subject: np.ndarray, margin: float) -> tuple[np.ndarray, np.ndarray]:
+    """``subject`` with its enclosed holes filled, and that eroded by ``margin``: `binary_fill_holes` and
+    `distance_transform_edt`, through OpenCV when it is installed (the same masks, a tenth of the time at 4K)."""
+    if cv2 is None:
+        filled = binary_fill_holes(subject)
+        return filled, distance_transform_edt(filled) > margin
+    h, w = subject.shape
+    outside = np.ones((h + 2, w + 2), np.uint8)
+    np.logical_not(subject, out=outside[1:-1, 1:-1], casting="unsafe")
+    cv2.floodFill(outside, None, (0, 0), 2)
+    filled = outside[1:-1, 1:-1] != 2
+    if filled.all():  # no exterior to measure from: scipy's own answer
+        return filled, distance_transform_edt(filled) > margin
+    d = cv2.distanceTransform(filled.astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    # squared distances are whole numbers: compare half-way between two, where single precision cannot matter
+    return filled, d > np.float32(math.sqrt(math.floor(margin * margin) + 0.5))
 
 
 def dip_bound(alpha: np.ndarray, visible: np.ndarray | None = None) -> float:
@@ -377,36 +431,41 @@ def interior_dips(
             "largest_hole_component": 0,
             "holes": 0,
         }
-    p = _picture_array(picture, a.shape) if picture is not None else None
-    subject = a > 0.5
-    filled = binary_fill_holes(subject)
     margin = max(1.0, 0.015 * min(a.shape))
-    interior = distance_transform_edt(filled) > margin
+    filled, interior = _silhouette(a > 0.5, margin)
     low_labels, opening = soft_components(a, margin)
     opening[low_labels[~filled & (a < 0.5)]] = True
     openings_mask = interior & opening[low_labels]
-    texture = _texture(p) if p is not None else None
-    holes_mask = np.zeros_like(interior)
-    candidate_labels = np.unique(low_labels[interior])
-    for k in candidate_labels[candidate_labels > 0]:
-        if opening[k]:
-            continue
-        component = low_labels == k
-        if p is not None:
-            assert texture is not None
-            is_gap = _looks_like_gap(component, a, p, texture)
-            if not is_gap and neighbours:
-                pixels = _moving_gap_pixels(component, a, p, neighbours)
-                if pixels is not None:
-                    holes_mask[pixels] = True
-        else:
-            is_gap = bool(np.any(component & (a < CLEAR_ALPHA)))
-        if is_gap:
-            holes_mask[component] = True
-    holes_mask &= interior
+    gap = np.zeros(len(opening), bool)
+    moving = np.zeros_like(interior)
+    low = interior & (a < 0.9)
+    inside = np.bincount(low_labels[low], minlength=len(opening)) > 0
+    inside[0] = False
+    candidates = np.flatnonzero(inside & ~opening)
+    if len(candidates):  # each region is judged in its own box: a noisy 4K matte has hundreds
+        if picture is not None and np.shape(picture)[:2] != a.shape:
+            _picture_array(picture, a.shape)  # raises: the picture does not match
+        scale = _picture_scale(picture) if picture is not None else 1.0
+        reach = _gap_reach(a.shape) + 1 + TEXTURE_SIZE // 2
+        boxes = find_objects(low_labels)
+        for k in candidates:
+            box = tuple(slice(max(0, b.start - reach), b.stop + reach) for b in boxes[k - 1])
+            component = low_labels[box] == k
+            if picture is not None:
+                core = _opening_core(component, a[box], a.shape)
+                if core is not None:  # only a region thick enough to be an opening needs the camera's pixels
+                    p = _picture_array(np.asarray(picture)[box], component.shape, scale)
+                    gap[k] = _looks_like_gap(component, core, a[box], p, _texture(p), a.shape)
+                if not gap[k] and neighbours:
+                    pixels = _moving_gap_pixels(low_labels, k, boxes[k - 1], a, picture, scale, neighbours)
+                    if pixels is not None:
+                        moving[pixels] = True
+            else:
+                gap[k] = bool(np.any(component & (a[box] < CLEAR_ALPHA)))
+    holes_mask = interior & (gap[low_labels] | moving)
     _, holes = label(holes_mask)
     exempt = holes_mask | openings_mask
-    dips = interior & (a < 0.9) & ~exempt
+    dips = low & ~exempt
     measured_interior = interior & ~exempt
     # Classify openings using the full silhouette so cropping cannot turn an enclosed dip into a gap.
     outside = {}

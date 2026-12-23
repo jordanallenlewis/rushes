@@ -55,7 +55,7 @@ def test_interior_alpha_gate_uses_matching_picture_evidence_for_a_real_gap(ctx_f
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
     importlib.import_module("rushes.stages.matte")  # Bind the real reader before QA imports stages under the patch.
-    monkeypatch.setattr(matte, "read_alpha", lambda path: iter([alpha]))
+    monkeypatch.setattr(matte, "read_alpha", lambda path, **kw: iter([alpha]))
     monkeypatch.setattr(qa, "_alpha_health_pictures", lambda path: iter([camera]))
 
     qa.interior_alpha_family(r)
@@ -901,7 +901,7 @@ def test_interior_dips_count_only_visible_pixels(ctx_factory, monkeypatch):
     alpha = np.ones((120, 160), np.float32)
     alpha[90:95, 50:100] = 0.65
     importlib.import_module("rushes.stages.matte")  # Bind the real reader before QA imports stages under the patch.
-    monkeypatch.setattr(matte, "read_alpha", lambda path: iter([alpha]))
+    monkeypatch.setattr(matte, "read_alpha", lambda path, **kw: iter([alpha]))
     rec = {"frames": 1, "out": [40, 41], "piece": 1, "consumers": ["bokeh"]}
     docs = {
         "matte": {"role": "cam", "pieces": {"0001": rec}},
@@ -959,7 +959,7 @@ def test_matte_dips_do_not_depend_on_piece_boundaries(ctx_factory, monkeypatch):
             pieces[str(start)] = {"frames": end - start, "src": [start, end]}
             ctx.w(f"matte/{start}.mkv").touch()
 
-        def read(path, pieces=pieces):
+        def read(path, pieces=pieces, **kw):
             a, b = pieces[path.stem]["src"]
             return iter(frames[a:b])
 

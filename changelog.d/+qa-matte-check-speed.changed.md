@@ -1,0 +1,1 @@
+The final check measures every matte frame about seven times faster with the same results: each soft region is judged in its own area instead of over the whole 4K frame, and several pieces are checked at once within the free memory.
