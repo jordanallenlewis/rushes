@@ -44,6 +44,7 @@ minor release.
 | `export` | beta | `take` | `--format` `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `--zip` `-p` | a layered timeline for an NLE (every decision on its own track) as a zip with the media |
 | `qa` | beta | `take` | `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | the QA verdict of a take's run (out/qa.json): pass, failed and warned gates |
 | `log` | beta | `folder` | `--find` `--hardware` `--json` `--limit` `--profile` `--profile-path` `--set` `--shot` `-p` | footage log of a folder of rushes (_rushes/log/log.md: per clip length, speech, pauses, repeated attempts, shake, tilt, probable mishearings, first and last line); --find searches its words |
+| `storyboard` | beta | `action` `take` | `--events` `--hardware` `--json` `--no-improve` `--out` `--profile` `--profile-path` `--set` `--sketch` `-p` | the video as a storyboard before anything is rendered: what is heard, seen and why, beat by beat (make: read the recordings and propose one; show: print the last one) |
 | `mcp` | beta | - | `--json` `--list` `--root` | serve the Rushes tools to an agent over MCP on stdio (spike; needs rushes[agent]) |
 | `agent` | beta | - | `--adapter` `--cwd` `--json` `--max-turns` `--model` `--prompt` `--script` `--timeout` | run your own logged-in agent CLI with the Rushes tools (spike) |
 | `serve` | beta | - | `--host` `--json` `--new-token` `--open` `--port` `--profile-path` `--root` `--supervised` `--ui` | local API and web UI for a folder of takes: 127.0.0.1 (or a private LAN address), session token |

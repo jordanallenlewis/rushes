@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest';
+import { boardDuration, soundPieces } from '../../src/lib/boardPlayer';
+import { addUp, type Operation } from '../../src/lib/editLog';
+import examples from '../../../tests/data/storyboard-edits.json';
+import * as sb from '../../src/lib/storyboard';
+
+const data = examples as unknown as {
+  board: sb.BoardDoc; words: sb.Words; captions: sb.BoardAnswer['captions']; cases: { name: string; entries: Record<string, unknown>; expected: sb.Resolved }[];
+};
+const { board, words } = data;
+const [A, B, C, D] = board.beats.map((b) => b.id);
+const files: Record<string, sb.FileInfo> = {
+  'harbour.mov': { key: 'h', kind: 'video', duration: 40, width: 1920, height: 1080, fps: 30, voice: true, light: [true, false] },
+  'low-water.mp4': { key: 'l', kind: 'video', duration: 9, width: 1920, height: 1080, fps: 30, voice: false, light: [true] },
+};
+const media: sb.Media = { light: (k, i) => `${k}/${i}`, voice: (k) => `${k}/voice`, still: (k, t) => `${k}/still?${t}` };
+const play = (entries = {}) => {
+  const now = sb.resolve(board, words, entries);
+  return { now, got: sb.playBoard(board, now, { files, captions: data.captions }, media) };
+};
+
+describe('proposal + edits', () => {
+  it.each(data.cases)('gives what the server gives: $name', ({ entries, expected }) => {
+    expect(sb.resolve(board, words, entries)).toEqual(expected);
+  });
+});
+
+describe('playing', () => {
+  it('plays exactly the parts, sound and picture without a gap', () => {
+    const { now, got } = play();
+    expect(boardDuration(got)).toBeCloseTo(now.seconds, 2);
+    for (const [i, s] of got.shots.entries()) if (i) expect(s.at).toBeCloseTo(got.shots[i - 1].at + got.shots[i - 1].dur, 2);
+    expect(soundPieces(got).reduce((sum, p) => sum + p.dur, 0)).toBeCloseTo(now.seconds, 2);
+  });
+  it('shows a clip from its word on and goes back to the recording', () => {
+    const { now, got } = play();
+    const c = now.parts.find((p) => p.id === C)!;
+    const shot = got.shots.find((s) => s.picture.source === 'low-water.mp4')!;
+    expect(shot.at).toBeCloseTo(c.from + sb.inPart(c, 12.8), 2);
+    expect(shot.voice?.source).toBe('harbour.mov');
+    expect(got.shots.at(-1)!.picture.source).toBe('harbour.mov');
+  });
+  it('lays a missing shot over the speaker, who stays visible', () => {
+    const { got } = play();
+    expect(got.inserts).toHaveLength(1);
+    expect(got.inserts![0]).toMatchObject({ picture: { kind: 'missing', say: 'the old iron ring in the harbour wall' }, box: expect.any(Array) });
+  });
+  it('drops captions of what is cut away', () => {
+    const text = (e = {}) => play(e).got.captions!.map((c) => c.lines[0]).join(' ');
+    expect(text()).toContain('eleven years');
+    expect(text({ [`beats/${A}/keep`]: { keep: false } })).not.toContain('eleven years');
+  });
+});
+
+describe('shortening and moving', () => {
+  const [a] = board.beats;
+  const p = { t0: a.at.t0, t1: a.at.t1 };
+  it('steps from word to word and stops before nothing is left', () => {
+    const next = sb.step(a, words[A], p, 'start', 1)!;
+    expect(next).toBe(words[A].words[1][1]);
+    expect(sb.step(a, words[A], p, 'start', -1)).toBeNull();
+    let t1: number | null = p.t1;
+    let last = t1;
+    while ((t1 = sb.step(a, words[A], { t0: p.t0, t1: last }, 'end', -1)) !== null) last = t1;
+    expect(last - p.t0).toBeGreaterThanOrEqual(sb.PART_MIN_S);
+  });
+  it('steps by half seconds where nobody speaks', () => {
+    const silent = { ...a, heard: { text: '', trims: [] }, at: { file: 'x', t0: 1, t1: 3.2 } } as sb.Beat;
+    expect(sb.step(silent, undefined, { t0: 1, t1: 3.2 }, 'end', -1)).toBe(3);
+    expect(sb.step(silent, undefined, { t0: 1, t1: 3.2 }, 'start', 1)).toBe(1.5);
+  });
+  it('snaps a dragged edge to the nearest word', () => {
+    expect(sb.snap(a, words[A], p, 'end', words[A].words[3][2] + 0.05)).toBe(words[A].words[3][2]);
+  });
+  it('moves a part to a place, whatever the ranks are', () => {
+    for (const flat of [false, true]) {
+      const start = flat ? Object.fromEntries([A, B, C, D].map((id) => [`order/${id}`, { rank: 5 }])) : {};
+      for (let to = 0; to < 4; to++) {
+        const { parts } = sb.resolve(board, words, start);
+        const ranks = sb.place(parts, B, to);
+        const next = sb.resolve(board, words, { ...start, ...Object.fromEntries(Object.entries(ranks).map(([k, rank]) => [`order/${k}`, { rank }])) });
+        expect(next.parts.filter((p) => p.keep).findIndex((p) => p.id === B)).toBe(to);
+      }
+    }
+  });
+});
+
+describe('words', () => {
+  it('says what is seen without file endings or keys', () => {
+    expect(sb.seenLines(board.beats[1])).toEqual({ missing: true, lines: ['The old iron ring in the harbour wall', 'Until you have it: the speaker, on camera'] });
+    expect(sb.seenLines(board.beats[2]).lines[0]).toBe('Your clip “low water”, from the word “water” on');
+    expect(sb.seenLines(board.beats[0]).lines).toContain('Text on screen: “11 years”');
+    expect(sb.nameOf(board.left_out[0])).toBe('So, hello and welcome.');
+  });
+  it('marks the words that are cut away', () => {
+    const p = sb.resolve(board, words, { [`beats/${A}/end`]: { t1: 4.7 } }).parts.find((x) => x.id === A)!;
+    const t = sb.tokens(board, board.beats[0], words[A], p);
+    expect(t.map((x) => x.text).join(' ')).toBe(board.beats[0].heard.text);
+    expect(t.filter((x) => x.out).map((x) => x.text)).toEqual(['eleven', 'years.']);
+  });
+  it('promises only what the board carries', () => {
+    expect(sb.promiseOf(board, board.title)).toEqual({ titles: [], thumbnail: null });
+    const more = { ...board, alternative_titles: ['One dry night', 'What the water hid'], thumbnail: { file: 'harbour.mov', time: 3, idea: 'the bare hull' } };
+    expect(sb.promiseOf(more, 'One dry night').titles).toEqual([board.title, 'What the water hid']);
+    expect(sb.promiseOf(more, board.title).thumbnail?.idea).toBe('the bare hull');
+  });
+});
+
+it('undo and redo walk through the edits in any mix', () => {
+  let rows: Operation[] = [];
+  const base = { schema: 'rushes.edit_log/1', by: 'person', at: '2026-01-01T10:00:00Z' } as const;
+  const edit = (op: string) => (rows = [...rows, { ...base, op, say: op, set: [{ entry: 'title', to: op }] }]);
+  const back = (op: string, target: string) => (rows = [...rows, { ...base, op, undo: target }]);
+  const next = () => sb.nextSteps(rows, addUp({}, rows).undone);
+  rows = [{ ...base, op: 'pin', set: [{ entry: 'storyboard/x', to: { rev: 'r' } }] }];
+  expect(next()).toEqual({ undo: null, redo: null });
+  edit('one'); edit('two');
+  back('u1', next().undo!); back('u2', next().undo!);
+  expect(next()).toEqual({ undo: null, redo: 'u2' });
+  back('r1', next().redo!);
+  expect(next()).toEqual({ undo: 'one', redo: 'u1' });
+  back('r2', next().redo!);
+  expect(addUp({}, rows).entries.title).toBe('two');
+  expect(next()).toEqual({ undo: 'two', redo: null });
+  back('u3', 'one'); // from the history, out of order
+  expect(addUp({}, rows).entries.title).toBe('two');
+  edit('three');
+  expect(next()).toEqual({ undo: 'three', redo: null });
+});

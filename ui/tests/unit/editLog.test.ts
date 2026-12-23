@@ -19,8 +19,9 @@ it('refuses unknown versions, duplicate ids, broken sets and missing undo target
 
 it('names the entry and later edit', () => {
   const state = addUp({}, [operations.show, operations.hide, operations.pair]);
-  expect(reasons(state, 'show')).toEqual(['beats/a was changed again later by hide.']);
-  expect(reasons(state, 'pair')).toEqual(['Waiting for captions/b.']);
+  expect(reasons(state, 'show')).toEqual(['A part of the video was changed again later.']);
+  expect(reasons(state, 'pair')).toEqual(['Waiting: a caption is not in the video now.']);
+  expect(reasons(state, 'show', { a: 'The first number' }, { hide: 'Removed it' })).toEqual(['\u201cThe first number\u201d was changed again later: Removed it.']);
 });
 
 it('adds up 1,000 moves including tied ranks within the page budget', () => {

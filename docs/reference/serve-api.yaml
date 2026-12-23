@@ -55,6 +55,10 @@
 #     master or draft exists it draws the take's own audio. data.from (new) is master | draft | source; data.source
 #     stays the file read (out/master.mp4, work/voice.wav or a take file name); 404 "no audio track" when the take
 #     has none.
+# 20. The storyboard (#849): GET /api/takes/{take}/storyboard answers the proposal, the edit log and what the page needs
+#     to play it; the page adds the two up itself (ui/src/lib/storyboard.ts, the same sum as rushes.storyboard.edits)
+#     and draws the video from /media/{take}/@light/... No edit starts a process or renders anything. The edits belong
+#     to the take and go to <take>/edit-log.ndjson; a run neither blocks them nor follows them yet.
 # 19. Source media, so the UI can show a take before any run: GET (and HEAD) /media/{take}/source/{name} streams a
 #     video or audio file directly in the take folder (Range like the master; a regular file opened without following
 #     a link; never anything under _rushes; Content-Type by extension; Cache-Control private, no-store).
@@ -579,7 +583,7 @@ paths:
   /api/takes:
     get:
       tags: [serve]
-      summary: "Take folders under --root: [{take, path, hidden, videos, profiles, runs: [{profile, outdir, status, master, draft, running, name, name_source, title}]}]"
+      summary: "Take folders under --root: [{take, path, hidden, videos, profiles, runs: [{profile, outdir, status, master, draft, running, storyboard, name, name_source, title}]}]"
       responses:
         "200":
           description: envelope, command "serve takes"
@@ -1081,6 +1085,90 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/storyboard:
+    get:
+      tags: [serve]
+      summary: "The storyboard of a take and profile: {state: none|ready, problem?, stamp, making, rev, newest, board, words, captions, files, log}"
+      description: |
+        board is the proposal (rushes.storyboard/1) the person works on: the one an entry storyboard/<profile> of the log
+        names, else the newest. newest is the newest proposal's rev; when it differs from rev a better version waits and
+        ?rev= fetches it. Every version answered is kept in work/storyboard/boards/<rev>.json. words: part id ->
+        {words: [[text, t0, t1]], before, after}; captions: part id -> [[t0, t1, text]], both in seconds of the recording.
+        files: recording -> {key, kind, duration, width, height, fps, voice, light: [bool per 30 s piece]}, key for
+        /media/{take}/@light/{key}. log: {start, operations} of rushes.edit_log/1. With ?stamp= of the last answer an
+        unchanged storyboard is {same: true, stamp, making}. making: null, or {state: running|done|failed|stopped,
+        step: files|reading|sketch-pictures|read|sketch|story|done, started, files: [{name, kind, duration, words,
+        pictures}], improved, problems, error}.
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+        - {name: rev, in: query, schema: {type: string, pattern: "^[0-9a-f]{8}$"}}
+        - {name: stamp, in: query, schema: {type: string}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/storyboard/edits:
+    post:
+      tags: [serve]
+      summary: "Append edits to the take's edit log, all or none: {operations: [every operation the page did not know], total}"
+      description: |
+        In process, also while a run holds the take. Entries: beats/<id>/keep {keep}, beats/<id>/start {t0},
+        beats/<id>/end {t1} (inside the part's own times), order/<id> {rank}, title (text, at most 120 characters) and
+        storyboard/<profile> {rev}. An operation has set, or undo naming an earlier operation; redo is an undo of the
+        undo. Who and when are written by the server. A refused edit (400, message in plain words) leaves the log
+        unchanged. Body at most 64 KiB (413).
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operations]
+              properties:
+                seen: {type: integer, minimum: 0, description: "how many operations the page has"}
+                operations:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [op]
+                    properties:
+                      op: {type: string, pattern: "^[A-Za-z0-9_-]{1,64}$"}
+                      say: {type: string, maxLength: 200}
+                      undo: {type: string}
+                      needs: {type: array, items: {type: string}}
+                      set:
+                        type: array
+                        items:
+                          type: object
+                          required: [entry]
+                          properties: {entry: {type: string}, to: {}, drop: {const: true}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/storyboard/make:
+    post:
+      tags: [serve]
+      summary: "rushes storyboard make in the background: {making} (202); stop: true ends it"
+      description: One per take and profile at a time; asked again while one is going, the answer is that one. Nothing is rendered.
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: {profile: {type: string}, stop: {type: boolean}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "202": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/outputs:
     get:
       tags: [serve]
@@ -1303,6 +1391,32 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {description: 'not there, or the message "no video stream" for an audio-only file', content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}
         "503": {$ref: "#/components/responses/Error"}
+  /media/{take}/@light/{key}/still.jpg:
+    get:
+      tags: [media]
+      summary: A small JPEG (480 px) of a recording from its light copy, kept beside it
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {name: key, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{20}-r[0-9]{1,4}$"}}
+        - {name: at, in: query, description: "seconds into the recording, to a tenth", schema: {type: number, minimum: 0}}
+      responses:
+        "200": {description: JPEG, content: {image/jpeg: {}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /media/{take}/@light/{key}/{path}:
+    get:
+      tags: [media]
+      summary: "light/NNN.mp4 (a small copy of 30 s of a recording) or voice24.wav (its sound), with Range; HEAD too"
+      description: Nothing else of the folder is served, and no link is followed. Cache-Control private, max-age=3600.
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {name: key, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{20}-r[0-9]{1,4}$"}}
+        - {name: path, in: path, required: true, schema: {type: string, pattern: "^(light/[0-9]{3}[.]mp4|voice24[.]wav)$"}}
+        - {$ref: "#/components/parameters/range"}
+      responses:
+        "200": {description: "the whole file (Accept-Ranges bytes)", content: {video/mp4: {}, audio/wav: {}}}
+        "206": {$ref: "#/components/responses/Partial"}
+        "404": {$ref: "#/components/responses/Error"}
+        "416": {description: Range Not Satisfiable}
   /media/{take}/{profile}/master:
     get:
       tags: [media]

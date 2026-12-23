@@ -1983,6 +1983,32 @@ def cmd_log(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_storyboard(args: argparse.Namespace) -> int:
+    from .artifacts import read_artifact  # noqa: PLC0415
+    from .storyboard import board, propose  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    if not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the recordings")
+    prof = _load(args)
+    outdir = _outdir(take, prof.name, args.out)
+    if args.action == "show":
+        path = outdir / "work" / "storyboard" / "proposal.json"
+        if not path.exists():
+            raise RushesError(
+                "usage",
+                "no storyboard yet for this take and profile",
+                fix=f"rushes storyboard make {args.take} -p {args.profile}",
+            )
+        doc = read_artifact(path, "storyboard")
+    else:
+        with propose.listener(args.events) as tell:
+            maker = propose.Maker(take, prof, outdir, tell)
+            doc = maker.make(model=not args.sketch, improve=not args.no_improve)
+    _out(args, doc, board.show(doc), warnings=doc["problems"])
+    return 0
+
+
 def cmd_export(args: argparse.Namespace) -> int:
     from . import nle  # noqa: PLC0415
     from .pipeline import Ctx  # noqa: PLC0415
@@ -2926,6 +2952,24 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--find", metavar="PHRASE", help="where a spoken phrase is: clip and time range, from the last log")
     p.add_argument("--limit", type=int, default=10, help="--find or --shot: at most this many hits (default 10)")
     p.set_defaults(fn=cmd_log)
+
+    p = sub.add_parser(
+        "storyboard",
+        help="the video as a storyboard before anything is rendered: what is heard, seen and why, beat by beat "
+        "(make: read the recordings and propose one; show: print the last one)",
+    )
+    p.add_argument("action", choices=["make", "show"])
+    p.add_argument("take", help="folder with the recordings: videos, sounds and pictures")
+    common(p)
+    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.add_argument("--sketch", action="store_true", help="make: rules only, no model (order and cuts, no reasons)")
+    p.add_argument("--no-improve", action="store_true", help="make: stop after the first proposal, without the self-check")
+    p.add_argument(
+        "--events",
+        metavar="TARGET",
+        help="make: stream each step and each better storyboard as JSON lines: - (stdout, envelope last), fd:N or a file path",
+    )
+    p.set_defaults(fn=cmd_storyboard)
 
     p = sub.add_parser("mcp", help="serve the Rushes tools to an agent over MCP on stdio (spike; needs rushes[agent])")
     p.add_argument("--list", action="store_true", help="print the tool table instead of serving")
