@@ -140,23 +140,37 @@ def _interview(start, gap):
         track(pieces, [box()] * 4 + [box(0.03)]),
         FPS,
         cfg(flow=True, idle_s=start / 2, min_cut_step=0.12),
+        chapters=[{"t": pieces[-1]["out0"]}],
         sentences=sentences,
         salience=salience_for(pieces, [0.0] * 4 + [0.9]),
     )
     return pieces, plan
 
 
-def test_short_tail_before_a_push_resets_at_the_cut_instead_of_rushing_back_to_wide():
+def test_short_tail_before_a_push_holds_the_framing_across_a_chapter_cut():
     pieces, plan = _interview(17.08, 0.87)
     pull = [m for m in plan.moves if m["kind"] == "pull-out"]
     assert len(pull) == 3 and pull[-1]["scale1"] == 1.04
-    (push,) = [m for m in plan.moves if m["piece"] == 4]
+    f = pieces[-1]["f0"]
+    pts = path(plan, pieces)
+    assert pts[f] == pytest.approx(pts[f - 1])
+    hold, push = [m for m in plan.moves if m["piece"] == 4]
+    assert hold["ease"] == "hold" and hold["out1"] - hold["out0"] >= M.TURN_HOLD_S
     assert push["out0"] == pytest.approx(25.33, abs=0.01)
-    assert (push["scale0"], push["scale1"]) == (1.0, 1.06)
-    assert set(scales(plan, pieces)[pieces[-1]["f0"] : push["f0"]]) == {1.0}
+    assert (push["scale0"], push["scale1"]) == (1.04, 1.06)
+    assert all(pt == pytest.approx(pts[f - 1]) for pt in pts[f : push["f0"] + 1])
     gates, info = M.gates(plan.doc())
     assert all(gates.values())
-    assert info["moves"]["max_slow_scale_per_s"] == pytest.approx(0.01, abs=1e-5)
+    assert info["moves"]["max_slow_scale_per_s"] <= 0.01
+
+
+def test_a_short_pause_lasts_long_enough_to_reverse_the_zoom():
+    pieces, plan = _interview(17.08, 0.1)
+    hold, push = [m for m in plan.moves if m["piece"] == 4]
+    assert hold["f1"] == push["f0"]
+    assert hold["out1"] - hold["out0"] >= M.TURN_HOLD_S
+    assert hold["scale0"] == hold["scale1"] == push["scale0"] == 1.04
+    assert all(M.gates(plan.doc())[0].values())
 
 
 def test_a_source_card_exposing_only_the_fast_part_of_a_zoom_holds_the_visible_end():
