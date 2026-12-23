@@ -161,6 +161,8 @@ class QARun:
 
     @functools.cached_property
     def transcript(self) -> list[dict] | None:
+        if "work/words.json" in self._arts:  # read already
+            return self._arts["work/words.json"]
         return soundrun.transcript(self.ctx.w("words.json"))
 
     @property
