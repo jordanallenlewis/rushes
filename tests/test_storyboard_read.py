@@ -172,6 +172,14 @@ def test_a_hard_cut_makes_a_new_shot():
     assert shots[0]["t0"] == 0.0 and shots[-1]["t1"] == pytest.approx(10.0, abs=0.01)
 
 
+def test_a_slow_blend_is_a_new_shot_and_a_pan_is_not():
+    a, b = np.full(40, 60.0), np.linspace(60, 200, 40)
+    mix = np.clip((np.arange(100) - 45) / 10, 0, 1)[:, None]
+    assert read.blends_of(a * (1 - mix) + b * mix) == pytest.approx([50], abs=3)
+    pan = np.array([60 + 100 * np.sin(np.arange(40) / 6 + k / 12) ** 2 for k in range(100)])
+    assert read.blends_of(pan) == []
+
+
 def test_the_smaller_recogniser_reads_long_files_and_small_computers():
     prof = type("P", (), {"get": lambda self, k, d=None: "en" if k == "transcribe.language" else d})()
     assert model_name(prof, 8, 60.0) == "small.en"

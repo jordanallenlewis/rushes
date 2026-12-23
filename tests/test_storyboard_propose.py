@@ -8,7 +8,7 @@ import pytest
 from rushes.pipeline import Ctx
 from rushes.storyboard import board, propose
 from rushes.storyboard.propose import Story, insert_wishes, mend, rules_plan, sentence_case, unsupported
-from tests.storyboard_look import TEXT, profile, row, shot, spoken
+from tests.storyboard_look import TEXT, profile, row, shot, silent, spoken
 
 
 def answers(monkeypatch, *replies):
@@ -210,3 +210,23 @@ def test_what_nobody_filmed_is_asked_for_by_name(tmp_path, monkeypatch):
 def test_telling_the_line_again_is_no_reason():
     assert propose.retells("He says the boat was under water.") and propose.retells("The speaker names the year.")
     assert propose.retells("Eleven years, and it still floats.") is None
+
+
+def test_without_speech_the_order_is_the_story(tmp_path, monkeypatch):
+    st, plan = story(tmp_path, silent())
+    good = [u["n"] for u in st.units if not u["flag"]]
+    answers(monkeypatch, understood(point="It floats.", opening=good[-1], ending=good[0],
+                                    ideas=[{"first": n, "title": "The boat"} for n in reversed(good)]))  # fmt: skip
+    new = st.understand(plan)
+    assert [g[0] for g in board.group(st.by_n, new)] == good[::-1]
+
+
+def test_one_shot_in_many_pieces_is_not_a_story(tmp_path, monkeypatch):
+    look = silent()
+    look["files"].append(row("long.mp4", "footage", shots=[shot(0, 60, None)]))
+    st, plan = story(tmp_path, look)
+    long = [u["n"] for u in st.units if u["file"] == "long.mp4"]
+    answers(monkeypatch, understood(point="It floats.", opening=long[0], ending=long[-1],
+                                    ideas=[{"first": n, "title": "The boat"} for n in long]))  # fmt: skip
+    new = st.understand(plan)
+    assert len(long) == 4 and sum(n not in new.drop for n in long) == 2

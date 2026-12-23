@@ -22,6 +22,7 @@ from typing import Any
 
 from .. import broll, trims
 from ..decision_id import decision_key, ms, rev_of
+from ..phrases import is_function
 
 BEAT_MIN_S, BEAT_GOOD_S, BEAT_MAX_S = 4.0, 9.0, 12.0
 UNIT_S = 5.0  # a sentence longer than this is offered in clauses
@@ -60,7 +61,11 @@ def _played(words: list[dict], idx: list[int], max_pause: float) -> tuple[float,
 
 def _clean(words: list[dict], idx: list[int]) -> str:
     """The words as a person would write them down: a dash or comma left alone by a cut stumble goes."""
-    text = " ".join(words[i]["w"] for i in idx)
+    said = [words[i]["w"] for i in idx]
+    for k in range(1, len(said)):  # a capital the recogniser put in the middle of a sentence
+        if not _END.search(said[k - 1]) and said[k] != "I" and not said[k].startswith("I'") and is_function(said[k]):
+            said[k] = said[k][:1].lower() + said[k][1:]
+    text = " ".join(said)
     text = re.sub(r"\s+([,.?!;:])", r"\1", text)
     text = re.sub(r"([,;:]) *(?=[,;:.?!])", "", text)
     return re.sub(r"[,\s-]+$", "", text) if text.rstrip().endswith((",", "-")) else text.strip()

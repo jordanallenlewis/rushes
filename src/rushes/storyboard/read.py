@@ -42,7 +42,7 @@ from ..pipeline import Ctx
 from ..util import log, run
 
 LOOK_DIR = ".look"
-RECIPE = 2  # raise it when anything below changes what a stored part holds
+RECIPE = 3  # raise it when anything below changes what a stored part holds
 STILL_EXT = {".jpg", ".jpeg", ".png", ".webp"}
 PIECE_S = 30.0  # one light copy file; playback can start before the rest is ready
 COPY_SIDE = 960  # longest side of a light copy (never upscaled)
@@ -54,6 +54,7 @@ CUT_FPS = 10.0
 CUT_WIDTH = 64
 FACE_MIN = 0.004  # share of the picture a face must fill to count as someone talking to the camera
 DARK = 0.03  # mean brightness under this is a black picture
+BLEND_S, BLEND_MIN = 0.7, 0.10  # half of a slow blend between two shots, and how far apart the pictures around it are
 RUN_S = 1.2  # a face must come or go for this long before it is another shot (a glance away is not)
 SPEECH_MIN_S = 1.5  # less voice than this in a file is no speech
 HOLE_S, HOLES_MOST = 1.2, 6  # voice without words for this long is heard again, at most so many times
@@ -351,9 +352,35 @@ def look_at_piece(row: dict, copy: dict, ctx: Ctx, face: Any, threads: int) -> d
         "detail": [round(float(f.std()) / 255, 3) for f in frames],
         "first": frames[0].tolist() if frames else [],
         "last": frames[-1].tolist() if frames else [],
+        "grid": [_grid(f) for f in frames],
         "faces": faces,
     }
     return _store(note, doc)
+
+
+def _grid(frame: np.ndarray) -> list[int]:
+    """A picture as 40 grey fields: enough to tell two views apart, small enough to keep for every sample."""
+    rows = [r.mean(axis=0) for r in np.array_split(np.asarray(frame, float), 5, axis=0)]
+    return [int(c.mean()) for r in rows for c in np.array_split(r, 8)]
+
+
+def blends_of(grids: np.ndarray) -> list[int]:
+    """Samples in the middle of a slow blend: another picture before than after, and both stand still by comparison. A
+    hard cut is one large step; a blend is many small ones that no single step gives away."""
+    n = round(BLEND_S * CUT_FPS)
+    if len(grids) < 4 * n:
+        return []
+    g = grids.astype(float) / 255
+    apart = lambda i, j: float(np.abs(g[i] - g[j]).mean())  # noqa: E731
+    step = [apart(i - n, i + n) if n <= i < len(g) - n else 0.0 for i in range(len(g))]
+    out: list[int] = []
+    for i in range(2 * n, len(g) - 2 * n):
+        near = step[i - n : i + n + 1]
+        if step[i] < BLEND_MIN or step[i] < max(near) or (out and i - out[-1] < n):
+            continue
+        if max(apart(i - 2 * n, i - n), apart(i + n, i + 2 * n)) <= 0.35 * step[i]:
+            out.append(i)
+    return out
 
 
 def _runs(on: np.ndarray, least: int) -> list[tuple[int, int, bool]]:
@@ -387,6 +414,7 @@ def shots_of(row: dict, looks: list[dict]) -> list[dict]:
     if not looks:
         return []
     diffs, luma, detail, faces, known = [], [], [], [], True
+    grids: list[list[int]] = []
     last = None
     for k in looks:
         d = list(k["diffs"])
@@ -396,12 +424,16 @@ def shots_of(row: dict, looks: list[dict]) -> list[dict]:
         diffs += d
         luma += k["luma"]
         detail += k["detail"]
+        grids += k.get("grid") or []
         known = known and k["faces"] is not None
         faces += k["faces"] or []
     if not diffs:
         return []
     end = float(row["picture_s"])
     edges = {round(i / CUT_FPS, 2) for i in cut_samples(np.array(diffs))}
+    if len(grids) == len(diffs):
+        blends = [round(i / CUT_FPS, 2) for i in blends_of(np.array(grids))]
+        edges |= {t for t in blends if all(abs(t - e) > BLEND_S for e in edges)}
     black = _runs(np.array(luma) < DARK, round(0.3 * CUT_FPS))  # a fade through black is a new shot as well
     edges |= {t for a, _, _ in black[1:] if all(abs((t := round(a / CUT_FPS, 2)) - e) > 0.3 for e in edges)}
     if known and faces:

@@ -457,9 +457,10 @@ class Story:
             if self.by_n[n]["flag"] is None:
                 new.drop.pop(n, None)
         self.mend(new)
-        self._open_and_close(new, got["opening"], got["ending"], total, target)
+        if self.units[0]["text"]:
+            self._open_and_close(new, got["opening"], got["ending"], total, target)
         if not self.units[0]["text"]:
-            self._in_order(new, [i["first"] for i in got["ideas"]], target or total)
+            self._in_order(new, [i["first"] for i in got["ideas"]], min(target or total, total))
         kept = [n for n in new.order if n not in new.drop]
         for i in got["ideas"]:
             start = next((n for n in kept if n >= i["first"]), None)
@@ -481,6 +482,14 @@ class Story:
     def _in_order(self, plan: Plan, row: list[int], wanted: float) -> None:
         """Without speech the list of shots is the story: they play in its order, and what is not on it is left out."""
         row = [n for n in dict.fromkeys(row) if n in self.by_n and self.by_n[n]["flag"] is None]
+        most = 1 if len({self.by_n[n]["shot"] for n in row}) >= 8 else 2  # one shot in many pieces is not a story
+        taken: dict[int, int] = {}
+        for n in list(row):
+            shot = self.by_n[n]["shot"]
+            taken[shot] = taken.get(shot, 0) + 1
+            if taken[shot] > most:
+                row.remove(n)
+                plan.drop[n] = "another moment of the same shot is in"
         if sum(self.by_n[n]["s"] for n in row) < 0.3 * min(wanted, 60.0):
             self.refuse(f"an order of {len(row)} shots: too little would be left")
             return
@@ -609,7 +618,7 @@ class Story:
         numbers = [i for i, _ in some]
         item = {"beat": {"enum": numbers}, "title": _text(44), "why": _text(120)}
         if speech:
-            item |= {"picture": {"enum": ["filmed", "missing", *options]}, "from_word": _text(30), "missing": _text(90)}
+            item |= {"picture": {"enum": ["filmed", "missing", *options]}, "from_word": _text(30), "missing": _text(160)}
         item |= {"words_on_screen": _text(36), "move_in": {"type": "boolean"}}
         schema = _obj(beats={"type": "array", "minItems": len(some), "maxItems": len(some), "items": _obj(**item)})
         lines = "\n".join(self.beat_line(i, g, new) for i, g in enumerate(groups, 1))
@@ -656,7 +665,7 @@ class Story:
         if not speaking or not self.units[0]["text"]:
             return plan
         lines = "\n".join(self.beat_line(i, g, plan) for i, g in enumerate(groups, 1))
-        item = _obj(thing=_text(60), beat={"enum": speaking}, from_word=_text(30), film=_text(90))
+        item = _obj(thing=_text(60), beat={"enum": speaking}, from_word=_text(30), film=_text(160))
         user = f"{self.brief()}\n\nThe video, beat by beat:\n{lines}\n\n{WISHES_TASK}"
         got = self.ask("missing shots", user, _obj(wishes={"type": "array", "maxItems": 2, "items": item}), most=300)
         new, source = plan.copy(), self.source()
@@ -675,10 +684,12 @@ class Story:
             return True
         if choice == "missing":
             say = " ".join(missing.split()).strip(" .")
+            if len(say) > 100:  # two wishes in one: the first is the picture
+                say = say.split(", or ")[0].split("; ")[0]
             needs = sum(1 for k, n in plan.notes.items() if k != part[0] and (n.get("seen") or {}).get("kind") == "missing")
             if needs >= NEEDS_MOST:
                 self.refuse(f'asking for "{say}": there are {NEEDS_MOST} wishes already')
-            elif why := (unsupported(say, source) if len(say) >= 8 else "it does not say what to film"):
+            elif why := (unsupported(say, source) if 8 <= len(say) <= 110 else "it does not say what to film"):
                 self.refuse(f'asking for "{say}": {why}')
             else:
                 word, t, left = self._word(part, from_word)
@@ -835,7 +846,7 @@ WISHES_TASK = """Some things the voice talks about cannot be seen in what was fi
 too small, or gone. Which one or two of them would somebody most want to SEE while hearing about them?
 - thing: what it is, in the words of the recording.
 - beat: where it is talked about.   - from_word: the word where the picture should come in, copied exactly.
-- film: the picture to find or film, so that a person knows what to look for or where to stand: "an old photo of the shop \
+- film: ONE picture to find or film, in at most 14 words, so that a person knows what to look for or where to stand: "an old photo of the shop \
 front", "close-up of the cracked beam from below", "the empty chair at the end of the table". Something the maker can really \
 get, not an animation.
 Leave the list empty when seeing the speaker is better, as with a joke or a feeling."""

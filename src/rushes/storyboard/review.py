@@ -17,6 +17,7 @@ Invariants:
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable
 from typing import Any
@@ -46,6 +47,7 @@ CHECKS = {
     "house style": "it does what the maker asked for",
     "truth": "nothing is distorted, taken out of its context or missing a condition that belongs to it",
 }
+LOOK_FIXES = ("drop", "restore", "open_on", "end_on", "move", "none")  # without speech there are no words to work on
 FIXES = ("drop", "restore", "open_on", "end_on", "move", "split", "join_beats", "picture", "remove_text", "ask", "none")
 
 
@@ -335,7 +337,8 @@ The repairs, and what they need (fill the rest with 0 and ""):
 - join_beats: beat and the next one become one.   - remove_text: no words on the screen in that beat.
 - picture: show another picture over beat: picture = "filmed", a code from the list, or "missing" with say = the shot to \
 film; from_word = the word it starts on.
-- ask: only the maker can settle it: say = one short question with a question mark.
+- ask: something is missing that is nowhere in the recordings and only the maker knows or has: say = one short question to him \
+or her with a question mark, using "you", never "he" or "she".
 "what" says the fault in at most 20 plain words."""
 
 
@@ -347,8 +350,8 @@ def second_look(story: Story, plan: Plan, tried: list[str], closed: set[str]) ->
     count = len(board.group(story.by_n, plan))
     beat = {"type": "integer", "minimum": 0, "maximum": count}
     schema = _obj(
-        check={"enum": [k for k in CHECKS if k not in closed]}, beat=beat, what=_text(160), fix={"enum": list(FIXES)}, first=n, last=n, after=beat,
-        picture={"enum": ["", "filmed", "missing", *options]}, from_word=_text(30), say=_text(140),
+        check={"enum": [k for k in CHECKS if k not in closed]}, beat=beat, what=_text(160), fix={"enum": list(FIXES if story.units[0]["text"] else LOOK_FIXES)}, first=n, last=n, after=beat,
+        picture={"enum": ["", "filmed", "missing", *options]}, from_word=_text(30), say=_text(160),
     )  # fmt: skip
     other = "\n".join(f"{k}: {v['says']} ({v['length']:.0f} s)" for k, v in options.items()) or "none"
     checks = "\n".join(f"- {k}: {v}" for k, v in CHECKS.items() if k not in closed)
@@ -419,9 +422,12 @@ def improve(story: Story, plan: Plan, document: Callable[..., dict], maker: Any)
         row = {"check": got["check"], "beat": got["beat"], "what": got["what"], "fix": got["fix"], "kept": False, "by": "model"}
         if got["fix"] == "ask":
             ask = " ".join(got["say"].split())
-            if ask.endswith("?") and len(ask) > 12 and not unsupported(ask, story.source()):
+            about_you = not re.search(r"\b(he|she|his|her|him|the speaker)\b", ask, re.I)
+            if ask.endswith("?") and len(ask) > 12 and about_you and not unsupported(ask, story.source()):
                 asks.append(ask)
                 row["did"] = "asks you"
+            else:
+                row["did"] = "the question was not one you could answer"
             misses += 1
             closed.add(got["check"])
             tried.append(f"{got['what']} (the maker is asked)")
@@ -492,6 +498,10 @@ def _reasons(story: Story, plan: Plan) -> Plan:
 def questions(story: Story, plan: Plan, asks: list[str]) -> list[dict]:
     """What only the person can settle: the shots that are wanted come first, then what the second look asked."""
     out = []
+    if not story.units[0]["text"] and plan.point:  # pictures alone can be misread, and nobody says what they are
+        out.append(
+            {"beat": 0, "ask": f"Nobody speaks here, so I went by the pictures alone. Is this what you filmed: {plan.point}"}
+        )
     for i, g in enumerate(board.group(story.by_n, plan), 1):
         seen = plan.notes.get(g[0], {}).get("seen") or {}
         if seen.get("kind") == "missing" and not out:
