@@ -8,6 +8,16 @@ Runs deterministic checks on the finished master. If any gate fails, the stage f
 
 The gates come in families, one function each in `rushes/stages/qa.py`, run in order from `GATE_FAMILIES`: master (size, frames, A/V), sound, picture detectors (black, freeze), edit and text, picture layers, notices, overlays, VMAF. A picture stage with its own gate function (`matte_gates`, `skin_gates`, `bokeh_gates`) is listed in `PICTURE_LAYER_GATES` and qa calls it on the stage's artifact when the stage ran; qa never re-implements those measurements. A stage that reports notices is listed in `NOTICE_SOURCES` (camoverlay: the camera mostly lost; skin and bokeh: on but no piece processed, so the master lacks the effect asked for); its notices go to `qa.json` `notices` and never fail the run.
 
+**Opening room.** At the start of a recording with a complete first word, cut rounds the missing part of the
+150 ms quiet head up to whole frames and holds the first picture. The hold precedes the finished mix. The timed
+opening fade ends by the first word. QA checks the actual held frame count and measures the rest of the window
+on the finished voice in 10 ms bins. If processing brings up sound sooner, a hands-off run can request a full
+150 ms hold and check the new render once. An edit inside an existing voiced run fails `start.whole_ok` even
+with a hold. Sound inside the quiet window alone does not prove a clipped word.
+
+**Skin smoothing.** The skin stage [checks and reduces the blend per piece](skin.md#automatic-repairs) before
+the master is made. QA checks the measurements at each delivered strength and lists adjustments in `notices`.
+
 **Failure semantics** (DESIGN 10.15): a failed gate ends the run with exit 1 and `error.kind = "gate_failed"`; a gate named in `qa.warn_only` is listed under `warned` instead. No stage retries itself to pass a gate. A check that cannot be measured on this machine is recorded in `info` as not available and is not a gate at all.
 
 **First-choice tools** (`first_choice`). Rushes checks availability before the edit and lists missing tools with setup instructions. QA uses that same snapshot to check motion graphics, effects, voice clean-up, simple-chain loudness, background blur and generated B-roll. A fallback when the tool was available fails QA by default, including for existing profiles. The failure names the job and a fix. An unavailable tool produces a notice. Disabled jobs, deliberate alternatives and jobs with nothing to do stay quiet.

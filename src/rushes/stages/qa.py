@@ -3954,7 +3954,7 @@ def _tone_facts(t: object) -> dict:
 EDGE_WORDS = {
     "lead_ok": "it starts less than qa.min_lead_s before the first word",
     "scene_ok": "it starts before the scene start (a title or black card)",
-    "bus_ok": "the voice is already sounding at the very first or last instant",
+    "whole_ok": "the edit starts inside speech",
     "black_ok": "the first frames are black",
     "hold_ok": "the held lead-in or closing picture is not what the cut planned",
     "complete_ok": "voice follows the edit that the transcript does not account for (it may end mid-sentence)",
@@ -3974,8 +3974,14 @@ def _edge_heal(r: QARun) -> dict:
         bounds["min_lead_s"] = round(float(r.Q.get("min_lead_s", edgelib.MIN_START_LEAD)) + frame, 4)
     if end.get("tail_ok") is False:
         bounds["min_tail_s"] = round(float(r.Q.get("min_tail_s", 0.3)) + frame, 4)
+    head = start.get("bus_ok") is False
+    first = (r.edl.get("pieces") or [{}])[0]
+    if head and first.get("src0") == 0 and not (r.edl.get("edges") or {}).get("start_open"):
+        # Processing can bring up sound even earlier than the source onset. Cover the entire check.
+        bounds["head_pad_s"] = edgelib.BUS_HEAD_S
+        head = False
     heal: dict = {"edges": bounds} if bounds else {}
-    if any(side.get("bus_ok") is False for side in (start, end)):
+    if head or end.get("bus_ok") is False:
         heal["audio"] = True
     return heal
 
@@ -3983,10 +3989,10 @@ def _edge_heal(r: QARun) -> dict:
 def edges_problem(info: object) -> str:
     """The failed ``edges_clean`` checks (``info.edges``), in words."""
     got = [
-        EDGE_WORDS[k]
-        for side in ("start", "end")
+        (f"the voice is audible in the {position} {window:g} seconds" if k == "bus_ok" else EDGE_WORDS[k])
+        for side, position, window in (("start", "first", edgelib.BUS_HEAD_S), ("end", "last", edgelib.BUS_TAIL_S))
         for k, v in ((info or {}).get(side) or {}).items()
-        if v is False and k in EDGE_WORDS
+        if v is False and (k in EDGE_WORDS or k == "bus_ok")
     ]
     return "; ".join(dict.fromkeys(got)) or "unmeasured"
 
