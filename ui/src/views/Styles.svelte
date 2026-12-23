@@ -9,7 +9,7 @@
   import ShareStyle from './styles/ShareStyle.svelte';
   import StylePage from './styles/StylePage.svelte';
   const at = $derived(app.route.section ?? '');
-  $effect(() => { if (app.caps.hub) void hub.load(); });
+  $effect(() => { if (app.caps.hub) void hub.load().then(() => { if (!at.startsWith('share:') && hub.state?.enabled && Object.keys(hub.state.profiles).length && !hub.checked) return hub.check(); }).catch(() => undefined); });
 </script>
 
 {#if app.capsLoaded && !app.caps.hub}

@@ -2,7 +2,7 @@
 // the project somebody came from, and drafts that are being tried. The server talks to the site, never this page.
 import { app } from './app.svelte';
 import { trouble, type Trouble } from './styleWords';
-import type { HubState, Run, StyleCard, StyleSort } from './types';
+import type { HubState, Run, StyleCard, StyleHave, StyleSort } from './types';
 
 export interface Tried { style: string; take: string; profile: string; run: Run; had: boolean }
 
@@ -17,6 +17,9 @@ class Hub {
   forTake = $state<string | null>(null);
   picked = $state<string | null>(null);
   tried = $state.raw<Tried | null>(null);
+  /** What the last check for updates said. Only asked when the person opens shared styles or presses the button. */
+  have = $state.raw<StyleHave[]>([]);
+  checking = $state(false); checked = $state(false);
   signing = $state(false); signProblem = $state('');
   /** The card or page whose clip is playing: one at a time. */
   playing = $state('');
@@ -47,6 +50,18 @@ class Hub {
       if (n !== this.asked) return;
       if (next) app.toast('error', trouble(e).title, trouble(e).text); else { this.trouble = trouble(e); this.styles = null; }
     } finally { if (n === this.asked) this.loading = false; }
+  }
+  /** Newer versions of the styles somebody has. Rushes never asks the site by itself (SECURITY.md). */
+  async check(): Promise<void> {
+    if (this.checking) return;
+    this.checking = true;
+    try { this.have = (await app.client.styleUpdates()).profiles; this.checked = true; } finally { this.checking = false; }
+  }
+  /** The word beside a profile: what the last check found, against the version it has now. */
+  news(profile: string): '' | 'Update' | 'Taken down' {
+    const h = this.have.find((x) => x.profile === profile); const now = this.state?.profiles[profile];
+    if (!h || !now) return '';
+    return h.blocked ? 'Taken down' : (h.newest ?? 0) > Number(now.split('@')[1]) ? 'Update' : '';
   }
   clear(): void { this.q = ''; this.kind = ''; this.pace = ''; void this.search(); }
   async turn(on: boolean): Promise<void> {

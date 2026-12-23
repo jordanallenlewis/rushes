@@ -135,7 +135,12 @@ test('try it on a video of yours, then keep it or not', async ({ page }) => {
 
 test('an update shows what it changes, keeps your changes, and one click goes back', async ({ page }) => {
   await set(page, { have: ['fast', Q, 2] });
+  const asked: string[] = []; page.on('request', (r) => { if (/\/api\/hub\/./.test(r.url())) asked.push(r.url()); });
   await page.goto('#/profiles/fast');
+  await expect(page.getByRole('link', { name: 'Its shared style' })).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(asked, 'opening Profiles asks the site nothing (SECURITY.md)').toEqual([]);
+  await page.getByRole('button', { name: 'Check for updates' }).click();
   await page.getByRole('link', { name: 'See the update' }).click();
   await page.getByRole('button', { name: 'Version 3 is out: see what changes' }).click();
   const yours = page.getByTestId('style-yours');

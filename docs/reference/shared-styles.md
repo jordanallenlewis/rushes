@@ -241,7 +241,7 @@ styles. Looking needs no account. The studio's own server talks to the site; you
 | See what is different | A style's page lists what it changes compared with the profile of your newest project. Choose another profile there |
 | Try it on a video | **Try it on my video** makes a draft of a project you choose, on your own computers. Nothing is uploaded. **Not for me** moves that draft to the trash |
 | Have it | **Get this style** adds it to Profiles. It never changes by itself |
-| Update it | Profiles marks a style that has a newer version. Its page shows what the update changes and which changes of yours stay. **Back to version …** undoes it |
+| Update it | **Check for updates** in Profiles marks a style that has a newer version. Rushes never checks by itself. Its page shows what the update changes and which changes of yours stay. **Back to version …** undoes it |
 | Rate, comment, report | Sign in with the code the studio shows. Nobody rates their own style |
 | Share yours | **Share this style** on a profile of yours shows what becomes public and what stays with you. Type the style's full name to publish it |
 | Withdraw it | In the menu of the style's page. People who have it keep it |
