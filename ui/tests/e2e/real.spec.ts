@@ -60,8 +60,8 @@ test('run view connects to the event stream', async ({ page }) => {
   test.skip(!take, 'RUSHES_E2E_TAKE not set');
   await page.goto(`#/take/${take}/${profile}/run`);
   await expect(page.getByRole('status')).toContainText(/Idle|Running|Paused|Done|Stopped|Failed|Waiting for you/);
-  await page.getByRole('button', { name: 'Details', exact: true }).click();
-  await expect(page.getByLabel('Pipeline stages').getByRole('button').first()).toBeVisible();
+  await page.locator('.phases button').first().click();
+  await expect(page.locator('.run-view section .step').first()).toBeVisible();
 });
 
 test('review lists decisions and the master seeks with HTTP 206', async ({ page }) => {

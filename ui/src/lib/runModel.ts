@@ -46,6 +46,8 @@ export interface Gate {
 }
 
 export interface RunView {
+  unneeded?: Record<string, string>;
+  cutMode?: string | null;
   run: string | null;
   take: string | null;
   profile: string | null;
@@ -115,13 +117,15 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
     fresh.run = ev.run;
     fresh.take = ev.take;
     fresh.profile = ev.profile;
-    fresh.order = [...ev.stages];
+    fresh.unneeded = ev.unneeded;
+    fresh.cutMode = ev.cut_mode;
+    fresh.order = ev.stages.filter(n => !ev.unneeded?.[n]);
     fresh.deps = dependencyGraph(ev.deps, ev.stages);
     fresh.mode = typeof ev.mode === 'string' ? ev.mode : null;
     fresh.started = ev.t;
     fresh.lastT = ev.t;
-    ev.stages.forEach((n, i) => (fresh.stages[n] = stage(n, i)));
-    fresh.log = [{ t: ev.t, stage: null, text: `run started (${ev.stages.length} stages)` }];
+    fresh.order.forEach((n, i) => (fresh.stages[n] = stage(n, i)));
+    fresh.log = [{ t: ev.t, stage: null, text: `run started (${fresh.order.length} stages)` }];
     return fresh;
   }
   if (s.run !== null && ev.run !== s.run) return s;
@@ -137,6 +141,13 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
     return next;
   }
   const name = ev.stage;
+  if (name && s.unneeded?.[name]) {
+    if (ev.type === 'error') next.endError = ev;
+    return next;
+  }
+  if (ev.type === 'done' && (ev.nothing_to_do || ev.cache === 'skip')) {
+    return omitWork(next, ev.nothing_to_do ?? { [ev.stage]: 'Skipped for this edit' });
+  }
   if (name && (ev as { type: string }).type === 'considering' && s.stages[name] && hasSched(ev)) {
     // A scheduling choice (SCHED): the agent event carries the lane and what the stage waits on.
     next.stages = { ...s.stages, [name]: withSched({ ...s.stages[name] }, ev) };
@@ -154,10 +165,10 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
     case 'start':
       st.status = 'running';
       st.layer = layerOf(ev.layer);
-      st.index = ev.index;
+
       st.started = ev.t;
       st.fraction = 0;
-      next.log = log(s, ev, `start (${ev.index + 1} of ${ev.of})`);
+      next.log = log(s, ev, `start (${st.index + 1} of ${next.order.length})`);
       break;
     case 'progress':
       // In-piece progress (D2-progress) has piece/pieces/message null: keep the last piece count and message;
@@ -226,6 +237,17 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
   return next;
 }
 
+// Keep the execution graph intact for the critical path. Omitted nodes cost zero.
+export function omitWork(r: RunView, reasons: Record<string, string>): RunView {
+  const unneeded = { ...r.unneeded, ...reasons };
+  const order = r.order.filter(n => !unneeded[n]);
+  const stages = Object.fromEntries(order.map((n, index) => [n, { ...r.stages[n], index }]));
+  const cutMode = r.cutMode === 'words' && unneeded.transcribe ? 'silence' : r.cutMode;
+  const next = { ...r, cutMode, unneeded, order, stages, doneCount: order.filter(n => stages[n].status === 'done').length };
+  next.current = leadStage(next)?.name ?? null;
+  return next;
+}
+
 export function reduceAll(events: RushesEvent[], s: RunView = emptyRun()): RunView {
   return events.reduce(reduce, s);
 }
@@ -282,20 +304,20 @@ export function runEta(s: RunView, lastSecs: Record<string, number>): number | n
   const visiting = new Set<string>();
   const completion = (name: string): number | null => {
     if (s.stages[name]?.status === 'done') return 0;
-    if (!durations.has(name)) return 0;
+    if (!durations.has(name) && !s.unneeded?.[name]) return 0;
     const known = finish.get(name);
     if (known != null) return known;
     if (visiting.has(name)) return null;
     visiting.add(name);
     let dependency = 0;
     for (const parent of deps[name] ?? []) {
-      if (!s.stages[parent]) continue;
+      if (!s.stages[parent] && !s.unneeded?.[parent]) continue;
       const parentDone = completion(parent);
       if (parentDone == null) return null;
       dependency = Math.max(dependency, parentDone);
     }
     visiting.delete(name);
-    const value = dependency + durations.get(name)!;
+    const value = dependency + (durations.get(name) ?? 0);
     finish.set(name, value);
     return value;
   };
@@ -311,7 +333,7 @@ export function runEta(s: RunView, lastSecs: Record<string, number>): number | n
 /** Time-weighted run progress; a multi-hour stage no longer counts the same as a one-second stage. */
 export function overallProgress(s: RunView, lastSecs: Record<string, number>): number | null {
   if (!s.order.length) return s.run && !s.ended ? null : 0;
-  const known = Object.values(lastSecs).filter((v) => Number.isFinite(v) && v > 0);
+  const known = s.order.map(n => lastSecs[n]).filter((v) => Number.isFinite(v) && v > 0);
   const fallback = known.length ? known.reduce((a, b) => a + b, 0) / known.length : 1;
   let total = 0;
   let done = 0;
@@ -335,8 +357,12 @@ const HEADLINES: Record<string, string> = {
   package: 'Writing title and description', thumbnails: 'Making thumbnails', shorts: 'Cutting the shorts',
 };
 
-export function headline(stage: string): string {
-  return HEADLINES[stage] ?? `Running ${stage}`;
+export function headline(stage: string, mode?: string | null): string {
+  if (stage === 'cut') {
+    if (mode === 'highlights') return 'Choosing the best moments';
+    if (mode !== 'words') return mode === 'silence' ? 'Trimming quiet sections' : 'Choosing what to keep';
+  }
+  return HEADLINES[stage] ?? 'Working on the edit';
 }
 
 export function deviceLabel(backend: string | null | undefined): { kind: 'cpu' | 'gpu' | 'remote'; name: string } {
@@ -371,7 +397,7 @@ export function fmtTime(t: number, cs = false): string {
  * left out, taken from `rushes status` (done / failed from the last time they ran). The run's state wins.
  */
 export function withStatus(r: RunView, stages: Record<string, { status: string; secs?: number }> | null | undefined): RunView {
-  const names = Object.keys(stages ?? {});
+  const names = Object.keys(stages ?? {}).filter(n => !r.unneeded?.[n]);
   if (!names.length || names.every((n) => r.stages[n])) return r;
   const order = [...new Set([...names, ...r.order])];
   const out: Record<string, StageView> = {};

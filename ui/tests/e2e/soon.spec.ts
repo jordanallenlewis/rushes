@@ -14,15 +14,15 @@ test('feedback and drafts show as coming soon', async ({ page }) => {
 // scrub still works from the frames this page saw arrive.
 test('no SCHED fields: no lanes; scrub from captured frames', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
-  await page.getByRole('button', { name: 'Details', exact: true }).click();
-  await expect(page.getByLabel('Pipeline stages')).toBeVisible();
+  await page.locator('.phases button').first().click();
+  await expect(page.locator('.run-view section .step').first()).toBeVisible();
   await expect(page.getByRole('region', { name: 'Machine lanes' })).toHaveCount(0);
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
   await page.getByRole('menuitem', { name: /Run again|Run from the start/ }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Run again' }).click();
-  await expect(page.getByLabel(/^(matte|skin|bokeh|render): running$/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByAltText('Latest preview')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('region', { name: 'Machine lanes' })).toHaveCount(0);
-  await expect(page.getByRole('slider', { name: /^Scrub rendered (matte|skin|bokeh|render) frames$/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('slider', { name: /^Scrub rendered video frames$/ })).toBeVisible({ timeout: 30_000 });
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
   await page.getByRole('menuitem', { name: 'Cancel run' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel run' }).click();

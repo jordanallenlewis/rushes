@@ -941,7 +941,8 @@ def _stage_done(ctx: Ctx, st: Stage, cache: str, note: str | None = None) -> Non
     the note, as a ``stages.skip`` stage does: consumers tell "off" from "ran" without reading the profile (#77)."""
     if not stage_enabled(ctx, st):
         cache, note = "skip", f"profile: {st.name}.enabled = false"
-    ctx.events.done(cache, note=note)
+    report = importlib.import_module(".work_report", __package__)
+    ctx.events.done(cache, note=note, nothing_to_do=report.nothing_to_do(ctx, st.name))
 
 
 def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
@@ -956,7 +957,6 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     if st.name in skip:
         overlays.clear(ctx, st.name)  # a skipped stage shows no overlay
         mark(ctx, st.name, "skipped", note="stages.skip")
-        log(f"{st.name}: skipped (profile stages.skip)")
         if st.idle:
             st.idle(ctx)
         ctx.events.done("skip", note="stages.skip")
@@ -974,9 +974,11 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         if bad:  # a corrupt or invalid artifact is a cache miss, not a failure
             have_outputs = False
             add_note(ctx, f"{st.name}: re-running, output unusable ({bad[0]})")
-            log(f"{st.name}: output unusable ({bad[0]}); re-running")
+            if st.name not in ctx.events.unneeded():
+                log(f"{st.name}: output unusable ({bad[0]}); re-running")
     if not force and prev.get("status") == "done" and prev.get("key") == key and have_outputs:
-        log(f"{st.name}: cached")
+        if st.name not in ctx.events.unneeded():
+            log(f"{st.name}: cached")
         if st.idle:
             st.idle(ctx)
         _stage_done(ctx, st, "hit")
@@ -995,7 +997,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         recording, _ = _utilization_call(ctx, recorder, "stage_start", st.name)
         if not recording:
             recorder = None
-    log(f"{st.name}: start")
+    if st.name not in ctx.events.unneeded():
+        log(f"{st.name}: start")
     ctx.stage = st.name
     ctx.state.setdefault("stages", {}).pop(st.name, None)
     heartbeat_stop = threading.Event()
@@ -1054,7 +1057,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
             from . import stage_store  # noqa: PLC0415
 
             stage_store.save(ctx, st.name, key, _produced_by(ctx, st.name, key), info)
-        log(f"{st.name}: done in {secs}s")
+        if st.name not in ctx.events.unneeded():
+            log(f"{st.name}: done in {secs}s")
         _stage_done(ctx, st, "miss")
     else:
         _stage_failure(ctx, st.name, secs, err or "", info)
@@ -1095,7 +1099,8 @@ def _from_store(ctx: Ctx, st: Stage, key: str) -> bool:
         return False
     mark(ctx, st.name, "done", key=key, secs=0.0, inputs=_run_inputs(ctx, st), note="take store", **rec)
     _record_produced(ctx, st.name, key, before, st)
-    log(f"{st.name}: from the take store (another profile of this take made it with the same key)")
+    if st.name not in ctx.events.unneeded():
+        log(f"{st.name}: from the take store (another profile of this take made it with the same key)")
     _stage_done(ctx, st, "hit", note="take store")
     return True
 
@@ -1636,8 +1641,11 @@ class Schedule:
     def __init__(self, ctx: Ctx, names: list[str], deps: dict[str, set[str]], mode: str, plans: dict[str, dict] | None = None):
         self.ctx = ctx
         plans = plans or {}
+        # Reporting is independent of stage output. Keep it out of transitive stage fingerprints.
+        self.report = importlib.import_module(".work_report", __package__).work_report(ctx, names)
         self.doc = {
             "schema": "rushes.schedule/1",
+            **self.report,
             "mode": mode,
             "deps": {n: sorted(deps.get(n, ())) for n in names},
             "stages": {
@@ -1660,6 +1668,8 @@ class Schedule:
 
     def update(self, name: str, state: str, pl: Any, waits: list[str]) -> None:
         with self.lock:
+            if state == "done":
+                self.doc["unneeded"] = self.ctx.events.unneeded()
             rec = self.doc["stages"][name]
             rec["state"] = state
             rec["waits_on"] = list(waits) if state == "waiting" else []
@@ -1763,6 +1773,7 @@ def _run(
     except RushesError as e:
         plans = ctx._shared.get("stage_plan") or {}
         ctx.failed = e.stage or next(iter(plans), names[0] if names else None)
+        sched = Schedule(ctx, names, deps, mode, plans)
         ctx.events.start_run(
             ctx.outdir,
             names,
@@ -1771,8 +1782,8 @@ def _run(
             mode=mode,
             deps={n: sorted(deps[n]) for n in names},
             stage_plan=plans,
+            **sched.report,
         )
-        sched = Schedule(ctx, names, deps, mode, plans)
         if ctx.failed in sched.doc["stages"]:
             sched.update(ctx.failed, "failed", None, [])
         fields = failure_fields(ctx.failed or "", e.envelope_kind, e)
@@ -1791,6 +1802,7 @@ def _run(
             )
         ctx.events.end_run(False, ctx.failed, kind=e.envelope_kind, message=e.message, fix=e.fix, **fields)
         return False
+    sched = Schedule(ctx, names, deps, mode, plans)
     ctx.events.start_run(
         ctx.outdir,
         names,
@@ -1799,6 +1811,7 @@ def _run(
         mode=mode,
         deps={n: sorted(deps[n]) for n in names},
         stage_plan=plans,
+        **sched.report,
     )
     recorder = None
     if bool(ctx.p("hardware.utilization", True)):
@@ -1817,7 +1830,6 @@ def _run(
             recorder = None
     else:
         ctx.w("utilization.json").unlink(missing_ok=True)
-    sched = Schedule(ctx, names, deps, mode, plans)
     ok = False
 
     def one(n: str, pl: Any) -> bool:

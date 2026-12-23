@@ -19,12 +19,12 @@ test.describe('phone, finished run', () => {
     await page.addInitScript(() => localStorage.setItem('rushes.autonomy', 'hands-off'));
     await page.goto('#/take/sample-take/talking-head/run');
     const bar = page.getByRole('navigation', { name: 'Take controls' });
-    await expect(bar.getByRole('button', { name: 'Watch' })).toBeVisible();
+    await expect(page.locator('.preview video')).toBeVisible();
     const names = (await bar.getByRole('button').or(bar.getByRole('tab')).allInnerTexts()).map((x) => x.trim());
     expect(new Set(names).size).toBe(names.length);
     await expect(page.getByText('Last frame rendered')).toHaveCount(0);
     expect(await page.locator('.btn.primary:visible').count()).toBe(1);
-    await bar.getByRole('button', { name: 'Watch' }).click();
+    await bar.getByRole('tab', { name: 'Outputs' }).click();
     await expect(page.locator('video')).toBeVisible();
     await expect(bar.getByRole('button', { name: 'Watch' })).toHaveCount(0);
   });
@@ -33,7 +33,7 @@ test.describe('phone, finished run', () => {
     await page.goto('#/take/sample-take/talking-head/run');
     const bar = page.getByRole('navigation', { name: 'Take controls' });
     await expect(page.getByRole('button', { name: 'Agent, 2 questions' })).toBeVisible();
-    expect(await phoneBarDistinct(page)).toBe('Watch');
+    expect(await phoneBarDistinct(page)).toBe('');
     await expect(bar.getByRole('tab', { name: 'Review' })).not.toHaveClass(/attention/);
     await expect(page.getByText('Waiting for you')).toHaveCount(0);
   });
@@ -47,8 +47,8 @@ test.describe('phone, finished run', () => {
     await page.goto('#/take/sample-take/talking-head/run');
     await expect(page.locator('.status-pill')).toContainText('Running');
     const bar = page.getByRole('navigation', { name: 'Take controls' });
-    await expect(bar.getByRole('button', { name: 'Pause' })).toBeVisible();
-    expect(await phoneBarDistinct(page)).toBe('Pause');
+    await expect(page.locator('.status-strip').getByRole('button', { name: 'Pause' })).toBeVisible();
+    expect(await phoneBarDistinct(page)).toBe('');
     const answer = page.getByRole('button', { name: /^Agent, / });
     await answer.click();
     const prompt = page.getByTestId('agent-question');
@@ -86,7 +86,7 @@ test.describe('phone, finished run', () => {
     });
     await page.goto('#/take/sample-take/talking-head/run');
     await expect(page.locator('.status-strip h1')).toContainText('Finished');
-    expect(await phoneBarDistinct(page)).toBe('Watch');
+    expect(await phoneBarDistinct(page)).toBe('');
     await expect(page.getByRole('navigation', { name: 'Take controls' }).getByRole('tab', { name: 'Review', exact: true })).not.toHaveClass(/attention/);
   });
 
@@ -141,17 +141,17 @@ test('the Details panel of a finished run fits its column at 1920x1080', async (
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto('#/take/sample-take/talking-head/run');
   await expect(page.locator('.status-strip h1')).toContainText('Finished');
-  await page.getByRole('button', { name: 'Details', exact: true }).click();
-  const panel = page.getByRole('dialog', { name: 'Run details' });
+  await page.locator('.phases button').first().click();
+  const panel = page.locator('.run-view > .top');
   await expect(panel).toBeVisible();
-  await expect(panel.getByLabel('Pipeline stages')).toBeVisible();
+  await expect(panel.locator('section .step').first()).toBeVisible();
   const fit = await page.evaluate(() => {
     const doc = document.documentElement;
-    const panel = document.querySelector('.details-panel')!.getBoundingClientRect();
+    const panel = document.querySelector('.run-view > .top')!.getBoundingClientRect();
     const column = document.querySelector('.run-view')!.getBoundingClientRect();
     // what scrolls inside its own box (the stage graph) may be wider; nothing else may reach past the column
-    const inScroller = (el: Element) => { for (let p = el.parentElement; p && !p.classList.contains('details-panel'); p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowX)) return true; return false; };
-    const wide = [...document.querySelectorAll('.details-panel *')].filter((el) => el.getBoundingClientRect().right > column.right + 1 && !inScroller(el));
+    const inScroller = (el: Element) => { for (let p = el.parentElement; p && !p.classList.contains('top'); p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowX)) return true; return false; };
+    const wide = [...document.querySelectorAll('.run-view > .top *')].filter((el) => el.getBoundingClientRect().right > column.right + 1 && !inScroller(el));
     return { page: doc.scrollWidth <= doc.clientWidth, panel: panel.right <= column.right + 1, wide: wide.slice(0, 3).map((el) => el.className) };
   });
   expect(fit).toEqual({ page: true, panel: true, wide: [] });
@@ -163,22 +163,20 @@ test('running and paused states keep one clear action', async ({ page }) => {
   await expect(pill).toBeVisible();
   await expect(page.locator('.status-strip h1')).not.toHaveText('Starting the run', { timeout: 20_000 });
   // Evidence from the new run's own stream, not the earlier recorded one.
-  await expect(page.locator('.phases li.running')).toBeVisible({ timeout: 20_000 });
-  const phases = page.getByRole('list', { name: 'Phases' }).getByRole('listitem');
+  await expect(page.locator('.phases [aria-current]')).toBeVisible({ timeout: 20_000 });
+  const phases = page.locator('.phases button');
   await expect.poll(() => phases.count()).toBeGreaterThan(0);
-  expect(await phases.count()).toBeLessThanOrEqual(4);
-  await expect(page.locator('.status-strip')).toContainText(/left|estimating…/);
-  await expect(page.locator('.status-strip .elapsed')).toHaveText(/^\d+:\d\d elapsed$/);
+  expect(await phases.count()).toBeLessThanOrEqual(5);
+  await expect(page.getByRole('progressbar', { name: 'Edit progress' })).toBeVisible();
   await expect(page.locator('header').getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0);
   expect(await page.locator('.btn.primary:visible').count()).toBeLessThanOrEqual(1);
   // Live frames from the engine that say their captions are burned in never get the caption layer on top.
-  await expect(page.getByText(/^Live ·/)).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByAltText('Latest preview')).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('figcaption.cap')).toHaveCount(0);
   // No raw lane ids in the compute line.
   const compute = page.locator('.status-strip .compute');
   if (await compute.count()) await expect(compute).not.toContainText(/worker[- ]gpu|gpu GPU/i);
-  // The rail says what the header says.
-  await expect.poll(async () => (await page.locator('.status-strip h1').innerText()).includes((await page.getByTestId('agent-now').locator('b').innerText()).trim())).toBe(true);
+  await expect(page.getByTestId('agent-now')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
   await page.getByRole('menuitem', { name: 'Cancel run' }).click();
@@ -187,8 +185,8 @@ test('running and paused states keep one clear action', async ({ page }) => {
   await cancel.getByRole('button', { name: 'Keep running' }).click();
   await expect(cancel).toBeHidden();
 
-  await page.getByRole('button', { name: 'Details', exact: true }).click();
-  await expect(page.getByLabel('Pipeline stages')).toBeVisible();
+  await page.locator('.phases button').first().click();
+  await expect(page.locator('.run-view section .step').first()).toBeVisible();
   expect(await page.locator('.btn.primary:visible').count()).toBeLessThanOrEqual(1);
   await page.getByRole('button', { name: 'Pause' }).first().click();
   await expect(page.getByRole('status').filter({ hasText: 'Paused' })).toBeVisible();
@@ -212,9 +210,9 @@ test.describe('phone', () => {
   test('paused and running keep one name per item in the bar', async ({ page }) => {
     await page.goto('#/take/sample-take/talking-head/run');
     await expect(page.getByRole('status').filter({ hasText: 'Paused' })).toBeVisible();
-    expect(await phoneBarDistinct(page)).toBe('Resume');
-    await page.getByRole('navigation', { name: 'Take controls' }).getByRole('button', { name: 'Resume' }).click();
-    await expect(page.getByRole('navigation', { name: 'Take controls' }).getByRole('button', { name: 'Pause' })).toBeVisible();
-    expect(await phoneBarDistinct(page)).toBe('Pause');
+    expect(await phoneBarDistinct(page)).toBe('');
+    await page.locator('.status-strip').getByRole('button', { name: 'Resume' }).click();
+    await expect(page.locator('.status-strip').getByRole('button', { name: 'Pause' })).toBeVisible();
+    expect(await phoneBarDistinct(page)).toBe('');
   });
 });

@@ -688,7 +688,7 @@ test.describe('review', () => {
 
 // A run that is going, shown to the page without the mock starting one (the files that start runs own the mock's run
 // folder): its place in /api/runs, its event stream, and the time each step took the last time.
-const STEPS = { ingest: 10, picture: 60, graphics: 20, render: 10 }; // one step per phase: Cut, Look & sound, Package, Deliver
+const STEPS = { ingest: 10, picture: 60, graphics: 20, render: 10 };
 const envelope = (data: unknown) => ({ rushes_json: 1, command: 'mock', ok: true, data, error: null, warnings: [] });
 interface FakeRun { run_id: string; state: string; take: string; profile: string; started: number; ended: number | null; events_run: string | null; last_event: null }
 async function fakeRuns(page: Page, take: string, list: () => FakeRun[]) {
@@ -716,64 +716,36 @@ test.describe('run', () => {
     let t0 = 0;
     t0 = await fakeRuns(page, 'sample-take', () => [going('sample-take', t0)]);
     await page.goto('#/take/sample-take/talking-head/run');
-    await expect(page.locator('.phases li.running')).toBeVisible();
+    await expect(page.locator('.phases [aria-current]')).toBeVisible();
   };
 
-  test('the head is one 28 px line and a quiet one: phase, step, time elapsed and time left; no card around it', async ({ page }) => {
+  test('the run heading reports only the active work and weighted progress', async ({ page }) => {
     await open(page);
     const strip = page.locator('.status-strip');
     await expect(strip.locator('h1')).toHaveText('Planning the picture');
-    expect(await strip.locator('h1').evaluate((el) => getComputedStyle(el).fontSize)).toBe('28px');
-    await expect(strip.locator('.sub')).toHaveText(/^Look & sound\s*step 2 of 4\s*\d:\d\d elapsed\s*(about \d+ min left|less than 2 min left|estimating…)\s*$/);
-    expect(await strip.locator('.sub').evaluate((el) => getComputedStyle(el).fontSize)).toBe('13px');
-    expect(await strip.evaluate((el) => { const s = getComputedStyle(el); return [s.borderTopWidth, s.backgroundColor, s.boxShadow]; })).toEqual(['0px', 'rgba(0, 0, 0, 0)', 'none']);
+    await expect(strip.locator('.step')).toHaveText('Step 2 of 4');
+    await expect(strip.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40');
+    await expect(strip.getByRole('button', { name: 'Pause' })).toBeVisible();
   });
 
-  test('the phase rail: four columns as wide as their expected time (10/60/20/10), 4 px bars, steps on focus', async ({ page }) => {
+  test('the compact phases open from the keyboard without hiding the timeline', async ({ page }) => {
     await open(page);
-    const columns = page.getByRole('list', { name: 'Phases' }).getByRole('listitem');
-    await expect(columns).toHaveCount(4);
-    const widths = await columns.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
-    const all = widths.reduce((a, b) => a + b, 0);
-    [0.1, 0.6, 0.2, 0.1].forEach((share, i) => expect(Math.abs(widths[i] / all - share)).toBeLessThanOrEqual(0.02));
-    expect(await page.locator('.phases .bar').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height))).toEqual([4, 4, 4, 4]);
-    // done is full, the current one is half way by time, the rest are empty
-    // (the fills grow to their width: read them until they have settled)
-    const fill = () => page.locator('.phases .bar').evaluateAll((els) => els.map((el) => Math.round((el.firstElementChild!.getBoundingClientRect().width / el.getBoundingClientRect().width) * 100)));
-    await expect.poll(fill).toEqual([100, 50, 0, 0]);
-    await expect(columns.nth(0)).toContainText(/Cut\s*1 of 1\s*10s/);
-    await columns.nth(1).getByRole('button').focus();
-    const steps = page.getByRole('group', { name: 'Look and sound: steps' });
+    await expect(page.locator('.phases button')).toHaveCount(3);
+    const phase = page.locator('.phases [aria-current]');
+    await phase.press('Enter');
+    const steps = page.getByRole('region', { name: 'Picture and sound' });
     await expect(steps).toContainText('Planning the picture');
-    await expect(steps).toContainText('50%');
-    await page.keyboard.press('Escape');
+    await expect(page.locator('.scrub')).toBeInViewport();
+    await phase.press('Space');
     await expect(steps).toBeHidden();
-  });
-
-  test('the elapsed time ticks every second in tabular numerals: nothing in the head changes width', async ({ page }) => {
-    await open(page);
-    const read = () => page.evaluate(() => {
-      const strip = document.querySelector('.status-strip')!;
-      const elapsed = strip.querySelector<HTMLElement>('.elapsed')!;
-      return { text: elapsed.innerText, elapsed: elapsed.getBoundingClientRect().width, h1: strip.querySelector('h1')!.getBoundingClientRect().width, numeric: getComputedStyle(elapsed).fontVariantNumeric };
-    });
-    const seen = [await read()];
-    for (let i = 0; i < 5; i++) {
-      await page.waitForTimeout(1000);
-      seen.push(await read());
-    }
-    expect(new Set(seen.map((s) => s.text)).size).toBeGreaterThanOrEqual(5);
-    expect(new Set(seen.map((s) => s.elapsed)).size).toBe(1);
-    expect(new Set(seen.map((s) => s.h1)).size).toBe(1);
-    expect(seen[0].numeric).toContain('tabular-nums');
   });
 
   test('dark mode: nothing on the run screen is blue or purple; colour is only success, warning, danger', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'dark' });
     await open(page);
-    await page.getByRole('button', { name: 'Details', exact: true }).click(); // the steps and the lanes too
-    await expect(page.getByLabel('Pipeline stages')).toBeVisible();
-    const media = await page.getByLabel('Live frame').boundingBox();
+    await page.locator('.phases button').first().click(); // the steps and the lanes too
+    await expect(page.locator('.run-view section .step').first()).toBeVisible();
+    const media = await page.getByLabel('Video preview').boundingBox();
     const shot = (await page.screenshot()).toString('base64');
     const found = await page.evaluate(async ({ png, skip }) => {
       const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], { type: 'image/png' }));
@@ -843,7 +815,7 @@ test.describe('background tasks', () => {
     await expect(row).toBeVisible({ timeout: 1000 });
     await expect.poll(async () => (await pop.boundingBox())!.width).toBe(360); // once it has come in
     expect((await row.boundingBox())!.height).toBe(48);
-    await expect(row.locator('.meta')).toHaveText('Look & sound · Planning the picture');
+    await expect(row.locator('.meta')).toHaveText('Picture and sound · Planning the picture');
     await expect(row.locator('.time')).toHaveText(/^\d:\d\d( · (~\d+ min|under 1 min) left)?$/);
     const bar = row.getByRole('progressbar');
     await expect(bar).toHaveAttribute('aria-valuenow', '40'); // 10 s of 100 done, and half of the 60 s step

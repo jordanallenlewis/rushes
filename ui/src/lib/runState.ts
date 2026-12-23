@@ -7,13 +7,14 @@ import type { CheckGroup, Remedy, RemedyAction } from './remedies';
 export type { CheckGroup, Remedy, RemedyAction } from './remedies';
 export { costLine, plainStage, remedyFor } from './remedies';
 
-export type PhaseId = 'cut' | 'look' | 'package' | 'deliver';
+export type PhaseId = 'watch' | 'cut' | 'look' | 'package' | 'deliver';
 
 export const PHASES: { id: PhaseId; name: string; stages: string[] }[] = [
-  { id: 'cut', name: 'Cut', stages: ['ingest', 'analyze', 'transcribe', 'retakes', 'plan', 'cut', 'scan', 'broll', 'cards', 'layout', 'moves'] },
-  { id: 'look', name: 'Look & sound', stages: ['picture', 'audio', 'matte', 'skin', 'bokeh', 'camoverlay', 'sfx'] },
-  { id: 'package', name: 'Package', stages: ['graphics', 'chapterstrip', 'captions'] },
-  { id: 'deliver', name: 'Deliver', stages: ['render', 'qa', 'package', 'thumbnails', 'shorts'] },
+  { id: 'watch', name: 'Watching the footage', stages: ['ingest', 'analyze', 'transcribe'] },
+  { id: 'cut', name: 'Choosing the moments', stages: ['retakes', 'plan', 'cut', 'scan'] },
+  { id: 'look', name: 'Picture and sound', stages: ['picture', 'broll', 'cards', 'layout', 'audio', 'moves', 'matte', 'skin', 'bokeh', 'camoverlay', 'graphics', 'chapterstrip', 'captions', 'sfx'] },
+  { id: 'package', name: 'Putting it together', stages: ['render', 'package', 'thumbnails', 'shorts'] },
+  { id: 'deliver', name: 'Final check', stages: ['qa'] },
 ];
 
 const PHASE_BY_STAGE = new Map(PHASES.flatMap((phase) => phase.stages.map((stage) => [stage, phase.id] as const)));
@@ -344,11 +345,11 @@ export function summarize(i: {
   const current = leadStage(r, i.lastSecs) ?? (r.current ? r.stages[r.current] : null) ?? null;
   let text = '';
   if (kind === 'starting') text = 'Starting the run';
-  else if (kind === 'running') text = current ? `${headline(current.name)}${pieceText(current)}` : 'Running';
-  else if (kind === 'paused') text = current ? `Paused at ${current.name}${pieceText(current)}` : 'Paused';
+  else if (kind === 'running') text = current ? `${headline(current.name, r.cutMode)}${pieceText(current)}` : 'Running';
+  else if (kind === 'paused') text = current ? `Paused · ${headline(current.name, r.cutMode)}${pieceText(current)}` : 'Paused';
   else if (kind === 'needs-you') text = needsYou?.title ?? 'Waiting for you';
   else if (kind === 'failed') text = failure?.title ?? 'The run stopped';
-  else if (kind === 'stopped' && i.stopped) text = `Stopped at ${i.stopped.stage}. Not a failure: ${i.stopped.done} finished stages are kept.`;
+  else if (kind === 'stopped' && i.stopped) text = `Stopped · ${headline(i.stopped.stage, r.cutMode)}`;
   else if (kind === 'done') {
     const parts = [`Finished in ${fmtSecs(r.secs) || '0.0s'}`];
     if (i.videoSecs != null) parts.push(`${Math.round(i.videoSecs)} s video`);

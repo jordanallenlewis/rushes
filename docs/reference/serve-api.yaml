@@ -1616,6 +1616,11 @@ components:
         schema: {type: string}
         take: {type: string}
         profile: {type: string}
+        unneeded:
+          type: object
+          description: Steps excluded from progress, with a short reason for each.
+          additionalProperties: {type: string}
+        cut_mode: {type: [string, "null"], description: How this edit chooses what to keep}
         stages:
           type: object
           additionalProperties:

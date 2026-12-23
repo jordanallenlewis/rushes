@@ -521,7 +521,15 @@ def cmd_status(args: argparse.Namespace) -> int:
         current = qa_inputs(take, prof)
         st["qa_inputs_changed"] = current is not None and current != previous
     # the lanes of the last (or the running) run, for the GUI (ADR 0020): lane, what it waits on, its schedule state
+    from .work_report import work_report  # noqa: PLC0415
+
     sched = load_schedule(outdir)
+    if "unneeded" in sched:
+        st.update(unneeded=sched["unneeded"], cut_mode=sched.get("cut_mode"))
+    elif not missing:
+        st.update(work_report(ctx, STAGE_NAMES))
+    else:
+        st["unneeded"] = {}
     for k, rec in (sched.get("stages") or {}).items():
         row = st["stages"].setdefault(k, {})
         row.update(
@@ -551,6 +559,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         "\n".join(
             f"{k:<11} {s.get('status', '-'):<8} {s.get('at', ''):<21} {s.get('secs', ''):<7} {s.get('lane') or ''}"
             for k, s in rows
+            if k not in st["unneeded"]
         ),
     )
     return 0

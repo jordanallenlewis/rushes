@@ -36,6 +36,14 @@ export interface Decided {
   video_t?: number;
   takes?: Considering;
 }
+/** A reversible choice with an explanation, as opposed to a record of how the engine ran. */
+export function videoChoice(d: Decided, unneeded?: Record<string, string>): boolean {
+  if (d.stage && unneeded?.[d.stage]) return false;
+  if (/^(chapter titles|topic line):|: (off|none|false)$/i.test(d.choice)) return false;
+  if (!d.choice || !d.why || !(d.decision || d.rejected.length || d.takes)) return false;
+  return !/\btier\b|\w+\.\w+\s*=|\bnone of them\b|\w+_\w+/i.test(d.choice + ' ' + d.why);
+}
+
 export interface Uncertain {
   id: string;
   question: string;

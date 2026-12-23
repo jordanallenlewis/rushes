@@ -27,7 +27,7 @@ watch = ["src/rushes/stages/thumbnails.py"]
 spokes = { "site" = 1 }
 
 [example.studio]
-what = "Pictures and film of the web studio"
+what = "Pictures and film of the web studio, including the Run preview, compact phases and separate timeline"
 rev = 1
 watch = ["ui/src"]
 spokes = { "site" = 1 }

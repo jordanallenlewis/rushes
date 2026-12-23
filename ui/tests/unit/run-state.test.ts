@@ -49,7 +49,8 @@ describe('run phases', () => {
     const order = PHASES.flatMap((phase) => phase.stages);
     const full = phases(fold([start(order), ...order.flatMap((stage, index) => [begin(stage, index, order.length), done(stage)])]));
     expect(full.map((phase) => [phase.name, phase.total, phase.done, phase.state])).toEqual([
-      ['Cut', 11, 11, 'done'], ['Look & sound', 7, 7, 'done'], ['Package', 3, 3, 'done'], ['Deliver', 5, 5, 'done'],
+      ['Watching the footage', 3, 3, 'done'], ['Choosing the moments', 4, 4, 'done'],
+      ['Picture and sound', 14, 14, 'done'], ['Putting it together', 4, 4, 'done'], ['Final check', 1, 1, 'done'],
     ]);
     const partial = phases(fold([start(['matte', 'skin']), begin('matte', 0, 2), done('matte')]));
     expect(partial).toHaveLength(1);
@@ -58,7 +59,7 @@ describe('run phases', () => {
   });
 
   it('puts an unknown stage with the nearest known stage before it', () => {
-    const order = ['matte', 'plugin-pass', 'captions'];
+    const order = ['matte', 'plugin-pass', 'render'];
     expect(phaseOf('plugin-pass', order)).toBe('look');
     expect(phaseOf('first-plugin', ['first-plugin', 'render'])).toBe('cut');
     expect(phases(fold([start(order)])).map((phase) => [phase.id, phase.total])).toEqual([['look', 2], ['package', 1]]);
@@ -85,8 +86,8 @@ describe('run summaries', () => {
     ];
     expect(rows.map((row) => row.kind)).toEqual(['idle', 'starting', 'running', 'paused', 'running', 'failed', 'stopped', 'done']);
     expect(rows.map((row) => row.pill.label)).toEqual(['Idle', 'Running', 'Running', 'Paused', 'Running', 'Failed', 'Stopped', 'Done · checks passed']);
-    expect(rows[3].headline).toBe('Paused at skin, piece 4 of 13');
-    expect(rows[6].headline).toBe('Stopped at matte. Not a failure: 12 finished stages are kept.');
+    expect(rows[3].headline).toBe('Paused · Evening the skin, piece 4 of 13');
+    expect(rows[6].headline).toBe('Stopped · Separating you from the background');
     expect(rows[7].headline).toBe('Finished in 15:54 · 56 s video · 1 of 1 checks passed');
   });
 

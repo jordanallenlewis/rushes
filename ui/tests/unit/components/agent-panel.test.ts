@@ -74,7 +74,7 @@ it('confirms expensive changes before writing and undoes a saved turn after remo
 
 it('switches question frequency immediately and takes a free answer through the one box', async () => {
   const { s } = open();
-  s.agent.uncertain = [{ id: 'intro', question: 'Which opening?', options: ['Short'], default: 'Short', assumption: true, stage: null, t: 1 }];
+  s.agent.uncertain = [{ id: 'intro', question: 'Which opening?', options: ['Short', 'Full'], default: 'Short', assumption: true, stage: null, t: 1 }];
   expect(await screen.findByText(/I chose “Short”/)).toBeVisible();
   await fireEvent.click(screen.getByRole('button', { name: /^How often to ask/ }));
   await fireEvent.click(screen.getByRole('radio', { name: 'Hands-on' }));
@@ -91,7 +91,7 @@ it('says each decision in one message and asks about the unsure one inside its o
   const { s } = open();
   s.agent.decisions = [
     { id: 'b', choice: 'Push in to 108% at 0:21', why: 'tightens a long pause', rejected: [{ label: 'No push-in' }], confidence: 0.62, decision: 'move:7a2f10c3d4', stage: 'moves', t: 2, video_t: 21 },
-    { id: 'a', choice: 'Keep the second attempt', why: 'the first one breaks off', rejected: [], confidence: 0.95, decision: null, stage: 'retakes', t: 1, video_t: 7 },
+    { id: 'a', choice: 'Keep the second attempt', why: 'the first one breaks off', rejected: [{ label: 'First take' }], confidence: 0.95, decision: null, stage: 'retakes', t: 1, video_t: 7 },
   ];
   expect(await screen.findByText('I kept the second take because the first take ended early.')).toBeVisible();
   expect(screen.getByTestId('agent-question')).toHaveTextContent('Does the slight zoom at 0:21 help?');
@@ -351,4 +351,18 @@ it('plays and requests a scripted take by line number without sending the score'
   await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({
     text: 'Script line 3: use take 1', words: 'Use take 1', mode: 'change',
   })));
+});
+
+it('keeps planning records and empty choices out of the conversation', async () => {
+  const { s } = open();
+  s.run.unneeded = { captions: 'No words found' };
+  s.agent.uncertain = [captions];
+  s.agent.decisions = ['chapter titles: tier rules', 'topic line: tier none', 'Nothing to change'].map((choice, i) => ({
+    id: String(i), choice, why: i ? 'No text' : 'plan.llm = false', rejected: [], confidence: 0.3,
+    decision: null, stage: 'plan', t: 1,
+  }));
+  await waitFor(() => expect(screen.getByRole('textbox')).toBeVisible());
+  expect(screen.queryByTestId('agent-decision')).toBeNull();
+  expect(screen.queryByTestId('agent-question')).toBeNull();
+  expect(s.agent.decisions).toHaveLength(3);
 });

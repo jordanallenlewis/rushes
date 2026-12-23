@@ -8,8 +8,6 @@ import { describe, expect, it } from 'vitest';
 
 /** The exceptions, each with its reason. `file` is relative to src/, `value` is the declaration's value. */
 const ALLOWED: { file: string; property: 'font-size' | 'border-radius'; value: string; why: string }[] = [
-  { file: 'components/LiveFrame.svelte', property: 'font-size', value: 'clamp(16px, 2.1vw, 30px)', why: 'caption words drawn over the picture scale with the picture, like the burned-in captions they preview' },
-  { file: 'components/StatusStrip.svelte', property: 'font-size', value: '0', why: 'a phone hides the word of the Details button and keeps its icon' },
 ];
 
 const RADIUS_OK = /^(?:0|50%|inherit|var\(--r-(?:xs|sm|md|lg)\))$/;

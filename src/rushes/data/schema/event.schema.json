@@ -80,6 +80,9 @@
       },
       "description": "run_start: stage -> the stages of this run it waits for (the derived stage graph)."
     },
+    "unneeded": { "type": "object", "additionalProperties": { "type": "string" } },
+    "nothing_to_do": { "type": "object", "additionalProperties": { "type": "string" } },
+    "cut_mode": { "type": ["string", "null"] },
     "stage_plan": {
       "type": "object",
       "additionalProperties": {

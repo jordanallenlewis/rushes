@@ -53,7 +53,7 @@ export function question(text: string) {
 
 export function estimate(run: RunView, previous: Record<string, number>) {
   // A conservative upper estimate. A warm cache can make the actual run shorter.
-  const names = new Set([...run.order, ...Object.keys(previous)]);
+  const names = new Set([...run.order, ...Object.keys(previous).filter(name => !run.unneeded?.[name])]);
   return Math.ceil([...names].reduce((s, k) => s + (previous[k] || run.stages[k]?.secs || 0), 0));
 }
 

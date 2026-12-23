@@ -1,23 +1,21 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import { videoChoice } from '../lib/agentModel';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
   import { newestFrame, type KeptFrame } from '../lib/frameStrip';
   import { seek } from '../lib/seek.svelte';
-  import { withSchedStatus } from '../lib/runModel';
+  import { headline, withSchedStatus } from '../lib/runModel';
   import type { ComputerNames, RunSummary, RemedyAction } from '../lib/runState';
-  import Details from '../components/Details.svelte';
-  import EmptyState from '../components/EmptyState.svelte';
+  import RunPhases from '../components/RunPhases.svelte';
   import LiveFrame from '../components/LiveFrame.svelte';
   import LiveScrub from '../components/LiveScrub.svelte';
-  import SourceList from '../components/SourceList.svelte';
   import StatusStrip from '../components/StatusStrip.svelte';
-  import ProgressChecklist from '../components/ProgressChecklist.svelte';
   import ResultCards from '../components/ResultCards.svelte';
   import VersionHistory from '../components/VersionHistory.svelte';
 
-  let { s, summary, startRun, master, readOnly = false }: { master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[] }) => Promise<void> } = $props();
+  let { oncontrol, controlling, s, summary, startRun, master, readOnly = false }: { oncontrol: () => void; controlling: boolean; master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[] }) => Promise<void> } = $props();
   let names = $state<ComputerNames>();
   $effect(() => {
     if (app.caps.workers) void app.client.workers().then((result) => { names = result; }).catch(() => {});
@@ -32,6 +30,17 @@
   let holdStage = $state<string | null>(null);
   let busy = $state(false);
 
+  const runId = $derived(r.run);
+  let failureOpen = $state(false);
+  $effect(() => {
+    void runId;
+    following = !reducedMotion;
+    failureOpen = false;
+    pinned = null;
+    holdStage = null;
+    selected = null;
+    detailsOpen = false;
+  });
   const autoStage = $derived.by(() => {
     if (r.current && s.frames.byStage[r.current]?.length) return r.current;
     let best: string | null = null; let seq = -1;
@@ -71,14 +80,20 @@
   });
 
   onMount(() => commands.register([
-    { id: 'run.preview', title: 'Play or pause the preview', group: 'Run', keys: 'Space', icon: 'play', hint: 'Preview', aliases: ['follow live', 'freeze'], run: () => togglePreview() },
+    { id: 'run.preview', title: 'Play or pause the preview', group: 'Run', keys: 'Space', icon: 'play', hint: 'Preview', aliases: ['follow live', 'freeze'],
+      when: () => !document.activeElement?.closest('button, summary, a[href]'), run: () => togglePreview() },
     { id: 'run.live', title: 'Jump to the live frame', group: 'Run', keys: 'L', icon: 'play', aliases: ['follow', 'newest frame'], when: () => !following && kept.length > 0, run: () => { following = true; pinned = null; } },
     { id: 'run.details', title: 'Show or hide run details', group: 'Run', keys: 'G', icon: 'list', hint: 'Details', aliases: ['stages', 'pipeline', 'steps'], run: () => (detailsOpen = !detailsOpen) },
     { id: 'run.sign-off', title: 'Sign off when the run needs you', group: 'Run', keys: 'S', icon: 'check', hint: 'Sign off', when: () => summary.kind === 'needs-you' && !readOnly, run: () => void signOff() },
     { id: 'run.rerun-stage', title: 'Re-run the selected stage in Details', group: 'Run', keys: 'R', icon: 'rerun', when: () => detailsOpen && !!selected && !readOnly, run: () => void rerun() },
   ]));
 
+  // The finished video has its own player: one set of controls, not two.
+  const playing = $derived(!s.active && s.run.ended && s.run.ok && master && !pinned);
+  let preview = $state<HTMLDivElement>();
   function togglePreview() {
+    const video = playing ? preview?.querySelector<HTMLVideoElement>('video.master') : null;
+    if (video) return void (video.paused ? video.play() : video.pause());
     if (following) { following = false; pinned = newestFrame(kept); }
     else { following = true; pinned = null; }
   }
@@ -104,45 +119,40 @@
   }
   async function rerun() {
     if (!selected) return;
-    try { await app.client.rerun(s.take, s.profile, selected); app.toast('ok', `Re-running ${selected}`); await s.refreshRun(); }
-    catch (error) { app.error(error, `Could not re-run ${selected}`); }
+    try { await app.client.rerun(s.take, s.profile, selected); app.toast('ok', `Re-running · ${headline(selected, r.cutMode)}`); await s.refreshRun(); }
+    catch (error) { app.error(error, `Could not restart this step`); }
   }
 </script>
 
-{#if !r.run && (s.conn === 'live' || s.conn === 'norun') && !s.status}
-  <div class="panel fill"><EmptyState icon="play" title="This take has not run yet"><p>Press <b>Run</b> at the top right. Progress and choices appear here while it works.</p>{#if s.sources.length}<div class="sources" aria-label="Sources of this take"><SourceList sources={s.sources} /></div>{/if}</EmptyState></div>
-{:else}
-  <div class="run-view">
-    <div class="top">
-    <StatusStrip {names}
-      {master} {readOnly} changed={s.status?.qa_inputs_changed === true} onretry={() => startRun()}
-      {summary} run={r} lastSecs={s.lastSecs} {detailsOpen} {busy}
-      allSigned={!!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed')}
-      ontoggle={() => (detailsOpen = !detailsOpen)} onremedy={remedy} onsign={signOff}
-      onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={() => startRun({ from: summary.stoppedStage ?? undefined })}
-    />
-    <!-- Details lists every step itself: while it is open, the closed rows make room so the video stays whole -->
-    {#if !detailsOpen}<ProgressChecklist run={s.run} />{/if}
-    {#if !s.active && lastTurn}<ResultCards turn={lastTurn} take={s.take} profile={s.profile} />{/if}
-    {#if !detailsOpen && !s.active && !readOnly && app.caps.versions && s.status?.versions?.length}<VersionHistory take={s.take} profile={s.profile} versions={s.status.versions} onreverted={() => void s.refresh()} />{/if}
-    {#if detailsOpen}<Details {names} {s} run={r} bind:selected {readOnly} onclose={() => (detailsOpen = false)} onrerun={rerun} />{/if}
-    </div>
-    <div class="preview"><LiveFrame {s} {master} pinned={following ? null : pinned} pinnedStage={scrubStage} /></div>
-    <LiveScrub frames={kept} stage={scrubStage ?? 'run'} duration={s.duration} peaks={s.peaks} decisions={s.agent.decisions} bind:following bind:pinned={() => pinned, scrub} />
+<div class="run-view">
+  <div class="top">
+    {#if !s.active && !r.run && !s.status && (s.conn === 'live' || s.conn === 'norun')}
+      <h1>This take has not run yet</h1>
+    {:else}
+      <StatusStrip {oncontrol}
+        {master} {readOnly} changed={s.status?.qa_inputs_changed === true} onretry={() => startRun()}
+        {summary} run={r} lastSecs={s.lastSecs} detailsOpen={summary.failure ? failureOpen : detailsOpen} busy={busy || controlling}
+        allSigned={!!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed')}
+        ontoggle={() => (failureOpen = !failureOpen)} onremedy={remedy} onsign={signOff}
+        onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={() => startRun({ from: summary.stoppedStage ?? undefined })}
+      />
+    {/if}
+    <RunPhases {names} run={r} lastSecs={s.lastSecs} bind:detailsOpen bind:selected {readOnly} onrerun={rerun} />
+    {#if detailsOpen && !s.active && (lastTurn || (!readOnly && app.caps.versions && s.status?.versions?.length))}
+      <details><summary>Outputs and versions</summary>
+        {#if lastTurn}<ResultCards turn={lastTurn} take={s.take} profile={s.profile} />{/if}
+        {#if !readOnly && app.caps.versions && s.status?.versions?.length}<VersionHistory take={s.take} profile={s.profile} versions={s.status.versions} onreverted={() => void s.refresh()} />{/if}
+      </details>
+    {/if}
   </div>
-{/if}
+  {#key r.run}<div class="preview" bind:this={preview}><LiveFrame {s} {master} pinned={following ? null : pinned} /></div>{/key}
+  {#if !playing}<LiveScrub frames={kept} stage="video" duration={s.duration} peaks={s.peaks} decisions={s.agent.decisions.filter(d => videoChoice(d, r.unneeded))} bind:following bind:pinned={() => pinned, scrub} />{/if}
+</div>
 
 <style>
-  .fill { flex: 1; }
-  .sources { width: min(440px, 100%); margin: var(--s-6) auto 0; text-align: left; }
-  .run-view { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--s-6); min-height: 0; height: 100%; overflow-y: auto; }
-  .top { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: var(--s-6); }
-  /* the largest 16:9 box that fits what is left between the head and the scrubber */
-  .preview { min-height: 320px; display: grid; place-items: center; container-type: size; }
-  .preview :global(.frame) { width: min(100cqw, calc(100cqh * 16 / 9)); max-height: none; }
-  @media (max-width: 1099px) {
-    .run-view { height: auto; grid-template-rows: auto auto auto; overflow: visible; }
-    .preview { min-height: 0; container-type: normal; }
-    .preview :global(.frame) { width: 100%; }
-  }
+  h1 { font-size: var(--fs-xl); }
+  summary { padding: var(--s-3) 0; color: var(--c-muted); cursor: pointer; }
+  .run-view { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--s-5); min-height: 0; flex: 1; container-type: size; }
+  .top { min-width: 0; max-height: min(38dvh, 48cqh); overflow: auto; }
+  .preview { min-height: 0; }
 </style>

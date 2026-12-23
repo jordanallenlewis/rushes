@@ -11,7 +11,7 @@ export interface ProjectState {
 }
 
 export function statusProgress(st: Status | null | undefined): number | null {
-  const all = Object.values(st?.stages ?? {});
+  const all = Object.entries(st?.stages ?? {}).filter(([name]) => !st?.unneeded?.[name]).map(([, row]) => row);
   if (!all.length) return null;
   const done = all.filter((s) => s.status === 'done' || s.status === 'skipped').length;
   return Math.min(1, done / all.length);

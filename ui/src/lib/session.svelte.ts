@@ -3,7 +3,7 @@
 import { FrameHistory } from './frames.svelte';
 import { app } from './app.svelte';
 import { changesFrom, plainText, withChanges, type Change } from './changes';
-import { emptyRun, reduce, type RunView } from './runModel';
+import { emptyRun, omitWork, reduce, type RunView } from './runModel';
 import { agentReduce, emptyAgent, type AgentView } from './agentModel';
 import type { Edl, Feedback, FeedbackApplied, Peaks, ProfileMissing, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
 import { takeSources } from './sources';
@@ -142,7 +142,10 @@ export class Session {
     for (const e of batch) {
       try {
         r = reduce(r, e);
-        a = agentReduce(a, e);
+        if (e.type === 'run_start' && !r.unneeded && this.status?.unneeded) {
+          r = omitWork({ ...r, cutMode: this.status.cut_mode }, this.status.unneeded);
+        }
+        if (!e.stage || !r.unneeded?.[e.stage]) a = agentReduce(a, e);
       } catch {
         continue; // one malformed event is skipped; the rest of the batch still applies
       }
@@ -177,6 +180,9 @@ export class Session {
     else if (takes.status === 'fulfilled') this.failLoad(new ApiError(404, null), `No take called ${this.take}`);
     if (status.status === 'fulfilled') {
       this.status = status.value;
+      if (this.run.run && !this.run.unneeded && this.status.unneeded) {
+        this.run = omitWork({ ...this.run, cutMode: this.status.cut_mode }, this.status.unneeded);
+      }
       const secs: Record<string, number> = {};
       for (const [k, v] of Object.entries(status.value.stages ?? {})) if (typeof v.secs === 'number') secs[k] = v.secs;
       this.lastSecs = secs;

@@ -306,6 +306,8 @@ export interface ProfileMissing {
 }
 
 export interface Status {
+  unneeded?: Record<string, string>;
+  cut_mode?: string | null;
   qa_inputs_changed?: boolean;
   profile_missing?: ProfileMissing;
   schema: string;
@@ -368,6 +370,8 @@ interface EventBase {
 }
 export interface RunStartEvent extends EventBase {
   type: 'run_start';
+  unneeded?: Record<string, string>;
+  cut_mode?: string | null;
   stages: string[];
   /** Scheduler mode. Unknown or absent values are treated as serial by the UI. */
   mode?: string | null;
@@ -413,6 +417,7 @@ export interface GateEvent extends EventBase {
 }
 export interface DoneEvent extends EventBase {
   type: 'done';
+  nothing_to_do?: Record<string, string>;
   stage: string;
   secs: number;
   cache: 'hit' | 'miss' | 'skip';

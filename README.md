@@ -117,8 +117,8 @@ rushes doctor                       # FFmpeg, encoders that actually work, GPUs,
 rushes run ./my-footage --profile talking-head      # or screen-tutorial, vlog, podcast-2cam, ...
 ```
 
-Prefer a window? `pip install "rushes[serve]"`, then `rushes serve --open` opens the studio in your browser: follow
-the run, steer every decision with the agent, and sign off ([docs/how-to/gui.md](docs/how-to/gui.md)).
+Prefer a window? `pip install "rushes[serve]"`, then `rushes serve --open` opens the studio in your browser. Watch
+the preview, open a phase to see which steps your edit needs, and review choices at the moment they happen ([docs/how-to/gui.md](docs/how-to/gui.md)).
 
 If Rushes saved you an edit, a star helps others find it.
 

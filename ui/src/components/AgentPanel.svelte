@@ -9,6 +9,7 @@
   import { headline, fmtTime, leadStage, type RunView } from '../lib/runModel';
   import type { RunSummary } from '../lib/runState';
   import { plainStage } from '../lib/remedies';
+  import { videoChoice } from '../lib/agentModel';
   import type { Candidate, Considering, Decided, Uncertain } from '../lib/agentModel';
   import { confidenceWord } from '../lib/decisionGroups';
   import { seek } from '../lib/seek.svelte';
@@ -39,7 +40,13 @@
   let open = $state<string[]>([]);
   let thread = $state<ReturnType<typeof ThreadPanel>>();
 
-  const a = $derived(s.agent);
+  const a = $derived({
+    ...s.agent,
+    considering: s.agent.considering && s.agent.considering.candidates.length > 1 &&
+      !s.run.unneeded?.[s.agent.considering.stage ?? ''] ? s.agent.considering : null,
+    uncertain: s.agent.uncertain.filter(q => !s.run.unneeded?.[q.stage ?? ''] && new Set(choices(q)).size > 1),
+    decisions: s.agent.decisions.filter(d => videoChoice(d, s.run.unneeded)),
+  });
   const r = $derived(s.run);
   const runId = $derived(a.run);
   $effect(() => {
@@ -75,9 +82,9 @@
     }
     return null;
   });
-  const finished = $derived(r.order.filter(k => r.stages[k]?.status === 'done'));
+  const finished = $derived(app.route.view === 'run' ? [] : r.order.filter(k => r.stages[k]?.status === 'done'));
   const notices = $derived(s.board ? [] : r.notices);
-  function activity(name: string) { return headline(name).startsWith('Running ') ? 'Working on the edit' : headline(name); }
+  function activity(name: string) { return headline(name, r.cutMode); }
 
   const lower = (t: string) => (/^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t);
   const nowLine = $derived.by((): { text: string; detail: string; waiting: boolean } | null => {
@@ -245,8 +252,7 @@
     {#if sure.word}<p>How sure: {sure.word.toLowerCase()}, {sure.pct}%</p>{/if}
     {#if d.rejected.length}<p>Instead of: {d.rejected.map((x) => x.label + (x.why ? ` (${x.why})` : '')).join('; ')}</p>{/if}
     <p>{d.stage ? plainStage(d.stage).replace(/^the /, '') : ''}{ago(d.t) ? ` · ${ago(d.t)} into the run` : ''}{d.video_t != null ? ` · at ${fmtTime(d.video_t)} in the video` : ''}</p>
-    <p class="mono">{d.raw || d.choice}</p>
-    {#if d.why}<p>{d.why}</p>{/if}
+    {#if d.why}<p>{plain(d.why)}</p>{/if}
   </div>
 {/snippet}
 
@@ -258,9 +264,9 @@
 
 {#snippet said(d: Decided)}
   {@const words = spoken(d)}
-  <div class="msg enter" data-testid="agent-decision">
+  <div class="msg" data-testid="agent-decision">
     <div class="sentence">
-      <p>{@render timed(words.did, d.video_t)}{words.why ? ' ' : ''}{#if words.why}<span class="why">{words.why}</span>{/if}</p>
+      <p>{#if d.video_t != null && !/\d+:[0-5]\d/.test(words.did)}<button class="btn sm ghost num" onclick={() => show(d.video_t)}>{fmtTime(d.video_t)}</button>{/if}{@render timed(words.did, d.video_t)}{words.why ? ' ' : ''}{#if words.why}<span class="why">{words.why}</span>{/if}</p>
       <button class="btn sm ghost dots" aria-label="Actions for {words.did}" aria-expanded={open.includes('actions-' + d.id)} onclick={() => toggle('actions-' + d.id)}>…</button>
     </div>
     {#if open.includes('actions-' + d.id)}
@@ -290,8 +296,9 @@
 
 {#snippet uncertain(d: Decided)}
   {@const q = decisionQuestion(d)}
+  {@const words = spoken(d)}
   <div class="msg" data-testid="agent-decision">
-    <p>{@render timed((q.context ? q.context + ' ' : '') + q.ask, d.video_t)}</p>
+    <p>{@render timed(words.did, d.video_t)} <span class="why">{words.why ? words.why + ' ' : ''}{q.ask}</span></p>
     {#if d.video_t != null}
       {@const at = d.video_t}
       {@const frame = frameAt(at)}
@@ -469,7 +476,7 @@
     </div>
   </header>
 
-  {@render current()}
+  {#if app.route.view !== 'run'}{@render current()}{/if}
   <ThreadPanel bind:this={thread} {s} {readOnly} take={s.take} profile={s.profile} active={live || !!s.active} onrun={() => s.refresh()}
     items={rows} item={row} {timed} {tail} {filled} {matchTake} {examples} answering={target} {question} bind:text={s.draft} bind:blocking />
 </aside>
@@ -503,7 +510,6 @@
   .dots { align-self: flex-start; margin-block: calc((var(--lh-md) - var(--h-sm)) / 2); }
   .cand video { grid-column: 1 / -1; }
   .facts { display: flex; flex-direction: column; gap: var(--s-1); margin: 0; padding: 0; list-style: none; color: var(--c-muted); font-size: var(--fs-sm); }
-  .facts .mono { color: var(--c-faint); word-break: break-all; }
 
   .moment { display: flex; align-items: center; gap: var(--s-3); min-height: var(--h-touch); padding: 0; border: 0; background: transparent; color: var(--c-text); text-align: left; cursor: pointer; }
   .moment img { width: 30%; aspect-ratio: 16 / 9; border-radius: var(--r-sm); object-fit: cover; }

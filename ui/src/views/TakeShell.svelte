@@ -197,7 +197,7 @@
   function cancelRun() {
     if (!s.active) return;
     const current = run.current ? run.stages[run.current] : null;
-    const lost = current?.fraction != null ? `${Math.round(current.fraction * 100)}% of ${current.name} has run and will be lost.` : 'Work already completed in the current stage may be lost.';
+    const lost = current?.fraction != null ? `${Math.round(current.fraction * 100)}% of the current step has run and will be lost.` : 'Work already completed in the current stage may be lost.';
     confirmState = { title: 'Cancel this run?', message: `Cancel the run for ${take}? ${lost}`, confirmLabel: 'Cancel run', cancelLabel: 'Keep running', destructive: true, action: () => void control('cancel') };
   }
   function closeConfirm(runAction = false) {
@@ -253,7 +253,7 @@
   {#snippet trailing()}
     <span class="status-pill {summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{pill.main}</span>
     <!-- the open view's own actions (Review: sign-off and Apply) come first; they hold the toolbar's one primary -->
-    {#if viewHasActions}{#if viewActions}{@render viewActions()}{/if}
+    {#if onRun && live}<!-- controls next to the preview -->{:else if viewHasActions}{#if viewActions}{@render viewActions()}{/if}
     {:else if live && !paused && !s.loadError}<button class="btn bar-action" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
     {:else if live && paused}<button class="btn primary bar-action" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
     {:else if summary.kind === 'idle' && !s.loadError && !readOnly}{#if !onBoard}<button class="btn primary bar-action" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Run</button>{/if}{/if}
@@ -288,18 +288,18 @@
 
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
 
-<div class="body" class:agent={inspectorOpen}>
-  <div class="view" class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
+<div class="body" class:editing={onRun} class:agent={inspectorOpen}>
+  <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.status === 404 ? `No take called ${take}` : `No profile called ${profile}`}><p>{s.loadError.message}</p>{#if s.loadError.fix}<p class="fix">{s.loadError.fix}</p>{/if}<button class="btn" onclick={() => app.go({ view: 'takes', take: null })}>Back to all takes</button></EmptyState></div>
     {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} />
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} />
     {:else}
-      <RunView {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
+      <RunView oncontrol={() => control(paused ? 'resume' : 'pause')} controlling={busy} {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
   </div>
   {#snippet conversation()}
-    {#if summary.failure && !onBoard}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
+    {#if summary.failure?.checks && !onBoard}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
     <div class="agent-panel"><AgentPanel bind:this={panel} bind:count bind:blocking bind:copilot tabbed={!shell.phone && (onReview || onOutputs) && !!shell.slots.item} {s} {readOnly} {summary} onclose={shell.phone ? () => sheet?.close() : undefined} /></div>
   {/snippet}
   {#if shell.phone}
@@ -323,7 +323,7 @@
     <button role="tab" aria-selected={app.route.view === 'review'} aria-current={app.route.view === 'review' ? 'page' : undefined} class:attention={awaitsReview} aria-label={awaitsReview ? 'Review, waiting for your sign-off' : undefined} onclick={() => app.go({ view: 'review' })}><Icon name="eye" />Review</button>
     <button role="tab" aria-selected={app.route.view === 'outputs'} aria-current={app.route.view === 'outputs' ? 'page' : undefined} onclick={() => app.go({ view: 'outputs' })}><Icon name="film" />Outputs</button>
   </div>
-  {#if answerFirst}
+  {#if onRun && !answerFirst && summary.kind !== 'idle'}<!-- action in the run heading -->{:else if answerFirst}
     <button class="btn primary primary-control" aria-haspopup="dialog" onclick={openSheet}>Answer</button>
   {:else if summary.needsYou && !readOnly}
     <button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="check" />Sign off</button>
@@ -403,7 +403,7 @@
     .status-pill { display: inline-flex; }
     .body { padding-bottom: calc(88px + env(safe-area-inset-bottom)); overflow-x: hidden; }
     .view { min-height: 0; }
-    .view :global(.status-strip:not(.failed) .actions) { display: none; }
+
     .side, .side.open { display: flex; position: static; max-height: none; border-top: 1px solid var(--c-line); box-shadow: none; }
     .phone-bar { position: fixed; z-index: 60; right: 0; bottom: 0; left: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-height: calc(72px + env(safe-area-inset-bottom)); padding: var(--s-4) var(--s-4) env(safe-area-inset-bottom); border-top: 1px solid var(--c-line); background: var(--c-surface); }
     .phone-bar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); min-height: 56px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); font-size: var(--fs-sm); }
@@ -411,5 +411,11 @@
     .phone-bar button.attention { position: relative; color: var(--c-text); font-weight: 600; }
     .phone-bar button.attention::after { content: ''; position: absolute; top: var(--s-3); left: calc(50% + 10px); width: 8px; height: 8px; border-radius: 50%; background: var(--c-accent); }
     .phone-bar .primary-control { background: var(--c-accent); color: var(--c-accent-text); font-weight: 600; }
+  }
+  .view.run ~ .side.open { position: static; box-shadow: none; }
+  .view.run { height: 100%; min-height: 0; }
+  @media (max-width: 1099px) {
+    .body.editing { display: flex; flex-direction: column; }
+    .editing .side.open { position: static; flex: 0 0 36%; min-height: 0; margin: 0; border-radius: 0; border-top: 1px solid var(--c-line); }
   }
 </style>

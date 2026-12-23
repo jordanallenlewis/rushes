@@ -71,8 +71,8 @@ async function problems(page: Page): Promise<string[]> {
 
 test('run view: no clipped or overlapping controls at 1080p', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
-  await page.getByRole('button', { name: 'Details', exact: true }).click();
-  await expect(page.getByLabel('Pipeline stages')).toBeVisible();
+  await page.locator('.phases button').first().click();
+  await expect(page.locator('.run-view section .step').first()).toBeVisible();
   await page.waitForTimeout(800);
   expect(await problems(page)).toEqual([]);
 });

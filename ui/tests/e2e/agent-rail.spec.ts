@@ -37,9 +37,8 @@ test('every decision is one short message; the unsure one asks inside its own, a
   await menu.press('Enter');
   await expect(sure.getByRole('button', { name: 'Change' })).toBeVisible();
   const steps = log.getByRole('button', { name: /^\d+ steps completed$/ });
-  await expect(steps).toHaveAttribute('aria-expanded', 'false');
-  await steps.click();
-  await expect(steps).toHaveAttribute('aria-expanded', 'true');
+  await expect(steps).toHaveCount(0);
+  await expect(page.getByRole('group', { name: 'Edit phases' })).toBeVisible();
 });
 
 test('a linked time pins a rendered frame and Change gives the box the moment', async ({ page }) => {
@@ -47,7 +46,7 @@ test('a linked time pins a rendered frame and Change gives the box the moment', 
   const log = agent.getByRole('log', { name: 'Conversation with the agent' });
   const timed = log.getByTestId('agent-decision').filter({ hasText: 'I zoomed in at 0:12' });
   await timed.getByRole('button', { name: '0:12', exact: true }).click();
-  await expect(page.getByLabel('Live frame')).toContainText('rendered frame');
+  await expect(page.getByAltText('Selected frame')).toBeVisible();
   await timed.getByRole('button', { name: /^Actions for/ }).click();
   await timed.getByRole('button', { name: 'Change' }).click();
   await expect(agent.getByRole('button', { name: 'Remove reference to Zoom, 0:12' })).toBeVisible();
@@ -59,7 +58,7 @@ test('a linked time pins a rendered frame and Change gives the box the moment', 
 });
 
 test('where-steps-run lists heavy work, lets the heavy steps choose a device and closes with Escape', async ({ page }) => {
-  await page.getByRole('button', { name: 'Details', exact: true }).click();
+  await page.locator('.phases button').first().click();
   await page.getByRole('button', { name: 'Where steps run' }).click();
   const dialog = page.getByRole('dialog', { name: 'Where steps run' });
   await expect(dialog).toBeVisible();
