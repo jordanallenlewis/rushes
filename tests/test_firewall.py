@@ -10,7 +10,7 @@ import pytest
 
 from rushes import firewall as fw
 
-HOST, PORT = "192.168.1.20", 8792
+HOST, PORT = "169.254.1.20", 8792
 EXE = r"C:\Users\someone\AppData\Local\app\python\python.exe"
 BLOCK_TCP = "TCP Query User{11111111-2222-3333-4444-555555555555}" + EXE.lower()
 BLOCK_UDP = BLOCK_TCP.replace("TCP", "UDP", 1)
@@ -71,9 +71,9 @@ def test_a_public_network_gets_the_steps_not_a_rule():
         (NARROW, {"DoNotAllowExceptions": 1}, "blocked"),
         ({}, {"AllowLocalPolicyMerge": 0}, "blocked"),
         (NARROW | {"x": block("Protocol=6|")}, {}, "blocked"),  # someone's own block, not the question's
-        ({"x": allow("Protocol=6|LPort=8792|RA4=192.168.1.7|", "")}, {}, "check"),  # one computer only
-        (NARROW | {"x": block("RA4=0.0.0.0-192.168.1.6|RA4=192.168.1.8-255.255.255.255|")}, {}, "check"),
-        ({"x": allow("Protocol=6|RA4=192.168.0.0/255.255.0.0|")}, {}, "open"),
+        ({"x": allow("Protocol=6|LPort=8792|RA4=169.254.1.7|", "")}, {}, "check"),  # one computer only
+        (NARROW | {"x": block("RA4=0.0.0.0-169.254.1.6|RA4=169.254.1.8-255.255.255.255|")}, {}, "check"),
+        ({"x": allow("Protocol=6|RA4=169.254.0.0/255.255.0.0|")}, {}, "open"),
         ({"x": allow("Protocol=6|LPort2_10=8000-9000|")}, {}, "open"),
         # rules that are not about this program, port, network or address
         ({"x": allow("AppPkgId=S-1-15-2|", "")}, {}, "ask"),
@@ -210,11 +210,11 @@ def test_linux(monkeypatch, tmp_path):
     _commands(monkeypatch, {"--state": 0, "--query": 1})
     a = fw.linux(HOST, PORT)
     assert a.state == "check" and not a.stops and "password" in a.steps[0]
-    assert 'address="192.168.0.0/16"' in a.command and 'port="8792"' in a.command
+    assert 'address="169.254.0.0/16"' in a.command and 'port="8792"' in a.command
     _commands(monkeypatch, {"--state": 0, "--query-port": 0})
     assert fw.linux(HOST, PORT).state == "open"
     fw.UFW.write_text("# x\nENABLED=yes\n")
-    assert fw.linux("10.1.2.3", PORT).command == "sudo ufw allow proto tcp from 10.0.0.0/8 to any port 8792"
+    assert fw.linux("fd12::3", PORT).command == "sudo ufw allow proto tcp from fc00::/7 to any port 8792"
 
 
 def test_the_other_computer_says_where_to_look(monkeypatch):
@@ -286,7 +286,7 @@ def test_the_studio_shares_only_after_the_permission(request, monkeypatch, tmp_p
     assert post(on=False, forget=True)["firewall"]["permission"] is False
     for bad in ({"on": True, "forget": True}, {"on": False, "allow": True}, {"on": True, "allow": False}, {"allow": True}):
         post(400, **bad)
-    away = make_client(tmp_path, share_host=HOST, client=("192.168.1.9", 50000))
+    away = make_client(tmp_path, share_host=HOST, client=("169.254.1.9", 50000))
     post(403, away, on=True, allow=True)
 
 
@@ -295,7 +295,7 @@ def test_another_computer_that_connects_is_the_proof(monkeypatch):
 
     server = worker._SharedServer(("127.0.0.1", 0), None)
     try:
-        for who, reached in (("127.0.0.1", False), ("192.168.1.30", True)):
+        for who, reached in (("127.0.0.1", False), ("169.254.1.30", True)):
             with socket.socket() as s:
                 assert server.verify_request(s, (who, 1))
             assert server.reached is reached

@@ -336,7 +336,7 @@ def _exchange(tmp_path, change):  # noqa: ANN001, ANN202
     got = p.begin(ask["msg"], ask["name"], ask["offer"])
     change("got", got)
     mine = c.finish_both(got, OFFER, "desk", TOKEN)
-    proof = {"session": got["session"], "got": mine, "token": TOKEN, "address": "192.168.1.4"}
+    proof = {"session": got["session"], "got": mine, "token": TOKEN, "address": "169.254.1.4"}
     change("proof", proof)
     return p, p.confirm(proof["session"], proof["got"], token=proof["token"], address=proof["address"])
 
@@ -375,7 +375,7 @@ def test_a_replayed_exchange_does_nothing(tmp_path):
         p.confirm(again["session"], again["got"], token="u" * 43)
     with pytest.raises(lan.PairingRefused, match="already used"):
         p.begin(said["ask"]["msg"], "desk", OFFER)
-    p.here(answer["token"], "192.168.1.4", {"link": p.files.read().grants[0]["link"], "port": 8792, "sharing": True})
+    p.here(answer["token"], "169.254.1.4", {"link": p.files.read().grants[0]["link"], "port": 8792, "sharing": True})
     with pytest.raises(lan.PairingRefused, match="already used"):  # and nobody gets the token a second time after that
         p.confirm(again["session"], again["got"], token=TOKEN)
     p.open()

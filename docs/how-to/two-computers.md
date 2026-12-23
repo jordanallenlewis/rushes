@@ -91,7 +91,7 @@ The studio and the desktop app remember **Others may use this device**. Left on,
 seconds after the next start, and **Hardware** says so. Switched off, it stays off.
 
 - It comes back only when a computer is paired, and never with a pairing code open: only paired computers get in.
-- It comes back only in a network where you switched it on, told by its address range (such as `192.168.1.x`). In another
+- It comes back only in a network where you switched it on, told by its address range (such as the one your router uses at home). In another
   one, Hardware says so; switch sharing off and on to share there too.
 - If the address or the port is missing, for example before the Wi-Fi is up, Hardware says which and Rushes keeps trying.
 - If the firewall no longer lets others in, nothing listens. Hardware asks again; Rushes never opens the system's question
