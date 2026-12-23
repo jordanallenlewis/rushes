@@ -259,6 +259,19 @@ def installed_for(everyone: bool = False) -> list[tuple[str, int, str]]:
     raise Failed("MsiEnumProductsEx does not end")
 
 
+def programs() -> list[str]:
+    """Rushes in the list of Programs and Features, as Windows shows it to this person."""
+    ask = (
+        "$list = (New-Object -ComObject Shell.Application).NameSpace('shell:::{7b81be6a-ce2b-4676-a29e-eb907a5126c5}');"
+        "$list.Items() | Out-Null; Start-Sleep 2; $list.Items() | ForEach-Object { $_.Name }"
+    )
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", ask], capture_output=True, text=True, errors="replace")
+    names = [n.strip() for n in r.stdout.splitlines() if n.strip()]
+    if not names:
+        raise Failed(f"Programs and Features has no list at all: {r.stderr.strip()[:300]}")
+    return [n for n in names if n == "Rushes"]
+
+
 def administrator() -> bool:
     return bool(ctypes.WinDLL("shell32").IsUserAnAdmin())
 
@@ -300,10 +313,11 @@ class Check:
         expect(f"one Rushes in the list of apps: {[e['key'] for e in there]}", len(there) == 1)
         own = installed_for()
         expect(f"Windows Installer has it for this person: {own}", [context for _, context, _ in own] == [2])
-        if not administrator():  # with an administrator's rights Windows writes the same entry in the computer's part
-            expect("the entry in the list is this person's own", not there[0]["everybody"])
-        elif there[0]["everybody"]:
-            print("     (its entry in the list is in the computer's part: this is an administrator)")
+        # Windows Installer keeps the entry in the computer's part of the registry, for one person too: what counts is
+        # whom it installed it for, and who sees it (as_person)
+        print(f"     (its entry is in the {'computer' if there[0]['everybody'] else 'person'}'s part of the registry)")
+        shown = programs()
+        expect(f"Programs and Features shows it once: {shown}", len(shown) == 1)
         expect(f"the app and uv are in {folder}", all((folder / f).is_file() for f in ("rushes-desktop.exe", "rushes-uv.exe")))
         expect("the engine is there once", len(list((folder / "engine").glob("*.whl"))) == 1)
         expect("the Start menu has it", (self.menu / "Rushes.lnk").is_file())
@@ -506,12 +520,16 @@ def as_person(setup: Path, msi: Path, following: Path, out: Path) -> None:
             expect("everything works without an administrator", code == 0 and "this person is no administrator" in said)
         finally:
             shutil.copytree(p.folder / "out", out, dirs_exist_ok=True)
+            if installed_for(everyone=True):  # it stopped half way: leave nothing of it for the next check
+                p.run(f'msiexec /x "{files[1]}" /qn', 600)
         print("--- and nobody else has it")
         code, said = p.run(f'msiexec /i "{files[1]}" /qn', 600)
         expect(f"that person installs it {said}", code == 0)
         everyone = installed_for(everyone=True)
         expect(f"Windows has it for one person: {everyone}", len(everyone) == 1 and everyone[0][1] == 2)
-        expect("another person of this computer does not have it", not installed_for() and not entries())
+        expect("another person of this computer does not have it", not installed_for())
+        shown = programs()
+        expect(f"nor sees it in Programs and Features: {shown}", not shown)
         code, said = p.run(f'msiexec /x "{files[1]}" /qn', 600)
         expect(f"that person removes it {said}", code == 0 and not installed_for(everyone=True))
 
