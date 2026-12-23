@@ -127,6 +127,11 @@ def faults(story: Story, plan: Plan) -> list[dict]:
         if talks and away > FACELESS_S:
             add("pictures", start, f"nobody is seen speaking for {away:.0f} s, from beat {start} to beat {i}", 1.2)
             away = 0.0
+    if not text[0]:
+        shots = [by_n[g[0]]["shot"] for g in groups]
+        for i, s in enumerate(shots[1:], 2):
+            if s in shots[: i - 1]:
+                add("repeats", i, f"it is the same picture as beat {shots.index(s) + 1}", 3.5)  # worse than a short video
     needs = [i for i, g in enumerate(groups, 1) if (plan.notes.get(g[0], {}).get("seen") or {}).get("kind") == "missing"]
     if len(needs) > NEEDS_MOST:
         add("missing shots", needs[-1], f"{len(needs)} shots asked for are too many", 1.0)

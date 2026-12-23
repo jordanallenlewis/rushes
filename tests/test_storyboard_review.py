@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from rushes.storyboard import board, review
-from tests.storyboard_look import TEXT, spoken
+from tests.storyboard_look import TEXT, row, shot, silent, spoken
 from tests.test_storyboard_propose import answers, story
 
 
@@ -148,3 +148,14 @@ def test_somebody_who_speaks_is_seen_now_and_then(tmp_path):
     assert any("nobody is seen" in f["what"] for f in review.faults(st, plan))
     plan.notes.clear()
     assert not any("nobody is seen" in f["what"] for f in review.faults(st, plan))
+
+
+def test_the_same_picture_twice_is_a_repeat(tmp_path):
+    look = silent()
+    look["files"].append(row("long.mp4", "footage", shots=[shot(0, 60, None)]))
+    st, plan = story(tmp_path, look)
+    long = [u["n"] for u in st.units if u["file"] == "long.mp4"]
+    plan.drop = {n: "x" for n in long[1:]}
+    assert not any(f["check"] == "repeats" for f in review.faults(st, st.settle(plan)))
+    new, _ = review.repair(st, plan, fault(fix="restore", first=long[1], last=long[1]))
+    assert review.weight(st, new) > review.weight(st, plan) + 1.0  # so it is never kept, whatever a model prefers
