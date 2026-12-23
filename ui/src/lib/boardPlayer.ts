@@ -1,0 +1,787 @@
+// The storyboard player (#849): an unrendered sketch of a video, played from the light copies. The views only know
+// load, play, pause, seek, on and destroy, so another way of drawing the picture can replace this one.
+//
+// Invariants:
+// - Sound is the clock. The voice is fetched in 2 s byte ranges of its WAV file, at most AHEAD s ahead, and placed in
+//   Web Audio at exact times with FADE s fades at the ends of each piece. Time never waits for a picture.
+// - A picture that is not ready, or whose file is missing, shows its still (with "Picture on its way") instead.
+//   A video is shown only while it is within MAX_DRIFT frames of the clock.
+// - The video elements are muted and reused; the next shot is placed PREROLL s early and runs hidden.
+// - destroy() leaves no element, timer, request, audio node or context behind.
+
+export interface Picture {
+  kind: 'video' | 'still' | 'missing';
+  /** video: a key of `sources`, and the time in that recording where the shot starts. */
+  source?: string;
+  from?: number;
+  /** still: the picture itself. video: what to show until the picture is there. */
+  url?: string;
+  still?: string;
+  /** missing: what should be filmed. */
+  say?: string;
+}
+export interface Join { style: 'cut' | 'dissolve' | 'dip' | 'slide' | 'zoom' | 'whip' | 'matched'; s: number }
+/** Scale and shift (shares of the picture's width and height) at the start and end of a shot. */
+export interface Camera { from: [number, number, number]; to: [number, number, number] }
+/** x, y, width, height as shares of the picture. */
+export type Box = [number, number, number, number];
+export interface Shot { at: number; dur: number; picture: Picture; voice?: { source: string; from: number }; join?: Join; camera?: Camera }
+export interface Insert { at: number; dur: number; picture: Picture; box?: Box; join?: Join; leave?: Join; camera?: Camera }
+export interface Source {
+  /** The light copies in order, each `chunk` seconds long. */
+  light?: string[];
+  chunk?: number;
+  /** 24 kHz mono 16-bit WAV. */
+  voice?: string;
+}
+/** A board laid out in output time. `shots` follow each other without gaps; `inserts` lie over them. */
+export interface PlayBoard {
+  width: number;
+  height: number;
+  fps: number;
+  sources: Record<string, Source>;
+  shots: Shot[];
+  inserts?: Insert[];
+  cards?: { at: number; dur: number; title: string; text?: string; box: Box }[];
+  /** y: the baseline's share of the height; size: the text's share of the height. */
+  captions?: { at: number; dur: number; lines: string[]; y: number; size: number }[];
+  /** gain: the level alone; under: what is left of it under speech. */
+  music?: { url: string; from?: number; gain: number; under: number };
+}
+export interface PlayerState { time: number; duration: number; playing: boolean; waiting: boolean }
+export interface PlayerStats { heldSeconds: number; videos: number; music: { gain: number; time: number } | null }
+export interface BoardPlayer {
+  load(board: PlayBoard): void;
+  play(): Promise<void>;
+  pause(): void;
+  seek(t: number): void;
+  on(listener: (s: PlayerState) => void): () => void;
+  stats(): PlayerStats;
+  destroy(): void;
+  readonly time: number;
+  readonly playing: boolean;
+  readonly ended: boolean;
+}
+
+const AHEAD = 10;
+const BLOCK = 2;
+const FADE = 0.01;
+const PREROLL = 0.4;
+const LOOK = 3;
+const MAX_DRIFT = 6;
+const EPS = 1e-6;
+/** Not quite 0: a browser stops drawing a fully transparent (or covered) video, and it would be frames behind at the cut. */
+const HIDDEN = '0.001';
+
+export interface Cue {
+  kind: Picture['kind'];
+  at0: number;
+  at1: number;
+  /** How long it stays on screen after at1, under the next shot's join. */
+  hold: number;
+  z: number;
+  /** video: the light copy and the time in it at at0; still: the picture. */
+  url?: string;
+  media: number;
+  still?: string;
+  say?: string;
+  box?: Box;
+  join?: Join;
+  leave?: Join;
+  camera?: Camera & { at0: number; at1: number };
+}
+
+export const boardDuration = (b: PlayBoard): number => b.shots.reduce((end, s) => Math.max(end, s.at + s.dur), 0);
+const overlaps = (j?: Join) => (j && j.s > 0 && j.style !== 'cut' && j.style !== 'dip' ? j.s : 0);
+
+/** One picture over [at0, at1) of the output, split where its recording goes on in the next light copy. */
+function place(b: PlayBoard, shot: Shot | Insert, z: number): Cue[] {
+  const p = shot.picture;
+  const camera = shot.camera && { ...shot.camera, at0: shot.at, at1: shot.at + shot.dur };
+  const base = { kind: p.kind, at0: shot.at, at1: shot.at + shot.dur, hold: 0, z, media: 0, camera };
+  if (p.kind !== 'video') return [{ ...base, url: p.url, say: p.say }];
+  const source = b.sources[p.source!];
+  const chunk = source?.chunk ?? 30;
+  const out: Cue[] = [];
+  for (let at = shot.at, from = p.from ?? 0; at < base.at1 - EPS; ) {
+    const i = Math.floor((from + EPS) / chunk);
+    const dur = Math.min(base.at1 - at, (i + 1) * chunk - from);
+    out.push({ ...base, at0: at, at1: at + dur, url: source?.light?.[i], media: Math.max(0, from - i * chunk), still: p.still });
+    at += dur;
+    from += dur;
+  }
+  return out;
+}
+
+const runsOn = (a: Cue, b: Cue) => a.kind === 'video' && b.kind === 'video' && a.url === b.url && !b.join && !a.camera && !b.camera
+  && Math.abs(a.at1 - b.at0) < 1e-3 && Math.abs(a.media + a.at1 - a.at0 - b.media) < 1e-3;
+
+/** The pictures of a board, in order of appearance. */
+export function cuesOf(b: PlayBoard): Cue[] {
+  let main: Cue[] = [];
+  for (const shot of b.shots) {
+    const [first, ...rest] = place(b, shot, 0);
+    if (shot.join && shot.join.style !== 'cut') first.join = shot.join;
+    for (const cue of [first, ...rest]) {
+      const last = main.at(-1);
+      if (last && runsOn(last, cue)) last.at1 = cue.at1;
+      else main.push(cue);
+    }
+  }
+  const inserts: Cue[] = [];
+  for (const insert of b.inserts ?? []) {
+    const cues = place(b, insert, 1);
+    for (const c of cues) c.box = insert.box;
+    cues[0].join = insert.join;
+    cues[cues.length - 1].leave = insert.leave;
+    inserts.push(...cues);
+    if (insert.box) continue;
+    // the speaker is not needed while the insert covers the whole picture
+    const from = insert.at + (insert.join && insert.join.style !== 'cut' ? insert.join.s : 0);
+    const to = insert.at + insert.dur - (insert.leave && insert.leave.style !== 'cut' ? insert.leave.s : 0);
+    if (to - from < EPS) continue;
+    main = main.flatMap((c) => {
+      if (to <= c.at0 + EPS || from >= c.at1 - EPS) return [c];
+      const parts: Cue[] = [];
+      if (from > c.at0 + EPS) parts.push({ ...c, at1: from });
+      if (to < c.at1 - EPS) parts.push({ ...c, at0: to, media: c.media + (to - c.at0), join: undefined });
+      return parts;
+    });
+  }
+  for (let i = 1; i < main.length; i++) {
+    if (Math.abs(main[i - 1].at1 - main[i].at0) < 1e-3) main[i - 1].hold = overlaps(main[i].join);
+  }
+  return [...main, ...inserts].sort((x, y) => x.at0 - y.at0 || x.z - y.z);
+}
+
+export interface SoundPiece { url: string; at: number; dur: number; from: number }
+
+/** The voice in output time; what runs on in the same recording is one piece. */
+export function soundPieces(b: PlayBoard): SoundPiece[] {
+  const out: SoundPiece[] = [];
+  for (const s of b.shots) {
+    const url = s.voice && b.sources[s.voice.source]?.voice;
+    if (!url) continue;
+    const last = out.at(-1);
+    if (last && last.url === url && Math.abs(last.at + last.dur - s.at) < 1e-3 && Math.abs(last.from + last.dur - s.voice!.from) < 1e-3) last.dur += s.dur;
+    else out.push({ url, at: s.at, dur: s.dur, from: s.voice!.from });
+  }
+  return out;
+}
+
+/** The playback speed that brings a picture `error` s ahead of the clock back to it; null: too far, seek. */
+export function rateFor(error: number, fps: number): number | null {
+  const frames = Math.abs(error) * fps;
+  if (frames <= 0.5) return 1;
+  if (frames > MAX_DRIFT) return null;
+  return Math.min(1.1, Math.max(0.9, 1 - error * 1.5));
+}
+
+export interface WavLayout { rate: number; channels: number; start: number; bytes: number }
+
+/** Where the 16-bit samples of a WAV file are, read from its first bytes. */
+export function wavLayout(head: ArrayBuffer): WavLayout {
+  const v = new DataView(head);
+  const tag = (at: number) => String.fromCharCode(...new Uint8Array(head, at, 4));
+  let rate = 0;
+  let channels = 0;
+  if (head.byteLength >= 12 && tag(0) === 'RIFF' && tag(8) === 'WAVE') {
+    for (let at = 12; at + 8 <= head.byteLength; at += 8 + v.getUint32(at + 4, true) + (v.getUint32(at + 4, true) & 1)) {
+      if (tag(at) === 'fmt ') {
+        channels = v.getUint16(at + 10, true);
+        rate = v.getUint32(at + 12, true);
+        if (v.getUint16(at + 22, true) !== 16) break;
+      } else if (tag(at) === 'data' && rate) return { rate, channels, start: at + 8, bytes: v.getUint32(at + 4, true) };
+    }
+  }
+  throw new Error('not a 16-bit WAV file');
+}
+
+interface Block { abort: AbortController; buffer?: AudioBuffer | null }
+interface Playing { node: AudioBufferSourceNode; gain: GainNode }
+interface Slot { wrap: HTMLDivElement; el: HTMLVideoElement; cue: Cue | null; url: string; starting: boolean; moved: boolean }
+interface Flat { wrap: HTMLDivElement; inner: HTMLDivElement; note: HTMLDivElement; since: number }
+
+const div = (parent: HTMLElement, style: Partial<CSSStyleDeclaration> = {}, text = '') => {
+  const e = parent.ownerDocument.createElement('div');
+  Object.assign(e.style, style);
+  if (text) e.textContent = text;
+  parent.appendChild(e);
+  return e;
+};
+const FILL = { position: 'absolute', inset: '0', overflow: 'hidden' } as const;
+const CHIP = { position: 'absolute', padding: 'var(--s-1) var(--s-3)', borderRadius: 'var(--r-sm)', background: 'var(--c-media-scrim, rgb(0 0 0 / .72))', color: 'var(--c-on-media, white)', fontSize: 'var(--fs-sm)' } as const;
+const round = (n: number) => Math.round(n * 1000) / 1000;
+
+export function createBoardPlayer(container: HTMLElement, options: { videos?: number } = {}): BoardPlayer {
+  const phone = typeof matchMedia === 'function' && matchMedia('(max-width: 600px)').matches;
+  let pool = Math.max(1, Math.min(3, options.videos ?? (phone ? 2 : 3)));
+
+  const stage = div(container, { position: 'relative', width: '100%', overflow: 'hidden', background: 'black', containerType: 'size' });
+  stage.setAttribute('role', 'group');
+  stage.setAttribute('aria-label', 'Video sketch');
+  const dip = div(stage, { ...FILL, background: 'black', opacity: '0', zIndex: '4000', pointerEvents: 'none' });
+  dip.dataset.dip = '';
+  const overlays = div(stage, { ...FILL, zIndex: '5000' });
+  const label = div(stage, { ...CHIP, top: 'var(--s-3)', left: 'var(--s-3)', zIndex: '6000' });
+  const name = () => (label.textContent = pool === 1 ? 'Sketch · simple playback' : 'Sketch');
+
+  const slots: Slot[] = Array.from({ length: pool }, () => {
+    const wrap = div(stage, { ...FILL, opacity: HIDDEN });
+    wrap.dataset.layer = '';
+    const el = wrap.appendChild(stage.ownerDocument.createElement('video'));
+    el.muted = true;
+    el.playsInline = true;
+    el.preload = 'auto';
+    el.disableRemotePlayback = true;
+    el.tabIndex = -1;
+    el.setAttribute('aria-hidden', 'true');
+    Object.assign(el.style, { width: '100%', height: '100%', objectFit: 'cover' });
+    return { wrap, el, cue: null, url: '', starting: false, moved: false };
+  });
+  name();
+
+  let board: PlayBoard | null = null;
+  let cues: Cue[] = [];
+  let pieces: SoundPiece[] = [];
+  let duration = 0;
+  let playing = false;
+  let position = 0;
+  let waiting = false;
+  let dead = false;
+  let run = 0; // counts play and pause, so a late start gives up
+  let t0 = 0;
+  let anchor = Infinity; // the context time at which output time t0 is heard
+  let ctx: AudioContext | null = null;
+  let frame = 0;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let later: ReturnType<typeof setTimeout> | undefined;
+  let music: { el: HTMLAudioElement; gain: GainNode; node: MediaElementAudioSourceNode; url: string; level: number } | null = null;
+  const listeners = new Set<(s: PlayerState) => void>();
+  const headers = new Map<string, Promise<WavLayout | null>>();
+  const blocks = new Map<string, Block>();
+  const scheduled = new Map<string, Playing>();
+  const flats = new Map<Cue, Flat>();
+  const shown = new Map<object, HTMLDivElement>(); // cards and captions on screen
+  const bad = new Set<string>();
+  const closing = new AbortController();
+
+  /** The context time of what is being heard now. */
+  function heard(): number {
+    const stamp = ctx!.getOutputTimestamp?.();
+    if (!stamp?.performanceTime) return ctx!.currentTime;
+    // currentTime moves in the steps of the audio buffer, so it only bounds the estimate, loosely
+    return Math.min(ctx!.currentTime + 0.03, stamp.contextTime! + (performance.now() - stamp.performanceTime) / 1000);
+  }
+  const now = () => (playing && ctx ? Math.min(duration, Math.max(position, t0 + heard() - anchor)) : position);
+  const rolling = () => playing && !!ctx && heard() >= anchor;
+
+  // ---- sound ----
+
+  async function range(url: string, from: number, to: number, signal: AbortSignal): Promise<ArrayBuffer> {
+    const r = await fetch(url, { headers: { Range: `bytes=${from}-${to}` }, signal });
+    if (!r.ok) throw new Error(`${r.status}`);
+    const data = await r.arrayBuffer();
+    return r.status === 206 ? data : data.slice(from, to + 1);
+  }
+
+  function header(url: string): Promise<WavLayout | null> {
+    let h = headers.get(url);
+    if (!h) headers.set(url, (h = range(url, 0, 4095, closing.signal).then(wavLayout).catch(() => null)));
+    return h;
+  }
+
+  /** The samples of `dur` s of a recording's sound from `start`, fetched once while they are needed. */
+  function block(key: string, url: string, start: number, dur: number): Block {
+    let b = blocks.get(key);
+    if (b) return b;
+    const made: Block = { abort: new AbortController() };
+    blocks.set(key, (b = made));
+    void header(url)
+      .then(async (w) => {
+        const size = w ? 2 * w.channels : 0;
+        const from = w ? Math.round(start * w.rate) * size : 0;
+        const to = w ? Math.min(w.bytes, from + Math.round(dur * w.rate) * size) : 0;
+        if (!w || to <= from || !ctx) return (made.buffer = null);
+        const data = new DataView(await range(url, w.start + from, w.start + to - 1, made.abort.signal));
+        if (!ctx || made.abort.signal.aborted) return;
+        const buffer = ctx.createBuffer(1, Math.floor(data.byteLength / size), w.rate);
+        const out = buffer.getChannelData(0);
+        for (let n = 0; n < out.length; n++) out[n] = data.getInt16(n * size, true) / 32768;
+        made.buffer = buffer;
+        feed();
+      })
+      .catch(() => void (blocks.get(key) === made && blocks.delete(key))); // aborted, or the network: asked again when it is next needed
+    return b;
+  }
+
+  /** Fetch and place the sound of the next `ahead` seconds, and let go of what is behind. */
+  function feed(ahead = AHEAD): void {
+    if (!ctx || dead) return;
+    const t = now();
+    const needed = new Set<string>();
+    pieces.forEach((p, n) => {
+      if (p.at >= t + ahead || p.at + p.dur <= t + EPS) return;
+      // in parts of at most BLOCK s, counted from the piece's own start: nothing outside it is fetched
+      for (let i = Math.floor(Math.max(0, t - p.at) / BLOCK); i * BLOCK < Math.min(p.dur, t + ahead - p.at) - EPS; i++) {
+        const from = p.from + i * BLOCK;
+        const to = p.from + Math.min(p.dur, (i + 1) * BLOCK);
+        const id = `${p.url}#${from.toFixed(4)}-${to.toFixed(4)}`;
+        needed.add(id);
+        const b = block(id, p.url, from, to - from);
+        const key = `${n}:${i}`;
+        if (!playing || anchor === Infinity || !b.buffer || scheduled.has(key)) continue;
+        let when = anchor + p.at + (from - p.from) - t0;
+        const end = when + (to - from);
+        let offset = 0;
+        const late = ctx!.currentTime + 0.005 - when;
+        if (late > 0) {
+          when += late;
+          offset += late;
+        }
+        if (end - when <= EPS) continue;
+        const node = ctx!.createBufferSource();
+        const gain = ctx!.createGain();
+        node.buffer = b.buffer;
+        node.connect(gain).connect(ctx!.destination);
+        if (from <= p.from + EPS || late > 0) {
+          gain.gain.setValueAtTime(0, when);
+          gain.gain.linearRampToValueAtTime(1, when + FADE);
+        }
+        if (to >= p.from + p.dur - EPS && end - FADE > when + FADE) {
+          gain.gain.setValueAtTime(1, end - FADE);
+          gain.gain.linearRampToValueAtTime(0, end);
+        }
+        node.onended = () => {
+          if (scheduled.get(key)?.node === node) scheduled.delete(key);
+          node.disconnect();
+          gain.disconnect();
+        };
+        node.start(when, offset, end - when);
+        scheduled.set(key, { node, gain });
+      }
+    });
+    for (const [key, b] of blocks) {
+      if (needed.has(key)) continue;
+      b.abort.abort();
+      blocks.delete(key);
+    }
+  }
+
+  function hush(): void {
+    if (ctx) {
+      for (const { node, gain } of scheduled.values()) {
+        const at = ctx.currentTime;
+        gain.gain.cancelScheduledValues(at);
+        gain.gain.setValueAtTime(gain.gain.value, at);
+        gain.gain.linearRampToValueAtTime(0, at + FADE);
+        node.stop(at + FADE);
+      }
+    }
+    scheduled.clear();
+  }
+
+  function mix(t: number): void {
+    const m = board?.music;
+    if (!m || !music || !ctx) return;
+    const want = (m.from ?? 0) + t;
+    if (!rolling()) {
+      if (!music.el.paused) music.el.pause();
+      return;
+    }
+    if (Math.abs(music.el.currentTime - want) > 0.2 && !music.el.seeking) music.el.currentTime = want;
+    if (music.el.paused && !music.el.ended) void music.el.play().catch(() => undefined);
+    const speech = pieces.some((p) => t >= p.at - 0.1 && t < p.at + p.dur);
+    const level = speech ? m.gain * m.under : m.gain;
+    if (level !== music.level) music.gain.gain.setTargetAtTime((music.level = level), ctx.currentTime, 0.08);
+  }
+
+  function dropMusic(): void {
+    if (!music) return;
+    music.el.pause();
+    music.el.removeAttribute('src');
+    music.el.load();
+    music.node.disconnect();
+    music.gain.disconnect();
+    music = null;
+  }
+
+  function setMusic(): void {
+    const url = board?.music?.url;
+    if (music?.url === url) return;
+    dropMusic();
+    if (!url || !ctx) return;
+    const el = new Audio(url);
+    el.preload = 'auto';
+    const node = ctx.createMediaElementSource(el);
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    node.connect(gain).connect(ctx.destination);
+    music = { el, gain, node, url, level: -1 };
+  }
+
+  // ---- picture ----
+
+  const usable = (c: Cue) => c.kind === 'video' && !!c.url && !bad.has(c.url);
+
+  /** Give the cues that are on screen, then the next ones, a video element each. */
+  function assign(wanted: Cue[]): void {
+    const free = slots.filter((s) => !s.cue || !wanted.includes(s.cue));
+    for (const cue of wanted) {
+      if (slots.some((s) => s.cue === cue)) continue;
+      // the element that already has this file, closest to where it is needed
+      const fit = (s: Slot) => (s.url === cue.url ? Math.abs(s.el.currentTime - cue.media) : 1e9 + (s.cue ? 1 : 0));
+      const slot = free.sort((a, b) => fit(a) - fit(b)).shift();
+      if (!slot) return;
+      slot.cue = cue;
+      if (slot.url !== cue.url) {
+        slot.url = cue.url!;
+        slot.el.src = cue.url!;
+      }
+    }
+  }
+
+  /** Bring one element to where its cue is at output time t. */
+  function drive(slot: Slot, t: number): void {
+    const { el, cue } = slot;
+    if (!board || !cue || el.readyState < 1) return;
+    const fps = board.fps;
+    const pre = Math.min(PREROLL, cue.media);
+    const moving = rolling() && t >= cue.at0 - pre && t < cue.at1 + cue.hold;
+    let want = cue.media + Math.max(t, cue.at0 - pre) - cue.at0;
+    want = Math.max(0, Math.min(want, (el.duration || Infinity) - 0.5 / fps));
+    if (!moving) {
+      if (!el.paused) el.pause();
+      // the middle of the frame: exactly on its edge a browser may show the one before
+      const still = (Math.floor(want * fps + 1e-4) + 0.5) / fps;
+      // after playing, the picture drawn can be a frame behind the element's time: always ask again
+      if (!el.seeking && (slot.moved || Math.abs(el.currentTime - still) > 0.25 / fps)) {
+        slot.moved = false;
+        el.currentTime = still;
+      }
+      return;
+    }
+    slot.moved = true;
+    if (el.seeking || el.ended) return;
+    const rate = rateFor(el.currentTime - want, fps);
+    if (rate === null) el.currentTime = want + (el.paused ? 0 : 0.03);
+    else el.playbackRate = rate;
+    if (el.paused && !slot.starting) {
+      slot.starting = true;
+      void el.play().then(
+        () => (slot.starting = false),
+        (e: Error) => {
+          slot.starting = false;
+          if (e.name === 'NotAllowedError' && pool > 1) {
+            pool = 1; // a browser that plays only one video at a time
+            name();
+          }
+        },
+      );
+    }
+  }
+
+  function ready(slot: Slot, t: number): boolean {
+    const { el, cue } = slot;
+    if (!board || !cue || el.readyState < 2 || el.seeking) return false;
+    const want = Math.min(cue.media + t - cue.at0, el.duration - 0.5 / board.fps);
+    return Math.abs(el.currentTime - want) <= (playing ? MAX_DRIFT : 1) / board.fps + EPS;
+  }
+
+  function look(cue: Cue, t: number): { opacity: number; transform: string; note: boolean } {
+    let opacity = 1;
+    let transform = '';
+    let note = false;
+    const join = (j: Join | undefined, p: number) => {
+      if (!j || j.style === 'cut' || j.style === 'dip' || !(j.s > 0) || p >= 1) return;
+      const k = Math.max(0, p);
+      if (j.style === 'dissolve') opacity = round(k);
+      else if (j.style === 'zoom') {
+        opacity = round(k);
+        transform = `scale(${round(1.2 - 0.2 * k)})`;
+      } else transform = `translateX(${round((1 - k) * 100)}%)`;
+      note = j.style === 'whip' || j.style === 'matched';
+    };
+    join(cue.join, (t - cue.at0) / (cue.join?.s || 1));
+    join(cue.leave, (cue.at1 - t) / (cue.leave?.s || 1));
+    return { opacity, transform, note };
+  }
+
+  function camera(cue: Cue, t: number): string {
+    const c = cue.camera;
+    if (!c) return '';
+    const k = Math.min(1, Math.max(0, (t - c.at0) / (c.at1 - c.at0)));
+    const [s, x, y] = c.from.map((v, i) => round(v + (c.to[i] - v) * k));
+    return `scale(${s}) translate(${x * 100}%, ${y * 100}%)`;
+  }
+
+  function boxed(e: HTMLElement, box?: Box): void {
+    const [x, y, w, h] = box ?? [0, 0, 1, 1];
+    Object.assign(e.style, { inset: 'auto', left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` });
+  }
+
+  function flat(cue: Cue): Flat {
+    let f = flats.get(cue);
+    if (f) return f;
+    const wrap = div(stage, { ...FILL });
+    wrap.dataset.layer = '';
+    wrap.dataset.flat = '';
+    const inner = div(wrap, { width: '100%', height: '100%' });
+    const picture = cue.kind === 'still' ? cue.url : cue.still;
+    if (picture) {
+      const img = inner.appendChild(stage.ownerDocument.createElement('img'));
+      img.alt = '';
+      img.src = picture;
+      Object.assign(img.style, { width: '100%', height: '100%', objectFit: 'cover' });
+    }
+    if (cue.kind === 'missing') {
+      Object.assign(inner.style, { display: 'grid', placeItems: 'center', background: 'var(--c-surface, black)', color: 'var(--c-text, white)', fontSize: 'var(--fs-lg)', textAlign: 'center' });
+      div(inner, {}, `Missing shot: ${cue.say ?? ''}`);
+    }
+    const note = div(wrap, { ...CHIP, right: 'var(--s-3)', top: 'var(--s-3)' });
+    flats.set(cue, (f = { wrap, inner, note, since: performance.now() }));
+    return f;
+  }
+
+  function paint(t: number): void {
+    const active = cues.filter((c) => c.at0 <= t + EPS && t < c.at1 + c.hold - EPS);
+    const next = cues.filter((c) => c.at0 > t + EPS && c.at0 - t <= LOOK);
+    assign([...active].reverse().concat(next).filter(usable).slice(0, pool));
+    for (const s of slots) drive(s, t);
+    const visible = new Set<Element>();
+    const kept = new Set<Cue>();
+    let black = 0;
+    waiting = false;
+    for (const cue of cues) {
+      if (cue.join?.style === 'dip' && cue.join.s > 0) black = Math.max(black, round(1 - Math.abs(t - cue.at0) / (cue.join.s / 2)));
+      if (!active.includes(cue)) continue;
+      const { opacity, transform, note } = look(cue, t);
+      const slot = slots.find((s) => s.cue === cue);
+      const video = slot && usable(cue) && ready(slot, t) ? slot : null;
+      let text = note ? 'approximate' : '';
+      let wrap: HTMLDivElement;
+      let inner: HTMLElement;
+      if (video) {
+        ({ wrap } = video);
+        inner = video.el;
+        visible.add(wrap);
+      } else {
+        const f = flat(cue);
+        kept.add(cue);
+        ({ wrap, inner } = f);
+        if (cue.kind === 'video') {
+          waiting = true;
+          if (!usable(cue) || performance.now() - f.since > 150) text = 'Picture on its way';
+          else wake(200);
+        }
+        f.note.textContent = text;
+        f.note.style.display = text ? '' : 'none';
+      }
+      boxed(wrap, cue.box);
+      wrap.style.opacity = String(opacity);
+      wrap.style.transform = transform;
+      wrap.style.zIndex = String(cue.z * 1000 + cues.indexOf(cue) % 1000);
+      inner.style.transform = camera(cue, t);
+    }
+    // the waiting ones lie on top, unseen: under an opaque picture a browser would not draw them
+    for (const s of slots) if (!visible.has(s.wrap)) {
+      boxed(s.wrap);
+      Object.assign(s.wrap.style, { opacity: HIDDEN, transform: '', zIndex: '3000' });
+    }
+    for (const [cue, f] of flats) {
+      if (kept.has(cue)) continue;
+      f.wrap.remove();
+      flats.delete(cue);
+    }
+    dip.style.opacity = String(Math.max(0, black));
+  }
+
+  function words(t: number): void {
+    const on = new Set<object>();
+    for (const card of board?.cards ?? []) {
+      if (t < card.at || t >= card.at + card.dur) continue;
+      on.add(card);
+      if (shown.has(card)) continue;
+      const e = div(overlays, { ...CHIP, fontSize: 'var(--fs-lg)', overflow: 'hidden' });
+      boxed(e, card.box);
+      div(e, { fontWeight: '600' }, card.title);
+      if (card.text) div(e, {}, card.text);
+      shown.set(card, e);
+    }
+    for (const caption of board?.captions ?? []) {
+      if (t < caption.at || t >= caption.at + caption.dur) continue;
+      on.add(caption);
+      if (shown.has(caption)) continue;
+      const e = div(overlays, { ...CHIP, left: '50%', bottom: `${(1 - caption.y) * 100}%`, transform: 'translateX(-50%)', textAlign: 'center', whiteSpace: 'nowrap', lineHeight: '1.2' });
+      e.style.fontSize = `${caption.size * 100}cqh`;
+      for (const line of caption.lines) div(e, {}, line);
+      shown.set(caption, e);
+    }
+    for (const [key, e] of shown) {
+      if (on.has(key)) continue;
+      e.remove();
+      shown.delete(key);
+    }
+  }
+
+  // ---- clock ----
+
+  function emit(): void {
+    const s = { time: now(), duration, playing, waiting };
+    for (const listener of listeners) listener(s);
+  }
+
+  function wake(ms = 0): void {
+    if (dead) return;
+    if (ms) {
+      clearTimeout(later);
+      later = setTimeout(() => wake(), ms);
+    } else if (!frame) frame = requestAnimationFrame(tick);
+  }
+
+  function tick(): void {
+    frame = 0;
+    if (dead || !board) return;
+    let t = now();
+    if (playing && t >= duration - EPS) {
+      stop();
+      position = t = duration;
+    }
+    const seen = Math.max(0, Math.min(t, duration - 0.5 / board.fps));
+    paint(seen);
+    words(seen);
+    mix(t);
+    emit();
+    if (playing) wake();
+  }
+
+  function stop(): void {
+    run++;
+    position = now();
+    playing = false;
+    anchor = Infinity;
+    clearInterval(timer);
+    hush();
+    music?.el.pause();
+    for (const s of slots) s.el.pause();
+  }
+
+  for (const s of slots) {
+    for (const type of ['loadeddata', 'seeked', 'canplay']) s.el.addEventListener(type, () => wake(), { signal: closing.signal });
+    s.el.addEventListener('error', () => {
+      if (s.url) bad.add(s.url);
+      s.url = '';
+      s.cue = null;
+      wake();
+    }, { signal: closing.signal });
+  }
+
+  return {
+    load(next) {
+      if (dead) return;
+      board = next;
+      cues = cuesOf(next);
+      pieces = soundPieces(next);
+      duration = boardDuration(next);
+      stage.style.aspectRatio = `${next.width} / ${next.height}`;
+      bad.clear();
+      headers.clear();
+      for (const f of flats.values()) f.wrap.remove();
+      flats.clear();
+      for (const e of shown.values()) e.remove();
+      shown.clear();
+      position = Math.min(position, duration);
+      for (const s of slots) s.cue = null;
+      setMusic();
+      hush();
+      feed(playing ? AHEAD : BLOCK);
+      tick();
+    },
+
+    async play() {
+      if (dead || !board || playing) return;
+      if (position >= duration - EPS) position = 0;
+      if (!ctx) {
+        ctx = new AudioContext();
+        setMusic();
+      }
+      void ctx.resume();
+      playing = true;
+      const mine = ++run;
+      t0 = position;
+      anchor = Infinity;
+      feed();
+      // start when the first sound is there, but never wait long for it
+      const first = [...blocks.values()];
+      const until = performance.now() + 500;
+      while (first.some((b) => b.buffer === undefined) && performance.now() < until) await new Promise((r) => setTimeout(r, 10));
+      if (dead || mine !== run) return;
+      anchor = ctx.currentTime + 0.08;
+      feed();
+      timer = setInterval(() => {
+        feed();
+        if (now() >= duration - EPS) tick(); // a hidden page has no animation frames
+      }, 100);
+      wake();
+    },
+
+    pause() {
+      if (!playing) return;
+      stop();
+      tick();
+    },
+
+    seek(t) {
+      if (dead || !board || !Number.isFinite(t)) return;
+      hush();
+      position = t0 = Math.max(0, Math.min(t, duration));
+      if (playing && anchor !== Infinity) anchor = ctx!.currentTime + 0.08;
+      feed(playing ? AHEAD : BLOCK);
+      tick();
+    },
+
+    on(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+
+    stats: () => ({
+      heldSeconds: [...blocks.values()].reduce((sum, b) => sum + (b.buffer?.duration ?? 0), 0),
+      videos: pool,
+      music: music && { gain: music.gain.gain.value, time: music.el.currentTime },
+    }),
+
+    destroy() {
+      if (dead) return;
+      stop();
+      dead = true;
+      cancelAnimationFrame(frame);
+      clearTimeout(later);
+      closing.abort();
+      for (const b of blocks.values()) b.abort.abort();
+      blocks.clear();
+      headers.clear();
+      listeners.clear();
+      dropMusic();
+      for (const s of slots) {
+        s.cue = null;
+        s.el.removeAttribute('src');
+        s.el.load();
+      }
+      void ctx?.close();
+      ctx = null;
+      board = null;
+      stage.remove();
+    },
+
+    get time() {
+      return now();
+    },
+    get playing() {
+      return playing;
+    },
+    get ended() {
+      return !playing && duration > 0 && position >= duration - EPS;
+    },
+  };
+}

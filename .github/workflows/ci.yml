@@ -258,6 +258,9 @@ jobs:
         run: npx vitest run --maxWorkers 2
       - name: Build
         run: npx vite build
+      - name: System tools (ffmpeg makes the storyboard player's test media)
+        working-directory: .
+        run: command -v ffmpeg > /dev/null || { .github/scripts/apt-install.sh ffmpeg; }
       - name: Browser smoke tests against the mock server
         # The self-hosted image has Chromium's system libraries; GitHub-hosted runners install them.
         run: |

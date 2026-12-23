@@ -22,7 +22,7 @@ export default defineConfig({
   projects: real
     ? [{ name: 'real', testMatch: /real\.spec\.ts/, use: { baseURL: real } }]
     : [
-        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles)\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P}/?t=e2e` } },
+        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|storyboard-player)\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P}/?t=e2e` } },
         // it reads the recorded run and its decisions from start to end: a run another file starts would change both.
         // Its colour check reads screenshot pixels: text is drawn in greyscale, since subpixel (LCD) text, which
         // fontconfig turns on for some machines (GitHub's Ubuntu runners), gives every glyph blue and red edges.
@@ -44,6 +44,8 @@ export default defineConfig({
         { name: 'hardware', testMatch: /hardware-settings\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 12}/?t=e2e` } },
         // the profile editor saves profiles, and every profile picker lists them
         { name: 'profiles', testMatch: /(?<![\w.-])profiles\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 13}/?t=e2e` } },
+        // the player on its own page and server (made by the spec; needs ffmpeg): no mock, and its timings are measured
+        { name: 'player', testMatch: /storyboard-player\.spec\.ts/ },
       ],
   webServer: real
     ? undefined
