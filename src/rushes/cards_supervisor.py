@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ctypes
-import errno
 import json
 import os
 import signal
@@ -12,33 +11,14 @@ import sys
 import time
 from pathlib import Path
 
-_CLONE_NEWUSER = 0x10000000
-_CLONE_NEWNET = 0x40000000
+from .closed import unshare_network as _isolate_browser_network
+
 _NETWORK_NAMESPACE_WARNING = "network namespace unavailable; using the closed-loopback proxy fallback"
 
 
 def _become_child_subreaper() -> None:
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
-        error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error))
-
-
-def _isolate_browser_network() -> None:
-    """Enter a fresh user-owned network namespace containing only loopback."""
-    flags = _CLONE_NEWUSER | _CLONE_NEWNET
-    unshare = getattr(os, "unshare", None)
-    if callable(unshare):
-        unshare(flags)
-        return
-    libc = ctypes.CDLL(None, use_errno=True)
-    try:
-        libc_unshare = libc.unshare
-    except AttributeError:
-        raise OSError(errno.ENOSYS, os.strerror(errno.ENOSYS)) from None
-    libc_unshare.argtypes = [ctypes.c_int]
-    libc_unshare.restype = ctypes.c_int
-    if libc_unshare(flags) != 0:
         error = ctypes.get_errno()
         raise OSError(error, os.strerror(error))
 

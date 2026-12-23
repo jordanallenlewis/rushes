@@ -85,6 +85,30 @@ def atomic_ffmpeg(dst: Path, *args, input: bytes | None = None) -> Path:  # noqa
     return Path(dst)
 
 
+def pid_alive(pid: int) -> bool:
+    """Whether process ``pid`` runs. On Windows ``os.kill(pid, 0)`` is a Ctrl+C, not a question, so ask for a handle."""
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        return False
+    try:
+        return kernel.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT: it has not ended
+    finally:
+        kernel.CloseHandle(handle)
+
+
 def has_ffmpeg() -> bool:
     return shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
 

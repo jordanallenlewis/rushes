@@ -16,7 +16,7 @@ from datetime import date
 from pathlib import Path
 
 from .. import cards as C
-from .. import overlays
+from .. import closed, overlays
 from ..artifacts import read_artifact, schema_id, write_artifact
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import Band, clear_of, moved, reserved
@@ -297,6 +297,7 @@ def cards(ctx: Ctx) -> None:
     done = []
     browser_failure = None
     today = date.today().isoformat()
+    told: set[str] = set()
     for n, card in enumerate(renderable):
         try:
             capture_image = folder / f"capture-{n:04d}.png"
@@ -334,6 +335,10 @@ def cards(ctx: Ctx) -> None:
                 assets={"page.png": Path(capture["image"])},
             )
             result, _backend, scratch = engine.attempt(req, ctx)
+            if (msg := closed.warning("cards", getattr(result, "network_why", ""))) and msg not in told:
+                told.add(msg)
+                log(f"WARNING: {msg}")
+                ctx.events.notice("warning", msg, fix=closed.WARNING_FIX)
             clip = folder / f"card-{n:04d}.mov"
             shutil.copyfile(result.clip, clip)
             if scratch is not None:
@@ -372,6 +377,7 @@ def cards(ctx: Ctx) -> None:
                     "source_caption": params["source_caption"],
                     "tilt_deg": float(params["tilt_deg"]),
                     "accent": accent,
+                    **closed.record(getattr(result, "network", ""), getattr(result, "network_why", "")),
                 }
             )
         except (EngineError, StageFailed):

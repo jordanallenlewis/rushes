@@ -74,6 +74,8 @@
           "engine_reason": {"type": "string"},
           "engine": {"type": "string", "description": "The engine that drew this card (a card kind the chosen engine does not draw goes to another)."},
           "version": {"type": ["string", "null"], "description": "Version of the rendering engine for this cue."},
+          "network": {"enum": ["namespace", "settings"], "description": "How the card's page was kept off the network while it was drawn: in a Linux network namespace that has none, or by the renderer's own settings alone (Windows, macOS, or a Linux that allows no namespace). Absent for an engine that draws no page."},
+          "network_why": {"type": "string", "description": "With settings: why there was no namespace."},
           "text_px": {"type": "number", "exclusiveMinimum": 0, "description": "The card's smallest text (font size in output pixels, from its template at the output height)."},
           "text_overlap": {"type": "number", "minimum": 0, "maximum": 1, "description": "Share of the card's box over text read inside the B-roll under it while it shows (rushes.broll_text). qa's card_broll_text gate fails above 0."},
           "text_trimmed": {"type": "boolean", "description": "The card was shortened to the stretch with no text-carrying B-roll on screen (graphics.avoid_text)."},

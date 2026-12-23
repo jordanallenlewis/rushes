@@ -324,7 +324,7 @@ def test_jobs_refuse_to_start_without_lumen(tmp_path, no_lumen):
 
 def test_run_turns_a_hang_or_a_crash_into_a_lumen_error(monkeypatch):
     def hang(cmd, **kw):  # noqa: ANN001, ANN003
-        assert cmd[1:3] == ["-m", "rushes.generate.lumen"] and kw["timeout"] == 5
+        assert cmd[-3:-1] == ["-m", "rushes.generate.lumen"] and kw["timeout"] == 5
         raise subprocess.TimeoutExpired(cmd, 5)
 
     monkeypatch.setattr(lumen.subprocess, "run", hang)
@@ -335,10 +335,24 @@ def test_run_turns_a_hang_or_a_crash_into_a_lumen_error(monkeypatch):
         lumen._run({}, 5)  # noqa: SLF001
     ok = subprocess.CompletedProcess([], 0, 'log line\n{"frames": 3}\n', "")
     monkeypatch.setattr(lumen.subprocess, "run", lambda cmd, **kw: ok)
-    assert lumen._run({}, 5) == {"frames": 3}  # noqa: SLF001
+    got = lumen._run({}, 5)  # noqa: SLF001
+    assert got["frames"] == 3 and got["network"] in ("namespace", "settings")
     monkeypatch.setattr(lumen.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", ""))
     with pytest.raises(lumen.LumenError, match="no result"):
         lumen._run({}, 5)  # noqa: SLF001
+
+
+@pytest.mark.parametrize("url,own", [
+    ("js/engine.js", True), ("index.html?x=1", True), ("../secret.txt", False), ("%2e%2e/secret.txt", False), ("..%5Csecret.txt", False),
+    ("file:///etc/passwd", False), ("file:///C:/Windows/win.ini", False), ("file://server/share/x.png", False),
+    ("file:////server/share/x.png", False), ("https://example.com/x.js", False),
+])  # fmt: skip
+def test_the_page_loads_files_of_its_own_folder_only(tmp_path, url, own):
+    """On Windows ``file://server/share`` is a connection to another computer."""
+    folder = tmp_path / "lumen tree@1"
+    address = url if "://" in url else f"{folder.as_uri()}/{url}"
+    assert lumen._own_file(address, folder) is own  # noqa: SLF001
+    assert not lumen._own_file(f"{folder.as_uri()}-other/x.js", folder)  # noqa: SLF001
 
 
 def test_png_frames_must_be_png_data_urls():
