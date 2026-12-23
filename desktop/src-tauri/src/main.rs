@@ -5,12 +5,15 @@
 mod boot;
 mod menu;
 mod shared;
+mod tray;
 mod update;
 mod window;
 
+use rushes_desktop_core::background::HIDDEN_ARG;
 use shared::{lock, Shared};
 use tauri::{Manager, RunEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
+use tauri_plugin_notification::NotificationExt;
 
 fn main() {
     tauri::Builder::default()
@@ -18,6 +21,11 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, args, _folder| {
             window::opened_again(app, &args)
         }))
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .arg(HIDDEN_ARG)
+                .build(),
+        )
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -34,6 +42,11 @@ fn main() {
             let shared = Shared::new(&handle)?;
             shared.change(|state| state.begin_start(&shared.version));
             let auto_update = lock(&shared.state).auto_update;
+            let show = lock(&shared.state).show_next;
+            if show {
+                shared.change(|state| state.show_next = false);
+            }
+            let hidden = !show && std::env::args().any(|a| a == HIDDEN_ARG);
             app.manage(shared);
 
             // An installer registers rushes:// itself; an AppImage and a development build have none.
@@ -53,7 +66,16 @@ fn main() {
             }
 
             app.set_menu(menu::build(&handle, auto_update)?)?;
-            window::build(&handle)?;
+            if let Err(e) = tray::build(&handle) {
+                handle
+                    .state::<Shared>()
+                    .log(&format!("no icon, so closing the window quits: {e}"));
+            }
+            window::build(&handle, hidden)?;
+            tray::follow(&handle);
+            let opens = handle.clone();
+            app.notification()
+                .on_action(move |_| window::bring_forward(&opens))?;
             let paths = window::paths_in(std::env::args().skip(1));
             if paths.is_empty() {
                 boot::launch(&handle);
@@ -73,6 +95,9 @@ fn main() {
                 window::quit(app);
             }
             RunEvent::Exit => app.state::<Shared>().close(),
+            // a click on the Dock icon
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => window::bring_forward(app),
             #[cfg(target_os = "macos")]
             RunEvent::Opened { urls } => {
                 let paths: Vec<_> = urls.iter().filter_map(|u| u.to_file_path().ok()).collect();

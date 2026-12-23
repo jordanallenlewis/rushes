@@ -6,7 +6,7 @@ A [Tauri 2](https://v2.tauri.app) app: a window around the studio that `rushes s
 | Folder | What it is |
 |---|---|
 | `core/` | every decision the app makes, without Tauri: the engine's life, versions, updates, links. `cargo test` here needs no system libraries |
-| `src-tauri/` | the app: window, menus, notifications, updater |
+| `src-tauri/` | the app: window, tray icon, menus, notifications, updater |
 | `shell/` | the start page, shown until the engine runs. The only HTML the app has of its own |
 
 There is no copy of the studio here, and there must never be one: change `ui/` and both the browser and this app have it
@@ -18,8 +18,11 @@ You need Rust (stable), Node 22, [uv](https://docs.astral.sh/uv/) and
 [Tauri's system packages](https://v2.tauri.app/start/prerequisites/). On Debian and Ubuntu:
 
 ```sh
-sudo apt install build-essential libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev libxdo-dev patchelf
+sudo apt install build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libssl-dev librsvg2-dev libxdo-dev patchelf
 ```
+
+The Tauri CLI wants `libayatana-appindicator3-dev` because the app has a tray icon, and makes the `.deb` depend on
+`libayatana-appindicator3-1`. The app itself draws the icon over D-Bus and never loads that library.
 
 Then, from the repository's root:
 

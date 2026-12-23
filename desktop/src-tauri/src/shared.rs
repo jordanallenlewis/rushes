@@ -1,5 +1,6 @@
 //! What every part of the app shares: where things are, the saved state, and the running engine.
 
+use rushes_desktop_core::background::{Work, SYSTEM_GRACE};
 use rushes_desktop_core::engine::{Engine, Invocation, Ready, STOP_GRACE};
 use rushes_desktop_core::environment::{self, Os};
 use rushes_desktop_core::managed::{Bundle, Engines};
@@ -24,6 +25,24 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// What the engine said the last time it was asked (boot::watch).
+#[derive(Clone, Debug, Default)]
+pub struct Going {
+    pub runs: Vec<runs::Run>,
+    pub sharing: runs::Shared,
+    /// The engine knows sharing.
+    pub can_share: bool,
+}
+
+impl Going {
+    pub fn work(&self) -> Work {
+        Work {
+            runs: self.runs.iter().filter(|r| r.is_live()).count(),
+            jobs: self.sharing.jobs,
+        }
+    }
+}
+
 pub struct Shared {
     /// This app's version, as SemVer.
     pub version: String,
@@ -45,6 +64,8 @@ pub struct Shared {
     pub engine_version: Mutex<String>,
     /// The running engine's port, 0 without one: the window may go there and nowhere else.
     pub port: AtomicU16,
+    /// The page of the running engine has finished loading, which does not say that it drew (core::drawn).
+    pub loaded: AtomicBool,
     /// Counts engine starts, so the thread that watches an older one ends.
     pub launch: AtomicU64,
     pub restarts: Mutex<Restarts>,
@@ -53,9 +74,12 @@ pub struct Shared {
     pub screen: Mutex<Screen>,
     /// Held while the app starts an engine: one start at a time.
     pub starting: Mutex<()>,
-    /// The window shows a failure, so leaving now is not a good start (state::State::begin_start).
+    /// The window shows a failure, or no studio for too long, so leaving now is not a good start (state::State::begin_start).
     pub failed: AtomicBool,
     pub quitting: AtomicBool,
+    pub going: Mutex<Going>,
+    /// Held while the window closes or the app quits: one question at a time.
+    pub closing: Mutex<()>,
     /// The background update check was started.
     pub updating: AtomicBool,
 }
@@ -94,6 +118,7 @@ impl Shared {
             engine: Mutex::new(None),
             engine_version: Mutex::new(String::new()),
             port: AtomicU16::new(0),
+            loaded: AtomicBool::new(false),
             launch: AtomicU64::new(0),
             restarts: Mutex::new(Restarts::default()),
             route: Mutex::new(None),
@@ -101,6 +126,8 @@ impl Shared {
             starting: Mutex::new(()),
             failed: AtomicBool::new(false),
             quitting: AtomicBool::new(false),
+            going: Mutex::new(Going::default()),
+            closing: Mutex::new(()),
             updating: AtomicBool::new(false),
         })
     }
@@ -178,31 +205,52 @@ impl Shared {
         lock(&self.engine).as_ref().map(|e| e.ready.clone())
     }
 
-    /// How many runs the engine has going now. 0 without an engine, or when it does not answer.
-    pub fn live_runs(&self) -> usize {
-        let Some(ready) = self.ready() else { return 0 };
-        http::get(&ready, "/api/runs", Duration::from_secs(2))
+    /// Whether this computer is shared, and how many jobs of others run here. They are not in `/api/runs`.
+    pub fn sharing(&self, ready: &Ready) -> Option<runs::Shared> {
+        http::get(ready, "/api/sharing", Duration::from_secs(2))
+            .ok()
+            .and_then(|answer| runs::sharing(&answer.body))
+    }
+
+    /// What stopping the engine would end now. Nothing without an engine, or when it does not answer.
+    pub fn work(&self) -> Work {
+        let Some(ready) = self.ready() else {
+            return Work::default();
+        };
+        let runs = http::get(&ready, "/api/runs", Duration::from_secs(2))
             .ok()
             .and_then(|answer| runs::parse(&answer.body))
-            .map_or(0, |all| all.iter().filter(|r| r.is_live()).count())
+            .unwrap_or_default();
+        Going {
+            runs,
+            sharing: self.sharing(&ready).unwrap_or_default(),
+            can_share: true,
+        }
+        .work()
     }
 
     /// Stop the engine, which cancels its runs.
     pub fn stop_engine(&self) {
+        self.stop_engine_within(STOP_GRACE);
+    }
+
+    fn stop_engine_within(&self, grace: Duration) {
         self.launch.fetch_add(1, Ordering::SeqCst);
         self.port.store(0, Ordering::SeqCst);
+        *lock(&self.going) = Going::default();
         let engine = lock(&self.engine).take();
         if let Some(mut engine) = engine {
-            if !engine.stop(STOP_GRACE) {
+            if !engine.stop(grace) {
                 self.log("the engine did not stop by itself and was ended");
             }
         }
     }
 
-    /// The app ends.
+    /// The app ends. Quit has stopped the engine before (window::quit), so one that still runs means that the system
+    /// logs out or shuts down (background::Event::SystemEnds): nothing is asked, and it gets little time.
     pub fn close(&self) {
         self.quitting.store(true, Ordering::SeqCst);
-        self.stop_engine();
+        self.stop_engine_within(SYSTEM_GRACE);
         if !self.failed.load(Ordering::SeqCst) {
             self.change(|state| state.starting = None); // it ran until it was closed: not a failed start
         }

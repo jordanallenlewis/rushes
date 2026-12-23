@@ -221,6 +221,7 @@ def test_studio_files_keep_their_types_when_the_system_has_wrong_ones(tmp_path, 
 
 def test_profile_builder_endpoints_preview_save_and_confine(tmp_path, root, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))  # the home folder on Windows
 
     async def scenario():
         cfg = Config(root=root, token=TOKEN, hosts=allowed_hosts("127.0.0.1", PORT), port=PORT)
@@ -275,6 +276,7 @@ def test_profile_draft_and_save_take_reviewed_keys(tmp_path, root, monkeypatch):
     from rushes.profile_builder import defaults  # noqa: PLC0415
 
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))  # the home folder on Windows
     answers = defaults() | {"name": "Graded", "base_profile": "talking-head"}
     base = profiles.load(str(profiles.BUILTIN / "talking-head.toml"), extra=[str(profiles.BUILTIN)]).values
     look = {"skin.enabled": True, "skin.strength": 0.3, "bokeh.enabled": True, "moves.style": "off", "cut.max_pause": 0.5}
@@ -792,3 +794,14 @@ def test_desktop_replaces_install_commands_in_diagnostics_only(monkeypatch):
     shown = json.loads(_ok("test", data).body)["data"]
     assert shown.pop("title") == command
     assert "pip install" not in str(shown)
+
+
+def test_the_studio_says_that_it_drew(root):
+    """The desktop app must not take a loaded but empty page for an open studio (desktop/core/src/drawn.rs)."""
+    client, url = make_client(root), "/api/studio/shown"
+    assert client.get(url).status_code == client.post(url, json={}).status_code == 401
+    assert client.get("/", headers=AUTH).status_code == 200  # the page alone says nothing
+    assert client.get(url, headers=AUTH).json()["data"] == {"shown": False}
+    assert client.post(url, headers=AUTH, json={"shown": False}).status_code == 400
+    assert client.post(url, headers=AUTH, json={}).json()["data"] == {"shown": True}
+    assert client.get(url, headers=AUTH).json()["data"] == {"shown": True}

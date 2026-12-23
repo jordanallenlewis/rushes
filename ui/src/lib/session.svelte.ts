@@ -9,6 +9,7 @@ import type { Edl, Feedback, FeedbackApplied, Peaks, ProfileMissing, Run, Rushes
 import { takeSources } from './sources';
 import { emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './reviewModel';
 import { ApiError } from './api';
+import { whileVisible } from './whileVisible';
 
 /** norun: serve closed the stream with 4404 (this take never ran with this profile); it reconnects once a run starts.
  *  busy: 1013, too many event sockets; it retries slowly. */
@@ -56,7 +57,7 @@ export class Session {
   private ws: WebSocket | null = null;
   private closed = false;
   private retry = 0;
-  private poll: ReturnType<typeof setInterval> | null = null;
+  private stopPoll: (() => void) | null = null;
   private pending: RushesEvent[] = [];
   private raf = 0;
   private statusTick = 0;
@@ -71,14 +72,14 @@ export class Session {
   open(): void {
     this.connect();
     void this.refresh();
-    this.poll = setInterval(() => void this.refreshRun(), 2000);
+    this.stopPoll = whileVisible(() => void this.refreshRun(), 2000);
   }
 
   close(): void {
     this.closed = true;
     this.frames.dispose();
     this.ws?.close();
-    if (this.poll) clearInterval(this.poll);
+    this.stopPoll?.();
     if (this.raf) cancelAnimationFrame(this.raf);
     this.conn = 'closed';
   }

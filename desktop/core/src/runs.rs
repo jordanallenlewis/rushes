@@ -1,19 +1,43 @@
-//! Noticing that a run ended, from `GET /api/runs`, to show a notification.
+//! Noticing that a run ended or needs an answer, from `GET /api/runs`, to show a notification.
 
 use serde::Deserialize;
 use std::collections::HashMap;
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Run {
     pub run_id: String,
     pub state: String,
     pub take: String,
     pub profile: String,
+    /// Seconds until it ends, when the engine can tell.
+    #[serde(default)]
+    pub left_s: Option<f64>,
+    /// Its result, once it ended.
+    #[serde(default)]
+    pub envelope: Option<Envelope>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Envelope {
+    #[serde(default)]
+    pub error: Option<Problem>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Problem {
+    #[serde(default)]
+    pub kind: String,
 }
 
 impl Run {
     pub fn is_live(&self) -> bool {
         matches!(self.state.as_str(), "running" | "paused")
+    }
+
+    /// It stopped before the render, for the user's sign-off (`rushes.signoff`).
+    fn needs_answer(&self) -> bool {
+        let problem = self.envelope.as_ref().and_then(|e| e.error.as_ref());
+        self.state == "failed" && problem.is_some_and(|p| p.kind == "signoff")
     }
 }
 
@@ -25,6 +49,38 @@ struct Listing {
 /// The runs in an answer of `/api/runs`, or `None` when it is not one.
 pub fn parse(body: &str) -> Option<Vec<Run>> {
     serde_json::from_str::<Listing>(body).ok().map(|l| l.data)
+}
+
+#[derive(Deserialize)]
+struct Sharing {
+    data: Shared,
+}
+
+/// What `/api/sharing` says about sharing this computer.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct Shared {
+    pub on: bool,
+    /// Jobs of other computers that run here now.
+    #[serde(default)]
+    pub jobs: usize,
+    /// Why it could not be switched on.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// It was on when Rushes closed and cannot start yet: the engine keeps trying.
+    #[serde(default)]
+    pub waiting: bool,
+}
+
+impl Shared {
+    /// Where the owner's switch stands.
+    pub fn wanted(&self) -> bool {
+        self.on || self.waiting
+    }
+}
+
+/// An answer of `/api/sharing`, or `None` when it is not one.
+pub fn sharing(body: &str) -> Option<Shared> {
+    serde_json::from_str::<Sharing>(body).ok().map(|s| s.data)
 }
 
 /// What a notification says.
@@ -62,6 +118,7 @@ impl Watcher {
 fn notice(run: &Run) -> Option<Notice> {
     let title = match run.state.as_str() {
         "done" => "Run finished",
+        _ if run.needs_answer() => "Run needs your answer",
         "failed" => "Run stopped with a problem",
         _ => return None,
     };
@@ -81,6 +138,8 @@ mod tests {
             state: state.into(),
             take: "Team demo".into(),
             profile: "talking-head".into(),
+            left_s: None,
+            envelope: None,
         }
     }
 
@@ -116,9 +175,38 @@ mod tests {
     }
 
     #[test]
+    fn a_run_that_waits_for_a_sign_off_asks_for_it() {
+        let mut watcher = Watcher::default();
+        watcher.update(&[run("a", "running")]);
+        let mut held = run("a", "failed");
+        held.envelope = serde_json::from_str(r#"{"ok": false, "error": {"kind": "signoff"}}"#).ok();
+        assert_eq!(watcher.update(&[held])[0].title, "Run needs your answer");
+    }
+
+    #[test]
+    fn the_sharing_state_is_read() {
+        let got = sharing(r#"{"data": {"on": true, "jobs": 2, "error": null, "pairs": []}}"#);
+        let want = Shared {
+            on: true,
+            jobs: 2,
+            error: None,
+            waiting: false,
+        };
+        assert_eq!(got, Some(want));
+        let waits =
+            sharing(r#"{"data": {"on": false, "waiting": true, "error": "no address"}}"#).unwrap();
+        assert!(waits.wanted() && !waits.on);
+        assert_eq!(sharing(r#"{"data": {"on": true}}"#).unwrap().jobs, 0); // an engine from before
+        assert_eq!(sharing(r#"{"data": null}"#), None);
+    }
+
+    #[test]
     fn the_engines_listing_is_read() {
         let body = r#"{"rushes_json": 1, "command": "runs", "ok": true, "data": [{"run_id": "a", "state": "running", "take": "t", "profile": "p", "pid": 4, "envelope": null}], "error": null, "warnings": []}"#;
-        assert!(parse(body).unwrap()[0].is_live());
+        let runs = parse(body).unwrap();
+        assert!(runs[0].is_live() && runs[0].left_s.is_none());
+        let body = body.replace(r#""pid": 4"#, r#""left_s": 720.5"#);
+        assert_eq!(parse(&body).unwrap()[0].left_s, Some(720.5));
         assert!(parse("<html>").is_none());
     }
 }

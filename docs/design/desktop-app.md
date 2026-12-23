@@ -67,15 +67,34 @@ and nowhere else; other links open in the browser.
 for. Each computer has a random number, mixes it with the version, and decides for itself. Nobody learns who updated. 0
 percent calls a version back.
 
-**Two ways back.** The app notes each start before anything else happens and clears the note when the studio has loaded.
+**Two ways back.** The app notes each start before anything else happens and clears the note when the studio is on
+screen. A loaded page is not enough: it stays empty when its script is refused. So the studio tells the engine that it
+drew, the app asks the engine, and the page still has no way to reach the app (`core/src/drawn.rs`). An empty window ends
+in the start page with a message, and its note stays.
 A new version with two notes and no studio is offered to be replaced by the last one that worked. For the engine there
 is a smaller way: the one from before is kept, and used when the new one cannot be installed or started.
+
+**The first start reads ahead.** After an install or an update nothing is in the system's memory yet, and a virus scanner
+looks at every new file. So on the first start of a version the engine loads its large libraries before it says that it
+is ready, while the start page still shows (at most 45 seconds), and looks at the hardware in the background after that
+(`src/rushes/serve/warm.py`). The studio opens the setup without waiting for either.
 
 **FFmpeg is not included.** The usual builds are GPL and the project ships only permissive parts. The app finds it, or
 offers winget or Homebrew, or shows the command.
 
-**No tray icon.** Closing the window stops the engine, after a question when a run is going. An app that keeps running
-out of sight needs a reason, and nobody asked for one yet.
+**Closing the window can keep the engine running.** An edit takes long, and a computer can help others while nobody looks
+at it. The first close asks, and an icon in the notification area is the way back. What each event does is one table in
+`core/src/background.rs`. Three rules decide the odd cases: a window is hidden only where something brings it back, Quit
+ends everything and asks when work would be lost, and a logout is never held up by a question.
+
+**The Linux icon goes over D-Bus** (StatusNotifierItem, Tauri's `linux-ksni`) and not through libappindicator. Then a left
+click arrives, and the app can ask whether the desktop shows such icons at all. libappindicator does not say.
+
+**The icon is made from the brand's small mark** when the app starts: white on a dark tile, which can be read on a light
+and on a dark bar. A Mac gets the plain mark as a template image and colours it itself.
+
+**The hidden page rests.** WebKit notices that its window is gone; WebView2 is told. The studio then stops asking the engine
+for its lists (`ui/src/lib/whileVisible.ts`), and the app itself asks half as often.
 
 ## What is open
 

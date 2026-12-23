@@ -127,6 +127,7 @@
     }
     if (!e.ctrlKey && !e.metaKey && !e.altKey) e.stopPropagation(); // a bare key is not a command while the sheet is open
   }
+  const LOOKING = 'Looking at this computer: its graphics card, its processor, and which video encoders work. The first time can take a minute. You can continue meanwhile.';
   const STATE = { ok: { icon: 'check', text: 'Worked' }, failed: { icon: 'warn', text: 'Did not work' }, skipped: { icon: 'dot-lg', text: 'Not tested' } } as const;
 </script>
 
@@ -150,7 +151,7 @@
     <div class="body">
       {#if step === 'hardware'}
         <h2 tabindex="-1" bind:this={title}>{cpuOnly ? 'Rushes will run its models on the CPU' : 'Choose the hardware Rushes may use'}</h2>
-        <p class="lede">{cpuOnly ? 'No GPU that can run the models was found. The CPU can run them; it takes longer.' : 'Keep this selection or change it. You can change it later in Settings.'}</p>
+        <p class="lede" role="status">{!hw && !failed ? LOOKING : cpuOnly ? 'No GPU that can run the models was found. The CPU can run them; it takes longer.' : 'Keep this selection or change it. You can change it later in Settings.'}</p>
         {#if hw}
           <HardwareChoice {hw} bind:choice />
         {:else if failed}
@@ -162,6 +163,7 @@
           <p class="note"><button class="btn" disabled={busy} onclick={() => (adding = true)}>Add worker</button> Find computers on this network or type an address.</p>
           <p role="status">{paired}</p>
         {/if}
+        {#if !plan && !result}<p class="dim">Looking for optional tools…</p>{/if}
         {#if plan?.items.length}
           <h3>Optional downloads</h3>
           <ul>

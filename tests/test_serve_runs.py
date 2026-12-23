@@ -168,7 +168,7 @@ def test_cancel_kills_a_group_that_ignores_sigterm(root, tmp_path):
     while not ready.exists() and time.monotonic() < deadline:  # SIGTERM must reach it after it chose to ignore it
         time.sleep(0.05)
     runs.cancel(run, grace_s=0.5)
-    assert run.done.wait(10) and run.state == "cancelled" and run.exit_code == -9
+    assert run.done.wait(10) and run.state == "cancelled" and run.exit_code == (-9 if os.name == "posix" else 137)
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
@@ -395,6 +395,40 @@ def test_cancel_kills_children_that_outlive_the_leader(root, tmp_path, monkeypat
     while _alive(child) and time.time() - t0 < 5:
         time.sleep(0.05)
     assert not _alive(child)
+
+
+# The program of an edit starts another one (as it starts FFmpeg), which writes as long as it lives.
+WITH_CHILD = r"""
+import os, subprocess, sys, time
+beat = "import sys, time\nwhile True:\n    open(sys.argv[1], 'a').write('.')\n    time.sleep(0.05)"
+quiet = {k: subprocess.DEVNULL for k in ("stdin", "stdout", "stderr")}
+subprocess.Popen([sys.executable, "-c", beat, os.environ["BEAT"]], **quiet)
+time.sleep(60)
+"""
+
+
+@pytest.mark.parametrize("how", ["cancel", "shutdown"])
+def test_what_an_edit_started_ends_with_it(root, tmp_path, monkeypatch, how):
+    """On every system: a cancelled edit, and one that runs when the server ends, leave no program behind."""
+    script, beat = tmp_path / "with_child.py", tmp_path / "beat"
+    script.write_text(WITH_CHILD)
+    monkeypatch.setenv("BEAT", str(beat))
+    runs = make_client(root).app.state.runs
+    runs.prefix = [sys.executable, str(script)]
+    run = runs.start("take1", "talking-head", root / "take1" / "_rushes" / "talking-head", ["run"], events=False)
+    t0 = time.time()
+    while not beat.exists():
+        assert time.time() - t0 < 20
+        time.sleep(0.05)
+    if how == "cancel":
+        runs.cancel(run)
+    else:
+        runs.shutdown()
+    assert run.done.wait(10) and run.state == "cancelled"
+    time.sleep(0.3)
+    size = beat.stat().st_size
+    time.sleep(0.5)
+    assert beat.stat().st_size == size
 
 
 def test_shutdown_survives_a_failing_cancel(root, fake, monkeypatch):
