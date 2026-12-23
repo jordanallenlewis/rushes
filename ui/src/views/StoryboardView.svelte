@@ -41,7 +41,8 @@
   const missing = $derived(kept.filter((p) => b.beats.get(p.id)?.seen?.kind === 'missing'));
   const ratio = $derived(play_ ? play_.width / play_.height : 16 / 9);
   const promise = $derived(b.doc && b.now ? promiseOf(b.doc, b.now.title) : null);
-  const general = $derived(autonomy.level === 'hands-off' ? [] : (b.doc?.questions ?? []).filter((q) => !q.beat || b.beats.get(b.doc!.beats[q.beat - 1]?.id ?? '')?.seen?.kind !== 'missing'));
+  const general = $derived(autonomy.level === 'hands-off' || b.strategy ? [] // the conversation asks them
+    : (b.doc?.questions ?? []).filter((q) => !q.beat || b.beats.get(b.doc!.beats[q.beat - 1]?.id ?? '')?.seen?.kind !== 'missing'));
   const last = $derived(b.operations.find((r) => r.op === b.steps.undo));
   const undoKeys = $derived(commands.shown('board.undo', 'Mod+Z'));
   const redoKeys = $derived(commands.shown('board.redo', 'Mod+Shift+Z'));

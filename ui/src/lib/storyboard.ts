@@ -2,7 +2,7 @@
 // src/rushes/storyboard/edits.py; tests/data/storyboard-edits.json holds the examples both must agree on.
 // Nothing here fetches or stores anything.
 import type { Card, Join, PlayBoard, Shot, Source } from './boardPlayer';
-import type { Entries, Operation } from './editLog';
+import type { Change, Entries, Operation } from './editLog';
 
 export interface At { file: string; t0: number; t1: number; words?: string[]; end?: string[] }
 export interface Seen {
@@ -45,6 +45,33 @@ export interface BoardAnswer {
   rev: string; newest: string; board: BoardDoc; words: Words; captions: Record<string, [number, number, string, number[]?][]>;
   files: Record<string, FileInfo>; log: { start: Entries; operations: Operation[] };
   approval?: Approval;
+  strategy?: Strategy;
+}
+/** What is decided before the parts (src/rushes/storyboard/strategy.py): the page shows it and sends an option's `set`. */
+export interface Strategy {
+  decisions: Decision[];
+  /** Per level, the open decisions to ask about, in order. */
+  ask: Record<'hands-off' | 'guided' | 'hands-on', string[]>;
+  /** "Decide the rest for me". */
+  rest: Change[];
+  /** A new purpose is worth making the storyboard again for. */
+  again: boolean;
+  /** Changes made before that do not fit the storyboard shown now. */
+  unfit: string[];
+}
+export interface Decision {
+  id: string; about: string; ask: string; depends: string; free: 'brief' | 'title' | 'note'; unknown: boolean;
+  state: 'open' | 'decided' | 'handed' | 'known'; by: 'person' | 'rushes'; chosen: string; why: string;
+  options: Option[]; brief: string;
+  /** The changes that take back the answer it has; `handed`: those of "You decide". */
+  clear: Change[]; handed: Change[]; op: string | null;
+}
+export interface Option {
+  id: string; label: string; short: string; why: string; say: string; recommended: boolean; now: boolean; set: Change[];
+  touches: { id: string; title: string }[]; seconds: number;
+  /** Changes made by hand that stay instead, and parts changed by hand that go. */
+  keeps: string[]; loses: string[];
+  show: { part: string } | null;
 }
 /** What the person approved, against what the page shows. */
 export interface Approval {
@@ -102,6 +129,8 @@ export interface Part {
   /** Its number in the video; null while it is out. */
   n: number | null;
   join?: string;
+  /** Only when somebody decided it: the camera of the proposal holds otherwise. */
+  camera?: 'push-in' | 'still';
 }
 export interface Resolved { title: string; seconds: number; parts: Part[]; lost: string[] }
 
@@ -126,7 +155,7 @@ export function resolve(doc: BoardDoc, words: Words, entries: Entries): Resolved
       id: b.id, keep: of(entries, `beats/${b.id}/keep`, 'keep', b.keep), t0: r3(t0), t1: r3(t1), spans,
       s: r3(spans.reduce((sum, [a, c]) => sum + (c - a), 0)), rank: of(entries, `order/${b.id}`, 'rank', b.rank),
       moved: Object.hasOwn(entries, `order/${b.id}`), cut: Math.abs(t0 - b.at.t0) > EPS || Math.abs(t1 - b.at.t1) > EPS,
-      from: 0, n: null,
+      from: 0, n: null, ...((entries[`beats/${b.id}/camera`] ?? {}) as Pick<Part, 'camera'>),
     };
   });
   parts.sort((a, b) => a.rank - b.rank || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -354,7 +383,7 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
     });
     const row = [...cuts].filter((c) => c >= 0 && c <= p.s).sort((x, y) => x - y);
     let last: Shown | null | undefined;
-    const push = b.camera?.kind === 'push-in';
+    const push = (p.camera ?? b.camera?.kind) === 'push-in';
     row.forEach((at, k) => {
       const end = row[k + 1];
       if (end === undefined || end - at < 0.02) return;
@@ -403,7 +432,7 @@ export function partOf(row: Operation): string | null {
   return null;
 }
 /** An edit made here: not the note of which version the first edit was made on, and nothing another part of Rushes wrote. */
-export const listed = (row: Operation): boolean => 'set' in row && !!row.say && row.set.some((c) => c.entry === 'title' || /^storyboard\/|^order\/|^beats\/[^/]+\/(keep|start|end)$/.test(c.entry));
+export const listed = (row: Operation): boolean => 'set' in row && !!row.say && row.set.some((c) => c.entry === 'title' || /^storyboard\/|^order\/|^beats\/[^/]+\/(keep|start|end|camera)$|^strategy\//.test(c.entry));
 
 /** What the next Undo takes back and the next Redo brings back, as operation ids to undo. */
 export function nextSteps(rows: Operation[], undone: string[]): { undo: string | null; redo: string | null } {

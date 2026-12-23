@@ -1,6 +1,6 @@
 /** In-memory replay of rushes.edit_log/1. Shared cases live in tests/data/edit-log-examples.json. */
 export type Entries = Record<string, unknown>;
-type Change = { entry: string } & ({ to: unknown } | { drop: true });
+export type Change = { entry: string } & ({ to: unknown } | { drop: true });
 export type Operation = {
   schema: 'rushes.edit_log/1';
   op: string;
@@ -19,7 +19,7 @@ export interface EditState {
   order: string[];
 }
 
-const entry = /^(brief|title|cold_open|thumbnail|(storyboard|beats|order|joins|needs|files|cut|keep|keep_trims|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)\/\S.*)$/;
+const entry = /^(brief|title|cold_open|thumbnail|(storyboard|strategy|beats|order|joins|needs|files|cut|keep|keep_trims|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)\/\S.*)$/;
 const name = (v: unknown): v is string => typeof v === 'string' && /\S/.test(v);
 const key = (v: unknown): v is string => name(v) && entry.test(v);
 const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -30,12 +30,14 @@ function checkValue(k: string, value: unknown) {
   function valid() {
     switch (section) {
       case 'order': return number(row.rank);
-      case 'beats': return ('keep' in row || 't0' in row || 't1' in row)
+      case 'beats': return ('keep' in row || 't0' in row || 't1' in row || 'camera' in row)
+        && (!('camera' in row) || row.camera === 'push-in' || row.camera === 'still')
         && (!('keep' in row) || typeof row.keep === 'boolean')
         && ['t0', 't1'].every(f => !(f in row) || (number(row[f]) && row[f] >= 0));
       case 'brief': return typeof value === 'string';
       case 'title': return name(value);
       case 'storyboard': return typeof row.rev === 'string' && row.rev.length > 0;
+      case 'strategy': return name(row.choice) && (row.by === 'person' || row.by === 'rushes');
       case 'files': return ['talk', 'camera', 'screen', 'footage', 'music', 'ignore'].includes(row.role as string);
       case 'joins': return typeof row.style === 'string' && number(row.s) && row.s >= 0;
       case 'needs': return typeof row.say === 'string' && number(row.hold) && row.hold > 0;
@@ -128,6 +130,7 @@ const PLAIN: Record<string, string> = {
   needs: 'a missing shot', files: 'what a file is for', graphics: 'a text on the picture', overlays: 'a text on the picture',
   cards: 'a card', moves: 'a camera move', layout: 'the layout', broll: 'a clip over the voice', profile: 'a style setting',
   redact: 'a hidden area', shorts: 'a short', takes: 'the choice of a take', cold_open: 'the opening',
+  strategy: 'a decision about the whole video',
 };
 export type Names = Record<string, string>;
 
@@ -135,7 +138,7 @@ export type Names = Record<string, string>;
 export function plain(k: string, names: Names = {}): string {
   const [section, id = '', what = ''] = k.split('/');
   if (names[id] && (section === 'beats' || section === 'order')) {
-    const lead = section === 'order' ? 'the place of ' : what === 'start' ? 'the start of ' : what === 'end' ? 'the end of ' : '';
+    const lead = section === 'order' ? 'the place of ' : what === 'start' ? 'the start of ' : what === 'end' ? 'the end of ' : what === 'camera' ? 'the camera in ' : '';
     return `${lead}\u201c${names[id]}\u201d`;
   }
   return PLAIN[section] ?? 'something else';

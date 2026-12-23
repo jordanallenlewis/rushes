@@ -1140,7 +1140,7 @@ paths:
   /api/takes/{take}/storyboard:
     get:
       tags: [serve]
-      summary: "The storyboard of a take and profile: {state: none|ready, problem?, stamp, making, rev, newest, board, words, captions, files, log, approval}"
+      summary: "The storyboard of a take and profile: {state: none|ready, problem?, stamp, making, rev, newest, board, words, captions, files, log, approval, strategy}"
       description: |
         board is the proposal (rushes.storyboard/1) the person works on: the one an entry storyboard/<profile> of the log
         names, else the newest. newest is the newest proposal's rev; when it differs from rev a better version waits and
@@ -1153,6 +1153,11 @@ paths:
         pictures}], improved, problems, error}. approval: {state: none|approved|changed, seen, at, by: person|profile,
         changes: [{id, n, title, what: changed|added|removed|unsupported, why?}]}; unsupported: the full words of the
         recording do not say what the part says, with why. seen is the version shown, for POST .../approve.
+        strategy: {decisions, ask: {hands-off, guided, hands-on: [decision id]}, rest, again, unfit}: what is decided for
+        the whole video (src/rushes/storyboard/strategy.py). A decision is {id, about, ask, depends, state:
+        open|decided|handed|known, by, chosen, why, options: [{id, label, why, recommended, set, touches, seconds, keeps,
+        loses, show}], handed, clear, ...}. set, handed ("You decide") and rest ("Decide the rest for me") are changes to
+        send to .../edits as they are; again: a new brief is worth making the storyboard again for.
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {$ref: "#/components/parameters/profile"}
@@ -1168,8 +1173,9 @@ paths:
       summary: "Append edits to the take's edit log, all or none: {operations: [every operation the page did not know], total}"
       description: |
         In process, also while a run holds the take. Entries: beats/<id>/keep {keep}, beats/<id>/start {t0},
-        beats/<id>/end {t1} (inside the part's own times), order/<id> {rank}, title (text, at most 120 characters) and
-        storyboard/<profile> {rev}. An operation has set, or undo naming an earlier operation; redo is an undo of the
+        beats/<id>/end {t1} (inside the part's own times), order/<id> {rank}, title (text, at most 120 characters),
+        beats/<id>/camera {camera: push-in|still}, brief (text), strategy/<decision> {choice, by: person|rushes} and
+        storyboard/<profile> {rev}. A change is {entry, to} or {entry, drop: true}. An operation has set, or undo naming an earlier operation; redo is an undo of the
         undo. Who and when are written by the server. A refused edit (400, message in plain words) leaves the log
         unchanged. Body at most 64 KiB (413).
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]

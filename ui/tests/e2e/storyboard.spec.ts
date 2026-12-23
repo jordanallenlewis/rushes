@@ -5,9 +5,20 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { addUp, type Operation } from '../../src/lib/editLog';
 
 const data = JSON.parse(readFileSync(new URL('../../../tests/data/storyboard-edits.json', import.meta.url), 'utf8'));
-type Op = { op: string; say?: string; undo?: string; set?: { entry: string; to: unknown }[] };
+/** One conversation about the whole video, with what the real server answers after each step (tests/test_storyboard_strategy.py). */
+const talked = JSON.parse(readFileSync(new URL('../../../tests/data/storyboard-strategy.json', import.meta.url), 'utf8')) as { board: unknown; cases: { name: string; entries: Record<string, unknown>; strategy: unknown }[] };
+const sorted = (x: unknown): unknown => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort().map(([k, v]) => [k, sorted(v)])) : x);
+function weighed(ops: Op[]) {
+  const { entries } = addUp({}, ops as unknown as Operation[]);
+  const said = (e: Record<string, unknown>) => JSON.stringify(sorted(Object.fromEntries(Object.entries(e).filter(([k]) => !k.startsWith('storyboard/')))));
+  const found = talked.cases.find((c) => said(c.entries) === said(entries));
+  if (!found) throw new Error('No recorded answer of the server for ' + said(entries));
+  return found.strategy;
+}
+type Op = { op: string; say?: string; undo?: string; set?: { entry: string; to?: unknown; drop?: true }[] };
 let dir = '';
 
 test.skip(spawnSync('ffmpeg', ['-version']).status !== 0, 'needs ffmpeg');
@@ -22,7 +33,7 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const file = (key: string, duration: number) => ({ key, kind: 'video', duration, width: 640, height: 360, fps: 30, voice: true, light: [true] });
 
-interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[] }
+interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean }
 async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Promise<Board> {
   const s: Board = { ops: [], posts: 0, refuse: null, making: null, board: data.board, newest: 'aaaaaaaa', ready: true, ...o };
   const json = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: null, ...(body as object) }) });
@@ -39,7 +50,7 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
     const pinned = s.ops.some((x) => x.say?.startsWith('Switched')) ? s.newest : 'aaaaaaaa';
     return json(r, { data: {
       state: 'ready', stamp, making: s.making, rev: s.making ? s.newest : pinned, newest: s.newest, board: s.board, words: data.words, captions: data.captions,
-      files: { 'harbour.mov': file('h', 25), 'low-water.mp4': file('l', 25) }, log: { start: {}, operations: s.ops },
+      files: { 'harbour.mov': file('h', 25), 'low-water.mp4': file('l', 25) }, log: { start: {}, operations: s.ops }, ...(s.talk ? { strategy: weighed(s.ops) } : {}),
       ...(s.approves ? { approval: { state: !s.approved ? 'none' : s.approved.ops === s.ops.length ? 'approved' : 'changed', seen: `0000000${s.ops.length}`, at: null, by: s.approved?.by ?? null, changes: s.approved && s.approved.ops !== s.ops.length ? [{ id: data.board.beats[1].id, n: 2, title: 'Tied to the wall', what: 'removed' }] : [] } } : {}),
     } });
   });
@@ -323,4 +334,97 @@ test('approve builds the video, a change asks again, and the approval can be tak
   await page.getByRole('button', { name: 'Take it back' }).click();
   await expect(approve).toBeVisible();
   expect(s.sent?.at(-1)).toEqual({ profile: 'talking-head', withdraw: true });
+});
+
+// ---- deciding together what the video should be, as much or as little as the person wants ----
+const ask = (page: Page) => page.getByTestId('agent-question');
+const shot = async (page: Page, name: string) => { if (process.env.SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.SHOTS}/strategy-${name}.png` }); } };
+async function level(page: Page, name: 'Hands-off' | 'Guided' | 'Hands-on') {
+  await page.getByRole('button', { name: /^How often to ask/ }).click();
+  await page.getByRole('radio', { name }).check();
+  await page.keyboard.press('Escape');
+}
+const talk = (page: Page) => open(page, { talk: true, board: talked.board });
+const asked = async (page: Page, what: string) => { await expect(ask(page)).toHaveCount(1); await expect(ask(page)).toContainText(what); };
+
+test('hands-on decides one thing at a time, and the storyboard changes beside it', async ({ page }) => {
+  const s = await talk(page);
+  await level(page, 'Hands-on');
+  await asked(page, 'What should somebody remember from this video?');
+  await shot(page, 'hands-on');
+  await ask(page).getByRole('button', { name: 'You decide' }).click();
+  await asked(page, 'Who tied the boat to the wall?');
+  await ask(page).getByRole('button', { name: 'You decide' }).click();
+  await asked(page, 'What should it be called?');
+  await ask(page).getByRole('button', { name: /^One dry night/ }).click();
+  await expect(page.getByLabel('Title of the video')).toHaveValue('One dry night');
+  await asked(page, 'How should it open?');
+  // an option plays its own seconds
+  await ask(page).getByRole('button', { name: 'Play: The water goes down' }).click();
+  await expect(ask(page).getByRole('button', { name: 'Stop: The water goes down' })).toBeVisible();
+  await shot(page, 'opening');
+  expect(await names(page)).toEqual(TITLES);
+  await ask(page).getByRole('button', { name: /^The water goes down/ }).click();
+  await expect.poll(() => names(page)).toEqual([TITLES[2], TITLES[0], TITLES[1], TITLES[3]]);
+  await asked(page, 'Should anything else go, or come back?');
+  await shot(page, 'out');
+  // less, then more, then less: no answer is lost, and nobody asks twice
+  await level(page, 'Guided');
+  await expect(ask(page)).toHaveCount(0);
+  await level(page, 'Hands-on');
+  await asked(page, 'Should anything else go, or come back?');
+  await ask(page).getByRole('button', { name: 'Decide the rest for me' }).click();
+  await expect(ask(page)).toHaveCount(0);
+  await level(page, 'Hands-off');
+  await page.getByRole('button', { name: '6 things decided about the video' }).click();
+  await shot(page, 'decided');
+  // taken back into the person's hands, at any level
+  await page.getByRole('button', { name: 'Let me decide this: Opening' }).click();
+  await ask(page).getByRole('button', { name: /^Eleven years under water/ }).click();
+  await expect.poll(() => names(page)).toEqual(TITLES);
+  await expect(page.getByLabel('Title of the video')).toHaveValue('One dry night');
+  // and one undo takes back one answer
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => names(page)).toEqual([TITLES[2], TITLES[0], TITLES[1], TITLES[3]]);
+  expect(s.ops.filter((o) => o.say || o.undo)).toHaveLength(7);
+});
+
+test('guided asks only what it cannot know; hands-off asks nothing and says why', async ({ page }) => {
+  const s = await talk(page);
+  await asked(page, 'Who tied the boat to the wall?');
+  await shot(page, 'guided');
+  await level(page, 'Hands-off');
+  await expect(ask(page)).toHaveCount(0);
+  await page.getByRole('button', { name: '6 things decided about the video' }).click();
+  await expect(page.getByTestId('agent-decided')).toContainText('It says what the video holds.');
+  await shot(page, 'hands-off');
+  expect(s.posts).toBe(0);
+  await level(page, 'Guided');
+  await ask(page).getByRole('button', { name: 'Write an answer' }).click();
+  await page.getByLabel('Message to Rushes').fill('My grandfather.');
+  await page.keyboard.press('Enter');
+  await expect(ask(page)).toHaveCount(0);
+  await expect.poll(() => s.making?.state).toBe('running'); // the storyboard is written again with that answer
+});
+
+test('decides on a phone', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark', baseURL: test.info().project.use.baseURL });
+  const page = await context.newPage();
+  await talk(page);
+  await page.getByRole('button', { name: /^Agent/ }).click();
+  await level(page, 'Hands-on');
+  await asked(page, 'What should somebody remember from this video?');
+  await shot(page, 'phone-point');
+  await ask(page).getByRole('button', { name: 'You decide' }).tap();
+  await asked(page, 'Who tied the boat to the wall?');
+  await ask(page).getByRole('button', { name: 'You decide' }).tap();
+  await ask(page).getByRole('button', { name: /^One dry night/ }).tap();
+  await asked(page, 'How should it open?');
+  await shot(page, 'phone-opening');
+  const pick = ask(page).getByRole('button', { name: /^The water goes down/ });
+  for (const b of [pick, ask(page).getByRole('button', { name: 'You decide' })]) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await pick.tap();
+  await asked(page, 'Should anything else go, or come back?');
+  await context.close();
 });

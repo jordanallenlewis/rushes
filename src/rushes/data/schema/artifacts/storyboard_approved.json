@@ -17,6 +17,22 @@
       "description": "The idea for the thumbnail: a moment of a recording (seconds of that file) and what it shows.",
       "required": ["file", "time", "idea"]
     },
+    "strategy": {
+      "type": "array",
+      "description": "What was decided for the whole video before the parts, by whom and why.",
+      "items": {
+        "type": "object",
+        "required": ["id", "about", "choice", "why", "by"],
+        "properties": {
+          "id": {"type": "string"},
+          "about": {"type": "string"},
+          "choice": {"type": "string"},
+          "why": {"type": "string"},
+          "by": {"enum": ["person", "rushes"]}
+        },
+        "additionalProperties": false
+      }
+    },
     "music": { "type": ["object", "null"] },
     "spelling": { "type": "array", "items": { "type": "object", "required": ["heard", "write"] } },
     "chapters": { "type": "array", "items": { "type": "object", "required": ["beat", "title"] } },

@@ -84,7 +84,7 @@ export class ApiError extends Error {
 }
 
 /** An edit as the page sends it; the server adds who and when. */
-export type EditSent = { op: string; say?: string } & ({ set: { entry: string; to: unknown }[]; needs?: string[] } | { undo: string });
+export type EditSent = { op: string; say?: string } & ({ set: ({ entry: string } & ({ to: unknown } | { drop: true }))[]; needs?: string[] } | { undo: string });
 
 export type Fetch = typeof fetch;
 

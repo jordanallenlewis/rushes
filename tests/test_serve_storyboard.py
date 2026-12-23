@@ -308,6 +308,25 @@ def test_the_person_approves_what_the_page_shows(client, take):
     assert show(client)["approval"]["state"] == "none"
 
 
+def test_the_strategy_is_decided_by_edits_and_kept_with_the_approval(client, take):
+    got = show(client)["strategy"]
+    assert got["ask"]["hands-off"] == [] and "out" in got["ask"]["hands-on"]
+    row = next(d for d in got["decisions"] if d["id"] == "out")
+    pick = next(o for o in row["options"] if o["id"] == f"back:{E}")
+    r = send(client, {"op": "a", "say": pick["say"], "set": pick["set"]})
+    assert r.status_code == 200, r.text
+    after = show(client)["strategy"]
+    assert "out" not in after["ask"]["hands-on"] and next(d for d in after["decisions"] if d["id"] == "out")["state"] == "decided"
+    assert send(client, {"op": "b", "say": "Left the rest to Rushes", "set": after["rest"]}).status_code == 200
+    assert show(client)["strategy"]["ask"]["hands-on"] == []
+    assert decide(client, seen=show(client)["approval"]["seen"]).status_code == 200
+    kept = json.loads((take / "_rushes/talking-head/storyboard.json").read_text())
+    said = {d["id"]: d["by"] for d in kept["strategy"]}
+    assert said["out"] == "person" and said["look"] == "rushes" and all(d["why"] for d in kept["strategy"])
+    assert send(client, {"op": "c", "undo": "a"}).status_code == 200  # one undo takes the answer back
+    assert next(d for d in show(client)["strategy"]["decisions"] if d["id"] == "out")["chosen"] == "Nothing more"
+
+
 def test_a_part_the_recording_does_not_say_is_named(client, take):
     from rushes.storyboard import approve
 

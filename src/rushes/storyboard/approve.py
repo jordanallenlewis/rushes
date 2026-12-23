@@ -30,7 +30,7 @@ from ..cache import atomic_write
 from ..contract import RushesError
 from ..decision_id import rev_of
 from ..util import log, now
-from . import bind, edits, pins
+from . import bind, edits, pins, strategy
 from .board import spell
 
 if TYPE_CHECKING:
@@ -70,7 +70,7 @@ def parts_of(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> list[
             "again": bool(b.get("again")),
             "seen": b.get("seen") or {"kind": "speaker"},
             "cards": b.get("cards") or [],
-            "camera": b.get("camera"),
+            "camera": {"kind": row["camera"]} if "camera" in row else b.get("camera"),
             "next": (b.get("next") or {}).get("join", "cut"),
         }
         text = spell(" ".join(w[0] for w in words), spelling)
@@ -203,6 +203,7 @@ def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str |
             "proposal": rev,
             "parts": parts,
             **every,
+            "strategy": strategy.record(doc, said, entries),
             "heard": {n: [[w["w"], edits.r3(w["t0"]), edits.r3(w["t1"])] for w in heard.get(n, [])] for n in sorted(files)},
             # what the full words said against a part was on the screen when it was approved again
             "unsupported": [{**u, "accepted": True} for u in (old or {}).get("unsupported", []) if revs.get(u["id"]) == u["rev"]],

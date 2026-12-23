@@ -1,0 +1,5226 @@
+{
+ "board": {
+  "schema": "rushes.storyboard/1",
+  "take": "harbour",
+  "profile": "talking-head",
+  "title": "The boat under the harbour",
+  "point": "One dry night gave back a boat everybody had forgotten.",
+  "seconds": 13.1,
+  "beats": [
+   {
+    "id": "beat:aaaaaaaaaa",
+    "units": [
+     1
+    ],
+    "keep": true,
+    "at": {
+     "file": "harbour.mov",
+     "t0": 2.0,
+     "t1": 5.5,
+     "words": [
+      "The",
+      "boat",
+      "lay"
+     ],
+     "end": [
+      "eleven",
+      "years."
+     ]
+    },
+    "plays": {
+     "from": 0,
+     "s": 3
+    },
+    "title": "Eleven years under water",
+    "heard": {
+     "text": "The boat lay under the harbour for eleven years.",
+     "trims": []
+    },
+    "seen": {
+     "kind": "speaker"
+    },
+    "next": {
+     "join": "dissolve"
+    },
+    "cards": [
+     {
+      "kind": "callout",
+      "text": "11 years",
+      "sub": ""
+     }
+    ],
+    "camera": null,
+    "why": "A forgotten boat, and a number nobody expects.",
+    "from": "model",
+    "open": [],
+    "rank": 2.0,
+    "rev": "00000000"
+   },
+   {
+    "id": "beat:bbbbbbbbbb",
+    "units": [
+     2
+    ],
+    "keep": true,
+    "at": {
+     "file": "harbour.mov",
+     "t0": 7.0,
+     "t1": 10.5,
+     "words": [
+      "Nobody",
+      "knew",
+      "who"
+     ],
+     "end": [
+      "the",
+      "wall."
+     ]
+    },
+    "plays": {
+     "from": 0,
+     "s": 3
+    },
+    "title": "Tied to the wall",
+    "heard": {
+     "text": "Nobody knew who had tied it to the wall.",
+     "trims": []
+    },
+    "seen": {
+     "kind": "missing",
+     "say": "the old iron ring in the harbour wall",
+     "hold": 2.4,
+     "start": {
+      "word": "tied",
+      "t": 9.0
+     },
+     "until_then": {
+      "kind": "speaker"
+     }
+    },
+    "next": {
+     "join": "none"
+    },
+    "cards": [],
+    "camera": null,
+    "why": "The riddle that keeps you watching.",
+    "from": "model",
+    "open": [],
+    "rank": 7.0,
+    "rev": "00000000"
+   },
+   {
+    "id": "beat:cccccccccc",
+    "units": [
+     3
+    ],
+    "keep": true,
+    "at": {
+     "file": "harbour.mov",
+     "t0": 12.0,
+     "t1": 15.1,
+     "words": [
+      "Then",
+      "the",
+      "water"
+     ],
+     "end": [
+      "one",
+      "night."
+     ]
+    },
+    "plays": {
+     "from": 0,
+     "s": 3
+    },
+    "title": "The water goes down",
+    "heard": {
+     "text": "Then the water went down in one night.",
+     "trims": [
+      [
+       13.52,
+       13.58
+      ]
+     ]
+    },
+    "seen": {
+     "kind": "clip",
+     "file": "low-water.mp4",
+     "from": 1.0,
+     "hold": 2.5,
+     "start": {
+      "word": "water",
+      "t": 12.8
+     },
+     "why": "it shows the empty harbour"
+    },
+    "next": {
+     "join": "dissolve"
+    },
+    "cards": [],
+    "camera": null,
+    "why": "The turn: one night changes everything.",
+    "from": "model",
+    "open": [],
+    "rank": 12.0,
+    "rev": "00000000"
+   },
+   {
+    "id": "beat:dddddddddd",
+    "units": [
+     4
+    ],
+    "keep": true,
+    "at": {
+     "file": "harbour.mov",
+     "t0": 17.0,
+     "t1": 20.1,
+     "words": [
+      "We",
+      "pulled",
+      "it"
+     ],
+     "end": [
+      "old",
+      "tractors."
+     ]
+    },
+    "plays": {
+     "from": 0,
+     "s": 3
+    },
+    "title": "Two old tractors",
+    "heard": {
+     "text": "We pulled it out with two old tractors.",
+     "trims": []
+    },
+    "seen": {
+     "kind": "speaker"
+    },
+    "next": {
+     "join": "end"
+    },
+    "cards": [],
+    "camera": {
+     "kind": "push-in"
+    },
+    "why": "It ends with people doing something together.",
+    "from": "model",
+    "open": [],
+    "rank": 17.0,
+    "rev": "00000000"
+   }
+  ],
+  "left_out": [
+   {
+    "id": "beat:eeeeeeeeee",
+    "units": [
+     9
+    ],
+    "keep": false,
+    "at": {
+     "file": "harbour.mov",
+     "t0": 0.2,
+     "t1": 1.7
+    },
+    "rank": 0.2,
+    "heard": {
+     "text": "So, hello and welcome.",
+     "trims": []
+    },
+    "s": 1.5,
+    "why": "a greeting, before the story starts",
+    "rev": "00000000"
+   }
+  ],
+  "chapters": [],
+  "music": null,
+  "spelling": [],
+  "unused": [
+   "map.png"
+  ],
+  "problems": [],
+  "questions": [
+   {
+    "beat": 0,
+    "ask": "Who tied the boat to the wall?"
+   }
+  ],
+  "review": [],
+  "made": {
+   "by": "model"
+  },
+  "alternative_titles": [
+   "One dry night",
+   "What the water hid"
+  ],
+  "opening": 1,
+  "openings": [
+   {
+    "first": 1,
+    "heard": "x",
+    "how": "as it is",
+    "why": "A number nobody expects."
+   },
+   {
+    "first": 3,
+    "heard": "y",
+    "how": "move",
+    "why": "The night everything changed."
+   }
+  ]
+ },
+ "cases": [
+  {
+   "name": "nothing decided",
+   "entries": {},
+   "strategy": {
+    "decisions": [
+     {
+      "id": "point",
+      "about": "What it is for",
+      "ask": "What should somebody remember from this video?",
+      "depends": "how it opens, which parts stay, and the title",
+      "free": "brief",
+      "unknown": false,
+      "options": [
+       {
+        "id": "proposed",
+        "label": "One dry night gave back a boat everybody had forgotten.",
+        "short": "One dry night gave back a boat everybody had forgotten.",
+        "why": "the strongest thing I heard in your recordings",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/point",
+          "to": {
+           "choice": "proposed",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "What it is for: One dry night gave back a boat everybody had forgotten.",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "part:beat:aaaaaaaaaa",
+        "label": "“The boat lay under the harbour for eleven years.”",
+        "short": "“The boat lay under the harbour for eleven years.”",
+        "why": "a line with a number or a “most” in it stays with people",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "brief",
+          "to": "The one thing to remember: \"The boat lay under the harbour for eleven years.\""
+         },
+         {
+          "entry": "strategy/point",
+          "to": {
+           "choice": "part:beat:aaaaaaaaaa",
+           "by": "person",
+           "entries": [
+            "brief"
+           ]
+          }
+         }
+        ],
+        "say": "What it is for: “The boat lay under the harbour for eleven years.”",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:aaaaaaaaaa",
+         "file": "harbour.mov",
+         "t0": 2.0,
+         "t1": 5.5
+        }
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "One dry night gave back a boat everybody had forgotten.",
+      "why": "the strongest thing I heard in your recordings",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/point",
+        "to": {
+         "choice": "proposed",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "ask-c9108d06",
+      "about": "Who tied the boat to the wall?",
+      "ask": "Who tied the boat to the wall?",
+      "depends": "what the storyboard can say about it",
+      "free": "brief",
+      "unknown": true,
+      "options": [
+       {
+        "id": "leave",
+        "label": "Leave it as it is",
+        "short": "Leave it as it is",
+        "why": "the storyboard works without it",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/ask-c9108d06",
+          "to": {
+           "choice": "leave",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Who tied the boat to the wall? Leave it as it is",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Leave it as it is",
+      "why": "the storyboard works without it",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/ask-c9108d06",
+        "to": {
+         "choice": "leave",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "title",
+      "about": "Title",
+      "ask": "What should it be called?",
+      "depends": "only the title",
+      "free": "title",
+      "unknown": false,
+      "options": [
+       {
+        "id": "title:64d74807",
+        "label": "The boat under the harbour",
+        "short": "The boat under the harbour",
+        "why": "it says what the video holds",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:64d74807",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Title: The boat under the harbour",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "title:11cc0e1d",
+        "label": "One dry night",
+        "short": "One dry night",
+        "why": "another way to say it",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "title",
+          "to": "One dry night"
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:11cc0e1d",
+           "by": "person",
+           "entries": [
+            "title"
+           ]
+          }
+         }
+        ],
+        "say": "Title: One dry night",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "title:d02a821b",
+        "label": "What the water hid",
+        "short": "What the water hid",
+        "why": "another way to say it",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "title",
+          "to": "What the water hid"
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:d02a821b",
+           "by": "person",
+           "entries": [
+            "title"
+           ]
+          }
+         }
+        ],
+        "say": "Title: What the water hid",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "The boat under the harbour",
+      "why": "it says what the video holds",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/title",
+        "to": {
+         "choice": "title:64d74807",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "opening",
+      "about": "Opening",
+      "ask": "How should it open?",
+      "depends": "which part comes first; the others keep their order",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "part:beat:aaaaaaaaaa",
+        "label": "Eleven years under water",
+        "short": "Eleven years under water",
+        "why": "A forgotten boat, and a number nobody expects.",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/opening",
+          "to": {
+           "choice": "part:beat:aaaaaaaaaa",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Opening: Eleven years under water",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:aaaaaaaaaa",
+         "file": "harbour.mov",
+         "t0": 2.0,
+         "t1": 5.5
+        }
+       },
+       {
+        "id": "part:beat:cccccccccc",
+        "label": "The water goes down",
+        "short": "The water goes down",
+        "why": "The night everything changed.",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "order/beat:cccccccccc",
+          "to": {
+           "rank": 1.0
+          }
+         },
+         {
+          "entry": "strategy/opening",
+          "to": {
+           "choice": "part:beat:cccccccccc",
+           "by": "person",
+           "entries": [
+            "order/beat:cccccccccc"
+           ]
+          }
+         }
+        ],
+        "say": "Opening: The water goes down",
+        "touches": [
+         {
+          "id": "beat:cccccccccc",
+          "title": "The water goes down"
+         }
+        ],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:cccccccccc",
+         "file": "harbour.mov",
+         "t0": 12.0,
+         "t1": 15.1
+        }
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Eleven years under water",
+      "why": "A forgotten boat, and a number nobody expects.",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/opening",
+        "to": {
+         "choice": "part:beat:aaaaaaaaaa",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "out",
+      "about": "What to leave out",
+      "ask": "Should anything else go, or come back?",
+      "depends": "only the part you pick",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "Keep these 4 parts",
+        "short": "Nothing more",
+        "why": "each of them adds something",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/out",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "What to leave out: Nothing more",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "back:beat:eeeeeeeeee",
+        "label": "Bring back “So, hello and welcome.”",
+        "short": "Bring back “So, hello and welcome.”",
+        "why": "I left it out: a greeting, before the story starts",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "beats/beat:eeeeeeeeee/keep",
+          "to": {
+           "keep": true
+          }
+         },
+         {
+          "entry": "strategy/out",
+          "to": {
+           "choice": "back:beat:eeeeeeeeee",
+           "by": "person",
+           "entries": [
+            "beats/beat:eeeeeeeeee/keep"
+           ]
+          }
+         }
+        ],
+        "say": "What to leave out: Bring back “So, hello and welcome.”",
+        "touches": [
+         {
+          "id": "beat:eeeeeeeeee",
+          "title": "So, hello and welcome."
+         }
+        ],
+        "seconds": 15.91,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:eeeeeeeeee",
+         "file": "harbour.mov",
+         "t0": 0.2,
+         "t1": 1.7
+        }
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Nothing more",
+      "why": "each of them adds something",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/out",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "look",
+      "about": "Camera",
+      "ask": "Should the camera move?",
+      "depends": "the parts where somebody is on camera",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "Move in slowly on “Two old tractors”",
+        "short": "Slowly closer on “Two old tractors”",
+        "why": "it brings you closer where it matters",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/look",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Camera: Slowly closer on “Two old tractors”",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:dddddddddd",
+         "file": "harbour.mov",
+         "t0": 17.0,
+         "t1": 20.1
+        }
+       },
+       {
+        "id": "still",
+        "label": "Hold the picture still",
+        "short": "Hold the picture still",
+        "why": "calm, and nothing distracts from the words",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "beats/beat:aaaaaaaaaa/camera",
+          "to": {
+           "camera": "still"
+          }
+         },
+         {
+          "entry": "beats/beat:dddddddddd/camera",
+          "to": {
+           "camera": "still"
+          }
+         },
+         {
+          "entry": "strategy/look",
+          "to": {
+           "choice": "still",
+           "by": "person",
+           "entries": [
+            "beats/beat:aaaaaaaaaa/camera",
+            "beats/beat:dddddddddd/camera"
+           ]
+          }
+         }
+        ],
+        "say": "Camera: Hold the picture still",
+        "touches": [
+         {
+          "id": "beat:aaaaaaaaaa",
+          "title": "Eleven years under water"
+         },
+         {
+          "id": "beat:dddddddddd",
+          "title": "Two old tractors"
+         }
+        ],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Slowly closer on “Two old tractors”",
+      "why": "it brings you closer where it matters",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/look",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     }
+    ],
+    "ask": {
+     "hands-off": [],
+     "guided": [
+      "ask-c9108d06"
+     ],
+     "hands-on": [
+      "point",
+      "ask-c9108d06",
+      "title",
+      "opening",
+      "out",
+      "look"
+     ]
+    },
+    "rest": [
+     {
+      "entry": "strategy/point",
+      "to": {
+       "choice": "proposed",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/ask-c9108d06",
+      "to": {
+       "choice": "leave",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/title",
+      "to": {
+       "choice": "title:64d74807",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/opening",
+      "to": {
+       "choice": "part:beat:aaaaaaaaaa",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/out",
+      "to": {
+       "choice": "as-is",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/look",
+      "to": {
+       "choice": "as-is",
+       "by": "rushes",
+       "entries": []
+      }
+     }
+    ],
+    "again": true,
+    "unfit": []
+   }
+  },
+  {
+   "name": "answered in own words",
+   "entries": {
+    "brief": "Who tied the boat to the wall? My grandfather.",
+    "strategy/ask-c9108d06": {
+     "choice": "own",
+     "by": "person",
+     "words": "My grandfather.",
+     "entries": [
+      "brief"
+     ]
+    }
+   },
+   "strategy": {
+    "decisions": [
+     {
+      "id": "point",
+      "about": "What it is for",
+      "ask": "What should somebody remember from this video?",
+      "depends": "how it opens, which parts stay, and the title",
+      "free": "brief",
+      "unknown": false,
+      "options": [
+       {
+        "id": "proposed",
+        "label": "One dry night gave back a boat everybody had forgotten.",
+        "short": "One dry night gave back a boat everybody had forgotten.",
+        "why": "the strongest thing I heard in your recordings",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/point",
+          "to": {
+           "choice": "proposed",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "What it is for: One dry night gave back a boat everybody had forgotten.",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "part:beat:aaaaaaaaaa",
+        "label": "“The boat lay under the harbour for eleven years.”",
+        "short": "“The boat lay under the harbour for eleven years.”",
+        "why": "a line with a number or a “most” in it stays with people",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "brief",
+          "to": "The one thing to remember: \"The boat lay under the harbour for eleven years.\""
+         },
+         {
+          "entry": "strategy/point",
+          "to": {
+           "choice": "part:beat:aaaaaaaaaa",
+           "by": "person",
+           "entries": [
+            "brief"
+           ]
+          }
+         }
+        ],
+        "say": "What it is for: “The boat lay under the harbour for eleven years.”",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:aaaaaaaaaa",
+         "file": "harbour.mov",
+         "t0": 2.0,
+         "t1": 5.5
+        }
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "One dry night gave back a boat everybody had forgotten.",
+      "why": "the strongest thing I heard in your recordings",
+      "clear": [],
+      "brief": "Who tied the boat to the wall? My grandfather.",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/point",
+        "to": {
+         "choice": "proposed",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "ask-c9108d06",
+      "about": "Who tied the boat to the wall?",
+      "ask": "Who tied the boat to the wall?",
+      "depends": "what the storyboard can say about it",
+      "free": "brief",
+      "unknown": true,
+      "options": [
+       {
+        "id": "leave",
+        "label": "Leave it as it is",
+        "short": "Leave it as it is",
+        "why": "the storyboard works without it",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "brief",
+          "drop": true
+         },
+         {
+          "entry": "strategy/ask-c9108d06",
+          "to": {
+           "choice": "leave",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Who tied the boat to the wall? Leave it as it is",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "decided",
+      "by": "person",
+      "chosen": "My grandfather.",
+      "why": "you wrote this",
+      "clear": [
+       {
+        "entry": "brief",
+        "drop": true
+       }
+      ],
+      "brief": "",
+      "op": "op0",
+      "handed": [
+       {
+        "entry": "brief",
+        "drop": true
+       },
+       {
+        "entry": "strategy/ask-c9108d06",
+        "to": {
+         "choice": "leave",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "title",
+      "about": "Title",
+      "ask": "What should it be called?",
+      "depends": "only the title",
+      "free": "title",
+      "unknown": false,
+      "options": [
+       {
+        "id": "title:64d74807",
+        "label": "The boat under the harbour",
+        "short": "The boat under the harbour",
+        "why": "it says what the video holds",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:64d74807",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Title: The boat under the harbour",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "title:11cc0e1d",
+        "label": "One dry night",
+        "short": "One dry night",
+        "why": "another way to say it",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "title",
+          "to": "One dry night"
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:11cc0e1d",
+           "by": "person",
+           "entries": [
+            "title"
+           ]
+          }
+         }
+        ],
+        "say": "Title: One dry night",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "title:d02a821b",
+        "label": "What the water hid",
+        "short": "What the water hid",
+        "why": "another way to say it",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "title",
+          "to": "What the water hid"
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:d02a821b",
+           "by": "person",
+           "entries": [
+            "title"
+           ]
+          }
+         }
+        ],
+        "say": "Title: What the water hid",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "The boat under the harbour",
+      "why": "it says what the video holds",
+      "clear": [],
+      "brief": "Who tied the boat to the wall? My grandfather.",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/title",
+        "to": {
+         "choice": "title:64d74807",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "opening",
+      "about": "Opening",
+      "ask": "How should it open?",
+      "depends": "which part comes first; the others keep their order",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "part:beat:aaaaaaaaaa",
+        "label": "Eleven years under water",
+        "short": "Eleven years under water",
+        "why": "A forgotten boat, and a number nobody expects.",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/opening",
+          "to": {
+           "choice": "part:beat:aaaaaaaaaa",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Opening: Eleven years under water",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:aaaaaaaaaa",
+         "file": "harbour.mov",
+         "t0": 2.0,
+         "t1": 5.5
+        }
+       },
+       {
+        "id": "part:beat:cccccccccc",
+        "label": "The water goes down",
+        "short": "The water goes down",
+        "why": "The night everything changed.",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "order/beat:cccccccccc",
+          "to": {
+           "rank": 1.0
+          }
+         },
+         {
+          "entry": "strategy/opening",
+          "to": {
+           "choice": "part:beat:cccccccccc",
+           "by": "person",
+           "entries": [
+            "order/beat:cccccccccc"
+           ]
+          }
+         }
+        ],
+        "say": "Opening: The water goes down",
+        "touches": [
+         {
+          "id": "beat:cccccccccc",
+          "title": "The water goes down"
+         }
+        ],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:cccccccccc",
+         "file": "harbour.mov",
+         "t0": 12.0,
+         "t1": 15.1
+        }
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Eleven years under water",
+      "why": "A forgotten boat, and a number nobody expects.",
+      "clear": [],
+      "brief": "Who tied the boat to the wall? My grandfather.",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/opening",
+        "to": {
+         "choice": "part:beat:aaaaaaaaaa",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "out",
+      "about": "What to leave out",
+      "ask": "Should anything else go, or come back?",
+      "depends": "only the part you pick",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "Keep these 4 parts",
+        "short": "Nothing more",
+        "why": "each of them adds something",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/out",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "What to leave out: Nothing more",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "back:beat:eeeeeeeeee",
+        "label": "Bring back “So, hello and welcome.”",
+        "short": "Bring back “So, hello and welcome.”",
+        "why": "I left it out: a greeting, before the story starts",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "beats/beat:eeeeeeeeee/keep",
+          "to": {
+           "keep": true
+          }
+         },
+         {
+          "entry": "strategy/out",
+          "to": {
+           "choice": "back:beat:eeeeeeeeee",
+           "by": "person",
+           "entries": [
+            "beats/beat:eeeeeeeeee/keep"
+           ]
+          }
+         }
+        ],
+        "say": "What to leave out: Bring back “So, hello and welcome.”",
+        "touches": [
+         {
+          "id": "beat:eeeeeeeeee",
+          "title": "So, hello and welcome."
+         }
+        ],
+        "seconds": 15.91,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:eeeeeeeeee",
+         "file": "harbour.mov",
+         "t0": 0.2,
+         "t1": 1.7
+        }
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Nothing more",
+      "why": "each of them adds something",
+      "clear": [],
+      "brief": "Who tied the boat to the wall? My grandfather.",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/out",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "look",
+      "about": "Camera",
+      "ask": "Should the camera move?",
+      "depends": "the parts where somebody is on camera",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "Move in slowly on “Two old tractors”",
+        "short": "Slowly closer on “Two old tractors”",
+        "why": "it brings you closer where it matters",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/look",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Camera: Slowly closer on “Two old tractors”",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:dddddddddd",
+         "file": "harbour.mov",
+         "t0": 17.0,
+         "t1": 20.1
+        }
+       },
+       {
+        "id": "still",
+        "label": "Hold the picture still",
+        "short": "Hold the picture still",
+        "why": "calm, and nothing distracts from the words",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "beats/beat:aaaaaaaaaa/camera",
+          "to": {
+           "camera": "still"
+          }
+         },
+         {
+          "entry": "beats/beat:dddddddddd/camera",
+          "to": {
+           "camera": "still"
+          }
+         },
+         {
+          "entry": "strategy/look",
+          "to": {
+           "choice": "still",
+           "by": "person",
+           "entries": [
+            "beats/beat:aaaaaaaaaa/camera",
+            "beats/beat:dddddddddd/camera"
+           ]
+          }
+         }
+        ],
+        "say": "Camera: Hold the picture still",
+        "touches": [
+         {
+          "id": "beat:aaaaaaaaaa",
+          "title": "Eleven years under water"
+         },
+         {
+          "id": "beat:dddddddddd",
+          "title": "Two old tractors"
+         }
+        ],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Slowly closer on “Two old tractors”",
+      "why": "it brings you closer where it matters",
+      "clear": [],
+      "brief": "Who tied the boat to the wall? My grandfather.",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/look",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     }
+    ],
+    "ask": {
+     "hands-off": [],
+     "guided": [],
+     "hands-on": [
+      "point",
+      "title",
+      "opening",
+      "out",
+      "look"
+     ]
+    },
+    "rest": [
+     {
+      "entry": "strategy/point",
+      "to": {
+       "choice": "proposed",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/title",
+      "to": {
+       "choice": "title:64d74807",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/opening",
+      "to": {
+       "choice": "part:beat:aaaaaaaaaa",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/out",
+      "to": {
+       "choice": "as-is",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/look",
+      "to": {
+       "choice": "as-is",
+       "by": "rushes",
+       "entries": []
+      }
+     }
+    ],
+    "again": true,
+    "unfit": []
+   }
+  },
+  {
+   "name": "point handed back",
+   "entries": {
+    "strategy/point": {
+     "choice": "proposed",
+     "by": "rushes",
+     "entries": []
+    }
+   },
+   "strategy": {
+    "decisions": [
+     {
+      "id": "point",
+      "about": "What it is for",
+      "ask": "What should somebody remember from this video?",
+      "depends": "how it opens, which parts stay, and the title",
+      "free": "brief",
+      "unknown": false,
+      "options": [
+       {
+        "id": "proposed",
+        "label": "One dry night gave back a boat everybody had forgotten.",
+        "short": "One dry night gave back a boat everybody had forgotten.",
+        "why": "the strongest thing I heard in your recordings",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/point",
+          "to": {
+           "choice": "proposed",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "What it is for: One dry night gave back a boat everybody had forgotten.",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "part:beat:aaaaaaaaaa",
+        "label": "“The boat lay under the harbour for eleven years.”",
+        "short": "“The boat lay under the harbour for eleven years.”",
+        "why": "a line with a number or a “most” in it stays with people",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "brief",
+          "to": "The one thing to remember: \"The boat lay under the harbour for eleven years.\""
+         },
+         {
+          "entry": "strategy/point",
+          "to": {
+           "choice": "part:beat:aaaaaaaaaa",
+           "by": "person",
+           "entries": [
+            "brief"
+           ]
+          }
+         }
+        ],
+        "say": "What it is for: “The boat lay under the harbour for eleven years.”",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:aaaaaaaaaa",
+         "file": "harbour.mov",
+         "t0": 2.0,
+         "t1": 5.5
+        }
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "One dry night gave back a boat everybody had forgotten.",
+      "why": "the strongest thing I heard in your recordings",
+      "clear": [],
+      "brief": "",
+      "op": "op0",
+      "handed": [
+       {
+        "entry": "strategy/point",
+        "to": {
+         "choice": "proposed",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "ask-c9108d06",
+      "about": "Who tied the boat to the wall?",
+      "ask": "Who tied the boat to the wall?",
+      "depends": "what the storyboard can say about it",
+      "free": "brief",
+      "unknown": true,
+      "options": [
+       {
+        "id": "leave",
+        "label": "Leave it as it is",
+        "short": "Leave it as it is",
+        "why": "the storyboard works without it",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/ask-c9108d06",
+          "to": {
+           "choice": "leave",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Who tied the boat to the wall? Leave it as it is",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Leave it as it is",
+      "why": "the storyboard works without it",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/ask-c9108d06",
+        "to": {
+         "choice": "leave",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "title",
+      "about": "Title",
+      "ask": "What should it be called?",
+      "depends": "only the title",
+      "free": "title",
+      "unknown": false,
+      "options": [
+       {
+        "id": "title:64d74807",
+        "label": "The boat under the harbour",
+        "short": "The boat under the harbour",
+        "why": "it says what the video holds",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:64d74807",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Title: The boat under the harbour",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "title:11cc0e1d",
+        "label": "One dry night",
+        "short": "One dry night",
+        "why": "another way to say it",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "title",
+          "to": "One dry night"
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:11cc0e1d",
+           "by": "person",
+           "entries": [
+            "title"
+           ]
+          }
+         }
+        ],
+        "say": "Title: One dry night",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "title:d02a821b",
+        "label": "What the water hid",
+        "short": "What the water hid",
+        "why": "another way to say it",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "title",
+          "to": "What the water hid"
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:d02a821b",
+           "by": "person",
+           "entries": [
+            "title"
+           ]
+          }
+         }
+        ],
+        "say": "Title: What the water hid",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "The boat under the harbour",
+      "why": "it says what the video holds",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/title",
+        "to": {
+         "choice": "title:64d74807",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "opening",
+      "about": "Opening",
+      "ask": "How should it open?",
+      "depends": "which part comes first; the others keep their order",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "part:beat:aaaaaaaaaa",
+        "label": "Eleven years under water",
+        "short": "Eleven years under water",
+        "why": "A forgotten boat, and a number nobody expects.",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/opening",
+          "to": {
+           "choice": "part:beat:aaaaaaaaaa",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Opening: Eleven years under water",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:aaaaaaaaaa",
+         "file": "harbour.mov",
+         "t0": 2.0,
+         "t1": 5.5
+        }
+       },
+       {
+        "id": "part:beat:cccccccccc",
+        "label": "The water goes down",
+        "short": "The water goes down",
+        "why": "The night everything changed.",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "order/beat:cccccccccc",
+          "to": {
+           "rank": 1.0
+          }
+         },
+         {
+          "entry": "strategy/opening",
+          "to": {
+           "choice": "part:beat:cccccccccc",
+           "by": "person",
+           "entries": [
+            "order/beat:cccccccccc"
+           ]
+          }
+         }
+        ],
+        "say": "Opening: The water goes down",
+        "touches": [
+         {
+          "id": "beat:cccccccccc",
+          "title": "The water goes down"
+         }
+        ],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:cccccccccc",
+         "file": "harbour.mov",
+         "t0": 12.0,
+         "t1": 15.1
+        }
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Eleven years under water",
+      "why": "A forgotten boat, and a number nobody expects.",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/opening",
+        "to": {
+         "choice": "part:beat:aaaaaaaaaa",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "out",
+      "about": "What to leave out",
+      "ask": "Should anything else go, or come back?",
+      "depends": "only the part you pick",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "Keep these 4 parts",
+        "short": "Nothing more",
+        "why": "each of them adds something",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/out",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "What to leave out: Nothing more",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "back:beat:eeeeeeeeee",
+        "label": "Bring back “So, hello and welcome.”",
+        "short": "Bring back “So, hello and welcome.”",
+        "why": "I left it out: a greeting, before the story starts",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "beats/beat:eeeeeeeeee/keep",
+          "to": {
+           "keep": true
+          }
+         },
+         {
+          "entry": "strategy/out",
+          "to": {
+           "choice": "back:beat:eeeeeeeeee",
+           "by": "person",
+           "entries": [
+            "beats/beat:eeeeeeeeee/keep"
+           ]
+          }
+         }
+        ],
+        "say": "What to leave out: Bring back “So, hello and welcome.”",
+        "touches": [
+         {
+          "id": "beat:eeeeeeeeee",
+          "title": "So, hello and welcome."
+         }
+        ],
+        "seconds": 15.91,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:eeeeeeeeee",
+         "file": "harbour.mov",
+         "t0": 0.2,
+         "t1": 1.7
+        }
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Nothing more",
+      "why": "each of them adds something",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/out",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "look",
+      "about": "Camera",
+      "ask": "Should the camera move?",
+      "depends": "the parts where somebody is on camera",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "Move in slowly on “Two old tractors”",
+        "short": "Slowly closer on “Two old tractors”",
+        "why": "it brings you closer where it matters",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/look",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Camera: Slowly closer on “Two old tractors”",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:dddddddddd",
+         "file": "harbour.mov",
+         "t0": 17.0,
+         "t1": 20.1
+        }
+       },
+       {
+        "id": "still",
+        "label": "Hold the picture still",
+        "short": "Hold the picture still",
+        "why": "calm, and nothing distracts from the words",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "beats/beat:aaaaaaaaaa/camera",
+          "to": {
+           "camera": "still"
+          }
+         },
+         {
+          "entry": "beats/beat:dddddddddd/camera",
+          "to": {
+           "camera": "still"
+          }
+         },
+         {
+          "entry": "strategy/look",
+          "to": {
+           "choice": "still",
+           "by": "person",
+           "entries": [
+            "beats/beat:aaaaaaaaaa/camera",
+            "beats/beat:dddddddddd/camera"
+           ]
+          }
+         }
+        ],
+        "say": "Camera: Hold the picture still",
+        "touches": [
+         {
+          "id": "beat:aaaaaaaaaa",
+          "title": "Eleven years under water"
+         },
+         {
+          "id": "beat:dddddddddd",
+          "title": "Two old tractors"
+         }
+        ],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Slowly closer on “Two old tractors”",
+      "why": "it brings you closer where it matters",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/look",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     }
+    ],
+    "ask": {
+     "hands-off": [],
+     "guided": [
+      "ask-c9108d06"
+     ],
+     "hands-on": [
+      "ask-c9108d06",
+      "title",
+      "opening",
+      "out",
+      "look"
+     ]
+    },
+    "rest": [
+     {
+      "entry": "strategy/ask-c9108d06",
+      "to": {
+       "choice": "leave",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/title",
+      "to": {
+       "choice": "title:64d74807",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/opening",
+      "to": {
+       "choice": "part:beat:aaaaaaaaaa",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/out",
+      "to": {
+       "choice": "as-is",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/look",
+      "to": {
+       "choice": "as-is",
+       "by": "rushes",
+       "entries": []
+      }
+     }
+    ],
+    "again": true,
+    "unfit": []
+   }
+  },
+  {
+   "name": "question handed back",
+   "entries": {
+    "strategy/point": {
+     "choice": "proposed",
+     "by": "rushes",
+     "entries": []
+    },
+    "strategy/ask-c9108d06": {
+     "choice": "leave",
+     "by": "rushes",
+     "entries": []
+    }
+   },
+   "strategy": {
+    "decisions": [
+     {
+      "id": "point",
+      "about": "What it is for",
+      "ask": "What should somebody remember from this video?",
+      "depends": "how it opens, which parts stay, and the title",
+      "free": "brief",
+      "unknown": false,
+      "options": [
+       {
+        "id": "proposed",
+        "label": "One dry night gave back a boat everybody had forgotten.",
+        "short": "One dry night gave back a boat everybody had forgotten.",
+        "why": "the strongest thing I heard in your recordings",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/point",
+          "to": {
+           "choice": "proposed",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "What it is for: One dry night gave back a boat everybody had forgotten.",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "part:beat:aaaaaaaaaa",
+        "label": "“The boat lay under the harbour for eleven years.”",
+        "short": "“The boat lay under the harbour for eleven years.”",
+        "why": "a line with a number or a “most” in it stays with people",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "brief",
+          "to": "The one thing to remember: \"The boat lay under the harbour for eleven years.\""
+         },
+         {
+          "entry": "strategy/point",
+          "to": {
+           "choice": "part:beat:aaaaaaaaaa",
+           "by": "person",
+           "entries": [
+            "brief"
+           ]
+          }
+         }
+        ],
+        "say": "What it is for: “The boat lay under the harbour for eleven years.”",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:aaaaaaaaaa",
+         "file": "harbour.mov",
+         "t0": 2.0,
+         "t1": 5.5
+        }
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "One dry night gave back a boat everybody had forgotten.",
+      "why": "the strongest thing I heard in your recordings",
+      "clear": [],
+      "brief": "",
+      "op": "op0",
+      "handed": [
+       {
+        "entry": "strategy/point",
+        "to": {
+         "choice": "proposed",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "ask-c9108d06",
+      "about": "Who tied the boat to the wall?",
+      "ask": "Who tied the boat to the wall?",
+      "depends": "what the storyboard can say about it",
+      "free": "brief",
+      "unknown": true,
+      "options": [
+       {
+        "id": "leave",
+        "label": "Leave it as it is",
+        "short": "Leave it as it is",
+        "why": "the storyboard works without it",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/ask-c9108d06",
+          "to": {
+           "choice": "leave",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Who tied the boat to the wall? Leave it as it is",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "Leave it as it is",
+      "why": "the storyboard works without it",
+      "clear": [],
+      "brief": "",
+      "op": "op1",
+      "handed": [
+       {
+        "entry": "strategy/ask-c9108d06",
+        "to": {
+         "choice": "leave",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "title",
+      "about": "Title",
+      "ask": "What should it be called?",
+      "depends": "only the title",
+      "free": "title",
+      "unknown": false,
+      "options": [
+       {
+        "id": "title:64d74807",
+        "label": "The boat under the harbour",
+        "short": "The boat under the harbour",
+        "why": "it says what the video holds",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:64d74807",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Title: The boat under the harbour",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "title:11cc0e1d",
+        "label": "One dry night",
+        "short": "One dry night",
+        "why": "another way to say it",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "title",
+          "to": "One dry night"
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:11cc0e1d",
+           "by": "person",
+           "entries": [
+            "title"
+           ]
+          }
+         }
+        ],
+        "say": "Title: One dry night",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "title:d02a821b",
+        "label": "What the water hid",
+        "short": "What the water hid",
+        "why": "another way to say it",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "title",
+          "to": "What the water hid"
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:d02a821b",
+           "by": "person",
+           "entries": [
+            "title"
+           ]
+          }
+         }
+        ],
+        "say": "Title: What the water hid",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "The boat under the harbour",
+      "why": "it says what the video holds",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/title",
+        "to": {
+         "choice": "title:64d74807",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "opening",
+      "about": "Opening",
+      "ask": "How should it open?",
+      "depends": "which part comes first; the others keep their order",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "part:beat:aaaaaaaaaa",
+        "label": "Eleven years under water",
+        "short": "Eleven years under water",
+        "why": "A forgotten boat, and a number nobody expects.",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/opening",
+          "to": {
+           "choice": "part:beat:aaaaaaaaaa",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Opening: Eleven years under water",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:aaaaaaaaaa",
+         "file": "harbour.mov",
+         "t0": 2.0,
+         "t1": 5.5
+        }
+       },
+       {
+        "id": "part:beat:cccccccccc",
+        "label": "The water goes down",
+        "short": "The water goes down",
+        "why": "The night everything changed.",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "order/beat:cccccccccc",
+          "to": {
+           "rank": 1.0
+          }
+         },
+         {
+          "entry": "strategy/opening",
+          "to": {
+           "choice": "part:beat:cccccccccc",
+           "by": "person",
+           "entries": [
+            "order/beat:cccccccccc"
+           ]
+          }
+         }
+        ],
+        "say": "Opening: The water goes down",
+        "touches": [
+         {
+          "id": "beat:cccccccccc",
+          "title": "The water goes down"
+         }
+        ],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:cccccccccc",
+         "file": "harbour.mov",
+         "t0": 12.0,
+         "t1": 15.1
+        }
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Eleven years under water",
+      "why": "A forgotten boat, and a number nobody expects.",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/opening",
+        "to": {
+         "choice": "part:beat:aaaaaaaaaa",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "out",
+      "about": "What to leave out",
+      "ask": "Should anything else go, or come back?",
+      "depends": "only the part you pick",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "Keep these 4 parts",
+        "short": "Nothing more",
+        "why": "each of them adds something",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/out",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "What to leave out: Nothing more",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "back:beat:eeeeeeeeee",
+        "label": "Bring back “So, hello and welcome.”",
+        "short": "Bring back “So, hello and welcome.”",
+        "why": "I left it out: a greeting, before the story starts",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "beats/beat:eeeeeeeeee/keep",
+          "to": {
+           "keep": true
+          }
+         },
+         {
+          "entry": "strategy/out",
+          "to": {
+           "choice": "back:beat:eeeeeeeeee",
+           "by": "person",
+           "entries": [
+            "beats/beat:eeeeeeeeee/keep"
+           ]
+          }
+         }
+        ],
+        "say": "What to leave out: Bring back “So, hello and welcome.”",
+        "touches": [
+         {
+          "id": "beat:eeeeeeeeee",
+          "title": "So, hello and welcome."
+         }
+        ],
+        "seconds": 15.91,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:eeeeeeeeee",
+         "file": "harbour.mov",
+         "t0": 0.2,
+         "t1": 1.7
+        }
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Nothing more",
+      "why": "each of them adds something",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/out",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "look",
+      "about": "Camera",
+      "ask": "Should the camera move?",
+      "depends": "the parts where somebody is on camera",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "Move in slowly on “Two old tractors”",
+        "short": "Slowly closer on “Two old tractors”",
+        "why": "it brings you closer where it matters",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/look",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Camera: Slowly closer on “Two old tractors”",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:dddddddddd",
+         "file": "harbour.mov",
+         "t0": 17.0,
+         "t1": 20.1
+        }
+       },
+       {
+        "id": "still",
+        "label": "Hold the picture still",
+        "short": "Hold the picture still",
+        "why": "calm, and nothing distracts from the words",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "beats/beat:aaaaaaaaaa/camera",
+          "to": {
+           "camera": "still"
+          }
+         },
+         {
+          "entry": "beats/beat:dddddddddd/camera",
+          "to": {
+           "camera": "still"
+          }
+         },
+         {
+          "entry": "strategy/look",
+          "to": {
+           "choice": "still",
+           "by": "person",
+           "entries": [
+            "beats/beat:aaaaaaaaaa/camera",
+            "beats/beat:dddddddddd/camera"
+           ]
+          }
+         }
+        ],
+        "say": "Camera: Hold the picture still",
+        "touches": [
+         {
+          "id": "beat:aaaaaaaaaa",
+          "title": "Eleven years under water"
+         },
+         {
+          "id": "beat:dddddddddd",
+          "title": "Two old tractors"
+         }
+        ],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Slowly closer on “Two old tractors”",
+      "why": "it brings you closer where it matters",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/look",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     }
+    ],
+    "ask": {
+     "hands-off": [],
+     "guided": [],
+     "hands-on": [
+      "title",
+      "opening",
+      "out",
+      "look"
+     ]
+    },
+    "rest": [
+     {
+      "entry": "strategy/title",
+      "to": {
+       "choice": "title:64d74807",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/opening",
+      "to": {
+       "choice": "part:beat:aaaaaaaaaa",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/out",
+      "to": {
+       "choice": "as-is",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/look",
+      "to": {
+       "choice": "as-is",
+       "by": "rushes",
+       "entries": []
+      }
+     }
+    ],
+    "again": true,
+    "unfit": []
+   }
+  },
+  {
+   "name": "title",
+   "entries": {
+    "strategy/point": {
+     "choice": "proposed",
+     "by": "rushes",
+     "entries": []
+    },
+    "strategy/ask-c9108d06": {
+     "choice": "leave",
+     "by": "rushes",
+     "entries": []
+    },
+    "title": "One dry night",
+    "strategy/title": {
+     "choice": "title:11cc0e1d",
+     "by": "person",
+     "entries": [
+      "title"
+     ]
+    }
+   },
+   "strategy": {
+    "decisions": [
+     {
+      "id": "point",
+      "about": "What it is for",
+      "ask": "What should somebody remember from this video?",
+      "depends": "how it opens, which parts stay, and the title",
+      "free": "brief",
+      "unknown": false,
+      "options": [
+       {
+        "id": "proposed",
+        "label": "One dry night gave back a boat everybody had forgotten.",
+        "short": "One dry night gave back a boat everybody had forgotten.",
+        "why": "the strongest thing I heard in your recordings",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/point",
+          "to": {
+           "choice": "proposed",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "What it is for: One dry night gave back a boat everybody had forgotten.",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "part:beat:aaaaaaaaaa",
+        "label": "“The boat lay under the harbour for eleven years.”",
+        "short": "“The boat lay under the harbour for eleven years.”",
+        "why": "a line with a number or a “most” in it stays with people",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "brief",
+          "to": "The one thing to remember: \"The boat lay under the harbour for eleven years.\""
+         },
+         {
+          "entry": "strategy/point",
+          "to": {
+           "choice": "part:beat:aaaaaaaaaa",
+           "by": "person",
+           "entries": [
+            "brief"
+           ]
+          }
+         }
+        ],
+        "say": "What it is for: “The boat lay under the harbour for eleven years.”",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:aaaaaaaaaa",
+         "file": "harbour.mov",
+         "t0": 2.0,
+         "t1": 5.5
+        }
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "One dry night gave back a boat everybody had forgotten.",
+      "why": "the strongest thing I heard in your recordings",
+      "clear": [],
+      "brief": "",
+      "op": "op0",
+      "handed": [
+       {
+        "entry": "strategy/point",
+        "to": {
+         "choice": "proposed",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "ask-c9108d06",
+      "about": "Who tied the boat to the wall?",
+      "ask": "Who tied the boat to the wall?",
+      "depends": "what the storyboard can say about it",
+      "free": "brief",
+      "unknown": true,
+      "options": [
+       {
+        "id": "leave",
+        "label": "Leave it as it is",
+        "short": "Leave it as it is",
+        "why": "the storyboard works without it",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/ask-c9108d06",
+          "to": {
+           "choice": "leave",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Who tied the boat to the wall? Leave it as it is",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "Leave it as it is",
+      "why": "the storyboard works without it",
+      "clear": [],
+      "brief": "",
+      "op": "op1",
+      "handed": [
+       {
+        "entry": "strategy/ask-c9108d06",
+        "to": {
+         "choice": "leave",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "title",
+      "about": "Title",
+      "ask": "What should it be called?",
+      "depends": "only the title",
+      "free": "title",
+      "unknown": false,
+      "options": [
+       {
+        "id": "title:64d74807",
+        "label": "The boat under the harbour",
+        "short": "The boat under the harbour",
+        "why": "it says what the video holds",
+        "now": false,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "title",
+          "drop": true
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:64d74807",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Title: The boat under the harbour",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "title:11cc0e1d",
+        "label": "One dry night",
+        "short": "One dry night",
+        "why": "another way to say it",
+        "now": true,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "title",
+          "to": "One dry night"
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:11cc0e1d",
+           "by": "person",
+           "entries": [
+            "title"
+           ]
+          }
+         }
+        ],
+        "say": "Title: One dry night",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "title:d02a821b",
+        "label": "What the water hid",
+        "short": "What the water hid",
+        "why": "another way to say it",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "title",
+          "to": "What the water hid"
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:d02a821b",
+           "by": "person",
+           "entries": [
+            "title"
+           ]
+          }
+         }
+        ],
+        "say": "Title: What the water hid",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "decided",
+      "by": "person",
+      "chosen": "One dry night",
+      "why": "another way to say it",
+      "clear": [
+       {
+        "entry": "title",
+        "drop": true
+       }
+      ],
+      "brief": "",
+      "op": "op2",
+      "handed": [
+       {
+        "entry": "title",
+        "drop": true
+       },
+       {
+        "entry": "strategy/title",
+        "to": {
+         "choice": "title:64d74807",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "opening",
+      "about": "Opening",
+      "ask": "How should it open?",
+      "depends": "which part comes first; the others keep their order",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "part:beat:aaaaaaaaaa",
+        "label": "Eleven years under water",
+        "short": "Eleven years under water",
+        "why": "A forgotten boat, and a number nobody expects.",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/opening",
+          "to": {
+           "choice": "part:beat:aaaaaaaaaa",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Opening: Eleven years under water",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:aaaaaaaaaa",
+         "file": "harbour.mov",
+         "t0": 2.0,
+         "t1": 5.5
+        }
+       },
+       {
+        "id": "part:beat:cccccccccc",
+        "label": "The water goes down",
+        "short": "The water goes down",
+        "why": "The night everything changed.",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "order/beat:cccccccccc",
+          "to": {
+           "rank": 1.0
+          }
+         },
+         {
+          "entry": "strategy/opening",
+          "to": {
+           "choice": "part:beat:cccccccccc",
+           "by": "person",
+           "entries": [
+            "order/beat:cccccccccc"
+           ]
+          }
+         }
+        ],
+        "say": "Opening: The water goes down",
+        "touches": [
+         {
+          "id": "beat:cccccccccc",
+          "title": "The water goes down"
+         }
+        ],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:cccccccccc",
+         "file": "harbour.mov",
+         "t0": 12.0,
+         "t1": 15.1
+        }
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Eleven years under water",
+      "why": "A forgotten boat, and a number nobody expects.",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/opening",
+        "to": {
+         "choice": "part:beat:aaaaaaaaaa",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "out",
+      "about": "What to leave out",
+      "ask": "Should anything else go, or come back?",
+      "depends": "only the part you pick",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "Keep these 4 parts",
+        "short": "Nothing more",
+        "why": "each of them adds something",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/out",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "What to leave out: Nothing more",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "back:beat:eeeeeeeeee",
+        "label": "Bring back “So, hello and welcome.”",
+        "short": "Bring back “So, hello and welcome.”",
+        "why": "I left it out: a greeting, before the story starts",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "beats/beat:eeeeeeeeee/keep",
+          "to": {
+           "keep": true
+          }
+         },
+         {
+          "entry": "strategy/out",
+          "to": {
+           "choice": "back:beat:eeeeeeeeee",
+           "by": "person",
+           "entries": [
+            "beats/beat:eeeeeeeeee/keep"
+           ]
+          }
+         }
+        ],
+        "say": "What to leave out: Bring back “So, hello and welcome.”",
+        "touches": [
+         {
+          "id": "beat:eeeeeeeeee",
+          "title": "So, hello and welcome."
+         }
+        ],
+        "seconds": 15.91,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:eeeeeeeeee",
+         "file": "harbour.mov",
+         "t0": 0.2,
+         "t1": 1.7
+        }
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Nothing more",
+      "why": "each of them adds something",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/out",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "look",
+      "about": "Camera",
+      "ask": "Should the camera move?",
+      "depends": "the parts where somebody is on camera",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "Move in slowly on “Two old tractors”",
+        "short": "Slowly closer on “Two old tractors”",
+        "why": "it brings you closer where it matters",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/look",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Camera: Slowly closer on “Two old tractors”",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:dddddddddd",
+         "file": "harbour.mov",
+         "t0": 17.0,
+         "t1": 20.1
+        }
+       },
+       {
+        "id": "still",
+        "label": "Hold the picture still",
+        "short": "Hold the picture still",
+        "why": "calm, and nothing distracts from the words",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "beats/beat:aaaaaaaaaa/camera",
+          "to": {
+           "camera": "still"
+          }
+         },
+         {
+          "entry": "beats/beat:dddddddddd/camera",
+          "to": {
+           "camera": "still"
+          }
+         },
+         {
+          "entry": "strategy/look",
+          "to": {
+           "choice": "still",
+           "by": "person",
+           "entries": [
+            "beats/beat:aaaaaaaaaa/camera",
+            "beats/beat:dddddddddd/camera"
+           ]
+          }
+         }
+        ],
+        "say": "Camera: Hold the picture still",
+        "touches": [
+         {
+          "id": "beat:aaaaaaaaaa",
+          "title": "Eleven years under water"
+         },
+         {
+          "id": "beat:dddddddddd",
+          "title": "Two old tractors"
+         }
+        ],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Slowly closer on “Two old tractors”",
+      "why": "it brings you closer where it matters",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/look",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     }
+    ],
+    "ask": {
+     "hands-off": [],
+     "guided": [],
+     "hands-on": [
+      "opening",
+      "out",
+      "look"
+     ]
+    },
+    "rest": [
+     {
+      "entry": "strategy/opening",
+      "to": {
+       "choice": "part:beat:aaaaaaaaaa",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/out",
+      "to": {
+       "choice": "as-is",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/look",
+      "to": {
+       "choice": "as-is",
+       "by": "rushes",
+       "entries": []
+      }
+     }
+    ],
+    "again": true,
+    "unfit": []
+   }
+  },
+  {
+   "name": "opening",
+   "entries": {
+    "strategy/point": {
+     "choice": "proposed",
+     "by": "rushes",
+     "entries": []
+    },
+    "strategy/ask-c9108d06": {
+     "choice": "leave",
+     "by": "rushes",
+     "entries": []
+    },
+    "title": "One dry night",
+    "strategy/title": {
+     "choice": "title:11cc0e1d",
+     "by": "person",
+     "entries": [
+      "title"
+     ]
+    },
+    "order/beat:cccccccccc": {
+     "rank": 1.0
+    },
+    "strategy/opening": {
+     "choice": "part:beat:cccccccccc",
+     "by": "person",
+     "entries": [
+      "order/beat:cccccccccc"
+     ]
+    }
+   },
+   "strategy": {
+    "decisions": [
+     {
+      "id": "point",
+      "about": "What it is for",
+      "ask": "What should somebody remember from this video?",
+      "depends": "how it opens, which parts stay, and the title",
+      "free": "brief",
+      "unknown": false,
+      "options": [
+       {
+        "id": "proposed",
+        "label": "One dry night gave back a boat everybody had forgotten.",
+        "short": "One dry night gave back a boat everybody had forgotten.",
+        "why": "the strongest thing I heard in your recordings",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/point",
+          "to": {
+           "choice": "proposed",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "What it is for: One dry night gave back a boat everybody had forgotten.",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "part:beat:aaaaaaaaaa",
+        "label": "“The boat lay under the harbour for eleven years.”",
+        "short": "“The boat lay under the harbour for eleven years.”",
+        "why": "a line with a number or a “most” in it stays with people",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "brief",
+          "to": "The one thing to remember: \"The boat lay under the harbour for eleven years.\""
+         },
+         {
+          "entry": "strategy/point",
+          "to": {
+           "choice": "part:beat:aaaaaaaaaa",
+           "by": "person",
+           "entries": [
+            "brief"
+           ]
+          }
+         }
+        ],
+        "say": "What it is for: “The boat lay under the harbour for eleven years.”",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:aaaaaaaaaa",
+         "file": "harbour.mov",
+         "t0": 2.0,
+         "t1": 5.5
+        }
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "One dry night gave back a boat everybody had forgotten.",
+      "why": "the strongest thing I heard in your recordings",
+      "clear": [],
+      "brief": "",
+      "op": "op0",
+      "handed": [
+       {
+        "entry": "strategy/point",
+        "to": {
+         "choice": "proposed",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "ask-c9108d06",
+      "about": "Who tied the boat to the wall?",
+      "ask": "Who tied the boat to the wall?",
+      "depends": "what the storyboard can say about it",
+      "free": "brief",
+      "unknown": true,
+      "options": [
+       {
+        "id": "leave",
+        "label": "Leave it as it is",
+        "short": "Leave it as it is",
+        "why": "the storyboard works without it",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/ask-c9108d06",
+          "to": {
+           "choice": "leave",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Who tied the boat to the wall? Leave it as it is",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "Leave it as it is",
+      "why": "the storyboard works without it",
+      "clear": [],
+      "brief": "",
+      "op": "op1",
+      "handed": [
+       {
+        "entry": "strategy/ask-c9108d06",
+        "to": {
+         "choice": "leave",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "title",
+      "about": "Title",
+      "ask": "What should it be called?",
+      "depends": "only the title",
+      "free": "title",
+      "unknown": false,
+      "options": [
+       {
+        "id": "title:64d74807",
+        "label": "The boat under the harbour",
+        "short": "The boat under the harbour",
+        "why": "it says what the video holds",
+        "now": false,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "title",
+          "drop": true
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:64d74807",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Title: The boat under the harbour",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "title:11cc0e1d",
+        "label": "One dry night",
+        "short": "One dry night",
+        "why": "another way to say it",
+        "now": true,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "title",
+          "to": "One dry night"
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:11cc0e1d",
+           "by": "person",
+           "entries": [
+            "title"
+           ]
+          }
+         }
+        ],
+        "say": "Title: One dry night",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "title:d02a821b",
+        "label": "What the water hid",
+        "short": "What the water hid",
+        "why": "another way to say it",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "title",
+          "to": "What the water hid"
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:d02a821b",
+           "by": "person",
+           "entries": [
+            "title"
+           ]
+          }
+         }
+        ],
+        "say": "Title: What the water hid",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "decided",
+      "by": "person",
+      "chosen": "One dry night",
+      "why": "another way to say it",
+      "clear": [
+       {
+        "entry": "title",
+        "drop": true
+       }
+      ],
+      "brief": "",
+      "op": "op2",
+      "handed": [
+       {
+        "entry": "title",
+        "drop": true
+       },
+       {
+        "entry": "strategy/title",
+        "to": {
+         "choice": "title:64d74807",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "opening",
+      "about": "Opening",
+      "ask": "How should it open?",
+      "depends": "which part comes first; the others keep their order",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "part:beat:aaaaaaaaaa",
+        "label": "Eleven years under water",
+        "short": "Eleven years under water",
+        "why": "A forgotten boat, and a number nobody expects.",
+        "now": false,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "order/beat:cccccccccc",
+          "drop": true
+         },
+         {
+          "entry": "strategy/opening",
+          "to": {
+           "choice": "part:beat:aaaaaaaaaa",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Opening: Eleven years under water",
+        "touches": [
+         {
+          "id": "beat:cccccccccc",
+          "title": "The water goes down"
+         }
+        ],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:aaaaaaaaaa",
+         "file": "harbour.mov",
+         "t0": 2.0,
+         "t1": 5.5
+        }
+       },
+       {
+        "id": "part:beat:cccccccccc",
+        "label": "The water goes down",
+        "short": "The water goes down",
+        "why": "The night everything changed.",
+        "now": true,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "order/beat:cccccccccc",
+          "to": {
+           "rank": 1.0
+          }
+         },
+         {
+          "entry": "strategy/opening",
+          "to": {
+           "choice": "part:beat:cccccccccc",
+           "by": "person",
+           "entries": [
+            "order/beat:cccccccccc"
+           ]
+          }
+         }
+        ],
+        "say": "Opening: The water goes down",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:cccccccccc",
+         "file": "harbour.mov",
+         "t0": 12.0,
+         "t1": 15.1
+        }
+       }
+      ],
+      "state": "decided",
+      "by": "person",
+      "chosen": "The water goes down",
+      "why": "The night everything changed.",
+      "clear": [
+       {
+        "entry": "order/beat:cccccccccc",
+        "drop": true
+       }
+      ],
+      "brief": "",
+      "op": "op3",
+      "handed": [
+       {
+        "entry": "order/beat:cccccccccc",
+        "drop": true
+       },
+       {
+        "entry": "strategy/opening",
+        "to": {
+         "choice": "part:beat:aaaaaaaaaa",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "out",
+      "about": "What to leave out",
+      "ask": "Should anything else go, or come back?",
+      "depends": "only the part you pick",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "Keep these 4 parts",
+        "short": "Nothing more",
+        "why": "each of them adds something",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/out",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "What to leave out: Nothing more",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "back:beat:eeeeeeeeee",
+        "label": "Bring back “So, hello and welcome.”",
+        "short": "Bring back “So, hello and welcome.”",
+        "why": "I left it out: a greeting, before the story starts",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "beats/beat:eeeeeeeeee/keep",
+          "to": {
+           "keep": true
+          }
+         },
+         {
+          "entry": "strategy/out",
+          "to": {
+           "choice": "back:beat:eeeeeeeeee",
+           "by": "person",
+           "entries": [
+            "beats/beat:eeeeeeeeee/keep"
+           ]
+          }
+         }
+        ],
+        "say": "What to leave out: Bring back “So, hello and welcome.”",
+        "touches": [
+         {
+          "id": "beat:eeeeeeeeee",
+          "title": "So, hello and welcome."
+         }
+        ],
+        "seconds": 15.91,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:eeeeeeeeee",
+         "file": "harbour.mov",
+         "t0": 0.2,
+         "t1": 1.7
+        }
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Nothing more",
+      "why": "each of them adds something",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/out",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "look",
+      "about": "Camera",
+      "ask": "Should the camera move?",
+      "depends": "the parts where somebody is on camera",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "Move in slowly on “Two old tractors”",
+        "short": "Slowly closer on “Two old tractors”",
+        "why": "it brings you closer where it matters",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/look",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Camera: Slowly closer on “Two old tractors”",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:dddddddddd",
+         "file": "harbour.mov",
+         "t0": 17.0,
+         "t1": 20.1
+        }
+       },
+       {
+        "id": "still",
+        "label": "Hold the picture still",
+        "short": "Hold the picture still",
+        "why": "calm, and nothing distracts from the words",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "beats/beat:aaaaaaaaaa/camera",
+          "to": {
+           "camera": "still"
+          }
+         },
+         {
+          "entry": "beats/beat:dddddddddd/camera",
+          "to": {
+           "camera": "still"
+          }
+         },
+         {
+          "entry": "strategy/look",
+          "to": {
+           "choice": "still",
+           "by": "person",
+           "entries": [
+            "beats/beat:aaaaaaaaaa/camera",
+            "beats/beat:dddddddddd/camera"
+           ]
+          }
+         }
+        ],
+        "say": "Camera: Hold the picture still",
+        "touches": [
+         {
+          "id": "beat:aaaaaaaaaa",
+          "title": "Eleven years under water"
+         },
+         {
+          "id": "beat:dddddddddd",
+          "title": "Two old tractors"
+         }
+        ],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "open",
+      "by": "rushes",
+      "chosen": "Slowly closer on “Two old tractors”",
+      "why": "it brings you closer where it matters",
+      "clear": [],
+      "brief": "",
+      "op": null,
+      "handed": [
+       {
+        "entry": "strategy/look",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     }
+    ],
+    "ask": {
+     "hands-off": [],
+     "guided": [],
+     "hands-on": [
+      "out",
+      "look"
+     ]
+    },
+    "rest": [
+     {
+      "entry": "strategy/out",
+      "to": {
+       "choice": "as-is",
+       "by": "rushes",
+       "entries": []
+      }
+     },
+     {
+      "entry": "strategy/look",
+      "to": {
+       "choice": "as-is",
+       "by": "rushes",
+       "entries": []
+      }
+     }
+    ],
+    "again": true,
+    "unfit": []
+   }
+  },
+  {
+   "name": "the rest",
+   "entries": {
+    "strategy/point": {
+     "choice": "proposed",
+     "by": "rushes",
+     "entries": []
+    },
+    "strategy/ask-c9108d06": {
+     "choice": "leave",
+     "by": "rushes",
+     "entries": []
+    },
+    "title": "One dry night",
+    "strategy/title": {
+     "choice": "title:11cc0e1d",
+     "by": "person",
+     "entries": [
+      "title"
+     ]
+    },
+    "order/beat:cccccccccc": {
+     "rank": 1.0
+    },
+    "strategy/opening": {
+     "choice": "part:beat:cccccccccc",
+     "by": "person",
+     "entries": [
+      "order/beat:cccccccccc"
+     ]
+    },
+    "strategy/out": {
+     "choice": "as-is",
+     "by": "rushes",
+     "entries": []
+    },
+    "strategy/look": {
+     "choice": "as-is",
+     "by": "rushes",
+     "entries": []
+    }
+   },
+   "strategy": {
+    "decisions": [
+     {
+      "id": "point",
+      "about": "What it is for",
+      "ask": "What should somebody remember from this video?",
+      "depends": "how it opens, which parts stay, and the title",
+      "free": "brief",
+      "unknown": false,
+      "options": [
+       {
+        "id": "proposed",
+        "label": "One dry night gave back a boat everybody had forgotten.",
+        "short": "One dry night gave back a boat everybody had forgotten.",
+        "why": "the strongest thing I heard in your recordings",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/point",
+          "to": {
+           "choice": "proposed",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "What it is for: One dry night gave back a boat everybody had forgotten.",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "part:beat:aaaaaaaaaa",
+        "label": "“The boat lay under the harbour for eleven years.”",
+        "short": "“The boat lay under the harbour for eleven years.”",
+        "why": "a line with a number or a “most” in it stays with people",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "brief",
+          "to": "The one thing to remember: \"The boat lay under the harbour for eleven years.\""
+         },
+         {
+          "entry": "strategy/point",
+          "to": {
+           "choice": "part:beat:aaaaaaaaaa",
+           "by": "person",
+           "entries": [
+            "brief"
+           ]
+          }
+         }
+        ],
+        "say": "What it is for: “The boat lay under the harbour for eleven years.”",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:aaaaaaaaaa",
+         "file": "harbour.mov",
+         "t0": 2.0,
+         "t1": 5.5
+        }
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "One dry night gave back a boat everybody had forgotten.",
+      "why": "the strongest thing I heard in your recordings",
+      "clear": [],
+      "brief": "",
+      "op": "op0",
+      "handed": [
+       {
+        "entry": "strategy/point",
+        "to": {
+         "choice": "proposed",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "ask-c9108d06",
+      "about": "Who tied the boat to the wall?",
+      "ask": "Who tied the boat to the wall?",
+      "depends": "what the storyboard can say about it",
+      "free": "brief",
+      "unknown": true,
+      "options": [
+       {
+        "id": "leave",
+        "label": "Leave it as it is",
+        "short": "Leave it as it is",
+        "why": "the storyboard works without it",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/ask-c9108d06",
+          "to": {
+           "choice": "leave",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Who tied the boat to the wall? Leave it as it is",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "Leave it as it is",
+      "why": "the storyboard works without it",
+      "clear": [],
+      "brief": "",
+      "op": "op1",
+      "handed": [
+       {
+        "entry": "strategy/ask-c9108d06",
+        "to": {
+         "choice": "leave",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "title",
+      "about": "Title",
+      "ask": "What should it be called?",
+      "depends": "only the title",
+      "free": "title",
+      "unknown": false,
+      "options": [
+       {
+        "id": "title:64d74807",
+        "label": "The boat under the harbour",
+        "short": "The boat under the harbour",
+        "why": "it says what the video holds",
+        "now": false,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "title",
+          "drop": true
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:64d74807",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Title: The boat under the harbour",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "title:11cc0e1d",
+        "label": "One dry night",
+        "short": "One dry night",
+        "why": "another way to say it",
+        "now": true,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "title",
+          "to": "One dry night"
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:11cc0e1d",
+           "by": "person",
+           "entries": [
+            "title"
+           ]
+          }
+         }
+        ],
+        "say": "Title: One dry night",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "title:d02a821b",
+        "label": "What the water hid",
+        "short": "What the water hid",
+        "why": "another way to say it",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "title",
+          "to": "What the water hid"
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:d02a821b",
+           "by": "person",
+           "entries": [
+            "title"
+           ]
+          }
+         }
+        ],
+        "say": "Title: What the water hid",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "decided",
+      "by": "person",
+      "chosen": "One dry night",
+      "why": "another way to say it",
+      "clear": [
+       {
+        "entry": "title",
+        "drop": true
+       }
+      ],
+      "brief": "",
+      "op": "op2",
+      "handed": [
+       {
+        "entry": "title",
+        "drop": true
+       },
+       {
+        "entry": "strategy/title",
+        "to": {
+         "choice": "title:64d74807",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "opening",
+      "about": "Opening",
+      "ask": "How should it open?",
+      "depends": "which part comes first; the others keep their order",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "part:beat:aaaaaaaaaa",
+        "label": "Eleven years under water",
+        "short": "Eleven years under water",
+        "why": "A forgotten boat, and a number nobody expects.",
+        "now": false,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "order/beat:cccccccccc",
+          "drop": true
+         },
+         {
+          "entry": "strategy/opening",
+          "to": {
+           "choice": "part:beat:aaaaaaaaaa",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Opening: Eleven years under water",
+        "touches": [
+         {
+          "id": "beat:cccccccccc",
+          "title": "The water goes down"
+         }
+        ],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:aaaaaaaaaa",
+         "file": "harbour.mov",
+         "t0": 2.0,
+         "t1": 5.5
+        }
+       },
+       {
+        "id": "part:beat:cccccccccc",
+        "label": "The water goes down",
+        "short": "The water goes down",
+        "why": "The night everything changed.",
+        "now": true,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "order/beat:cccccccccc",
+          "to": {
+           "rank": 1.0
+          }
+         },
+         {
+          "entry": "strategy/opening",
+          "to": {
+           "choice": "part:beat:cccccccccc",
+           "by": "person",
+           "entries": [
+            "order/beat:cccccccccc"
+           ]
+          }
+         }
+        ],
+        "say": "Opening: The water goes down",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:cccccccccc",
+         "file": "harbour.mov",
+         "t0": 12.0,
+         "t1": 15.1
+        }
+       }
+      ],
+      "state": "decided",
+      "by": "person",
+      "chosen": "The water goes down",
+      "why": "The night everything changed.",
+      "clear": [
+       {
+        "entry": "order/beat:cccccccccc",
+        "drop": true
+       }
+      ],
+      "brief": "",
+      "op": "op3",
+      "handed": [
+       {
+        "entry": "order/beat:cccccccccc",
+        "drop": true
+       },
+       {
+        "entry": "strategy/opening",
+        "to": {
+         "choice": "part:beat:aaaaaaaaaa",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "out",
+      "about": "What to leave out",
+      "ask": "Should anything else go, or come back?",
+      "depends": "only the part you pick",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "Keep these 4 parts",
+        "short": "Nothing more",
+        "why": "each of them adds something",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/out",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "What to leave out: Nothing more",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "back:beat:eeeeeeeeee",
+        "label": "Bring back “So, hello and welcome.”",
+        "short": "Bring back “So, hello and welcome.”",
+        "why": "I left it out: a greeting, before the story starts",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "beats/beat:eeeeeeeeee/keep",
+          "to": {
+           "keep": true
+          }
+         },
+         {
+          "entry": "strategy/out",
+          "to": {
+           "choice": "back:beat:eeeeeeeeee",
+           "by": "person",
+           "entries": [
+            "beats/beat:eeeeeeeeee/keep"
+           ]
+          }
+         }
+        ],
+        "say": "What to leave out: Bring back “So, hello and welcome.”",
+        "touches": [
+         {
+          "id": "beat:eeeeeeeeee",
+          "title": "So, hello and welcome."
+         }
+        ],
+        "seconds": 15.91,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:eeeeeeeeee",
+         "file": "harbour.mov",
+         "t0": 0.2,
+         "t1": 1.7
+        }
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "Nothing more",
+      "why": "each of them adds something",
+      "clear": [],
+      "brief": "",
+      "op": "op4",
+      "handed": [
+       {
+        "entry": "strategy/out",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "look",
+      "about": "Camera",
+      "ask": "Should the camera move?",
+      "depends": "the parts where somebody is on camera",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "Move in slowly on “Two old tractors”",
+        "short": "Slowly closer on “Two old tractors”",
+        "why": "it brings you closer where it matters",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/look",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Camera: Slowly closer on “Two old tractors”",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:dddddddddd",
+         "file": "harbour.mov",
+         "t0": 17.0,
+         "t1": 20.1
+        }
+       },
+       {
+        "id": "still",
+        "label": "Hold the picture still",
+        "short": "Hold the picture still",
+        "why": "calm, and nothing distracts from the words",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "beats/beat:aaaaaaaaaa/camera",
+          "to": {
+           "camera": "still"
+          }
+         },
+         {
+          "entry": "beats/beat:dddddddddd/camera",
+          "to": {
+           "camera": "still"
+          }
+         },
+         {
+          "entry": "strategy/look",
+          "to": {
+           "choice": "still",
+           "by": "person",
+           "entries": [
+            "beats/beat:aaaaaaaaaa/camera",
+            "beats/beat:dddddddddd/camera"
+           ]
+          }
+         }
+        ],
+        "say": "Camera: Hold the picture still",
+        "touches": [
+         {
+          "id": "beat:aaaaaaaaaa",
+          "title": "Eleven years under water"
+         },
+         {
+          "id": "beat:dddddddddd",
+          "title": "Two old tractors"
+         }
+        ],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "Slowly closer on “Two old tractors”",
+      "why": "it brings you closer where it matters",
+      "clear": [],
+      "brief": "",
+      "op": "op4",
+      "handed": [
+       {
+        "entry": "strategy/look",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     }
+    ],
+    "ask": {
+     "hands-off": [],
+     "guided": [],
+     "hands-on": []
+    },
+    "rest": [],
+    "again": true,
+    "unfit": []
+   }
+  },
+  {
+   "name": "the first opening again",
+   "entries": {
+    "strategy/point": {
+     "choice": "proposed",
+     "by": "rushes",
+     "entries": []
+    },
+    "strategy/ask-c9108d06": {
+     "choice": "leave",
+     "by": "rushes",
+     "entries": []
+    },
+    "title": "One dry night",
+    "strategy/title": {
+     "choice": "title:11cc0e1d",
+     "by": "person",
+     "entries": [
+      "title"
+     ]
+    },
+    "strategy/opening": {
+     "choice": "part:beat:aaaaaaaaaa",
+     "by": "person",
+     "entries": []
+    },
+    "strategy/out": {
+     "choice": "as-is",
+     "by": "rushes",
+     "entries": []
+    },
+    "strategy/look": {
+     "choice": "as-is",
+     "by": "rushes",
+     "entries": []
+    }
+   },
+   "strategy": {
+    "decisions": [
+     {
+      "id": "point",
+      "about": "What it is for",
+      "ask": "What should somebody remember from this video?",
+      "depends": "how it opens, which parts stay, and the title",
+      "free": "brief",
+      "unknown": false,
+      "options": [
+       {
+        "id": "proposed",
+        "label": "One dry night gave back a boat everybody had forgotten.",
+        "short": "One dry night gave back a boat everybody had forgotten.",
+        "why": "the strongest thing I heard in your recordings",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/point",
+          "to": {
+           "choice": "proposed",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "What it is for: One dry night gave back a boat everybody had forgotten.",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "part:beat:aaaaaaaaaa",
+        "label": "“The boat lay under the harbour for eleven years.”",
+        "short": "“The boat lay under the harbour for eleven years.”",
+        "why": "a line with a number or a “most” in it stays with people",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "brief",
+          "to": "The one thing to remember: \"The boat lay under the harbour for eleven years.\""
+         },
+         {
+          "entry": "strategy/point",
+          "to": {
+           "choice": "part:beat:aaaaaaaaaa",
+           "by": "person",
+           "entries": [
+            "brief"
+           ]
+          }
+         }
+        ],
+        "say": "What it is for: “The boat lay under the harbour for eleven years.”",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:aaaaaaaaaa",
+         "file": "harbour.mov",
+         "t0": 2.0,
+         "t1": 5.5
+        }
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "One dry night gave back a boat everybody had forgotten.",
+      "why": "the strongest thing I heard in your recordings",
+      "clear": [],
+      "brief": "",
+      "op": "op0",
+      "handed": [
+       {
+        "entry": "strategy/point",
+        "to": {
+         "choice": "proposed",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "ask-c9108d06",
+      "about": "Who tied the boat to the wall?",
+      "ask": "Who tied the boat to the wall?",
+      "depends": "what the storyboard can say about it",
+      "free": "brief",
+      "unknown": true,
+      "options": [
+       {
+        "id": "leave",
+        "label": "Leave it as it is",
+        "short": "Leave it as it is",
+        "why": "the storyboard works without it",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/ask-c9108d06",
+          "to": {
+           "choice": "leave",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Who tied the boat to the wall? Leave it as it is",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "Leave it as it is",
+      "why": "the storyboard works without it",
+      "clear": [],
+      "brief": "",
+      "op": "op1",
+      "handed": [
+       {
+        "entry": "strategy/ask-c9108d06",
+        "to": {
+         "choice": "leave",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "title",
+      "about": "Title",
+      "ask": "What should it be called?",
+      "depends": "only the title",
+      "free": "title",
+      "unknown": false,
+      "options": [
+       {
+        "id": "title:64d74807",
+        "label": "The boat under the harbour",
+        "short": "The boat under the harbour",
+        "why": "it says what the video holds",
+        "now": false,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "title",
+          "drop": true
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:64d74807",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Title: The boat under the harbour",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "title:11cc0e1d",
+        "label": "One dry night",
+        "short": "One dry night",
+        "why": "another way to say it",
+        "now": true,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "title",
+          "to": "One dry night"
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:11cc0e1d",
+           "by": "person",
+           "entries": [
+            "title"
+           ]
+          }
+         }
+        ],
+        "say": "Title: One dry night",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "title:d02a821b",
+        "label": "What the water hid",
+        "short": "What the water hid",
+        "why": "another way to say it",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "title",
+          "to": "What the water hid"
+         },
+         {
+          "entry": "strategy/title",
+          "to": {
+           "choice": "title:d02a821b",
+           "by": "person",
+           "entries": [
+            "title"
+           ]
+          }
+         }
+        ],
+        "say": "Title: What the water hid",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "decided",
+      "by": "person",
+      "chosen": "One dry night",
+      "why": "another way to say it",
+      "clear": [
+       {
+        "entry": "title",
+        "drop": true
+       }
+      ],
+      "brief": "",
+      "op": "op2",
+      "handed": [
+       {
+        "entry": "title",
+        "drop": true
+       },
+       {
+        "entry": "strategy/title",
+        "to": {
+         "choice": "title:64d74807",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "opening",
+      "about": "Opening",
+      "ask": "How should it open?",
+      "depends": "which part comes first; the others keep their order",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "part:beat:aaaaaaaaaa",
+        "label": "Eleven years under water",
+        "short": "Eleven years under water",
+        "why": "A forgotten boat, and a number nobody expects.",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/opening",
+          "to": {
+           "choice": "part:beat:aaaaaaaaaa",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Opening: Eleven years under water",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:aaaaaaaaaa",
+         "file": "harbour.mov",
+         "t0": 2.0,
+         "t1": 5.5
+        }
+       },
+       {
+        "id": "part:beat:cccccccccc",
+        "label": "The water goes down",
+        "short": "The water goes down",
+        "why": "The night everything changed.",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "order/beat:cccccccccc",
+          "to": {
+           "rank": 1.0
+          }
+         },
+         {
+          "entry": "strategy/opening",
+          "to": {
+           "choice": "part:beat:cccccccccc",
+           "by": "person",
+           "entries": [
+            "order/beat:cccccccccc"
+           ]
+          }
+         }
+        ],
+        "say": "Opening: The water goes down",
+        "touches": [
+         {
+          "id": "beat:cccccccccc",
+          "title": "The water goes down"
+         }
+        ],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:cccccccccc",
+         "file": "harbour.mov",
+         "t0": 12.0,
+         "t1": 15.1
+        }
+       }
+      ],
+      "state": "decided",
+      "by": "person",
+      "chosen": "Eleven years under water",
+      "why": "A forgotten boat, and a number nobody expects.",
+      "clear": [],
+      "brief": "",
+      "op": "op5",
+      "handed": [
+       {
+        "entry": "strategy/opening",
+        "to": {
+         "choice": "part:beat:aaaaaaaaaa",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "out",
+      "about": "What to leave out",
+      "ask": "Should anything else go, or come back?",
+      "depends": "only the part you pick",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "Keep these 4 parts",
+        "short": "Nothing more",
+        "why": "each of them adds something",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/out",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "What to leave out: Nothing more",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       },
+       {
+        "id": "back:beat:eeeeeeeeee",
+        "label": "Bring back “So, hello and welcome.”",
+        "short": "Bring back “So, hello and welcome.”",
+        "why": "I left it out: a greeting, before the story starts",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "beats/beat:eeeeeeeeee/keep",
+          "to": {
+           "keep": true
+          }
+         },
+         {
+          "entry": "strategy/out",
+          "to": {
+           "choice": "back:beat:eeeeeeeeee",
+           "by": "person",
+           "entries": [
+            "beats/beat:eeeeeeeeee/keep"
+           ]
+          }
+         }
+        ],
+        "say": "What to leave out: Bring back “So, hello and welcome.”",
+        "touches": [
+         {
+          "id": "beat:eeeeeeeeee",
+          "title": "So, hello and welcome."
+         }
+        ],
+        "seconds": 15.91,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:eeeeeeeeee",
+         "file": "harbour.mov",
+         "t0": 0.2,
+         "t1": 1.7
+        }
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "Nothing more",
+      "why": "each of them adds something",
+      "clear": [],
+      "brief": "",
+      "op": "op4",
+      "handed": [
+       {
+        "entry": "strategy/out",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     },
+     {
+      "id": "look",
+      "about": "Camera",
+      "ask": "Should the camera move?",
+      "depends": "the parts where somebody is on camera",
+      "free": "note",
+      "unknown": false,
+      "options": [
+       {
+        "id": "as-is",
+        "label": "Move in slowly on “Two old tractors”",
+        "short": "Slowly closer on “Two old tractors”",
+        "why": "it brings you closer where it matters",
+        "now": true,
+        "recommended": true,
+        "set": [
+         {
+          "entry": "strategy/look",
+          "to": {
+           "choice": "as-is",
+           "by": "person",
+           "entries": []
+          }
+         }
+        ],
+        "say": "Camera: Slowly closer on “Two old tractors”",
+        "touches": [],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": {
+         "part": "beat:dddddddddd",
+         "file": "harbour.mov",
+         "t0": 17.0,
+         "t1": 20.1
+        }
+       },
+       {
+        "id": "still",
+        "label": "Hold the picture still",
+        "short": "Hold the picture still",
+        "why": "calm, and nothing distracts from the words",
+        "now": false,
+        "recommended": false,
+        "set": [
+         {
+          "entry": "beats/beat:aaaaaaaaaa/camera",
+          "to": {
+           "camera": "still"
+          }
+         },
+         {
+          "entry": "beats/beat:dddddddddd/camera",
+          "to": {
+           "camera": "still"
+          }
+         },
+         {
+          "entry": "strategy/look",
+          "to": {
+           "choice": "still",
+           "by": "person",
+           "entries": [
+            "beats/beat:aaaaaaaaaa/camera",
+            "beats/beat:dddddddddd/camera"
+           ]
+          }
+         }
+        ],
+        "say": "Camera: Hold the picture still",
+        "touches": [
+         {
+          "id": "beat:aaaaaaaaaa",
+          "title": "Eleven years under water"
+         },
+         {
+          "id": "beat:dddddddddd",
+          "title": "Two old tractors"
+         }
+        ],
+        "seconds": 14.18,
+        "keeps": [],
+        "loses": [],
+        "show": null
+       }
+      ],
+      "state": "handed",
+      "by": "rushes",
+      "chosen": "Slowly closer on “Two old tractors”",
+      "why": "it brings you closer where it matters",
+      "clear": [],
+      "brief": "",
+      "op": "op4",
+      "handed": [
+       {
+        "entry": "strategy/look",
+        "to": {
+         "choice": "as-is",
+         "by": "rushes",
+         "entries": []
+        }
+       }
+      ]
+     }
+    ],
+    "ask": {
+     "hands-off": [],
+     "guided": [],
+     "hands-on": []
+    },
+    "rest": [],
+    "again": true,
+    "unfit": []
+   }
+  }
+ ]
+}

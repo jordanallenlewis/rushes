@@ -28,7 +28,7 @@ from .. import edit_log
 from ..cache import atomic_write, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
-from ..storyboard import approve, edits, read
+from ..storyboard import approve, edits, read, strategy
 from ..util import log, now
 from . import guard
 
@@ -235,6 +235,7 @@ def view(
         "files": files,
         "log": history,
         "approval": approve.state(run, doc, entries, said),
+        "strategy": strategy.view(doc, said, history, _profile(prof, dirs)),
     }
 
 
@@ -244,12 +245,18 @@ def _tall(doc: dict, files: dict[str, dict]) -> bool:
     return bool(first) and (first.get("height") or 0) > (first.get("width") or 0)
 
 
-def _captions_on(prof: str, dirs: list[str]) -> bool:
+def _profile(prof: str, dirs: list[str]) -> Any:
     from ..profiles import ProfileError, load  # noqa: PLC0415
 
     try:
-        p = load(prof, dirs)
+        return load(prof, dirs)
     except ProfileError:
+        return None
+
+
+def _captions_on(prof: str, dirs: list[str]) -> bool:
+    p = _profile(prof, dirs)
+    if p is None:
         return True
     return bool(p.get("captions.burn", True)) and str(p.get("captions.mode", "running")) != "off"
 

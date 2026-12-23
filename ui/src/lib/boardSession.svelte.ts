@@ -2,7 +2,7 @@
 // An edit is shown first and sent after; when the server refuses it, it is taken back and the page says why.
 import type { Client, EditSent } from './api';
 import { ApiError } from './api';
-import { addUp, type EditState, type Names, type Operation } from './editLog';
+import { addUp, type Change, type EditState, type Names, type Operation } from './editLog';
 import * as sb from './storyboard';
 
 const FAST = 700;
@@ -15,7 +15,8 @@ const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) =>
 export interface Draft { id: string; side: 'start' | 'end'; t: number }
 
 export class BoardSession {
-  replies = $state<Record<string, string>>({});
+  /** A decision the person takes back into their own hands, at any level. */
+  reopened = $state<string | null>(null);
   answer = $state.raw<sb.BoardAnswer | null>(null);
   making = $state.raw<sb.Making | null>(null);
   loaded = $state(false);
@@ -27,6 +28,8 @@ export class BoardSession {
   private known = $state.raw<Operation[]>([]);
   private waiting = $state.raw<Operation[]>([]);
   private sending = false;
+  /** The edits on their way, and the look at what the server makes of them. */
+  private sent: Promise<void> = Promise.resolve();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private open_ = false;
   private asked = 0;
@@ -56,6 +59,9 @@ export class BoardSession {
   readonly beats = $derived(new Map(this.doc ? sb.beatsOf(this.doc).map((b) => [b.id, b]) : []));
   readonly names: Names = $derived(Object.fromEntries([...this.beats].map(([id, b]) => [id, sb.nameOf(b)])));
   readonly steps = $derived(sb.nextSteps(this.operations, this.state.undone));
+  readonly strategy = $derived(this.answer?.strategy ?? null);
+  /** Whether the server has answered to every change: until then its options are those from before it. */
+  readonly settled = $derived(this.answer?.log?.operations.length === this.operations.length);
   readonly busy = $derived(this.making?.state === 'running');
   /** A better version waits: the page never changes under a person's hands. */
   readonly newer = $derived(!!this.answer && this.answer.state === 'ready' && this.answer.newest !== this.answer.rev && !this.busy);
@@ -150,6 +156,16 @@ export class BoardSession {
     this.settle();
     this.push({ say, set: Object.entries(set).map(([entry, to]) => ({ entry, to })), ...(needs?.length ? { needs } : {}) });
   }
+  /** One answer: its changes, and the storyboard made again when it says what the video is about. */
+  async decide(say: string, set: Change[]): Promise<void> {
+    this.settle();
+    this.reopened = null;
+    const brief = (this.state.entries.brief as string | undefined) ?? '';
+    this.push({ say, set });
+    const again = this.strategy?.again && ((this.state.entries.brief as string | undefined) ?? '') !== brief;
+    await this.sent;
+    if (again && !this.refused) await this.make();
+  }
   undo(op: string | null = this.steps.undo): void {
     this.settle();
     if (op) this.push({ undo: op });
@@ -166,18 +182,20 @@ export class BoardSession {
     if (by) this.push({ undo: by.op });
   }
 
-  private push(what: { say?: string; set: { entry: string; to: unknown }[]; needs?: string[] } | { undo: string }): void {
+  private push(what: { say?: string; set: Change[]; needs?: string[] } | { undo: string }): void {
     if (!this.answer || this.answer.state !== 'ready') return;
     this.refused = null;
     const row = (x: typeof what): Operation => ({ schema: 'rushes.edit_log/1', op: newId(), by: 'person', at: new Date().toISOString(), ...x });
     const rows = [row(what)];
     const pin = `storyboard/${this.profile}`;
     // the first edit notes which version it was made on, so that a later one never moves things under the person
-    if (!('undo' in what) && !Object.hasOwn(this.state.entries, pin) && !what.set.some((c) => c.entry === pin)) {
+    // what the video is for changes no part by itself: it asks for a new version
+    const purpose = !('undo' in what) && what.set.every((c) => c.entry === 'brief' || c.entry.startsWith('strategy/'));
+    if (!('undo' in what) && !purpose && !Object.hasOwn(this.state.entries, pin) && !what.set.some((c) => c.entry === pin)) {
       rows.unshift(row({ set: [{ entry: pin, to: { rev: this.answer.rev } }] }));
     }
     this.waiting = [...this.waiting, ...rows];
-    void this.send();
+    if (!this.sending) this.sent = this.send();
   }
 
   private async send(): Promise<void> {
@@ -206,7 +224,7 @@ export class BoardSession {
       }
     }
     this.sending = false;
-    if (switched) await this.refresh();
+    if (switched || this.strategy) await this.refresh();
   }
   private touchesVersion(row: Operation): boolean {
     if (!('undo' in row)) return row.set.some((c) => c.entry.startsWith('storyboard/')) && !!row.say;

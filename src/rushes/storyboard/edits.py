@@ -5,7 +5,8 @@ does the same sum in ``ui/src/lib/storyboard.ts`` so that an edit shows at once;
 holds the examples both must agree on.
 
 Entries, each one small thing so that every change can be undone on its own, in any order:
-``beats/<id>/keep`` {keep}, ``beats/<id>/start`` {t0}, ``beats/<id>/end`` {t1}, ``order/<id>`` {rank}, ``title`` text, and
+``beats/<id>/keep`` {keep}, ``beats/<id>/start`` {t0}, ``beats/<id>/end`` {t1}, ``beats/<id>/camera`` {camera: push-in | still}, ``order/<id>`` {rank}, ``title`` text,
+``brief`` text, ``strategy/<decision>`` {choice, by} (``rushes.storyboard.strategy``), and
 ``storyboard/<profile>`` {rev}: the version of the proposal the person works on, so a better one never moves things
 under their hands.
 
@@ -30,7 +31,8 @@ EPS = 1e-3
 TITLE_MOST = 120
 CAPTION_CHARS = 32  # captions.max_chars of the built-in profiles
 CAPTION_CHARS_TALL = 18  # and of short-vertical
-SECTIONS = ("beats", "order", "title", "storyboard")
+BRIEF_MOST = 2000
+SECTIONS = ("beats", "order", "title", "storyboard", "brief", "strategy")
 
 
 def r3(x: float) -> float:
@@ -63,6 +65,7 @@ def resolve(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> dict:
                 "rank": (entries.get(f"order/{key}") or {}).get("rank", b["rank"]),
                 "moved": f"order/{key}" in entries,
                 "cut": abs(t0 - at["t0"]) > EPS or abs(t1 - at["t1"]) > EPS,
+                **(entries.get(f"beats/{key}/camera") or {}),
             }
         )
     rows.sort(key=lambda r: (r["rank"], r["id"]))
@@ -125,18 +128,20 @@ def check(doc: dict, words: dict[str, dict], operation: dict) -> None:
             if value is not None and len(value) > TITLE_MOST:
                 raise _no(f"A title has at most {TITLE_MOST} characters.")
             continue
-        if section == "storyboard":
+        if section == "brief" and value is not None and len(value) > BRIEF_MOST:
+            raise _no(f"This is longer than {BRIEF_MOST} characters.")
+        if section in ("storyboard", "brief", "strategy"):
             continue
         key, _, what = rest.partition("/")
         if key not in parts:
             raise _no("This part is not in the storyboard any more.", "Reload the page to see the newest storyboard.")
         if section == "order":
             continue
-        field = {"keep": "keep", "start": "t0", "end": "t1"}.get(what)
+        field = {"keep": "keep", "start": "t0", "end": "t1", "camera": "camera"}.get(what)
         if field is None or (value is not None and set(value) != {field}):
             raise _no("This change does not belong to the storyboard.")
         at = parts[key]["at"]
-        if value is not None and field != "keep" and not at["t0"] - EPS <= value[field] <= at["t1"] + EPS:
+        if value is not None and field in ("t0", "t1") and not at["t0"] - EPS <= value[field] <= at["t1"] + EPS:
             raise _no("A part can only be shortened inside what Rushes chose.")
 
 
