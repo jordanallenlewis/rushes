@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest';
+import { ApiError } from '../../src/lib/api';
+import { hashFor, parseHash } from '../../src/lib/app.svelte';
+import { problemsOf, sayChanges, sayFacts, sayValue, styleName, trouble, when } from '../../src/lib/styleWords';
+import type { Envelope } from '../../src/lib/types';
+
+const facts = { 'cut.max_pause': 0.3, 'captions.burn': true, 'captions.size': 0.11, 'moves.style': 'energetic', 'sound.music': 'none', 'render.width': 1920, 'render.height': 1080 };
+const error = (code: string, status = 409, message = 'the hub said no', more = {}) => new ApiError(status, { rushes_json: 1, command: 'x', ok: false, data: { code, ...more }, error: { kind: 'usage', message, fix: 'rushes profile sign-in' }, warnings: [] } as unknown as Envelope);
+
+describe('what a style does, in words', () => {
+  it('says the four or five things people notice', () => {
+    expect(sayFacts(facts)).toBe('Fast cuts, big captions, lively zooms, no music');
+    expect(sayFacts({ ...facts, 'cut.max_pause': 1.4, 'captions.burn': false, 'moves.style': 'subtle', 'sound.music': 'auto' })).toBe('Long pauses, no captions, music');
+    expect(sayFacts({ ...facts, 'render.width': 1080, 'render.height': 1920, 'captions.size': 0.056 })).toBe('Upright, fast cuts, captions, lively zooms, no music');
+    expect(sayFacts({})).toBe('');
+  });
+  it('says nothing it does not know', () => {
+    expect(sayFacts({ 'cut.max_pause': 0.7 })).toBe('Natural pauses');
+    expect(sayValue('some.key', { a: 1 })).toBe('{"a":1}');
+    expect(sayValue('some.key', 'x'.repeat(200))).toHaveLength(58);
+  });
+  it('puts width and height together, what people see first, and what is theirs', () => {
+    const rows = sayChanges([
+      { key: 'sound.music', label: 'Music', from: 'auto', to: 'none' }, { key: 'render.width', label: 'W', from: 1920, to: 1080 }, { key: 'render.height', label: 'H', from: 1080, to: 1920 },
+      { key: 'captions.size', label: 'Size', from: 0.078, to: 0.07, yours: 0.05, yours_wins: true }, { key: 'odd.key', label: 'Something new', from: 1, to: 2 },
+    ], { 'render.width': 1080, 'render.height': 1920 });
+    expect(rows.map((r) => r.what)).toEqual(['Shape of the picture', 'Caption size', 'Music', 'Something new']);
+    expect(rows[0]).toMatchObject({ from: 'wide', to: 'upright' });
+    expect(rows[1]).toMatchObject({ from: 'medium', to: 'big', yours: 'medium' });
+  });
+  it('never shows a change that reads the same on both sides', () => {
+    for (const [key, from, to] of [['captions.position', 0.88, 0.86], ['captions.size', 0.07, 0.075], ['render.width', 1280, 1920], ['render.fps', 25, 30]] as const) {
+      const [r] = sayChanges([{ key, label: key, from, to }]);
+      expect(r.from, key).not.toBe(r.to);
+    }
+  });
+  it('writes names and dates for reading', () => {
+    expect(styleName('quick-cuts')).toBe('Quick cuts');
+    expect(when('2026-12-19T23:59:00Z')).toBe('19 December 2026');
+    expect(when('soon')).toBe('');
+  });
+});
+
+describe('what went wrong, for a person', () => {
+  it('names each state and never a command or "hub"', () => {
+    for (const [code, kind] of [['closed', 'closed'], ['off', 'off'], ['unreachable', 'unreachable'], ['signed_out', 'signed_out'], ['not_found', 'gone'], ['blocked', 'blocked'], ['bad_signature', 'old'], ['daily_limit', 'other'], ['new_word', 'other']]) {
+      const t = trouble(error(code));
+      expect(t.kind).toBe(kind);
+      expect(`${t.title} ${t.text}`).not.toMatch(/\bhub\b|rushes profile|undefined/);
+    }
+  });
+  it('says why a style was blocked', () => {
+    expect(trouble(error('blocked', 409, 'a/b was blocked by the people who run the hub: it is spam')).text).toBe('The people who run the site blocked it: it is spam.');
+  });
+  it('lists what the site found', () => {
+    expect(problemsOf(error('refused', 400, 'no', { problems: [{ key: 'good_for', text: 'Take the address out.' }, {}] }))).toEqual(['Take the address out.']);
+    expect(problemsOf(new Error('x'))).toEqual([]);
+  });
+});
+
+describe('addresses', () => {
+  it('go there and back', () => {
+    for (const h of ['#/styles', '#/styles/sam/loud', '#/styles/%40sam', '#/profiles/my-show/share']) expect(hashFor(parseHash(h))).toBe(h);
+    expect(parseHash('#/styles/sam/loud').section).toBe('sam/loud');
+    expect(parseHash('#/styles/@sam').section).toBe('@sam');
+    expect(parseHash('#/profiles/my-show/share')).toMatchObject({ view: 'styles', section: 'share:my-show' });
+    expect(parseHash('#/profiles/my-show').view).toBe('profiles');
+  });
+});

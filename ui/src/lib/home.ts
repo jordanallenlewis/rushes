@@ -119,3 +119,4 @@ export const SIGNOFF_DOCS_URL = doc('how-to/sign-off.md');
 export const FIRST_VIDEO_URL = doc('tutorials/first-video.md');
 export const WORKERS_DOCS_URL = doc('remote-workers.md');
 export const AGENTS_DOCS_URL = doc('agents.md');
+export const FILES_URL = doc('reference/shared-styles.md');

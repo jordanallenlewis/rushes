@@ -51,6 +51,15 @@ import type {
   Version,
   VersionCompare,
   VersionReverted,
+  HubSignin,
+  HubState,
+  SharedStyle,
+  StyleCompare,
+  StyleHave,
+  StyleList,
+  StylePlan,
+  StyleThread,
+  StyleUpdate,
 } from './types';
 import type { Operation } from './editLog';
 import type { BoardAnswer, Making } from './storyboard';
@@ -91,6 +100,7 @@ export interface ClientOptions {
 }
 
 const enc = encodeURIComponent;
+const stylePath = (id: string) => `api/hub/styles/${id.split('/').map(enc).join('/')}`;
 
 export function tokenFrom(href: string): string | null {
   try {
@@ -188,6 +198,7 @@ export class Client {
       profile_preview: caps.profile_preview === true,
       style: caps.style === true,
       storyboard: caps.storyboard === true,
+      hub: caps.hub === true,
     };
   }
   takes(): Promise<Take[]> {
@@ -425,6 +436,30 @@ export class Client {
   light(take: string, key: string, path: string, at?: number): string { return this.url(`media/${enc(take)}/@light/${key}/${path}`, { at }, true); }
   source(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}`, {}, true); }
   poster(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}/poster.jpg`, {}, true); }
+  // ---- shared styles. The server asks the site; the page never does.
+  hub(): Promise<HubState> { return this.get('api/hub'); }
+  hubSwitch(enabled: boolean): Promise<HubState> { return this.post('api/hub', { enabled }); }
+  hubSignIn(): Promise<HubSignin> { return this.post('api/hub/signin', {}); }
+  hubSignOut(): Promise<{ signed_out: boolean }> { return this.post('api/hub/signout', {}); }
+  sharedStyles(query: { q?: string; kind?: string; pace?: string; sort?: string; page?: number }, signal?: AbortSignal): Promise<StyleList> { return this.request('GET', 'api/hub/styles', query, undefined, signal); }
+  stylesBy(handle: string, page = 1): Promise<StyleList> { return this.get(`api/hub/people/${enc(handle)}`, { page }); }
+  styleUpdates(): Promise<{ profiles: StyleHave[] }> { return this.get('api/hub/updates'); }
+  sharedStyle(id: string): Promise<SharedStyle> { return this.get(stylePath(id)); }
+  styleMedia(id: string, what: 'poster.jpg' | 'clip.mp4'): string { return this.url(`${stylePath(id)}/${what}`, {}, true); }
+  styleCompare(id: string, profile: string): Promise<StyleCompare> { return this.get(`${stylePath(id)}/compare`, { with: profile }); }
+  styleGet(id: string, name: string): Promise<{ profile: string; done: boolean }> { return this.post(`${stylePath(id)}/get`, { name, yes: true }); }
+  styleTry(id: string, take: string): Promise<Run> { return this.post(`${stylePath(id)}/try`, { take }); }
+  styleRate(id: string, body: { stars: number; aspects: Record<string, string>; good: string; better: string }): Promise<unknown> { return this.post(`${stylePath(id)}/rating`, body); }
+  styleUnrate(id: string): Promise<unknown> { return this.post(`${stylePath(id)}/rating/remove`, {}); }
+  styleComments(id: string): Promise<{ comments: StyleThread[] }> { return this.get(`${stylePath(id)}/comments`); }
+  styleComment(id: string, text: string, reply_to?: string): Promise<{ comments: StyleThread[] }> { return this.post(`${stylePath(id)}/comments`, reply_to ? { text, reply_to } : { text }); }
+  styleUncomment(id: string): Promise<unknown> { return this.post(`api/hub/comments/${enc(id)}/remove`, {}); }
+  styleReport(id: string, body: { reason: string; note: string; type?: 'comment' | 'rating'; id?: string }): Promise<unknown> { return this.post(`${stylePath(id)}/report`, body); }
+  styleWithdraw(id: string): Promise<{ done: boolean }> { return this.post(`${stylePath(id)}/withdraw`, { yes: true }); }
+  styleUpdate(profile: string, yes: boolean): Promise<StyleUpdate> { return this.post(`api/profiles/${enc(profile)}/update`, { yes }); }
+  styleBack(profile: string): Promise<{ version: number }> { return this.post(`api/profiles/${enc(profile)}/back`, {}); }
+  stylePublish(profile: string, body: Record<string, string | number>, signal?: AbortSignal): Promise<StylePlan> { return this.request('POST', `api/profiles/${enc(profile)}/publish`, {}, body, signal); }
+
   /** A file into the take: one request when small, else chunks that resume where the upload got (`resumeUpload`). */
   async upload(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<{ file: string; size: number }> {
     if (file.size <= CHUNK || !this.resumable) return this.uploadWhole(take, file, onProgress, signal);

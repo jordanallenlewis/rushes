@@ -3,14 +3,15 @@
   // middle, and the sliders in the inspector; each slider stands for exact profile keys, shown on demand. A built-in
   // profile is never changed: it is duplicated. Nothing is saved until "Save as…".
   import { onMount, untrack } from 'svelte';
-  import { app } from '../lib/app.svelte';
+  import { app, styleHref } from '../lib/app.svelte';
   import { SENDS_TEXT, serviceGroups } from '../lib/aiServices';
   import { commands } from '../lib/commands.svelte';
+  import { hub } from '../lib/hub.svelte';
   import { cleanProfileDescription, profileName } from '../lib/home';
   import { profileStore as store } from '../lib/profiles.svelte';
   import { MACROS, defaultAnswers, duplicateOf, keysOf, macroKeys, moveTo, profileSlug, sameDraft, saysOf, setKey, shownValue, stopOf, wordOf, type Macro, type MacroKey, type ProfileDraft } from '../lib/profileStyle';
   import { shell } from '../lib/shell.svelte';
-  import type { AiServices, KeyValue, ProfilePreview, ProfileQuestion, ProfileRow } from '../lib/types';
+  import type { AiServices, KeyValue, ProfilePreview, ProfileQuestion, ProfileRow, StyleHave } from '../lib/types';
   import BeforeAfter from '../components/BeforeAfter.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
@@ -75,6 +76,18 @@
     } catch (e) { failed = true; app.error(e, 'Could not list the profiles'); }
   }
   onMount(() => { void load(); });
+
+  // profiles that build on a shared style: is there a newer version? Only asked when there is such a profile.
+  let have = $state.raw<StyleHave[]>([]);
+  const shared = $derived(current ? hub.state?.profiles[current.id] ?? null : null);
+  const news = (id: string) => { const h = have.find((x) => x.profile === id); return !h ? '' : h.blocked ? 'Taken down' : (h.newest ?? 0) > h.version ? 'Update' : ''; };
+  $effect(() => {
+    if (!app.caps.hub) return;
+    untrack(() => {
+      hub.forTake = null;
+      void hub.load().then(async () => { if (hub.state?.enabled && Object.keys(hub.state.profiles).length) have = (await app.client.styleUpdates()).profiles; }).catch(() => undefined);
+    });
+  });
 
   function select(id: string) {
     said = '';
@@ -235,7 +248,7 @@
   <li class="prow" class:on={current?.id === e.id} data-profile={e.id}>
     <button class="pick" aria-current={current?.id === e.id ? 'true' : undefined} onclick={() => select(e.id)} onkeydown={(ev) => rowKeys(ev, e.id)}>
       <span class="name">{e.label}</span>
-      {#if changed(e)}<span class="mark">{e.kind === 'draft' ? 'Not saved' : 'Changed'}</span>{/if}
+      {#if changed(e)}<span class="mark">{e.kind === 'draft' ? 'Not saved' : 'Changed'}</span>{:else if news(e.id)}<span class="mark">{news(e.id)}</span>{/if}
     </button>
   </li>
 {/snippet}
@@ -327,6 +340,7 @@
         {#if entries.own.length}<ul aria-labelledby="pl-own">{#each entries.own as e (e.id)}{@render pick(e)}{/each}</ul>
         {:else}<p class="none">None yet. Duplicate a built-in profile to make it yours.</p>{/if}
       {/if}
+      {#if app.caps.hub}<a class="find" href="#/styles"><Icon name="search" size={14} />Find more styles</a>{/if}
     </nav>
     <main class="pane" data-kind={current.kind}>
       <header class="head">
@@ -404,6 +418,8 @@
             {/if}
           {/if}
         </p>
+        {#if shared}<a class="btn" href={styleHref(shared.split('@')[0])}>{news(current.id) === 'Update' ? 'See the update' : 'Its shared style'}</a>
+        {:else if app.caps.hub && current.kind === 'own' && !dirty}<a class="btn" href="#/profiles/{encodeURIComponent(current.id)}/share">Share this style</a>{/if}
         {#if work}
           {#if current.kind === 'draft'}<button class="btn ghost" onclick={discard}>Discard</button>{/if}
           <button class="btn" data-command="profiles.revert" disabled={!dirty} onclick={revert}>Revert</button>
@@ -437,6 +453,8 @@
   .prow.on .pick, .pick:hover { color: var(--c-text); }
   .pick .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mark { flex: none; color: var(--c-warning); font-size: var(--fs-micro); line-height: var(--lh-micro); }
+  .find { display: flex; align-items: center; gap: var(--s-3); min-height: var(--h-sm); margin-top: var(--s-5); padding: 0 var(--s-4); border-radius: var(--r-sm); color: var(--c-muted); text-decoration: none; }
+  .find:hover { background: var(--c-hover); color: var(--c-text); }
   .none { padding: var(--s-2) var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
 
   .pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -511,7 +529,8 @@
     .side :global(.edge) { display: none; }
   }
   @media (max-width: 719px) {
-    .plist { width: 100%; max-height: 200px; border-right: 0; border-bottom: 1px solid var(--c-line); }
+    .plist { width: 100%; max-height: 220px; padding-bottom: 0; border-right: 0; border-bottom: 1px solid var(--c-line); }
+    .find { position: sticky; bottom: 0; background: var(--c-surface); }
     .pane { flex-basis: 100%; } /* under the list, not in no width beside it */
     .head { flex-wrap: wrap; }
     .form .input { width: 160px; }
@@ -519,7 +538,7 @@
     .status { flex-basis: 100%; }
   }
   @media (pointer: coarse) {
-    .pick { height: var(--h-touch); }
+    .pick, .find { height: var(--h-touch); }
     input[type='range'] { height: var(--h-touch); }
     input[type='range']::-webkit-slider-thumb { width: 24px; height: 24px; margin-top: -11px; }
     .k .input { height: var(--h-touch); }
