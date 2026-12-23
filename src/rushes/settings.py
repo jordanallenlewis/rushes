@@ -1,8 +1,9 @@
 """This computer's choices: which devices and which AI service Rushes uses, for every profile.
 
 One small TOML file, ``~/.config/rushes/settings.toml`` (``RUSHES_SETTINGS`` names another), holding ordinary profile
-keys of the ``[hardware]`` and ``[llm]`` sections. `rushes.profiles.load` layers it right above the built-in ``base``
-profile, so a profile that names its own value, ``--hardware`` and ``--set`` still win. ``rushes setup`` and the
+keys of the ``[hardware]`` and ``[llm]`` sections and local display names in ``[computers]``.
+`rushes.profiles.load` layers profile keys above the built-in ``base`` profile. Values in the chosen profile,
+``--hardware`` and ``--set`` still win. ``rushes setup`` and the
 studio's setup and settings pages write it; the file existing is also how they know the first run is over. It never
 holds a key or a token: only the name of the environment variable that does (``llm.api_key_env``).
 """
@@ -30,42 +31,59 @@ def exists() -> bool:
     return path().is_file()
 
 
-def read() -> dict[str, Any]:
-    """The chosen values as flat profile keys; ``{}`` without a file. ProfileError when the file cannot be used."""
+def _read() -> tuple[dict[str, Any], dict[str, str]]:
+    """Flat profile keys and separate computer names. ProfileError when the file cannot be used."""
     from .profiles import ProfileError, flatten  # noqa: PLC0415
 
     p = path()
     try:
         data = tomllib.loads(p.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {}
+        return {}, {}
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
         raise ProfileError(f"{p}: cannot be read: {e}") from e
+    names = data.pop("computers", {})
+    if not isinstance(names, dict) or any(k not in ("local", "env") or not isinstance(v, str) for k, v in names.items()):
+        raise ProfileError(f"{p}: invalid computer names")
     bad = sorted(k for k, v in data.items() if k not in SECTIONS or not isinstance(v, dict))
     if bad:
-        raise ProfileError(f"{p}: {bad[0]!r} does not belong here (only [hardware] and [llm]); put it in a profile")
-    return flatten(data)
+        raise ProfileError(f"{p}: {bad[0]!r} does not belong here (only [hardware], [llm] and [computers]); put it in a profile")
+    return flatten(data), names
 
 
-def write(updates: dict[str, Any]) -> dict[str, Any]:
+def read() -> dict[str, Any]:
+    """Only profile keys. Computer names never affect a run or its cache."""
+    return _read()[0]
+
+
+def computer_names() -> dict[str, str]:
+    return _read()[1]
+
+
+def write(updates: dict[str, Any], *, names: dict[str, str] | None = None) -> dict[str, Any]:
     """Set flat profile keys (None removes one) and return what the file now holds; ``write({})`` only makes sure the
     file exists. The result is checked against the profile schema first, then written in one atomic replace."""
     from .cache import file_lock  # noqa: PLC0415
 
     # one writer at a time: the read-merge-replace below would otherwise drop a concurrent save
     with file_lock(path().with_name(path().name + ".lock")):
-        return _write(updates)
+        return _write(updates, names or {})
 
 
-def _write(updates: dict[str, Any]) -> dict[str, Any]:
+def _write(updates: dict[str, Any], names: dict[str, str]) -> dict[str, Any]:
     from .profiles import Profile, ProfileError, unflatten, validate  # noqa: PLC0415
 
-    values = {k: v for k, v in {**read(), **updates}.items() if v is not None}
+    prior, computers = _read()
+    values = {k: v for k, v in {**prior, **updates}.items() if v is not None}
     errs = validate(Profile("settings", path(), values, dict.fromkeys(values, str(path()))))
     if errs:
         raise ProfileError("these settings are invalid:\n  " + "\n  ".join(errs))
     text = HEADER
-    for section, keys in sorted(unflatten(values).items()):
+    sections = unflatten(values)
+    computers.update(names)
+    if any(computers.values()):
+        sections["computers"] = {k: v for k, v in computers.items() if v}
+    for section, keys in sorted(sections.items()):
         text += f"\n[{section}]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in sorted(keys.items()))
     p = path()
     p.parent.mkdir(parents=True, exist_ok=True)

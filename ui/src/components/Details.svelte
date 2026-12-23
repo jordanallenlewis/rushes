@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { namedDevice, type ComputerNames } from '../lib/runState';
   import { onMount } from 'svelte';
   import type { Session } from '../lib/session.svelte';
   import { deviceLabel, fmtSecs, lanes, type RunView } from '../lib/runModel';
@@ -12,7 +13,7 @@
   let whereOpen = $state(false);
   let whereButton = $state<HTMLButtonElement>();
 
-  let { s, run, selected = $bindable(null), onclose, onrerun, readOnly = false }: { s: Session; run: RunView; selected?: string | null; onclose: () => void; onrerun: () => void; readOnly?: boolean } = $props();
+  let { names, s, run, selected = $bindable(null), onclose, onrerun, readOnly = false }: { names?: ComputerNames; s: Session; run: RunView; selected?: string | null; onclose: () => void; onrerun: () => void; readOnly?: boolean } = $props();
   // On a phone the panel is a full-screen sheet: it takes focus while open and gives it back to its toggle.
   const phone = typeof matchMedia === 'function' && matchMedia('(max-width: 600px)').matches;
   let closeButton: HTMLButtonElement;
@@ -34,7 +35,7 @@
     e.preventDefault();
   }
   const focus = $derived(selected ? run.stages[selected] : null);
-  const laneRows = $derived(run.run && !run.ended ? lanes(run) : []);
+  const laneRows = $derived(run.run && !run.ended ? lanes(run).map((lane) => ({ ...lane, label: namedDevice(lane.id, names) ?? lane.label })) : []);
   const failed = $derived(run.gates.filter((g) => !g.ok && !g.warn_only));
   const warnings = $derived(run.gates.filter((g) => !g.ok && g.warn_only));
   const passed = $derived(run.gates.filter((g) => g.ok));
@@ -44,19 +45,19 @@
 <div class="details-panel panel" bind:this={panel} role="dialog" tabindex="-1" aria-label="Run details" aria-modal={phone ? true : undefined} onkeydown={trap}>
   <header><h2>Run details</h2><button class="btn icon ghost" bind:this={closeButton} aria-label="Close run details" onclick={onclose}><Icon name="x" /></button></header>
   <button bind:this={whereButton} class="btn sm where-link" onclick={() => (whereOpen = true)}><Icon name="chip" />Where steps run</button>
-  {#if whereOpen}<WhereStepsRun {run} lastSecs={s.lastSecs} live={app.caps.stage_devices === true} returnTo={whereButton} onclose={() => (whereOpen = false)} />{/if}
+  {#if whereOpen}<WhereStepsRun {names} {run} lastSecs={s.lastSecs} live={app.caps.stage_devices === true} returnTo={whereButton} onclose={() => (whereOpen = false)} />{/if}
   <div class="graph"><Stepper {run} {selected} onselect={(stage) => (selected = selected === stage ? null : stage)} /></div>
   <ul class="phone-stages" aria-label="Stage list">
     {#each run.order as name (name)}
       {@const stage = run.stages[name]}
       {@const word = stage.status === 'failed' && stage.error?.kind === 'interrupted' ? 'stopped' : stage.status}
-      <li><span class="status {word}"><Icon name={word === 'done' ? 'check' : word === 'failed' ? 'x' : word === 'running' ? 'dot' : 'pause'} />{word}</span><b>{name}</b><span>{stage.secs != null ? fmtSecs(stage.secs) : ''}</span><span>{deviceLabel(stage.backend ?? stage.lane).name}</span></li>
+      <li><span class="status {word}"><Icon name={word === 'done' ? 'check' : word === 'failed' ? 'x' : word === 'running' ? 'dot' : 'pause'} />{word}</span><b>{name}</b><span>{stage.secs != null ? fmtSecs(stage.secs) : ''}</span><span>{namedDevice(stage.backend ?? stage.lane, names, stage.lane) ?? deviceLabel(stage.backend ?? stage.lane).name}</span></li>
     {/each}
   </ul>
   {#if focus}
     <section class="stage-card" aria-label="Stage {focus.name}">
       <h3>{focus.name}</h3>
-      <dl><dt>Status</dt><dd>{focus.status}</dd>{#if focus.secs != null}<dt>Took</dt><dd>{fmtSecs(focus.secs)}</dd>{/if}{#if focus.backend || focus.lane}<dt>Device</dt><dd>{deviceLabel(focus.backend ?? focus.lane).name}</dd>{/if}{#if focus.fps}<dt>Speed</dt><dd>{focus.fps.toFixed(1)} fps</dd>{/if}{#if focus.message}<dt>Note</dt><dd>{focus.message}</dd>{/if}</dl>
+      <dl><dt>Status</dt><dd>{focus.status}</dd>{#if focus.secs != null}<dt>Took</dt><dd>{fmtSecs(focus.secs)}</dd>{/if}{#if focus.backend || focus.lane}<dt>Device</dt><dd>{namedDevice(focus.backend ?? focus.lane, names, focus.lane) ?? deviceLabel(focus.backend ?? focus.lane).name}</dd>{/if}{#if focus.fps}<dt>Speed</dt><dd>{focus.fps.toFixed(1)} fps</dd>{/if}{#if focus.message}<dt>Note</dt><dd>{focus.message}</dd>{/if}</dl>
       {#if picture.has(focus.name) && focus.status === 'done'}<BeforeAfter take={s.take} profile={s.profile} stage={focus.name} at={0} compact />{/if}
       <button class="btn" disabled={!!s.active || readOnly} onclick={onrerun}><Icon name="rerun" />Re-run {focus.name}</button>
     </section>

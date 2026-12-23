@@ -1,10 +1,10 @@
 <script lang="ts">
   // Hardware: every device Rushes can use as one 56 px row with its live meters and a switch; the selected device's
   // reservation, connection and last jobs are in the inspector. A change is saved at once.
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { commands } from '../lib/commands.svelte';
-  import { clock, deviceRows, jobTime, lastJobs, type DeviceRow, type Meter } from '../lib/hardware';
+  import { clock, computerGroups, deviceRows, jobTime, lastJobs, type DeviceRow, type Meter } from '../lib/hardware';
   import { choiceBody, currentChoice, holderText } from '../lib/setup';
   import { shell } from '../lib/shell.svelte';
   import { chrome, requestGraphicsInstall } from '../lib/platform';
@@ -27,8 +27,17 @@
   let paired = $state<PairedWorker[]>([]); let sharing = $state<Sharing | null>(null); let sharingBusy = $state(false);
 
   const rows = $derived(hw ? deviceRows(hw, live, choice, offlineSince, paired) : []);
+  const groups = $derived(hw ? computerGroups(hw, rows, paired, live) : []);
+  let missingSince = $state<Record<string, number>>({});
+  $effect(() => {
+    const missing = groups.filter((g) => g.state.text === 'Offline').map((g) => g.id);
+    const now = Date.now() / 1000;
+    const previous = untrack(() => missingSince);
+    missingSince = Object.fromEntries(missing.map((id) => [id, previous[id] ?? now]));
+  });
   const current = $derived(rows.find((r) => r.id === selected) ?? null);
-  const pairedOf = $derived(current?.worker ? paired.find((w) => w.id === current.worker) ?? null : null);
+  const computer = $derived(groups.find((g) => g.id === (current?.worker ?? 'local')));
+  const pairedOf = $derived(current?.worker && current.worker !== 'env' ? paired.find((w) => w.id === current.worker) ?? null : null);
   const open = $derived(shell.inspector('hardware'));
   const jobs = $derived(current ? lastJobs(live, current.id) : []);
   const reserved = $derived(!hw ? '' : hw.reserved.run ? `The GPU is reserved now by ${holderText(hw.reserved.run)}.` : hw.reserved.studio ? 'The GPU is reserved now for the open studio.' : '');
@@ -36,9 +45,49 @@
   const inspectorKeys = $derived(commands.shown('panel.inspector', 'Mod+Alt+I'));
   $effect(() => { document.title = 'Hardware · Rushes'; });
 
+  let revision = 0;
+  let editing = $state('');
+  let draft = $state('');
+  let renaming = $state(false);
+  let field = $state<HTMLInputElement>();
+  async function edit(id = '', name = '') {
+    if (renaming) return;
+    const previous = editing;
+    editing = id;
+    draft = name;
+    await tick();
+    if (id) { field?.focus(); field?.select(); }
+    else list?.querySelector<HTMLButtonElement>(`[data-rename="${previous}"]`)?.focus();
+  }
+  async function rename(event: SubmitEvent) {
+    event.preventDefault();
+    if (renaming || !editing || [...draft].length > 60) return;
+    renaming = true;
+    try {
+      const { name } = await app.client.renameComputer(editing, draft);
+      revision++;
+      if (hw && editing === 'local') {
+        if (name) hw.name = name;
+        else await load(true);
+      } else if (hw?.worker && editing === 'env') {
+        hw.worker.name = name || hw.worker.default_name || hw.worker.machine || hw.worker.address;
+      } else {
+        const worker = paired.find((w) => w.id === editing);
+        if (worker) worker.name = name || worker.default_name || worker.machine || worker.address;
+      }
+      tested = null;
+      said = draft ? 'Name saved.' : 'Default name restored.';
+      renaming = false;
+      await edit();
+    } catch (e) { app.error(e, 'Could not save the name'); }
+    finally { renaming = false; }
+  }
+
   async function load(quiet = false) {
     try {
+      const before = revision;
       const next = await app.client.hardware();
+      if (before !== revision) return;
       if (next.worker?.state === 'missing') offlineSince ??= Date.now() / 1000; else offlineSince = null;
       hw = next; failed = false;
       if (!saving) choice = currentChoice(next);
@@ -57,7 +106,8 @@
   /** The paired workers, asked now (each with a short timeout), and whether this computer is shared. */
   async function loadWorkers() {
     if (!app.caps.workers) return;
-    try { const w = await app.client.workers(); paired = w.workers; sharing = w.sharing; } catch { /* the rows stay as they were */ }
+    const before = revision;
+    try { const w = await app.client.workers(); if (before !== revision) return; paired = w.workers; sharing = w.sharing; } catch { /* the rows stay as they were */ }
   }
   /** While this computer is shared, its code, its pairs and a new pair show here as they change. */
   async function loadSharing() {
@@ -201,7 +251,7 @@
   <div class="insp" data-testid="device-details">
     {#if current}
       <header>
-        <h2>{current.name}</h2>
+        <h2>{current.name === computer?.name ? current.name : `${computer?.name} · ${current.name}`}</h2>
         <p class="dim">{current.kind}{current.size ? ` · ${current.size}` : ''}</p>
       </header>
       <dl class="facts">
@@ -240,7 +290,7 @@
             </details>
           {/if}
         </section>
-      {:else if current.toggles === 'worker' && hw?.worker}
+      {:else if current.worker === 'env' && hw?.worker}
         <section aria-labelledby="hw-connection">
           <h3 class="label" id="hw-connection">Connection</h3>
           {#if hw.worker.address}<p class="mono url" data-testid="worker-url">{hw.worker.address}</p>{/if}
@@ -310,20 +360,43 @@
       {/if}
       <div class="cols" aria-hidden="true"><span>Device</span><span>Memory</span><span>Load</span><span>Temp</span><span>State</span><span class="use">Use</span></div>
       <ul class="devices" bind:this={list} aria-label="Devices">
-        {#each rows as r, i (r.id)}
-          <li class="drow" data-device={r.id} data-tone={r.state.tone} class:on={selected === r.id}>
-            <button class="pick" aria-current={selected === r.id ? 'true' : undefined} onclick={() => select(r.id)} onkeydown={(e) => rowKeys(e, i)}>
-              <span class="name">{r.name}</span>
-              <span class="kind">{r.kind}{#if !r.memory && r.size}{' · '}{r.size}{/if}</span>
-            </button>
-            {@render meter(r.memory, `Memory of ${r.name}`, '')}
-            {@render meter(r.util, `Load of ${r.name}`, '')}
-            <span class="temp num mono">{r.temp ?? ''}</span>
-            <div class="state">
-              <span class="now {r.state.tone}" data-testid="device-state">{r.state.text}</span>
-              {#if r.warning}<span class="warn" data-testid="device-warning" title="Rushes never closes another program, so close it yourself if you want the room.">{r.warning}</span>{/if}
+        {#each groups as group (group.id)}
+          <li data-computer={group.id}>
+            <div class="computer">
+              {#if editing === group.id}
+                <form onsubmit={rename}>
+                  <input class="input" aria-label="Computer name" placeholder="Default name" bind:this={field} bind:value={draft} disabled={renaming}
+                    onkeydown={(e) => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); void edit(); } }} />
+                  <button class="btn sm" disabled={renaming || [...draft].length > 60}>Save</button>
+                  <button type="button" class="btn sm ghost" disabled={renaming} onclick={() => edit()}>Cancel</button>
+                  {#if [...draft].length > 60}<span class="note bad" role="alert">Use up to 60 characters.</span>{/if}
+                </form>
+              {:else}
+                <h2>{group.name}</h2>
+                <span class="now {group.state.tone}">{group.state.text === 'Offline' && missingSince[group.id] ? `Offline since ${clock(missingSince[group.id])}` : group.state.text}</span>
+                {#if app.caps.workers && (group.id !== 'env' || hw.worker?.address)}
+                  <button class="btn sm ghost" data-rename={group.id} aria-label="Rename {group.name}" onclick={() => edit(group.id, group.name)}>Rename</button>
+                {/if}
+              {/if}
             </div>
-            {#if r.toggles}<button class="switch" role="switch" aria-checked={r.on} aria-label="Use {r.name} for Rushes" data-command="hardware.toggle-{r.toggles}" onclick={() => toggle(r)}></button>{:else}<span class="noswitch"></span>{/if}
+            <ul class="devices" aria-label={group.name}>
+              {#each group.devices as r (r.id)}
+                <li class="drow" data-device={r.id} data-tone={r.state.tone} class:on={selected === r.id}>
+                  <button class="pick" aria-current={selected === r.id ? 'true' : undefined} onclick={() => select(r.id)} onkeydown={(e) => rowKeys(e, rows.indexOf(r))}>
+                    <span class="name">{r.name}</span>
+                    <span class="kind">{r.kind}{#if !r.memory && r.size}{' · '}{r.size}{/if}</span>
+                  </button>
+                  {@render meter(r.memory, `Memory of ${r.name}`, '')}
+                  {@render meter(r.util, `Load of ${r.name}`, '')}
+                  <span class="temp num mono">{r.temp ?? ''}</span>
+                  <div class="state">
+                    <span class="now {r.state.tone}" data-testid="device-state">{r.state.text}</span>
+                    {#if r.warning}<span class="warn" data-testid="device-warning" title="Rushes never closes another program, so close it yourself if you want the room.">{r.warning}</span>{/if}
+                  </div>
+                  {#if r.toggles}<button class="switch" role="switch" aria-checked={r.on} aria-label="Use {r.name} for Rushes" data-command="hardware.toggle-{r.toggles}" onclick={() => toggle(r)}></button>{:else}<span class="noswitch"></span>{/if}
+                </li>
+              {/each}
+            </ul>
           </li>
         {/each}
       </ul>
@@ -362,7 +435,7 @@
   {#if open}<div class="side"><Inspector label="Device" agent={details} /></div>{/if}
 </div>
 
-{#if adding}<AddWorker onclose={() => (adding = false)} onadded={added} />{/if}
+{#if adding}<AddWorker ownAddress={sharing?.address ?? hw?.address} onclose={() => (adding = false)} onadded={added} />{/if}
 
 <style>
   .hardware { flex: 1; min-height: 0; display: flex; }
@@ -372,6 +445,15 @@
   .cols { height: var(--h-sm); color: var(--c-faint); font-size: var(--fs-micro); line-height: var(--lh-micro); font-weight: var(--fw-micro); letter-spacing: 0.04em; text-transform: uppercase; }
   .cols .use { justify-self: end; }
   .devices { list-style: none; margin: 0; padding: 0; }
+  .computer, .computer form { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-3); }
+  .computer { margin-top: var(--s-4); padding: var(--s-2) var(--s-5); border-bottom: 1px solid var(--c-line); }
+  .devices .devices .name, .devices .devices .kind { padding-left: var(--s-4); }
+  .computer h2 { font-size: var(--fs-lg); overflow-wrap: anywhere; }
+  .computer .now { font-size: var(--fs-sm); overflow-wrap: anywhere; }
+  .computer > button { margin-left: auto; }
+  .computer form { width: 100%; }
+  .computer input { flex: 1 1 12rem; min-width: 0; }
+  .said { overflow-wrap: anywhere; }
   .drow { position: relative; height: 56px; border-radius: var(--r-sm); }
   .drow + .drow::before { content: ''; position: absolute; top: 0; right: var(--s-5); left: var(--s-5); border-top: 1px solid var(--c-line); }
   .drow:hover, .drow.on { background: var(--c-hover); }
@@ -451,6 +533,14 @@
     .cols { display: none; }
     .drow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px; }
     .meter, .temp { display: none; }
+  }
+  @media (max-width: 600px) {
+    .pane { padding-inline: var(--s-2); }
+    .computer { padding-inline: var(--s-3); }
+    .computer input { flex-basis: 100%; }
+    .computer > button { min-height: var(--h-touch); }
+    .drow { column-gap: var(--s-2); padding-inline: var(--s-3); }
+    .pairs li { flex-wrap: wrap; }
   }
   @media (pointer: coarse) {
     .drow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; height: 64px; }

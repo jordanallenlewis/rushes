@@ -8,7 +8,7 @@
   import { newestFrame, type KeptFrame } from '../lib/frameStrip';
   import { seek } from '../lib/seek.svelte';
   import { withSchedStatus } from '../lib/runModel';
-  import type { RunSummary, RemedyAction } from '../lib/runState';
+  import type { ComputerNames, RunSummary, RemedyAction } from '../lib/runState';
   import Details from '../components/Details.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import LiveFrame from '../components/LiveFrame.svelte';
@@ -20,6 +20,10 @@
   import VersionHistory from '../components/VersionHistory.svelte';
 
   let { s, summary, startRun, master, readOnly = false, choice }: { choice?: Snippet; master: boolean; readOnly?: boolean; s: Session; summary: RunSummary; startRun: (opts?: { from?: string; set?: string[] }) => Promise<void> } = $props();
+  let names = $state<ComputerNames>();
+  $effect(() => {
+    if (app.caps.workers) void app.client.workers().then((result) => { names = result; }).catch(() => {});
+  });
   const r = $derived(withSchedStatus(s.run, s.status?.stages, s.status?.schedule?.deps, s.status?.schedule?.mode));
   const lastTurn = $derived(s.status?.turns?.at(-1) ?? null);
   let selected = $state<string | null>(null);
@@ -108,7 +112,7 @@
 {:else}
   <div class="run-view">
     <div class="top">
-    <StatusStrip
+    <StatusStrip {names}
       {master} {readOnly} changed={s.status?.qa_inputs_changed === true} onretry={() => startRun()}
       {summary} run={r} lastSecs={s.lastSecs} {detailsOpen} {busy}
       allSigned={!!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed')}
@@ -120,7 +124,7 @@
     <div hidden={detailsOpen}>{@render choice?.()}</div>
     {#if !s.active && lastTurn}<ResultCards turn={lastTurn} take={s.take} profile={s.profile} />{/if}
     {#if !detailsOpen && !s.active && !readOnly && app.caps.versions && s.status?.versions?.length}<VersionHistory take={s.take} profile={s.profile} versions={s.status.versions} onreverted={() => void s.refresh()} />{/if}
-    {#if detailsOpen}<Details {s} run={r} bind:selected {readOnly} onclose={() => (detailsOpen = false)} onrerun={rerun} />{/if}
+    {#if detailsOpen}<Details {names} {s} run={r} bind:selected {readOnly} onclose={() => (detailsOpen = false)} onrerun={rerun} />{/if}
     </div>
     <div class="preview"><LiveFrame {s} {master} pinned={following ? null : pinned} pinnedStage={scrubStage} /></div>
     <LiveScrub frames={kept} stage={scrubStage ?? 'run'} duration={s.duration} peaks={s.peaks} decisions={s.agent.decisions} bind:following bind:pinned />

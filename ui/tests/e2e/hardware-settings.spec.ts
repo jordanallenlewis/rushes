@@ -36,7 +36,7 @@ test.describe('hardware', () => {
   test('one 56 px row per device: its kind, 2 px meters with mono numbers, its state and a switch', async ({ page }) => {
     await hardware(page);
     await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Hardware' })).toHaveAttribute('aria-current', 'page');
-    const rows = devices(page).locator('li');
+    const rows = devices(page).locator('[data-device]');
     await expect(rows).toHaveCount(4);
     expect(await rows.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))).toEqual([56, 56, 56, 56]);
     await expect(device(page, 'nvidia-0')).toContainText('Local GPU');
@@ -75,6 +75,27 @@ test.describe('hardware', () => {
     // adding a worker is a secondary action: this screen has no primary button
     await expect(page.getByRole('button', { name: 'Add worker' })).toBeVisible();
     await expect(page.locator('#app .btn.primary:visible')).toHaveCount(0);
+  });
+
+  test('rename on a phone, cancel and restore the default', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.goto('#/hardware');
+    const local = page.locator('[data-computer=local]');
+    const rename = local.getByRole('button', { name: /Rename/ });
+    const field = local.getByRole('textbox');
+    await rename.click();
+    await field.fill('Cancel me');
+    await field.press('Escape');
+    await expect(rename).toBeFocused();
+    await rename.click();
+    await field.fill('A'.repeat(60));
+    await field.press('Enter');
+    await expect(local.getByRole('heading')).toHaveText('A'.repeat(60));
+    expect(await page.locator('.hardware').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await rename.click();
+    await field.fill('');
+    await field.press('Enter');
+    await expect(local.getByRole('heading')).toHaveText('Editing desk');
   });
 
   test('the meters update once a second and nothing moves', async ({ page }) => {
@@ -139,8 +160,10 @@ test.describe('hardware', () => {
     // the arrow keys move along the rows, and the inspector follows
     await device(page, 'worker').locator('.pick').focus();
     await page.keyboard.press('ArrowUp');
+    await expect(device(page, 'intel-0').locator('.pick')).toBeFocused();
+    await page.keyboard.press('Home');
     await expect(device(page, 'nvidia-0').locator('.pick')).toBeFocused();
-    await expect(details(page).getByRole('heading', { name: 'Example GPU 16' })).toBeVisible();
+    await expect(details(page).getByRole('heading', { name: 'Editing desk · Example GPU 16' })).toBeVisible();
     const jobs = details(page).locator('.jobs li');
     await expect(jobs).toHaveCount(10);
     for (const t of await jobs.locator('.num').allInnerTexts()) expect(t).toMatch(/^(\d+ s|\d+ min \d\d s)$/);
@@ -222,7 +245,7 @@ test.describe('hardware', () => {
     await expect(page.getByText('Example GPU 12 was paired. It applies to the next run.')).toBeVisible();
     // the worker of the fixture stays: several workers at once, each device with its own switch
     await expect(device(page, 'worker')).toContainText('Example GPU 24');
-    const row = devices(page).locator('li', { hasText: 'Example GPU 12' });
+    const row = devices(page).locator('[data-device]', { hasText: 'Example GPU 12' });
     await expect(row).toContainText('Worker · CUDA');
     await expect(row.getByTestId('device-state')).toHaveText('Ready');
     await expect(details(page).getByTestId('worker-url')).toHaveText('https://second-box.example:8792');
@@ -234,7 +257,7 @@ test.describe('hardware', () => {
     await expect(row.getByTestId('device-state')).toHaveText('Off');
     await details(page).getByTestId('worker-remove').click();
     await expect(page.getByText('was removed. It no longer takes footage from this computer.')).toBeVisible();
-    await expect(devices(page).locator('li', { hasText: 'Example GPU 12' })).toHaveCount(0);
+    await expect(devices(page).locator('[data-device]', { hasText: 'Example GPU 12' })).toHaveCount(0);
 
     // Escape closes the dialog and the focus goes back to its button
     await open.click();

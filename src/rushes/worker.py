@@ -840,7 +840,14 @@ class Worker:
                         materials[backend] = material
                 if materials:
                     info[eid]["cache_material"] = materials
-            self._probed = (now, {"engines": info, "device_memory_gb": mem})
+            from . import devices  # noqa: PLC0415
+
+            components = []
+            try:
+                components = devices.worker_components(list(mem))
+            except Exception:  # noqa: BLE001 - missing hardware details must not prevent work
+                pass
+            self._probed = (now, {"engines": info, "device_memory_gb": mem, "components": components})
 
     def health(self) -> dict:
         if self._probed is None or time.monotonic() - self._probed[0] > PROBE_S:
@@ -848,6 +855,8 @@ class Worker:
                 self._probe_engines()
             elif not self._probe_lock.locked():  # a paired studio waits a few seconds at most: refresh behind this answer
                 threading.Thread(target=self._probe_engines, daemon=True, name="rushes-probe").start()
+        from . import workers  # noqa: PLC0415
+
         probed = self._probed[1]
         # Model fetches happen outside the worker process. Refresh their cheap verified-stamp status on every health
         # request, even while the slower runtime/backend probes above stay cached for 60 seconds.
@@ -872,6 +881,8 @@ class Worker:
             "version": __version__,
             "busy": self.busy_check() or False,
             "machine": self.machine(),
+            "computer": workers.local_name(self.machine()),
+            "components": probed.get("components", []),
             "engines": probed["engines"],
             "device_memory_gb": probed["device_memory_gb"],
         }
@@ -1722,6 +1733,8 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                         msg = b""
                     return self._json(200, {"ok": True, **worker.pairing.begin(msg, str(body.get("name") or ""))})
                 token, pid = worker.pairing.confirm(str(body.get("session") or ""), str(body.get("confirm") or ""))
+            except RuntimeError as e:
+                return self._json(503, {"ok": False, "error": {"kind": "unavailable", "message": str(e)}})
             except lan.PairingRefused as e:
                 return self._json(403, {"ok": False, "error": {"kind": "unavailable", "message": str(e)}})
             _log(f"paired with {self.client_address[0]} ({pid})")
@@ -1888,6 +1901,11 @@ class _SharedServer(ThreadingHTTPServer):
         self._conns_lock = threading.Lock()
         super().__init__(addr, handler)
 
+    def server_bind(self) -> None:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
     def verify_request(self, request: Any, client_address: Any) -> bool:
         ip = str(client_address[0])
         with self._conns_lock:
@@ -2032,6 +2050,7 @@ class Sharing:
         from .contract import RushesError  # noqa: PLC0415
         from .range_cache import user_cache_dir  # noqa: PLC0415
 
+        lan.require_pairing()
         host = _share_host(host)
         folder = folder or share_folder()
         pem, fp, note = lan.ensure_cert(folder)
@@ -2058,7 +2077,9 @@ class Sharing:
                 srv = make_server(worker, host, port, lan.server_context(pem))
             except OSError as e:
                 worker.close()
-                raise RuntimeError(f"cannot listen on {host}:{port} ({e.strerror or e}): is this computer already shared?") from e
+                raise RuntimeError(
+                    f"cannot listen on {host}:{port} ({e.strerror or e}). Close any other program using port {port}."
+                ) from e
             worker.clean()  # this process holds the folder and the port now
         except BaseException:
             hold.__exit__(None, None, None)

@@ -89,19 +89,6 @@ export function deviceRows(hw: Hardware, live: HardwareLive | null, choice: Hard
       warning: hw.gpu.missing === null ? otherApps(hw) : null, ...meters(l), size: used?.memory_gb ? `${used.memory_gb} GB` : '',
     });
   }
-  if (hw.worker) {
-    const l = of('worker');
-    const offline = l ? l.state === 'offline' : hw.worker.state === 'missing';
-    const since = l?.since ?? offlineSince;
-    const state: DeviceRow['state'] = offline ? { text: since ? `Offline since ${clock(since)}` : 'Offline', tone: 'danger' }
-      : !choice.worker ? { text: 'Off', tone: 'muted' }
-      : (busy(l) ?? (hw.worker.state === 'busy' && !l ? { text: 'Busy', tone: 'busy' } : { text: 'Ready', tone: 'ready' }));
-    rows.push({
-      id: 'worker', name: hw.worker.name || 'Worker', kind: 'Remote worker', toggles: 'worker', on: choice.worker, state, warning: null, does: '', about: '',
-      ...meters(l), size: hw.worker.memory_gb ? `${hw.worker.memory_gb} GB` : '',
-    });
-  }
-  rows.push(...pairedRows(paired, live));
   rows.push({
     id: 'cpu', name: hw.cpu.name || 'Processor', kind: 'CPU', toggles: null, on: true, state: { text: hw.cpu.does_text, tone: 'muted' },
     does: '', about: '', warning: null, ...meters(of('cpu')), size: `${hw.cpu.cores} cores`,
@@ -113,6 +100,31 @@ export function deviceRows(hw: Hardware, live: HardwareLive | null, choice: Hard
       does: g.does_text, about: g.why, warning: null, ...meters(of(g.id)), size: g.memory_gb ? `${g.memory_gb} GB` : '',
     });
   }
+  if (hw.worker) {
+    const env = paired.find((w) => w.source === 'environment');
+    const first = env?.devices[0];
+    const model = first?.name || hw.worker.machine || env?.machine;
+    const fallback = hw.worker.machine === undefined ? hw.worker.name : '';
+    const l = of('worker');
+    const offline = l ? l.state === 'offline' : hw.worker.state === 'missing';
+    const since = l?.since ?? offlineSince;
+    const state: DeviceRow['state'] = env?.state === 'update' ? pairedState(env, true) : offline ? { text: since ? `Offline since ${clock(since)}` : 'Offline', tone: 'danger' }
+      : !choice.worker ? { text: 'Off', tone: 'muted' }
+      : (busy(l) ?? (hw.worker.state === 'busy' && !l ? { text: 'Busy', tone: 'busy' } : { text: 'Ready', tone: 'ready' }));
+    rows.push({
+      id: 'worker', worker: 'env', name: model || fallback || (first ? first.backend.toUpperCase() : 'Connection'),
+      kind: first?.kind || 'Remote worker', toggles: 'worker', on: choice.worker, state, warning: null, does: '', about: '',
+      ...meters(l), size: first?.memory_gb ? `${first.memory_gb} GB` : hw.worker.memory_gb ? `${hw.worker.memory_gb} GB` : '',
+    });
+    if (env) {
+      const main = rows[rows.length - 1];
+      for (const d of env.devices.slice(1)) {
+        rows.push({ ...main, ...meters(undefined), id: `worker-${d.backend}`, name: d.name || d.backend.toUpperCase(), kind: d.kind || 'GPU', toggles: null, size: d.memory_gb ? `${d.memory_gb} GB` : '' });
+      }
+      rows.push(...componentRows(env, state));
+    }
+  }
+  rows.push(...pairedRows(paired, live));
   return rows;
 }
 
@@ -129,25 +141,53 @@ function pairedState(w: PairedWorker, on: boolean): DeviceRow['state'] {
 export function pairedRows(paired: PairedWorker[], live: HardwareLive | null = null): DeviceRow[] {
   const rows: DeviceRow[] = [];
   for (const w of paired.filter((x) => x.source === 'paired')) {
-    const name = w.name || w.address.replace(/^https?:\/\//, '');
-    const base = { name, does: '', about: '', warning: null, worker: w.id };
+    const base = { does: '', about: '', warning: null, worker: w.id };
     function sample(id: string, on: boolean) {
       const reading = live?.devices.find((d) => d.id === id) ?? live?.devices.find((d) => d.id === `paired-${w.id}`);
-      const state = reading?.state === 'offline' ? 'missing' : reading?.state === 'busy' ? 'busy' : w.state;
+      const state = w.state === 'update' ? 'update' : reading?.state === 'offline' ? 'missing' : reading?.state === 'busy' ? 'busy' : w.state;
       return { id, ...meters(reading), state: pairedState({ ...w, state }, on) };
     }
-    if (!w.devices.length) {
-      rows.push({ ...base, ...sample(`paired-${w.id}`, false), kind: 'Worker', toggles: null, on: false, size: '' });
+    if (!w.devices.length && !w.components?.length) {
+      rows.push({ ...base, name: 'Connection', ...sample(`paired-${w.id}`, false), kind: w.address, toggles: null, on: false, size: '' });
       continue;
     }
     for (const d of w.devices) {
       rows.push({
-        ...base, ...sample(`paired-${w.id}-${d.backend}`, d.on), kind: `Worker · ${d.backend.toUpperCase()}`, toggles: 'device', on: d.on,
+        ...base, ...sample(`paired-${w.id}-${d.backend}`, d.on), name: d.name || (w.machine === undefined && w.name) || `${d.backend.toUpperCase()} GPU`, kind: `${d.kind || 'Worker'} · ${d.backend.toUpperCase()}`, toggles: 'device', on: d.on,
         backend: d.backend, size: d.memory_gb ? `${d.memory_gb} GB` : '',
       });
     }
+    rows.push(...componentRows(w, pairedState(w, true)));
   }
   return rows;
+}
+
+function componentRows(w: PairedWorker, state: DeviceRow['state']): DeviceRow[] {
+  return (w.components ?? []).map((part, i) => ({
+    ...part, id: `component-${w.id}-${i}`, worker: w.id, toggles: null, on: false,
+    state: state.tone === 'danger' ? state : { text: 'Not shared', tone: 'muted' },
+    size: '', does: '', about: '', warning: null, ...meters(undefined),
+  }));
+}
+
+export function computerGroups(hw: Hardware, rows: DeviceRow[], workers: PairedWorker[], live: HardwareLive | null) {
+  const groups: { id: string; name: string; state: DeviceRow['state']; devices: DeviceRow[] }[] = [{
+    id: 'local', name: hw.name || hw.gpus[0]?.name || 'This computer',
+    state: { text: 'This computer', tone: 'muted' }, devices: rows.filter((r) => !r.worker),
+  }];
+  if (hw.worker) {
+    const devices = rows.filter((r) => r.worker === 'env');
+    groups.push({ id: 'env', name: hw.worker.name || hw.worker.address || 'No address set', state: devices[0].state, devices });
+  }
+  for (const w of workers.filter((x) => x.source === 'paired')) {
+    const devices = rows.filter((r) => r.worker === w.id);
+    const sample = live?.devices.find((d) => d.id === `paired-${w.id}` || d.id.startsWith(`paired-${w.id}-`));
+    let state = pairedState(w, true);
+    if (w.state !== 'update' && sample?.state === 'offline') state = { text: sample.since ? `Offline since ${clock(sample.since)}` : 'Offline', tone: 'danger' };
+    else if (w.state === 'ok' && sample?.state === 'busy') state = busy(sample)!;
+    groups.push({ id: w.id, name: w.name || w.machine || w.address, state, devices });
+  }
+  return groups;
 }
 
 /** The last ten jobs of a device, the newest first. */
