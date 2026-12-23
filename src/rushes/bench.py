@@ -50,7 +50,7 @@ from .engines.remote import Client, RemoteEngine, config_from_env, worker_for
 from .engines.select import probed_backends
 from .media import fps_rational, probe, video_stream
 from .picture.halo import halo_score
-from .util import log
+from .util import log, put_in_place
 
 STATIC_DIFF = 0.004  # mean |luma difference| between two source frames at most this: a still shot
 HALO_STRIDE = 3  # halo is measured on every third frame (it is the slow metric)
@@ -217,7 +217,7 @@ def _job(
             if recorder is not None:
                 recorder.stage_end("matte")
         wall = time.perf_counter() - t0
-        os.replace(res.alpha, dst)
+        put_in_place(res.alpha, dst)
         doc = {"ok": True, "wall_s": wall, "frames": res.frames, "params": full, "why": why}
         if recorder is not None:
             doc["utilization"] = recorder.finish()["stages"]["matte"]

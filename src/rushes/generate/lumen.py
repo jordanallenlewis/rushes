@@ -40,8 +40,9 @@ from pathlib import Path
 from typing import Any
 
 from .. import closed
+from ..cache import replace_shared
 from ..contract import RushesError
-from ..util import log, user_cache_dir
+from ..util import log, put_in_place, user_cache_dir
 from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request
 
 UPSTREAM = "https://github.com/Leonxlnx/lumenshaders"
@@ -145,8 +146,8 @@ def install(force: bool = False) -> dict[str, Any]:
                 fix="retry; if it persists, the download is not the pinned commit",
             )
         if dest.exists() or dest.is_symlink():
-            os.replace(dest, old)
-        os.replace(top, dest)
+            replace_shared(dest, old)
+        replace_shared(top, dest)
     except OSError as e:
         raise RushesError("stage_failed", f"lumen: download or unpack failed: {e}", fix=f"retry ({INSTALL_CMD})") from e
     finally:
@@ -287,7 +288,7 @@ def loop(
     part = cache_dir / f".{key}.{uuid.uuid4().hex}.mkv"
     try:
         got = _run(job | {"out": str(part)}, float(settings.get("timeout_s") or DEFAULT_TIMEOUT_S))
-        part.replace(clip)
+        put_in_place(part, clip)
     finally:
         part.unlink(missing_ok=True)
     meta = {

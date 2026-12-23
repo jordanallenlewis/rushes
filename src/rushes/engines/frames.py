@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..cache import atomic_write
-from ..util import fhash, link_into_place, log, user_cache_dir
+from ..util import fhash, link_into_place, log, put_in_place, user_cache_dir
 from . import lanes
 from .ports import PORTS, BoundEngine, EngineCtx, EngineError, Port, device_label
 
@@ -770,7 +770,7 @@ class Remote:
                     if shares.stopped or shares.cancelled():
                         future.cancel()
                         return
-                    copy.replace(dst)
+                    put_in_place(copy, dst)
                     shares.done(True, job)
                     future.set_result(made)
                 else:

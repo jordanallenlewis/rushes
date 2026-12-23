@@ -26,13 +26,14 @@ import itertools
 import json
 import math
 import re
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import soundfile as sf
+
+from .util import run
 
 SR = 48000
 TAKE_VIDEO = "screen.mkv"  # the take's only video: ingest picks it as main, and its one audio stream is the narration
@@ -219,7 +220,7 @@ def build(
     cmd += ["-filter_complex", hold_filter(plan["holds"], frames, fps), "-map", "[v]", "-map", "1:a", "-r", f"{fps:.6f}"]
     cmd += ["-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "pcm_s24le"]
     cmd += [*DROP, "-metadata:s:a:0", "title=voice", str(out / TAKE_VIDEO)]
-    done = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace")
+    done = run(cmd, capture_output=True, encoding="utf-8", errors="replace", check=False)
     if done.returncode:
         raise RuntimeError(f"could not write {TAKE_VIDEO}: {done.stderr.strip()[-400:]}")
 

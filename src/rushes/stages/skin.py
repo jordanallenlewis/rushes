@@ -80,7 +80,7 @@ from ..picture.skin import (
 from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, stage, writes_mezzanine
 from ..range_cache import DEFAULT_MAX_GB, RangeCache, default_root, piece_range
 from ..timeline import load_pieces, output_fps, video_tail_clone_frames
-from ..util import fhash, link_into_place, log
+from ..util import fhash, link_into_place, log, put_in_place
 from .matte import _coverage, _has_face, rush_frames
 
 DIR = "skin"
@@ -982,7 +982,7 @@ def _retouch_piece(
         )
     lossless = mezzanine_encoder(kind, ypix).lossless
     outside = _outside_changed(tmp, rush, s0, frames, fps, fmt, keeps, budget, tail_clone) if lossless else None
-    os.replace(tmp, dst)
+    put_in_place(tmp, dst)
     return {"face_frames": faces, "matte": matte is not None, **meter.result(), "outside_changed": outside}
 
 
@@ -1211,7 +1211,7 @@ def _retouch_piece_torch(
             if outside:  # a fingerprint differs: count the differing samples exactly, against a fresh source decode
                 exact = [None if k is None else (k[0], _unpack(k[1], k[0]), k[2], _unpack(k[3], k[2])) for k in keeps]
                 outside = _outside_changed(tmp, rush, s0, frames, fps, fmt, exact, budget, tail_clone)
-    os.replace(tmp, dst)
+    put_in_place(tmp, dst)
     return {"face_frames": faces, "matte": matte is not None, **meter.result(), "outside_changed": outside}
 
 

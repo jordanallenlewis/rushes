@@ -109,7 +109,7 @@ from ..render.moves_io import load_segments, moves_input
 from ..templates import BUILTIN_DIR, FONTS_DIR, fill_params, load_spec, resolve, text_px
 from ..templates.lint import MIN_CONTRAST, accent_is_text, lint_template, surface_contrast
 from ..timeline import Piece, from_dicts, master_runtime, output_fps, to_output, to_take, words_in_pieces
-from ..util import log, run
+from ..util import log, put_in_place, run
 from .captions import NUMBER_WORDS
 from .cut import plan_sentence
 
@@ -903,7 +903,7 @@ def _trim_clip(clip: Path, head: int, tail: int, frames: int, fps: float) -> int
             tmp,
         ]
     )
-    tmp.replace(clip)
+    put_in_place(tmp, clip)
     return end - head
 
 
@@ -1080,7 +1080,7 @@ def _over_backdrop(clip: Path, loop: Path, frames: int, fps: float, W: int, H: i
         ["ffmpeg", "-v", "error", "-y", "-stream_loop", "-1", "-r", fps_arg(fps), "-i", loop, "-i", clip]
         + ["-filter_complex", graph, "-frames:v", str(frames), "-an", *LOSSLESS, tmp]
     )
-    tmp.replace(clip)
+    put_in_place(tmp, clip)
 
 
 def _record(ctx: Ctx, doc: dict) -> None:

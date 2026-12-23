@@ -42,7 +42,7 @@ from ..pipeline import Ctx, StageFailed, stage
 from ..render import ff
 from ..render.camera import Seg, move_filter, sample, zoom_box
 from ..timeline import from_dicts, output_fps
-from ..util import filter_script_flag, log, run
+from ..util import filter_script_flag, log, put_in_place, run
 from .picture import fit_chain
 
 DIR = "broll"
@@ -296,7 +296,7 @@ def render_clip(
             detail="A processed clip no longer matches the length of the original.",
             reportable=True,
         )
-    tmp.replace(dst)
+    put_in_place(tmp, dst)
     gf.unlink(missing_ok=True)
 
 
@@ -394,7 +394,7 @@ def bake_seams(clip: Path, n: int, fps: float, rate: str, colour, head: Iterable
             detail="A processed clip no longer matches the length of the original.",
             reportable=True,
         )
-    tmp.replace(clip)
+    put_in_place(tmp, clip)
 
 
 def _focus_box(entries: list[dict], clip_s: float, src, crop, how: str, size, state) -> tuple | None:  # noqa: ANN001

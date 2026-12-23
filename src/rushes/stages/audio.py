@@ -36,7 +36,7 @@ from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import explain, failure, plain_detail, track_hint
 from ..pipeline import Ctx, StageFailed, stage
 from ..timeline import from_dicts, intro_frame_range, output_fps, words_in_pieces
-from ..util import filter_script_flag, find_deep_filter, log, run, stderr_of, which
+from ..util import filter_script_flag, find_deep_filter, log, put_in_place, run, stderr_of, which
 
 
 def splice_graph(pieces: list[dict], fade_ms: int) -> str:
@@ -301,7 +301,7 @@ def _insert_intro_audio(
             theta = (np.arange(count, dtype=np.float32) + 0.5) / count * np.pi / 2
             y[slot : slot + count] = y[slot : slot + count] * np.sin(theta[:, None]) + tail * np.cos(theta[:, None])
             sf.write(str(tmp), np.clip(y, -1.0, 1.0), sr, subtype="FLOAT")
-    tmp.replace(path)
+    put_in_place(tmp, path)
 
 
 def loudnorm_2pass(src: Path, dst: Path, I: float, TP: float, pre: str = "") -> dict:

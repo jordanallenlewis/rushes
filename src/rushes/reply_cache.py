@@ -24,7 +24,7 @@ from typing import Any, Callable, Iterator
 
 import jsonschema
 
-from .cache import read_text_shared
+from .cache import read_text_shared, replace_shared
 from .contract import RushesError
 from .util import log
 
@@ -137,7 +137,7 @@ def _write_atomic(dst: Path, data: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
-        os.replace(tmp, dst)
+        replace_shared(Path(tmp), dst)
     finally:
         Path(tmp).unlink(missing_ok=True)
 

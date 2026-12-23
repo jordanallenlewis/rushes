@@ -42,6 +42,7 @@ import numpy as np
 
 from .. import exposure_match, redact
 from ..ffpipe import Pipe
+from ..util import put_in_place
 
 STYLES = ("rounded", "circle", "cutout")
 SIDES = ("right", "left")
@@ -1038,7 +1039,7 @@ def render_run(run: dict, cfg: dict, dst: Path) -> dict | None:
     if got != n:
         tmp.unlink(missing_ok=True)
         raise RuntimeError(f"camera overlay clip has {got} frames, the span needs {n}")
-    tmp.replace(dst)
+    put_in_place(tmp, dst)
     return styler.edge_steps
 
 
@@ -1146,4 +1147,4 @@ def render_morph(run: dict, dst: Path) -> None:
     if got != n:
         tmp.unlink(missing_ok=True)
         raise RuntimeError(f"face morph clip has {got} frames, it needs {n}")
-    tmp.replace(dst)
+    put_in_place(tmp, dst)

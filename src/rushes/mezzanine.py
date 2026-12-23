@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING
 from .artifacts import read_artifact, write_artifact
 from .contract import RushesError
 from .media import count_frames, fps_of, fps_rational, probe, video_stream
+from .util import put_in_place
 
 if TYPE_CHECKING:
     from .pipeline import Ctx
@@ -60,7 +61,7 @@ def _link(src: Path, dst: Path) -> None:
         os.link(src, tmp)
     except OSError:
         shutil.copy2(src, tmp)
-    os.replace(tmp, dst)
+    put_in_place(tmp, dst)
 
 
 def _cache(ctx: "Ctx"):  # noqa: ANN202

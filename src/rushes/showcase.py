@@ -13,7 +13,7 @@ from .contract import RushesError
 from .fonts import INTER_DIR
 from .range_cache import DEFAULT_MAX_GB, RangeCache, default_root
 from .timeline import intro_frame_range, output_fps
-from .util import fhash, jload, jsave
+from .util import fhash, jload, jsave, put_in_place
 
 LABEL_HOLD = 0.8
 TRANSITION = 0.25
@@ -348,7 +348,7 @@ def _copy_file(src: Path, dst: Path) -> None:
         os.link(src, tmp)
     except OSError:
         shutil.copy2(src, tmp)
-    os.replace(tmp, dst)
+    put_in_place(tmp, dst)
 
 
 def _copy_run(src: Path, dst: Path) -> None:
@@ -565,7 +565,7 @@ def assemble(clips: list[Path], labels: list[str], out: Path) -> Path:
     if result.returncode != 0:
         tmp.unlink(missing_ok=True)
         raise RushesError("stage_failed", f"showcase assembly failed: {result.stderr[-1000:]}", stage="render")
-    os.replace(tmp, out)
+    put_in_place(tmp, out)
     return out
 
 

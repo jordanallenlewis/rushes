@@ -8,7 +8,7 @@ from typing import Any
 
 from .. import ffprogress
 from ..source_tags import without_source_tags
-from ..util import log
+from ..util import fitting_command, log
 
 # How long a delivery encode's progress (frames, output time, bytes written) may stand still before it is stopped. The
 # longest honest pause is the start of a slow CPU encode at 4K (x264's lookahead, a big filter graph); a stuck encoder
@@ -30,7 +30,8 @@ def ffmpeg(cmd: Iterable[Any], *, stall_s: float | None = None, **k: Any) -> sub
     if k:
         if "input" not in k:
             k.setdefault("stdin", subprocess.DEVNULL)
-        return subprocess.run(args, capture_output=True, encoding="utf-8", errors="replace", **k)
+        with fitting_command(args) as fitting:
+            return subprocess.run(fitting, capture_output=True, encoding="utf-8", errors="replace", **k)
     return ffprogress.run(args, stall_s=stall_s)
 
 

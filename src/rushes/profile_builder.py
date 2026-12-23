@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from . import profiles
-from .cache import read_text_shared
+from .cache import read_text_shared, rename_shared, replace_shared
 
 
 class ProfileBuilderError(profiles.ProfileError):
@@ -449,7 +449,7 @@ def _publish_no_replace_by_path(temporary: Path, candidate: Path, slug: str) -> 
         pass
     try:
         if _is_windows():
-            os.rename(temporary, candidate)
+            rename_shared(temporary, candidate)
             return
         if _rename_noreplace(temporary, candidate):
             return
@@ -465,7 +465,7 @@ def _save_profile_by_path(root: Path, filename: str, slug: str, text: str, overw
     try:
         _write_profile_file(temporary, text)
         if overwrite:
-            os.replace(temporary, candidate)
+            replace_shared(temporary, candidate)
             return
         _publish_no_replace_by_path(temporary, candidate, slug)
     except ProfileExistsError:

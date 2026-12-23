@@ -39,7 +39,7 @@ from ..pipeline import Ctx, StageFailed, stage
 from ..range_cache import piece_range
 from ..render import ff
 from ..timeline import TAIL_CLONE, from_dicts, load_pieces, output_fps, video_tail_clone_frames
-from ..util import filter_script_flag, log
+from ..util import filter_script_flag, log, put_in_place
 from .broll import broll_input, load_spans
 from .matte import _coverage, _has_face, rush_frames
 
@@ -220,7 +220,7 @@ def render_face(
             detail="A processed clip no longer matches the length of the original.",
             reportable=True,
         )
-    tmp.replace(dst)
+    put_in_place(tmp, dst)
     gf.unlink(missing_ok=True)
 
 

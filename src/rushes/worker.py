@@ -66,6 +66,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, discovery, firewall, lan, mesh
+from .cache import replace_shared
 from .engines.ports import PORTS, EngineCtx, EngineError, ProviderCreationError
 from .engines.remote import (
     PROTOCOL,
@@ -1023,7 +1024,7 @@ class Worker:
             if h.hexdigest() != sha:
                 part.unlink(missing_ok=True)
                 raise EngineError("bad_input", "uploaded file does not match its sha256")
-            os.replace(part, done)
+            replace_shared(part, done)
             self._evict(keep=sha)
             return done.stat().st_size
 

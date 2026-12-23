@@ -38,6 +38,7 @@ from ..fonts import BOLD, REGULAR
 from ..media import count_frames, fps_rational, probe, video_stream
 from ..templates import ENGINE_FILES, FONTS_DIR, RUNTIME_DIR, fill_params, load_spec
 from ..templates.lint import MIN_CONTRAST, surface_contrast
+from ..util import put_in_place
 from .ports import EngineCtx, EngineError, FnEngine, Manifest, Port
 
 FONT_FALLBACK = "Inter"
@@ -208,7 +209,7 @@ def conform(clip: Path, n: int, fps: float) -> int:
         pad = f"format=yuva444p12le,tpad=stop_mode=add:stop={n - have}:color=black@0"
         cmd = ["-i", str(clip), "-map", "0:v:0", "-vf", pad, "-frames:v", str(n), *LOSSLESS]
     subprocess.run(["ffmpeg", "-v", "error", "-y", *cmd, str(tmp)], check=True, capture_output=True)
-    tmp.replace(clip)
+    put_in_place(tmp, clip)
     return have
 
 

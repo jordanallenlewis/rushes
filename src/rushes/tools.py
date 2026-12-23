@@ -37,6 +37,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from . import closed
+from .cache import replace_shared
 from .contract import RushesError
 from .util import deep_filter_path, log, user_cache_dir, user_data_dir
 
@@ -339,9 +340,9 @@ def fetch_node(*, pin: dict[str, Any] | None = None, plat: str | None = None) ->
         if not got.is_file():
             raise RushesError("stage_failed", f"node {ver} ({plat}): the archive has no {exe.relative_to(dest)}; nothing stored")
         if (dest.exists() or dest.is_symlink()) and not exe.is_file():  # a leftover without the binary
-            os.replace(dest, old)
+            replace_shared(dest, old)
         try:
-            os.replace(top, dest)
+            replace_shared(top, dest)
         except OSError:
             if not exe.is_file():  # another process put it there first: keep theirs
                 raise

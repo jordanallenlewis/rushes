@@ -27,7 +27,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
-from .cache import RunLock
+from .cache import RunLock, rename_folder
 from .contract import RushesError
 
 PROJECT_FILE = "project.json"
@@ -137,7 +137,7 @@ def disk_bytes(folder: Path) -> int:
             with os.scandir(stack.pop()) as it:
                 for e in it:
                     try:
-                        st = e.stat(follow_symlinks=False)
+                        st = os.lstat(e.path)  # not e.stat(): on Windows it gives every file the same id and no links
                     except OSError:
                         continue
                     if stat.S_ISDIR(st.st_mode):
@@ -228,7 +228,7 @@ def delete(take: Path, profiles: list[str], *, permanent: bool = False, dry_run:
                 for od, row in zip(folders, rows):
                     base = f"{od.name}~{_stamp(t)}"
                     tid = _free_id(trash, f"{_GOING}{base}" if permanent else base)
-                    os.rename(od, trash / tid)
+                    rename_folder(od, trash / tid)
                     moved.append((od, trash / tid, {**row, "trash_id": None if permanent else tid}))
                     if not permanent:
                         with contextlib.suppress(FileNotFoundError):  # the record's name is ours: never followed
@@ -345,7 +345,7 @@ def restore(take: Path, trash_id: str) -> dict:
             fix=f"delete or rename {dst} first, then restore {trash_id}",
         )
     src = take / "_rushes" / TRASH_DIR / trash_id
-    os.rename(src, dst)
+    rename_folder(src, dst)
     (dst / TRASH_FILE).unlink(missing_ok=True)
     return {"take": take.name, "profile": profile, "trash_id": trash_id, **display_name(take.name, dst)}
 

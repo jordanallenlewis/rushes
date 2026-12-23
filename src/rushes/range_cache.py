@@ -103,6 +103,17 @@ def _remove(p: Path) -> None:
         p.unlink(missing_ok=True)
 
 
+def _drop(p: Path) -> bool:
+    """Remove ``p``; False when Windows refuses because another thread or program has it open (a later prune gets it)."""
+    try:
+        _remove(p)
+    except PermissionError:
+        if os.name != "nt":
+            raise
+        return False
+    return True
+
+
 class RangeCache:
     """Content-addressed store of range results, pruned least-recently-used first to ``max_gb`` (1 GB = 10^9 bytes)."""
 
@@ -171,8 +182,10 @@ class RangeCache:
         tmp = d / f".{dst.name}.{os.getpid()}.tmp"
         _remove(tmp)
         shutil.move(str(src), tmp)
-        _remove(dst)
-        os.replace(tmp, dst)
+        if _drop(dst):
+            os.replace(tmp, dst)
+        else:  # the same key holds the same frames: the copy in use stays
+            _remove(tmp)
         t = _now_ns()
         rec = {"key": key, "file": dst.name, "bytes": _size(dst), "created": t, "used": t, "meta": meta or {}}
         with atomic_write(rec_path) as w:
@@ -199,13 +212,13 @@ class RangeCache:
                     rec = json.loads(p.read_text(encoding="utf-8"))
                     data = d / Path(rec["file"]).name
                     used = int(rec.get("used", 0))
-                except (OSError, ValueError, KeyError, TypeError):
-                    if prune:
-                        p.unlink(missing_ok=True)
+                except (OSError, ValueError, KeyError, TypeError) as e:
+                    if prune and not (os.name == "nt" and isinstance(e, PermissionError)):  # there: just being written
+                        _drop(p)
                     continue
                 if not data.exists():
                     if prune:
-                        p.unlink(missing_ok=True)  # data pruned or lost: the record alone is useless
+                        _drop(p)  # data pruned or lost: the record alone is useless
                     continue
                 owned |= {name, data.name}
                 entries.append((used, _size(data), p, data))
@@ -217,8 +230,8 @@ class RangeCache:
                 except OSError:
                     continue
                 if stale:  # a partial store or data whose record never got written
-                    freed += _size(p)
-                    _remove(p)
+                    n = _size(p)
+                    freed += n if _drop(p) else 0
         return entries, freed
 
     def info(self, prune: bool = False) -> dict[str, Any]:
@@ -245,8 +258,9 @@ class RangeCache:
         for _used, n, rec, data in sorted(entries, key=lambda e: e[0]):
             if total <= cap:
                 break
-            rec.unlink(missing_ok=True)  # record first: a concurrent reader then sees a miss, not a missing file
-            _remove(data)
+            if not _drop(rec):  # record first: a concurrent reader then sees a miss, not a missing file
+                continue
+            _drop(data)
             total -= n
             freed += n
         return freed

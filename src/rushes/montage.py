@@ -51,6 +51,7 @@ from PIL import Image
 
 from .contract import RushesError
 from .ffpipe import Pipe
+from .util import put_in_place
 
 STILLS = {".png", ".jpg", ".jpeg", ".webp"}
 CLIPS = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
@@ -678,7 +679,7 @@ def render(plan: Plan, out: Path) -> dict:
             yield _yuv420(im) if k <= h else rebuilt
 
     _encode(plan, pictures(), n, tmp)
-    tmp.replace(out)
+    put_in_place(tmp, out)
     result = gates(plan, hold_hashes(out, plan.hold_start))
     manifest = out.with_suffix(".json")
     data = {"clip": str(out), "frames": n, "seconds": round(n / fps, 6)} | plan.as_dict() | {"gates": result}

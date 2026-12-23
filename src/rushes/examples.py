@@ -16,6 +16,7 @@ from functools import partial
 from http.client import HTTPException
 from pathlib import Path
 
+from .cache import replace_shared
 from .contract import RushesError
 from .util import retry_download, user_cache_dir
 
@@ -224,7 +225,7 @@ def _download(url: str, file: File, dest: Path, progress: Progress | None) -> No
                 f"{file.name} sha256 {got} does not match media.toml {file.sha256}; nothing stored",
                 fix="check the source; never update a hash without reviewing the file and its licence",
             )
-        os.replace(part, dest)
+        replace_shared(part, dest)
     except RushesError:
         raise
     except urllib.error.HTTPError as exc:

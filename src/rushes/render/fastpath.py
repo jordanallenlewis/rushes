@@ -19,7 +19,7 @@ from ..media import Colour, fps_rational
 from ..pipeline import Ctx, StageFailed
 from ..stages.picture import fit_chain
 from ..timeline import TAIL_CLONE, Piece
-from ..util import filter_script_flag, log
+from ..util import filter_script_flag, log, put_in_place
 from . import ff
 from .camera import Seg, move_filter
 from .compose import apply_dissolves, ass_filter, run_chain
@@ -207,7 +207,7 @@ def encode(
         log(f"render: encoding with {enc} ({accel})")
         res = ff.delivery_encode(build, audio_bitrate or ctx.p("render.audio_bitrate", "384k"), f"encoding with {enc}")
         if res.returncode == 0:
-            tmp.replace(dst)
+            put_in_place(tmp, dst)
             return {"accel": accel, "encoder": enc, "args": cargs}  # what ran
         tmp.unlink(missing_ok=True)
         last_err = res.stderr[-1500:]

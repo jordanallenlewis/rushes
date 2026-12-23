@@ -10,7 +10,7 @@ import shutil
 from typing import TYPE_CHECKING
 
 from .artifacts import write_artifact
-from .util import log
+from .util import log, put_in_place
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -44,7 +44,7 @@ def promote_held(ctx: "Ctx") -> list[str]:
         if rec and cur and cur.get("status") == "done" and cur.get("key") == rec.get("key") and rec.get("id") == _file_id(f):
             dst = ctx.outdir / "out" / f.relative_to(held)
             dst.parent.mkdir(parents=True, exist_ok=True)
-            f.replace(dst)
+            put_in_place(f, dst)
             out_rel = dst.relative_to(ctx.outdir).as_posix()
             files[out_rel] = {**rec, "id": _file_id(dst)}
             moved.append(out_rel)

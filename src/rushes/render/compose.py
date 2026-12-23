@@ -34,7 +34,7 @@ from ..media import (
 from ..pipeline import StageFailed
 from ..stages.picture import fit_chain
 from ..timeline import TAIL_CLONE
-from ..util import filter_script_flag
+from ..util import filter_script_flag, put_in_place
 from . import ff
 from .camera import Seg, move_filter
 from .windows import Window
@@ -454,7 +454,7 @@ def compose_window(w: Window, sources: WindowSources, ass: Path | None, enc: Enc
     if got != n:
         tmp.unlink(missing_ok=True)
         raise StageFailed(f"window {w.f0}-{w.f1}: wrote {got} frames, the plan needs {n}", kind="gate_failed")
-    tmp.replace(dst)
+    put_in_place(tmp, dst)
 
 
 def concat_windows(parts: list[tuple[Path, int]], fps: float, dst: Path) -> None:
@@ -469,7 +469,7 @@ def concat_windows(parts: list[tuple[Path, int]], fps: float, dst: Path) -> None
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.stem + ".part" + dst.suffix)
     tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    tmp.replace(dst)
+    put_in_place(tmp, dst)
 
 
 def soften_part_join(
@@ -532,7 +532,7 @@ def soften_part_join(
         if count_frames(tmp) != frames:
             tmp.unlink(missing_ok=True)
             raise StageFailed(f"softening insert join changed {dst.name}'s frame count", kind="gate_failed")
-        tmp.replace(dst)
+        put_in_place(tmp, dst)
     return mix
 
 
@@ -572,7 +572,7 @@ def conform_bumper(src: Path, sources: WindowSources, enc: EncoderChoice, dst: P
             f"conforming {src.name} wrote {n} frames; the shared CFR count is {planned}",
             kind="gate_failed",
         )
-    tmp.replace(dst)
+    put_in_place(tmp, dst)
     return n
 
 
@@ -590,7 +590,7 @@ def hold_frame(one: Path, dst: Path, frames: int, fps: float, enc: EncoderChoice
     if count_frames(tmp) != frames:
         tmp.unlink(missing_ok=True)
         raise StageFailed(f"the held first frame has the wrong length (need {frames} frames)")
-    tmp.replace(dst)
+    put_in_place(tmp, dst)
 
 
 def join_audio(segments: list[tuple], fps: float, dst: Path, channels: int = 1) -> None:
@@ -624,7 +624,7 @@ def join_audio(segments: list[tuple], fps: float, dst: Path, channels: int = 1) 
     if r.returncode != 0:
         tmp.unlink(missing_ok=True)
         raise StageFailed(f"joining the audio failed:\n{r.stderr[-1500:]}")
-    tmp.replace(dst)
+    put_in_place(tmp, dst)
 
 
 def trim_audio(src: Path, start: float, frames: int, fps: float, dst: Path) -> None:
@@ -656,7 +656,7 @@ def trim_audio(src: Path, start: float, frames: int, fps: float, dst: Path) -> N
     if result.returncode != 0:
         tmp.unlink(missing_ok=True)
         raise StageFailed(f"trimming {src.name} for a render range failed:\n{result.stderr[-1500:]}")
-    tmp.replace(dst)
+    put_in_place(tmp, dst)
 
 
 def edge_fades(
@@ -715,4 +715,4 @@ def encode_delivery(
     if res.returncode != 0:
         tmp.unlink(missing_ok=True)
         raise StageFailed(f"delivery encode with {enc.encoder} failed:\n{res.stderr[-1500:]}")
-    tmp.replace(dst)
+    put_in_place(tmp, dst)

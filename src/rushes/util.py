@@ -10,13 +10,15 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
+from contextlib import contextmanager
 from functools import lru_cache
 from http.client import IncompleteRead
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Iterator
 
 QUIET = os.environ.get("RUSHES_QUIET") == "1"
 
@@ -102,9 +104,38 @@ def utf8_output() -> None:
             stream.reconfigure(encoding="utf-8")
 
 
+COMMAND_LIMIT = 30_000  # characters; Windows refuses a command line of 32,768, Linux one argument of 128 KiB
+_FILTER_FILES = {  # option: how FFmpeg 6 reads it from a file (FFmpeg 7 and later: "-/<option> <file>")
+    "-filter_complex": "-filter_complex_script",
+    "-vf": "-filter_script:v",
+    "-af": "-filter_script:a",
+}
+
+
+@contextmanager
+def fitting_command(cmd: Iterable[Any]) -> Iterator[list[str]]:
+    """``cmd`` as strings, short enough to start: when the whole line is over ``COMMAND_LIMIT``, ffmpeg's filter
+    arguments (which grow with the number of cuts) go through files, removed when the block ends. ffmpeg reads the same
+    text either way. Every helper that starts ffmpeg uses this; so must a new one."""
+    args = [str(c) for c in cmd]
+    if not args or Path(args[0]).stem.lower() != "ffmpeg" or len(subprocess.list2cmdline(args)) <= COMMAND_LIMIT:
+        yield args
+        return
+    by_script = filter_script_flag() == "-filter_complex_script"
+    with tempfile.TemporaryDirectory(prefix="rushes-filters-", ignore_cleanup_errors=True) as d:
+        for i in range(1, len(args) - 1):
+            option = args[i]
+            if option in _FILTER_FILES and len(args[i + 1]) > 500:
+                file = Path(d) / f"{i}.filter"
+                file.write_text(args[i + 1], encoding="utf-8", newline="\n")
+                args[i : i + 2] = [_FILTER_FILES[option] if by_script else f"-/{option[1:]}", str(file)]
+        yield args
+
+
 def run(cmd: Iterable[Any], **k: Any) -> subprocess.CompletedProcess:
     k.setdefault("check", True)
-    return subprocess.run([str(c) for c in cmd], **k)
+    with fitting_command(cmd) as args:
+        return subprocess.run(args, **k)
 
 
 def out(cmd: Iterable[Any], **k: Any) -> str:
@@ -243,6 +274,53 @@ def mmss(t: float) -> str:
     return f"{t // 3600}:{t // 60 % 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60}:{t % 60:02d}"
 
 
+def open_shared(path: Path) -> int:
+    """A descriptor for reading ``path`` that does not stop anyone from replacing or removing the file meanwhile.
+
+    That is how every open file works outside Windows. There, Python opens a file so that it cannot be removed while
+    it is read: a video standing still in a browser tab then made the next render of that video fail."""
+    if sys.platform != "win32":
+        return os.open(path, os.O_RDONLY)
+    import ctypes  # noqa: PLC0415
+    import msvcrt  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+
+    create = ctypes.WinDLL("kernel32", use_last_error=True).CreateFileW
+    create.restype = wintypes.HANDLE
+    create.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE
+    ]  # fmt: skip
+    generic_read, share_all, open_existing, normal = 0x80000000, 0x7, 3, 0x80
+    handle = create(str(path), generic_read, share_all, None, open_existing, normal, None)
+    if handle == wintypes.HANDLE(-1).value:
+        code = ctypes.get_last_error()
+        raise OSError(None, ctypes.FormatError(code).strip(), str(path), code)
+    return msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+
+
+def put_in_place(tmp: Path, dst: Path, *, attempts: int = 12) -> None:
+    """``os.replace`` for a finished file somebody may be watching: ``dst`` is swapped for ``tmp`` in one step.
+
+    Windows refuses that step while any program has ``dst`` open. A reader that used ``open_shared`` (the studio)
+    lets the old file be removed first; any other reader is waited for, about 2 seconds in all."""
+    delay = 0.005
+    for i in range(attempts):
+        try:
+            os.replace(tmp, dst)
+            return
+        except PermissionError:
+            if sys.platform != "win32" or i == attempts - 1 or not os.path.isfile(tmp):
+                raise
+        try:
+            os.unlink(dst)
+            if i == 0:
+                continue
+        except OSError:  # held by a reader that does not share it
+            pass
+        time.sleep(delay)
+        delay = min(delay * 2, 0.4)
+
+
 def link_into_place(src: Path, dst: Path) -> None:
     """Hard-link (or copy) ``src`` to ``dst`` through a temporary name, leaving no temporary file on any path.
 
@@ -261,7 +339,7 @@ def link_into_place(src: Path, dst: Path) -> None:
             os.link(src, tmp)
         except OSError:
             shutil.copy2(src, tmp)
-        os.replace(tmp, dst)
+        put_in_place(tmp, dst)
     finally:
         tmp.unlink(missing_ok=True)
 

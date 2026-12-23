@@ -22,6 +22,7 @@ import numpy as np
 import soundfile as sf
 from scipy import signal
 
+from ..cache import replace_shared
 from ..util import user_cache_dir
 
 PACK_VERSION = "1"
@@ -275,7 +276,7 @@ def materialise(root: Path | None = None) -> Path:
         sf.write(str(f), render(rid), SR, subtype="PCM_24")
         (tmp / f"{rid}.licence.json").write_text(json.dumps(licence_doc(rid, _sha(f)), indent=2) + "\n", encoding="utf-8")
     try:
-        os.replace(tmp, dest)
+        replace_shared(tmp, dest)
     except OSError:  # another process finished first: keep theirs
         shutil.rmtree(tmp, ignore_errors=True)
         if not all((dest / f"{rid}.licence.json").exists() for rid in RECIPES):

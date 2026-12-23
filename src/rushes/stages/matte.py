@@ -92,7 +92,7 @@ from ..pipeline import cancelled as run_cancelled
 from ..profiles import COARSE_MATTES
 from ..range_cache import DEFAULT_MAX_GB, RangeCache, default_root, run_range
 from ..timeline import Piece, load_pieces, output_fps, video_tail_clone_frames
-from ..util import link_into_place, log, remove_stale_temps
+from ..util import link_into_place, log, put_in_place, remove_stale_temps
 
 DIR = "matte"
 # Mean luma difference per second (analyze activity, 0..1) above which the camera counts as moving. A seated talking
@@ -527,7 +527,7 @@ def _repair_dropouts(path: Path, repairs: dict[int, np.ndarray], fps: float, exp
                 detail="A processed clip no longer matches the length of the original.",
                 reportable=True,
             )
-        tmp.replace(path)
+        put_in_place(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 

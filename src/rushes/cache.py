@@ -268,6 +268,32 @@ def _replace(tmp: Path, path: Path, *, attempts: int = SHARING_ATTEMPTS) -> None
     _sharing_retry(lambda: os.replace(tmp, path), path, "cannot replace", attempts)
 
 
+def replace_shared(tmp: Path, path: Path) -> None:
+    """``os.replace`` of a file or folder just written. On Windows a virus scanner opens new files at once, and a file
+    another thread reads cannot be replaced: both are waited for (about 2 seconds in all)."""
+    _replace(tmp, path)
+
+
+def rename_shared(src: Path, dst: Path) -> None:
+    """``os.rename`` with the same wait. On Windows it refuses a taken name (FileExistsError)."""
+    _sharing_retry(lambda: os.rename(src, dst), src, "cannot move")
+
+
+def rename_folder(src: Path, dst: Path) -> None:
+    """``os.rename`` of a folder. Windows refuses it while any program has a file in it open: that is waited for (a
+    virus scanner lets go in a moment), and a file that stays open is said in plain words."""
+    try:
+        rename_shared(src, dst)
+    except PermissionError as e:
+        if not _on_windows():
+            raise
+        raise RushesError(
+            "locked",
+            f"a file in {src} is open in another program, so Windows does not let the folder be moved",
+            fix="close the program or the browser tab that shows its video, then try again",
+        ) from e
+
+
 def decode_text(raw: bytes) -> str:
     """Text a Rushes file or a user's text file holds: UTF-8 (a byte order mark is dropped), line ends as ``\\n``.
 

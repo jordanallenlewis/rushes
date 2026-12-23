@@ -23,7 +23,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from .cache import read_text_shared
+from .cache import read_text_shared, rename_folder
 
 FILE = "history.json"
 
@@ -249,7 +249,7 @@ def keep(run: Path, take: Path, n: int) -> str:
     edits = Path(take) / "edits.json"
     if edits.is_file():
         shutil.copy2(edits, tmp / "edits.json")
-    tmp.rename(dest)
+    rename_folder(tmp, dest)
     return f"{VERSIONS}/{n}"
 
 

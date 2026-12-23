@@ -1,21 +1,26 @@
-"""What differs between Windows and the other systems: the encoding of text files and of programs' output. Every test here runs on every system."""
+"""What differs between Windows and the other systems: the encoding of text files and of programs' output, the longest
+command line, and files that are open. Every test here runs on every system."""
 
 from __future__ import annotations
 
 import ast
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+import pysubs2
 import pytest
 
 from rushes import cache, util
+from rushes.contract import RushesError
 
 SRC = Path(util.__file__).parent
+WINDOWS_LIMIT = 32_767  # characters of one command line, the closing zero included
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 WORDS = "Привет, 你好 👋 café"
 
@@ -167,6 +172,125 @@ def test_no_picture_is_read_or_written_by_name_through_opencv():
     assert users == []
 
 
+# ------------------------------------------------------------------------------------------------ long command lines
+
+
+@pytest.fixture
+def started(monkeypatch):
+    """The command lines that would be started, each at the length Windows counts; nothing runs."""
+    lines: list[str] = []
+
+    def fake(cmd, **k):  # noqa: ANN001, ANN003, ANN202
+        lines.append(subprocess.list2cmdline(cmd))
+        for a, b in zip(cmd, cmd[1:]):
+            if a.startswith("-/") or a.startswith("-filter_") and "script" in a:
+                assert Path(b).read_text(encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    util.filter_script_flag()  # asks the real ffmpeg, once
+    monkeypatch.setattr(subprocess, "run", fake)
+    return lines
+
+
+@needs_ffmpeg
+def test_long_filters_go_through_files_and_give_the_same_frames(tmp_path):
+    """3,000 kept frames: far over the limit as one line. A name with a space and letters outside ASCII is in the filter."""
+    folder = tmp_path / "mes vidéos Ж"
+    folder.mkdir()
+    marks = folder / "m.ass"
+    subs = pysubs2.SSAFile()
+    subs.append(pysubs2.SSAEvent(0, 2000, text="é"))
+    subs.save(str(marks))
+    from rushes.render.compose import ass_filter
+    from rushes.thumbs.pick import _select
+
+    keep = _select([2 * k for k in range(3000)])  # the first 60 are in the clip
+    vf = f"select='{keep}',{ass_filter(marks, None)}"
+    cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=32x32:r=30:d=4"]
+    tail = ["-fps_mode", "passthrough", "-f", "framemd5", "-"]
+    assert len(vf) > WINDOWS_LIMIT
+    got = util.out([*cmd, "-vf", vf, *tail])
+    assert sum(not x.startswith("#") for x in got.splitlines()) == 60
+    assert got == util.out([*cmd, "-filter_complex", f"[0:v]{vf}[v]", "-map", "[v]", *tail])
+
+
+def test_a_short_command_is_started_as_given():
+    cmd = ["ffmpeg", "-i", Path("a b.mov"), "-vf", "null", "out.mov"]
+    with util.fitting_command(cmd) as args:
+        assert args == [str(c) for c in cmd]
+
+
+@needs_ffmpeg
+def test_joining_the_sound_of_many_parts_fits_in_a_command_line(tmp_path, monkeypatch, started):
+    from rushes.render import compose
+
+    dst = tmp_path / "a.wav"
+    dst.with_name("a.part.wav").touch()
+    compose.join_audio([(None, 30)] * 300, 30.0, dst)
+    assert len(started) == 1 and len(started[0]) < WINDOWS_LIMIT
+
+
+@needs_ffmpeg
+def test_a_showcase_of_many_clips_fits_in_a_command_line(tmp_path, monkeypatch, started):
+    from rushes import media, showcase
+
+    monkeypatch.setattr(media, "probe", lambda p: {"format": {"duration": "3"}, "streams": [{"codec_type": "video"}]})
+    clips = [tmp_path / f"{i}.mp4" for i in range(100)]
+    (tmp_path / ".reel.part.mp4").touch()
+    showcase.assemble(clips, ["a label"] * 100, tmp_path / "reel.mp4")
+    assert len(started) == 1 and len(started[0]) < WINDOWS_LIMIT
+
+
+@needs_ffmpeg
+def test_two_hundred_different_clips_fit_in_a_command_line(tmp_path, started):
+    from rushes.stages import ingest
+
+    video = {"codec_type": "video", "width": 1920, "height": 1080, "avg_frame_rate": "30/1", "r_frame_rate": "30/1"}
+    video |= {"pix_fmt": "yuv420p"}
+    sound = {"codec_type": "audio", "channels": 2, "channel_layout": "stereo"}
+    folder = tmp_path / ("a long folder name " * 5).strip()
+    clips = [folder / f"IMG_{i:04d}.MOV" for i in range(200)]
+    probes = [{"format": {"duration": "2.0"}, "streams": [video, sound]} for _ in clips]
+    assert len(ingest.conform_clips(clips, probes, tmp_path / "joined.mkv")) == 200
+    assert len(started[-1]) < WINDOWS_LIMIT
+
+
+def test_clips_are_named_from_their_common_folder(tmp_path):
+    from rushes.stages.ingest import short_names
+
+    where, names = short_names([tmp_path / "day 1" / "-a.mov", tmp_path / "b.mov"])
+    assert Path(where) == tmp_path and names == ["./day 1/-a.mov", "./b.mov"]
+
+
+@needs_ffmpeg
+def test_a_voiceover_with_many_holds_fits_in_a_command_line(tmp_path, monkeypatch, started):
+    import numpy as np
+    import soundfile as sf
+
+    from rushes import generate, media, voiceover
+
+    line = tmp_path / "line.wav"
+    sf.write(str(line), np.full(48000 * 3, 0.1, "float32"), 48000)
+    spoken = type("Voice", (), {"path": line, "notices": [], "provider": "p", "model": "m", "cached": True})()
+    monkeypatch.setattr(generate, "voice", lambda *a, **k: spoken)
+    video = {"codec_type": "video", "avg_frame_rate": "30/1", "r_frame_rate": "30/1", "nb_frames": "60000"}
+    monkeypatch.setattr(media, "probe", lambda p: {"format": {"duration": "2000"}, "streams": [video]})
+    script = "\n".join(f"{i // 60}:{i % 60:02d} Line {i}." for i in range(0, 800, 2))
+    doc = voiceover.build(tmp_path / "rec.mp4", script, tmp_path / "out")
+    assert len(doc["holds"]) > 300 and len(started) == 1 and len(started[0]) < WINDOWS_LIMIT
+
+
+@needs_ffmpeg
+def test_a_mark_kept_off_many_parts_fits_in_a_command_line(tmp_path, started):
+    from rushes.render import ff, watermark
+
+    mark = watermark.Mark(tmp_path / "logo.png")
+    skip = [(float(k), k + 0.5) for k in range(1200)]
+    graph = f"[0:v]null[wm_in];{watermark.chain(mark, 1920, 1080, skip)}"
+    assert ff.ffmpeg(["ffmpeg", "-i", "a.mov", "-vf", graph, "b.mov"]).returncode == 0
+    assert len(started) == 1 and len(started[0]) < WINDOWS_LIMIT
+
+
 def test_skill_hashes_hold_in_a_checkout_with_windows_line_ends(tmp_path, monkeypatch):
     """Git for Windows writes CRLF by default; every model job then stopped with "Stale short form"."""
     from rushes import skill_guides, skills_install
@@ -178,6 +302,80 @@ def test_skill_hashes_hold_in_a_checkout_with_windows_line_ends(tmp_path, monkey
     monkeypatch.setattr(skill_guides.skills_install, "skills_root", lambda: root)
     text, record = skill_guides.short_form("title-craft")
     assert "\r" not in text and json.dumps(record)
+
+
+# ------------------------------------------------------------------------------------------------ files somebody has open
+
+
+def test_a_new_render_takes_the_place_of_a_video_that_is_being_watched(tmp_path):
+    """Windows refuses to replace an open file: with the review page open, the next render ended in "Access denied"."""
+    old, new = tmp_path / "master.mp4", tmp_path / "master.tmp.mp4"
+    old.write_bytes(b"old")
+    new.write_bytes(b"new")
+    watching = util.open_shared(old)
+    try:
+        util.put_in_place(new, old)
+        assert old.read_bytes() == b"new" and not new.exists()
+        assert os.read(watching, 9) == b"old"  # whoever is watching keeps the picture they had
+    finally:
+        os.close(watching)
+
+
+def test_a_file_that_stays_open_is_waited_for_and_then_said(tmp_path, monkeypatch):
+    monkeypatch.setattr(util.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(util.sys, "platform", "win32")
+
+    def refused(*_a, **_k):
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(util.os, "replace", refused)
+    monkeypatch.setattr(util.os, "unlink", refused)
+    new = tmp_path / "new"
+    new.write_bytes(b"x")
+    with pytest.raises(PermissionError):
+        util.put_in_place(new, tmp_path / "old")
+    assert new.exists()
+
+
+def test_a_missing_file_is_missing_for_the_shared_open_too(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        util.open_shared(tmp_path / "no.mp4")
+
+
+def test_the_studio_serves_from_files_that_can_be_replaced(tmp_path):
+    from rushes.serve import guard
+
+    video = tmp_path / "out" / "clip.mp4"
+    video.parent.mkdir()
+    video.write_bytes(b"old")
+    new = tmp_path / "new.mp4"
+    new.write_bytes(b"new")
+    fd = guard.open_beneath(tmp_path, "out/clip.mp4")
+    try:
+        util.put_in_place(new, video)
+    finally:
+        os.close(fd)
+    assert video.read_bytes() == b"new"
+
+
+def test_no_module_swaps_a_media_file_in_with_a_plain_replace():
+    """``put_in_place`` is the one that works while somebody watches."""
+    plain = re.compile(r"\b(tmp|part|copy)\.replace\((dst|out|clip)\)|os\.replace\(tmp, (dst|out)\)")
+    found = {p.relative_to(SRC).as_posix() for p in SRC.rglob("*.py") if plain.search(p.read_text(encoding="utf-8"))}
+    assert found <= {"util.py", "range_cache.py", "reply_cache.py", "events.py"}  # nobody watches these; or the helper
+
+
+def test_a_folder_with_an_open_file_says_why_it_cannot_move(tmp_path, monkeypatch):
+    monkeypatch.setattr(cache, "_on_windows", lambda: True)
+    monkeypatch.setattr(cache, "_sleep", lambda _s: None)
+
+    def refused(*_a):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(cache.os, "rename", refused)
+    with pytest.raises(RushesError) as e:
+        cache.rename_folder(tmp_path / "a", tmp_path / "b")
+    assert e.value.kind == "locked" and "open in another program" in str(e.value)
 
 
 def test_mediapipe_gets_a_model_it_can_open(tmp_path, monkeypatch):
