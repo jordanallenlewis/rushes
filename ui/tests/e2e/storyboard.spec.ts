@@ -92,7 +92,7 @@ test('plays, and the part being played is the one that is shown', async ({ page 
   await expect(part(page, TITLES[0])).toHaveAttribute('aria-current', 'true');
   await part(page, TITLES[0]).click();
   await page.keyboard.press('Space');
-  await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
   await expect(part(page, TITLES[1])).toHaveAttribute('aria-current', 'true', { timeout: 15_000 });
   await page.keyboard.press('Space');
   await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
@@ -103,7 +103,7 @@ test('remove, bring back, move and shorten with the pointer', async ({ page }) =
   await part(page, TITLES[1]).click();
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
   expect(await names(page)).toEqual([TITLES[0], TITLES[2], TITLES[3]]);
-  await expect(page.getByText('Removed “Tied to the wall”')).toBeVisible();
+  await expect(page.locator('.last').getByText('Removed “Tied to the wall”')).toBeVisible();
   // what is out stays in reach where it was
   await page.getByRole('button', { name: 'Left out: Tied to the wall' }).click();
   await page.getByRole('button', { name: 'Bring back' }).click();
@@ -126,7 +126,7 @@ test('remove, bring back, move and shorten with the pointer', async ({ page }) =
   await page.mouse.down();
   await page.mouse.move(grip.x - 90, grip.y + 40, { steps: 8 });
   await page.mouse.up();
-  await expect(page.getByText('Shortened “Eleven years under water”')).toBeVisible();
+  await expect(page.locator('.last').getByText('Shortened “Eleven years under water”')).toBeVisible();
   await expect(page.locator('.heard .cut').first()).toBeVisible();
   await expect.poll(() => s.ops.filter((x) => x.say?.startsWith('Shortened')).length).toBe(1); // one drag is one edit
   const kinds = s.ops.flatMap((x) => x.set?.map((c) => c.entry) ?? []);
@@ -186,7 +186,7 @@ test('a refused edit is taken back and says why', async ({ page }) => {
   s.refuse = 'This part is not in the storyboard any more.';
   await part(page, TITLES[1]).click();
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
-  await expect(page.getByText(s.refuse)).toBeVisible();
+  await expect(page.locator('.last').getByText(s.refuse)).toBeVisible();
   expect(await names(page)).toEqual(TITLES);
   s.refuse = null;
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
@@ -258,7 +258,7 @@ test('on a phone the picture stays in view while a part is changed', async ({ br
   expect(small).toEqual([]);
   s.refuse = 'This part is not in the storyboard any more.';
   await page.getByRole('button', { name: 'Remove', exact: true }).tap();
-  const line = page.getByText(s.refuse);
+  const line = page.locator('.last').getByText(s.refuse);
   await expect(line).toBeInViewport();
   expect(await page.locator('.last').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
   await context.close();
