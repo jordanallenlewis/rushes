@@ -67,6 +67,28 @@ TEXT_EXT = {
     ".toml",
 }
 MEDIA_EXT = VIDEO_EXT | {".jpg", ".jpeg", ".png", ".webp", ".gif", ".wav", ".m4a", ".mp3"}
+# What the studio's own page and media are sent as. Python reads these from the system, and on Windows any program can
+# leave a wrong one in the registry: a script sent as text/plain is refused by the browser and the window stays black.
+WEB_TYPES = {
+    ".html": "text/html",
+    ".js": "text/javascript",
+    ".mjs": "text/javascript",
+    ".css": "text/css",
+    ".json": "application/json",
+    ".webmanifest": "application/manifest+json",
+    ".wasm": "application/wasm",
+    ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".woff2": "font/woff2",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mp3": "audio/mpeg",
+}
 # a take's own files as the source routes serve them (by extension; mimetypes has no or odd types for some)
 SOURCE_TYPES = {
     ".mp4": "video/mp4",
@@ -1983,6 +2005,8 @@ def build_app(cfg: Config) -> Starlette:
         Route("/media/{take}/{profile}/file/{name}", file_ep),
         Route("/media/{take}/{profile}/beforeafter/{stage}", beforeafter_ep),
     ]
+    for ext, kind in WEB_TYPES.items():
+        mimetypes.add_type(kind, ext)
     if cfg.ui_dir is not None and (cfg.ui_dir / "index.html").is_file():
         routes.append(Mount("/", StaticFiles(directory=cfg.ui_dir, html=True), name="ui"))
     else:

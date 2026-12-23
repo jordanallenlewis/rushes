@@ -1,1 +1,0 @@
-Skin retouch and background blur shared with a paired computer no longer leave one computer idle: when one runs out of pieces it takes over what the other has not begun, by the speed each shows in this run instead of only by an older measurement. The stage record says how many pieces each made and how many changed computer.

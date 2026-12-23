@@ -1,1 +1,0 @@
-The MCP server provides task guides as tools and resources and requires a guide read before editing. Skill installation offers related third-party skills, and doctor reports missing or outdated copies.

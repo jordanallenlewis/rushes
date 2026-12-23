@@ -1,1 +1,0 @@
-The Claude Code and Codex command lines, the request sent to a local llama.cpp server and the YouTube upload calls now have invocation contracts, so a changed flag, request field or privacy setting fails a test.

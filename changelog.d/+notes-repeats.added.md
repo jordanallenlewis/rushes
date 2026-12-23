@@ -1,1 +1,0 @@
-`rushes feedback apply` now records each video's notes per profile and reports its repeat-note rate, which is the share of the video's notes that repeat a note from an earlier video. When a style note repeats a second time, the report proposes locking it with scope "always".

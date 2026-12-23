@@ -1,1 +1,0 @@
-Cuts preserve distinct phrases, review vetoes and audible word endings, detect repeated openings and limit pauses between shots. Highlights account for picture timing, dissolves and short scenes, and lip-sync checks use the presenter’s source footage.

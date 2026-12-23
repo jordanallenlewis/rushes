@@ -1,1 +1,0 @@
-A sentence break with too little quiet before the next phrase (for example a removed filler that fills the whole pause) no longer stops the run with `cut: No breath after ...`: the breath shrinks to what fits, the EDL notes it as a `short breath` warning and a `decided` event, and QA judges the join.

@@ -1,1 +1,0 @@
-With `graphics.engine = "graphics/cinetic"`, cards the Cinetic renderer does not draw (the subscribe click, the end-screen sign-off, source cards) are now drawn by the built-in renderer with a notice, instead of failing the whole run.

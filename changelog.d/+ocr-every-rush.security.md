@@ -1,1 +1,0 @@
-With `scan.ocr` on, the camera rush is scanned for on-screen secrets as well as the main one, and a `redact` box on the camera is blurred in the picture-in-picture. Without an OCR engine the scan records failed coverage rather than a clean result.

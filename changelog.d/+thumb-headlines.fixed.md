@@ -1,1 +1,0 @@
-Thumbnail headline fallbacks now need a content word, no repeated word and no split contraction, else the title is used, and the concept check no longer treats stopwords like "the" as names from the video.

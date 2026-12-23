@@ -1,1 +1,0 @@
-Finishing mattes from a remote GPU takes about a quarter less CPU: the source is decoded twice instead of up to four times, and the checks of one piece run beside the next. The result is the same bit for bit.

@@ -1,1 +1,0 @@
-Transcripts no longer switch between text with and without capitals and full stops from one 30 s window to the next: every window gets a short clean primer when no verbatim one is sent (faster-whisper and whisper.cpp; en, de, fr, es, it, pt, nl). Sentences, planning, captions and Shorts get real sentence ends for the whole take.

@@ -1,1 +1,0 @@
-A remote worker takes only files that came with the request. Before, someone who had the worker's token could name a file on the worker's computer, or an uploaded playlist could point to one, and get its transcript or matte back. A model given as a folder is not used on a worker; that step runs on your own computer. Update Rushes on every computer that runs `rushes.worker`.

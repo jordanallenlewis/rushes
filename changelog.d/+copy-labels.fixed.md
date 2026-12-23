@@ -1,1 +1,0 @@
-Titles, descriptions, tags and chapter names no longer carry labels from the prompt such as "Curiosity:" or "Title 2:", so the project name in the studio is clean too. A label word the speaker really said stays.

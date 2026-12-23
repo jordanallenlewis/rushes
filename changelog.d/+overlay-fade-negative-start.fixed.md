@@ -1,1 +1,0 @@
-Overlay fades are clipped to the part of the span that lies on the timeline, so a Short that starts inside a B-roll span no longer fails the shorts stage with `fade: Numerical result out of range` (#437).

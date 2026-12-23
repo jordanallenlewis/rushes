@@ -1,1 +1,0 @@
-A doubled word ("and so so these") is no longer left in the edit when removing the repeat with its connector would leave a piece shorter than `cut.min_piece`: one copy of the word is removed instead, and `trims.json` records it as `moved: min_piece`.

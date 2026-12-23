@@ -1,1 +1,0 @@
-A computer that helps with a video keeps 10 GB of its disk free: older copies of your footage make way first, and a job the disk cannot hold goes to another device with the reason instead of failing halfway.

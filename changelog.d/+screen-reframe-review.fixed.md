@@ -1,1 +1,0 @@
-A review veto or framing in edits.json `moves` now applies to screen-reframe moves: a rejected screen zoom is left out and a re-framed one takes the reviewer's crop (within the screen zoom cap). edits.json accepts the `screen-reframe` kind.
