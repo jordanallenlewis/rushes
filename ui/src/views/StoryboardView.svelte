@@ -342,7 +342,7 @@
     {#if !shell.phone}
       <BoardStrip {b} selected={part?.id ?? null} {time} onselect={select} onmove={moveTo} ontrim={trimTo} onseek={(t) => { cued = null; player?.seek(t); }} onout={(ids) => { if (ids.length === 1) { selected = ids[0]; pane = 'part'; } else { selected = ids[0]; pane = 'out'; } }} />
     {/if}
-    <p class="honest">A quick sketch without music. The full edit does not follow the storyboard yet. <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}{' or '}<button class="link" onclick={make}>make the storyboard again</button>{/if}</p>
+    <p class="honest">A quick sketch without music. The full edit does not follow the storyboard yet. <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}&nbsp;or <button class="link" onclick={make}>make the storyboard again</button>{/if}</p>
   </div>
 {/if}
 

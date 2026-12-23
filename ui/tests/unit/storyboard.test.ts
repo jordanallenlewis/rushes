@@ -45,6 +45,15 @@ describe('playing', () => {
     expect(got.inserts).toHaveLength(1);
     expect(got.inserts![0]).toMatchObject({ picture: { kind: 'missing', say: 'the old iron ring in the harbour wall' }, box: expect.any(Array) });
   });
+  it('puts the board’s title on the title card, also after the title was changed', () => {
+    const carded = { ...board, beats: board.beats.map((b, i) => (i ? b : { ...b, cards: [{ kind: 'title-card' as const, text: 'Words the engine wrote' }] })) };
+    const card = (entries = {}) => {
+      const now = sb.resolve(carded, words, entries);
+      return sb.playBoard(carded, now, { files, captions: data.captions }, media).cards?.find((c) => c.look === 'title')?.title;
+    };
+    expect(card()).toBe(board.title);
+    expect(card({ title: 'A new name' })).toBe('A new name');
+  });
   it('drops captions of what is cut away', () => {
     const text = (e = {}) => play(e).got.captions!.map((c) => c.lines[0]).join(' ');
     expect(text()).toContain('eleven years');

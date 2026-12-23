@@ -215,8 +215,9 @@ function view(s: Seen): string {
   if (s.kind === 'missing') return s.say?.replace(/\.$/, '') ?? 'A shot that is not filmed yet';
   return shows ?? `Your clip “${fileName(s.file ?? '')}”`;
 }
-/** What is seen, line by line. `missing`: the first line is a shot nobody has yet. */
-export function seenLines(b: Beat): { missing: boolean; lines: string[] } {
+/** What is seen, line by line. `missing`: the first line is a shot nobody has yet. `title`: the board's title, which the
+ *  title card says. */
+export function seenLines(b: Beat, title?: string): { missing: boolean; lines: string[] } {
   const s = b.seen;
   if (!s) return { missing: false, lines: [b.heard.text ? 'The recording itself' : `Your clip “${fileName(b.at.file)}”`] };
   const lines = [view(s)];
@@ -226,7 +227,7 @@ export function seenLines(b: Beat): { missing: boolean; lines: string[] } {
   } else if (s.start) lines[0] += `, from the word “${s.start.word}” on`;
   for (const m of s.more ?? []) lines.push(`Then ${lower(view(m))}${m.start ? `, from “${m.start.word}” on` : ''}`);
   for (const t of s.then ?? []) lines.push(`Then the camera turns: ${lower(t)}`);
-  for (const c of b.cards ?? []) lines.push(`Text on screen: “${c.text}”`);
+  for (const c of b.cards ?? []) lines.push(`Text on screen: “${c.kind === 'title-card' && title ? title : c.text}”`);
   return { missing: s.kind === 'missing', lines };
 }
 
@@ -338,7 +339,8 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
     }
     for (const c of b.cards ?? []) {
       const at = c.t !== undefined ? inPart(p, c.t) : c.kind === 'callout' ? Math.min(0.6, p.s / 4) : c.kind === 'end-card' ? Math.max(0, p.s - 3) : 0;
-      cards.push({ at: p.from + at, dur: Math.min(p.s - at, c.kind === 'callout' ? 2.5 : 3), title: c.text, text: c.sub || undefined, look: c.kind === 'callout' ? 'callout' : 'title', box: c.kind === 'callout' ? [0.06, 0.6, 0.88, 0.16] : [0, 0.5, 1, 0.34] });
+      // the title card says the board's title, also after the title was changed
+      cards.push({ at: p.from + at, dur: Math.min(p.s - at, c.kind === 'callout' ? 2.5 : 3), title: c.kind === 'title-card' && now.title ? now.title : c.text, text: c.sub || undefined, look: c.kind === 'callout' ? 'callout' : 'title', box: c.kind === 'callout' ? [0.06, 0.6, 0.88, 0.16] : [0, 0.5, 1, 0.34] });
     }
     for (const [a, c, text] of answer.captions[p.id] ?? []) {
       if (c <= p.t0 + EPS || a >= p.t1 - EPS) continue;
