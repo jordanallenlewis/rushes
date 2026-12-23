@@ -3,7 +3,6 @@
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import { commands } from '../lib/commands.svelte';
-  import { shell } from '../lib/shell.svelte';
   import { newestFrame, type KeptFrame } from '../lib/frameStrip';
   import { seek } from '../lib/seek.svelte';
   import { withSchedStatus } from '../lib/runModel';
@@ -40,7 +39,11 @@
     return best ?? r.current ?? [...r.order].reverse().find((name: string) => !!r.stages[name]?.frame) ?? null;
   });
   $effect(() => { const follow = following; untrack(() => (holdStage = follow ? null : (holdStage ?? autoStage))); });
-  $effect(() => { if (!following && pinned) s.point = { at: pinned.t_out }; });
+  // Only scrubbing adds a reference. Previewing a question leaves the answer chip in place.
+  function scrub(frame: KeptFrame | null) {
+    pinned = frame;
+    if (frame) s.point = { at: frame.t_out };
+  }
   const scrubStage = $derived(!following && holdStage ? holdStage : autoStage);
   const kept = $derived(scrubStage ? (s.frames.byStage[scrubStage] ?? []) : []);
   $effect(() => { const first = reducedMotion && !following && !pinned ? kept[0] : null; if (first) untrack(() => (pinned = first)); });
@@ -90,7 +93,7 @@
   }
   async function signOff() {
     const group = summary.needsYou?.group;
-    if (!group) { shell.setInspector(true); shell.setTab('agent'); return; }
+    if (!group) return;
     busy = true;
     try {
       s.signoff = await app.client.sign(s.take, s.profile, group, '');
@@ -125,7 +128,7 @@
     {#if detailsOpen}<Details {names} {s} run={r} bind:selected {readOnly} onclose={() => (detailsOpen = false)} onrerun={rerun} />{/if}
     </div>
     <div class="preview"><LiveFrame {s} {master} pinned={following ? null : pinned} pinnedStage={scrubStage} /></div>
-    <LiveScrub frames={kept} stage={scrubStage ?? 'run'} duration={s.duration} peaks={s.peaks} decisions={s.agent.decisions} bind:following bind:pinned />
+    <LiveScrub frames={kept} stage={scrubStage ?? 'run'} duration={s.duration} peaks={s.peaks} decisions={s.agent.decisions} bind:following bind:pinned={() => pinned, scrub} />
   </div>
 {/if}
 

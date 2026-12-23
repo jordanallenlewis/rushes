@@ -39,7 +39,7 @@ describe('StatusStrip', () => {
     expect(screen.getByRole('button', { name: 'Open video' })).not.toHaveClass('primary');
   });
   it('shows the sign-off control for needs-you', () => {
-    const summary: RunSummary = { ...base, kind: 'needs-you', headline: 'Your turn: sign off the look', eta: { text: '', finish: null }, needsYou: { title: 'Your turn: sign off the look', covers: 'the picture', waits: 'The render waits for you.', group: 'look', steps: [] } };
+    const summary: RunSummary = { ...base, kind: 'needs-you', headline: 'Waiting for you to sign off the look', eta: { text: '', finish: null }, needsYou: { title: 'Waiting for you to sign off the look', covers: 'the picture', group: 'look', steps: [] } };
     render(StatusStrip, { summary, run: emptyRun(), lastSecs: {}, ...callbacks });
     expect(screen.getByRole('button', { name: 'Sign off the look' })).toHaveClass('primary');
   });
@@ -61,7 +61,7 @@ describe('StatusStrip', () => {
     run.ok = false;
     run.failed = 'qa';
     run.endError = { kind: 'gate_failed', message: 'diagnostic', fix: '', failed_checks: checks };
-    const summary = summarize({ r: run, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, questions: [], stopped: null });
+    const summary = summarize({ r: run, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, stopped: null });
     const onretry = vi.fn();
     const props = { summary, run, lastSecs: {}, ...callbacks, onretry };
     const { rerender } = render(StatusStrip, props);
@@ -105,7 +105,7 @@ describe('StatusStrip', () => {
     run.failed = 'qa';
     run.endError = { kind: 'gate_failed', message: 'gates failed', fix: '', detail: 'The result did not pass a quality check.', failed_checks: checks };
     const lastSecs = { cut: 10, broll: 20, matte: 300, bokeh: 120, captions: 20, render: 240, qa: 60 };
-    const summary = summarize({ r: run, active: false, paused: false, lastSecs, now: 0, signoff: null, questions: [], stopped: null });
+    const summary = summarize({ r: run, active: false, paused: false, lastSecs, now: 0, signoff: null, stopped: null });
     expect(summary.pill.label).toBe('Failed · 11 checks');
     const onremedy = vi.fn(); const onreview = vi.fn();
     render(StatusStrip, { summary, run, lastSecs, ...callbacks, onremedy, onreview, master: true });
@@ -138,7 +138,7 @@ describe('StatusStrip', () => {
     run.ok = false;
     run.failed = 'cut';
     run.endError = { kind: 'stage_failed', message, fix, detail: 'A word would be split at 3:01.', reportable: true };
-    const summary = summarize({ r: run, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, questions: [], stopped: null, videoSecs: null });
+    const summary = summarize({ r: run, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, stopped: null, videoSecs: null });
     const { container } = render(StatusStrip, { summary, run, lastSecs: {}, ...callbacks });
     expect(screen.getByRole('alert')).toHaveTextContent('Rushes could not finish the cut');
     expect(screen.getByText('A word would be split at 3:01.')).toBeVisible();

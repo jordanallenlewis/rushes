@@ -6,12 +6,14 @@ export async function openMode(page: Page): Promise<void> {
   await page.locator('summary', { hasText: 'Mode' }).click();
 }
 
-// Review: a direction goes in the agent's one box ("Tell the agent" under the transport, or D); return the box. Enter
+// Review: a direction goes in the agent's one box (D opens it); return the box. Enter
 // sends it, and in Review a change waits with the others until Apply.
 export async function direct(page: Page) {
-  await page.getByRole('button', { name: 'Tell the agent' }).click();
+  await page.keyboard.press('d');
   const box = page.getByLabel('Message to Rushes');
   await expect(box).toBeFocused();
+  const answer = page.getByRole('button', { name: /^Stop answering/ });
+  if (await answer.isVisible()) await answer.click();
   return box;
 }
 

@@ -35,6 +35,8 @@ export interface Change {
   stage?: string;
   /** Anything else the view keeps for itself (undo labels, the dragged value). */
   value?: unknown;
+  /** Keep the question reference in the existing free-text feedback across reloads. */
+  answer?: boolean;
 }
 
 export function draftCorrection(f: DraftFinding): Change | null {
@@ -70,6 +72,7 @@ export function applies(c: Change): boolean {
 }
 
 function line(c: Change): string {
+  if (c.answer) return PROPOSED + '[answer ' + encodeURIComponent(c.id) + '] ' + c.label.replace(/\s+/g, ' ');
   return PROPOSED + c.label + (c.set?.length ? ` [set ${c.set.join(' ')}]` : '');
 }
 
@@ -120,7 +123,15 @@ export function changesFrom(f: Feedback | null | undefined): Change[] {
     if (n.text.startsWith(PROPOSED)) out.push({ id: `note:${n.t}:${i}`, t: n.t, ...parse(n.text) });
   });
   (f.text ?? '').split('\n').forEach((l, i) => {
-    if (l.startsWith(PROPOSED)) out.push({ id: `text:${i}`, ...parse(l) });
+    if (!l.startsWith(PROPOSED)) return;
+    const answer = l.slice(PROPOSED.length).match(/^\[answer ([^\]]+)\] (.+)$/);
+    if (answer) {
+      try {
+        out.push({ id: decodeURIComponent(answer[1]), label: answer[2], answer: true });
+        return;
+      } catch { /* preserve malformed feedback as text */ }
+    }
+    out.push({ id: `text:${i}`, ...parse(l) });
   });
   return out;
 }

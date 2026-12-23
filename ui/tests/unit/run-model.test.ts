@@ -203,7 +203,7 @@ describe('run model', () => {
   });
 
   it('plain headlines and device labels', () => {
-    expect(headline('matte')).toBe('Matting the speaker');
+    expect(headline('matte')).toBe('Separating you from the background');
     expect(headline('unknown-stage')).toBe('Running unknown-stage');
     expect(deviceLabel('remote:pc-5080')).toEqual({ kind: 'remote', name: 'pc-5080' });
     expect(deviceLabel('gpu:Radeon 890M')).toEqual({ kind: 'gpu', name: 'Radeon 890M' });

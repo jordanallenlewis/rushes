@@ -8,6 +8,7 @@ test('thread keeps a note across reloads', async ({ page }) => {
   await waitIdle(page); // during a run the message waits in the queue until the run ends
   const message = page.getByLabel('Message to Rushes');
   await expect(message).toBeVisible();
+  await page.getByRole('button', { name: /^Stop answering/ }).click();
   await message.fill('Remember the opening shot');
   await message.press('Enter');
   // words the direction grammar does not know may still change the edit: a long re-run is confirmed first

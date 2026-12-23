@@ -173,8 +173,7 @@
     <span role="status">{copyStatus}</span>
     </div>
   {:else if summary.kind === 'needs-you' && summary.needsYou && !readOnly}
-    {#if summary.needsYou.covers}<p class="why">{summary.needsYou.waits} This covers {summary.needsYou.covers}.</p>{:else}<p class="why">{summary.needsYou.waits}</p>{/if}
-    {#if summary.needsYou.group}
+    <p class="why">This covers {summary.needsYou.covers}.</p>
       <div class="needs-grid">
         <div class="actions"><button class="btn primary" disabled={busy} onclick={onsign}><Icon name="check" />Sign off the {summary.needsYou.group}</button><button class="btn" onclick={onreview}>Ask for changes</button><button class="btn ghost" onclick={onreview}><Icon name="eye" />Compare before / after</button></div>
         <ol class="sign-steps" aria-label="Sign-off steps">
@@ -183,9 +182,6 @@
           {/each}
         </ol>
       </div>
-    {:else}
-      <div class="actions"><button class="btn primary" onclick={onsign}><Icon name="person" />Open the agent panel</button></div>
-    {/if}
   {:else if summary.kind === 'done'}
     <div class="actions"><button class="btn primary" onclick={allSigned ? onoutputs : onreview}>{allSigned ? 'Publish' : 'Review'}</button><button class="btn" onclick={onoutputs}><Icon name="play" />Open video</button></div>
   {:else if summary.kind === 'stopped' && !readOnly}

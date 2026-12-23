@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import safeSetKeys from '../../mock/safe-set-keys.json';
-import type { Uncertain } from '../../src/lib/agentModel';
 import { emptyRun, reduceAll } from '../../src/lib/runModel';
 import type { RunView } from '../../src/lib/runModel';
 import {
   PHASES,
+  offerAnswer,
+  type RunSummary,
   computeLine,
   computeRows,
   costLine,
@@ -31,7 +32,7 @@ const fold = (events: unknown[]): RunView => reduceAll(events as never);
 
 const baseInput = (r: RunView) => ({
   r, active: false, paused: false, lastSecs: {}, now: r.lastT ?? 1000,
-  signoff: null, questions: [] as Uncertain[], stopped: null, videoSecs: null,
+  signoff: null, stopped: null, videoSecs: null,
 });
 
 const signoff = (states: ('signed' | 'unsigned' | 'stale')[]): SignoffStatus => ({
@@ -72,19 +73,18 @@ describe('run summaries', () => {
     const finished = fold([start(['qa']), begin('qa'), event('gate', 'qa', { gate: 'all_good', ok: true, warn_only: false }), done('qa'), end(true, null, { secs: 954 })]);
     const errored = fold([start(['matte']), begin('matte'), event('error', 'matte', { kind: 'tool', message: 'Worker stopped', fix: 'retry' }), end(false, 'matte', { secs: 20 })]);
     const stopped = summarize({ ...baseInput(running), stopped: { stage: 'matte', done: 12 } });
-    const question = { id: 'q', question: 'Which title should I use?', default: null, options: [], assumption: false, stage: 'plan', t: 1 };
     const rows = [
       summarize(baseInput(idle)),
       summarize({ ...baseInput(idle), active: true }),
       summarize({ ...baseInput(running), active: true }),
       summarize({ ...baseInput(running), active: true, paused: true }),
-      summarize({ ...baseInput(running), active: true, questions: [question] }),
+      summarize({ ...baseInput(running), active: true, signoff: signoff(['unsigned']) }),
       summarize(baseInput(errored)),
       stopped,
       summarize({ ...baseInput(finished), videoSecs: 56 }),
     ];
-    expect(rows.map((row) => row.kind)).toEqual(['idle', 'starting', 'running', 'paused', 'needs-you', 'failed', 'stopped', 'done']);
-    expect(rows.map((row) => row.pill.label)).toEqual(['Idle', 'Running', 'Running', 'Paused', 'Needs you', 'Failed', 'Stopped', 'Done · checks passed']);
+    expect(rows.map((row) => row.kind)).toEqual(['idle', 'starting', 'running', 'paused', 'running', 'failed', 'stopped', 'done']);
+    expect(rows.map((row) => row.pill.label)).toEqual(['Idle', 'Running', 'Running', 'Paused', 'Running', 'Failed', 'Stopped', 'Done · checks passed']);
     expect(rows[3].headline).toBe('Paused at skin, piece 4 of 13');
     expect(rows[6].headline).toBe('Stopped at matte. Not a failure: 12 finished stages are kept.');
     expect(rows[7].headline).toBe('Finished in 15:54 · 56 s video · 1 of 1 checks passed');
@@ -132,7 +132,7 @@ describe('run summaries', () => {
     const held = fold([start(['render']), begin('render'), event('error', 'render', { kind: 'signoff', message: 'Sign-off required', fix: 'sign' }), end(false, 'render')]);
     const needed = summarize({ ...baseInput(held), signoff: signoff(['signed', 'unsigned', 'unsigned']) });
     expect(needed.kind).toBe('needs-you');
-    expect(needed.needsYou).toMatchObject({ title: 'Your turn: sign off the look', group: 'look', waits: 'The render waits for you.' });
+    expect(needed.needsYou).toMatchObject({ title: 'Waiting for you to sign off the look', group: 'look' });
     expect(needed.needsYou?.steps.map((step) => step.state)).toEqual(['signed', 'current', 'next']);
     const stale = summarize({ ...baseInput(held), signoff: signoff(['stale', 'unsigned', 'unsigned']) });
     expect(stale.needsYou?.steps[0].state).toBe('stale');
@@ -147,6 +147,18 @@ describe('run summaries', () => {
     seq = 0;
     const held = fold([start(['render']), begin('render'), event('error', 'render', { kind: 'signoff', message: 'Sign-off required', fix: 'sign' }), end(false, 'render')]);
     expect(summarize({ ...baseInput(held), signoff: null }).kind).toBe('failed');
+  });
+
+  it('distinguishes a one-run hold from an unrelated render failure with unsigned groups', () => {
+    const status = { ...signoff(['unsigned', 'unsigned', 'unsigned']), enforced: false };
+    const render = (message: string) => fold([start(['render']), begin('render'), event('error', 'render', { kind: 'gate_failed', message }), end(false, 'render')]);
+    const input = { ...baseInput(render('render failed')), signoff: status };
+    expect(summarize(input).kind).toBe('failed');
+    expect(summarize({ ...input, signoff: { ...status, enforced: true } }).kind).toBe('failed');
+    expect(summarize({ ...input, renderHeld: true }).pill.label).toBe('Waiting for you');
+    expect(summarize({ ...input, r: render('review.signoff is on and the final render needs cut, look and package signed') }).kind).toBe('needs-you');
+    expect(summarize({ ...input, r: render('sign-off missing: look is not signed') }).kind).toBe('needs-you');
+    expect(summarize({ ...input, renderHeld: true, signoff: signoff(['signed', 'signed', 'signed']) }).needsYou).toBeNull();
   });
 
   it('a cancelled run is stopped, not failed', () => {
@@ -247,4 +259,14 @@ it('preserves local and remote display names in status and device details', () =
     expect(computeLine(r, {}, names)).toContain(label);
     expect(computeRows(r, {}, names)[0].device).toBe(label);
   }
+});
+
+it('offers Answer before Pause, Resume, Watch and Fix, except for read-only or sign-off', () => {
+  for (const kind of ['running', 'paused', 'done', 'failed']) {
+    const summary = { kind, needsYou: null } as RunSummary;
+    expect(offerAnswer(summary, true, false)).toBe(true);
+    expect(offerAnswer(summary, false, false)).toBe(false);
+    expect(offerAnswer(summary, true, true)).toBe(false);
+  }
+  expect(offerAnswer({ kind: 'needs-you', needsYou: { group: 'cut' } } as RunSummary, true, false)).toBe(false);
 });

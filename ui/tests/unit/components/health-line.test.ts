@@ -10,8 +10,8 @@ describe('HealthLine', () => {
       { stage: 'speech_to_text', kind: 'warning', message: 'ran_on_cpu', fix: 'use_worker=true', t: 1 },
       { stage: 'moves', kind: 'warning', message: 'no face track on piece 4', fix: null, t: 2 },
     ] });
-    expect(screen.getByText(/No face track on part 4 of the video\./)).toBeInTheDocument();
-    await fireEvent.click(screen.getByRole('button', { name: '1 more note' }));
+    expect(screen.getByText(/I couldn’t follow your face in part 4, so I kept the framing still\./)).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'Details about 2 notes' }));
     expect(screen.getByText(/speech to text/)).toBeInTheDocument();
     expect(screen.getByText('Technical details')).toBeInTheDocument();
   });

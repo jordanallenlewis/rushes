@@ -21,6 +21,7 @@ test('keep, reject, undo and note at the playhead, then save', async ({ page }) 
   await page.getByRole('menuitem', { name: /^Undo/ }).click();
   await expect(list).toContainText('0 rejected');
   await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Add note', exact: true }).click();
   await page.getByLabel('Note at the playhead').fill('Trim the breath here');
   await page.keyboard.press('Enter');
   await expect(page.getByText('Trim the breath here')).toBeVisible();
@@ -69,7 +70,7 @@ test('a circle drawn on the lower third becomes the note mark, saved, and shown 
   const LT = 'graphic:lower-third:4a7c19e2b0';
   const row = page.getByRole('region', { name: 'Decisions', exact: true }).locator(`li.dec[data-id="${LT}"]`);
   await row.locator('button.body').click(); // the playhead into the lower third, paused
-  await page.getByLabel('Note at the playhead').click();
+  await page.getByRole('button', { name: 'Add note', exact: true }).click();
   await page.getByRole('button', { name: 'Mark' }).click();
   await expect(page.getByRole('radiogroup', { name: 'Shape to draw' })).toBeVisible();
   const layer = page.getByTestId('marks');
@@ -101,6 +102,7 @@ test('with the keyboard, a marked note points at the decision picked in the list
   const row = page.getByRole('region', { name: 'Decisions', exact: true }).locator(`li.dec[data-id="${LT}"]`);
   await row.locator('button.body').focus();
   await page.keyboard.press('Enter');
+  await page.keyboard.press('n');
   await page.getByRole('button', { name: 'Mark' }).focus();
   await page.keyboard.press('Enter');
   await page.getByLabel('Note at the playhead').fill('remove this graphic');
@@ -339,4 +341,21 @@ test('after Apply the drag leaves the pending list and the file, and a second Ap
   await applyButton(page).click(); // a reject an earlier test applied still shows as a vote
   await expect(page.getByRole('status').filter({ hasText: 'nothing re-runs' })).toBeVisible();
   expect(runs).toHaveLength(1);
+});
+
+test('a note draft moves with its original time to the one Agent box without sending', async ({ page }) => {
+  await expect(page.getByLabel('Note at the playhead')).toHaveCount(0);
+  await page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').nth(5).locator('button.body').click();
+  await page.keyboard.press('n');
+  const note = page.getByLabel('Note at the playhead');
+  await expect(note).toBeFocused();
+  const time = (await note.getAttribute('placeholder'))!.match(/\d+:\d+\.\d+/)![0];
+  await note.fill('Shorten this pause');
+  await page.getByRole('button', { name: 'Send to agent' }).click();
+  const box = page.getByLabel('Message to Rushes');
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue('Shorten this pause');
+  await expect(page.getByRole('button', { name: 'Remove reference to ' + time })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Agent' })).toHaveCount(0);
+  await expect(note).toHaveCount(0);
 });

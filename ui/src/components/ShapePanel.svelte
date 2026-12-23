@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
   import { shell } from '../lib/shell.svelte';
@@ -32,6 +33,8 @@
   } = $props();
 
   let text = $state('');
+  let editing = $state(false);
+  let noteAt = $state(0);
   let field = $state<HTMLInputElement | null>(null);
   let blur = $state(0.8);
   let skin = $state(0.5);
@@ -39,17 +42,29 @@
   let lookOpen = $state(false); // the look sliders live in a drawer so the player keeps its height at 1080p
 
   /** Put the caret in the bar (the N key). */
-  export function focus() {
+  export async function focus() {
+    if (!editing) noteAt = at;
+    editing = true;
+    await tick();
     field?.focus();
+  }
+  function closeNote() {
+    editing = marking = false;
+    text = '';
+  }
+  function sendNote() {
+    if (s.draft) return app.toast('info', 'Finish the message in the agent panel first. Your note is still here.');
+    s.draft = text;
+    s.point = { at: noteAt, label: fmtTime(noteAt, true) };
+    closeNote();
+    shell.talk();
   }
   function submit() {
     const clean = text.trim();
     if (!clean) return;
     const mark = marking ? (takeMark?.() ?? null) : null;
-    s.edit((fb, changes) => ({ fb: addNote(fb, at, clean, mark), changes }));
-    marking = false;
-    text = '';
-    field?.blur();
+    s.edit((fb, changes) => ({ fb: addNote(fb, noteAt, clean, mark), changes }));
+    closeNote();
   }
   async function previewLook() {
     if (!app.caps.draft) return app.toast('info', 'Live look previews need draft renders (R1), coming soon.');
@@ -81,20 +96,28 @@
 
 <section class="shape" aria-label="Shape the video">
   <form class="bar" onsubmit={(e) => (e.preventDefault(), submit())}>
-    <span class="label-note"><Icon name="note" size={14} /></span>
-    <input
-      bind:this={field}
-      bind:value={text}
-      placeholder={`Note at ${fmtTime(at, true)}…`}
-      aria-label="Note at the playhead"
-      onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); field?.blur(); } }}
-    />
-    <span class="kbd" aria-hidden="true">N</span>
-    {#if takeMark}
-      <button type="button" class="btn sm ghost" aria-pressed={marking} data-command="review.mark" title="Point the note at a spot: draw a circle, box or arrow on the paused frame; with nothing drawn it points at the decision picked in the list" onclick={() => (marking = !marking)}><Icon name="pencil" size={12} />Mark</button>
+    {#if !editing}
+      <button type="button" class="btn sm" data-command="review.note" onclick={focus}><Icon name="note" size={14} />Add note <span class="kbd" aria-hidden="true">N</span></button>
+    {:else}
+      <span class="label-note"><Icon name="note" size={14} /></span>
+      <input
+        bind:this={field}
+        bind:value={text} maxlength="2000"
+        placeholder={`Note at ${fmtTime(noteAt, true)}…`}
+        aria-label="Note at the playhead"
+        onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); if (!text) closeNote(); else field?.blur(); } }}
+      />
+      <span class="kbd" aria-hidden="true">N</span>
+      {#if takeMark}
+        <button type="button" class="btn sm ghost" aria-pressed={marking} data-command="review.mark" title="Point the note at a spot: draw a circle, box or arrow on the paused frame; with nothing drawn it points at the decision picked in the list" onclick={() => (marking = !marking)}><Icon name="pencil" size={12} />Mark</button>
+      {/if}
+      <button class="btn sm" disabled={!text.trim()}>Add</button>
+      {#if text.trim() && app.caps.thread}
+        <button type="button" class="btn sm" onclick={sendNote}><Icon name="bot" size={12} />Send to agent</button>
+      {:else if !text}
+        <button type="button" class="btn sm ghost" onclick={closeNote}>Cancel</button>
+      {/if}
     {/if}
-    <button class="btn sm" disabled={!text.trim()}>Add</button>
-    <button type="button" class="btn sm ghost" data-command="review.direct" title="Tell the agent what to change (D)" onclick={() => shell.talk()}><Icon name="bot" size={12} />Tell the agent</button>
     <button type="button" class="btn sm ghost" aria-expanded={lookOpen} aria-controls="look-drawer" onclick={() => (lookOpen = !lookOpen)}>Look<Icon name={lookOpen ? 'up' : 'down'} size={12} /></button>
   </form>
 
@@ -142,9 +165,9 @@
 
 <style>
   .shape { flex: none; display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--c-line); }
-  .bar { flex: none; display: flex; align-items: center; gap: var(--s-4); height: 36px; padding: 0 var(--s-4); }
+  .bar { flex: none; display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; min-height: var(--h-md); padding: 0 var(--s-4); }
   .label-note { display: grid; place-items: center; color: var(--c-faint); }
-  .bar input { flex: 1; min-width: 0; height: var(--h-sm); padding: 0 var(--s-2); border: 0; background: transparent; color: var(--c-text); }
+  .bar input { flex: 1 1 10em; min-width: 0; height: var(--h-sm); padding: 0 var(--s-2); border: 0; background: transparent; color: var(--c-text); }
   .bar input::placeholder { color: var(--c-faint); }
   .bar input:focus-visible { outline: none; }
   .bar:focus-within { box-shadow: inset 0 -1px 0 var(--c-accent); }
@@ -164,7 +187,7 @@
   .x { display: grid; place-items: center; width: var(--h-xs); height: var(--h-xs); padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--c-muted); }
   .x:hover { background: var(--c-hover); color: var(--c-text); }
   @media (pointer: coarse) {
-    .bar { height: auto; padding-top: var(--s-2); padding-bottom: var(--s-2); }
+    .bar { height: auto; gap: var(--s-4); padding-top: var(--s-2); padding-bottom: var(--s-2); }
     .bar input { height: var(--h-touch); }
     .bar .kbd { display: none; }
     .pending { max-height: 160px; }

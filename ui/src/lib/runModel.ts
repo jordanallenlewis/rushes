@@ -327,8 +327,10 @@ export function overallProgress(s: RunView, lastSecs: Record<string, number>): n
 const HEADLINES: Record<string, string> = {
   ingest: 'Reading the footage', analyze: 'Looking at the picture', transcribe: 'Transcribing the words',
   retakes: 'Finding retakes', plan: 'Planning the edit', cut: 'Cutting on the words', scan: 'Scanning the screen',
-  picture: 'Planning the picture', audio: 'Mixing the sound', matte: 'Matting the speaker', skin: 'Evening the skin',
+  picture: 'Planning the picture', audio: 'Mixing the sound', matte: 'Separating you from the background', skin: 'Evening the skin',
   bokeh: 'Softening the background', camoverlay: 'Placing the camera', graphics: 'Drawing the graphics',
+  broll: 'Adding supporting footage', cards: 'Showing sources', layout: 'Arranging the picture',
+  moves: 'Adjusting the framing', sfx: 'Adding sound effects', chapterstrip: 'Adding chapter names',
   captions: 'Placing the captions', render: 'Rendering the video', qa: 'Checking the result',
   package: 'Writing title and description', thumbnails: 'Making thumbnails', shorts: 'Cutting the shorts',
 };

@@ -60,14 +60,14 @@ describe('agent model', () => {
 });
 
 describe('agent after the run', () => {
-  it('run_end leaves the agent waiting for the review, unless a waiting event says otherwise', () => {
+  it('run_end clears recorded waits', () => {
     let a = agentReduce(emptyAgent(), { type: 'run_start', run: 'r' });
     a = agentReduce(a, { type: 'now', run: 'r', text: 'Rendering the master', stage: 'render', t: 1, seq: 1 } as never);
     const ended = agentReduce(a, { type: 'run_end', run: 'r', ok: true } as never);
     expect(ended.now).toBeNull();
-    expect(ended.waiting?.text).toBe('Waiting for your review');
+    expect(ended.waiting).toBeNull();
     const told = agentReduce(agentReduce(a, { type: 'waiting', run: 'r', on: 'user', text: 'Sign off the look' } as never), { type: 'run_end', run: 'r', ok: true } as never);
-    expect(told.waiting?.text).toBe('Sign off the look');
+    expect(told.waiting).toBeNull();
   });
 });
 
@@ -80,7 +80,7 @@ describe("serve's own considering / decided (events.py)", () => {
     expect(s.considering!.candidates.map((c) => [c.label, c.score])).toEqual([['scale 1', 0.27], ['scale 1.12', 0.73], ['5', 0.1]]);
     s = agentReduce(s, { ...b, seq: 2, type: 'decided', message: 'punch-in at 12.40 s', reason: 'covers the jump cut', chosen: { kind: 'punch-in', scale0: 1, scale1: 1.12 }, rejected: [{ scale: 1, score: 0.27 }], confidence: 0.865, decision_id: 'move:5c1e0a9b2d', candidates: null, scores: null } as never);
     expect(s.considering).toBeNull();
-    expect(s.decisions[0]).toMatchObject({ choice: 'Push in to 112% at 0:12', raw: 'punch-in at 12.40 s: kind punch-in · scale0 1 · scale1 1.12', why: 'covers the jump cut', decision: 'move:5c1e0a9b2d', confidence: 0.865, rejected: [{ label: 'No push-in' }] });
+    expect(s.decisions[0]).toMatchObject({ choice: 'Zoom in to 112% at 0:12', raw: 'punch-in at 12.40 s: kind punch-in · scale0 1 · scale1 1.12', why: 'covers the jump cut', decision: 'move:5c1e0a9b2d', confidence: 0.865, rejected: [{ label: 'No zoom' }] });
   });
   it('chosen null means every option was rejected', () => {
     const s = agentReduce(emptyAgent(), { ...b, seq: 3, type: 'decided', message: 'jump cut at 4.00 s', reason: 'no face on one side', chosen: null } as never);

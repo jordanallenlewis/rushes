@@ -18,23 +18,23 @@ test('agent panel says each decision with its reason from a recorded run (audit 
   await page.goto('#/take/sample-take/talking-head/run');
   const agent = page.getByRole('complementary', { name: 'Agent' });
   const decision = (text: string) => agent.getByTestId('agent-decision').filter({ hasText: text });
-  await expect(agent).toContainText('I kept the second attempt. Complete sentence and steadier pace.');
-  const retake = decision('I kept the second attempt.');
+  await expect(agent).toContainText('I kept the second take because you finished the sentence and spoke more steadily.');
+  const retake = decision('I kept the second take');
   await retake.hover();
   await retake.getByRole('button', { name: 'Details' }).click(); // what it turned down, how sure, the raw record: behind Details
   await expect(retake).toContainText('Instead of: First attempt (false start)');
   // serve's own shapes (events.py): decided with message / chosen / reason / decision_id, and a notice
-  await expect(agent).toContainText('I pushed in at 0:12. It covers the jump cut at 0:12.');
-  const timed = decision('I pushed in at 0:12.');
+  await expect(agent).toContainText('I zoomed in at 0:12 to hide the cut.');
+  const timed = decision('I zoomed in at 0:12');
   await timed.hover();
   await timed.getByRole('button', { name: 'Details' }).click();
   await expect(timed).toContainText('punch-in at 12.40 s: kind punch-in');
   await expect(timed).toContainText('How sure: fairly sure, 87%');
   // a note is a message of its own, and a question stays open at the bottom with its choices
-  await expect(agent.getByTestId('agent-notes')).toContainText(/no face track on part 4 of the video/i);
-  const question = agent.getByTestId('agent-question').filter({ hasText: 'Caption every sentence, or only the key lines?' });
+  await expect(agent.getByTestId('agent-notes')).toContainText(/I couldn’t follow your face in part 4/i);
+  const question = agent.getByTestId('agent-question').filter({ hasText: 'I used captions on every sentence.' });
   await expect(question.getByRole('button', { name: 'Key lines only' })).toBeVisible();
-  await expect(question.getByRole('button', { name: 'You decide' })).toBeVisible();
+  await expect(question.getByRole('button', { name: 'Keep it' })).toBeVisible();
   await expect(agent.getByRole('textbox')).toHaveCount(1);
 });
 

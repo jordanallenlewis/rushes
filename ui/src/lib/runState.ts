@@ -1,4 +1,3 @@
-import type { Uncertain } from './agentModel';
 import { deviceLabel, fmtSecs, headline, leadStage, runEta } from './runModel';
 import type { RunView, StageStatus, StageView } from './runModel';
 import type { FailedCheck, SignoffGroupName, SignoffStatus } from './types';
@@ -104,8 +103,7 @@ export type Tone = 'running' | 'success' | 'warning' | 'danger' | 'info' | 'neut
 export interface NeedsYou {
   title: string;
   covers: string;
-  waits: string;
-  group: SignoffGroupName | null;
+  group: SignoffGroupName;
   steps: { group: SignoffGroupName; label: string; state: 'signed' | 'current' | 'next' | 'stale' }[];
 }
 
@@ -138,15 +136,20 @@ export interface RunSummary {
   stoppedStage: string | null;
 }
 
+// An optional question takes the phone action even during a run. A sign-off has its own action.
+export function offerAnswer(summary: RunSummary, hasQuestion: boolean, readOnly: boolean) {
+  return hasQuestion && !readOnly && !summary.needsYou;
+}
+
 const GROUP_LABELS: Record<SignoffGroupName, string> = { cut: 'Cut', look: 'Look', package: 'Package' };
 const GROUP_COVERS: Record<SignoffGroupName, string> = {
-  cut: 'the pieces and chapters: where it cuts and what it removes',
-  look: 'the picture and the sound: colour, skin, background blur, the camera card, music and room tone',
-  package: 'the graphics, captions and chapter strip',
+  cut: 'the chapters, cuts and parts I left out',
+  look: 'the picture, background blur, music and other sounds',
+  package: 'the graphics, captions and chapter names',
 };
 
 function signoffNeed(signoff: SignoffStatus | null): NeedsYou | null {
-  if (!signoff?.enforced) return null;
+  if (!signoff) return null;
   const order: SignoffGroupName[] = ['cut', 'look', 'package'];
   const groups = [...signoff.groups].sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
   const target = groups.find((group) => group.state !== 'signed');
@@ -162,17 +165,11 @@ function signoffNeed(signoff: SignoffStatus | null): NeedsYou | null {
     return { group: group.group, label: GROUP_LABELS[group.group], state };
   });
   return {
-    title: `Your turn: sign off the ${target.group}`,
+    title: `Waiting for you to sign off the ${target.group}`,
     covers: GROUP_COVERS[target.group],
-    waits: 'The render waits for you.',
     group: target.group,
     steps,
   };
-}
-
-function questionNeed(questions: Uncertain[]): NeedsYou | null {
-  const question = questions.find((item) => !item.assumption);
-  return question ? { title: question.question, covers: '', waits: 'The run waits for you.', group: null, steps: [] } : null;
 }
 
 /** A check's short plain name, for one row per check (#132); the server's sentence says the rest. */
@@ -282,10 +279,13 @@ function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function signoffHold(r: RunView, signoff: SignoffStatus | null): NeedsYou | null {
-  const need = signoffNeed(signoff);
-  if (!need || !r.ended || r.ok !== false) return null;
-  return r.failed === 'render' || r.endError?.kind === 'signoff' || r.stages.render?.error?.kind === 'signoff' ? need : null;
+// The one-run signoff flag does not change the saved profile returned by signoff status.
+// Only a held render or an explicit sign-off error proves the gate actually stopped this run.
+function signoffHold(r: RunView, signoff: SignoffStatus | null, held: boolean): NeedsYou | null {
+  if (!r.ended || r.ok !== false || (r.failed && r.failed !== 'render')) return null;
+  const gate = [r.endError, r.stages.render?.error].some(e =>
+    e?.kind === 'signoff' || (e?.kind === 'gate_failed' && /review\.signoff|sign[- ]off/i.test(e.message)));
+  return gate || (held && r.failed === 'render') ? signoffNeed(signoff) : null;
 }
 
 function pieceText(stage: StageView | null): string {
@@ -305,7 +305,7 @@ const PILLS: Record<RunKind, { label: string; tone: Tone }> = {
   starting: { label: 'Running', tone: 'running' },
   running: { label: 'Running', tone: 'running' },
   paused: { label: 'Paused', tone: 'neutral' },
-  'needs-you': { label: 'Needs you', tone: 'info' },
+  'needs-you': { label: 'Waiting for you', tone: 'info' },
   failed: { label: 'Failed', tone: 'danger' },
   stopped: { label: 'Stopped', tone: 'neutral' },
   done: { label: 'Done · checks passed', tone: 'success' },
@@ -318,7 +318,7 @@ export function summarize(i: {
   lastSecs: Record<string, number>;
   now: number;
   signoff: SignoffStatus | null;
-  questions: Uncertain[];
+  renderHeld?: boolean;
   stopped: { stage: string; done: number } | null;
   videoSecs?: number | null;
 }): RunSummary {
@@ -326,8 +326,7 @@ export function summarize(i: {
   const detectedFailure = makeFailure(r, i.lastSecs);
   // A failure seen in this run's own events outranks an older interruption read from persisted status.
   const failure = detectedFailure;
-  const hold = signoffHold(r, i.signoff);
-  const question = i.active ? questionNeed(i.questions) : null;
+  const hold = signoffHold(r, i.signoff, !!i.renderHeld);
   let kind: RunKind;
   let needsYou: NeedsYou | null = null;
   if (hold) {
@@ -338,10 +337,6 @@ export function summarize(i: {
   } else if (i.stopped) {
     kind = 'stopped';
   } else if (i.active && i.paused) kind = 'paused';
-  else if (question) {
-    kind = 'needs-you';
-    needsYou = question;
-  }
   else if (i.active) kind = r.order.length ? 'running' : 'starting';
   else if (r.ended && r.ok === true) kind = 'done';
   else kind = 'idle';
@@ -351,7 +346,7 @@ export function summarize(i: {
   if (kind === 'starting') text = 'Starting the run';
   else if (kind === 'running') text = current ? `${headline(current.name)}${pieceText(current)}` : 'Running';
   else if (kind === 'paused') text = current ? `Paused at ${current.name}${pieceText(current)}` : 'Paused';
-  else if (kind === 'needs-you') text = needsYou?.title ?? 'Needs you';
+  else if (kind === 'needs-you') text = needsYou?.title ?? 'Waiting for you';
   else if (kind === 'failed') text = failure?.title ?? 'The run stopped';
   else if (kind === 'stopped' && i.stopped) text = `Stopped at ${i.stopped.stage}. Not a failure: ${i.stopped.done} finished stages are kept.`;
   else if (kind === 'done') {

@@ -73,7 +73,7 @@
   {#if !list.length}
     <p class="empty">No decisions yet: run at least up to the cut.</p>
   {:else if !visible.length}
-    <p class="empty">{filter === 'worth' ? 'Nothing stands out: the agent was sure of what it did here.' : filter === 'unsure' ? 'The agent was not unsure about any decision.' : 'No decisions of this kind.'}</p>
+    <p class="empty">{filter === 'worth' ? 'No review decisions were flagged for a closer look.' : filter === 'unsure' ? 'No review decisions were marked unsure.' : 'No decisions of this kind.'}</p>
   {:else}
     <ol bind:this={box}>
       {#each visible as d (d.id)}

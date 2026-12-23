@@ -1,5 +1,4 @@
 <script lang="ts">
-  import CopilotChoice from '../components/CopilotChoice.svelte';
   import type { CopilotLevel } from '../lib/types';
   let copilot = $state<CopilotLevel>('off');
   import { onMount, tick, untrack } from 'svelte';
@@ -10,7 +9,7 @@
   import { shell } from '../lib/shell.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import { interrupted } from '../lib/runs';
-  import { summarize } from '../lib/runState';
+  import { offerAnswer, summarize } from '../lib/runState';
   import { withSchedStatus } from '../lib/runModel';
   import AgentPanel from '../components/AgentPanel.svelte';
   import ModeChip from '../components/ModeChip.svelte';
@@ -46,6 +45,8 @@
   let menu = $state<HTMLDivElement>();
   let confirmState = $state<null | { title: string; message: string; confirmLabel: string; cancelLabel?: string; destructive?: boolean; action: () => void }>(null);
   const onBoard = $derived(app.route.view === 'storyboard' && !!app.caps.storyboard);
+  let panel = $state<ReturnType<typeof AgentPanel>>();
+  let hasQuestion = $state(false);
   let sheet = $state<HTMLDialogElement>();
   const inspectorOpen = $derived(shell.inspector());
   const inspectorKeys = $derived(commands.shown('panel.inspector', 'Mod+Alt+I'));
@@ -81,6 +82,7 @@
     if (!sheet || sheet.open) return;
     sheet.showModal();
     sheet.focus();
+    panel?.reveal(hasQuestion);
   }
   async function talk() {
     if (shell.phone) openSheet();
@@ -125,15 +127,19 @@
     return argv?.length ? 'guided' : startedMode;
   });
   const paused = $derived(s.active?.state === 'paused');
-  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, questions: autonomy.level === 'hands-off' ? [] : s.agent.uncertain.filter(q => !s.changes.some(c => c.id === q.id)), stopped, videoSecs: s.duration }));
+  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
-  // #236: a finished run that still waits for sign-off marks the phone's Review tab: the bar's one slot offers a next
-  // step no tab offers, so no two items of the bar share a name.
-  const awaitsReview = $derived(summary.kind === 'done' && !!s.signoff?.groups.length && !s.signoff.groups.every((group) => group.state === 'signed'));
+  const answerFirst = $derived(shell.phone && offerAnswer(summary, hasQuestion, readOnly));
+  // Unsigned groups alone never mean the render is waiting.
+  const awaitsReview = $derived(!!summary.needsYou);
   const modeLive = $derived(!!s.active || summary.kind === 'needs-you');
 
+  // A direct link mounts the take before the server has reported its capabilities.
+  $effect(() => {
+    if (app.caps.feedback) untrack(() => void s.loadFeedback());
+  });
   onMount(() => {
     s.open(); runs.open();
     const timer = setInterval(() => (now = Date.now() / 1000), 30_000);
@@ -217,10 +223,6 @@
   function outside(e: PointerEvent) { if (moreOpen && moreWrap && !moreWrap.contains(e.target as Node)) moreOpen = false; }
   // The strip's own primary button holds the handler; make sure the Run view (and so the strip) is showing first.
   async function phoneAction() {
-    if (summary.kind === 'needs-you' && !summary.needsYou?.group) {
-      openSheet();
-      return;
-    }
     if (app.route.view !== 'run') { app.go({ view: 'run' }); await tick(); await new Promise((resolve) => requestAnimationFrame(resolve)); }
     (document.querySelector('.status-strip .btn.primary') as HTMLButtonElement | null)?.click();
   }
@@ -267,7 +269,7 @@
             <button role="menuitem" data-command="review.redo" disabled={!s.canRedo} onclick={() => s.redo()}>Redo<span class="kbd">{redoKeys}</span></button>
           {/if}
           <!-- where the view has the toolbar's actions (Review), pausing and starting the run are here -->
-          {#if s.active && viewHasActions}<button role="menuitem" data-command="run.pause" disabled={busy} onclick={() => { closeMore(); void control(paused ? 'resume' : 'pause'); }}>{paused ? 'Resume run' : 'Pause run'}</button>{/if}
+          {#if s.active && (viewHasActions || answerFirst)}<button role="menuitem" data-command="run.pause" disabled={busy} onclick={() => { closeMore(); void control(paused ? 'resume' : 'pause'); }}>{paused ? 'Resume run' : 'Pause run'}</button>{/if}
           {#if !hasRun && viewHasActions && !s.active && !readOnly}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>Start the run</button>{/if}
           {#if s.active}<button role="menuitem" data-command="run.cancel" onclick={() => { closeMore(false); cancelRun(); }}>Cancel run</button>{/if}
           {#if hasRun && !readOnly}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>{run.ended ? 'Run again' : 'Run from the start'}</button>{/if}
@@ -287,11 +289,6 @@
 
 <div class="body" class:agent={inspectorOpen}>
   <div class="view" class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
-    {#snippet choice()}
-      {#if app.caps.copilot && !s.loadError && !readOnly && !live}<CopilotChoice {take} {profile} bind:level={copilot} />{/if}
-    {/snippet}
-    <!-- Run again in the header needs the saved choice on every tab; it is made in the agent panel's header -->
-    <div hidden>{@render choice()}</div>
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.status === 404 ? `No take called ${take}` : `No profile called ${profile}`}><p>{s.loadError.message}</p>{#if s.loadError.fix}<p class="fix">{s.loadError.fix}</p>{/if}<button class="btn" onclick={() => app.go({ view: 'takes', take: null })}>Back to all takes</button></EmptyState></div>
     {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} />
@@ -302,13 +299,13 @@
   </div>
   {#snippet conversation()}
     {#if summary.failure && !onBoard}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
-    <div class="agent-panel"><AgentPanel {s} {readOnly} {summary} onclose={shell.phone ? () => sheet?.close() : undefined} /></div>
+    <div class="agent-panel"><AgentPanel bind:this={panel} bind:hasQuestion bind:copilot tabbed={!shell.phone && (onReview || onOutputs) && !!shell.slots.item} {s} {readOnly} {summary} onclose={shell.phone ? () => sheet?.close() : undefined} /></div>
   {/snippet}
   {#if shell.phone}
     {#if (onReview || onOutputs) && shell.slots.item}
       <div class="phone-item">{@render shell.slots.item()}</div>
     {/if}
-    <dialog bind:this={sheet} tabindex="-1" aria-label="Agent" style:--keyboard="{keyboard}px">
+    <dialog bind:this={sheet} onclose={() => panel?.hide()} tabindex="-1" aria-label="Agent" style:--keyboard="{keyboard}px">
       {@render conversation()}
     </dialog>
   {:else}
@@ -325,10 +322,13 @@
     <button role="tab" aria-selected={app.route.view === 'review'} aria-current={app.route.view === 'review' ? 'page' : undefined} class:attention={awaitsReview} aria-label={awaitsReview ? 'Review, waiting for your sign-off' : undefined} onclick={() => app.go({ view: 'review' })}><Icon name="eye" />Review</button>
     <button role="tab" aria-selected={app.route.view === 'outputs'} aria-current={app.route.view === 'outputs' ? 'page' : undefined} onclick={() => app.go({ view: 'outputs' })}><Icon name="film" />Outputs</button>
   </div>
-  {#if onBoard}<!-- the storyboard is about what comes before a run: no run control beside its own -->
+  {#if answerFirst}
+    <button class="btn primary primary-control" aria-haspopup="dialog" onclick={openSheet}>Answer</button>
+  {:else if summary.needsYou && !readOnly}
+    <button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="check" />Sign off</button>
+  {:else if onBoard}<!-- the storyboard is about what comes before a run: no run control beside its own -->
   {:else if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
   {:else if summary.kind === 'paused'}<button class="btn primary primary-control" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
-  {:else if summary.kind === 'needs-you' && !readOnly}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name={summary.needsYou?.group ? 'check' : 'person'} />{summary.needsYou?.group ? 'Sign off' : 'Answer'}</button>
   {:else if summary.failure?.checks && app.route.view !== 'run'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'run' })}><Icon name="octagon" />Checks</button>
   {:else if summary.kind === 'failed' && app.route.view !== 'run' && !readOnly}<button class="btn primary primary-control" disabled={busy || summary.finishing} onclick={phoneAction}><Icon name="rerun" />Fix</button>
   {:else if summary.kind === 'stopped' && !readOnly}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="play" />Resume</button>

@@ -100,7 +100,7 @@
   const list = $derived(pack ? decisions(pack) : []);
   // what the agent said about each decision (how sure, why, what it turned down), and the ones it would have you see
   const joined = $derived(joinAgent(list, s.agent.decisions));
-  const worth = $derived(worthIds(joined, s.agent.decisions));
+  const worth = $derived(worthIds(joined));
   const shownList = $derived(filterDecisions(list, filter, joined, worth));
   const curD = $derived.by(() => { const i = currentIndex(shownList, t, undefined, picked); return i >= 0 ? shownList[i] : null; });
   const cur = $derived(curD ? list.indexOf(curD) : -1);
@@ -164,7 +164,6 @@
         })
         .catch(() => (draftOk = false));
     }
-    void s.loadFeedback();
   }
   onMount(() => {
     load();
@@ -219,7 +218,7 @@
     else video.pause();
   }
   $effect(() => {
-    s.review = { list, seek, saving };
+    s.review = { list, seek, saving, src, off };
     return () => { s.review = null; };
   });
   function seek(x: number) {
@@ -695,7 +694,7 @@
 </script>
 
 {#snippet actions()}
-  <Signoff take={s.take} profile={s.profile} status={signoff} readOnly={!!s.profileMissing} onchange={(v) => (signoff = v)} />
+  <Signoff take={s.take} profile={s.profile} status={signoff} readOnly={!!s.profileMissing} onchange={(v) => (s.signoff = signoff = v)} />
   {#if app.caps.feedback && s.fbAvailable !== false}
     <button class="btn ghost save" disabled={saving || !s.fb.dirty} data-command="review.save" aria-label="Save feedback{s.fb.dirty ? ' (unsaved)' : ''}" title="Save your votes and notes ({saveKeys})" onclick={save}>Save<span class="rest">{' '}feedback</span>{#if s.fb.dirty}<i class="dirty" aria-hidden="true"></i>{/if}</button>
     <button class="btn primary" disabled={saving || !pending || !!s.profileMissing} data-command="review.apply" onclick={apply} title={applyTitle}><Icon name="rerun" size={14} />{pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : 'Apply'}</button>

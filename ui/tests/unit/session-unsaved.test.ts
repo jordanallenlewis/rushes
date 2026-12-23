@@ -66,4 +66,23 @@ describe('Save feedback is unsaved only while something differs from the file', 
     s.undo();
     expect(s.fb.dirty).toBe(false);
   });
+
+  it('preserves a delivered removal through local answer edits and syncs its Undo', async () => {
+    const { app, s } = await session();
+    const id = 'move:7a2f10c3d4';
+    const removal = { id, action: 'reject' as const };
+    const read = vi.spyOn(app.client, 'feedback').mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [removal], notes: [] });
+    s.edit(fb => ({ fb, changes: [{ id: 'style', answer: true, label: 'answer: Key lines only' }] }));
+    await s.loadFeedback(id);
+    expect(s.feedbackFile().decisions).toEqual([removal]);
+    expect(s.feedbackFile().text).toContain('Key lines only');
+    s.undo();
+    expect(s.fb.dirty).toBe(false);
+    expect(s.feedbackFile().decisions).toEqual([removal]);
+    s.redo();
+    read.mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [] });
+    await s.loadFeedback(id);
+    expect(s.feedbackFile().decisions).toEqual([]);
+    expect(s.feedbackFile().text).toContain('Key lines only');
+  });
 });

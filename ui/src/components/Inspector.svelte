@@ -27,8 +27,9 @@
   function tabKey(e: KeyboardEvent) {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
+    const tabs = (e.currentTarget as HTMLElement).parentElement;
     shell.setTab(tab === 'item' ? 'agent' : 'item');
-    requestAnimationFrame(() => (e.currentTarget as HTMLElement | null)?.parentElement?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
+    requestAnimationFrame(() => tabs?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
   }
 </script>
 

@@ -3,11 +3,11 @@
   // whether a message is a question or a change; only a request phrased as a question ("could you cut the intro?")
   // makes it ask once: do it or explain it. The panel around it (AgentPanel) adds its own rows to the log, in time
   // order with the messages, and the tail that always sits at the bottom (questions, the choice being weighed).
-  import { untrack, type Snippet } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import { appendPair, sayBody } from '../lib/thread';
-  import { estimate, intent, merge, nextTurn, plain, type Answering, type Pending, type Point } from '../lib/conversation';
+  import { estimate, answerIntent, merge, nextTurn, plain, type Answering, type DecisionUpdate, type Pending, type Point } from '../lib/conversation';
   import { proposeDirection } from '../lib/direct';
   import { reducedMotion } from '../lib/motion';
   import { cost } from '../lib/remedies';
@@ -17,7 +17,7 @@
   import { place, step as wordStep, TITLE_MOST } from '../lib/storyboard';
   import Icon from './Icon.svelte';
 
-  let { take, profile, s, active = false, readOnly = false, onrun, items = [], item, tail, current, filled = false, examples = [], answering = null, onanswered }: {
+  let { take, profile, s, active = false, readOnly = false, onrun, items = [], item, tail, current, filled = false, examples = [], answering = null, question, text = $bindable(''), hasQuestion = $bindable(false), updates = $bindable({}) }: {
     take: string; profile: string; s?: Session; active?: boolean; readOnly?: boolean;
     onrun?: () => void | Promise<void>;
     /** the panel's own rows, placed among the messages by time */
@@ -28,7 +28,8 @@
     current?: Snippet;
     /** up to three things to try, shown while nothing has been said yet */
     examples?: string[];
-    answering?: Answering | null; onanswered?: () => void;
+    answering?: Answering | null; question?: Snippet; text?: string; hasQuestion?: boolean;
+    updates?: Record<string, DecisionUpdate>;
   } = $props();
   const enabled = $derived(!s || !!app.caps.thread);
   let messages = $state<ThreadMessage[]>([]);
@@ -36,7 +37,7 @@
   let local = $state<ThreadMessage[]>([]);
   let phase = $state<'loading' | 'ready' | 'error'>('loading');
   let problem = $state('');
-  let text = $state('');
+  let dismissed = $state('');
   let queue = $state<Pending[]>([]);
   /** a request phrased as a question, waiting for "do it" or "explain it" */
   let undecided = $state<{ text: string; point: Point | null } | null>(null);
@@ -50,13 +51,24 @@
   let following = true;
   let fresh = $state(false);
   let noService = $state(false);
-  const rows = $derived(merge(items, [...messages, ...local]));
+  // A decision outcome already shows this exchange in place. Once the run changes the thread owns it again.
+  const linked = $derived(new Set(Object.values(updates).flatMap(u => u.pair ?? [])));
+  const rows = $derived(merge(items, [...messages.filter(m => !linked.has(m.id)), ...local]));
   const seconds = $derived(s ? estimate(s.run, s.lastSecs) : 0);
   const point = $derived(s?.point);
   const board = $derived(s?.board);
   const pending = $derived(nextTurn(queue, active || !!board?.busy, sending || phase !== 'ready' || failed));
   const said = $derived(messages.length + local.length + queue.length > 0 || !!undecided);
-  const tries = $derived(enabled && !readOnly && !said && phase === 'ready' ? examples.slice(0, 3) : []);
+  const confirm = $derived(!!undecided || !!minutes || failed);
+  const target = $derived(!confirm && !point && answering?.id !== dismissed ? answering : null);
+  $effect(() => { hasQuestion = !!answering || confirm; });
+  const questionId = $derived(answering?.id);
+  $effect(() => {
+    const id = questionId;
+    // Never turn an existing draft into an answer when the next question arrives.
+    untrack(() => { dismissed = text && id ? id : ''; });
+  });
+  const tries = $derived(enabled && !readOnly && !text && !point && !answering && !said && phase === 'ready' ? examples.slice(0, 3) : []);
 
   async function load() {
     if (!enabled) return;
@@ -81,15 +93,34 @@
     const view = scroll;
     if (!view || !content || typeof ResizeObserver === 'undefined') return;
     let height = view.scrollHeight;
+    let visible = false;
     const observer = new ResizeObserver(() => {
-      if (following) view.scrollTop = view.scrollHeight;
+      if (!view.clientHeight) { visible = false; return; }
+      if (!visible || following) reveal();
       else if (view.scrollHeight > height + 1) fresh = true;
+      visible = true;
       height = view.scrollHeight;
     });
     observer.observe(content);
     observer.observe(view);
     return () => observer.disconnect();
   });
+  export function reveal(focus = false) {
+    if (!scroll) return;
+    fresh = false;
+    following = true;
+    const prompt = content?.querySelector<HTMLElement>('[data-question]');
+    scroll.scrollTop = scroll.scrollHeight;
+    if (focus && !prompt) {
+      const buttons = content?.querySelectorAll<HTMLButtonElement>('[data-outcome-undo]');
+      if (buttons?.length) buttons[buttons.length - 1].focus({ preventScroll: true });
+    }
+    if (prompt) {
+      if (focus) prompt.focus({ preventScroll: true });
+      const gap = prompt.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+      if (gap < 0) scroll.scrollTop += gap;
+    }
+  }
   function onscroll() {
     if (!scroll?.clientHeight) return;
     following = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 32;
@@ -140,15 +171,15 @@
   function submit() {
     const clean = text.trim();
     if (!clean || readOnly) return;
+    const mode = answerIntent(clean, !!target);
     text = '';
-    if (answering) {
-      answering.send(clean);
-      onanswered?.();
+    if (mode === 'answer') {
+      target?.send(clean);
+      void tick().then(() => reveal());
       return;
     }
-    const mode = intent(clean);
     if (mode === 'unsure') undecided = { text: clean, point: point ?? null };
-    else queue.push({ text: clean, point: reference(mode, point), mode });
+    else queue.push({ text: clean, point: reference(mode, target?.point ?? point), mode });
     if (s) s.point = null;
   }
   function decide(mode: 'ask' | 'change') {
@@ -170,6 +201,8 @@
 
   async function deliver(turn: Pending, confirmed = false) {
     sending = true;
+    const key = turn.decision;
+    if (key) updates[key] = { ...updates[key], text: 'Sending the request…', busy: true };
     const run = runRequestFor(profile, autonomy.level, app.caps.signoff);
     const body = sayBody(turn.text, turn.point?.at ?? null, turn.point?.id ?? null, run);
     try {
@@ -185,7 +218,7 @@
           return;
         }
         // Review proposes: a change said here waits with the others until Apply makes it so.
-        if (s?.review) {
+        if (s?.review && !key) {
           const reply = await proposeDirection(s, turn.text, turn.point?.at ?? 0, turn.point?.id ?? null, true);
           if (reply === false) throw new Error('not proposed');
           echo(turn.text, reply);
@@ -199,6 +232,7 @@
           const stages = parsed?.changes.map(c => c.stage) ?? [];
           const duration = stages.length === 1 && stages[0] ? cost(stages[0], s.run, s.lastSecs) ?? seconds : seconds;
           if (duration >= 60) {
+            if (key) updates[key] = { text: 'Please confirm the extra time below.' };
             minutes = Math.ceil(duration / 60);
             unsure = parsed?.understood === false; // the server reads it again and may find a change
             return;
@@ -206,21 +240,48 @@
         }
       }
       const said = await app.client.say(take, { ...body, mode: turn.mode, undo: turn.undo });
+      const changedId = key ? turn.point?.id ?? updates[key]?.id : undefined;
+      if (key && key.startsWith((s?.agent.run ?? '') + '/')) {
+        if (turn.undo) delete updates[key];
+        else if (said.reply.undoable) updates[key] = {
+          text: turn.point?.id?.startsWith('removed:') ? 'I put the words back.' : 'I removed it from the edit.',
+          id: changedId, undo: said.reply.id, pair: [said.message.id, said.reply.id],
+        };
+        else delete updates[key]; // a note or unchanged edit has no server undo, so keep the question open
+      }
       messages = appendPair(messages, said.message, said.reply);
       if (turn.undo) messages = messages.map(m => m.id === turn.undo ? { ...m, undoable: false } : m);
       queue.shift();
       if (said.run) await onrun?.();
-      if (turn.mode !== 'ask') await s?.loadFeedback();
+      if (turn.mode !== 'ask') await s?.loadFeedback(changedId);
     } catch {
+      if (key) updates[key] = { ...updates[key], busy: false, text: 'I couldn’t send this request.' };
       failed = true;
       app.toast('info', 'Could not send the message. Check the current edit and try again.');
     } finally { sending = false; }
   }
   /** Put the caret in the box (a Change button, the D key in Review). */
   export function focus() { box?.focus(); }
-  /** Say something for the person, as if typed (a button of an unsure choice: "Use the first attempt"). */
-  export function say(words: string, at: Point | null, mode: 'ask' | 'change') {
-    if (!readOnly && words.trim()) queue.push({ text: words.trim(), point: at, mode });
+  export function request(key: string, words: string, at: Point) {
+    updates[key] = { text: active ? 'I’ll send the removal request when this run ends.' : 'The change is queued.' };
+    queue.push({ text: words, point: at, mode: 'change', decision: key });
+  }
+  function cancel(i: number) {
+    const turn = queue[i];
+    if (turn.decision) {
+      if (turn.undo) updates[turn.decision] = { ...updates[turn.decision], busy: false, text: 'The change is still in place.', undo: turn.undo };
+      else delete updates[turn.decision];
+    }
+    queue.splice(i, 1);
+    if (!i) { failed = false; minutes = 0; }
+  }
+  export function undo(key: string) {
+    const i = queue.findIndex(q => q.decision === key);
+    if (i >= 0) return cancel(i);
+    const undo = updates[key]?.undo;
+    if (!undo) return;
+    updates[key] = { ...updates[key], text: active ? 'I’ll undo it when this run ends.' : 'Undoing…', busy: true };
+    queue.push({ mode: 'undo', undo, text: 'Undo', point: null, decision: key });
   }
 </script>
 
@@ -230,7 +291,7 @@
       {#if enabled && phase === 'loading'}
         <p class="quiet">Loading messages…</p>
       {:else if phase === 'error'}
-        <div class="msg" role="alert"><p>Could not load messages.</p><details><summary>Details</summary>{problem}</details><button class="btn sm" onclick={load}>Try again</button></div>
+        <div class="msg" role="alert"><p>Could not load messages.</p><details><summary>Details <Icon name="chevron-down" size={12} /></summary>{problem}</details><button class="btn sm" onclick={load}>Try again</button></div>
       {:else if !rows.length && !filled && !queue.length}
         <p class="quiet">Say what to change, or ask about the edit.</p>
       {/if}
@@ -249,7 +310,7 @@
                   <button class="btn sm" disabled={queue.some(q => q.undo === m.id)} onclick={() => queue.push({ mode: 'undo', undo: m.id, text: 'Undo', point: null })}><Icon name="undo" size={14} />Undo</button>
                 {/if}
                 {#if m.status || (m.from !== 'you' && plain(m.text) !== m.text)}
-                  <details class="more"><summary>Details</summary><p>{m.text} {m.decisions?.join(', ')}</p>
+                  <details class="more"><summary>Details <Icon name="chevron-down" size={12} /></summary><p>{m.text} {m.decisions?.join(', ')}</p>
                     {#if m.status === 'applied'}<small>Applied{m.rerun_from ? ' · re-runs from ' + m.rerun_from : ''}</small>{/if}
                   </details>
                 {/if}
@@ -259,22 +320,23 @@
         {/if}
       {/each}
       {@render tail?.()}
+      {#each queue as q, i}
+        {#if !q.decision}<div class="msg you">{q.text}<small>{!i && sending ? 'Reading…' : active || board?.busy ? 'Queued · I’ll read this when the run ends.' : 'Queued'}</small></div>{/if}
+      {/each}
+      {#if !confirm}{@render question?.()}{/if}
       {#if undecided}
         <div class="msg you">{undecided.text}</div>
-        <div class="msg enter">
+        <div class="msg enter" tabindex="-1" data-question data-testid="agent-question">
           <p>Do it or explain it?</p>
           <div class="acts"><button class="btn sm" onclick={() => decide('change')}>Do it</button><button class="btn sm" onclick={() => decide('ask')}>Explain it</button><button class="btn sm ghost" onclick={() => { text = undecided?.text ?? ''; undecided = null; }}>Neither</button></div>
         </div>
       {/if}
-      {#each queue as q, i}
-        <div class="msg you">{q.text}<small>{!i && sending ? 'Reading…' : active || board?.busy ? 'Queued · I’ll read this when the run ends.' : 'Queued'}</small></div>
-      {/each}
-      {#if failed || minutes}
-        <div class="msg enter">
+      {#if !undecided && (failed || minutes)}
+        <div class="msg enter" tabindex="-1" data-question data-testid="agent-question">
           <p>{failed ? 'Could not send. Try again when the project is free.' : unsure ? `If this changes the edit, updating the video could take about ${minutes} min. Go ahead?` : `Updating the video could take about ${minutes} min. Make this change?`}</p>
           <div class="acts">
             <button class="btn sm" onclick={() => { if (failed) failed = false; else if (pending) { minutes = 0; void deliver(pending, true); } }}>{failed ? 'Try again' : unsure ? 'Go ahead' : 'Make change'}</button>
-            <button class="btn sm ghost" onclick={() => { queue.shift(); failed = false; minutes = 0; }}>Cancel</button>
+            <button class="btn sm ghost" onclick={() => cancel(0)}>Cancel</button>
           </div>
         </div>
       {/if}
@@ -282,25 +344,25 @@
   </div>
   {#if fresh}<button class="btn sm new enter" onclick={toEnd}><Icon name="down" size={14} />New</button>{/if}
 </div>
-{@render current?.()}
 {#if tries.length}
   <div class="tries" aria-label="Things to try">
-    {#each tries as t (t)}<button class="btn sm" onclick={() => { text = t; submit(); }}>{t}</button>{/each}
+    {#each tries as t (t)}<button class="btn sm" onclick={() => { text = t; void tick().then(() => box?.focus()); }}>{t}</button>{/each}
   </div>
 {/if}
+{@render current?.()}
 {#if enabled}
   <form onsubmit={e => { e.preventDefault(); submit(); }}>
     {#if readOnly}<small>Choose an installed profile to send messages.</small>{/if}
-    {#if noService}<small>Choose a service in Settings for questions.</small>{/if}
-    {#if active && !answering}<small>I’ll read it when this run ends.</small>{/if}
+    {#if noService && !target}<small>Choose a service in Settings for questions.</small>{/if}
+    {#if active && !target && text}<small>I’ll read it when this run ends.</small>{/if}
     <textarea bind:this={box} bind:value={text} rows="2" maxlength="2000" data-agent-box aria-label="Message to Rushes"
-      placeholder={answering ? 'Your answer' : 'Ask or say what to change'} onkeydown={e => {
+      placeholder={target ? 'Type your answer' : 'Ask about the edit or request a change.'} onkeydown={e => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
     }}></textarea>
     <div class="send">
-      {#if answering}<button class="chip" type="button" aria-label="Stop answering: {answering.ask}" title={answering.ask} onclick={() => onanswered?.()}><span>Answer to: {answering.ask}</span><Icon name="x" size={12} /></button>
+      {#if target}<button class="chip" type="button" aria-label="Stop answering: {target.label}" onclick={() => { dismissed = target!.id; box?.focus(); }}><span>Answering: {target.label}</span><Icon name="x" size={12} /></button>
       {:else if point}<button class="chip" type="button" aria-label="Remove reference to {point.label ?? fmtTime(point.at)}" onclick={() => { if (s) s.point = null; }}><span>About {point.label ?? fmtTime(point.at)}</span><Icon name="x" size={12} /></button>{/if}
-      <button class="btn go" disabled={!text.trim() || readOnly}>Send</button>
+      <button class="btn go" disabled={!text.trim() || readOnly}>{target && answerIntent(text, true) === 'answer' ? 'Answer' : 'Send'}</button>
     </div>
   </form>
 {/if}
@@ -308,7 +370,8 @@
 <style>
   .scroll-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
-  .log { display: flex; flex-direction: column; gap: var(--s-6); padding: var(--s-6) var(--s-5) var(--s-5); overflow-wrap: anywhere; }
+  .log { min-height: 100%; display: flex; flex-direction: column; gap: var(--s-6); padding: var(--s-6) var(--s-5) var(--s-5); overflow-wrap: anywhere; }
+  .log > :global(:first-child) { margin-top: auto; }
   .quiet { color: var(--c-muted); }
   /* one voice: the agent's words sit on the pane, the person's in a soft bubble on the right */
   .log :global(.msg) { display: flex; flex-direction: column; gap: var(--s-3); max-width: 100%; }
@@ -321,7 +384,7 @@
   .log :global(.acts:not(.hover) > .btn.ghost:hover), .log :global(.acts:not(.hover) > .btn.ghost[aria-expanded='true']) { background: transparent; text-decoration: underline; text-underline-offset: 3px; }
   .log :global(small) { display: block; color: var(--c-muted); font-size: var(--fs-sm); }
   .log :global(details.more) { color: var(--c-muted); font-size: var(--fs-sm); }
-  .log :global(details.more > summary) { display: inline-flex; align-items: center; min-height: var(--h-xs); padding: 0 var(--s-3); border-radius: var(--r-xs); cursor: pointer; list-style: none; }
+  .log :global(details.more > summary) { display: inline-flex; gap: var(--s-1); align-items: center; min-height: var(--h-xs); padding: 0 var(--s-3); border-radius: var(--r-xs); cursor: pointer; list-style: none; }
   .log :global(details.more > summary::-webkit-details-marker) { display: none; }
   .log :global(details.more > summary:hover) { background: var(--c-hover); color: var(--c-text); }
   .log :global(details.more[open]) { flex-basis: 100%; }
@@ -338,11 +401,11 @@
   textarea::placeholder { color: var(--c-faint); }
   .send { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-3); }
   .chip { min-width: 0; max-width: 100%; border: 0; background: var(--c-hover); cursor: pointer; }
-  .chip span { overflow: hidden; text-overflow: ellipsis; }
+  .chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chip:hover { color: var(--c-text); }
   /* Send stands out only once there is something to send; the screen's one primary button stays the view's own */
   .go { margin-left: auto; font-weight: 600; }
   .go:not(:disabled) { background: var(--c-text); color: var(--c-bg); }
   .go:not(:disabled):hover { background: color-mix(in oklch, var(--c-text) 88%, var(--c-bg)); }
-  @media (pointer: coarse) { .tries .btn, .chip, .go, .new { min-height: var(--h-touch); } }
+  @media (pointer: coarse) { .log :global(details.more > summary), .log :global(.btn), .tries .btn, .chip, .go, .new { min-height: var(--h-touch); } }
 </style>
