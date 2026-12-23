@@ -25,6 +25,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from functools import partial
+from http.client import HTTPException
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -32,7 +34,7 @@ import yaml
 
 from .cache import atomic_write
 from .contract import RushesError
-from .util import log, user_cache_dir
+from .util import log, retry_download, user_cache_dir
 
 if TYPE_CHECKING:
     from .pipeline import Ctx
@@ -187,7 +189,7 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None) -
                 fix="the registry entry is unavailable; use another model or the cpu fallback engine",
             ) from e
         raise RushesError("stage_failed", f"{mid}: download failed, HTTP {e.code}", fix="retry later") from e
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except (urllib.error.URLError, HTTPException, TimeoutError, OSError) as e:
         raise RushesError("stage_failed", f"{mid}: download failed: {e}", fix="check the network and retry") from e
 
 
@@ -206,7 +208,7 @@ def fetch(id: str, *, accept_licence: bool = False, registry: list[dict] | None 
         )
     for p, f in zip(_files(m), m["files"], strict=True):
         if not _intact(p, f, deep=True):
-            _download(f, p, id, progress)
+            retry_download(partial(_download, f, p, id, progress), f"{id}: {f['name']}")
     return model_path(id, registry=registry)
 
 
