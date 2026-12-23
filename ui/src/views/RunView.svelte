@@ -38,8 +38,7 @@
     failureOpen = false;
     pinned = null;
     holdStage = null;
-    selected = null;
-    detailsOpen = false;
+    selected = null; // an open step stays open: the new run's id comes a moment after its start
   });
   const autoStage = $derived.by(() => {
     if (r.current && s.frames.byStage[r.current]?.length) return r.current;
