@@ -119,6 +119,76 @@ def test_no_piece_is_left_or_made_twice_after_the_worker_is_lost(monkeypatch):
     assert gone["k"] == 0 and sorted(left) == [1, 2, 3] and shares.all_begun()
 
 
+def test_the_worker_starts_over_a_piece_this_machine_is_far_too_slow_with(monkeypatch):
+    """A real run: the worker made six of seven pieces in five minutes, then sat idle for eight more while this
+    computer, busy with other stages, was at the seventh."""
+    clock, shares = _shares(monkeypatch, [100, 100], [True, False], (10.0, 10.0))
+    there, here = shares.take(True), shares.take(False)
+    seen = shares.check(here)
+    clock.now = 10.0
+    seen(50)
+    shares.done(True, there)
+    assert shares.take(True) is None and shares._race_target(10.0) is None  # half done in 10 s: as soon ready here
+    clock.now = 100.0
+    seen(60)  # it nearly stopped: 67 s to go, and the worker makes the whole piece in 10
+    assert shares.race() is here and shares.raced_there == 1 and shares._race_target(100.0) is None  # once
+    done = object()
+    assert shares.claim(True, here, done) and here["future"] is done
+    with pytest.raises(frames.Superseded):
+        seen(61)
+    assert not shares.done(False, here) and shares.done(True, here)
+    assert shares.count == {True: 2, False: 0}
+
+
+@pytest.mark.parametrize("worker_first", [True, False])
+def test_the_first_copy_of_a_piece_is_kept_and_the_other_never_touches_its_file(tmp_path, monkeypatch, worker_first):
+    import contextlib
+    import threading
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(frames, "RACE_AFTER_S", 0.0)
+    events = SimpleNamespace(stage_thread=lambda _s: contextlib.nullcontext(), piece=lambda **_k: contextlib.nullcontext())
+    cancelled = threading.Event()
+    engine = SimpleNamespace(cancel_all=lambda *_a: cancelled.set(), lanes=1)
+    ctx = SimpleNamespace(events=events, stage="skin", _shared={})
+    dst, started, go = tmp_path / "0000.mkv", threading.Event(), threading.Event()
+
+    def run_piece(_bound, _req, _ctx, out):  # noqa: ANN001, ANN202
+        started.set()
+        if not go.wait(20) or cancelled.is_set():
+            raise RuntimeError("cancelled")
+        out.write_text("worker")
+        return {"by": "worker"}
+
+    monkeypatch.setattr(frames, "run_piece", run_piece)
+    job: dict = {"k": 0}
+    shares = frames.Shares([job], [100], [False], (1000.0, 1.0))
+    assert shares.take(False) is job
+    seen = shares.check(job)
+    time.sleep(0.05)
+    seen(1)
+    remote = frames.Remote(ctx, SimpleNamespace(engine=engine))
+    remote.serve(shares, lambda _job: (None, dst, {}))
+    assert started.wait(20)
+    if worker_first:
+        go.set()
+        with pytest.raises(frames.Superseded):
+            for n in range(2, 2000):
+                time.sleep(0.01)
+                seen(n)
+        dst.write_text("half of this computer's")  # until it lets go, the file is its own
+        time.sleep(0.05)
+        assert dst.read_text() != "worker" and not shares.done(False, job)
+        assert job["future"].result(20) == {"by": "worker"} and dst.read_text() == "worker"
+    else:
+        dst.write_text("here")
+        assert shares.done(False, job) and "future" not in job
+        remote.cancel = lambda *_a: (cancelled.set(), go.set())
+    remote.close()
+    assert dst.read_text() == ("worker" if worker_first else "here") and cancelled.is_set() is not worker_first
+    assert [p.name for p in tmp_path.iterdir()] == ["0000.mkv"]
+
+
 # ------------------------------------------------------------------------------------------------- a worker process
 def _free_port() -> int:
     with socket.socket() as s:

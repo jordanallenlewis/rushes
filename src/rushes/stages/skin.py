@@ -1995,7 +1995,7 @@ def skin(ctx: Ctx) -> None:
             p, params = job["p"], job["params"]
             with ctx.events.stage_thread(ctx.stage), ctx.events.piece(
                 piece=job["k"], pieces=len(placed), before=starts[job["k"]], frames=p.frames, total=total,
-                t_out0=p.out0, fps=out_fps,
+                t_out0=p.out0, fps=out_fps, check=shares.check(job) if shares is not None else None,
             ):  # fmt: skip
                 if procs:
                     return _retouch_piece_proc(
@@ -2029,9 +2029,15 @@ def skin(ctx: Ctx) -> None:
                 if shares.lost is not None and not frames_api.may_fall_back(ctx, shares.lost):
                     return  # the run was cancelled or may not go on here
                 look_up(job, False)
-                made[job["k"]] = retouch(job)
-                job["here"] = True
-                shares.done(False, job)
+                try:
+                    rec = retouch(job)
+                except frames_api.Superseded:
+                    rec = {}
+                if shares.done(False, job):  # else the worker had it first
+                    made[job["k"]] = rec
+                    job["here"] = True
+                else:
+                    look_up(job, True)  # kept under the worker's key
 
         if conc <= 1:
             if shares is not None:

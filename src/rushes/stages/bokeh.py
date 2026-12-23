@@ -51,6 +51,7 @@ Invariants:
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import importlib
 import json
@@ -1176,10 +1177,12 @@ def bokeh(ctx: Ctx) -> None:
                     "device": device,
                     "t0": p.src0,
                 }
-                with ctx.events.piece(**piece_events(job)):
+                with ctx.events.piece(**piece_events(job), check=job.get("check")):
                     made = _bokeh_piece(
                         job["base"], job["b0"], p.frames, out_fps, job["alpha"], job["depth"], dst, params, fmt, info
                     )
+                if job.get("claim") is not None and not job["claim"]():
+                    raise frames_api.Superseded
             rec |= made
             scratch = ctx.w("scratch") / f"bokeh-{os.getpid()}-{key}.mkv"
             _link(dst, scratch)
@@ -1309,7 +1312,12 @@ def bokeh(ctx: Ctx) -> None:
                 back()
                 while (job := shares.take(False)) is not None:
                     look_up(job, False)
-                    finish(job)
+                    job["check"], job["claim"] = shares.check(job), functools.partial(shares.claim, False, job)
+                    try:
+                        finish(job)
+                    except frames_api.Superseded:  # the worker had it first: finished with its other pieces
+                        del job["made"]
+                        look_up(job, True)  # kept under the worker's key
                     shares.done(False, job)
                     back()
                 if shares.all_begun():

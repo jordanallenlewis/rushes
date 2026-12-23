@@ -647,14 +647,18 @@ class Events:
         kind: str = "frame",
         source: Path | None = None,
         src_t0: float = 0.0,
+        check: Callable[[float], None] | None = None,
     ) -> Iterator[None]:
         """Open a piece for `tick`: code inside it (an engine's frame loop, an ffmpeg call of render) reports frames
         done in the piece with ``tick(n, image=...)``, and the stage gets ``progress`` (fraction and frames, no
         ``piece``: that field means a piece just finished) at most every ``PIECE_EVERY_S`` and a live ``frame`` at
         most every ``FRAME_EVERY_S``. ``before`` frames of ``total`` were done before the piece; the stage's fraction
         runs over ``span``. Without an image a tick's frame comes from ``source`` at ``src_t0 + n / fps`` (a remote
-        engine's piece), else none. Never changes what the stage computes: reporting only."""
-        tok = _PIECE.set(_Piece(self, piece, pieces, before, frames, total, span, t_out0, fps, kind, source, src_t0))
+        engine's piece), else none. Never changes what the stage computes: reporting only. ``check(n)`` is called at every
+        tick; what it raises ends the piece (`rushes.engines.frames.Superseded`)."""
+        opened = _Piece(self, piece, pieces, before, frames, total, span, t_out0, fps, kind, source, src_t0)
+        opened.check = check
+        tok = _PIECE.set(opened)
         try:
             yield
         finally:
@@ -811,6 +815,7 @@ class _Piece:
         self.stage = ev.open_stage  # the stage that opened the piece: a tick from its worker threads still counts for it
         self.last = float("-inf")
         self.last_n = 0
+        self.check: Callable[[float], None] | None = None
         self.ready_at: float | None = None
         self.ready_n: int | None = None  # frames already done when the rate clock started
 
@@ -819,6 +824,8 @@ class _Piece:
         self.ready_at, self.ready_n = _clock(), None
 
     def tick(self, n: float, image: Any = None, alpha: Any = None, at: int | None = None, *, force: bool = False) -> None:
+        if self.check is not None:
+            self.check(n)
         n = min(int(n), self.frames)
         now = _clock()
         if n < self.last_n or (not force and (n <= self.last_n or now - self.last < PIECE_EVERY_S)):
