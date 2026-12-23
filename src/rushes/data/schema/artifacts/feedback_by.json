@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rushes.feedback_by/1",
+  "title": "Who made each entry of a feedback file (<take>/feedback_by.json)",
+  "description": "Written by rushes feedback save beside feedback.json (rushes.origin). An entry that is not listed has no known author: the file was written by hand.",
+  "type": "object",
+  "required": ["schema", "entries"],
+  "properties": {
+    "schema": {"const": "rushes.feedback_by/1"},
+    "entries": {
+      "type": "object",
+      "description": "per entry, by its hash",
+      "additionalProperties": {"enum": ["person", "agent", "model"]}
+    }
+  },
+  "additionalProperties": false
+}

@@ -84,6 +84,11 @@ later follow-up, and whether any built-in profile turns sign-off on is decided a
   ran. A profile change (`--set`, an edited profile file) or an edited `edits.json` that has not been run yet is not
   part of what you sign; the next run re-keys the stages it touches and those sign-offs go stale then.
 
+## After the last sign-off
+
+When the video is finished and all three are signed, Rushes asks once which of your choices you want to
+[keep for your next video](house-style.md#keep-choices-from-a-finished-video).
+
 ## The record
 
 `<run>/signoff.json`, schema `rushes.signoff/1` (`src/rushes/data/schema/artifacts/signoff.json`):

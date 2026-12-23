@@ -48,6 +48,11 @@ validated like a feedback entry (profile values like a feedback file's ``profile
 belongs to the edit it was written on: a note whose time found no single target keeps that answer in the log
 (``unresolved``) and is not looked up again on the recut video, where ``t`` shows something else. ``apply`` is
 pure; the CLI writes ``edits.json`` and the applied-log ``<run>/feedback_log.json`` (``rushes.feedback_log/1``).
+
+Who made an entry (``rushes.origin``) is kept beside the feedback file (``feedback_by.json``), per entry, written by
+``save`` only; an entry already there keeps its author, whoever saves the file again. ``apply`` copies it
+into the log: ``by`` on an applied decision, and one ``settings`` row per per-take profile value. An entry with no
+known author (a file written by hand) has no ``by``.
 """
 
 from __future__ import annotations
@@ -66,6 +71,7 @@ from .contract import RushesError
 from .review_pack import KINDS, canon, digest, ms
 
 FILE = "feedback.json"
+BY_FILE = "feedback_by.json"  # beside it: who made each entry
 LOG_FILE = "feedback_log.json"
 SECTION = {"cut": "cuts", "removed": "removed", "chapter": "chapters", "caption": "captions", "graphic": "graphics"}
 SECTION["overlay"] = "overlays"
@@ -148,6 +154,32 @@ def entry_fp(entry: dict) -> str:
 def note_fp(note: dict) -> str:
     """The applied-log key of a note: its time, text and scope (the same note, the same key)."""
     return "note:" + digest({"t": float(note["t"]), "text": note["text"], "scope": note.get("scope") or "video"})[:16]
+
+
+def setting_fp(key: str, value: object) -> str:
+    """The author key of a per-take profile value (the same value of the same key, the same author)."""
+    return f"profile.{key}:" + digest(value)[:16]
+
+
+def _entry_keys(doc: dict) -> set[str]:
+    """The author key of every entry of a feedback file."""
+    out = {entry_fp(d) for d in doc.get("decisions") or []} | {note_fp(n) for n in doc.get("notes") or []}
+    return out | {setting_fp(k, v) for k, v in (doc.get("profile") or {}).items()}
+
+
+def authors(take: Path) -> dict[str, str]:
+    """Who made each entry of the take's feedback file, by the entry's hash."""
+    p = Path(take) / BY_FILE
+    return read_artifact(p, "feedback_by")["entries"] if p.is_file() else {}
+
+
+def _authors(doc: dict, old: dict, known: dict[str, str]) -> dict[str, str]:
+    """The authors of ``doc``: what was in ``old`` keeps its author (or stays without one), the rest is whoever acts
+    now."""
+    from . import origin  # noqa: PLC0415
+
+    had, now_by = _entry_keys(old), origin.who()
+    return {k: by for k in sorted(_entry_keys(doc)) if (by := known.get(k) if k in had else now_by)}
 
 
 def _section(e_id: str) -> str | None:
@@ -803,13 +835,15 @@ def apply(
     bounds: Any = None,
     locks: set[str] | frozenset[str] = frozenset(),
     scoped: bool = False,
+    by: dict[str, str] | None = None,
 ) -> dict:
     """Map ``feedback`` (``rushes.feedback/1``) onto ``edits`` (pure). ``graphics_anchors``: the graphics stage's
     anchor per cue ``ref`` (``graphics.json``); ``log``: the applied-log, whose entries are skipped as ``already``.
 
     Usage errors (nothing is applied): an unknown id, a pinned ``key`` that differs from the pack's (the error names
     the decision), the same id twice, a change field the decision does not take. A pinned ``rev`` that differs from
-    the pack's is a conflict, reported and not applied unless ``force``. ``where`` names the feedback file in errors."""
+    the pack's is a conflict, reported and not applied unless ``force``. ``where`` names the feedback file in errors.
+    ``by``: who made each entry (``authors``)."""
     index = _index(pack)
     done = {r["entry"]: r for r in (log or {}).get("applied") or []}
     missed = {r["entry"]: r["result"] for r in (log or {}).get("unresolved") or []}
@@ -853,6 +887,18 @@ def apply(
     ed = copy.deepcopy(edits or {})
     ga = graphics_anchors or {}
     applied, approved, already, conflicts, unmapped, warnings, changes = [], [], [], [], [], [], []
+    by, settings = by or {}, []
+
+    def author(key: str) -> dict:
+        return {"by": by[key]} if key in by else {}
+
+    def remember(done_now: list[dict], key: str) -> None:
+        """The per-take profile values among these changes, with who set them (the log's ``settings``)."""
+        settings.extend(
+            {"key": c["path"].removeprefix("profile."), "value": c["value"], "source": c["source"], **author(key)}
+            for c in done_now
+            if c["path"].startswith("profile.")
+        )
 
     def map_decision(sec: str, e: dict, entry: dict) -> tuple[list[dict], str | None]:
         # A decision can write both a chapter list and a profile key. Commit it as a unit.
@@ -880,7 +926,7 @@ def apply(
             warnings.append(f"{i}: {CONFLICT} (rev {entry['rev']} -> {e['rev']}); applied anyway (--force)")
         if e.get("stale"):
             warnings.append(f"{i}: its stage has not re-run since the cut changed (stale in the pack)")
-        rec = {"id": i, "action": entry["action"], "entry": fp, "rev": e["rev"], "section": sec}
+        rec = {"id": i, "action": entry["action"], "entry": fp, "rev": e["rev"], "section": sec, **author(fp)}
         if entry["action"] == "approve":
             approved.append({**rec, "changes": []})
             continue
@@ -901,6 +947,7 @@ def apply(
             rec["previous"] = _previous(before, ed, ch, pack)
         applied.append({**rec, "changes": ch})
         changes += ch
+        remember(ch, fp)
     for k in sorted(set(feedback.get("profile") or {}) & set(locks)):
         warnings.append(f"profile: {k} is locked in the profile (locks); not set for this take")
     requested = {k: v for k, v in (feedback.get("profile") or {}).items() if k not in locks}
@@ -913,6 +960,7 @@ def apply(
             if prof.get(k) != v or k not in prof:
                 prof[k] = v
                 changes.append({"path": f"profile.{k}", "op": "set", "value": v, "scope": "this take", "source": "profile"})
+                remember(changes[-1:], setting_fp(k, v))
         ed["profile"] = dict(sorted(prof.items()))
     note_report, always, unresolved = [], [], []
     for n in feedback.get("notes") or []:
@@ -946,6 +994,7 @@ def apply(
                     changes.append(
                         {"path": f"profile.{r['key']}", "op": "set", "value": r["value"], "scope": "this take", "source": src}
                     )
+                    remember(changes[-1:], fp)
             else:
                 if "reject" in r:
                     sec, e = index[r["reject"]]
@@ -970,6 +1019,7 @@ def apply(
                 for c in ch:
                     c["source"] = src
                 changes += ch
+                remember(ch, fp)
                 r["changes"] = ch
         note_report.append(r)
     notes_left = []
@@ -993,6 +1043,7 @@ def apply(
         "notes": note_report,
         "unresolved": unresolved,
         "always": always,
+        "settings": settings,
         "warnings": warnings,
     }
 
@@ -1148,7 +1199,7 @@ def apply_to_run(
     check the per-take profile values, then write ``<take>/edits.json`` (only when it changed) and append the
     applied-log ``<run>/feedback_log.json`` (nothing is written with ``dry_run``). ``base_profile`` is the profile
     without the take's own values (they are checked again on top of it). Returns the command's data."""
-    from . import review_pack  # noqa: PLC0415
+    from . import origin, review_pack  # noqa: PLC0415
     from .artifacts import _check, schema_id, write_artifact  # noqa: PLC0415
     from .cache import EditsLock, RunLock, file_lock  # noqa: PLC0415
     from .overlays import live  # noqa: PLC0415
@@ -1161,6 +1212,10 @@ def apply_to_run(
     doc = load(take) if decisions is None else {"schema": schema_id("feedback"), "decisions": decisions}
     if decisions is not None:
         _check("feedback", doc, "feedback.json")
+        # a scoped call applies what the co-pilot or its critic suggested: the model's, whoever pressed Apply
+        by = dict.fromkeys(_entry_keys(doc), origin.AGENT if origin.guarded() else origin.MODEL)
+    else:
+        by = authors(take)
     agent = os.environ.get("RUSHES_AGENT_GUARD") == "1"
     if agent and any(n.get("scope") == "always" for n in doc.get("notes") or []):
         raise RushesError("usage", 'agent sessions cannot apply "always" notes', fix="apply them yourself in a terminal")
@@ -1213,6 +1268,7 @@ def apply_to_run(
         res = apply(
             pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)),
             sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks, scoped=decisions is not None,
+            by=by,
         )  # fmt: skip
         redone = None
         if copilot_action == "undo" and decisions:
@@ -1248,6 +1304,7 @@ def apply_to_run(
         recs += [
             {"entry": n["entry"], "id": f"note@{n['t']:g}", "action": "change", "rev": "", "section": "notes"}
             | {"changes": n.get("changes") or [], "at": now()}
+            | ({"by": by[n["entry"]]} if n["entry"] in by else {})
             for n in res["notes"]
             if n["status"] == "applied"
         ]
@@ -1262,8 +1319,10 @@ def apply_to_run(
                 if changed:
                     write_artifact(ep, "edits", new)
                     build()  # the run's review.json follows the edits just written, so a second apply changes nothing
-                if recs or res["unresolved"] or copilot_action == "undo" or redone:
+                if recs or res["settings"] or res["unresolved"] or copilot_action == "undo" or redone:
                     new_log: dict[str, Any] = {"applied": [*(log.get("applied") or []), *recs]}
+                    if rows := [*(log.get("settings") or []), *({**s, "at": now()} for s in res["settings"])]:
+                        new_log["settings"] = rows
                     missed = [*(log.get("unresolved") or []), *({**u, "at": now()} for u in res["unresolved"])]
                     if missed:
                         new_log["unresolved"] = missed
@@ -1467,5 +1526,6 @@ def save(take: Path, run: Path, doc: object, base_profile: Any) -> dict:
         if bad:
             raise _usage(f"{where}: " + "; ".join(bad), fix="drop the key; a take may set only SAFE_SET_KEYS", where=where)
         with_take_values(base_profile, doc["profile"], where)  # a value the schema refuses is a usage error now
+    write_artifact(Path(take) / BY_FILE, "feedback_by", {"entries": _authors(doc, read_doc(take), authors(take))})
     write_artifact(path(take), "feedback", doc)
     return {"path": where, **doc}

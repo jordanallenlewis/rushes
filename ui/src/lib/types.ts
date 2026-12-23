@@ -62,6 +62,8 @@ export interface Capabilities {
   profile_preview?: boolean;
   /** The style panel: GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes. */
   style?: boolean;
+  /** GET / POST /api/takes/{take}/keep, its two pictures, and POST /api/profiles/{profile}/restore (#906). */
+  keep?: boolean;
 }
 
 /** GET /api/ai: what a profile's [llm] could use. Report only; a key is "set or not", never its value. */
@@ -834,5 +836,15 @@ export interface LearnRow {
 }
 /** own: the rows can be written (your own profile, not a built-in). */
 export interface StyleLearn { rows: LearnRow[]; blocked_by_lock: LearnRow[]; rejected: LearnRow[]; takes: string[]; own?: boolean }
+/** `rushes keep` (#906): what the person could keep from a finished video. ask: time to ask, once. */
+export type KeepAnswer = 'always' | 'video' | 'again';
+export interface KeepRow { key: string; label: string; was: string; now: string; why: string; current: unknown; proposed: unknown; answer: KeepAnswer | null }
+export interface KeepQuestion {
+  profile: string; own: boolean; copy_name: string; accepted: boolean; answered: boolean; ask: boolean; rev: string;
+  rows: KeepRow[]; blocked_by_lock: string[]; picture: boolean;
+}
+export type KeepBody = { rev: string; answers: Record<string, KeepAnswer>; name?: string } | { close: true };
+/** undo: the version in the profile's history from before this, null for a new profile. */
+export interface KeepResult { profile: string; file: string | null; written: string[]; undo: number | null; answers: Record<string, KeepAnswer> }
 export interface ProfileVersion { n: number; file: string; at: string; reason: string }
 export interface ProfileHistory { profile: string; versions: ProfileVersion[] }

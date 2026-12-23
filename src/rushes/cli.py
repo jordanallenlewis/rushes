@@ -12,6 +12,7 @@
   rushes examples list|fetch <slug>                 list offline; fetch public media by size and sha256
   rushes review <take-dir> --profile ...            review pack for agents: strips at each cut, gate table
   rushes signoff cut|look|package|status <take-dir>  staged sign-off before the final render (review.signoff)
+  rushes keep <take-dir> --profile ...              keep choices from a finished video in your profile (asks per choice)
   rushes review-pack <take-dir> --profile ...       every decision of the edit with a stable id (work/draft/review.json)
   rushes style-match <take-dir> --profile ...       score the edit against the profile's style.targets
   rushes feedback apply <take-dir> --profile ...    map <take>/feedback.json (decisions by id) onto edits.json
@@ -231,6 +232,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         _out(args, summary, text, warnings=warns)
         if human and args.json:
             print(f"OK: {ctx.outdir}", file=sys.stderr)
+        if not args.json:
+            _offer_keep(ctx, prof)
         return 0
     name = ctx.failed or "?"  # the stage that failed in this run, never an older failure left in state.json
     f = st["stages"].get(name, {})
@@ -2180,6 +2183,104 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         lines.append(f"  {r['group']:<8} {r['state']:<9} {r['at'] or '':<21} {why}")
     lines.append(f"render gate: {'on' if data['enforced'] else 'off'} (review.signoff)")
     _out(args, data, "\n".join(lines))
+    if group and not args.json:
+        _offer_keep(ctx, prof)
+
+
+def _offer_keep(ctx: Any, prof: Any) -> None:
+    """After the step that completes an accepted video: ask once what to keep from it (a program gets the command to
+    run instead). Never fails the command it follows."""
+    from . import keep_style, origin, signoff  # noqa: PLC0415
+
+    if origin.guarded():
+        return
+    if not keep_style.finished(ctx):
+        return
+    try:
+        q = keep_style.question(ctx, prof)
+        if not q["ask"]:
+            return
+        if sys.stdin is not None and sys.stdin.isatty():
+            _ask_keep(ctx, prof, q)
+        else:
+            print(f"keep any of this for your next video: rushes keep {signoff.where(ctx)}")
+    except Exception as e:  # noqa: BLE001 - the video is made and signed; what to keep is a question beside it
+        print(f"nothing kept: {e}\nlook again: rushes keep {signoff.where(ctx)}", file=sys.stderr)
+
+
+def _ask_keep(ctx: Any, prof: Any, q: dict) -> None:
+    """The question in a terminal, one line per choice. Ctrl-C or the end of the input closes it: nothing is saved."""
+    from . import keep_style, signoff  # noqa: PLC0415
+
+    if q["picture"]:
+        q["scene"] = _keep_scene(ctx, prof)
+    print("\n" + keep_style.text_report(q))
+    words = {"a": "always", "always": "always", "v": "video", "video": "video", "": "again"}
+    try:
+        choices, name = {}, None
+        for n, r in enumerate(q["rows"], 1):
+            while (
+                got := input(f"{n}. {r['label']}: a = always, v = only this video, Enter = ask me again: ").strip().lower()
+            ) not in words:
+                pass
+            choices[r["key"]] = words[got]
+        if "always" in choices.values():
+            if q["own"]:
+                name = input(f"Save into {prof.name} (Enter), or type a name for a new profile: ").strip() or None
+            else:
+                name = input(f"{prof.name} is built in and stays as it is. Name of your copy [{q['copy_name']}]: ").strip()
+                name = name or q["copy_name"]
+    except (EOFError, KeyboardInterrupt):
+        keep_style.answer(ctx, prof, {}, close=True)
+        print(f"\nNothing saved. To look again: rushes keep {signoff.where(ctx)}")
+        return
+    print(_kept_text(keep_style.answer(ctx, prof, choices, name=name, rev=q["rev"])))
+
+
+def _keep_scene(ctx: Any, prof: Any) -> dict | None:
+    from . import keep_style  # noqa: PLC0415
+    from .util import log  # noqa: PLC0415
+
+    try:
+        return keep_style.picture(ctx, prof)
+    except Exception as e:  # noqa: BLE001 - the picture helps the answer, it never stops the question
+        log(f"no picture of the change ({e})")
+        return None
+
+
+def _kept_text(d: dict) -> str:
+    if not d["written"]:
+        return "Nothing saved to a profile."
+    text = f"Saved to {d['profile']}: {', '.join(d['written'])}"
+    return text + (f"\nTo go back: rushes profile restore {d['profile']}@{d['undo']}" if d["undo"] else "")
+
+
+def cmd_keep(args: argparse.Namespace) -> int:
+    from . import keep_style  # noqa: PLC0415
+    from .pipeline import Ctx  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    if not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
+    choices: dict[str, str] = {}
+    for kind in keep_style.ANSWERS:
+        for key in (k.strip() for part in getattr(args, kind) or [] for k in part.split(",")):
+            if key and choices.setdefault(key, kind) != kind:
+                raise RushesError("usage", f"{key} has two answers", fix="give each key one of --always, --video or --again")
+    prof = _load(args)
+    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
+    if choices or args.close or args.as_name:
+        d = keep_style.answer(ctx, prof, choices, name=args.as_name, rev=args.rev, close=args.close)
+        _out(args, d, _kept_text(d))
+        return 0
+    q = keep_style.question(ctx, prof)
+    if q["rows"] and not args.json and sys.stdin is not None and sys.stdin.isatty():
+        _ask_keep(ctx, prof, q)
+        return 0
+    if args.picture and q["picture"]:
+        q["scene"] = _keep_scene(ctx, prof)
+    _out(args, q, keep_style.text_report(q))
+    return 0
 
 
 def cmd_review_pack(args: argparse.Namespace) -> int:
@@ -2777,6 +2878,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--note", help="free text kept with the sign-off")
     p.add_argument("--sample", help="what was reviewed (look: the sample of pieces judged at full quality)")
     p.set_defaults(fn=cmd_signoff)
+
+    p = sub.add_parser(
+        "keep",
+        help="keep choices from a finished video for the next one: asks per choice you made while editing; --json lists them",
+    )
+    p.add_argument("take")
+    common(p)
+    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.add_argument("--always", action="append", metavar="KEYS", help="write these keys into the profile (comma-separated)")
+    p.add_argument("--video", action="append", metavar="KEYS", help="these keys were for this video only")
+    p.add_argument("--again", action="append", metavar="KEYS", help="ask about these keys again after the next video")
+    p.add_argument("--as", dest="as_name", metavar="NAME", help="write into a new profile of this name, built on this one")
+    p.add_argument("--rev", help="the rev the choices were listed with; other choices by now are refused")
+    p.add_argument("--close", action="store_true", help="close the question for this video; nothing is saved")
+    p.add_argument("--picture", action="store_true", help="when listing: also write one scene before and after as pictures")
+    p.set_defaults(fn=cmd_keep)
 
     p = sub.add_parser(
         "review-pack",
