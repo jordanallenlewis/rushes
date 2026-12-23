@@ -2,7 +2,7 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-22 of 42 components that Rushes calls have an invocation contract (52%). See [invocation contracts](../explanation/invocation-contracts.md).
+24 of 42 components that Rushes calls have an invocation contract (57%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
@@ -13,6 +13,7 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | faster-whisper | contract | rushes.engines.asr:faster_whisper |
 | ffmpeg | contract | rushes.hardware:encoder_args |
 | flux2-klein | contract | rushes.generate.scene:SceneProvider.generate |
+| gitleaks | contract | rushes.detect:gitleaks_scan |
 | google-api-python-client | contract | rushes.publish.youtube:upload |
 | local-llm-via-llama-cpp-server | contract | rushes.llm:Provider.complete |
 | mediapipe | contract | rushes.engines.face:mediapipe |
@@ -22,6 +23,7 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | opencv-python-headless | contract | rushes (every cv2 call) |
 | pytesseract | contract | rushes.screen:ocr_boxes |
 | pytorch | contract | rushes.picture.skin_torch |
+| rapidocr | contract | rushes.stages.scan:_ocr_engine |
 | video-depth-anything | contract | rushes.engines.depth:vda_small |
 | wangp | contract | rushes.generate.wangp:WanGPProvider.generate |
 | whisper-cpp | contract | rushes.stages.transcribe:whisper_cpp |
@@ -43,8 +45,6 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | ffmpeg-detectors | pending | qa |
 | tesseract | pending | qa |
 | vmaf-ffmpeg-quality-metrics | pending | qa |
-| gitleaks | pending | scan |
-| rapidocr | pending | scan |
 | earshot | pending | sfx |
 | opentimelineio | pending | timeline |
 | ctranslate2 | pending | transcribe |

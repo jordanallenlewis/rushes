@@ -1599,7 +1599,17 @@ components:
   hardware_profiles:
   - cpu
   notes: '`gitleaks stdin --report-format json < ocr.txt`. TruffleHog is AGPL and verifies secrets over the network: exclude.'
-  contract: {pending: scan}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_gitleaks.py
+    entry: rushes.detect:gitleaks_scan
+    checked: "2026-12-22"
+    command: stdin
+    argv:
+      "--no-banner": true
+      "--report-format": json
+      "--report-path": "-"
+      "--exit-code": "0"
+      "--ignore-gitleaks-allow": true  # a `gitleaks:allow` comment in the footage must not hide the secret beside it
+    process: {text: true, encoding: utf-8, capture_output: true}
 - id: microsoft-presidio
   stage: qa
   name: Microsoft Presidio (PII on OCR text and transcript)
@@ -1647,7 +1657,13 @@ components:
   - cuda
   - apple
   notes: ONNX, light. PaddleOCR 3.8 (Apache) more accurate but heavy.
-  contract: {pending: scan}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_rapidocr.py
+    entry: rushes.stages.scan:_ocr_engine
+    checked: "2026-12-22"
+    constructor: {}  # the PP-OCR models in the wheel, on the CPU
+    call: {}
+    # what each reader hands over. RapidOCR converts a file or a Pillow image from RGB; an array it takes as BGR.
+    readers: {scan: path, qa master: path, qa captions: image, thumbnail: image}
 - id: pytesseract
   stage: thumbnails
   name: pytesseract (Tesseract Python adapter)

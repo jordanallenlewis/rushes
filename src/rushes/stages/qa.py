@@ -1494,7 +1494,7 @@ def caption_ocr_text(image) -> tuple[str, str | None]:  # noqa: ANN001
     engine = _rapidocr_engine()
     if engine is not None:
         try:
-            result = engine(np.asarray(image.convert("RGB")))
+            result = engine(image.convert("RGB"))  # an image, not an array: RapidOCR takes arrays as BGR
             if hasattr(result, "txts"):
                 texts = result.txts or []
                 if texts:

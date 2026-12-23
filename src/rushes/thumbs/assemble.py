@@ -99,7 +99,7 @@ def _ocr_rows(image: Image.Image) -> list[tuple[str, float, float]] | None:
     except ImportError:
         return None
     try:
-        result = RapidOCR()(np.ascontiguousarray(np.asarray(image.convert("RGB"))))
+        result = RapidOCR()(image.convert("RGB"))  # an image, not an array: RapidOCR takes arrays as BGR
     except Exception:  # noqa: BLE001 - optional OCR/model failures must fail closed
         return None
     area = max(image.width * image.height, 1)
