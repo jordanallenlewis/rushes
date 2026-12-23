@@ -48,6 +48,8 @@ class AsrReq:
     hotwords: str | None = field(default=None, metadata={"wire_optional": True})
     # "on": decode in batches (BatchedInferencePipeline); "auto": only on CUDA; "off": one window after another
     batched: str = field(default="off", metadata={"wire_optional": True})
+    # one guess per window instead of a search, on every thread of the caller's share: the storyboard's light read
+    quick: bool = field(default=False, metadata={"wire_optional": True})
 
 
 # Windows of silence longer than this (s) are checked for hallucinated words and skipped (faster-whisper; it needs
@@ -219,6 +221,7 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
             compute_type=ctype,
             download_root=os.environ.get("RUSHES_MODELS"),
             revision=MODEL_REVISIONS.get(req.model),
+            **({"cpu_threads": ctx.threads} if req.quick and device == "cpu" else {}),
         )
     try:
         # Decode here and hand over samples: given a path, faster-whisper decodes through PyAV, whose keyword API
@@ -236,6 +239,8 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
             "initial_prompt": None if req.hotwords else req.prompt,  # with hotwords the primer is already in them
             "hotwords": req.hotwords,
         }
+        if req.quick:
+            opts |= {"beam_size": 1, "best_of": 1}
         batched = req.batched == "on" or (req.batched == "auto" and device == "cuda")
         clips = speech_clips(samples) if batched else []
         if not clips:  # the batched pipeline has no hallucination_silence_threshold (upstream sets it to None)
