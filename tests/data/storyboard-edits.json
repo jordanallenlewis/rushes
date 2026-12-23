@@ -1,0 +1,1786 @@
+{
+ "board": {
+  "schema": "rushes.storyboard/1",
+  "take": "harbour",
+  "profile": "talking-head",
+  "title": "The boat under the harbour",
+  "point": "One dry night gave back a boat everybody had forgotten.",
+  "seconds": 13.1,
+  "beats": [
+   {
+    "id": "beat:aaaaaaaaaa",
+    "units": [
+     1
+    ],
+    "keep": true,
+    "at": {
+     "file": "harbour.mov",
+     "t0": 2.0,
+     "t1": 5.5,
+     "words": [
+      "The",
+      "boat",
+      "lay"
+     ],
+     "end": [
+      "eleven",
+      "years."
+     ]
+    },
+    "plays": {
+     "from": 0,
+     "s": 3
+    },
+    "title": "Eleven years under water",
+    "heard": {
+     "text": "The boat lay under the harbour for eleven years.",
+     "trims": []
+    },
+    "seen": {
+     "kind": "speaker"
+    },
+    "next": {
+     "join": "dissolve"
+    },
+    "cards": [
+     {
+      "kind": "callout",
+      "text": "11 years",
+      "sub": ""
+     }
+    ],
+    "camera": null,
+    "why": "A forgotten boat, and a number nobody expects.",
+    "from": "model",
+    "open": [],
+    "rank": 2.0,
+    "rev": "00000000"
+   },
+   {
+    "id": "beat:bbbbbbbbbb",
+    "units": [
+     1
+    ],
+    "keep": true,
+    "at": {
+     "file": "harbour.mov",
+     "t0": 7.0,
+     "t1": 10.5,
+     "words": [
+      "Nobody",
+      "knew",
+      "who"
+     ],
+     "end": [
+      "the",
+      "wall."
+     ]
+    },
+    "plays": {
+     "from": 0,
+     "s": 3
+    },
+    "title": "Tied to the wall",
+    "heard": {
+     "text": "Nobody knew who had tied it to the wall.",
+     "trims": []
+    },
+    "seen": {
+     "kind": "missing",
+     "say": "the old iron ring in the harbour wall",
+     "hold": 2.4,
+     "start": {
+      "word": "tied",
+      "t": 9.0
+     },
+     "until_then": {
+      "kind": "speaker"
+     }
+    },
+    "next": {
+     "join": "none"
+    },
+    "cards": [],
+    "camera": null,
+    "why": "The riddle that keeps you watching.",
+    "from": "model",
+    "open": [],
+    "rank": 7.0,
+    "rev": "00000000"
+   },
+   {
+    "id": "beat:cccccccccc",
+    "units": [
+     1
+    ],
+    "keep": true,
+    "at": {
+     "file": "harbour.mov",
+     "t0": 12.0,
+     "t1": 15.1,
+     "words": [
+      "Then",
+      "the",
+      "water"
+     ],
+     "end": [
+      "one",
+      "night."
+     ]
+    },
+    "plays": {
+     "from": 0,
+     "s": 3
+    },
+    "title": "The water goes down",
+    "heard": {
+     "text": "Then the water went down in one night.",
+     "trims": [
+      [
+       13.52,
+       13.58
+      ]
+     ]
+    },
+    "seen": {
+     "kind": "clip",
+     "file": "low-water.mp4",
+     "from": 1.0,
+     "hold": 2.5,
+     "start": {
+      "word": "water",
+      "t": 12.8
+     },
+     "why": "it shows the empty harbour"
+    },
+    "next": {
+     "join": "dissolve"
+    },
+    "cards": [],
+    "camera": null,
+    "why": "The turn: one night changes everything.",
+    "from": "model",
+    "open": [],
+    "rank": 12.0,
+    "rev": "00000000"
+   },
+   {
+    "id": "beat:dddddddddd",
+    "units": [
+     1
+    ],
+    "keep": true,
+    "at": {
+     "file": "harbour.mov",
+     "t0": 17.0,
+     "t1": 20.1,
+     "words": [
+      "We",
+      "pulled",
+      "it"
+     ],
+     "end": [
+      "old",
+      "tractors."
+     ]
+    },
+    "plays": {
+     "from": 0,
+     "s": 3
+    },
+    "title": "Two old tractors",
+    "heard": {
+     "text": "We pulled it out with two old tractors.",
+     "trims": []
+    },
+    "seen": {
+     "kind": "speaker"
+    },
+    "next": {
+     "join": "end"
+    },
+    "cards": [],
+    "camera": {
+     "kind": "push-in"
+    },
+    "why": "It ends with people doing something together.",
+    "from": "model",
+    "open": [],
+    "rank": 17.0,
+    "rev": "00000000"
+   }
+  ],
+  "left_out": [
+   {
+    "id": "beat:eeeeeeeeee",
+    "units": [
+     9
+    ],
+    "keep": false,
+    "at": {
+     "file": "harbour.mov",
+     "t0": 0.2,
+     "t1": 1.7
+    },
+    "rank": 0.2,
+    "heard": {
+     "text": "So, hello and welcome.",
+     "trims": []
+    },
+    "s": 1.5,
+    "why": "a greeting, before the story starts",
+    "rev": "00000000"
+   }
+  ],
+  "chapters": [],
+  "music": null,
+  "spelling": [],
+  "unused": [
+   "map.png"
+  ],
+  "problems": [],
+  "questions": [
+   {
+    "beat": 2,
+    "ask": "Do you have this shot, or can you film it: the old iron ring in the harbour wall?"
+   }
+  ],
+  "review": [],
+  "made": {
+   "by": "local"
+  }
+ },
+ "words": {
+  "beat:aaaaaaaaaa": {
+   "words": [
+    [
+     "The",
+     2.0,
+     2.3
+    ],
+    [
+     "boat",
+     2.4,
+     2.7
+    ],
+    [
+     "lay",
+     2.8,
+     3.1
+    ],
+    [
+     "under",
+     3.2,
+     3.5
+    ],
+    [
+     "the",
+     3.6,
+     3.9
+    ],
+    [
+     "harbour",
+     4.0,
+     4.3
+    ],
+    [
+     "for",
+     4.4,
+     4.7
+    ],
+    [
+     "eleven",
+     4.8,
+     5.1
+    ],
+    [
+     "years.",
+     5.2,
+     5.5
+    ]
+   ],
+   "before": 1.7,
+   "after": 7.0
+  },
+  "beat:bbbbbbbbbb": {
+   "words": [
+    [
+     "Nobody",
+     7.0,
+     7.3
+    ],
+    [
+     "knew",
+     7.4,
+     7.7
+    ],
+    [
+     "who",
+     7.8,
+     8.1
+    ],
+    [
+     "had",
+     8.2,
+     8.5
+    ],
+    [
+     "tied",
+     8.6,
+     8.9
+    ],
+    [
+     "it",
+     9.0,
+     9.3
+    ],
+    [
+     "to",
+     9.4,
+     9.7
+    ],
+    [
+     "the",
+     9.8,
+     10.1
+    ],
+    [
+     "wall.",
+     10.2,
+     10.5
+    ]
+   ],
+   "before": 5.5,
+   "after": 12.0
+  },
+  "beat:cccccccccc": {
+   "words": [
+    [
+     "Then",
+     12.0,
+     12.3
+    ],
+    [
+     "the",
+     12.4,
+     12.7
+    ],
+    [
+     "water",
+     12.8,
+     13.1
+    ],
+    [
+     "went",
+     13.2,
+     13.5
+    ],
+    [
+     "down",
+     13.6,
+     13.9
+    ],
+    [
+     "in",
+     14.0,
+     14.3
+    ],
+    [
+     "one",
+     14.4,
+     14.7
+    ],
+    [
+     "night.",
+     14.8,
+     15.1
+    ]
+   ],
+   "before": 10.5,
+   "after": 17.0
+  },
+  "beat:dddddddddd": {
+   "words": [
+    [
+     "We",
+     17.0,
+     17.3
+    ],
+    [
+     "pulled",
+     17.4,
+     17.7
+    ],
+    [
+     "it",
+     17.8,
+     18.1
+    ],
+    [
+     "out",
+     18.2,
+     18.5
+    ],
+    [
+     "with",
+     18.6,
+     18.9
+    ],
+    [
+     "two",
+     19.0,
+     19.3
+    ],
+    [
+     "old",
+     19.4,
+     19.7
+    ],
+    [
+     "tractors.",
+     19.8,
+     20.1
+    ]
+   ],
+   "before": 15.1,
+   "after": null
+  },
+  "beat:eeeeeeeeee": {
+   "words": [
+    [
+     "So,",
+     0.2,
+     0.5
+    ],
+    [
+     "hello",
+     0.6,
+     0.9
+    ],
+    [
+     "and",
+     1.0,
+     1.3
+    ],
+    [
+     "welcome.",
+     1.4,
+     1.7
+    ]
+   ],
+   "before": null,
+   "after": 2.0
+  }
+ },
+ "captions": {
+  "beat:aaaaaaaaaa": [
+   [
+    2.0,
+    4.4,
+    "The boat lay under the harbour"
+   ],
+   [
+    4.4,
+    5.5,
+    "for eleven years."
+   ]
+  ],
+  "beat:bbbbbbbbbb": [
+   [
+    7.0,
+    9.8,
+    "Nobody knew who had tied it to"
+   ],
+   [
+    9.8,
+    10.5,
+    "the wall."
+   ]
+  ],
+  "beat:cccccccccc": [
+   [
+    12.0,
+    14.8,
+    "Then the water went down in one"
+   ],
+   [
+    14.8,
+    15.1,
+    "night."
+   ]
+  ],
+  "beat:dddddddddd": [
+   [
+    17.0,
+    19.8,
+    "We pulled it out with two old"
+   ],
+   [
+    19.8,
+    20.1,
+    "tractors."
+   ]
+  ],
+  "beat:eeeeeeeeee": [
+   [
+    0.2,
+    1.7,
+    "So, hello and welcome."
+   ]
+  ]
+ },
+ "cases": [
+  {
+   "name": "no edits",
+   "entries": {},
+   "expected": {
+    "title": "The boat under the harbour",
+    "seconds": 14.18,
+    "parts": [
+     {
+      "id": "beat:eeeeeeeeee",
+      "keep": false,
+      "t0": 0.2,
+      "t1": 1.7,
+      "spans": [
+       [
+        0.12,
+        1.85
+       ]
+      ],
+      "s": 1.73,
+      "rank": 0.2,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": null
+     },
+     {
+      "id": "beat:aaaaaaaaaa",
+      "keep": true,
+      "t0": 2.0,
+      "t1": 5.5,
+      "spans": [
+       [
+        1.92,
+        5.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 2.0,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": 1,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:bbbbbbbbbb",
+      "keep": true,
+      "t0": 7.0,
+      "t1": 10.5,
+      "spans": [
+       [
+        6.92,
+        10.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 7.0,
+      "moved": false,
+      "cut": false,
+      "from": 3.76,
+      "n": 2,
+      "join": "none"
+     },
+     {
+      "id": "beat:cccccccccc",
+      "keep": true,
+      "t0": 12.0,
+      "t1": 15.1,
+      "spans": [
+       [
+        11.92,
+        13.52
+       ],
+       [
+        13.58,
+        15.28
+       ]
+      ],
+      "s": 3.3,
+      "rank": 12.0,
+      "moved": false,
+      "cut": false,
+      "from": 7.52,
+      "n": 3,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:dddddddddd",
+      "keep": true,
+      "t0": 17.0,
+      "t1": 20.1,
+      "spans": [
+       [
+        16.92,
+        20.28
+       ]
+      ],
+      "s": 3.36,
+      "rank": 17.0,
+      "moved": false,
+      "cut": false,
+      "from": 10.82,
+      "n": 4,
+      "join": "end"
+     }
+    ],
+    "lost": []
+   }
+  },
+  {
+   "name": "removed",
+   "entries": {
+    "beats/beat:aaaaaaaaaa/keep": {
+     "keep": false
+    }
+   },
+   "expected": {
+    "title": "The boat under the harbour",
+    "seconds": 10.42,
+    "parts": [
+     {
+      "id": "beat:eeeeeeeeee",
+      "keep": false,
+      "t0": 0.2,
+      "t1": 1.7,
+      "spans": [
+       [
+        0.12,
+        1.85
+       ]
+      ],
+      "s": 1.73,
+      "rank": 0.2,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": null
+     },
+     {
+      "id": "beat:aaaaaaaaaa",
+      "keep": false,
+      "t0": 2.0,
+      "t1": 5.5,
+      "spans": [
+       [
+        1.92,
+        5.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 2.0,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": null
+     },
+     {
+      "id": "beat:bbbbbbbbbb",
+      "keep": true,
+      "t0": 7.0,
+      "t1": 10.5,
+      "spans": [
+       [
+        6.92,
+        10.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 7.0,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": 1,
+      "join": "none"
+     },
+     {
+      "id": "beat:cccccccccc",
+      "keep": true,
+      "t0": 12.0,
+      "t1": 15.1,
+      "spans": [
+       [
+        11.92,
+        13.52
+       ],
+       [
+        13.58,
+        15.28
+       ]
+      ],
+      "s": 3.3,
+      "rank": 12.0,
+      "moved": false,
+      "cut": false,
+      "from": 3.76,
+      "n": 2,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:dddddddddd",
+      "keep": true,
+      "t0": 17.0,
+      "t1": 20.1,
+      "spans": [
+       [
+        16.92,
+        20.28
+       ]
+      ],
+      "s": 3.36,
+      "rank": 17.0,
+      "moved": false,
+      "cut": false,
+      "from": 7.06,
+      "n": 3,
+      "join": "end"
+     }
+    ],
+    "lost": []
+   }
+  },
+  {
+   "name": "brought back",
+   "entries": {
+    "beats/beat:eeeeeeeeee/keep": {
+     "keep": true
+    }
+   },
+   "expected": {
+    "title": "The boat under the harbour",
+    "seconds": 15.91,
+    "parts": [
+     {
+      "id": "beat:eeeeeeeeee",
+      "keep": true,
+      "t0": 0.2,
+      "t1": 1.7,
+      "spans": [
+       [
+        0.12,
+        1.85
+       ]
+      ],
+      "s": 1.73,
+      "rank": 0.2,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": 1,
+      "join": "cut"
+     },
+     {
+      "id": "beat:aaaaaaaaaa",
+      "keep": true,
+      "t0": 2.0,
+      "t1": 5.5,
+      "spans": [
+       [
+        1.92,
+        5.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 2.0,
+      "moved": false,
+      "cut": false,
+      "from": 1.73,
+      "n": 2,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:bbbbbbbbbb",
+      "keep": true,
+      "t0": 7.0,
+      "t1": 10.5,
+      "spans": [
+       [
+        6.92,
+        10.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 7.0,
+      "moved": false,
+      "cut": false,
+      "from": 5.49,
+      "n": 3,
+      "join": "none"
+     },
+     {
+      "id": "beat:cccccccccc",
+      "keep": true,
+      "t0": 12.0,
+      "t1": 15.1,
+      "spans": [
+       [
+        11.92,
+        13.52
+       ],
+       [
+        13.58,
+        15.28
+       ]
+      ],
+      "s": 3.3,
+      "rank": 12.0,
+      "moved": false,
+      "cut": false,
+      "from": 9.25,
+      "n": 4,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:dddddddddd",
+      "keep": true,
+      "t0": 17.0,
+      "t1": 20.1,
+      "spans": [
+       [
+        16.92,
+        20.28
+       ]
+      ],
+      "s": 3.36,
+      "rank": 17.0,
+      "moved": false,
+      "cut": false,
+      "from": 12.55,
+      "n": 5,
+      "join": "end"
+     }
+    ],
+    "lost": []
+   }
+  },
+  {
+   "name": "ends earlier",
+   "entries": {
+    "beats/beat:aaaaaaaaaa/end": {
+     "t1": 4.7
+    }
+   },
+   "expected": {
+    "title": "The boat under the harbour",
+    "seconds": 13.25,
+    "parts": [
+     {
+      "id": "beat:eeeeeeeeee",
+      "keep": false,
+      "t0": 0.2,
+      "t1": 1.7,
+      "spans": [
+       [
+        0.12,
+        1.85
+       ]
+      ],
+      "s": 1.73,
+      "rank": 0.2,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": null
+     },
+     {
+      "id": "beat:aaaaaaaaaa",
+      "keep": true,
+      "t0": 2.0,
+      "t1": 4.7,
+      "spans": [
+       [
+        1.92,
+        4.75
+       ]
+      ],
+      "s": 2.83,
+      "rank": 2.0,
+      "moved": false,
+      "cut": true,
+      "from": 0.0,
+      "n": 1,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:bbbbbbbbbb",
+      "keep": true,
+      "t0": 7.0,
+      "t1": 10.5,
+      "spans": [
+       [
+        6.92,
+        10.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 7.0,
+      "moved": false,
+      "cut": false,
+      "from": 2.83,
+      "n": 2,
+      "join": "none"
+     },
+     {
+      "id": "beat:cccccccccc",
+      "keep": true,
+      "t0": 12.0,
+      "t1": 15.1,
+      "spans": [
+       [
+        11.92,
+        13.52
+       ],
+       [
+        13.58,
+        15.28
+       ]
+      ],
+      "s": 3.3,
+      "rank": 12.0,
+      "moved": false,
+      "cut": false,
+      "from": 6.59,
+      "n": 3,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:dddddddddd",
+      "keep": true,
+      "t0": 17.0,
+      "t1": 20.1,
+      "spans": [
+       [
+        16.92,
+        20.28
+       ]
+      ],
+      "s": 3.36,
+      "rank": 17.0,
+      "moved": false,
+      "cut": false,
+      "from": 9.89,
+      "n": 4,
+      "join": "end"
+     }
+    ],
+    "lost": []
+   }
+  },
+  {
+   "name": "starts later",
+   "entries": {
+    "beats/beat:bbbbbbbbbb/start": {
+     "t0": 8.2
+    }
+   },
+   "expected": {
+    "title": "The boat under the harbour",
+    "seconds": 12.95,
+    "parts": [
+     {
+      "id": "beat:eeeeeeeeee",
+      "keep": false,
+      "t0": 0.2,
+      "t1": 1.7,
+      "spans": [
+       [
+        0.12,
+        1.85
+       ]
+      ],
+      "s": 1.73,
+      "rank": 0.2,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": null
+     },
+     {
+      "id": "beat:aaaaaaaaaa",
+      "keep": true,
+      "t0": 2.0,
+      "t1": 5.5,
+      "spans": [
+       [
+        1.92,
+        5.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 2.0,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": 1,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:bbbbbbbbbb",
+      "keep": true,
+      "t0": 8.2,
+      "t1": 10.5,
+      "spans": [
+       [
+        8.15,
+        10.68
+       ]
+      ],
+      "s": 2.53,
+      "rank": 7.0,
+      "moved": false,
+      "cut": true,
+      "from": 3.76,
+      "n": 2,
+      "join": "none"
+     },
+     {
+      "id": "beat:cccccccccc",
+      "keep": true,
+      "t0": 12.0,
+      "t1": 15.1,
+      "spans": [
+       [
+        11.92,
+        13.52
+       ],
+       [
+        13.58,
+        15.28
+       ]
+      ],
+      "s": 3.3,
+      "rank": 12.0,
+      "moved": false,
+      "cut": false,
+      "from": 6.29,
+      "n": 3,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:dddddddddd",
+      "keep": true,
+      "t0": 17.0,
+      "t1": 20.1,
+      "spans": [
+       [
+        16.92,
+        20.28
+       ]
+      ],
+      "s": 3.36,
+      "rank": 17.0,
+      "moved": false,
+      "cut": false,
+      "from": 9.59,
+      "n": 4,
+      "join": "end"
+     }
+    ],
+    "lost": []
+   }
+  },
+  {
+   "name": "moved to the front",
+   "entries": {
+    "order/beat:dddddddddd": {
+     "rank": 1
+    }
+   },
+   "expected": {
+    "title": "The boat under the harbour",
+    "seconds": 14.18,
+    "parts": [
+     {
+      "id": "beat:eeeeeeeeee",
+      "keep": false,
+      "t0": 0.2,
+      "t1": 1.7,
+      "spans": [
+       [
+        0.12,
+        1.85
+       ]
+      ],
+      "s": 1.73,
+      "rank": 0.2,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": null
+     },
+     {
+      "id": "beat:dddddddddd",
+      "keep": true,
+      "t0": 17.0,
+      "t1": 20.1,
+      "spans": [
+       [
+        16.92,
+        20.28
+       ]
+      ],
+      "s": 3.36,
+      "rank": 1,
+      "moved": true,
+      "cut": false,
+      "from": 0.0,
+      "n": 1,
+      "join": "cut"
+     },
+     {
+      "id": "beat:aaaaaaaaaa",
+      "keep": true,
+      "t0": 2.0,
+      "t1": 5.5,
+      "spans": [
+       [
+        1.92,
+        5.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 2.0,
+      "moved": false,
+      "cut": false,
+      "from": 3.36,
+      "n": 2,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:bbbbbbbbbb",
+      "keep": true,
+      "t0": 7.0,
+      "t1": 10.5,
+      "spans": [
+       [
+        6.92,
+        10.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 7.0,
+      "moved": false,
+      "cut": false,
+      "from": 7.12,
+      "n": 3,
+      "join": "none"
+     },
+     {
+      "id": "beat:cccccccccc",
+      "keep": true,
+      "t0": 12.0,
+      "t1": 15.1,
+      "spans": [
+       [
+        11.92,
+        13.52
+       ],
+       [
+        13.58,
+        15.28
+       ]
+      ],
+      "s": 3.3,
+      "rank": 12.0,
+      "moved": false,
+      "cut": false,
+      "from": 10.88,
+      "n": 4,
+      "join": "end"
+     }
+    ],
+    "lost": []
+   }
+  },
+  {
+   "name": "same rank falls back to the id",
+   "entries": {
+    "order/beat:dddddddddd": {
+     "rank": 7.0
+    },
+    "order/beat:cccccccccc": {
+     "rank": 7.0
+    }
+   },
+   "expected": {
+    "title": "The boat under the harbour",
+    "seconds": 14.18,
+    "parts": [
+     {
+      "id": "beat:eeeeeeeeee",
+      "keep": false,
+      "t0": 0.2,
+      "t1": 1.7,
+      "spans": [
+       [
+        0.12,
+        1.85
+       ]
+      ],
+      "s": 1.73,
+      "rank": 0.2,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": null
+     },
+     {
+      "id": "beat:aaaaaaaaaa",
+      "keep": true,
+      "t0": 2.0,
+      "t1": 5.5,
+      "spans": [
+       [
+        1.92,
+        5.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 2.0,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": 1,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:bbbbbbbbbb",
+      "keep": true,
+      "t0": 7.0,
+      "t1": 10.5,
+      "spans": [
+       [
+        6.92,
+        10.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 7.0,
+      "moved": false,
+      "cut": false,
+      "from": 3.76,
+      "n": 2,
+      "join": "none"
+     },
+     {
+      "id": "beat:cccccccccc",
+      "keep": true,
+      "t0": 12.0,
+      "t1": 15.1,
+      "spans": [
+       [
+        11.92,
+        13.52
+       ],
+       [
+        13.58,
+        15.28
+       ]
+      ],
+      "s": 3.3,
+      "rank": 7.0,
+      "moved": true,
+      "cut": false,
+      "from": 7.52,
+      "n": 3,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:dddddddddd",
+      "keep": true,
+      "t0": 17.0,
+      "t1": 20.1,
+      "spans": [
+       [
+        16.92,
+        20.28
+       ]
+      ],
+      "s": 3.36,
+      "rank": 7.0,
+      "moved": true,
+      "cut": false,
+      "from": 10.82,
+      "n": 4,
+      "join": "end"
+     }
+    ],
+    "lost": []
+   }
+  },
+  {
+   "name": "the part it ran into is gone",
+   "entries": {
+    "beats/beat:cccccccccc/keep": {
+     "keep": false
+    }
+   },
+   "expected": {
+    "title": "The boat under the harbour",
+    "seconds": 10.88,
+    "parts": [
+     {
+      "id": "beat:eeeeeeeeee",
+      "keep": false,
+      "t0": 0.2,
+      "t1": 1.7,
+      "spans": [
+       [
+        0.12,
+        1.85
+       ]
+      ],
+      "s": 1.73,
+      "rank": 0.2,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": null
+     },
+     {
+      "id": "beat:aaaaaaaaaa",
+      "keep": true,
+      "t0": 2.0,
+      "t1": 5.5,
+      "spans": [
+       [
+        1.92,
+        5.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 2.0,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": 1,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:bbbbbbbbbb",
+      "keep": true,
+      "t0": 7.0,
+      "t1": 10.5,
+      "spans": [
+       [
+        6.92,
+        10.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 7.0,
+      "moved": false,
+      "cut": false,
+      "from": 3.76,
+      "n": 2,
+      "join": "cut"
+     },
+     {
+      "id": "beat:cccccccccc",
+      "keep": false,
+      "t0": 12.0,
+      "t1": 15.1,
+      "spans": [
+       [
+        11.92,
+        13.52
+       ],
+       [
+        13.58,
+        15.28
+       ]
+      ],
+      "s": 3.3,
+      "rank": 12.0,
+      "moved": false,
+      "cut": false,
+      "from": 7.52,
+      "n": null
+     },
+     {
+      "id": "beat:dddddddddd",
+      "keep": true,
+      "t0": 17.0,
+      "t1": 20.1,
+      "spans": [
+       [
+        16.92,
+        20.28
+       ]
+      ],
+      "s": 3.36,
+      "rank": 17.0,
+      "moved": false,
+      "cut": false,
+      "from": 7.52,
+      "n": 3,
+      "join": "end"
+     }
+    ],
+    "lost": []
+   }
+  },
+  {
+   "name": "start and end that do not fit together",
+   "entries": {
+    "beats/beat:aaaaaaaaaa/start": {
+     "t0": 4.8
+    },
+    "beats/beat:aaaaaaaaaa/end": {
+     "t1": 4.7
+    }
+   },
+   "expected": {
+    "title": "The boat under the harbour",
+    "seconds": 14.18,
+    "parts": [
+     {
+      "id": "beat:eeeeeeeeee",
+      "keep": false,
+      "t0": 0.2,
+      "t1": 1.7,
+      "spans": [
+       [
+        0.12,
+        1.85
+       ]
+      ],
+      "s": 1.73,
+      "rank": 0.2,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": null
+     },
+     {
+      "id": "beat:aaaaaaaaaa",
+      "keep": true,
+      "t0": 2.0,
+      "t1": 5.5,
+      "spans": [
+       [
+        1.92,
+        5.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 2.0,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": 1,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:bbbbbbbbbb",
+      "keep": true,
+      "t0": 7.0,
+      "t1": 10.5,
+      "spans": [
+       [
+        6.92,
+        10.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 7.0,
+      "moved": false,
+      "cut": false,
+      "from": 3.76,
+      "n": 2,
+      "join": "none"
+     },
+     {
+      "id": "beat:cccccccccc",
+      "keep": true,
+      "t0": 12.0,
+      "t1": 15.1,
+      "spans": [
+       [
+        11.92,
+        13.52
+       ],
+       [
+        13.58,
+        15.28
+       ]
+      ],
+      "s": 3.3,
+      "rank": 12.0,
+      "moved": false,
+      "cut": false,
+      "from": 7.52,
+      "n": 3,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:dddddddddd",
+      "keep": true,
+      "t0": 17.0,
+      "t1": 20.1,
+      "spans": [
+       [
+        16.92,
+        20.28
+       ]
+      ],
+      "s": 3.36,
+      "rank": 17.0,
+      "moved": false,
+      "cut": false,
+      "from": 10.82,
+      "n": 4,
+      "join": "end"
+     }
+    ],
+    "lost": []
+   }
+  },
+  {
+   "name": "a new title and an edit of a part that is gone",
+   "entries": {
+    "title": "One dry night",
+    "beats/beat:gone/keep": {
+     "keep": false
+    }
+   },
+   "expected": {
+    "title": "One dry night",
+    "seconds": 14.18,
+    "parts": [
+     {
+      "id": "beat:eeeeeeeeee",
+      "keep": false,
+      "t0": 0.2,
+      "t1": 1.7,
+      "spans": [
+       [
+        0.12,
+        1.85
+       ]
+      ],
+      "s": 1.73,
+      "rank": 0.2,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": null
+     },
+     {
+      "id": "beat:aaaaaaaaaa",
+      "keep": true,
+      "t0": 2.0,
+      "t1": 5.5,
+      "spans": [
+       [
+        1.92,
+        5.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 2.0,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": 1,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:bbbbbbbbbb",
+      "keep": true,
+      "t0": 7.0,
+      "t1": 10.5,
+      "spans": [
+       [
+        6.92,
+        10.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 7.0,
+      "moved": false,
+      "cut": false,
+      "from": 3.76,
+      "n": 2,
+      "join": "none"
+     },
+     {
+      "id": "beat:cccccccccc",
+      "keep": true,
+      "t0": 12.0,
+      "t1": 15.1,
+      "spans": [
+       [
+        11.92,
+        13.52
+       ],
+       [
+        13.58,
+        15.28
+       ]
+      ],
+      "s": 3.3,
+      "rank": 12.0,
+      "moved": false,
+      "cut": false,
+      "from": 7.52,
+      "n": 3,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:dddddddddd",
+      "keep": true,
+      "t0": 17.0,
+      "t1": 20.1,
+      "spans": [
+       [
+        16.92,
+        20.28
+       ]
+      ],
+      "s": 3.36,
+      "rank": 17.0,
+      "moved": false,
+      "cut": false,
+      "from": 10.82,
+      "n": 4,
+      "join": "end"
+     }
+    ],
+    "lost": [
+     "beats/beat:gone/keep"
+    ]
+   }
+  },
+  {
+   "name": "everything removed",
+   "entries": {
+    "beats/beat:aaaaaaaaaa/keep": {
+     "keep": false
+    },
+    "beats/beat:bbbbbbbbbb/keep": {
+     "keep": false
+    },
+    "beats/beat:cccccccccc/keep": {
+     "keep": false
+    },
+    "beats/beat:dddddddddd/keep": {
+     "keep": false
+    }
+   },
+   "expected": {
+    "title": "The boat under the harbour",
+    "seconds": 0.0,
+    "parts": [
+     {
+      "id": "beat:eeeeeeeeee",
+      "keep": false,
+      "t0": 0.2,
+      "t1": 1.7,
+      "spans": [
+       [
+        0.12,
+        1.85
+       ]
+      ],
+      "s": 1.73,
+      "rank": 0.2,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": null
+     },
+     {
+      "id": "beat:aaaaaaaaaa",
+      "keep": false,
+      "t0": 2.0,
+      "t1": 5.5,
+      "spans": [
+       [
+        1.92,
+        5.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 2.0,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": null
+     },
+     {
+      "id": "beat:bbbbbbbbbb",
+      "keep": false,
+      "t0": 7.0,
+      "t1": 10.5,
+      "spans": [
+       [
+        6.92,
+        10.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 7.0,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": null
+     },
+     {
+      "id": "beat:cccccccccc",
+      "keep": false,
+      "t0": 12.0,
+      "t1": 15.1,
+      "spans": [
+       [
+        11.92,
+        13.52
+       ],
+       [
+        13.58,
+        15.28
+       ]
+      ],
+      "s": 3.3,
+      "rank": 12.0,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": null
+     },
+     {
+      "id": "beat:dddddddddd",
+      "keep": false,
+      "t0": 17.0,
+      "t1": 20.1,
+      "spans": [
+       [
+        16.92,
+        20.28
+       ]
+      ],
+      "s": 3.36,
+      "rank": 17.0,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": null
+     }
+    ],
+    "lost": []
+   }
+  }
+ ]
+}
