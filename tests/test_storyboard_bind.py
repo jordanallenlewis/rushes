@@ -6,6 +6,7 @@ import pytest
 
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.pipeline import cache_key, load_stages
+from rushes.stages.captions import caption_stream
 from rushes.stages.cut import build_edl
 from rushes.storyboard import approve, bind, pins
 
@@ -170,6 +171,8 @@ def rows_of(ctx, step="cut"):
 def test_the_cut_plays_the_approved_words_in_the_approved_order(tmp_path):
     ctx, edl, said = cut_of(tmp_path, [{"line": 3}, {"line": 0}, {"line": 2}])
     assert said == f"{SAID[3]} {SAID[0]} {SAID[2]}"
+    words = read_artifact(ctx.w("words.json"), "words")
+    assert " ".join(w[2] for w in caption_stream(words, edl, [])[0]) == said, "the captions write what is said"
     assert [r["state"] for r in rows_of(ctx)] == ["followed"] * 3
     assert edl["kept_sentences"] == [0, 2, 3] and edl["cut_sentences"] == [1, 4]
 

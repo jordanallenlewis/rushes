@@ -1907,7 +1907,8 @@ def build_edl(
     dropped.difference_update(removed)
     if dropped:
         edl["caption_dropped_words"] = sorted(dropped)
-    if eng == "words" and (stray := stray_words(pieces, words, kept, sent_of) - left_out):
+    whole = sent_of if board is None else board.of_word  # ``kept`` names sentences again, not the storyboard's rows
+    if eng == "words" and (stray := stray_words(pieces, words, kept, whole) - left_out):
         edl["stray_words"] = sorted(stray)  # heard at the edge of a piece, never written
     write_artifact(ctx.w("edl.json"), "edl", edl)
     if board is not None:
