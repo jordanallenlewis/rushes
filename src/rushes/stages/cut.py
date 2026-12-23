@@ -168,9 +168,17 @@ def highlight_frames(ctx: Ctx, duration: float) -> np.ndarray | None:
     return np.frombuffer(r.stdout[: n * w * h * 3], np.uint8).reshape(n, h, w, 3)
 
 
-def highlight_pieces(ctx: Ctx, duration: float, sents: list[dict]) -> list[dict]:
+def clip_joins(ing: dict) -> list[float]:
+    """Where one recording ends and the next starts in a take joined from several (``ingest.clips``), in Take time."""
+    off = video_offset_s(ing, "main")
+    return [float(c["t0"]) - off for c in (ing.get("clips") or [])[1:]]
+
+
+def highlight_pieces(ctx: Ctx, ing: dict, sents: list[dict], blocked: list[tuple[float, float]] | None = None) -> list[dict]:
     """The highlights engine (``rushes.highlights``): ``cut.target_s`` seconds of the best shots by picture activity
-    (work/analysis.json), sound (work/voice.wav) and speech, never splitting a sentence. Writes work/highlights.json."""
+    (work/analysis.json), sound (work/voice.wav) and speech, never splitting a sentence, never running from one joined
+    recording into the next and never touching ``blocked`` stretches. Writes work/highlights.json."""
+    duration, fps = float(ing["duration"]), float(ing["fps"])
     main: dict = {}
     if ctx.w("analysis.json").exists():
         try:
@@ -196,6 +204,9 @@ def highlight_pieces(ctx: Ctx, duration: float, sents: list[dict]) -> list[dict]
         sentences=sents,
         include=include,
         picture=picture,
+        joins=clip_joins(ing),
+        blocked=blocked or [],
+        fps=fps,
     )
     jsave(
         ctx.w("highlights.json"),
@@ -575,13 +586,17 @@ def drop_slivers(
     return out
 
 
-def merge_small(pieces: list[dict], E: dict, forbidden: list[tuple[float, float]] | None = None) -> list[dict]:
-    """Join abutting pieces; grow pieces shorter than min_piece into the free space around them (never into cut speech)."""
-    forbidden = forbidden or []
+def merge_small(
+    pieces: list[dict], E: dict, forbidden: list[tuple[float, float]] | None = None, joins: list[float] | None = None
+) -> list[dict]:
+    """Join abutting pieces; grow pieces shorter than min_piece into the free space around them (never into cut speech).
+    ``joins``: where two recordings meet; pieces on either side of one stay two."""
+    forbidden = (forbidden or []) + [(j, j) for j in joins or []]
 
     out: list[dict] = []
     for p in pieces:
-        if out and p["src0"] - out[-1]["src1"] <= 0.02:
+        apart = out and any(out[-1]["src1"] - 0.02 <= j <= p["src0"] + 0.02 for j in joins or [])
+        if out and not apart and p["src0"] - out[-1]["src1"] <= 0.02:
             out[-1]["src1"] = max(out[-1]["src1"], p["src1"])
             out[-1]["sids"] += [s for s in p["sids"] if s not in out[-1]["sids"]]
         else:
@@ -1456,6 +1471,9 @@ def build_edl(
     order = {}
     if script and eng == "words":
         sents, order = script_selection(script, sents, words, keep_ids | cut)
+    excluded = prohibit if eng == "words" else prohibit | ({int(x) for x in ed.get("cut", [])} - keep_ids)
+    drops = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in excluded]
+    joins = clip_joins(ing) if eng == "highlights" else []
     db = float(ctx.p("cut.silence_db", -35))
     sent_of = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
     # Keep the original spans for captions and output mapping. Only the recording itself can cap
@@ -1487,13 +1505,12 @@ def build_edl(
                 'kept; lower cut.silence_db, or set cut.engine = "highlights" to choose the best moments'
             )
     elif eng == "highlights":
-        pieces = highlight_pieces(ctx, ing["duration"], sents)
+        gone = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in on_damage - keep_ids]
+        pieces = highlight_pieces(ctx, ing, sents, sorted(drops + avoid + gone))
     elif eng == "auto-editor":
         pieces = auto_editor_pieces(ctx.w("voice.wav"), ctx, E, db)
     else:
         pieces = [{"src0": 0.0, "src1": ing["duration"], "sids": [s["id"] for s in sents]}]
-    excluded = prohibit if eng == "words" else prohibit | ({int(x) for x in ed.get("cut", [])} - keep_ids)
-    drops = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in excluded]
     if eng != "words":
         # Union explicit keeps with the engine's selection before subtracting forbidden spans.
         pieces.extend(dict(src0=s["t0"], src1=s["t1"], sids=[s["id"]]) for s in sents if s["id"] in keep_ids)
@@ -1539,7 +1556,14 @@ def build_edl(
     if eng == "words" and env is not None and pieces and not reorder:
         edge_info = fit_edges(forbidden)
     forbidden += avoid
-    pieces = merge_small(pieces, E, forbidden)
+    if joins:  # a sentence edits.json keeps may run over a join
+        pieces = highlights.split_at_joins(pieces, joins, float(ing["fps"]))
+    if eng == "highlights":  # what is left of a named moment between two exclusions may be a flash
+        floor_s = min(highlights.SHORT_SHOT_S, float(ctx.p("cut.shot_min_s", 2.0))) - 1e-6
+        asked_s = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in keep_ids]
+        long = [p for p in pieces if p["src1"] - p["src0"] >= floor_s or any(a < p["src1"] and p["src0"] < b for a, b in asked_s)]
+        pieces = long or pieces
+    pieces = merge_small(pieces, E, forbidden, joins)
     snap(pieces, ing["fps"], ing["duration"])
     frame_drops = [(math.floor(a * ing["fps"]) / ing["fps"], math.ceil(b * ing["fps"]) / ing["fps"]) for a, b in drops]
     pieces = privacy.without_spans(pieces, frame_drops)

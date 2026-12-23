@@ -15,7 +15,9 @@ proxy: `[analyze] fps` samples per second, at most `[analyze] width` pixels wide
 - **Screen activity**: the mean absolute luma difference between samples at half the proxy width, 0..1, averaged per
   second of the rush.
 - **Scenes**: hard cuts, found where the difference jumps well above its neighbours and then refined to the exact
-  source frame by decoding only that stretch.
+  source frame by decoding only that stretch. Where `ingest.clips` joined several
+  recordings, the joins are listed as well, at the exact frame, however alike the pictures on both sides are: the face
+  track, the holds and the cut treat them as the hard cuts they are.
 - **Damaged frames**: black or banded pictures a broken recording holds inside an otherwise continuous shot. The same
   decode keeps a tiny grey copy of every source frame (removed after the stage). A frame counts when it goes black
   without a fade, or when many full-width row edges appear at once, and only if the same view returns within 5 s, so

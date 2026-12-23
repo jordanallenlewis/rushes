@@ -55,6 +55,13 @@ away from the shots already taken, so the edit covers the whole take, unless the
 clearly higher (0.1 on the 0-1 scale). Moments named in `cut.include` (the ignition, the finish line) are taken first
 and count towards the target. A take no longer than the target plus one shortest shot is kept whole.
 
+When the take is several recordings joined by `ingest.clips`, the places where they meet are known from `ingest` and are
+always hard cuts, whether or not the picture shows a change there: no shot runs from one recording into the next, not to
+finish a sentence and not for a `cut.include` moment (which is cut at the join; a part under a second goes). A take that
+is kept whole is cut there too. No shot is shorter than `cut.shot_min_s` while a scene has room for a longer one. A
+montage whose own scenes are all shorter gives shots of at least a second, and only when it has none of those, whole
+scenes. Damaged pictures and dropped sentences are chosen around, so no short remains of a shot are left beside them.
+
 Shots start and end mid-action, so the edit fades up from and down to black over `cut.edge_fade`. The shots and the
 weights used are in `work/highlights.json`. Captions, moves, music and the rest of the pipeline work on the result as
 on any other edit: a sentence inside a shot is kept whole and captioned.

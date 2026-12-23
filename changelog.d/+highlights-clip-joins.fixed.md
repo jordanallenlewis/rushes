@@ -1,0 +1,1 @@
+With `cut.engine = "highlights"`, a shot no longer runs from one joined recording (`ingest.clips`) into the next: the joins are always hard cuts, for the face track and picture holds too, even when both sides look alike. Shots are never shorter than `cut.shot_min_s` while a longer one fits, and damaged or dropped stretches leave no flashes behind.

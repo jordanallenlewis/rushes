@@ -291,3 +291,128 @@ def test_short_montage_uses_whole_scenes():
     shots = highlights.choose(20, np.ones(80), target_s=4, shot_min_s=2, shot_max_s=3, scenes=range(1, 20))
     assert len(shots) == 4
     assert all(s["src1"] == s["src0"] + 1 and s["src0"].is_integer() for s in shots)
+
+
+# ---- several recordings joined into one take, and shots that are too short
+JOINS = [56.52, 102.03]
+
+
+def _lengths(shots):
+    return [s["src1"] - s["src0"] for s in shots]
+
+
+def _over(shots, joins, slack=1e-6):
+    return [s for s in shots if any(s["src0"] + slack < j < s["src1"] - slack for j in joins)]
+
+
+@pytest.mark.parametrize("fps", [24.0, 30.0, 59.94005994, 60.0])
+def test_a_shot_never_runs_from_one_recording_into_the_next(fps):
+    """The best moments straddle both joins and the picture detector saw neither."""
+    score = np.random.default_rng(4).random(round(150 / highlights.STEP)) * 0.2
+    for j in JOINS:
+        score[int((j - 4) / highlights.STEP) : int((j + 1.5) / highlights.STEP)] = 1.0
+    kw = {"target_s": 40.0, "shot_min_s": 2.0, "shot_max_s": 8.0, "fps": fps}
+    assert _over(highlights.choose(150.0, score, **kw), JOINS)  # what the join was not told of
+    shots = highlights.choose(150.0, score, joins=JOINS, **kw)
+    assert not _over(shots, JOINS)
+    for s in shots:  # not one frame of the other recording, by the frame the render reads
+        a, b = round(s["src0"] * fps), round(s["src1"] * fps)
+        assert all(b <= round(j * fps) or a >= round(j * fps) for j in JOINS), s
+    assert min(_lengths(shots)) >= 2.0 - 1e-6
+
+
+def test_a_detected_cut_off_the_score_grid_is_exact_too():
+    score = np.zeros(240)
+    score[100:130] = 1.0
+    shots = highlights.choose(60.0, score, target_s=9.0, shot_min_s=2.0, shot_max_s=4.0, scenes=[28.6], fps=30.0)
+    assert not _over(shots, [28.6]) and min(_lengths(shots)) >= 2.0 - 1e-6
+
+
+def test_no_shot_is_shorter_than_asked_while_a_longer_one_exists():
+    """0.8 s was rounded to three quarter-second steps: 0.75 s."""
+    for seed in range(60):
+        rng = np.random.default_rng(seed)
+        least = float(rng.choice([0.8, 1.4, 2.0, 2.1]))
+        shots = highlights.choose(
+            120.0,
+            rng.random(480),
+            target_s=float(rng.uniform(8, 40)),
+            shot_min_s=least,
+            shot_max_s=least + float(rng.uniform(0.2, 3)),
+            scenes=sorted(rng.uniform(0, 120, 12)),
+            joins=JOINS[:1],
+            fps=30.0,
+        )
+        assert min(_lengths(shots)) >= least - 1e-6, (seed, least, _lengths(shots))
+
+
+def test_a_scene_just_long_enough_gives_its_shot():
+    shots = highlights.choose(
+        20.0, np.ones(80), target_s=2.0, shot_min_s=0.8, shot_max_s=0.8, scenes=[0.9 * k for k in range(1, 23)]
+    )
+    assert shots and all(0.8 - 1e-6 <= x <= 0.9 for x in _lengths(shots))
+
+
+def test_shots_under_a_second_only_when_asked_for_or_nothing_else_is_there():
+    scenes = [float(t) for t in np.cumsum([0.5, 1.2] * 12)]  # flashes between longer scenes, all under shot_min_s
+    shots = highlights.choose(20.4, np.ones(82), target_s=6.0, shot_min_s=2.0, shot_max_s=3.0, scenes=scenes)
+    assert shots and min(_lengths(shots)) >= highlights.SHORT_SHOT_S - 1e-6
+
+
+def test_a_named_moment_over_a_join_keeps_no_flash_of_the_other_recording():
+    shots = highlights.choose(
+        150.0, np.zeros(600), target_s=10.0, shot_min_s=2.0, shot_max_s=4.0, include=[[50, 57]], joins=JOINS, fps=30.0
+    )
+    named = [s for s in shots if s["src0"] < 56.6 and s["src1"] > 50.0]
+    assert named[0]["src0"] == 50.0 and abs(named[0]["src1"] - 56.52) < 0.04 and len(named) == 1
+
+
+def test_a_take_kept_whole_is_cut_at_its_joins():
+    shots = highlights.choose(20.0, np.zeros(80), target_s=60.0, shot_min_s=2.0, shot_max_s=6.0, joins=[7.5, 12.0])
+    assert [(s["src0"], s["src1"]) for s in shots] == [(0.0, 7.5), (7.5, 12.0), (12.0, 20.0)]
+
+
+def test_blocked_stretches_are_chosen_around():
+    score = np.ones(240)
+    shots = highlights.choose(60.0, score, target_s=30.0, shot_min_s=2.0, shot_max_s=5.0, blocked=[(10.1, 10.3), (30.0, 41.0)])
+    assert sum(_lengths(shots)) >= 28.0 and min(_lengths(shots)) >= 2.0
+    assert not any(s["src0"] < b and a < s["src1"] for s in shots for a, b in [(10.1, 10.3), (30.0, 41.0)])
+
+
+def _ride_ctx(tmp_path, duration=150.0, damaged=(), **over):
+    """Three recordings joined; ingest knows where, the picture detector found nothing."""
+    ctx = _cut_ctx(tmp_path, [], [], duration)
+    clips = [0.0, *JOINS, duration]
+    ing = json.loads(ctx.w("ingest.json").read_text())
+    ing["clips"] = [{"file": f"clip{i}.mov", "t0": a, "t1": b} for i, (a, b) in enumerate(zip(clips, clips[1:]), 1)]
+    ctx.w("ingest.json").write_text(json.dumps(ing))
+    ctx.w("words.json").write_text(json.dumps({"schema": "rushes.words/1", "words": []}))
+    ctx.w("sentences.json").write_text(json.dumps({"schema": "rushes.sentences/1", "sentences": []}))
+    main = {"activity": _activity(duration, [(52.0, 60.0), (95.0, 104.0)]), "scenes": [], "damaged": list(damaged)}
+    ctx.w("analysis.json").write_text(json.dumps({"schema": "rushes.analysis/1", "rushes": {"main": main}}))
+    ctx.profile.values.update({"cut.engine": "highlights", "cut.target_s": 30.0, "cut.shot_min_s": 2.0, "cut.shot_max_s": 8.0})
+    ctx.profile.values.update({"sound.music": "none"} | over)
+    return ctx
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="ffmpeg")
+def test_the_cut_stage_makes_every_join_a_hard_cut(tmp_path):
+    edl = build_edl(_ride_ctx(tmp_path))
+    assert not _over(edl["pieces"], JOINS, 0.02)
+    assert any(abs(p["src1"] - j) < 0.1 or abs(p["src0"] - j) < 0.1 for p in edl["pieces"] for j in JOINS)
+    assert min(p["out1"] - p["out0"] for p in edl["pieces"]) >= 2.0 - 1e-3
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="ffmpeg")
+def test_a_whole_take_of_several_recordings_stays_several_pieces(tmp_path):
+    ctx = _ride_ctx(tmp_path, **{"cut.target_s": 200.0})
+    edl = build_edl(ctx)
+    assert len(edl["pieces"]) == 3 and abs(edl["runtime"] - 150.0) < 0.1  # abutting pieces are not merged over a join
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="ffmpeg")
+def test_damage_inside_a_good_moment_leaves_no_flash(tmp_path):
+    bad = {"t0": 97.0, "t1": 98.5, "frame": 2910, "frames": 45, "fps": 30.0, "kinds": ["black"]}
+    edl = build_edl(_ride_ctx(tmp_path, damaged=[bad], **{"cut.include": [[96.4, 101.0]]}))
+    assert not any(p["src0"] < 98.5 - 0.01 and p["src1"] > 97.0 + 0.01 for p in edl["pieces"])
+    assert min(p["out1"] - p["out0"] for p in edl["pieces"]) >= 1.0
