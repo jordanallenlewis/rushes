@@ -141,8 +141,8 @@ def test_qa_runs_the_moves_gates_and_notices(tmp_path):
     assert any("effective upscale" in n for n in notices(read_artifact(ctx.w("moves.json"), "moves")))
 
 
-def test_screen_main_stage_covers_every_cut_without_moving_the_camera_overlay(tmp_path):
-    """A synthetic screen-main/camera take records a visible cover for every screen edit, even above the move cap."""
+def test_screen_main_stage_treats_every_cut_without_moving_the_picture(tmp_path):
+    """A synthetic screen-main/camera take records how each screen cut is made, and moves nothing to hide one."""
     ctx = _run_folder(tmp_path, ["moves.max_per_min=1"], profile="screen-tutorial")
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
     ing["cam"] = str(ctx.take / "cam.mp4")
@@ -166,8 +166,8 @@ def test_screen_main_stage_covers_every_cut_without_moving_the_camera_overlay(tm
     )
     evs = _events(ctx)
     doc = read_artifact(ctx.w("moves.json"), "moves")
-    assert doc["cuts"] and all(c["exempt"] is None for c in doc["cuts"])
-    assert all(c["screen"] and c["coverage"] in {"screen-zoom", "screen-reframe"} for c in doc["cuts"])
+    assert doc["cuts"] and doc["moves"] == []
+    assert all(c["screen"] and (c.get("coverage") == "crossfade" or c["exempt"].startswith("plain cut")) for c in doc["cuts"])
     assert not any("overlay_pop" in c for c in doc["cuts"])
     assert not [e for e in evs if e.get("reason", "").startswith("jump cut left uncovered")]
 
@@ -383,9 +383,10 @@ def test_faceless_camera_has_no_screen_moves_or_cut_covers(tmp_path):
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
-def test_screen_recording_keeps_shared_crop_and_moves(tmp_path, monkeypatch):
-    """Five cuts of a lossless desktop recording, with the framing measured on main."""
-    ctx = _run_folder(tmp_path, src=(1920, 1080))
+@pytest.mark.parametrize("crop", [False, True], ids=["default", "crop_chrome"])
+def test_screen_recording_keeps_one_view_over_every_cut(tmp_path, monkeypatch, crop):
+    """Five cuts of a lossless desktop recording: the whole screen, or the same crop without its bars, start to end."""
+    ctx = _run_folder(tmp_path, ["screen.crop_chrome=true"] if crop else [], src=(1920, 1080))
     analysis = read_artifact(ctx.w("analysis.json"), "analysis")
     for sample in analysis["rushes"]["main"]["faces"]:
         sample["box"] = None
@@ -402,8 +403,11 @@ def test_screen_recording_keeps_shared_crop_and_moves(tmp_path, monkeypatch):
     assert screen["chrome"]["samples"] == 7
     assert [d["source"] for d in screen["decisions"]] == ["screen"] * 5
     moves = read_artifact(ctx.w("moves.json"), "moves")["moves"]
+    if not crop:  # bars nothing names: a plain drawing may be the program's own
+        assert moves == [] and "nothing names the bars" in screen["chrome_crop"]["reason"]
+        return
     assert [(m["f0"], m["f1"]) for m in moves] == [(0, 360), (360, 450), (450, 540), (540, 660), (660, 750)]
     for m in moves:
         assert m["kind"] == "screen-reframe" and m["ease"] == "hold"
         assert m["scale0"] == m["scale1"] == 1.276596
-        assert m["centre"] == [[0.444792, 0.530556]] * 2
+        assert m["centre"] == [[0.477083, 0.530556]] * 2

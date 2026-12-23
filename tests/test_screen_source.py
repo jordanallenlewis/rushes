@@ -87,7 +87,7 @@ def plan(ctx, monkeypatch, frames, cam=None):
 
 
 def test_mixed_take_never_feeds_camera_to_ocr_or_chrome(ctx_factory, monkeypatch):
-    ctx = ctx_factory()
+    ctx = ctx_factory(**{"screen.reframe": "follow"})
     frame = ui("editor", 1)
     seen = []
 
@@ -116,7 +116,7 @@ def test_mixed_take_never_feeds_camera_to_ocr_or_chrome(ctx_factory, monkeypatch
     ],
 )
 def test_explicit_source(ctx_factory, monkeypatch, settings, cam, expected):
-    ctx = ctx_factory(**settings)
+    ctx = ctx_factory(**{"screen.reframe": "follow"} | settings)
     monkeypatch.setattr(moves, "ocr_boxes", lambda _: ([], "heuristic"))
     doc, actions, screens, calls = plan(ctx, monkeypatch, [camera(1) if expected else ui("slide", 1)], cam)
     assert bool(screens) == bool(actions) == expected
@@ -125,7 +125,7 @@ def test_explicit_source(ctx_factory, monkeypatch, settings, cam, expected):
 
 
 def test_a_screen_profile_measures_a_recording_that_mixes_camera_and_screen(ctx_factory, monkeypatch):
-    ctx = ctx_factory(**{"picture.layout": "pip"})
+    ctx = ctx_factory(**{"picture.layout": "pip", "screen.reframe": "follow"})
     monkeypatch.setattr(moves, "ocr_boxes", lambda _: ([], "heuristic"))
     doc, actions, screens, _calls = plan(ctx, monkeypatch, [camera(0), ui("editor", 1)])
     assert [d["source"] for d in doc["decisions"]] == ["camera", "screen"] and screens == {1}
@@ -191,7 +191,7 @@ def test_chrome_vote_spans_only_screens(ctx_factory, monkeypatch):
 
     monkeypatch.setattr(moves, "median_chrome_bounds", record)
     monkeypatch.setattr(moves, "ocr_boxes", lambda _: ([], "heuristic"))
-    doc, actions, screens, calls = plan(ctx_factory(), monkeypatch, frames)
+    doc, actions, screens, calls = plan(ctx_factory(**{"screen.reframe": "follow"}), monkeypatch, frames)
     assert len(calls) == 2 * len(frames)
     assert screens == set(range(10)) - {4}
     assert votes == [[frames[i] for i in (0, 1, 3, 5, 6, 8, 9)]]
@@ -203,7 +203,7 @@ def test_chrome_vote_spans_only_screens(ctx_factory, monkeypatch):
 def test_single_usable_target_keeps_its_chrome_detection(ctx_factory, monkeypatch):
     frame = fake_desktop((960, 540))
     monkeypatch.setattr(moves, "ocr_boxes", lambda _: ([], "heuristic"))
-    doc, actions, _, _ = plan(ctx_factory(**{"screen.source": "screen"}), monkeypatch, [None, frame])
+    doc, actions, _, _ = plan(ctx_factory(**{"screen.source": "screen", "screen.crop_chrome": True}), monkeypatch, [None, frame])
     assert doc["chrome"]["samples"] == 1
     assert doc["content_rect"] == [0, 304, 3664, 1692]
     assert {m["piece"] for m in actions} == {1}

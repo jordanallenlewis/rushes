@@ -1,0 +1,1 @@
+Screen recordings now stay whole and still: no small zooms or shifts at cuts. The picture goes closer only when the text being worked on is too small to read, or when you ask for it (`screen.reframe = "follow"`, or a framing in review), and the reason is written in the decisions.

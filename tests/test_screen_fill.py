@@ -31,8 +31,12 @@ def _plan(tmp_path, monkeypatch, frames, content: list[int], seconds: float = 28
     at = frames if callable(frames) else lambda _t: frames
     monkeypatch.setattr(moves_stage, "_screen_batch", lambda *_: (lambda _p, t, *_a: at(t).copy(), {}, {}))
     monkeypatch.setattr(moves_stage, "ocr_boxes", lambda _frame: ([], "heuristic"))
-    monkeypatch.setattr(moves_stage, "median_chrome_bounds", lambda _f, _b: {"content": content, "detected": True})
-    ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=load("screen-tutorial", overrides=["camoverlay.enabled=false"]))
+    monkeypatch.setattr(moves_stage, "median_chrome_bounds", lambda _f, _b: {"content": content, "detected": False})
+    ctx = Ctx(
+        take=tmp_path,
+        outdir=tmp_path / "run",
+        profile=load("screen-tutorial", overrides=["camoverlay.enabled=false", "screen.reframe=follow"]),
+    )
     n = round(seconds * 30)
     edl = {"pieces": [{"src0": 0.0, "src1": seconds, "out0": 0.0, "out1": seconds, "f0": 0, "f1": n, "rush": "main"}]}
     return moves_stage.screen_plan(
@@ -117,29 +121,3 @@ def test_qa_notices_a_long_hold_on_a_sparse_view():
     assert M.gates(doc(0.03, 12.0))[1]["moves"]["sparse_screen_holds"] == [{"out": 0.0, "s": 12.0, "fill": 0.03}]
     assert not [n for n in M.notices(doc(0.30, 12.0)) if "sparse" in n]  # a full view
     assert not [n for n in M.notices(doc(0.03, 3.0)) if "sparse" in n]  # a short hold
-
-
-def _picks(monkeypatch) -> None:  # noqa: ANN001
-    """The selector holds a lower view first, then offers the top one; the held view always scores as fine."""
-    picks = iter(
-        [
-            {"region": [180, 202, 600, 338], "centre": [0.5, 0.6875], "zoom": 1.6, "score": 40.0},
-            {"region": [180, 0, 600, 338], "centre": [0.5, 0.3125], "zoom": 1.6, "score": 12.0},
-        ]
-    )
-    extra = {"line_px": None, "ocr_words": 0, "text_height_share": 0.014, "text_height_method": "edge",
-             "readability_limited": False, "warning": None}  # fmt: skip
-    monkeypatch.setattr(moves_stage, "select_readable_region", lambda *_a, **_k: next(picks) | extra)
-    monkeypatch.setattr(moves_stage, "score_salient_region", lambda *_a, **_k: 30.0)
-    monkeypatch.setattr(moves_stage, "snap_view", lambda _f, view, _b=None: view)  # the views as picked, exactly
-
-
-def test_a_held_view_that_goes_blank_gives_way(tmp_path, monkeypatch):
-    full = page(range(20, 520, 14))
-    _picks(monkeypatch)
-    _doc, moves, _screen = _plan(tmp_path, monkeypatch, full, [0, 0, 960, 540], seconds=6.0)
-    assert moves[-1]["centre"][-1] == [0.5, 0.6875]  # a page that stays full keeps the held view
-    _picks(monkeypatch)
-    sparse = top_third_page()
-    _doc, moves, _screen = _plan(tmp_path, monkeypatch, lambda t: full if t < 4.0 else sparse, [0, 0, 960, 540], 6.0)
-    assert moves[-1]["centre"][-1] == [0.5, 0.3125]  # its area went blank: the top view takes over

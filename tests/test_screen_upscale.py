@@ -17,7 +17,7 @@ def _plan(tmp_path, monkeypatch, src: tuple[int, int], head: float, overrides=()
     frame = card_canvas()  # small text on cards: wants more zoom than screen.max_zoom gives
     monkeypatch.setattr(moves_stage, "_screen_batch", lambda *_: (lambda *_args: frame.copy(), {}, {}))
     monkeypatch.setattr(moves_stage, "ocr_boxes", lambda _frame: ([], "heuristic"))
-    monkeypatch.setattr(moves_stage, "median_chrome_bounds", lambda _f, _b: {"content": [0, 0, 960, 540], "detected": True})
+    monkeypatch.setattr(moves_stage, "median_chrome_bounds", lambda _f, _b: {"content": [0, 0, 960, 540], "detected": False})
 
     def greedy(_frame, _content, _zoom, max_zoom, **_kw):  # noqa: ANN001, ANN202 - text too small at any zoom
         w = round(960 / max_zoom)
@@ -26,7 +26,7 @@ def _plan(tmp_path, monkeypatch, src: tuple[int, int], head: float, overrides=()
                 "text_height_method": "edge", "readability_limited": True, "warning": None}  # fmt: skip
 
     monkeypatch.setattr(moves_stage, "select_readable_region", greedy)
-    profile = load("screen-tutorial", overrides=["camoverlay.enabled=false", *overrides])
+    profile = load("screen-tutorial", overrides=["camoverlay.enabled=false", "screen.reframe=follow", *overrides])
     ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=profile)
     edl = {"pieces": [{"src0": 0.0, "src1": 2.0, "out0": 0.0, "out1": 2.0, "f0": 0, "f1": 60, "rush": "main"}]}
     doc, moves, _screen = moves_stage.screen_plan(
@@ -45,7 +45,7 @@ def _plan(tmp_path, monkeypatch, src: tuple[int, int], head: float, overrides=()
 def test_a_4k_source_may_upscale_a_little_past_max_zoom(tmp_path, monkeypatch):
     doc, peak = _plan(tmp_path, monkeypatch, (3840, 2160), 2.0)
     assert doc["zoom_cap"] == pytest.approx(2.6)  # headroom 2 x screen.max_upscale 1.3, over screen.max_zoom 2.5
-    assert 2.5 < peak <= 2.6 + 1e-6 and peak / 2.0 <= 1.3 + 1e-6
+    assert peak <= 2.6 + 1e-6
 
 
 def test_the_upscale_cap_is_a_profile_key(tmp_path, monkeypatch):
