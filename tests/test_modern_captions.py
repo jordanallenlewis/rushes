@@ -112,6 +112,17 @@ def test_the_light_stays_on_its_word_until_the_next_one():
     assert any("goes out" in e for e in caption_alignment_errors(dark, words, active_colour({}), True))
 
 
+@pytest.mark.parametrize(("start", "good"), [(1.0, True), (0.8, False), (1.3, False)])
+def test_the_light_may_come_with_the_sound_in_the_pause_before_its_word(start, good):
+    c = profiles.load("talking-head").section("captions")
+    words = [[0, 0.3, "One"], [0.4, 0.7, "two"], [1.2, 1.5, "three"]]
+    subs = build_subs([[*words[:2], [start, 1.5, "three"]]], {"captions": c, "brand": {}}, 1920, 1080)
+    assert (not caption_alignment_errors(subs, words, active_colour({}), True)) == good
+    # speech without a pause gives no room: the word before is still being said
+    joined = [words[0], [0.4, 1.15, "two"], words[2]]
+    assert start == 1.3 or caption_alignment_errors(subs, joined, active_colour({}), True)
+
+
 def test_tied_words_do_not_delay_the_next_highlight():
     c = profiles.load("talking-head").section("captions")
     words = [[0, 0, "Here"], [0, 0, "are"], [0, 0, "the"], [0, 0.1, "new"], [0.1, 0.5, "words."]]

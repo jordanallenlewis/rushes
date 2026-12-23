@@ -656,6 +656,9 @@ def _cover_restarts(ow: list[list], src: list[int], ps: list[Piece], by_i: dict[
     return starts
 
 
+ONSET_BACK_S = 0.25  # the sound of a word is looked for this far before its first letter
+
+
 def _highlight_onsets(ow: list[list], pieces: list[Piece], voice: Path) -> None:
     """Advance caption starts to the voice rising out of quiet before the first letter spike."""
     env = trims_mod.envelope_file(voice, edges.HOP)
@@ -673,7 +676,7 @@ def _highlight_onsets(ow: list[list], pieces: list[Piece], voice: Path) -> None:
         lo = max(piece.src0, prev[1] + offset + 0.03)
         dip = trims_mod.valley(env, edges.HOP, lo, t + offset, quiet)
         if dip is not None:
-            onset = edges.onset_back(env, t + offset, quiet, lo=dip, margin=0, max_back=0.25)
+            onset = edges.onset_back(env, t + offset, quiet, lo=dip, margin=0, max_back=ONSET_BACK_S)
             word[0] = round(onset - offset, 4)
 
 
