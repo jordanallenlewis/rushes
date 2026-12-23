@@ -4152,7 +4152,7 @@ def storyboard_family(r: QARun) -> None:
     )  # fmt: skip
     r.gates["storyboard_match"] = not res["faults"]
     r.info["storyboard_match"] = res
-    if res["differences"] and not res["faults"]:
+    if (res["differences"] or res["unsure"]) and not res["faults"]:
         r.notices.append(res["text"])
         r.ctx.events.notice("warning", res["text"])
     log("qa: " + res["text"])

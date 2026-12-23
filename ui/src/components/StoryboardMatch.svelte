@@ -36,6 +36,17 @@
   {/if}
 {/snippet}
 
+{#snippet unsure()}
+  {#if match?.unsure?.length}
+    <h4>Could not tell</h4>
+    <ul>
+      {#each match.unsure as u, i (i)}
+        <li><b>Part {u.part}{u.title ? `, “${u.title}”` : ''}</b><span>{u.why[0].toUpperCase() + u.why.slice(1)}.</span></li>
+      {/each}
+    </ul>
+  {/if}
+{/snippet}
+
 {#if match}
   <section class="match" aria-label="Storyboard" data-testid="storyboard-match">
     {#if match.differences.length}
@@ -46,13 +57,15 @@
             <li><b>{d.part ? `Part ${d.part}${d.title ? `, “${d.title}”` : ''}` : d.what}</b><span>{d.why[0].toUpperCase() + d.why.slice(1)}.{#if d.state === 'fault'}{' '}No reason was given.{/if}</span></li>
           {/each}
         </ul>
+        {@render unsure()}
         {#if onboard}<button class="btn sm" onclick={onboard}>Open the storyboard</button>{/if}
         {@render checked()}
       </details>
-    {:else if match.how?.length}
+    {:else if match.how?.length || match.unsure?.length}
       <details>
-        <summary>{@render head()}<span class="more">How this was checked</span></summary>
-        {@render checked(false)}
+        <summary>{@render head()}{#if match.unsure?.length}<span class="muted">{match.unsure.length} could not be told</span>{/if}<span class="more">How this was checked</span></summary>
+        {@render unsure()}
+        {@render checked(!!match.unsure?.length)}
       </details>
     {:else}<p>{@render head()}</p>{/if}
   </section>

@@ -5,7 +5,9 @@ The asks are worked out again from the approval and the full words, the finished
 captions are compared with them, and the finished file is looked at and listened to: the sound of every part against the
 recording, a frame inside every picture against the file that was approved, every card against its own drawing.
 
-A difference with a reason is a note. One without is a fault, and so is a step that says nothing.
+A difference with a reason is a note. One without is a fault, and so is a step that says nothing. What the finished file
+does not show clearly enough (short, silent, plain or much alike) is "could not tell": it is shown and never stops a video,
+because a good video that is stopped is worse than a doubt that is shown.
 
 Invariants:
 - A part the finished video ignores is found, whatever the step says. Test: tests/test_storyboard_check.py::test_an_ignored_part_is_found
@@ -21,6 +23,7 @@ from typing import Any
 
 import numpy as np
 
+from .. import holds
 from ..timeline import video_offset_s
 from ..trims import envelope
 from . import bind, follow
@@ -38,13 +41,16 @@ RATE, VOICE_HZ, LAG_S = 16000, (200, 3400), 0.08
 # part 0.49 at least (music as loud as the voice), another one 0.2 at most.
 SAME_SOUND, NO_SOUND = 0.35, 0.2
 EARLY_S = 0.005  # ffmpeg shows the first frame at or after a time: asked a little early, it is the one meant
-SPOKEN_S, LOOK_S = 1.0, 20.0  # seconds of words a stretch needs to be compared, and the most of one that is
+SPOKEN_S, LOOK_S = 1.0, 20.0  # seconds of words after which another sound is a fault, and the most of a stretch compared
+SURE_S = 1.5  # a shorter stretch can be recognised, but its sound alone never makes a fault
 # Pictures: points of detail that lie in the same arrangement in both, however the picture was fitted, moved in on, coloured
 # or written over. The right picture has 26 at least where there is detail, another one 3 at most, also
 # a second view of the same place.
 SPOTS, DETAIL, SPOT_PX = 6, 200, 960
+CLEARLY = 1.5  # times as many points as the right part has: then another part is shown
 MOVED = 0.4  # of an approved push-in that has to be in the finished picture
-INK = 0.01  # of a caption's box that has its colours
+GROWS = 0.03  # the least growth that can be told from none (measured where nothing moves: 0.9 % at most)
+INK = 0.01  # of a caption's box that has its colours; a bright picture has them too, so this is never a fault
 GRID = (32, 18)
 # A picture with little detail is compared by its light and colour instead. Two pictures are the same with this correlation (moved in on: the second, since one of many crops is easily a bit alike),
 # or with this median distance (8-bit levels).
@@ -195,6 +201,34 @@ def spots(seen: tuple, wanted: tuple) -> tuple[int, float]:
     return len({(round(float(x)), round(float(y))) for x, y in a[ok.ravel().astype(bool)]}), size
 
 
+def source_s(piece: dict, f: int, fps: float) -> float:
+    """The time of the recording that output frame ``f`` of a piece shows: a held stretch shows one frame all along."""
+    k = f - int(piece["f0"])
+    for at, first, n, held in holds.split(0, int(piece["f1"]) - int(piece["f0"]), piece.get("hold") or ()):
+        if at <= k < at + n:
+            k = first if held else first + k - at
+            break
+    return float(piece["src0"]) + k / fps
+
+
+def growth(film: Film, main: Path, pieces: list[dict], over: list[dict], add: float, ends: tuple[int, int]) -> float | None:
+    """How much larger the recording is in the last of two finished frames than in the first; None when it cannot be told:
+    another picture is over it, a cut lies between them or there is too little detail."""
+    piece = next((p for p in pieces if p["f0"] <= ends[0] and ends[1] < p["f1"]), None)
+    if piece is None or any(s["f0"] <= f < s["f1"] for s in over for f in ends):
+        return None
+    size = []
+    for f in ends:
+        seen, own = film.frame(f), _still(main, source_s(piece, f, film.fps) + add, None)
+        if seen is None or own is None:
+            return None
+        n, k = spots(details(seen), details(own))
+        if n < 4 * SPOTS:
+            return None
+        size.append(k)
+    return size[1] / size[0]
+
+
 def same_picture(seen: np.ndarray, wanted: np.ndarray) -> bool:
     """Whether a frame of the film shows ``wanted``, however it was fitted, moved in on, coloured or written over."""
     return picture_match(seen, wanted)[0]
@@ -266,12 +300,15 @@ def match(
                      "what": WHAT.get(kind) or WHOLE.get(kind, kind), "state": state, "why": why}
                 )  # fmt: skip
     found += look.order([a for a in asks["cut"] if a["key"].endswith("/words")], said.get("cut") or [])
-    found += look.captioned(inks)
+    look.captioned(inks)
     found.sort(key=lambda d: (d["part"] is None, d["part"] or 0))
     n, good = len(parts), len(parts) - len({d["id"] for d in found if d["id"]})
     lines = [(f"Part {d['part']}" if d["part"] else d["what"]) + f": {d['why']}." for d in found]
+    unsure = [u for u in look.unsure if u["id"] not in {d["id"] for d in found}]
     text = f"Storyboard: {good} of {n} parts as approved." + "".join(f" {x}" for x in lines)
-    return {"parts": n, "as_approved": good, "faults": sum(d["state"] == "fault" for d in found), "differences": found,
+    if unsure:
+        text += f" {len(unsure)} could not be told in the finished video."
+    return {"parts": n, "as_approved": good, "faults": sum(d["state"] == "fault" for d in found), "differences": found, "unsure": unsure,
             "looked_at": look.count, "nearest": look.nearest, "how": look.how(asks), "text": text}  # fmt: skip
 
 
@@ -334,6 +371,8 @@ class _Look:
         self.plays = {w["i"] for w in clock.words if w["i"] not in gone and _inside(body, (w["t0"] + w["t1"]) / 2)}
         self.count = {"sounds": 0, "pictures": 0, "cards": 0, "cameras": 0, "captions": 0}
         self.nearest: dict[str, dict] = {}
+        self.unsure: list[dict] = []
+        self._points: dict[int, tuple] = {}
 
     def at(self, ask: dict) -> list[tuple[float, float, int, int]]:
         return self.clock.stretches({**ask, "front": ask["id"] == self.front})
@@ -369,26 +408,36 @@ class _Look:
         """The sound of the finished file where the part plays, against the recording."""
         if self.film is None:
             return ""
-        fps = self.clock.fps
+        fps, known, doubt = self.clock.fps, False, False
         for x, y, f0, f1 in rows:
-            if self._spoken(x, y) < SPOKEN_S:
-                continue
             own = self.film.sounds_like(f0, f1, x)
             if own is None:
                 continue
-            self.count["sounds"] += 1
-            self._near("sound", own, a)
+            sure = self._spoken(x, y) >= SPOKEN_S and y - x >= SURE_S
+            if own >= SAME_SOUND or sure:
+                self.count["sounds"] += 1
+                self._near("sound", own, a)
             if own >= SAME_SOUND:
+                known = True
                 continue
-            for b in self.words:
+            for b in self.words if sure else []:
                 for u, v, _, _ in self.at(b) if b["id"] != a["id"] else []:
                     n = min(f1 - f0, round((v - u) * fps))
                     other = self.film.sounds_like(f0, f0 + n, u) if self._spoken(u, u + n / fps) >= SPOKEN_S else None
                     if other is not None and other >= SAME_SOUND:
                         return f"part {self.parts[b['id']]['n']} is heard there instead"
-            if own < NO_SOUND:
+            if sure and own < NO_SOUND:
                 return "something else is heard there than was recorded"
+            doubt = True
+        if doubt or (rows and not known):
+            why = "its sound is too short, too quiet or too much covered to be recognised"
+            self.doubt(a, "What is said", why)
         return ""
+
+    def doubt(self, a: dict, what: str, why: str) -> None:
+        """The finished file does not tell whether this is as approved."""
+        p = self.parts[a["id"]]
+        self.unsure.append({"part": p["n"], "id": a["id"], "title": p["title"], "what": what, "why": why})
 
     def _spoken(self, t0: float, t1: float) -> float:
         return sum(max(0.0, min(t1, w["t1"]) - max(t0, w["t0"])) for w in self.clock.words)
@@ -400,44 +449,74 @@ class _Look:
             self.nearest[what] = {"value": round(value, 2), "limit": limit, "part": self.parts[a["id"]]["n"]}
 
     def _filmed(self, a: dict, rows: list) -> str:
-        """A part without words, by its picture: another part's picture there is a fault, one that was reframed is not."""
-        ing = self.docs["ingest"]
-        main = Path(str(ing.get("main") or ""))
+        """A part without words, by its picture: another part's picture there is a fault, one that was reframed is not. Two
+        parts of one place are alike, so the part is known by which picture fits best, not by one that fits."""
+        main = Path(str(self.docs["ingest"].get("main") or ""))
         if self.film is None or not rows or not main.is_file():
             return ""
-        x, y, f0, f1 = max(rows, key=lambda r: r[3] - r[2])
-        seen, add = self.film.frame((f0 + f1) // 2), video_offset_s(ing, "main")
-        own = _still(main, (x + y) / 2 + add, None)
-        over = [*((self.docs.get("broll") or {}).get("spans") or []), *((self.docs.get("graphics") or {}).get("cues") or [])]
-        if seen is None or own is None or any(s["f0"] <= (f0 + f1) // 2 < s["f1"] for s in over):
+        _, _, f0, f1 = max(rows, key=lambda r: r[3] - r[2])
+        f, over = (f0 + f1) // 2, self._over()
+        if any(s["f0"] <= f < s["f1"] for s in over):
+            self.doubt(a, "The picture", "another picture lies over it")
+            return ""
+        seen, own = self.film.frame(f), self._recorded(f)
+        if seen is None or own is None:
+            self.doubt(a, "The picture", "its picture could not be read")
+            return ""
+        shown, there = details(seen), details(own)
+        fits = spots(shown, there)[0]
+        if fits < SPOTS and min(len(shown[0]), len(there[0])) < DETAIL:
+            if not _same_light(seen, own):
+                self.doubt(a, "The picture", "it has too little detail to be recognised")
+                return ""
+            self.count["pictures"] += 1
             return ""
         self.count["pictures"] += 1
-        if same_picture(seen, own):
-            return ""
+        best, who = 0, ""
         for b in self.words:
-            for u, v, _, _ in self.at(b) if b["id"] != a["id"] else []:
-                other = _still(main, (u + v) / 2 + add, None)
-                if other is not None and same_picture(seen, other):
-                    return f"part {self.parts[b['id']]['n']} is seen there instead"
+            for _, _, g0, g1 in self.at(b) if b["id"] != a["id"] and (fits < SPOTS or not b["words"]) else []:
+                n = spots(shown, self._detail((g0 + g1) // 2))[0]
+                if n > best:
+                    best, who = n, f"part {self.parts[b['id']]['n']}"
+        if fits >= SPOTS and fits >= best:
+            self._near("picture", fits, a)
+        elif best >= SPOTS and best > CLEARLY * fits:
+            return f"{who} is seen there instead"
+        else:
+            self.doubt(
+                a,
+                "The picture",
+                f"it looks too much like {who}" if fits >= SPOTS else "its picture was changed too much to be recognised",
+            )
         return ""
 
-    def captioned(self, inks: list) -> list[dict]:
-        """Parts whose captions are not in the finished picture: one frame of the longest caption of each part."""
-        doc = self.docs.get("captions") or {}
-        written, cues = doc.get("cues") or [], [c for c in (doc.get("placement") or {}).get("cues") or [] if c.get("box")]
-        out = []
+    def _over(self) -> list[dict]:
+        return [*((self.docs.get("broll") or {}).get("spans") or []), *((self.docs.get("graphics") or {}).get("cues") or [])]
 
-        def fault(a: dict, why: str) -> None:
-            p = self.parts[a["id"]]
-            out.append({"part": p["n"], "id": a["id"], "title": p["title"], "what": "The captions", "state": "fault", "why": why})
+    def _recorded(self, f: int) -> np.ndarray | None:
+        """What the recording shows at output frame ``f`` (a held stretch: the frame it holds)."""
+        ing = self.docs["ingest"]
+        piece = next((p for p in self.clock.pieces if p["f0"] <= f < p["f1"]), None)
+        if piece is None:
+            return None
+        return _still(Path(str(ing["main"])), source_s(piece, f, self.clock.fps) + video_offset_s(ing, "main"), None)
 
+    def _detail(self, f: int) -> tuple:
+        if f not in self._points:
+            got = self._recorded(f)
+            self._points[f] = ([], None) if got is None else details(got)
+        return self._points[f]
+
+    def captioned(self, inks: list) -> None:
+        """Parts whose captions are not to be seen in the finished picture: one frame of the longest caption of each part.
+        Never a fault: words in a light colour cannot be told from a bright picture, nor thin ones from none."""
+        cues = [c for c in ((self.docs.get("captions") or {}).get("placement") or {}).get("cues") or [] if c.get("box")]
         for a in self.words if self.film is not None and inks else []:
             rows, fps = self.at(a), self.clock.fps
-            here = lambda c: any(c["t0"] * fps < f1 and f0 < c["t1"] * fps for _, _, f0, f1 in rows)  # noqa: B023, E731
-            mine = [c for c in cues if here(c)]
-            if a["words"] and not any(map(here, written)) and sum(self._spoken(x, y) for x, y, _, _ in rows) >= SPOKEN_S:
-                fault(a, "it has no captions")
+            mine = [c for c in cues if any(c["t0"] * fps < f1 and f0 < c["t1"] * fps for _, _, f0, f1 in rows)]
             if not mine:
+                if a["words"] and sum(self._spoken(x, y) for x, y, _, _ in rows) >= SPOKEN_S:
+                    self.doubt(a, "The captions", "it has no captions")
                 continue
             c = max(mine, key=lambda c: c["t1"] - c["t0"])
             seen = self.film.frame(int((c["t0"] + c["t1"]) / 2 * fps))
@@ -447,8 +526,7 @@ class _Look:
             self.count["captions"] += 1
             self._near("caption", share, a)
             if share < INK:
-                fault(a, "its captions are not in the finished picture")
-        return out
+                self.doubt(a, "The captions", "its captions could not be seen in the picture")
 
     def how(self, asks: dict[str, list[dict]]) -> list[dict]:
         """What was compared and in what, in plain words: ``{what, how, seen}``; ``seen``: in the finished file itself."""
@@ -536,6 +614,7 @@ class _Look:
             if path is None or not Path(path).is_file():
                 continue
             ok = None
+            clear = False  # what was approved has enough detail to say no
             f0, n = int(s["f0"]), int(s["f1"]) - int(s["f0"])
             for share in (0.5, 0.25, 0.75):  # one clear look is enough: a flash or a fast move may spoil a frame
                 seen = self.film.frame(f0 + round(n * share))
@@ -543,12 +622,15 @@ class _Look:
                 if seen is None or still is None:
                     continue
                 ok, points = picture_match(seen, still)
+                clear |= points is not None or len(details(still)[0]) >= DETAIL
                 if points is not None and ok:
                     self._near("picture", points, a)
                 if ok:
                     break
             self.count["pictures"] += ok is not None
-            if ok is False:
+            if not ok and not clear:
+                self.doubt(a, "The picture", f"{s['insert']} has too little detail to be recognised")
+            elif ok is False:
                 return f"the finished video does not show {s['insert']} there"
         return ""
 
@@ -582,9 +664,18 @@ class _Look:
         if self.film is None or not clip.is_file():
             return ""
         f = (int(cue["f0"]) + int(cue["f1"])) // 2
-        seen, card = self.film.frame(f), _rgba(clip, (f - int(cue["f0"])) / self.clock.fps)
-        if seen is None or card is None:
+        off = self.unlike(self.film.frame(f), cue, (f - int(cue["f0"])) / self.clock.fps)
+        if off is None:
             return ""
+        self.count["cards"] += 1
+        return f'the finished video does not show the card "{a["text"]}"' if off > 2 * FAR else ""
+
+    @staticmethod
+    def unlike(seen: np.ndarray | None, cue: dict, t: float) -> float | None:
+        """How far (8-bit levels) a frame is from the card's own drawing ``t`` seconds in, where the card is solid."""
+        card = _rgba(Path(str(cue["clip"])), t)
+        if seen is None or card is None:
+            return None
         h, w = seen.shape[:2]
         b = cue["box"]
         x, y = round(b["x"] * w), round(b["y"] * h)
@@ -596,11 +687,8 @@ class _Look:
             card = np.asarray(small).astype(np.float32)
         solid = card[..., 3] > 200
         if solid.sum() < 50:
-            return ""
-        self.count["cards"] += 1
-        if float(np.median(np.abs(part[solid] - card[..., :3][solid]).mean(axis=1))) > 2 * FAR:
-            return f'the finished video does not show the card "{a["text"]}"'
-        return ""
+            return None
+        return float(np.median(np.abs(part[solid] - card[..., :3][solid]).mean(axis=1)))
 
     # ------------------------------------------------------------------------------------ camera, names, music, joins
     def _moves(self, a: dict, state: str) -> str:
@@ -622,24 +710,15 @@ class _Look:
         main = Path(str(self.docs["ingest"].get("main") or ""))
         if self.film is None or not main.is_file():
             return ""
-        over = [*((self.docs.get("broll") or {}).get("spans") or []), *((self.docs.get("graphics") or {}).get("cues") or [])]
+        over = self._over()
         add = video_offset_s(self.docs["ingest"], "main")
         for m in moves:
             ends = (int(m["f0"]), int(m["f1"]) - 1)
-            piece = next((p for p in self.clock.pieces if p["f0"] <= ends[0] and ends[1] < p["f1"]), None)
-            if piece is None or any(s["f0"] <= f < s["f1"] for s in over for f in ends):
-                continue
-            size = []
-            for f in ends:
-                seen, own = self.film.frame(f), _still(main, piece["src0"] + (f - piece["f0"]) / self.clock.fps + add, None)
-                if seen is None or own is None:
-                    break
-                n, k = spots(details(seen), details(own))
-                size += [k] if n >= 4 * SPOTS else []
-            if len(size) < 2:
-                continue  # too little detail to measure
+            size = growth(self.film, main, self.clock.pieces, over, add, ends)
+            if size is None or float(m["scale1"]) / float(m["scale0"]) - 1 < GROWS:
+                continue  # too little detail, or too small a move, to measure
             self.count["cameras"] += 1
-            if size[1] / size[0] - 1 < MOVED * (float(m["scale1"]) / float(m["scale0"]) - 1):
+            if size - 1 < MOVED * (float(m["scale1"]) / float(m["scale0"]) - 1):
                 return "the camera does not move in there in the finished video"
         return ""
 

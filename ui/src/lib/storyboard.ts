@@ -57,6 +57,8 @@ export interface Approval {
 export interface StoryboardMatch {
   parts: number; as_approved: number; faults: number;
   differences: { part: number | null; id: string; title: string; what: string; state: 'adjusted' | 'not_possible' | 'fault'; why: string }[];
+  /** Parts the finished video does not show clearly enough to tell. Never a reason to stop. */
+  unsure?: { part: number; id: string; title: string; what: string; why: string }[];
   /** What was compared, and whether in the finished video itself or only in the plan of the edit. */
   how?: { what: string; how: string; seen: boolean }[];
 }

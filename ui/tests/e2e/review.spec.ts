@@ -391,6 +391,19 @@ test('says how many parts are as approved, and why one is not', async ({ page })
   await box.getByText('How this was checked').click();
   await expect(box.locator('dl')).toContainText('Compared in the plan of the edit, not in the finished video');
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/match-how.png` });
+  // what the finished video does not show clearly is said, and is no fault
+  match = { ...match, unsure: [{ part: 7, id: 'beat:07', title: 'Yes', what: 'What is said', why: 'its sound is too short, too quiet or too much covered to be recognised' }] };
+  await page.reload();
+  await expect(box).toContainText('All 12 parts as approved');
+  await expect(box).toContainText('1 could not be told');
+  await expect(box.getByRole('listitem')).toBeHidden();
+  await box.getByText('How this was checked').first().click();
+  await expect(box.getByRole('listitem')).toHaveText(/Part 7, “Yes”.*Its sound is too short/);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/match-unsure.png` });
+  await page.setViewportSize({ width: 393, height: 852 });
+  await box.scrollIntoViewIfNeeded();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/match-unsure-phone.png` });
+  await page.setViewportSize({ width: 1600, height: 1000 });
   match = undefined;
   await page.reload();
   await expect(page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').first()).toBeVisible();

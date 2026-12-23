@@ -132,8 +132,8 @@ def test_a_plain_picture_is_compared_by_its_light(tmp_path):
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", src, *chain, "-frames:v", "1", f], check=True)
         return check._still(f, None, None)
 
-    grey = still("gradients=s=640x360:c0=navy:c1=orange:x0=0:y0=0:x1=640:y1=360")
-    assert check.picture_match(still("gradients=s=640x360:c0=navy:c1=orange:x0=0:y0=0:x1=640:y1=360", "eq=contrast=1.1"), grey) == (True, None)  # fmt: skip
+    grey = still("gradients=s=640x360:c0=navy:c1=orange:x0=0:y0=0:x1=640:y1=360:seed=1")
+    assert check.picture_match(still("gradients=s=640x360:c0=navy:c1=orange:x0=0:y0=0:x1=640:y1=360:seed=1", "eq=contrast=1.1"), grey) == (True, None)  # fmt: skip
     assert check.picture_match(still("color=c=green:s=640x360"), grey) == (False, None)
 
 
@@ -351,4 +351,84 @@ def test_a_whole_video_passes_and_every_planted_fault_is_found(sample_run, capsy
     # no captions
     over(sample_run, "-vf", "drawbox=y=ih*0.5:h=ih*0.5:c=0x305070:t=fill", "-c:a", "copy")
     ok, res = judge(sample_run, *overrides)
-    assert not ok and any("captions are not in the finished picture" in d["why"] for d in faults(res)), res["text"]
+    seen = [u for u in res["unsure"] if u["what"] == "The captions"]
+    assert ok and any("could not be seen" in u["why"] for u in seen), res  # shown, and never a reason to stop
+
+
+# ----------------------------------------------------------------------------- what finished edits of real footage taught
+def _look(pieces, words, film, main, **docs):
+    clock = check.follow.Clock(pieces, words, 30.0)
+    docs = {"words": words, "ingest": {"main": str(main), "duration": 60.0, "offsets": {}}, "edl": {"pieces": pieces}} | docs
+    parts = {f"beat:0{k}": {"n": k + 1, "title": ""} for k in range(len(pieces))}
+    asks = [
+        {"key": f"beat:0{k}/words", "id": f"beat:0{k}", "words": [], "sure": [], "spans": [[p["src0"], p["src1"]]]}
+        for k, p in enumerate(pieces)
+    ]
+    return check._Look(clock, docs, film, {}, parts, {"cut": asks}, ""), asks
+
+
+def _piece(src0, f0, n, **more):
+    at = {"src0": src0, "src1": src0 + n / 30, "f0": f0, "f1": f0 + n, "out0": f0 / 30, "out1": (f0 + n) / 30}
+    return at | more
+
+
+@pytest.fixture
+def scenes(tmp_path):
+    """Four seconds each of three places, as one recording."""
+    f = tmp_path / "main.mp4"
+    names = [n for n in SCENES if n.endswith(".webm")][:3]
+    files = [x for n in names for x in ("-stream_loop", "9", "-t", "4", "-i", REAL / n)]
+    fit = ";".join(f"[{k}:v]fps=30,scale=640:360,setsar=1,trim=duration=4[v{k}]" for k in range(3))
+    atomic_ffmpeg(f, *files, "-filter_complex", f"{fit};[v0][v1][v2]concat=n=3[o]", "-map", "[o]", "-pix_fmt", "yuv420p")
+    return f
+
+
+def test_a_held_stretch_is_compared_with_the_frame_it_holds(scenes):
+    """The recording cuts away inside the part; the finished video holds the frame before that."""
+    piece = _piece(3.0, 0, 90, hold=[[30, 90]])  # its second and third second show another place in the recording
+    assert check.source_s(piece, 10, 30.0) == pytest.approx(3.0 + 10 / 30)
+    assert check.source_s(piece, 60, 30.0) == pytest.approx(3.0 + 29 / 30)
+    film = check.Film(scenes, 30.0, 119 - 45, (640, 360))  # the middle of the part shows frame 119, the last of its place
+    look, asks = _look([piece], [], film, scenes)
+    assert look._cut(asks[0], "followed") == "" and look.count["pictures"] == 1 and not look.unsure
+
+
+def test_another_part_is_known_by_the_picture_that_fits_best(scenes):
+    pieces = [_piece(0.5, 0, 60), _piece(4.5, 60, 60)]
+    right, wrong = check.Film(scenes, 30.0, 15, (640, 360)), check.Film(scenes, 30.0, 135, (640, 360))
+    look, asks = _look(pieces, [], right, scenes)
+    assert look._cut(asks[0], "followed") == "" and not look.unsure
+    look, asks = _look(pieces, [], wrong, scenes)
+    assert look._cut(asks[0], "followed") == "part 2 is seen there instead"
+
+
+def test_two_parts_that_look_alike_are_no_fault(scenes, monkeypatch):
+    look, asks = _look([_piece(0.5, 0, 60), _piece(4.5, 60, 60)], [], check.Film(scenes, 30.0, 15, (640, 360)), scenes)
+    points = iter([80, 100])  # the other part fits a little better: nobody can say which one it is
+    monkeypatch.setattr(check, "spots", lambda *_: (next(points), 1.0))
+    assert look._cut(asks[0], "followed") == "" and "too much like part 2" in look.unsure[0]["why"]
+
+
+def test_a_short_or_silent_stretch_never_stops_a_video():
+    rng = np.random.default_rng(5)
+    said = (rng.standard_normal(check.RATE * 8) * 6000).astype(np.int16) * (np.arange(check.RATE * 8) // 1600 % 3 > 0)
+    other = (rng.standard_normal(check.RATE * 8) * 6000).astype(np.int16)
+    for length, why in ((1.2, ""), (3.0, "something else is heard there than was recorded")):
+        n = round(length * 30)
+        words = [{"i": 0, "w": "word", "t0": 0.0, "t1": length}]
+        film = check.Film(
+            Path("film"), 30.0, 0, (1, 1), voice=Path("voice"), _waves={"film": other, "voice": said.astype(np.int16)}
+        )
+        look, asks = _look([_piece(0.0, 0, n)], words, film, "none")
+        asks[0] |= {"words": [0]}
+        assert look._heard(asks[0], [(0.0, length, 0, n)]) == why and bool(look.unsure) is not bool(why)
+    film._waves["voice"] = np.zeros(check.RATE * 8, np.int16)
+    assert look._heard(asks[0], [(0.0, 3.0, 0, 90)]) == "" and "could" not in look.unsure[-1]["why"]
+
+
+def test_a_tiny_camera_move_is_not_measured(scenes):
+    pieces = [_piece(0.0, 0, 90)]
+    move = {"moves": [{"f0": 0, "f1": 3, "scale0": 1.0, "scale1": 1.0002}]}
+    look, _ = _look(pieces, [], check.Film(scenes, 30.0, 0, (640, 360)), scenes, moves=move)
+    ask = {"key": "beat:00/camera", "id": "beat:00", "words": [], "spans": [[0.0, 3.0]]}
+    assert look._moves(ask, "followed") == "" and look.count["cameras"] == 0
