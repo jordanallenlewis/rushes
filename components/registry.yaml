@@ -732,7 +732,14 @@ components:
   hardware_profiles:
   - cuda
   notes: Builds a keep-IO-types fp16 copy of BiRefNet once; the source hash, converter version and converted hash guard its cache.
-  contract: {pending: matte}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_onnxconverter_common.py
+    entry: rushes.engines.matte_birefnet:_fp16_converters
+    checked: "2026-12-22"
+    order: [onnxconverter-common, onnxruntime.transformers]
+    # op_block_list replaces the converter's DEFAULT_OP_BLOCK_LIST; the load check and the fp32 self-check gate the copy
+    convert: {keep_io_types: true, op_block_list: [Resize, ReduceMean, Softmax, Sigmoid]}
+    fallback: {keep_io_types: true, disable_shape_infer: false, op_block_list: [Resize, ReduceMean, Softmax, Sigmoid]}
+    load_check: {providers: [CPUExecutionProvider], graph_optimization_level: ORT_DISABLE_ALL}
 - id: colour-science-ffmpeg-lut3d
   stage: picture
   name: colour-science + ffmpeg lut3d (+ OpenColorIO)
