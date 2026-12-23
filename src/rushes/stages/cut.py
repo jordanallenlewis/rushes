@@ -1879,6 +1879,7 @@ def end_card_hold(ctx: Ctx) -> float:
 
 @stage(
     "cut",
+    edits=["cut", "keep", "keep_trims", "cold_open", "redact"],
     version=6,
     reads=[
         "cut",

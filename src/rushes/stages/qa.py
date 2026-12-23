@@ -4355,7 +4355,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     )
     present = [p for f in optional if (p := ctx.outdir / f).exists()]
     alpha_files = [*ctx.w("matte").glob("*.mkv"), *ctx.w("camoverlay").glob("*.mov")]
-    inputs = [ctx.outdir / f for f in fixed] + present + overlays_mod.files(ctx) + alpha_files
+    inputs = [ctx.outdir / f for f in fixed] + present + overlays_mod.files(ctx) + alpha_files + [ctx.take / "edits.json"]
     strip = ctx.w("overlays") / "chapterstrip.json"
     if strip.exists() and strip not in inputs:
         inputs.append(strip)  # older masters without overlay_ids
@@ -4379,7 +4379,7 @@ def cleanup_after_pass(ctx: Ctx) -> None:
 
 def _qa_key_values(ctx: Ctx, values: dict) -> dict:
     """Recheck the master when tool readiness changes or a recogniser becomes available."""
-    values = {**values, "tool_ready": ctx._shared.get("tool_ready"), "overlays": ctx.edits().get("overlays", [])}
+    values = {**values, "tool_ready": ctx._shared.get("tool_ready")}
     if not ctx.p("qa.retranscribe"):
         return values
     from ..speech_check import speech_engine  # noqa: PLC0415
@@ -4398,6 +4398,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 
 @stage(
     "qa",
+    edits=["graphics", "overlays"],
     version=11,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),

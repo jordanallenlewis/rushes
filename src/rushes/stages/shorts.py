@@ -266,6 +266,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
 
 @stage(
     "shorts",
+    edits=["shorts"],
     version=7,
     key_values=lambda ctx, values: {**values, "vertical_captions": vertical_captions(ctx)},
     reads=[

@@ -29,6 +29,7 @@ import importlib
 import inspect
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -42,7 +43,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from . import lease, overlays, procs
-from .artifacts import read_artifact, stale_reason, write_artifact
+from .artifacts import read_artifact, stale_reason, validation_on, write_artifact
 from .cache import RunLock, hashes_memo, rush_hashes, stage_key
 from .contract import RushesError
 from .events import Events
@@ -211,14 +212,13 @@ def _utilization_call(ctx: "Ctx", recorder: Any, method: str, *args: Any) -> tup
         return False, None
 
 
-# A stage input in the take folder: the edits file people and agents write (``inputs=[..., TAKE_EDITS]``). Every stage
-# that calls ``ctx.edits()`` declares it, so editing edits.json re-runs exactly those stages.
+# A stage input in the take folder: the edits file people and agents write (``inputs=[..., TAKE_EDITS]``). A stage names
+# the sections it reads (``edits=["captions"]``), and only those enter its key: a changed caption re-runs no cut.
 TAKE_EDITS = "<take>/edits.json"
-# edits.json sections a stage reads through its own keyed copy, left out of the file's key for every other stage:
-# a camera-move veto (``moves``, the moves stage's work/edits_moves.json), a B-roll veto (``broll``, the broll
-# stage's work/edits_broll.json), a source-card veto (``cards``, work/edits_cards.json) or a layout veto or pin
-# (``layout``, work/edits_layout.json) re-runs no stage that reads the rest
-EDITS_KEY_EXCLUDED = ("moves", "broll", "cards", "layout")
+# Decisions that point at no media: an identical file means the same, whoever wrote it again, so their readers are keyed
+# by the content. An index of media files (matte.json, camoverlay.json) is not here: it can come out the same over other
+# pictures, and only its maker's key vouches for both (``_input_fps``).
+CONTENT_KEYED = frozenset(f"work/{n}.json" for n in ("sentences", "flags", "plan", "salience", "edl"))
 
 
 class StageFailed(RushesError):
@@ -314,6 +314,7 @@ class Stage:
     uses_engine: Callable[["Ctx"], bool] | None = None  # whether this run's settings use ``engine`` (None: always)
     idle: Callable[["Ctx"], Any] | None = None  # called when the stage does not run (cache hit, stages.skip)
     cpu_cost: int = 1  # relative weight when concurrently admitted stages divide the run's CPU budget
+    edits: list[str] = field(default_factory=list)  # the sections of the take's edits.json it reads
 
     def input_paths(self, ctx: "Ctx") -> list[Path]:
         if callable(self.inputs):
@@ -358,6 +359,7 @@ def stage(
     uses_engine: Callable | None = None,
     idle: Callable | None = None,
     cpu_cost: int = 1,
+    edits: list[str] | None = None,
 ) -> Callable:
     def deco(fn: Callable) -> Callable:
         doc = (inspect.getdoc(fn) or "").splitlines()
@@ -381,6 +383,7 @@ def stage(
             uses_engine=uses_engine,
             idle=idle,
             cpu_cost=max(1, int(cpu_cost)),
+            edits=list(edits or []),
         )
         return fn
 
@@ -518,7 +521,38 @@ class Ctx:
         """Human/agent overrides in the take folder (edits.json, ``rushes.edits/2``: cut, keep, chapters, redact, overlays,
         thumbnail, shorts). v1 files are migrated; unknown fields and bad values are usage errors."""
         f = self.take / "edits.json"
-        return read_artifact(f, "edits") if f.exists() else {}
+        doc = read_artifact(f, "edits") if f.exists() else {}
+        st = REGISTRY.get(self.stage or "")
+        return _Declared(doc, st) if st and validation_on() else doc
+
+
+class _Declared(dict):
+    """The edits as one stage may read them where artifacts are validated (tests, CI): a section the stage does not
+    declare is an error, because a change to it would not run the stage again."""
+
+    def __init__(self, doc: dict, st: Stage):
+        super().__init__(doc)
+        self._stage = st
+
+    def _known(self, key: object) -> None:
+        if key not in self._stage.edits and key != "schema":
+            raise RushesError(
+                "internal",
+                f"{self._stage.name} reads the edits section {key!r} without declaring it",
+                fix="name it in the stage's edits=[...]",
+            )
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        self._known(key)
+        return super().get(key, default)
+
+    def __getitem__(self, key: Any) -> Any:
+        self._known(key)
+        return super().__getitem__(key)
+
+    def __contains__(self, key: object) -> bool:
+        self._known(key)
+        return super().__contains__(key)
 
 
 STATE_SCHEMA = "rushes.state/2"
@@ -653,9 +687,12 @@ def _input_fps(ctx: Ctx, paths: list[Path], consumer: str | None = None) -> list
 
     Small JSON artifacts are deliberately not keyed by their content: several are indexes of binary files they do not
     hash (matte.json lists work/matte/<range>.mkv; camoverlay and bokeh read the alphas through it), so an index that
-    came out byte-identical over changed alphas must still re-run its consumers. The producer's key vouches for both."""
+    came out byte-identical over changed alphas must still re-run its consumers. The producer's key vouches for both.
+    The decisions in ``CONTENT_KEYED`` list no media and are the exception. Of the take's edits.json only
+    the sections ``consumer`` declares count."""
     paths = [Path(p) for p in paths]
     edits = Path(ctx.take) / "edits.json"
+    sections = REGISTRY[consumer].edits if consumer in REGISTRY else None
     is_rush = [p.is_file() and not p.is_relative_to(ctx.outdir) and p != edits for p in paths]
     hashes = iter(rush_hashes([p for p, r in zip(paths, is_rush) if r], hashes_memo(ctx.outdir)))
     produced = load_state(ctx).get("files") or {}
@@ -665,29 +702,42 @@ def _input_fps(ctx: Ctx, paths: list[Path], consumer: str | None = None) -> list
             out.append(f"{p.name}:{next(hashes)}")
             continue
         if p == edits:
-            out.append(edits_fp(p))
+            out.append(edits_fp(p, sections))
             continue
         out.append(run_file_fp(ctx.outdir, produced, p, consumer))
     return out
 
 
-def edits_fp(p: Path) -> str:
-    """The key of the take's edits.json: its content without ``EDITS_KEY_EXCLUDED`` (a file that does not parse is
-    keyed whole, so the stage that reads it reports the error)."""
+def edits_fp(p: Path, sections: list[str] | None = None) -> str:
+    """The key of the take's edits.json for a stage that reads ``sections`` of it (None: all). With nothing in force
+    there it is the key of no file at all, so undoing the last edit finds the results from before it. A file that does
+    not parse is keyed whole, so the stage that reads it reports the error."""
     try:
         data = json.loads(p.read_text())
     except (OSError, ValueError):
         return fhash([p])
     if not isinstance(data, dict):
         return fhash([p])
-    view = {k: v for k, v in data.items() if k not in EDITS_KEY_EXCLUDED}
+    view = {k: v for k, v in data.items() if (sections is None or k in sections) and k != "schema" and v not in ([], {}, "")}
+    if not view:
+        return fhash([p.with_name(".none") / p.name])
     return "edits.json:" + hashlib.sha256(json.dumps(view, sort_keys=True).encode()).hexdigest()[:16]
+
+
+_SOURCE = re.compile(rb'"source": "(?:[^"\\]|\\.)*"')
 
 
 def run_file_fp(outdir: Path, produced: dict, p: Path, consumer: str | None = None) -> str:
     """The input fingerprint of a non-rush file ``p`` as ``consumer`` sees it (``_input_fps``): its producer's recorded
-    stage key while the file is still the one that stage wrote, else its content key."""
-    rec = produced.get(p.relative_to(outdir).as_posix()) if p.is_relative_to(outdir) else None
+    stage key while the file is still the one that stage wrote, else its content key. ``CONTENT_KEYED``: always the
+    content."""
+    rel = p.relative_to(outdir).as_posix() if p.is_relative_to(outdir) else None
+    if rel in CONTENT_KEYED and p.is_file():
+        data = p.read_bytes()
+        if p.name == "edl.json":  # it names its recording by path; which recording that is comes in with ingest.json
+            data = _SOURCE.sub(b"", data, count=1)
+        return f"{p.name}:{hashlib.sha256(data).hexdigest()[:16]}"
+    rec = produced.get(rel) if rel else None
     if rec and rec.get("stage") != consumer and rec.get("key") and rec.get("id") == _file_id(p):
         return f"{p.name}:{rec['stage']}:{rec['key']}"
     return fhash([p])

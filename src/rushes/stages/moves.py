@@ -912,6 +912,7 @@ def screen_plan(
 
 @stage(
     "moves",
+    edits=["moves"],
     reads=[
         "moves",
         "screen",

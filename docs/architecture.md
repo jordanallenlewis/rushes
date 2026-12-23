@@ -52,9 +52,11 @@ layer order. Lanes, waits and the graph are in the event stream (`waiting`, `lan
 ## Caching
 
 A stage's cache key is a hash of: its source code, the files listed in `inputs`, the profile values of the keys in
-`reads`, and the take's `edits.json` for the stages that declare it (`TAKE_EDITS`: plan, cut, scan, render,
-thumbnails, shorts). A rush is hashed in full; a file a stage wrote is keyed by its producer's stage key, recorded in
-`state.json` `files` (a file changed since, by hand, falls back to size + first/last MiB). A stage re-runs when its key
+`reads`, and the sections of the take's `edits.json` it declares (`@stage(edits=["captions"])`), so a changed caption
+re-runs no cut. A rush is hashed in full; a file a stage wrote is keyed by its producer's stage key, recorded in
+`state.json` `files` (a file changed since, by hand, falls back to size + first/last MiB). The decisions in
+`pipeline.CONTENT_KEYED` (sentences, flags, plan, salience, edl) are keyed by their content instead: a step that ran
+again and decided the same re-runs nothing after it. A stage re-runs when its key
 changes or an output is missing. Changing `captions.max_chars` therefore re-runs captions, render, qa and the derived
 stages, but not transcription, cut or audio. `--force` ignores the cache; `--only`, `--from` and `--to` select stages.
 Ingest, analyze and transcribe also keep their results in the take (`<take>/_rushes/.stages/`), so another profile of
