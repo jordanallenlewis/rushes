@@ -1,6 +1,6 @@
 name: Desktop CI
 # The desktop app (desktop/): the core's tests on all three systems, and on Linux the whole app, built from this commit's
-# wheel and started once. Unsigned: no job here has a secret. That the app shows this commit's studio and speaks this
+# wheel and started once, and on Windows the MSI, used the way people use it. Unsigned: no job here has a secret. That the app shows this commit's studio and speaks this
 # commit's API is checked without Rust in tests/test_desktop_sync.py, on every pull request.
 on:
   push:
@@ -10,6 +10,7 @@ on:
       - "scripts/desktop_*.py"
       - "scripts/app_version.py"
       - "src/rushes/serve/**"
+      - "src/rushes/data/fonts/inter/**"
       - "uv.lock"
       - ".github/workflows/desktop-*.yml"
   pull_request:
@@ -103,3 +104,63 @@ jobs:
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: desktop-cargo-lock, path: desktop/Cargo.lock, if-no-files-found: error, retention-days: 7}
+
+  msi:
+    name: installer (Windows)
+    runs-on: windows-latest
+    permissions: {contents: read}
+    timeout-minutes: 75
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {version: "0.13.7", enable-cache: false}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: {node-version: "22.24.0", package-manager-cache: false}
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - run: npm ci --prefix desktop --ignore-scripts --no-fund --no-audit
+      - name: This commit's engine, studio and installer windows into the app
+        run: |
+          uv build --wheel -o dist --build-constraint scripts/build-constraints.txt --require-hashes
+          uv run --no-project --python 3.13 python scripts/desktop_stage.py --wheel dist/rushes-*.whl
+      - name: A screen that is large enough for 200 %
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: A picture of every window at 100, 150 and 200 %
+        run: |
+          cargo build --locked --release --target-dir desktop/target/setup --manifest-path desktop/Cargo.toml -p rushes-setup --example windows
+          mkdir resources
+          cp src/rushes/data/fonts/inter/Inter-{400,500,700}.ttf resources/
+          cp desktop/src-tauri/icons/icon.ico resources/Rushes.ico
+          uv run --no-project --python 3.13 python scripts/desktop_msi.py pictures desktop/target/setup/release/examples/windows.exe resources out/windows
+      - name: Three installers from one build, the setup program from before the MSI, this version and the next
+        run: |
+          set -euo pipefail
+          bundle=target/release/bundle
+          tauri() { (cd desktop && node node_modules/@tauri-apps/cli/tauri.js "$@"); }
+          python() { uv run --no-project --python 3.13 python "$@"; }
+          mkdir -p out
+          tauri build --bundles msi -- --locked
+          mv "$(ls desktop/$bundle/msi/*.msi)" out/this.msi
+          tauri bundle --bundles nsis --config '{"version":"0.0.1"}'
+          mv "$(ls desktop/$bundle/nsis/*-setup.exe)" out/before-setup.exe
+          python scripts/app_version.py set "$(python scripts/desktop_msi.py following)"
+          tauri build --bundles msi  # without --locked: the version in Cargo.lock is the new one as well
+          mv "$(ls desktop/$bundle/msi/*.msi)" out/next.msi
+      - name: Let people without administrator rights install for themselves, as Windows 10 and 11 do
+        # this is a Windows Server, which forbids that unless told otherwise (learn.microsoft.com/windows/win32/msi/disablemsi)
+        run: MSYS_NO_PATHCONV=1 reg add 'HKLM\Software\Policies\Microsoft\Windows\Installer' /v DisableMSI /t REG_DWORD /d 0 /f
+      - name: Install, update, go back, fail, repair and remove it, as a person who is no administrator
+        timeout-minutes: 25
+        run: uv run --no-project --python 3.13 python scripts/desktop_msi.py person --setup out/before-setup.exe --msi out/this.msi --next out/next.msi --out out/person
+      - name: The same as an administrator
+        if: success() || failure()
+        timeout-minutes: 25
+        run: uv run --no-project --python 3.13 python scripts/desktop_msi.py check --setup out/before-setup.exe --msi out/this.msi --next out/next.msi --out out/administrator
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: desktop-windows-installer, path: "out/", if-no-files-found: error, retention-days: 7}

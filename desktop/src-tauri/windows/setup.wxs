@@ -1,0 +1,24 @@
+<!--
+  The windows of the installer (../../setup), and what they need. In a file of its own because WiX finds the paths here
+  beside this file, wherever the build folder is. scripts/desktop_stage.py puts rushes_setup.dll into ../setup.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <!-- As people know the version. Windows Installer knows only numbers: scripts/app_version.py writes both. -->
+    <Property Id="RUSHES_VERSION" Value="0.4.0-beta.1" Secure="yes" />
+  </Fragment>
+  <Fragment>
+    <UI Id="RushesSetup">
+      <EmbeddedUI Id="RushesSetup" Name="rushes_setup.dll" SourceFile="$(sys.SOURCEFILEDIR)..\setup\rushes_setup.dll" SupportBasicUI="yes">
+        <EmbeddedUIResource Id="Inter400" Name="Inter-400.ttf" SourceFile="$(sys.SOURCEFILEDIR)..\..\..\src\rushes\data\fonts\inter\Inter-400.ttf" />
+        <EmbeddedUIResource Id="Inter500" Name="Inter-500.ttf" SourceFile="$(sys.SOURCEFILEDIR)..\..\..\src\rushes\data\fonts\inter\Inter-500.ttf" />
+        <EmbeddedUIResource Id="Inter700" Name="Inter-700.ttf" SourceFile="$(sys.SOURCEFILEDIR)..\..\..\src\rushes\data\fonts\inter\Inter-700.ttf" />
+        <EmbeddedUIResource Id="RushesIcon" Name="Rushes.ico" SourceFile="$(sys.SOURCEFILEDIR)..\icons\icon.ico" />
+      </EmbeddedUI>
+    </UI>
+  </Fragment>
+  <Fragment>
+    <!-- The same file for the two actions: Windows Installer keeps the windows' copy apart. -->
+    <Binary Id="RushesSetupDll" SourceFile="$(sys.SOURCEFILEDIR)..\setup\rushes_setup.dll" />
+  </Fragment>
+</Wix>

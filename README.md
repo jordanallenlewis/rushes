@@ -68,7 +68,7 @@ the AI and stay in control: every decision is yours to change, or you let it run
 | **Rushes Cloud** ([rushes.cloud](https://rushes.cloud)) | Hosted, opening soon | People without a GPU, or who want to try it first |
 | **Desktop app** (Windows, macOS, Linux) | Comes with Rushes 0.4 | The studio without a terminal, with optional NVIDIA support on Windows and Linux; see [the desktop app](docs/desktop.md) and [which one to use](docs/explanation/surfaces.md) |
 
-The desktop installers carry no paid certificate, so Windows and macOS warn at first start. Windows shows "Windows
+On Windows the app comes as an ordinary MSI. The desktop installers carry no paid certificate, so Windows and macOS warn at first start. Windows shows "Windows
 protected your PC": press More info, then Run anyway. macOS says Apple could not check Rushes: open System Settings,
 Privacy & Security, and press Open Anyway ([the steps](docs/desktop.md#the-first-time-you-open-it)).
 

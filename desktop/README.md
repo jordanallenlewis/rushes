@@ -7,6 +7,7 @@ A [Tauri 2](https://v2.tauri.app) app: a window around the studio that `rushes s
 |---|---|
 | `core/` | every decision the app makes, without Tauri: the engine's life, versions, updates, links. `cargo test` here needs no system libraries |
 | `src-tauri/` | the app: window, tray icon, menus, notifications, updater |
+| `setup/` | the windows of the Windows installer, a small library inside the MSI ([ADR 0025](../docs/design/adr/0025-windows-msi-with-its-own-windows.md)). `src-tauri/windows/` has the package itself |
 | `shell/` | the start page, shown until the engine runs. The only HTML the app has of its own |
 
 There is no copy of the studio here, and there must never be one: change `ui/` and both the browser and this app have it
@@ -36,6 +37,17 @@ npm --prefix desktop run build                             # installers in deskt
 A build made this way is not signed and does not update itself.
 
 ## Work on it
+
+Look at the installer's windows on Windows, without installing anything (`install`, `update`, `remove` and the others are
+in the example's code; add a scaling such as `1.5`, or `contrast`). `resources` holds the three Inter fonts from
+`src/rushes/data/fonts/inter` and `Rushes.ico`:
+
+```sh
+cargo run --manifest-path desktop/Cargo.toml -p rushes-setup --example windows -- resources install
+```
+
+`scripts/desktop_msi.py check` installs, updates, repairs and removes the real MSI. Desktop CI runs it on every change
+here and keeps its pictures as `desktop-windows-installer`.
 
 ```sh
 cargo test --manifest-path desktop/Cargo.toml              # the core

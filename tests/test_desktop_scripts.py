@@ -58,9 +58,11 @@ def test_set_writes_every_copy_and_nothing_else(tree):
             for a, b in zip(text.splitlines(), (tree / name).read_text(encoding="utf-8").splitlines(), strict=True)
             if a != b
         ]
-        assert 1 <= len(changed) <= 2, name
-        # the release number only: npm and Cargo write a pre-release the SemVer way (0.4.0b1 is 0.4.0-beta.1)
-        assert all(re.match(r"\d+\.\d+\.\d+", old)[0] in a and "9.8.7" in b for a, b in changed), name
+        assert 1 <= len(changed) <= 3, name
+        # the release number only: npm and Cargo write a pre-release the SemVer way (0.4.0b1 is 0.4.0-beta.1), and Windows
+        # Installer as one number (0.4.301)
+        olds = (re.match(r"\d+\.\d+\.\d+", old)[0], app_version.msi_version(old))
+        assert all(any(o in a for o in olds) and "9.8.7" in b for a, b in changed), name
 
 
 def test_check_names_the_file_that_differs(tree):
@@ -121,7 +123,7 @@ def files(tmp_path):
     made = {
         "x86_64-unknown-linux-gnu": ["appimage/Rushes_1.2.3_amd64.AppImage*", "deb/Rushes_1.2.3_amd64.deb"],
         "aarch64-apple-darwin": ["dmg/Rushes_1.2.3_aarch64.dmg", "macos/Rushes.app.tar.gz*"],
-        "x86_64-pc-windows-msvc": ["nsis/Rushes_1.2.3_x64-setup.exe*"],
+        "x86_64-pc-windows-msvc": ["msi/Rushes_1.2.3_x64_en-US.msi*"],
     }
     out = tmp_path / "out"
     for triple, names in made.items():
@@ -142,7 +144,7 @@ def test_the_files_have_one_name_per_platform(files):
         "Rushes-linux-x86_64.deb",
         "Rushes-macos-arm64.app.tar.gz",
         "Rushes-macos-arm64.dmg",
-        "Rushes-windows-x64-setup.exe",
+        "Rushes-windows-x64.msi",
     ]
 
 
@@ -152,7 +154,7 @@ def test_every_download_link_names_a_file_of_the_release(files):
     for page in ("README.md", "docs/desktop.md"):
         links |= set(re.findall(r"releases/latest/download/([\w.-]+)", (dm.ROOT / page).read_text(encoding="utf-8")))
     assert {n for n in links if n.startswith("Rushes-")} == {
-        "Rushes-windows-x64-setup.exe",
+        "Rushes-windows-x64.msi",
         "Rushes-macos-arm64.dmg",
         "Rushes-linux-x86_64.AppImage",
         "Rushes-linux-x86_64.deb",
@@ -183,8 +185,8 @@ def test_a_manifest_no_app_could_use_is_not_written(files):
         dm.make(files, "v1.2.3", 10, "")
     with pytest.raises(dm.Refused, match="another key"):
         dm.make(files, "v1.2.3", 10, _minisign(OTHER, False))
-    (files / "Rushes-windows-x64-setup.exe.sig").unlink()
-    with pytest.raises(dm.Refused, match="windows-x64-setup.exe or its signature is missing"):
+    (files / "Rushes-windows-x64.msi.sig").unlink()
+    with pytest.raises(dm.Refused, match="windows-x64.msi or its signature is missing"):
         dm.make(files, "v1.2.3", 10, _minisign(KEY, False))
 
 
