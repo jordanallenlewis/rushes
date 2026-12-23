@@ -229,3 +229,22 @@ people wrote.
 
 What a hub answers is described in [hub-api.yaml](hub-api.yaml). Checking the list needs the `hub`
 [extra](../how-to/install.md).
+
+## In the studio
+
+**Find more styles**, under the list in Profiles and under the profiles of a new project, opens the list of shared
+styles. Looking needs no account. The studio's own server talks to the site; your browser loads nothing from elsewhere.
+
+| You want to | Do this |
+|---|---|
+| Find one | Choose a kind of video and a pace, or search. Point at a style, focus it or tap its play button to see the sample move |
+| See what is different | A style's page lists what it changes compared with the profile of your newest project. Choose another profile there |
+| Try it on a video | **Try it on my video** makes a draft of a project you choose, on your own computers. Nothing is uploaded. **Not for me** moves that draft to the trash |
+| Have it | **Get this style** adds it to Profiles. It never changes by itself |
+| Update it | Profiles marks a style that has a newer version. Its page shows what the update changes and which changes of yours stay. **Back to version …** undoes it |
+| Rate, comment, report | Sign in with the code the studio shows. Nobody rates their own style |
+| Share yours | **Share this style** on a profile of yours shows what becomes public and what stays with you. Type the style's full name to publish it |
+| Withdraw it | In the menu of the style's page. People who have it keep it |
+
+When the site cannot be reached, the studio shows its last copy with the date. Styles you have keep working. The menu
+of the list switches shared styles off: Rushes then never contacts the site for them.
