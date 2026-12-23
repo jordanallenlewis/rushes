@@ -2151,7 +2151,17 @@ components:
   - rocm
   - apple
   notes: rushes log --shot scores frames with local SigLIP 2 through Transformers. Embed sampled frames of the user's own library, match transcript phrases. Stock APIs (Pexels 200/h, Pixabay 100/min) allow per-project lookup only; never ship a pre-indexed stock library.
-  contract: {pending: log}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_open_clip_siglip_2.py. open_clip itself is not used.
+    entry: rushes.footage_log:_shot_scorer
+    checked: "2026-12-22"
+    folder: siglip2-base-patch16-224
+    processor: {local_files_only: true}
+    model: {local_files_only: true, use_safetensors: true}  # never a pickle
+    eval: true
+    lowercase: true
+    text: {padding: max_length, max_length: 64, truncation: true, return_tensors: pt}  # as it was trained
+    image: {return_tensors: pt}
+    frames: {size: 224, format: rgb24}
 - id: vid-stab
   stage: stabilize
   name: vid.stab (ffmpeg vidstab filters)

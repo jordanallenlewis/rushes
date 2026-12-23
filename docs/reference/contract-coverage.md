@@ -2,7 +2,7 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-17 of 42 components that Rushes calls have an invocation contract (40%). See [invocation contracts](../explanation/invocation-contracts.md).
+18 of 42 components that Rushes calls have an invocation contract (43%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
@@ -16,6 +16,7 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | local-llm-via-llama-cpp-server | contract | rushes.llm:Provider.complete |
 | mediapipe | contract | rushes.engines.face:mediapipe |
 | onnxruntime | contract | rushes.hardware:ort_session |
+| open-clip-siglip-2 | contract | rushes.footage_log:_shot_scorer |
 | opencv-python-headless | contract | rushes (every cv2 call) |
 | video-depth-anything | contract | rushes.engines.depth:vda_small |
 | wangp | contract | rushes.generate.wangp:WanGPProvider.generate |
@@ -35,7 +36,6 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | lumen | pending | graphics |
 | node | pending | graphics |
 | ffprobe-start-time-offsets-ffmpeg-axcorr | pending | ingest |
-| open-clip-siglip-2 | pending | log |
 | onnxconverter-common | pending | matte |
 | colour-science-ffmpeg-lut3d | pending | picture-filters |
 | ffmpeg-detectors | pending | qa |
