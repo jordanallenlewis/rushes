@@ -37,7 +37,7 @@ from .media import _LRU
 STATUS = {
     "off": 409, "signed_out": 409, "version_conflict": 409, "changed": 409, "confirm": 403, "closed": 503, "unreachable": 503, "no_key": 503, "no_index": 503,
     "expired": 503, "bad_answer": 502, "bad_signature": 502, "old_index": 502, "not_found": 404, "agent": 403,
-    "rate_limited": 429, "daily_limit": 429,
+    "rate_limited": 429, "daily_limit": 429, "hub_full": 503, "busy": 503, "resting": 503, "gone": 409, "removed": 409,
 }  # fmt: skip
 AT_ONCE = 4  # requests of the page that wait for the hub at the same time
 MEDIA_AT_ONCE = 4  # and pictures and clips, apart, so that a page of them holds up no search
@@ -129,7 +129,7 @@ def routes(
                 try:
                     data = await anyio.to_thread.run_sync(fn, request, body, limiter=limiter)
                 except HubError as e:
-                    more = {k: v for k, v in e.more.items() if k in ("problems", "latest") and v}
+                    more = {k: v for k, v in e.more.items() if k in ("problems", "latest", "retry_after") and v}
                     status = STATUS.get(e.code, 503 if e.kind == "engine_unavailable" else 400)
                     return as_json(envelope(command, False, {"code": e.code, **more}, e), status)
                 return data if isinstance(data, Response) else ok(command, data, 202 if command == "profile try" else 200)
@@ -288,7 +288,7 @@ def routes(
     def _sign_out(_r: Request, b: dict) -> dict:
         _only(b)
         signing.stop()
-        return {"signed_out": hub.sign_out()}
+        return hub.sign_out()
 
     @on("/api/profiles/{profile}/update", "profile update", "POST")
     def _update(r: Request, b: dict) -> dict:

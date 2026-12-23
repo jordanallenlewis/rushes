@@ -131,7 +131,7 @@ def test_the_page_never_gets_the_sign_in(api, fake_hub):
     for path in ("/api/hub", "/api/hub/styles", ONE, "/api/hub/updates", "/api/contract"):
         seen.append(api.get(path, headers=AUTH).text)
     assert TOKEN not in str(seen) and "d" * 43 not in str(seen)
-    assert _post(api, "/api/hub/signout")["signed_out"] and _get(api, "/api/hub")["handle"] == ""
+    assert _post(api, "/api/hub/signout") == {"signed_out": True, "told": True} and _get(api, "/api/hub")["handle"] == ""
 
 
 def test_publishing_from_the_page(api, fake_hub):
@@ -164,10 +164,9 @@ def test_rate_and_report(api, fake_hub):
 def test_a_picture_comes_from_here(api, fake_hub):
     from PIL import Image
 
-    path, raw = f"/hub/v1/previews/{'a' * 64}/poster", io.BytesIO()
+    raw = io.BytesIO()
     Image.new("RGB", (64, 36), "red").save(raw, "PNG")
-    fake_hub.answers[f"/hub/v1/profiles/{REF}"] = (200, fake_hub.card(REF) | {"preview": {"poster": path}}, None)
-    fake_hub.answers[path] = (200, raw.getvalue(), {"Content-Type": "text/html"})
+    fake_hub.posters[REF] = raw.getvalue()
     r = api.get(f"{ONE}/poster.jpg", headers=AUTH)
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content[:3] == b"\xff\xd8\xff"
     n = len(fake_hub.asked)
@@ -181,9 +180,9 @@ def _with_preview(fake_hub, **preview):
 
 
 def test_a_clip_comes_from_here_in_parts(api, fake_hub):
-    path, mp4 = f"/hub/v1/previews/{'b' * 64}/clip", b"\0\0\0\x20ftypisom" + bytes(range(200))
-    _with_preview(fake_hub, clip=path)
-    fake_hub.answers[path] = (200, mp4, {"Content-Type": "text/html"})
+    mp4 = b"\0\0\0\x20ftypisom" + bytes(range(200))
+    fake_hub.clips[REF] = mp4
+    _with_preview(fake_hub, clip=f"/hub/v1/previews/{'b' * 64}/clip")
     assert _get(api, ONE)["clip"] is True and _get(api, ONE)["poster"] is False
     r = api.get(f"{ONE}/clip.mp4", headers=AUTH)
     assert r.status_code == 200 and r.content == mp4 and r.headers["content-type"] == "video/mp4"
@@ -199,16 +198,22 @@ def test_a_clip_comes_from_here_in_parts(api, fake_hub):
     assert _get(api, f"{ONE}/clip.mp4", 409)["code"] == "off"
 
 
-def test_what_is_no_clip_is_not_passed_on(api, fake_hub):
-    path = f"/hub/v1/previews/{'b' * 64}/clip"
-    _with_preview(fake_hub, clip=path)
-    fake_hub.answers[path] = (200, b"<html><script>alert(1)</script>", {"Content-Type": "video/mp4"})
-    assert _get(api, f"{ONE}/clip.mp4", 502)["code"] == "bad_answer"
-    fake_hub.answers[path] = (200, b"\0\0\0\x20ftyp" + b"\0" * (hub.CLIP_BYTES + 1), None)
-    assert api.get(f"{ONE}/clip.mp4", headers=AUTH).status_code == 502
+def test_a_clip_is_the_listed_one_or_none(api, fake_hub):
+    values = fake_hub.card(REF)["values_sha256"]
+    path, good = f"/hub/v1/previews/{values}/clip", b"\0\0\0\x20ftypisom" + b"1" * 90
+    assert _get(api, f"{ONE}/clip.mp4", 404)["code"] == "not_found"  # the list names none
+    assert not [p for _, p, _, _ in fake_hub.asked if "previews" in p]
+    for listed, sent in ((good, good[:-1] + b"2"), (good, good + b"3"), (b"<html><script>alert(1)</script>",) * 2):
+        fake_hub.clips[REF], fake_hub.answers[path] = listed, (200, sent, {"Content-Type": "video/mp4"})
+        fake_hub.sequence += 1
+        hub._lately.clear()
+        assert _get(api, f"{ONE}/clip.mp4", 502)["code"] == "bad_answer"
+    fake_hub.clips[REF] = b"\0\0\0\x20ftyp" + b"\0" * hub.CLIP_BYTES  # one that large counts as none
+    fake_hub.sequence += 1
+    hub._lately.clear()
+    assert _get(api, f"{ONE}/clip.mp4", 404)["code"] == "not_found"
     _with_preview(fake_hub, clip="https://evil.example/x")
-    hub._previews.clear()
-    assert _get(api, ONE)["clip"] is False and _get(api, f"{ONE}/clip.mp4", 404)["code"] == "not_found"
+    assert _get(api, ONE)["clip"] is False
 
 
 def test_compare_with_a_profile_of_yours(api, fake_hub):
@@ -329,3 +334,9 @@ def test_an_agent_session_cannot_use_them_to_write(api, fake_hub, monkeypatch):
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     for path, body in ((f"{ONE}/get", {"yes": True}), ("/api/hub/signin", {}), ("/api/hub", {"enabled": False})):
         assert _post(api, path, body, 403)["code"] == "agent"
+
+
+def test_a_full_hub_says_when_to_come_back(api, fake_hub):
+    fake_hub.answers[f"/hub/v1/profiles/{REF}/comments"] = (503, {"error": "busy", "message": "x"}, {"Retry-After": "90"})
+    d = _get(api, f"{ONE}/comments", 503)
+    assert (d["code"], d["retry_after"]) == ("busy", 90)

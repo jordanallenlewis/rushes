@@ -29,7 +29,7 @@ ACTIONS = {
     "rate": "rate a shared style",
     "report": "report a shared style",
     "sign-in": "sign in to the hub, with a code you confirm in the browser",
-    "sign-out": "forget the sign-in on this computer",
+    "sign-out": "end the sign-in, here and on the hub",
     "hub": "show the hub's state, or switch it on or off",
 }
 
@@ -57,8 +57,15 @@ def _asks(args: argparse.Namespace) -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty() and not args.json
 
 
+def _typed(question: str) -> str:
+    try:
+        return input(question).strip()
+    except EOFError:  # nobody there after all: Windows calls its empty device a terminal
+        return ""
+
+
 def _yes(question: str) -> bool:
-    return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+    return _typed(f"{question} [y/N] ").lower() in ("y", "yes")
 
 
 def _go(args: argparse.Namespace, out: Any, plan: hub_styles.Plan, done: str) -> int:
@@ -85,12 +92,15 @@ def _stars(card: dict[str, Any]) -> str:
 
 
 def _copy_line(d: dict[str, Any]) -> list[str]:
-    return [f"The hub cannot be reached. This is the copy of {d['copy_of'][:10]}."] if d["copy_of"] else []
+    return [f"This is the copy of {d['copy_of'][:10]}: {d['copy_because']}."] if d["copy_of"] else []
 
 
 # ------------------------------------------------------------------------------------------------ the commands
 def run(args: argparse.Namespace, out: Any) -> int:
     """One of ``ACTIONS``. At a terminal an error also says what to do about it; ``--json`` has that in ``fix``."""
+    for stream in (sys.stdout, sys.stderr):  # other people's letters, on a console or in a file that has not all of them
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     try:
         return _run(args, out)
     except RushesError as e:
@@ -131,12 +141,7 @@ def _run(args: argparse.Namespace, out: Any) -> int:
     if a == "update":
         plan = hub_styles.update(name)
         if isinstance(plan, dict):
-            why = (
-                f"; the version you have was BLOCKED by the people who run the hub: {plan['blocked']}"
-                if plan["blocked"] is not None
-                else ""
-            )
-            out(args, plan, f"{name}: {plan['note']} ({plan['style']}, version {plan['from']}){why}")
+            out(args, plan, f"{name}: {plan['note']} ({plan['style']}, version {plan['from']})")
             return 0
         return _go(args, out, plan, "updated. Back again: {back}")
     if a == "rate":
@@ -187,6 +192,8 @@ def _look(args: argparse.Namespace, out: Any, text: str) -> int:
         *([f"  not for: {d['not_for']}"] if d["not_for"] else []),
         f"  {', '.join(x for x in (d['kind'], d['pace'], 'on ' + d['extends'] if d['extends'] else '') if x)}; licence {d['licence']}",
         *([f"  the same settings as {d['same_as']}, which was first"] if d["same_as"] else []),
+        *([f"  made from {d['versions'][0]['parent']}"] if d["versions"][0]["parent"] else []),
+        *(["  made from a style of someone who has left the hub"] if d["versions"][0]["parent_left"] else []),
         "Versions:",
         *(f"  {v['version']}  {v['published_at'][:10]}  {v['changes'] or ', '.join(v['changed_settings'][:6])}".rstrip() for v in d["versions"]),
     ]  # fmt: skip
@@ -210,7 +217,9 @@ def _overview(args: argparse.Namespace, out: Any) -> int:
             said = "the hub cannot be asked right now"
         else:
             said = "current" if new <= r["version"] else f"version {new} is there"
-        if r["blocked"] is not None:
+        if r["blocked"] is not None and new is None:
+            said = f"BLOCKED by the people who run the hub: {r['blocked']}; yours keeps working"
+        elif r["blocked"] is not None:
             said += f"; BLOCKED by the people who run the hub: {r['blocked']}"
         lines += [f"{r['profile']:<24} {r['style']}@{r['version']}  {said}"]
     out(args, rows, "\n".join(lines) or "none of your profiles builds on a shared style")
@@ -231,10 +240,10 @@ def _try(args: argparse.Namespace, text: str, take: str) -> int:
 
 
 def _publish(args: argparse.Namespace, out: Any, name: str) -> int:
-    base = None
+    conflicts = 0
     while True:
         plan = hub_styles.publish(
-            name, args.as_, changes=args.changes, good_for=args.good_for, not_for=args.not_for, base=base, paths=args.profile_path
+            name, args.as_, changes=args.changes, good_for=args.good_for, not_for=args.not_for, paths=args.profile_path
         )
         ref = plan.data["style"]
         if not _asks(args):
@@ -242,16 +251,16 @@ def _publish(args: argparse.Namespace, out: Any, name: str) -> int:
             out(args, plan.data, "\n".join([*plan.lines, "", text]))
             return 0
         print("\n".join(plan.lines))
-        if input(f"Type {ref} to publish it, anything else to stop: ").strip() != ref:
+        if _typed(f"Type {ref} to publish it, anything else to stop: ") != ref:
             out(args, plan.data, "nothing published")
             return 0
         try:
             d = plan.do()
         except hub.HubError as e:
-            if e.code != "version_conflict" or not e.more.get("latest") or e.more["latest"] == plan.data["base"]:
+            if e.code != "version_conflict" or conflicts == 3:
                 raise
-            base = e.more["latest"]
-            print(f"\nNot published. The hub has version {base} already: withdrawn, or sent from another computer. Look again:\n")
+            conflicts += 1  # the next look asks the hub again which version is the newest
+            print("\nNot published: another version came in between, from another computer or the studio. Look again:\n")
             continue
         said = "published" if d["created"] else "this version was published before"
         out(args, d, "\n".join([f"{said}: {d['page']}", *([f"careful: {d['note']}"] if d["note"] else [])]))
@@ -276,9 +285,17 @@ def _sign_in(args: argparse.Namespace, out: Any, _more: list[str]) -> int:
 
 
 def _sign_out(args: argparse.Namespace, out: Any, _more: list[str]) -> int:
-    was = hub.sign_out()
-    where = f"To end it on the hub as well, remove the app on your page there: {hub.address()}/hub"
-    out(args, {"signed_out": was}, f"signed out on this computer. {where}" if was else "you were not signed in")
+    d = hub.sign_out()
+    if not d["signed_out"]:
+        said = "you were not signed in"
+    elif d["told"]:
+        said = "signed out"
+    else:
+        said = (
+            "signed out on this computer. The hub was not told, because it could not be asked: "
+            f"to end it there too, remove the app on your page: {hub.address()}/hub"
+        )
+    out(args, d, said)
     return 0
 
 

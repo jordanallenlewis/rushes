@@ -187,7 +187,7 @@ paths:
       tags: [read]
       operationId: preview
       summary: The hub's own preview of these settings
-      description: Answers range requests. Styles with equal settings share one.
+      description: Answers range requests. Styles with equal settings share one. A poster has at most 2048 pixels a side and 512 KB, a clip at most 8 MB.
       responses:
         "200": {description: The clip or picture, content: {video/mp4: {}, image/jpeg: {}, image/png: {}, image/webp: {}}}
         "206": {description: The part that was asked for}
@@ -397,6 +397,15 @@ paths:
           content:
             application/json:
               schema: {type: object, required: [error], properties: {error: {enum: [authorization_pending, slow_down, access_denied, expired_token, invalid_grant, unsupported_grant_type]}}}
+    delete:
+      tags: [sign in]
+      operationId: signOut
+      summary: Sign this app out
+      description: The token that is sent stops working at once. Other apps and the account are not touched. 401 `bad_token` means that it was over already.
+      security: [{token: []}]
+      responses:
+        "200": {$ref: "#/components/responses/Done"}
+        "401": {$ref: "#/components/responses/Error"}
   /hub/v1/me:
     get:
       tags: [account]
@@ -416,6 +425,16 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Done"}
         default: {$ref: "#/components/responses/Error"}
+  /hub/v1/me/styles:
+    get:
+      tags: [account]
+      operationId: myStyles
+      summary: Your own styles, withdrawn ones included
+      description: "`latest` is what to send as `base` for the next version, also of a style that nobody else can see any more."
+      security: [{token: []}]
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/MyStyles"}}}}
+        "401": {$ref: "#/components/responses/Error"}
   /hub/v1/me/handle:
     put:
       tags: [account]
@@ -582,7 +601,29 @@ components:
       allOf:
         - {$ref: "#/components/schemas/Comment"}
         - {type: object, required: [replies], properties: {replies: {type: array, items: {$ref: "#/components/schemas/Comment"}}}}
-    Block: {type: object, required: [file_sha256, reason], properties: {file_sha256: {$ref: "#/components/schemas/Sha256"}, reason: {type: string}}}
+    Block:
+      type: object
+      required: [file_sha256, reason, id, version]
+      properties:
+        file_sha256: {$ref: "#/components/schemas/Sha256"}
+        reason: {type: string}
+        id: {description: "The style. Null, like version, when its author has left the hub; the hash still counts", oneOf: [{$ref: "#/components/schemas/Id"}, {type: "null"}]}
+        version: {type: [integer, "null"], minimum: 1}
+    MyStyles:
+      type: object
+      required: [styles]
+      properties:
+        styles:
+          type: array
+          items:
+            type: object
+            required: [name, status, latest, updated_at]
+            properties:
+              name: {$ref: "#/components/schemas/Name"}
+              status: {enum: [public, withdrawn, hidden, removed], description: "hidden: its last public version was blocked. removed: taken down by the hub, and nothing more can be published under it"}
+              latest: {type: integer, minimum: 1, description: The newest version number ever used}
+              updated_at: {$ref: "#/components/schemas/Time"}
+    PreviewFile: {type: [object, "null"], required: [sha256, bytes], properties: {sha256: {$ref: "#/components/schemas/Sha256"}, bytes: {type: integer, minimum: 1}}}
     SignedIndex:
       type: object
       required: [index, signatures]
@@ -594,7 +635,7 @@ components:
           items: {type: object, required: [key_id, signature], properties: {key_id: {type: string, pattern: "^[0-9a-f]{16}$"}, signature: {type: string, description: 64 bytes in base64}}}
     Index:
       type: object
-      required: [format, hub, sequence, created_at, expires_at, versions, blocked, snapshot]
+      required: [format, hub, sequence, created_at, expires_at, versions, blocked, previews, snapshot]
       properties:
         format: {const: 1}
         hub: {type: string}
@@ -606,6 +647,10 @@ components:
           description: Every version that can be downloaded, withdrawn ones included
           items: {type: object, required: [id, version, file_sha256, values_sha256], properties: {id: {$ref: "#/components/schemas/Id"}, version: {type: integer}, file_sha256: {$ref: "#/components/schemas/Sha256"}, values_sha256: {$ref: "#/components/schemas/Sha256"}}}
         blocked: {type: array, items: {$ref: "#/components/schemas/Block"}}
+        previews:
+          type: array
+          description: The clip and picture under /hub/v1/previews/{values_sha256}/ for settings that a public version has. Check what you got against this before you show it
+          items: {type: object, required: [values_sha256, clip, poster], properties: {values_sha256: {$ref: "#/components/schemas/Sha256"}, clip: {$ref: "#/components/schemas/PreviewFile"}, poster: {$ref: "#/components/schemas/PreviewFile"}}}
         snapshot:
           type: [object, "null"]
           required: [path, sha256, bytes, created_at, styles, complete]

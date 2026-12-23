@@ -20,6 +20,7 @@ Invariants:
 - A list with a wrong signature, a lower number than its key signed before, or past its date installs nothing. Test: tests/test_hub_index.py::test_a_list_that_is_not_the_hubs_is_refused
 - An answer is limited in size and in time, and a redirect is refused. Test: tests/test_hub_client.py::test_a_hostile_answer_is_a_plain_error
 - Nothing the hub says reaches the terminal with control characters in it, or becomes a path. Test: tests/test_hub_client.py::test_what_a_hub_says_is_cleaned
+- A preview picture or clip is shown only when it is the one in the signed list. Test: tests/test_hub_client.py::test_a_preview_picture_is_the_listed_one
 - The sign-in goes only to the hub it came from, and is never in a message. Test: tests/test_hub_account.py::test_the_sign_in_goes_nowhere_else
 """
 
@@ -34,6 +35,7 @@ import io
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -62,6 +64,8 @@ PACES = ("tight", "natural", "loose")
 SORTS = ("best", "new", "name")
 ASPECTS = ("pacing", "captions", "picture", "movement", "graphics", "sound", "shorts", "easy")
 VERDICTS = ("well", "so-so", "badly")
+WHY = {"blocked": "they stopped this version", "removed": "they took the whole style down"}  # the hub's two words for it
+STATES = ("public", "withdrawn", "hidden", "removed")  # of a style of one's own
 REASONS = ("harmful", "harassment", "impersonation", "private", "spam", "broken", "other")
 MAX_ABOUT = 200  # good_for, not_for
 MAX_CHANGES = 120
@@ -78,6 +82,7 @@ FACTS = (
 
 STEP_S = 10.0  # the longest silence, and the longest wait for a connection
 TOTAL_S = 25.0  # one whole answer
+SIGN_OUT_S = 8.0
 COPY_S = 4.0  # keeping a copy for later never holds anyone up
 JSON_BYTES = 4 << 20
 INDEX_BYTES = 16 << 20
@@ -89,6 +94,9 @@ VERSIONS = 200
 CARDS = 100
 COMMENTS = 500
 VIDEOS = 6  # an author's videos on one page
+POSTER_BYTES = 512 << 10
+POSTER_PIXELS = 2048
+CLIP_BYTES = 8 << 20
 
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _WORD = re.compile(r"[a-z][a-z0-9_]{0,39}\Z")
@@ -167,38 +175,46 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class _Line:
-    """The connection of one request, so that it can be cut when its time is over, wherever it hangs."""
+    """The connection of one request, so that it can be cut when its time is over, wherever it hangs. A second handle to the
+    socket is kept: the first one changes hands while the encryption is set up."""
 
     def __init__(self) -> None:
-        self.socks: list[Any] = []
+        self.socks: list[socket.socket] = []
 
-    def _note(self, cls: type) -> Any:
-        line = self
-
-        class Conn(cls):  # type: ignore[misc, valid-type]
-            def connect(self) -> None:
-                super().connect()
-                line.socks.append(self.sock)
-
-        return Conn
+    def _open(self, *a: Any, **kw: Any) -> socket.socket:
+        s = socket.create_connection(*a, **kw)
+        self.socks.append(s.dup())
+        return s
 
     def handlers(self) -> list[urllib.request.BaseHandler]:
-        plain, tls = self._note(http.client.HTTPConnection), self._note(http.client.HTTPSConnection)
+        line = self
+
+        def noted(cls: type) -> Any:
+            def make(*a: Any, **kw: Any) -> Any:
+                c = cls(*a, **kw)
+                c._create_connection = line._open  # noqa: SLF001 - http.client's own place for it
+                return c
+
+            return make
 
         class Http(urllib.request.HTTPHandler):
             def http_open(self, req: urllib.request.Request) -> Any:
-                return self.do_open(plain, req)
+                return self.do_open(noted(http.client.HTTPConnection), req)
 
         class Https(urllib.request.HTTPSHandler):
             def https_open(self, req: urllib.request.Request) -> Any:
-                return self.do_open(tls, req)
+                return self.do_open(noted(http.client.HTTPSConnection), req)
 
         return [Http(), Https()]
 
     def cut(self) -> None:
         for s in self.socks:
-            with contextlib.suppress(OSError, ValueError):
-                s.shutdown(2)
+            with contextlib.suppress(OSError):
+                s.shutdown(socket.SHUT_RDWR)
+
+    def close(self) -> None:
+        for s in self.socks:
+            s.close()
 
 
 @dataclass(frozen=True)
@@ -206,6 +222,7 @@ class Answer:
     status: int
     body: bytes
     etag: str
+    retry_after: int = 0  # seconds, when the hub said when to come back
 
 
 def _ask(
@@ -252,7 +269,9 @@ def _ask(
             if time.monotonic() > end or getattr(r, "length", None):  # cut off, by the clock or by the other side
                 raise TimeoutError("not a whole answer")
             tag = r.headers.get("ETag") or ""
-            return Answer(status, bytes(got), tag if re.fullmatch(r"[\x21-\x7e]{1,200}", tag) else "")
+            wait = r.headers.get("Retry-After") or ""
+            wait = min(int(wait), 7 * 86400) if re.fullmatch(r"[0-9]{1,9}", wait) else 0
+            return Answer(status, bytes(got), tag if re.fullmatch(r"[\x21-\x7e]{1,200}", tag) else "", wait)
     except HubError:
         raise
     except (OSError, http.client.HTTPException, ValueError, AttributeError) as e:  # AttributeError: cut in mid-handshake
@@ -264,6 +283,7 @@ def _ask(
         ) from None
     finally:
         timer.cancel()
+        line.close()
 
 
 def _no_constant(name: str) -> None:
@@ -288,6 +308,33 @@ def _call(method: str, path: str, *, body: dict | None = None, token: str = "") 
     raise refusal(a)
 
 
+# The hub as a whole can take no more (hub-api.yaml, "How much"): what that means for a person, and what to do.
+FULL = {
+    "hub_full": ("the hub is full, so nothing was stored there", "try again {again}; your files here are as they were"),
+    "busy": ("too many people are signing in to the hub right now", "try again {again}"),
+    "resting": (
+        "the hub has answered enough for today",
+        "try again {again}; a version you can name still comes: rushes profile get handle/name@4",
+    ),
+}
+# A hub in one of these states may be read from the copy on this computer.
+DOWN = ("unreachable", "bad_answer", "rate_limited", "daily_limit", *FULL)
+
+
+def _when(seconds: int) -> str:
+    """A ``Retry-After`` for a person: "in 2 minutes", "" for none."""
+    if not seconds:
+        return ""
+    n, unit = (
+        (seconds, "second")
+        if seconds < 60
+        else (-(-seconds // 60), "minute")
+        if seconds < 5400
+        else (-(-seconds // 3600), "hour")
+    )
+    return f"in {n} {unit}{'s' * (n != 1)}"
+
+
 def refusal(a: Answer) -> HubError:
     """What an answer that is not a yes means, for a person."""
     try:
@@ -307,6 +354,10 @@ def refusal(a: Answer) -> HubError:
             return HubError("unreachable", "the hub has a problem right now", "try again later; styles you have keep working")
         return _bad(f"status {a.status}")
     said = words(doc.get("message"), 300) or f"the hub said no ({word})"
+    again = _when(a.retry_after)
+    if word in FULL and a.status == 503:
+        what, todo = FULL[word]
+        return HubError(word, what, todo.format(again=again or "later"), retry_after=a.retry_after, status=a.status)
     problems = [
         {"code": p["code"], "key": words(p.get("key"), 80), "text": words(p.get("text"), 200)}
         for p in _rows(doc, "problems", 40)
@@ -315,12 +366,14 @@ def refusal(a: Answer) -> HubError:
     fix = {
         410: "choose another style: rushes profile search",
         401: "rushes profile sign-in",
-        429: "wait a little, then try again",
-        503: "try again later",
+        429: f"try again {again}" if again else "wait a little, then try again",
+        503: f"try again {again or 'later'}",
     }.get(a.status, "change what it names, then try again")
     kind = "engine_unavailable" if a.status >= 500 or a.status == 429 else "usage"
     code = "signed_out" if a.status == 401 else word
-    return HubError(code, said, fix, kind, problems=problems, latest=_whole(doc.get("latest")), status=a.status)
+    return HubError(
+        code, said, fix, kind, problems=problems, latest=_whole(doc.get("latest")), status=a.status, retry_after=a.retry_after
+    )
 
 
 # ------------------------------------------------------------------------------------------------ what an answer may hold
@@ -397,19 +450,9 @@ def _videos(v: Any) -> list[dict[str, str]]:
     return out
 
 
-def _seen_preview(ref: str, path: Any) -> bool:
-    """Whether the hub names a preview for ``ref``. Its address is kept, so that a page of pictures asks once for each."""
-    m = _PREVIEW.match(path) if isinstance(path, str) else None
-    if m is None:
-        return False
-    if len(_previews) > 5000:
-        _previews.clear()
-    _previews[(address(), ref, m[2])] = (time.monotonic(), m[0])
-    return True
-
-
-_previews: dict[tuple[str, str, str], tuple[float, str]] = {}
-PREVIEW_S = 600.0
+def _has_preview(path: Any) -> bool:
+    """Whether the hub names a preview. Which one it is says only the signed list."""
+    return isinstance(path, str) and _PREVIEW.match(path) is not None
 
 
 def _card(d: dict[str, Any]) -> dict[str, Any] | None:
@@ -435,9 +478,9 @@ def _card(d: dict[str, Any]) -> dict[str, Any] | None:
         "published_at": _match(d.get("published_at"), _TIME),
         "updated_at": _match(d.get("updated_at"), _TIME),
         "facts": _facts(d.get("facts")),
-        "poster": (poster := _seen_preview(ref, d.get("poster"))),
+        "poster": (poster := _has_preview(d.get("poster"))),
         # a list that does not say whether there is a clip: where there is a picture, asking for one is worth it
-        "clip": _seen_preview(ref, d.get("clip")) if "clip" in d else poster,
+        "clip": _has_preview(d.get("clip")) if "clip" in d else poster,
     }
 
 
@@ -460,6 +503,7 @@ def _version(d: dict[str, Any]) -> dict[str, Any] | None:
         "release": _match(d.get("release"), _RELEASE),
         "extends": _builtin(d.get("extends")),
         "parent": parent if isinstance(parent, str) and share._ref_ok(parent) else None,  # noqa: SLF001
+        "parent_left": d.get("parent_left") is True,  # made from a style of someone who has left the hub
         "changes": words(d.get("changes"), MAX_CHANGES),
         "changed_settings": [k for k in changed[:400] if _match(k, _KEY)] if isinstance(changed, list) else [],
         "file_sha256": _match(d.get("file_sha256"), _SHA),
@@ -491,8 +535,12 @@ class Index:
     expires_at: str
     files: dict[str, tuple[str, str]]  # "handle/name@version" -> SHA-256 of the file and of the lock
     blocked: dict[str, str]  # SHA-256 of a file -> why
+    blocked_ids: dict[str, str]  # "handle/name@version" -> why; a version whose author has left is only in ``blocked``
+    posters: dict[str, tuple[str, int]]  # SHA-256 of a lock -> SHA-256 and size of the preview picture
+    clips: dict[str, tuple[str, int]]  # the same for the preview clip
     snapshot: dict[str, Any] | None
     signed_by: tuple[str, ...] = ()  # the ids of the keys whose signature is good
+    copy_code: str = ""
     copy_because: str = ""  # it is the copy on this computer, and why
 
     def expired(self) -> bool:
@@ -579,15 +627,29 @@ def _index(d: dict[str, Any]) -> Index:
             continue
         if files.setdefault(ref, hashes) != hashes:
             raise _bad("its list names one version twice")
-    blocked = {
-        b["file_sha256"]: words(b.get("reason"), 200) for b in _rows(d, "blocked", 10**6) if _match(b.get("file_sha256"), _SHA)
-    }
+    blocked, blocked_ids = {}, {}
+    for b in _rows(d, "blocked", 10**6):
+        why, ref = share.clean(str(b.get("reason") or "")[:800])[:200], f"{b.get('id')}@{b.get('version')}"
+        why = WHY.get(why, why)
+        if _match(b.get("file_sha256"), _SHA):
+            blocked[b["file_sha256"]] = why
+        if share._ref_ok(ref):  # noqa: SLF001
+            blocked_ids[ref] = why
+    posters, clips = {}, {}
+    for p in _rows(d, "previews", 10**6):
+        for what, rows, most in (("poster", posters, POSTER_BYTES), ("clip", clips, CLIP_BYTES)):
+            one = p.get(what) if isinstance(p.get(what), dict) else {}
+            size = _whole(one.get("bytes"), 1, most)
+            if _match(p.get("values_sha256"), _SHA) and _match(one.get("sha256"), _SHA) and size:
+                rows[p["values_sha256"]] = (one["sha256"], size)
     snap = d.get("snapshot")
     if isinstance(snap, dict):
         size = _whole(snap.get("bytes"), 1, SNAPSHOT_BYTES)
         snap = {"sha256": snap["sha256"], "bytes": size} if _match(snap.get("sha256"), _SHA) and size else None
     try:
-        out = Index(name, sequence, made, ends, files, blocked, snap if isinstance(snap, dict) else None)
+        out = Index(
+            name, sequence, made, ends, files, blocked, blocked_ids, posters, clips, snap if isinstance(snap, dict) else None
+        )
         out.expired()
         _seconds(made)
     except ValueError:
@@ -602,14 +664,27 @@ def _seen_file() -> Path:
 
 def _seen() -> dict[str, dict[str, Any]]:
     """For each hub and key ("hub key-id"), the highest list number accepted and that list's blocked files."""
+    from .cache import read_text_shared  # noqa: PLC0415
+
     try:
-        doc = json.loads(_seen_file().read_text(encoding="utf-8"))
+        doc = json.loads(read_text_shared(_seen_file(), encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return {k: v for k, v in doc.items() if isinstance(v, dict)} if isinstance(doc, dict) else {}
 
 
 def _accept(index: Index) -> None:
+    try:
+        _count(index)
+    except OSError as e:
+        raise HubError(
+            "not_saved",
+            f"the hub's list cannot be kept on this computer ({e.strerror or 'no access'})",
+            f"look at the folder {user_data_dir()}",
+        ) from None
+
+
+def _count(index: Index) -> None:
     """Take a list, or refuse it: its number is lower than one kept for a key that signed it, or no number is kept for any
     of them and the list is days old, so that someone in between could be hiding what was blocked since. The numbers are
     kept for each hub and key: whoever stole a key cannot use up the numbers of the key that replaces it."""
@@ -636,22 +711,24 @@ def _accept(index: Index) -> None:
         if len(had) == len(rows) and set(had.values()) == {index.sequence}:
             return
         # with reasons cleaned: `rushes run` shows them
-        seen |= {k: {"sequence": index.sequence, "blocked": index.blocked} for k in rows}
+        seen |= {k: {"sequence": index.sequence, "blocked": index.blocked, "ids": index.blocked_ids} for k in rows}
         with atomic_write(f) as tmp:
             Path(tmp).write_text(json.dumps(seen), encoding="utf-8")
 
 
-def blocked_here(file_sha256: str) -> str | None:
-    """Why a file is on the block list this computer saw last, or None. Reads local files only. The lists of a key this
-    program no longer believes count only until a key it believes has signed one."""
+def blocked_here(file_sha256: str, ref: str = "", of: str = "") -> str | None:
+    """Why a file is on the block list this computer saw last, or None: by its hash, or by its name ``handle/name@version``
+    at the hub ``of``. Reads local files only. The lists of a key this program no longer believes count only until a key it
+    believes has signed one."""
     seen = _seen()
     with contextlib.suppress(RushesError):
         ours = {key_id(k) for k in _keys()}
         seen = {k: v for k, v in seen.items() if k.rpartition(" ")[2] in ours} or seen
-    for row in seen.values():
-        blocked = row.get("blocked")
-        if isinstance(blocked, dict) and file_sha256 in blocked:
-            return share.clean(str(blocked[file_sha256]))[:200] or "no reason given"
+    for key, row in seen.items():
+        for name, what in (("blocked", file_sha256), ("ids", ref if of and key.startswith(f"{of} ") else "")):
+            rows = row.get(name)
+            if what and isinstance(rows, dict) and what in rows:
+                return share.clean(str(rows[what]))[:200] or "no reason given"
     return None
 
 
@@ -700,7 +777,8 @@ def _copy() -> Index | None:
 
 
 def index(*, total: float = TOTAL_S) -> Index:
-    """The hub's signed list, checked. When the hub gives none that is good, the copy on this computer (``copy_because``)."""
+    """The hub's signed list, checked. When the hub gives none that is good, the copy on this computer (``copy_because``).
+    A list past its date is refused, wherever it is from; what it blocks is remembered all the same."""
     _on()
     try:
         _keys()
@@ -713,17 +791,35 @@ def index(*, total: float = TOTAL_S) -> Index:
     try:
         a = _ask("GET", "/hub/v1/index.json", etag=tag, limit=INDEX_BYTES, total=total)
         if a.status == 304 and kept:
-            return replace(kept, copy_because="")
-        if a.status != 200:
+            got = replace(kept, copy_code="", copy_because="")
+        elif a.status != 200:
             raise refusal(a)
-        got = _checked(a.body)
+        else:
+            got = _checked(a.body)
+        if got.expired():
+            raise HubError(
+                "expired",
+                f"the hub's list of styles ended on {got.expires_at[:10]}, so nothing new is taken from it",
+                "try again later; check this computer's date",
+            )
     except HubError as e:
-        if kept is None or e.code == "closed":
+        if kept is None or kept.expired() or e.code == "closed":
             raise
-        return replace(kept, copy_because=e.message)
-    _keep(folder / "index.json", a.body)
-    _keep(folder / "etag", a.etag.encode())
+        return replace(kept, copy_code=e.code, copy_because=e.message)
+    if a.status == 200:
+        _keep(folder / "index.json", a.body)
+        _keep(folder / "etag", a.etag.encode())
     return got
+
+
+def refresh() -> str:
+    """Bring the block list here up to date. Why that was not possible, or ""."""
+    try:
+        return index().copy_because
+    except HubError as e:
+        if e.code not in ("expired", *DOWN):
+            raise
+        return e.message
 
 
 def _snapshot(index: Index, *, ask: bool = True, total: float = TOTAL_S) -> list[dict[str, Any]]:
@@ -774,7 +870,7 @@ def _offline(e: HubError) -> tuple[Index, list[dict[str, Any]]]:
         except HubError as f:
             raise (e if f.code in ("closed", "no_key", "no_index") else f) from None
         return listed, [r for r in _snapshot(listed) if r.get("file_sha256") not in listed.blocked]
-    if e.code not in ("unreachable", "bad_answer", "rate_limited", "daily_limit", "busy", "resting", "hub_full"):
+    if e.code not in DOWN:
         raise e
     try:
         kept = _copy()
@@ -787,13 +883,13 @@ def _offline(e: HubError) -> tuple[Index, list[dict[str, Any]]]:
 
 
 def search(q: str = "", *, kind: str = "", pace: str = "", sort: str = "best", page: int = 1) -> dict[str, Any]:
-    """``{styles, page, more, copy_of}``; ``copy_of`` is the date of the copy when the hub could not be asked, else None."""
+    """``{styles, page, more, copy_of, copy_because}``: the date of the copy when the hub could not be asked, and why."""
     q = " ".join(share.clean(q[:200]).split())[:40]
     ask = {"q": q, "kind": kind, "pace": pace, "sort": sort, "page": str(page)}
     try:
         d = _call("GET", "/hub/v1/profiles?" + urllib.parse.urlencode({k: v for k, v in ask.items() if v}))
         cards = [c for x in _rows(d, "styles", CARDS) if (c := _card(x))]
-        out = {"styles": cards, "page": page, "more": d.get("more") is True, "copy_of": None}
+        out = {"styles": cards, "page": page, "more": d.get("more") is True, "copy_of": None, "copy_because": ""}
     except HubError as e:
         kept, rows = _offline(e)
         by_id = {str(x.get("id")): x for x in rows}
@@ -808,7 +904,13 @@ def search(q: str = "", *, kind: str = "", pace: str = "", sort: str = "best", p
         cards.sort(key=order)
         at = (page - 1) * 24
         shown = [c | {"facts": c["facts"] or _facts_of_lock(by_id[c["id"]])} for c in cards[at : at + 24]]
-        return {"styles": shown, "page": page, "more": len(cards) > at + 24, "copy_of": kept.created_at}
+        return {
+            "styles": shown,
+            "page": page,
+            "more": len(cards) > at + 24,
+            "copy_of": kept.created_at,
+            "copy_because": e.message,
+        }
     keep_copy()
     return out
 
@@ -821,7 +923,7 @@ def style(ref: str) -> dict[str, Any]:
         )
     try:
         d = _call("GET", f"/hub/v1/profiles/{ref}")
-        card, copy_of = _card(d), None
+        card, copy_of, because = _card(d), None, ""
         versions = [v for x in _rows(d, "versions", VERSIONS) if (v := _version(x))]
         preview = d.get("preview") if isinstance(d.get("preview"), dict) else {}
         measured = preview.get("measured") if isinstance(preview.get("measured"), dict) else {}
@@ -833,11 +935,9 @@ def style(ref: str) -> dict[str, Any]:
             raise not_there(ref) from None
         kept, rows = _offline(e)
         d = next((x for x in rows if x.get("id") == ref), {})
-        card, copy_of = _card(d), kept.created_at
+        card, copy_of, because = _card(d), kept.created_at, e.message
         if card is None:
-            raise HubError(
-                "unreachable", f"the hub cannot be reached, and {ref} is not in the copy of {copy_of[:10]}", e.fix
-            ) from None
+            raise HubError(e.code, f"{e.message}, and {ref} is not in the copy of {copy_of[:10]}", e.fix) from None
         versions = [_version(d | {"published_at": d.get("updated_at"), "release": "", "changes": ""}) or {}]
         preview, measured = {}, {}
         card = card | {"facts": card["facts"] or _facts_of_lock(d)}
@@ -847,16 +947,17 @@ def style(ref: str) -> dict[str, Any]:
     return _about(d, card) | {
         "version": versions[0]["version"],
         "versions": versions,
-        "poster": _seen_preview(ref, preview.get("poster")),
-        "clip": _seen_preview(ref, preview.get("clip")),
+        "poster": _has_preview(preview.get("poster")),
+        "clip": _has_preview(preview.get("clip")),
         "videos": _videos(d.get("videos")),
         "measured": measured,
         "copy_of": copy_of,
+        "copy_because": because,
     }
 
 
 def person(who: str, page: int = 1) -> dict[str, Any]:
-    """The styles of one person: ``{handle, styles, page, more, copy_of}``."""
+    """The styles of one person: ``{handle, styles, page, more, copy_of, copy_because}``."""
     if not share.HANDLE.match(who):
         raise RushesError("usage", "that is not a person's handle", fix="small letters, digits and single dashes")
     try:
@@ -866,9 +967,16 @@ def person(who: str, page: int = 1) -> dict[str, Any]:
             raise HubError("not_found", f"nobody called @{who} shares styles", "rushes profile search", "usage") from None
         kept, rows = _offline(e)
         cards = [c | {"facts": _facts_of_lock(x)} for x in rows if (c := _card(x)) and c["handle"] == who]
-        return {"handle": who, "styles": cards[:CARDS], "page": 1, "more": False, "copy_of": kept.created_at}
+        return {
+            "handle": who,
+            "styles": cards[:CARDS],
+            "page": 1,
+            "more": False,
+            "copy_of": kept.created_at,
+            "copy_because": e.message,
+        }
     cards = [c for x in _rows(d, "styles", CARDS) if (c := _card(x)) and c["handle"] == who]
-    return {"handle": who, "styles": cards, "page": page, "more": d.get("more") is True, "copy_of": None}
+    return {"handle": who, "styles": cards, "page": page, "more": d.get("more") is True, "copy_of": None, "copy_because": ""}
 
 
 def not_there(ref: str) -> HubError:
@@ -968,50 +1076,49 @@ def download(ref: str, index: Index) -> tuple[bytes, bytes]:
 
 
 # ------------------------------------------------------------------------------------------------ preview pictures
-POSTER_BYTES = 1 << 20
-POSTER_PIXELS = 2048
+POSTER_AGE_S = 60.0  # a page full of pictures asks for the list once
 _PICTURES = ("JPEG", "PNG", "WEBP")
 
 
-CLIP_BYTES = 8 << 20
+_lately: dict[str, tuple[float, Index]] = {}  # address and keys -> when, and the list
 
 
-def _preview(ref: str, what: str) -> str:
-    """Where the hub keeps the clip or the poster of a style: what a list said lately, else asked now."""
+def _listed_preview(ref: str, what: str) -> bytes:
+    """The ``poster`` or ``clip`` of a style's newest version, once it is byte for byte the one in the signed list."""
+    _on()
     if not good_id(ref):
-        raise RushesError("usage", "that is not the name of a shared style", fix="write handle/name")
-    key = (address(), ref, what)
-    kept = _previews.get(key)
-    if kept is None or time.monotonic() - kept[0] > PREVIEW_S:
-        _previews.pop(key, None)
-        preview = _call("GET", f"/hub/v1/profiles/{ref}").get("preview")
-        for k in ("poster", "clip") if isinstance(preview, dict) else ():
-            _seen_preview(ref, preview.get(k))
-        kept = _previews.get(key)
-    if kept is None and what == "clip" and (known := _previews.get((address(), ref, "poster"))):
-        kept = (known[0], known[1].removesuffix("poster") + "clip")
-    if kept is None:
+        raise not_there(ref)
+    key = f"{address()} {os.environ.get('RUSHES_HUB_KEY', '')}"
+    when, listed = _lately.get(key, (0.0, None))
+    if listed is None or time.monotonic() - when > POSTER_AGE_S or listed.expired():
+        listed = index()
+        _lately.clear()
+        _lately[key] = (time.monotonic(), listed)
+    version = next(iter(listed.versions(ref)), None)
+    values = listed.files[f"{ref}@{version}"][1] if version else ""
+    rows = listed.posters if what == "poster" else listed.clips
+    if values not in rows:
         raise HubError("not_found", "this style has no preview yet", "", "usage")
-    return kept[1]
+    sha, size = rows[values]
+    a = _ask("GET", f"/hub/v1/previews/{values}/{what}", limit=size)
+    if a.status != 200:
+        raise refusal(a)
+    if share.sha256(a.body) != sha:
+        raise _bad(f"the {'picture' if what == 'poster' else 'clip'} is not the one in its signed list")
+    return a.body
 
 
 def poster(ref: str) -> bytes:
     """A style's preview picture as a new JPEG made here from its pixels: whatever else was in the file is gone."""
-    a = _ask("GET", _preview(ref, "poster"), limit=POSTER_BYTES)
-    if a.status != 200:
-        raise refusal(a)
-    return repaint(a.body)
+    return repaint(_listed_preview(ref, "poster"))
 
 
 def clip(ref: str) -> bytes:
-    """A style's preview clip, an MP4 of at most ``CLIP_BYTES``. Hubs make these themselves, from public sample footage;
-    it is not in the signed list, so it is shown and never kept."""
-    a = _ask("GET", _preview(ref, "clip"), limit=CLIP_BYTES)
-    if a.status != 200:
-        raise refusal(a)
-    if a.body[4:8] != b"ftyp":
+    """A style's preview clip, an MP4 of at most ``CLIP_BYTES``."""
+    body = _listed_preview(ref, "clip")
+    if body[4:8] != b"ftyp":
         raise _bad("the clip is no MP4")
-    return a.body
+    return body
 
 
 def repaint(raw: bytes) -> bytes:
@@ -1089,18 +1196,37 @@ def as_person(method: str, path: str, body: dict | None = None) -> dict[str, Any
         return _call(method, path, body=body, token=_accounts()[address()]["token"])
     except HubError as e:
         if e.code == "signed_out":
-            sign_out()
+            _forget()
             raise HubError("signed_out", "the hub no longer knows this sign-in", "rushes profile sign-in", "usage") from None
         raise
 
 
-def sign_out() -> bool:
-    """Forget the sign-in on this computer. Whether there was one."""
+def _forget() -> str:
+    """Take the sign-in off this computer, and give its token back once more."""
     if address() not in _accounts():
-        return False
+        return ""
     with _accounts_open() as rows:
-        rows.pop(address(), None)
-    return True
+        return _match(rows.pop(address(), {}).get("token"), _TOKEN)
+
+
+def sign_out() -> dict[str, bool]:
+    """End the sign-in: here first, whatever the hub says, then at the hub. ``{signed_out, told}``."""
+    person_only("sign out")
+    was, token, told = address() in _accounts(), _forget(), False
+    if token:
+        with contextlib.suppress(HubError):  # down, or switched off here
+            told = _ask("DELETE", "/hub/v1/device/token", token=token, total=SIGN_OUT_S).status in (200, 401)  # 401: it was over
+    return {"signed_out": was, "told": told}
+
+
+def my_styles() -> dict[str, dict[str, Any]]:
+    """The person's own styles, withdrawn ones too: name -> ``{status, latest}``. ``latest`` is the ``base`` of the next one."""
+    out = {}
+    for d in _rows(as_person("GET", "/hub/v1/me/styles"), "styles", 1000):
+        name, latest, status = d.get("name"), _whole(d.get("latest"), 1), _one_of(d.get("status"), STATES)
+        if good_id(f"example/{name}") and latest and status:
+            out[name] = {"status": status, "latest": latest}
+    return out
 
 
 @dataclass
@@ -1118,7 +1244,15 @@ class SignIn:
         """Whether the person has said yes in the browser; HubError when they said no or the code is too old."""
         if time.monotonic() > self.ends:
             raise HubError("expired_token", "the code is too old: nobody confirmed it in time", "rushes profile sign-in", "usage")
-        a = _ask("POST", "/hub/v1/device/token", body={"device_code": self.secret, "grant_type": GRANT})
+        try:
+            a = _ask("POST", "/hub/v1/device/token", body={"device_code": self.secret, "grant_type": GRANT})
+        except HubError as e:
+            if e.code != "unreachable":
+                raise
+            return False  # the person is in the browser meanwhile: ask again until the code is too old
+        if a.status == 429 or a.status >= 500:
+            self.every = min(60.0, max(self.every + 5, float(a.retry_after)))
+            return False
         d = _json(a.body)
         if a.status == 200:
             token = _match(d.get("access_token"), _TOKEN)

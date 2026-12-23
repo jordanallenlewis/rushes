@@ -204,12 +204,10 @@ def _picture(fmt="PNG", size=(64, 36), **kw):
 
 
 def test_a_preview_picture_is_painted_again_here(fake_hub):
-    path = f"/hub/v1/previews/{'a' * 64}/poster"
-    fake_hub.answers[ONE] = (200, fake_hub.card("example/quick-cuts") | {"preview": {"poster": path}}, None)
     exif = Image.Exif()
     exif[0x010E] = "SECRET-IN-EXIF"
     for raw in (_picture(), _picture("WEBP"), _picture("JPEG", exif=exif) + b"<script>alert(1)</script>"):
-        fake_hub.answers[path] = (200, raw, None)
+        _shows(fake_hub, raw)
         got = hub.poster("example/quick-cuts")
         assert got[:3] == b"\xff\xd8\xff" and b"SECRET" not in got and b"script" not in got
         assert Image.open(io.BytesIO(got)).size == (64, 36)
@@ -221,24 +219,61 @@ def test_a_preview_picture_is_painted_again_here(fake_hub):
         _picture("BMP"),
         _picture()[:60],
         _picture(size=(2049, 8)),
-        b"x" * (hub.POSTER_BYTES + 1),
     ):
-        fake_hub.answers[path] = (200, raw, None)
+        _shows(fake_hub, raw)
+        _refused("bad_answer" if raw else "not_found", hub.poster, "example/quick-cuts")
+    _shows(fake_hub, b"x" * (hub.POSTER_BYTES + 1))
+    _refused("not_found", hub.poster, "example/quick-cuts")  # a list that names one that large has none
+
+
+def _shows(fake_hub, raw):
+    fake_hub.posters["example/quick-cuts"] = raw
+    fake_hub.sequence += 1
+    hub._lately.clear()
+
+
+def test_a_preview_picture_is_the_listed_one(fake_hub):
+    _refused("not_found", hub.poster, "example/quick-cuts")
+    assert not [p for _, p, _, _ in fake_hub.asked if "previews" in p]
+    raw = _picture()
+    _shows(fake_hub, raw)
+    path = f"/hub/v1/previews/{fake_hub.card('example/quick-cuts')['values_sha256']}/poster"
+    assert hub.poster("example/quick-cuts") and fake_hub.asked[-1][1] == path
+    for other in (_picture(size=(64, 35)), raw + b"x", raw[:-1], b""):
+        fake_hub.answers[path] = (200, other, None)
         _refused("bad_answer", hub.poster, "example/quick-cuts")
+    del fake_hub.answers[path]
+    n = len(fake_hub.asked)
+    for _ in range(3):
+        hub.poster("example/quick-cuts")
+    assert [p for _, p, _, _ in fake_hub.asked[n:]] == [path] * 3  # the list is not asked for with every picture
+
+
+def test_a_hub_that_can_take_no_more_says_it_plainly(fake_hub):
+    for word, said, wait, when in (
+        ("hub_full", "nothing was stored", "7200", "in 2 hours"),
+        ("busy", "too many people", "45", "in 45 seconds"),
+        ("resting", "enough for today", "1", "in 1 second;"),
+        ("resting", "enough for today", "-5\x1b", "later"),
+        ("resting", "enough for today", "9" * 40, "later"),
+        ("resting", "enough for today", "999999999", "in 168 hours"),
+    ):
+        fake_hub.answers[LIST] = (503, {"error": word, "message": "x"}, {"Retry-After": wait})
+        e = _refused(word, hub.search)
+        assert said in e.message and when in e.fix and "\x1b" not in e.message + e.fix
+    hub.index()
+    hub.keep_copy()
+    d = hub.search()
+    assert d["copy_of"] and "enough for today" in d["copy_because"] and d["styles"]
 
 
 def test_a_picture_from_elsewhere_is_not_fetched(fake_hub):
-    for path in (
-        "https://evil.example/x.png",
-        "//evil.example/x",
-        "/hub/v1/previews/../../../etc/passwd",
-        "/hub/v1/index.json",
-        4,
-    ):
+    """The address is made here from the signed list; what the style's page says about it is not used."""
+    _shows(fake_hub, _picture())
+    for path in ("https://evil.example/x.png", "//evil.example/x", "/hub/v1/previews/../../../etc/passwd", 4):
         fake_hub.answers[ONE] = (200, fake_hub.card("example/quick-cuts") | {"preview": {"poster": path}}, None)
-        n = len(fake_hub.asked)
-        _refused("not_found", hub.poster, "example/quick-cuts")
-        assert len(fake_hub.asked) == n + 1
+        assert hub.poster("example/quick-cuts")
+    assert {p.split("/")[3] for _, p, _, _ in fake_hub.asked} == {"index.json", "previews"}
 
 
 def test_every_request_is_the_same_few_facts(fake_hub):

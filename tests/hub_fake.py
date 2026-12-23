@@ -39,6 +39,12 @@ class FakeHub:
         self.about: dict[str, dict[str, Any]] = {}
         self.withdrawn: set[str] = set()
         self.blocked: dict[str, str] = {}
+        self.removed: set[str] = set()
+        self.gone: set[str] = set()  # styles of people who have left
+        self.posters: dict[str, bytes] = {}
+        self.clips: dict[str, bytes] = {}
+        self.previews = {"poster": self.posters, "clip": self.clips}
+        self.tokens = {TOKEN}
         self.answers: dict[str, Any] = {}
         self.asked: list[tuple[str, str, dict[str, str], bytes]] = []
         self.said: list[dict[str, Any]] = []
@@ -113,7 +119,7 @@ class FakeHub:
         rows = [
             self.card(k) | {"file": v[max(v)][0].decode(), "lock": v[max(v)][1].decode()}
             for k, v in self.styles.items()
-            if k not in self.withdrawn
+            if k not in self.withdrawn | self.gone
         ]
         doc = {"format": 1, "created_at": self.made, "licence": "CC0-1.0", "styles": rows}
         return gzip.compress(json.dumps(doc).encode(), mtime=0)
@@ -125,9 +131,20 @@ class FakeHub:
             for k, v in self.styles.items()
             for n, (raw, lock, _) in v.items()
         ]
+        names = {r["file_sha256"]: (r["id"], r["version"]) for r in rows if r["id"] not in self.gone}
+        rows = [r for r in rows if r["file_sha256"] not in self.blocked and r["id"] not in self.gone]
+        blocked = [
+            {"file_sha256": k, "reason": v, "id": names.get(k, (None, None))[0], "version": names.get(k, (None, None))[1]}
+            for k, v in self.blocked.items()
+        ]
+        previews = [
+            {"values_sha256": self.card(k)["values_sha256"]}
+            | {w: {"sha256": share.sha256(d[k]), "bytes": len(d[k])} if k in d else None for w, d in self.previews.items()}
+            for k in {*self.posters, *self.clips}
+        ]
         return {
             "format": 1, "hub": self.name, "sequence": self.sequence, "created_at": self.made, "expires_at": self.expires,
-            "versions": rows, "blocked": [{"file_sha256": k, "reason": v} for k, v in self.blocked.items()],
+            "versions": rows, "blocked": blocked, "previews": previews,
             "snapshot": {"path": "/elsewhere", "sha256": share.sha256(snap), "bytes": len(snap), "created_at": self.made,
                          "styles": len(rows), "complete": True} if self.with_snapshot else None,
         }  # fmt: skip
@@ -152,21 +169,37 @@ class FakeHub:
         if parts[:1] == ["snapshot"]:
             return 200, self.snapshot(), None
         if parts == ["profiles"]:
-            return 200, {"styles": [self.card(k) for k in self.styles if k not in self.withdrawn], "page": 1, "more": False}, None
+            return (
+                200,
+                {"styles": [self.card(k) for k in self.styles if k not in self.withdrawn | self.gone], "page": 1, "more": False},
+                None,
+            )
         if parts == ["device"]:
             doc = {"device_code": "d" * 43, "user_code": "BCDF-GHJK", "verification_uri": f"{self.url}/hub/device",
                    "expires_in": 300, "interval": 1}  # fmt: skip
             return 200, doc, None
+        if parts == ["device", "token"] and method == "DELETE":
+            token = head.get("Authorization", "").removeprefix("Bearer ")
+            if token not in self.tokens:
+                return 401, {"error": "bad_token", "message": "it was over already"}, None
+            self.tokens.discard(token)
+            return 200, {"done": True}, None
         if parts == ["device", "token"]:
+            self.tokens.add(TOKEN)
             if self.pending:
                 self.pending -= 1
                 return 400, {"error": "authorization_pending", "message": "wait"}, None
             return 200, {"access_token": TOKEN, "token_type": "bearer", "expires_in": 15552000, "scope": "hub"}, None
-        signed_in = head.get("Authorization") == f"Bearer {TOKEN}"
-        if (method != "GET" or parts == ["me"]) and not signed_in:
+        signed_in = head.get("Authorization", "").removeprefix("Bearer ") in self.tokens
+        if (method != "GET" or parts[:1] == ["me"]) and not signed_in:
             return 401, {"error": "signed_out", "message": "sign in"}, None
         if parts == ["me"]:
             return 200, {"handle": "example", "scope": "hub"}, None
+        if parts == ["me", "styles"]:
+            return 200, {"styles": [self.mine(k) for k in self.styles if k.startswith("example/")]}, None
+        if parts[:1] == ["previews"] and len(parts) == 3 and parts[2] in self.previews:
+            found = [v for k, v in self.previews[parts[2]].items() if self.card(k)["values_sha256"] == parts[1]]
+            return (200, found[0], None) if found else no
         if parts == ["reports"]:
             return 201, {"id": "r1"}, None
         if parts[:1] == ["people"]:
@@ -199,7 +232,7 @@ class FakeHub:
             n, _, ending = parts[4].partition(".")
             raw, lock, _ = self.styles[name].get(int(n), (b"", b"", ""))
             return (200, raw if ending == "toml" else lock, None) if raw else no
-        if name in self.withdrawn:
+        if name in self.withdrawn | self.gone:
             return no
         if parts[3:] == ["rating"]:
             return 200, {"stars": json.loads(body)["stars"]}, None
@@ -211,12 +244,17 @@ class FakeHub:
                  "file_sha256": share.sha256(raw), "published_at": when(-1)} for n, (raw, _, ch) in self.styles[name].items()]  # fmt: skip
         return 200, self.card(name) | {"versions": rows, "preview": None}, None
 
+    def mine(self, name: str) -> dict[str, Any]:
+        status = "removed" if name in self.removed else "withdrawn" if name in self.withdrawn else "public"
+        return {"name": name.partition("/")[2], "status": status, "latest": max(self.styles[name]), "updated_at": self.made}
+
     def _publish(self, name: str, d: dict[str, Any]) -> tuple[int, Any, None]:
         latest = max(self.styles.get(name, {0: 0}))
         if d["base"] != latest:
             return 409, {"error": "version_conflict", "message": "a newer version is there", "latest": latest}, None
         shared = share.read(d["file"].encode())
         shared.share |= {"id": name, "version": latest + 1}
+        self.withdrawn.discard(name)
         self.styles.setdefault(name, {})[latest + 1] = (shared.text().encode(), d["lock"].encode(), d.get("changes", ""))
         self.sequence += 1
         return 201, {"created": True, "version": latest + 1}, None
