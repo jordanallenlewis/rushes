@@ -22,7 +22,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from . import directions
+from . import directions, origin
 from . import feedback as fb
 
 FILE = "thread.json"
@@ -111,7 +111,9 @@ def say(
         said_before = thread["messages"]
         parsed = directions.parse_to_run(ctx, base_profile, clean, at=at, selected=selected, llm=llm, messages=said_before)
         note = None if parsed.get("understood") else {"t": float(at or 0.0), "text": clean, "scope": "video"}
-        fb.save(take, run, _merge(fb.read_doc(take), parsed, note), base_profile)
+        # what a language model read into the message is the model's choice, not the person's
+        with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
+            fb.save(take, run, _merge(fb.read_doc(take), parsed, note), base_profile)
         res = fb.apply_to_run(ctx, base_profile)
         status, answer, said = _reply(parsed, res, note)
         msgs = list(thread["messages"])

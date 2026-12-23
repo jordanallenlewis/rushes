@@ -38,6 +38,7 @@ USER_FILES = {
     "edits",
     "signoff",
     "feedback",
+    "feedback_by",
     "thread",
 }  # authored by people or agents (signoff, feedback, thread: their review): errors are usage errors
 

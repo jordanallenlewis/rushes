@@ -397,15 +397,17 @@ def render_band(
     position: str = "auto",
     accent: str = "auto",
     ocr: bool = True,
+    box: tuple[int, int, int, int] | None = None,
 ) -> BandResult:
     """Render one band thumbnail from a real ``frame`` (HxWx3 uint8). ``faces``: face boxes ``[x, y, w, h]`` in frame
-    pixels. ``position``: auto, top or bottom. ``accent``: auto (the frame's hue) or ``#RRGGBB``."""
+    pixels. ``position``: auto, top or bottom. ``accent``: auto (the frame's hue) or ``#RRGGBB``.
+    ``box``: the part of the frame to show, when the frame was chosen for it."""
     frame = np.asarray(frame, np.uint8)
     if frame.ndim != 3 or frame.shape[2] != 3:
         raise ValueError("frame must be an HxWx3 uint8 array")
     width, height = canvas
     faces = [list(map(float, box[:4])) for box in faces or []]
-    x0, y0, crop_w, crop_h = cover_crop(frame.shape[1], frame.shape[0], canvas, faces)
+    x0, y0, crop_w, crop_h = box or cover_crop(frame.shape[1], frame.shape[0], canvas, faces)
     image = Image.fromarray(frame[y0 : y0 + crop_h, x0 : x0 + crop_w]).resize((width, height), Image.Resampling.LANCZOS)
     image = ImageEnhance.Contrast(image).enhance(GRADE_CONTRAST)
     image = ImageEnhance.Color(image).enhance(GRADE_SATURATION)

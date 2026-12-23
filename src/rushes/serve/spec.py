@@ -55,6 +55,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/profiles", "profile list"),
     ("GET", "/api/profiles/{profile}/explain", "profile explain"),
     ("GET", "/api/profiles/{profile}/history", "profile history"),
+    ("POST", "/api/profiles/{profile}/restore", "profile restore"),
     ("GET", "/api/profiles/{profile}/learn", "profile learn"),
     ("POST", "/api/profiles/{profile}/learn", "profile learn"),
     ("POST", "/api/profiles/{profile}/notes", "profile notes"),
@@ -85,6 +86,8 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/takes/{take}/versions", "version list"),
     ("GET", "/api/takes/{take}/versions/compare", "version compare"),
     ("POST", "/api/takes/{take}/versions/{n}/revert", "version revert"),
+    ("GET", "/api/takes/{take}/keep", "keep"),
+    ("POST", "/api/takes/{take}/keep", "keep"),
     ("GET", "/api/takes/{take}/signoff", "signoff status"),
     ("POST", "/api/takes/{take}/signoff/{group}", "signoff"),
     ("GET", "/api/takes/{take}/qa", None),
@@ -107,6 +110,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/media/{take}/{profile}/live/{stage}/{k}.jpg", None),
     ("GET", "/media/{take}/{profile}/file/{name}", None),
     ("GET", "/media/{take}/{profile}/beforeafter/{stage}", None),
+    ("GET", "/media/{take}/{profile}/keep/{view}", None),
 ]
 
 FEEDBACK_LIVE = True  # R3 (rushes feedback): show, save and apply are wired in
@@ -134,6 +138,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "lan": True,
         "open_folder": True,  # the API sets it per request: true only for a loopback client
         "signoff": True,  # run / rerun bodies take "signoff": true (hands-on: the render waits for sign-off)
+        "keep": "keep" in sub.choices,  # GET/POST /api/takes/{take}/keep, its pictures, POST /api/profiles/{p}/restore
         "new_take": True,  # POST /api/takes and GET /api/takes/{take}/files
         "upload": True,  # PUT /api/takes/{take}/upload/{name}
         "upload_resume": True,  # PUT with Content-Range (chunks) and GET of the same URL: how far it got (#44)

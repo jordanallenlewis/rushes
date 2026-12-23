@@ -134,7 +134,7 @@ If Rushes saved you an edit, a star helps others find it.
 | **B-roll and graphics** | Inserts cut in on spoken cues. Optional phrase cards appear word by word, with grouped entrances for lower thirds, chapters and stats. Link and end cards are also available. | HyperFrames or the built-in renderer |
 | **Shorts and packaging** | Vertical Shorts, thumbnail candidates with a scorecard, title, description, chapters | Rushes packager |
 | **Quality gates** | Loudness, true peak, A/V sync, black frames, leftover pauses, caption reading speed and word timing, requested graphics, platform limits, secrets on screen | FFmpeg, RapidOCR, gitleaks |
-| **Steering** | Web studio, `--set` overrides, `edits.json`, sign-off, an MCP server for your own agent; editable OTIO, EDL, Premiere XML and FCPXML timelines | Rushes |
+| **Steering** | Web studio, `--set` overrides, `edits.json`, sign-off, keeping your choices from a finished video for the next one, an MCP server for your own agent; editable OTIO, EDL, Premiere XML and FCPXML timelines | Rushes |
 | **Publishing** | YouTube upload, private by default, privacy read back | google-api-python-client |
 
 **Optional add-ons**, each pulled from its upstream project when you install it (Rushes contains none of their code):
