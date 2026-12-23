@@ -11,5 +11,5 @@ permissions: {}
 jobs:
   full-ci:
     if: github.event.label.name == 'full-ci'
-    permissions: {contents: read, pull-requests: read}  # the most any ci.yml job asks for (secrets: gitleaks lists the PR's commits)
+    permissions: {contents: read}  # the most any ci.yml job asks for
     uses: ./.github/workflows/ci.yml  # zizmor: ignore[self-repository] the documented local form; actionlint checks it

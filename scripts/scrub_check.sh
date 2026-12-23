@@ -85,6 +85,8 @@ fi
 
 if command -v gitleaks >/dev/null; then
   gitleaks detect --no-banner --redact -s . || fail=1
+elif [[ -n "${REQUIRE_GITLEAKS:-}" ]]; then
+  echo "gitleaks is required here and not installed"; fail=1
 else
   echo "note: gitleaks not installed locally; CI runs it"
 fi
