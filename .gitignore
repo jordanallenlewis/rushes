@@ -25,6 +25,7 @@ ui/test-results/
 ui/playwright-report/
 !ui/mock/fixtures/root/*/_rushes/
 ui/dist-dev/
+ui/mock/.hub-clips/
 
 # the take lock rushes run holds while it writes edits.json
 .edits.lock
