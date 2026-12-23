@@ -770,7 +770,7 @@ paths:
   /api/profiles/{profile}/publish:
     post:
       tags: [cli]
-      summary: "rushes profile publish <profile>. Without seen: exactly what would become public {style, version, file, lock, lock_says_you_set, left_out: [{key, class, why}], changed_settings, licence, changes, good_for, not_for, seen}. With seen (that hash) and confirm (the style's handle/name, typed by the person), from the studio's own page (an Origin header): publishes exactly that, {page, created, note}. 409 changed when it is no longer the same, 409 version_conflict with data.latest: ask again with base"
+      summary: "rushes profile publish <profile>. Without seen: exactly what would become public {style, version, file, lock, lock_says_you_set, description, settings, status, left_out: [{key, class, why}], changed_settings, licence, changes, good_for, not_for, seen}. With seen (that hash) and confirm (the style's handle/name, typed by the person), from the studio's own page (an Origin header): publishes exactly that, {page, created, note}. 409 changed when it is no longer the same, 409 version_conflict with data.latest: ask again with base"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
       requestBody:
         required: true
@@ -788,7 +788,7 @@ paths:
   /api/hub:
     get:
       tags: [cli]
-      summary: "rushes profile hub: whether shared styles are on here and who is signed in {enabled, address, has_key, handle, profiles, back: {profile: the version an update can be undone to}, signin: {state: waiting|done|failed, code, link, message} or null}. Asks nobody. Never the sign-in itself"
+      summary: "rushes profile hub: whether shared styles are on here and who is signed in {enabled, address, has_key, handle, profiles, back: {profile: the version an update can be undone to}, shared: {profile: {style, version} published from this computer}, signin: {state: waiting|done|failed, code, link, message} or null}. Asks nobody. Never the sign-in itself"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}

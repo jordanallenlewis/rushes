@@ -23,6 +23,7 @@ Invariants:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -642,6 +643,7 @@ def publish(
         "lock_says_you_set": sorted(lock.local),
         "left_out": [{"key": x.key, "class": x.cls, "why": x.why} for x in made.left_out],
         "changed_settings": diff,
+        "description": hub.words(new.get("description"), share.MAX_DESCRIPTION),
         "settings": in_words(made.shared),
         "seen": seen,
         "done": False,
@@ -662,7 +664,7 @@ def publish(
         "Left out:" if made.left_out else "Nothing was left out.",
         *(f"  {x.key}: {x.why}" for x in made.left_out),
     ]  # fmt: skip
-    return Plan(data, lines, "publish it?", lambda: _send(ref, body, new))
+    return Plan(data, lines, "publish it?", lambda: _send(ref, body, new, profile))
 
 
 def _public_values(ref: str, version: int) -> dict[str, Any]:
@@ -674,9 +676,48 @@ def _public_values(ref: str, version: int) -> dict[str, Any]:
         return {}
 
 
-def _send(ref: str, body: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
+def _shares() -> Path:
+    return hub.settings.path().with_name("hub-shared.json")
+
+
+def shared() -> dict[str, dict[str, Any]]:
+    """The profiles of this computer that were published at this hub from here: profile -> ``{style, version}``. No request,
+    so it cannot know what was withdrawn elsewhere."""
+    from .lan import _read_json  # noqa: PLC0415
+
+    doc = _read_json(_shares())
+    rows = doc.get(hub.address()) if isinstance(doc, dict) else None
+    out = {}
+    for profile, row in rows.items() if isinstance(rows, dict) else ():
+        if isinstance(row, dict) and hub.good_id(str(row.get("style"))) and isinstance(row.get("version"), int):
+            out[profile] = {"style": row["style"], "version": row["version"]}
+    return out
+
+
+def _share_noted(ref: str, profile: str = "", version: int = 0) -> None:
+    """Remember that ``profile`` is public as ``ref``; without a profile, that ``ref`` is public no more."""
+    from .lan import _read_json, _write_private, locked  # noqa: PLC0415
+
+    f = _shares()
+    with contextlib.suppress(OSError):  # it is only a note: what was published or withdrawn stays so
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with locked(f):
+            doc = _read_json(f)
+            doc = doc if isinstance(doc, dict) else {}
+            rows = doc.get(hub.address())
+            rows = (
+                {k: v for k, v in rows.items() if isinstance(v, dict) and v.get("style") != ref} if isinstance(rows, dict) else {}
+            )
+            if profile:
+                rows[profile] = {"style": ref, "version": version}
+            _write_private(f, (json.dumps(doc | {hub.address(): rows}, indent=2) + "\n").encode())
+
+
+def _send(ref: str, body: dict[str, Any], values: dict[str, Any], profile: str) -> dict[str, Any]:
     d = hub.as_person("POST", f"/hub/v1/profiles/{ref}/versions", body)
     version = body["base"] + 1
+    if Path(profile).name == profile:  # a name, not a file somewhere
+        _share_noted(ref, profile, version)
     public = _public_values(ref, version)
     note = ""
     if not public:
@@ -703,6 +744,8 @@ def withdraw(text: str) -> Plan:
 
     def act() -> dict[str, Any]:
         hub.as_person("DELETE", path)
+        if not version:
+            _share_noted(ref)
         return {}
 
     what = f"{ref}, version {version}," if version else ref

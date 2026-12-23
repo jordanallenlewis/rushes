@@ -307,6 +307,7 @@ def state() -> dict[str, Any]:
         "has_key": bool(hub.KEYS or hub.os.environ.get("RUSHES_HUB_KEY")),
         "handle": hub.account() if hub.address() else "",
         "profiles": (mine := hub_styles.mine()),
+        "shared": hub_styles.shared(),
         "back": {k: n for k in mine if (n := hub_styles.before(k))},
     }
 

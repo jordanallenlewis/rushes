@@ -147,9 +147,14 @@ def test_publishing_from_the_page(api, fake_hub):
     assert _post(api, path, good | {"good_for": "other"}, 409, PAGE)["code"] == "changed"
     _post(api, path, good | {"yes": True}, 400, PAGE)
     assert not [1 for m, p, *_ in fake_hub.asked if m == "POST" and "/device" not in p]
+    assert look["description"] == "My show" and _get(api, "/api/hub")["shared"] == {}
     assert _post(api, path, good, 200, PAGE)["created"] and 1 in fake_hub.styles["example/my-show"]
+    n = len(fake_hub.asked)
+    assert _get(api, "/api/hub")["shared"] == {"my-show": {"style": "example/my-show", "version": 1}}
+    assert len(fake_hub.asked) == n  # known here, nobody was asked
     assert _post(api, "/api/hub/styles/example/my-show/withdraw", {})["done"] is False
     assert _post(api, "/api/hub/styles/example/my-show/withdraw", {"yes": True})["done"]
+    assert _get(api, "/api/hub")["shared"] == {}
 
 
 def test_rate_and_report(api, fake_hub):
