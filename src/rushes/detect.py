@@ -48,10 +48,13 @@ def gitleaks_scan(text: str) -> tuple[list[dict], str]:
         return [], "absent"
     try:
         r = subprocess.run(
-            ["gitleaks", "stdin", "--no-banner", "--report-format", "json", "--report-path", "-", "--exit-code", "0"],
+            # --ignore-gitleaks-allow: the text is what a viewer reads, so an allow comment on screen excuses nothing
+            ["gitleaks", "stdin", "--no-banner", "--report-format", "json", "--report-path", "-", "--exit-code", "0"]
+            + ["--ignore-gitleaks-allow"],
             input=text,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # gitleaks reads and writes UTF-8, whatever the system's locale
         )
         if r.returncode != 0:
             return [], "failed"

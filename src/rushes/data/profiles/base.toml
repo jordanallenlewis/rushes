@@ -389,7 +389,7 @@ mode = "running"
 burn = true
 clean_repeats = false
 style = "clean"
-highlight = "auto"   # spoken / keywords / both; auto follows style (highlight = spoken, clean = keywords)
+highlight = "auto"   # spoken / keywords / both / none; auto follows style (highlight = spoken, clean = keywords)
 keyword_colour = ""  # highlight = both: the keywords' colour; empty = a light tint opposite the accent
 animate = "none"     # how a cue enters: none / fade / pop / bounce / rise
 case = "as_spoken"   # burned-in letter case: as_spoken / upper / lower (cue files stay as spoken)

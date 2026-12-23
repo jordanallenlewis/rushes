@@ -16,6 +16,7 @@ from jsonschema import Draft202012Validator
 
 from ..disclosure import FRAMES_KEY
 from ..llm import LLMError, Provider, ask_tiers
+from ..phrases import half_phrase, is_adverb, is_function, shorten, whole_spans
 from ..util import extract_json, log
 
 SCHEMA_ID = "rushes.thumb-creative/2"
@@ -434,8 +435,9 @@ def _measurement_errors(words: list[str]) -> list[str]:
 
 _DATE_WORDS = set(
     "CENTURY CENTURIES DECADE DECADES ERA JANUARY FEBRUARY MARCH APRIL MAY JUNE JULY AUGUST SEPTEMBER OCTOBER "
-    "NOVEMBER DECEMBER".split()
+    "NOVEMBER DECEMBER EARLY LATE MID".split()
 )
+_LOOSE_DATES = {"EARLY", "LATE", "MID"}  # a date word only beside a date: LATE 2014, not LATE TRAINS
 _PRONOUNS = set("I WE YOU THEY HE SHE IT US THEM ME THIS THAT THESE THOSE".split())
 _AUXILIARIES = set("AM CAN COULD DID DO DOES HAD HAS HAVE MAY MIGHT MUST SHALL SHOULD WAS WERE WILL WOULD BEEN BEING".split())
 _CONTRASTS = {"BUT", "VS", "VERSUS", "INSTEAD"}
@@ -459,7 +461,10 @@ def headline_fragment(words: list[str]) -> str | None:
         return "headline fragment: a bare date or number, with no subject or claim"
     if words[-1] in _PREPOSITIONS | _AUXILIARIES | _CONNECTORS | {"SINCE"}:
         return f"headline fragment: ends on {words[-1]!r}, half a phrase"
-    if any(_is_date(word) or word in _DATE_WORDS for word in words):
+    if (half := half_phrase(words)) or is_adverb(words[-1]):
+        return f"headline fragment: {half or f'ends on {words[-1]!r}'}"
+    dated = any(_is_date(word) or word in _DATE_WORDS - _LOOSE_DATES for word in words)
+    if dated:
         rest = [word for word in content if not _is_date(word) and word not in _DATE_WORDS]
         claim = any(_verb_like(w) or _past_verb(w) or w in _CHANGES or w in _CONTRASTS for w in rest)
         subject = any(
@@ -648,7 +653,15 @@ def select_creative(data: dict[str, Any], request: CreativeRequest) -> dict[str,
 
 
 def _title_words(title: str) -> list[str]:
-    return [word.upper() for word in re.findall(r"[A-Za-z0-9]+", title) if len(word) <= 14][:4]
+    """At most four words of the title that are a complete phrase; else its longest content word, never a cut."""
+    words = title.split()
+    found = shorten(words, 4) if half_phrase(words) is None else None
+    part = " ".join(words[found[0] : found[1]] if found else [])
+    out = [word.upper() for word in re.findall(r"[A-Za-z0-9]+", part)]
+    if out and all(len(word) <= 14 for word in out):
+        return out
+    content = [w for w in re.findall(r"[A-Za-z0-9]+", title) if not is_function(w) and not w.isdigit() and len(w) <= 14]
+    return [max(content, key=len).upper()] if content else []
 
 
 def plain_creative(request: CreativeRequest) -> dict[str, Any]:
@@ -660,8 +673,6 @@ def plain_creative(request: CreativeRequest) -> dict[str, Any]:
         words.pop(0)
     if not words:
         words = ["VIDEO"]
-    if len(words) == 1:
-        words.append(words[0])
     emphasis_index = max(range(len(words)), key=lambda index: (len(words[index]), -index))
     emphasized = words[emphasis_index]
     start = emphasis_index
@@ -712,11 +723,12 @@ def transcript_headline(request: CreativeRequest, *, taken: Callable[[str], bool
     """A plain brief from the first transcript phrase that passes every option check, fragments included, and that
     ``taken`` does not reject; ``None`` when the transcript has no such phrase. The title in ``request`` stays the
     reference for the topic-label check."""
-    tokens = [word.upper() for word in _words(request.transcript_excerpt)]
+    spoken = request.transcript_excerpt.split()
+    spans = [[word.upper() for word in _words(" ".join(spoken[i:j]))] for i, j in whole_spans(spoken, 4)]
     for size in (3, 2, 4):
-        for start in range(len(tokens) - size + 1):
-            phrase = " ".join(tokens[start : start + size])
-            if any(len(word) > 14 for word in tokens[start : start + size]):
+        for part in (part for part in spans if len(part) == size):
+            phrase = " ".join(part)
+            if any(len(word) > 14 for word in part):
                 continue
             brief = plain_creative(replace(request, title=phrase))  # a repeated frame still changes side or mood
             option = {key: brief[key] for key in ("lines", "subject_side", "mood")} | {"claim": phrase}

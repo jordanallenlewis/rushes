@@ -468,6 +468,7 @@ def test_skin_stage_writes_exact_frames_and_gates(ctx_factory, tmp_path, fake_mo
     ctx, edl = _ctx(ctx_factory, main, 1.0, [(0.1, 0.5), (0.6, 0.9)])
     assert run_stage(ctx, load_stages()["skin"])
     doc = read_artifact(ctx.w("skin.json"), "skin")
+    assert doc["version"].startswith("skin/")
     assert doc["role"] == "main"  # a single-camera talking head keeps the original main-rush behavior
     for k, p in enumerate(from_dicts(edl["pieces"], FPS)):
         rec = doc["pieces"][f"{k:04d}"]

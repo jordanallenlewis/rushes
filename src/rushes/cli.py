@@ -729,7 +729,7 @@ def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
         d = {"rows": rows, "warnings": []}
     else:
         try:
-            d = style_notes.propose(prof, text, Provider(prof.section("llm")))
+            d = style_notes.propose(prof, text, Provider({**prof.section("llm"), "job": "notes"}))
         except ValueError as e:
             raise RushesError("usage", str(e), fix="shorten the notes") from None
         rows = profile_proposal.select(d["rows"], args.accept)

@@ -108,7 +108,7 @@ class SceneProvider(Provider):
             if model not in _PIPES:
                 torch = importlib.import_module("torch")
                 pipeline = getattr(importlib.import_module("diffusers"), PIPELINE)
-                pipe = pipeline.from_pretrained(model, torch_dtype=torch.bfloat16, local_files_only=True)
+                pipe = pipeline.from_pretrained(model, dtype=torch.bfloat16, local_files_only=True)
                 pipe.enable_model_cpu_offload()
                 _PIPES[model] = pipe
             return _PIPES[model]
@@ -132,4 +132,5 @@ class SceneProvider(Provider):
         ).images[0]
         request.output.parent.mkdir(parents=True, exist_ok=True)
         image.save(request.output, format="PNG")
-        return Generated(request.output, model=model)
+        version = getattr(importlib.import_module("diffusers"), "__version__", None)
+        return Generated(request.output, model=model, version=version)

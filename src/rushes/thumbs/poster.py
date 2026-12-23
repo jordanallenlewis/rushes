@@ -12,7 +12,9 @@ the subject:
   darker gradient; ``thin`` = a dark, quiet grade (the frame dimmed, a vignette) and light, widely spaced type with a
   thin rule above it.
 - **Words:** at most ``max_words`` (default 3), upper case, on one line, or two balanced lines when that makes the
-  letters clearly bigger. Accent words are kept when the line is shortened.
+  letters clearly bigger. A longer line gives a complete phrase out of it, around its accent words, or no words. They
+  sit at the bottom or the top; when a face fills both, or with ``position = "side"``, stacked in the free space
+  beside it.
 - **Font:** the bundled Anton (heavy) or Inter, a font file, or an installed family looked up with fontconfig
   (``fc-match``); empty = the brand font when one is set, else the look's own (Anton, or Inter for thin).
 - **Number:** an optional badge in the left corner away from the words (a step number, an episode), in the accent
@@ -21,10 +23,15 @@ the subject:
 `render_poster` returns the image, a JSON-ready brief and its gates: ``clear_of_faces`` (no word over a face),
 ``text_contrast`` (WCAG contrast of the text against the brightest picture behind it, at least ``MIN_CONTRAST``) and
 ``legible_at_168`` (OCR at 168x94 when an OCR engine is installed, else the glyph height there).
+
+Invariants:
+- Words that cannot sit above or below a face go beside it, never over it. Test: tests/test_thumbs_poster.py::test_a_face_that_fills_the_height_gets_its_words_beside_it
+- A long headline is shortened to a complete phrase or left out. Test: tests/test_thumbs_poster.py::test_a_long_headline_is_never_cut_mid_phrase
 """
 
 from __future__ import annotations
 
+import itertools
 import re
 import shutil
 import subprocess
@@ -44,8 +51,10 @@ from .band import (
     contrast_ratio,
     cover_crop,
     dominant_accent,
+    fit_words,
     lift_for_contrast,
     parse_hex,
+    picture_alone,
 )
 
 FONTS = Path(__file__).parents[1] / "data" / "fonts"
@@ -91,13 +100,45 @@ def resolve_font(name: str, base: Path | None = None, look: str = "bold") -> tup
 
 
 def trim_words(words: list[str], accent: set[int], max_words: int) -> tuple[list[str], set[int]]:
-    """At most ``max_words``, keeping the accent words and the words around them (a short headline is a phrase)."""
-    if len(words) <= max_words:
-        return words, accent
-    first = min(accent) if accent else 0
-    start = max(0, min(first, len(words) - max_words))
-    kept = words[start : start + max_words]
-    return kept, {i - start for i in accent if start <= i < start + max_words}
+    """At most ``max_words``, as a complete phrase around the accent words, or no words (`band.fit_words`)."""
+    return fit_words(words, accent, max_words)
+
+
+def side_room(width: int, faces: list[list[float]]) -> tuple[str, float, float]:
+    """The wider free space beside the faces, hair and ears included: ``(left or right, x0, x1)`` in canvas pixels."""
+    pad = 0.035 * width
+    if not faces:
+        return "left", pad, width * 0.5
+    left = min(b[0] - 0.12 * b[2] for b in faces) - pad / 2
+    right = max(b[0] + 1.12 * b[2] for b in faces) + pad / 2
+    return ("left", pad, max(pad, left)) if left > width - right else ("right", min(width - pad, right), width - pad)
+
+
+def side_crop(crop: tuple[int, int, int, int], frame_w: int, faces: list[list[float]]) -> tuple[int, int, int, int]:
+    """``crop`` moved sideways inside the frame so the faces stand to one side and the words get the room."""
+    x0, y0, w, h = crop
+    if not faces:
+        return crop
+    left, right = min(b[0] - 0.2 * b[2] for b in faces), max(b[0] + 1.2 * b[2] for b in faces)
+    options = [float(np.clip(x, 0, frame_w - w)) for x in (left, right - w)]
+    room = lambda x: max(left - x, x + w - right)  # noqa: E731
+    return round(max(options, key=room)), y0, w, h
+
+
+def _stack(words: list[str], font_path: Path, room: tuple[float, float], look: str) -> tuple[list[list[int]], Any]:
+    """Word indexes per line and the font for a column: the line breaks that give the biggest letters."""
+    best: tuple[list[list[int]], Any] | None = None
+    for breaks in itertools.product((False, True), repeat=len(words) - 1):
+        rows: list[list[int]] = [[0]]
+        for i, split in enumerate(breaks, 1):
+            rows.append([i]) if split else rows[-1].append(i)
+        texts = [" ".join(words[i] for i in row) for row in rows]
+        tallest = min(room[1] * TEXT_HEIGHT[look], room[1] * 0.8 / (1.15 * len(rows)))
+        font = _fit(font_path, texts, room[0], tallest, TRACKING[look])
+        if best is None or font.size > best[1].size:
+            best = rows, font
+    assert best is not None
+    return best
 
 
 def detail_crop(frame: np.ndarray, canvas: tuple[int, int], faces: list[list[float]]) -> tuple[int, int, int, int]:
@@ -173,6 +214,18 @@ def _draw_word(draw: ImageDraw.ImageDraw, xy: tuple[float, float], word: str, fo
     return x - xy[0] - tracking * font.size
 
 
+POSTER_GATES = ("clear_of_faces", "text_contrast", "legible_at_168")
+MIN_SIDE_ROOM = 0.2  # of the canvas width a column of words beside a face needs
+
+
+def side_room_fits(frame: np.ndarray, canvas: tuple[int, int], faces: list[list[float]], canvas_faces: list[list[float]]) -> bool:
+    """Whether a face leaves a column for the words, once the crop has moved it to one side."""
+    x0, _y0, crop_w, _h = side_crop(cover_crop(frame.shape[1], frame.shape[0], canvas, faces), frame.shape[1], faces)
+    moved = [[(b[0] - x0) * canvas[0] / crop_w, 0.0, b[2] * canvas[0] / crop_w, 0.0] for b in faces]
+    _side, a, b = side_room(canvas[0], moved or canvas_faces)
+    return b - a >= MIN_SIDE_ROOM * canvas[0]
+
+
 def render_poster(
     frame: np.ndarray,
     canvas: tuple[int, int],
@@ -190,12 +243,10 @@ def render_poster(
     ocr: bool = True,
 ) -> BandResult:
     """Render one poster thumbnail from a real ``frame`` (HxWx3 uint8). ``faces``: face boxes ``[x, y, w, h]`` in frame
-    pixels. ``position``: auto, top or bottom (where the words sit). ``accent``: auto (the frame's hue) or ``#RRGGBB``."""
+    pixels. ``position``: auto, top, bottom or side (where the words sit). ``accent``: auto (the frame's hue) or ``#RRGGBB``."""
     frame = np.asarray(frame, np.uint8)
     if frame.ndim != 3 or frame.shape[2] != 3:
         raise ValueError("frame must be an HxWx3 uint8 array")
-    if not words:
-        raise ValueError("the poster needs at least one word")
     look = look if look in LOOKS else "bold"
     words, accent_index = trim_words([w.upper() for w in words], set(accent_index), max(1, int(max_words)))
     font_path = font or resolve_font("", look=look)[0]
@@ -204,6 +255,8 @@ def render_poster(
     x0, y0, crop_w, crop_h = (detail_crop if crop == "detail" else lambda f, c, fa: cover_crop(f.shape[1], f.shape[0], c, fa))(
         frame, canvas, faces
     )
+    if position == "side":
+        x0, y0, crop_w, crop_h = side_crop((x0, y0, crop_w, crop_h), frame.shape[1], faces)
     image = Image.fromarray(frame[y0 : y0 + crop_h, x0 : x0 + crop_w]).resize((width, height), Image.Resampling.LANCZOS)
     if look == "thin":  # dark and quiet: dimmed, a little desaturated, a vignette
         image = ImageEnhance.Brightness(ImageEnhance.Color(image).enhance(0.8)).enhance(0.62)
@@ -216,7 +269,18 @@ def render_poster(
     scale = width / crop_w
     canvas_faces = [[(b[0] - x0) * scale, (b[1] - y0) * scale, b[2] * scale, b[3] * scale] for b in faces]
 
-    rows, fnt = _layout(words, font_path, canvas, look)
+    if not words:
+        return picture_alone(image, canvas, [x0, y0, crop_w, crop_h], "rushes.thumb-poster/1", POSTER_GATES)
+
+    left_right, room0, room1 = side_room(width, canvas_faces)
+    beside = position == "side" and room1 - room0 >= MIN_SIDE_ROOM * width
+    badge_room = height * 0.3 if beside and number else 0.0  # the badge sits above the column
+    column = (room0, room1) if beside else (0.0, float(width))
+    rows, fnt = (
+        _stack(words, font_path, (room1 - room0, height - badge_room), look)
+        if beside
+        else _layout(words, font_path, canvas, look)
+    )
     tracking = TRACKING[look]
     gap = round(fnt.size * 0.12)
     sizes = [_line_size(fnt, " ".join(words[i] for i in row), tracking) for row in rows]
@@ -227,27 +291,42 @@ def render_poster(
     gray = cv2.cvtColor(np.asarray(image, np.uint8), cv2.COLOR_RGB2GRAY).astype(np.float32)
     energy = cv2.magnitude(cv2.Sobel(gray, cv2.CV_32F, 1, 0), cv2.Sobel(gray, cv2.CV_32F, 0, 1))
     costs: dict[str, float] = {}
-    for side, top in spots.items():
+    for side, top in {} if beside else spots.items():
         rect = (0, int(top), width, int(top + block_h))
         costs[side] = round(
             100.0 * sum(_overlaps(rect, b) for b in canvas_faces)
             + float(energy[rect[1] : rect[3]].mean()) / max(float(energy.mean()), 1e-6),
             4,
         )
-    side = position if position in spots else min(costs, key=lambda s: (costs[s], s != "bottom"))
-    block_top = spots[side]
+    if beside:
+        side, block_top = left_right, badge_room + (height - badge_room - block_h) / 2
+    else:
+        side = position if position in spots else min(costs, key=lambda s: (costs[s], s != "bottom"))
+        if position == "auto" and costs[side] >= 100.0 and side_room_fits(frame, canvas, faces, canvas_faces):
+            return render_poster(
+                frame, canvas, words, accent_index, faces=faces, look=look, position="side", accent=accent, font=font,
+                number=number, crop=crop, max_words=max_words, ocr=ocr,
+            )  # fmt: skip
+        block_top = spots[side]
+    block = (int(column[0]), int(block_top), int(column[1]), int(block_top + block_h))
 
     # the shade behind the words: full from the edge they sit at to the far side of the words, then a soft fade
     pixels = np.asarray(image, np.float32)
     ys = np.arange(height, dtype=np.float32)
     fade = inset * 2.2
-    if side == "bottom":
+    if beside:  # full from the edge to the inner side of the words, gone before the face
+        xs = np.arange(width, dtype=np.float32)
+        reach = max(column[1] - column[0], 1.0)
+        soft = 0.25 * reach
+        shade = np.clip(((column[1] + soft) - xs if side == "left" else xs - (column[0] - soft)) / soft, 0, 1)
+        shade = shade * shade * (3 - 2 * shade)
+    elif side == "bottom":
         shade = np.clip((ys - (block_top - fade)) / fade, 0, 1)
     else:
         shade = np.clip(((block_top + block_h + fade) - ys) / fade, 0, 1)
-    pixels *= 1.0 - SHADE[look] * (shade**1.5)[:, None, None]
+    pixels *= 1.0 - SHADE[look] * ((shade**1.5)[None, :, None] if beside else (shade**1.5)[:, None, None])
     out = Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8))
-    under = np.asarray(out, np.uint8)[int(block_top) : int(block_top + block_h)].reshape(-1, 3)
+    under = np.asarray(out, np.uint8)[block[1] : block[3], block[0] : block[2]].reshape(-1, 3)
     bright = np.argsort(under.astype(np.float32) @ np.array([0.2126, 0.7152, 0.0722]))[int(len(under) * 0.95) :]
     worst = tuple(int(v) for v in under[bright].mean(0).round()) if len(bright) else (0, 0, 0)
 
@@ -260,7 +339,7 @@ def render_poster(
     y = block_top
     space = fnt.getlength(" ") + tracking * fnt.size
     for row, (line_w, top, bottom) in zip(rows, sizes):
-        x = (width - line_w) / 2
+        x = (column[0] + column[1] - line_w) / 2
         for i in row:
             colour = accent_rgb if i in accent_index else WHITE
             if look == "outline" and (i in accent_index or not accent_index):
@@ -280,7 +359,9 @@ def render_poster(
         rule_w = max(s[0] for s in sizes) * 0.35
         ry = block_top - rule_room * 0.6
         draw.line(
-            [(width / 2 - rule_w / 2, ry), (width / 2 + rule_w / 2, ry)], fill=(*accent_rgb, 230), width=max(2, height // 360)
+            [(sum(column) / 2 - rule_w / 2, ry), (sum(column) / 2 + rule_w / 2, ry)],
+            fill=(*accent_rgb, 230),
+            width=max(2, height // 360),
         )
     shadow = layer.filter(ImageFilter.GaussianBlur(max(2, fnt.size // 24)))
     shadow_alpha = np.asarray(shadow, np.uint8)[..., 3].astype(np.float32) * (0.55 if look != "thin" else 0.3)
@@ -289,7 +370,8 @@ def render_poster(
     if number:
         badge_d = round(height * 0.26)
         bx = round(height * 0.06)  # in the corner away from the words
-        by = bx if side == "bottom" else height - bx - badge_d
+        by = bx if side == "bottom" or beside else height - bx - badge_d
+        bx = width - bx - badge_d if beside and side == "right" else bx
         bd = ImageDraw.Draw(composed)
         bd.ellipse(
             [bx, by, bx + badge_d, by + badge_d],
@@ -312,7 +394,6 @@ def render_poster(
     reads = _ocr_reads(result, words) if ocr else None
     text_rgb = [accent_rgb if i in accent_index else WHITE for i in range(len(words))]
     contrast = min(contrast_ratio(c, worst) for c in text_rgb)
-    block = (0, int(block_top), width, int(block_top + block_h))
     metrics: dict[str, Any] = {
         "look": look,
         "position": side,

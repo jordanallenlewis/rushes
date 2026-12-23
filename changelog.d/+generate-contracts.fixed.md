@@ -1,0 +1,1 @@
+Requests to your WanGP now carry the `MCP-Protocol-Version` header the protocol requires after the handshake (without it a server assumes an older version), and the FLUX.2 klein scene model is loaded with Diffusers' current `dtype` argument instead of the deprecated `torch_dtype`. Both have invocation contracts.

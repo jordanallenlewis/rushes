@@ -11,6 +11,7 @@ Invariants:
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from ..artifacts import read_artifact, write_artifact
@@ -27,6 +28,13 @@ REPLACED_PLUGINS = {
     "bgblur": "bokeh.enabled = true (with matte.enabled = true)",
     "skin": "skin.enabled = true",
 }
+
+
+def _filter_value(value: object) -> str:
+    """``value`` as a filter option inside a filtergraph: ffmpeg parses it twice (the graph, then the option), so it is
+    escaped for both (ffmpeg-filters, "Notes on filtergraph escaping"). Quoting alone loses a ``'``, ``:`` or ``\\``."""
+    option = re.sub(r"([\\':])", r"\\\1", str(value))
+    return re.sub(r"([\\'\[\],;])", r"\\\1", option)
 
 
 def fit_chain(fit: str, w: int, h: int, fill: dict | None = None) -> str:
@@ -109,7 +117,7 @@ def picture(ctx: Ctx) -> None:
         lut = Path(P["lut"]).expanduser()
         if not lut.exists():
             raise StageFailed(f"LUT not found: {lut}", detail="Choose a colour filter file that is still available.")
-        pre.append(f"lut3d=file='{lut}'")
+        pre.append(f"lut3d=file={_filter_value(lut)}")
     if P["eq"]:
         pre.append(f"eq={P['eq']}")
     exposure: dict[str, dict] = {}

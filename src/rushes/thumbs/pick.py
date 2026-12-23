@@ -28,7 +28,8 @@ With a face track (the ``analyze`` stage):
    take's time bins and pauses, but still requires the best **closed-mouth** frame; a mid-syllable frame is never returned.
    Eyes are also held against the take's **open-eye level** (the 75th percentile of EAR): under ``MIN_EYE_OPEN`` of
    it is a squint and is rejected; ``mouthPucker`` / ``mouthFunnel`` over ``MAX_PUCKER`` (pursed lips mid-word) is
-   rejected like an open mouth (``thumbnails.min_eye_open`` / ``max_pucker``).
+   rejected like an open mouth (``thumbnails.min_eye_open`` / ``max_pucker``). Among the frames that pass, less
+   squint ranks higher (``squint_penalty``), so a take filmed against the sun still offers its most open eyes.
 4. Ranked by eye-contact squared x expression-energy squared x pause x sharpness x exposure x motion clarity, and by
    the **face's own focus**: the variance of the Laplacian on the face crop (landmark box, else the track's box) over
    the take's sharp-face level (90th percentile). A face under ``MIN_FACE_SHARPNESS`` of it ranks below every sharp
@@ -109,6 +110,8 @@ SMILE_JAW_MAX = 0.12  # and the jaw stays nearly closed (jawOpen); a dropped jaw
 # 0.76, jawOpen 0.04) and 26.4 s (0.74, 0.07); mid-word at 45.4 s (0.56, 0.05) and 60.8 s (0.51, 0.12).
 SMILE_GRIN_LIFT = 0.65  # mouthSmile needed when the lips are parted past SMILE_MAR_MAX
 SMILE_GRIN_JAW_MAX = 0.10  # jawOpen allowed when the lips are parted past SMILE_MAR_MAX
+SQUINT_FROM = 0.45  # eyeSquint blendshape: open eyes in daylight measure under this
+SQUINT_WEIGHT = 5.0  # strongest squint (~0.9) costs about as much as a full smile earns
 UNMEASURED = 0.1  # a frame whose eyes were not measured ranks below every measured one
 LIMITS = {
     "min_eye_open": MIN_EYE_OPEN,
@@ -184,6 +187,16 @@ def portrait_rank_features(row: dict) -> tuple[float, ...]:
         max(0.0, 0.65 - pose),
         float(row.get("hand_occluder") or 0.0),
     )
+
+
+def squint_penalty(m: dict | None) -> float:
+    """What narrowed eyes cost a frame. ``eye_open`` compares a frame with the take's own eyes, so in a take squinted
+    through (sun in the face) every frame passes it; the landmarker's squint measure is absolute. A real smile narrows
+    the eyes too and costs less."""
+    if not m or m.get("squint") is None:
+        return 0.0
+    weight = SQUINT_WEIGHT * (0.4 if real_smile(m.get("smile"), m.get("mar"), m.get("jaw_open")) else 1.0)
+    return weight * max(0.0, float(m["squint"]) - SQUINT_FROM)
 
 
 def portrait_rank_score(row: dict, weights: tuple[float, ...] | None = None) -> float:
@@ -646,7 +659,7 @@ def hand_occluder(rgb: np.ndarray, box: list[float] | None) -> float:
     region[top:bottom, left:right] = True
     candidate = (skin & region & ~face & ~neck).astype(np.uint8)
     candidate = cv2.morphologyEx(candidate, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    count, _labels, stats, _ = cv2.connectedComponentsWithStats(candidate, 8)
+    count, _labels, stats, _ = cv2.connectedComponentsWithStats(candidate, connectivity=8)
     area = 0
     for index in range(1, count):
         x, y, w, _h, pixels = stats[index]
@@ -1487,6 +1500,7 @@ def _pick_faces(
             "pose": lk,
         }
         total = portrait_rank_score(rank_row) + 0.05 * float(np.log1p(max(0.0, q["q"]))) + (0.05 if pause else 0.0)
+        total -= squint_penalty(m)
         if rel is not None and rel < float(lim["min_face_sharpness"]):
             total -= 1.5
         if fq is not None:
@@ -1503,6 +1517,7 @@ def _pick_faces(
             "pause": pause,
             "eyes_measured": measured_eyes,
             "eye_open": expr.get("eye_open"),
+            "squint": None if not m or m.get("squint") is None else round(float(m["squint"]), 4),
             "pucker": expr.get("pucker"),
             "hand_occluder": None if not m else round(float(m.get("hand_occluder") or 0.0), 4),
             "face_sharpness": None if fq is None else round(fq["sharpness"], 3),

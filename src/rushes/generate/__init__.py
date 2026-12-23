@@ -55,6 +55,7 @@ class GenResult:
     notices: list[str]
     prompt: str
     seed: int | None
+    version: str | None = None
 
 
 def plate_prompt(
@@ -387,7 +388,7 @@ def _cached(path: Path, prompt: str, seed: int | None, notices: list[str], ctx: 
     except (OSError, ValueError):
         return None
     _record_decision(ctx, metadata)
-    return GenResult(path, str(metadata["provider"]), metadata.get("model"), True, notices, prompt, seed)
+    return GenResult(path, str(metadata["provider"]), metadata.get("model"), True, notices, prompt, seed, metadata.get("version"))
 
 
 def _image_providers(settings: dict[str, Any], local_only: bool) -> list[Provider]:
@@ -520,6 +521,7 @@ def image(
                 "capability": "image",
                 "provider": provider.id,
                 "model": generated.model,
+                **({"version": generated.version} if generated.version else {}),
                 "prompt": safe_prompt,
                 "negative": negative,
                 "seed": seed,
@@ -543,6 +545,7 @@ def image(
                 notices + generated.notices + metadata_notices,
                 safe_prompt,
                 seed,
+                generated.version,
             )
         except Exception as e:  # noqa: BLE001 - a generator must never fail a run
             notices.append(f"{provider.id} failed: {type(e).__name__}: {e}")
@@ -599,7 +602,7 @@ def _cached_media(path: Path, prompt: str, seed: int | None, notices: list[str],
     except (OSError, ValueError, KeyError, RuntimeError):
         return None
     _record_decision(ctx, metadata)
-    return GenResult(path, str(metadata["provider"]), metadata.get("model"), True, notices, prompt, seed)
+    return GenResult(path, str(metadata["provider"]), metadata.get("model"), True, notices, prompt, seed, metadata.get("version"))
 
 
 def _generate_media(
@@ -679,6 +682,7 @@ def _generate_media(
                 "capability": capability.value,
                 "provider": provider.id,
                 "model": generated.model,
+                **({"version": generated.version} if generated.version else {}),
                 "prompt": prompt,
                 "options": options,
                 "seed": seed,
@@ -700,7 +704,14 @@ def _generate_media(
             if isinstance(shared, dict):
                 shared["generate_count"] = int(shared.get("generate_count", 0)) + 1
             return GenResult(
-                output, provider.id, generated.model, False, notices + generated.notices + metadata_notices, prompt, seed
+                output,
+                provider.id,
+                generated.model,
+                False,
+                notices + generated.notices + metadata_notices,
+                prompt,
+                seed,
+                generated.version,
             )
         except Exception as e:  # noqa: BLE001 - a generator must never fail a run
             output.unlink(missing_ok=True)

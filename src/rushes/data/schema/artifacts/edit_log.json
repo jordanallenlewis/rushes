@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rushes.edit_log/1",
+  "title": "One line of edit-log.ndjson",
+  "description": "The first line holds the starting entries. Each following line sets entries or undoes an earlier operation.",
+  "type": "object",
+  "required": ["schema"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "rushes.edit_log/1"},
+    "start": {"type": "object", "propertyNames": {"$ref": "#/$defs/entry"}},
+    "op": {"$ref": "#/$defs/name"},
+    "at": {"type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"},
+    "by": {"enum": ["person", "agent", "model", "profile", "file"]},
+    "say": {"$ref": "#/$defs/name"},
+    "undo": {"$ref": "#/$defs/name"},
+    "needs": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/entry"}},
+    "set": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["entry"],
+        "additionalProperties": false,
+        "properties": {
+          "entry": {"$ref": "#/$defs/entry"},
+          "to": {},
+          "drop": {"const": true}
+        },
+        "oneOf": [{"required": ["to"]}, {"required": ["drop"]}]
+      }
+    }
+  },
+  "if": {"required": ["start"]},
+  "then": {"maxProperties": 2},
+  "else": {
+    "required": ["op", "at", "by"],
+    "oneOf": [{"required": ["set"]}, {"required": ["undo"]}],
+    "dependentRequired": {"needs": ["set"]}
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "\\S"},
+    "entry": {"type": "string", "pattern": "^(brief|cold_open|thumbnail|(beats|order|joins|needs|files|cut|keep|keep_trims|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)/\\S.*)$"}
+  }
+}

@@ -206,6 +206,7 @@ class McpClient:
     def __init__(self, base: str, *, token: str = "", timeout: float = 60.0, deadline: float | None = None):
         self.base, self.token, self.timeout, self.deadline = base, token, timeout, deadline
         self.session: str | None = None
+        self.version: str | None = None  # the negotiated protocol version, sent with every later request
         self.server: dict[str, Any] = {}
 
     def _post(self, body: dict[str, Any], timeout: float | None = None) -> dict[str, Any] | None:
@@ -214,6 +215,8 @@ class McpClient:
             headers["Authorization"] = f"Bearer {self.token}"
         if self.session:
             headers["Mcp-Session-Id"] = self.session
+        if self.version:  # without it a server assumes 2025-03-26
+            headers["MCP-Protocol-Version"] = self.version
         payload = json.dumps(body, ensure_ascii=False)
         from ..disclosure import refusal  # noqa: PLC0415
         from ..llm import is_loopback  # noqa: PLC0415
@@ -259,6 +262,7 @@ class McpClient:
         if not reply or "result" not in reply:
             raise WanGPError(f"WanGP did not accept the MCP handshake: {json.dumps(reply)[:200]}")
         self.server = dict(reply["result"].get("serverInfo") or {})
+        self.version = str(reply["result"].get("protocolVersion") or "2025-06-18")
         self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
         return reply["result"]
 
@@ -560,7 +564,7 @@ class WanGPProvider(Provider):
         target = request.output.with_suffix(suffix)
         _download(_download_url(base, descriptor), target, deadline, token, base)
         model = str(item.get("model_type") or result.get("model_type") or wanted["template"])
-        return Generated(target, model=f"wangp:{model}", id=job or str(item["media_id"]))
+        return Generated(target, model=f"wangp:{model}", id=job or str(item["media_id"]), version=client.server.get("version"))
 
 
 def install_wangp_provider() -> None:

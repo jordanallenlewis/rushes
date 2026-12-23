@@ -608,6 +608,8 @@ def faster_whisper(
         ) from e
     if language_out is not None and result.language:
         language_out["language"] = result.language
+    if language_out is not None and result.version:
+        language_out["version"] = result.version
     if language_out is not None and result.decode:
         language_out["decode"] = result.decode
     return list(result.words)
@@ -615,9 +617,10 @@ def faster_whisper(
 
 def align_quality(words: list[dict]) -> dict:
     """``rushes.align.quality`` of the aligned words, for transcribe.json ``alignment`` (qa gate ``align_coverage``)."""
-    from .. import align  # noqa: PLC0415
+    from .. import align, models  # noqa: PLC0415
 
-    return align.quality(words)
+    model = next(m for m in models.load() if m["id"] == align.MODEL_ID)
+    return {**align.quality(words), "version": f"{align.MODEL_ID}@{model['files'][0]['sha256'][:12]}"}
 
 
 def align_ctc(ctx: Ctx, wav16: Path, words: list[dict]) -> list[dict]:
@@ -777,6 +780,13 @@ def transcribe(ctx: Ctx) -> None:
         words = read_sidecar(side)
     elif eng == "whisper.cpp":
         words = whisper_cpp(ctx, wav16, prompt, language_out=language_record, context=context, dtw=amode != "ctc", ran_out=ran)
+        # whisper-cli builds do not all expose a version flag. Identify the binary that actually ran.
+        import hashlib  # noqa: PLC0415
+
+        binary = which(os.environ.get("RUSHES_WHISPER_BIN") or "whisper-cli")
+        if binary:
+            with contextlib.suppress(OSError), open(binary, "rb") as stream:
+                language_record["version"] = "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()[:12]
     elif eng == "faster-whisper":
         words = faster_whisper(ctx, wav16, prompt, language_out=language_record, context=context)
     else:
@@ -822,6 +832,7 @@ def transcribe(ctx: Ctx) -> None:
         "transcribe",
         {
             "engine": eng,
+            **({"version": language_record.get("version", "unknown")} if eng in ("whisper.cpp", "faster-whisper") else {}),
             "words": len(words),
             "sentences": len(sents),
             "timing": timing,

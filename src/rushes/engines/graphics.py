@@ -225,7 +225,7 @@ def check_clip(clip: Path, n: int) -> str:
 def hyperframes_command(d: Path, node: str, project: Path, out: Path, fps: float) -> list[str]:
     """The render command line: the pinned install's own binary, a local render to ProRes 4444 with alpha."""
     cmd = [node, str(tools.hyperframes_bin(d)), "render", str(project), "--format", "mov", "--fps", fps_arg(fps)]
-    cmd += ["--output", str(out), "--workers", "1", "--quiet", "--no-browser-gpu"]
+    cmd += ["--output", str(out), "--workers", "1", "--quiet", "--no-browser-gpu", "--no-best-effort"]
     bad = [a for a in cmd if "@latest" in a or a in tools.FORBIDDEN]
     if bad:
         raise EngineError("failed", f"refusing an unpinned or uploading HyperFrames command: {bad}")

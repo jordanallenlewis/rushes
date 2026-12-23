@@ -14,6 +14,10 @@
     "schema": {
       "const": "rushes.skin/1"
     },
+    "version": {
+      "type": "string",
+      "description": "Skin algorithm revision used for the pieces."
+    },
     "rush": {
       "type": [
         "string",

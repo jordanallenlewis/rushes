@@ -37,7 +37,7 @@ class FakeProvider(Provider):
             raise RuntimeError("synthetic failure")
         request.output.parent.mkdir(parents=True, exist_ok=True)
         Image.new("RGB", self.native_size or request.size, "#123456").save(request.output)
-        return Generated(request.output, request.settings.get("model") or "fake-v1", "fake-id")
+        return Generated(request.output, request.settings.get("model") or "fake-v1", "fake-id", version="2.0")
 
 
 @pytest.fixture
@@ -343,3 +343,10 @@ def test_metadata_embedding_failure_becomes_a_notice(monkeypatch, tmp_path):
     result = image("empty room", (64, 36), cache_dir=tmp_path)
     assert result.path.is_file()
     assert any("could not embed generation metadata" in notice for notice in result.notices)
+
+
+def test_cached_image_keeps_generator_version(fake, tmp_path):
+    opts = {"generate.enabled": True, "generate.provider": "local:test"}
+    first, again = [image("a workshop", (64, 64), ctx=opts, cache_dir=tmp_path) for _ in range(2)]
+    assert again.cached and fake.calls == 1
+    assert first.version == again.version == "2.0"

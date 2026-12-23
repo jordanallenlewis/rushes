@@ -45,7 +45,7 @@ def _fake_stack(monkeypatch, *, gpu_gb: float, pipeline: bool = True, cached: bo
         get_device_properties=lambda _i: types.SimpleNamespace(total_memory=gpu_gb * 1e9),
     )
     torch = types.SimpleNamespace(cuda=cuda, bfloat16="bf16", Generator=Generator)
-    diffusers = types.SimpleNamespace(**({"Flux2KleinPipeline": Pipe} if pipeline else {}))
+    diffusers = types.SimpleNamespace(__version__="0.43", **({"Flux2KleinPipeline": Pipe} if pipeline else {}))
     hub = types.SimpleNamespace(try_to_load_from_cache=lambda repo, name: "/cache/model_index.json" if cached else None)
     for name, module in (("torch", torch), ("diffusers", diffusers), ("transformers", types.SimpleNamespace())):
         monkeypatch.setitem(sys.modules, name, module)
@@ -89,8 +89,9 @@ def test_scene_provider_runs_the_distilled_model_offline(monkeypatch, tmp_path):
     request = Request(Capability.IMAGE, "a bright kitchen", (1280, 720), tmp_path / "scene.png", seed=4)
     made = provider.generate(request)
     assert made.path.is_file() and made.model == MODEL
+    assert made.version == "0.43"
     load, offload, run = calls
-    assert load == {"load": MODEL, "torch_dtype": "bf16", "local_files_only": True}
+    assert load == {"load": MODEL, "dtype": "bf16", "local_files_only": True}
     assert offload == {"offload": True}
     assert (run["width"], run["height"]) == (1280, 720)
     assert run["num_inference_steps"] == 4 and run["guidance_scale"] == 1.0 and run["generator"].seed == 4

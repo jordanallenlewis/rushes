@@ -187,7 +187,8 @@ keeps the attempts of the run that did its work.
 
 Rushes puts the bundled instructions for each job in the system message. The transcript and images stay
 in the user message. The job instructions, output format and profile take priority over a skill. No example
-authorizes an unsupported claim.
+authorizes an unsupported claim. The `notes` job uses the video editing and caption guides for reviewer
+feedback, typed directions and style requests that the built-in rules could not interpret.
 
 Signed-in programs and hosted APIs receive full skill texts with interactive steps and response templates
 removed. For a local server Rushes checks the context window, budgets the request and reply, then tries

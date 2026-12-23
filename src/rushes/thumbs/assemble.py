@@ -99,7 +99,7 @@ def _ocr_rows(image: Image.Image) -> list[tuple[str, float, float]] | None:
     except ImportError:
         return None
     try:
-        result = RapidOCR()(np.ascontiguousarray(np.asarray(image.convert("RGB"))))
+        result = RapidOCR()(image.convert("RGB"))  # an image, not an array: RapidOCR takes arrays as BGR
     except Exception:  # noqa: BLE001 - optional OCR/model failures must fail closed
         return None
     area = max(image.width * image.height, 1)
@@ -336,7 +336,7 @@ def _likely_text_bearing(frame: np.ndarray, alpha: np.ndarray) -> bool:
     gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
     edges = cv2.Canny(gray, 90, 180)
     edges[alpha <= 0.05] = 0
-    count, _, stats, centers = cv2.connectedComponentsWithStats(edges, 8)
+    count, _, stats, centers = cv2.connectedComponentsWithStats(edges, connectivity=8)
     height, width = gray.shape
     glyphs = []
     for index in range(1, count):

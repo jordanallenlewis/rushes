@@ -62,6 +62,7 @@ class AsrRes:
     words: list
     language: str = ""
     decode: str = field(default="", metadata={"wire_optional": True})  # "sequential" or "batched: N clips"
+    version: str = field(default="", metadata={"wire_optional": True})
 
 
 BATCH_SIZE = 8  # upstream's default batch
@@ -272,7 +273,8 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
                     word["_space"] = i == 0 or w.word[0].isspace()
                 words.append(word)
         language = str(getattr(info, "language", "") or "").split("-")[0].lower()
-        return AsrRes(words, language, decode)
+        version = getattr(sys.modules["faster_whisper"], "__version__", "")
+        return AsrRes(words, language, decode, version=version)
     finally:
         release_model(model)
 

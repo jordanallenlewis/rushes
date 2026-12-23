@@ -219,7 +219,7 @@ def test_direct_stage_degrades_without_face_or_matte(ctx_factory, tmp_path):
 
 
 @ffmpeg_only
-def test_stage_reuses_best_frame_to_fill_requested_candidate_count(ctx_factory, tmp_path, monkeypatch):
+def test_stage_never_repeats_the_only_usable_frame(ctx_factory, tmp_path, monkeypatch):
     from rushes.pipeline import load_stages, run_stage
     from rushes.stages import thumbnails as thumbnail_stage
 
@@ -232,11 +232,9 @@ def test_stage_reuses_best_frame_to_fill_requested_candidate_count(ctx_factory, 
     ctx = _stage_ctx(ctx_factory, tmp_path, face=False)
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
-    assert len(cards) == 3
-    assert len({card["source_t"] for card in cards}) == 1
-    briefs = [json.loads(Path(card["brief"]).read_text()) for card in cards]
-    directions = {(brief["subject"]["rims"]["side"], brief["plate"]["tone"], brief["plate"]["file"]) for brief in briefs}
-    assert len(directions) >= 2
+    assert len(cards) == 1
+    assert any("only 1 distinct usable frame for 3" in notice for notice in cards[0]["notices"])
+    assert not ctx.o("thumbnail_2.jpg").exists()
 
 
 @ffmpeg_only
@@ -539,7 +537,7 @@ class _FixedScene:
                 ImageDraw.Draw(image).ellipse((width * 0.55, height * 0.15, width * 0.95, height * 0.9), fill=(30, 90, 200))
                 request.output.parent.mkdir(parents=True, exist_ok=True)
                 image.save(request.output)
-                return Generated(request.output, model="fixed")
+                return Generated(request.output, model="fixed", version="3.0")
 
         return Fixed()
 
@@ -590,6 +588,7 @@ def test_staged_scenes_are_the_default_when_a_scene_generator_runs(ctx_factory, 
     scene, pair = cards[0], cards[1]
     assert scene["staged"]["side"] in ("left", "right") and scene["cutout"] is not None  # the real cut-out
     assert scene["staged"]["scenes"]["scene"]["provider"] == "local:fixed-scene"
+    assert scene["staged"]["scenes"]["scene"]["version"] == "3.0"
     assert scene["staged"]["scenes"]["scene"]["prompt"].endswith("no text, no people")
     assert set(pair["staged"]["scenes"]) == {"before", "scene"} and pair["cutout"] is None
     assert all(prompt.endswith("no text, no people") for prompt in prompts)
@@ -669,8 +668,8 @@ def test_missing_scenes_use_real_recipe_and_rank_together(ctx_factory, tmp_path,
     assert len(asks) == (1 if limited else 3)
     assert len(prompts) == 1
     assert cards[0]["staged"]["concept"] == concepts[0]
-    assert len({card["text"].lower() for card in cards}) == 3
-    assert sorted(card["score"]["rank"] for card in cards) == [1, 2, 3]
+    assert len({card["text"].lower() for card in cards}) == len(cards) == 2  # one scene and the take's one real frame
+    assert sorted(card["score"]["rank"] for card in cards) == [1, 2]
     for card in cards[1:]:
         assert "frame-and-plate" in card["notices"][-1]
         assert ("max_per_run" if limited else "distinct concepts") in card["notices"][-1]
@@ -685,7 +684,7 @@ def test_plate_failure_recomposes_without_more_generation(ctx_factory, tmp_path,
 
     monkeypatch.setattr("rushes.stages.thumbnails._offered_assets", unavailable)
     cards, prompts, _, _ = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS[:1])
-    assert len(cards) == 3 and len(prompts) == 1
+    assert len(cards) == 2 and len(prompts) == 1
     for card in cards[1:]:
         assert "repeated the best" in card["notices"][0]
         assert "plate unavailable" in card["notices"][0]

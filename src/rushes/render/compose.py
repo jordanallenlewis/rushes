@@ -177,7 +177,9 @@ def _labels(chain: str, prefix: str) -> str:
 
 
 def _esc(p: str | Path) -> str:
-    return str(p).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+    """``p`` as it goes between the single quotes of a filter option. The graph parser takes no escape inside quotes, so
+    an apostrophe closes them, stands escaped (once for each of ffmpeg's two parsers) and opens them again."""
+    return str(p).replace("\\", "/").replace(":", "\\:").replace("'", "\\'\\''")
 
 
 def ass_filter(ass: Path, fontsdir: str | None) -> str:
