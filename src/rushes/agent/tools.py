@@ -84,6 +84,8 @@ _OMIT = {
         "style",
         "file",
         "output",
+        "lock",
+        "keep",
     },
     "run": {"events", "no_signoff", "copilot"},
     "feedback": {"action", "file", "text", "at", "id", "propose"},  # propose asks a second model; the agent is one
