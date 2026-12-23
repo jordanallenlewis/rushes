@@ -1627,12 +1627,18 @@ def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> Non
             lines.put(None)
 
     threading.Thread(target=work, daemon=True).start()
+    sampled = time.monotonic()
     try:
         while True:
+            # by the clock, not only when the job is silent: silence is mostly the GPU waiting, so a busy one read as idle
+            if time.monotonic() - sampled >= STREAM_HEARTBEAT_S and (sample := utilization_sample()) is not None:
+                sampled = time.monotonic()
+                write({"utilization": sample})
             try:
                 item = lines.get(timeout=STREAM_HEARTBEAT_S)
             except queue.Empty:
                 sample = utilization_sample()
+                sampled = time.monotonic()
                 item = {"utilization": sample or {}}
             worker.last_request = time.monotonic()
             if item is None:
