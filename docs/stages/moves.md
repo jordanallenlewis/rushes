@@ -169,8 +169,8 @@ source-resolution perspective crop before the picture fit.
 - **Punch-in scales and framing.** The scale is the style's larger one (1.06x) for a moment of 0.75 or more (or right
   after a cut retake, filler or false start), otherwise the smaller (1.04x); two punch-ins in a row never share a scale.
   Two punch-ins are never neighbours (the cut after a punch-in is already covered by the return to wide). A chapter
-  start resets to wide and is never punched. A push-in's end scale stays 0.04 below the next punch-in, so that cut
-  still changes framing (in practice a push-in no longer leads straight into a punch-in), and at most 1.06x.
+  start skips the punch and returns to wide only when the cut or glide allows it. A push-in's end scale stays
+  0.04 below the next punch-in, so that cut still changes framing (in practice a push-in no longer leads straight into a punch-in), and at most 1.06x.
 - **Jump cuts are covered by the quiet category, not by more moves.** Moves are rare on purpose, so the jump cuts
   between them are handled by **cut covers** (below). `moves_jump_cuts` only checks cuts with no exemption and no
   dissolve, so the gate stays honest: it still fails when a planned cover does not change the framing, and when a cut recorded as `no visible jump` carries a measured face jump (`cuts[].jump_px`) of 6 px or more. On a screen-main take, coverage does not require a face in the screen recording. Without `salience.json` no decorative move is placed but the covers still are.
@@ -314,7 +314,7 @@ why.
   difference is at most half the largest first difference (a stepped, zoompan-like path fails); a camera move (not a
   screen reframe) also changes the scale and the crop centre by at most 0.005 per frame (`MAX_RATE`), so a move squeezed
   into a few frames fails as the step it is. The planner checks every move it makes against the same rule
-  (`smoothness`): a slow glide that would be too short where the next move starts is left out and the cut stays clean.
+  (`smoothness`). A short still can hold the previous framing when a glide would be too fast.
 - QA reports the fastest automatic slow zoom in `info.moves.max_slow_scale_per_s` in `out/qa.json`. It measures
   the absolute scale change divided by output duration for each push-in or pull-out, excluding punches and
   reviewer framings. A plan without slow zooms reports zero.
@@ -338,7 +338,10 @@ why.
   says why). A hard punch-in steps at most 6%, so above that value none is planned at all and the piece stays free for
   a push-in or the flow (#452). When time permits, a move starting on the cut eases from the previous framing.
   A still piece can glide back to wide over at least 1.5 s, allowing half a second at wide before the next move
-  in that shot. If the change would be too fast or reverse immediately, the framing changes at the cut instead.
+  in that shot. If the glide and rest do not fit, the camera holds the previous scale and centre across the cut,
+  even at a chapter start. The next automatic push or pull starts from that framing if it can do so smoothly
+  within the speed limit. If it reverses the zoom, the hold lasts at least half a second. With no move in
+  the piece, the hold lasts to the next cut.
   A same-angle cut where the face still visibly jumps (`SEE_PX`, or a retake / filler /
   false start was cut there) and nothing covers it (no B-roll or card, no dissolve, a chapter start or a clean cut
   included) gets a **morph cut**: the 8 frames around the join are blended (`dissolves`, `morph: true`, a `cover:`
