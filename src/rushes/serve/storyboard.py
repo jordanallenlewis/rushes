@@ -229,10 +229,16 @@ def view(
         "newest": newest,
         "board": doc,
         "words": said,
-        "captions": edits.captions_of(doc, said) if _captions_on(prof, dirs) else {},
+        "captions": edits.captions_of(doc, said, tall=_tall(doc, files)) if _captions_on(prof, dirs) else {},
         "files": files,
         "log": history,
     }
+
+
+def _tall(doc: dict, files: dict[str, dict]) -> bool:
+    """Whether the sketch is upright: its first part's recording is."""
+    first = files.get(doc["beats"][0]["at"]["file"]) if doc["beats"] else None
+    return bool(first) and (first.get("height") or 0) > (first.get("width") or 0)
 
 
 def _captions_on(prof: str, dirs: list[str]) -> bool:

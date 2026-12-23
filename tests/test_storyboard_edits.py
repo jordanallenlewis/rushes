@@ -109,4 +109,5 @@ def test_captions_follow_the_words():
     for b in doc["beats"]:
         said = " ".join(c[2] for c in caps[b["id"]])
         assert said and all(len(c[2]) <= edits.CAPTION_CHARS + 12 for c in caps[b["id"]])
+        assert all(len(c[3]) == len(c[2].split()) and c[3] == sorted(c[3]) for c in caps[b["id"]])  # one start per word
         assert all(b["at"]["t0"] - 0.03 <= c[0] < c[1] <= b["at"]["t1"] + 0.03 for c in caps[b["id"]])

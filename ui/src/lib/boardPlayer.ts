@@ -46,8 +46,8 @@ export interface PlayBoard {
   shots: Shot[];
   inserts?: Insert[];
   cards?: Card[];
-  /** y: the baseline's share of the height; size: the text's share of the height. */
-  captions?: { at: number; dur: number; lines: string[]; y: number; size: number }[];
+  /** y: the baseline's share of the height; size: the text's share of the height; starts: when each word is said. */
+  captions?: { at: number; dur: number; lines: string[]; starts?: number[]; y: number; size: number }[];
   /** gain: the level alone; under: what is left of it under speech. */
   music?: { url: string; from?: number; gain: number; under: number };
 }
@@ -214,6 +214,9 @@ const div = (parent: HTMLElement, style: Partial<CSSStyleDeclaration> = {}, text
 };
 const FILL = { position: 'absolute', inset: '0', overflow: 'hidden' } as const;
 const CHIP = { position: 'absolute', padding: 'var(--s-1) var(--s-3)', borderRadius: 'var(--r-sm)', background: 'var(--c-media-scrim, rgb(0 0 0 / .72))', color: 'var(--c-on-media, white)', fontSize: 'var(--fs-sm)' } as const;
+/** As the finished video burns them: one line, a crisp dark edge and no box (captions.outline, captions.active_colour). */
+const CAPTION = { color: 'white', fontWeight: '700', WebkitTextStroke: '0.1em #101010', paintOrder: 'stroke fill', letterSpacing: '0' } as const;
+const SPOKEN = '#ffd34d';
 const LETTERS = { position: 'absolute', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '1cqmin', color: 'var(--c-on-media, white)', textShadow: '0 0 3cqmin rgb(0 0 0 / .7), 0 0.3cqmin 0.8cqmin rgb(0 0 0 / .5)', pointerEvents: 'none', textWrap: 'balance' } as const;
 const TITLE = { alignItems: 'center', textAlign: 'center', padding: '0 8%' } as const;
 const CALLOUT = { alignItems: 'flex-start', textAlign: 'left' } as const;
@@ -611,6 +614,14 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
     dip.style.opacity = String(Math.max(0, black));
   }
 
+  /** The word being said lights up, as in the finished video. */
+  function light(e: HTMLDivElement, caption: NonNullable<PlayBoard['captions']>[number], t: number): void {
+    const spans = e.querySelectorAll('span');
+    if (caption.starts?.length !== spans.length) return;
+    const lit = caption.starts.filter((at) => at <= t + EPS).length - 1;
+    spans.forEach((span, i) => { span.style.color = i === lit ? SPOKEN : ''; });
+  }
+
   function words(t: number): void {
     const on = new Set<object>();
     for (const card of board?.cards ?? []) {
@@ -627,11 +638,24 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
     for (const caption of board?.captions ?? []) {
       if (t < caption.at || t >= caption.at + caption.dur) continue;
       on.add(caption);
-      if (shown.has(caption)) continue;
-      const e = div(overlays, { ...CHIP, left: '50%', bottom: `${(1 - caption.y) * 100}%`, transform: 'translateX(-50%)', textAlign: 'center', whiteSpace: 'nowrap', lineHeight: '1.2' });
+      const there = shown.get(caption);
+      if (there) {
+        light(there, caption, t);
+        continue;
+      }
+      const e = div(overlays, { ...CAPTION, position: 'absolute', left: '50%', bottom: `${(1 - caption.y) * 100}%`, transform: 'translateX(-50%)', textAlign: 'center', whiteSpace: 'nowrap', lineHeight: '1.2' });
       e.style.fontSize = `${caption.size * 100}cqh`;
-      for (const line of caption.lines) div(e, {}, line);
+      for (const line of caption.lines) {
+        const row = div(e, {});
+        line.split(' ').forEach((word, i) => {
+          if (i) row.append(' ');
+          const span = document.createElement('span');
+          span.textContent = word;
+          row.append(span);
+        });
+      }
       shown.set(caption, e);
+      light(e, caption, t);
     }
     for (const [key, e] of shown) {
       if (on.has(key)) continue;
