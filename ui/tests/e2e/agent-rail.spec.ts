@@ -6,33 +6,45 @@ test.beforeEach(async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
 });
 
-test('worth-a-look is capped and decision groups expand from a collapsed row', async ({ page }) => {
+test('every decision is one short message; the unsure one asks inside its own, and nothing repeats it', async ({ page }) => {
   const agent = page.getByRole('complementary', { name: 'Agent' });
-  const worth = agent.getByRole('region', { name: 'Worth a look' });
-  await expect(worth.locator('li')).toHaveCount(3);
-  expect(await worth.locator('li').count()).toBeLessThanOrEqual(3);
-
-  const decisions = agent.getByRole('region', { name: 'Agent decisions' });
-  const camera = decisions.getByRole('button', { name: /Camera moves/ });
-  await expect(camera).toHaveAttribute('aria-expanded', 'false');
-  // A single decision shows its own title and reason inline; group-level actions wait until the group is open.
-  await expect(decisions.getByText('Keep the second attempt')).toBeVisible();
-  await expect(decisions.getByRole('button', { name: 'Reject all' })).toHaveCount(0);
-  await camera.click();
-  await expect(camera).toHaveAttribute('aria-expanded', 'true');
-  await expect(decisions.getByText('Push in to 112% at 0:12')).toBeVisible();
+  const log = agent.getByRole('log', { name: 'Conversation with the agent' });
+  await expect(log).toContainText('I kept the second attempt.');
+  await expect(agent.getByRole('region', { name: 'Worth a look' })).toHaveCount(0);
+  const unsure = log.getByTestId('agent-decision').filter({ hasText: 'Not sure about this one.' });
+  await expect(unsure).toHaveCount(1);
+  await expect(unsure).toContainText('I pushed in a little at 0:21.');
+  await expect(unsure.getByRole('button', { name: 'Keep it' })).toBeVisible();
+  await expect(unsure.getByRole('button', { name: /The moment at 0:21/ })).toBeVisible();
+  // what it says has no percentages: they wait behind Details
+  const said = await log.evaluate((el) => [...el.querySelectorAll('[data-testid="agent-decision"] > p')].map((p) => p.textContent).join(' '));
+  expect(said).not.toContain('%');
+  // a sure choice offers Show me and Change on hover only
+  const sure = log.getByTestId('agent-decision').filter({ hasText: 'I kept the second attempt.' });
+  const bar = sure.locator('.acts');
+  expect(await bar.evaluate((el) => getComputedStyle(el).opacity)).toBe('0');
+  await sure.hover();
+  await expect.poll(() => bar.evaluate((el) => getComputedStyle(el).opacity)).toBe('1');
+  // the finished steps are one quiet line that opens
+  const steps = log.getByRole('button', { name: /^Finished \d+ editing steps$/ });
+  await expect(steps).toHaveAttribute('aria-expanded', 'false');
+  await steps.click();
+  await expect(steps).toHaveAttribute('aria-expanded', 'true');
 });
 
-test('a timed decision pins a rendered frame and rejecting a group records feedback', async ({ page }) => {
+test('Show me pins a rendered frame, Change gives the box the moment, and an answer is kept as feedback', async ({ page }) => {
   const agent = page.getByRole('complementary', { name: 'Agent' });
-  const decisions = agent.getByRole('region', { name: 'Agent decisions' });
-  await decisions.getByRole('button', { name: /Camera moves/ }).click();
-  await decisions.getByRole('button', { name: 'Push in to 112% at 0:12' }).click();
+  const log = agent.getByRole('log', { name: 'Conversation with the agent' });
+  const timed = log.getByTestId('agent-decision').filter({ hasText: 'I pushed in at 0:12.' });
+  await timed.hover();
+  await timed.getByRole('button', { name: 'Show me' }).click();
   await expect(page.getByLabel('Live frame')).toContainText('rendered frame');
+  await timed.hover();
+  await timed.getByRole('button', { name: 'Change' }).click();
+  await expect(agent.getByRole('button', { name: 'Remove reference to 0:12' })).toBeVisible();
+  await expect(agent.getByLabel('Message to Rushes')).toBeFocused();
 
-  await decisions.getByRole('button', { name: 'Reject all' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Reject all' }).click();
-  await expect(page.getByRole('status').filter({ hasText: /Marked .* for a change/ })).toBeVisible();
+  await log.getByTestId('agent-question').first().getByRole('button', { name: 'You decide' }).click();
   await page.getByRole('tab', { name: 'Review' }).click();
   await expect(page.getByRole('button', { name: /^Save feedback/ })).toContainText('Save feedback');
   await expect(page.getByLabel('unsaved')).toBeVisible();

@@ -11,7 +11,7 @@ test('thread keeps a note across reloads', async ({ page }) => {
   await message.press('Enter');
   await expect(page.getByTestId('thread-message').last()).toContainText('Noted');
   await page.reload();
-  await expect(page.getByLabel('Thread', { exact: true })).toContainText('Remember the opening shot');
+  await expect(page.getByRole('log', { name: 'Conversation with the agent' })).toContainText('Remember the opening shot');
 });
 
 test('setup opens the doctor checklist', async ({ page }) => {

@@ -41,10 +41,12 @@ test('ask, change, reload, undo, answer and open the phone sheet', async ({ page
   await undo.click();
   await expect(page.getByText('Undone.')).toBeVisible();
   await page.getByLabel('How often to ask').selectOption('hands-on');
-  const answer = page.getByPlaceholder('Your answer').first();
-  await answer.fill('Just the introduction');
-  await answer.press('Enter');
-  await expect(page.getByText(/Just the introduction/)).toBeVisible();
+  // a question is a message with its choices; an answer in other words goes through the one box
+  await page.getByTestId('agent-question').first().getByRole('button', { name: 'Something else…' }).click();
+  await expect(box).toHaveAttribute('placeholder', 'Your answer');
+  await box.fill('Just the introduction');
+  await box.press('Enter');
+  await expect(page.getByText(/You answered: Just the introduction/)).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Agent', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Agent' })).toBeVisible();

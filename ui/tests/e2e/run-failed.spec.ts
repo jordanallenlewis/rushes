@@ -41,14 +41,14 @@ test('a failed check explains the problem and sends the named repair', async ({ 
   const headline = (await page.getByRole('alert').innerText()).trim();
   const reasons = await page.locator('.status-strip .why').allInnerTexts();
   expect(reasons.join(' ')).not.toContain(headline.slice(0, 30));
-  // One call to action: no stopped-run card, questions folded away, no Live badge, jargon only in details.
+  // One call to action: no stopped-run card, a question is one message at the bottom (not a drawer), no Live badge,
+  // jargon only in details.
   await expect(page.getByTestId('agent-now')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /^Questions for you/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Questions for you/ })).toHaveCount(0);
+  await expect(page.getByTestId('agent-question').first()).toBeVisible();
   await expect(page.locator('figcaption.cap')).toHaveCount(0); // the rendered frame has its captions burned in
-  await expect(page.getByRole('button', { name: 'Let the agent decide' })).toHaveCount(0);
   await expect(page.getByText(/^Live ·/)).toHaveCount(0);
-  await page.getByRole('region', { name: 'Agent decisions' }).getByRole('button', { name: /Camera moves/ }).click();
-  const cards = await page.getByRole('complementary', { name: 'Agent' }).evaluate((el) => { const c = el.cloneNode(true) as HTMLElement; c.querySelectorAll('.raw').forEach((n) => n.remove()); return c.textContent ?? ''; });
+  const cards = await page.getByRole('complementary', { name: 'Agent' }).evaluate((el) => { const c = el.cloneNode(true) as HTMLElement; c.querySelectorAll('.raw, .facts').forEach((n) => n.remove()); return c.textContent ?? ''; });
   expect(cards).not.toMatch(/scale0|move:|removed:|not: scale/);
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
   await expect(page.locator('summary', { hasText: 'Mode' })).toBeVisible();

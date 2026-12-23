@@ -140,9 +140,10 @@ test('before / after at the playhead', async ({ page }) => {
   await expect(page.locator('.ba img').first()).toBeVisible();
 });
 
-test('direction box proposes an edit before it is applied', async ({ page }) => {
-  await (await direct(page)).fill('Tighter cut in the intro');
-  await page.getByRole('button', { name: 'Propose' }).click();
+test('a direction said to the agent in Review is proposed before it is applied', async ({ page }) => {
+  const box = await direct(page);
+  await box.fill('Tighter cut in the intro');
+  await box.press('Enter');
   await expect(page.getByText('direction: Tighter cut in the intro')).toBeVisible();
 });
 
@@ -173,9 +174,10 @@ test('a typed direction about the picked decision becomes a proposed change in p
   const list = page.getByRole('region', { name: 'Decisions', exact: true });
   const piece = list.locator('li.dec').filter({ hasText: 'Piece 2' });
   await piece.locator('button.body').click();
-  await (await direct(page)).fill('Remove this.');
-  await page.getByRole('button', { name: 'Propose' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Proposed: Remove piece 2. Press Apply to make it so.' })).toBeVisible();
+  const box = await direct(page);
+  await box.fill('Remove this.');
+  await box.press('Enter');
+  await expect(page.getByRole('log', { name: 'Conversation with the agent' })).toContainText('Proposed: Remove piece 2. Press Apply to make it so.');
   await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText('Remove piece 2');
   await expect(piece.getByRole('button', { name: /^Reject/ })).toHaveAttribute('aria-pressed', 'false'); // proposed, not voted
   await page.getByRole('button', { name: /^Save feedback/ }).click();
@@ -185,9 +187,10 @@ test('a typed direction about the picked decision becomes a proposed change in p
 });
 
 test('a direction nothing understands stays a note and says it was not applied', async ({ page }) => {
-  await (await direct(page)).fill('Make it feel more cinematic');
-  await page.getByRole('button', { name: 'Propose' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'NOT applied' })).toBeVisible();
+  const box = await direct(page);
+  await box.fill('Make it feel more cinematic');
+  await box.press('Enter');
+  await expect(page.getByRole('log', { name: 'Conversation with the agent' })).toContainText('NOT applied');
   const shape = page.getByRole('region', { name: 'Shape the video' });
   await expect(shape.locator('.proposed.kept')).toContainText('Not applied · kept as notes');
   await expect(shape.locator('.proposed.kept')).toContainText('direction: Make it feel more cinematic');

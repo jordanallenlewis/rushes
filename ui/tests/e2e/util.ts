@@ -6,10 +6,13 @@ export async function openMode(page: Page): Promise<void> {
   await page.locator('summary', { hasText: 'Mode' }).click();
 }
 
-// Review: the bar under the transport writes a note or a direction; choose the direction, and return its field.
+// Review: a direction goes in the agent's one box ("Tell the agent" under the transport, or D); return the box. Enter
+// sends it, and in Review a change waits with the others until Apply.
 export async function direct(page: Page) {
-  await page.getByRole('radio', { name: 'Direct' }).click();
-  return page.getByLabel('Direction for the agent');
+  await page.getByRole('button', { name: 'Tell the agent' }).click();
+  const box = page.getByLabel('Message to Rushes');
+  await expect(box).toBeFocused();
+  return box;
 }
 
 // Review's primary: "Apply 2 changes". What it re-runs from is in its tooltip.

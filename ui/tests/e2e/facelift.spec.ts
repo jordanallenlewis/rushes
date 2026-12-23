@@ -566,7 +566,7 @@ test.describe('review', () => {
     });
     expect(twice).toEqual([]);
     await page.getByRole('tab', { name: 'Agent', exact: true }).click();
-    await expect(page.getByRole('region', { name: 'Agent decisions' })).toBeVisible();
+    await expect(page.getByRole('log', { name: 'Conversation with the agent' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Worth a look' })).toHaveCount(0);
   });
 
@@ -610,7 +610,7 @@ test.describe('review', () => {
     await expect(page.getByRole('button', { name: /^Apply \d+ changes?$/ })).toBeEnabled();
   });
 
-  test('Apply is off with the reason while nothing is pending; N and D put the caret in the one bar', async ({ page }) => {
+  test('Apply is off with the reason while nothing is pending; N puts the caret in the note bar, D in the agent’s one box', async ({ page }) => {
     await review(page);
     const apply = page.getByRole('button', { name: 'Apply', exact: true });
     await expect(apply).toBeDisabled();
@@ -619,8 +619,8 @@ test.describe('review', () => {
     await expect(page.getByLabel('Note at the playhead')).toBeFocused();
     await page.keyboard.press('Escape');
     await page.keyboard.press('d');
-    await expect(page.getByLabel('Direction for the agent')).toBeFocused();
-    await expect(page.getByRole('radio', { name: 'Direct' })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByLabel('Message to Rushes')).toBeFocused();
+    await expect(page.getByRole('radio', { name: 'Direct' })).toHaveCount(0);
     expect(await page.getByRole('region', { name: 'Shape the video' }).locator('input:not([type="range"])').count()).toBe(1);
     expect((await page.locator('.shape .bar').boundingBox())!.height).toBe(36);
     expect((await page.locator('.ctrl').boundingBox())!.height).toBe(40);
