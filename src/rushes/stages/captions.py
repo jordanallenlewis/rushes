@@ -1768,7 +1768,7 @@ def accent_marks(words: Sequence[Sequence], C: dict) -> set[int]:
     return marks
 
 
-HIGHLIGHTS = ("spoken", "keywords", "both")
+HIGHLIGHTS = ("spoken", "keywords", "both", "none")
 ANIMATIONS = ("none", "fade", "pop", "bounce", "rise")
 
 
@@ -1800,7 +1800,7 @@ def entrance(C: dict, x: int, y: int, fs: int) -> tuple[str, int]:
 
 def highlight_mode(C: dict) -> str:
     """What the running captions emphasise: ``spoken`` (the active word follows the speech), ``keywords`` (the
-    ``accent_numbers`` / ``accent_words`` marks) or ``both``. ``captions.highlight`` wins when set; ``auto`` (or an
+    ``accent_numbers`` / ``accent_words`` marks), ``both`` or ``none``. ``captions.highlight`` wins when set; ``auto`` (or an
     older config without it) follows ``captions.style``: highlight -> spoken, clean -> keywords."""
     h = str(C.get("highlight") or "auto")
     if h in HIGHLIGHTS:
@@ -1899,6 +1899,7 @@ def build_subs(
 
     ass_c = lambda h: f"&H00{h[4:6]}{h[2:4]}{h[0:2]}&"  # noqa: E731  (ASS colours are BGR)
     mode = highlight_mode(C)
+    still = mode in ("keywords", "none")  # the line does not change while it is spoken
     explicit = str(C.get("highlight") or "auto") in HIGHLIGHTS
     mark_hex = B.get("accent_color") or EMPHASIS_ACCENT  # accent words: never white on white
     # the active word: an explicit captions.highlight never goes white on white either; auto keeps the older output
@@ -1931,7 +1932,7 @@ def build_subs(
                 s1 = max(s0 + 1, min(f1, round(float(placed[ci]["scrim_t1"]) * rules.fps)))
                 lead, tail = placed[ci].get("scrim_fade") or (0.08, 0.08)
                 fin_ms, fout_ms = round(1000 * float(lead)), round(1000 * float(tail))
-            fad = f"\\fad({fin_ms},{fout_ms})" if mode == "keywords" else ""
+            fad = f"\\fad({fin_ms},{fout_ms})" if still else ""
             alpha = f"&H{round(255 * (1 - scrim(ci))):02X}&"
             subs.append(
                 pysubs2.SSAEvent(
@@ -1943,8 +1944,8 @@ def build_subs(
                     f"\\1c{ass_c(scrim_ass)}\\1a{alpha}{fad}\\p1}}{shape}",
                 )
             )
-        marks = accent_marks([x for ln in lines for x in ln], C) if mode != "spoken" else set()
-        if mode == "keywords" and not word_mode:
+        marks = accent_marks([x for ln in lines for x in ln], C) if mode in ("keywords", "both") else set()
+        if still and not word_mode:
             if marks:
                 rows, k = [], 0
                 for ln in lines:
@@ -2700,7 +2701,7 @@ def captions(ctx: Ctx) -> None:
                 rules,
                 runtime,
                 spans=spans,
-                accent=C if highlight_mode(C) != "spoken" else None,
+                accent=C if highlight_mode(C) in ("keywords", "both") else None,
                 pictures=pictures,
             ),
             "reading": {k: v for k, v in asdict(rules).items() if k != "restart_frames"},

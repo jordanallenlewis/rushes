@@ -100,6 +100,7 @@ def _render(
     pieces: list[dict] | None = None,
     mezz: bool = False,
     source_sound: bool = False,
+    graphic_at: tuple[float, float] = (0.1, 0.4),
 ) -> tuple[dict, dict, Path]:
     """Render the numbered take cut into ``pieces``. ``sound_s``: the take's sound runs on this long past its 6 s picture,
     and the real ingest stage probes it (otherwise ingest.json is written by hand). ``mezz``: every piece comes from a
@@ -184,7 +185,7 @@ def _render(
         _ff("-f", "lavfi", "-i", "color=c=red:s=16x16", "-frames:v", "1", still)
         prof.values["graphics.enabled"] = True
         ctx.stage = "graphics"
-        overlays.register(ctx, "g", "graphic", 0.1, 0.4, (0.9, 0.05, 0.05, 0.05), still, 0)
+        overlays.register(ctx, "g", "graphic", *graphic_at, (0.9, 0.05, 0.05, 0.05), still, 0)
     ctx.stage = "render"
     render(ctx)
     return json.loads(ctx.w("edl.json").read_text()), json.loads(ctx.o("master.json").read_text()), ctx.o("master.mp4")
@@ -345,3 +346,18 @@ def test_source_sound_lands_on_edl_times(tmp_path, windows):
         lag = int(scores.argmax()) - radius
         assert scores.max() > 0.6, (p, scores.max())
         assert abs(lag) * edl["out_fps"] / sr <= 0.5, (p, lag)
+
+
+@ffmpeg_only
+def test_an_end_card_after_the_edit_is_in_the_master_record(tmp_path):
+    """A card that waits for the last word plays only over the held last picture; the tool report must not say it is lost."""
+    from rushes import toolreport
+
+    extra = {"tail_pad_s": 1.2, "master_tail_s": 1.2}
+    _edl, master, _mp4 = _render(tmp_path, windows=True, edl_extra=extra, graphic_at=(3.7, 4.6))
+    assert master["tail_pad_frames"] > 0 and master["overlay_ids"] == ["g"]
+    cue = {"id": "g", "kind": "end-card", "engine": "graphics/cinetic", "cinetic_status": "selected"}
+    (tmp_path / "run/work/graphics.json").write_text(json.dumps({"engine": "graphics/cinetic", "cues": [cue], "skipped": []}))
+    ready = {"Cinetic": (True, "")}
+    row = toolreport._graphics(tmp_path / "run", lambda key, default=None: {"graphics.enabled": True}.get(key, default), ready)
+    assert row["status"] == "best" and not row["why"]

@@ -10,6 +10,8 @@ candidate: the neutral title, never nonsense.
 
 ``proposal_problems`` holds model proposals (titles, topic, chapter titles, thumbnail text) to the same standard on
 the trailing edge and on length; a proposal with problems is dropped and the rules result stands (ADR 0002).
+``shorten`` makes a long line short for a picture: a complete phrase out of it that fits, or nothing, never the first
+few words.
 English function words only: in other languages the picker still returns transcript spans, with weaker edge trimming.
 """
 
@@ -18,6 +20,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 NEUTRAL_TITLE = "Untitled video"
@@ -74,6 +77,98 @@ def is_function(word: str) -> bool:
             base = w[: -len(c)]
             return base in FUNCTION_WORDS or base in ("do", "does", "did", "wo", "ca", "is", "are", "was", "were", "have")
     return False
+
+
+# Words a phrase may start after, or stop before: they open the next part of the sentence.
+_OPENERS = frozenset(
+    """
+    a an the this that these those my your his her its our their some any every no another
+    of to in on at by for with from into onto upon about above below over under after before between through during
+    without within along across around against toward towards via near since until
+    and or but nor so yet because if when where why how whether while although though unless than as which who whose
+    """.split()
+)
+_STOPS = _OPENERS | frozenset("is are was were be been has have had will would can could may might must do does did".split())
+_DETERMINERS = frozenset("a an the this that these those my your his her its our their some any every no another".split())
+# Words that leave a line hanging when they end it.
+_HANGING = (_STOPS - {"no", "about", "above", "below", "around", "through", "before", "after", "within", "without", "since"}) | (
+    frozenset(
+        "i we you they he she it there i'm we're you're they're he's she's it's isn't aren't wasn't not very really".split()
+    )
+)
+_LY_NOUNS = frozenset(
+    "family only early daily weekly monthly yearly reply supply assembly italy july fly jelly butterfly rally bully belly "
+    "ally ugly friendly lonely lovely holy silly likely curly hourly deadly costly elderly lively orderly".split()
+)
+_WHEN = frozenset(
+    "late early mid today yesterday tomorrow january february march april may june july august september october november "
+    "december monday tuesday wednesday thursday friday saturday sunday".split()
+)
+
+
+def is_adverb(word: str) -> bool:
+    """ "nearly", "really": a word that waits for the next one when a line is cut right after it."""
+    w = word.lower()
+    return len(w) > 4 and w.endswith("ly") and w not in _LY_NOUNS
+
+
+def half_phrase(words: list[str] | tuple[str, ...]) -> str | None:
+    """Why ``words`` read as a piece of a sentence and not as a phrase; None when they stand on their own."""
+    low = [w.lower().replace("’", "'").strip(".,:;!?*\"'") for w in words]
+    low = [w for w in low if w]
+    if not low:
+        return "no words"
+    if low[-1] in _HANGING:
+        return f"ends on '{low[-1]}'"
+    if low[0] == "used" and low[1:2] == ["to"]:
+        return "starts with 'used to' and nobody to say it of"
+    if low[0] in ("been", "being", "am", "is", "are", "was", "were", "has", "had"):
+        return f"starts with '{low[0]}' and no subject"
+    rest = [w for w in low if w not in _WHEN and not re.fullmatch(r"\d{4}s?|\d{1,2}(?:st|nd|rd|th)", w) and not is_function(w)]
+    if not rest:
+        return "only a date or small words"
+    if len(rest) < len([w for w in low if not is_function(w)]) and all(len(w) > 4 and w.endswith(("ing", "ed")) for w in rest):
+        return "a date and a verb, but nobody who does it"
+    return None
+
+
+def whole_spans(words: list[str], max_words: int) -> Iterator[tuple[int, int]]:
+    """Every ``[start, end)`` of at most ``max_words`` words that begins where a phrase begins (the start, after a mark, at
+    or after an article or a preposition) and ends where one ends (the end, before a mark, before a preposition, a joining
+    word or an auxiliary), so it never stops between an adjective and its noun or a verb and its object."""
+    n = len(words)
+    low = [w.lower().replace("’", "'").strip(".,:;!?*\"'") for w in words]
+    mark = [bool(re.search(r"[.,:;!?]$", w)) for w in words]
+    for i in range(n):
+        if not (i == 0 or mark[i - 1] or low[i] in _OPENERS or low[i - 1] in _OPENERS - {"to"}):
+            continue
+        if low[i] in ("and", "or", "but", "nor", "so", "yet", "than", "which", "who", "whose", "that", "because"):
+            continue
+        if i > 0 and low[i] in _STOPS - _OPENERS:
+            continue
+        for j in range(i + 1, min(n, i + max_words) + 1):
+            if not (j == n or mark[j - 1] or low[j] in _STOPS - _DETERMINERS) or any(mark[i : j - 1]):
+                continue
+            if half_phrase(words[i:j]) is None and any(not is_function(w) for w in low[i:j]):
+                yield i, j
+
+
+def shorten(words: list[str], max_words: int, keep: set[int] | frozenset[int] = frozenset()) -> tuple[int, int] | None:
+    """The part ``[start, end)`` of a line that is a complete phrase of at most ``max_words`` words, or None.
+
+    The whole line when it fits, else one of its ``whole_spans``: the one with most ``keep`` words (the accent), then the
+    longest, then the first."""
+    n = len(words)
+    if n <= max_words:
+        return (0, n) if half_phrase(words) is None else None
+    best: tuple[tuple[int, int, int], tuple[int, int]] | None = None
+    for i, j in whole_spans(words, max_words):
+        if j - i < 2 and i > 0:
+            continue
+        rank = (len(keep & set(range(i, j))), j - i, -i)
+        if best is None or rank > best[0]:
+            best = (rank, (i, j))
+    return best[1] if best else None
 
 
 def sentence_case(text: str) -> str:
@@ -144,7 +239,9 @@ def pick_phrase(
                         continue
                     for j in range(i + max(min_words, 1), min(i + max_words, len(run)) + 1):
                         span = run[i:j]
-                        if is_function(span[-1]):
+                        if is_function(span[-1]) or (j < len(run) and is_adverb(span[-1])):
+                            continue
+                        if half_phrase(span):
                             continue
                         low = [w.lower() for w in span]
                         if any(a == b for a, b in zip(low, low[1:])):
@@ -223,6 +320,8 @@ def proposal_problems(text: str, kind: str, *, max_words: int | None = None, max
         probs.append(f"{kind} too long ({len(t)} chars, max {max_chars}): {t}")
     if ws and is_function(ws[-1]):
         probs.append(f"{kind} ends on a dangling '{ws[-1]}': {t}")
+    if [w.lower() for w in ws[:2]] == ["used", "to"]:
+        probs.append(f"{kind} starts with 'used to' and no subject: {t}")
     if ws and len(_content(ws)) < min(2, len(ws)):
         probs.append(f"{kind} has too few content words: {t}")
     low = [w.lower() for w in ws]

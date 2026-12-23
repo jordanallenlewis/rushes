@@ -1803,9 +1803,9 @@ SPEC: dict[str, dict[str, tuple]] = {
             "What running captions emphasise: spoken = the active word follows the speech word by word (from the "
             "aligned word times); keywords = the accent_numbers / accent_words marks; both = the active word plus "
             "the keywords in keyword_colour (an active keyword shows the active colour). Colour only, so the centred "
-            "line never reflows. auto follows style (highlight = spoken, clean = keywords). Shorts always show the "
-            "active word (both keeps the keywords there too).",
-            {"enum": ["auto", "spoken", "keywords", "both"]},
+            "line never reflows; none = plain lines. auto follows style (highlight = spoken, clean = keywords), and in Shorts "
+            "it always shows the active word. A value you set applies to Shorts too.",
+            {"enum": ["auto", "spoken", "keywords", "both", "none"]},
         ),
         "animate": (
             S,
@@ -2397,7 +2397,7 @@ SPEC: dict[str, dict[str, tuple]] = {
                         "type": I,
                         "minimum": 1,
                         "maximum": 6,
-                        "description": "Most words on the picture (default 3); a longer headline keeps its accent words.",
+                        "description": "Most words on the picture (default 3); a longer headline gives a complete phrase around its accent words, or no words.",
                     },
                     "font": {
                         "type": S,

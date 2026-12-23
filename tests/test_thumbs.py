@@ -219,7 +219,7 @@ def test_direct_stage_degrades_without_face_or_matte(ctx_factory, tmp_path):
 
 
 @ffmpeg_only
-def test_stage_reuses_best_frame_to_fill_requested_candidate_count(ctx_factory, tmp_path, monkeypatch):
+def test_stage_never_repeats_the_only_usable_frame(ctx_factory, tmp_path, monkeypatch):
     from rushes.pipeline import load_stages, run_stage
     from rushes.stages import thumbnails as thumbnail_stage
 
@@ -232,11 +232,9 @@ def test_stage_reuses_best_frame_to_fill_requested_candidate_count(ctx_factory, 
     ctx = _stage_ctx(ctx_factory, tmp_path, face=False)
     assert run_stage(ctx, load_stages()["thumbnails"])
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
-    assert len(cards) == 3
-    assert len({card["source_t"] for card in cards}) == 1
-    briefs = [json.loads(Path(card["brief"]).read_text()) for card in cards]
-    directions = {(brief["subject"]["rims"]["side"], brief["plate"]["tone"], brief["plate"]["file"]) for brief in briefs}
-    assert len(directions) >= 2
+    assert len(cards) == 1
+    assert any("only 1 distinct usable frame for 3" in notice for notice in cards[0]["notices"])
+    assert not ctx.o("thumbnail_2.jpg").exists()
 
 
 @ffmpeg_only
@@ -669,8 +667,8 @@ def test_missing_scenes_use_real_recipe_and_rank_together(ctx_factory, tmp_path,
     assert len(asks) == (1 if limited else 3)
     assert len(prompts) == 1
     assert cards[0]["staged"]["concept"] == concepts[0]
-    assert len({card["text"].lower() for card in cards}) == 3
-    assert sorted(card["score"]["rank"] for card in cards) == [1, 2, 3]
+    assert len({card["text"].lower() for card in cards}) == len(cards) == 2  # one scene and the take's one real frame
+    assert sorted(card["score"]["rank"] for card in cards) == [1, 2]
     for card in cards[1:]:
         assert "frame-and-plate" in card["notices"][-1]
         assert ("max_per_run" if limited else "distinct concepts") in card["notices"][-1]
@@ -685,7 +683,7 @@ def test_plate_failure_recomposes_without_more_generation(ctx_factory, tmp_path,
 
     monkeypatch.setattr("rushes.stages.thumbnails._offered_assets", unavailable)
     cards, prompts, _, _ = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS[:1])
-    assert len(cards) == 3 and len(prompts) == 1
+    assert len(cards) == 2 and len(prompts) == 1
     for card in cards[1:]:
         assert "repeated the best" in card["notices"][0]
         assert "plate unavailable" in card["notices"][0]

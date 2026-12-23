@@ -4,13 +4,18 @@ Invariants:
 - Use only kept, cleared transcript words and check headlines before rendering. Test: tests/test_thumbs.py::test_only_cleared_headline_sources
 - Thumbnail exclusion windows cover scan-prohibited intervals. Test: tests/test_declared_reads.py::test_thumbnail_candidates_never_come_from_a_scan_drop
 - Keep only flattering candidates if any qualify, otherwise preserve the original order. Test: tests/test_thumbs.py::test_flattering_first_never_offers_an_unmeasured_or_mid_word_frame
+- Words that would cover a face get another edge, place or frame, else no words. Test: tests/test_thumbs_layouts.py::test_words_over_the_face_move_or_go
+- No picture is written twice; every card says when the take has fewer than asked for. Test: tests/test_thumbs_pictures.py::test_a_still_take_gives_one_card_and_says_so
 """
 
 from __future__ import annotations
 
+import hashlib
+import itertools
 import json
 import shutil
 import time
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -796,6 +801,14 @@ def _band_frames(
     return picked
 
 
+SPARE_FRAMES = 6  # other ranked frames tried for a picture whose words fit nowhere on the first one
+
+
+def too_few_frames(have: int, count: int) -> str:
+    """Said on every card when a take has fewer usable pictures than thumbnails asked for."""
+    return f"only {have} distinct usable frame{'' if have == 1 else 's'} for {count} thumbnails: no picture is repeated"
+
+
 def _band_thumbnails(
     ctx: Ctx,
     *,
@@ -816,9 +829,10 @@ def _band_thumbnails(
 ) -> tuple[list[dict], float]:
     """The headline-band style (`rushes.thumbs.band`): one real frame per candidate, one band, one line; or, with
     ``style = "poster"``, the same frames with one to three big words straight on the picture (`rushes.thumbs.poster`)."""
+    from ..thumbs.band import MAX_WORDS as BAND_WORDS  # noqa: PLC0415
     from ..thumbs.band import headline_words, render_band  # noqa: PLC0415
     from ..thumbs.cutout import detect_faces  # noqa: PLC0415
-    from ..thumbs.poster import render_poster, resolve_font, trim_words  # noqa: PLC0415
+    from ..thumbs.poster import render_poster, resolve_font  # noqa: PLC0415
 
     settings = ctx.profile.section("thumbnails")
     band = table(settings, "band")
@@ -836,18 +850,21 @@ def _band_thumbnails(
         notes.append("no usable real frame: the procedural plate was used")
         plate = _procedural_plate(ctx, title, canvas, work, 0)
         frames = [{"t": None, "path": plate, "kind": "procedural"}]
-    if len(frames) < count:
-        notes.append(f"only {len(frames)} distinct real frame(s) for {count} candidates: frames repeat with new headlines")
-        frames = [frames[index % len(frames)] for index in range(count)]
+    if len(frames) < count and frames[0]["kind"] != "procedural":
+        notes.append(too_few_frames(len(frames), count))
+        log(f"WARNING: thumbnails: {notes[-1]}")
     face_track = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
     cfg = ctx.profile.tree()
-    fallbacks = fallback_headlines(list(graphics.get("cues") or []), title)
+    max_words = max(1, int(poster.get("max_words") or 3)) if style == "poster" else BAND_WORDS
+    fallbacks = fallback_headlines(list(graphics.get("cues") or []), title, max_words)
     render_seconds = 0.0
     cards: list[dict] = []
     prior_headlines: list[str] = []
     prior_directions: list[dict[str, Any]] = []
 
-    def render(item: dict, line_words: list[str], accent: set[int]) -> Any:
+    def render(item: dict, line_words: list[str], accent: set[int], layout: str = "own") -> Any:
+        """The style's ``own`` layout; ``auto``: at the freer edge; ``beside``: the words stacked next to the face."""
+        beside = layout == "beside"
         image = Image.open(item["path"]).convert("RGB")
         detected = detect_faces(image)
         picture = item.get("row") or {}
@@ -859,20 +876,20 @@ def _band_thumbnails(
         ]
         if item["kind"] == "presenter" and not faces and (track := _face_at(face_track, float(item["t"]) - offset)):
             faces = [[track[0] * image.width, track[1] * image.height, track[2] * image.width, track[3] * image.height]]
-        if style == "poster":
+        if style == "poster" or beside:
             return render_poster(
                 np.asarray(image, np.uint8),
                 canvas,
                 line_words,
                 accent,
                 faces=faces,
-                look=look,
-                position=str(position or poster.get("position") or "auto"),
-                accent=str(poster.get("accent") or "auto"),
-                font=font_path,
-                number=str(poster.get("number") or ""),
-                crop=str(poster.get("crop") or "frame"),
-                max_words=int(poster.get("max_words") or 3),
+                look=look if style == "poster" else "bold",
+                position="side" if beside else "auto" if layout == "auto" else str(position or poster.get("position") or "auto"),
+                accent=str((poster if style == "poster" else band).get("accent") or "auto"),
+                font=font_path if style == "poster" else None,
+                number=str(poster.get("number") or "") if style == "poster" else "",
+                crop=str(poster.get("crop") or "frame") if style == "poster" else "frame",
+                max_words=max(max_words, len(line_words)),  # already a phrase that fits, or the user's own words
             )
         return render_band(
             np.asarray(image, np.uint8),
@@ -880,10 +897,69 @@ def _band_thumbnails(
             line_words,
             accent,
             faces=faces,
-            position=str(position or band.get("position") or "auto"),
+            position="auto" if layout == "auto" else str(position or band.get("position") or "auto"),
             accent=str(band.get("accent") or "auto"),
         )
 
+    grabbed: dict[float, dict] = {}
+
+    def spare_frames() -> Iterator[dict]:
+        """The ranked frames no candidate shows, best first, at most ``SPARE_FRAMES`` of them."""
+        shown = [float(f["t"]) for f in frames if f["t"] is not None]
+        spare = [
+            r
+            for r in flattering_first(rows)
+            if all(abs(float(r["t"]) - t) >= (0.001 if "shot" in r else MIN_GAP_S) for t in shown)
+        ]
+        for row in spare[:SPARE_FRAMES]:
+            at = round(float(row["t"]), 3)
+            if at not in grabbed:
+                path = _grab(str(rush), row["t"], work / f"alternate-{at:.3f}.png", exposure)
+                grabbed[at] = {"row": row, "kind": "presenter", "t": row["t"], "path": path}
+            yield grabbed[at]
+
+    face_gate = "clear_of_faces" if style == "poster" else "band_clear_of_faces"
+    fixed_side = str((poster if style == "poster" else band).get("position") or "auto") != "auto"
+
+    def passing(index: int, line_words: list[str], accent: set[int]) -> tuple[dict, Any, str | None]:
+        """The frame, its picture and what had to change: the style's layout, the other edge, the words beside the face,
+        the same on another frame, at last the picture without words. Words never ship over a face."""
+        item = frames[index - 1]
+        first = render(item, line_words, accent)
+        if all(first.gates.values()):
+            return item, first, None
+        failed = ", ".join(name.replace("_", " ") for name, ok in first.gates.items() if not ok)
+        covers = not first.gates[face_gate]
+        clear = None if covers else (item, first, None)
+        # the first card may take another candidate's better picture; the others only frames nobody shows
+        swaps = (
+            [f for f in frames[index:] if f["kind"] == "presenter"] if index == 1 and "shot" in (item.get("row") or {}) else []
+        )
+        layouts = ["own", *(["auto"] if fixed_side else []), "beside"] if covers else ["own"]
+        for other in itertools.chain([item], swaps, spare_frames()):
+            for layout in layouts:
+                if other is item and layout == "own":
+                    continue
+                trial = render(other, line_words, accent, layout)
+                if layout == "beside" and trial.metrics["position"] not in ("left", "right"):
+                    continue  # no room beside this face
+                if not trial.gates.get(face_gate, trial.gates.get("clear_of_faces", True)):
+                    continue
+                aside = trial.metrics["position"] if "position" in trial.metrics else None
+                moved = "the words went beside the face" if aside in ("left", "right") else "the words moved to the other edge"
+                how = "" if layout == "own" and aside not in ("left", "right") else moved
+                how = ", ".join(x for x in ("" if other is item else "another frame was used", how) if x)
+                found = other, trial, f"{how}: the first layout failed ({failed})"
+                if all(trial.gates.values()):
+                    frames[:] = [other if f is item else item if f is other else f for f in frames]
+                    return found
+                clear = clear or found
+        if clear:
+            frames[:] = [clear[0] if f is item else item if f is clear[0] else f for f in frames]
+            return clear
+        return item, render(item, [], set()), "no words: on every frame tried they would cover the face"
+
+    prints: set[str] = set()
     for index, item in enumerate(frames, 1):
         request = CreativeRequest(
             title=title,
@@ -894,36 +970,25 @@ def _band_thumbnails(
             send_frames=False,
             frames=[],
             earlier_candidates=prior_directions,
-            frame_repeated=any(frame is item for frame in frames[: index - 1]),
         )
         creative = write_creative(cfg, request)
         series = fixed_text or str(band.get("series_text") or "")
         if series or (creative.brief and creative.source != "fallback"):
             lines = list((creative.brief or {}).get("lines") or [])
-            line_words, accent = headline_words(lines, series, title)
+            line_words, accent = headline_words(lines, series, title, max_words)
         else:
             line_words, accent = fallbacks[(index - 1) % len(fallbacks)]
-        if style == "poster":
-            line_words, accent = trim_words(line_words, accent, max(1, int(poster.get("max_words") or 3)))
+        used = [word_key(text) for text in prior_headlines]
+        if not series and line_words and word_key(" ".join(line_words)) in used:
+            fresh = transcript_headline(request, taken=lambda text: word_key(text) in used)  # noqa: B023 - used at once
+            if fresh and len(" ".join(line["text"] for line in fresh["lines"]).split()) <= max_words:
+                line_words, accent = headline_words(fresh["lines"], "", title, max_words)
         if not _cleared(ctx, " ".join(line_words)):
             creative = CreativeResult(None, "fallback", flags=["headline blocked by scan"])
-            line_words, accent = [_safe_title(ctx, "VIDEO").upper()], set()
+            line_words, accent = [], set()
         render_started = time.monotonic()
-        result = render(item, line_words, accent)
-        # Try the actual first headline on the remaining ranked pictures before committing to a cover.
-        if index == 1 and "shot" in item.get("row", {}) and not all(result.gates.values()):
-            for row in rows[1:]:
-                other = next((f for f in frames if f.get("row") is row), None)
-                if other is None:
-                    path = _grab(str(rush), row["t"], work / f"alternate-{row['t']:.3f}.png", exposure)
-                    other = {"row": row, "kind": "presenter", "t": row["t"], "path": path}
-                trial = render(other, line_words, accent)
-                if all(trial.gates.values()):
-                    frames[:] = [item if f is other else other if f is item else f for f in frames]
-                    item, result = other, trial
-                    break
-        if style == "poster":
-            line_words = list(result.brief["text"]["words"])
+        item, result, changed = passing(index, line_words, accent)
+        line_words = list(result.brief["text"]["words"])
         render_seconds += time.monotonic() - render_started
         output = ctx.o(f"thumbnail_{index}.jpg")
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -933,9 +998,20 @@ def _band_thumbnails(
         headline = " ".join(line_words)
         prior_headlines.append(headline)
         prior_directions.append({"headline": headline, "plate": item["kind"], "subject_side": None, "mood": None})
+        digest = hashlib.sha256(output.read_bytes()).hexdigest()
+        if digest in prints:  # a still picture: two times, one image
+            output.unlink()
+            notes.append(too_few_frames(len(cards), count))
+            for card in cards:
+                card["notices"].append(notes[-1])
+            log(f"WARNING: thumbnails: {notes[-1]}")
+            break
+        prints.add(digest)
         reasons = [f"{style} gate failed: {name.replace('_', ' ')}" for name, ok in result.gates.items() if not ok]
         if creative.source == "fallback" and not series:
             reasons.append("no creative model answered: the headline comes from the edit's own cards or title")
+        if changed and changed.startswith("no words"):
+            reasons.append(changed)
         if item["kind"] == "procedural":
             reasons.append("no real frame: the procedural plate was used")
         cards.append(
@@ -957,7 +1033,7 @@ def _band_thumbnails(
                     }
                 ],
                 "panels": [],
-                "notices": list(notes),
+                "notices": [*notes, *([changed] if changed else [])],
                 "compositor": result.metrics,
                 "gate_results": result.metrics,
                 "gates": result.gates,
@@ -1486,7 +1562,7 @@ def thumbnails(ctx: Ctx) -> None:
     distinct_count = len(candidates)
     if len(candidates) < count:
         log(f"WARNING: thumbnails: only {len(candidates)} distinct usable frame(s) for {count} requested candidates")
-        if distinct_count:
+        if distinct_count:  # a generated scene makes a new picture around the same cut-out; a real frame shows once
             candidates.extend(
                 {
                     **candidates[index % distinct_count],
@@ -1625,14 +1701,16 @@ def thumbnails(ctx: Ctx) -> None:
     cfg = ctx.profile.tree()
 
     # Provider prompts, repeated frames and staged fallbacks depend on the preceding direction.
-    slots = list(enumerate(candidates[len(cards) : count], len(cards) + 1))
-    independent = (
-        workers > 1
-        and len(slots) > 1
-        and not staged_cards
-        and ctx.p("thumbnails.creative.provider") == "none"
-        and not any(row.get("repeated_frame") for _, row in slots)
-    )
+    fresh: list[dict] = []
+    for candidate in candidates[len(cards) : count]:  # beside the scenes, each real frame makes one thumbnail
+        if not any(candidate["path"] == row["path"] for row in fresh):
+            fresh.append(candidate)
+    slots = list(enumerate(fresh, len(cards) + 1))
+    few_note = None
+    if len(cards) + len(slots) < count and candidates[0]["t"] is not None:
+        few_note = too_few_frames(distinct_count, count)
+        log(f"WARNING: thumbnails: {few_note}")
+    independent = workers > 1 and len(slots) > 1 and not staged_cards and ctx.p("thumbnails.creative.provider") == "none"
     compose_intervals: list[tuple[float, float]] = []
     score_intervals: list[tuple[float, float]] = []
 
@@ -1838,7 +1916,11 @@ def thumbnails(ctx: Ctx) -> None:
                 for item in offered_plates
             ],
             "panels": offered_panels,
-            "notices": list(dict.fromkeys([*([neutral_note] if neutral_note else []), *asset_notes, *assembled.notes])),
+            "notices": list(
+                dict.fromkeys(
+                    [*([neutral_note] if neutral_note else []), *([few_note] if few_note else []), *asset_notes, *assembled.notes]
+                )
+            ),
             "compositor": rendered.metrics,
             "gate_results": {**rendered.metrics, "duplicate_distance": duplicate_distance},
             "gates": gates,
