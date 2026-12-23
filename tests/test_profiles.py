@@ -529,7 +529,6 @@ def test_a_child_entry_replaces_the_parents_entry_and_an_empty_one_removes_it(tm
     (tmp_path / "child.toml").write_text(
         'extends = "parent"\n[graphics.callouts]\na = { title = "A2" }\nb = {}\n', encoding="utf-8"
     )
-    (tmp_path / "child.toml").write_text('extends = "parent"\n[graphics.callouts]\na = { title = "A2" }\nb = {}\n')
     prof = P.load("child", [str(tmp_path)])
     assert prof.get("graphics.callouts") == {"a": {"title": "A2"}}  # the whole entry replaced, not deep-merged
 

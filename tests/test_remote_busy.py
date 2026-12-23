@@ -549,11 +549,13 @@ def _keep_one(setup, ft) -> tuple[Gate, Path]:
 
 
 def test_kept_health_file_is_private_and_stamped(setup, ft):
+    import os
     import stat
 
     _, f = _keep_one(setup, ft)
     doc = json.loads(f.read_text())
-    assert stat.S_IMODE(f.stat().st_mode) == 0o600
+    if os.name != "nt":  # Windows: the user profile folder keeps others out
+        assert stat.S_IMODE(f.stat().st_mode) == 0o600
     assert isinstance(doc["saved_at"], float) and doc["engines"]["busytest/auto"]["version"] == "1"
     assert TOKEN not in f.read_text()
     assert [p.name for p in f.parent.iterdir()] == [f.name]  # no temp file left behind

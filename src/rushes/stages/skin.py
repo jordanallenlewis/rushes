@@ -430,6 +430,7 @@ def _read(cmd: list[str], n: int, what: str):  # noqa: ANN202
     with tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err)
         assert proc.stdout is not None
+        stopped = False
         try:
             while True:
                 buf = proc.stdout.read(n)
@@ -439,8 +440,9 @@ def _read(cmd: list[str], n: int, what: str):  # noqa: ANN202
         finally:
             proc.stdout.close()
             if proc.poll() is None:
+                stopped = True
                 proc.kill()
-            if proc.wait() not in (0, -9):
+            if proc.wait() and not stopped:  # a killed process ends with -9 on Linux and macOS, with 1 on Windows
                 err.seek(0)
                 msg = err.read().decode(errors="replace").strip()
                 if msg:

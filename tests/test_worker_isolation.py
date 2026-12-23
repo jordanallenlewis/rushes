@@ -14,6 +14,8 @@ from rushes.engines.remote import PROTOCOL, PROTOCOL_MINOR, decode_value, encode
 from rushes.engines.testing import WorkerIsolationReq, WorkerIsolationRes
 from rushes.worker import Worker
 
+from .programs import alive
+
 TOKEN = "test-token-0123456789"
 ENGINE = "workertest/isolation"
 _WORKERS: list[Worker] = []
@@ -61,7 +63,7 @@ def test_gpu_jobs_reuse_a_warm_child_and_forward_events(tmp_path):
     _, second = _run(worker, "b", WorkerIsolationReq())
     assert first.pid != os.getpid() and second.pid == first.pid
     assert first.loads == second.loads == 1
-    os.kill(first.pid, 0)
+    assert alive(first.pid)
     assert {next(iter(line)) for line in lines if line} >= {"log", "warning", "diagnostics"}
     assert {"before", "after_exit", "child_peak", "first_message_s", "child_total_s"} <= set(first_result["vram"])
     assert first_result["vram"]["reused"] is False

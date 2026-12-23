@@ -144,6 +144,16 @@ def _lock_held(outdir: Path) -> bool:
         os.close(fd)
 
 
+def _handed_on(fd: int) -> tuple[str, Any]:
+    """Windows: the ``--events`` target and the startup information with which a new program inherits ``fd`` (and no
+    other handle than its own output)."""
+    import msvcrt  # noqa: PLC0415
+
+    handle = msvcrt.get_osfhandle(fd)  # type: ignore[attr-defined]
+    os.set_handle_inheritable(handle, True)  # type: ignore[attr-defined]
+    return f"handle:{handle}", subprocess.STARTUPINFO(lpAttributeList={"handle_list": [handle]})  # type: ignore[attr-defined]
+
+
 def _key(outdir: Path) -> str:
     """A run folder as the registry compares it (links resolved: the API and the CLI may spell it differently)."""
     return os.path.realpath(outdir)
@@ -265,9 +275,14 @@ class Runs:
                 run = Run(uuid.uuid4().hex[:12], take, profile, outdir, list(argv))
                 run.log = tempfile.TemporaryFile()  # noqa: SIM115 (lives as long as the run record)
                 cmd = [*self.prefix, *argv, "--json"]
-                if os.name == "posix" and events:
+                startup = None
+                if events:
                     r_fd, w_fd = os.pipe()
-                    cmd += ["--events", f"fd:{w_fd}"]
+                    if os.name == "posix":
+                        cmd += ["--events", f"fd:{w_fd}"]
+                    else:
+                        target, startup = _handed_on(w_fd)
+                        cmd += ["--events", target]
                 env = {**os.environ, STUDIO_ENV: str(os.getpid())}  # a GPU this studio reserves is open to its runs
                 if lock is not None:
                     env[INHERITED_LOCK_ENV] = str(lock.transfer())
@@ -277,7 +292,8 @@ class Runs:
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=run.log,
-                    pass_fds=tuple(fd for fd in (w_fd, lock and lock.transfer()) if fd is not None),
+                    pass_fds=tuple(fd for fd in (w_fd, lock and lock.transfer()) if fd is not None) if startup is None else (),
+                    startupinfo=startup,
                     start_new_session=os.name == "posix",
                     creationflags=procs.start_flags(),
                     env=env,

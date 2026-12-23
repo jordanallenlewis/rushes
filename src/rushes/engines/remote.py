@@ -445,7 +445,8 @@ def command_waker(cmd: str) -> Callable[[], None]:
         import subprocess  # noqa: PLC0415
 
         try:
-            p = subprocess.run(shlex.split(cmd), capture_output=True, timeout=600, encoding="utf-8", errors="replace")  # noqa: S603 - the user's command
+            argv: str | list[str] = cmd if os.name == "nt" else shlex.split(cmd)  # Windows parses its own command lines
+            p = subprocess.run(argv, capture_output=True, timeout=600, encoding="utf-8", errors="replace")  # noqa: S603 - the user's command
             if p.returncode != 0:
                 log(redact_url(f"remote: wake command exited {p.returncode}: {(p.stderr or p.stdout).strip()[:200]}"))
         except (OSError, subprocess.TimeoutExpired) as e:

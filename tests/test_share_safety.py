@@ -3,6 +3,7 @@ refused with the reason a person sees, the names a style may be installed under,
 export and a lock never tell about their author. The 200 files of test_share_bad_files.py cover the format itself."""
 
 import json
+import os
 import time
 import tomllib
 
@@ -233,6 +234,9 @@ def test_a_style_cannot_take_such_a_name(tmp_path, name, why):
 def test_the_import_refuses_the_name_of_a_built_in_and_prints_no_escape(tmp_path, capsys):
     rc, out = _import(tmp_path, capsys, "vlog.rushes-profile.toml", style(), "--yes")
     assert rc != 0 and "the built-in profile vlog" in out["error"]["message"] and "rename" in out["error"]["fix"]
+    if os.name == "nt":  # no file there can have such a name
+        assert not (tmp_path / "p").exists()
+        return
     rc, out = _import(tmp_path, capsys, "x\x1b[31m.rushes-profile.toml", style(), "--yes")
     assert rc != 0 and "\x1b" not in out["error"]["message"] and not (tmp_path / "p").exists()
 

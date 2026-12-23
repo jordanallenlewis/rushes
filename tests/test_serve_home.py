@@ -154,6 +154,11 @@ def put(c, take, name, data, headers=None):
     return c.put(f"/api/takes/{take}/upload/{name}", content=data, headers={**AUTH, **(headers or {})})
 
 
+def _mode_of_an_upload() -> int:
+    """Windows keeps one bit of the mode, "may be written": every ordinary file reads as 0666 there."""
+    return 0o666 if os.name == "nt" else 0o644 & ~_umask()
+
+
 def test_upload_happy_path_and_duplicate(root):
     c = make_client(root)
     data = os.urandom(3 * serve_app.UPLOAD_CHUNK // 2)
@@ -162,7 +167,7 @@ def test_upload_happy_path_and_duplicate(root):
     assert r.json()["command"] == "serve upload"
     assert r.json()["data"] == {"take": "take1", "file": "clip 2.mov", "size": len(data)}
     p = root / "take1" / "clip 2.mov"
-    assert p.read_bytes() == data and oct(p.stat().st_mode & 0o777) == oct(0o644 & ~_umask())
+    assert p.read_bytes() == data and oct(p.stat().st_mode & 0o777) == oct(_mode_of_an_upload())
     r = put(c, "take1", "clip 2.mov", b"other")
     assert r.status_code == 409 and r.json()["error"]["kind"] == "locked"
     assert p.read_bytes() == data
@@ -701,6 +706,9 @@ def _link_fails(monkeypatch, then=None):
         raise OSError(1, "hard links not supported")
 
     monkeypatch.setattr(home.os, "link", boom)
+    if os.name == "nt" and then:  # there is one step there, a rename that refuses a taken name: just before it
+        real = os.rename
+        monkeypatch.setattr(home.os, "rename", lambda a, b: (then(), real(a, b)))
 
 
 def test_publish_without_hard_links_uses_noreplace_rename(root, monkeypatch):
@@ -807,27 +815,26 @@ def test_run_times_out_kills_and_caps_output():
     assert rc == 0 and data == b"hi\n"
 
 
-def test_run_lets_a_command_exit_after_its_output_ends(monkeypatch):
+def test_run_lets_a_command_exit_after_its_output_ends(monkeypatch, tmp_path):
     """End of output is not the exit: the command's own exit code counts, however late it is scheduled to exit."""
-    import os
     import sys
 
     from rushes.serve import media
 
-    gate, release = os.pipe()
+    waited = tmp_path / "waited"
 
     class Popen(media.subprocess.Popen):
         def wait(self, timeout=None):
-            os.write(release, b"\n")  # the command may exit only once _run waits for it
+            waited.touch()  # the command may exit only once _run waits for it
             return super().wait(timeout)
 
     monkeypatch.setattr(media.subprocess, "Popen", Popen)
-    script = f"import os; os.write(1, b'hi\\n'); os.close(1); os.read({gate}, 1); os._exit(3)"
-    try:
-        assert media._run([sys.executable, "-c", script], timeout=60, pass_fds=(gate,)) == (3, b"hi\n")
-    finally:
-        os.close(gate)
-        os.close(release)
+    script = (
+        "import os, time; os.write(1, b'hi\\n'); os.close(1)\n"
+        f"while not os.path.exists({str(waited)!r}): time.sleep(0.01)\n"
+        "os._exit(3)"
+    )
+    assert media._run([sys.executable, "-c", script], timeout=60) == (3, b"hi\n")
 
 
 def test_run_stops_a_command_that_hangs_after_its_output_ends():
@@ -843,23 +850,25 @@ def test_source_jobs_are_bounded(monkeypatch):
 
     from rushes.serve import media
 
-    active, peak, lock = [0], [0], threading.Lock()
-    real = media.subprocess.Popen
+    running, peak, lock = set(), [0], threading.Lock()
 
-    def counting(*a, **k):
-        with lock:
-            active[0] += 1
-            peak[0] = max(peak[0], active[0])
-        return real(*a, **k)
+    class Counting(media.subprocess.Popen):
+        def __init__(self, *a, **k):
+            with lock:
+                running.add(self)
+                peak[0] = max(peak[0], len(running))
+            super().__init__(*a, **k)
 
-    monkeypatch.setattr(media.subprocess, "Popen", counting)
+        def wait(self, timeout=None):  # _run's last step with it, before the next one may start
+            code = super().wait(timeout)
+            with lock:
+                running.discard(self)
+            return code
+
+    monkeypatch.setattr(media.subprocess, "Popen", Counting)
 
     def one():
-        try:
-            media._run(["sleep", "0.3"], timeout=10)
-        finally:
-            with lock:
-                active[0] -= 1
+        media._run(["sleep", "0.3"], timeout=10)
 
     ts = [threading.Thread(target=one) for _ in range(6)]
     [t.start() for t in ts]
@@ -935,6 +944,7 @@ def test_poster_at_is_whole_seconds_and_head_has_no_body(tmp_path, poster_calls)
 
 
 @needs_ffmpeg
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no path that names an open descriptor")
 def test_source_is_read_through_the_held_descriptor(tmp_path):
     """The file opened beneath the take folder is the file processed, even when its name is swapped afterwards."""
     from rushes.media import video_stream

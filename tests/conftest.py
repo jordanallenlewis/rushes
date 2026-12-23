@@ -278,11 +278,9 @@ def _sample_run_base(tmp_path_factory) -> Path:
     if os.environ.get("PYTEST_XDIST_WORKER"):
         root = root.parent  # shared by every worker of this session
     base = root / "sample-run"
-    with open(root / "sample-run.lock", "w") as lock:
-        if os.name == "posix":
-            import fcntl
+    from rushes.cache import file_lock
 
-            fcntl.flock(lock, fcntl.LOCK_EX)
+    with file_lock(root / "sample-run.lock"):
         failed = root / "sample-run.failed"
         if not (base / "session.json").exists() and not failed.exists():
             shutil.rmtree(base, ignore_errors=True)

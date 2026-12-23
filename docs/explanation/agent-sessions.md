@@ -113,7 +113,9 @@ untrusted and are narrower than the CLI. Every refusal is a `usage` envelope, an
   first, so ffmpeg and grandchildren that ignore SIGTERM go too. After a normal exit the group gets SIGKILL as well,
   so nothing the command left running in the background outlives the call. The server's 4 s window fits inside the agent
   adapter's 10 s grace. If `rushes mcp` itself is SIGKILLed, on Linux each tool child has armed `PR_SET_PDEATHSIG`
-  and takes its whole group down; on macOS and Windows such a child runs until its command ends.
+  and takes its whole group down; on macOS such a child runs until its command ends. Windows has no process groups or
+  SIGTERM: each tool child is in a Job Object there, which ends everything in it at once, also when `rushes mcp` is
+  killed.
 
 Why a child process per call: **parity**. An agent session and a headless run take the same code path, so they write
 the same files; a test drives the sample take through the MCP tools with the fake adapter and compares every file in

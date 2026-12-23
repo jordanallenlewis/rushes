@@ -357,7 +357,7 @@ def _run_matte(
         if b == tried and last is not None and last.kind != "oom":
             continue  # the worker did not answer: a smaller model does not help
         tried = b
-        d = scratch / f"matte-{b}"
+        d = scratch / f"matte-{b.replace(':', '-')}"  # Windows: no folder is called ``remote:cuda``
         d.mkdir(parents=True, exist_ok=True)
         if "temporal" in params:
             params["temporal"] = 0.0

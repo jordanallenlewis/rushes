@@ -17,13 +17,15 @@ from rushes.cli import _outdir, call, main
 from rushes.contract import RushesError
 from rushes.pipeline import Ctx, load_stages, load_state
 
+from .programs import set_home
+
 CALM = "[cut]\nmax_pause = 1.5\n[captions]\nsize = 0.05\n"
 
 
 @pytest.fixture(autouse=True)
 def data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("RUSHES_DATA", str(tmp_path / "data"))
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    set_home(monkeypatch, tmp_path / "home")
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     d = tmp_path / "home" / ".config" / "rushes" / "profiles"
     d.mkdir(parents=True)
@@ -181,6 +183,7 @@ def test_a_changed_file_is_refused_on_every_load(tmp_path):
         P.load("hub:example/quick-cuts@4")
     f.write_bytes(good)
     assert P.load("hub:example/quick-cuts@4").get("cut.max_pause") == 1.5
+    f.with_suffix(".sha256").chmod(0o644)  # Windows does not remove a read-only file
     f.with_suffix(".sha256").unlink()
     with pytest.raises(P.ProfileError, match="cannot be read"):
         P.load("hub:example/quick-cuts@4")

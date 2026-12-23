@@ -17,7 +17,7 @@ from rushes.storyboard import read
 from .conftest import has_ffmpeg
 from .test_serve_api import AUTH, make_client
 
-DATA = json.loads((Path(__file__).parent / "data/storyboard-edits.json").read_text())
+DATA = json.loads((Path(__file__).parent / "data/storyboard-edits.json").read_text(encoding="utf-8"))
 A, B, C, D = (b["id"] for b in DATA["board"]["beats"])
 E = DATA["board"]["left_out"][0]["id"]
 URL = "/api/takes/harbour/storyboard"
@@ -28,7 +28,7 @@ def take(tmp_path):
     t = tmp_path / "root" / "harbour"
     (run := t / "_rushes" / "talking-head" / "work" / "storyboard").mkdir(parents=True)
     (t / "harbour.mov").write_bytes(b"not a video, only a name")
-    (run / "proposal.json").write_text(json.dumps(DATA["board"]))
+    (run / "proposal.json").write_text(json.dumps(DATA["board"]), encoding="utf-8")
     key = f"{rush_hash(t / 'harbour.mov', t / '_rushes/hashes.json')[:20]}-r{read.RECIPE}"
     look = t / "_rushes" / read.LOOK_DIR / key
     (look / "light").mkdir(parents=True)
@@ -41,12 +41,12 @@ def take(tmp_path):
         "height": 1080,
         "fps": 30.0,
     }
-    (look / "file.json").write_text(json.dumps(row))
+    (look / "file.json").write_text(json.dumps(row), encoding="utf-8")
     (look / "light/000.mp4").write_bytes(bytes(range(256)) * 8)
-    (look / "light/000.json").write_text("{}")
+    (look / "light/000.json").write_text("{}", encoding="utf-8")
     (look / "voice24.wav").write_bytes(b"RIFF" + bytes(400))
     words = [{"w": w, "t0": a, "t1": b} for v in DATA["words"].values() for w, a, b in v["words"]]
-    (look / "words-1.json").write_text(json.dumps({"words": sorted(words, key=lambda w: w["t0"])}))
+    (look / "words-1.json").write_text(json.dumps({"words": sorted(words, key=lambda w: w["t0"])}), encoding="utf-8")
     return t
 
 
@@ -93,7 +93,7 @@ def test_no_storyboard_yet(client, take):
 def test_a_board_of_another_version_can_be_made_again(client, take):
     path = take / "_rushes/talking-head/work/storyboard/proposal.json"
     for text in (json.dumps({**DATA["board"], "from_the_future": 1}), "{"):
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
         got = show(client)
         assert got["state"] == "none" and "another version" in got["problem"]
 
@@ -157,7 +157,7 @@ def test_a_better_version_never_moves_what_was_edited(client, take):
     better = json.loads(json.dumps(DATA["board"]))
     del better["beats"][0]
     path = take / "_rushes/talking-head/work/storyboard/proposal.json"
-    path.write_text(json.dumps(better))
+    path.write_text(json.dumps(better), encoding="utf-8")
     got = show(client)
     assert got["rev"] == first["rev"] != got["newest"] and got["board"] == DATA["board"]
     assert show(client, rev=got["newest"])["board"] == better
@@ -170,7 +170,7 @@ def test_a_better_version_never_moves_what_was_edited(client, take):
 def test_how_long_it_took_is_no_new_version(client, take):
     first = show(client)["rev"]
     doc = {**DATA["board"], "made": {"by": "local", "seconds": {"done": 12.0}}}
-    (take / "_rushes/talking-head/work/storyboard/proposal.json").write_text(json.dumps(doc))
+    (take / "_rushes/talking-head/work/storyboard/proposal.json").write_text(json.dumps(doc), encoding="utf-8")
     assert show(client)["newest"] == first
 
 
@@ -245,7 +245,7 @@ print(json.dumps({"ok": True, "data": {}}))
 
 
 def made(client, tmp_path, how):
-    (tmp_path / "maker.py").write_text(MAKER)
+    (tmp_path / "maker.py").write_text(MAKER, encoding="utf-8")
     client.app.state.makers.prefix = [sys.executable, str(tmp_path / "maker.py"), how]
     r = client.post(f"{URL}/make", json={"profile": "talking-head"})
     assert r.status_code == 202, r.text
@@ -279,6 +279,28 @@ def test_making_can_be_stopped_and_started_once(client, tmp_path):
     assert show(client)["making"]["started"] == started
     client.post(f"{URL}/make", json={"profile": "talking-head", "stop": True})
     assert until(client, lambda m: m["state"] != "running")["state"] == "stopped"
+
+
+def test_stopping_ends_the_programs_it_started(client, tmp_path):
+    """As the ffmpeg of a real one: on Windows it went on unseen after Stop."""
+    beat = tmp_path / "beat"
+    child = (
+        f"import pathlib, time\nwhile True:\n    pathlib.Path({str(beat)!r}).write_text(str(time.time()))\n    time.sleep(0.05)\n"
+    )
+    (tmp_path / "parent.py").write_text(
+        f"import subprocess, sys\nsubprocess.run([sys.executable, '-c', {child!r}])\n", encoding="utf-8"
+    )
+    client.app.state.makers.prefix = [sys.executable, str(tmp_path / "parent.py")]
+    assert client.post(f"{URL}/make", json={"profile": "talking-head"}).status_code == 202
+    end = time.monotonic() + 15
+    while not beat.exists() and time.monotonic() < end:
+        time.sleep(0.02)
+    client.post(f"{URL}/make", json={"profile": "talking-head", "stop": True})
+    assert until(client, lambda m: m["state"] != "running")["state"] == "stopped"
+    time.sleep(0.3)
+    last = beat.stat().st_mtime_ns
+    time.sleep(0.5)
+    assert beat.stat().st_mtime_ns == last
 
 
 def test_the_project_list_knows_a_storyboard(client):

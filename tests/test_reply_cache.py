@@ -172,6 +172,7 @@ def test_hosted_fingerprint_is_model_id_and_date(tmp_path: Path) -> None:
 
 
 def test_parallel_writers_leave_one_valid_entry(tmp_path: Path) -> None:
+    """On Windows a file being replaced cannot be opened, and one being read cannot be replaced, for a moment."""
     store = ReplyStore(tmp_path)
     key = request_key("ask_json", "fp", {"u": 1})
     errors: list[BaseException] = []

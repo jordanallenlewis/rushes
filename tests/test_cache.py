@@ -172,7 +172,8 @@ def test_atomic_write_permissions(tmp_path):
     old.chmod(0o640)
     with atomic_write(old) as tmp:
         tmp.write_text("2")
-    assert old.stat().st_mode & 0o777 == 0o640
+    # Windows keeps one bit of the mode, "may be written"; who may read a file there comes from its folder
+    assert old.stat().st_mode & 0o777 == (0o666 if os.name == "nt" else 0o640)
 
 
 def test_atomic_write_survives_the_target_vanishing_mid_write(tmp_path, monkeypatch):

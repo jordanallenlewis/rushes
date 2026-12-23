@@ -388,7 +388,7 @@ def test_cli_draft_and_run_tier_draft(sample_run, capsys):
     assert main(["draft", take, *args, "--json"]) == 0
     env = json.loads(capsys.readouterr().out)
     assert env["rushes_json"] == 1 and env["command"] == "draft" and env["ok"]
-    assert env["data"]["draft"].endswith("work/draft/draft.mp4") and env["data"]["tier"] == "draft"
+    assert Path(env["data"]["draft"]).as_posix().endswith("work/draft/draft.mp4") and env["data"]["tier"] == "draft"
     assert main(["run", take, *args, "--tier", "draft", "--height", "480", "--json"]) == 0
     env2 = json.loads(capsys.readouterr().out)
     assert env2["command"] == "run" and env2["data"]["draft"] == env["data"]["draft"]

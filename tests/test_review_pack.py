@@ -6,6 +6,7 @@ import json
 import os
 import random
 import re
+from pathlib import Path
 
 import jsonschema
 import pytest
@@ -972,7 +973,7 @@ def test_review_pack_cli_json(tmp_path, capsys):
     rc = main(["review-pack", str(take), "--out", str(run), "--json"])
     env = json.loads(capsys.readouterr().out)
     assert rc == 0 and env["rushes_json"] == 1 and env["ok"] and env["command"] == "review-pack"
-    assert env["data"]["path"].endswith("work/draft/review.json") and env["data"]["counts"]["cuts"] >= 2
+    assert Path(env["data"]["path"]).as_posix().endswith("work/draft/review.json") and env["data"]["counts"]["cuts"] >= 2
     assert env["data"]["cuts"][0]["id"].startswith("cut:")
     assert main(["review-pack", str(take), "--out", str(run)]) == 0
     assert "review pack:" in capsys.readouterr().out

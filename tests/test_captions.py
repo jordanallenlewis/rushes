@@ -1,5 +1,6 @@
 import pytest
 
+from rushes.render.compose import ass_filter
 from rushes.stages.captions import STOP, bare, chunk_words, cue_end, cue_times, output_words
 
 from .conftest import has_ffmpeg
@@ -106,7 +107,7 @@ def test_highlight_line_width_identical_across_states(tmp_path):
         t = (ev.start + ev.end) / 2000
         raw = subprocess.run(
             ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=640x360:r=25:d=2", "-ss", f"{t:.3f}"]
-            + ["-vf", f"ass={ass}", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+            + ["-vf", ass_filter(ass, None), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
             capture_output=True,
             check=True,
         ).stdout

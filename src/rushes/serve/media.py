@@ -89,7 +89,7 @@ def _source(root: Path, run: Path, source: str) -> Path:
         if not cand:
             continue
         try:
-            p = confine(root, str(Path(cand).resolve().relative_to(Path(root).resolve())))
+            p = confine(root, Path(cand).resolve().relative_to(Path(root).resolve()).as_posix())
         except (ValueError, Refused):
             continue
         if p.is_file():

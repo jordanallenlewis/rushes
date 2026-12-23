@@ -353,10 +353,32 @@ def link_into_place(src: Path, dst: Path) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def _windows_pid_alive(pid: int) -> bool:
+    import ctypes  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k.WaitForSingleObject.restype = wintypes.DWORD
+    k.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    synchronize, access_denied, still_running = 0x00100000, 5, 0x102
+    handle = k.OpenProcess(synchronize, False, pid)
+    if not handle:
+        return ctypes.get_last_error() == access_denied  # type: ignore[attr-defined] # exists, owned by someone else
+    try:
+        return k.WaitForSingleObject(handle, 0) == still_running
+    finally:
+        k.CloseHandle(handle)
+
+
 _TEMP_PID = re.compile(r"^\..+\.(\d+)(?:\.tmp|\.repair\.mkv)$")
 
 
 def _pid_alive(pid: int) -> bool:
+    if sys.platform == "win32":  # os.kill(pid, 0) is no question there: signal 0 is Ctrl-C, and it ends the process
+        return _windows_pid_alive(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

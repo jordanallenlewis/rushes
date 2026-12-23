@@ -135,10 +135,20 @@ def _validation_on() -> bool:
 def open_target(spec: str) -> TextIO:
     """``--events`` target: ``-`` is stdout, ``fd:N`` an inherited file descriptor (left open on close; never 1 or 2:
     stdout is ``-``), anything else a file path, appended to (never truncated: opened before the run lock, and a
-    reader tells runs apart by ``run``). Bad specs are usage errors."""
+    reader tells runs apart by ``run``). Bad specs are usage errors.
+
+    ``handle:N`` is the studio's own form on Windows, where a program inherits handles and not descriptors."""
     if spec == "-":
         return sys.stdout
     fix = "use --events - (stdout), --events fd:N or --events <path>"
+    if sys.platform == "win32" and spec.startswith("handle:"):
+        import msvcrt  # noqa: PLC0415
+
+        try:
+            fd = msvcrt.open_osfhandle(int(spec[7:]), 0)
+            return os.fdopen(fd, "w", buffering=1, encoding="utf-8", newline="\n")
+        except (ValueError, OverflowError, OSError) as e:
+            raise RushesError("usage", f"--events {spec}: not an open handle ({e})", fix=fix) from None
     if spec.startswith("fd:"):
         try:
             fd = int(spec[3:])

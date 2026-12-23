@@ -6,6 +6,7 @@ import os
 
 import pytest
 
+from rushes import events as events_mod
 from rushes.contract import ERROR_KINDS, RushesError
 from rushes.events import SCHEMA_ID, Events, check_sequence, load_schema, open_target, validate
 
@@ -523,6 +524,9 @@ def _assert_in_piece(evs: list[dict], *, live: bool = True) -> None:
     assert all(0 < e["frames"] for e in inner)
     if live:
         frames = [e for e in evs if e["type"] == "frame"]
+        if not events_mod.LIVE_SAFE:  # Windows: no live frames, since a link could send them outside the run
+            assert frames == []
+            return
         assert len(frames) > 2 and all(f.get("t_out") is not None for f in frames)
 
 
@@ -709,7 +713,7 @@ def test_matte_reports_progress_inside_a_piece(ctx_factory, tmp_path, fake_matte
     ctx, _ = test_matte._ctx(ctx_factory, main, 2.0, [(0.2, 0.8), (1.2, 1.9)], present=lambda t: t < 1.0)
     evs = _stage_events(ctx, "matte")
     _assert_in_piece(evs)
-    assert any(f["kind"] == "matte" for f in evs if f["type"] == "frame")
+    assert any(f["kind"] == "matte" for f in evs if f["type"] == "frame") or not events_mod.LIVE_SAFE  # Windows: no live frames
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")

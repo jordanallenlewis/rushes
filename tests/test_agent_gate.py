@@ -15,6 +15,7 @@ from rushes.agent import gate, tools
 from rushes.artifacts import write_artifact
 
 from .conftest import has_ffmpeg
+from .programs import fake_program, set_home
 from .test_agent import needs_mcp
 from .test_disclosure import SECRET
 
@@ -139,7 +140,7 @@ def test_scan_words_are_neither_shown_nor_named(tmp_path, monkeypatch):
     (user / "mine.toml").write_text('extends = "talking-head"\n[scan]\nwords = ["bluebird"]\n')
     (tmp_path / "profiles").mkdir()  # a planted folder that drops the words is not the profile the check uses
     (tmp_path / "profiles" / "mine.toml").write_text('extends = "talking-head"\n')
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    set_home(monkeypatch, tmp_path / "home")
     monkeypatch.chdir(tmp_path)
     take = _take(tmp_path)
     shown = tools.call_tool("rushes_profile_show", {"name": "mine"}, root=tmp_path)
@@ -180,10 +181,8 @@ def test_cache_keys_are_not_read_as_phone_numbers_but_numbers_are():
 
 def test_the_logs_of_a_tool_child_do_not_reach_the_servers_stderr(tmp_path, monkeypatch, capfd):
     """The agent program keeps its MCP server's stderr, and stage logs can quote the transcript."""
-    stand_in = tmp_path / "child.sh"
     env = json.dumps({"rushes_json": 1, "command": "stages", "ok": True, "data": {}, "error": None, "warnings": []})
-    stand_in.write_text(f"#!/bin/sh\necho 'heard {SECRET}' >&2\necho '{env}'\n")
-    stand_in.chmod(0o755)
+    stand_in = fake_program(tmp_path, "child", f"import sys\nprint({'heard ' + SECRET!r}, file=sys.stderr)\nprint({env!r})\n")
     monkeypatch.setattr(tools.sys, "executable", str(stand_in))
     assert tools.call_tool("rushes_stages", {}, root=tmp_path)["ok"]
     out, err = capfd.readouterr()

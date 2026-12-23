@@ -290,7 +290,9 @@ def test_doctor_bad_profile_is_a_warning_not_a_crash(capsys, monkeypatch):
 
 def test_memory_detection_respects_cgroup_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(hardware.platform, "system", lambda: "Linux")
-    monkeypatch.setattr(hardware.os, "sysconf", lambda k: {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": 64 * 1024**3 // 4096}[k])
+    monkeypatch.setattr(
+        hardware.os, "sysconf", lambda k: {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": 64 * 1024**3 // 4096}[k], raising=False
+    )
     assert hardware.total_ram_gb(str(tmp_path)) == pytest.approx(64.0)
     (tmp_path / "memory.max").write_text(str(4 * 1024**3))
     assert hardware.total_ram_gb(str(tmp_path)) == pytest.approx(4.0)
@@ -326,7 +328,7 @@ def test_cgroup_limit_walks_up_and_takes_the_lowest_of_max_and_high(tmp_path):
         },
     )
     gb, where = hardware.cgroup_limit_gb(proc, root)
-    assert gb == pytest.approx(22.0) and where.endswith("/a/memory.high")
+    assert gb == pytest.approx(22.0) and Path(where).as_posix().endswith("/a/memory.high")
 
 
 def test_cgroup_limit_none_when_unlimited_or_absent(tmp_path):
@@ -343,13 +345,15 @@ def test_cgroup_limit_ignores_v1_lines_and_reads_the_v2_one(tmp_path):
 
 def test_budget_inside_a_cgroup_is_sixty_percent_of_the_cgroup_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(hardware.platform, "system", lambda: "Linux")
-    monkeypatch.setattr(hardware.os, "sysconf", lambda k: {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": 64 * GB // 4096}[k])
+    monkeypatch.setattr(
+        hardware.os, "sysconf", lambda k: {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": 64 * GB // 4096}[k], raising=False
+    )
     proc, root = _cgroup_tree(tmp_path, {"a": {"memory.high": str(10 * GB)}})
     monkeypatch.setattr(hardware, "PROC_CGROUP", proc)
     monkeypatch.setattr(hardware, "CGROUP_ROOT", root)
     assert hardware.total_ram_gb() == pytest.approx(10.0)
     assert hardware.max_memory_gb(0) == pytest.approx(6.0)
-    assert hardware.memory_source()[1].endswith("/a/memory.high")
+    assert Path(hardware.memory_source()[1]).parts[-2:] == ("a", "memory.high")
     big = _cgroup_tree(tmp_path / "big", {"a": {"memory.max": str(128 * GB)}})  # a limit above the host: the host wins
     monkeypatch.setattr(hardware, "PROC_CGROUP", big[0])
     monkeypatch.setattr(hardware, "CGROUP_ROOT", big[1])
@@ -570,7 +574,7 @@ def test_cgroup_v1_reads_the_process_memory_path(tmp_path):
     proc = tmp_path / "proc-cgroup"
     proc.write_text("7:memory:/user/job\n3:cpu:/user/job\n")
     gb, where = hardware.cgroup_limit_gb(str(proc), str(root))
-    assert gb == pytest.approx(5.0) and where.endswith("memory/user/job/memory.limit_in_bytes")
+    assert gb == pytest.approx(5.0) and Path(where).as_posix().endswith("memory/user/job/memory.limit_in_bytes")
 
 
 def _profiled(monkeypatch, tmp_path, nodes, dur=1000):

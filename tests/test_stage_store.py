@@ -61,7 +61,7 @@ def _made(ctx, name="analyze", n=2):
         p = ctx.outdir / "work" / f"{name}_{i}.bin"
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(bytes([i]) * 4096)
-        rels.append(str(p.relative_to(ctx.outdir)))
+        rels.append(p.relative_to(ctx.outdir).as_posix())
     return rels
 
 

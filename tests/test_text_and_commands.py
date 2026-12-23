@@ -1,5 +1,5 @@
 """What differs between Windows and the other systems: the encoding of text files and of programs' output, the longest
-command line, and files that are open. Every test here runs on every system."""
+command line, and asking whether a process still runs. Every test here runs on every system."""
 
 from __future__ import annotations
 
@@ -172,6 +172,28 @@ def test_no_picture_is_read_or_written_by_name_through_opencv():
     assert users == []
 
 
+# ------------------------------------------------------------------------------------------------ is it still running?
+
+
+def test_asking_whether_a_process_runs_leaves_it_alone(tmp_path):
+    """On Windows the question used to end the process (signal 0 is Ctrl-C there), and a gone one raised an error."""
+    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32" else {}
+    p = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, **group)
+    try:
+        assert util._pid_alive(p.pid)
+        with pytest.raises(subprocess.TimeoutExpired):
+            p.wait(timeout=1.0)
+        live = tmp_path / f".a.mov.{p.pid}.tmp"
+        live.touch()
+        assert util.remove_stale_temps(tmp_path) == 0 and live.exists()
+    finally:
+        p.kill()
+        p.wait()
+        p.stdin.close()
+    assert not util._pid_alive(p.pid)
+    assert util.remove_stale_temps(tmp_path) == 1 and not live.exists()
+
+
 # ------------------------------------------------------------------------------------------------ long command lines
 
 
@@ -289,6 +311,19 @@ def test_a_mark_kept_off_many_parts_fits_in_a_command_line(tmp_path, started):
     graph = f"[0:v]null[wm_in];{watermark.chain(mark, 1920, 1080, skip)}"
     assert ff.ffmpeg(["ffmpeg", "-i", "a.mov", "-vf", graph, "b.mov"]).returncode == 0
     assert len(started) == 1 and len(started[0]) < WINDOWS_LIMIT
+
+
+def test_a_wake_command_keeps_its_windows_path(monkeypatch):
+    """``C:\\tools\\wake.exe`` lost its backslashes when it was split as a shell line."""
+    from rushes.engines import remote
+
+    seen = []
+    monkeypatch.setattr(subprocess, "run", lambda argv, **k: seen.append(argv) or subprocess.CompletedProcess(argv, 0, "", ""))
+    monkeypatch.setattr(remote.os, "name", "nt")
+    remote.command_waker(r"C:\tools\wake.exe now")()
+    monkeypatch.setattr(remote.os, "name", "posix")
+    remote.command_waker("wake 'the box'")()
+    assert seen == [r"C:\tools\wake.exe now", ["wake", "the box"]]
 
 
 def test_skill_hashes_hold_in_a_checkout_with_windows_line_ends(tmp_path, monkeypatch):

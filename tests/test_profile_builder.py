@@ -323,6 +323,7 @@ def test_save_profile_failed_locked_rename_leaves_no_destination(tmp_path, monke
     assert list(profiles_dir.iterdir()) == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows cannot work relative to an open folder")
 def test_save_profile_uses_open_directory_when_path_is_swapped(tmp_path, monkeypatch):
     from rushes.profile_builder import save_profile
 
@@ -372,8 +373,12 @@ def test_concurrent_overwrites_publish_only_complete_drafts(tmp_path, monkeypatc
     barrier = threading.Barrier(2)
     real_replace = os.replace
 
+    met = threading.local()
+
     def together(src, dst, **kwargs):
-        barrier.wait(timeout=5)
+        if not hasattr(met, "once"):  # Windows may refuse the first try of one of them, which then tries again
+            met.once = True
+            barrier.wait(timeout=5)
         return real_replace(src, dst, **kwargs)
 
     monkeypatch.setattr(os, "replace", together)

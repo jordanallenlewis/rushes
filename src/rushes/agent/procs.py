@@ -3,8 +3,11 @@
 Tool children (`rushes ...`) and the agent program each start in a new session, so stopping one also stops whatever
 it started (ffmpeg, Node, the agent's MCP server). ``stop_all`` stops every live child; ``rushes mcp`` calls it when it
 exits or is terminated. A ``rushes mcp`` that is SIGKILLed cannot do that: on Linux each tool child arms
-PR_SET_PDEATHSIG (``rushes.agent.child``) and takes its whole group down when the server dies. Elsewhere (macOS,
-Windows) such children run until their command finishes or its timeout would have passed; they are not stopped.
+PR_SET_PDEATHSIG (``rushes.agent.child``) and takes its whole group down when the server dies. On macOS such children
+run until their command finishes or its timeout would have passed; they are not stopped.
+
+Windows has no process group to signal: each child gets a Job Object (``rushes.procs``). Stopping it ends every process
+in the job at once, without a grace, and the job ends with the program that holds it, however that program ends.
 """
 
 from __future__ import annotations
@@ -14,6 +17,8 @@ import signal
 import subprocess
 import threading
 from typing import Any
+
+from .. import procs as jobs
 
 GRACE_S = 10.0  # the agent adapter's grace: SIGTERM to the agent's group, SIGKILL after this
 SERVER_GRACE_S = 4.0  # `rushes mcp` stopping its tool children; shorter, so it finishes inside the adapter's grace
@@ -27,8 +32,10 @@ def popen(argv: list[str], **kw: Any) -> subprocess.Popen:
     if os.name == "posix":
         kw["start_new_session"] = True
     else:  # pragma: no cover - Windows
-        kw["creationflags"] = kw.get("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
+        group = subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
+        kw["creationflags"] = kw.get("creationflags", 0) | group | jobs.start_flags()
     p = subprocess.Popen(argv, **kw)
+    jobs.put_in_job(p)  # Windows: the child runs only once it is in its job; nothing elsewhere
     with _LOCK:
         _LIVE.add(p)
     return p
@@ -37,6 +44,7 @@ def popen(argv: list[str], **kw: Any) -> subprocess.Popen:
 def forget(p: subprocess.Popen) -> None:
     with _LOCK:
         _LIVE.discard(p)
+        jobs.close_job(p)
 
 
 def stop_group(p: subprocess.Popen, grace: float = GRACE_S) -> None:
@@ -59,10 +67,10 @@ def _signal(p: subprocess.Popen, sig: int) -> None:
     try:
         if os.name == "posix":
             os.killpg(p.pid, sig)
-        elif sig == signal.SIGTERM:  # pragma: no cover - Windows
-            p.terminate()
-        else:  # pragma: no cover
-            p.kill()
+        else:  # pragma: no cover - Windows
+            with _LOCK:
+                if (job := getattr(p, "_rushes_job", None)) is not None:
+                    jobs.terminate_job(job)
     except (ProcessLookupError, PermissionError):
         pass
 

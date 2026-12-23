@@ -211,11 +211,15 @@ timeout_s = 60.0
 argument each; the text is never read as a template, so quotes, braces and spaces stay one argument. A text that starts
 with `-` is still one argument, but the program may read it as an option: put `--` before `{text}` when the program
 accepts it, as above. The program runs in a fresh temporary folder with a minimal environment (`PATH`, `HOME`, `USER`,
-locale, `TMPDIR`, `XDG_*`, plus the names in the table's `env`) and is stopped after `timeout_s` (default
+locale, `TMPDIR`, `XDG_*`, on Windows the system, temporary and user folders, plus the names in the table's `env`) and is stopped after `timeout_s` (default
 `generate.timeout_s`). Rushes converts what it writes to a 48 kHz WAV, caches it per text, voice and settings, and
 writes the usual `.wav.json` sidecar (provider, text as `prompt`, licence). A missing program, a non-zero exit, a
 timeout or no output file is a notice and no voice line, never a failed run. `rushes doctor` lists the provider with
 `voice` and whether its program is on `PATH`.
+
+On Windows, name a program (`.exe`), not a batch file (`.cmd`, `.bat`): Windows would run what follows an `&` in the text
+as a command, so Rushes does not start one. To use a Python script, put `python` and the script's path at the start of
+`command`.
 
 To narrate a whole screen recording from a script with these lines, see [how-to/voiceover.md](how-to/voiceover.md).
 

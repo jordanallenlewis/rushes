@@ -47,14 +47,18 @@ def tts(tmp_path, monkeypatch):
     program = bindir / "fake-tts"
     program.write_text(FAKE.format(python=sys.executable))
     program.chmod(0o755)
+    COMMAND[:] = ["fake-tts"] if os.name == "posix" else [sys.executable, str(program)]
     (bindir / "mode").write_text("ok")
-    monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("SECRET_TOKEN", "do-not-pass")
     return bindir
 
 
+COMMAND = ["fake-tts"]  # how this system starts the stand-in: Windows does not run a script by its first line
+
+
 def ctx(**table):
-    entry = {"capability": "voice", "command": ["fake-tts", "--out", "{output}", "{text}"], **table}
+    entry = {"capability": "voice", "command": [*COMMAND, "--out", "{output}", "{text}"], **table}
     return {"generate": {"enabled": True, "preference": ["cli:fake"], "providers": {"cli:fake": entry}}}
 
 
@@ -105,6 +109,29 @@ def test_missing_program_is_unavailable_and_a_notice(tmp_path):
     assert not provider.available({})
 
 
+def test_a_batch_file_is_never_handed_the_text(tmp_path, monkeypatch):
+    """Windows would run what follows an ``&`` in the text."""
+    from rushes import procs
+
+    monkeypatch.setattr(procs, "WINDOWS", True)
+    monkeypatch.setattr(procs.shutil, "which", lambda name: f"C:/tools/{name}.CMD")
+    provider = CliVoiceProvider("fake")
+    assert not provider.available({"command": ["say"]})
+    assert "batch file" in provider.unavailable_reason({"command": ["say"]})
+
+
+def test_a_program_gets_what_windows_needs_to_run_one(monkeypatch):
+    from rushes.generate import builtin
+
+    monkeypatch.setenv("SYSTEMROOT", "C:/Windows")
+    monkeypatch.setenv("SECRET_TOKEN", "do-not-pass")
+    monkeypatch.setattr(builtin, "WINDOWS", True)
+    env = builtin._minimal_env([])
+    assert env["SYSTEMROOT"] == "C:/Windows" and "SECRET_TOKEN" not in env
+    monkeypatch.setattr(builtin, "WINDOWS", False)
+    assert "SYSTEMROOT" not in builtin._minimal_env([])  # elsewhere the environment stays as small as it was
+
+
 def test_doctor_lists_configured_voice_program(tts):
     rows = {row["id"]: row for row in generate.provider_status(ctx()["generate"])}
     assert rows["cli:fake"]["capabilities"] == ["voice"]
@@ -113,7 +140,7 @@ def test_doctor_lists_configured_voice_program(tts):
 
 
 def test_voice_description_placeholder_and_no_shell(tts, tmp_path):
-    settings = ctx(command=["fake-tts", "--voice", "{voice}", "--out", "{output}", "{text}"])
+    settings = ctx(command=[*COMMAND, "--voice", "{voice}", "--out", "{output}", "{text}"])
     result = generate.voice("Hi; rm -rf x", voice_description="calm, low", ctx=settings, cache_dir=tmp_path)
     assert result.path is not None, result.notices
     argv = json.loads((tts / "argv.json").read_text())["argv"]
@@ -130,7 +157,8 @@ def test_profile_table_validates_and_reaches_the_provider(tts, tmp_path):
 
     (tmp_path / "tts.toml").write_text(
         '[generate]\nenabled = true\npreference = ["cli:fake"]\n'
-        '[generate.providers."cli:fake"]\ncapability = "voice"\ncommand = ["fake-tts", "--out", "{output}", "{text}"]\n'
+        '[generate.providers."cli:fake"]\ncapability = "voice"\n'
+        f"command = {json.dumps([*COMMAND, '--out', '{output}', '{text}'])}\n"
     )
     prof = P.load("tts", [str(tmp_path)])
     assert not P.validate(prof)
