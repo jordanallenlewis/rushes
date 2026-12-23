@@ -1265,6 +1265,19 @@ def cmd_worker(args: argparse.Namespace) -> int:
         from .worker import main as worker_main  # noqa: PLC0415
 
         return worker_main(["share", "--port", str(args.port), *(["--host", args.host] if args.host else [])])
+    if args.worker_cmd == "copies":
+        from . import copies  # noqa: PLC0415
+
+        store = copies.Store(Path(args.root) if args.root else copies.share_root())
+        try:
+            cleared = store.clear() if args.clear else None
+            usage = store.usage()
+        except OSError as e:
+            raise RushesError("bad_input", f"cannot look at the copies in {store.root} ({e.strerror or e})") from e
+        lines = [copies.said(cleared)] if cleared is not None else []
+        lines += [copies.describe(usage), copies.ABOUT]
+        _out(args, {"copies": usage, **({"cleared": cleared} if cleared is not None else {})}, "\n".join(lines))
+        return 0
     try:
         if args.worker_cmd == "search":
             from . import discovery  # noqa: PLC0415
@@ -2928,6 +2941,10 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--json", action="store_true")
     w = wsub.add_parser("pairs", help="the devices paired with this one, which may use it while it is shared")
     w.add_argument("--remove", metavar="ID", help="remove this pair on both devices")
+    w.add_argument("--json", action="store_true")
+    w = wsub.add_parser("copies", help="how much disk space the copies of footage from paired devices take; remove them")
+    w.add_argument("--clear", action="store_true", help="remove every copy that is not in use (never an original)")
+    w.add_argument("--root", metavar="DIR", help="the work folder of a worker started with --root (default: this device's)")
     w.add_argument("--json", action="store_true")
     w = wsub.add_parser("both", help="let a device you paired in one direction use this one too; its owner agrees there")
     w.add_argument("id", help="its id (rushes worker list)")
