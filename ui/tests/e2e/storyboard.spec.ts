@@ -205,11 +205,14 @@ test('making one: nothing, then the files, then parts that can be looked at whil
   s.making = { ...s.making, step: 'sketch' };
   await expect(page.locator('.cell')).toHaveCount(2);
   await expect(page.getByText('Finding the story and the reasons')).toBeVisible();
+  await expect(page.getByPlaceholder('The title comes next')).toBeVisible();
+  await expect(page.locator('footer').getByText('Making the storyboard')).toBeVisible();
   s.board = data.board;
   s.newest = 'bbbbbbbb';
   await expect(page.locator('.cell')).toHaveCount(4);
   s.making = { ...s.making, state: 'done', step: 'done' };
   await expect(page.getByRole('button', { name: 'Make again' })).toBeVisible();
+  await expect(page.locator('footer').getByText('Making the storyboard')).toHaveCount(0);
 });
 
 test('a newer version waits until it is asked for, and can be undone', async ({ page }) => {

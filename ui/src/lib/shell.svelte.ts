@@ -44,6 +44,8 @@ class Shell {
   private tabs = $state<Partial<Record<View, InspectorTab>>>(read(STORE.tab, {}));
   inspectorWidth = $state(clampWidth(read<number>(STORE.width, INSPECTOR.base)));
   status = $state.raw<StatusLine | null>(null);
+  /** What the open view itself is busy with (making the storyboard), when no run is. */
+  doing = $state<string | null>(null);
   /** The last toast that has gone from the screen: the status bar keeps it readable. */
   lastMessage = $state<string | null>(null);
   takes = $state.raw<Take[]>([]);

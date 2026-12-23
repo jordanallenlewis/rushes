@@ -184,6 +184,7 @@
     sketch: 'Finding the story and the reasons', story: 'Checking its own work', done: 'Nearly there',
   };
   const doing = $derived(STEPS[b.making?.step ?? 'files']);
+  $effect(() => { shell.doing = b.busy ? 'Making the storyboard' : null; return () => { shell.doing = null; }; });
   const trouble = $derived(b.making?.state === 'failed' ? b.making.error : (b.answer?.problem ?? ''));
   const thumb = $derived.by(() => {
     const t = promise?.thumbnail;
@@ -264,14 +265,14 @@
       <p>Rushes watches your footage, picks the parts worth keeping and lays them out as a story you can play. Change anything you like: nothing is rendered, and every change can be undone.</p>
       {#if trouble}<p class="trouble" role="alert"><Icon name="warn" /><span>{trouble}</span></p>{/if}
       {#if !readOnly}<button class="btn primary" disabled={starting} data-command="board.make" onclick={make}>{b.making?.state === 'failed' ? 'Try again' : 'Make storyboard'}</button>{/if}
-      <p class="faint">It takes about two minutes for a short video. Your footage stays as it is.</p>
+      <p class="faint">You see a first version early; it gets better for a few minutes. Your footage stays as it is.</p>
     </div>
   </div>
 {:else}
   <div class="board" class:phone={shell.phone}>
     <header class="top">
       <div class="promise">
-        <textarea class="title" rows="1" maxlength={TITLE_MOST} aria-label="Title of the video" spellcheck="false" bind:value={titleText} onfocus={() => (titleOn = true)} onblur={saveTitle} onkeydown={titleKey}></textarea>
+        <textarea class="title" rows="1" maxlength={TITLE_MOST} aria-label="Title of the video" placeholder={b.busy ? 'The title comes next' : 'Give it a title'} spellcheck="false" bind:value={titleText} onfocus={() => (titleOn = true)} onblur={saveTitle} onkeydown={titleKey}></textarea>
         {#if promise?.titles.length}<p class="others"><span class="muted">Or</span>{#each promise.titles as t (t)}<button class="btn sm" onclick={() => b.edit(`Changed the title to “${t}”`, { title: t })}>{t}</button>{/each}</p>{/if}
         {#if b.doc.point}<p class="point">{b.doc.point}</p>{/if}
         <p class="facts num"><span>{kept.length} parts, {clock(b.now!.seconds)}</span>
@@ -358,6 +359,7 @@
   .top { display: flex; align-items: flex-start; gap: var(--s-8); }
   .promise { flex: 1; display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
   .title { width: 100%; margin: calc(-1 * var(--s-2)) calc(-1 * var(--s-4)); padding: var(--s-2) var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; font-size: var(--fs-3xl); line-height: var(--lh-3xl); font-weight: var(--fw-3xl); letter-spacing: -0.01em; resize: none; field-sizing: content; overflow: hidden; transition: background-color var(--m-fast) var(--ease); }
+  .title::placeholder { color: var(--c-faint); }
   .title:hover { background: var(--c-surface); }
   .title:focus { background: var(--c-raised); outline: none; }
   .point { max-width: 110ch; color: var(--c-muted); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-md); }

@@ -1222,10 +1222,13 @@ def build_app(cfg: Config) -> Starlette:
         except (_NotFound, RushesError):
             await ws.close(code=1008)
             return
+        # accepted first: a browser is told the code only of a socket that was open (else it sees a plain failure)
         if not run.is_dir():  # never run with this profile: nothing to follow (reconnect after starting a run)
+            await ws.accept()
             await ws.close(code=4404)
             return
         if sockets.get(run, 0) >= WS_PER_TAKE or sum(sockets.values()) >= WS_TOTAL:
+            await ws.accept()
             await ws.close(code=1013)  # try again later
             return
         sockets[run] = sockets.get(run, 0) + 1
