@@ -10,7 +10,7 @@ import pytest
 from rushes import contracts, discovery, hardware, lan
 
 CONTRACT = contracts.invocation("zeroconf")
-HOST, PORT = "10.0.0.2", 8792
+HOST, PORT = "192.0.2.2", 8792
 
 
 @pytest.fixture
@@ -73,7 +73,7 @@ def test_the_search_honours_the_contract(seen):
     assert kind == CONTRACT["service"] and 0 < kw["timeout"] <= CONTRACT["resolve_timeout_ms"]
 
 
-@pytest.mark.parametrize("wrong", [{}, {"interfaces": "All"}, {"interfaces": [HOST, "192.168.1.9"]}])
+@pytest.mark.parametrize("wrong", [{}, {"interfaces": "All"}, {"interfaces": [HOST, "192.0.2.9"]}])
 def test_a_dropped_or_wrong_interface_fails_the_contract(wrong):
     """Without ``interfaces`` zeroconf serves every interface, a public one too."""
     assert _network_mismatches(wrong)
