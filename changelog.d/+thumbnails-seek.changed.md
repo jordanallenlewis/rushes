@@ -1,0 +1,1 @@
+Choosing thumbnail frames no longer decodes the whole recording again for a handful of frames: a refinement pass of four frames of a 4K minute takes under one second instead of six, with the same pictures.

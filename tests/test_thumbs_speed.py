@@ -83,6 +83,33 @@ def test_grab_many_returns_exactly_the_frames_one_seek_each_returns(tmp_path):
 
 
 @ffmpeg_only
+@pytest.mark.parametrize("fps", ["30000/1001", "25"])
+def test_a_few_frames_late_in_the_rush_are_read_from_a_seek_and_are_the_same_frames(tmp_path, monkeypatch, fps):
+    """A refinement pass of four frames decoded a minute of 4K from the start: half a minute, up to seven times a take."""
+    import subprocess as sp
+
+    from rushes.thumbs import pick as P
+
+    rush = tmp_path / "long.mp4"
+    source = f"testsrc2=s=160x90:r={fps}:d=30,format=yuv420p"
+    sp.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source, "-g", "60", "-y", str(rush)], check=True)
+    commands: list[list[str]] = []
+    popen = sp.Popen
+
+    def spy(cmd, *a, **k):  # noqa: ANN001, ANN002, ANN003, ANN202
+        if cmd[0] == "ffmpeg" and "image2pipe" in cmd and "ppm" in cmd:
+            commands.append(cmd)
+        return popen(cmd, *a, **k)
+
+    monkeypatch.setattr(P.subprocess, "Popen", spy)
+    times = [1.0, 1.1, 12.345, 12.4, 12.41, 27.0, 27.51]
+    got = {t: rgb for ts, rgb in P.grab_many(rush, times, w=160) for t in ts}
+    assert [("-ss" in c) for c in commands] == [True] * 3 and sorted(got) == times
+    for t in times:
+        assert np.array_equal(got[t], P.grab_rgb(rush, t, 160)), t
+
+
+@ffmpeg_only
 def test_grab_many_reads_hundreds_of_scattered_frames_in_one_decode(tmp_path, monkeypatch):
     """A real pick asks for ~1200 scattered frames: the selection must stay one decode (ffmpeg refuses a flat sum of a
     few hundred terms, which silently fell back to one seek per frame)."""
