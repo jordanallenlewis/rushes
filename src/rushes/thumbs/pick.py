@@ -48,6 +48,7 @@ sample the picker falls back to distinct pictures sampled across the edit.
 from __future__ import annotations
 
 import functools
+import io
 import itertools
 import math
 import os
@@ -57,7 +58,6 @@ from collections.abc import Callable, Iterator
 from fractions import Fraction
 from pathlib import Path
 
-import cv2
 import numpy as np
 from PIL import Image
 
@@ -1362,6 +1362,7 @@ def pick_frame_scores(
         plan.setdefault(t, (shot, 0.0))
     rows = []
     previews = {}
+    palettes: dict[float, np.ndarray] = {}
     shown: dict[float, bytes] = {}  # what the cover shows of each frame, small enough to keep
     cuts = [t + off for t in scenes]
     meas = default_measure() if boxed and pictures_only and measure is True else None
@@ -1389,7 +1390,10 @@ def pick_frame_scores(
                 best = scored, preview, part, [x / frame_w, y / frame_h, w / frame_w, h / frame_h]
         assert best is not None
         metrics, previews[t], part, metrics["view"] = best
-        shown[t] = cv2.imencode(".jpg", part[..., ::-1])[1].tobytes()
+        palettes[t] = pictures.palette(rgb)
+        packed = io.BytesIO()
+        Image.fromarray(part).save(packed, "JPEG", quality=95)
+        shown[t] = packed.getvalue()
         transition = any(abs(cut - t) < 0.2 for cut in cuts)
         metrics["total"] *= (1 + STORY * story) * (0.1 if transition else 1)
         away = 0.0 if t in inside else pictures.outside_edit(t - off, windows)
@@ -1413,11 +1417,21 @@ def pick_frame_scores(
     if meas and hasattr(meas, "close"):
         meas.close()
 
+    # A person from far outside the edit belongs on its cover only when the place is the same (not the room next door).
+    ours = [palettes[row["t"]] for row in rows if row["in_edit"]]
+    rows = [
+        row
+        for row in rows
+        if row["in_edit"]
+        or pictures.outside_edit(row["t"] - off, windows) <= pictures.NEAR_EDIT_S
+        or pictures.resemblance(palettes[row["t"]], ours) >= pictures.SAME_PLACE
+    ]
+
     def words_factor(row: dict) -> float:
         from .assemble import _ocr_rows  # noqa: PLC0415 - the one OCR wrapper; optional engine
 
-        part = cv2.imdecode(np.frombuffer(shown[row["t"]], np.uint8), cv2.IMREAD_COLOR)[..., ::-1]
-        return pictures.words_in_picture(_ocr_rows(Image.fromarray(part)), (part.shape[1], part.shape[0]), headline or [])
+        part = Image.open(io.BytesIO(shown[row["t"]])).convert("RGB")
+        return pictures.words_in_picture(_ocr_rows(part), part.size, headline or [])
 
     return pictures.distinct(rows, previews, n, minimum, words_factor if pictures_only else None)
 

@@ -15,7 +15,8 @@ MIN_TOTAL = 0.03
 MIN_CLARITY = 0.6
 LARGE_LETTERS = 0.045  # of the picture height: letters a viewer reads on a cover
 SIGN_FACTOR, SAME_WORDS_FACTOR = 0.5, 0.3  # what large words, and the headline's own words, leave of the score
-ANOTHER_PORTRAIT = 0.75  # after the first portrait
+ANOTHER_PORTRAIT = 0.85  # after the first portrait, for a middling one: something else goes before an about equal picture
+STRONG_PORTRAIT = 0.8  # needs no such handicap
 MAX_READS = 16
 
 
@@ -53,10 +54,12 @@ def samples(
 
 PLACES = ("bottom", "top", "left", "right")
 FOCUS_EDGE = 5.0  # mean Laplacian of a tile in focus, at 320 px wide
-LIT = 18.0  # a darker tile (a black sky) is neither sharp nor blurred
+LIT, BURNT = 18.0, 240.0  # a darker tile (a black sky) or a brighter one (a flame) is neither sharp nor blurred
 SHARP_FACE = 400.0  # Laplacian variance of a face in focus, on a crop 96 px tall
 SURE_FACE = 0.7  # detector score: below it, a glove or a bolt pattern
 NEAR_EDIT_S = 30.0  # a portrait this close to the edit belongs to its scene
+SAME_PLACE = 0.8  # `resemblance` to the edit's own pictures that a portrait from the rest of the recording needs
+PALETTE_BINS = ((0, 0, 255, 43), (1, 64, 127, 11), (2, 64, 127, 11))  # Lab channel, first value, range, step
 MAX_FAR = 16  # portraits read from the rest of the recording
 SMALL_FACE, FULL_FACE = 0.10, 0.28  # face height over the cover's: below the first nobody is the subject
 PORTRAIT_GAP_S = 1.0  # between two looks at the same person
@@ -99,6 +102,20 @@ def portraits(
     return {round(t + offset, 3): shot(t) for t in sorted(kept)}
 
 
+def palette(rgb: np.ndarray) -> np.ndarray:
+    """The picture's colours, for `resemblance`."""
+    small = cv2.cvtColor(cv2.resize(rgb, (160, 90), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2LAB)
+    bins = [np.clip(small[..., i].astype(int) - low, 0, high) // step for i, low, high, step in PALETTE_BINS]
+    counts = np.bincount((bins[0] * 144 + bins[1] * 12 + bins[2]).ravel(), minlength=6 * 144).astype(np.float32)
+    return np.sqrt(counts / counts.sum())
+
+
+def resemblance(one: np.ndarray, others: list[np.ndarray]) -> float:
+    """0 to 1: the overlap of a palette with the closest of ``others``. Other places score 0.65 to 0.76, the same place
+    on another day or from another side 0.83 and more."""
+    return max((float(one @ other) for other in others), default=1.0)
+
+
 def subject_map(rgb: np.ndarray) -> np.ndarray:
     """Where the subject is, as a 90 x 160 map that sums to 1: what differs in colour and light from its surroundings at
     the size of a head or a tool, is in focus, and is not at the very edge. A wide even area (sky, a wall) counts little."""
@@ -132,15 +149,17 @@ def face_quality(rgb: np.ndarray, face: dict, looks: dict | None = None) -> floa
     sharp = min(1.0, float(cv2.Laplacian(gray.astype(np.float32), cv2.CV_32F).var()) / (SHARP_FACE * relative))
     lit = float(np.clip((light - 15) / 30, 0, 1) * np.clip((250 - light) / 40, 0, 1))
     turned = float(np.clip((abs(float(face.get("yaw") or 0.0)) - 0.5) / 0.5, 0, 1))
-    head = min(1.0, max(0.0, 1 + (y - 0.15 * h) / (0.3 * h)))  # the top of the head is in the picture
-    good = sharp * lit * (1 - 0.4 * turned) * (0.4 + 0.6 * head)
+    # a face that the upper or lower edge cuts off is no portrait (boxes end at the edge of the picture)
+    head = float(np.clip(y / (0.15 * h), 0, 1))
+    chin = float(np.clip((rgb.shape[0] - (y + h)) / (0.2 * h), 0, 1))
+    good = sharp * lit * (1 - 0.4 * turned) * (0.4 + 0.6 * head) * (0.4 + 0.6 * chin)
     if looks is not None:
         if not looks:  # the landmarks found no face where the detector saw one: from behind, behind a visor, or hidden
-            good *= 0.55 if turned < 0.6 else 0.8  # in full profile they often find none
+            good *= 0.6
         if looks.get("blink") is not None and looks["blink"] > 0.5:
             good *= 0.3
         if (looks.get("smile") or 0) < 0.4:  # a half-open mouth reads as mid-word; closed lips measure under 0.05
-            good *= 1 - 0.5 * float(np.clip(((looks.get("mar") or 0) - 0.08) / 0.17, 0, 1))
+            good *= 1 - 0.5 * float(np.clip(((looks.get("mar") or 0) - 0.05) / 0.1, 0, 1))
         good *= 1 + 0.3 * float(looks.get("smile") or 0)
     return min(1.0, good)
 
@@ -154,6 +173,15 @@ def crispness(rgb: np.ndarray, core: np.ndarray) -> float:
         energy = cv2.resize(cv2.Laplacian(level, cv2.CV_32F) ** 2, (160, 90), interpolation=cv2.INTER_AREA)
         levels.append(float(energy[core].mean()) if core.any() else 0.0)
     return float((levels[0] / max(levels[1], 1e-6)) ** 0.5)
+
+
+def lighting(gray: np.ndarray, where: np.ndarray) -> float:
+    """0 to 1: how well the subject (``where``, summing to 1) is lit. Dark surroundings are no fault, and white is one only
+    when the whole picture is bright (washed out): with darker surroundings it is a light, a flame, the sun or its glint."""
+    washed_out = float(np.clip((float(np.median(gray)) - 100) / 80, 0, 1))
+    lost = float((gray > 245).mean()) * washed_out + float((where * (gray < 12)).sum())
+    light = min(1.0, float((gray * where).sum()) / 120) * (1 - max(0.0, float(gray.mean()) - 120) / 120)
+    return (1 - min(1.0, lost)) ** 2 * (0.5 + 0.5 * max(0.05, light))
 
 
 def picture(
@@ -174,14 +202,13 @@ def picture(
     image = Image.fromarray(rgb)
     small = np.asarray(image.resize((160, 90)), np.uint8)
     gray = np.asarray(image.convert("L").resize((160, 90)), np.float32)
-    clipped = float(((gray < 12) | (gray > 245)).mean())
     contrast = min(1.0, float(gray.std()) / 65)
     detail = float(np.hypot(*np.gradient(gray)).mean())
     chroma = np.ptp(small.astype(np.int16), axis=2).astype(np.float32)
     scaled = cv2.resize(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY), (320, 180), interpolation=cv2.INTER_AREA).astype(np.float32)
     edges = cv2.resize(np.abs(cv2.Laplacian(scaled, cv2.CV_32F)), (160, 90), interpolation=cv2.INTER_AREA)
     edges = edges.reshape(9, 10, 16, 10).mean(axis=(1, 3)).repeat(10, 0).repeat(10, 1)  # whole tiles, per pixel
-    lit = gray > LIT
+    lit = (gray > LIT) & (gray < BURNT)
     where = subject_map(rgb)
     core = where >= np.sort(where, axis=None)[-int(where.size * 0.06)]  # the middle of it: the words never go here
     crisp = float(np.clip((crispness(rgb, core) - 0.4) / 0.26, 0.3, 1.0))
@@ -236,7 +263,7 @@ def picture(
         view["focus"] = max(view["focus"], portrait * share)
         clarity = max(clarity, min(1.0, 0.5 + portrait) * share)
         crisp = max(crisp, min(1.0, 0.3 + portrait) * share)
-    exposure = (1 - clipped) ** 2 * (0.5 + 0.5 * quality["exposure"])
+    exposure = lighting(gray, where)
     # people draw the eye: a strong portrait beats a good view, a large face that is soft, dark or turned away loses to it
     people_factor = 1 + share * (1.2 * portrait - 0.5)
     if guard.any() and not people:  # perhaps a face, and the words leave it free
@@ -307,13 +334,16 @@ def distinct(
     def is_portrait(row: dict) -> bool:
         return (row.get("portrait") or 0) >= 0.3
 
+    def handicap(row: dict) -> float:
+        weak = is_portrait(row) and row["portrait"] < STRONG_PORTRAIT
+        return ANOTHER_PORTRAIT if weak and any(is_portrait(old) for old in selected) else 1.0
+
     selected: list[dict] = []
     reads = 0
     for first in (True, False):
         pool = [row for row in usable if row not in selected]
         while pool:
-            again = any(is_portrait(old) for old in selected)
-            row = max(pool, key=lambda r: r["total"] * (ANOTHER_PORTRAIT if again and is_portrait(r) else 1.0))
+            row = max(pool, key=lambda r: r["total"] * handicap(r))
             same_shot = first and any(old["shot"] == row["shot"] for old in selected)
             if same_shot or any(
                 max((a ^ b).bit_count() for a, b in zip(hashes[row["t"]], hashes[old["t"]], strict=True)) < minimum

@@ -261,3 +261,79 @@ def test_words_hard_to_read_on_one_edge_take_the_other_edge_of_the_same_portrait
     card = read_artifact(ctx.o("thumbnails.json"), "thumbnails")[0]
     assert card["source_t"] == pytest.approx(ranked[0]["t"]) and tried[:2] == ["top", "bottom"]
     assert any("other edge" in text for text in card["notices"])
+
+
+def _light_total(surroundings: int, burnt: bool) -> dict:
+    """A glow on textured surroundings; ``burnt``: its middle is pure white."""
+    y, x = np.mgrid[0:360, 0:640]
+    glow = np.exp(-(((x - 320) / 90.0) ** 2 + ((y - 250) / 60.0) ** 2))[..., None]
+    scene = np.random.default_rng(6).normal(surroundings, 18, (360, 640, 1)) * np.ones(3)
+    peak = np.array([255, 255, 255]) if burnt else np.array([230, 150, 60])
+    frame = np.clip(scene * (1 - glow) + peak * np.minimum(1, glow * (2.5 if burnt else 1)), 0, 255).astype(np.uint8)
+    return pictures.picture(frame, pick.quality(frame), "top")[0]
+
+
+def test_a_burnt_out_light_in_darker_surroundings_is_not_overexposed_but_a_washed_out_picture_is():
+    fire, washed = _light_total(60, True), _light_total(215, True)
+    assert fire["exposure"] > 0.75
+    assert fire["exposure"] >= _light_total(60, False)["exposure"] * 0.95, "a white-hot middle costs nothing"
+    assert washed["exposure"] < fire["exposure"] * 0.8
+
+
+def test_dark_surroundings_do_not_count_against_a_lit_subject():
+    frame, face = _person()
+    night = frame.copy()
+    night[:, 260:] = night[:, 260:] // 40
+    lit, dark = (pictures.lighting(np.asarray(pictures.Image.fromarray(f).convert("L").resize((160, 90)), np.float32),
+                                   pictures.subject_map(f)) for f in (night, night // 6))  # fmt: skip
+    assert lit > 0.65 and dark < lit * 0.7
+
+
+def test_a_much_better_second_portrait_beats_a_different_view():
+    rng = np.random.default_rng(8)
+
+    def order(second: float, portrait_2: float) -> list[float]:
+        rows = [
+            {"t": float(i), "shot": i, "total": total, "portrait": portrait, "motion_clarity": 1.0}
+            for i, (total, portrait) in enumerate(((0.9, 0.9), (second, portrait_2), (0.6, None)))
+        ]
+        previews = {row["t"]: rng.integers(0, 255, (14, 24, 3)).astype(np.float32) for row in rows}
+        return [row["t"] for row in pictures.distinct(rows, previews, 3, 1)]
+
+    assert order(0.62, 0.5) == [0.0, 2.0, 1.0], "about equal: something else first"
+    assert order(0.8, 0.5) == [0.0, 1.0, 2.0]
+    assert order(0.62, 0.9) == [0.0, 1.0, 2.0], "a strong portrait has no handicap"
+
+
+def test_a_face_cut_off_by_the_upper_or_lower_edge_is_no_portrait():
+    frame, face = _person()
+    whole = pictures.face_quality(frame, face)
+    assert pictures.face_quality(frame[:240], face) < whole / 2
+    assert pictures.face_quality(frame[110:], {**face, "box": [120, 0, 100, 130]}) < whole / 2
+
+
+@ffmpeg_only
+def test_a_portrait_from_far_outside_the_edit_needs_the_same_place(tmp_path, monkeypatch):
+    portrait, face = _person()
+    portrait = np.clip(portrait + np.random.default_rng(9).normal(0, 25, portrait.shape), 0, 255).astype(np.uint8)
+    elsewhere = portrait.copy()
+    elsewhere[:, 260:] = (200, 40, 30)
+    box = [face["box"][0] / 640, face["box"][1] / 360, face["box"][2] / 640, face["box"][3] / 360]
+    monkeypatch.setattr(pick, "_face_hints", lambda: None)
+
+    def first(edit: np.ndarray, far: np.ndarray, at: float) -> bool:
+        def grabbed(_rush, times, *_a, **_k):  # noqa: ANN001, ANN002, ANN003, ANN202
+            for t in times:
+                yield [t], far if t >= 10 else edit
+
+        monkeypatch.setattr(pick, "grab_many", grabbed)
+        faces = [{"t": at, "box": box, "score": 0.9, "yaw": 0.0}]
+        analysis = {"fps": 2, "rushes": {"main": {"rush": "take.mp4", "faces": faces, "scenes": [{"t": 10.0}]}}}
+        rows = pick.pick_frame_scores(analysis, tmp_path / "take.mp4", 3, measure=None, windows=[(0, 5)], pictures_only=True)
+        return rows[0]["t"] == at
+
+    place = portrait.copy()
+    place[110:240, 120:220] = place[110:240, 400:500]
+    assert first(place, portrait, 300.0), "the same place"
+    assert not first(place, elsewhere, 300.0), "another place, far away"
+    assert first(place, elsewhere, 20.0), "within half a minute it belongs to the scene"

@@ -154,12 +154,14 @@ samples), or when nobody speaks and faces look at the camera in under 5 % of the
 
 - **Which frames:** up to five a second from every shot of the edit (`max_candidates` in all), taken from the source
   footage, so no burned-in caption shows. In the `band` and `poster` styles, up to 40 portraits join them: a clear face at
-  least a tenth of the picture tall, also from outside the edit, never from a span the scan or a redaction excludes. Such
+  least a tenth of the picture tall, also from outside the edit (more than 30 s away only when its colours match the edit's own pictures), never from a span the scan or a redaction excludes. Such
   a frame scores a tenth less, and the card's `notices` say that the edit does not show it.
 - **One scale:** each frame is scored on the part its cover will show and the headline leaves free: exposure, sharpness
   of the whole and of the subject, colour, and how much of the subject it holds. A strong portrait (sharp, lit, whole
   head, eyes open) adds to the score, also when the person looks past the camera; a soft or hidden face takes away.
-  After the first portrait, a view of something else goes before an equal second one.
+  Light is judged on the subject: dark surroundings cost nothing, and white costs only in a picture that is bright all
+  over, so a flame, sparks or the sun do not count as overexposed. After the first portrait, a view of something else goes
+  before an about equal middling one.
 - **Words in the picture:** a frame with large readable words (a banner, a slide) keeps half its score, and under a third
   when they are the headline's own. This needs the `ocr` extra.
 - **Where the headline goes:** top or bottom, and on a wide `poster` cover also left or right: where it hides least of
