@@ -235,7 +235,8 @@ def match(
     """The result for ``out/qa.json``. ``docs``: artifacts by name; ``said``: each owner's record, None when there is none;
     ``files``: name -> file of what the storyboard shows; ``inks``: the colours of burned captions, none without them."""
     words = docs.get("words") or []
-    asks = bind.pins_of(approved, bind.fit(approved, words, docs["ingest"]))
+    asks = bind.pins_of(approved, bind.fit(approved, words, docs["ingest"]), docs["ingest"])
+    asks = {k: v for k, v in asks.items() if k in OWNERS}  # the title and the thumbnail are made after this check: ``named``
     parts = {p["id"]: p for p in approved["parts"]}
     edl = docs["edl"]
     clock = follow.Clock(edl["pieces"], words, float(edl.get("out_fps") or edl["fps"]))
@@ -272,6 +273,51 @@ def match(
     text = f"Storyboard: {good} of {n} parts as approved." + "".join(f" {x}" for x in lines)
     return {"parts": n, "as_approved": good, "faults": sum(d["state"] == "fault" for d in found), "differences": found,
             "looked_at": look.count, "nearest": look.nearest, "how": look.how(asks), "text": text}  # fmt: skip
+
+
+def named(approved: dict, meta: dict | None, thumbs: list[dict] | None, said: dict[str, list[dict] | None]) -> dict:
+    """The approved title and thumbnail idea against ``out/meta.json`` and ``out/thumbnails.json``, which are written after
+    the video is checked: ``{differences, how}`` in the words of ``match``. Nothing is said of a file not made yet."""
+    out: dict[str, list[dict]] = {"differences": [], "how": []}
+
+    def add(what: str, owner: str, wrong: str) -> None:
+        row = next(iter(said.get(owner) or []), None)
+        state, why = (row["state"], row["why"]) if row else ("fault", "nothing was recorded about it")
+        if state == "followed" and wrong:
+            state, why = "fault", wrong
+        if state == "followed":
+            out["how"].append({"what": what, "how": "compared in the files for publishing", "seen": True})
+        else:
+            out["differences"].append({"part": None, "id": "", "title": "", "what": what, "state": state, "why": why})
+
+    if approved["title"] and meta:
+        got = str((meta.get("snippet") or {}).get("title") or "")
+        same = got.casefold() == approved["title"].casefold()
+        add("The title", "package", "" if same else f'it is "{got}", not "{approved["title"]}"')
+    if approved.get("thumbnail") and thumbs is not None and not thumbs:
+        out["how"].append({"what": "The thumbnail idea", "how": "not used: this profile makes no thumbnails", "seen": False})
+    elif approved.get("thumbnail") and thumbs is not None:
+        row = next(iter(said.get("thumbnails") or []), {})
+        shown = [i.get("source_t") for i in thumbs]
+        there = row.get("source_t") is not None and any(t is not None and abs(t - row["source_t"]) < 0.1 for t in shown)
+        add("The thumbnail idea", "thumbnails", "" if there else "no thumbnail shows that moment")
+    return out
+
+
+def add_named(match: dict, run: Path) -> None:
+    """Add what ``named`` finds in the finished run folder to a ``storyboard_match`` that is shown, in place."""
+    from ..artifacts import read_artifact  # noqa: PLC0415
+    from . import approve, pins  # noqa: PLC0415
+
+    approved = approve.load(run)
+    if approved is None:
+        return
+    read = lambda rel, kind: read_artifact(run / rel, kind) if (run / rel).is_file() else None  # noqa: E731
+    said = {n: (read(f"work/{pins.DONE}/{n}.json", "followed") or {}).get("rows") for n in ("package", "thumbnails")}
+    more = named(approved, read("out/meta.json", "meta"), read("out/thumbnails.json", "thumbnails"), said)
+    match["differences"] = [*match["differences"], *more["differences"]]
+    match["how"] = [*match.get("how", []), *more["how"]]
+    match["faults"] += sum(d["state"] == "fault" for d in more["differences"])
 
 
 class _Look:

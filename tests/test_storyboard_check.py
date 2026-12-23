@@ -229,3 +229,43 @@ def test_a_part_without_words_is_known_by_its_picture(tmp_path):
         res = check.match(approved(parts, []), docs, said, film, {})
         assert res["faults"] == faults_, res["text"]
     assert "Part 1: part 2 is seen there instead." in res["text"]
+
+
+def test_the_approved_title_and_thumbnail_moment_are_used(sample_run, capsys, started):  # noqa: F811
+    board(sample_run, capsys)
+    f = sample_run.out / "work/storyboard/proposal.json"
+    doc = json.loads(f.read_text())
+    doc |= {"title": "A shelf from two boards", "thumbnail": {"shot": 1, "file": "take.mp4", "time": 14.5, "idea": "the shelf"}}
+    write_artifact(f, "storyboard", doc)
+    assert approve_cli(sample_run) == 0
+    small = ["--set", "thumbnails.count=1"]
+    rc, out = go(sample_run, capsys, *small)
+    assert rc == 0, out.get("error")
+    meta = lambda: read_artifact(sample_run.out / "out/meta.json", "meta")["snippet"]["title"]  # noqa: E731
+    assert meta() == "A shelf from two boards"
+
+    def shown():
+        res = {"faults": 0, "differences": [], "how": []}
+        check.add_named(res, sample_run.out)
+        return res
+
+    res = shown()
+    assert not res["differences"] and [h["what"] for h in res["how"]] == ["The title", "The thumbnail idea"], res
+    items = read_artifact(sample_run.out / "out/thumbnails.json", "thumbnails")
+    assert items[0]["source_t"] == pytest.approx(14.5, abs=0.05)
+
+    # another title in the finished files than the one approved
+    p = sample_run.out / "out/meta.json"
+    was = p.read_text()
+    p.write_text(was.replace("A shelf from two boards", "Something else"))
+    assert shown()["faults"] == 1 and 'it is "Something else"' in shown()["differences"][0]["why"]
+    p.write_text(was)
+
+    # a new title waits for the person and makes only the texts again
+    edit(sample_run, "title", "Two boards and a rope", "title")
+    started.clear()
+    rc, out = go(sample_run, capsys, *small)
+    assert rc != 0 and "the title" in out["error"]["message"] and started == []
+    assert approve_cli(sample_run) == 0
+    assert go(sample_run, capsys, *small)[0] == 0 and meta() == "Two boards and a rope"
+    assert set(started) <= {"package", "thumbnails", "qa"}, started  # qa reads the approval

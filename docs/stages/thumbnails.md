@@ -21,6 +21,9 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    is never generated or reshaped. A still that fails is left out. Every still's verdict, hash and reason is in
    `thumbnails.json` under `subject_stills`, and each item's `subject_source` says whether its face is a still or a take
    frame and why.
+   A thumbnail idea approved in the storyboard is a moment of a recording: that frame is the first candidate, as if it
+   was chosen in Review. It is not used, with the reason in Review, when another moment was chosen in Review, when it is
+   not a moment of the speaker's recording, when something private is there, or when a still is used.
 1. `pick_frame_scores` searches the whole non-redacted presenter take, never a sentence the scan dropped (any prohibited span in `work/scan.json`). Before expression ranking, it keeps only frames
    whose source face box leaves room for the whole head and hair plus side margins, and logs the passing count. Only
    when none pass does it retain the best cropped-head frames and mark them `head_cropped`. The stage then offers only the

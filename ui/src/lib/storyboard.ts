@@ -57,6 +57,8 @@ export interface Approval {
 export interface StoryboardMatch {
   parts: number; as_approved: number; faults: number;
   differences: { part: number | null; id: string; title: string; what: string; state: 'adjusted' | 'not_possible' | 'fault'; why: string }[];
+  /** What was compared, and whether in the finished video itself or only in the plan of the edit. */
+  how?: { what: string; how: string; seen: boolean }[];
 }
 export function matchLine(m: StoryboardMatch): string {
   if (m.as_approved === m.parts) return m.parts === 1 ? 'The part is as you approved it' : `All ${m.parts} parts as approved`;

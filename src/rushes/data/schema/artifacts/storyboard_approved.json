@@ -12,6 +12,11 @@
     "profile": { "type": "string" },
     "proposal": { "type": "string", "description": "The version of the proposal the storyboard was on." },
     "title": { "type": "string" },
+    "thumbnail": {
+      "type": ["object", "null"],
+      "description": "The idea for the thumbnail: a moment of a recording (seconds of that file) and what it shows.",
+      "required": ["file", "time", "idea"]
+    },
     "music": { "type": ["object", "null"] },
     "spelling": { "type": "array", "items": { "type": "object", "required": ["heard", "write"] } },
     "chapters": { "type": "array", "items": { "type": "object", "required": ["beat", "title"] } },

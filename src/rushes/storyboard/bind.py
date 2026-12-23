@@ -204,7 +204,7 @@ def problems_rev(found: list[dict]) -> str:
 
 
 # ----------------------------------------------------------------------------------------------- what each step is asked
-def pins_of(approved: dict, rows: list[dict]) -> dict[str, list[dict]]:
+def pins_of(approved: dict, rows: list[dict], ingest: dict | None = None) -> dict[str, list[dict]]:
     """Step -> what the approved storyboard asks of it (``pins.write``). ``only``: what the profile would add of the same
     kind stays out, because the storyboard shows every picture and card there is."""
     parts = approved["parts"]
@@ -251,6 +251,12 @@ def pins_of(approved: dict, rows: list[dict]) -> dict[str, list[dict]]:
     if approved["spelling"]:
         words = [{"heard": s["heard"], "write": s["write"]} for s in approved["spelling"]]
         out["captions"] = [{"key": "spelling", "id": "", "spelling": words}]
+    if approved["title"]:
+        out["package"] = [{"key": "title", "id": "", "title": approved["title"]}]
+    if thumb := approved.get("thumbnail"):
+        add = places(ingest).get(thumb["file"]) if ingest else None
+        at = None if add is None else round(max(0.0, thumb["time"] + add), 3)
+        out["thumbnails"] = [{"key": "thumbnail", "id": "", **thumb, "at": at}]
     if approved["music"]:
         out["audio"] = [{"key": "music", "id": "", "music": approved["music"]}]
     return out

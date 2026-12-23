@@ -382,6 +382,15 @@ test('says how many parts are as approved, and why one is not', async ({ page })
   match = { ...parts, as_approved: 12, differences: [] };
   await page.reload();
   await expect(box).toHaveText('All 12 parts as approved');
+  match = { ...match, how: [
+    { what: 'What is said', how: 'heard in the finished video (14 places)', seen: true },
+    { what: 'Music', how: 'compared in the plan of the edit, not in the finished video', seen: false },
+  ] };
+  await page.reload();
+  await expect(box.getByText('Music')).toBeHidden();
+  await box.getByText('How this was checked').click();
+  await expect(box.locator('dl')).toContainText('Compared in the plan of the edit, not in the finished video');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/match-how.png` });
   match = undefined;
   await page.reload();
   await expect(page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').first()).toBeVisible();

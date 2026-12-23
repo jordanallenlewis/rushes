@@ -25,6 +25,17 @@
 
 {#snippet head()}<span class="mark" class:wrong class:some={!wrong && !!match?.differences.length}><Icon name={match?.differences.length ? 'flag' : 'check'} size={14} /></span><span class="line">{line}</span>{/snippet}
 
+{#snippet checked(title = true)}
+  {#if match?.how?.length}
+    {#if title}<h4>How this was checked</h4>{/if}
+    <dl>
+      {#each match.how as h (h.what)}
+        <div><dt>{h.what}</dt><dd>{h.how[0].toUpperCase() + h.how.slice(1)}</dd></div>
+      {/each}
+    </dl>
+  {/if}
+{/snippet}
+
 {#if match}
   <section class="match" aria-label="Storyboard" data-testid="storyboard-match">
     {#if match.differences.length}
@@ -36,6 +47,12 @@
           {/each}
         </ul>
         {#if onboard}<button class="btn sm" onclick={onboard}>Open the storyboard</button>{/if}
+        {@render checked()}
+      </details>
+    {:else if match.how?.length}
+      <details>
+        <summary>{@render head()}<span class="more">How this was checked</span></summary>
+        {@render checked(false)}
       </details>
     {:else}<p>{@render head()}</p>{/if}
   </section>
@@ -52,6 +69,12 @@
   .line { color: var(--c-text); }
   .more { text-decoration: underline; text-underline-offset: 2px; }
   ul { list-style: none; display: grid; gap: var(--s-2); max-width: 80ch; margin: var(--s-2) 0 var(--s-3); padding: 0; }
+  h4 { margin: var(--s-4) 0 var(--s-1); color: var(--c-text); font-size: inherit; font-weight: var(--fw-md); }
+  dl { display: grid; gap: var(--s-1); margin: var(--s-1) 0 var(--s-3); }
+  dl div { display: grid; grid-template-columns: 20ch 1fr; gap: var(--s-3); }
+  dt { color: var(--c-text); }
+  dd { margin: 0; }
+  @media (max-width: 640px) { dl div { grid-template-columns: 1fr; gap: 0; } dl { gap: var(--s-2); } }
   li { display: grid; gap: 2px; }
   li b { color: var(--c-text); font-weight: var(--fw-md); }
 </style>

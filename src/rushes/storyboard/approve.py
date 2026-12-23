@@ -90,9 +90,12 @@ def parts_of(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> list[
     return out
 
 
-def whole(doc: dict) -> dict:
+def whole(doc: dict, entries: dict) -> dict:
     """What is decided for the whole video, not for one part."""
+    thumb = doc.get("thumbnail")
     return {
+        "title": entries.get("title", doc["title"]),
+        "thumbnail": {k: thumb[k] for k in ("file", "time", "idea")} if thumb else None,
         "music": doc.get("music"),
         "spelling": doc.get("spelling") or [],
         "chapters": [{"beat": c["beat"], "title": c["title"]} for c in doc.get("chapters") or []],
@@ -121,8 +124,16 @@ def changes(approved: dict, parts: list[dict], every: dict) -> list[dict]:
         for p in approved["parts"]
         if p["id"] not in now_there
     ]
-    names = {"music": "the music", "spelling": "how a name is written", "chapters": "the chapters"}
-    return out + [{"id": "", "n": 0, "title": t, "what": "changed"} for k, t in names.items() if approved[k] != every[k]]
+    names = {
+        "title": "the title",
+        "thumbnail": "the thumbnail idea",
+        "music": "the music",
+        "spelling": "how a name is written",
+        "chapters": "the chapters",
+    }
+    return out + [
+        {"id": "", "n": 0, "title": t, "what": "changed"} for k, t in names.items() if approved.get(k, every[k]) != every[k]
+    ]
 
 
 def unsupported(approved: dict) -> list[dict]:
@@ -172,7 +183,7 @@ def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str |
     if got is None:
         raise RushesError("usage", "There is no storyboard here yet.", fix="Make the storyboard first.")
     doc, rev, entries, said, heard = got
-    parts, every = parts_of(doc, entries, said), whole(doc)
+    parts, every = parts_of(doc, entries, said), whole(doc, entries)
     if seen is not None and seen != seen_rev(parts, every, load(run)):
         raise RushesError(
             "usage", "The storyboard changed since you looked at it.", fix="Look at the newest version, then approve it."
@@ -190,7 +201,6 @@ def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str |
             "by": by,
             "profile": prof,
             "proposal": rev,
-            "title": entries.get("title", doc["title"]),
             "parts": parts,
             **every,
             "heard": {n: [[w["w"], edits.r3(w["t0"]), edits.r3(w["t1"])] for w in heard.get(n, [])] for n in sorted(files)},
@@ -204,7 +214,7 @@ def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str |
 def state(run: Path, doc: dict, entries: dict, said: dict[str, dict]) -> dict:
     """Where the approval stands, for the page: ``{state: none | approved | changed, seen, at, by, changes}``. ``seen`` is
     the version of what is shown, which the page sends back when the person approves it."""
-    parts, every = parts_of(doc, entries, said), whole(doc)
+    parts, every = parts_of(doc, entries, said), whole(doc, entries)
     approved = load(run)
     seen = seen_rev(parts, every, approved)
     out: dict[str, Any] = {"state": "none", "seen": seen, "at": None, "by": None, "changes": []}
@@ -284,7 +294,7 @@ class Gate:
         if got is None:
             return None  # the proposal was cleaned away: what was approved still stands
         doc, _, entries, said, _ = got
-        diff = changes(approved, parts_of(doc, entries, said), whole(doc))
+        diff = changes(approved, parts_of(doc, entries, said), whole(doc, entries))
         if diff:
             return self._error(ctx, f"The storyboard changed after you approved it: {name_changes(diff)}.")
         return None
@@ -335,7 +345,7 @@ class Gate:
         for u in found:
             n = next(p["n"] for p in approved["parts"] if p["id"] == u["id"])
             ctx.events.notice("warning", f"storyboard: part {n} does not fit the recording: {u['why']}")
-        pins.write(ctx.work, bind.pins_of(approved, rows))
+        pins.write(ctx.work, bind.pins_of(approved, rows, ing))
         return None
 
     def _settle(self, ctx: Ctx) -> RushesError | None:

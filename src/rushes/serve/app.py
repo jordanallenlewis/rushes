@@ -1052,6 +1052,10 @@ def build_app(cfg: Config) -> Starlette:
             applied = {row["entry"] for row in jload(log)["applied"] if "previous" in row} if log.is_file() else set()
             for decision in feedback.copilot_items(report):
                 decision["active"] = feedback.entry_fp(decision["decision"]) in applied
+        if match := (qa.get("info") or {}).get("storyboard_match"):  # the title and the thumbnail are made after the check
+            from ..storyboard import check  # noqa: PLC0415
+
+            check.add_named(match, run)
         return _ok("serve qa", qa)
 
     def ingest_settings(prof: str) -> dict:
