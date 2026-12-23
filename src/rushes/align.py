@@ -598,12 +598,9 @@ def word_scores(vals: dict[int, list[float]], words: list[dict]) -> dict[int, fl
 
 def onnx_emitter(model: Path, *, window_s: float = 20.0, context_s: float = 1.0, threads: int = 0) -> Emitter:
     """An emitter on onnxruntime (CPU): 20 s windows with 1 s of context each side, normalised over the whole take."""
-    import onnxruntime as ort  # noqa: PLC0415
+    from .hardware import ort_session  # noqa: PLC0415
 
-    so = ort.SessionOptions()
-    if threads:
-        so.intra_op_num_threads = threads
-    sess = ort.InferenceSession(str(model), so, providers=["CPUExecutionProvider"])
+    sess = ort_session(Path(model), ["cpu"], threads=threads)
     name = sess.get_inputs()[0].name
     step, ctx = int(window_s * RATE) // HOP * HOP, int(context_s * RATE) // HOP * HOP
 

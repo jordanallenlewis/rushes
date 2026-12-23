@@ -1526,7 +1526,7 @@ def caption_ocr_text(image) -> tuple[str, str | None]:  # noqa: ANN001
     engine = _rapidocr_engine()
     if engine is not None:
         try:
-            result = engine(np.asarray(image.convert("RGB")))
+            result = engine(image.convert("RGB"))  # an image, not an array: RapidOCR takes arrays as BGR
             if hasattr(result, "txts"):
                 texts = result.txts or []
                 if texts:
@@ -3560,9 +3560,10 @@ def vmaf_scores(r: QARun) -> list[float]:
         if e.get("skipped") or not e.get("file") or not ref.exists():
             continue
         scale = f"scale={W}:{H}:flags=bicubic,format=yuv420p"
+        # libvmaf pairs frames by time, and the mezzanine's millisecond stamps are not the master's: restamp by number
+        by_number = f"settb=AVTB,setpts=N/{r.fps}/TB"
         graph = (
-            f"[0:v]trim=start_frame={a}:end_frame={a + p.frames},setpts=PTS-STARTPTS,{scale}[d];"
-            f"[1:v]setpts=PTS-STARTPTS,{scale}[r];[d][r]libvmaf"
+            f"[0:v]trim=start_frame={a}:end_frame={a + p.frames},{by_number},{scale}[d];[1:v]{by_number},{scale}[r];[d][r]libvmaf"
         )
         err = stderr_of(["ffmpeg", "-hide_banner", "-i", r.master, "-i", ref, "-filter_complex", graph, "-f", "null", "-"])
         s = parse_vmaf(err or "")

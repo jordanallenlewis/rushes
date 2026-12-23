@@ -90,7 +90,13 @@ components:
   format_coverage: [all]
   hardware_profiles: [cpu]
   notes: Optional mDNS discovery on the local network. Only sharing computers announce themselves.
-  contract: {pending: foundation}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_zeroconf.py. $host is the sharing interface.
+    entry: rushes.discovery:announce
+    checked: "2026-12-22"
+    service: _rushes._tcp.local.
+    network: {interfaces: [$host]}  # never the default, which is every interface
+    properties: [gpu, memory, version]
+    resolve_timeout_ms: 300
 - id: typed-ffmpeg
   stage: foundation
   name: typed-ffmpeg
@@ -772,7 +778,14 @@ components:
   hardware_profiles:
   - cuda
   notes: Builds a keep-IO-types fp16 copy of BiRefNet once; the source hash, converter version and converted hash guard its cache.
-  contract: {pending: matte}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_onnxconverter_common.py
+    entry: rushes.engines.matte_birefnet:_fp16_converters
+    checked: "2026-12-22"
+    order: [onnxconverter-common, onnxruntime.transformers]
+    # op_block_list replaces the converter's DEFAULT_OP_BLOCK_LIST; the load check and the fp32 self-check gate the copy
+    convert: {keep_io_types: true, op_block_list: [Resize, ReduceMean, Softmax, Sigmoid]}
+    fallback: {keep_io_types: true, disable_shape_infer: false, op_block_list: [Resize, ReduceMean, Softmax, Sigmoid]}
+    load_check: {providers: [CPUExecutionProvider], graph_optimization_level: ORT_DISABLE_ALL}
 - id: colour-science-ffmpeg-lut3d
   stage: picture
   name: colour-science + ffmpeg lut3d (+ OpenColorIO)
@@ -796,7 +809,13 @@ components:
   - vulkan
   notes: Pipeline = measure (face-patch white balance, luma) -> generate .cube with colour-science -> apply with ffmpeg lut3d. OCIO only when ACES/camera log footage is involved. Ship no third-party LUT
     packs (licences vary).
-  contract: {pending: picture-filters}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_colour_science_ffmpeg_lut3d.py
+    entry: rushes.stages.picture:picture  # ffmpeg only: Rushes imports neither colour-science nor OpenColorIO
+    checked: "2026-12-22"
+    denoise: {light: "hqdn3d=1.5:1.5:6:6", strong: "hqdn3d=3:3:8:8"}
+    lut: "lut3d=file={path}"  # {path} escaped for the option value and again for the filtergraph, never just quoted
+    eq: "eq={eq}"
+    order: [denoise, lut, eq]
 - id: skin-retouch
   stage: picture
   name: Skin retouch (home, deterministic)
@@ -1194,7 +1213,21 @@ components:
   - rocm
   notes: Never bundled or redistributed (its licence forbids embedding in paid products). docs/how-to/wangp.md. Issue
     259.
-  contract: {pending: generate}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_wangp.py
+    entry: rushes.generate.wangp:WanGPProvider.generate
+    checked: "2026-12-22"
+    endpoint: /mcp
+    headers: {Content-Type: application/json, Accept: "application/json, text/event-stream"}
+    protocol_version: "2025-06-18"
+    # streamable HTTP: every request after initialize names the session and the negotiated protocol version
+    session_headers: {Mcp-Session-Id: s1, MCP-Protocol-Version: "2025-06-18"}
+    generate: {wait: false}
+    get_job: {event_limit: 3}
+    settings:
+      image: [template, prompt, negative_prompt, seed, resolution]
+      video-clip: [template, prompt, negative_prompt, seed, resolution, video_length]
+      music: [template, prompt, alt_prompt, seed, duration_seconds]
+      voice: [template, prompt, alt_prompt, seed]
 - id: flux2-klein
   stage: thumbnails
   name: FLUX.2 [klein] 4B (local scene model, via diffusers)
@@ -1220,7 +1253,15 @@ components:
   notes: Optional generate provider local:flux2-klein (rushes/generate/scene.py). Staged thumbnail scenes with no people;
     the real presenter is composited from the take, never generated. Needs a GPU with 10 GB (peak about 9 GB with model
     CPU offload).
-  contract: {pending: generate}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_flux2_klein.py
+    entry: rushes.generate.scene:SceneProvider.generate
+    checked: "2026-12-22"
+    load: {dtype: bfloat16, local_files_only: true}  # `torch_dtype` is deprecated in diffusers 0.43
+    offload: model
+    call: {num_inference_steps: 4, guidance_scale: 1.0}  # the distilled model's own; guidance above 1 is ignored
+    call_arguments: [prompt, width, height, num_inference_steps, guidance_scale, generator]
+    size_multiple: 16
+    generator_device: cpu
 - id: kenney-audio-packs
   stage: sfx
   name: Kenney audio packs
@@ -1348,7 +1389,7 @@ components:
     # mov is the format with alpha (ProRes 4444); --fps takes integers or NTSC rationals; one worker, software Chrome
     subcommand: render
     argv: {"--format": mov, "--fps": "{fps}", "--output": "{out}", "--workers": "1", "--quiet": true,
-           "--no-browser-gpu": true}
+           "--no-browser-gpu": true, "--no-best-effort": true}   # a card with missing media fails; by default it renders without it
     # every call: no telemetry, update check, self-install, optional download, skills sync or preview discovery, and the
     # page reaches only the local render server
     env: {HYPERFRAMES_NO_TELEMETRY: "1", DO_NOT_TRACK: "1", HYPERFRAMES_NO_UPDATE_CHECK: "1",
@@ -1645,7 +1686,16 @@ components:
   hardware_profiles:
   - cpu
   notes: Plus ffprobe stream checks and a per-platform spec check (resolution, fps, duration, size).
-  contract: {pending: qa}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_ffmpeg_detectors.py. signalstats and astats are not run.
+    entry: rushes.media:detect_runs
+    checked: "2026-12-22"
+    argv: {"-hide_banner": true, "-f": "null"}
+    picture: "scale=320:-2,blackdetect=d={max_black:.2f}:pix_th=0.06,freezedetect=n=0.002:d={shortest:.2f}"
+    opening: "scale=320:-2,blackdetect=d=0.1:pix_th=0.06"
+    silence: "silencedetect=noise={db}dB:d={max_pause}"
+    loudness: "ebur128=peak=true:framelog=verbose"  # peak=true is the true peak
+    loudness_argv: {"-v": verbose, "-nostats": true}  # the per-window lines are logged at verbose
+    probe_argv: {"-v": error, "-show_streams": true, "-show_format": true, "-of": json}  # ffprobe, media.probe
 - id: vmaf-ffmpeg-quality-metrics
   stage: qa
   name: VMAF / ffmpeg-quality-metrics
@@ -1668,7 +1718,14 @@ components:
   - cpu
   - cuda
   notes: Debian ffmpeg lacks the libvmaf filter.
-  contract: {pending: qa}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_vmaf_ffmpeg_quality_metrics.py; ffmpeg's libvmaf only
+    entry: rushes.stages.qa:vmaf_scores
+    checked: "2026-12-22"
+    inputs: [master, mezzanine]  # libvmaf takes the distorted picture first, the reference second
+    argv: {"-hide_banner": true, "-f": "null"}
+    # frames are paired by number: Matroska's millisecond timestamps do not equal the master's
+    graph: "[0:v]trim=start_frame={a}:end_frame={b},settb=AVTB,setpts=N/{rate}/TB,scale={w}:{h}:flags=bicubic,format=yuv420p[d];\
+      [1:v]settb=AVTB,setpts=N/{rate}/TB,scale={w}:{h}:flags=bicubic,format=yuv420p[r];[d][r]libvmaf"
 - id: gitleaks
   stage: qa
   name: gitleaks (secrets on OCR text)
@@ -1693,7 +1750,17 @@ components:
   hardware_profiles:
   - cpu
   notes: '`gitleaks stdin --report-format json < ocr.txt`. TruffleHog is AGPL and verifies secrets over the network: exclude.'
-  contract: {pending: scan}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_gitleaks.py
+    entry: rushes.detect:gitleaks_scan
+    checked: "2026-12-22"
+    command: stdin
+    argv:
+      "--no-banner": true
+      "--report-format": json
+      "--report-path": "-"
+      "--exit-code": "0"
+      "--ignore-gitleaks-allow": true  # a `gitleaks:allow` comment in the footage must not hide the secret beside it
+    process: {text: true, encoding: utf-8, capture_output: true}
 - id: microsoft-presidio
   stage: qa
   name: Microsoft Presidio (PII on OCR text and transcript)
@@ -1741,7 +1808,13 @@ components:
   - cuda
   - apple
   notes: ONNX, light. PaddleOCR 3.8 (Apache) more accurate but heavy.
-  contract: {pending: scan}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_rapidocr.py
+    entry: rushes.stages.scan:_ocr_engine
+    checked: "2026-12-22"
+    constructor: {}  # the PP-OCR models in the wheel, on the CPU
+    call: {}
+    # what each reader hands over. RapidOCR converts a file or a Pillow image from RGB; an array it takes as BGR.
+    readers: {scan: path, qa master: path, qa captions: image, thumbnail: image}
 - id: pytesseract
   stage: thumbnails
   name: pytesseract (Tesseract Python adapter)
@@ -1763,7 +1836,14 @@ components:
   hardware_profiles:
   - cpu
   notes: The Apache-2.0 Python adapter calls the Apache-2.0 Tesseract program as a subprocess; neither is vendored.
-  contract: {pending: thumbnails}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_pytesseract.py
+    entry: rushes.screen:ocr_boxes
+    checked: "2026-12-22"
+    functions: [image_to_data, image_to_string]
+    mode: RGB  # what word boxes are read from
+    env: {OMP_THREAD_LIMIT: "1"}  # one thread reads the same words for a third of the processor time or less
+    boxes: {config: "--psm 11", output_type: dict}  # sparse text
+    headline_configs: ["--psm 6", "--psm 11", "--psm 11"]  # grey block, grey sparse, binarised sparse
 - id: imagehash
   stage: thumbnails
   name: ImageHash
@@ -2274,7 +2354,17 @@ components:
   - rocm
   - apple
   notes: rushes log --shot scores frames with local SigLIP 2 through Transformers. Embed sampled frames of the user's own library, match transcript phrases. Stock APIs (Pexels 200/h, Pixabay 100/min) allow per-project lookup only; never ship a pre-indexed stock library.
-  contract: {pending: log}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_open_clip_siglip_2.py. open_clip itself is not used.
+    entry: rushes.footage_log:_shot_scorer
+    checked: "2026-12-22"
+    folder: siglip2-base-patch16-224
+    processor: {local_files_only: true}
+    model: {local_files_only: true, use_safetensors: true}  # never a pickle
+    eval: true
+    lowercase: true
+    text: {padding: max_length, max_length: 64, truncation: true, return_tensors: pt}  # as it was trained
+    image: {return_tensors: pt}
+    frames: {size: 224, format: rgb24}
 - id: vid-stab
   stage: stabilize
   name: vid.stab (ffmpeg vidstab filters)
@@ -2722,7 +2812,15 @@ components:
     ROCm, Apple MPS, Intel XPU); `hardware.accel = "cpu"` or no GPU keeps the numpy path. Runs skin evening's
     per-frame filters on CUDA, ROCm or Apple MPS (`skin.device`), the same frames as the numpy path to float32 rounding.
     Also used by generate-local.
-  contract: {pending: skin}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_pytorch.py. diffusers and Transformers have their own.
+    entry: rushes.picture.skin_torch
+    checked: "2026-12-22"
+    skin_resize: {mode: bilinear, align_corners: false, antialias: false}  # pixel centres, as OpenCV's linear resize
+    skin_warp: {mode: bilinear, padding_mode: border, align_corners: true}  # the grid is scaled to corner pixels
+    bokeh_downsample: {mode: area}
+    bokeh_upsample: {mode: bilinear, align_corners: false}
+    bokeh_frame_inference_mode: true
+    memory_cap_arguments: 2  # the fraction and the device index
 
 # Model weights fetched by `rushes models fetch <id>` (never hosted by Rushes; every file is an upstream release with a
 # sha256 and size pin; a wrong hash stores nothing). tier: core = permissive licence; plugin = needs --accept-licence.
@@ -2757,7 +2855,18 @@ components:
   - rocm
   - apple
   notes: Runs every ONNX model in the models list (BiRefNet, YuNet, wav2vec2, depth). The lock file pins the installed version; this entry tracks it for the component pages.
-  contract: {pending: foundation}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_onnxruntime.py; session blocks add up per backend and mode
+    entry: rushes.hardware:ort_session
+    checked: "2026-12-22"
+    env: {ORT_DISABLE_TELEMETRY: "1"}
+    disable_telemetry_events: true  # the variable covers the 1DS uploader only, not Windows TraceLogging (Privacy.md)
+    session: {enable_cpu_mem_arena: false}
+    low_memory: {enable_mem_pattern: false, graph_optimization_level: ORT_DISABLE_ALL, inter_op_num_threads: 1}
+    directml: {enable_mem_pattern: false}  # DirectML needs it off, with sequential execution (the default)
+    provider_options:
+      CUDAExecutionProvider: {arena_extend_strategy: kSameAsRequested, cudnn_conv_use_max_workspace: "0"}
+    run_config: {memory.enable_memory_arena_shrinkage: "gpu:0"}
+    preload_dlls: {directory: ""}  # the NVIDIA wheels, unless PyTorch already holds CUDA
 - id: opencv-python-headless
   stage: foundation
   name: OpenCV (headless wheel)
@@ -2781,7 +2890,24 @@ components:
   hardware_profiles:
   - cpu
   notes: Extras may pull opencv-contrib-python (mediapipe) instead; they all install the same cv2 module.
-  contract: {pending: foundation}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_opencv_python_headless.py
+    entry: rushes (every cv2 call)
+    checked: "2026-12-22"
+    # The most positional arguments per function. The next slot is often an optional output array: an option put there
+    # is dropped without an error.
+    positional: {BFMatcher: 1, Canny: 3, DISOpticalFlow_create: 1, GaussianBlur: 3, Laplacian: 2, ORB_create: 0,
+      Sobel: 4, blur: 2, boxFilter: 3, circle: 5, connectedComponentsWithStats: 1, convertScaleAbs: 1, convexHull: 1,
+      copyMakeBorder: 6, cvtColor: 2, dilate: 2, distanceTransform: 3, ellipse: 8, erode: 2,
+      estimateAffinePartial2D: 2, fillConvexPoly: 3, floodFill: 4, getPerspectiveTransform: 2, getRotationMatrix2D: 3,
+      getStructuringElement: 2, imwrite: 3, inpaint: 4, integral: 1, magnitude: 2, morphologyEx: 3, polylines: 6,
+      rectangle: 5, remap: 4, resize: 2, setNumThreads: 1, threshold: 4, warpAffine: 3, warpPerspective: 3}
+    keywords: {resize: [interpolation], connectedComponentsWithStats: [connectivity]}
+    connectivity: 8
+    threads: 1  # frame workers own the parallelism
+    # frames are RGB; BGRA only to hand a frame to imwrite
+    colour_codes: [COLOR_RGB2BGRA, COLOR_RGB2GRAY, COLOR_RGB2HSV, COLOR_HSV2RGB, COLOR_RGB2LAB, COLOR_LAB2RGB,
+      COLOR_RGB2YCrCb]
+    never: [imshow, namedWindow, waitKey, imread, VideoCapture, VideoWriter]  # headless; ffmpeg reads the media
 - id: ctranslate2
   stage: transcribe
   name: CTranslate2 (the faster-whisper inference engine)
@@ -2835,7 +2961,7 @@ components:
   hardware_profiles:
   - cpu
   notes: Called as an external program (through pytesseract); never vendored.
-  contract: {pending: qa}
+  contract: {covered_by: pytesseract}  # every run of the executable is one of pytesseract's calls
 - id: libass
   stage: captions
   name: libass (subtitle renderer inside FFmpeg)

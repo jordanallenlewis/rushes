@@ -90,7 +90,7 @@ def test_scene_provider_runs_the_distilled_model_offline(monkeypatch, tmp_path):
     made = provider.generate(request)
     assert made.path.is_file() and made.model == MODEL
     load, offload, run = calls
-    assert load == {"load": MODEL, "torch_dtype": "bf16", "local_files_only": True}
+    assert load == {"load": MODEL, "dtype": "bf16", "local_files_only": True}
     assert offload == {"offload": True}
     assert (run["width"], run["height"]) == (1280, 720)
     assert run["num_inference_steps"] == 4 and run["guidance_scale"] == 1.0 and run["generator"].seed == 4

@@ -1,0 +1,1 @@
+A `gitleaks:allow` comment visible in your footage or transcript no longer hides the secret on the same line from the gitleaks check, and text is passed to gitleaks as UTF-8 whatever the system's locale.
