@@ -7,6 +7,8 @@ Without more it only reads. For the writing half give two tokens of test account
 
     HUB_TOKEN=…  HUB_TOKEN_2=…  HUB_STYLES=folder  HUB_PUBLIC_KEY=<base64 of the 32 bytes>
 
+With ``HUB_TOKEN_SPARE``, one more token of any account, it also tests that an app can sign itself out. That token is used up.
+
 It publishes one style under a name of its own and withdraws it at the end.
 """
 
@@ -150,6 +152,16 @@ def test_signed_index():
         Ed25519PublicKey.from_public_bytes(raw).verify(
             base64.b64decode(s["signature"]), b"rushes-hub-index-v1\n" + signed["index"].encode()
         )
+    # A blocked version is named, unless its author has left, and is not offered among the others.
+    offered = {(v["id"], v["version"]) for v in index["versions"]}
+    for b in index["blocked"]:
+        assert (b["id"] is None) == (b["version"] is None)
+        assert (b["id"], b["version"]) not in offered
+    for p in index["previews"][:2]:
+        for what in ("clip", "poster"):
+            if p[what]:
+                code, body, _ = call("GET", f"/hub/v1/previews/{p['values_sha256']}/{what}")
+                assert (code, hashlib.sha256(body).hexdigest(), len(body)) == (200, p[what]["sha256"], p[what]["bytes"])
     if index["snapshot"]:
         code, body, _ = call("GET", index["snapshot"]["path"])
         assert (code, hashlib.sha256(body).hexdigest(), len(body)) == (
@@ -211,7 +223,26 @@ def test_a_style_from_publish_to_withdraw():
         ok(None, call("DELETE", f"/hub/v1/comments/{first['id']}", token=two))
         for t in (one, two):
             assert call("DELETE", "/hub/v1/me", {"confirm": "delete"}, t)[0] == 403  # an app can't delete the account
+        name = path.rsplit("/", 1)[1]
+        listed = lambda: [s["id"] for s in ok("List", call("GET", f"/hub/v1/profiles?q={name}"))["styles"]]  # noqa: E731
+        assert listed() == [f"{me}/{name}"]
+        ok(None, call("DELETE", path, token=one))
+        assert listed() == []  # gone from search at once, whatever was remembered
+        [mine] = [s for s in ok("MyStyles", call("GET", "/hub/v1/me/styles", token=one))["styles"] if s["name"] == name]
+        assert (mine["status"], mine["latest"]) == ("withdrawn", 2)
+        assert name not in [s["name"] for s in ok("MyStyles", call("GET", "/hub/v1/me/styles", token=two))["styles"]]
     finally:
         call("DELETE", path, token=one)
     refused(call("GET", path), 404, "not_found")
     assert call("GET", f"{path}/versions/1.toml")[0] == 200
+
+
+@needs_hub
+@pytest.mark.skipif(not os.environ.get("HUB_TOKEN_SPARE"), reason="no token to give up")
+def test_an_app_signs_itself_out():
+    spare = os.environ["HUB_TOKEN_SPARE"]
+    refused(call("DELETE", "/hub/v1/device/token"), 401, "signed_out")
+    assert call("GET", "/hub/v1/me", token=spare)[0] == 200
+    ok(None, call("DELETE", "/hub/v1/device/token", token=spare))
+    refused(call("GET", "/hub/v1/me", token=spare), 401, "bad_token")
+    refused(call("DELETE", "/hub/v1/device/token", token=spare), 401, "bad_token")
