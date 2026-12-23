@@ -892,7 +892,17 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         st = load_state(ctx)
         s = st["stages"].setdefault(name, {})
         s.pop("planned_key", None)  # set again only by a run whose result is keyed by a fallback (run_stage)
-        for attr in ("title", "detail", "reportable", "failed_checks", "qa_inputs", "frames_on", "notices", "chosen"):
+        for attr in (
+            "title",
+            "detail",
+            "reportable",
+            "failed_checks",
+            "qa_inputs",
+            "frames_on",
+            "notices",
+            "chosen",
+            "mesh",
+        ):
             s.pop(attr, None)
         s.update(status=status, at=now(), **info)
         st["history"].append(
@@ -1378,6 +1388,7 @@ def _cold_start_remote(ctx: Ctx, stages: dict[str, Stage], names: list[str]):  #
         return None
     clients = [remote_api.shared_client(c) for c in cfgs]
     for client in clients:
+        getattr(client, "missing_models", {}).clear()
         client.blocked_engines.clear()  # a later run rechecks a worker on which models may have been fetched meanwhile
 
     def waiting(e: RushesError, pause: float, elapsed: float) -> None:
@@ -1499,6 +1510,44 @@ def _check_chosen_devices(ctx: Ctx, stages: dict[str, Stage], names: list[str]) 
     raise err
 
 
+def _without_the_model(sctx: Ctx, name: str, family: str, bound: Any) -> tuple[Any, list[dict]]:
+    """``bound`` without the workers that lack a model it needs, and those as rejected candidates of the plan.
+
+    The worker advertises fetched registry models per engine. An absent field is an older/test manifest whose
+    availability is unknown; an explicit list is authoritative. Every worker of a pool is asked: one that lacks the
+    model leaves the pool (the others keep its pieces); when none is left the plan is local."""
+    rejected: list[dict] = []
+    remote_engine = getattr(bound.engine, "client", None)
+    if remote_engine is None:
+        return bound, rejected
+    remote_api = importlib.import_module("rushes.engines.remote")
+    members = list(getattr(bound.engine, "members", None) or [remote_engine])
+    for backend in [b for b in bound.backends if b.startswith("remote:")]:
+        candidate, ids = _plan_candidate(sctx, bound, backend)
+        lacking = []
+        for member in members:
+            try:
+                info = (member.health_or_known().get("engines") or {}).get(bound.manifest.id) or {}
+            except RushesError:
+                info = {}
+            advertised = info.get("models")
+            if missing := [model for model in ids if isinstance(advertised, list) and model not in advertised]:
+                lacking.append((member, missing))
+        for member, missing in lacking:
+            fix = "; ".join(f"rushes models fetch {model}" for model in missing)
+            reason = f"remote worker lacks model {', '.join(missing)}"
+            shown = dict(candidate, available=False, reason=reason, fix=f"run on the worker: {fix}")
+            shown |= {"lane": f"remote:{remote_api.machine_label(member)}", "computer": remote_api.computer_id(member)}
+            rejected.append(shown)
+            member.blocked_engines[bound.manifest.id] = reason
+            member.missing_models[bound.manifest.id] = missing
+            where = "planning a local lane" if len(lacking) == len(members) else "the other workers take its pieces"
+            log(f"{name} preflight: {reason}; {where} ({shown['fix']})")
+        if lacking:
+            return sctx.engines.select(family), rejected
+    return bound, rejected
+
+
 def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict[str, dict]:
     """Resolve heavy stages' engines, concrete models and every possible lane before ingest or any stage starts."""
     client = _cold_start_remote(ctx, stages, names)
@@ -1512,37 +1561,7 @@ def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict
             continue
         sctx = ctx.for_stage(name)
         bound = sctx.engines.select(st.engine)
-        rejected: list[dict] = []
-
-        # The worker advertises fetched registry models per engine. An absent field is an older/test manifest whose
-        # availability is unknown; an explicit list is authoritative. Every worker of a pool is asked: one that lacks
-        # the model leaves the pool (the others keep its pieces); when none is left the plan is local.
-        remote_engine = getattr(bound.engine, "client", None)
-        if remote_engine is not None:
-            members = list(getattr(bound.engine, "members", None) or [remote_engine])
-            for backend in [b for b in bound.backends if b.startswith("remote:")]:
-                candidate, ids = _plan_candidate(sctx, bound, backend)
-                lacking = []
-                for member in members:
-                    try:
-                        info = (member.health_or_known().get("engines") or {}).get(bound.manifest.id) or {}
-                    except RushesError:
-                        info = {}
-                    advertised = info.get("models")
-                    if missing := [model for model in ids if isinstance(advertised, list) and model not in advertised]:
-                        lacking.append((member, missing))
-                for member, missing in lacking:
-                    fix = "; ".join(f"rushes models fetch {model}" for model in missing)
-                    reason = f"remote worker lacks model {', '.join(missing)}"
-                    shown = dict(candidate, available=False, reason=reason, fix=f"run on the worker: {fix}")
-                    rejected.append(shown)
-                    member.blocked_engines[bound.manifest.id] = reason
-                    where = "planning a local lane" if len(lacking) == len(members) else "the other workers take its pieces"
-                    log(f"{name} preflight: {reason}; {where} ({shown['fix']})")
-                if lacking:
-                    bound = sctx.engines.select(st.engine)
-                    break
-
+        bound, rejected = _without_the_model(sctx, name, st.engine, bound)
         candidates = [_plan_candidate(sctx, bound, backend) for backend in bound.backends]
         if bound.local is not None:
             candidates += [_plan_candidate(sctx, bound.local, backend) for backend in bound.local.backends]
@@ -1666,6 +1685,12 @@ class Schedule:
         if state == "waiting":
             self.ctx.events.waiting(name, list(waits), lane=pl.lane if pl is not None else None)
 
+    def set_plan(self, doc: dict) -> None:
+        """The plan of the whole run (`rushes.runplan`): expected times, who works on what, and the real times later."""
+        with self.lock:
+            self.doc["plan"] = doc
+            self.write()
+
     def write(self) -> None:
         from .cache import atomic_write  # noqa: PLC0415
 
@@ -1741,6 +1766,7 @@ def _run(
     ctx._shared.pop("utilization_recorder", None)
     ctx._shared.pop("utilization_warning", None)
     ctx._shared.pop("tool_ready", None)
+    ctx._shared.pop("said_left_out", None)
     if "qa" in names and "qa" not in (ctx.p("stages.skip") or []):
         from . import toolreport  # noqa: PLC0415
 
@@ -1748,6 +1774,8 @@ def _run(
         ctx._shared["tool_ready"] = ready
         for message in toolreport.preflight(ctx.p, ready, names):
             log(f"tools: {message}")
+    runplan = importlib.import_module(".runplan", __package__)
+    inventory = runplan.Inventory(ctx)  # asks every computer at once while the engines are chosen
     lease.open_run(ctx)  # held until the run lock goes (``_release_when_done``), across a QA repair re-run too
     try:
         # a finished stage needs no device: a missing worker or model never stops the run over it
@@ -1811,7 +1839,22 @@ def _run(
     else:
         ctx.w("utilization.json").unlink(missing_ok=True)
     sched = Schedule(ctx, names, deps, mode, plans)
+    slots = cpu_slots(ctx)
+    rules = {
+        "slots": lambda lane: slots if lane_kind(lane) == "cpu" else 1,
+        "budget_gb": max_memory_gb(ctx.p("hardware.max_memory_gb", 0)),
+    }
+    plan = runplan.begin(ctx, stages, names, deps, done, plans, inventory, sched.set_plan, serial=mode == "serial", **rules)
+    back: list[str] = []  # computers that came back: used from the next stage that starts alone, never inside one
     ok = False
+
+    def on_state(n: str, state: str, pl: Any, waits: list[str]) -> None:
+        sched.update(n, state, pl, waits)
+        if plan is not None:
+            try:
+                plan.on_state(n, state)
+            except Exception as e:  # noqa: BLE001 - the plan is a help, never a reason to stop
+                log(f"schedule: {type(e).__name__}: {e}")
 
     def one(n: str, pl: Any) -> bool:
         sctx = ctx if mode == "serial" else ctx.for_stage(n)
@@ -1822,6 +1865,11 @@ def _run(
             lease.for_stage(sctx, b)  # a local GPU is reserved for the rest of the run (rushes.lease)
             ex.relane(n, backend_placement(ctx, bound, b, cost=stages[n].cpu_cost))
 
+        if back and set(ex.running()) <= {n}:
+            runplan.welcome(back)
+            back.clear()
+            if stages[n].engine in HEAVY_ENGINE_FAMILIES and engine_in_use(ctx, stages[n]):
+                _without_the_model(sctx, n, stages[n].engine, sctx.engines.select(stages[n].engine))
         sctx.on_backend = on_backend
         sctx.park = lambda why: ex.parked(n, why)  # a GPU wait frees the stage's slot and memory claim
         try:
@@ -1833,21 +1881,22 @@ def _run(
             sctx.on_backend = None
             sctx.park = None
 
-    slots = cpu_slots(ctx)
     children = procs.Children()  # what the stage and placement threads start (an interruption stops them)
     ex = Executor(
         names,
         deps,
         lambda n: placement(ctx, stages[n]),
         one,
-        slots=lambda lane: slots if lane_kind(lane) == "cpu" else 1,
-        budget_gb=max_memory_gb(ctx.p("hardware.max_memory_gb", 0)),
+        **rules,
         budget_threads=ctx.compute_threads(),
         serial=mode == "serial",
-        on_state=sched.update,
+        on_state=on_state,
+        rank=plan.rank if plan is not None else None,
         missing=lambda n, w: _missing_inputs(ctx, stages, n, w),
         thread_init=children.bind,
     )
+    if plan is not None:
+        plan.watch(back.extend)
     try:
         out = ex.run()
         ctx.failed = out.failed
@@ -1878,6 +1927,8 @@ def _run(
         ctx.events.abort(e)
         raise
     finally:
+        if plan is not None:
+            runplan.close(ctx, plan, ok)
         if recorder is not None and ctx._shared.get("utilization_recorder") is recorder:
             from .artifacts import write_artifact  # noqa: PLC0415
 

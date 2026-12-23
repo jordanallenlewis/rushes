@@ -111,9 +111,27 @@ Run as usual, from the studio or with `rushes run`. Before the first heavy step,
 (paired or named by `RUSHES_REMOTE_URL`) the same cold-start wait (`hardware.remote_cold_start_s`), all at once, and
 asks each one whether it has the models the run needs: one that lacks a model is left out with the command to fetch it,
 and the others take its pieces. `hardware.remote = "on"` and transcription without faster-whisper on this computer
-count paired workers too. A stage's pieces go to every chosen worker that can run it: each worker takes the next piece
-as soon as it has room, and the faster one is offered pieces first, so it does more of them. The stage record lists how
-many pieces each worker made (`worker_pieces`).
+count paired workers too.
+
+Your paired computers work as one **device mesh**; each one in it is a **device**.
+
+**The run is planned first.** Before any heavy work Rushes asks every device at once what it has (memory now free,
+graphics cards, models, how fast the connection is), estimates each step, and lays out the whole run: what runs where,
+what runs at the same time, and which steps decide when the video is done. The log and `rushes status` show it. A time
+is marked `measured` when an earlier run timed that step on those devices, `budget` or `guess` when not, so the first
+run's plan is rough and the next one's is better. A device that does not answer costs one short wait. The plan is made
+again when a device joins or leaves, and when a step takes much longer or shorter than expected; finished work stays.
+At the end the real times stand beside the planned ones.
+
+**Pieces go where they are done first.** With several devices on a step, each piece goes to the one that finishes it
+earliest, by speed, connection and what it already has to do. A slow device gets the short pieces while there is
+enough left for the others, and none at the end, so it never makes the step finish later. A piece that is late on one
+device is also started on an idle, faster one, and the first copy done is kept. How fast a device is, and how fast
+files get there, is learned from the pieces it makes and kept for the next run.
+
+**Every paired device is named at the end**, with what it did (pieces, frames, seconds) or why it did nothing and how
+to change that, for example that it does not have a model, with the command that fetches it. The same is in the
+stage records (`mesh`) and in `work/schedule.json` (`plan.mesh`).
 
 If a worker stops answering, its pieces go to the other workers: at once when its connection breaks (its owner closed
 Rushes), and after about 45 seconds of silence when it just stops (a computer that went to sleep sends nothing); a busy
@@ -123,10 +141,21 @@ When no worker is left, the run goes on on this computer as before.
 The result does not depend on which computer made a piece: workers join a stage only when they run the same engine
 version with the same output choices, so the cache keys, the pictures and the checks are the same as with one worker,
 and a finished stage stays cached when one of the workers is switched off. Devices of another kind (CUDA beside
-ROCm, say) are not mixed in one stage: the first worker's kind decides, and the tolerance checks between devices apply
+ROCm, say) are not mixed in one stage: the leading one's kind decides (below), and the tolerance checks between devices apply
 as with one worker.
+
+**The strongest device decides the matte model** when it is chosen automatically (`matte.params.model = "auto"`): the one
+with the most graphics memory that has the model its card would take. The order you paired them in does not matter, and
+a model you name always wins. A device without that model is left out of the matte and named, with the command that
+fetches it; a smaller model is never mixed in to keep it busy. A finished matte is not made again because of this.
+
+**A model starts only where it fits.** When a model needs more graphics memory than a card has free, its piece goes to
+another device, or a smaller model takes over where the step allows one (the cut-out of a thumbnail). While other
+Rushes jobs hold the memory it waits for them. The processor comes last, and the run says why.
 
 ## Not yet
 
-- A shared computer's processor (CPU) is not offered: only its GPU.
+- A shared computer's processor (CPU) finishes mattes and checks them for holes; other processor work stays on this
+  computer.
+- A graphics card in this computer does not count when the matte model is chosen for a paired one.
 - The desktop app has no switch of its own: use the studio inside it.

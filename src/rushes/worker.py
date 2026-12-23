@@ -63,6 +63,8 @@ from typing import Any
 from . import __version__, discovery, lan
 from .engines.ports import PORTS, EngineCtx, EngineError, ProviderCreationError
 from .engines.remote import PROTOCOL, PROTOCOL_MINOR, SHA_RE, decode_value, encode_value, safe_relpath, type_name
+from .engines.room import Gate
+from .engines.room import need_mib as need_mib_of
 from .events import relay
 
 STREAM_HEARTBEAT_S = 5.0  # detects a disconnected streaming client promptly even when an engine is quiet
@@ -793,6 +795,7 @@ class Worker:
             self.child_idle_s = max(0.0, float(os.environ.get("RUSHES_WORKER_CHILD_IDLE_S", "180") or 0))
         except ValueError:
             self.child_idle_s = 180.0
+        self.room = Gate(lambda b: _free(self.sessions.probe(b)))
         self._warm_lock = threading.Lock()
         self._warm_children: list[WarmChild] = []
         self._closed = False
@@ -1104,13 +1107,13 @@ class Worker:
             "off",
         }
 
-    def _isolated_run(self, *args: Any) -> Any:
+    def _isolated_run(self, *args: Any, must_fit: bool = False) -> Any:
         """`_isolated_run_child` once a GPU-child slot is free (waiting jobs stay cancellable)."""
         control: JobControl = args[6]
         while not self.children.acquire(timeout=0.25):
             control.check()
         try:
-            return self._isolated_run_child(*args)
+            return self._isolated_run_child(*args, must_fit=must_fit)
         finally:
             self.children.release()
 
@@ -1160,7 +1163,19 @@ class Worker:
                 self.sessions.key = None
                 self.sessions.cv.notify_all()
 
-    def _take_warm_child(self, key: tuple, eid: str, backend: str, params: dict[str, Any]) -> tuple[WarmChild, bool]:
+    def _others_hold_memory(self) -> bool:
+        """Another job's process holds GPU memory now. Idle ones are ended first."""
+        with self._warm_lock:
+            idle = [child for child in self._warm_children if not child.busy]
+        for child in idle:
+            self._stop_warm_child(child)
+        with self._warm_lock:
+            return any(child.process.is_alive() for child in self._warm_children)
+
+    def _take_warm_child(
+        self, key: tuple, eid: str, backend: str, params: dict[str, Any], admit: Callable[[], str | None] = lambda: None
+    ) -> tuple[WarmChild, bool]:
+        """A child for the job; ``admit`` is asked before a new one starts, with the idle ones already ended."""
         now = time.monotonic()
         retire: list[WarmChild] = []
         chosen: WarmChild | None = None
@@ -1188,6 +1203,8 @@ class Worker:
             self._stop_warm_child(child)
         if chosen is not None:
             return chosen, True
+        if why := admit():
+            raise EngineError("oom", f"{eid}: {why}")
         child = self._new_warm_child(key, eid, backend, params)
         with self._warm_lock:
             closed = self._closed
@@ -1241,10 +1258,22 @@ class Worker:
         job_diagnostics: Callable[[dict], None],
         vram: dict,
         provider_retry: bool = False,
+        must_fit: bool = False,
     ) -> Any:
         """Run one GPU job in a reusable isolated child while watching cancellation and VRAM."""
         key = self._warm_key(eid, backend, params)
-        child, reused = self._take_warm_child(key, eid, backend, params)
+
+        def admit() -> str | None:
+            return self.room.admit(
+                need_mib_of(eid, params, backend),
+                backend,
+                others=self._others_hold_memory,
+                must_fit=must_fit,
+                check=control.check,
+                log=job_log,
+            )
+
+        child, reused = self._take_warm_child(key, eid, backend, params, admit)
         parent, cancelled, process = child.conn, child.cancel, child.process
         before = self.sessions.probe(backend)
         vram["before"] = before
@@ -1374,6 +1403,7 @@ class Worker:
                         job_diagnostics,
                         vram,
                         provider_retry=True,
+                        must_fit=must_fit,
                     )
                 job_log(f"model provider creation failed again ({message})")
                 raise provider_error
@@ -1495,6 +1525,11 @@ class Worker:
             )
             session_key = (eid, backend, json.dumps(params, sort_keys=True, default=str))
             need_mib = 0.0 if backend == "cpu" else float(getattr(eng.manifest, "mem_gb", 0.0) or 0.0) * 1024
+            must_fit = isolated and msg.get("must_fit") is True
+            with self._warm_lock:
+                queued = any(child.busy for child in self._warm_children)  # else `admit` reads the memory as it is now
+            if must_fit and queued and (why := self.room.hopeless(need_mib_of(eid, params, backend), backend)):
+                raise EngineError("oom", f"{eid}: {why}")  # said now, not after its turn in the queue
             vram: dict = {}
             hold = self.sessions.hold(
                 session_key, control, job_log, backend=backend, need_mib=need_mib, report=vram, isolated=isolated
@@ -1528,6 +1563,7 @@ class Worker:
                                     job_warn,
                                     job_diagnostics,
                                     vram,
+                                    must_fit=must_fit,
                                 )
                             else:
                                 with relay(emit):

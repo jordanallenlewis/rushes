@@ -423,6 +423,7 @@ def ran(outdir: Any, desc: dict) -> dict[str, Any]:
         "devices": rows,
         "hint": hint,
         "idle": idle.find(now, _read(out / "work" / "utilization.json") or {}, desc, _worker_set()),
+        "mesh": idle.computers(now, paired_names()),
     }
 
 
@@ -436,7 +437,25 @@ def ran_lines(r: dict) -> list[str]:
     out = [f"{d['device']}: " + ", ".join(map(step, d["steps"])) for d in r["devices"]]
     from . import idle  # noqa: PLC0415
 
+    out += idle.computer_lines(r.get("mesh") or [])
     return out + idle.lines(r.get("idle") or []) + ([f"hint: {r['hint']}"] if r.get("hint") else [])
+
+
+def paired_names() -> list[dict[str, str]]:
+    """``id`` and ``name`` of every worker this computer may use, without asking any of them."""
+    from . import workers  # noqa: PLC0415
+    from .engines import remote  # noqa: PLC0415
+
+    try:
+        configs = remote.configs_from_env()
+    except (OSError, ValueError):
+        return []
+    named = settings.computer_names().get("env") or ""
+    out = []
+    for c in configs:
+        name = (workers.find(c.worker_id) or {}).get("name") if c.worker_id else named
+        out.append({"id": c.worker_id or workers.ENV_ID, "name": str(name or remote.display_url(c.url))})
+    return out
 
 
 def _worker_set() -> bool:
