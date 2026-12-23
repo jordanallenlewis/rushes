@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.error
 import urllib.request
 
@@ -98,3 +99,30 @@ def test_stderr_tail_without_pread(monkeypatch):
         assert log.seek(0, io.SEEK_CUR) == 17
         run.done.set()
         assert run.stderr_tail(7) == "the end"
+
+
+def test_nothing_waits_on_the_supervisors_pipe(tmp_path):
+    """On Windows every library and child process that looks at standard input waited for the watching read, for good."""
+    code = (
+        "import os, subprocess, sys, threading\n"
+        "from rushes.serve.main import stop_at_eof, take_stdin\n"
+        "gone = threading.Event()\n"
+        "stop_at_eof(take_stdin(), gone.set)\n"
+        "assert os.read(0, 1) == b''\n"
+        "child = subprocess.run([sys.executable, '-c', 'import sys; print(len(sys.stdin.read()))'], capture_output=True, timeout=30)\n"
+        "assert child.stdout.strip() == b'0'\n"
+        "import scipy.linalg\n"
+        "assert not gone.is_set()\n"
+        "print('ready', flush=True)\n"
+        "assert gone.wait(30)\n"
+    )
+    p = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        t = threading.Timer(60, p.kill)
+        t.start()
+        assert p.stdout.readline().strip() == "ready"
+        p.stdin.close()
+        assert p.wait(30) == 0
+        t.cancel()
+    finally:
+        p.kill()

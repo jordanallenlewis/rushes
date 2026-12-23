@@ -84,6 +84,29 @@ def refuse_supervisor(api: int) -> dict | None:
     return envelope("serve", False, {"update": old, "api": spec.API, "api_min": spec.API_MIN, "version": __version__}, err)
 
 
+def take_stdin() -> int:
+    """The supervisor's pipe on a descriptor of our own, with nothing left on standard input.
+
+    ``stop_at_eof`` reads the pipe for the whole life of the server. Windows makes every other call on a pipe wait for
+    such a read, and a library asks for the type of standard input when it is loaded: importing scipy then never
+    returned, with the loader lock held, so no thread could start and the whole server stood still. Child processes that
+    inherit standard input would wait in the same way."""
+    fd = os.dup(sys.stdin.fileno())  # not inherited by child processes
+    nothing = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(nothing, 0)
+    os.close(nothing)
+    if sys.platform == "win32":
+        import ctypes  # noqa: PLC0415
+        import msvcrt  # noqa: PLC0415
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.SetStdHandle.argtypes = [ctypes.c_ulong, ctypes.c_void_p]
+        std_input_handle = 0xFFFFFFF6  # (DWORD)-10
+        if not kernel32.SetStdHandle(std_input_handle, msvcrt.get_osfhandle(0)):
+            raise ctypes.WinError(ctypes.get_last_error())
+    return fd
+
+
 def stop_at_eof(fd: int, stop: Callable[[], None]) -> threading.Thread:
     """Call ``stop`` once ``fd`` (a pipe) ends. The supervisor holds the other end: it closes it to stop the server, and
     the system closes it when the supervisor dies, so no server outlives its app on any platform."""
@@ -170,6 +193,6 @@ def serve(args) -> int:  # noqa: ANN001
         )
     )
     if supervised:
-        stop_at_eof(sys.stdin.fileno(), lambda: setattr(server, "should_exit", True))
+        stop_at_eof(take_stdin(), lambda: setattr(server, "should_exit", True))
     server.run(sockets=[sock])
     return 0
