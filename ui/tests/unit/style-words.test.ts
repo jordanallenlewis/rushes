@@ -43,7 +43,7 @@ describe('what a style does, in words', () => {
 
 describe('what went wrong, for a person', () => {
   it('names each state and never a command or "hub"', () => {
-    for (const [code, kind] of [['closed', 'closed'], ['off', 'off'], ['unreachable', 'unreachable'], ['signed_out', 'signed_out'], ['not_found', 'gone'], ['blocked', 'blocked'], ['bad_signature', 'old'], ['daily_limit', 'busy'], ['gone', 'gone'], ['hub_full', 'busy'], ['busy', 'busy'], ['resting', 'busy'], ['new_word', 'other']]) {
+    for (const [code, kind] of [['closed', 'closed'], ['off', 'off'], ['unreachable', 'unreachable'], ['signed_out', 'signed_out'], ['not_found', 'gone'], ['blocked', 'blocked'], ['bad_signature', 'old'], ['daily_limit', 'busy'], ['gone', 'gone'], ['not_listed', 'busy'], ['hub_full', 'busy'], ['busy', 'busy'], ['resting', 'busy'], ['new_word', 'other']]) {
       const t = trouble(error(code));
       expect(t.kind).toBe(kind);
       expect(`${t.title} ${t.text}`).not.toMatch(/\bhub\b|rushes profile|undefined/);
@@ -62,6 +62,7 @@ describe('what went wrong, for a person', () => {
   });
   it('lists what the site found', () => {
     expect(problemsOf(error('refused', 400, 'no', { problems: [{ key: 'good_for', text: 'Take the address out.' }, {}] }))).toEqual(['Take the address out.']);
+    expect(problemsOf(error('refused', 422, 'no', { problems: [{ key: 'screen.crop', text: 'is not a yes or no' }] }))).toEqual(['screen.crop: is not a yes or no']);
     expect(problemsOf(new Error('x'))).toEqual([]);
   });
 });

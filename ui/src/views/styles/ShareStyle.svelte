@@ -15,8 +15,9 @@
   // svelte-ignore state_referenced_locally
   let name = $state(profile.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60));
   let good_for = $state(''); let not_for = $state(''); let changes = $state(''); let typed = $state('');
-  let plan = $state.raw<StylePlan | null>(null); let wrong = $state.raw<Trouble | null>(null); let details = $state<string[]>([]); let checking = $state(false); let busy = $state(false); let done = $state.raw<StylePlan | null>(null); let ready = $state(false);
-  const id = $derived(`${hub.handle}/${name}`);
+  let plan = $state.raw<StylePlan | null>(null); let wrong = $state.raw<Trouble | null>(null); let details = $state<string[]>([]); let checking = $state(false); let busy = $state(false); let done = $state.raw<StylePlan | null>(null); let refused = $state<string[]>([]); let ready = $state(false);
+  const me = $derived(hub.handle); // only a change of the person counts, not every fresh look at the state
+  const id = $derived(`${me}/${name}`);
   const matches = $derived(!!plan && typed.trim() === plan.style);
   const said = $derived(({ good_for: good_for.trim(), not_for: not_for.trim(), changes: changes.trim(), name }));
   $effect(() => { document.title = `Share ${profile} · Rushes`; });
@@ -24,9 +25,9 @@
 
   // every change of a text is looked at again: what is shown is what would be sent
   $effect(() => {
-    if (!hub.handle || done) return;
+    if (!me || done) return;
     const body = Object.fromEntries(Object.entries(said).filter(([, v]) => v));
-    const stop = new AbortController(); checking = true;
+    const stop = new AbortController(); checking = true; refused = [];
     const t = setTimeout(async () => {
       try { plan = await app.client.stylePublish(profile, body, stop.signal); wrong = null; details = []; } catch (e) { if (stop.signal.aborted) return; plan = null; wrong = trouble(e); details = problemsOf(e); } finally { if (!stop.signal.aborted) checking = false; }
     }, untrack(() => (plan ? 400 : 0)));
@@ -34,12 +35,16 @@
   });
   async function publish(e: SubmitEvent) {
     e.preventDefault(); if (!plan || !matches || busy || checking) return;
-    busy = true;
+    busy = true; refused = [];
     try {
       const body = Object.fromEntries(Object.entries(said).filter(([, v]) => v));
       done = await app.client.stylePublish(profile, { ...body, base: plan.base, seen: plan.seen, confirm: typed.trim() });
       hub.styles = null;
-    } catch (err) { const t = trouble(err); details = problemsOf(err); app.toast('error', t.title, t.text); plan = null; await hub.load(); await again(); } finally { busy = false; }
+    } catch (err) {
+      // what the site said stays beside the button; what is shown above is looked at again, since it may have changed
+      const t = trouble(err); const found = problemsOf(err); refused = found.length ? found : [t.kind === 'other' ? t.text : `${t.title}. ${t.text}`];
+      await hub.load(); await again();
+    } finally { busy = false; }
   }
   async function again() { try { plan = await app.client.stylePublish(profile, Object.fromEntries(Object.entries(said).filter(([, v]) => v))); wrong = null; } catch (e) { wrong = trouble(e); } }
   const whole = $derived(!!wrong && ['closed', 'off', 'unreachable', 'old'].includes(wrong.kind));
@@ -79,8 +84,10 @@
             </section>
             <section class="last">
               <h2>Publish it</h2>
+              {#if plan.status === 'withdrawn'}<p><b>You had withdrawn this style.</b> Publishing makes it public again.</p>{/if}
               <p>Anyone may use and change it for good ({plan.licence}). You can withdraw it, but copies people have stay.</p>
               <label><span>Type <b class="mono">{plan.style}</b> to confirm</span><input class="input" bind:value={typed} autocomplete="off" autocapitalize="off" spellcheck="false" data-testid="publish-confirm" /></label>
+              {#if refused.length}<div class="bad" role="alert" data-testid="publish-refused"><p><b>Not published.</b></p>{#each refused as r (r)}<p>{r}</p>{/each}</div>{/if}
               <div class="acts"><a class="btn ghost" href="#/profiles/{encodeURIComponent(profile)}">Cancel</a><button class="btn primary" disabled={!matches || busy || checking}>{busy ? 'Publishing…' : plan.base ? `Publish version ${plan.version}` : 'Publish'}</button></div>
             </section>
           {:else if checking && !wrong}<div class="skeleton" aria-busy="true"></div>{/if}

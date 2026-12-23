@@ -107,7 +107,8 @@ export function trouble(e: unknown): Trouble {
     case 'off': return { kind: 'off', title: 'Shared styles are switched off', text: 'Rushes does not ask the internet for styles while this is off. Styles you have keep working.' };
     case 'unreachable': case 'bad_answer': return { kind: 'unreachable', title: 'The site cannot be reached', text: 'Styles you have keep working. Try again when you are online.' };
     case 'signed_out': return { kind: 'signed_out', title: 'You are signed out', text: 'Sign in, then do it again. Nothing you wrote is lost.' };
-    case 'not_found': case 'not_listed': case 'gone': return { kind: 'gone', title: 'This style is not shared any more', text: 'Its author may have withdrawn it. If you have it, it keeps working.' };
+    case 'not_listed': return { kind: 'busy', title: 'This style is not ready yet', text: 'After a style is published it takes a few minutes until people can get it. Try again soon.' };
+    case 'not_found': case 'gone': return { kind: 'gone', title: 'This style is not shared any more', text: 'Its author may have withdrawn it. If you have it, it keeps working.' };
     // only whether it is one version or all of it: what the people who run the site wrote about it stays with them
     case 'blocked': case 'removed': return { kind: 'blocked', title: 'This style was taken down', text: /stopped this version/.test(said) ? 'The people who run the site stopped this version of it.' : 'The people who run the site took it down.' };
     case 'no_key': case 'no_index': case 'expired': case 'bad_signature': case 'old_index': return { kind: 'old', title: 'This style cannot be checked right now', text: 'Rushes only takes styles whose list it can verify. Try again later, and update Rushes if it stays like this.' };
@@ -132,10 +133,10 @@ export function sayCopy(of: string | null | undefined, because = ''): string {
 }
 function sentence(s: string): string {
   const t = s.replaceAll('the hub', 'the site').trim();
-  return t && t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.');
+  return t && (/^\S+\.\S/.test(t) ? t : t[0].toUpperCase() + t.slice(1)) + (/[.!?]$/.test(t) ? '' : '.');
 }
 /** What the site found wrong with a text, one line each. */
 export function problemsOf(e: unknown): string[] {
   const p = e instanceof ApiError ? (e.envelope?.data as { problems?: { text?: string; key?: string }[] } | null)?.problems : null;
-  return (p ?? []).map((x) => x.text ?? '').filter(Boolean).slice(0, 6);
+  return (p ?? []).filter((x) => x.text).map((x) => (x.key?.includes('.') ? `${sayLabel(x.key, x.key)}: ${x.text}` : x.text!)).slice(0, 6);
 }

@@ -249,6 +249,19 @@ test('share a style: all of it is shown, the name is typed, and it can be withdr
   await expect(tile(page, 'morning-light/my-show')).toHaveCount(0);
 });
 
+test('a refused style says why, beside the button, until something is changed', async ({ page }) => {
+  await set(page, { handle: 'morning-light', own: 'my-show' });
+  await page.goto('#/profiles/my-show/share');
+  await page.getByTestId('publish-confirm').fill('morning-light/my-show');
+  await page.route('**/publish*', async (r) => { if (r.request().postDataJSON()?.confirm) await r.fulfill({ status: 400, json: { rushes_json: 1, command: 'profile publish', ok: false, data: { code: 'refused', problems: [{ code: 'text', key: 'good_for', text: 'Take the name out.' }] }, error: { kind: 'usage', message: 'no', stage: null, file: null, fix: '' }, warnings: [] } }); else await r.fallback(); });
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(page.getByTestId('publish-refused')).toHaveText('Not published.Take the name out.');
+  await page.waitForTimeout(800);
+  await expect(page.getByTestId('publish-refused')).toBeVisible();
+  await page.getByLabel('Good for (optional)').fill('Cooking');
+  await expect(page.getByTestId('publish-refused')).toHaveCount(0);
+});
+
 test('on a phone: targets of 44 px, nothing wider than the screen, in both themes', async ({ browser, baseURL }) => {
   for (const colorScheme of ['dark', 'light'] as const) {
     const c = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme, baseURL });

@@ -872,6 +872,7 @@ export interface StyleUpdate { profile: string; style: string; from: number; to:
 /** `newest`: null when the site no longer has the style, 0 when that cannot be told now. */
 export interface StyleHave { profile: string; style: string; version: number; newest: number | null; blocked: string | null }
 export interface StylePlan {
+  status?: string;
   style: string; version: number; base: number; seen: string; file: string; licence: string; changed_settings: string[]; done: boolean; created?: boolean; note?: string;
   settings: { key: string; label: string; value: unknown; usual: unknown }[]; left_out: { key: string; class: string; why: string }[]; lock_says_you_set: string[];
 }
