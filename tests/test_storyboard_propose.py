@@ -96,18 +96,11 @@ def test_an_exception_stays_with_its_sentence(tmp_path):
     assert mend(plan, st.units) and not plan.drop
 
 
-def beats_reply(req):
-    ids = req["schema"]["properties"]["beats"]["items"]["properties"]["beat"]["enum"]
-    base = {"title": "The boat", "why": "It floats.", "picture": "filmed", "from_word": "", "missing": "", "words_on_screen": "",
-            "move_in": False}  # fmt: skip
-    return {"beats": [base | {"beat": i, "picture": "missing", "missing": "an old photo of the boat under water"} for i in ids]}
-
-
-def test_at_most_three_shots_are_asked_for(tmp_path, monkeypatch):
+def test_at_most_three_shots_are_asked_for(tmp_path):
     st, plan = story(tmp_path, spoken(TEXT * 2), **{"retakes.enabled": False})
-    answers(monkeypatch, beats_reply)
-    new = st.pictures(st.settle(plan))
-    assert sum((n.get("seen") or {}).get("kind") == "missing" for n in new.notes.values()) == propose.NEEDS_MOST
+    groups = board.group(st.by_n, st.settle(plan))
+    got = [st.set_picture(plan, g, "missing", "", "an old photo of the boat", {}, st.source()) for g in groups]
+    assert got == [True] * propose.NEEDS_MOST + [False] * (len(groups) - propose.NEEDS_MOST)
 
 
 def test_another_picture_comes_in_on_its_word(tmp_path):

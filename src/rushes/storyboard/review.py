@@ -504,7 +504,7 @@ def questions(story: Story, plan: Plan, asks: list[str]) -> list[dict]:
         )
     for i, g in enumerate(board.group(story.by_n, plan), 1):
         seen = plan.notes.get(g[0], {}).get("seen") or {}
-        if seen.get("kind") == "missing" and not out:
+        if seen.get("kind") == "missing" and len(out) < QUESTIONS_MOST:
             say = seen["say"][:1].lower() + seen["say"][1:]
             out.append({"beat": i, "ask": f"Do you have this shot, or can you film it: {say}?"})
     out += [{"beat": 0, "ask": a} for a in dict.fromkeys(asks)]

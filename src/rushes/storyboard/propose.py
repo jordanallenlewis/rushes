@@ -51,7 +51,7 @@ SYSTEM = (
 JARGON = re.compile(
     r"^(?:opens|holds|lingers|cuts|shifts|pulls|moves|shows|closes) (?:on|from|back|in|out|the|to|with)\b|"
     r"\b(viewers?|audience|engag\w+|hooks?|highlight\w*|emphasi[sz]\w*|showcas\w+|sets? (?:the|up)|introduc\w+|provid\w+|"
-    r"context|narrative|pacing|compelling|powerful|dynamic|visually|transitions?|storytelling|segment|beat|clip shows how|"
+    r"watch(?:es|ing)?|context|narrative|pacing|compelling|powerful|dynamic|visually|transitions?|storytelling|segment|beat|clip shows how|"
     r"key (?:point|moment|message)|important (?:point|moment)|keeps? (?:the )?(?:tone|pace|energy|interest|attention)|flow)\b",
     re.I,
 )
@@ -618,7 +618,7 @@ class Story:
         numbers = [i for i, _ in some]
         item = {"beat": {"enum": numbers}, "title": _text(44), "why": _text(120)}
         if speech:
-            item |= {"picture": {"enum": ["filmed", "missing", *options]}, "from_word": _text(30), "missing": _text(160)}
+            item |= {"picture": {"enum": ["filmed", *options]}, "from_word": _text(30)}
         item |= {"words_on_screen": _text(36), "move_in": {"type": "boolean"}}
         schema = _obj(beats={"type": "array", "minItems": len(some), "maxItems": len(some), "items": _obj(**item)})
         lines = "\n".join(self.beat_line(i, g, new) for i, g in enumerate(groups, 1))
@@ -627,7 +627,7 @@ class Story:
         user = (
             f"{self.brief()}\n\nThe point of the video: {new.point or 'not decided'}\n\nThe video, beat by beat:\n{lines}\n\n"
             f"Other pictures that could be shown instead while the voice goes on:\n{other}\n\n{ask}"
-            + (PICTURES_TASK.format(needs=NEEDS_MOST) if speech else LOOK_PICTURES_TASK)
+            + (PICTURES_TASK if speech else LOOK_PICTURES_TASK)
         )
         got = self.ask("beats", user, schema, most=200 + 110 * len(some))
         for row in (got or {}).get("beats", []):
@@ -655,7 +655,7 @@ class Story:
         if row.get("move_in") and self.prof.get("moves.enabled", True) is not False:
             note["push"] = True
         if "picture" in row and not note.get("seen"):
-            self.set_picture(plan, part, row["picture"], row["from_word"], row["missing"], options, source)
+            self.set_picture(plan, part, row["picture"], row["from_word"], "", options, source)
 
     def wishes(self, plan: Plan) -> Plan:
         """The one or two pictures nobody has yet and the video needs most, asked for on their own: next to all the other
@@ -834,11 +834,9 @@ videos: "The first number of the story, and it is bigger than you expect." "Here
 about." "Her joke about the ladder takes the weight off before the bad news." Bad: "Explains the situation." Bad: "He says that the \
 beam is cracked." Do not tell the line again: say what it is good for here.
 - picture: "filmed" when the recording itself shows the right thing: a face when a person tells something, the place when \
-the camera shows it. Another picture (its code) only if it shows exactly what is being said. "missing" only when the words \
-point at something nobody can see and it would be much better to see it: at most {needs} in the whole video, usually 1 or 2.
+the camera shows it. Another picture (its code) only if it shows exactly what is being said. Never a picture that is only \
+roughly about the subject: then the face is better.
 - from_word: the word of the beat where the other picture comes in, copied exactly, or "" for the start.
-- missing: for "missing", the shot to film or find, so that a person could go and do it: "close-up of the cracked beam from \
-below", "an old photo of the shop front". Else "".
 - words_on_screen: a number or name worth reading, copied from the words of the beat, at most 4 words; "" for most beats.
 - move_in: true for the one or two moments where the picture should slowly move closer to the face."""
 
