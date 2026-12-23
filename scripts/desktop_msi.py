@@ -492,7 +492,12 @@ class Check:
         self.run("/i", str(self.msi), "/qn")
         p = self.start("/x", self.code())
         self.screen.press(self.screen.wait(r"^Remove Rushes\?$", "remove-by-command"), OTHER, "Cancel")
-        expect("Cancel removes nothing", p.wait(60) == 1602 and len(entries()) == 1)
+        code = p.wait(60)
+        log = (self.out / f"msi-{self.logs:02}.log").read_text(encoding="utf-16", errors="replace")
+        # Windows Installer makes 1603 of the 1602 ("the person stopped it") that our window gives it
+        expect(f"Cancel stops it (msiexec ends with {code})", code in (1602, 1603) and "UI DLL returned: 1602" in log)
+        self.installed(self.fresh)
+        expect("and removes nothing", all(f.is_file() for f in self.saved()))
         self.run("/x", self.code(), "/qn", "RUSHES_REMOVE_DATA=1")
         expect("now that is gone too", not any(f.exists() for f in self.saved()))
 
