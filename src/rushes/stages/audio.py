@@ -35,6 +35,7 @@ from ..edges import click_spans
 from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import explain, failure, plain_detail, track_hint
 from ..pipeline import Ctx, StageFailed, stage
+from ..storyboard import follow, pins
 from ..timeline import from_dicts, intro_frame_range, output_fps, words_in_pieces
 from ..util import filter_script_flag, find_deep_filter, log, run, stderr_of, which
 
@@ -585,6 +586,7 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
 
 @stage(
     "audio",
+    pins=["audio"],
     version=4,
     reads=[
         *("audio", "cut.fade_ms", "qa.loudness_tolerance", "qa.max_true_peak"),
@@ -609,6 +611,7 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
     tool="ffmpeg",
     needs=[*(f"work/{n}" for n in ("voice.wav", "edl.json", "words.json", "scan.json", "sentences.json", "salience.json"))],
     writes=[
+        "work/followed/audio.json",
         "work/df/**",
         "work/denoise/**",
         "work/mix_trim.wav",
@@ -618,6 +621,15 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
     ],
 )
 def audio(ctx: Ctx) -> None:
+    """Cut the master audio to the EDL, clean and level the voice, lay the music under it (``_audio``)."""
+    _audio(ctx)
+    asked = pins.asks(ctx, "audio")
+    rep = read_artifact(ctx.w("audio.json"), "audio") if asked else {}
+    own = Path(str(ctx.p("audio.music") or "")).name
+    pins.record(ctx, "audio", [pins.row(a, *follow.music(a, rep, own)) for a in asked])
+
+
+def _audio(ctx: Ctx) -> None:
     """Cut the master audio to the EDL (crossfaded joins, ``audio.joins``), clean and level the voice, normalise to the target loudness."""
     A = ctx.profile.section("audio")
     edl = read_artifact(ctx.w("edl.json"), "edl")

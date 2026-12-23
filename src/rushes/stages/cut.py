@@ -1832,7 +1832,7 @@ def build_edl(
             )
             else 0.0
         )
-        card_s = end_card_hold(ctx)
+        card_s = end_card_hold(ctx, None if board is None else board.end_card)
         if card_s:
             # the end card starts after the last word's tail beat and holds at least hold.min. Its hold is reserved
             # even when cut.lead_pad is off on a signed-off edit: that turns off holding the picture to stretch the
@@ -1966,19 +1966,20 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
     return files
 
 
-def end_card_hold(ctx: Ctx) -> float:
+def end_card_hold(ctx: Ctx, approved: bool | None = None) -> float:
     """Seconds a configured end card (``graphics.end_card``) needs after the speech: its template's ``hold.min``, or a
-    YouTube end screen's ``hold`` (5-20 s, ``graphics.end_screen``); 0 when graphics are off or neither is configured. The cut keeps that much master after the last word's tail beat."""
-    if not ctx.p("graphics.enabled", False):
+    YouTube end screen's ``hold`` (5-20 s, ``graphics.end_screen``); 0 when graphics are off or neither is configured. The cut keeps that much master after the last word's tail beat.
+    ``approved``: whether the approved storyboard ends on a card (None: there is none, the profile decides)."""
+    if not ctx.p("graphics.enabled", False) and not approved:
         return 0.0
     es = ctx.p("graphics.end_screen") or {}
     if str(es.get("layout") or "none") != "none":  # a YouTube end screen (#273) takes the end card's place: its hold
         return min(END_SCREEN_MAX_S, max(END_SCREEN_MIN_S, float(es.get("hold") or 12.0)))
     ec = ctx.p("graphics.end_card") or {}
-    if not (ec.get("template") and ec.get("title")):
+    if not (ec.get("template") and ec.get("title")) and not approved or approved is False:
         return 0.0
     try:
-        spec = load_spec(resolve_template(str(ec["template"])))
+        spec = load_spec(resolve_template(str(ec.get("template") or f"end-card/{ctx.p('graphics.style', 'clean') or 'clean'}")))
     except RushesError:
         return 0.0  # the graphics stage reports the bad template
     return max(0.0, float((spec.get("hold") or {}).get("min", 1.0)))

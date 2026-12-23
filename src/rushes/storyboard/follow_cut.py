@@ -27,6 +27,7 @@ class Board:
         self.asks = asks
         self.parts = [a for a in asks if a["key"].endswith("/words")]
         self.chapters = next((a for a in asks if a["key"] == "chapters"), None)
+        self.end_card = any(a["key"] == "end" for a in asks)
         self.of_word = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
         self.private, self.cut, self.keep = private, cut, keep
         self.gone: dict[int, str] = {}  # approved word -> why it does not play
@@ -120,6 +121,7 @@ class Board:
                 why = "the video is too short for chapters, or they are too close together" if not got else (
                     f"no room for {', '.join(lost)}: chapters must be some seconds apart")  # fmt: skip
                 done.append(pins.row(self.chapters, "adjusted" if got else "not_possible", why))
+        done += [pins.row(a) for a in self.asks if a["key"] == "end"]
         pins.record(ctx, "cut", done)
 
     def _part(self, a: dict, k: int, words: list, body: list, plays: set[int], edl: dict, note: str | None) -> dict:

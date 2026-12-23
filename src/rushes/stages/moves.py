@@ -53,6 +53,7 @@ from ..screen import (
     snap_view,
 )
 from ..screen_samples import PROXY_FILTER, SCREEN_SAMPLE_W, clock, decode_frames, seek_time
+from ..storyboard import follow, pins
 from ..timeline import output_fps, video_offset_s
 from ..util import fhash, jload, jsonable, log, run
 
@@ -912,6 +913,7 @@ def screen_plan(
 
 @stage(
     "moves",
+    pins=["moves"],
     edits=["moves"],
     reads=[
         "moves",
@@ -929,7 +931,7 @@ def screen_plan(
     inputs=_inputs,
     outputs=["work/moves.json", "work/screen.json"],
     needs=["work/scan_frames/**", *(f"work/{n}.json" for n in (*INPUTS, "broll", "cards", "layout")), "work/voice.wav"],
-    writes=["work/edits_moves.json", "work/moves_frames/**"],
+    writes=["work/followed/moves.json", "work/edits_moves.json", "work/moves_frames/**"],
     version=7,
     tool="ffmpeg",
 )
@@ -981,6 +983,12 @@ def moves(ctx: Ctx) -> None:
         if style != "off" and faces is not None and (sal is not None or M.STYLES[style].region > 1)
         else None
     )
+    asked = pins.asks(ctx, "moves")
+    clock = follow.Clock(edl["pieces"], words, fps)
+    if asked:
+        cfg["asked_push"] = follow.pushes([a for a in asked if a["key"].endswith("/camera")], clock)
+        cfg["asked_dissolve"] = follow.dissolves([a for a in asked if a["key"].endswith("/join")], clock)
+        cfg["asked_frames"] = max(M.DISSOLVE_FRAMES, round((J.join_s(ctx.p, "layout") or 0.25) * fps))
     plan = M.plan(
         edl["pieces"],
         words,
@@ -1033,6 +1041,7 @@ def moves(ctx: Ctx) -> None:
     doc["screen_max_zoom"] = float(screen_doc["max_zoom"])
     write_artifact(ctx.w("screen.json"), "screen", screen_doc)
     write_artifact(ctx.w("moves.json"), "moves", doc)
+    pins.record(ctx, "moves", follow.answers(asked, plan.odd, pins.row))
     kinds = {}
     for m in plan.moves:
         kinds[m["kind"]] = kinds.get(m["kind"], 0) + 1

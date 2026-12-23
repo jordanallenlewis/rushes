@@ -605,7 +605,7 @@ def _left_out(units: list[dict], plan: Plan, by_n: dict[int, dict]) -> list[dict
 
 def music(prof: Any) -> dict | None:
     kind = str(prof.get("sound.music", "none") or "none")
-    if kind == "none":
+    if kind == "none" and not prof.get("audio.music"):
         return None
     own = prof.get("audio.music") or (kind if kind not in ("auto", "generate") else "")
     mood = str(prof.get("sound.music_mood", "auto"))

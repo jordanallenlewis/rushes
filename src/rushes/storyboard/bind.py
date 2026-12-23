@@ -108,7 +108,7 @@ def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
             found[name] = match([[w[0], w[1] + add[name], w[2] + add[name]] for w in light], full)
     out = []
     for p in approved["parts"]:
-        row: dict[str, Any] = {"id": p["id"], "words": [], "sure": [], "spans": [], "why": ""}
+        row: dict[str, Any] = {"id": p["id"], "words": [], "sure": [], "spans": [], "why": "", "at": {}}
         out.append(row)
         if p["file"] not in add:
             row["why"] = (
@@ -121,6 +121,10 @@ def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
             row["why"] = "it lies after the end of the recording"
             continue
         light = heard.get(p["file"]) or []
+        partner = {i: j for j, (i, _) in found.get(p["file"], {}).items()}
+        for t in _moments(p):  # a picture or a card that starts on a word starts on the word of the full transcript
+            i = next((i for i, w in enumerate(light) if abs(w[1] - t) < 0.05), None)
+            row["at"][t] = full[partner[i]][1] if i in partner else round(t + add[p["file"]], 3)
         own = {i for i, w in enumerate(light) if _inside(p, w)}
         if not own:
             continue
@@ -139,6 +143,18 @@ def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
                 else f'the full transcript hears no words there, not "{_short(ours)}"'
             )
     return out
+
+
+def _shown(p: dict) -> list[dict]:
+    """The pictures laid over a part; what was filmed there is none."""
+    seen = p["seen"]
+    if "otherwise" not in seen and "more" not in seen:
+        return []
+    return [s for s in (seen, *seen.get("more", [])) if s["kind"] in ("clip", "still", "screen") and s.get("file")]
+
+
+def _moments(p: dict) -> list[float]:
+    return [s["start"]["t"] for s in _shown(p) if s.get("start")] + [c["t"] for c in p["cards"] if c.get("t") is not None]
 
 
 def _short(text: str, most: int = 60) -> str:
@@ -189,16 +205,52 @@ def problems_rev(found: list[dict]) -> str:
 
 # ----------------------------------------------------------------------------------------------- what each step is asked
 def pins_of(approved: dict, rows: list[dict]) -> dict[str, list[dict]]:
-    """Step -> what the approved storyboard asks of it (``pins.write``)."""
-    cut: list[dict] = []
-    for p, r in zip(approved["parts"], rows):
-        ask = {"key": f"{p['id']}/words", "id": p["id"], "words": r["words"], "sure": r["sure"], "spans": r["spans"]}
-        if p["again"]:
-            ask["again"] = True
-        if not r["spans"]:
-            ask["why"] = r["why"]
-        cut.append(ask)
+    """Step -> what the approved storyboard asks of it (``pins.write``). ``only``: what the profile would add of the same
+    kind stays out, because the storyboard shows every picture and card there is."""
+    parts = approved["parts"]
+    others = {i for p, r in zip(parts, rows) if not p["again"] for i in r["words"]}
+    out: dict[str, list[dict]] = {
+        "cut": [],
+        "broll": [{"key": "only", "id": ""}],
+        "graphics": [{"key": "only", "id": ""}],
+        "moves": [],
+    }
+    where = []
+    for k, (p, r) in enumerate(zip(parts, rows)):
+        place = {"id": p["id"], "words": r["words"], "spans": r["spans"]}
+        if k == 0 and p["again"] and r["words"] and set(r["words"]) <= others:
+            place["front"] = True  # its copy at the start, not its own place
+        where.append(place)
+        ask = {"key": f"{p['id']}/words", **{a: b for a, b in place.items() if a != "front"}, "sure": r["sure"]}
+        out["cut"].append(ask | ({"again": True} if p["again"] else {}) | ({} if r["spans"] else {"why": r["why"]}))
     if approved["chapters"]:
         named = [{"part": c["beat"], "title": c["title"]} for c in approved["chapters"]]
-        cut.append({"key": "chapters", "id": "", "chapters": named})
-    return {"cut": cut}
+        out["cut"].append({"key": "chapters", "id": "", "chapters": named})
+    if any(c["kind"] == "end-card" for p in parts for c in p["cards"]):
+        out["cut"].append({"key": "end", "id": ""})  # it leaves room for the card after the last word
+    for k, (p, r) in enumerate(zip(parts, rows)):
+        if not r["spans"]:
+            continue  # the cut says why it is not there
+        shown, after = _shown(p), parts[k + 1] if k + 1 < len(parts) else None
+        if shown:
+            rows_ = [
+                {"file": s["file"], "still": s["kind"] == "still", "from": s.get("from") or 0.0, "hold": s.get("hold") or p["seconds"],
+                 "at": r["at"][s["start"]["t"]] if s.get("start") else None}
+                for s in shown
+            ]  # fmt: skip
+            joins = {"in": parts[k - 1]["join"] if k else None, "out": p["join"] if after else None}
+            out["broll"].append({"key": f"{p['id']}/picture", **where[k], "shows": rows_, **joins})
+        elif p["join"] == "dissolve" and after and not _shown(after) and rows[k + 1]["spans"]:
+            out["moves"].append({"key": f"{p['id']}/join", **where[k], "next": where[k + 1]})
+        if (p["camera"] or {}).get("kind") == "push-in":
+            out["moves"].append({"key": f"{p['id']}/camera", **where[k]})
+        for n, c in enumerate(p["cards"]):
+            at = r["at"].get(c["t"]) if c.get("t") is not None else None
+            card = {"kind": c["kind"], "text": c["text"], "sub": c.get("sub") or "", "at": at}
+            out["graphics"].append({"key": f"{p['id']}/card{n}", **where[k], **card})
+    if approved["spelling"]:
+        words = [{"heard": s["heard"], "write": s["write"]} for s in approved["spelling"]]
+        out["captions"] = [{"key": "spelling", "id": "", "spelling": words}]
+    if approved["music"]:
+        out["audio"] = [{"key": "music", "id": "", "music": approved["music"]}]
+    return out

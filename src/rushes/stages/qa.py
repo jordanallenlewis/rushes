@@ -1678,6 +1678,7 @@ def caption_policy_gate(r: QARun, cj: dict) -> None:
                 allowed.add((spec.get("template") or default).split("/")[0])
         allowed.update(o.get("kind") or "lower-third" for o in ctx.edits().get("overlays") or [])
     actual = (r.art("work/graphics.json", "graphics", {}) or {}).get("cues") or []
+    allowed.update(c.get("kind") for c in actual if c.get("ask"))  # on the approved storyboard
     shown = r.master_json.get("overlay_ids")
     if shown is None:  # Older masters only have the stage records.
         kinds = {c.get("kind") for c in actual}
