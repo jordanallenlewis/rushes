@@ -8,6 +8,7 @@ optional de-esser -> gentle 2:1 compressor -> optional ducked music bed -> two-p
 ceiling (ffmpeg-normalize when installed, else ffmpeg loudnorm) -> measured and gated.
 
 Invariants:
+- End the opening fade by the measured onset. Test: tests/test_edges.py::test_head_fade_stops_before_an_early_word
 - Stop the intro tail at the first prohibited sample. Test: tests/test_declared_reads.py::test_the_intro_tail_stops_at_a_prohibited_span
 - Changing audio inside a dropped sentence must leave the splice unchanged. Test: tests/test_declared_reads.py::test_a_planted_signal_in_a_dropped_sentence_reaches_no_audio_output
 """
@@ -101,7 +102,8 @@ def splice_pcm(
     spans, ``rushes.privacy``) falls back to short in-piece fades, and no room-tone donor comes from one, so no output
     sample comes from it (INV-44).
     ``roomtone``: the v0.1 fades (``fade_ms``) with the take's own room tone (``chain.room_tone``) under each fade at the
-    complementary power. ``fade``: the v0.1 fades to and from silence. The closing fade is limited to the available
+    complementary power. ``fade``: the v0.1 fades to and from silence. The opening fade stops by the measured onset
+    or the first timed word, whichever comes first. The closing fade is limited to the available
     pause after the last timed word."""
     x = np.asarray(x, np.float32)
     x = x.mean(1) if x.ndim > 1 else x
@@ -114,6 +116,7 @@ def splice_pcm(
         y[o : o + b - a] = x[a:b]
     if not pieces:
         return y
+    head_room = lens[0] if first_onset is None else max(0, round(first_onset * sr) - bd[0][0])
     tail_room = lens.copy()
     if words:
         for i, (a, b) in enumerate(bd):
@@ -122,8 +125,8 @@ def splice_pcm(
                 # Only the opening has a measured speech onset; word times alone can run late and hide a real onset,
                 # so later pieces are never click-repaired from them.
                 onset = min(min(t0 for t0, _ in timed), first_onset)
-                lead = max(0, round(onset * sr) - a)
-                cover_clicks(y[offs[i] : offs[i] + lead], sr)
+                head_room = max(0, round(onset * sr) - a)
+                cover_clicks(y[:head_room], sr)
             end = max((round(t1 * sr) for _, t1 in timed), default=a)
             tail_room[i] = max(0, b - end)
             if i + 1 < len(bd) and b < bd[i + 1][0]:
@@ -133,13 +136,12 @@ def splice_pcm(
         rt = room_tone(x, sr, words, seconds=2.0, exclude=prohibited) if mode == "roomtone" else None
         rp = 0
         for i, (L, o) in enumerate(zip(lens, offs[:-1], strict=True)):
-            fd = min(round(fade_ms / 1000 * sr), L // 3)
-            if fd <= 0:
+            duration = min(round(fade_ms / 1000 * sr), L // 3)
+            if duration <= 0:
                 continue
-            for up, s0 in ((True, o), (False, o + L - fd)):
-                if not up:
-                    fd = min(fd, tail_room[i])
-                    s0 = o + L - fd
+            first = min(duration, head_room) if i == 0 else duration
+            for up, fd in ((True, first), (False, min(duration, tail_room[i]))):
+                s0 = o if up else o + L - fd
                 g = _ramp(fd, up)
                 y[s0 : s0 + fd] *= g
                 inner = (up and i > 0) or (not up and i < len(pieces) - 1)
@@ -169,7 +171,7 @@ def splice_pcm(
             continue
         th = (np.arange(2 * hj) + 0.5) / (2 * hj) * (np.pi / 2)
         y[j - hj : j + hj] = x[b0 - hj : b0 + hj] * np.cos(th) + x[a1 - hj : a1 + hj] * np.sin(th)
-    head = min(2 * h, lens[0] // 3)
+    head = min(2 * h, lens[0] // 3, head_room)
     if head > 0:
         y[:head] *= np.sin((np.arange(head) + 0.5) / head * np.pi / 2) ** 2
     tail = min(2 * h, lens[-1] // 3, tail_room[-1])
@@ -191,7 +193,8 @@ def splice(
     prohibited: list[tuple[float, float]] | None = None,
 ) -> None:
     """Concatenate the kept pieces of src (``joins``: see ``splice_pcm``). Untimed fades use the v0.1 ffmpeg splice."""
-    if joins == "fade" and not words:
+    tight_head = first_onset is not None and pieces and first_onset - pieces[0]["src0"] < fade_ms / 1000
+    if joins == "fade" and not words and not tight_head:
         graph = splice_graph(pieces, fade_ms)
         gf = dst.with_suffix(".filter")
         gf.write_text(graph)
@@ -621,7 +624,7 @@ def audio(ctx: Ctx) -> None:
     edit = ctx.w("voice_edit.wav")
     joins = str(A.get("joins", "crossfade"))
     src_words = None
-    if joins != "fade" and ctx.w("words.json").exists():  # "fade" stays the byte-identical v0.1 ffmpeg splice
+    if joins != "fade" and ctx.w("words.json").exists():
         src_words = [(float(w["t0"]), float(w["t1"])) for w in read_artifact(ctx.w("words.json"), "words")]
     splice(
         ctx.w("voice.wav"),

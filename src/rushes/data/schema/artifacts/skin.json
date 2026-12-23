@@ -127,6 +127,10 @@
           "maxItems": 2,
           "description": "Frame range [f0, f1) on the rush conformed to the output rate, after the sync offset."
         },
+        "strength": {"type": "number", "minimum": 0, "maximum": 1},
+        "adjustment": {"type": "string"},
+        "first_change": {"type": "number", "minimum": 0},
+        "last_change": {"type": "number", "minimum": 0},
         "face_frames": {
           "type": "integer",
           "minimum": 0,

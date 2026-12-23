@@ -758,7 +758,8 @@ def edges_gate(
     thr = floor + VOICED_DB
     override = bool(e.get("override"))
     src0, src1 = float(pieces[0]["src0"]), float(pieces[-1]["src1"])
-    voiced_at_start = len(env) > 0 and bool(np.any(env[_i(src0, len(env), hop) : _i(src0, len(env), hop) + 3] > thr))
+    index = _i(src0, len(env), hop)
+    voiced_at_start = bool(np.any(env[index : index + 3] > thr))
     if voiced_at_start:
         onset = onset_back(env, src0, floor, lo=0.0, hop=hop)
         lead = onset - src0
@@ -767,6 +768,8 @@ def edges_gate(
         lead = float("inf") if onset is None else onset - src0
     start = {
         "lead_s": None if lead == float("inf") else round(lead + lead_pad_s, 3),
+        # A held picture buys time but cannot put back the beginning of a word.
+        "whole_ok": lead >= -1e-6 and not (index > 0 and bool(np.all(env[index - 1 : index + 1] > thr))),
         "lead_ok": lead + lead_pad_s >= min_lead_s - 1e-6,
         "scene_ok": src0 >= float(e.get("scene_start", 0.0)) - 1e-3,
     }
@@ -782,7 +785,7 @@ def edges_gate(
         start["hold_ok"] = bool(hold_ok)
     # voice at the very first frame is uncertain (a whole word looks the same as a cut one): never a failure, a notice
     # ... and no edit can put quiet before it: the voice at the head of the bus is the recording's own beginning
-    if start.get("bus_ok") is False and e.get("start_open") and src0 <= hop:
+    if start.get("bus_ok") is False and e.get("start_open") and src0 == 0:
         start["bus_ok"], start["bus_open"] = True, True
     start["unconfirmed_open"] = bool(e.get("start_open")) and not e.get("start_keep")
     start["ok"] = all(v for k, v in start.items() if k.endswith("_ok"))

@@ -1132,3 +1132,67 @@ def test_screen_camera_with_matte_skin_and_bokeh(ctx_factory, tmp_path, fake_mod
     assert Path(body[0]["path"]) == bokeh_piece(ctx, "cam", "0000")
     assert Path(card[0]["path"]) == ctx.w("skin") / "cam" / "0001.mkv"
     assert face.exists() and count_frames(face) == p0.frames
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+@ffmpeg_only
+def test_skin_remeasures_weaker_pieces_even_from_cache(ctx_factory, tmp_path, fake_models, monkeypatch, persistent):
+    import rushes.stages.skin as mod
+
+    main = _face_clip(tmp_path / "take.mkv", 12)
+    ctx, _ = _ctx(ctx_factory, main, 0.4, [(0, 0.4)], **{"skin.strength": 0.2})
+    calls = []
+    original = mod._retouch_piece
+
+    def flicker(*args):
+        strength = args[6]["strength"]
+        calls.append(strength)
+        measured = original(*args)
+        measured["shimmer"] = mod.SHIMMER_MAX * 2 * (1 if persistent else strength / 0.2)
+        return measured
+
+    monkeypatch.setattr(mod, "_retouch_piece", flicker)
+    stage = load_stages()["skin"]
+    for _ in range(2):
+        assert run_stage(ctx, stage, force=True)
+        doc = read_artifact(ctx.w("skin.json"), "skin")
+        rec = doc["pieces"]["0000"]
+        assert rec["strength"] == (0 if persistent else 0.09)
+        assert bool(rec.get("skipped")) == persistent
+        assert ctx.w("skin/0000.mkv").exists() != persistent
+        assert "0000" in mod.notices(doc)[0]
+        assert all(mod.skin_gates(doc)[0].values())
+    assert calls == ([0.2, 0.09, 0.0405] if persistent else [0.2, 0.09])
+
+
+def test_skin_measures_the_join_and_respects_scene_cuts():
+    from types import SimpleNamespace
+
+    from rushes.stages.skin import _adjustments, _Meter
+
+    src = np.full((32, 32, 3), 120, np.uint8)
+    mask = np.ones((32, 32, 2), np.float32)
+
+    def job(k, strength, levels):
+        meter = _Meter(255)
+        for value in levels:
+            layer = np.zeros_like(src, np.float32)
+            meter.add(src, src + value, mask, layer, (0, 0, 32, 32))
+        rec = meter.result() | {"strength": strength, "face_frames": 2, "mask_softness": 0.02}
+        return {"k": k, "rec": rec, "reason": None, "p": SimpleNamespace(src0=k * 2, src1=k * 2 + 1)}
+
+    # Equal piece means, different changes at the seam.
+    left, right = job(0, 0.2, [0, 1]), job(1, 0.1, [0, 1])
+    assert _adjustments([left, right], [1.5]) == {}
+    assert _adjustments([left, right], [])[0][0] == 0.1
+    assert _adjustments([left, job(1, 0.1, [1, 0])], []) == {}
+
+
+def test_synthetic_flicker_is_remeasured_below_the_same_limit():
+    from rushes.stages.skin import SHIMMER_MAX, _weaker
+
+    motion = [(i, 0) for i in range(6)]
+    rec = _meter_run(motion, 0.6) | {"strength": 0.2, "mask_softness": 0.03}
+    strength = _weaker(rec)
+    assert 0 < strength < 0.2
+    assert _meter_run(motion, 0.6 * strength / 0.2)["shimmer"] < SHIMMER_MAX

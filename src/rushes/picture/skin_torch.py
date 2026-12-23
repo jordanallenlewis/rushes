@@ -773,12 +773,14 @@ class Meter(_meter_base()):
             box, pts=None) -> None:  # noqa: ANN001  # fmt: skip
         """``src`` is the whole frame (3, H, W); ``out`` and ``layer`` cover ``box`` only."""
         if layer is None or out is None or mask is None:
+            self._boundary(0.0)
             self.prev = None
             return
         x0, y0, x1, y1 = box
         m = mask[:, y0:y1, x0:x1]
         skin = m.amax(0) >= 0.5
         if self.quality_samples < 12 and not int(skin.sum()):
+            self._boundary(0.0)
             self.prev = None
             return
         full = self.full
@@ -790,7 +792,9 @@ class Meter(_meter_base()):
         a = src[:, y0:y1, x0:x1].to(torch.float32)
         b = out
         acc["n_skin"] += ns
-        acc["change"] += ((b - a).abs().sum(0).to(wide) * skinf).sum() / (3 * full)
+        change = ((b - a).abs().sum(0).to(wide) * skinf).sum() / (3 * full)
+        acc["change"] += change
+        self._boundary(change / ns.clamp_min(1))
         ya, yb = luma(a, full), luma(b, full)
         for key, lap in (("var_in", laplace(ya)), ("var_out", laplace(yb))):
             x = lap.to(wide)

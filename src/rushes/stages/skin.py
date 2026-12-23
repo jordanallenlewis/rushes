@@ -25,6 +25,7 @@ face track has no face, and pieces where the landmarker finds no face on any fra
 a face inside a processed piece are copied unchanged. Off in the base profile: then only an empty record is written.
 
 Invariants:
+- Check cached and fresh blends before delivery. Test: tests/test_skin.py::test_skin_remeasures_weaker_pieces_even_from_cache
 - Disabled skin processing runs no landmark detection and writes no mezzanine. Test: tests/test_skin.py::test_skin_disabled_writes_an_empty_record
 - Mark faceless pieces as skipped and write no processed clip for them. Test: tests/test_skin.py::test_skin_skips_pieces_without_face
 """
@@ -82,7 +83,7 @@ from ..util import fhash, link_into_place, log
 from .matte import _coverage, _has_face, rush_frames
 
 DIR = "skin"
-ALGO = "skin/9"  # /9: sub-code changes are written with a fixed dither, not rounded into hard-edged plateaus
+ALGO = "skin/10"  # measured endpoints and per-piece strength retries
 LANDMARKER_MODEL = "mediapipe-face-landmarker"
 SEGMENTER_MODEL = "mediapipe-selfie-multiclass"
 _SHA = {LANDMARKER_MODEL: "64184e229b26", SEGMENTER_MODEL: "c6748b1253a9"}
@@ -676,6 +677,8 @@ class _Meter:
 
     def __init__(self, full: float):
         self.full = full
+        self.first_change = None
+        self.last_change = 0.0
         self.n_skin = 0
         self.change = 0.0
         self.var_in = 0.0
@@ -692,6 +695,7 @@ class _Meter:
 
     def add(self, src: np.ndarray, out: np.ndarray, mask: np.ndarray, layer: np.ndarray | None, box, pts=None) -> None:  # noqa: ANN001
         if layer is None:
+            self._boundary(0.0)
             self.prev = None
             return
         x0, y0, x1, y1 = box
@@ -699,11 +703,14 @@ class _Meter:
         skin = m.max(-1) >= 0.5
         a, b = src[y0:y1, x0:x1], out[y0:y1, x0:x1]
         if not skin.any():
+            self._boundary(0.0)
             self.prev = None
             return
         ns = int(skin.sum())
         self.n_skin += ns
-        self.change += float(np.abs(b.astype(np.float32) - a)[skin].sum()) / (3 * self.full)
+        change = float(np.abs(b.astype(np.float32) - a)[skin].sum()) / (3 * self.full)
+        self.change += change
+        self._boundary(change / ns)
         la, lb = ndi.laplace(luma(a)), ndi.laplace(luma(b))
         self.var_in += float(la[skin].var()) * ns
         self.var_out += float(lb[skin].var()) * ns
@@ -747,9 +754,16 @@ class _Meter:
             self.n_shim += ns
         self.prev = (layer, box, None if pts is None else np.asarray(pts, np.float32))
 
+    def _boundary(self, change) -> None:  # noqa: ANN001 - device scalars stay on the GPU until result()
+        if self.first_change is None:
+            self.first_change = change
+        self.last_change = change
+
     def result(self) -> dict:
         r = lambda v: round(float(v), 7)  # noqa: E731
         return {
+            "first_change": r(self.first_change if self.first_change is not None else 0.0),
+            "last_change": r(self.last_change),
             "change_mean": r(self.change / self.n_skin) if self.n_skin else 0.0,
             "texture": round(self.var_out / self.var_in, 5) if self.var_in > 0 else 1.0,
             "texture_kept": round(self.hf_out / self.hf_in, 5) if self.hf_in > 0 else 1.0,
@@ -1574,15 +1588,98 @@ def _segment(segmenter, frame: np.ndarray, pts: np.ndarray, prev: np.ndarray | N
 
 # ------------------------------------------------------------------------------------------------- gates
 def notices(doc: dict) -> list[str]:
-    """What qa reports from ``skin.json`` as notices (never a failure): the stage is on but retouched no piece, so
-    the master has none of the effect asked for (`skin_gates` has nothing to check then)."""
+    """Explain weaker or omitted skin smoothing in the QA notes."""
     if doc.get("reason") == "skin.enabled = false":
         return []
     pieces = doc.get("pieces") or {}
+    requested = (doc.get("params") or {}).get("strength")
+    notes = []
+    for key, piece in pieces.items():
+        if requested and piece.get("adjustment"):
+            action = (
+                f"reduced skin smoothing from {requested:g} to {piece['strength']:g}"
+                if piece["strength"]
+                else "left the skin untouched"
+            )
+            notes.append(f"Piece {key}: {action} {piece['adjustment']}.")
     if any(not p.get("skipped") for p in pieces.values()):
-        return []
+        return notes
     why = doc.get("reason") or "; ".join(dict.fromkeys(str(p["skipped"]) for p in pieces.values())) or "no kept piece"
-    return [f"skin: enabled but no piece was retouched ({why})"]
+    return notes + [f"skin: enabled but no piece was retouched ({why})"]
+
+
+def _change_limit(strength: float) -> float:
+    return CHANGE_MAX * max(1.0, strength / DEFAULT_STRENGTH)
+
+
+def _piece_gates(p: dict, requested: float) -> dict[str, bool]:
+    """One definition for the retry decision and the final independent QA check."""
+    texture_ok = p.get("texture_kept", p["texture"]) >= TEXTURE_MIN
+    return {
+        "skin_change_mean": p["change_mean"] <= _change_limit(p.get("strength", requested)),
+        "skin_texture": texture_ok,
+        "skin_mask_softness": p.get("mask_softness", MASK_SOFTNESS_MIN) >= MASK_SOFTNESS_MIN,
+        "skin_texture_kept": texture_ok and p.get("patch_gradient", 0.0) <= PATCH_GRAD_MAX,
+        "skin_shimmer": p["shimmer"] <= SHIMMER_MAX,
+        "skin_outside": p.get("outside_changed") in (0, None),
+    }
+
+
+def _weaker(rec: dict) -> float | None:
+    """Use the final checks on every candidate, including range hits. None means keep it."""
+    gates = _piece_gates(rec, rec["strength"])
+    if all(gates.values()):
+        return None
+    strength = rec["strength"]
+    ratio = max(
+        1.0,
+        rec["shimmer"] / SHIMMER_MAX,
+        rec.get("patch_gradient", 0) / PATCH_GRAD_MAX,
+        (1 - rec.get("texture_kept", rec["texture"])) / (1 - TEXTURE_MIN),
+        rec["change_mean"] / CHANGE_MAX if not gates["skin_change_mean"] else 0,
+    )
+    target = strength * 0.9 / ratio
+    if not gates["skin_outside"] or not gates["skin_mask_softness"]:
+        # These do not scale linearly. Try a conservative reduction and check the written file again.
+        target = min(target, strength / 2)
+    return round(target, 4)
+
+
+def _adjustments(plan: list[dict], scenes: list[float]) -> dict[int, tuple[float, str]]:
+    """Finish quality repairs before comparing the actual changes on either side of each join."""
+    changes = {}
+    for job in plan:
+        rec = job["rec"]
+        if job["reason"] or not rec["face_frames"]:
+            continue
+        lower = _weaker(rec)
+        if lower is not None:
+            if rec.get("outside_changed"):
+                why = "because smoothing changed pixels outside the skin"
+            elif rec.get("mask_softness", MASK_SOFTNESS_MIN) < MASK_SOFTNESS_MIN:
+                why = "because the edge of the smoothing was too sharp"
+            elif rec["shimmer"] > SHIMMER_MAX:
+                why = "because the smoothing flickered"
+            else:
+                why = "to keep the original skin detail"
+            changes[job["k"]] = (lower, why)
+    if changes:
+        return changes
+    for left, right in zip(plan, plan[1:]):
+        a, b = left["rec"], right["rec"]
+        lo, hi = sorted((left["p"].src1, right["p"].src0))
+        if any(lo <= t <= hi for t in scenes):
+            continue
+        if any(not j["rec"].get("face_frames") and not j.get("adjustment") for j in (left, right)):
+            continue
+        if abs(a.get("last_change", 0) - b.get("first_change", 0)) <= SHIMMER_MAX:
+            continue
+        low = min(a["strength"], b["strength"])
+        for job in (left, right):
+            k = job["k"]
+            if low < job["rec"]["strength"] and (k not in changes or low < changes[k][0]):
+                changes[k] = (low, "to keep the smoothing even across the cut")
+    return changes
 
 
 def skin_gates(doc: dict) -> tuple[dict[str, bool], dict]:
@@ -1594,19 +1691,10 @@ def skin_gates(doc: dict) -> tuple[dict[str, bool], dict]:
     done = {k: p for k, p in (doc.get("pieces") or {}).items() if not p.get("skipped")}
     if not done:
         return {}, {}
-    scale = max(1.0, float((doc.get("params") or {}).get("strength", DEFAULT_STRENGTH)) / DEFAULT_STRENGTH)
-    checks = {
-        "skin_change_mean": lambda p: p["change_mean"] <= CHANGE_MAX * scale,
-        "skin_texture": lambda p: p.get("texture_kept", p["texture"]) >= TEXTURE_MIN,
-        "skin_mask_softness": lambda p: p.get("mask_softness", MASK_SOFTNESS_MIN) >= MASK_SOFTNESS_MIN,
-        "skin_texture_kept": lambda p: (
-            p.get("texture_kept", p["texture"]) >= TEXTURE_MIN and p.get("patch_gradient", 0.0) <= PATCH_GRAD_MAX
-        ),
-        "skin_shimmer": lambda p: p["shimmer"] <= SHIMMER_MAX,
-        "skin_outside": lambda p: p.get("outside_changed") in (0, None),
-    }
-    gates = {g: all(ok(p) for p in done.values()) for g, ok in checks.items()}
-    failing = sorted(k for k, p in done.items() if not all(ok(p) for ok in checks.values()))
+    requested = float((doc.get("params") or {}).get("strength", DEFAULT_STRENGTH))
+    checks = {k: _piece_gates(p, requested) for k, p in done.items()}
+    gates = {g: all(row[g] for row in checks.values()) for g in next(iter(checks.values()))}
+    failing = sorted(k for k, row in checks.items() if not all(row.values()))
     info = {
         "skin": {
             "pieces": len(done),
@@ -1618,7 +1706,7 @@ def skin_gates(doc: dict) -> tuple[dict[str, bool], dict]:
             "worst_shimmer": max(p["shimmer"] for p in done.values()),
             "worst_shimmer_static": max(p.get("shimmer_static", 0.0) for p in done.values()),  # informational
             "limits": {
-                "change_mean": CHANGE_MAX * scale,
+                "change_mean": _change_limit(requested),
                 "texture_kept": TEXTURE_MIN,
                 "mask_softness": MASK_SOFTNESS_MIN,
                 "patch_gradient": PATCH_GRAD_MAX,
@@ -1656,6 +1744,7 @@ def _worker_lane(ctx: Ctx, *, probe: bool = False):  # noqa: ANN202 - BoundEngin
 def _key_values(ctx: Ctx, values: dict) -> dict:
     if not ctx.p("skin.enabled", False):
         return values
+    values = {**values, "algorithm": ALGO}
     try:
         lane = _worker_lane(ctx, probe=True)
         if lane is not None:
@@ -1791,14 +1880,14 @@ def skin(ctx: Ctx) -> None:
             "algo": ALGO,
             "measurement": fhash(meters),
             "device": on,
-            **params,
+            **job["params"],
             **job_info,
             "fps": str(fps_rational(out_fps)),
             "matte": fhash([matte_file]) if matte_file is not None else None,
             **{k_: str(v) for k_, v in fmt.items()},
         }
         job["ckey"] = cache.key(rhash or "", job["s0"], job["s1"], ALGO, material, engine="skin")
-        job["on"], job["info"] = on, job_info
+        job["on"], job["info"], job["there"] = on, job_info, there
         hit = cache.get(job["ckey"])
         meta = (cache.record(job["ckey"]) or {}).get("meta") if hit else None
         if hit is not None and meta:
@@ -1844,7 +1933,7 @@ def skin(ctx: Ctx) -> None:
         reason = _coverage(p, raw0, n_rush, role, out_fps, tail_clone) if p.frames > 0 else "empty piece"
         if reason is None and _has_face(track, p.src0, p.src1) is False:
             reason = f"no face in the face track for {p.src0:.2f}-{p.src1:.2f} s"
-        rec = {"frames": p.frames, "src": [s0, s1]}
+        rec = {"frames": p.frames, "src": [s0, s1], "strength": params["strength"]}
         if reason is None and unavailable:
             reason = unavailable
         if reason is None and rhash is None:
@@ -1858,6 +1947,7 @@ def skin(ctx: Ctx) -> None:
             if reason is None:
                 rhash = rush_hash(rush_path, hashes_memo(ctx.outdir))
         job = {"k": k, "p": p, "key": key, "s0": s0, "s1": s1, "dst": dst, "rec": rec, "reason": reason, "ckey": None}
+        job["params"] = params
         if reason is None:
             mrec = mattes.get(key)
             matte_file = ctx.w("matte") / f"{key}.mkv"
@@ -1903,7 +1993,7 @@ def skin(ctx: Ctx) -> None:
                 log(f"skin: GPU shares host RAM: PyTorch capped at {frac:.0%} of it ({conc} piece(s) in flight)")
 
         def retouch(job: dict) -> dict:
-            p = job["p"]
+            p, params = job["p"], job["params"]
             with ctx.events.stage_thread(ctx.stage), ctx.events.piece(
                 piece=job["k"], pieces=len(placed), before=starts[job["k"]], frames=p.frames, total=total,
                 t_out0=p.out0, fps=out_fps,
@@ -1943,8 +2033,9 @@ def skin(ctx: Ctx) -> None:
             futures = {j["k"]: pool.submit(retouch, j) for j in sorted(todo, key=lambda j: -j["p"].frames)}
             return {k_: fut.result() for k_, fut in futures.items()}
 
-    done_jobs: dict[int, dict] = {}
-    try:
+    def render_batch(there_jobs: list[dict], here_jobs: list[dict]) -> None:
+        nonlocal device, here_name
+        done_jobs: dict[int, dict] = {}
         # the worker's share is queued first, this machine's runs meanwhile, then the worker's comes back in order
         lost = None
         if there_jobs:
@@ -1955,7 +2046,7 @@ def skin(ctx: Ctx) -> None:
             try:
                 for j in there_jobs:
                     p, s0 = j["p"], j["s0"]
-                    req = frames_api.SkinReq(rush_path, s0, s0 + p.frames, out_fps, j["matte"], params, fmt, tail_clone)
+                    req = frames_api.SkinReq(rush_path, s0, s0 + p.frames, out_fps, j["matte"], j["params"], fmt, tail_clone)
                     where = {"piece": j["k"], "pieces": len(placed), "before": starts[j["k"]], "frames": p.frames}
                     sent.append((j, remote.submit(req, j["dst"], **where, total=total, t_out0=p.out0, fps=out_fps)))
                 done_jobs |= retouch_here(here_jobs)
@@ -1986,35 +2077,68 @@ def skin(ctx: Ctx) -> None:
                 if why is None:
                     look_up(j, False)
             done_jobs |= retouch_here([j for j in rest if j["reason"] is None and not j.get("cached")])
+        for job in [*there_jobs, *here_jobs]:
+            if job["reason"] is None and not job.get("cached"):
+                keep(job, done_jobs[job["k"]])
+
+    scenes = [float(scene["t"]) for scene in (track or {}).get("scenes") or []]
+    try:
+        render_batch(there_jobs, here_jobs)
+        while changes := _adjustments(plan, scenes):
+            there_jobs, here_jobs = [], []
+            for k, (strength, why) in changes.items():
+                job = plan[k]
+                # A destination can be a hard link to a cached candidate. Never overwrite it in place.
+                job["dst"].unlink(missing_ok=True)
+                job["adjustment"] = why
+                job["rec"] = {"frames": job["p"].frames, "src": [job["s0"], job["s1"]], "strength": strength}
+                if strength <= 0 or job.get("retries", 0) >= 2:
+                    job["reason"] = "skin left untouched " + why
+                    job["rec"]["strength"] = 0.0
+                    continue
+                job["retries"] = job.get("retries", 0) + 1
+                job["params"] = {**params, "strength": strength}
+                job["cached"] = False
+                if not look_up(job, job["there"]):
+                    (there_jobs if job["there"] else here_jobs).append(job)
+            render_batch(there_jobs, here_jobs)
     finally:
         if models is not None and models[1] is not None:
             models[1].close()
-    # 3. in order: cache, records, the mezzanine, progress
+    # 3. Only accepted pieces reach the mezzanine and the final record.
     for job in plan:
         k, p, key, s0, s1, dst, rec = job["k"], job["p"], job["key"], job["s0"], job["s1"], job["dst"], job["rec"]
         reason = job["reason"]
-        if reason is None:
-            if not job.get("cached"):
-                keep(job, done_jobs[k])
-            if rec["face_frames"] == 0:
-                reason = "no face landmarks on any frame of the piece"
+        if reason is None and rec["face_frames"] == 0:
+            reason = "no face landmarks on any frame of the piece"
         if reason:
             dst.unlink(missing_ok=True)
-            recs[key] = {"frames": p.frames, "src": [s0, s1], "skipped": reason}
+            recs[key] = {"frames": p.frames, "src": [s0, s1], "skipped": reason, "strength": 0.0}
+            if job.get("adjustment"):
+                recs[key]["adjustment"] = job["adjustment"]
             if writer:
                 mezz[key] = mezzanine.skip_piece(p.frames, reason)
             log(f"skin: piece {key} passed through ({reason})")
             before += p.frames
             ctx.events.progress(piece=k, pieces=len(placed), frames=before, fraction=before / max(1, total))
             continue
+        if job.get("adjustment"):
+            rec["adjustment"] = job["adjustment"]
         recs[key] = rec
         if writer and role == "main":
-            material = {"rush": rhash, "src": [s0, s1], "engine": ALGO, **params, **(job.get("info") or {}), "codec": fmt["kind"]}
+            material = {
+                "rush": rhash,
+                "src": [s0, s1],
+                "engine": ALGO,
+                **job["params"],
+                **(job.get("info") or {}),
+                "codec": fmt["kind"],
+            }
             mezz[key] = mezzanine.write_piece(ctx, k, dst, p.frames, out_fps, material | {"skin_key": job["ckey"]})
         elif writer:
             mezz[key] = mezzanine.skip_piece(p.frames, "skin retouched the camera rush; the main screen stays unchanged")
         log(
-            f"skin: piece {key} {p.frames} frames ({rec['face_frames']} with a face): change {rec['change_mean'] * 255:.3f}/255,"
+            f"skin: piece {key} at strength {rec['strength']} {p.frames} frames ({rec['face_frames']} with a face): change {rec['change_mean'] * 255:.3f}/255,"
             f" texture {rec['texture']:.4f}, shimmer {rec['shimmer'] * 255:.3f}/255"
         )
         ctx.events.frame(dst, t=p.frames / 2 / out_fps, piece=k, t_out=p.out0 + p.frames / 2 / out_fps)  # live, throttled
@@ -2043,4 +2167,4 @@ def skin(ctx: Ctx) -> None:
     if writer:
         mezzanine.write_manifest(ctx, out_fps, mezz)
     done = sum(1 for r in recs.values() if not r.get("skipped"))
-    log(f"skin: {done}/{len(recs)} piece(s) retouched at strength {params['strength']}")
+    log(f"skin: {done}/{len(recs)} piece(s) retouched, requested strength {params['strength']}")
