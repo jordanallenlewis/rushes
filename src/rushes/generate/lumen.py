@@ -368,6 +368,7 @@ def _child(job: dict[str, Any]) -> dict[str, Any]:  # pragma: no cover - the chi
         try:
             page = browser.new_page(viewport={"width": 1280, "height": 800})
             page.route("**/*", lambda route: route.continue_() if route.request.url.startswith("file:") else route.abort())
+            page.route_web_socket("**/*", lambda ws: ws.close())  # `route` does not see WebSockets
             page.add_init_script(_SEEDED_RANDOM % (int(job["seed"]) & 0xFFFFFFFF))
             page.goto(index.as_uri())
             page.wait_for_function("document.body.classList.contains('ready')", timeout=60_000)

@@ -250,7 +250,7 @@ def render_draft(dctx: Ctx) -> dict:
     from .stages.render import (
         RENDER_DIR,
         _bumpers,
-        caption_fontsdir,
+        burn_fontsdir,
         in_source_order,
         lead_pad_frames,
         load_moves,
@@ -280,7 +280,7 @@ def render_draft(dctx: Ctx) -> dict:
             pieces = from_dicts(edl["pieces"], fps)
             cam = bool(plan.get("pip") and ing.get("cam"))
             off = video_offset_s(ing, "main")
-            fontsdir = caption_fontsdir(dctx)
+            fontsdir = burn_fontsdir(dctx) if burn else None
             fades = edge_fades(
                 float(edl.get("fade_in_s") or 0),
                 float(edl.get("fade_out_s") or 0),

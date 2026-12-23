@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import tarfile
 from pathlib import Path
@@ -223,6 +224,10 @@ def test_end_card_over_a_lumen_loop_is_opaque_exact_and_recorded(ctx_factory, fa
 
 
 # ------------------------------------------------------------------------------------------------- the real thing
+# Read at import: each test gets an empty user cache, where neither LUMEN nor Playwright's browsers are.
+INSTALLED, XDG_CACHE = str(lumen.install_dir()), os.environ.get("XDG_CACHE_HOME")
+
+
 def _real_lumen() -> bool:
     if not lumen.status()["ok"] or not has_ffmpeg():
         return False
@@ -237,8 +242,12 @@ def _real_lumen() -> bool:
 
 
 @pytest.mark.skipif(not _real_lumen(), reason="LUMEN (rushes tools install lumen) or Chromium not installed")
-def test_real_lumen_draws_a_seamless_small_loop_headless(tmp_path):
-    settings = {"style": "bloom", "render_height": 36}
+def test_real_lumen_draws_a_seamless_small_loop_headless(tmp_path, monkeypatch):
+    if XDG_CACHE:
+        monkeypatch.setenv("XDG_CACHE_HOME", XDG_CACHE)
+    else:
+        monkeypatch.delenv("XDG_CACHE_HOME")
+    settings = {"style": "bloom", "render_height": 36, "path": INSTALLED}
     clip, meta = lumen.loop(settings, (1280, 720), 10.0, 7, ["#e7c85b", "#3a6df0"], tmp_path)
     assert meta["size"] == [64, 36] and meta["frames"] == round(meta["loop_s"] * 10)
     raw = subprocess.run(
