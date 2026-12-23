@@ -20,7 +20,7 @@ minor release.
 | `select` | beta | `action` `take` | `--hardware` `--height` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | the earned-value selector: compare writes a blinded A/B pair of cut proxies |
 | `status` | stable | `take` | `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | stage table for a take |
 | `stages` | beta | - | `--json` | list stages |
-| `profile` | stable | `action` `name` `other` `more` | `--accept` `--answers` `--ask` `--description` `--dir` `--extends` `--file` `--hardware` `--json` `--keys` `--markdown` `--min-share` `--min-takes` `--output` `--profile-path` `--reject` `--rows` `--set` `--style` `--takes` `--text` `--write` `--yes` `-o` | list, show, explain, diff, validate, create or suggest profiles |
+| `profile` | stable | `action` `name` `other` `more` | `--accept` `--answers` `--ask` `--description` `--dir` `--extends` `--file` `--hardware` `--json` `--keep` `--keys` `--lock` `--markdown` `--min-share` `--min-takes` `--output` `--profile-path` `--reject` `--rows` `--set` `--style` `--takes` `--text` `--write` `--yes` `-o` | list, show, explain, diff, validate, create or suggest profiles |
 | `setup` | beta | - | `--json` `--release` | first run: choose the hardware and the AI service, then a short check (change it any time) |
 | `worker` | beta | `worker_cmd` `address` `id` | `--code` `--host` `--json` `--port` `--remove` | your device mesh: share this device, pair it with others on your network, list, check, prepare, remove |
 | `doctor` | stable | `run` `target` | `--accel` `--json` `--landmarker` `--profile` `--rush` `--wake-remote` | detect hardware, accelerators and tools |
@@ -44,6 +44,7 @@ minor release.
 | `export` | beta | `take` | `--format` `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `--zip` `-p` | a layered timeline for an NLE (every decision on its own track) as a zip with the media |
 | `qa` | beta | `take` | `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | the QA verdict of a take's run (out/qa.json): pass, failed and warned gates |
 | `log` | beta | `folder` | `--find` `--hardware` `--json` `--limit` `--profile` `--profile-path` `--set` `--shot` `-p` | footage log of a folder of rushes (_rushes/log/log.md: per clip length, speech, pauses, repeated attempts, shake, tilt, probable mishearings, first and last line); --find searches its words |
+| `storyboard` | beta | `action` `take` | `--events` `--hardware` `--json` `--no-improve` `--out` `--profile` `--profile-path` `--set` `--sketch` `-p` | the video as a storyboard before anything is rendered: what is heard, seen and why, beat by beat (make: read the recordings and propose one; show: print the last one) |
 | `mcp` | beta | - | `--json` `--list` `--root` | serve the Rushes tools to an agent over MCP on stdio (spike; needs rushes[agent]) |
 | `agent` | beta | - | `--adapter` `--cwd` `--json` `--max-turns` `--model` `--prompt` `--script` `--timeout` | run your own logged-in agent CLI with the Rushes tools (spike) |
 | `serve` | beta | - | `--host` `--json` `--new-token` `--open` `--port` `--profile-path` `--root` `--supervised` `--ui` | local API and web UI for a folder of takes: 127.0.0.1 (or a private LAN address), session token |

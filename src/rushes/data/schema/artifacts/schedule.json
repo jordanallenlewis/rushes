@@ -8,6 +8,33 @@
   "properties": {
     "schema": {"const": "rushes.schedule/1"},
     "mode": {"enum": ["serial", "dag"]},
+    "plan": {
+      "type": "object",
+      "description": "The plan of the whole run (rushes.runplan), made before any heavy work and made again when a device comes or goes or a step is far off. Times are seconds from the start of the plan. Absent when it could not be made.",
+      "required": ["at", "devices", "steps", "expected_s", "end_s", "longest_chain", "together", "replans"],
+      "properties": {
+        "at": {"type": "number", "description": "when it was made (Unix seconds)"},
+        "footage": {"type": "object", "description": "source_s, edit_s (the finished length, known after the cut) and bytes"},
+        "devices": {"type": "array", "items": {"type": "object", "required": ["id", "name", "state"]}, "description": "the device mesh, this device (id here) first: state ok, busy or unavailable, memory in all and free, GPUs, engines with their models, upload_mb_s and whether it was measured"},
+        "steps": {
+          "type": "object",
+          "description": "per stage: the devices that work on it together, the lane, expected_s and its basis, start_s and end_s, waits_for, actual_s once it is done, and left_out (id, code, why, fix) for devices that take no part",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["devices", "lane", "expected_s", "basis", "start_s", "end_s", "waits_for"],
+            "properties": {"basis": {"enum": ["measured", "budget", "guess", "done", "off"]}}
+          }
+        },
+        "expected_s": {"type": "number", "description": "the whole run as first planned"},
+        "end_s": {"type": "number", "description": "the whole run as planned now"},
+        "longest_chain": {"type": "array", "items": {"type": "string"}, "description": "the steps that decide when the run ends"},
+        "together": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}, "description": "pairs of steps planned at the same time"},
+        "replans": {"type": "array", "items": {"type": "object", "required": ["at_s", "why", "left_s"]}},
+        "mesh": {"type": "array", "items": {"type": "object"}, "description": "at the end: per paired device what it did (did) and why it was idle (idle: step, code, why, fix, models)"},
+        "actual_s": {"type": "number"},
+        "finished": {"type": "boolean"}
+      }
+    },
     "deps": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}, "description": "stage -> the stages it waits for"},
     "stages": {
       "type": "object",

@@ -63,6 +63,59 @@
     "type": "string"
    }
   },
+  "share": {
+   "type": "object",
+   "description": "Written by rushes profile export: what a shared style is and where it came from (docs/reference/shared-styles.md). No stage reads it.",
+   "additionalProperties": false,
+   "properties": {
+    "format": {
+     "type": "integer",
+     "description": "Version of this table."
+    },
+    "id": {
+     "type": "string",
+     "description": "handle/name on a hub; empty in a file exported without one."
+    },
+    "version": {
+     "type": "integer",
+     "description": "Version of the style: whole numbers, counted by the hub."
+    },
+    "schema": {
+     "type": "integer",
+     "description": "Version of the profile settings."
+    },
+    "made_with": {
+     "type": "string",
+     "description": "Rushes version that wrote the file."
+    },
+    "licence": {
+     "type": "string",
+     "description": "Always CC0-1.0."
+    },
+    "parent": {
+     "type": "string",
+     "description": "handle/name@version it was forked from; information only."
+    },
+    "values_sha256": {
+     "type": "string",
+     "description": "SHA-256 of the lock file."
+    },
+    "works_best_with": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Engine families the look needs; advice, not a switch."
+    },
+    "fixed": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Settings the author recommends keeping; advice."
+    }
+   }
+  },
   "stages": {
    "type": "object",
    "additionalProperties": false,

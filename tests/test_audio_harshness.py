@@ -176,3 +176,25 @@ def test_deesser_band_never_reaches_under_4500_hz():
     vowel = sum(np.sin(2 * np.pi * 150 * k * t) / k for k in range(1, 30)).astype(np.float32) * 0.3
     lo, hi = sibilance_band(vowel, SR)
     assert lo >= SIB_LOW == 4500.0 and hi <= 0.45 * SR
+
+
+@pytest.mark.parametrize("transcript", ["empty", "missing", "broken", "edited_words", "source_words"])
+def test_noise_only_skips_tone_gates_with_confirmed_empty_transcript(ctx_factory, tmp_path, transcript):
+    from rushes.artifacts import write_artifact
+
+    ctx = ctx_factory()
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    if transcript == "broken":
+        ctx.w("words.json").write_text("{")
+    elif transcript != "missing":
+        words = [{"w": "go", "t0": 0.1, "t1": 0.4}] if transcript == "source_words" else []
+        write_artifact(ctx.w("words.json"), "words", words)
+    if transcript == "edited_words":
+        write_artifact(ctx.w("words_out.json"), "words_out", [[0.1, 0.4, "go"]])
+    noise = signal.sosfilt(signal.butter(2, 800, fs=SR, output="sos"), np.random.default_rng(5).normal(0, 0.2, SR * 3))
+    r = _qa_run(ctx_factory, tmp_path, _bright(noise, 8), noise)
+    if transcript == "empty":
+        assert not {"lowmid", "boom", "harshness"} & r.gates.keys()
+        assert r.info["tone"] == r.info["harshness"] == "not checked (no speech in this edit)"
+    else:
+        assert r.gates["harshness"] is False

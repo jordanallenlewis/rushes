@@ -1,0 +1,1 @@
+Edits with an empty transcript now mix requested music and ambience on either audio chain without ducking under background noise, applying voice processing or failing voice tone checks. QA reports skipped soundscape beds on simple-chain edits with speech.

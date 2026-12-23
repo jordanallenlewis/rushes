@@ -495,3 +495,72 @@ def test_library_metadata_invalidates_mix(ctx_factory, take, tmp_path, name):
     before = cache_key(ctx, stage)
     (folder / name).write_text("after")
     assert cache_key(ctx, stage) != before
+
+
+@pytest.mark.parametrize("chain", ["simple", "voice"])
+def test_noise_keeps_music_at_gap_level(ctx_factory, chain):
+    from rushes import toolreport
+
+    noise = np.random.default_rng(3).normal(0, 0.05, SR * 6).astype("float32")
+    ctx = _ctx(
+        ctx_factory,
+        noise,
+        [],
+        **{
+            "audio.chain": chain,
+            "audio.eq": [[500, 1, 2]],
+            "audio.denoise": "afftdn",
+            "sound.music": "auto",
+            "sound.music_gap_db": 10,
+            "sound.ambience": "pack",
+        },
+    )
+    load_stages()["audio"].fn(ctx)
+    rep = read_artifact(ctx.w("audio.json"), "audio")
+    assert rep["pass"] and rep["gates"]["true_peak"] and rep["gates"]["integrated"]
+    y, _ = sf.read(ctx.w("mix.wav"))
+    # Only the music has a substantial stereo image over the centred noise and quiet room air.
+    assert ss.rms_db(y[:, 0] - y[:, 1]) > -50
+    levels = rep["sound"]["levels"]
+    assert levels["music"]["gap_db"] == 10
+    assert levels["music"]["ducked_pct"] == levels["ambience"]["ducked_pct"] == 0
+    assert "no speech in this edit" in rep["stages"]["denoise"]
+    assert not {"deplosive", "expander", "warmth", "deesser", "leveler", "tone_match", "boom_match"} & rep["stages"].keys()
+    assert any(s.startswith("high-pass") for s in rep["steps"])
+    assert any(s.startswith("eq 500") for s in rep["steps"])
+    if chain == "simple":
+        assert toolreport._loudness(ctx.outdir, ctx.p, {})["status"] == "idle"
+
+
+def test_simple_speech_reports_skipped_bed_without_changing_samples(ctx_factory):
+    from rushes.stages import qa
+
+    x, words = speechlike(4.0, seed=4, room_db=-62.0)
+    mixes = []
+    for music in ("none", "auto"):
+        ctx = _ctx(
+            ctx_factory,
+            x,
+            words,
+            **{**OFF, "audio.chain": "simple", "audio.denoise": "off", "audio.target_lufs": -18, "sound.music": music},
+        )
+        load_stages()["audio"].fn(ctx)
+        mixes.append(sf.read(ctx.w("mix.wav"))[0])
+        r = qa.QARun(ctx, {}, ctx.w("mix.wav"), {})
+        qa.sound_licence_gates(r)
+        assert any("audio.chain" in s and "music" in s for s in r.notices) == (music == "auto")
+    np.testing.assert_array_equal(*mixes)
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_unknown_transcript_keeps_voice_processing_and_level_ducking(ctx_factory, broken):
+    noise = np.random.default_rng(3).normal(0, 0.05, SR * 3).astype("float32")
+    ctx = _ctx(ctx_factory, noise, [], **{"audio.chain": "voice", "audio.denoise": "off", "sound.music": "auto"})
+    if broken:
+        ctx.w("words.json").write_text("{")
+    else:
+        ctx.w("words.json").unlink()
+    load_stages()["audio"].fn(ctx)
+    rep = read_artifact(ctx.w("audio.json"), "audio")
+    assert "leveler" in rep["stages"]
+    assert rep["sound"]["levels"]["music"]["ducked_pct"] > 95

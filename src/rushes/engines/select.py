@@ -143,6 +143,21 @@ def plan_family(port: Port, profile, caps: dict | None = None, offered: Callable
     return eng.manifest.id, backends, eng.manifest
 
 
+def ledger(ctx: Ctx):  # noqa: ANN201 - remote.Ledger | None
+    """What each paired computer does in this stage, kept in its record; one left out is said once per stage and reason."""
+    if not ctx.stage:
+        return None
+    remote_api = importlib.import_module("rushes.engines.remote")
+    stage, said = ctx.stage, ctx._shared.setdefault("said_left_out", set())
+
+    def notice(message: str, fix: str, models: list[str] | None) -> None:
+        if stage in ctx.events.open_stages and (stage, message) not in said:
+            said.add((stage, message))
+            ctx.events.notice("notice", message, fix=fix, models=models, stage=stage)
+
+    return remote_api.Ledger(lambda: ctx.state.setdefault("stages", {}).setdefault(stage, {}), notice)
+
+
 def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = False, choice: str | None = None) -> BoundEngine:
     """The engine for ``family`` with its probed backends. ``remote`` overrides ``hardware.remote`` (``"off"`` never
     asks a remote worker). ``probe`` is for cache keys: a busy worker is neither waited for nor failed on, and stays
@@ -193,6 +208,7 @@ def select(family: str, ctx: Ctx, *, remote: str | None = None, probe: bool = Fa
         notices=notices,
         probe=probe,
         warn=lambda s: ctx.events.notice("warning", s, stage=ctx.stage),
+        ledger=None if probe else ledger(ctx),
     )
     if not backends:  # chosen for the worker only, and the worker is not usable now: the local choice after all
         eng, backends = _resolve(port, choice, allow, accel, ctx.stage)

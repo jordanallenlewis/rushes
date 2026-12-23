@@ -1,0 +1,198 @@
+"""What the storyboard shows: always ``proposal + edits``, added up again for every change and never stored as truth.
+
+The proposal (``rushes.storyboard/1``) is what Rushes suggests, the entries are what the edit log adds up to. The page
+does the same sum in ``ui/src/lib/storyboard.ts`` so that an edit shows at once; ``tests/data/storyboard-edits.json``
+holds the examples both must agree on.
+
+Entries, each one small thing so that every change can be undone on its own, in any order:
+``beats/<id>/keep`` {keep}, ``beats/<id>/start`` {t0}, ``beats/<id>/end`` {t1}, ``order/<id>`` {rank}, ``title`` text, and
+``storyboard/<profile>`` {rev}: the version of the proposal the person works on, so a better one never moves things
+under their hands.
+
+Invariants:
+- The page and this module give the same result. Test: tests/test_storyboard_edits.py::test_examples
+- Undoing every edit gives the proposal's own order, parts and lengths. Test: tests/test_storyboard_edits.py::test_no_edits_is_the_proposal
+- An edit never reaches outside the part the proposal chose, and at least one part stays. Test: tests/test_storyboard_edits.py::test_refused
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+from ..contract import RushesError
+from .board import spell
+
+LEAD_S, TAIL_S = 0.08, 0.18  # sound kept around the words of a part, where nobody else speaks
+PART_MIN_S = 0.5  # a part shorter than this is no part
+SPAN_MIN_S = 0.04
+EPS = 1e-3
+TITLE_MOST = 120
+CAPTION_CHARS = 32  # captions.max_chars of the built-in profiles
+CAPTION_CHARS_TALL = 18  # and of short-vertical
+SECTIONS = ("beats", "order", "title", "storyboard")
+
+
+def r3(x: float) -> float:
+    """Milliseconds, rounded the way the page rounds them."""
+    return math.floor(x * 1000 + 0.5) / 1000
+
+
+def resolve(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> dict:
+    """The parts in playing order, removed ones among them where they would play.
+
+    ``words``: part id -> ``{"words": [[text, t0, t1], ...], "before": s | None, "after": s | None}``: what is said in the
+    part, the end of the word before it and the start of the word after it."""
+    rows = []
+    for b in [*doc["beats"], *doc["left_out"]]:
+        key, at = b["id"], b["at"]
+        t0 = float((entries.get(f"beats/{key}/start") or {}).get("t0", at["t0"]))
+        t1 = float((entries.get(f"beats/{key}/end") or {}).get("t1", at["t1"]))
+        t0, t1 = max(at["t0"], min(t0, at["t1"])), min(at["t1"], max(t1, at["t0"]))
+        if t1 - t0 < PART_MIN_S:  # a start and an end that were set apart and do not fit together
+            t0, t1 = at["t0"], at["t1"]
+        spans = _spans(words.get(key), t0, t1, b["heard"]["trims"])
+        rows.append(
+            {
+                "id": key,
+                "keep": bool((entries.get(f"beats/{key}/keep") or {}).get("keep", b["keep"])),
+                "t0": r3(t0),
+                "t1": r3(t1),
+                "spans": spans,
+                "s": r3(sum(b - a for a, b in spans)),
+                "rank": (entries.get(f"order/{key}") or {}).get("rank", b["rank"]),
+                "moved": f"order/{key}" in entries,
+                "cut": abs(t0 - at["t0"]) > EPS or abs(t1 - at["t1"]) > EPS,
+            }
+        )
+    rows.sort(key=lambda r: (r["rank"], r["id"]))
+    follows = {a["id"]: b["id"] for a, b in zip(doc["beats"], doc["beats"][1:])}
+    joins = {b["id"]: (b["next"] or {}).get("join", "cut") for b in doc["beats"]}
+    clock, n = 0.0, 0
+    kept = [r for r in rows if r["keep"]]
+    for r in rows:
+        r["from"] = r3(clock)
+        if r["keep"]:
+            n += 1
+            clock += r["s"]
+        r["n"] = n if r["keep"] else None
+    for a, b in zip(kept, [*kept[1:], None]):
+        join = joins.get(a["id"], "cut")
+        if b is None:
+            join = "end"
+        elif join == "end" or (join == "none" and follows.get(a["id"]) != b["id"]):
+            join = "cut"  # it ran straight on into a part that is not there any more
+        a["join"] = join
+    known = {r["id"] for r in rows}
+    lost = sorted(k for k in entries if k.startswith(("beats/", "order/")) and k.split("/")[1] not in known)
+    return {"title": entries.get("title", doc["title"]), "seconds": r3(clock), "parts": rows, "lost": lost}
+
+
+def _spans(said: dict | None, t0: float, t1: float, trims: list[list[float]]) -> list[list[float]]:
+    """What is played of a recording between two word edges: with a little air, without the pauses taken out."""
+    a, b = t0, t1
+    if said and said["words"]:
+        before = max([w[2] for w in said["words"] if w[2] <= t0 + EPS], default=said["before"])
+        after = min([w[1] for w in said["words"] if w[1] >= t1 - EPS], default=said["after"])
+        a -= LEAD_S if before is None else min(LEAD_S, max(0.0, (t0 - before) / 2))
+        b += TAIL_S if after is None else min(TAIL_S, max(0.0, (after - t1) / 2))
+    out = []
+    at = max(0.0, a)
+    for x, y in trims:
+        if y <= at or x >= b:
+            continue
+        if x - at >= SPAN_MIN_S:
+            out.append([r3(at), r3(x)])
+        at = y
+    if b - at >= SPAN_MIN_S:
+        out.append([r3(at), r3(b)])
+    return out
+
+
+def _no(message: str, fix: str = "Nothing was changed.") -> RushesError:
+    return RushesError("usage", message, fix=fix)
+
+
+def check(doc: dict, words: dict[str, dict], operation: dict) -> None:
+    """Refuse an operation the storyboard cannot carry out, in words the page can show."""
+    parts = {b["id"]: b for b in [*doc["beats"], *doc["left_out"]]}
+    for change in operation.get("set", []):
+        section, _, rest = change["entry"].partition("/")
+        if section not in SECTIONS:
+            raise _no("This change does not belong to the storyboard.")
+        value = change.get("to")
+        if section == "title":
+            if value is not None and len(value) > TITLE_MOST:
+                raise _no(f"A title has at most {TITLE_MOST} characters.")
+            continue
+        if section == "storyboard":
+            continue
+        key, _, what = rest.partition("/")
+        if key not in parts:
+            raise _no("This part is not in the storyboard any more.", "Reload the page to see the newest storyboard.")
+        if section == "order":
+            continue
+        field = {"keep": "keep", "start": "t0", "end": "t1"}.get(what)
+        if field is None or (value is not None and set(value) != {field}):
+            raise _no("This change does not belong to the storyboard.")
+        at = parts[key]["at"]
+        if value is not None and field != "keep" and not at["t0"] - EPS <= value[field] <= at["t1"] + EPS:
+            raise _no("A part can only be shortened inside what Rushes chose.")
+
+
+def check_result(doc: dict, words: dict[str, dict], entries: dict[str, Any]) -> None:
+    """Refuse a state nobody could play, however it came about (an undo can bring it about as well)."""
+    for b in [*doc["beats"], *doc["left_out"]]:
+        t0 = (entries.get(f"beats/{b['id']}/start") or {}).get("t0", b["at"]["t0"])
+        t1 = (entries.get(f"beats/{b['id']}/end") or {}).get("t1", b["at"]["t1"])
+        own = b["at"]["t1"] - b["at"]["t0"]
+        if t1 - t0 < min(PART_MIN_S, own) - EPS:
+            raise _no("That would leave nothing of this part.", "Remove the part instead.")
+    if not any(r["keep"] for r in resolve(doc, words, entries)["parts"]):
+        raise _no("At least one part has to stay.")
+
+
+# ------------------------------------------------------------------------------------------------- words and captions
+def words_of(doc: dict, files: dict[str, list[dict]]) -> dict[str, dict]:
+    """``words`` for ``resolve``: per part what is said in it and how close the next voice is. ``files``: file -> words."""
+    out = {}
+    for b in [*doc["beats"], *doc["left_out"]]:
+        at, rows = b["at"], files.get(b["at"]["file"]) or []
+        inside = [w for w in rows if w["t0"] >= at["t0"] - 0.02 and w["t1"] <= at["t1"] + 0.02]
+        out[b["id"]] = {
+            "words": [[w["w"], r3(w["t0"]), r3(w["t1"])] for w in inside],
+            "before": max((r3(w["t1"]) for w in rows if w["t1"] <= at["t0"] + 0.02), default=None),
+            "after": min((r3(w["t0"]) for w in rows if w["t0"] >= at["t1"] - 0.02), default=None),
+        }
+    return out
+
+
+def captions_of(doc: dict, words: dict[str, dict], *, tall: bool = False) -> dict[str, list[list]]:
+    """Per part its captions as ``[t0, t1, text, starts]`` in the recording's time: the page only moves them.
+    ``starts``: when each word of the text is said, for the word that lights up."""
+    spelling = {s["heard"]: s["write"] for s in doc.get("spelling", [])}
+    most, out = CAPTION_CHARS_TALL if tall else CAPTION_CHARS, {}
+    for b in [*doc["beats"], *doc["left_out"]]:
+        cues: list[list] = []
+        for text, t0, t1 in (words.get(b["id"]) or {}).get("words", []):
+            mid = (t0 + t1) / 2
+            if any(x <= mid <= y for x, y in b["heard"]["trims"]):
+                continue
+            last = cues[-1] if cues else None
+            if last and len(last[2]) + 1 + len(text) <= most and t0 - last[1] < 0.5 and last[2][-1] not in ".?!":
+                last[1], last[2] = t1, f"{last[2]} {text}"
+                last[3].append(t0)
+            else:
+                cues.append([t0, t1, text, [t0]])
+        for a, c in zip(cues, cues[1:]):
+            if c[0] - a[1] < 0.5:
+                a[1] = c[0]  # no flicker between two lines of one breath
+        rows = []
+        for a, c, text, starts in cues:
+            said = spell(text, spelling)
+            n = len(said.split())
+            if n != len(starts):  # a name written with more or fewer words: share the time evenly
+                starts = [r3(a + (c - a) * i / n) for i in range(n)]
+            rows.append([a, c, said, starts])
+        out[b["id"]] = rows
+    return out

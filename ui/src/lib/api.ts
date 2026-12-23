@@ -54,6 +54,8 @@ import type {
   VersionCompare,
   VersionReverted,
 } from './types';
+import type { Operation } from './editLog';
+import type { BoardAnswer, Making } from './storyboard';
 import type { ThreadSay } from './thread';
 import { CHUNK, resumeUpload } from './upload';
 import type { DoctorAnswer } from './doctor';
@@ -77,6 +79,9 @@ export class ApiError extends Error {
     return this.status === 501;
   }
 }
+
+/** An edit as the page sends it; the server adds who and when. */
+export type EditSent = { op: string; say?: string } & ({ set: { entry: string; to: unknown }[]; needs?: string[] } | { undo: string });
 
 export type Fetch = typeof fetch;
 
@@ -185,6 +190,7 @@ export class Client {
       profile_keys: caps.profile_keys === true,
       profile_preview: caps.profile_preview === true,
       style: caps.style === true,
+      storyboard: caps.storyboard === true,
     };
   }
   takes(): Promise<Take[]> {
@@ -433,6 +439,12 @@ export class Client {
   restore(take: string, id: string): Promise<{ profile: string; name: string }> { return this.post(`api/takes/${enc(take)}/restore`, { id }); }
   trash(): Promise<{ trash: TrashEntry[]; days: number }> { return this.get('api/trash'); }
   files(take: string): Promise<TakeFiles> { return this.get<TakeFiles>(`api/takes/${enc(take)}/files`); }
+  storyboard(take: string, profile: string, query: { stamp?: string; rev?: string } = {}): Promise<BoardAnswer & { same?: boolean }> { return this.get(`api/takes/${enc(take)}/storyboard`, { profile, ...query }); }
+  /** Edits of the storyboard, all or none; `seen`: how many operations of the log the page has. */
+  storyboardEdit(take: string, profile: string, operations: EditSent[], seen: number): Promise<{ operations: Operation[]; total: number }> { return this.request('POST', `api/takes/${enc(take)}/storyboard/edits`, { profile }, { operations, seen }); }
+  storyboardMake(take: string, profile: string, stop = false): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...(stop ? { stop } : {}) }); }
+  /** A light copy, the voice or a still of a recording. */
+  light(take: string, key: string, path: string, at?: number): string { return this.url(`media/${enc(take)}/@light/${key}/${path}`, { at }, true); }
   source(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}`, {}, true); }
   poster(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}/poster.jpg`, {}, true); }
   /** A file into the take: one request when small, else chunks that resume where the upload got (`resumeUpload`). */

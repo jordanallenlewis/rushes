@@ -1,0 +1,1 @@
+Shared styles keep their look: `rushes profile export` also writes a lock file with every value, and `rushes profile import` lists what Rushes changed since the style was made, then keeps it as it was (`--keep today` uses today's values). A calm style brings the matching pauses check with it.

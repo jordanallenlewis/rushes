@@ -19,7 +19,7 @@ export interface EditState {
   order: string[];
 }
 
-const entry = /^(brief|cold_open|thumbnail|(beats|order|joins|needs|files|cut|keep|keep_trims|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)\/\S.*)$/;
+const entry = /^(brief|title|cold_open|thumbnail|(storyboard|beats|order|joins|needs|files|cut|keep|keep_trims|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)\/\S.*)$/;
 const name = (v: unknown): v is string => typeof v === 'string' && /\S/.test(v);
 const key = (v: unknown): v is string => name(v) && entry.test(v);
 const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -34,6 +34,8 @@ function checkValue(k: string, value: unknown) {
         && (!('keep' in row) || typeof row.keep === 'boolean')
         && ['t0', 't1'].every(f => !(f in row) || (number(row[f]) && row[f] >= 0));
       case 'brief': return typeof value === 'string';
+      case 'title': return name(value);
+      case 'storyboard': return typeof row.rev === 'string' && row.rev.length > 0;
       case 'files': return ['talk', 'camera', 'screen', 'footage', 'music', 'ignore'].includes(row.role as string);
       case 'joins': return typeof row.style === 'string' && number(row.s) && row.s >= 0;
       case 'needs': return typeof row.say === 'string' && number(row.hold) && row.hold > 0;
@@ -118,11 +120,33 @@ export function addUp(start: Entries, rows: readonly Operation[]): EditState {
   return { entries, waiting, changed, undone, order: ranks.map(r => r.id) };
 }
 
-/** Explain why an edit is waiting or why undo would leave a later value in place. */
-export function reasons(state: EditState, op: string): string[] {
-  const result = (state.waiting[op] ?? []).map(k => `Waiting for ${k}.`);
+// What an entry is called when nobody knows its own name: never the key itself. The same words as edit_log.py.
+const PLAIN: Record<string, string> = {
+  beats: 'a part of the video', order: 'the place of a part', title: 'the title', brief: 'what the video is for',
+  storyboard: 'the storyboard you see', thumbnail: 'the thumbnail', captions: 'a caption', cut: 'a cut',
+  keep: 'a sentence that stays', keep_trims: 'a word that stays', chapters: 'a chapter', joins: 'how two parts join',
+  needs: 'a missing shot', files: 'what a file is for', graphics: 'a text on the picture', overlays: 'a text on the picture',
+  cards: 'a card', moves: 'a camera move', layout: 'the layout', broll: 'a clip over the voice', profile: 'a style setting',
+  redact: 'a hidden area', shorts: 'a short', takes: 'the choice of a take', cold_open: 'the opening',
+};
+export type Names = Record<string, string>;
+
+/** An entry in words a person knows. `names`: beat id to what the page calls that part. */
+export function plain(k: string, names: Names = {}): string {
+  const [section, id = '', what = ''] = k.split('/');
+  if (names[id] && (section === 'beats' || section === 'order')) {
+    const lead = section === 'order' ? 'the place of ' : what === 'start' ? 'the start of ' : what === 'end' ? 'the end of ' : '';
+    return `${lead}\u201c${names[id]}\u201d`;
+  }
+  return PLAIN[section] ?? 'something else';
+}
+
+/** Why an edit is not in force, in plain words. `say`: operation id to what History calls it. */
+export function reasons(state: EditState, op: string, names: Names = {}, say: Names = {}): string[] {
+  const result = (state.waiting[op] ?? []).map((k) => `Waiting: ${plain(k, names)} is not in the video now.`);
   for (const [k, winner] of Object.entries(state.changed[op] ?? {})) {
-    result.push(`${k} was changed again later by ${winner}.`);
+    const what = plain(k, names);
+    result.push(`${what[0].toUpperCase()}${what.slice(1)} was changed again later${say[winner] ? `: ${say[winner]}` : ''}.`);
   }
   return result;
 }

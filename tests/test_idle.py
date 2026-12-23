@@ -50,3 +50,18 @@ def test_a_paired_processor_that_finished_no_matte_piece_is_named():
     (row,) = idle.find({"matte": rec}, {"stages": {"matte": _row(300, 10, 80.0)}}, {}, True)
     assert row["device"] == idle.PAIRED_CPU and "older Rushes" in row["why"]
     assert idle.lines([row]) == [f"idle: {idle.PAIRED_CPU} during matte: {row['why']}"]
+
+
+def test_every_paired_computer_is_named():
+    why = {"code": "model_missing", "why": "Kitchen does not have the model m", "fix": "On Kitchen, run: x", "models": ["m"]}
+    did = {"name": "Attic", "engines": {"matte/birefnet": {"pieces": 9, "frames": 900, "seconds": 30.0}}}
+    state = {"matte": {"mesh": {"a": did, "b": {"name": "Kitchen", "left_out": {"matte/birefnet": why}}}}, "qa": {}}
+    paired = [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}, {"id": "c", "name": "Barn"}]
+    rows = idle.computers(state, paired)
+    assert [r["name"] for r in rows] == ["Attic", "Kitchen", "Barn"]
+    assert rows[0]["did"][0]["pieces"] == 9 and not rows[0]["idle"]
+    assert rows[1]["idle"][0] == {"step": "matte", "engine": "matte/birefnet", **why}
+    assert rows[2]["idle"][0]["code"] == idle.NO_WORK
+    text = idle.computer_lines(rows)
+    assert text[1] == "Kitchen: idle during matte: Kitchen does not have the model m (On Kitchen, run: x)"
+    assert idle.computers(state, []) == []

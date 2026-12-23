@@ -63,6 +63,8 @@ export interface Capabilities {
   profile_preview?: boolean;
   /** The style panel: GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes. */
   style?: boolean;
+  /** /api/takes/{take}/storyboard, its edits and making it (#849). */
+  storyboard?: boolean;
 }
 
 /** GET /api/ai: what a profile's [llm] could use. Report only; a key is "set or not", never its value. */
@@ -220,6 +222,8 @@ export interface TakeRun {
   name_source?: 'manual' | 'title' | 'take';
   /** The finished video's title (out/meta.json), when the package stage wrote it. */
   title?: string | null;
+  /** A storyboard was made (#849). */
+  storyboard?: boolean;
 }
 
 /** One project of a delete (POST /api/takes/{take}/delete, #257). */

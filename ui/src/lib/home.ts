@@ -7,7 +7,7 @@ export interface ProjectState {
   kind: ProjectKind;
   label: string;
   progress: number | null;
-  action: { id: 'add' | 'start' | 'watch' | 'review' | 'open' | 'resume'; label: string };
+  action: { id: 'add' | 'start' | 'watch' | 'review' | 'open' | 'resume' | 'storyboard'; label: string };
 }
 
 export function statusProgress(st: Status | null | undefined): number | null {
@@ -24,6 +24,7 @@ export function projectState(files: number, run: RunRow | undefined, status?: St
   }
   if (!run || run.status === 'none') {
     if (!files) return { kind: 'empty', label: 'No footage', progress: null, action: { id: 'add', label: 'Add footage' } };
+    if (run?.storyboard) return { kind: 'new', label: 'Storyboard', progress: null, action: { id: 'storyboard', label: 'Open storyboard' } };
     return { kind: 'new', label: 'Not started', progress: null, action: { id: 'start', label: 'Start' } };
   }
   if (run.status === 'done' && run.master) return { kind: 'done', label: 'Done', progress: null, action: { id: 'open', label: 'Open video' } };

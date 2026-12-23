@@ -126,7 +126,8 @@ def test_import_cannot_select_program(tmp_path, capsys):
     src = tmp_path / "example.toml"
     src.write_text('extends = "talking-head"\n[llm]\nprovider = "cli:codex"\n')
     assert main(["profile", "import", str(src), "--dir", str(tmp_path / "dest"), "--json"]) != 0
-    assert "do not travel" in capsys.readouterr().out
+    assert "llm.provider: does not belong in a shared style" in capsys.readouterr().out
+    assert not (tmp_path / "dest").exists()
 
 
 def test_import_cannot_inherit_program(tmp_path, capsys):
@@ -134,7 +135,8 @@ def test_import_cannot_inherit_program(tmp_path, capsys):
     src = tmp_path / "example.toml"
     src.write_text('extends = "parent"\n')
     assert main(["profile", "import", str(src), "--profile-path", str(tmp_path), "--dir", str(tmp_path / "dest"), "--json"]) != 0
-    assert "do not travel" in capsys.readouterr().out
+    assert "builds on a built-in profile only" in capsys.readouterr().out
+    assert not (tmp_path / "dest").exists()
 
 
 def test_program_does_not_receive_images(programs, cleared):

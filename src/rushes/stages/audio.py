@@ -331,9 +331,11 @@ def loudnorm_2pass(src: Path, dst: Path, I: float, TP: float, pre: str = "") -> 
 
 
 def _words_out(ctx: Ctx, pieces: list[dict], trimmed: set[int] | frozenset[int] = frozenset()) -> list[tuple[float, float]]:
-    if not ctx.w("words.json").exists():
-        return []
-    words = [w for k, w in enumerate(read_artifact(ctx.w("words.json"), "words")) if int(w.get("i", k)) not in trimmed]
+    return _edit_times(soundrun.transcript(ctx.w("words.json")), pieces, trimmed)
+
+
+def _edit_times(source: list[dict] | None, pieces: list[dict], trimmed: set[int] | frozenset[int]) -> list[tuple[float, float]]:
+    words = [w for k, w in enumerate(source or []) if int(w.get("i", k)) not in trimmed]
     return [(t0, t1) for t0, t1, _w in words_in_pieces(words, from_dicts(pieces))]
 
 
@@ -416,10 +418,10 @@ def _gate_failure(ctx: Ctx, failed: list[str], facts: dict, details: str) -> Sta
     )
 
 
-def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl: dict) -> None:
+def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl: dict, *, no_speech: bool) -> None:
     """The measured voice finish chain and its gates (crest on the voice bus; the rest on the finished mix), with the
     soundscape's music and ambience beds (``[sound]``) on the master bus."""
-    if A.get("denoise") == "deepfilternet" and not find_deep_filter():
+    if not no_speech and A.get("denoise") == "deepfilternet" and not find_deep_filter():
         raise StageFailed(
             "audio denoise deepfilternet: the deep-filter binary is missing (see docs/stages/audio.md)",
             kind="missing_tool",
@@ -443,6 +445,7 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
             {**A, "sfx": [], "max_pause_floor": max_floor, "max_boom": max_boom, "tail_s": held_tail_s(edl)},
             ctx.work,
             beds_fn=beds_fn,
+            no_speech=no_speech,
         )
     except voice_chain.NonFiniteAudio as e:
         cause, fix = explain("finite", {"bus": f"voice after the {e.step} step", "track_hint": _hint(ctx)})
@@ -471,15 +474,12 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         max_floor=max_floor,
     )
     floor_src = fin if rep.get("voice_floor_in_master") is None else {**fin, "floor_pause": rep["voice_floor_in_master"]}
-    dv, dm = dynamics_gates(rep["voice"], rep["limiter_share"], **lim), dynamics_gates(floor_src, None, **lim)
-    rep["gates"] = {
-        "integrated": abs(fin["I"] - target) <= tol,
-        "true_peak": fin["TP"] <= tpmax,
-        "crest": dv["crest"],
-        "limiter": dv["limiter"],
-        "pause_floor": dm["pause_floor"],
-        "no_clipping": fin["clipped"] == 0,
-    }
+    rep["gates"] = {"integrated": abs(fin["I"] - target) <= tol, "true_peak": fin["TP"] <= tpmax}
+    if A.get("chain", "simple") == "voice":
+        dv = dynamics_gates(rep["voice"], rep["limiter_share"], **lim)
+        dm = dynamics_gates(floor_src, None, **lim)
+        rep["gates"].update(crest=dv["crest"], limiter=dv["limiter"], pause_floor=dm["pause_floor"])
+    rep["gates"]["no_clipping"] = fin["clipped"] == 0
     if fin.get("floor_pause") is None:
         rep["pause_floor"] = "not measured (no words in pauses: transcribe the take, or a take without pauses)"
     rep["notes"] = {k: rep[k] for k in ("pause_floor",) if k in rep}
@@ -585,7 +585,7 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
 
 @stage(
     "audio",
-    version=4,
+    version=5,
     reads=[
         *("audio", "cut.fade_ms", "qa.loudness_tolerance", "qa.max_true_peak"),
         *("qa.min_crest", "qa.max_limiter_share", "qa.max_pause_floor", "qa.max_boom", "qa.warn_only"),
@@ -623,9 +623,10 @@ def audio(ctx: Ctx) -> None:
     edl = read_artifact(ctx.w("edl.json"), "edl")
     edit = ctx.w("voice_edit.wav")
     joins = str(A.get("joins", "crossfade"))
+    source = soundrun.transcript(ctx.w("words.json"))
     src_words = None
-    if joins != "fade" and ctx.w("words.json").exists():
-        src_words = [(float(w["t0"]), float(w["t1"])) for w in read_artifact(ctx.w("words.json"), "words")]
+    if joins != "fade" and source is not None:
+        src_words = [(float(w["t0"]), float(w["t1"])) for w in source]
     splice(
         ctx.w("voice.wav"),
         edl["pieces"],
@@ -648,14 +649,20 @@ def audio(ctx: Ctx) -> None:
             ctx.w("voice.wav"),
             privacy.prohibited_spans(ctx),
         )
-    words = _words_out(ctx, edl["pieces"], set(edl.get("trimmed_words") or []))
-    if A.get("chain", "simple") == "voice":
-        return _voice(ctx, A, edit, words, edl)
+    words = _edit_times(source, edl["pieces"], set(edl.get("trimmed_words") or []))
+    no_speech = soundrun.no_speech(source, words)
+    if no_speech or A.get("chain", "simple") == "voice":
+        return _voice(ctx, A, edit, words, edl, no_speech=no_speech)
     before = measure(edit, words)
     rep: dict = {"in": before, "steps": []}
     S = soundrun.section(ctx)
-    if S.get("music", "none") != "none" or S.get("ambience", "none") != "none":
-        rep["sound"] = {"decisions": [], "assets": [], "skipped": ["the soundscape's beds need audio.chain = voice"]}
+    requested = [f"sound.{k}" for k in ("music", "ambience") if S.get(k, "none") != "none"]
+    if requested:
+        rep["sound"] = {
+            "decisions": [],
+            "assets": [],
+            "skipped": [f"Skipped {' and '.join(requested)}. Set audio.chain = voice to mix soundscape beds with speech."],
+        }
     cur = edit
     filters = []
     if A["highpass"] > 0:

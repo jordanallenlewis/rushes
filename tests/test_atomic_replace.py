@@ -172,7 +172,7 @@ def test_load_state_reads_under_the_state_lock(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, "jload", jload)
 
     class _Prof:
-        name, values = "talking-head", {}
+        name, values, shared_styles = "talking-head", {}, []
 
     ctx = type("C", (), {"outdir": tmp_path, "take": tmp_path, "profile": _Prof()})()
     (tmp_path / "state.json").write_text(json.dumps({"schema": pipeline.STATE_SCHEMA, "stages": {}}))

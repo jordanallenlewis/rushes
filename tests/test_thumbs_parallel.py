@@ -94,16 +94,17 @@ def test_a_worker_too_small_for_the_large_model_cuts_out_with_the_smaller_one(tm
 
     from rushes.engines.ports import EngineError
 
-    ran = []
+    ran, asked, said = [], [], []
 
     def bound(fails):  # noqa: ANN001, ANN202
         def run(req, ctx):  # noqa: ANN001, ANN202
             ran.append((ctx.backend, ctx.params["model"]))
+            asked.append(ctx.must_fit)
             if fails(ctx):
                 raise EngineError(fails.kind, "no")
             return "made"
 
-        engine = SimpleNamespace(run=run)
+        engine = SimpleNamespace(run=run, warn=said.append)
         return SimpleNamespace(
             engine=engine, backends=("remote:cuda", "cpu"), backend="remote:cuda", manifest=SimpleNamespace(id="m")
         )
@@ -119,7 +120,9 @@ def test_a_worker_too_small_for_the_large_model_cuts_out_with_the_smaller_one(tm
     assert cutout._run_matte(bound(too_large), tmp_path / "clip", tmp_path, params, frames=3) == ("made", "remote:cuda")
     assert ran == [("remote:cuda", "hr-matting"), ("remote:cuda", "portrait")]
     assert params["remote:cuda"]["model"] == "portrait"  # the record names the model that ran
+    assert asked == [True, False] and not said  # only the large one is refused when it does not fit
     ran.clear()
     params["remote:cuda"] = {"model": "hr-matting"}
     assert cutout._run_matte(bound(asleep), tmp_path / "clip", tmp_path, params, frames=3)[1] == "cpu"
     assert ran == [("remote:cuda", "hr-matting"), ("cpu", "portrait")]
+    assert len(said) == 1 and "this computer's processor" in said[0]  # the run says why

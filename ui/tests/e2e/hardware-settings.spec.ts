@@ -616,29 +616,29 @@ test.describe('settings', () => {
     await expect(change).toBeFocused();
     await expect(row('nav.projects').locator('kbd')).toHaveText(['G']);
     await page.keyboard.press('Enter');
-    await page.keyboard.press('h');
-    await expect(row('nav.projects').locator('kbd')).toHaveText(['H']);
+    await page.keyboard.press('y');
+    await expect(row('nav.projects').locator('kbd')).toHaveText(['Y']);
     await expect(change).toBeFocused();
     await expect(page).toHaveURL(/#\/settings\/shortcuts$/); // the key was the answer, not a command
     await page.keyboard.press('g');
     await expect(page).toHaveURL(/#\/settings\/shortcuts$/);
-    await page.keyboard.press('h');
+    await page.keyboard.press('y');
     await expect(page).toHaveURL(/#\/$/);
 
     // it is kept, and the shortcut sheet says the same
     await page.goto('#/settings/shortcuts');
     await page.reload();
-    await expect(row('nav.projects').locator('kbd')).toHaveText(['H']);
+    await expect(row('nav.projects').locator('kbd')).toHaveText(['Y']);
     await page.keyboard.press('Shift+?');
-    await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' }).locator('[data-command="nav.projects"] kbd')).toHaveText(['H']);
+    await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' }).locator('[data-command="nav.projects"] kbd')).toHaveText(['Y']);
     await page.keyboard.press('Escape');
 
     // a key another command has is asked about before it is taken
     await page.getByRole('button', { name: 'Change the shortcut of Keyboard shortcuts' }).click();
-    await page.keyboard.press('h');
+    await page.keyboard.press('y');
     await expect(row('help.shortcuts').getByRole('alert')).toContainText('is “Go to projects”');
     await row('help.shortcuts').getByRole('button', { name: 'Use it here' }).click();
-    await expect(row('help.shortcuts').locator('kbd')).toHaveText(['H']);
+    await expect(row('help.shortcuts').locator('kbd')).toHaveText(['Y']);
     await expect(row('nav.projects')).toContainText('None');
     await row('nav.projects').getByRole('button', { name: 'Reset the shortcut of Go to projects' }).click();
     await expect(row('nav.projects').locator('kbd')).toHaveText(['G']);

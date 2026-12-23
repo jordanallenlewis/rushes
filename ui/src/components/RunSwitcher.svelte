@@ -12,7 +12,7 @@
 
   function pick(p: string) {
     open = false;
-    if (p !== profile) app.go({ profile: p, view: app.route.view === 'outputs' ? 'outputs' : 'run' });
+    if (p !== profile) app.go({ profile: p, view: app.route.view === 'outputs' || app.route.view === 'storyboard' ? app.route.view : 'run' });
   }
   function outside(e: PointerEvent) {
     if (open && root && !root.contains(e.target as Node)) open = false;
@@ -54,7 +54,10 @@
 </div>
 
 <style>
-  .sw { position: relative; }
+  .sw { position: relative; min-width: 0; }
+  .cur { max-width: 100%; }
+  .p { overflow: hidden; text-overflow: ellipsis; }
+  .n { flex: none; }
   /* the last crumb of the toolbar: it reads as part of the path and opens the list of runs */
   .cur { display: inline-flex; align-items: center; gap: var(--s-3); height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); font-size: var(--fs-md); white-space: nowrap; }
   .cur:hover, .cur[aria-expanded='true'] { background: var(--c-hover); }

@@ -17,6 +17,8 @@
   import ModeChip from '../components/ModeChip.svelte';
 
   let { take = null }: { take?: string | null } = $props();
+  // the storyboard of this project asked for a shot: add it and go back there (#849)
+  const forBoard = app.route.section === 'footage' && !!app.caps.storyboard;
   type Step = 'name' | 'footage' | 'profile' | 'start';
   const STEPS: { id: Step; label: string }[] = [{ id: 'name', label: 'Name' }, { id: 'footage', label: 'Footage' }, { id: 'profile', label: 'Choices' }, { id: 'start', label: 'Start' }];
   // These seed a keyed instance; App remounts the view when the route's take changes.
@@ -50,7 +52,7 @@
       const r = await app.client.files(take); fileError = false; folder = r.path; other = r.other; const nextGrowing = new Set<string>(); const ours = new Set(uploads.filter((u) => u.state === 'done').map((u) => u.name));
       const sig = (f: TakeFile) => `${f.size}:${f.mtime}`; for (const f of r.files) if (!ours.has(f.name) && last.get(f.name) !== sig(f)) nextGrowing.add(f.name);
       last = new Map(r.files.map((f) => [f.name, sig(f)])); growing = nextGrowing; files = r.files;
-      if (!loadedFiles && r.files.length && step === 'footage' && !uploads.length) step = 'profile'; loadedFiles = true;
+      if (!loadedFiles && !forBoard && r.files.length && step === 'footage' && !uploads.length) step = 'profile'; loadedFiles = true;
     } catch (e) { fileError = true; if (e instanceof ApiError && e.status === 404) { app.error(e, `No project called ${take}`); app.go({ view: 'new', take: null }); } }
   }
   onMount(() => {
@@ -99,6 +101,7 @@
     } catch { profileError = true; }
   }
   $effect(() => { if (step === 'profile' && profiles === null && !profileError) void loadProfiles(); });
+  async function makeBoard() { if (!take) return; startingRun = true; try { await app.client.storyboardMake(take, profile); app.go({ view: 'storyboard', take, profile, section: undefined }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { startingRun = false; } }
   async function startRun() { if (!take) return; startingRun = true; try { await app.client.run(take, runRequestFor(profile, autonomy.level, app.caps.signoff, copilot)); app.go({ view: 'run', take, profile }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { startingRun = false; } }
   const profileDescriptions: Record<string, string> = {
     'talking-head': 'One person to camera with clean cuts and captions.',
@@ -136,7 +139,7 @@
             {#if fileError}<div role="alert">Could not list footage. <button class="btn" onclick={poll}>Try again</button></div>
             {:else if !loadedFiles}<p role="status">Loading footage…</p>
             {:else if files.length}<ul data-testid="take-files">{#each files as file (file.name)}<li><Icon name={file.kind === 'audio' ? 'note' : 'film'} /><span>{file.name}</span><small>{fmtBytes(file.size)}</small><small>{growing.has(file.name) ? 'copying' : 'ready'}</small></li>{/each}</ul>{:else if !uploads.length}<p class="waiting" role="status">Waiting for footage…</p>{/if}{#if other}<p class="help">{other} other file{other === 1 ? '' : 's'} ignored.</p>{/if}
-          </div><div class="nav"><a class="btn ghost" href="#/">Finish later</a><button class="btn primary" disabled={!ready} onclick={() => (step = 'profile')}>Continue<Icon name="next" /></button></div>
+          </div><div class="nav">{#if forBoard}<button class="btn primary" disabled={!ready} onclick={() => app.go({ view: 'storyboard', take, section: undefined })}>Back to the storyboard</button>{:else}<a class="btn ghost" href="#/">Finish later</a><button class="btn primary" disabled={!ready} onclick={() => (step = 'profile')}>Continue<Icon name="next" /></button>{/if}</div>
         </section>
       {:else if step === 'profile'}
         <section class="panel step" aria-labelledby="h-profile"><h2 id="h-profile" tabindex="-1">Choose how this project runs</h2><p class="help">Pick a profile first. Review choices and the pipeline are available below.</p>
@@ -147,7 +150,7 @@
           <div class="nav"><button class="btn ghost" onclick={() => (step = 'footage')}><Icon name="back" />Footage</button><button class="btn primary" disabled={!profiles?.length} onclick={() => (step = 'start')}>Continue<Icon name="next" /></button></div>
         </section>
       {:else}
-        <section class="panel step" aria-labelledby="h-start"><h2 id="h-start" tabindex="-1">Ready to start</h2><dl class="summary"><div><dt>Project</dt><dd>{take}</dd></div><div><dt>Footage</dt><dd>{files.length} file{files.length === 1 ? '' : 's'}</dd></div><div><dt>Profile</dt><dd title={profile}>{profileName(profile)}</dd></div><div><dt>Review</dt><dd>{autonomyName}<small>{autonomyText}</small></dd></div></dl>{#if take && app.caps.copilot}<CopilotChoice {take} {profile} bind:level={copilot} />{/if}<p class="help">The run opens as soon as it starts, so you can watch its progress and decisions.</p><div class="nav"><button class="btn ghost" onclick={() => (step = 'profile')}><Icon name="back" />Choices</button><button class="btn primary" disabled={startingRun || !files.length} onclick={startRun}><Icon name="play" />Start run</button></div></section>
+        <section class="panel step" aria-labelledby="h-start"><h2 id="h-start" tabindex="-1">Ready to start</h2><dl class="summary"><div><dt>Project</dt><dd>{take}</dd></div><div><dt>Footage</dt><dd>{files.length} file{files.length === 1 ? '' : 's'}</dd></div><div><dt>Profile</dt><dd title={profile}>{profileName(profile)}</dd></div><div><dt>Review</dt><dd>{autonomyName}<small>{autonomyText}</small></dd></div></dl>{#if take && app.caps.copilot}<CopilotChoice {take} {profile} bind:level={copilot} />{/if}<p class="help">{app.caps.storyboard ? 'The storyboard shows you the video before anything is rendered. The full run makes the finished video by itself; it does not follow the storyboard yet.' : 'The run opens as soon as it starts, so you can watch its progress and decisions.'}</p><div class="nav"><button class="btn ghost" onclick={() => (step = 'profile')}><Icon name="back" />Choices</button><button class="btn" class:primary={!app.caps.storyboard} disabled={startingRun || !files.length} onclick={startRun}><Icon name="play" />Start run</button>{#if app.caps.storyboard}<button class="btn primary" disabled={startingRun || !files.length} onclick={makeBoard}>Make storyboard</button>{/if}</div></section>
       {/if}
     </div>
   {/if}

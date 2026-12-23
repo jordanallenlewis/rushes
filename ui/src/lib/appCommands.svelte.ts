@@ -3,7 +3,7 @@ import { app } from './app.svelte';
 import { commands, type Command, type PaletteItem, type Provider } from './commands.svelte';
 import { DOCS_URL, FIRST_VIDEO_URL, profileName } from './home';
 import { projectName } from './projects';
-import { leadRun } from './runs';
+import { leadRun, viewOf } from './runs';
 import { SETTINGS_SECTIONS, sectionShown } from './settings';
 import { shell } from './shell.svelte';
 import { appearance } from './theme.svelte';
@@ -56,7 +56,7 @@ export function projectProvider(): Provider {
           return {
             id: `project:${t.take}`, title: named.name, icon: 'film',
             detail: [named.untitled ? '' : t.take, run ? profileName(profile) : 'not started'].filter(Boolean).join(' · '),
-            run: () => (run ? app.go({ view: run.status === 'done' ? 'review' : 'run', take: t.take, profile }) : app.go(app.caps.new_take ? { view: 'new', take: t.take } : { view: 'run', take: t.take, profile })),
+            run: () => (run ? app.go({ view: viewOf(run), take: t.take, profile }) : app.go(app.caps.new_take ? { view: 'new', take: t.take } : { view: 'run', take: t.take, profile })),
           };
         });
       }).catch((e) => app.error(e, 'Could not list the projects'));

@@ -8,7 +8,13 @@ Cuts the master audio to the edit list, finishes the voice, optionally mixes a d
 
 **Joins** (`audio.joins`, both chains). `crossfade` (default): at every join between pieces that do not touch in the source, the outgoing piece runs on into its handle and the incoming one starts early in its own. They overlap for `audio.crossfade_ms` (10 ms) around the cut with equal-power (quarter-sine) gains. The room tone on the two sides is uncorrelated, so its power stays constant: a cut never drops to digital silence. Every piece keeps exactly its own sample count, so picture timing and the frame-count and A/V gates do not move. Handles clamp to a third of each piece, and pieces that touch in the source pass through untouched. Where no handle fits (a piece at the very start or end of the source), that join gets short in-piece fades instead of a butt splice. The same in-piece fades replace the crossfade where a handle would read a prohibited source interval (a sentence the scan dropped, or a redaction span; `prohibited` in `work/scan.json`), so nothing from it reaches the mix; `roomtone` joins never take a room-tone grain from one either. Ordinary cut gaps keep the crossfade. `roomtone`: the `cut.fade_ms` fades, with the take's own room tone laid under each fade at the complementary power. The room tone is the quietest pause frames, at least 120 ms from any word, joined by sine-window overlap-add (`rushes.audio.chain.room_tone`). `fade`: short fades to and from silence. The head and tail of the edit fade from and to silence in every mode.
 
-Two chains, picked by `audio.chain`:
+**Edits without speech.** Rushes uses this mode only when `work/words.json` is readable and contains zero words
+and the edit has no words. Missing or unreadable timing data leaves the usual voice processing and tone checks in place.
+Both chains use the stereo master bus in this mode. Rushes keeps `audio.highpass`, explicit `audio.eq` bands,
+the loudness target and true-peak limiting. It skips voice cleanup, shaping and dynamics and records the reason in
+`work/audio.json`. Wind and other location sound leave music and ambience at their between-phrases levels.
+
+For edits with speech, `audio.chain` selects one of two chains.
 
 **`voice`** (default): the measured voice finish chain in `rushes.audio.chain`, written in numpy/scipy. Every threshold is relative to the take, so a quiet take and a hot take are treated the same:
 
@@ -41,7 +47,7 @@ Loudness is measured with ITU-R BS.1770-4 in numpy and checked against pyloudnor
 
 No step may produce a sample that is not a number. Every step's output is checked. A few stray NaN or Inf samples (at most 1 in 1000) are set to 0, logged, and listed under `stages.nonfinite`; more than that stops the stage with a plain message that names the step. Before any gate, the stage also checks every bus it wrote (`voice_bus`, `fx_bus`, `mix`). In v0.3 a de-esser NaN on a hot OBS mic track (loud speech, then digital silence) turned the whole mix into full-scale noise. The cause was the running mean square going slightly negative after loud audio; it is now clamped at 0.
 
-**`simple`**: a shorter chain. The latency of its denoiser and limiter is taken back, so the audio stays on the picture. It runs high-pass, denoise (only when the room tone needs it), the optional ffmpeg de-esser (`audio.deess`), a gentle 2:1 leveller, an optional music bed with sidechain ducking, two-pass loudness normalisation, measurement, and one linear trim if the loudness is still off. Its output is then centred in stereo (-3 dB per channel, loudness kept) and measured there, so its levels are per channel like qa's. Its music bed is a simple sidechain duck: mono, no hold. The stereo bed and the duck hold (PF8) need `audio.chain = "voice"`.
+**`simple`**: a shorter chain. The latency of its denoiser and limiter is taken back, so the audio stays on the picture. It runs high-pass, denoise (only when the room tone needs it), the optional ffmpeg de-esser (`audio.deess`), a gentle 2:1 leveller, an optional music bed with sidechain ducking, two-pass loudness normalisation, measurement, and one linear trim if the loudness is still off. Its output is then centred in stereo (-3 dB per channel, loudness kept) and measured there, so its levels are per channel like qa's. Its music bed is a simple sidechain duck: mono, no hold. With speech, the stereo bed and the duck hold (PF8) need `audio.chain = "voice"`.
 
 **Soundscape** (`[sound]`): the music bed by section (intro / body / outro), the room ambience under the whole
 voice, and the licence records are planned and mixed here through `chain.finish(beds=...)`, before the gain solve.
@@ -60,7 +66,7 @@ With the voice chain, `audio` gates the finished mix (and `qa` gates the deliver
 | `pause_floor` | Room tone in the pauses (10th percentile of 50 ms frames at least 120 ms from any word) is at or below the limit. | `qa.max_pause_floor` |
 | `no_clipping` | No sample reaches full scale. | |
 
-`qa` also gates the tone of the finished voice, on both chains. It compares `work/voice_bus.wav` (the voice chain's output, before any music bed or SFX) with `work/voice_edit.wav` (the spliced source), on speech frames. The voice bus is used, not the delivered mix: a bed 18 dB under the voice moves the mix's ratios by several dB without saying anything about the voice. The delivered audio's ratios are recorded as information only (`info.tone.mix`).
+`qa` also gates the tone of the finished voice on both chains unless the edit is confirmed to have no speech. It compares `work/voice_bus.wav` (the voice chain's output, before any music bed or SFX) with `work/voice_edit.wav` (the spliced source), on speech frames. The voice bus is used, not the delivered mix: a bed 18 dB under the voice moves the mix's ratios by several dB without saying anything about the voice. The delivered audio's ratios are recorded as information only (`info.tone.mix`).
 
 - `harshness`: the voice may be at most `qa.max_harshness` (1 dB) brighter than its source. Brightness is the speech frames' energy above 5 kHz relative to the whole band (`audiolab.hf_ratio`). A voice more than 2.5 dB darker than its source gets a notice ("may sound dull", naming `audio.deesser` and `audio.eq`), never a failure.
 - `lowmid`: the 150-400 Hz share within `qa.max_lowmid` (3 dB) of the source's, either way.
@@ -83,7 +89,7 @@ A failing gate stops the run with a plain-language cause and a concrete fix (`ru
 
 ## Status
 
-**Full.** The voice chain and its gates are in place, and a shorter chain is available as `simple`. Planned: Silero VAD for the speech mask when no words are available (until then the voice level is used), and LSP Plugins as an optional plugin chain.
+**Full.** The voice chain and its gates are in place, and a shorter chain is available as `simple`. Planned: Silero VAD for the speech mask when word timings are unknown (until then the voice level is used), and LSP Plugins as an optional plugin chain.
 
 ## Why this tool
 
