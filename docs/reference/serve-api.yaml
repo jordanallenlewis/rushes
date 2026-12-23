@@ -503,13 +503,13 @@ paths:
   /api/sharing:
     get:
       tags: [serve]
-      summary: "Share this computer: {on, address, code, code_s, about, jobs, error, pairs: [{id, name, added, used}], paired}. jobs is how many jobs of paired computers run here now; code is the pairing code to read out while one is open; pairs the computers paired with this one; paired the last new pair, announced"
+      summary: "Share this computer: {on, address, code, code_s, about, jobs, error, restored, waiting, pairs: [{id, name, added, used}], paired}. restored: it was on when Rushes closed and was switched on again at this start; waiting: the same, but the address, port or network is missing (error says which) and it is tried again; jobs is how many jobs of paired computers run here now; code is the pairing code to read out while one is open; pairs the computers paired with this one; paired the last new pair, announced"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
     post:
       tags: [serve]
-      summary: "Switch sharing on (a TLS worker on this computer's LAN address that takes pairs) or off (the listener closes): the new state"
+      summary: "Switch sharing on (a TLS worker on this computer's LAN address that takes pairs) or off (the listener closes): the new state. The choice is kept for the next start (rushes serve and the desktop app)"
       requestBody:
         required: true
         content:

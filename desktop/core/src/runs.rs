@@ -66,6 +66,16 @@ pub struct Shared {
     /// Why it could not be switched on.
     #[serde(default)]
     pub error: Option<String>,
+    /// It was on when Rushes closed and cannot start yet: the engine keeps trying.
+    #[serde(default)]
+    pub waiting: bool,
+}
+
+impl Shared {
+    /// Where the owner's switch stands.
+    pub fn wanted(&self) -> bool {
+        self.on || self.waiting
+    }
 }
 
 /// An answer of `/api/sharing`, or `None` when it is not one.
@@ -180,8 +190,12 @@ mod tests {
             on: true,
             jobs: 2,
             error: None,
+            waiting: false,
         };
         assert_eq!(got, Some(want));
+        let waits =
+            sharing(r#"{"data": {"on": false, "waiting": true, "error": "no address"}}"#).unwrap();
+        assert!(waits.wanted() && !waits.on);
         assert_eq!(sharing(r#"{"data": {"on": true}}"#).unwrap().jobs, 0); // an engine from before
         assert_eq!(sharing(r#"{"data": null}"#), None);
     }
