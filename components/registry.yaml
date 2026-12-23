@@ -1363,7 +1363,7 @@ components:
     # mov is the format with alpha (ProRes 4444); --fps takes integers or NTSC rationals; one worker, software Chrome
     subcommand: render
     argv: {"--format": mov, "--fps": "{fps}", "--output": "{out}", "--workers": "1", "--quiet": true,
-           "--no-browser-gpu": true}
+           "--no-browser-gpu": true, "--no-best-effort": true}   # a card with missing media fails; by default it renders without it
     # every call: no telemetry, update check, self-install, optional download, skills sync or preview discovery, and the
     # page reaches only the local render server
     env: {HYPERFRAMES_NO_TELEMETRY: "1", DO_NOT_TRACK: "1", HYPERFRAMES_NO_UPDATE_CHECK: "1",
