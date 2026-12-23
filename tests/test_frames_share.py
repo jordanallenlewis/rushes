@@ -67,6 +67,58 @@ def test_pieces_are_shared_only_with_both_speeds_measured(tmp_path, monkeypatch,
     assert frames.transfer_rate(WORKER) == pytest.approx(123e6) and frames.speeds("skin") == {WORKER: 20.0, "cpu": 500.0}
 
 
+def _shares(monkeypatch, frames_each: list[int], there: list[bool], speeds: tuple[float, float]):  # noqa: ANN202
+    from types import SimpleNamespace
+
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(frames.time, "monotonic", lambda: clock.now)
+    jobs = [{"k": k} for k in range(len(frames_each))]
+    return clock, frames.Shares(jobs, frames_each, there, speeds)
+
+
+def test_a_lane_that_runs_dry_takes_what_the_other_would_finish_later(monkeypatch):
+    """The worker measured slower than it is (its own bench was old): it ends early and takes over what this computer
+    has not begun, but leaves the piece this computer is about to finish."""
+    clock, shares = _shares(monkeypatch, [90, 80, 70, 60, 50], [True, False, False, False, True], (10.0, 10.0))
+    there, here = shares.take(True), shares.take(False)
+    assert (there["k"], here["k"]) == (0, 1)  # each lane's longest first
+    clock.now = 3.0
+    shares.done(True, there)  # 30 frames/s in truth
+    last = shares.take(True)
+    assert last["k"] == 4
+    clock.now = 5.0
+    shares.done(True, last)
+    moved = shares.take(True)  # this computer still has 5 s of piece 1, then 130 frames at 10 a second
+    assert moved["k"] == 2 and shares.moved == 1
+    clock.now = 8.0
+    shares.done(False, here)
+    assert shares.take(False)["k"] == 3  # its own last piece: begun, so nobody takes it any more
+    shares.done(True, moved)
+    assert shares.take(True) is None and shares.take(False) is None and shares.all_begun()
+    assert shares.count == {True: 3, False: 2}
+
+
+def test_the_slower_lane_leaves_the_last_piece_to_the_faster_one(monkeypatch):
+    clock, shares = _shares(monkeypatch, [100, 100, 100], [True, True, False], (50.0, 5.0))
+    shares.take(True)
+    here = shares.take(False)
+    clock.now = 1.0
+    assert shares.take(False) is None  # 20 s here, 3 s on the worker
+    assert shares.take(True)["k"] == 1
+    assert here["k"] == 2
+
+
+def test_no_piece_is_left_or_made_twice_after_the_worker_is_lost(monkeypatch):
+    _, shares = _shares(monkeypatch, [40, 30, 20, 10], [True, True, True, False], (50.0, 5.0))
+    gone = shares.take(True)
+    shares.lose(RuntimeError("asleep"))
+    assert shares.take(True) is None and not shares.all_begun()
+    left = []
+    while (job := shares.take(False)) is not None:
+        left.append(job["k"])
+    assert gone["k"] == 0 and sorted(left) == [1, 2, 3] and shares.all_begun()
+
+
 # ------------------------------------------------------------------------------------------------- a worker process
 def _free_port() -> int:
     with socket.socket() as s:

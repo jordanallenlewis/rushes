@@ -1966,14 +1966,13 @@ def skin(ctx: Ctx) -> None:
         mine = frames_api.share_pieces(ctx, lane, pieces, both)
         there_jobs = [j for j, w in zip(todo, mine, strict=True) if w]
         here_jobs = [j for j, w in zip(todo, mine, strict=True) if not w]
-        for j in here_jobs:
-            look_up(j, False)
         if here_jobs and there_jobs:
             ctx.events.set_lane(f"{device_label(lane.engine, lane.backend)} + {here_name}")
 
     # 2. the retouches here, several pieces at once: a piece never depends on another (a landmarker fresh for each),
     # and one piece alone leaves most cores idle behind its ordered landmark/mask/encode steps
-    def retouch_here(todo: list[dict]) -> dict[int, dict]:
+    def retouch_here(todo: list[dict], shares=None) -> dict[int, dict]:  # noqa: ANN001 - frames.Shares | None
+        """The pieces ``todo``, or with ``shares`` those this machine takes from it while the worker makes the others."""
         if not todo:
             return {}
         budget = ctx.compute_threads()
@@ -2023,61 +2022,102 @@ def skin(ctx: Ctx) -> None:
                     tail_clone,
                 )
 
+        made: dict[int, dict] = {}
+
+        def take_turns() -> None:
+            while (job := shares.take(False)) is not None:
+                if shares.lost is not None and not frames_api.may_fall_back(ctx, shares.lost):
+                    return  # the run was cancelled or may not go on here
+                look_up(job, False)
+                made[job["k"]] = retouch(job)
+                job["here"] = True
+                shares.done(False, job)
+
         if conc <= 1:
+            if shares is not None:
+                take_turns()
+                return made
             return {job["k"]: retouch(job) for job in todo}
         from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
 
         log(f"skin: {len(todo)} pieces to retouch, {conc} at a time" + (" (a process each)" if procs else ""))
         with ThreadPoolExecutor(conc, thread_name_prefix="rushes-skin-piece") as pool:
+            if shares is not None:
+                for turn in [pool.submit(take_turns) for _ in range(conc)]:
+                    turn.result()
+                return made
             # the longest pieces first, so the last one to finish is a short one
             futures = {j["k"]: pool.submit(retouch, j) for j in sorted(todo, key=lambda j: -j["p"].frames)}
             return {k_: fut.result() for k_, fut in futures.items()}
 
     def render_batch(there_jobs: list[dict], here_jobs: list[dict]) -> None:
-        nonlocal device, here_name
+        nonlocal device, here_name, both
         done_jobs: dict[int, dict] = {}
+        batch, there_first = [*there_jobs, *here_jobs], [True] * len(there_jobs) + [False] * len(here_jobs)
         # the worker's share is queued first, this machine's runs meanwhile, then the worker's comes back in order
         lost = None
-        if there_jobs:
+        if lane is not None and (there_jobs or (both is not None and here_jobs)):
             log(f"skin: {len(there_jobs)} piece(s) to retouch on the remote worker")
             remote = frames_api.Remote(ctx, lane)
-            sent: list = []
             settled = False
+
+            def request(j: dict) -> tuple:
+                p, s0 = j["p"], j["s0"]
+                req = frames_api.SkinReq(rush_path, s0, s0 + p.frames, out_fps, j["matte"], j["params"], fmt, tail_clone)
+                where = {"piece": j["k"], "pieces": len(placed), "before": starts[j["k"]], "frames": p.frames}
+                return req, j["dst"], {**where, "total": total, "t_out0": p.out0, "fps": out_fps}
+
             try:
-                for j in there_jobs:
-                    p, s0 = j["p"], j["s0"]
-                    req = frames_api.SkinReq(rush_path, s0, s0 + p.frames, out_fps, j["matte"], j["params"], fmt, tail_clone)
-                    where = {"piece": j["k"], "pieces": len(placed), "before": starts[j["k"]], "frames": p.frames}
-                    sent.append((j, remote.submit(req, j["dst"], **where, total=total, t_out0=p.out0, fps=out_fps)))
-                done_jobs |= retouch_here(here_jobs)
+                if both is None:
+                    for j in there_jobs:
+                        req, dst, where = request(j)
+                        j["future"] = remote.submit(req, dst, **where)
+                    done_jobs |= retouch_here(here_jobs)
+                else:
+                    shares = frames_api.Shares(batch, [j["p"].frames for j in batch], there_first, both)
+                    remote.serve(shares, request)
+                    done_jobs |= retouch_here(here_jobs or batch[:1], shares)
+                    shares.all_begun()
+                    there_jobs = [j for j in batch if not j.get("here")]  # with those nobody began after a failure
                 try:
-                    for j, made in sent:
-                        keep(j, made.result())
+                    for j in there_jobs:
+                        if both is None or j.get("future") is not None:
+                            made = j["future"].result()
+                            if not j["there"]:
+                                look_up(j, True)  # this machine's piece, taken over: kept under the worker's key
+                            keep(j, made)
                 except BaseException as e:  # noqa: BLE001 - the worker's jobs end with the stage, whatever stopped it
                     lost = e
                     if not frames_api.may_fall_back(ctx, e):
                         raise
                 settled = lost is None
+                if both is not None:
+                    shares.note(ctx, lane)
             finally:
                 remote.close(abandon=not settled)
         else:
             done_jobs |= retouch_here(here_jobs)
         if lost is not None:  # the rest runs here, under this machine's keys
-            for j, made in sent:  # pieces that came back beside the failed one are kept
-                if not j.get("cached") and made.done() and not made.cancelled() and made.exception() is None:
+            for j in there_jobs:  # pieces that came back beside the failed one are kept
+                made = j.get("future")
+                if made is None or j.get("cached"):
+                    continue
+                if made.done() and not made.cancelled() and made.exception() is None:
                     keep(j, made.result())
             rest = [j for j in there_jobs if not j.get("cached")]
             if here_name is None:
                 device, here_name = local_device()
+            was_alone = both is None
+            both = None  # a later round of weaker smoothing is not shared with it again
             lane.record(ctx)["frames_on"] = here_name
-            frames_api.fell_back(ctx, lane, lost, here_name, len(rest), relane=both is None)
+            frames_api.fell_back(ctx, lane, lost, here_name, len(rest), relane=was_alone)
             why = open_here() if models is None else None
             for j in rest:
                 j["reason"] = why
                 if why is None:
                     look_up(j, False)
             done_jobs |= retouch_here([j for j in rest if j["reason"] is None and not j.get("cached")])
-        for job in [*there_jobs, *here_jobs]:
+        for job in batch:
             if job["reason"] is None and not job.get("cached"):
                 keep(job, done_jobs[job["k"]])
 
@@ -2099,6 +2139,7 @@ def skin(ctx: Ctx) -> None:
                 job["retries"] = job.get("retries", 0) + 1
                 job["params"] = {**params, "strength": strength}
                 job["cached"] = False
+                job.pop("here", None), job.pop("future", None)
                 if not look_up(job, job["there"]):
                     (there_jobs if job["there"] else here_jobs).append(job)
             render_batch(there_jobs, here_jobs)
