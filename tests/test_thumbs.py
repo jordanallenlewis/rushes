@@ -179,6 +179,9 @@ def _stage_ctx(ctx_factory, tmp_path: Path, face: bool, *, runtime=12.0, size=(9
         for index, word in enumerate("A direct thumbnail uses distinct real frames and honest fallback layouts.".split())
     ]
     write_artifact(ctx.w("words.json"), "words", words)
+    if not ctx.o("meta.json").exists():
+        ctx.o("meta.json").parent.mkdir(parents=True, exist_ok=True)
+        ctx.o("meta.json").write_text(json.dumps({"snippet": {"title": "Video"}}))
     return ctx
 
 
