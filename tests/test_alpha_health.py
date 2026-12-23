@@ -364,3 +364,37 @@ def test_lit_wall_with_the_hue_of_the_shirt_is_a_gap_only_where_the_core_is_open
     assert wall["dip_pixels"] == 0 and wall["holes"] == 1
     assert dips(125, 0.6)["dip_pixels"] == 24000  # mostly subject: a weak matte on a lit fold
     assert dips(75, 0.0)["dip_pixels"] == 24000  # a fold, somewhat lighter than the cloth: a fault in the matte
+
+
+def test_moving_gap_needs_matching_picture():
+    cloth = np.full((240, 320, 3), [110, 65, 50], np.uint8)
+    patch = np.s_[100:130, 150:160]
+    room = cloth.copy()
+    room[patch] = [35, 160, 210]
+    opened = _silhouette()
+    opened[patch] = 0
+    soft = _silhouette()
+    soft[patch] = 0.8
+    # A one-frame fault in solid cloth, even exactly where an arm just covered the room.
+    for neighbour in [(opened, cloth), (opened, room), (_silhouette(), room)]:
+        assert interior_dips(soft, cloth, neighbours=(neighbour,))["dip_pixels"] == 300
+    # A wider fringe of room colour makes the soft patch ambiguous on its own.
+    blurred = cloth.copy()
+    blurred[94:136, 144:166] = [35, 160, 210]
+    assert interior_dips(soft, blurred)["dip_pixels"] == 300
+    assert interior_dips(soft, blurred, neighbours=((opened, cloth),))["dip_pixels"] == 300
+    assert interior_dips(soft, blurred, neighbours=((opened, room),))["dip_pixels"] == 0
+
+
+def test_cloth_fault_touching_a_moving_gap_counts_even_in_the_same_component():
+    opened = _silhouette()
+    opened[100:130, 140:160] = 0
+    soft = _silhouette()
+    soft[100:130, 140:165] = 0.7
+    room = np.full((240, 320, 3), 120, np.uint8)
+    room[100:130, 140:160] = 20
+    blurred = room.copy()
+    blurred[94:136, 134:160] = 20
+    got = interior_dips(soft, blurred, neighbours=((opened, room),))
+    assert got["dip_pixels"] == 150
+    assert got["hole_pixels"] == 600
