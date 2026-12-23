@@ -341,11 +341,23 @@ def _run_matte(
     frames: int = 1,
     on_backend: Callable[[str], None] | None = None,
 ) -> tuple[Any, str]:
+    """The mattes and the backend that made them; ``engine_params`` keeps what that backend really ran with. A worker
+    whose card is too small for the 2048 px model runs the 1024 px one before this computer does: the local fallback
+    uses that model too, on its processor (160 s instead of seconds for three stills)."""
     last: EngineError | None = None
+    tried = ""
+    attempts: list[tuple[str, dict[str, Any]]] = []
     for b in matte.backends[matte.backends.index(matte.backend) :]:
+        params = dict((engine_params or {}).get(b) or matte.manifest.param_defaults())
+        attempts.append((b, params))
+        if b.startswith("remote:") and params.get("model") == "hr-matting":
+            attempts.append((b, {**params, "model": "portrait"}))
+    for b, params in attempts:
+        if b == tried and last is not None and last.kind != "oom":
+            continue  # the worker did not answer: a smaller model does not help
+        tried = b
         d = scratch / f"matte-{b}"
         d.mkdir(parents=True, exist_ok=True)
-        params = dict((engine_params or {}).get(b) or matte.manifest.param_defaults())
         if "temporal" in params:
             params["temporal"] = 0.0
         ectx = EngineCtx(
@@ -354,11 +366,14 @@ def _run_matte(
         if on_backend is not None:
             on_backend(b)
         try:
-            return matte.engine.run(MatteReq(rush=clip, f0=0, f1=frames, fps=STILL_FPS), ectx), b
+            res = matte.engine.run(MatteReq(rush=clip, f0=0, f1=frames, fps=STILL_FPS), ectx)
+            if engine_params is not None:
+                engine_params[b] = params
+            return res, b
         except EngineError as e:
             if e.kind not in ("unavailable", "oom"):
                 raise
-            log(f"WARNING: thumbnails: cut-out on {b} failed ({e.message})")
+            log(f"WARNING: thumbnails: cut-out on {b} with {params.get('model') or 'its model'} failed ({e.message})")
             last = e
     raise last or EngineError("unavailable", f"{matte.manifest.id}: no backend left")
 
@@ -477,6 +492,7 @@ def cutouts(
     shutil.rmtree(scratch, ignore_errors=True)
     scratch.mkdir(parents=True)
     used = matte
+    engine_params = {b: dict(p) for b, p in (engine_params or {}).items()}  # `_run_matte` notes what really ran
     try:
         clip = _still_batch_clip(frames, scratch)
         started = time.monotonic()
