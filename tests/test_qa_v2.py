@@ -1049,3 +1049,33 @@ def test_a_slight_dip_between_the_samples_must_last_two_frames():
     assert not _alpha_health_result(rows(0, 0.0006, 0, between=False), "g")[0]
     split = [*rows(0, 0.0006), {**rows(0.0006)[0], "file": "b", "frame": 2}]
     assert _alpha_health_result(split, "g")[0]  # neighbours are frames of the same piece
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("fault", [False, True])
+def test_matte_gap_in_motion_preserves_adjacent_cloth_fault(reverse, fault):
+    from rushes.stages.qa import _alpha_health_result, _alpha_health_rows
+
+    solid = np.ones((200, 300), np.float32)
+    opened, soft = solid.copy(), solid.copy()
+    opened[80:120, 140:155] = 0
+    soft[80:120, 140:155] = 0.7
+    cloth = np.full((200, 300, 3), 120, np.uint8)
+    room, blurred = cloth.copy(), cloth.copy()
+    room[80:120, 140:155] = 20
+    blurred[74:126, 134:161] = 20
+    if fault:
+        soft[80:120, 162:172] = 0.4
+    frames, pictures = [opened, soft, solid], [room, blurred, cloth]
+    if reverse:
+        frames.reverse()
+        pictures.reverse()
+    rows = _alpha_health_rows("arm", frames, 3, pictures, source_start=50)
+    assert rows[1]["source_frame"] == 51
+    assert rows[1]["dip_pixels"] == (400 if fault else 0)
+    assert _alpha_health_result(rows, "matte_interior_dips")[0] is not fault
+    # A gap two frames away cannot clear a dip.
+    frames.insert(1 if not reverse else 2, solid)
+    pictures.insert(1 if not reverse else 2, cloth)
+    rows = _alpha_health_rows("arm", frames, 4, pictures, source_start=50)
+    assert not _alpha_health_result(rows, "matte_interior_dips")[0]
