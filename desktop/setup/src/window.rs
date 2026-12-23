@@ -658,6 +658,21 @@ impl Inside {
         at(Id::Title, Box4(EDGE, 92.0, wide, 36.0));
         at(Id::Where, Box4(EDGE, 172.0, wide - 100.0, 38.0));
         at(Id::Licence, Box4(EDGE, 136.0, wide, 176.0));
+        let (side, top) = (self.px(14.0), self.px(12.0));
+        let inner = RECT {
+            left: side,
+            top,
+            right: self.px(wide)
+                - side
+                - GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(self.window)),
+            bottom: self.px(176.0) - top,
+        };
+        SendMessageW(
+            self.control(Id::Licence),
+            EM_SETRECT,
+            None,
+            Some(LPARAM(&inner as *const RECT as isize)),
+        );
         at(Id::Bar, STRIP);
         at(Id::Note, Box4(EDGE, 292.0, wide, 20.0));
         // The checkbox follows the text, however many lines that takes.
@@ -1003,15 +1018,15 @@ impl Inside {
     }
 }
 
-/// The licence for a text field: without the empty first line and the spaces that put its title in the middle, which only
-/// works in a font where every letter is as wide.
+/// The licence for a text field: without the empty first line, its left margin and the spaces that put its title in the
+/// middle, which only works in a font where every letter is as wide.
 fn licence() -> String {
     let lines = LICENCE.trim_start().lines().map(|line| {
         let text = line.trim_start();
         if line.len() - text.len() > 12 {
             text
         } else {
-            line
+            line.strip_prefix("   ").unwrap_or(line)
         }
     });
     lines.collect::<Vec<_>>().join("\r\n") // lines() takes the \r of a checkout on Windows as well

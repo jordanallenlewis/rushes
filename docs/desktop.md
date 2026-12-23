@@ -32,8 +32,10 @@ You need no terminal on any system.
     no exception for one program: you would have to
     [switch it off](https://learn.microsoft.com/windows/apps/develop/smart-app-control/overview) for all, so think about
     it first.
-  - **A computer from work or school** can forbid installers for one person. Rushes then says so, and only the people who
-    look after the computer can change it.
+  - **A computer from work or school** can forbid installers for one person. Windows then says that the installation is
+    forbidden by system policy, and only the people who look after the computer can change that. Windows Server forbids it
+    from the start for everybody who is no administrator
+    ([DisableMSI](https://learn.microsoft.com/windows/win32/msi/disablemsi)).
 - **Mac** says that Apple could not check Rushes. Press Done, open System Settings, Privacy & Security, scroll down to
   the line about Rushes and press Open Anyway.
 - **Ubuntu, Debian:** double-click the `.deb` and press Install.

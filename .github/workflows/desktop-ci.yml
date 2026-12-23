@@ -151,6 +151,9 @@ jobs:
           python scripts/app_version.py set "$(python scripts/desktop_msi.py following)"
           tauri bundle --bundles msi
           mv "$(ls desktop/$bundle/msi/*.msi)" out/next.msi
+      - name: Let people without administrator rights install for themselves, as Windows 10 and 11 do
+        # this is a Windows Server, which forbids that unless told otherwise (learn.microsoft.com/windows/win32/msi/disablemsi)
+        run: MSYS_NO_PATHCONV=1 reg add 'HKLM\Software\Policies\Microsoft\Windows\Installer' /v DisableMSI /t REG_DWORD /d 0 /f
       - name: Install, update, go back, fail, repair and remove it, as a person who is no administrator
         timeout-minutes: 25
         run: uv run --no-project --python 3.13 python scripts/desktop_msi.py person --setup out/before-setup.exe --msi out/this.msi --next out/next.msi --out out/person
