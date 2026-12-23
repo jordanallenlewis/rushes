@@ -320,3 +320,16 @@ def test_sponsors_url_owner_handle_passes_but_other_use_fails():
     ):
         bad = run(files=GOOD_FILES + [f("README.md", patch="@@ -0,0 +1 @@\n+" + line + "\n")])
         assert "**Private data:**" in joined(bad.must), line
+
+
+def test_a_whole_private_range_names_no_computer():
+    """Firewall code names the reserved ranges; an address inside one, or a smaller range, is still refused."""
+
+    def says(line):
+        r = run(files=GOOD_FILES + [f("docs/x.md", patch="@@ -0,0 +1 @@\n+" + line + "\n")])
+        return "a private IP address" in joined(r.must)
+
+    ten, home = "10.0" + ".0.0", "192.168" + ".0.0"
+    assert not says(f"BLOCKS = ('{ten}/8', '172.16" + f".0.0/12', '{home}/16', '100.64" + ".0.0/10')")
+    for line in (f"{home}/24", ten, f"{ten}/8 and 10.1" + ".2.3", f"{home}/160"):
+        assert says(line), line

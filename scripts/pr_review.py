@@ -65,6 +65,8 @@ AI_PATTERNS = [
     re.compile(r"noreply@anthr" r"opic\.com", re.I),
 ]
 PRIVATE_IP = re.compile(r"\b(10(\.\d{1,3}){3}|192\.168(\.\d{1,3}){2}|172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2}|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])(\.\d{1,3}){2})\b")
+# The reserved private ranges as a whole (RFC 1918, RFC 6598) name no computer: firewall code and its docs need them.
+PRIVATE_BLOCK = re.compile(r"(?<![\d.])(10\.0\.0\.0/8|172\.16\.0\.0/12|192\.168\.0\.0/16|100\.64\.0\.0/10)(?!\d)")
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 EMAIL_OK = re.compile(r"(@users\.noreply\.github\.com|@example\.(com|org|net)|@localhost|noreply@|@test\b)", re.I)
 HOME_PATH = re.compile(r"(/ho" r"me/[a-z_][a-z0-9_-]*/|/Users/[A-Za-z][^/\s]*/|[A-Z]:\\Users\\[^\\\s]+\\)")
@@ -296,7 +298,7 @@ def review(pr: dict, files: list[dict], commits: list[dict], *, behind_by: int =
             kinds = []
             if HOME_PATH.search(text):
                 kinds.append("a personal path")
-            if PRIVATE_IP.search(text):
+            if PRIVATE_IP.search(PRIVATE_BLOCK.sub("<private range>", text)):
                 kinds.append("a private IP address")
             if any(not EMAIL_OK.search(e) for e in EMAIL.findall(text)):
                 kinds.append("an email address")
