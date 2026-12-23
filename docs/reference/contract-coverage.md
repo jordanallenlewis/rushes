@@ -2,13 +2,14 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-19 of 42 components that Rushes calls have an invocation contract (45%). See [invocation contracts](../explanation/invocation-contracts.md).
+20 of 42 components that Rushes calls have an invocation contract (48%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
 | birefnet | contract | rushes.engines.matte_birefnet:_new_session |
 | claude-code-cli | contract | rushes.agent.claude_code:build_argv |
 | codex-cli | contract | rushes.agent.codex:build_argv |
+| colour-science-ffmpeg-lut3d | contract | rushes.stages.picture:picture |
 | faster-whisper | contract | rushes.engines.asr:faster_whisper |
 | ffmpeg | contract | rushes.hardware:encoder_args |
 | flux2-klein | contract | rushes.generate.scene:SceneProvider.generate |
@@ -37,7 +38,6 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | lumen | pending | graphics |
 | node | pending | graphics |
 | ffprobe-start-time-offsets-ffmpeg-axcorr | pending | ingest |
-| colour-science-ffmpeg-lut3d | pending | picture-filters |
 | ffmpeg-detectors | pending | qa |
 | tesseract | pending | qa |
 | vmaf-ffmpeg-quality-metrics | pending | qa |

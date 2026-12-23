@@ -763,7 +763,13 @@ components:
   - vulkan
   notes: Pipeline = measure (face-patch white balance, luma) -> generate .cube with colour-science -> apply with ffmpeg lut3d. OCIO only when ACES/camera log footage is involved. Ship no third-party LUT
     packs (licences vary).
-  contract: {pending: picture-filters}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_colour_science_ffmpeg_lut3d.py
+    entry: rushes.stages.picture:picture  # ffmpeg only: Rushes imports neither colour-science nor OpenColorIO
+    checked: "2026-12-22"
+    denoise: {light: "hqdn3d=1.5:1.5:6:6", strong: "hqdn3d=3:3:8:8"}
+    lut: "lut3d=file={path}"  # {path} escaped for the option value and again for the filtergraph, never just quoted
+    eq: "eq={eq}"
+    order: [denoise, lut, eq]
 - id: skin-retouch
   stage: picture
   name: Skin retouch (home, deterministic)
