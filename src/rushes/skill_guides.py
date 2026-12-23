@@ -150,6 +150,13 @@ def guidance(job: str, form: str = "short", *, omit: str | None = None) -> tuple
     return "\n\n".join(lines), rows
 
 
+def reminder(jobs: tuple[str, ...]) -> str:
+    """The short form of these jobs' skills, for an agent program that keeps its own conversation."""
+    names = dict.fromkeys(name for job in jobs for name in JOBS[job])
+    head = "Editing skills. They hold for every step from here on, also when earlier messages were shortened:"
+    return "\n\n".join([head, *(short_form(name)[0] for name in names)])
+
+
 def context(cfg: dict) -> int | None:
     """None for hosted providers, zero for a local server of unknown capacity."""
     from . import llm, reply_cache  # noqa: PLC0415
@@ -185,42 +192,87 @@ def _tokens(cfg: dict, text: str) -> int:
     return len(text.encode())
 
 
+def _free(cfg: dict, size: int) -> int:
+    """Tokens for the request itself: the reply, the chat framing and the image patches are taken off first."""
+    return size - int(cfg.get("max_tokens", 1500)) - 128 - 1024 * len(cfg.get("images") or [])
+
+
+def _request(system: str, block: str, user: str, schema: dict | None) -> str:
+    return "\n\n".join((system, block, user, json.dumps(schema, ensure_ascii=False)))
+
+
 def select(cfg: dict, system: str, user: str, schema: dict | None) -> tuple[str, list[dict]]:
+    """The job's skills in the longest form that fits beside the request. ``llm.NoRoom`` when not even the short one
+    does: a job never runs without its skills."""
+    from .llm import NoRoom  # noqa: PLC0415
+
     size = context(cfg)
     job = cfg["job"]
     if size is None:
         return guidance(job, "full")
     if not size:
         return guidance(job)
-    # Reserve chat framing and image patches in addition to the requested completion.
-    free = size - int(cfg.get("max_tokens", 1500)) - 128 - 1024 * len(cfg.get("images") or [])
+    free = _free(cfg, size)
     for form in ("full", "short"):
         block, rows = guidance(job, form)
-        request = "\n\n".join((system, block, user, json.dumps(schema, ensure_ascii=False)))
-        need = _tokens(cfg, request)
+        need = _tokens(cfg, _request(system, block, user, schema))
         if free > 0 and need <= free:
             return block, rows
-    _warn_no_room(job, size, size - free + need)
-    return "", [dict(row, form="none", reason="insufficient context for short guidance") for row in rows]
+    why = f"the editing skills do not fit into the local model's context ({size} tokens)"
+    missing = [dict(row, form="none", reason="insufficient context for short guidance") for row in rows]
+    raise NoRoom(why, missing, size - free + need)
 
 
-def _warn_no_room(job: str, size: int, need: int) -> None:
-    """A job that runs without its skills is never silent: the log and the studio say which one and what helps."""
+TALK_CHARS = 24_000  # the most earlier talk one request carries where the context is no limit
+TALK_CHARS_UNKNOWN = 2_000  # and to a local server that does not say how much it can read
+
+
+def with_talk(cfg: dict, system: str, block: str, user: str, schema: dict | None) -> str:
+    """``user`` after the newest lines of ``cfg["talk"]`` (oldest first) that still fit beside it. Only the talk is ever
+    shortened: the skills keep the form they have without any talk, and the system message is not touched."""
+    size = context(cfg)
+    talk = [str(line) for line in cfg["talk"]]
+    most = TALK_CHARS if size != 0 else TALK_CHARS_UNKNOWN
+
+    def text(n: int) -> str:
+        if not n:
+            return user
+        left = len(talk) - n
+        note = f"; {left} older {'line is' if left == 1 else 'lines are'} left out" if left else ""
+        return f"Earlier in this conversation (oldest first{note}):\n" + "\n".join(talk[-n:]) + f"\n\nNow:\n{user}"
+
+    def fits(n: int) -> bool:
+        if len(text(n)) - len(user) > most:
+            return False
+        return not size or _tokens(cfg, _request(system, block, text(n), schema)) <= _free(cfg, size)
+
+    low, high = 0, len(talk)
+    while low < high:
+        middle = (low + high + 1) // 2
+        low, high = (middle, high) if fits(middle) else (low, middle - 1)
+    return text(low)
+
+
+def stopped(job: str, error: Exception) -> str:
+    """A job that cannot carry its skills does not run, and says so in plain words: in the log and, once per run, in the
+    studio. Returns the sentence."""
     from .disclosure import current  # noqa: PLC0415
     from .roles import JOBS as ROLES  # noqa: PLC0415
     from .util import log  # noqa: PLC0415
 
+    need = getattr(error, "need", 0)
+    much = f"of at least {need} tokens" if need else "that is larger"
+    text = f"{ROLES[job].label}: not done by a model, because {error}. What the rules decide stands."
+    fix = f"Load the model with a context {much}, or allow another service for this job."
     ctx = current()
     if ctx is not None:
         told = ctx._shared.setdefault("skills_no_room", set())
         if job in told:
-            return
+            return f"{text} {fix}"
         told.add(job)
-    text = f"{ROLES[job].label}: the editing skills do not fit into the local model's context ({size} tokens)"
-    fix = f"Load the model with a context of at least {need} tokens, or choose another service for this job."
-    log(f"WARNING: {text}. {fix}")
-    if ctx is not None:
-        ctx.events.notice("warning", f"{text}. {fix}")
+        ctx.events.notice("warning", f"{text} {fix}")
+    log(f"WARNING: {text} {fix}")
+    return f"{text} {fix}"
 
 
 def fingerprint(job: str, cfg: dict | None = None) -> str:

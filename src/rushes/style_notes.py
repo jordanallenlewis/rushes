@@ -32,6 +32,7 @@ import re
 import shlex
 import time
 import tomllib
+from collections.abc import Iterable
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -280,7 +281,7 @@ def _value_schema(key: str) -> dict:
     return {"type": kind}  # the bounds are checked by code: not every server's grammar holds them
 
 
-def _schema(n: int) -> dict:
+def _schema(n: int, keys: Iterable[str] = MODEL_KEYS) -> dict:
     """One row: a phrase by its number, and a key with a value of that key's own kind. A server that decodes under the
     schema cannot name a key or an option that does not exist."""
 
@@ -292,7 +293,7 @@ def _schema(n: int) -> dict:
         "type": "object",
         "additionalProperties": False,
         "required": ["rows"],
-        "properties": {"rows": {"type": "array", "maxItems": MODEL_ROWS, "items": {"anyOf": [row(k) for k in MODEL_KEYS]}}},
+        "properties": {"rows": {"type": "array", "maxItems": MODEL_ROWS, "items": {"anyOf": [row(k) for k in keys]}}},
     }
 
 
@@ -308,7 +309,7 @@ def _ask_model(prof: Any, phrases_: list[str], provider: Any) -> tuple[list[dict
     """Rows for the phrases the phrasebook missed, from the LLM port, and how it went (``ai``); each value is checked
     against the schema on its own, so one bad row never costs the others."""
     from .feedback import _short, notes_provider  # noqa: PLC0415
-    from .llm import LLMError, Provider, TierBudget, ask_json, ask_tiers, log  # noqa: PLC0415
+    from .llm import LLMError, Provider, TierAnswer, TierBudget, ask_json, ask_tiers, halves, in_parts, log  # noqa: PLC0415
     from .profiles import value_errors  # noqa: PLC0415
 
     if not getattr(provider, "enabled", False):
@@ -320,24 +321,42 @@ def _ask_model(prof: Any, phrases_: list[str], provider: Any) -> tuple[list[dict
         options = _value_schema(key).get("enum")
         return f"{key} = {_short(prof.get(key))}: {about(key)}" + (f" (one of {', '.join(options)})" if options else "")
 
-    user = "Settings (key = current value: what it does):\n" + "\n".join(line(k) for k in MODEL_KEYS)
-    user += "\n\nWishes:\n" + "\n".join(f"{i}. {p}" for i, p in enumerate(ask, 1))
+    def question(numbers: list[int], keys: list[str]) -> str:
+        user = "Settings (key = current value: what it does):\n" + "\n".join(line(k) for k in keys)
+        return user + "\n\nWishes:\n" + "\n".join(f"{n}. {ask[n - 1]}" for n in numbers)
+
+    def smaller(request: tuple[list[int], list[str]]) -> list[tuple[list[int], list[str]]]:
+        numbers, keys = request  # first fewer wishes at a time, then fewer settings
+        if len(numbers) > 1:
+            return [(part, keys) for part in halves(numbers)]
+        return [(numbers, part) for part in halves(keys)]
+
+    everything = (list(range(1, len(ask) + 1)), list(MODEL_KEYS))
     start = time.monotonic()
+    calls: list[dict] = []
     try:
         if isinstance(provider, Provider):
             cfg = {**provider.cfg, "max_tokens": MODEL_TOKENS}
-            budget = TierBudget(2, start + MODEL_SECONDS)
-            answer = ask_tiers(cfg, SYSTEM, user, _schema(len(ask)), label="style notes", budget=budget)
+
+            def one(request: tuple[list[int], list[str]], splits: bool) -> TierAnswer:
+                budget = TierBudget(2, start + MODEL_SECONDS)
+                schema = _schema(len(ask), request[1])
+                got = ask_tiers(cfg, SYSTEM, question(*request), schema, label="style notes", budget=budget, splits=splits)
+                if got.data is not None:
+                    calls.append({"job": cfg["job"], "model": got.model, "skills": got.skills})
+                return got
+
+            answer = in_parts(one, everything, lambda parts: {"rows": [r for d in parts for r in d["rows"]]}, smaller)
             if answer.data is None:
                 raise LLMError(answer.why)
             reply = answer.data
         else:
-            reply = ask_json(provider, SYSTEM, user, _schema(len(ask)), retries=0)
+            reply = ask_json(provider, SYSTEM, question(*everything), _schema(len(ask)), retries=0)
     except LLMError as e:
         log(f"style notes: {e}")
         slow = time.monotonic() - start >= MODEL_SECONDS * 0.95
         what = f"the AI did not finish within {MODEL_SECONDS:g} seconds" if slow else "the AI gave no usable answer"
-        return [], {"state": "failed", "message": f"{what}: only the phrases Rushes knows were matched"}
+        return [], {"state": "failed", "message": f"{what}: only the phrases Rushes knows were matched", "calls": calls}
     rows = []
     for x in reply["rows"]:
         key, new, phrase = x["key"], x["value"], ask[x["n"] - 1]
@@ -356,7 +375,7 @@ def _ask_model(prof: Any, phrases_: list[str], provider: Any) -> tuple[list[dict
     message = ""
     if len(phrases_) > len(ask) or len(reply["rows"]) >= MODEL_ROWS:
         message = "the notes are long and not every phrase was looked at: write these settings, then describe the rest"
-    return rows, {"state": "used", "message": message}
+    return rows, {"state": "used", "message": message, "calls": calls}
 
 
 def text_report(d: dict) -> str:

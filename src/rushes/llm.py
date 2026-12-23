@@ -33,7 +33,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 import jsonschema
@@ -48,6 +48,15 @@ class LLMError(Exception):
 
 class ProviderUnavailable(LLMError):
     """The request could not be sent."""
+
+
+class NoRoom(LLMError):
+    """The job's editing skills do not fit beside this request, so there is no reply to use. ``rows``: the skills with
+    form "none" and why; ``need``: the context in tokens that would hold them (0: unknown)."""
+
+    def __init__(self, message: str, rows: list[dict] | None = None, need: int = 0):
+        super().__init__(message)
+        self.rows, self.need = rows or [], need
 
 
 STRUCTURED_MODES = ("auto", "json_schema", "grammar", "tool", "none")
@@ -96,6 +105,7 @@ class Provider:
         self.sent = False
         self.skills: list[dict] = []
         self.system = ""
+        self.user = ""  # what was sent after the system message, with the earlier turns of a conversation
         # how the last call was constrained: {"mode": ..., "why": ...}; "why" names any fallback to free text
         self.constraint: dict[str, str] = {"mode": "none", "why": "no call yet"}
         # who answered the last call: {provider, model, seed} (a detected local server under provider auto)
@@ -124,11 +134,17 @@ class Provider:
         if self.cfg.get("images") and (not self.cfg.get("frames") or p in TEXT_PROGRAMS):
             raise LLMError("frames not allowed")
         if p not in ("none", "auto") and self.cfg.get("job") and not take_free:
-            from .skill_guides import select  # noqa: PLC0415
+            from .skill_guides import select, with_talk  # noqa: PLC0415
 
-            block, self.skills = select(self.cfg, system, user, schema)
+            try:
+                block, self.skills = select(self.cfg, system, user, schema)
+            except NoRoom as e:
+                self.skills = e.rows
+                raise
+            if self.cfg.get("talk"):  # only the talk is shortened, never the skills or the rules
+                user = with_talk(self.cfg, system, block, user, schema)
             system = f"{system}\n\n{block}" if block else system
-            self.system = system
+            self.system, self.user = system, user
         if not take_free and (
             p in TEXT_PROGRAMS
             or p in ("openai", "anthropic")
@@ -151,7 +167,7 @@ class Provider:
                 return local.complete(system, user, schema)
             finally:
                 self.constraint, self.answered = local.constraint, local.answered
-                self.system, self.skills = local.system, local.skills
+                self.system, self.user, self.skills = local.system, local.user, local.skills
         if self.skills and not self.cfg.get("routing"):
             from .disclosure import FRAMES_KEY  # noqa: PLC0415
             from .roles import record  # noqa: PLC0415
@@ -163,7 +179,8 @@ class Provider:
             finally:
                 if self.sent:
                     audit = {**self.cfg, "images": bool(self.cfg.get("images")) or FRAMES_KEY in user}
-                    record(audit, p, "sent", True, self.version or self.cfg.get("model"), self.skills)
+                    outcome = "no room" if any(s["form"] == "none" for s in self.skills) else "sent"
+                    record(audit, p, outcome, True, self.version or self.cfg.get("model"), self.skills)
         return self._send(p, system, user, schema)
 
     def _send(self, p: str, system: str, user: str, schema: dict | None) -> str:
@@ -247,7 +264,9 @@ class Provider:
             req = urllib.request.Request(f"{base}/chat/completions", data=json.dumps(doc).encode(), headers=headers)
             self.sent = True
             with opener.open(req, timeout=float(self.cfg.get("timeout", 300))) as r:
-                return json.loads(r.read())["choices"][0]
+                doc = json.loads(r.read())
+            self._whole(doc.get("usage"), system, user)
+            return doc["choices"][0]
 
         try:
             try:
@@ -262,6 +281,8 @@ class Provider:
                 log(f"llm: {why}")
                 self.constraint = {"mode": "none", "why": why}
                 choice = post({k: v for k, v in req_body.items() if k not in _CONSTRAINT_KEYS})
+        except NoRoom:
+            raise
         except Exception as e:  # noqa: BLE001
             raise LLMError(f"{p} request to {base} failed: {e}") from e
         msg = choice.get("message") or {}
@@ -275,6 +296,15 @@ class Provider:
                 "set llm.thinking = false or raise llm.max_tokens"
             )
         return content
+
+    def _whole(self, usage: Any, system: str, user: str) -> None:
+        """A server of unknown context can cut a long request without a word. When it read far fewer tokens than any text
+        of this length has, the skills cannot be counted on and the reply is not used."""
+        read = usage.get("prompt_tokens") if isinstance(usage, dict) else None
+        if self.skills and type(read) is int and 0 < read * LETTERS_PER_TOKEN < len(system) + len(user):
+            why = f"the server read only {read} tokens of the request"
+            self.skills = [{**row, "form": "none", "reason": why} for row in self.skills]
+            raise NoRoom(f"{why}, too few to hold the editing skills", self.skills)
 
     def _anthropic(self, system: str, user: str, schema: dict | None = None) -> str:
         try:
@@ -315,6 +345,7 @@ class Provider:
         return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
 
 
+LETTERS_PER_TOKEN = 12  # more than any plain text reaches (English has 4 to 5), so a full read never looks cut
 _CONSTRAINT_KEYS = ("response_format", "json_schema", "tools", "tool_choice")
 
 
@@ -362,29 +393,49 @@ class JsonAnswer:
 
 
 def ask_json(
-    provider: Provider, system: str, user: str, schema: dict, check: Callable[[Any], list[str]] | None = None, retries: int = 1
+    provider: Provider,
+    system: str,
+    user: str,
+    schema: dict,
+    check: Callable[[Any], list[str]] | None = None,
+    retries: int = 1,
+    splits: bool = False,
 ) -> Any:
     """Ask for JSON constrained to (and validated against) a JSON Schema and an optional code check; on failure one
     repair round that shows the model its previous reply and the failed rules. Raises LLMError when the output never
-    validates (callers then use their deterministic fallback)."""
+    validates (callers then use their deterministic fallback), and NoRoom when the job's skills do not fit beside the
+    request; ``splits``: the caller then asks again in smaller parts, so the job is not reported as stopped."""
     if isinstance(provider, Provider) and (provider.cfg.get("provider") in TEXT_PROGRAMS or provider.cfg.get("routing")):
-        answer = ask_tiers(provider.cfg, system, user, schema, check, retries=retries)
+        answer = ask_tiers(provider.cfg, system, user, schema, check, retries=retries, splits=splits)
         if answer.data is None:
-            raise LLMError(answer.why)
+            raise NoRoom(answer.why) if answer.no_room else LLMError(answer.why)
         if provider.cfg.get("routing"):
             provider.answered = answer.choice()
         return answer.data
-    return ask_json_detail(provider, system, user, schema, check, retries).data
+    try:
+        return ask_json_detail(provider, system, user, schema, check, retries).data
+    except NoRoom as e:
+        if not splits:
+            _stopped(provider.cfg, e)
+        raise
+
+
+def _stopped(cfg: dict[str, Any], error: NoRoom) -> str:
+    from .roles import record  # noqa: PLC0415
+    from .skill_guides import stopped  # noqa: PLC0415
+
+    record(cfg, "rules", "stopped", skills=error.rows)
+    return stopped(cfg["job"], error)
 
 
 def ask_json_detail(
     provider: Provider, system: str, user: str, schema: dict, check: Callable[[Any], list[str]] | None = None, retries: int = 1
 ) -> JsonAnswer:
     """``ask_json`` with how it went: the number of tries and the constraint used."""
-    msg = user
+    asks = [user]
     last: list[str] = []
     for attempt in range(retries + 1):
-        txt = provider.complete(system, msg, schema)
+        txt = _first_that_fits(provider, system, asks, schema, last)
         try:
             data = extract_json(txt)
             problems = schema_problems(data, schema)
@@ -401,14 +452,22 @@ def ask_json_detail(
             return JsonAnswer(data, attempt + 1, dict(getattr(provider, "constraint", None) or {"mode": "none", "why": ""}))
         last = problems
         log(f"llm: reply failed validation (attempt {attempt + 1}): {problems[:3]}")
-        msg = (
-            user
-            + "\n\nYour previous reply was rejected by the validator:\n"
-            + txt.strip()[:4000]
-            + "\n\nFix these and reply with JSON only:\n- "
-            + "\n- ".join(problems[:10])
-        )
+        fix = "\n\nFix these and reply with JSON only:\n- " + "\n- ".join(problems[:10])
+        rejected = "\n\nYour previous reply was rejected by the validator"
+        asks = [f"{user}{rejected}:\n{txt.strip()[:4000]}{fix}", f"{user}{rejected}.{fix}"]
     raise LLMError(f"LLM output failed validation: {last[:5]}")
+
+
+def _first_that_fits(provider: Provider, system: str, asks: list[str], schema: dict, rejected: list[str]) -> str:
+    """The reply to the first of ``asks`` the skills fit beside: a repair round drops the rejected reply before a skill."""
+    for user in asks:
+        try:
+            return provider.complete(system, user, schema)
+        except NoRoom:
+            if not rejected:
+                raise
+    # the request itself had room, so asking for less would not help
+    raise LLMError(f"LLM output failed validation: {rejected[:5]}")
 
 
 # ------------------------------------------------------------------------------------------------------- text tiers
@@ -613,6 +672,7 @@ class TierAnswer:
     provider_version: str | None = None  # installed program version for CLI answers
 
     skills: list[dict] = field(default_factory=list)
+    no_room: bool = False  # nothing usable, and a service had no room for the skills: a smaller request may still work
 
     def record(self) -> dict:
         return {
@@ -663,15 +723,21 @@ def ask_tiers(
     prefer_hosted: bool = False,
     retries: int = 1,
     budget: TierBudget | None = None,
+    splits: bool = False,
 ) -> TierAnswer:
     """Ask each tier in order for a proposal that passes ``schema`` and ``check`` (one repair round each); the first
-    valid one wins. No tier, every tier down or every reply rejected: ``data`` is None and ``why`` says so."""
+    valid one wins. No tier, every tier down or every reply rejected: ``data`` is None and ``why`` says so.
+
+    A tier whose context cannot hold the job's editing skills is passed over, with nothing sent to it: the next one the
+    person allowed is asked. When none is left the answer has ``no_room``; with ``splits`` the caller asks again for less
+    (``in_parts``), otherwise the job stops here and the person is told."""
     from .roles import record  # noqa: PLC0415
 
     ts, note = tiers(cfg)
     if prefer_hosted and not cfg.get("routing"):
         ts.sort(key=lambda t: t.name != "hosted")
     attempts: list[dict] = []
+    full: NoRoom | None = None
     if not ts:
         record(cfg, "rules", "fallback")
         return TierAnswer(None, None, f"no model tier ({note})", attempts)
@@ -696,6 +762,14 @@ def ask_tiers(
         model = t.provider.cfg.get("model") or None
         try:
             got = ask_json_detail(t.provider, system, user, schema, check, retries=0 if budget else retries)
+        except NoRoom as e:
+            full = e
+            if budget and not t.provider.sent:
+                budget.remaining += 1  # nothing was asked
+            record(cfg, t.why, "no room", t.provider.sent, t.provider.version, e.rows, model)
+            attempts.append({"tier": t.name, "why": t.why, "ok": False, "error": str(e)[:300], "url": t.url, "model": model})
+            log(f"{label}: {t.name} tier passed over ({e})")
+            continue
         except (LLMError, TimeoutError, OSError, ValueError, TypeError, AttributeError, KeyError) as e:
             if not isinstance(e, LLMError) and not cfg.get("routing"):
                 raise
@@ -706,6 +780,7 @@ def ask_tiers(
                 t.provider.sent and not isinstance(e, ProviderUnavailable),
                 t.provider.version or model,
                 t.provider.skills,
+                model,
             )
             msg = str(e)[:300] if isinstance(e, LLMError) else type(e).__name__
             attempts.append(
@@ -732,11 +807,11 @@ def ask_tiers(
                 "constraint": got.constraint,
             }  # fmt: skip
         )
-        record(cfg, t.why, "accepted", t.provider.sent, t.provider.version or model, t.provider.skills)
+        record(cfg, t.why, "accepted", t.provider.sent, t.provider.version or model, t.provider.skills, model)
         why = f"{t.name} tier proposal passed validation ({t.why}; constraint {got.constraint['mode']}: {got.constraint['why']})"
         provider = str(t.provider.cfg.get("provider") or "")
         seed = t.provider.cfg.get("seed") if provider in SEEDED else None
-        digest = prompt_digest(t.provider.system or system, user, schema)
+        digest = prompt_digest(t.provider.system or system, t.provider.user if cfg.get("talk") else user, schema)
         return TierAnswer(
             got.data,
             t.name,
@@ -750,9 +825,40 @@ def ask_tiers(
             provider_version=t.provider.version,
             skills=t.provider.skills,
         )
-    record(cfg, "rules", "fallback")
     fails = "; ".join(f"{a['tier']}: {a['error']}" for a in attempts)
-    return TierAnswer(None, None, f"no valid model proposal ({fails})" + (f"; {note}" if note else ""), attempts)
+    why = f"no valid model proposal ({fails})" + (f"; {note}" if note else "")
+    if full is None:
+        record(cfg, "rules", "fallback")
+    elif not splits:
+        why = _stopped(cfg, full)
+    return TierAnswer(None, None, why, attempts, no_room=full is not None)
+
+
+def halves(rows: list) -> list[list]:
+    """Two parts of a list in its order; none when there is nothing left to part."""
+    return [rows[: len(rows) // 2], rows[len(rows) // 2 :]] if len(rows) > 1 else []
+
+
+def in_parts(
+    ask: Callable[[Any, bool], TierAnswer],
+    request: Any,
+    join: Callable[[list[Any]], Any],
+    split: Callable[[Any], list] = halves,
+) -> TierAnswer:
+    """``ask(request, splits)``; where no service has room for the skills beside it, the same for each part of
+    ``split(request)``, every part with the skills, and the replies put together by ``join``. All parts or nothing."""
+    parts = split(request)
+    answer = ask(request, bool(parts))
+    if answer.data is not None or not answer.no_room or not parts:
+        return answer
+    got = []
+    for part in parts:
+        got.append(in_parts(ask, part, join, split))
+        if got[-1].data is None:
+            return got[-1]
+    log(f"llm: read in {len(got)} parts, so that the editing skills fit beside each")
+    tried = [*answer.attempts, *(a for g in got for a in g.attempts)]
+    return replace(got[-1], data=join([g.data for g in got]), attempts=tried)
 
 
 # The reply cache wraps both entry points (``rushes.reply_cache``): recorded per run, answered from it under --replay.

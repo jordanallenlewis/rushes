@@ -1855,7 +1855,9 @@ def _run(
         if "qa" in names and (ok or ctx.failed == "qa") and "qa" not in (ctx.p("stages.skip") or []):
             from .job_report import finish_report  # noqa: PLC0415
 
-            finish_report(ctx)
+            if lost := finish_report(ctx):  # a job after QA (thumbnails, Shorts): the finished run fails the same proof
+                log(f"qa: FAIL first_choice: no editing skills for {', '.join(lost)}")
+                ctx.failed, ok = ctx.failed or "qa", False
         if ok and "qa" in names:
             write_features(ctx)
         # the mezzanine goes once nothing in this run reads it any more (render, qa, a reframed Short): the runner owns

@@ -60,6 +60,7 @@ Invariants:
 - Confirm speech freezes on camera pixels outside burned captions. Test: tests/test_holds.py::test_caption_change_under_speech
 - Check burned caption alignment and reject unrequested graphics. Test: tests/test_modern_captions.py::test_requested_cards_and_rows
 - Fail unexpected ready-tool fallbacks and report missing tools. Test: tests/test_toolreport.py::test_first_choice_gate
+- Fail a job a model did without its editing skills. Test: tests/test_toolreport.py::test_a_job_without_its_skills_fails_the_proof
 - Check speech-band changes around effects even when recorded spans are clear. Test: tests/test_sfx_content.py::test_speech_band_gate_checks_the_mix_even_when_spans_are_clear
 - Check every stored matte frame for possible interior dips. Test: tests/test_qa_v2.py::test_matte_dips_do_not_depend_on_piece_boundaries
 
@@ -3802,24 +3803,25 @@ def sound_licence_gates(r: QARun) -> None:
 
 def tools_family(r: QARun) -> None:
     """Check the master against the first choices available before any stage ran."""
-    from .. import toolreport  # noqa: PLC0415
+    from .. import job_report, toolreport  # noqa: PLC0415
+    from ..roles import JOBS  # noqa: PLC0415
 
     ctx = r.ctx
     rows = toolreport.collect(ctx.outdir, ctx.p, ctx._shared.get("tool_ready"), ctx.profile.section, after_qa=False)
     r.info["tools"] = rows
     unexpected = toolreport.unexpected(rows, ctx.p)
     failures = [row for row in unexpected if row["ready"]]
-    r.gates["first_choice"] = not failures
+    lost = [JOBS[job].label for job in job_report.without_skills(job_report.known(ctx))]
+    r.gates["first_choice"] = not failures and not lost
     for row in unexpected:
         message = f"{row['best']}: {toolreport.line(row)}"
         r.notices.append(message)
         ctx.events.notice("warning", message, fix=row["fix"])
         log(f"qa: {message}")
-    if failures:
-        r.info["first_choice"] = {
-            "jobs": ", ".join(f"{row['job']} ({row['best']})" for row in failures),
-            "fix": ". ".join(dict.fromkeys(row["fix"] for row in failures)),
-        }
+    if failures or lost:
+        jobs = [f"{row['job']} ({row['best']})" for row in failures] + [f"{label} (editing skills)" for label in lost]
+        fixes = [row["fix"] for row in failures] + ([job_report.SKILLS_FIX] if lost else [])
+        r.info["first_choice"] = {"jobs": ", ".join(jobs), "fix": ". ".join(dict.fromkeys(fixes))}
 
 
 def features_family(r: QARun) -> None:

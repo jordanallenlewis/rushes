@@ -410,14 +410,22 @@ def describe(entry: dict, pack: dict) -> str:
 
 
 def parse_to_run(
-    ctx: Any, base_profile: Any, text: str, *, at: float | None = None, selected: str | None = None, llm: bool = False
+    ctx: Any,
+    base_profile: Any,
+    text: str,
+    *,
+    at: float | None = None,
+    selected: str | None = None,
+    llm: bool = False,
+    messages: list[dict] | None = None,
 ) -> dict:
     """``rushes feedback parse``: the current review pack of the run, then ``parse``; with ``llm`` and a language model
     set up in the profile (``[llm]``; never from edits.json), what the parser does not understand goes to the model
-    through ``feedback.propose``, each proposal checked like a feedback entry. Refuses a text over ``MAX_TEXT``
+    through ``feedback.propose``, each proposal checked like a feedback entry; it gets the person's rules, what is
+    decided and the ``messages`` of the thread so far (``rushes.conversation``). Refuses a text over ``MAX_TEXT``
     characters and an ``at`` that is not a finite number of seconds. Writes no feedback and no edits; building the pack
     rewrites ``work/draft/review.json`` and ``review.md``, as ``rushes review-pack`` and GET review-pack do."""
-    from . import disclosure, review_pack  # noqa: PLC0415
+    from . import conversation, disclosure, job_report, review_pack  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
     from .contract import RushesError  # noqa: PLC0415
     from .llm import Provider  # noqa: PLC0415
@@ -453,8 +461,10 @@ def parse_to_run(
     )
     t = float(at or 0.0)
     for_agent = {"notes": [{"t": t, "text": text, "near": fb._near(pack, t)}], "text": None, "unmapped": []}
+    standing = conversation.standing(take, run, pack, base_profile, messages)
     with disclosure.bound(ctx):
-        props, prof, warns = fb.propose(provider, pack, for_agent, take_prof)
+        props, prof, warns = fb.propose(provider, pack, for_agent, take_prof, standing)
+    job_report.keep_notes(ctx)
     changes = []
     for p in props:
         entry = {k: v for k, v in p.items() if k not in ("why", "proposed")}

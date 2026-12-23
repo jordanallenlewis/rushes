@@ -24,6 +24,9 @@ the master is made. QA checks the measurements at each delivered strength and li
 
 See `out/qa.json` under `info.tools` for the evidence, including on a failed check. For new renders Rushes matches graphics and generated inserts against the overlay IDs in the master and effects against the delivered mix. The completed run also lists the tools in `out/features.json`. Thumbnails run alongside QA and check their scene result when their own stage finishes. Their row appears in the final summary.
 
+The same gate fails a job a language model did without its editing skills (`work/ai_jobs.json` lists the skills of every
+call). Jobs that end after QA, such as thumbnails and Shorts, are checked when the run finishes and fail it the same way.
+
 Each motion graphic needs its own evidence in `work/graphics.json`. A template, font or word entrance Cinetic
 does not support can use HyperFrames. A successful card cannot excuse a failed, blank or missing one. For sound
 effects, a generated sound that cannot fit between words needs both provider provenance and the recorded reason

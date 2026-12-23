@@ -75,6 +75,11 @@ together for the current connection. Use the same steps with `feedback` before a
 `export` before exporting.
 A missing guide blocks the command and `error.fix` gives the exact call. Status, QA and feedback previews stay open.
 
+An agent program shortens a long conversation by itself, and a guide it read early can be lost. Every result therefore has
+a second text after the JSON envelope. The tools that edit repeat the short form of the editing skills. Every tool of a
+take repeats your rules (`style.notes` and `locks` of the profile) and what is decided in the project. The privacy check
+reads that text too, and a withheld result carries nothing of the project. The envelope itself is unchanged.
+
 | Tool | What it does |
 |---|---|
 | `rushes_guide` | Read the bundled skills for `edit`, `feedback` or `export`. |

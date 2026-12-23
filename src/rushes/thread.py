@@ -107,12 +107,13 @@ def say(
         raise RushesError("usage", "the message is empty", fix='rushes thread say <take> --text "cut the long pause"')
     take, run = Path(ctx.take), Path(ctx.outdir)
     with file_lock(take / LOCK):
-        parsed = directions.parse_to_run(ctx, base_profile, clean, at=at, selected=selected, llm=llm)
+        thread = load(take)
+        said_before = thread["messages"]
+        parsed = directions.parse_to_run(ctx, base_profile, clean, at=at, selected=selected, llm=llm, messages=said_before)
         note = None if parsed.get("understood") else {"t": float(at or 0.0), "text": clean, "scope": "video"}
         fb.save(take, run, _merge(fb.read_doc(take), parsed, note), base_profile)
         res = fb.apply_to_run(ctx, base_profile)
         status, answer, said = _reply(parsed, res, note)
-        thread = load(take)
         msgs = list(thread["messages"])
         n = int(msgs[-1]["id"].removeprefix("m")) if msgs else 0
         stamp = now()

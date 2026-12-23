@@ -1042,26 +1042,32 @@ def notes_provider(provider: Any) -> Any:
     return tagged
 
 
-def propose(provider: Any, pack: dict, for_agent: dict, profile: Any = None) -> tuple[list[dict], dict, list[str]]:
+NEAR_LEAST = 20  # decisions a note is always read beside
+
+
+def propose(
+    provider: Any, pack: dict, for_agent: dict, profile: Any = None, standing: Any = None
+) -> tuple[list[dict], dict, list[str]]:
     """Proposals from the LLM port for the notes and free text (``--propose`` only): decision entries in the
     feedback format, each validated against the pack like a feedback entry (``check_entry``), and, given the take's
     ``profile`` (the base profile with the take's own values layered), per-take profile values for whole-video style
     notes ("fewer zooms", "bigger captions"): only ``SAFE_SET_KEYS`` (``profile_errors``) with values the profile schema
-    takes (``with_take_values``); values equal to the current ones are left out. Never applied. Returns (proposals,
-    profile proposal, warnings). Without a provider, or when no reply validates: nothing and the reason."""
-    from .llm import LLMError, ask_json  # noqa: PLC0415
+    takes (``with_take_values``); values equal to the current ones are left out. Never applied. ``standing``
+    (``rushes.conversation``): the person's rules, what is decided and the talk so far. Returns (proposals, profile
+    proposal, warnings). Without a provider, or when no reply validates: nothing and the reason."""
+    from .llm import LLMError, NoRoom, ask_json, halves  # noqa: PLC0415
 
     if not (for_agent.get("notes") or for_agent.get("text")):
         return [], {}, []
     if not getattr(provider, "enabled", False):
         return [], {}, ['--propose: no LLM provider configured ([llm] provider = "none"); notes and text are listed only']
     index = _index(pack)
-    lines = []
+    lines: list[tuple[float, str]] = []
     for sec in KINDS:
         for e in pack.get(sec) or []:
             what = e.get("text") or e.get("title") or e.get("params") or e.get("owner") or ""
             t = e.get("t0", e.get("out0", e.get("t", e.get("src0"))))
-            lines.append(f"{e['id']} [{sec}] at {t}: {what}")
+            lines.append((float(t or 0.0), f"{e['id']} [{sec}] at {t}: {what}"))
 
     def drawn(m: dict | None) -> str:  # a note drawn on the frame (#601): the shape and where, in frame fractions
         if not m:
@@ -1069,12 +1075,12 @@ def propose(provider: Any, pack: dict, for_agent: dict, profile: Any = None) -> 
         on = f" on {m['decisions'][0]}" if m.get("decisions") else ""
         return f"; drawn: a {m['shape']} from ({m['x0']:.2f}, {m['y0']:.2f}) to ({m['x1']:.2f}, {m['y1']:.2f}){on}"
 
-    asks = [
-        f"note at {n['t']} s (on screen: {', '.join(n['near'])}{drawn(n.get('mark'))}): {n['text']}"
+    asks: list[tuple[float | None, str]] = [
+        (float(n["t"]), f"note at {n['t']} s (on screen: {', '.join(n['near'])}{drawn(n.get('mark'))}): {n['text']}")
         for n in for_agent.get("notes") or []
     ]
     if for_agent.get("text"):
-        asks.append(f"free text: {for_agent['text']}")
+        asks.append((None, f"free text: {for_agent['text']}"))
     system = (
         "You turn a reviewer's notes on a video edit into structured decisions. Use only decision ids from the list. "
         "action is approve, reject or change; change takes text (captions), title (chapters), params/hold/place "
@@ -1082,16 +1088,20 @@ def propose(provider: Any, pack: dict, for_agent: dict, profile: Any = None) -> 
         "in seconds and start in output seconds, broll: ids) or edges {src0, src1} (a kept piece's new start or end in "
         "take seconds, cut: ids). Removed sentences, camera moves and source cards take only approve or reject. "
     )
-    user = "Decisions:\n" + "\n".join(lines)
+    settings = ""
     if profile is not None:
         system += (
             'A note about the whole video\'s style (fewer zooms, tighter pauses, no music, bigger captions) goes in "profile": '
             "new values for profile keys from the list only, never for one decision. "
         )
-        user += "\n\nProfile keys a take may set (key=current value):\n" + "\n".join(
+        settings = "\n\nProfile keys a take may set (key=current value):\n" + "\n".join(
             f"{k}={_short(profile.get(k))}" for k in model_keys(profile)
         )
     system += 'Reply with JSON only: {"decisions": [{"id": "...", "action": "...", "why": "..."}], "profile": {}}'
+    decided = ""
+    if standing is not None:  # whole in every request, also when the notes are read in parts
+        system += f"\n\n{standing.rules}" if standing.rules else ""
+        decided = f"{standing.decided}\n\n" if standing.decided else ""
     schema = proposal_schema()
 
     def profile_check(values: dict) -> list[str]:
@@ -1117,8 +1127,32 @@ def propose(provider: Any, pack: dict, for_agent: dict, profile: Any = None) -> 
         return errs + profile_check(d.get("profile") or {})
 
     provider = notes_provider(provider)
+    if standing is not None and standing.talk:
+        provider = copy.copy(provider)
+        provider.cfg = {**provider.cfg, "talk": standing.talk}
+
+    def ask(asks: list[tuple[float | None, str]], lines: list[tuple[float, str]]) -> dict:
+        """One request; where the skills do not fit beside it: one note at a time, then only the decisions near it."""
+        smaller = [(part, lines) for part in halves(asks)]
+        if not smaller and len(lines) > NEAR_LEAST and (t := asks[0][0]) is not None:
+            near = sorted(range(len(lines)), key=lambda k: abs(lines[k][0] - t))[: max(NEAR_LEAST, len(lines) // 2)]
+            smaller = [(asks, [lines[k] for k in sorted(near)])]
+        user = decided + "Decisions:\n" + "\n".join(x for _, x in lines) + settings
+        user += "\n\nReviewer:\n" + "\n".join(x for _, x in asks)
+        try:
+            return ask_json(provider, system, user, schema, check, **({"splits": True} if smaller else {}))
+        except NoRoom:
+            if not smaller:
+                raise
+        got = [ask(*part) for part in smaller]
+        merged = {p["id"]: p for r in reversed(got) for p in r["decisions"]}  # the first note about a decision wins
+        wished: dict = {}
+        for r in reversed(got):
+            wished |= r.get("profile") or {}
+        return {"decisions": list(merged.values()), "profile": wished}
+
     try:
-        r = ask_json(provider, system, user + "\n\nReviewer:\n" + "\n".join(asks), schema, check)
+        r = ask(asks, lines)
     except LLMError as e:
         return [], {}, [f"--propose: no valid proposal ({e}); notes and text are listed only"]
     got = (r.get("profile") or {}) if profile is not None else {}
@@ -1236,12 +1270,19 @@ def apply_to_run(
             # the base profile's [llm], never the take layer: edits.json must not choose where notes are sent;
             # style notes are proposed and checked on top of the take's values as they are after this apply
             take_prof = with_take_values(base_profile, new.get("profile") or {}, "edits.json")
+            from . import job_report  # noqa: PLC0415
+            from .conversation import standing  # noqa: PLC0415
             from .disclosure import bound  # noqa: PLC0415
 
             with bound(ctx):  # the notes hold transcript text: a remote model gets them only after the take's check
                 proposals, profile_proposal, pwarn = propose(
-                    Provider({**base_profile.section("llm"), "job": "notes"}), pack, res["for_agent"], take_prof
+                    Provider({**base_profile.section("llm"), "job": "notes"}),
+                    pack,
+                    res["for_agent"],
+                    take_prof,
+                    standing(take, run, pack, base_profile),
                 )
+            job_report.keep_notes(ctx)
         recs = [{**r, "at": now()} for r in res["applied"] + res["approved"]]
         for applied in res["applied"]:
             applied.pop("previous", None)

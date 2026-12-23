@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .. import script_takes, trims
 from ..artifacts import read_artifact, write_artifact
-from ..llm import LLMError, Provider, ask_json
+from ..llm import LLMError, NoRoom, Provider, ask_json, halves
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..trims import is_filler
 from ..util import log, norm_words, restarts
@@ -163,8 +163,10 @@ def retakes(ctx: Ctx) -> None:
             'Reply with JSON only: {"<id>": ["label", ...]} listing only labelled ids.'
         )
         schema = {"type": "object", "additionalProperties": {"type": "array", "items": {"enum": list(LLM_LABELS)}}}
-        for k in range(0, len(sents), 30):
-            batch = sents[k : k + 30]
+        batches = [sents[k : k + 30] for k in range(0, len(sents), 30)]
+        while batches:
+            batch = batches.pop(0)
+            smaller = halves(batch)
             user = "\n".join(f"{s['id']}: {s['text']}" for s in batch)
             try:
                 r = ask_json(
@@ -173,7 +175,14 @@ def retakes(ctx: Ctx) -> None:
                     user,
                     schema,
                     check=lambda d: [f"unknown id {x}" for x in d if not str(x).isdigit() or int(x) not in ids],
+                    splits=bool(smaller),
                 )
+            except NoRoom as e:
+                if not smaller:
+                    log(f"retakes: stopped ({e}); deterministic flags kept")
+                    break
+                batches[:0] = smaller  # each part carries the skills
+                continue
             except LLMError as e:
                 log(f"retakes: LLM batch skipped ({e}); deterministic flags kept")
                 continue

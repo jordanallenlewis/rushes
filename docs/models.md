@@ -180,8 +180,10 @@ pins = ["review=auto", "ideas=off"]
 
 Use `routing = "first"` or `"best"` and list approved IDs in `services` to allow external calls.
 Each routed run records `ai_jobs` in `out/qa.json` or, for a draft, `work/draft/qa.json`.
-Each attempt lists job, service, data types sent, outcome and version when available. A cached stage makes no calls and
-keeps the attempts of the run that did its work.
+Each attempt lists job, service, model, data types sent, outcome, version when available and the editing skills that went
+with it. A cached stage makes no calls and keeps the attempts of the run that did its work. The questions of the
+storyboard an edit came from are part of its report. What you say to a take (`rushes thread say`, `rushes feedback`)
+is added to `work/ai_jobs.json` at once.
 
 ### Editing skills
 
@@ -194,8 +196,21 @@ Signed-in programs and hosted APIs receive full skill texts with interactive ste
 removed. For a local server Rushes checks the context window, budgets the request and reply, then tries
 the full set followed by the short set. It uses the local tokenizer when available and otherwise budgets
 one token per UTF-8 byte. It reserves 128 tokens for chat formatting and 1,024 per attached image.
-An unknown window defaults to short. If neither set fits a reported window, the job runs without guidance
-and the report records the reason. Rushes never clips a skill to fit.
+An unknown window defaults to short. Rushes never clips a skill to fit and never lets a job run without its skills.
+If neither set fits beside a request, Rushes tries these in order:
+
+1. The next service you allowed for this job. A service you did not allow is never asked.
+2. The same work in smaller parts, each with all the skills: a long take is read in parts and the answers are joined.
+3. The job stops, the rules' result stands, and a message says how large a context the model needs.
+
+A server that quietly cuts a long request is noticed when it reports far fewer tokens than the request has. That reply
+is not used. QA fails a run in which a model did a job without its skills (`first_choice`,
+[stages/qa.md](stages/qa.md)).
+
+In a conversation about a take every message is one complete request: the skills, your own rules (`style.notes` and
+`locks`), what you already decided in this project, then the earlier messages, then the new one. Only the earlier messages
+are ever shortened, from the oldest on. A program that keeps its own conversation gets the same things again with every
+tool result ([how-to/mcp.md](how-to/mcp.md)).
 
 In Studio, open **Outputs → Editing skills by job** to see the form and abbreviated source hash.
 The job report includes the complete hashes. If a bundled file is missing or stale, restore the skills

@@ -14,6 +14,8 @@ and for a future desktop app that hosts the agent session (design note: `docs/de
 
 The server handles `rushes_guide` directly. It also serves the same content at `rushes://guide/edit`,
 `rushes://guide/feedback` and `rushes://guide/export`. Each connection tracks successful reads separately.
+Results of the other tools repeat the skills, the person's rules and the project's decisions in a second text, because the
+agent program may have shortened what it read before (`rushes.agent.standing`).
 Each task returns one full skill per call. Follow `next` with the `skill` argument or append the skill name
 to the resource URI. A run, feedback change or export requires every part of its task in this connection.
 

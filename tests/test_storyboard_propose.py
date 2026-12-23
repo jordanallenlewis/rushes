@@ -2,10 +2,10 @@
 
 import json
 import re
-from types import SimpleNamespace
 
 import pytest
 
+from rushes.llm import TierAnswer
 from rushes.pipeline import Ctx
 from rushes.storyboard import board, propose
 from rushes.storyboard.propose import Story, insert_wishes, mend, rules_plan, sentence_case, unsupported
@@ -20,7 +20,8 @@ def answers(monkeypatch, *replies):
         asked.append({"cfg": cfg, "system": system, "user": user, "schema": schema, "label": label})
         reply = left.pop(0) if left else None
         data = reply(asked[-1]) if callable(reply) else reply
-        return SimpleNamespace(data=data, why="" if data is not None else "no model answers", model="m", provider="p")
+        why = "" if data is not None else "no model answers"
+        return TierAnswer(data, "local" if data is not None else None, why, model="m", provider="p")
 
     monkeypatch.setattr(propose, "ask_tiers", ask)
     return asked

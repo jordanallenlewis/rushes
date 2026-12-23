@@ -1,0 +1,1 @@
+Every AI step keeps its editing skills for the whole run. When they do not fit beside a request, Rushes asks the next service you allowed, then reads the work in smaller parts, and otherwise stops that job and says which context it needs. A run in which a model worked without its skills fails QA.

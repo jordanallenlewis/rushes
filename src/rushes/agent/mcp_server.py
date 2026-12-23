@@ -3,7 +3,8 @@
 stdio only: the server opens no port and serves exactly the agent process that started it. Each CLI tool runs its
 `rushes ... --json` command line in a worker thread (``tools.call_tool``) and returns the envelope as JSON text and as
 structured content; a failed command is an MCP tool error carrying the same envelope, and so is a result the privacy
-check withholds (``rushes.agent.gate``).
+check withholds (``rushes.agent.gate``). A second text beside the envelope says the editing skills, the person's rules and
+the project's decisions again (``rushes.agent.standing``): the agent program may have shortened what it read before.
 
 The session root (``--root``, default the current folder) confines every path argument. The logs of tool
 children are dropped (they can quote the transcript). A cancelled call stops its child's process group; when the server
@@ -22,13 +23,14 @@ from typing import Any
 
 from .. import __version__, skill_guides
 from ..contract import RushesError, envelope
-from . import procs
+from . import procs, standing
 from .tools import GUIDE_TASKS, call_tool, checked_args, required_guide, tool_table
 
 INSTRUCTIONS = (
     "Rushes turns raw footage into a finished video. Read rushes_guide for each task before editing. Each tool returns a JSON "
     "envelope {rushes_json, command, ok, data, error, warnings}; on failure error.fix says what to do; "
-    "data.withheld means the command ran but its result stays on the user's machine. Start with rushes_contract or rushes_stages, run with rushes_run (cached), check rushes_qa_result."
+    "data.withheld means the command ran but its result stays on the user's machine. The text after the envelope says the "
+    "editing skills, the person's rules and the project's decisions again: follow the last one you got. Start with rushes_contract or rushes_stages, run with rushes_run (cached), check rushes_qa_result."
 )
 
 
@@ -92,9 +94,15 @@ def build_server(root: Path | None = None) -> Any:
         args = dict(params.arguments or {})
         task = required_guide(params.name, args)
 
-        def work() -> dict:
-            return call_tool(params.name, args, root=root, on_start=started.append)
+        def work() -> tuple[dict, str]:
+            env = call_tool(params.name, args, root=root, on_start=started.append)
+            try:
+                known = checked_args(params.name, args, root)
+            except RushesError:
+                return env, ""  # nothing ran
+            return env, standing.text(params.name, known, env)
 
+        again = ""
         try:
             if params.name == "rushes_guide":
                 name = args.get("task")
@@ -109,7 +117,7 @@ def build_server(root: Path | None = None) -> Any:
                     fix=f'Call rushes_guide({{"task":"{task}","skill":"{part}"}}) and follow next until null, then retry.',
                 )
             else:
-                env = await anyio.to_thread.run_sync(work, abandon_on_cancel=True)
+                env, again = await anyio.to_thread.run_sync(work, abandon_on_cancel=True)
         except RushesError as exc:
             env = envelope(params.name, False, {}, exc)
         except anyio.get_cancelled_exc_class():
@@ -117,7 +125,7 @@ def build_server(root: Path | None = None) -> Any:
                 threading.Thread(target=procs.stop_group, args=(p,), daemon=True).start()
             raise
         return types.CallToolResult(
-            content=[types.TextContent(type="text", text=json.dumps(env, default=str))],
+            content=[types.TextContent(type="text", text=t) for t in (json.dumps(env, default=str), again) if t],
             structured_content=env,
             is_error=not env.get("ok", False),
         )

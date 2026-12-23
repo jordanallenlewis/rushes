@@ -223,9 +223,13 @@ def fingerprint(cfg: dict[str, Any], store: ReplyStore) -> str | None:
 
 
 def _guidance_key(cfg: dict, prompt: tuple[str, str, dict]) -> str:
+    from .llm import NoRoom  # noqa: PLC0415
     from .skill_guides import select  # noqa: PLC0415
 
-    return hashlib.sha256(canonical(select(cfg, *prompt))).hexdigest()
+    try:
+        return hashlib.sha256(canonical(select(cfg, *prompt))).hexdigest()
+    except NoRoom:
+        return "no room"  # this tier is passed over: nothing is sent to it
 
 
 def tiers_fingerprint(cfg: dict[str, Any], store: ReplyStore, prompt: tuple[str, str, dict] | None = None) -> list[list[str]]:
@@ -354,12 +358,8 @@ def cached_ask_tiers(fn: Callable[..., Any]) -> Callable[..., Any]:
                 store.hit()
                 from .roles import record  # noqa: PLC0415
 
-                record(
-                    cfg,
-                    "local" if hit["tier"] == "local" else hit["provider"],
-                    "replayed",
-                    skills=hit.get("skills"),
-                )
+                service = "local" if hit["tier"] == "local" else hit["provider"]
+                record(cfg, service, "replayed", skills=hit.get("skills"), model=hit.get("model"))
                 return TierAnswer(**hit)
             store.miss("ask_tiers", key, kw.get("label", "llm"))
         with using(None):  # this answer is recorded here, not once more per inner ask_json

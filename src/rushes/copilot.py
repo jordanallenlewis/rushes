@@ -10,6 +10,7 @@ import json
 import time
 from difflib import SequenceMatcher
 from pathlib import Path
+from typing import Any
 
 from . import disclosure, draft, draft_review, llm, review_pack, roles
 from .agent import tools
@@ -28,15 +29,22 @@ def _object(fields: dict) -> dict:
     return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
 
 
-def _ask(cfg: dict, prompt: str, data: dict, schema: dict, images: list[str] | None = None) -> dict:
-    answer = llm.ask_tiers(
-        roles.for_job({**cfg, "images": images or []}, "copilot"),
-        prompt + DATA,
-        json.dumps(data),
-        schema,
-        label="copilot",
-        budget=llm.TierBudget(2, time.monotonic() + float(cfg.get("timeout", 300))),
-    )
+def _ask(cfg: dict, prompt: str, data: dict, schema: dict, images: list[str] | None = None, join: Any = None) -> dict:
+    """One question; where the skills do not fit beside it, each half of ``data`` on its own and then ``join``."""
+    deadline = time.monotonic() + float(cfg.get("timeout", 300))
+
+    def ask(request: tuple[dict, list[str]], splits: bool) -> llm.TierAnswer:
+        return llm.ask_tiers(
+            roles.for_job({**cfg, "images": request[1]}, "copilot"),
+            prompt + DATA,
+            json.dumps(request[0]),
+            schema,
+            label="copilot",
+            budget=llm.TierBudget(2, deadline),
+            splits=splits,
+        )
+
+    answer = llm.in_parts(ask, (data, images or []), join, draft_review.halves) if join else ask((data, images or []), False)
     return answer.data or {}
 
 
@@ -70,13 +78,14 @@ def _direct(ctx: Ctx, cfg: dict, pack: dict, data: dict, images: list[str], repo
         "scenes": {key: [s["t"] for s in row.get("scenes", [])[:100]] for key, row in analysis.get("rushes", {}).items()},
         "screen_text": _screen_text(ctx),
     }
-    brief = _ask(
-        cfg,
-        "Write an edit brief with one short string for each key: " + ", ".join(FIELDS) + ".",
-        context,
-        _object(dict.fromkeys(FIELDS, TEXT)),
-        images,
-    )
+    task = "Write an edit brief with one short string for each key: " + ", ".join(FIELDS) + "."
+    whole = _object(dict.fromkeys(FIELDS, TEXT))
+
+    def one(briefs: list[dict]) -> dict | None:
+        merge = f"{task} The recording was read in consecutive parts: make one brief for all of it from their briefs."
+        return _ask(cfg, merge, {"briefs": briefs}, whole) or None
+
+    brief = _ask(cfg, task, context, whole, images, join=one)
     report["brief"] = brief
     if not brief:
         return
@@ -93,6 +102,7 @@ def _direct(ctx: Ctx, cfg: dict, pack: dict, data: dict, images: list[str], repo
         'Keep at least one cut. Reply {"changes":[{"id":"listed id","reason":"why"}]} or an empty changes list.',
         {"brief": brief, "decisions": choices},
         _object({"changes": {"type": "array", "maxItems": 8, "items": proposal}}),
+        join=lambda parts: {"changes": [c for d in parts for c in d["changes"]][:8]},
     )
     selected = {c["id"]: c["reason"] for c in answer.get("changes", [])}
     if not any(r["id"] not in selected and not r.get("cold_open") for r in pack["cuts"]):
