@@ -752,6 +752,24 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
+  /api/profiles/{profile}/restore:
+    post:
+      tags: [cli]
+      summary: "rushes profile restore <profile>@<n> --json: put a kept version of your own profile back (the current file is kept as a version first); a built-in is refused"
+      parameters: [{$ref: "#/components/parameters/profile_path"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [n]
+              properties:
+                n: {type: integer, minimum: 1}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
   /api/profiles/{profile}/learn:
     get:
       tags: [cli]
@@ -1359,6 +1377,35 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/keep:
+    get:
+      tags: [cli]
+      summary: "rushes keep <take> --profile P --json (capability keep): what the person could keep from the finished video {rows: [{key, label, was, now, why, current, proposed, answer}], ask (accepted, something to keep, not answered or closed), accepted, own (false: a built-in, only a copy can be saved), copy_name, rev, blocked_by_lock, picture}; writes nothing"
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [cli]
+      summary: "rushes keep <take> --always K --video K --again K [--as NAME] --rev R, or --close: {profile, file, written, undo (the version to restore to go back), answers}. Only the always rows are written, into the profile in use or a new one called name; close saves nothing and the question is not asked again for this video"
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                profile: {type: string}
+                answers: {type: object, additionalProperties: {enum: [always, video, again]}}
+                rev: {type: string, description: "the rev of the list the answers are for; needed with answers"}
+                name: {type: string, description: "write into a new profile of this name, built on the one in use"}
+                close: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/signoff:
     get:
       tags: [cli]
@@ -1593,6 +1640,17 @@ paths:
       responses:
         "200": {description: PNG, content: {image/png: {}}}
         "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /media/{take}/{profile}/keep/{view}:
+    get:
+      tags: [media]
+      summary: "PNG: one scene of the video before or after the choices rushes keep lists, at the moment where they differ most; 404 when no picture shows a difference"
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile_path"}
+        - {name: view, in: path, required: true, schema: {enum: [before, after]}}
+      responses:
+        "200": {description: PNG, content: {image/png: {}}}
         "404": {$ref: "#/components/responses/Error"}
 components:
   securitySchemes:

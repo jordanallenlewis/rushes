@@ -368,12 +368,15 @@ def build_app(cfg: Config) -> Starlette:
         return _json(env)
 
     def handle(command: str):  # noqa: ANN202
-        """Turn guard / usage exceptions of a handler into envelopes."""
+        """Turn guard / usage exceptions of a handler into envelopes. What a request changes, a person changed: the
+        studio is theirs (an agent session stays an agent: ``rushes.origin``)."""
+        from .. import origin  # noqa: PLC0415
 
         def deco(fn):  # noqa: ANN001, ANN202
             async def wrapped(request: Request) -> Response:
                 try:
-                    return await fn(request)
+                    with origin.acting(origin.PERSON):
+                        return await fn(request)
                 except _NotFound as e:
                     return _err(command, e.kind, e.what if e.plain else f"not found: {e.what}", e.fix, 404)
                 except _Answer as e:
@@ -541,6 +544,15 @@ def build_app(cfg: Config) -> Starlette:
     async def profile_history_ep(request: Request) -> Response:
         return await cli(["profile", "history", profile_of(request.path_params["profile"]), "--json", *profile_flags()])
 
+    @handle("profile restore")
+    async def profile_restore_ep(request: Request) -> Response:
+        prof = profile_of(request.path_params["profile"])
+        body = await _small_body(request)
+        n = body.get("n")
+        if set(body) != {"n"} or not isinstance(n, int) or isinstance(n, bool) or n < 1:
+            raise RushesError("usage", "n is the number of a kept version", fix='send {"n": 1}')
+        return await cli(["profile", "restore", f"{prof}@{n}", "--json", *profile_flags()])
+
     @handle("profile learn")
     async def profile_learn_ep(request: Request) -> Response:
         from ..style_learn import find_takes  # noqa: PLC0415
@@ -611,6 +623,57 @@ def build_app(cfg: Config) -> Starlette:
             if body.get(k) is not None:
                 argv.append(f"--{k}={_text(body[k], k)}")  # one token: a value starting with - stays a value
         return await cli(argv)
+
+    # ---- keep choices from a finished video (rushes keep)
+    @handle("keep")
+    async def keep_ep(request: Request) -> Response:
+        t = take_dir(request.path_params["take"])
+        body = await _small_body(request) if request.method == "POST" else {}
+        prof = profile_of(request.query_params.get("profile") or body.get("profile"))
+        argv = ["keep", str(t), "--profile", prof, "--json", *profile_flags()]
+        if request.method == "GET":
+            return await cli(argv)
+        from ..keep_style import ANSWERS  # noqa: PLC0415
+
+        if unknown := sorted(set(body) - {"profile", "answers", "name", "rev", "close"}):
+            raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"rev": "...", "answers": {"<key>": "always"}}')
+        if body.get("close") is True:
+            if body.get("answers"):
+                raise RushesError("usage", "closing the question answers nothing", fix='send "close" or "answers"')
+            return await cli([*argv, "--close"])
+        answers = body.get("answers")
+        if not (isinstance(answers, dict) and answers and all(v in ANSWERS for v in answers.values())):
+            raise RushesError("usage", "each answer is always, video or again", fix='"answers": {"captions.position": "always"}')
+        if any("," in k for k in answers):
+            raise RushesError("usage", "a key holds no comma", fix="send the keys GET lists")
+        # what the person saw is what is saved: without the rev of the list there is no telling
+        argv += [f"--{v}={k}" for k, v in answers.items()] + [f"--rev={_text(body.get('rev'), 'rev')}"]
+        argv += [f"--as={_text(body['name'], 'name')}"] if body.get("name") is not None else []
+        return await cli(argv)
+
+    @handle("serve media")
+    async def keep_picture_ep(request: Request) -> Response:
+        """The scene before or after the choices (``keep_style.picture`` finds it once, then the file is there)."""
+        from .. import keep_style  # noqa: PLC0415
+        from ..pipeline import Ctx  # noqa: PLC0415
+        from ..profiles import load  # noqa: PLC0415
+
+        view = request.path_params["view"]
+        take, prof, run = _media(request)
+        none = "the change shows in no picture of this video"
+        if view not in ("before", "after"):
+            raise _NotFound(f"view {view!r}", "choose before or after")
+
+        def find() -> Path:
+            p = load(prof, profile_dirs())
+            pic = keep_style.picture(Ctx(take_dir(take), run, p), p)
+            if pic is None:
+                raise _NotFound(none, "read the values instead", plain=True)
+            return in_run(run, pic[view])
+
+        async with heavy:
+            path = await anyio.to_thread.run_sync(find)
+        return Response(path.read_bytes(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
     def profile_dirs() -> list[str]:
         return [*cfg.profile_paths, *([str(root / "profiles")] if (root / "profiles").is_dir() else [])]
@@ -2304,6 +2367,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/profiles", profiles_ep),
         Route("/api/profiles/{profile}/explain", profile_explain_ep),
         Route("/api/profiles/{profile}/history", profile_history_ep),
+        Route("/api/profiles/{profile}/restore", profile_restore_ep, methods=["POST"]),
         Route("/api/profiles/{profile}/learn", profile_learn_ep, methods=["GET", "POST"]),
         Route("/api/profiles/{profile}/notes", profile_notes_ep, methods=["POST"]),
         Route("/api/takes/{take}/files", take_files_ep),
@@ -2337,6 +2401,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/outputs", outputs_ep),
         Route("/api/takes/{take}/frames", frames_ep),
         Route("/api/takes/{take}/compare", compare_ep),
+        Route("/api/takes/{take}/keep", keep_ep, methods=["GET", "POST"]),
         Route("/api/takes/{take}/signoff", signoff_status_ep),
         Route("/api/takes/{take}/signoff/{group}", signoff_ep, methods=["POST"]),
         Route("/api/takes/{take}/qa", qa_ep),
@@ -2358,6 +2423,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/media/{take}/{profile}/live/{stage}/{k}.jpg", kept_frame_ep),
         Route("/media/{take}/{profile}/file/{name}", file_ep),
         Route("/media/{take}/{profile}/beforeafter/{stage}", beforeafter_ep),
+        Route("/media/{take}/{profile}/keep/{view}", keep_picture_ep),
     ]
     for ext, kind in WEB_TYPES.items():
         mimetypes.add_type(kind, ext)
