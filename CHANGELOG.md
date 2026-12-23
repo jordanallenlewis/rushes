@@ -132,6 +132,7 @@ Upgrading from 0.3:
 
 ### Fixed
 
+- The studio no longer stays black on Windows computers where another program changed how script files are registered.
 #### Cuts and speech
 - Stutters, broken-off words, restarts, doubled words and fillers are cut more reliably, including outdoors, while emphasis and lists stay. Stutters are now cut by default in `talking-head`, `short-vertical` and `screen-tutorial`, and captions show what is heard. ([#576](https://github.com/jordanallenlewis/rushes/pull/576), [#627](https://github.com/jordanallenlewis/rushes/pull/627))
 - Endings are cleaner: no last piece that stops inside a word, no complete sentence lost to street noise, and no long pause left behind. ([#625](https://github.com/jordanallenlewis/rushes/pull/625))
