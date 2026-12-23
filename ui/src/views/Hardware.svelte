@@ -26,6 +26,7 @@
   let list = $state<HTMLUListElement>();
   let more = $state(false); // "More options" stays open once it was opened, whatever the switch in it says
   let paired = $state<PairedWorker[]>([]); let sharing = $state<Sharing | null>(null); let sharingBusy = $state(false);
+  const sharingWanted = $derived(!!sharing && (sharing.on || !!sharing.waiting)); // where the switch stands
 
   const rows = $derived(hw ? deviceRows(hw, live, choice, offlineSince, paired) : []);
   const groups = $derived(hw ? computerGroups(hw, rows, paired, live) : []);
@@ -112,7 +113,7 @@
   }
   /** While this computer is shared, its code, its pairs and a new pair show here as they change. */
   async function loadSharing() {
-    if (!app.caps.sharing || !sharing?.on) return;
+    if (!app.caps.sharing || !sharingWanted) return;
     try { sharing = await app.client.sharing(); } catch { /* the next tick asks again */ }
   }
   // capabilities arrive after the page
@@ -232,7 +233,7 @@
     { id: 'hardware.keep', get title() { return `${KEEP}: turn ${choice.reserve === 'studio' ? 'off' : 'on'}`; }, group: 'Hardware', icon: 'lock', aliases: ['reserve', 'reservation'], when: () => canKeep, run: () => set({ reserve: choice.reserve === 'studio' ? 'run' : 'studio' }) },
     { id: 'hardware.release', title: 'Release the GPU', group: 'Hardware', icon: 'undo', aliases: ['free', 'reservation'], when: () => !!reserved && !busy, run: () => void release() },
     { id: 'hardware.test-worker', title: 'Test the connection to the worker', group: 'Hardware', icon: 'link', aliases: ['ping', 'check'], when: () => (!!hw?.worker || !!pairedOf) && !!app.caps.workers, run: () => { if (!pairedOf) select('worker'); void testWorker(); } },
-    { id: 'hardware.share', get title() { return `Share this computer: turn ${sharing?.on ? 'off' : 'on'}`; }, group: 'Hardware', icon: 'link', aliases: ['lan', 'network', 'pair'], when: () => !!app.caps.sharing && !!sharing, run: () => void share(!sharing?.on) },
+    { id: 'hardware.share', get title() { return `Share this computer: turn ${sharingWanted ? 'off' : 'on'}`; }, group: 'Hardware', icon: 'link', aliases: ['lan', 'network', 'pair'], when: () => !!app.caps.sharing && !!sharing, run: () => void share(!sharing?.on) },
   ]));
 </script>
 
@@ -406,9 +407,11 @@
         <section class="share" aria-labelledby="hw-share" data-testid="sharing">
           <div class="opt">
             <span id="hw-share" class="name">Share this computer</span>
-            <button class="switch" role="switch" aria-checked={sharing.on} aria-labelledby="hw-share" aria-describedby="hw-share-about" disabled={sharingBusy} data-command="hardware.share" onclick={() => share(!sharing?.on)}></button>
+            <button class="switch" role="switch" aria-checked={sharingWanted} aria-labelledby="hw-share" aria-describedby="hw-share-about" disabled={sharingBusy} data-command="hardware.share" onclick={() => share(!sharingWanted)}></button>
           </div>
           <p class="note" id="hw-share-about">{sharing.about}</p>
+          {#if sharing.restored}<p class="note" role="status" data-testid="sharing-restored">Sharing was on when Rushes closed, so it was switched on again.</p>{/if}
+          {#if sharing.waiting}<p class="note" role="status" data-testid="sharing-waiting">Sharing was on when Rushes closed, but it cannot start yet. Rushes keeps trying.</p>{/if}
           {#if sharing.error}<p class="note bad"><Icon name="warn" size={12} />{sharing.error}</p>{/if}
           {#if sharing.on}
             <p class="note">Other computers add it with this address: <span class="mono" data-testid="sharing-address">{sharing.address}</span></p>

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -56,6 +57,30 @@ def test_supervised_server_lives_as_long_as_its_stdin(tmp_path):
     finally:
         p.kill()
         p.wait()
+
+
+def test_a_started_server_tries_to_share_again(tmp_path):
+    """The owner left sharing on, but on another network: the new start says so and opens nothing."""
+    from rushes import worker
+
+    (tmp_path / "takes").mkdir()
+    folder = worker.share_folder()
+    folder.mkdir(parents=True)
+    (folder / "sharing.json").write_text('{"on": true, "networks": ["198.51.100.0/24"]}')
+    (folder / "pairs.json").write_text('{"pairs": [{"id": "p1", "name": "Editor", "token_sha256": "0"}]}')
+    p = _start(tmp_path / "takes", tmp_path / "data", "--supervised", str(spec.API))
+    try:
+        ready = json.loads(p.stdout.readline())
+        ask = urllib.request.Request(f"http://127.0.0.1:{ready['port']}/api/sharing")
+        ask.add_header("Authorization", f"Bearer {ready['token']}")
+        state, end = {}, time.monotonic() + 30
+        while not state.get("waiting") and time.monotonic() < end:
+            time.sleep(0.2)
+            with urllib.request.urlopen(ask, timeout=10) as r:
+                state = json.loads(r.read())["data"]
+        assert state["waiting"] and state["error"] and not state["on"] and state["code"] is None
+    finally:
+        p.communicate(timeout=20)
 
 
 def test_supervised_token_is_never_stored(tmp_path):

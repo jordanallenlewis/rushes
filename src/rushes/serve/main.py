@@ -161,6 +161,7 @@ def serve(args) -> int:  # noqa: ANN001
         port=port,
         ui_dir=ui_dir(args.ui),
         profile_paths=tuple(str(Path(p).resolve()) for p in args.profile_path),
+        share_again=True,
     )
     app = build_app(cfg)
     lan = is_lan(host)

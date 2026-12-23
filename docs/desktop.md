@@ -82,7 +82,8 @@ the Mac's Dock menu does not ask. Logging out and shutting down are never held u
 and the next run continues from there.
 
 **Start Rushes with This Computer**, in the same menu, is off until you switch it on. Rushes then starts without its window
-when you log in. It is set for you only and needs no administrator. Sharing is off after each start.
+when you log in. It is set for you only and needs no administrator. If you
+shared this computer before, sharing comes back too ([how](how-to/two-computers.md#after-a-restart)).
 
 ## Always in sync
 

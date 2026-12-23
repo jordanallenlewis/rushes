@@ -141,7 +141,7 @@ pub fn follow(app: &AppHandle) {
                     said = status;
                 }
                 if !items.switching.load(Ordering::SeqCst) {
-                    let now = (going.can_share, going.sharing.on);
+                    let now = (going.can_share, going.sharing.wanted());
                     if shown != Some(now) {
                         let _ = items.share.set_enabled(now.0);
                         let _ = items.share.set_checked(now.1);
@@ -208,12 +208,12 @@ fn switch(app: &AppHandle, shared: &Shared) -> Result<(), String> {
         return Ok(());
     }
     // the first time it loads the graphics card's libraries
-    let body = format!(r#"{{"on": {}}}"#, !now.on);
+    let body = format!(r#"{{"on": {}}}"#, !now.wanted());
     let answer = http::post(&ready, "/api/sharing", &body, Duration::from_secs(90))
         .map_err(|e| e.to_string())?;
     let after = runs::sharing(&answer.body)
         .ok_or_else(|| format!("The engine answered {}.", answer.status))?;
-    let failed = (after.on == now.on).then(|| {
+    let failed = (after.wanted() == now.wanted()).then(|| {
         after
             .error
             .clone()

@@ -780,7 +780,7 @@ liveRoute('GET', '/api/hardware/live', 'hardware_live', 'serve hardware live', (
 // the computer that shares itself); this computer can be shared too, with its own code and pairs.
 const PAIR_CODE = '246810';
 const paired = [];
-const sharing = { on: false, address: null, code: null, code_s: null, error: null, pairs: [], paired: null, about: "Computers on this network that you pair with can send footage here and run Rushes' models on this computer's GPU and processor." };
+const sharing = { on: false, address: null, code: null, code_s: null, error: null, restored: false, waiting: false, pairs: [], paired: null, about: "Computers on this network that you pair with can send footage here and run Rushes' models on this computer's GPU and processor." };
 function hostOf(text) {
   const t = String(text ?? '').trim();
   try { return new URL(/^[a-z]+:\/\//i.test(t) ? t : `https://${t}`).hostname; } catch { return ''; }
@@ -830,8 +830,8 @@ liveRoute('POST', '/api/workers/{worker}/remove', 'workers', 'serve workers remo
 CAPS.sharing = CAPS.workers;
 liveRoute('GET', '/api/sharing', 'sharing', 'serve sharing', () => sharing);
 liveRoute('POST', '/api/sharing', 'sharing', 'serve sharing', (b) => Object.assign(sharing, b.on === true
-  ? { on: true, address: 'https://studio-pc.local:8792' }
-  : { on: false, address: null, code: null, code_s: null }));
+  ? { on: true, address: 'https://studio-pc.local:8792', restored: false }
+  : { on: false, address: null, code: null, code_s: null, error: null, restored: false, waiting: false }));
 // Show a code: the mock's other computer then pairs at once (as if someone typed it there), so the list and the
 // announcement show.
 liveRoute('POST', '/api/sharing/code', 'sharing', 'serve sharing code', () => {
