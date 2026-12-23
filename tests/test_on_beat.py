@@ -274,3 +274,15 @@ def test_the_gate_is_silent_when_the_cut_ignored_the_music(tmp_path):
     r._arts |= {"work/edl.json": {}, "out/master.json": {}}
     qa.cuts_on_beat_gate(r, tmp_path / "none.wav")
     assert "cuts_on_beat" not in r.gates
+
+
+def test_a_change_of_music_starts_at_the_cut_only_when_the_cut_is_laid_on_it(ctx_factory):
+    from rushes.feedback import rerun_from
+
+    music, both = [{"path": "profile.sound.music"}], [{"path": "profile.sound.music"}, {"path": "profile.cut.max_pause"}]
+    ride = {"cut.engine": "highlights", "cut.on_beat": "auto"}
+    assert rerun_from(music, ctx_factory(**ride)) == "cut"
+    assert rerun_from(music, ctx_factory(**(ride | {"cut.on_beat": "off"}))) == "audio"
+    assert rerun_from(music, ctx_factory(**{"cut.engine": "words", "cut.on_beat": "auto"})) == "audio"
+    assert rerun_from(both, ctx_factory(**{"cut.engine": "words"})) == "cut"  # what the cut does read still counts
+    assert rerun_from([{"path": "profile.sound.sfx_mute"}], ctx_factory(**ride)) == "sfx"

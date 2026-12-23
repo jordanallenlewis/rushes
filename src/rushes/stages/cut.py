@@ -2078,11 +2078,15 @@ def _beat_wanted(ctx: Ctx) -> bool:
     return ctx.p("cut.engine", "words") == "highlights" and ctx.p("cut.on_beat", "off") != "off"
 
 
+def music_unread(ctx: Ctx, key: str) -> bool:
+    """Whether ``key`` is a setting of the music that this take's cut does not use (``rushes.feedback.rerun_from``)."""
+    return any(key == p or key.startswith(p + ".") for p in soundrun.MUSIC_READS) and not _beat_wanted(ctx)
+
+
 def _cut_key_values(ctx: Ctx, values: dict) -> dict:
-    """The music's keys count only when the cuts are laid on it (``_beat_wanted``). ``render.export_timeline = "layered"`` is the render's (it writes the layered timeline after the master); the
+    """The music's keys count only when the cuts are laid on it (``music_unread``). ``render.export_timeline = "layered"`` is the render's (it writes the layered timeline after the master); the
     cut exports its own timeline either way, so layered keys the cut as true does."""
-    if not _beat_wanted(ctx):
-        values = {k: v for k, v in values.items() if not any(k == p or k.startswith(p + ".") for p in soundrun.MUSIC_READS)}
+    values = {k: v for k, v in values.items() if not music_unread(ctx, k)}
     if values.get("render.export_timeline") == "layered":
         return {**values, "render.export_timeline": True}
     return values
