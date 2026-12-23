@@ -91,10 +91,10 @@ re-renders from graphics onward and checks once more.
 
 ## Why this tool
 
-- **HyperFrames** 0.10.25 (Apache-2.0): HTML and CSS seeked frame by frame in headless Chrome, alpha output.
+- **HyperFrames** 0.10.63 (Apache-2.0): HTML and CSS seeked frame by frame in headless Chrome, alpha output.
   Installed pinned by `rushes tools install hyperframes` from the committed lockfile
   (`rushes/data/node/hyperframes/package-lock.json`, `npm ci --ignore-scripts`) into
-  `~/.cache/rushes/node/hyperframes@0.10.25`, with chrome-headless-shell 158.0.8127.107 checked against the folder
+  `~/.cache/rushes/node/hyperframes@0.10.63`, with chrome-headless-shell 158.0.8127.107 checked against the folder
   digests HyperFrames pins. That command is the only network use; `rushes run` never installs or downloads. Every call
   sets `HYPERFRAMES_NO_TELEMETRY=1`, `DO_NOT_TRACK=1`, no update check, no auto-install, a page restricted to the local
   render server, and keeps HyperFrames' config, history and locks inside the install folder. Rushes never runs

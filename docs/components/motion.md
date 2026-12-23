@@ -30,7 +30,7 @@ Optional local:lumen provider (docs/generate.md). Its own page is driven headles
 
 - **Tier:** core (flags: node22, telemetry)
 - **Licence:** Apache-2.0
-- **Pinned:** `0.10.25`  **Update source:** `npm:hyperframes`
+- **Pinned:** `0.10.63`  **Update source:** `npm:hyperframes`
 - **Repo:** https://github.com/heygen-com/hyperframes  **Home:** https://hyperframes.heygen.com
 - **Install:** `npm i -D hyperframes   (Node >= 22.19)`
 - **Used by:** motion, captions, thumbnail, intro  **Formats:** all  **Hardware:** cpu
