@@ -1,1 +1,0 @@
-B-roll no longer contradicts the words or repeats: an insert's `shows` lists what its clip depicts, and a clip is left out (or a chart ends early) where the speaker names somewhere or something else. Each clip shows once per video unless `repeat = true` is set. Captions lifted over a chart's axis also clear its legend, and the presenter card keeps off text inside the B-roll.

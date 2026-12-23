@@ -1,1 +1,0 @@
-Long matte pieces now check for dropouts in bounded windows, and BiRefNet reports the precision it used after fallback. Remote runs verify cached pieces before offering to resume and skip wake attempts and retries for workers blocked by network policy.

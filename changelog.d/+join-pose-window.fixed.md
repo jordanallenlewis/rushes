@@ -1,1 +1,0 @@
-A dissolve at a join is authorised only by face samples within the documented 0.25 s of the cut: a stale matching box up to 0.5 s away no longer counts as a measurement, so such a join is a hard cut with the reason logged.

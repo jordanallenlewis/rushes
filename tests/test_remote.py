@@ -626,6 +626,46 @@ def test_blob_store_cap_counts_partial_uploads_and_the_current_file(worker_facto
     assert sum(f.stat().st_size for f in (w.root / "blobs").iterdir()) <= 4000
 
 
+def test_kept_uploads_leave_room_on_the_disk(worker_factory, monkeypatch):
+    """The oldest uploads go once the disk is short, whatever ``max_blob_gb`` allows; a job or an upload that would
+    still fill it is refused with the reason, so the client uses another device."""
+    import hashlib
+    from collections import namedtuple
+
+    from rushes import worker as wk
+
+    w = worker_factory(max_blob_gb=1).worker
+    disk, other = 100_000, 80_000  # of a small disk 5000 bytes stay free; the owner's files take ``other``
+    files = {"other": other}
+
+    def usage(_path):
+        used = files["other"] + sum(f.stat().st_size for f in w.blobs.iterdir())
+        return namedtuple("usage", "total used free")(disk, used, disk - used)
+
+    monkeypatch.setattr(wk.shutil, "disk_usage", usage)
+
+    def put(n: int, size: int) -> str:
+        data = bytes([n]) * size
+        sha = hashlib.sha256(data).hexdigest()
+        w.put_chunk(sha, 0, data, final=True)
+        os.utime(w.blob(sha), (n, n))
+        return sha
+
+    kept = [put(n, 6000) for n in (1, 2, 3)]
+    assert [w.blob(s).exists() for s in kept] == [False, True, True]  # 12000 of the 15000 bytes there are
+
+    files["other"] = 85_000  # the owner saves something: the next job gives way
+    w._job_room()
+    assert [w.blob(s).exists() for s in kept] == [False, False, True]
+
+    files["other"] = 99_500
+    for act in (w._job_room, lambda: put(4, 1000)):
+        with pytest.raises(EngineError) as e:
+            act()
+        assert e.value.kind == "unavailable" and "almost full" in e.value.message
+    assert not [f for f in w.blobs.iterdir() if not f.name.endswith(".part")]
+
+
 def test_worker_dying_mid_run_is_unavailable(src, tmp_path):
     """A worker killed mid-job (its owner started a game) must make the run fall back, not crash the stage."""
     import socket

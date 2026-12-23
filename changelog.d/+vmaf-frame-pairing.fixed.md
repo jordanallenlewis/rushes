@@ -1,1 +1,0 @@
-The informational VMAF score in the QA report pairs master and mezzanine frames by frame number. Containers with different timestamp bases could make it compare neighbouring frames and report a lower score than the picture earned.

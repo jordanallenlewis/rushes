@@ -1,1 +1,0 @@
-A paired computer's processor now helps: while this computer finishes one matte piece at full size, the paired one finishes the next. The Hardware page shows it as a device with its own switch, and the stage record says how many pieces each computer finished.

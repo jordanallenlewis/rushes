@@ -1,1 +1,0 @@
-Word alignment now opens ONNX Runtime the same way every other model does (no CPU memory arena), DirectML sessions turn off the memory pattern that provider does not support, and ONNX Runtime's telemetry is also turned off by call, which covers Windows builds that ignore `ORT_DISABLE_TELEMETRY`. ONNX Runtime, OpenCV and python-zeroconf have invocation contracts.

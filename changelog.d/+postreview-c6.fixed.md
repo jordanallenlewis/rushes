@@ -1,1 +1,0 @@
-Comparison proxies now use synchronized video and the scanned voice track, and stop on unresolved privacy hits or failed OCR coverage. OCR checks sample frames more accurately, mask custom patterns and clean up QA images, while exposure checks ignore cuts where the camera is hidden on either side.

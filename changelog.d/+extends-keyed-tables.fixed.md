@@ -1,1 +1,0 @@
-A profile that `extends` another and adds one entry to `broll.inserts`, `graphics.callouts`, `graphics.links`, `lint.proper` or `style.targets` no longer silently drops every entry its parent defined: these tables merge by entry name (an entry of the same name replaces the parent's, an empty entry removes it), and `rushes profile explain` names the file of each entry.

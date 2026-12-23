@@ -1,1 +1,0 @@
-An on-screen credit line for footage used under attribution terms: `graphics.credit = { text, place, size, when, main }` shows it while a B-roll insert tagged `credit = true` (or, with `main`, the main source) is on screen, or for the whole video, clear of the caption band; qa's `credit_shown` gate fails when credited footage shows without it.

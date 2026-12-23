@@ -1,1 +1,0 @@
-An `edits.json` `redact` box can set `"patch": true` to paint a passing on-screen element (a tooltip, a notification) out with a clean frame of the same spot instead of blurring it. The patch is refused and the box is blurred when the area around the box moved.

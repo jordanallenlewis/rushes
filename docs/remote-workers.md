@@ -234,7 +234,7 @@ is in the key already). Changing it never re-runs a finished stage. A busy worke
 | `--engines` | all core engines | Engine ids to offer. Plugins are never served. |
 | `--busy-cmd` | none | Run before every job, and again once the job holds the GPU (it may have waited behind another one): a non-zero exit refuses the job (its first output line is the reason) and the client falls back. Use it to keep the GPU for games or other work. |
 | `--idle-exit` | `0` (never) | Exit after this many seconds without a request, so a supervisor can start the worker on demand. |
-| `--max-blob-gb` | `20` | Uploaded input files kept for reuse, completed and in-progress uploads together; the oldest are evicted first, and a file larger than the store is refused. |
+| `--max-blob-gb` | `20` | Uploaded input files kept for reuse, completed and in-progress uploads together; the oldest are evicted first, earlier where the disk has less than 10 GB free (5% of a small disk), and a file larger than the store is refused. |
 | `--max-inflight` | `2` | Requests allowed to decode/encode or transfer concurrently. GPU model calls stay bounded and ordered by the inference gate; values below 2 are raised to 2. |
 | `--keep-warm` | `last` (`RUSHES_WORKER_KEEP_WARM`) | `last` keeps the most recent engine configuration loaded while the configured headroom remains; `none` releases it after every job. Isolated GPU jobs keep the model in their warm child process. |
 | `--warm-headroom-gb` | `0.5` (`RUSHES_WORKER_WARM_HEADROOM_GB`) | Free GPU memory a kept-warm model must leave after its job; with less, the model is released at once. |

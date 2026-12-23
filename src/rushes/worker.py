@@ -8,7 +8,8 @@
 The client side and the wire protocol are in `rushes.engines.remote`. The worker runs Rushes' own in-process engines
 (the same code and version as the client, checked per request), with two bounded requests in flight, each in a folder under
 ``--root``; it never runs plugins. Inputs arrive as sha256-named blobs (kept up to ``--max-blob-gb``, oldest evicted
-first), results are fetched by the client and the job folder deleted (or removed after an hour).
+first; fewer where the disk is short, ``KEEP_FREE``), results are fetched by the client and the job folder deleted (or
+removed after an hour).
 
 Safety: every request except ``/v1/ping`` needs the bearer token (compared in constant time); bind to a LAN address,
 and allow only the client with ``--allow-ip`` and the host firewall. Request and result types are imported only from
@@ -25,6 +26,7 @@ per request and caps connections in total and per address; removing a pair or sw
 jobs, closes its connections and starts no new GPU process.
 
 Invariants:
+- Kept uploads never fill the owner's disk. Test: tests/test_remote.py::test_kept_uploads_leave_room_on_the_disk
 - A second start fails and touches nothing. Test: tests/test_lan_sharing.py::test_a_second_start_fails_and_touches_nothing
 - A silent caller is cut; a paired upload is not. Test: tests/test_lan_sharing.py::test_a_silent_caller_is_cut_but_a_paired_upload_is_not
 - Removing a pair or switching sharing off ends its work. Test: tests/test_lan_sharing.py::test_removing_a_pair_or_switching_sharing_off_ends_its_work
@@ -78,6 +80,7 @@ PAIR_PATHS = ("/v1/pair", "/v1/pair/confirm")  # a shared computer's code exchan
 # A shared computer (`Sharing`) answers on the local network, in the studio's own process: a caller that has not shown a
 # token gets `UNAUTHENTICATED_S` seconds per request (the TLS handshake included), and connections are capped in total
 # and per address. Once a request carries a pair's token it has no time limit, so a long upload or run is never cut.
+KEEP_FREE = 10_000_000_000  # bytes of the disk that uploads leave free (5% of a disk under 200 GB)
 UNAUTHENTICATED_S = 15.0
 MAX_CONNECTIONS = 64
 MAX_CONNECTIONS_PER_ADDRESS = 16
@@ -963,9 +966,28 @@ class Worker:
             self._evict(keep=sha)
             return done.stat().st_size
 
+    def _disk(self) -> tuple[int, int]:
+        """Free bytes on the work folder's disk, and how many of them stay free for its owner and the job's own files."""
+        disk = shutil.disk_usage(self.blobs)
+        return disk.free, min(KEEP_FREE, disk.total // 20)
+
+    def _limit(self) -> int:
+        """The bytes uploads may take now: ``max_blob_gb``, or less where the disk is short."""
+        free, keep = self._disk()
+        used = sum(p.stat().st_size for p in self.blobs.iterdir() if p.is_file())
+        return min(self.max_blob_bytes, max(0, used + free - keep))
+
+    def _job_room(self) -> None:
+        """Before a job writes its frames: drop kept uploads where the disk is short, and refuse a job it cannot hold."""
+        with self.blob_lock:
+            self._evict(keep="")
+            free, keep = self._disk()
+        if free < keep // 5:
+            raise EngineError("unavailable", f"the disk of this computer is almost full ({free / 1e9:.1f} GB free)")
+
     def _room(self, sha: str, size: int, part: Path) -> None:
         """Make room for ``sha`` growing to ``size`` bytes: completed and partial uploads together stay within
-        ``max_blob_gb`` (older completed blobs are evicted first); otherwise the upload is refused."""
+        ``_limit`` (older completed blobs are evicted first); otherwise the upload is refused."""
         cap = self.max_blob_bytes
         if size > cap:
             part.unlink(missing_ok=True)
@@ -974,11 +996,16 @@ class Worker:
         def used() -> int:
             return sum(p.stat().st_size for p in self.blobs.iterdir() if p != part and p.is_file())
 
-        if used() + size <= cap:
+        limit = self._limit()
+        if used() + size <= limit:
             return
         have = part.stat().st_size if part.exists() else 0
-        self._evict(keep=sha, budget=cap - (size - have))  # its counted total includes this part's ``have`` bytes
-        if used() + size > cap:
+        self._evict(keep=sha, budget=limit - (size - have))  # its counted total includes this part's ``have`` bytes
+        if used() + size > limit:
+            if limit < cap:
+                raise EngineError(
+                    "unavailable", f"the disk of this computer is almost full ({self._disk()[0] / 1e9:.1f} GB free)"
+                )
             raise EngineError(
                 "unavailable", f"worker blob store full: other uploads in progress use it (max_blob_gb = {cap / 1e9:g})"
             )
@@ -987,7 +1014,7 @@ class Worker:
         files = sorted((p for p in self.blobs.iterdir() if SHA_RE.match(p.name)), key=lambda p: p.stat().st_mtime)
         parts = sum(p.stat().st_size for p in self.blobs.iterdir() if p.name.endswith(".part") and p.is_file())
         total = sum(p.stat().st_size for p in files) + parts  # partial uploads count, and are not evicted here
-        limit = self.max_blob_bytes if budget is None else budget
+        limit = self._limit() if budget is None else budget
         for p in files:
             if total <= limit:
                 break
@@ -1429,6 +1456,7 @@ class Worker:
                 return dst
 
             req = decode_value(msg.get("req"), path_for, self.type_prefixes, request_types(eng))
+            self._job_room()  # the job holds its inputs by now
             raw_params = msg.get("params")
             params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
             self._check_params(eid, eng, params)

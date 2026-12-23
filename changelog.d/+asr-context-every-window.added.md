@@ -1,1 +1,0 @@
-The recogniser now gets the verbatim primer and a vocabulary (new `transcribe.vocabulary` plus the `lint.proper` spellings) in every 30 s window, not only the first: faster-whisper as `hotwords` (with `hallucination_silence_threshold` 2 s), whisper.cpp as a carried prompt; whisper.cpp threads follow the stage share up to 4 (ggml stalls when it has more threads than free cores).

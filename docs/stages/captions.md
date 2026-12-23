@@ -4,8 +4,11 @@
 
 ## What it does
 
-Every built-in profile burns one line of bold text. Each word lights up from its aligned start until the next word.
-In a pause longer than 0.35 s the light goes out with the word; the line never moves. A crisp dark edge separates both colours from the picture.
+Every built-in profile burns one line of bold text. Spoken highlights normally start at the aligned word time.
+After a gap of at least 60 ms, Rushes listens for the voice rising out of quiet before the first letter.
+The highlight can start up to 250 ms earlier, within the same edit piece. If the word opens a cue, the cue
+can start earlier too. Cut points and the word times in `words.json` and `words_out.json` stay unchanged.
+The light stays on a word until the next one starts, or until the caption goes, so it never blinks; the line never moves. A crisp dark edge separates both colours from the picture.
 Rushes uses the brand accent when it is bright on the outline (4.5:1) and plainly another colour than the text, otherwise it
 adjusts lightness. It never darkens a yellow to raise its contrast with white text: that turns it into mustard.
 At 1920×1080 the line centres near 84% of frame height, with a 4.2 px stroke. At 1080×1920 the centre is near 68%,
@@ -198,10 +201,10 @@ Alternatives:
 | `captions.mode` | `"running"` | `running`: full readable captions; `emphasis`: sparse exact-word cards; `off`: no captions. |
 | `captions.burn` | `true` | Burn captions into the master (read by `render`). |
 | `captions.style` | `"clean"` | Both styles use spoken highlighting by default. |
-| `captions.highlight` | `"spoken"` | What the running captions emphasise. `spoken`: the active word follows the speech word by word (it turns off at the aligned end). `keywords`: the `accent_numbers` / `accent_words` marks. `both`: the active word plus the keywords in `keyword_colour` (an active keyword shows the active colour). `none`: plain lines. Colour only, so the centred line never reflows. `auto` follows `style` (highlight = spoken, clean = keywords); in Shorts it always follows the speech. A value you set applies to Shorts too. |
+| `captions.highlight` | `"spoken"` | What the running captions emphasise. `spoken`: the active word stays lit until the next word or the end of the cue. `keywords`: the `accent_numbers` / `accent_words` marks. `both`: the active word plus the keywords in `keyword_colour` (an active keyword shows the active colour). `none`: plain lines. Colour only, so the centred line never reflows. `auto` follows `style` (highlight = spoken, clean = keywords); in Shorts it always follows the speech. A value you set applies to Shorts too. |
 | `captions.animate` | `"none"` | How each burned-in caption enters: `none` (no motion), `fade` (a slow 250 ms fade-in, for a calm documentary), `pop` (from 80 % scale to full in 120 ms), `bounce` (from 70 % past full and back in 220 ms, playful) or `rise` (up from 0.6 font sizes below its baseline while it fades in). A running cue animates once as it appears; the active word then only changes colour. With `show = "word"` every word enters on its own. |
 | `captions.case` | `"as_spoken"` | Letter case of the burned-in text: `as_spoken`, `upper` or `lower`. Placement measures the text in that case; `captions.srt` and `captions.vtt` keep the words as spoken. |
-| `captions.show` | `"cue"` | `cue`: the whole phrase. `word`: only the word being spoken, one at a time on the aligned word times (big kinetic type for vertical videos; keywords keep their accent colour). Cue timing and the cue files do not change. |
+| `captions.show` | `"cue"` | `cue`: the whole phrase. `word`: only the word being spoken, one at a time on the highlight times (big kinetic type for vertical videos; keywords keep their accent colour). Cue timing and the cue files do not change. |
 | `captions.keyword_colour` | `""` | `highlight = both`: the keywords' colour (`#RRGGBB`); empty = a light tint opposite the accent colour. |
 | `captions.max_chars` | `32` | Maximum characters per caption line. |
 | `captions.lines` | `1` | Lines per caption (1 or 2). |
@@ -238,7 +241,7 @@ For vertical frames, a platform profile's `safe_bottom_px` moves the caption pos
 
 ## Inputs and outputs
 
-- Input: `work/edl.json`, `work/words.json`, `work/analysis.json` (faces), `work/ingest.json`, `work/overlays/*.json`; emphasis mode also reads `work/plan.json` and optional `work/salience.json`.
+- Input: `work/voice.wav` (when available for spoken highlights), `work/edl.json`, `work/words.json`, `work/analysis.json` (faces), `work/ingest.json`, `work/overlays/*.json`; emphasis mode also reads `work/plan.json` and optional `work/salience.json`.
 - `work/words_out.json`: `{schema, words: [[start, end, text]]}` in output time.
 - `work/captions.ass`: styled captions for burn-in.
 - `out/captions.srt`, `out/captions.vtt`: caption tracks when the selected mode produces cues and the corresponding output is enabled; absent in `off` mode.

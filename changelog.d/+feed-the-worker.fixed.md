@@ -1,1 +1,0 @@
-A paired computer's graphics card no longer waits while this computer finishes a matte piece. A piece now lends its memory to the next one while it is at the worker, so the next piece is prepared and sent even when only one 4K piece fits in memory. File cache the system can drop counts as free memory in a container or service with a memory limit.

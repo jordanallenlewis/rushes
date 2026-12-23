@@ -1,1 +1,0 @@
-QA checks every stored matte frame for see-through spots inside the person, not just twelve per piece, reads each stored picture exactly once whatever frame rate the file states, and no longer mistakes a lit wall behind a shirt of the same hue for a fault.

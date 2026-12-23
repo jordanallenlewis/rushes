@@ -1,1 +1,0 @@
-Screen framing checks what each view contains: a crop edge that would cut through a line of text moves (at most 8%) into the nearest empty gutter, every view records its content fill and cut-text share in `work/screen.json`, and qa notices a screen hold of 8 s or more on a view that is mostly empty canvas.

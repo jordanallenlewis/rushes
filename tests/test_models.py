@@ -3,13 +3,15 @@
 import hashlib
 import http.server
 import json
+import socket
 import threading
+import urllib.error
 import urllib.parse
 from pathlib import Path
 
 import pytest
 
-from rushes import models
+from rushes import models, util
 from rushes.cli import main
 from rushes.contract import EXIT, RushesError
 from rushes.engines.ports import is_permissive
@@ -17,11 +19,15 @@ from rushes.engines.ports import is_permissive
 BLOB = b"rushes test weights " * 1000
 
 
+fails: list[int] = []  # HTTP errors the server answers before it serves the file
+
+
 @pytest.fixture
 def server(tmp_path):
     root = tmp_path / "www"
     root.mkdir()
     (root / "w.bin").write_bytes(BLOB)
+    fails.clear()
 
     class H(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *a, **k):
@@ -33,6 +39,8 @@ def server(tmp_path):
                 self.send_header("Location", urllib.parse.unquote(self.path[len("/redir/") :]))
                 self.end_headers()
                 return
+            if fails:
+                return self.send_error(fails.pop(0))
             super().do_GET()
 
         def log_message(self, *a):
@@ -67,6 +75,44 @@ def test_fetch_verifies_hash(server, store):
     with pytest.raises(RushesError):
         models.fetch("toy", registry=_reg(server, size=len(BLOB) + 1))
     assert not [p for p in store.rglob("*") if p.is_file()]
+
+
+@pytest.fixture
+def waits(monkeypatch):
+    """The waits asked for on this thread, skipped. Any other thread still sleeps for real: a poller left by an earlier
+    test must neither count here nor spin."""
+    asked, sleep, me = [], util.time.sleep, threading.get_ident()
+    monkeypatch.setattr(util.time, "sleep", lambda s: asked.append(s) if threading.get_ident() == me else sleep(s))
+    return asked
+
+
+def test_a_wait_on_another_thread_is_not_counted(waits):
+    t = threading.Thread(target=util.time.sleep, args=(0.01,))
+    t.start()
+    t.join()
+    util.time.sleep(5)
+    assert waits == [5]
+
+
+def test_fetch_tries_again_after_a_passing_error(server, waits):
+    fails.extend([504, 429])
+    assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
+    assert waits == [2.0, 8.0]
+
+
+@pytest.mark.parametrize(("codes", "waited"), [([503] * 9, 3), ([403], 0), ([404], 0)])
+def test_fetch_gives_up_with_the_plain_error(server, store, waits, codes, waited):
+    fails.extend(codes)
+    with pytest.raises(RushesError) as e:
+        models.fetch("toy", registry=_reg(server))
+    assert f"HTTP {codes[0]}" in e.value.message and len(waits) == waited
+    assert not [p for p in store.rglob("*") if p.is_file()], "nothing stored"
+
+
+def test_only_passing_network_errors_are_tried_again():
+    passing = [TimeoutError(), ConnectionResetError(), urllib.error.URLError(TimeoutError())]
+    lasting = [None, ConnectionRefusedError(), OSError(28, "disk full"), urllib.error.URLError(socket.gaierror(-2, "no name"))]
+    assert all(map(util.passing_network_error, passing)) and not any(map(util.passing_network_error, lasting))
 
 
 def test_fetch_stores_verified_file_and_is_idempotent(server, store):

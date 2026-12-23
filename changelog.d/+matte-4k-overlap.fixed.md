@@ -1,1 +1,0 @@
-4K mattes on a remote GPU overlap their pieces again. The shared memory budget only had room for one 4K piece, so the GPU waited while each piece was finished on this computer; the budget now follows the memory that is free.

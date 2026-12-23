@@ -1,1 +1,0 @@
-Background blur (bokeh) composites its frames on the GPU when PyTorch and a GPU are available (CUDA, ROCm, Apple MPS or Intel XPU; `pip install "rushes[gpu]"`): about 2.6 times faster at 4K, with the same quality checks. `hardware.accel = "cpu"` keeps the CPU path.

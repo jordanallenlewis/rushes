@@ -42,14 +42,15 @@ def test_a_screen_reframe_keeps_its_own_zoom_caps():
 
 
 def test_a_short_piece_after_a_pushed_in_piece_holds_instead_of_a_3_frame_glide():
-    """The #538 shape: a push-in fills a piece, then a 3-frame piece before the next move. Stepping back to wide over
-    3 frames is the step min_cut_step hides, so the planner keeps the clean cut and says why."""
+    """A three-frame piece (#538) can hold the previous crop but cannot glide back to wide."""
     pieces = make_pieces([6.0, 0.1, 6.0])
     assert pieces[1]["f1"] - pieces[1]["f0"] == 3
     plan = plan_(pieces, words_for(pieces), face_track(pieces), FPS, cfg(min_cut_step=0.12, flow=True), chapters=[])
     f = pieces[1]["f0"]
-    assert not [m for m in plan.moves if int(m["f0"]) == f]  # no glide on the short piece
-    assert any("too short to change the framing smoothly" in c["reason"] for c in plan.considered)
+    (hold,) = [m for m in plan.moves if m["f0"] == f]
+    assert hold["ease"] == "hold" and hold["f1"] == pieces[2]["f0"]
+    sc, _, _ = sample(M.segments(plan.moves), pieces[-1]["f1"])
+    assert sc[f - 1] > 1.0 and sc[f : f + 4] == [sc[f - 1]] * 4
     g, info = M.gates(plan.doc())
     assert g["moves_smooth"], info["moves"]["jitter"]
     assert all(M.smoothness(m)[0] for m in plan.moves)

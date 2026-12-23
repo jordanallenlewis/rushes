@@ -1,1 +1,0 @@
-Damaged source frames (black or garbled in bands) no longer reach the edit: analysis finds them, the cut leaves out sentences spoken over them and covers a flash with the last good picture, and background blur, light matching and thumbnails ignore them. A short exposure jump inside a shot is now evened out.

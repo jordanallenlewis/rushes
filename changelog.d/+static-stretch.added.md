@@ -1,1 +1,0 @@
-QA can flag long stretches with no picture change (`qa.max_static_s`, off by default; about 20 s suits creator edits): the new `static_stretch` gate lists each stretch with no B-roll, card, graphic, layout change or camera move beyond the slow flow, with its times.
