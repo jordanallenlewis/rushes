@@ -7,7 +7,7 @@ import tomllib
 
 import pytest
 
-from rushes import profile_edit, schema
+from rushes import profile_edit, schema, share
 from rushes import profile_history as H
 from rushes import profiles as P
 from rushes.contract import RushesError
@@ -81,12 +81,13 @@ def test_export_merges_own_layers_over_the_nearest_builtin(tmp_path):
         'extends = "mine"\nbrand = "brand.toml"\n[cut]\nmax_pause = 0.5\n[style.targets]\ncuts_per_min = { value = 9 }\n'
     )
     (d / "brand.toml").write_text('[brand]\nname = "Show"\n')
-    text, values = H.export(P.load("child", [str(d)]))
-    doc = tomllib.loads(text)
-    assert doc["extends"] == "builtin:talking-head" and doc["brand"] == "brand.toml" and doc["name"] == "child"
+    out = share.export(P.load("child", [str(d)]))
+    doc = tomllib.loads(out.shared.text())
+    assert doc["extends"] == "builtin:talking-head" and "brand" not in doc and "name" not in doc
     assert doc["captions"] == {"max_chars": 28} and doc["cut"] == {"max_pause": 0.5}
     assert doc["style"]["targets"] == {"cuts_per_min": {"value": 9}}
     assert "brand_values" not in doc and "max_pause" not in str(doc.get("captions"))  # no built-in values copied in
+    assert {x.key for x in out.left_out} == {"brand", "brand_values.name"}
 
 
 @pytest.mark.parametrize(
@@ -100,10 +101,14 @@ def test_export_merges_own_layers_over_the_nearest_builtin(tmp_path):
         ('[package]\ndescription = "key ' + "sk-" + 'abcdefghijklmnopqrstuvwxyz0123"', "credential"),  # split for scanners
     ],
 )
-def test_export_refuses_paths_hosts_and_secrets(tmp_path, line, why):
+def test_paths_hosts_and_secrets_never_travel(tmp_path, line, why):
+    """The class list keeps their settings out of the file; the last check knows them too."""
     d = _mine(tmp_path, MINE + "\n" + line + "\n")
-    with pytest.raises(RushesError, match=why):
-        H.export(P.load("mine", [str(d)], validate_it=False))
+    out = share.export(P.load("mine", [str(d)], validate_it=False))
+    key, value = next(iter(P.flatten(tomllib.loads(line)).items()))
+    assert [x.key for x in out.left_out] == [key] and key not in out.shared.values
+    assert str(value) not in out.shared.text() + out.lock
+    assert why in H.refusals({key: value})[0]
 
 
 def test_public_links_export_fine():
@@ -168,7 +173,8 @@ def test_import_refuses_program_before_replacing(tmp_path, capsys, program_setti
     src.write_text(H.dumps({"extends": "builtin:talking-head", key: value}, []))
     assert main(["profile", "import", str(src), "--dir", str(dest), "--yes", "--json"]) != 0
     message = json.loads(capsys.readouterr().out)["error"]["message"]
-    assert f"{key}: " in message
+    table = next((t for t in ("generate.providers", "thumbnails.creative") if key.startswith(t)), key)
+    assert f"{table}: does not belong in a shared style" in message or "nested more than" in message
     assert (dest / "mine.toml").read_text() == MINE
     assert not H.versions(dest / "mine.toml")
 
@@ -178,9 +184,9 @@ def test_export_omits_program_from_parent_and_keeps_style(tmp_path, program_sett
     d = _mine(tmp_path, H.dumps({key: value}, []))
     (d / "child.toml").write_text('extends = "mine"\n[captions]\nmax_chars = 28\n')
     prof = P.load("child", [str(d)])
-    text, values = H.export(prof)
-    assert key not in values and key not in P.flatten(tomllib.loads(text))
-    assert values["captions.max_chars"] == 28 and prof.get(key) == value
+    out = share.export(prof).shared
+    assert key not in out.values and key not in P.flatten(tomllib.loads(out.text()))
+    assert out.values["captions.max_chars"] == 28 and prof.get(key) == value
 
 
 def test_serve_refuses_program_overrides(tmp_path, program_setting):
@@ -205,11 +211,9 @@ def test_serve_refuses_program_overrides(tmp_path, program_setting):
     asyncio.run(check())
 
 
-def test_cli_export_uses_schema_for_new_program_keys(tmp_path, monkeypatch):
+def test_cli_export_leaves_out_everything_about_generators(tmp_path):
     from rushes.cli import main
 
-    fields = schema.SPEC["generate"]["providers"][2]["additionalProperties"]["properties"]
-    monkeypatch.setitem(fields, "launcher", {"type": "string", "x-rushes-program": True})
     d = _mine(
         tmp_path,
         MINE
@@ -221,8 +225,7 @@ command = ["/opt/demo-voice"]
 env = []
 timeout_s = 9
 [generate.providers."another"]
-launcher = "demo"
-model = "keep"
+model = "demo"
 [thumbnails.creative]
 provider = "none"
 """,
@@ -230,12 +233,11 @@ provider = "none"
     out = tmp_path / "shared.toml"
     assert main(["profile", "export", "mine", "--profile-path", str(d), "-o", str(out)]) == 0
     doc = tomllib.loads(out.read_text())
-    assert doc["generate"]["providers"] == {"cli:one": {"timeout_s": 9}, "another": {"model": "keep"}}
-    assert doc["generate"]["preference"] == ["local:earshot"]
-    assert doc["thumbnails"]["creative"]["provider"] == "none"
+    assert "generate" not in doc and "thumbnails" not in doc and doc["captions"] == {"max_chars": 28}
 
 
-def test_import_refuses_inherited_program_settings(tmp_path, capsys):
+def test_import_refuses_a_file_that_builds_on_another_profile_of_yours(tmp_path, capsys):
+    """Its values would come from a file nobody checked, program settings included."""
     from rushes.cli import main
 
     d = _mine(tmp_path, MINE + '\n[generate.providers."cli:demo"]\ncommand = ["demo"]\nenv = []\n')
@@ -244,7 +246,7 @@ def test_import_refuses_inherited_program_settings(tmp_path, capsys):
     dest = tmp_path / "dest"
     assert main(["profile", "import", str(src), "--profile-path", str(d), "--dir", str(dest), "--json"]) != 0
     message = json.loads(capsys.readouterr().out)["error"]["message"]
-    assert "generate.providers.cli:demo.command" in message and "generate.providers.cli:demo.env" in message
+    assert "extends: a shared style builds on a built-in profile only" in message
     assert not dest.exists()
 
 
@@ -282,8 +284,10 @@ def test_a_shared_profile_never_chooses_the_server_or_the_key(tmp_path, capsys, 
     src.write_text(H.dumps({"extends": "builtin:talking-head", key: value}, []))
     dest = tmp_path / "dest"
     assert main(["profile", "import", str(src), "--dir", str(dest), "--yes", "--json"]) != 0
-    assert f"{key}: chooses a server or a key" in json.loads(capsys.readouterr().out)["error"]["message"]
+    table = "generate.providers" if key.startswith("generate") else key
+    assert f"{table}: does not belong in a shared style" in json.loads(capsys.readouterr().out)["error"]["message"]
     assert not dest.exists()
+    assert f"{key}: chooses a server or a key of this machine" in H.refusals({key: value})
     (tmp_path / "own").mkdir()
     d = _mine(tmp_path / "own", MINE + "\n" + H.dumps({key: value}, []))
-    assert key not in H.export(P.load("mine", [str(d)]))[1]
+    assert key not in share.export(P.load("mine", [str(d)])).shared.values
