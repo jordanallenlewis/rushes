@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from rushes import firewall as fw
+from rushes import worker  # loaded before a test pretends to be Windows
 
 HOST, PORT = "169.254.1.20", 8792
 EXE = r"C:\Users\someone\AppData\Local\app\python\python.exe"
@@ -242,8 +243,6 @@ def test_the_other_computer_says_where_to_look(monkeypatch):
 def test_the_studio_shares_only_after_the_permission(request, monkeypatch, tmp_path):
     for module in ("starlette", "httpx", "cryptography", "spake2"):
         pytest.importorskip(module)
-    from rushes import worker
-
     from .test_serve_api import AUTH, make_client
 
     started = []
@@ -291,8 +290,6 @@ def test_the_studio_shares_only_after_the_permission(request, monkeypatch, tmp_p
 
 
 def test_another_computer_that_connects_is_the_proof(monkeypatch):
-    from rushes import worker
-
     server = worker._SharedServer(("127.0.0.1", 0), None)
     try:
         for who, reached in (("127.0.0.1", False), ("169.254.1.30", True)):
@@ -305,8 +302,6 @@ def test_another_computer_that_connects_is_the_proof(monkeypatch):
 
 @pytest.mark.parametrize("person", [True, False])
 def test_the_terminal_explains_then_asks(windows_pc, monkeypatch, capsys, person):
-    from rushes import worker
-
     monkeypatch.setattr(worker.lan, "require_pairing", lambda: None)
     monkeypatch.setattr(worker.sys, "stdin", SimpleNamespace(isatty=lambda: person))
     monkeypatch.setattr("builtins.input", lambda prompt: "")
