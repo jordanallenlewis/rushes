@@ -9,6 +9,7 @@ import json
 
 import pytest
 
+from rushes import toolreport
 from rushes.engines import graphics_cinetic as gc
 from rushes.engines.graphics import GRAPHICS, GraphicsReq, fake_engine
 from rushes.engines.ports import EngineError
@@ -177,9 +178,7 @@ def test_cinetic_failure_records_the_affected_card(ctx_factory, monkeypatch, fau
     cue = json.loads(ctx.w("graphics.json").read_text())["cues"][0]
     assert cue["engine"] == "graphics/hyperframes" and cue["cinetic_status"] == "failed"
     assert fault in cue["engine_reason"].lower()
-    ctx._shared["tool_ready"] = {
-        name: (True, "fix") for name in ("Cinetic", "BiRefNet cut-out", "a video generator", "earshot", "DeepFilterNet")
-    }
+    ctx._shared["tool_ready"] = {name: (True, "fix") for name in toolreport.machine(ctx.p)}
     r = qa.QARun(ctx=ctx, Q={}, master=ctx.o("master.mp4"), probe={})
     qa.tools_family(r)
     assert not r.gates["first_choice"] and "Cinetic" in r.info["first_choice"]["jobs"]
