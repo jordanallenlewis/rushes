@@ -2,6 +2,8 @@
 
 The server reads the event pipe and stdout continuously (a pipe that is not read blocks the run), keeps the last event
 and the final envelope, and pauses (SIGSTOP), resumes (SIGCONT) or cancels (SIGTERM, then SIGKILL) the whole group.
+Windows has no process groups: there a run is in a Job Object of its own (`rushes.procs`), and cancelling ends
+everything in it.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
 
+from .. import procs
 from ..cache import INHERITED_LOCK_ENV, RunLock
 from ..contract import RushesError
 from ..lease import STUDIO_ENV
@@ -276,8 +279,10 @@ class Runs:
                     stderr=run.log,
                     pass_fds=tuple(fd for fd in (w_fd, lock and lock.transfer()) if fd is not None),
                     start_new_session=os.name == "posix",
+                    creationflags=procs.start_flags(),
                     env=env,
                 )
+                procs.put_in_job(run.proc)  # Windows: the run and all it starts end together, also when this server is killed
             except BaseException:
                 if lock is not None:
                     lock.__exit__(None, None, None)
@@ -325,11 +330,14 @@ class Runs:
                 os.waitid(os.P_PID, run.proc.pid, os.WEXITED | os.WNOWAIT)
             except ChildProcessError:
                 pass
+        else:  # Windows, where the process handle keeps the id ours, and a Mac with an older Python
+            run.proc.wait()
         with run.lock:
             run.exited = True
             if run.cancelled and os.name == "posix":  # children that ignored SIGTERM die with the run
                 self._signal(run, signal.SIGKILL)
             run.reaped = True
+            procs.close_job(run.proc)  # Windows: what the run left behind ends here
         rc = run.proc.wait()
         for t in readers:
             t.join(timeout=10)
@@ -361,7 +369,7 @@ class Runs:
             self._need_live(run, "cancel")
             run.cancelled = True
             if os.name != "posix":
-                run.proc.terminate()
+                procs.terminate_job(run.proc._rushes_job)  # type: ignore[attr-defined] (the run and all it started)
             else:
                 self._signal(run, signal.SIGTERM)
                 if run.state == "paused":

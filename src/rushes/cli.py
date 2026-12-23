@@ -989,6 +989,20 @@ def _sync_video(target: Path, requested: str | None) -> tuple[Path, str | None]:
     return max(matches, key=lambda p: p.stat().st_size), role
 
 
+def _someone_answers() -> bool:
+    """Standard input is a terminal. Windows calls NUL one too, so there the console itself is asked."""
+    if not sys.stdin.isatty():
+        return False
+    if sys.platform != "win32":
+        return True
+    import ctypes  # noqa: PLC0415
+    import msvcrt  # noqa: PLC0415
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    return bool(kernel32.GetConsoleMode(msvcrt.get_osfhandle(sys.stdin.fileno()), ctypes.byref(ctypes.c_ulong())))
+
+
 def cmd_setup(args: argparse.Namespace) -> int:
     from . import devices, firstrun, settings  # noqa: PLC0415
 
@@ -1003,7 +1017,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
         services = ai.services(load("talking-head").section("llm"), "talking-head")
         _out(args, {"done": settings.exists(), "hardware": devices.report(), "ai": services}, "")
         return 0
-    if not sys.stdin.isatty():
+    if not _someone_answers():
         fix = "run it in a terminal, use the studio (rushes serve --open), or see the state with rushes setup --json"
         raise RushesError("usage", "rushes setup asks questions and needs a terminal", fix=fix)
     firstrun.run()

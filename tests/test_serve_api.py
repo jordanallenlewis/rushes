@@ -221,6 +221,7 @@ def test_studio_files_keep_their_types_when_the_system_has_wrong_ones(tmp_path, 
 
 def test_profile_builder_endpoints_preview_save_and_confine(tmp_path, root, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))  # the home folder on Windows
 
     async def scenario():
         cfg = Config(root=root, token=TOKEN, hosts=allowed_hosts("127.0.0.1", PORT), port=PORT)
@@ -275,6 +276,7 @@ def test_profile_draft_and_save_take_reviewed_keys(tmp_path, root, monkeypatch):
     from rushes.profile_builder import defaults  # noqa: PLC0415
 
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))  # the home folder on Windows
     answers = defaults() | {"name": "Graded", "base_profile": "talking-head"}
     base = profiles.load(str(profiles.BUILTIN / "talking-head.toml"), extra=[str(profiles.BUILTIN)]).values
     look = {"skin.enabled": True, "skin.strength": 0.3, "bokeh.enabled": True, "moves.style": "off", "cut.max_pause": 0.5}
