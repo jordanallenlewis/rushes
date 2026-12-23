@@ -77,18 +77,31 @@ def test_fetch_verifies_hash(server, store):
     assert not [p for p in store.rglob("*") if p.is_file()]
 
 
-def test_fetch_tries_again_after_a_passing_error(server, monkeypatch):
-    waits = []
-    monkeypatch.setattr(util.time, "sleep", waits.append)
+@pytest.fixture
+def waits(monkeypatch):
+    """The waits asked for on this thread, skipped. Any other thread still sleeps for real: a poller left by an earlier
+    test must neither count here nor spin."""
+    asked, sleep, me = [], util.time.sleep, threading.get_ident()
+    monkeypatch.setattr(util.time, "sleep", lambda s: asked.append(s) if threading.get_ident() == me else sleep(s))
+    return asked
+
+
+def test_a_wait_on_another_thread_is_not_counted(waits):
+    t = threading.Thread(target=util.time.sleep, args=(0.01,))
+    t.start()
+    t.join()
+    util.time.sleep(5)
+    assert waits == [5]
+
+
+def test_fetch_tries_again_after_a_passing_error(server, waits):
     fails.extend([504, 429])
     assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
     assert waits == [2.0, 8.0]
 
 
 @pytest.mark.parametrize(("codes", "waited"), [([503] * 9, 3), ([403], 0), ([404], 0)])
-def test_fetch_gives_up_with_the_plain_error(server, store, monkeypatch, codes, waited):
-    waits = []
-    monkeypatch.setattr(util.time, "sleep", waits.append)
+def test_fetch_gives_up_with_the_plain_error(server, store, waits, codes, waited):
     fails.extend(codes)
     with pytest.raises(RushesError) as e:
         models.fetch("toy", registry=_reg(server))
