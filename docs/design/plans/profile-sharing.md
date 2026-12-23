@@ -1,6 +1,7 @@
 # Profile sharing: share, rate and improve editing styles
 
-Status: design, not built. Work packages `P*` are listed with their dependencies and checks in
+Status: the file, its checks, the lock and `hub:` names are built (`P1`, `P2`, and the history of `P3`; see
+[shared styles](../../reference/shared-styles.md)). `rushes profile migrate`, the hub and the UI are not. Work packages `P*` are listed with their dependencies and checks in
 [onboarding-build-order.md](onboarding-build-order.md). Related issues: #388 (house style), #391 to #397, #50.
 
 In the UI a profile is a "style". Files and the CLI keep "profile".
