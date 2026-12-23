@@ -2,7 +2,7 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-20 of 42 components that Rushes calls have an invocation contract (48%). See [invocation contracts](../explanation/invocation-contracts.md).
+21 of 42 components that Rushes calls have an invocation contract (50%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
@@ -20,6 +20,7 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | onnxruntime | contract | rushes.hardware:ort_session |
 | open-clip-siglip-2 | contract | rushes.footage_log:_shot_scorer |
 | opencv-python-headless | contract | rushes (every cv2 call) |
+| pytorch | contract | rushes.picture.skin_torch |
 | video-depth-anything | contract | rushes.engines.depth:vda_small |
 | wangp | contract | rushes.generate.wangp:WanGPProvider.generate |
 | whisper-cpp | contract | rushes.stages.transcribe:whisper_cpp |
@@ -44,7 +45,6 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | gitleaks | pending | scan |
 | rapidocr | pending | scan |
 | earshot | pending | sfx |
-| pytorch | pending | skin |
 | pytesseract | pending | thumbnails |
 | opentimelineio | pending | timeline |
 | ctranslate2 | pending | transcribe |

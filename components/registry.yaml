@@ -2622,7 +2622,15 @@ components:
     ROCm, Apple MPS, Intel XPU); `hardware.accel = "cpu"` or no GPU keeps the numpy path. Runs skin evening's
     per-frame filters on CUDA, ROCm or Apple MPS (`skin.device`), the same frames as the numpy path to float32 rounding.
     Also used by generate-local.
-  contract: {pending: skin}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_pytorch.py. diffusers and Transformers have their own.
+    entry: rushes.picture.skin_torch
+    checked: "2026-12-22"
+    skin_resize: {mode: bilinear, align_corners: false, antialias: false}  # pixel centres, as OpenCV's linear resize
+    skin_warp: {mode: bilinear, padding_mode: border, align_corners: true}  # the grid is scaled to corner pixels
+    bokeh_downsample: {mode: area}
+    bokeh_upsample: {mode: bilinear, align_corners: false}
+    bokeh_frame_inference_mode: true
+    memory_cap_arguments: 2  # the fraction and the device index
 
 # Model weights fetched by `rushes models fetch <id>` (never hosted by Rushes; every file is an upstream release with a
 # sha256 and size pin; a wrong hash stores nothing). tier: core = permissive licence; plugin = needs --accept-licence.
