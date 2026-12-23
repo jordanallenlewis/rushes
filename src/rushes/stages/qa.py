@@ -1764,7 +1764,8 @@ def captions_render_gate(r: QARun, captions: dict) -> None:
 
 
 def screen_master_gates(r: QARun) -> None:
-    """Gate rendered screen readability and remaining browser/OS chrome on sampled screen segments."""
+    """Gate rendered screen readability and remaining browser/OS chrome on sampled screen segments. Chrome the moves
+    stage kept on purpose (``chrome_crop`` in work/screen.json) is reported in ``info.screen``, never failed."""
     doc = r.art("work/screen.json", "screen", None)
     if not doc or not doc.get("enabled"):
         return
@@ -1794,10 +1795,14 @@ def screen_master_gates(r: QARun) -> None:
     gates, info = frame_gates(frames, box_sets)
     if info.get("chrome_indices"):
         info["chrome_time"] = samples[info["chrome_indices"][0]][0]
+    crop = doc.get("chrome_crop") or {}
+    if crop.get("crop") is False:  # kept on purpose, with a reason: a whole screen is no fault
+        gates["no_os_chrome"] = True
+        info["chrome_kept"] = str(crop.get("reason") or "")
     r.gates.update(gates)
     r.info["screen"] = info | {
         "content_rect": doc.get("content_rect"),
-        "crop_chrome": bool(doc.get("crop_chrome")),
+        "crop_chrome": doc.get("crop_chrome"),
     }
 
 
@@ -2140,7 +2145,8 @@ def static_stretch_gate(r: QARun) -> None:
     without a picture event, the pattern interrupt that keeps a long talk watched: an overlay starting or ending (a
     B-roll shot or cut-away, a card, a graphic or callout, a chapter label, a layout change to or from the face or
     camera), or a camera move starting that is not the slow flow (punch-in, push-in, cut cover, reframe). Plain cuts
-    and flow moves do not count. ``info.static_stretch``: the stretches over the limit (edit time) and the longest."""
+    and flow moves do not count. A screen recording is meant to be still, so its time never counts, only going to or
+    from it does. ``info.static_stretch``: the stretches over the limit (edit time) and the longest."""
     from .. import overlays as overlays_mod  # noqa: PLC0415
 
     limit = float(r.Q.get("max_static_s") or 0.0)
@@ -2150,9 +2156,19 @@ def static_stretch_gate(r: QARun) -> None:
     events = [float(o[k]) for o in overlays_mod.load(r.ctx) for k in ("out0", "out1")]
     moves = (r.art("work/moves.json", "moves", {}) or {}).get("moves") or []
     events += [int(m["f0"]) / fps for m in moves if not m.get("flow")]
-    over = static_stretches(events, runtime, limit)
+    screens = [
+        (int(d["f0"]) / fps, int(d["f1"]) / fps)
+        for d in (r.art("work/screen.json", "screen", {}) or {}).get("decisions") or []
+        if d.get("source") == "screen"
+    ]
+    events += [t for span in screens for t in span]
+
+    def on_screen(a: float, b: float) -> bool:
+        return any(s0 - 1e-6 <= a and b <= s1 + 1e-6 for s0, s1 in screens)
+
+    over = [st for st in static_stretches(events, runtime, limit) if not on_screen(st["t0"], st["t1"])]
     ts = sorted({0.0, runtime, *(t for t in events if 0.0 < t < runtime)})
-    longest = max((b - a for a, b in zip(ts, ts[1:])), default=0.0)
+    longest = max((b - a for a, b in zip(ts, ts[1:]) if not on_screen(a, b)), default=0.0)
     r.gates["static_stretch"] = not over
     r.info["static_stretch"] = {"limit_s": limit, "longest_s": round(longest, 3), "events": len(ts) - 2, "stretches": over}
     for st in over:

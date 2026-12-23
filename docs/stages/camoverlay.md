@@ -56,7 +56,7 @@ the camera instead.
   (`pieces.<id>.skipped`). `text_probe` in `camoverlay.json` says how the clips were read (`"none"`: not checked).
 - **Animation**: every appearance pops in and out over `morph_s` (box styles grow from 92 % and fade; the cut-out rises from
   and sinks below the bottom edge). A deliberate consistent-placement change travels between corners with cubic
-  easing and no scale pulse. Screen cuts change only the screen reframe in `moves.json`; they never resize the camera.
+  easing and no scale pulse. Screen cuts never resize the camera.
   The full-frame morph between the face and the corner needs face pieces in the edit, which come
   with multicam.
 
