@@ -11,12 +11,42 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 from functools import lru_cache
+from http.client import IncompleteRead
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 QUIET = os.environ.get("RUSHES_QUIET") == "1"
+
+
+DOWNLOAD_WAITS_S = (2.0, 8.0, 20.0)  # before each new try of a download that failed for a passing reason
+
+
+def passing_network_error(e: BaseException | None) -> bool:
+    """A failure that usually goes away by itself: an overloaded or restarting server, a timeout, a dropped connection.
+    No network, a refused connection and a missing file are not."""
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code in (408, 429, 500, 502, 503, 504)
+    if isinstance(e, urllib.error.URLError) and isinstance(e.reason, BaseException):
+        e = e.reason
+    return isinstance(e, (TimeoutError, ConnectionResetError, ConnectionAbortedError, IncompleteRead))
+
+
+def retry_download(once: Callable[[], None], what: str) -> None:
+    """Run ``once``, and again after each of ``DOWNLOAD_WAITS_S`` while its error comes from a passing network problem.
+    ``once`` may raise its own error from the network one; the last error is raised unchanged."""
+    for n, wait in enumerate(DOWNLOAD_WAITS_S, 1):
+        try:
+            return once()
+        except Exception as e:  # noqa: BLE001 - anything that is not a passing network problem is raised again
+            cause = e if passing_network_error(e) else e.__cause__ or e.__context__
+            if not passing_network_error(cause):
+                raise
+            log(f"{what}: {cause}; trying again in {wait:.0f} s ({n} of {len(DOWNLOAD_WAITS_S)})")
+        time.sleep(wait)
+    return once()
 
 
 def user_cache_dir() -> Path:

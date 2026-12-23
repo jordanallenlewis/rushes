@@ -1,1 +1,0 @@
-On a phone, the bottom bar of a project that has not run yet no longer reads "Run · Review · Outputs · Run": the start button says Start, and a finished run that still waits for sign-off marks the Review tab instead of adding a second Review.

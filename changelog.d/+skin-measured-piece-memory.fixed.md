@@ -1,1 +1,0 @@
-Skin sizes its pieces in flight from measured memory: a 4K NumPy piece is counted at 3 GB (it was 1.6 GB, so four could fill a 17 GB limit), a piece in its own process at 4.5 GB, and an integrated GPU's buffers at 1.2 GB (was 2.5 GB). The hard GPU cap stays at 5 GB.

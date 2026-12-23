@@ -1,1 +1,0 @@
-Running captions can highlight the spoken word, the keywords, or both at once: `captions.highlight = "spoken" | "keywords" | "both"` (keywords take `captions.keyword_colour`, a light tint by default). `auto` follows `captions.style`, so existing profiles look the same.

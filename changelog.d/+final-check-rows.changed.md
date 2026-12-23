@@ -1,1 +1,0 @@
-The studio's Final check panel now opens with one line ("The video is ready, 5 checks need a look") and lists one short row per check with a plain name; a row opens to the explanation, the measured numbers and a button to the affected frame, and Watch the video stays in the same panel.

@@ -1,1 +1,0 @@
-faster-whisper can decode a long take in batches (`transcribe.batched`, on CUDA by default) over padded speech clips; before, the batched pipeline refused audio over 30 s without its own VAD, which drops fillers.

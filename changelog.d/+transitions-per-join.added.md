@@ -1,1 +1,0 @@
-Profiles can state the house transition per join kind in one place: `[transitions]` `broll_in`, `broll_out`, `layout` and `bumper` each take `{ style = "none" | "dissolve", duration_s }`. An empty entry or a missing field falls back to the existing key (`broll.transition_s`, `layout.transition_s`, `render.bumper_transition_s`), so no profile changes behaviour.

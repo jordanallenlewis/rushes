@@ -1,1 +1,0 @@
-A graphics card is now encoded lossily once, by its renderer: padding, the LUMEN backdrop and the blank-frame trim rewrite it losslessly, and the render blends cards in 4:4:4 and converts to the delivery format once, with each card on the delivery's chroma grid, so small text and brand colours keep sharp colour edges.

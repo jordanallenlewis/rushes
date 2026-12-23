@@ -1,1 +1,0 @@
-Thumbnail settings written as tables in a profile file (`[thumbnails.band]`: position, accent and series text; `[thumbnails.score]`: the feed-size limits) are now used; before, a profile file's tables were silently ignored and only a value set as a whole object took effect.

@@ -59,7 +59,8 @@ def test_set_writes_every_copy_and_nothing_else(tree):
             if a != b
         ]
         assert 1 <= len(changed) <= 2, name
-        assert all(old.split("rc")[0] in a and "9.8.7" in b for a, b in changed), name
+        # the release number only: npm and Cargo write a pre-release the SemVer way (0.4.0b1 is 0.4.0-beta.1)
+        assert all(re.match(r"\d+\.\d+\.\d+", old)[0] in a and "9.8.7" in b for a, b in changed), name
 
 
 def test_check_names_the_file_that_differs(tree):

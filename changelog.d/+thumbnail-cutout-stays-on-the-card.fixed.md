@@ -1,1 +1,0 @@
-When the largest matting model does not fit the paired computer's graphics card, thumbnails are now cut out there with the next smaller model. Before, they went to this computer's processor with that same smaller model, which took minutes.

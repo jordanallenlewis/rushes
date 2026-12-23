@@ -1,1 +1,0 @@
-B-roll stills for spoken ideas that have no footage: `broll.inserts.<name>.generate_as = "still"` makes the insert's `generate` prompt into an image from a provider that draws it, held `generate_s` seconds, placed `screen+cam` and labelled generated. The deterministic plate never stands in; without such a provider the insert is left out.

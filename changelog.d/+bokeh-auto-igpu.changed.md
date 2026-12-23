@@ -1,1 +1,0 @@
-Bokeh leaves an integrated NVIDIA/AMD GPU (one that shares host RAM) to its CPU path under `hardware.accel = "auto"`, because that path is faster there. Name the GPU in `hardware.accel` to use it anyway.

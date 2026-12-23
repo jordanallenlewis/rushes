@@ -1,1 +1,0 @@
-Caption and thumbnail text checks now give RapidOCR its pictures with the colours in the right order; red and blue were swapped, which could make coloured text harder to read. RapidOCR and gitleaks have invocation contracts.

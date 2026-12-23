@@ -1,1 +1,0 @@
-The app icons, favicons and avatar now centre the `r` by eye rather than by its box, a Rushes Cloud mark (the `r` cut out of a cloud) marks the hosted service, `rushes --help` and the website call Rushes "the open-source AI video editor" instead of a slogan, and the README lists the ways to use Rushes: on your computer now, Rushes Cloud opening soon, a desktop app coming soon.

@@ -7,6 +7,208 @@ writes them in below.
 
 <!-- changelog fragments go below this line at release -->
 
+## [0.4.0b1] - 2026-12-23
+
+Rushes 0.4 beta 1 brings a new studio where you watch the cut, say what to change in plain words, and Rushes redoes only what that change touches. It also comes as a desktop app, can share the work between computers on your network, and learns your house style from your notes. This is a beta. Try it on a copy of a project you care about, and tell us what breaks.
+
+### Highlights
+
+- **A new studio.** Review is built around a list of decisions: keep, reject, leave a note, draw on the frame, or drag the edge of a cut. You can also just say what you want changed. Every version is kept, so you can compare two or go back.
+- **A desktop app.** The same studio in its own window on Windows, macOS and Linux. It brings its engine with it and needs no terminal. The installers carry no paid certificate, so your system asks once before it opens.
+- **Cleaner captions.** One line, a crisp edge, and the word being said lights up. No title, end or pop-up cards unless you ask for them.
+- **Your style, remembered.** Describe your style in plain words, import a brand kit, or let Rushes propose profile changes from the corrections you keep making. Nothing changes until you accept it.
+- **Faster on your own hardware.** Pair a second computer with a six-digit code and both work on one video. On an 8-core PC with an RTX 5080, a 68-frame 4K piece now blurs its background in 13.8 s instead of 21.4 s, and the portrait cut-out model takes 115 ms a frame instead of 177 ms.
+- **More careful with private things.** Finished videos no longer carry GPS, device or recording time from your camera files. Scans cover more of the picture, and a sentence dropped for a secret stays dropped.
+
+### Install
+
+This is a pre-release, so name the version:
+
+    pip install -U "rushes==0.4.0b1"
+
+Upgrading from 0.3:
+
+- Update Rushes on every computer that runs `rushes.worker`, not only the one you edit on.
+- To blur the background, set both `bokeh.enabled = true` and `matte.enabled = true`.
+- Sharing and pairing computers need `pip install "rushes[lan]==0.4.0b1"` on both.
+- Videos rendered with an earlier version may still hold location and device data. Run the take again before you share them.
+- Captions are now one line with the spoken word highlighted, and cards are off. To get two lines, coloured keywords or cards back, set them in your profile (`captions.lines`, `captions.highlight`, `[graphics]`).
+- Some other defaults changed (repeats, camera moves, fonts), so a re-run can look different. See Changed below.
+
+### Added
+
+#### Studio
+- A studio for reviewing and steering: per-take conversation where a plain sentence becomes an edit, typed directions about a single decision ("2 seconds longer", "remove this"), drawn notes on the frame, and a "Source time" view that shows what was cut and why.
+- Command palette (Ctrl+K or Cmd+K), light and dark themes, and large uploads that resume after a dropped connection or a restart.
+- A guided first run in the studio or with `rushes setup`: pick hardware and an AI service (or none), pair computers and time a first cut on the bundled sample.
+- A run checklist with only the figures the pipeline reported, result cards with what a run did, and a version history you can play side by side and go back to.
+- Live hardware readings and recent jobs, a choice of device for each heavy step, and before-and-after comparisons of framing, blur and captions on a sample frame. ([#93](https://github.com/jordanallenlewis/rushes/pull/93))
+- A Profiles screen with six sliders for the settings behind them, a Style tab that shows how close your newest take is to your targets, and a "make this part of your style?" offer after you apply feedback.
+- An AI services screen that shows what each service would be sent, with "No AI" as an equal choice. It can start the sign-in of a command-line assistant on your computer.
+- The studio is ready to run inside a desktop window, and `rushes serve --supervised` lets another program run it safely. `rushes serve` accepts reviewed profile keys.
+
+#### Desktop app and more than one computer
+- A desktop app for Windows, macOS and Linux with native menus, drop to open, run notifications and `rushes://` links. It offers NVIDIA support and falls back to the processor if setup fails. See `docs/desktop.md`.
+- Computers on your network can work on one video: share, pair with a six-digit code over an encrypted link, and each run splits its pieces between the chosen workers. Each computer has a name you can change, with its parts listed under it.
+- A paired computer's processor finishes cut-out pieces beside this one, with its own switch. A run names each device that could have helped a long step and did not, with the reason.
+- Skin evening, background blur and the final encode can run on a remote worker's graphics card. The run plan says where each step runs and why, and shares work by measured speed. ([#702](https://github.com/jordanallenlewis/rushes/pull/702), [#147](https://github.com/jordanallenlewis/rushes/pull/147))
+- Background blur and skin retouching run on the GPU when PyTorch and a GPU are available, with the same quality checks. ([#376](https://github.com/jordanallenlewis/rushes/pull/376))
+- Two runs on one machine no longer fight over the GPU: the second waits or falls back, and says which run holds it.
+- `skin.work_height` and `thumbnails.work_height` speed up 4K takes, and `rushes models fetch --fp16` builds the half-precision model once for worker images. ([#365](https://github.com/jordanallenlewis/rushes/pull/365))
+
+#### Cutting and sound
+- A highlights cut of a set length for action footage and takes with little speech, never across a hard cut or through a sentence.
+- A cold open on your strongest line, and best-take picking from a script file.
+- Opt-in selection that brings a long talk down to about a set length, dropping the sentences that earn their screen time least, with a blinded A/B comparison to judge it. Off by default.
+- Loud breaths, mouth clicks and mic bumps are lowered between words. The music bed can step back before the main reveal.
+- Sound effects on punchlines and on marked moments such as wins, fails and reveals.
+- Picture changes can lead or trail the voice.
+- Join clips of different sizes, frame rates and formats into one take.
+- `rushes voiceover` narrates a screen recording from a written script, and voice lines can come from any command-line text-to-speech program.
+- Names on signs your camera saw correct the spelling of nearby spoken names in captions, titles and descriptions (needs the `ocr` extra).
+- Faster and steadier transcription: batched decoding, your vocabulary in every window, pinned English models, and better word times with whisper.cpp.
+
+#### Pictures, captions and graphics
+- Matched B-roll seams that carry the key region into the next picture, a check that no seam starts or ends inside a word, and new B-roll entrances and exits.
+- Screen recordings: inserts push in on the part that matters, framing avoids cutting through lines of text, high-density screens can zoom further, and passing tooltips can be painted out.
+- Camera: zoom on a reaction, punch in where something happens in game footage, and match exposure within a camera setup.
+- Captions can animate, change case, show one word at a time and highlight the spoken word, keywords or both.
+- Phrase cards that arrive as the words are said, a quote card, a bar-style lower third, callouts placed by time, and on-screen credit lines for footage used under attribution terms.
+- B-roll stills for spoken ideas with no footage, and suggestions for long stretches without B-roll.
+- `rushes montage` builds an opener or closer from a wall of your own outputs.
+- Thumbnails: staged scenes made on your machine when a local scene model is installed, a poster style, a pairwise judge, stat-card hooks and expression in the score.
+
+#### Brand and house style
+- Brand files can set the card colour, ship their own templates, add a watermark and render a short intro or outro.
+- `rushes style import` turns a brand kit folder into a brand file and a profile, and `rushes style audio` tags your own music and sound library with its licence.
+- Plain-language notes: "cut this" or "captions too big" apply to this video or become a locked rule. A batch of notes can render a second draft with the moments most likely to be wrong.
+- Profiles keep a history, can be shared as one file, lock keys, and propose changes from corrections repeated across takes.
+- `rushes style-match` scores a run against your house-style targets, and `rushes profile suggest --style` measures them from your own finished videos.
+- Repeatable runs: model replies are cached and can be replayed, seeds are recorded, and structured replies are held to their schema.
+
+#### Assistants, search and export
+- Choose per job whether a model on this computer or a service you allow helps, with an optional draft review that lists problems with their times.
+- A co-pilot that briefs the edit and reviews the draft, to advise or to apply supported suggestions. Off by default.
+- Agent skills ship with Rushes (`rushes skills install`), including talking-head and review-notes guides. The MCP server gives task guides and can apply feedback and render. `rushes agent` can also run the Codex CLI. ([#588](https://github.com/jordanallenlewis/rushes/pull/588))
+- Review notes, directions and style requests follow the bundled editing and caption guides. If a guide is missing, the co-pilot says which file to restore.
+- Export a layered timeline to Premiere, Resolve, Kdenlive or Final Cut Pro.
+- `rushes log` writes a footage log of a folder and finds a spoken line or a described shot.
+- An edit history that can undo one change at a time, as groundwork for a storyboard. ([#850](https://github.com/jordanallenlewis/rushes/pull/850))
+- Groundwork for a storyboard: a player that shows an unrendered sketch of a video in the browser. No screen uses it yet.
+
+#### Checks and tools
+- QA can transcribe the finished video again to catch clipped or doubled words, and can flag long still stretches, uniform shot rhythm and cards too short to read. ([#663](https://github.com/jordanallenlewis/rushes/pull/663))
+- Every run says which tool did each job. Rushes warns before an edit when a first-choice tool is missing and offers to install it. It also checks that voice clean-up and background blur reached the finished video.
+- `rushes eval` scores a set of takes reproducibly, and `rushes bench llm` reports how often model replies are valid.
+- Tests now pin how Rushes calls its outside tools, with a coverage table, and the dependency check also watches model weights.
+- New guides: by task, and on where the heavy work runs. ([#56](https://github.com/jordanallenlewis/rushes/pull/56))
+
+### Changed
+
+#### Studio
+- The studio is laid out like a desktop app, with a new project home, Run, Review, Outputs and Hardware screens, and searchable settings.
+- The studio shows version sizes and keeps ten versions by default (`RUSHES_VERSION_LIMIT=0` keeps all). Abandoned uploads expire after seven days.
+- Failed final checks say what to look for, are grouped by what fixes them, and let you watch the video first. When an edit stops, Rushes says what happened and what to try next.
+
+#### Default look and behaviour
+- Every built-in profile burns one line of bold captions with a crisp dark edge, and the spoken word lights up. Backdrops, title, chapter, link and end cards, chapter labels and name banners are off unless a profile asks for them. The final check looks for one line, words lit on time and cards nobody asked for.
+- Captions, cards and chapter labels use Inter, which ships with Rushes. Stat cards show a large number above its label.
+- `talking-head`, `vlog`, `short-vertical` and `screen-tutorial` no longer switch background blur on without the subject cut-out it needs.
+- Thumbnail scorecards default to three headline words, and face-led thumbnails have smoother shading and larger supporting text.
+- Highlights cuts show more different views. The music choice is explained in clearer words.
+- An integrated GPU is left to the processor path for background blur under `hardware.accel = "auto"`, because that is faster there.
+- Stages a profile switches off now show as skipped, with the setting that did it.
+
+#### Speed
+- Two computers no longer wait for each other. One that runs out of pieces takes over the other's, and a slow piece is made on both, keeping the first one finished. On a 4K interview, blur took 265 s instead of 548 s.
+- The final check measures cut-outs about seven times faster, with the same results.
+- Background blur uses every core for its clean plate and checks, and the GPU skin path runs as a pipeline. ([#318](https://github.com/jordanallenlewis/rushes/pull/318))
+- The portrait cut-out model runs faster on NVIDIA cards, and a remote worker takes two matte pieces at a time. ([#315](https://github.com/jordanallenlewis/rushes/pull/315))
+- Scans, camera moves and screen framing read a recording in one pass. Shorts build beside the master. Thumbnail work runs in parallel and no longer reads the whole recording again for a few frames.
+
+#### Project
+- A new mark and icons, a website at rushes.cloud in place of the old project page, notes on what other tools' makers say about being started by programs, documented module rules and shorter CI.
+- HyperFrames, which draws title cards and graphics, is updated to 0.10.63.
+
+### Fixed
+
+- The studio no longer stays black on Windows computers where another program changed how script files are registered.
+#### Cuts and speech
+- Stutters, broken-off words, restarts, doubled words and fillers are cut more reliably, including outdoors, while emphasis and lists stay. Stutters are now cut by default in `talking-head`, `short-vertical` and `screen-tutorial`, and captions show what is heard. ([#576](https://github.com/jordanallenlewis/rushes/pull/576), [#627](https://github.com/jordanallenlewis/rushes/pull/627))
+- Endings are cleaner: no last piece that stops inside a word, no complete sentence lost to street noise, and no long pause left behind. ([#625](https://github.com/jordanallenlewis/rushes/pull/625))
+- Runs no longer stop on tight breaths or word endings; the cut adjusts and says what it did.
+- A tight cut between lines of dialogue now shortens the pause or drops a phrase that cannot be played, instead of stopping the edit, and Review lists the repairs.
+- Speech the recogniser lost is transcribed again, capitals and full stops stay consistent, accented words stay whole, and the `asr` extra installs what it needs.
+
+#### Captions, titles and graphics
+- Captions keep split words and numbers together, keep your spelling of names, drop stray commas and capitals, and no longer flash or go blank. ([#693](https://github.com/jordanallenlewis/rushes/pull/693), [#542](https://github.com/jordanallenlewis/rushes/pull/542))
+- Captions render with folder names that hold an apostrophe, and Shorts use your brand fonts and highlight setting.
+- Cards keep their proportions on vertical video, fit brand fonts, keep descenders, avoid each other in Shorts and stay sharp. End cards and end screens are readable and no longer cut text short. ([#375](https://github.com/jordanallenlewis/rushes/pull/375))
+- Titles, descriptions, tags and chapter names no longer carry prompt labels or names that nobody said.
+- A local AI model that sleeps when idle is given time to wake up. It was taken for switched off, and titles came from the simpler rules.
+- Model and example downloads try again, up to three times, when the server is briefly overloaded or the connection drops.
+- LUMEN backdrop renders close WebSockets too, and source cards capture again with the bundled browser.
+- A designed card whose picture or video cannot be loaded now fails with the reason instead of being drawn without it.
+
+#### B-roll, camera moves and screens
+- B-roll stays on screen long enough to read, keeps montage shots, does not contradict the words or repeat, and blends plain edges. ([#417](https://github.com/jordanallenlewis/rushes/pull/417))
+- Camera moves no longer step, jolt or ghost: no dissolves between different poses, no squeezed or hurried moves, and a short take still gets moves.
+- Source shot changes are placed on the exact frame and held over, and frozen or damaged footage is found and handled.
+- Screen recordings are told apart from camera shots, dark screens are recognised, and reframes no longer zoom into empty space or ignore your veto.
+- Late video starts and short picture tracks no longer fail the render, Shorts crop the speaker's camera, and overlay fades inside a Short no longer fail.
+
+#### Quality checks
+- Fewer false alarms: menu bars and app navigation, round subjects on black, a calm speaker in a still shot, an arm moving past the body, end fades, end cards, steady background noise, last-second changes, table cells and soft word endings.
+- A first word spoken right as the recording starts gets room instead of failing the video, and skin smoothing that flickers is reduced for that piece and measured again.
+- Lip-sync measures only what the render adds, master speech and speech reports are more complete, and a repair that cannot help is no longer attempted.
+- Text checks on captions and thumbnails read coloured text with red and blue the right way round, and the VMAF figure compares matching frames.
+- Text shown briefly at a cut or after a scroll is found and blurred, and a broken secret-scan report no longer counts as clean.
+
+#### Cut-outs, blur and skin
+- Background blur no longer leaves a ghost or a second copy of the speaker when light changes or the cut-out misses a part.
+- Hands and fingers keep their edges, and small see-through patches inside the person are filled and checked.
+- Exposure and lighting fixes no longer bleach skin or sky.
+- A `.cube` colour file loads when its path holds an apostrophe, a colon (as in a Windows drive letter) or a backslash.
+- 4K runs use memory and graphics cards better: pieces are sized to free memory, shared-memory GPUs are capped, AMD cards are far faster for skin, and the processor is kept busy.
+- The run view shows the GPU when it is the one working.
+
+#### Workers and hardware
+- A worker that is off, slow, restarted or out of memory no longer holds up or ends a run: pieces move on, finished work is kept, and the reason is given. It also keeps 10 GB of its own disk free. ([#701](https://github.com/jordanallenlewis/rushes/pull/701), [#729](https://github.com/jordanallenlewis/rushes/pull/729), [#478](https://github.com/jordanallenlewis/rushes/pull/478))
+- A paired graphics card no longer waits for this computer between cut-outs, its use is measured while it works, and thumbnails are cut out there with a model that fits it.
+- Workers with PyTorch use their GPU again, `rushes doctor` explains fallbacks, sharing a computer checks what it needs before it shows a code, and the Hardware page says what each device does.
+
+#### Thumbnails
+- Headlines are complete phrases that do not cover faces, edited headlines are used, and pictures do not repeat.
+- Cut-outs keep hair crisp and faces keep their light. Profile settings written as tables now apply.
+
+#### Review, studio and apps
+- Apply after a reject now re-runs the take, dragging a cut changes it, rejected items are marked and undo clears the unsaved dot.
+- The studio remembers choices, plays the finished video, shows the Style tab, fits its panels, works better on a phone and uses plainer words. The desktop app keeps your preferences and theme.
+- On Windows the desktop app no longer stands still right after its first start.
+- The desktop app installs optional packages with its own installer, and says when Git is needed.
+- On Debian and Ubuntu the finished version installs over a beta.
+- Profiles that extend another keep their parent's entries, and documented provider settings pass validation. ([#312](https://github.com/jordanallenlewis/rushes/pull/312))
+- Sound effect generation no longer fails on about half its cues, and layered exports stay in sync with the master. ([#540](https://github.com/jordanallenlewis/rushes/pull/540))
+- Requests to your own WanGP server carry the protocol version it expects, and the FLUX.2 klein scene model loads with the current Diffusers option.
+- Fixes found by review across cuts, captions, privacy, models, GPU sharing and imports.
+- Other stability fixes: agent sessions no longer withhold results at random, Windows file locks, hung graphics drivers, concurrent cache clean-up, unreadable test media and release pipeline checks. ([#753](https://github.com/jordanallenlewis/rushes/pull/753), [#436](https://github.com/jordanallenlewis/rushes/pull/436), [#355](https://github.com/jordanallenlewis/rushes/pull/355))
+
+### Security
+
+- Videos and export zips no longer carry GPS location, device, owner, recording time or chapters from your files. Masters rendered before may still hold them.
+- Remote workers accept only files sent with the request and open only real media. Media is not sent to a worker on a public address unless you say it is yours. Update every worker.
+- Transcript text is not sent to a hosted model while the take holds a secret, personal data or a redaction, and assistant tool results are checked the same way.
+- A sentence dropped by the scan, or a redaction, stays out: it cannot be kept again, used by another cut engine or a thumbnail, heard under a join, or leaked through a timeline export.
+- Imported profiles can no longer run local programs or choose which server and key Rushes uses, and exports leave those settings out.
+- Two libraries no longer report usage to their makers, and `SECURITY.md` lists everything that can use the network. ([#628](https://github.com/jordanallenlewis/rushes/pull/628))
+- ONNX Runtime's usage reporting is also switched off on Windows builds that ignore the environment setting.
+- A `gitleaks:allow` comment visible in your footage or transcript no longer hides a secret on the same line.
+
+Thanks to these people for their first contributions: @Dani-Google (accented letters in word matching), @vidde7 (a remote worker fix), @NANA-YMS (tests for cutting), @kanalia7355 (tests for the platform files) and @2572604069-wq (tests for project names and text helpers). Thanks again to @Iamgs05, who fixed the veto of flow camera moves and added tests.
+[Quick start](https://github.com/jordanallenlewis/rushes#quick-start-60-seconds) ·
+[Docs](https://github.com/jordanallenlewis/rushes/tree/main/docs) · [rushes.cloud](https://rushes.cloud)
+
+
 ## [0.3.1] - 2026-12-17
 
 ### Fixed

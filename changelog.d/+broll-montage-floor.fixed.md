@@ -1,1 +1,0 @@
-A montage of quick B-roll cuts keeps every shot again: with `broll.min_gap_s = 0`, a short insert that runs into the next insert cuts straight to its picture instead of being dropped by the `broll.min_on_screen_s` floor, and qa's `broll_min_on_screen` gate does not judge montage shots.

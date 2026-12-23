@@ -1,1 +1,0 @@
-A run names every device that could have helped a long step and did not, with the reason: a paired graphics card that waited for this computer, a processor that is switched off, a built-in graphics chip hidden from Rushes.

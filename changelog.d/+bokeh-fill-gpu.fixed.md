@@ -1,1 +1,0 @@
-Background blur on a piece whose light changes or whose camera moves (filled frame by frame, `plate = "fill"`) now runs on every core and composites on the GPU, here or on a remote worker, instead of one frame at a time on the CPU. The numpy output is unchanged.

@@ -1,1 +1,0 @@
-Captions can enter with an animation (`captions.animate`: fade, pop, bounce or rise), be burned in upper or lower case (`captions.case`; the SRT and VTT keep the words as spoken), and show only the word being spoken, one at a time (`captions.show = "word"`), for kinetic vertical captions.

@@ -1,1 +1,0 @@
-The moves stage (and thumbnails, when it has to tell screen from camera on its own) reads the frames it samples from a rush in one decode instead of starting one ffmpeg per frame, so planning camera moves on a long take with many cuts is faster.

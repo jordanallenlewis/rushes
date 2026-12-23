@@ -1,1 +1,0 @@
-`rushes style audio` can tag sound classes with the optional `audiotag` engine. It runs CED-Base (Apache-2.0 weights, ONNX, local) on AudioSet's 527 classes and turns confident class votes into each file's kind and the mood of music, so a track without a clear beat still gets a mood. Fetch the model with `rushes models fetch ced-base-onnx`.
