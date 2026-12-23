@@ -91,7 +91,6 @@
   let playing = $state(false);
   let filter = $state<FilterId>('all');
   let bar = $state<ReturnType<typeof ShapePanel> | null>(null);
-  let barMode = $state<'note' | 'direct'>('note');
   let arrange = $state(false);
   let editCuts = $state(false);
   let saving = $state(false);
@@ -184,9 +183,9 @@
         { id: 'review.next', title: 'Next decision', group: 'Review', keys: 'ArrowDown', run: () => jump(1) },
         { id: 'review.keep', title: 'Keep decision', group: 'Review', keys: 'A', icon: 'check', hint: 'Keep', aliases: ['approve', 'accept', 'yes'], when: () => !!curD, run: () => voteKey('approve') },
         { id: 'review.reject', title: 'Reject decision', group: 'Review', keys: 'R / X', icon: 'x', hint: 'Reject', aliases: ['decline', 'no', 'remove'], when: () => !!curD, run: () => voteKey('reject') },
-        { id: 'review.note', title: 'Note at the playhead', group: 'Review', keys: 'N', icon: 'note', aliases: ['comment', 'annotate'], run: () => bar?.focus('note') },
-        { id: 'review.mark', title: 'Mark the frame: point a note at a spot (circle, box or arrow)', group: 'Review', icon: 'pencil', aliases: ['circle', 'draw', 'arrow', 'box', 'point at'], when: () => source !== 'ba', run: () => { marking = !marking; bar?.focus('note'); } },
-        { id: 'review.direct', title: 'Direct the agent in plain words', group: 'Review', keys: 'D', icon: 'spark', aliases: ['tell', 'ask', 'direction', 'propose'], run: () => bar?.focus('direct') },
+        { id: 'review.note', title: 'Note at the playhead', group: 'Review', keys: 'N', icon: 'note', aliases: ['comment', 'annotate'], run: () => bar?.focus() },
+        { id: 'review.mark', title: 'Mark the frame: point a note at a spot (circle, box or arrow)', group: 'Review', icon: 'pencil', aliases: ['circle', 'draw', 'arrow', 'box', 'point at'], when: () => source !== 'ba', run: () => { marking = !marking; bar?.focus(); } },
+        { id: 'review.direct', title: 'Tell the agent what to change', group: 'Review', keys: 'D', icon: 'spark', aliases: ['tell', 'ask', 'direction', 'propose', 'direct'], run: () => shell.talk() },
         { id: 'review.before-after', title: 'Before / after', group: 'Review', keys: 'B', icon: 'split', aliases: ['compare', 'wipe'], run: () => (source = source === 'ba' ? (draftOk ? 'draft' : 'master') : 'ba') },
         { id: 'review.source', title: 'Draft or master', group: 'Review', keys: 'M', icon: 'film', run: () => (source = source === 'draft' ? 'master' : draftOk ? 'draft' : 'master') },
         { id: 'review.skim', title: 'Skim: point at the timeline to look ahead', group: 'Review', keys: 'S', icon: 'eye', aliases: ['skimming', 'hover scrub', 'preview'], run: () => (skimming = !skimming) },
@@ -854,7 +853,7 @@
           </div>
         </Transport>
 
-        <ShapePanel bind:this={bar} {s} {selected} at={t} bind:mode={barMode} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
+        <ShapePanel bind:this={bar} {s} {selected} at={t} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
       </div>
     </div>
   {/if}

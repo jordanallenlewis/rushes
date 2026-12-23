@@ -45,7 +45,7 @@ export const SCREEN_SHORTCUTS: Known[] = [
   { id: 'review.keep', title: 'Keep decision', group: 'Review', keys: 'A', where: 'review' },
   { id: 'review.reject', title: 'Reject decision', group: 'Review', keys: 'R / X', where: 'review' },
   { id: 'review.note', title: 'Note at the playhead', group: 'Review', keys: 'N', where: 'review' },
-  { id: 'review.direct', title: 'Direct the agent in plain words', group: 'Review', keys: 'D', where: 'review' },
+  { id: 'review.direct', title: 'Tell the agent what to change', group: 'Review', keys: 'D', where: 'review' },
   { id: 'review.before-after', title: 'Before / after', group: 'Review', keys: 'B', where: 'review' },
   { id: 'review.source', title: 'Draft or master', group: 'Review', keys: 'M', where: 'review' },
   { id: 'review.skim', title: 'Skim: point at the timeline to look ahead', group: 'Review', keys: 'S', where: 'review' },

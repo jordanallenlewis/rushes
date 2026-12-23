@@ -2,7 +2,7 @@
   import CopilotChoice from '../components/CopilotChoice.svelte';
   import type { CopilotLevel } from '../lib/types';
   let copilot = $state<CopilotLevel>('off');
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { deviceSet } from '../lib/stageDevices.svelte';
   import { Session } from '../lib/session.svelte';
@@ -17,7 +17,6 @@
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import FinalCheck from '../components/FinalCheck.svelte';
-  import HealthLine from '../components/HealthLine.svelte';
   import Icon from '../components/Icon.svelte';
   import Inspector from '../components/Inspector.svelte';
   import RunNotice from '../components/RunNotice.svelte';
@@ -61,8 +60,41 @@
 
   // The project's name (#256): the manual name, else the video's title, else the take's name (untitled).
   const row = $derived(runs.row(profile));
-  const named = $derived(projectName(take, row));
+  // an untitled project is called what its storyboard is called, once there is one
+  const named = $derived.by(() => {
+    const own = projectName(take, row);
+    const board = s.board?.now?.title?.trim();
+    return own.untitled && board ? { ...own, name: board, untitled: false } : own;
+  });
   $effect(() => { document.title = tabTitle(named.name); });
+
+  // The agent's box takes the caret on request (the D key in Review, Change on a decision): open the panel or the
+  // phone's sheet first.
+  let talked = untrack(() => shell.talkAsk);
+  $effect(() => {
+    const asked = shell.talkAsk;
+    if (asked === talked) return;
+    talked = asked;
+    untrack(() => void talk());
+  });
+  async function talk() {
+    if (shell.phone) { if (!sheet?.open) sheet?.showModal(); }
+    else { shell.setInspector(true); shell.setTab('agent'); }
+    await tick();
+    document.querySelector<HTMLTextAreaElement>(shell.phone ? 'dialog [data-agent-box]' : '.side [data-agent-box]')?.focus();
+  }
+  // A phone's keyboard covers the bottom of the screen without making the page smaller: the sheet stands on top of it,
+  // so the box stays in view while typing.
+  let keyboard = $state(0);
+  $effect(() => {
+    const view = window.visualViewport;
+    if (!view || !shell.phone) return;
+    const fit = () => (keyboard = Math.max(0, Math.round(window.innerHeight - view.height - view.offsetTop)));
+    view.addEventListener('resize', fit);
+    view.addEventListener('scroll', fit);
+    fit();
+    return () => { view.removeEventListener('resize', fit); view.removeEventListener('scroll', fit); };
+  });
   let renaming = $state(false); let deleting = $state(false);
   async function saveName(name: string | null) {
     renaming = false;
@@ -201,7 +233,7 @@
 <svelte:window onpointerdown={outside} />
 
 <Toolbar label="Take" crumbs={[{ label: 'Projects', href: '#/' }, { label: named.name, title: `${named.name} (take ${take}, profile ${profile})`, testid: 'project-name' }]}>
-  {#snippet tail()}{#if named.untitled && row}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} />{/snippet}
+  {#snippet tail()}{#if named.untitled && row && !onBoard}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} />{/snippet}
   {#snippet centre()}
     <div class="seg tabs" role="tablist" aria-label="Views of this project">
       {#if app.caps.storyboard}<button role="tab" data-command="view.storyboard" title="Storyboard (4)" aria-selected={onBoard} onclick={() => app.go({ view: 'storyboard' })}>Storyboard</button>{/if}
@@ -251,27 +283,25 @@
     {#snippet choice()}
       {#if app.caps.copilot && !s.loadError && !readOnly && !live}<CopilotChoice {take} {profile} bind:level={copilot} />{/if}
     {/snippet}
-    <!-- Run again in the header needs the saved choice on every tab -->
-    {#if onReview || onOutputs || onBoard}<div hidden>{@render choice()}</div>{/if}
+    <!-- Run again in the header needs the saved choice on every tab; it is made in the agent panel's header -->
+    <div hidden>{@render choice()}</div>
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.status === 404 ? `No take called ${take}` : `No profile called ${profile}`}><p>{s.loadError.message}</p>{#if s.loadError.fix}<p class="fix">{s.loadError.fix}</p>{/if}<button class="btn" onclick={() => app.go({ view: 'takes', take: null })}>Back to all takes</button></EmptyState></div>
     {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} />
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} />
     {:else}
-      <RunView {s} {summary} {startRun} {readOnly} master={!!row?.master} {choice} />{/if}
+      <RunView {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
   </div>
   {#snippet conversation()}
     {#if summary.failure && !onBoard}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
-    <div class="agent-panel"><AgentPanel {s} {readOnly} {summary} worthALookSection={!onReview} /></div>
-    {#if !onBoard}<HealthLine notices={run.notices} />{/if}
+    <div class="agent-panel"><AgentPanel {s} {readOnly} {summary} onclose={shell.phone ? () => sheet?.close() : undefined} /></div>
   {/snippet}
   {#if shell.phone}
     {#if (onReview || onOutputs) && shell.slots.item}
       <div class="phone-item">{@render shell.slots.item()}</div>
     {/if}
-    <dialog bind:this={sheet} aria-label="Agent">
-      <button class="btn close" onclick={() => sheet?.close()}>Close</button>
+    <dialog bind:this={sheet} aria-label="Agent" style:--keyboard="{keyboard}px">
       {@render conversation()}
     </dialog>
   {:else}
@@ -306,9 +336,9 @@
 
 <style>
   .phone-item { border-top: 1px solid var(--c-line); }
-  dialog[open] { display: flex; flex-direction: column; width: 100%; max-width: 100%; height: 90dvh; margin: auto 0 0; padding: 0 0 env(safe-area-inset-bottom); border: 0; border-radius: var(--r-md) var(--r-md) 0 0; background: var(--c-surface); color: var(--c-text); }
+  /* the phone's sheet: the box at its foot stays above the keyboard (--keyboard is how much of the screen it covers) */
+  dialog[open] { display: flex; flex-direction: column; width: 100%; max-width: 100%; height: min(90dvh, calc(100dvh - var(--keyboard, 0px) - var(--s-8))); max-height: none; margin: auto 0 var(--keyboard, 0px); padding: 0 0 env(safe-area-inset-bottom); border: 0; border-radius: var(--r-lg) var(--r-lg) 0 0; background: var(--c-surface); color: var(--c-text); overflow: hidden; }
   dialog::backdrop { background: rgb(0 0 0 / 45%); }
-  .close { position: absolute; right: var(--s-4); top: var(--s-3); z-index: 1; }
   .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-sm); font-style: italic; }
   .tabs button { min-width: 76px; }
   /* the state in words sits in the status bar; a phone has no status bar, so it keeps a short pill up here */

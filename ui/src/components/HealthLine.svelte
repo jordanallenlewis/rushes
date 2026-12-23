@@ -1,33 +1,33 @@
 <script lang="ts">
+  // The run's notes, said by the agent as one message in the conversation: the newest in plain words, the others and
+  // the technical details behind one quiet button.
   import type { RunView } from '../lib/runModel';
-  import Icon from './Icon.svelte';
   let { notices }: { notices: RunView['notices'] } = $props();
   let open = $state(false);
   const plain = (text: string) => text.replace(/\bpiece (\d+)/gi, 'part $1 of the video').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const sentence = (text: string) => (text ? text[0].toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? '' : '.') : '');
+  const newest = $derived([...notices].reverse());
 </script>
 
-{#if notices.length}
-  <section class="health">
-    <button aria-expanded={open} onclick={() => (open = !open)}><span class="dot" aria-hidden="true"></span><span class="line"><b>{notices.length} note{notices.length === 1 ? '' : 's'}:</b> {plain(notices.at(-1)?.message ?? '')}</span><Icon name="chevron-down" /></button>
+{#if newest.length}
+  <div class="msg note enter" data-testid="agent-notes">
+    <p><span class="lead">A note.</span> {sentence(plain(newest[0].message))}</p>
+    {#if newest.length > 1 || newest[0].fix}
+      <div class="acts"><button class="btn sm ghost" aria-expanded={open} onclick={() => (open = !open)}>{newest.length > 1 ? `${newest.length - 1} more ${newest.length === 2 ? 'note' : 'notes'}` : 'Details'}</button></div>
+    {/if}
     {#if open}
       <ul>
-        {#each notices as notice (notice.stage + notice.message)}
-          <li><b>{plain(notice.stage)}</b> — {plain(notice.message)}{#if notice.fix}<details><summary>Technical details</summary><code class="mono">{notice.fix}</code></details>{/if}</li>
+        {#each newest as notice (notice.stage + notice.message)}
+          <li><b>{plain(notice.stage)}</b>: {plain(notice.message)}{#if notice.fix}<details class="more"><summary>Technical details</summary><code class="mono">{notice.fix}</code></details>{/if}</li>
         {/each}
       </ul>
     {/if}
-  </section>
+  </div>
 {/if}
 
 <style>
-  .health { border-top: 1px solid var(--c-line); }
-  button { display: flex; align-items: center; gap: var(--s-2); width: 100%; min-height: 48px; align-items: flex-start; padding: var(--s-4) var(--s-6); border: 0; background: transparent; color: var(--c-muted); text-align: left; }
-  .line { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-  button b { color: var(--c-text); }
-  button :global(svg) { flex: none; }
-  .dot { margin-top: 6px; width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--c-warning); }
-  ul { margin: 0; padding: 0 var(--s-6) var(--s-6) var(--s-9); color: var(--c-muted); font-size: var(--fs-sm); }
-  li + li { margin-top: var(--s-4); }
-  details { margin-top: var(--s-2); }
+  .lead { color: var(--c-muted); font-weight: 600; }
+  ul { display: flex; flex-direction: column; gap: var(--s-3); margin: 0; padding: 0; list-style: none; color: var(--c-muted); font-size: var(--fs-sm); }
+  b { color: var(--c-text); font-weight: 500; }
   code { display: block; margin-top: var(--s-2); overflow-wrap: anywhere; }
 </style>

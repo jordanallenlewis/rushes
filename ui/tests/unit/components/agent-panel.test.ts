@@ -70,17 +70,49 @@ it('confirms expensive changes before writing and undoes a saved turn after remo
   expect(app.client.say).toHaveBeenLastCalledWith('take', expect.objectContaining({ mode: 'undo', undo: 'm2' }));
 });
 
-it('switches question frequency immediately and records a free answer', async () => {
+it('switches question frequency immediately and takes a free answer through the one box', async () => {
   const { s } = open();
   s.agent.uncertain = [{ id: 'intro', question: 'Which opening?', options: ['Short'], default: 'Short', assumption: true, stage: null, t: 1 }];
   expect(await screen.findByText(/I chose Short/)).toBeVisible();
   await fireEvent.change(screen.getByLabelText('How often to ask'), { target: { value: 'hands-on' } });
-  const field = screen.getByPlaceholderText('Your answer');
-  await fireEvent.input(field, { target: { value: 'Longer' } });
-  await fireEvent.submit(field.closest('form')!);
+  expect(screen.getAllByRole('textbox')).toHaveLength(1);
+  await fireEvent.click(screen.getByRole('button', { name: 'Something else…' }));
+  expect(screen.getByPlaceholderText('Your answer')).toBe(screen.getByLabelText('Message to Rushes'));
+  await send('Longer');
   await waitFor(() => expect(s.changes[0]?.label).toContain('Longer'));
-  await fireEvent.change(screen.getByLabelText('How often to ask'), { target: { value: 'hands-off' } });
+  expect(screen.getByText(/You answered: Longer/)).toBeVisible();
   expect(screen.queryByPlaceholderText('Your answer')).toBeNull();
+  expect(app.client.say).not.toHaveBeenCalled();
+  await fireEvent.change(screen.getByLabelText('How often to ask'), { target: { value: 'hands-off' } });
+  expect(screen.queryByRole('button', { name: 'Something else…' })).toBeNull();
+});
+
+it('says each decision in one message and asks about the unsure one inside its own message', async () => {
+  const { s } = open();
+  s.agent.decisions = [
+    { id: 'b', choice: 'Push in to 108% at 0:21', why: 'tightens a long pause', rejected: [{ label: 'No push-in' }], confidence: 0.62, decision: 'move:21', stage: 'moves', t: 2, video_t: 21 },
+    { id: 'a', choice: 'Keep the second attempt', why: 'the first one breaks off', rejected: [], confidence: 0.95, decision: null, stage: 'retakes', t: 1, video_t: 7 },
+  ];
+  expect(await screen.findByText('I kept the second attempt.')).toBeVisible();
+  expect(screen.getByText('The first one breaks off.')).toBeVisible();
+  expect(screen.getByText('Not sure about this one.')).toBeVisible();
+  expect(screen.getByText('I pushed in a little at 0:21.')).toBeVisible();
+  expect(screen.queryByText(/%/)).toBeNull();
+  expect(screen.queryByText(/Worth a look/)).toBeNull();
+  expect(screen.getByRole('button', { name: /The moment at 0:21/ })).toBeVisible();
+  await fireEvent.click(screen.getByRole('button', { name: 'No push-in' }));
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text: 'No push-in', id: 'move:21', mode: 'change' })));
+  await fireEvent.click(screen.getAllByRole('button', { name: 'Details' }).at(-1)!);
+  expect(screen.getByText(/How sure: unsure, 62%/)).toBeVisible();
+});
+
+it('asks once whether to do or explain a request phrased as a question', async () => {
+  open();
+  await send('Could you cut the intro?');
+  expect(await screen.findByText('Do it or explain it?')).toBeVisible();
+  expect(app.client.say).not.toHaveBeenCalled();
+  await fireEvent.click(screen.getByRole('button', { name: 'Explain it' }));
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text: 'Could you cut the intro?', mode: 'ask' })));
 });
 
 it('uses the selected storyboard part and the existing board undo log', async () => {
@@ -116,5 +148,6 @@ it('leaves the reader in place when the log grows', async () => {
     await screen.findByText('A quieter opening.');
     resize();
     expect(box.scrollTop).toBe(120);
+    expect(await screen.findByRole('button', { name: 'New' })).toBeVisible();
   } finally { vi.unstubAllGlobals(); }
 });

@@ -1,31 +1,29 @@
 <script lang="ts">
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
+  import { shell } from '../lib/shell.svelte';
   import { fmtTime } from '../lib/runModel';
   import { addNote, removeNote } from '../lib/reviewModel';
   import Icon from './Icon.svelte';
   import type { NoteMark } from '../lib/types';
   import { applies } from '../lib/changes';
-  import { proposeDirection } from '../lib/direct';
 
-  // One bar under the transport for both things you say about the video: a note at the playhead (a pin on the
-  // timeline) and a direction to the agent in plain words (a proposed change, made so on Apply). Under it, what is
+  // One bar under the transport for a note at the playhead (a pin on the timeline). What you tell the agent goes in the
+  // agent panel's one box (the D key), where a change waits here with the others until Apply. Under the bar, what is
   // pending. The look sliders (`--set` overrides for a draft run, R1) open from the bar. Missing capabilities show as
   // "coming soon", never as a dead button.
   let {
     s,
-    selected = null,
     at = 0,
-    mode = $bindable('note'),
     ondraft,
     onseek,
     marking = $bindable(false),
     takeMark,
   }: {
     s: Session;
+    /** what is picked in the list (kept for the callers; a note is about the playhead) */
     selected?: string | null;
     at?: number;
-    mode?: 'note' | 'direct';
     ondraft?: () => void;
     onseek?: (t: number) => void;
     /** #601: the note is drawn on the paused frame; `takeMark` gives what was drawn (or the decision picked). */
@@ -39,35 +37,19 @@
   let skin = $state(0.5);
   let previewing = $state(false);
   let lookOpen = $state(false); // the look sliders live in a drawer so the player keeps its height at 1080p
-  let asking = $state(false);
 
-  /** Put the caret in the bar, in the given mode (the N and D keys). */
-  export function focus(next: 'note' | 'direct') {
-    mode = next;
+  /** Put the caret in the bar (the N key). */
+  export function focus() {
     field?.focus();
   }
-  async function submit() {
+  function submit() {
     const clean = text.trim();
-    if (!clean || asking) return;
-    if (mode === 'note') {
-      const mark = marking ? (takeMark?.() ?? null) : null;
-      s.edit((fb, changes) => ({ fb: addNote(fb, at, clean, mark), changes }));
-      marking = false;
-      text = '';
-      field?.blur();
-      return;
-    }
-    asking = true;
-    if (await proposeDirection(s, clean, at, selected)) text = '';
-    asking = false;
-  }
-  function modeKey(e: KeyboardEvent) {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    e.preventDefault();
-    e.stopPropagation();
-    mode = mode === 'note' ? 'direct' : 'note';
-    const group = (e.currentTarget as HTMLElement).parentElement;
-    requestAnimationFrame(() => group?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus());
+    if (!clean) return;
+    const mark = marking ? (takeMark?.() ?? null) : null;
+    s.edit((fb, changes) => ({ fb: addNote(fb, at, clean, mark), changes }));
+    marking = false;
+    text = '';
+    field?.blur();
   }
   async function previewLook() {
     if (!app.caps.draft) return app.toast('info', 'Live look previews need draft renders (R1), coming soon.');
@@ -98,23 +80,21 @@
 </script>
 
 <section class="shape" aria-label="Shape the video">
-  <form class="bar" onsubmit={(e) => (e.preventDefault(), void submit())}>
-    <div class="seg" role="radiogroup" aria-label="What you are writing">
-      <button type="button" role="radio" aria-checked={mode === 'note'} tabindex={mode === 'note' ? 0 : -1} title="A note at the playhead (N)" onclick={() => focus('note')} onkeydown={modeKey}>Note</button>
-      <button type="button" role="radio" aria-checked={mode === 'direct'} tabindex={mode === 'direct' ? 0 : -1} title="A direction for the agent (D)" onclick={() => focus('direct')} onkeydown={modeKey}>Direct</button>
-    </div>
+  <form class="bar" onsubmit={(e) => (e.preventDefault(), submit())}>
+    <span class="label-note"><Icon name="note" size={14} /></span>
     <input
       bind:this={field}
       bind:value={text}
-      placeholder={mode === 'note' ? `Note at ${fmtTime(at, true)}…` : 'Tell the agent: “hold this 2 seconds longer”, “remove this”, “captions at the top”…'}
-      aria-label={mode === 'note' ? 'Note at the playhead' : 'Direction for the agent'}
+      placeholder={`Note at ${fmtTime(at, true)}…`}
+      aria-label="Note at the playhead"
       onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); field?.blur(); } }}
     />
-    <span class="kbd" aria-hidden="true">{mode === 'note' ? 'N' : 'D'}</span>
-    {#if mode === 'note' && takeMark}
+    <span class="kbd" aria-hidden="true">N</span>
+    {#if takeMark}
       <button type="button" class="btn sm ghost" aria-pressed={marking} data-command="review.mark" title="Point the note at a spot: draw a circle, box or arrow on the paused frame; with nothing drawn it points at the decision picked in the list" onclick={() => (marking = !marking)}><Icon name="pencil" size={12} />Mark</button>
     {/if}
-    <button class="btn sm" disabled={!text.trim() || asking}>{#if mode === 'direct'}<Icon name="send" size={12} />Propose{:else}Add{/if}</button>
+    <button class="btn sm" disabled={!text.trim()}>Add</button>
+    <button type="button" class="btn sm ghost" data-command="review.direct" title="Tell the agent what to change (D)" onclick={() => shell.talk()}><Icon name="bot" size={12} />Tell the agent</button>
     <button type="button" class="btn sm ghost" aria-expanded={lookOpen} aria-controls="look-drawer" onclick={() => (lookOpen = !lookOpen)}>Look<Icon name={lookOpen ? 'up' : 'down'} size={12} /></button>
   </form>
 
@@ -163,6 +143,7 @@
 <style>
   .shape { flex: none; display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--c-line); }
   .bar { flex: none; display: flex; align-items: center; gap: var(--s-4); height: 36px; padding: 0 var(--s-4); }
+  .label-note { display: grid; place-items: center; color: var(--c-faint); }
   .bar input { flex: 1; min-width: 0; height: var(--h-sm); padding: 0 var(--s-2); border: 0; background: transparent; color: var(--c-text); }
   .bar input::placeholder { color: var(--c-faint); }
   .bar input:focus-visible { outline: none; }

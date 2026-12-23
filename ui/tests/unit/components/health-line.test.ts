@@ -3,13 +3,15 @@ import { describe, expect, it } from 'vitest';
 import HealthLine from '../../../src/components/HealthLine.svelte';
 
 describe('HealthLine', () => {
-  it('stays hidden without notes and expands plain wording with technical detail', async () => {
+  it('says nothing without notes, says the newest as a message and opens the rest with technical detail', async () => {
     const { rerender } = render(HealthLine, { notices: [] });
-    expect(screen.queryByRole('button')).toBeNull();
-    await rerender({ notices: [{ stage: 'speech_to_text', kind: 'warning', message: 'ran_on_cpu', fix: 'use_worker=true', t: 1 }] });
-    const button = screen.getByRole('button', { name: /1 note/ });
-    expect(button).toHaveTextContent('ran on cpu');
-    await fireEvent.click(button);
+    expect(screen.queryByTestId('agent-notes')).toBeNull();
+    await rerender({ notices: [
+      { stage: 'speech_to_text', kind: 'warning', message: 'ran_on_cpu', fix: 'use_worker=true', t: 1 },
+      { stage: 'moves', kind: 'warning', message: 'no face track on piece 4', fix: null, t: 2 },
+    ] });
+    expect(screen.getByText(/No face track on part 4 of the video\./)).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: '1 more note' }));
     expect(screen.getByText(/speech to text/)).toBeInTheDocument();
     expect(screen.getByText('Technical details')).toBeInTheDocument();
   });
