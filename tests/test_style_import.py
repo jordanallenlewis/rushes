@@ -14,6 +14,7 @@ from PIL import Image
 from rushes import profiles
 from rushes.cli import main
 from rushes.contract import RushesError
+from rushes.profile_history import versions
 from rushes.style import _luma, colour_roles, font_names, import_kit, read_font
 
 from .conftest import has_ffmpeg
@@ -215,6 +216,8 @@ def test_force_overwrites_after_a_dated_backup_of_every_file(tmp_path, capsys):
         str(out / b) for b in backups
     )
     assert "KEEP" not in (out / "demo.toml").read_text()
+    kept = versions(out / "demo.toml")  # the profile's history has it too, so `rushes profile restore demo@1` works
+    assert [v["reason"] for v in kept] == ["before rushes style import --force"]
 
 
 def test_json_palette_roles_are_read_as_named():
