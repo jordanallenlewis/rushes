@@ -36,5 +36,5 @@ Self-described very alpha, 208 commits; good template idea. Watch list.
 - **Used by:** captions  **Formats:** all  **Hardware:** cpu
 - **Fallback:** FFmpeg drawtext
 
-Burns the ASS captions pysubs2 writes; used through FFmpeg's subtitles filter.
+Burns the ASS captions pysubs2 writes; used through FFmpeg's ass filter.
 
