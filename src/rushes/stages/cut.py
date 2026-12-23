@@ -18,6 +18,7 @@ Invariants:
 - Both pass-through and silence cuts exclude scan-prohibited sentences. Test: tests/test_declared_reads.py::test_a_non_word_engine_never_keeps_a_scan_drop
 - No piece shows a damaged source frame: long damage leaves the edit, a held picture covers the rest. Test: tests/test_damage.py::test_no_damaged_frame_is_on_screen
 - Repair tight releases without silently clipping words. Test: tests/test_dialogue_joins.py::test_tight_cuts_keep_whole_words_or_explain_the_repair
+- List a cut sentence's words that a lead or tail still holds, so no caption writes them. Test: tests/test_tail_fillers.py::test_a_filler_with_no_room_before_it_is_heard_but_not_written
 - Reject a piece that keeps only part of a required sentence. Test: tests/test_cut.py::test_validator_rejects_partial_sentence
 """
 
@@ -46,7 +47,16 @@ from ..media import conformed_frame_count, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
 from ..templates import load_spec
 from ..templates import resolve as resolve_template
-from ..timeline import frame_pieces, from_dicts, master_offset_s, planned_bumpers, to_output, video_offset_s
+from ..timeline import (
+    frame_pieces,
+    from_dicts,
+    master_offset_s,
+    planned_bumpers,
+    runs,
+    to_output,
+    video_offset_s,
+    words_in_pieces,
+)
 from ..util import jload, jsave, log, mmss, run, stderr_of, which
 from ..voice_activity import voice_envelope
 
@@ -300,6 +310,8 @@ def protect_joins(
     build_edl to resolve by dropping a whole phrase and rebuilding. Never restore a discarded sentence.
     ``releases`` (index of a removal's first word -> time): where a word-level trim measured that the kept word before it
     has already sunk into the background (``rushes.trims.refine``); there the floor is that instant when it is sooner.
+    Where there is room, a tail ends before the letters of a discarded filler as well as before its measured sound, and a
+    lead starts after that sound (#894); a release or an onset is never shortened for it.
     Each fallback, and a release shorter than the one measured, leaves a note (``kind: "release"``)."""
     floor = edgelib.speech_relative_floor(env)
 
@@ -429,6 +441,9 @@ def protect_joins(
             if not tight:
                 need = max(release, end + breath - (start - q["src0"]))
                 hi = math.floor(min(limit, max(p["src1"], need) + 0.08) * fps + SRC_ROUND * fps + 1e-6)
+                if between and between[0]["i"] not in removed:
+                    # A discarded filler's letters can come before its measured sound (``ceiling``): end before both.
+                    hi = min(hi, max(want_f, math.floor(between[0]["t0"] * fps + 1e-6)))
                 # The post-roll is required; the decay past it is preferred but may not run into a measured bound.
                 lo = max(floor_f, min(want_f, hi))
                 first = min(hi, max(lo, math.ceil(max(need, p["src1"] - 0.03) * fps - 1e-6)))
@@ -447,6 +462,11 @@ def protect_joins(
                         "wanted_s": round(release - end, 3),
                     }
                 )
+        if between and between[-1]["i"] not in removed:
+            onset = edgelib.onset_back(env, start, floor, lo=q["src0"])
+            clear = edgelib.after_filler(env, q["src0"], onset, between[-1], floor, fps)
+            if q["src0"] < clear <= min(onset, start - trimlib.HEAD):
+                q["src0"] = round(clear, 4)
         if start - q["src0"] + p["src1"] - end < breath - 0.0001:
             if between and between[-1]["i"] in removed:
                 # As for the release above: the trim measured where the removed word ends (the piece start it chose);
@@ -698,6 +718,13 @@ def validate(
     if runtime > 60 and cpm > E["max_cuts_per_min"]:
         warn.append(f"{cpm:.1f} cuts per minute (profile cut.max_cuts_per_min = {E['max_cuts_per_min']})")
     return rej, warn
+
+
+def stray_words(pieces: list[dict], words: list[dict], kept: set[int], sent_of: dict[int, int]) -> set[int]:
+    """Indices of the words of cut sentences that the pieces still hold by the captions' own rule
+    (``timeline.words_in_pieces``): the lead or tail kept around the sentence next to them reaches over them."""
+    cut = [w for w in words if sent_of.get(w["i"]) not in kept]
+    return {w["i"] for ps in runs(from_dicts(pieces)) for w in cut if words_in_pieces([w], ps)}
 
 
 def trim_joins(pieces: list[dict], spans: list[tuple[float, float]] | None) -> int:
@@ -1778,6 +1805,8 @@ def build_edl(
     dropped.difference_update(removed)
     if dropped:
         edl["caption_dropped_words"] = sorted(dropped)
+    if eng == "words" and (stray := stray_words(pieces, words, kept, sent_of) - left_out):
+        edl["stray_words"] = sorted(stray)  # heard at the edge of a piece, never written
     write_artifact(ctx.w("edl.json"), "edl", edl)
     joins = trim_joins(pieces, [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"])
     share = aligned_share(words)
