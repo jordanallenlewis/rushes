@@ -202,7 +202,7 @@ def pack(
     ``flags``: ``flags.json`` (sid -> flags; ``model_flags``: its ``model``, the flags a model added, which mark a removed
     sentence ``chosen_by: "model"`` when one of its reasons is among them); ``trims``: ``trims.json`` items (word-level trims); ``edits_cut``: sentence ids ``edits.json`` cuts; ``stale``: the
     sections whose source file is older than the EDL (``captions``, ``graphics``, ``overlays:<owner>``)."""
-    from .stages.cut import CUT_FLAGS, plan_sentence  # noqa: PLC0415
+    from .stages.cut import CUT_FLAGS, CUT_REPAIR, plan_sentence  # noqa: PLC0415
 
     fps = output_fps(edl)
     pieces = from_dicts(edl["pieces"], fps)
@@ -210,7 +210,8 @@ def pack(
     S = {int(s["id"]): s for s in sentences or []}
     W = {int(w.get("i", k)): w for k, w in enumerate(words or [])}
     stale = set(stale or ())
-    warnings: list[str] = []
+    # Surface timed cut decisions in the draft without copying unrelated export or chapter warnings.
+    warnings = [w for w in edl.get("warnings") or [] if w.startswith((CUT_REPAIR, "short release ", "kept trim "))]
     flags = {int(k): list(v) for k, v in (flags or {}).items()}
     by_model = {int(k): set(v) for k, v in (model_flags or {}).items()}
 
