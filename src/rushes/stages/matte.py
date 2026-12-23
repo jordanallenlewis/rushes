@@ -39,6 +39,7 @@ pixels over time. This keeps desk microphones and arms opaque without widening t
 
 Invariants:
 - Publish overlapping remote piece checks in EDL order. Test: tests/test_matte.py::test_remote_checks_overlap_in_order
+- A remote piece holds frame memory only while it is prepared or finished here. Test: tests/test_matte.py::test_a_piece_at_the_worker_lends_its_memory_to_the_next_one
 - Skip faceless pieces without writing a matte file. Test: tests/test_matte.py::test_matte_skips_pieces_without_face
 - Record no engine when no planned range consumes alpha. Test: tests/test_matte.py::test_matte_with_no_alpha_consumer_selects_no_engine
 """
@@ -54,7 +55,7 @@ import math
 import os
 import shutil
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError
 from pathlib import Path
 
@@ -76,7 +77,7 @@ from ..engines.matte import (
     write_alpha,
 )
 from ..engines.ports import FALLBACK_KINDS, ProviderCreationError, device_label
-from ..engines.remote import RemoteEngine, WorkerDisconnected
+from ..engines.remote import AWAY, RemoteEngine, WorkerDisconnected
 from ..media import fps_rational, probe, video_stream
 from ..picture import dropout
 from ..pipeline import Ctx, StageFailed, stage
@@ -126,6 +127,64 @@ def _pipeline_budget(pieces: int, width: int, height: int) -> int:
 
     wanted = pieces * _pipeline_bytes(PIPELINE_FRAMES, width, height)
     return max(base, min(wanted, hardware.mem_headroom_bytes() // (2 * PIECE_MEMORY)))
+
+
+class _Room:
+    """The frame memory a remote matte's pieces share here: a piece holds its bytes while it is prepared and while it is
+    finished, and gives them back while it is at the worker (`rushes.engines.remote.AWAY`), so the next piece is
+    prepared, and the worker's GPU fed, although only one piece fits in memory at a time (a small or busy computer).
+    The earliest piece goes first: the stage waits for it. A piece larger than the whole budget still runs, alone."""
+
+    def __init__(self, budget: Callable[[], int], stopped: Callable[[], bool]):
+        self.budget, self.stopped = budget, stopped
+        self.used = 0
+        self.waiting: list[int] = []
+        self.changed = threading.Condition()
+
+    def take(self, order: int, weight: int) -> None:
+        with self.changed:
+            self.waiting.append(order)
+            try:
+                while self.used and (min(self.waiting) != order or self.used + weight > self.budget()):
+                    if self.stopped():
+                        raise KeyboardInterrupt("matte run cancelled while a piece waited for memory")
+                    self.changed.wait(0.2)
+                self.used += weight
+            finally:
+                self.waiting.remove(order)
+                self.changed.notify_all()
+
+    def give(self, weight: int) -> None:
+        with self.changed:
+            self.used -= weight
+            self.changed.notify_all()
+
+    @contextlib.contextmanager
+    def held(self, order: int, weight: int) -> Iterator[None]:
+        """The piece's bytes for the block, except while its request is at the worker."""
+        mine = False
+
+        @contextlib.contextmanager
+        def away() -> Iterator[None]:
+            nonlocal mine
+            self.give(weight)
+            mine = False
+            try:
+                yield
+            finally:
+                if not self.stopped():  # a stopped run only unwinds from here: it needs no frames
+                    self.take(order, weight)
+                    mine = True
+
+        self.take(order, weight)
+        mine = True
+        token = AWAY.set(away)
+        try:
+            yield
+        finally:
+            AWAY.reset(token)
+            if mine:
+                self.give(weight)
 
 
 def _inputs(ctx: Ctx) -> list[Path]:
@@ -1113,13 +1172,14 @@ def matte(ctx: Ctx) -> None:
         if cancel_remote is not None:
             cancel_hooks = ctx._shared.setdefault("cancel_hooks", set())
             cancel_hooks.add(cancel_remote)
-        ahead = PIPELINE_AHEAD * max(1, getattr(active.engine, "lanes", 1))  # several workers: pieces for each
+        # pieces for each worker (one on its GPU, one arriving), and one prepared here meanwhile
+        ahead = PIPELINE_AHEAD * max(1, getattr(active.engine, "lanes", 1)) + (1 if PIPELINE_AHEAD else 0)
         executor = ThreadPoolExecutor(1 + ahead, thread_name_prefix="rushes-matte-piece") if client else None
         futures: dict[int, Future] = {}
-        weights: dict[int, int] = {}
         active_ranges: set[tuple[int, int]] = set()
-        submit_at = used = 0
+        submit_at = 0
         failed = threading.Event()
+        room = _Room(lambda: _pipeline_budget(1 + ahead, width, height), lambda: failed.is_set() or run_cancelled(ctx))
         failure_lock = threading.Lock()
         fallback_errors: list[EngineError] = []
         overlap = math.ceil(active.manifest.overlap_s * out_fps - 1e-9)
@@ -1142,7 +1202,8 @@ def matte(ctx: Ctx) -> None:
                     src_t0=s0 / out_fps,
                 ):
                     limit = _pipeline_bytes(p.frames, width, height, overlap) if client is not None else matte_budget()
-                    with frame_budget(limit, frame_pool):
+                    held = room.held(ordinal, limit) if client is not None else contextlib.nullcontext()
+                    with held, frame_budget(limit, frame_pool):
                         return active.run(request(s0, s1, stride), ctx)
 
         def stop_peers(future: Future) -> None:
@@ -1162,22 +1223,18 @@ def matte(ctx: Ctx) -> None:
                     cancel_remote()
 
         def fill() -> None:
-            nonlocal submit_at, used
+            nonlocal submit_at
             if executor is None:
                 return
-            budget = _pipeline_budget(1 + ahead, width, height)
             while submit_at < len(runnable) and len(futures) < 1 + ahead and not failed.is_set():
                 item = runnable[submit_at]
-                ordinal, p = item[0], item[3]
-                span = (item[5], item[6])
-                weight = _pipeline_bytes(p.frames, width, height, overlap)
-                if futures and (used + weight > budget or span in active_ranges):
+                ordinal, span = item[0], (item[5], item[6])
+                if futures and span in active_ranges:
                     break
                 future = executor.submit(run_piece, item)
                 future.add_done_callback(stop_peers)
-                futures[ordinal], weights[ordinal] = future, weight
+                futures[ordinal] = future
                 active_ranges.add(span)
-                used += weight
                 submit_at += 1
 
         # One previous scan and the current one. Only the EDL thread emits
@@ -1263,7 +1320,6 @@ def matte(ctx: Ctx) -> None:
                         except BaseException:
                             drain()
                             raise
-                    used -= weights.pop(ordinal)
                     futures.pop(ordinal)
                     active_ranges.discard((s0, s1))
                     fill()
