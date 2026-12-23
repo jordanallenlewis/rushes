@@ -932,11 +932,11 @@ def solve_gain(mix: np.ndarray, sr: int, target: float, tp: float, hi: float | N
 
 
 def speech_activity(x: np.ndarray, sr: int, words: Words | None, pad: float = SPEECH_PAD) -> np.ndarray:
-    """Per control block: the voice is speaking (words widened by ``pad``; without words, within 30 dB of loud speech)."""
+    """Per control block: words widened by ``pad``, empty for confirmed no speech. Only None uses the level fallback."""
     step = step_of(sr)
     nb = -(-len(x) // step)
     t = (np.arange(nb) + 0.5) * STEP_S
-    if words:
+    if words is not None:
         act = np.zeros(nb, bool)
         for a, b in words:
             act |= (t >= a - pad) & (t <= b + pad)
@@ -1046,58 +1046,23 @@ def sfx_bus(events: list[dict], n: int, sr: int, ref_m: float) -> tuple[np.ndarr
 # ---- the chain --------------------------------------------------------------------------------------------------------
 
 
-BedsFn = Callable[[np.ndarray, int, Words], tuple[list[np.ndarray], dict]]
+BedsFn = Callable[[np.ndarray, int, Words | None], tuple[list[np.ndarray], dict]]
 
 
-def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | None = None) -> dict:
-    """Run the voice finish chain on ``voice`` (mono or mixed down) and write ``work/mix.wav``.
+def _static_eq(x: np.ndarray, sr: int, C: dict, S: dict, steps: list[str]) -> np.ndarray:
+    if C["eq"]:
+        x = _finite(eq(x, sr, C["eq"]), "eq", S)
+        steps.append("eq " + ", ".join(f"{f:g} Hz Q{q:g} {g:+g} dB" for f, q, g in C["eq"]))
+    return x
 
-    ``words`` are the voice's words in its own time (for the room-tone floor and the ducking). ``cfg`` holds ``[audio]``
-    keys (``DEFAULTS`` fill the rest) plus ``sfx``: ``[{path, t, under_db}]``. ``beds_fn(voice_bus, sr, words)``
-    returns more stereo beds for the master bus (the soundscape's music and ambience) and their report (``sound``);
-    with beds on, the pause floor is the voice's own (``voice_floor_in_master``), not the bed's. Also writes
-    ``voice_bus.wav`` and ``fx_bus.wav``. Returns every stage's measurements; gates are the caller's.
-    """
-    C = {**DEFAULTS, **cfg}
-    work = Path(work)
-    work.mkdir(parents=True, exist_ok=True)
-    words = list(words or [])
-    x, sr = sf.read(str(voice), dtype="float32", always_2d=True)
-    x = x.mean(1)
-    S: dict = {}
-    steps: list[str] = []
-    warn: list[str] = []
-    x = _finite(x, "input", S)
-    src_hf = speech_hf_ratio(x, sr)
-    tone_ref = src_hf
-    x_in = x
-    rep: dict = {"chain": "voice", "in": measure(voice, words or None), "stages": S, "steps": steps, "warnings": warn}
+
+def _process_voice(
+    x: np.ndarray, x_in: np.ndarray, sr: int, words: Words, C: dict, work: Path, rep: dict
+) -> tuple[np.ndarray, float, dict]:
+    """Voice-only processing and the pause-floor plan used to explain a missed gate."""
     target, tp = float(C["target_lufs"]), float(C["true_peak"])
-
-    # Float input over full scale (a hot OBS track keeps its overs in float): scaled to peak 1.0 before anything else.
-    # A pre-scale, not a declip: the flat tops of real clipping are not rebuilt; the pre-gain below sets the level.
-    pk = float(np.abs(x).max()) if len(x) else 0.0
-    clipped = int(rep["in"].get("clipped") or 0)
-    if pk > 1.0:
-        x = (x / pk).astype(np.float32)
-        S["input_prescale_db"] = round(-20 * np.log10(pk), 2)
-        steps.append(f"pre-scale {S['input_prescale_db']:+.2f} dB (input peaks over full scale)")
-    if clipped:
-        warn.append(
-            f"the input voice is clipped: {clipped} sample(s) at or over full scale (peak {20 * np.log10(max(pk, 1e-12)):+.1f}"
-            " dBFS); the chain cannot rebuild clipped peaks. A raw microphone track (ingest.audio_track) is usually not"
-            " clipped."
-        )
-        log("audio: WARNING: " + warn[-1])
-
-    i0 = integrated_loudness(x, sr)
-    g0 = WORK_LUFS - i0 if i0 > -70 else 0.0
-    x = _finite((x * undb(g0)).astype(np.float32), "pre-gain", S)
-    S["pregain_db"] = round(g0, 2)
-    steps.append(f"pre-gain {g0:+.2f} dB to {WORK_LUFS:.0f} LUFS")
-    if float(C["highpass"]) > 0:
-        x = _finite(highpass(x, sr, float(C["highpass"])), "high-pass", S)
-        steps.append(f"high-pass {float(C['highpass']):g} Hz, 18 dB/oct")
+    S, steps, warn = rep["stages"], rep["steps"], rep["warnings"]
+    tone_ref = speech_hf_ratio(x_in, sr)
     if C["deplosive"]:
         x, S["deplosive"] = deplosive(x, sr)
         x = _finite(x, "de-plosive", S)
@@ -1139,9 +1104,7 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
         x, S["expander"] = expander(x, sr, words, floor, range_db=EXPANDER_MAX)
         x = _finite(x, "expander", S)
         steps.append(f"expander 2:1 under {S['expander']['threshold_dbfs']} dBFS, at most -8 dB")
-    if C["eq"]:
-        x = _finite(eq(x, sr, C["eq"]), "eq", S)
-        steps.append("eq " + ", ".join(f"{f:g} Hz Q{q:g} {g:+g} dB" for f, q, g in C["eq"]))
+    x = _static_eq(x, sr, C, S, steps)
     if C.get("warmth"):
         x, w = warmth(
             x,
@@ -1241,6 +1204,65 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
         steps.append(f"WARNING: {message}")
         log("audio: WARNING: " + message)
 
+    return x, floor0, plan
+
+
+def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | None = None, *, no_speech: bool = False) -> dict:
+    """Run the voice finish chain on ``voice`` (mono or mixed down) and write ``work/mix.wav``.
+
+    Only ``no_speech`` confirms an empty transcript. Otherwise empty ``words`` use level-based ducking.
+    ``cfg`` holds ``[audio]``
+    keys (``DEFAULTS`` fill the rest) plus ``sfx``: ``[{path, t, under_db}]``. ``beds_fn(voice_bus, sr, words)``
+    returns more stereo beds for the master bus (the soundscape's music and ambience) and their report (``sound``);
+    with beds on, the pause floor is the voice's own (``voice_floor_in_master``), not the bed's. Also writes
+    ``voice_bus.wav`` and ``fx_bus.wav``. Returns every stage's measurements; gates are the caller's.
+    """
+    C = {**DEFAULTS, **cfg}
+    work = Path(work)
+    work.mkdir(parents=True, exist_ok=True)
+    words = list(words or [])
+    x, sr = sf.read(str(voice), dtype="float32", always_2d=True)
+    x = x.mean(1)
+    S: dict = {}
+    steps: list[str] = []
+    warn: list[str] = []
+    x = _finite(x, "input", S)
+    x_in = x
+    rep: dict = {"chain": "voice", "in": measure(voice, words or None), "stages": S, "steps": steps, "warnings": warn}
+    target, tp = float(C["target_lufs"]), float(C["true_peak"])
+
+    # Float input over full scale (a hot OBS track keeps its overs in float): scaled to peak 1.0 before anything else.
+    # A pre-scale, not a declip: the flat tops of real clipping are not rebuilt; the pre-gain below sets the level.
+    pk = float(np.abs(x).max()) if len(x) else 0.0
+    clipped = int(rep["in"].get("clipped") or 0)
+    if pk > 1.0:
+        x = (x / pk).astype(np.float32)
+        S["input_prescale_db"] = round(-20 * np.log10(pk), 2)
+        steps.append(f"pre-scale {S['input_prescale_db']:+.2f} dB (input peaks over full scale)")
+    if clipped:
+        warn.append(
+            f"the input voice is clipped: {clipped} sample(s) at or over full scale (peak {20 * np.log10(max(pk, 1e-12)):+.1f}"
+            " dBFS); the chain cannot rebuild clipped peaks. A raw microphone track (ingest.audio_track) is usually not"
+            " clipped."
+        )
+        log("audio: WARNING: " + warn[-1])
+
+    i0 = integrated_loudness(x, sr)
+    g0 = WORK_LUFS - i0 if i0 > -70 else 0.0
+    x = _finite((x * undb(g0)).astype(np.float32), "pre-gain", S)
+    S["pregain_db"] = round(g0, 2)
+    steps.append(f"pre-gain {g0:+.2f} dB to {WORK_LUFS:.0f} LUFS")
+    if float(C["highpass"]) > 0:
+        x = _finite(highpass(x, sr, float(C["highpass"])), "high-pass", S)
+        steps.append(f"high-pass {float(C['highpass']):g} Hz, 18 dB/oct")
+    if no_speech:
+        rep["no_speech"] = True
+        S["denoise"] = "skipped (no speech in this edit)"
+        steps.append("voice processing skipped (no speech in this edit)")
+        x = _static_eq(x, sr, C, S, steps)
+    else:
+        x, floor0, plan = _process_voice(x, x_in, sr, words, C, work, rep)
+
     gv = target - integrated_loudness(x, sr)
     vbus = _finite((x * undb(gv)).astype(np.float32), "voice bus", S)
     sf.write(work / "voice_bus.wav", vbus, sr, subtype="FLOAT")
@@ -1256,8 +1278,9 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
         S["tail"] = {"s": round(tail_n / sr, 4)}
         steps.append(f"master runs {tail_n / sr:.2f} s past the edit (the held tail): the beds carry under it")
     beds = []
+    activity_words = words if words or no_speech else None
     if C["music"]:
-        act = speech_activity(vbus, sr, words)
+        act = speech_activity(vbus, sr, activity_words)
         bed, S["music"] = music_bed(
             Path(C["music"]).expanduser(), vbus, sr, act, C, pad=SPEECH_PAD if words else 0.0, words=words
         )
@@ -1269,7 +1292,7 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
             f"held through pauses under {S['music']['duck_hold']:g} s"
         )
     if beds_fn is not None:
-        extra, S["sound"] = beds_fn(vbus, sr, words)
+        extra, S["sound"] = beds_fn(vbus, sr, activity_words)
         beds += [b for b in extra if b is not None]
         for b in extra:
             if b is not None:
@@ -1304,7 +1327,9 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
     if beds and rep["voice"].get("floor_pause") is not None:  # the beds fill the pauses by design: gate the voice
         fo = round(rep["voice"]["floor_pause"] + gm - CENTRE_DB, 1)
         rep["voice_floor_in_master"] = fo
-    if fo is not None and fo > max_floor:  # report honestly what the gate would need and what the chain could give
+    max_floor = float(C.get("max_pause_floor", -55.0))
+    # Report what the gate would need and what the chain could give.
+    if not no_speech and fo is not None and fo > max_floor:
         total = floor0 + gv + gm - CENTRE_DB - max_floor  # room tone at the working level, brought to the output level
         can = plan["denoise_db"] + plan["expander_max_db"]
         rep["pause_floor"] = (

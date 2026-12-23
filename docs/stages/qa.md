@@ -31,6 +31,11 @@ for skipping it. A provider failure or a silent file cannot establish that no so
 
 **VMAF is informational, not a gate.** With an ffmpeg built with libvmaf, qa scores each mezzanine piece against the same master frames (both at the master size) and records `info.vmaf` (`min`, `mean`, `pieces`, `threshold` = `qa.min_vmaf`, `below_threshold`, and the reason it is informational). The reference is the picture before the grade, overlays and captions, which the master carries, so a low score can mean those layers rather than encoding loss; the honest reference, the composed window before captions, is not kept. When the fit gives the master another shape than the mezzanine (pad, crop or blurred fill to another aspect ratio) the score would compare different pixels, so it is not measured (`info.vmaf` says why). Without libvmaf `info.vmaf` says "not available".
 
+**Voice tone.** When the [audio stage](audio.md) finds an empty transcript and no words in the edit,
+`info.tone` and `info.harshness` say `not checked (no speech in this edit)`. QA omits only `harshness`,
+`lowmid` and `boom`. A missing or unreadable transcript never exempts an edit from these checks.
+If the simple chain skips requested soundscape beds, `out/qa.json` lists the reason in `notices`.
+
 **Voice consistency is informational, not a gate.** `info.voice_dynamics.voice_lra` is p95-p10 of K-weighted
 three-second timed-phrase windows; between-phrase pauses are excluded. `speech_p90_30s_lufs` lists that series' p90 in each
 30-second wall-clock window containing speech, and `speech_p90_spread_db` is the spread between those window values.

@@ -721,7 +721,7 @@ def ambience_bed(
     mode: str,
     voice: np.ndarray,
     sr: int,
-    words: Words,
+    words: Words | None,
     level_db: float,
     pack_ambience: np.ndarray | None,
     *,
