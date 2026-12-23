@@ -5,7 +5,8 @@
 // - Sound is the clock. The voice is fetched in 2 s byte ranges of its WAV file, at most AHEAD s ahead, and placed in
 //   Web Audio at exact times with FADE s fades at the ends of each piece. Time never waits for a picture.
 // - A picture that is not ready, or whose file is missing, shows its still (with "Picture on its way") instead.
-//   A video is shown only while it is within MAX_DRIFT frames of the clock.
+//   A video is shown only while it is within MAX_DRIFT frames of the clock; until the still has loaded, the last
+//   picture of the same shot stays under it, so a pause or a seek never flashes black.
 // - The video elements are muted and reused; the next shot is placed PREROLL s early and runs hidden.
 // - destroy() leaves no element, timer, request, audio node or context behind.
 
@@ -201,7 +202,7 @@ export function wavLayout(head: ArrayBuffer): WavLayout {
 
 interface Block { abort: AbortController; buffer?: AudioBuffer | null }
 interface Playing { node: AudioBufferSourceNode; gain: GainNode }
-interface Slot { wrap: HTMLDivElement; el: HTMLVideoElement; cue: Cue | null; url: string; starting: boolean; moved: boolean }
+interface Slot { wrap: HTMLDivElement; el: HTMLVideoElement; cue: Cue | null; seen: boolean; url: string; starting: boolean; moved: boolean }
 interface Flat { wrap: HTMLDivElement; inner: HTMLDivElement; note: HTMLDivElement; since: number }
 
 const div = (parent: HTMLElement, style: Partial<CSSStyleDeclaration> = {}, text = '') => {
@@ -242,7 +243,7 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
     el.tabIndex = -1;
     el.setAttribute('aria-hidden', 'true');
     Object.assign(el.style, { width: '100%', height: '100%', objectFit: 'cover' });
-    return { wrap, el, cue: null, url: '', starting: false, moved: false };
+    return { wrap, el, cue: null, seen: false, url: '', starting: false, moved: false };
   });
   name();
 
@@ -439,6 +440,7 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
       const slot = free.sort((a, b) => fit(a) - fit(b)).shift();
       if (!slot) return;
       slot.cue = cue;
+      slot.seen = false;
       if (slot.url !== cue.url) {
         slot.url = cue.url!;
         slot.el.src = cue.url!;
@@ -571,8 +573,15 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
         ({ wrap } = video);
         inner = video.el;
         visible.add(wrap);
+        video.seen = true;
       } else {
         const f = flat(cue);
+        if (slot?.seen && usable(cue)) {
+          visible.add(slot.wrap);
+          boxed(slot.wrap, cue.box);
+          Object.assign(slot.wrap.style, { opacity: String(opacity), transform, zIndex: String(cue.z * 1000 + cues.indexOf(cue) % 1000) });
+          slot.el.style.transform = camera(cue, t);
+        }
         kept.add(cue);
         ({ wrap, inner } = f);
         if (cue.kind === 'video') {
