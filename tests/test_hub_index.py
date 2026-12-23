@@ -132,10 +132,43 @@ def test_a_changed_copy_is_not_believed(fake_hub):
 
 
 def test_a_list_past_its_date_brings_nothing_new(fake_hub):
-    for made, ends, old in ((0, 14, False), (-2.9, 11, False), (-3.1, 11, True), (-1, -0.1, True), (2, 16, True)):
-        body = fake_hub.body() | {"created_at": when(made), "expires_at": when(ends)}
-        fake_hub.answers[INDEX] = (200, fake_hub.signed(body), None)
-        assert hub.index().too_old() is old, made
+    fake_hub.expires = when(-1)
+    assert hub.index().expired()
+
+
+def test_the_first_list_is_at_most_three_days_old(fake_hub):
+    old = fake_hub.signed(fake_hub.body() | {"created_at": when(-3.1)})
+    fake_hub.answers[INDEX] = (200, old, None)
+    assert _code(hub.index) == "old_index" and not hub._seen()
+    fake_hub.answers[INDEX] = (200, fake_hub.signed(fake_hub.body() | {"created_at": when(-2.9)}), None)
+    assert hub.index().sequence == 2
+    fake_hub.answers[INDEX] = (200, old, None)  # the same number: known now, so its age is no question
+    assert not hub.index().copy_because
+
+
+def test_a_list_signed_by_two_keys_must_be_new_for_both(fake_hub, monkeypatch):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    first, second = fake_hub.key, Ed25519PrivateKey.generate()
+
+    def both(sequence):
+        body = fake_hub.body() | {"sequence": sequence}
+        docs = [json.loads(fake_hub.signed(body, key=k)) for k in (first, second)]
+        assert docs[0]["index"] == docs[1]["index"]
+        return json.dumps(docs[0] | {"signatures": docs[0]["signatures"] + docs[1]["signatures"]}).encode()
+
+    monkeypatch.setenv(
+        "RUSHES_HUB_KEY", " ".join([fake_hub.public, base64.b64encode(second.public_key().public_bytes_raw()).decode()])
+    )
+    fake_hub.answers[INDEX] = (200, both(5), None)
+    assert hub.index().sequence == 5
+    fake_hub.answers[INDEX] = (200, fake_hub.signed(fake_hub.body() | {"sequence": 9}), None)
+    assert hub.index().sequence == 9
+    fake_hub.answers[INDEX] = (200, both(7), None)
+    assert "older" in hub.index().copy_because
+    fake_hub.answers[INDEX] = (200, both(9), None)
+    assert not hub.index().copy_because
+    assert {v["sequence"] for v in hub._seen().values()} == {9}
 
 
 def test_a_stolen_key_cannot_use_up_the_numbers_of_the_next_one(fake_hub, monkeypatch):

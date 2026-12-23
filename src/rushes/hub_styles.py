@@ -132,11 +132,10 @@ def bring(text: str) -> Here:
         raise blocked(full, why)
     if there and _file_sha(full) == listed.files[full][0]:
         return _open(full, notes)
-    if listed.too_old():
+    if listed.expired():
         raise HubError(
             "expired",
-            f"the hub's list of styles is of {listed.created_at[:10]}, and a style is only installed from one of the last "
-            f"{hub.INSTALL_DAYS} days",
+            f"the hub's list of styles ended on {listed.expires_at[:10]}, so nothing new is taken from it",
             "try again when the hub can be reached; check this computer's date",
         )
     raw, lock = hub.download(full, listed)

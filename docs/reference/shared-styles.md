@@ -212,8 +212,9 @@ people wrote.
 ### What makes it safe
 
 - The hub signs a list of all versions with their SHA-256. Rushes has the public key built in and refuses a list that is
-  not signed by it, a list with a lower number than one the same key signed before, and, for a new install, a list more
-  than three days old. **Until the key exists, Rushes refuses every list and installs nothing.**
+  not signed by it, a list with a lower number than one the same key signed before, and a first list that is more than
+  three days old. A list past its date installs nothing new. **Until the key
+  exists, Rushes refuses every list and installs nothing.**
 - A file is installed only when it is byte for byte the one in the list, and passes every rule on this page again.
 - The list also names blocked files. A blocked style cannot be installed. One you have keeps working, offline too, and
   `rushes run` warns until you update or remove it.

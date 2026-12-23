@@ -17,7 +17,7 @@ sign-in is in ``hub.json`` next to the settings, mode 0600.
 Invariants:
 - A run opens no connection for shared styles: no stage's code reaches this module. Test: tests/test_hub_client.py::test_no_stage_can_reach_the_hub
 - Switched off, nothing is asked: every request goes through ``_ask``. Test: tests/test_hub_client.py::test_switched_off_nothing_is_asked
-- A list with a wrong signature, a lower number than its key signed before, or more than three days old installs nothing. Test: tests/test_hub_index.py::test_a_list_that_is_not_the_hubs_is_refused
+- A list with a wrong signature, a lower number than its key signed before, or past its date installs nothing. Test: tests/test_hub_index.py::test_a_list_that_is_not_the_hubs_is_refused
 - An answer is limited in size and in time, and a redirect is refused. Test: tests/test_hub_client.py::test_a_hostile_answer_is_a_plain_error
 - Nothing the hub says reaches the terminal with control characters in it, or becomes a path. Test: tests/test_hub_client.py::test_what_a_hub_says_is_cleaned
 - The sign-in goes only to the hub it came from, and is never in a message. Test: tests/test_hub_account.py::test_the_sign_in_goes_nowhere_else
@@ -76,7 +76,7 @@ INDEX_BYTES = 16 << 20
 SNAPSHOT_BYTES = 16 << 20
 SNAPSHOT_OPEN_BYTES = 128 << 20  # unpacked
 COPY_EVERY_S = 3600.0
-INSTALL_DAYS = 3  # a new install needs a list at most this old
+FIRST_DAYS = 3  # the first list a computer takes from a key is at most this old
 VERSIONS = 200
 CARDS = 100
 
@@ -421,10 +421,6 @@ class Index:
     def expired(self) -> bool:
         return _seconds(self.expires_at) <= time.time()
 
-    def too_old(self) -> bool:
-        """Too old to install something new from: a block of the last days could be missing. (Or this computer's clock is wrong.)"""
-        return self.expired() or not -86400 <= time.time() - _seconds(self.created_at) <= INSTALL_DAYS * 86400
-
     def versions(self, ref: str) -> list[int]:
         """Every version of a style that can still be fetched, withdrawn ones too, the newest first."""
         found = [int(v) for v in (k.rpartition("@")[2] for k in self.files if k.rpartition("@")[0] == ref)]
@@ -515,7 +511,8 @@ def _index(d: dict[str, Any]) -> Index:
         snap = {"sha256": snap["sha256"], "bytes": size} if _match(snap.get("sha256"), _SHA) and size else None
     try:
         out = Index(name, sequence, made, ends, files, blocked, snap if isinstance(snap, dict) else None)
-        out.too_old()
+        out.expired()
+        _seconds(made)
     except ValueError:
         raise _bad("its list has no real date") from None
     return out
@@ -527,7 +524,7 @@ def _seen_file() -> Path:
 
 
 def _seen() -> dict[str, dict[str, Any]]:
-    """For each key (its id), the highest list number accepted and that list's blocked files."""
+    """For each hub and key ("hub key-id"), the highest list number accepted and that list's blocked files."""
     try:
         doc = json.loads(_seen_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -536,26 +533,33 @@ def _seen() -> dict[str, dict[str, Any]]:
 
 
 def _accept(index: Index) -> None:
-    """Take a list as the newest, or refuse it because its key signed a newer one that was here before. The number is kept
-    for each key: whoever stole a key cannot use up the numbers of the key that replaces it."""
+    """Take a list, or refuse it: its number is lower than one kept for a key that signed it, or no number is kept for any
+    of them and the list is days old, so that someone in between could be hiding what was blocked since. The numbers are
+    kept for each hub and key: whoever stole a key cannot use up the numbers of the key that replaces it."""
     from .cache import atomic_write, file_lock  # noqa: PLC0415
 
     f = _seen_file()
     with file_lock(f.with_name(f".{f.name}.lock")):
         seen = _seen()
-        had = {k: _whole(seen.get(k, {}).get("sequence"), 0, 2**53) or 0 for k in index.signed_by}
-        if all(index.sequence < n for n in had.values()):
+        rows = {f"{index.hub} {k}": 0 for k in index.signed_by}
+        had = {k: n for k in rows if (n := _whole(seen.get(k, {}).get("sequence"), 1, 2**53))}
+        if had and index.sequence < max(had.values()):
             raise HubError(
                 "old_index",
-                f"the list of shared styles is older than one this computer has seen ({index.sequence}, not {min(had.values())}), "
+                f"the list of shared styles is older than one this computer has seen ({index.sequence}, not {max(had.values())}), "
                 "so it was refused",
                 "try again later or on another network",
             )
-        new = {k for k, n in had.items() if index.sequence > n}
-        if not new:
+        if not had and time.time() - _seconds(index.created_at) > FIRST_DAYS * 86400:
+            raise HubError(
+                "old_index",
+                f"the list of shared styles is of {index.created_at[:10]}, too old to be the first one this computer takes",
+                "try again later or on another network; check this computer's date",
+            )
+        if len(had) == len(rows) and set(had.values()) == {index.sequence}:
             return
         # with reasons cleaned: `rushes run` shows them
-        seen |= {k: {"hub": index.hub, "sequence": index.sequence, "blocked": index.blocked} for k in new}
+        seen |= {k: {"sequence": index.sequence, "blocked": index.blocked} for k in rows}
         with atomic_write(f) as tmp:
             Path(tmp).write_text(json.dumps(seen), encoding="utf-8")
 
@@ -566,7 +570,7 @@ def blocked_here(file_sha256: str) -> str | None:
     seen = _seen()
     with contextlib.suppress(RushesError):
         ours = {key_id(k) for k in _keys()}
-        seen = {k: v for k, v in seen.items() if k in ours} or seen
+        seen = {k: v for k, v in seen.items() if k.rpartition(" ")[2] in ours} or seen
     for row in seen.values():
         blocked = row.get("blocked")
         if isinstance(blocked, dict) and file_sha256 in blocked:
@@ -693,7 +697,7 @@ def _offline(e: HubError) -> tuple[Index, list[dict[str, Any]]]:
         except HubError as f:
             raise (e if f.code in ("closed", "no_key", "no_index") else f) from None
         return listed, [r for r in _snapshot(listed) if r.get("file_sha256") not in listed.blocked]
-    if e.code not in ("unreachable", "bad_answer", "rate_limited", "daily_limit"):
+    if e.code not in ("unreachable", "bad_answer", "rate_limited", "daily_limit", "busy", "resting", "hub_full"):
         raise e
     try:
         kept = _copy()

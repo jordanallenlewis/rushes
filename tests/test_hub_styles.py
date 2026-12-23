@@ -107,7 +107,7 @@ def test_an_old_list_installs_nothing_new(fake_hub):
 
     hub_styles.get(REF, "had")
     fake_hub.add("example/other@1")
-    fake_hub.made = when(-4)
+    fake_hub.expires = when(-1)
     fake_hub.sequence += 1
     assert _code(hub_styles.get, "example/other") == "expired"
     assert hub_styles.get(REF, "again").data["version"] == 1  # it is here already
