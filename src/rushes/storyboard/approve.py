@@ -329,7 +329,7 @@ class Gate:
         if open_ := unsupported(approved):
             first, more = open_[0], len(open_) - 1
             others = f" {more} more part{'s' if more > 1 else ''} of the storyboard have the same problem." if more else ""
-            err = self._error(ctx, f'Part {first["n"]} ("{first["title"]}") does not fit the recording: {first["why"]}.{others}')
+            err = self._error(ctx, f"P{_name(first)[1:]} does not fit the recording: {first['why']}.{others}")
             err.fix = "change the part, or approve it again as it is: " + err.fix
             return err
         for u in found:
@@ -362,10 +362,14 @@ class Gate:
             return self._answer[0]
 
 
+def _name(part: dict) -> str:
+    return f"part {part['n']}" + (f' ("{part["title"]}")' if part["title"] else "")
+
+
 def name_changes(rows: list[dict], most: int = 3) -> str:
     """The changes in words: part 4 ("We measured it"), part 7 was removed, and 2 more."""
     said = {"changed": "", "added": " is new", "removed": " was removed"}
-    names = [f'part {r["n"]} ("{r["title"]}"){said[r["what"]]}' if r["id"] else r["title"] for r in rows]
+    names = [f"{_name(r)}{said[r['what']]}" if r["id"] else r["title"] for r in rows]
     more = len(names) - most
     return ", ".join(names[:most]) + (f" and {more} more" if more > 0 else "")
 

@@ -4005,8 +4005,38 @@ def features_family(r: QARun) -> None:
         log(f"qa: notice: features: {msg}")
 
 
+def storyboard_family(r: QARun) -> None:
+    """``storyboard_match``: the finished video is the storyboard that was approved, part by part, and every difference
+    has a reason (``rushes.storyboard.check``). Without an approved storyboard there is nothing to check."""
+    from ..storyboard import approve, check, pins  # noqa: PLC0415
+    from .broll import board_files  # noqa: PLC0415
+
+    if not (r.ctx.outdir / approve.FILE).is_file():
+        return
+    approved = approve.load(r.ctx.outdir)
+    names = ("words", "ingest", "edl", "broll", "graphics", "moves", "audio", "words_out")
+    docs = {n: r.art(f"work/{n}.json", n) for n in names}
+    said = {}
+    for owner in check.OWNERS:
+        f = r.ctx.work / pins.DONE / f"{owner}.json"
+        said[owner] = read_artifact(f, "followed")["rows"] if f.is_file() else None
+    lead = round(master_offset_s(r.edl, r.master_json) * r.fps)
+    film = check.Film(r.master, r.fps, lead, r.size, voice=r.ctx.w("voice.wav"))
+    res = check.match(
+        approved, docs, said, film, board_files(r.ctx), skipped=set(r.ctx.p("stages.skip") or []),
+        own_music=Path(str(r.ctx.p("audio.music") or "")).name,
+    )  # fmt: skip
+    r.gates["storyboard_match"] = not res["faults"]
+    r.info["storyboard_match"] = res
+    if res["differences"] and not res["faults"]:
+        r.notices.append(res["text"])
+        r.ctx.events.notice("warning", res["text"])
+    log("qa: " + res["text"])
+
+
 GATE_FAMILIES: list[Callable[[QARun], None]] = [
     master_gates,
+    storyboard_family,
     sound_gates,
     sound_licence_gates,
     picture_detector_gates,
@@ -4231,6 +4261,9 @@ def _needs(profile: object) -> list[str]:
         "work/mezz/**",
         "work/matte/**",
         "work/camoverlay/**",
+        "storyboard.json",
+        "work/pins/*.json",
+        "work/followed/*.json",
     ]
 
 
@@ -4303,6 +4336,7 @@ def _facts(r: QARun) -> dict:
         "repeat_fix": r.info.get("disfluency", {}).get("fix"),
         "tool_jobs": r.info.get("first_choice", {}).get("jobs"),
         "tool_fix": r.info.get("first_choice", {}).get("fix"),
+        "storyboard_problem": (r.info.get("storyboard_match") or {}).get("text"),
         "min_crest": r.Q.get("min_crest"),
         "edges_problem": edges_problem(r.info.get("edges")),
         "delta_db": h.get("delta_db"),
@@ -4356,6 +4390,11 @@ def _inputs(ctx: Ctx) -> list[Path]:
     )
     present = [p for f in optional if (p := ctx.outdir / f).exists()]
     alpha_files = [*ctx.w("matte").glob("*.mkv"), *ctx.w("camoverlay").glob("*.mov")]
+    if (ctx.outdir / "storyboard.json").is_file():  # an approved storyboard, what was made of it and the files it shows
+        from .broll import board_files  # noqa: PLC0415
+
+        present += [ctx.outdir / "storyboard.json", *sorted(ctx.w("followed").glob("*.json"))]
+        present += [p for p in board_files(ctx).values() if p is not None]
     inputs = [ctx.outdir / f for f in fixed] + present + overlays_mod.files(ctx) + alpha_files + [ctx.take / "edits.json"]
     strip = ctx.w("overlays") / "chapterstrip.json"
     if strip.exists() and strip not in inputs:

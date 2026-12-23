@@ -112,6 +112,9 @@ class Board:
         mid = lambda w: (w["t0"] + w["t1"]) / 2  # noqa: E731
         plays = {w["i"] for w in words if w["i"] not in removed and any(p["src0"] <= mid(w) < p["src1"] for p in body)}
         done = [self._part(a, k, words, body, plays, edl, note) for k, a in enumerate(self.parts)]
+        for k, r in enumerate(done):
+            if back := sorted(i for i in self.back if self.order[i] == k):
+                r["back"] = back
         if self.chapters:
             asked, got = [c["title"] for c in self.chapters["chapters"]], [c["title"] for c in edl["chapters"]]
             if got == asked:

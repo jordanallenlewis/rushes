@@ -18,6 +18,7 @@
   import BeforeAfter from '../components/BeforeAfter.svelte';
   import StagePick from '../components/StagePick.svelte';
   import ShapePanel from '../components/ShapePanel.svelte';
+  import StoryboardMatch from '../components/StoryboardMatch.svelte';
   import StyleOffer from '../components/StyleOffer.svelte';
   import Icon from '../components/Icon.svelte';
   import Transport from '../components/Transport.svelte';
@@ -717,6 +718,7 @@
       </EmptyState>
     </div>
   {:else}
+    <StoryboardMatch load={() => app.client.qa(s.take, s.profile)} run="{runId}:{ended}" onboard={() => app.go({ view: 'storyboard' })} />
     {#if learnAsk && s.profile}<StyleOffer profile={s.profile} client={app.client} ask={learnAsk} />{/if}
     {#if !s.hasCopilot && pack?.findings?.length && source === 'draft'}
       <details class="findings">

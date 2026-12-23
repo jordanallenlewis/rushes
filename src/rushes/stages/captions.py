@@ -2648,7 +2648,7 @@ def _emphasis_captions(
         "work/voice.wav",
         "work/analysis.json",
         *("work/plan.json", "work/salience.json", "work/moves.json", "work/screen.json", "work/broll.json"),
-        *("work/layout.json", "work/overlays/*.json"),
+        *("work/layout.json", "work/overlays/*.json", "work/pins/*.json"),
     ],
     writes=[
         "work/followed/captions.json",

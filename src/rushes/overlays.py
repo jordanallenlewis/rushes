@@ -33,9 +33,16 @@ def live(ctx: "Ctx", owner: str) -> bool:
     """True when ``owner``'s overlays belong to this config: the stage is not in ``stages.skip`` and not switched off
     (``<owner>.enabled = false``; the chapter strip uses ``chapters.strip``). A run that starts after it
     (``--from render``, ``--only render``) never re-runs, so never clears, a stage that was turned off: its old file
-    stays on disk but is not composited, keyed or avoided."""
+    stays on disk but is not composited, keyed or avoided. What the approved storyboard shows is drawn even where the
+    profile itself adds nothing of the kind."""
     enabled = ctx.p("chapters.strip", False) if owner == "chapterstrip" else ctx.p(f"{owner}.enabled", True)
-    return owner not in (ctx.p("stages.skip") or []) and enabled is not False
+    return owner not in (ctx.p("stages.skip") or []) and (enabled is not False or asked(ctx, owner))
+
+
+def asked(ctx: "Ctx", owner: str) -> bool:
+    """Whether the approved storyboard shows something ``owner`` draws (``work/pins/<owner>.json``)."""
+    f = ctx.w("pins") / f"{owner}.json"
+    return f.is_file() and any(a["key"] != "only" for a in read_artifact(f, "pins")["asks"])
 
 
 def files(ctx: "Ctx") -> list[Path]:

@@ -27,7 +27,7 @@ class Clock:
     """Take time of a part -> output frames. ``pieces``: the edl's."""
 
     def __init__(self, pieces: list[dict], words: list[dict], fps: float):
-        self.pieces, self.words, self.fps = pieces, words, fps
+        self.pieces, self.words, self.fps = pieces, [w | {"i": i} for i, w in enumerate(words)], fps
 
     def stretches(self, ask: dict) -> list[tuple[float, float, int, int]]:
         """``(src0, src1, f0, f1)`` of the part, in playing order: the pieces it is in, up to the words of its neighbours."""

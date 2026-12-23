@@ -210,6 +210,7 @@ export function checkName(name: string): string {
     no_black: 'black picture',
     no_freeze: 'frozen picture',
     frozen_under_speech: 'frozen picture during speech',
+    storyboard_match: 'the storyboard you approved',
   };
   return Object.hasOwn(known, name) ? known[name] : name.replace(/_/g, ' ');
 }

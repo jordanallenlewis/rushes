@@ -722,6 +722,14 @@ GATE_HELP: dict[str, GateHelp] = {
         "card's text in work/captions.json.",
         rerun_from="captions",
     ),
+    "storyboard_match": GateHelp(
+        "The video is not the storyboard you approved.",
+        None,
+        "{storyboard_problem}",
+        "Build it again; qa.json lists every difference. If it happens a second time, report it: every step has to follow "
+        "the storyboard or say why not.",
+        rerun_from="cut",
+    ),
     "cold_open_complete": GateHelp(
         "The line the video opens on is cut off.",
         "cut.cold_open",

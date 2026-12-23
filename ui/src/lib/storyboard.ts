@@ -53,10 +53,19 @@ export interface Approval {
   seen: string; at: string | null; by: 'person' | 'profile' | null;
   changes: { id: string; n: number; title: string; what: 'changed' | 'added' | 'removed' | 'unsupported'; why?: string }[];
 }
+/** The finished video against the approved storyboard (qa.json `info.storyboard_match`). */
+export interface StoryboardMatch {
+  parts: number; as_approved: number; faults: number;
+  differences: { part: number | null; id: string; title: string; what: string; state: 'adjusted' | 'not_possible' | 'fault'; why: string }[];
+}
+export function matchLine(m: StoryboardMatch): string {
+  if (m.as_approved === m.parts) return m.parts === 1 ? 'The part is as you approved it' : `All ${m.parts} parts as approved`;
+  return `${m.as_approved} of ${m.parts} parts as approved`;
+}
 /** The changes since the approval, in a few words. */
 export function changedParts(rows: Approval['changes'], most = 3): string {
   const said = { changed: '', added: ' (new)', removed: ' (removed)', unsupported: '' };
-  const names = rows.map((r) => (r.id ? `“${r.title}”${said[r.what]}` : r.title));
+  const names = rows.map((r) => (r.id ? `${r.title ? `“${r.title}”` : `part ${r.n}`}${said[r.what]}` : r.title));
   const head = names.slice(0, most), more = names.length - head.length;
   if (more > 0) return `${head.join(', ')} and ${more} more`;
   return head.length > 1 ? `${head.slice(0, -1).join(', ')} and ${head.at(-1)}` : (head[0] ?? '');
@@ -69,7 +78,7 @@ export function whyAgain(rows: Approval['changes']): string {
   if (!first) return `Changed since you approved it: ${changedParts(changed)}. Only what depends on that is made again.`;
   const more = odd.length > 1 ? ` ${odd.length - 1} more ${odd.length > 2 ? 'parts have' : 'part has'} the same problem.` : '';
   const also = changed.length ? ` Also changed: ${changedParts(changed)}.` : ' Change it, or approve it as it is.';
-  return `Part ${first.n} (“${first.title}”) does not fit the recording: ${first.why}.${more}${also}`;
+  return `Part ${first.n}${first.title ? ` (“${first.title}”)` : ''} does not fit the recording: ${first.why}.${more}${also}`;
 }
 
 export const LEAD_S = 0.08;

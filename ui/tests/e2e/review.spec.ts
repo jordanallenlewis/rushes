@@ -354,3 +354,36 @@ test('a note draft moves with its original time to the one Agent box without sen
   await expect(page.getByRole('heading', { name: 'Agent' })).toHaveCount(0);
   await expect(note).toHaveCount(0);
 });
+
+// #849: what the finished video did with the storyboard that was approved, each difference with its reason
+test('says how many parts are as approved, and why one is not', async ({ page }) => {
+  const parts = { parts: 12, as_approved: 11, faults: 0, text: '', looked_at: {}, differences: [
+    { part: 4, id: 'beat:04', title: 'The first test', what: 'The picture', state: 'adjusted', why: 'the clip is 3.1 s, you asked for 4.5 s; the file ends there' },
+  ] };
+  let match: object | undefined = parts;
+  await page.route('**/api/takes/sample-take/qa?*', (r) =>
+    r.fulfill({ contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'serve qa', ok: true, error: null, warnings: [], data: { pass: true, info: match ? { storyboard_match: match } : {} } }) }));
+  await page.reload();
+  const box = page.getByTestId('storyboard-match');
+  await expect(box).toContainText('11 of 12 parts as approved');
+  await expect(box.getByRole('listitem')).toBeHidden();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/match-closed.png` });
+  await box.getByText('See the difference').click();
+  await expect(box.getByRole('listitem')).toHaveText(/Part 4, “The first test”.*The clip is 3\.1 s, you asked for 4\.5 s; the file ends there\./);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/match-open.png` });
+  await page.setViewportSize({ width: 393, height: 852 });
+  await box.scrollIntoViewIfNeeded();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/match-phone.png` });
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  match = { ...parts, faults: 1, differences: [{ ...parts.differences[0], state: 'fault', why: 'part 5 is heard there instead' }] };
+  await page.reload();
+  await expect(box.getByRole('listitem')).toContainText('Part 5 is heard there instead. No reason was given.');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/match-fault.png` });
+  match = { ...parts, as_approved: 12, differences: [] };
+  await page.reload();
+  await expect(box).toHaveText('All 12 parts as approved');
+  match = undefined;
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').first()).toBeVisible();
+  await expect(box).toHaveCount(0);
+});

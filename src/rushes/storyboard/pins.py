@@ -6,6 +6,7 @@ a ``key`` that names it. The step reads its own file, does it, and writes ``work
 words. Without an approved storyboard neither file exists and a step's inputs, key and work are what they were.
 
 Invariants:
+- What a step does not record is a fault, never silence. Test: tests/test_storyboard_check.py::test_an_ignored_part_is_found
 - A step's pins are among its inputs only while they exist. Test: tests/test_storyboard_bind.py::test_pins_change_only_the_steps_they_are_for
 """
 

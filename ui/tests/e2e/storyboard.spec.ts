@@ -92,7 +92,7 @@ test('shows the video as parts with what is heard, seen and why', async ({ page 
   await expect(page.getByText('Missing shot: the old iron ring')).toHaveCount(0);
   await expect(page.locator('.btn.primary:visible')).toHaveCount(1);
   await expect(page.locator('body')).not.toContainText('beat:');
-  await expect(page.getByText('The full edit does not follow the storyboard yet.')).toBeVisible();
+  await expect(page.getByText('A quick sketch without music.')).toBeVisible();
   // no picture for a thumbnail and no other title are made up
   await expect(page.getByText('Thumbnail idea')).toHaveCount(0);
 });
@@ -296,6 +296,7 @@ test('approve builds the video, a change asks again, and the approval can be tak
   const approve = page.getByRole('button', { name: 'Approve and build', exact: true });
   await expect(approve).toBeVisible();
   await expect(page.getByText('Nothing is rendered before you approve them.')).toBeVisible();
+  await expect(page.getByText('The full edit follows these parts once you approve them.')).toBeVisible();
   await expect(page.locator('.btn.primary:visible')).toHaveCount(1);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/approve-none.png` });
   await approve.click();
@@ -304,6 +305,7 @@ test('approve builds the video, a change asks again, and the approval can be tak
   expect(s.sent).toEqual([{ profile: 'talking-head', seen: '00000000' }]);
   await page.goto('#/take/sample-take/talking-head/storyboard');
   await expect(page.locator('.approved')).toContainText('Approved');
+  await expect(page.getByText('The full edit follows the parts you approved.')).toBeVisible();
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/approve-done.png` });
   await part(page, TITLES[1]).click();
   await page.getByRole('button', { name: 'Remove', exact: true }).click();

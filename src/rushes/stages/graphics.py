@@ -1261,7 +1261,7 @@ def _asked(cue: dict) -> dict:
 def _cards(ctx: Ctx) -> dict:
     """The cards of work/graphics.json: drawn, placed and registered as overlays; returns the record."""
     gdir = ctx.w(DIR)
-    if not ctx.p("graphics.enabled", False) and not any(a["key"] != "only" for a in pins.asks(ctx, "graphics")):
+    if not ctx.p("graphics.enabled", False) and not overlays.asked(ctx, "graphics"):
         shutil.rmtree(gdir, ignore_errors=True)
         log("graphics: disabled (graphics.enabled = false)")
         return {"engine": None, "reason": "graphics.enabled = false", "cues": [], "skipped": []}
