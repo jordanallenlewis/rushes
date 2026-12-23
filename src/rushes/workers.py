@@ -239,7 +239,9 @@ def local_name(gpu: str = "") -> str:
     return settings.computer_names().get("local") or host_name() or gpu or lan.lan_address() or "This computer"
 
 
-PROCESSOR_ENGINES = frozenset({"matte_finish/tiles"})  # work a paired computer's processor does (`engines.processors`)
+PROCESSOR_ENGINES = frozenset(
+    {"matte_finish/tiles", "qa_alpha/screen"}
+)  # work a paired computer's processor does (`engines.processors`)
 
 
 def _components(known: dict) -> list[dict]:

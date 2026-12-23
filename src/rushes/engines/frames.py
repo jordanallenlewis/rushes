@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..cache import atomic_write
 from ..util import fhash, link_into_place, log, user_cache_dir
+from . import lanes
 from .ports import PORTS, BoundEngine, EngineCtx, EngineError, Port, device_label
 
 if TYPE_CHECKING:
@@ -365,7 +366,18 @@ def share(ctx: Ctx, bound: BoundEngine) -> tuple[float, float] | None:
     there, here = known.get(speed_name(bound, remote)), known.get(speed_name(bound, local))
     if not there or not here or min(there, here) < SHARE_MIN * max(there, here):
         return None
-    return there, here
+    return there + _others(bound, there), here
+
+
+def _others(bound: BoundEngine, first: float) -> float:
+    """Frames per second the other workers of the pool add, as far as they were measured. Which device goes first never
+    depends on it: only how the pieces are split at the start."""
+    members = list(getattr(bound.engine, "members", ()))[1:]
+    if not members:
+        return 0.0
+    remote_api = importlib.import_module("rushes.engines.remote")
+    learned = [lanes.known(remote_api.computer_id(c), bound.manifest.id) for c in members]
+    return sum(min(first, 1.0 / s) for s in learned if s)
 
 
 def shared(ctx: Ctx, family: str) -> tuple[float, float] | None:
@@ -732,6 +744,8 @@ class Remote:
         """Make the worker's part of ``shares`` and what it can take over: ``request(piece)`` gives the arguments of
         `submit`; the piece's ``future`` holds its result. The first failure ends the worker's lane."""
         self.shares = shares
+        if callable(expect := getattr(self.bound.engine, "expect", None)):  # what the workers have before them
+            expect(lambda: sum(n for _, n in list(shares.queue[True])))
         shares.cancelled = lambda: _cancelled(self.ctx)
 
         def lane() -> None:

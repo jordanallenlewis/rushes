@@ -969,6 +969,11 @@ def _normalise(p: Path, subs: dict[str, str]) -> bytes:
             for s in sch.get("stages", {}).values():
                 s.pop("start", None)
                 s.pop("end", None)
+            if plan := sch.get("plan"):
+                # the plan holds measured and expected seconds, and what follows from them; which devices, lanes and
+                # dependencies it was made of is the same in both runs
+                steps = {n: {k: s[k] for k in ("devices", "lane", "waits_for")} for n, s in plan["steps"].items()}
+                sch["plan"] = {"steps": steps, "devices": [d["id"] for d in plan["devices"]], "mesh": plan["mesh"]}
             t = json.dumps(sch, sort_keys=True)
         if p.name == "state.json":
             # run times are not results: drop the clock (created, at, secs) and each file's id ([size, mtime]; the size

@@ -258,6 +258,7 @@ class EngineCtx:
     warn: Callable[[str], None] | None = None  # a warning for the run's events (a worker relays it to the client)
     diagnostics: Callable[[dict], None] | None = None  # what actually ran (a worker relays it for the stage record)
     cache_material: dict[str, Any] = field(default_factory=dict)  # request-specific choices fixed before execution
+    must_fit: bool = False  # the job has somewhere else to go: refuse it when the GPU memory is short (`engines.room`)
 
 
 class Engine(Protocol):
@@ -273,7 +274,7 @@ class FnEngine:
     """An in-process engine built by ``Port.engine``; calling it calls the function.
 
     Errors: raise ``EngineError(kind)``. Anything else raised on a GPU backend (a driver or runtime error) counts as
-    ``unavailable`` (``oom`` if its type name contains ``OutOfMemory``), so the run moves to the next backend; on CPU
+    ``unavailable`` (``oom`` when it says the GPU memory is full), so the run moves to the next backend; on CPU
     it propagates as a bug. ``MemoryError`` is ``oom`` everywhere.
     """
 
@@ -330,7 +331,9 @@ class FnEngine:
         except Exception as e:
             if ctx.backend == "cpu":
                 raise
-            kind = "oom" if "OutOfMemory" in type(e).__name__ else "unavailable"
+            from .room import memory_full  # noqa: PLC0415
+
+            kind = "oom" if memory_full(e) else "unavailable"
             msg = f"{self.manifest.id} on {ctx.backend}: {type(e).__name__}: {e}"
             raise EngineError(kind, msg, cause=type(e).__name__) from e
 

@@ -107,7 +107,8 @@ local fallback, then verifies all of them. A worker missing its selected model i
 never first discovered after a heavy stage has started.
 
 The resulting engine, concrete model, lane, candidates, decision and cold-start wait are in the `run_start` event and
-`work/schedule.json`; `rushes status --json` and the serve status endpoint expose the same planned values. `rushes
+`work/schedule.json`, beside the plan of the whole run (`plan`: the device mesh, expected and real seconds per step, the
+longest chain, who was left out and why; `rushes.runplan`); `rushes status --json` and the serve status endpoint expose the same planned values. `rushes
 doctor` reports the planned lane/model without starting a run and explains a worker model mismatch.
 
 | Variable | Meaning |
@@ -161,7 +162,7 @@ Five profile keys control the worker per profile; the URL and the token stay in 
 | Key | Default | Meaning |
 |---|---|---|
 | `hardware.remote` | `"auto"` | `auto` uses the worker when `RUSHES_REMOTE_URL` is set. `off` keeps every engine on this machine, even with the variable set. `on` (what `rushes setup` writes when you choose the worker) also uses it with `hardware.accel = "cpu"`, which then only speaks for this machine, and lets `hardware.missing` stop a run whose worker is gone. |
-| `hardware.remote_families` | `[]` | Families the worker may run. Empty includes GPU engines and `matte_finish`. Use `["matte"]` for matte inference alone. With `RUSHES_REMOTE_FAMILIES` also set, a family must be in both. |
+| `hardware.remote_families` | `[]` | Families the worker may run. Empty includes GPU engines, `matte_finish` and `qa_alpha`. Use `["matte"]` for matte inference alone. With `RUSHES_REMOTE_FAMILIES` also set, a family must be in both. |
 | `hardware.remote_busy` | `"wait"` | What a run does when the worker is busy: `wait`, `fallback` or `fail` (see below). |
 | `hardware.remote_wait_max` | `1800` | Seconds a run may wait in total for a busy worker before it falls back. |
 | `hardware.remote_cold_start_s` | `90` | Seconds run preflight retries unavailable health checks before it plans local lanes; `0` makes one attempt. A paired computer gets at most 5 seconds: it is on or off. |
@@ -252,9 +253,10 @@ health requests skip sampling, and live samples never enter the worker health ca
 GPU per backend it offers (`null` when unknown), which the client uses to resolve `"auto"` parameters (below).
 
 A worker's processor is a device of its own beside its GPU, with its own switch on the Hardware page. It takes pieces of
-work that need no model: for now the second half of a matte piece (`matte_finish/tiles`), while this computer finishes
-another one. `cpu_jobs` in the health answer is how many it takes at once: one for every eight threads, as far as memory
-allows; set `RUSHES_WORKER_CPU_JOBS` on the worker to change it. With `--engines`, add `matte_finish/tiles` to the
+work that need no model: the second half of a matte piece (`matte_finish/tiles`), while this computer finishes
+another one, and the search of a matte for frames that could have a hole (`qa_alpha/screen`). That search only names the
+frames that cannot fail; the others are measured on the computer the project is on, so the check says the same. `cpu_jobs` in the health answer is how many it takes at once: one for every eight threads, as far as memory
+allows; set `RUSHES_WORKER_CPU_JOBS` on the worker to change it. With `--engines`, add both to the
 list. The stage record says how many pieces each computer finished (`finished`).
 
 `GET /v1/ping` needs no token and returns `{"ok": true}`: use it for supervisor health checks.
@@ -365,6 +367,12 @@ list. The stage record says how many pieces each computer finished (`finished`).
   locally, or add `--worker URL` with `RUSHES_REMOTE_TOKEN` set. `--model` defaults to `general-lite`; the script makes
   an exact model-sized square proxy, prints the effective fp16 per-frame estimate, and relays every per-batch VRAM and
   seconds/frame line. Fetch the selected model into `DIR` first.
+- **A model that cannot fit is refused before it loads.** A request with `must_fit` (the client has another device or a
+  smaller model for it) is answered with `oom` when one frame of the model and the margin need more than what is free,
+  after idle model processes were ended. It is refused at once, not after its turn in the queue, when the card never had
+  that much free without a Rushes job on it. While other jobs hold the memory (`RUSHES_WORKER_GPU_CHILDREN` above 1) it
+  waits. Without `must_fit` the job starts with batch 1, as above. Only BiRefNet on CUDA has a measured need
+  (`rushes.engines.room`). An ONNX Runtime memory error is reported as `oom` too.
 - **A crawl halves the batch.** If inference stays slower than 5 s a frame for 30 s (`RUSHES_MATTE_SLOW_S_PER_FRAME`,
   `RUSHES_MATTE_SLOW_SUSTAIN_S` on the worker; the first call at each batch width is warm-up and not counted), the
   worker halves the batch for the rest of the job, down to 1, and sends the warning `matte on the remote GPU slowed

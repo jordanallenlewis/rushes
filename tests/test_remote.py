@@ -1436,7 +1436,7 @@ def test_tiny_matte_requests_share_one_ordered_remote_job(tmp_path):
     remote = rm.RemoteEngine(ENGINE, TinyClient())
     calls = []
 
-    def send(req, ctx, wait_s, timings):
+    def send(req, ctx, wait_s, timings, _count=0):
         calls.append(req)
         if isinstance(req, mt.MatteLowBatchReq):
             results = []

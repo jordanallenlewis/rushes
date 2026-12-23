@@ -156,7 +156,8 @@ class Executor:
     shares (a stage larger than the budget runs when nothing else does). ``serial`` runs one stage at a time in
     ``names`` order and stops at the first failure (the pre-0020 behaviour). ``on_state(name, state, placement,
     waits_on)`` hears every change (``waiting`` with what it waits on, ``running``, ``done``, ``failed``,
-    ``cancelled``); ``missing(name)`` lists what a stage that is not ready yet waits for (default: its dependencies).
+    ``cancelled``); ``rank()`` is the order in which stages that are ready together are offered a place (default:
+    ``names``; `rushes.runplan`); ``missing(name)`` lists what a stage that is not ready yet waits for (default: its dependencies).
     """
 
     def __init__(
@@ -174,6 +175,7 @@ class Executor:
         missing: Callable[[str, set[str]], list[str]] | None = None,
         poll_s: float = 0.25,
         thread_init: Callable[[], None] | None = None,
+        rank: Callable[[], list[str]] | None = None,
     ):
         self.names = list(names)
         self.deps = {n: set(deps.get(n, ())) & set(self.names) for n in self.names}
@@ -187,6 +189,7 @@ class Executor:
         self.missing = missing or (lambda n, waiting_for: sorted(waiting_for))
         self.poll_s = poll_s
         self.thread_init = thread_init or (lambda: None)
+        self.rank = rank or (lambda: self.names)
         self.state = dict.fromkeys(self.names, "pending")
         self._threads: list[threading.Thread] = []  # every stage and placement thread (stop() joins them)
         self._stopping = False
@@ -340,7 +343,9 @@ class Executor:
                         if self.state[n] == "pending":
                             self.state[n] = "cancelled"
                             self._say(n, "cancelled", None, [])
+                place = {n: i for i, n in enumerate(self.rank())}
                 pending = [n for n in self.names if self.state[n] == "pending"]
+                pending.sort(key=lambda n: place.get(n, len(place)))
                 if not pending and not self._running and not self._moving:
                     break
                 started = False
