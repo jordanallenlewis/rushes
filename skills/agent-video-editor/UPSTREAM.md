@@ -29,4 +29,4 @@ Links inside the files to parts that are not here lead nowhere on purpose: the t
 
 ## Modified
 
-Modified: no. The text was transferred by hand from a clone at this commit. Compare it with the commit at the next update.
+Modified: no. Compared byte for byte with a clone of this repository.
