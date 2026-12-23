@@ -57,13 +57,13 @@ def test_active_word_starts_on_its_onset_frame(fps):
         assert _shown_frame(by_word[w].start, fps) == round(t * fps), (fps, w)  # exact, through the cs rounding
 
 
-def test_line_holds_unlit_through_a_pause_without_flicker():
+def test_line_stays_lit_through_a_pause_without_flicker():
     words = _said([(0.0, "before"), (0.4, "the"), (2.6, "pause")])
     subs = _ass([words], _cap(highlight="spoken"))
     evs = [ev for ev in subs if ev.layer == 1]
-    assert [_active(ev) for ev in evs] == ["before", "the", None, "pause", None]
+    assert [_active(ev) for ev in evs] == ["before", "the", "pause"]
     assert all(a.end == b.start for a, b in zip(evs, evs[1:]))
-    assert evs[2].end - evs[2].start > 1900
+    assert evs[1].end - evs[1].start > 2100  # the light waits on its word
     assert len({ev.plaintext for ev in evs}) == 1
 
 
@@ -127,6 +127,6 @@ def test_a_short_obeys_an_explicit_highlight():
     words = _said([(0.0, "about"), (0.5, "10"), (1.0, "degrees")])
     # the Short's own settings: the vertical style, with the profile's choice of what to emphasise
     lines = {h: [ev.text for ev in _ass([words], _cap(style="highlight", highlight=h, accent_numbers=True))] for h in every}
-    assert len(lines["auto"]) == len(lines["spoken"]) == 4  # three words, and the line unlit after the last
+    assert len(lines["auto"]) == len(lines["spoken"]) == 3  # one state per word
     assert len(lines["keywords"]) == 1 and "&H0000D4FF&" in lines["keywords"][0]  # one still line, only the number coloured
     assert len(lines["none"]) == 1 and "\\1c" not in lines["none"][0]

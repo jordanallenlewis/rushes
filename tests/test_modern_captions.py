@@ -1,5 +1,6 @@
 """Running captions and graphics policy on the shipped profiles."""
 
+import copy
 import math
 import re
 
@@ -93,14 +94,22 @@ def test_requested_cards_and_rows(ctx_factory, tmp_path):
     assert r.gates["requested_cards"] and r.gates["caption_alignment"]
 
 
-def test_the_light_passes_on_between_words_and_goes_out_in_a_pause():
+def test_the_light_stays_on_its_word_until_the_next_one():
     c = profiles.load("talking-head").section("captions")
     words = [[0, 0.3, "One"], [0.4, 0.7, "two"], [1.2, 1.5, "three"]]
     subs = build_subs([words], {"captions": c, "brand": {}}, 1920, 1080)
     lit = [(e.start, e.end) for e in subs if active_colour({})[1:3] and "{\\1c" in e.text and e.text.count("{\\1c") == 2]
     assert lit[0][1] == lit[1][0]  # no dark frame between two words of one breath
-    assert abs(lit[1][1] - 700) <= 40 and abs(lit[2][0] - 1200) <= 40
+    assert lit[1][1] == lit[2][0] and abs(lit[2][0] - 1200) <= 40  # nor in a pause
+    assert lit[2][1] == max(e.end for e in subs)  # and the last word keeps it until the caption goes
     assert not caption_alignment_errors(subs, words, active_colour({}), True)
+    # a caption whose light goes out between two words is refused
+    dark = copy.deepcopy(subs)
+    second = next(e for e in dark if e.start == lit[1][0])
+    out = second.copy()
+    second.end, out.start, out.text = 700, 700, re.sub(r"\{\\1c[^}]*\}", "", out.text)
+    dark.insert(list(dark).index(second) + 1, out)
+    assert any("goes out" in e for e in caption_alignment_errors(dark, words, active_colour({}), True))
 
 
 def test_tied_words_do_not_delay_the_next_highlight():
