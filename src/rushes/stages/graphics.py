@@ -99,6 +99,7 @@ from ..engines.graphics_cinetic import cinetic_status, face_problem
 from ..engines.ports import EngineError
 from ..fonts import BOLD
 from ..generate import lumen
+from ..lint import MAX_CPS
 from ..media import cfr_filter, count_frames
 from ..phrases import frequencies
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
@@ -685,7 +686,10 @@ def _phrase_cards(
     typ = ctx.p("graphics.type") or {}
     entrance = str(typ.get("entrance") or "words")
     accent = typ.get("accent", "none")
-    cps, margin = float(ctx.p("captions.max_cps", 17.0) or 17.0), float(ctx.p("qa.card_reading_margin_s", 0.3) or 0.0)
+    cps, margin = (
+        min(MAX_CPS, float(ctx.p("captions.max_cps", MAX_CPS) or MAX_CPS)),
+        float(ctx.p("qa.card_reading_margin_s", 0.3) or 0.0),
+    )
     kept = {int(x) for x in edl.get("kept_sentences") or []} if "kept_sentences" in edl else None
     scores = _salience(ctx)
     tf = frequencies([str(s.get("text", "")) for s in sents])

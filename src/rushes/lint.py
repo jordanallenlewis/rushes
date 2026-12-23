@@ -10,7 +10,7 @@ import re
 from typing import Iterable
 
 PLATFORM_LIMITS = {"title": 100, "description": 5000, "tags_chars": 500}
-MAX_CPS = 17.0  # reading speed of any text on screen, characters per second (captions.max_cps; cards read at it too)
+MAX_CPS = 17.0  # reading speed of a card, characters per second. Captions keep pace with speech (captions.max_cps)
 MIN_FLASH_S = 0.25  # no caption cue is shown shorter than this (s), even one flagged short: shorter is a flash
 
 

@@ -128,11 +128,11 @@ If Rushes saved you an edit, a star helps others find it.
 | **[Footage log](docs/how-to/footage-log.md)** | Find a spoken phrase or describe a shot to get matching clips and time ranges | Word timestamps, optional local SigLIP 2 |
 | **Cut** | Silences, retakes, false starts and filler words removed at word boundaries; you can keep or cut any sentence | whisper.cpp / faster-whisper, CTC alignment, auto-editor |
 | **Sound** | De-plosive, de-ess, compression, noise reduction, loudness to the platform's target | FFmpeg, DeepFilterNet, ffmpeg-normalize |
-| **Captions** | Burned-in captions placed clear of faces and cards, plus SRT and VTT files | pysubs2, libass |
+| **Captions** | One line of burned captions with the spoken word in colour, plus SRT and VTT files | pysubs2, libass |
 | **Picture** | Subject matte, background blur, subtle skin evening, push-ins and punch-ins driven by what is said, camera overlay on screen recordings | BiRefNet, MediaPipe, Video Depth Anything |
-| **B-roll and graphics** | Inserts cut in on spoken cues. Key phrases appear word by word, with grouped entrances for lower thirds, chapters and stats. Link and end cards are also available. | HyperFrames or the built-in renderer |
+| **B-roll and graphics** | Inserts cut in on spoken cues. Optional phrase cards appear word by word, with grouped entrances for lower thirds, chapters and stats. Link and end cards are also available. | HyperFrames or the built-in renderer |
 | **Shorts and packaging** | Vertical Shorts, thumbnail candidates with a scorecard, title, description, chapters | Rushes packager |
-| **Quality gates** | Loudness, true peak, A/V sync, black frames, leftover pauses, caption reading speed, platform limits, secrets on screen | FFmpeg, RapidOCR, gitleaks |
+| **Quality gates** | Loudness, true peak, A/V sync, black frames, leftover pauses, caption reading speed and word timing, requested graphics, platform limits, secrets on screen | FFmpeg, RapidOCR, gitleaks |
 | **Steering** | Web studio, `--set` overrides, `edits.json`, sign-off, an MCP server for your own agent; editable OTIO, EDL, Premiere XML and FCPXML timelines | Rushes |
 | **Publishing** | YouTube upload, private by default, privacy read back | google-api-python-client |
 
@@ -305,7 +305,7 @@ target_lufs = -14.0
 | `podcast-2cam` | two-person podcast (v0.1: wide shot only, camera switching on the roadmap) |
 | `gameplay` | commentary over game capture (v0.1: silence tightening and captions) |
 | `news-explainer` | narrated news or analysis with designed visuals and periodic presenter beats |
-| `voiceover-essay` | narration over illustrative footage with a chapter strip |
+| `voiceover-essay` | narration over illustrative footage with chapters in the description |
 
 ```bash
 rushes profile new my-tutorials --extends screen-tutorial   # start your own

@@ -42,16 +42,6 @@ spread = 10.0              # stronger pressure against uneven gaps among plans w
 transition = "morph"       # the camera card grows into the full frame (camoverlay renders it)
 transition_s = 0.4
 
-[graphics]
-enabled = true             # the lower third at the first sentence (title: graphics.lower_third.title or the brand name;
-                           # none without either); link cards for graphics.links. Needs `rushes tools install hyperframes`
-lower_third = { template = "lower-third/clean", at = "first_sentence", title = "", subtitle = "" }
-chapter_cards = false      # the chapter list is in the description; set true for a card at each chapter
-
-[captions]
-size = 0.04
-position = 0.94
-
 [audio]
 level_lra = 4.0             # steady narration, gain-ridden before the compressor without lifting pauses
 breaths_db = 9.0            # breaths and mouth clicks between sentences lowered, never cut

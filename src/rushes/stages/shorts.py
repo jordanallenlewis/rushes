@@ -85,8 +85,8 @@ CONN = re.compile(r"^(and|so|but|this|that|it|which|also|then|or|because)\b", re
 REFS = re.compile(r"\b(as i said|earlier|like i mentioned|that one|this one|these|those)\b", re.I)
 PAD_IN, PAD_OUT = 0.2, 0.35  # s of the master kept before the first and after the last word of a window
 FADE_IN, FADE_OUT = 0.05, 0.25  # s
-CAP_SIZE = 0.045  # caption font, a share of the Short's height
-CAP_CHARS = 16  # characters per caption line in a Short
+CAP_SIZE = 0.056  # caption font, a share of the Short's height
+CAP_CHARS = 18  # characters per caption line in a Short
 FONTS_DIR = "short-fonts"  # work/short-fonts/: the burn's font folder, apart from the render's (the two run side by side)
 MAX_RUNS = 8  # pieces (open decoders) per window part, as the master's render
 PIP_DROPPED = (
@@ -212,6 +212,21 @@ def _ids(win: dict, sents: dict, crop: dict | None, fit: str) -> dict:
     return out
 
 
+def vertical_captions(ctx: Ctx) -> dict:
+    """Apply portrait dimensions only to settings inherited from the built-ins."""
+    from ..profiles import BUILTIN  # noqa: PLC0415
+
+    defaults = {"style": "highlight", "max_chars": CAP_CHARS, "size": CAP_SIZE, "position": 0.708, "outline": 0.018}
+    sources = ctx.profile.source
+    overrides = {
+        key: ctx.p("captions." + key, value)
+        if sources.get("captions." + key) and Path(sources["captions." + key]).parent != BUILTIN
+        else value
+        for key, value in defaults.items()
+    }
+    return overrides | {"highlight": short_highlight(ctx)}
+
+
 def vertical_platforms(ctx: Ctx) -> list[dict]:
     """The profile's 9:16 platforms; the built-in ``shorts`` one when it lists none (a Short is always vertical)."""
     from ..profiles import ProfileError, _read, find  # noqa: PLC0415
@@ -251,7 +266,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
 
 @stage(
     "shorts",
-    version=6,
+    version=7,
+    key_values=lambda ctx, values: {**values, "vertical_captions": vertical_captions(ctx)},
     reads=[
         "llm",
         "scan.words",
@@ -484,19 +500,7 @@ def render_fit(ctx: Ctx, k: int, T0: float, T1: float, aud: Path) -> dict:
         shift = length - a
         sp.append(dataclasses.replace(p, f0=p.f0 + shift, f1=p.f1 + shift))
         length += b - a
-    cfg = caption_cfg(
-        ctx,
-        W,
-        H,
-        {
-            "style": "highlight",
-            "highlight": short_highlight(ctx),
-            "max_chars": min(int(ctx.p("captions.max_chars")), 18),
-            "lines": 2,
-            "size": 0.05,
-            "position": 0.72,
-        },
-    )
+    cfg = caption_cfg(ctx, W, H, vertical_captions(ctx))
     ass = ctx.w(f"short{k}.ass")
     rules, rt = reading_rules(cfg["captions"], f), T1 - T0
     short_caption_subs(ctx, T0, T1, cfg, W, H, sorted(joins), rt, rules=rules).save(str(ass))
@@ -631,7 +635,11 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         "setsar=1",
     ]
     # the layout: safe zones of the vertical platforms, the caption band, the overlays re-placed
-    band = caption_band(safe, W, H, CAP_SIZE, 2)
+    portrait = vertical_captions(ctx)
+    size, lines = float(portrait["size"]), int(ctx.p("captions.lines", 1))
+    band = caption_band(safe, W, H, size, lines)
+    band["baseline"] = min(band["baseline"], float(portrait["position"]))
+    band["top"] = max(safe[1], round(H * (band["baseline"] - lines * size * 1.25)))
     master = (int(plan["width"]), int(plan["height"]))
     shown = []
     for o in overlays_mod.composited(overlays_mod.load(ctx)):
@@ -684,18 +692,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
             criteria=["caption band reserved", "captions never move", "clear of the face"],
         )
     # captions: the vertical style, in Short time, in the caption band
-    cfg = caption_cfg(
-        ctx,
-        W,
-        H,
-        {
-            "style": "highlight",
-            "highlight": short_highlight(ctx),
-            "max_chars": min(int(ctx.p("captions.max_chars")), CAP_CHARS),
-            "lines": 2,
-            "size": CAP_SIZE,
-        },
-    )
+    cfg = caption_cfg(ctx, W, H, portrait)
     cfg["captions"]["position"] = band["baseline"]
     ass = ctx.w(f"short{k}.ass")
     rules, rt = reading_rules(cfg["captions"], f), N / f  # cue edges on the Short's own (output) frames

@@ -51,7 +51,7 @@ def test_upper_case_burns_in_but_the_cue_files_keep_the_words():
     chunks = display_case(CHUNKS, {"case": "upper"})
     assert [w[2] for w in chunks[0]] == ["SPARKS", "FLY", "HERE."]
     assert CHUNKS[0][0][2] == "Sparks"  # a copy: the SRT and VTT are written from the originals
-    assert "SPARKS FLY HERE." in _ass(_cap(case="upper")).events[0].text
+    assert "SPARKS FLY HERE." in _ass(_cap(case="upper")).events[0].plaintext
     assert display_case(CHUNKS, {"case": "as_spoken"}) is CHUNKS
 
 
@@ -64,7 +64,7 @@ def test_show_word_puts_one_spoken_word_on_screen_at_a_time():
 
 
 def test_show_word_keeps_a_keyword_in_its_accent_colour():
-    events = _ass(_cap(show="word", accent_words=["fly"])).events
+    events = _ass(_cap(show="word", highlight="keywords", accent_words=["fly"])).events
     fly = next(e for e in events if e.text.endswith("fly"))
     assert "\\1c&H0000D4FF&" in fly.text
 

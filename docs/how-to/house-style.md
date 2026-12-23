@@ -54,7 +54,7 @@ rushes profile learn my-style --takes take-01 take-02 take-03 take-04
 
 ```text
 read 4 take(s); a rule needs 3 takes and 60% of them
-captions.position: 0.915 -> 0.82 (set on 3 of 4 takes; the median; confidence 75%; takes take-01, take-02, take-03)
+captions.position: 0.879 -> 0.82 (set on 3 of 4 takes; the median; confidence 75%; takes take-01, take-02, take-03)
 moves.max_per_min: 0 -> 4 (ken-burns moves rejected on 3 of 4 takes; confidence 75%; takes ...; decisions move:...)
 nothing written: add --write (and --accept key1,key2 to take only some rows, --reject to drop rows)
 ```

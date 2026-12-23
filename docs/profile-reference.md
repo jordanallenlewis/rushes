@@ -477,20 +477,20 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `mode` | string | `running`, `emphasis`, `off` | running = full readable captions (the existing default); emphasis = sparse exact spoken-word cards; off = no captions. |
 | `burn` | boolean |  | Burn captions into the master. |
 | `clean_repeats` | boolean |  | Show a repeated word or phrase that is still heard only once in the captions. Off by default, so captions show what is spoken and never hide a repeat; cut.repeats removes it from the sound. true = conservative stutter cleanup: only for resolved English (configured English, or the detected language when transcribe.language is auto), collapse an immediate case-insensitive repeat of a, an, the, and, but, or, I, we, he, she, they, our or your (never prepositions, so, it, you or my, which can legitimately double: sign in in Chrome). Both tokens must be punctuation-free, in the same cue and sentence, no more than 0.3 s apart, with no edit cut between them. Every other word is kept. Caption text overrides stay verbatim. |
-| `style` | string | `clean`, `highlight` | clean = phrase appears; highlight = active word emphasised (vertical formats). |
+| `style` | string | `clean`, `highlight` | Both styles colour the spoken word by default. Style selects the legacy auto behaviour. |
 | `highlight` | string | `auto`, `spoken`, `keywords`, `both`, `none` | What running captions emphasise: spoken = the active word follows the speech word by word (from the aligned word times); keywords = the accent_numbers / accent_words marks; both = the active word plus the keywords in keyword_colour (an active keyword shows the active colour). Colour only, so the centred line never reflows; none = plain lines. auto follows style (highlight = spoken, clean = keywords), and in Shorts it always shows the active word. A value you set applies to Shorts too. |
-| `animate` | string | `none`, `fade`, `pop`, `bounce`, `rise` | How each burned-in caption enters: none (the plain 80 ms fades), fade (a slow 250 ms fade-in, for a calm documentary), pop (from 80 % scale to full in 120 ms), bounce (from 70 % past full and back, 220 ms, playful) or rise (up from just below its baseline while it fades in). Running captions animate each cue as it appears (the active word then only changes colour); with show = word every word enters on its own. |
+| `animate` | string | `none`, `fade`, `pop`, `bounce`, `rise` | How each burned-in caption enters: none (static cues fade at block edges), fade (a slow 250 ms fade-in, for a calm documentary), pop (from 80 % scale to full in 120 ms), bounce (from 70 % past full and back, 220 ms, playful) or rise (up from just below its baseline while it fades in). Running captions animate each cue as it appears (the active word then only changes colour); with show = word every word enters on its own. |
 | `case` | string | `as_spoken`, `upper`, `lower` | Letter case of the burned-in captions: as_spoken (the transcript's), upper or lower. The SRT and VTT files keep the words as spoken. |
 | `show` | string | `cue`, `word` | What a running caption shows: cue = the whole phrase (its timing and reading rules as before); word = only the word being spoken, one at a time on the aligned word times (big kinetic type for vertical videos; keywords keep their accent colour). Cue timing, the SRT and VTT files do not change. |
 | `keyword_colour` | string |  | highlight = both: the keywords' colour, "#RRGGBB"; empty = a light tint opposite the accent colour, distinct from the active word. |
-| `max_chars` | integer | 8..80 | Maximum characters per caption line. |
-| `lines` | integer | 1..2 | Lines per caption (1 or 2). |
+| `max_chars` | integer | 8..80 | Target characters per line. A single long word or forced merge scales to fit one line. |
+| `lines` | integer | 1..2 | One fixed line, or two balanced lines with extra rows for forced merges. |
 | `size` | number | 0.01..0.2 | Font size as a share of the frame height. |
 | `position` | number | 0.1..0.98 | Baseline of the last line as a share of the frame height from the top. |
 | `outline` | number | 0..0.3 | Outline width as a share of the font size. |
 | `bold` | boolean |  | Bold captions (the whole line; the highlight style still changes colour only). |
 | `shadow` | number | 0..0.3 | Soft drop shadow depth as a share of the font size (0 = none); with the outline it keeps white text readable over bright backgrounds. |
-| `box` | number | 0..1 | Opacity of a translucent dark box behind each caption line (0 = no box: the soft outline and shadow only). |
+| `box` | number | 0..1 | Opacity of a translucent dark box behind each caption line (0 = no box: no background). |
 | `srt` | boolean |  | Write captions.srt for platform caption tracks. |
 | `vtt` | boolean |  | Write captions.vtt. |
 | `max_cps` | number | 5.. | Maximum reading speed in characters per second (spaces count): short cues extend into the gap or merge with a neighbour to meet it; a cue whose speech is faster still is flagged fast. qa gate caption_timing. |
@@ -502,7 +502,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | `place` | string | `band`, `auto`, `off` | band = every cue at position for the whole video and the caption band is reserved: lower thirds, callouts, the chapter strip, the camera card and cards keep out of it (they move, captions never do; qa gate caption_band); auto = each cue takes the first baseline clear of faces, registered overlays and busy UI (position, then candidates), nothing reserved; off = every cue at position, nothing reserved. |
 | `candidates` | array |  | Alternative baselines (shares of the frame height) tried after position, in order (place = auto only). |
 | `busy` | number | 0..1 | Share of strong-edge pixels behind the caption above which the spot counts as busy UI (screen content only). |
-| `halo_above` | number | 0..255 | Mean background luma (0-255) behind the caption above which it gets a soft dark halo instead of the plain outline. |
+| `halo_above` | number | 0..255 | Mean background luma (0-255) behind the caption above which it gets a halo. 255 disables it. |
 | `scrim` | string | `auto`, `always`, `off` | A soft, rounded, low-alpha dark box behind a cue so it stays legible over detail: auto = only where the picture under the cue's box is busy (scrim_busy; B-roll graphics such as a year counter or a chart axis in the band), always = behind every cue, off = never (qa gate caption_legibility). The baseline never moves. |
 | `scrim_busy` | number | 0..1 | Share of strong-edge pixels in a cue's box (the composited picture: the B-roll clip while one shows) above which scrim = auto draws the scrim, and above which qa gate caption_legibility checks the cue's contrast. |
 | `scrim_opacity` | number | 0..1 | The scrim's opacity (0..1). |

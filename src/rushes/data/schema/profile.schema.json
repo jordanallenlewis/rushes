@@ -2852,7 +2852,7 @@
     },
     "style": {
      "type": "string",
-     "description": "clean = phrase appears; highlight = active word emphasised (vertical formats).",
+     "description": "Both styles colour the spoken word by default. Style selects the legacy auto behaviour.",
      "enum": [
       "clean",
       "highlight"
@@ -2871,7 +2871,7 @@
     },
     "animate": {
      "type": "string",
-     "description": "How each burned-in caption enters: none (the plain 80 ms fades), fade (a slow 250 ms fade-in, for a calm documentary), pop (from 80 % scale to full in 120 ms), bounce (from 70 % past full and back, 220 ms, playful) or rise (up from just below its baseline while it fades in). Running captions animate each cue as it appears (the active word then only changes colour); with show = word every word enters on its own.",
+     "description": "How each burned-in caption enters: none (static cues fade at block edges), fade (a slow 250 ms fade-in, for a calm documentary), pop (from 80 % scale to full in 120 ms), bounce (from 70 % past full and back, 220 ms, playful) or rise (up from just below its baseline while it fades in). Running captions animate each cue as it appears (the active word then only changes colour); with show = word every word enters on its own.",
      "enum": [
       "none",
       "fade",
@@ -2904,13 +2904,13 @@
     },
     "max_chars": {
      "type": "integer",
-     "description": "Maximum characters per caption line.",
+     "description": "Target characters per line. A single long word or forced merge scales to fit one line.",
      "minimum": 8,
      "maximum": 80
     },
     "lines": {
      "type": "integer",
-     "description": "Lines per caption (1 or 2).",
+     "description": "One fixed line, or two balanced lines with extra rows for forced merges.",
      "minimum": 1,
      "maximum": 2
     },
@@ -2944,7 +2944,7 @@
     },
     "box": {
      "type": "number",
-     "description": "Opacity of a translucent dark box behind each caption line (0 = no box: the soft outline and shadow only).",
+     "description": "Opacity of a translucent dark box behind each caption line (0 = no box: no background).",
      "minimum": 0,
      "maximum": 1
     },
@@ -3017,7 +3017,7 @@
     },
     "halo_above": {
      "type": "number",
-     "description": "Mean background luma (0-255) behind the caption above which it gets a soft dark halo instead of the plain outline.",
+     "description": "Mean background luma (0-255) behind the caption above which it gets a halo. 255 disables it.",
      "minimum": 0,
      "maximum": 255
     },

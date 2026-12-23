@@ -73,7 +73,7 @@ For a repeatable or non-interactive setup, put the answers in a JSON object:
   "accent_colour": "#ff8800",
   "caption_position": "bottom",
   "caption_style": "clean",
-  "caption_highlight": "auto",
+  "caption_highlight": "spoken",
   "camoverlay_style": "rounded",
   "camoverlay_corner": "auto",
   "audio_track": "auto",
@@ -128,3 +128,9 @@ The local `rushes serve` API exposes the same flow for the studio:
 
 These routes use the same session token, Host and Origin checks as every other serve route. Profile answers never hold
 or read credentials.
+
+## Adjust captions
+
+The builder starts with one line and colours each word during speech. For two rows set `lines = 2` under
+`[captions]`. Set `highlight = "none"` for plain text or `highlight = "keywords"` with `accent_words` or
+`accent_numbers` for selected terms. Cards and lower thirds require [explicit graphics settings](graphics.md).
