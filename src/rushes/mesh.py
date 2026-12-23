@@ -235,7 +235,7 @@ class Files:
             if "pending" in g or (w is not None and "pending" in w and not g.get("link") and w.get("for") == g["id"]):
                 assert w is not None
                 g.pop("pending", None)
-                g |= {"link": link, "pin": w["pin"]}
+                g.update(link=link, pin=w["pin"])
                 w.pop("pending", None)
                 w.pop("for", None)
                 d.replace(pin=w["pin"], url=w["url"], keep=link)

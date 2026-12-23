@@ -204,6 +204,7 @@ def test_studio_owner(parts, tmp_path, monkeypatch):
         jobs=lambda: 0,
         url="https://192.0.2.1",
     )
+    monkeypatch.setattr(lan, "require_pairing", lambda: None)  # nothing is paired here, so the lan extra is not needed
     monkeypatch.setattr(worker.Sharing, "start", lambda **kw: fake)
     client = make_client(tmp_path, share_host="127.0.0.1")
 
