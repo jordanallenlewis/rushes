@@ -82,7 +82,7 @@ By section (each key is still listed one by one in `share.py`):
 
 | Sections | Class | Exceptions |
 |---|---|---|
-| `cut` | Shared (`cut.engine = "auto-editor"` stays: it starts another program), with `fillers`, `false_starts`, `repeats` and the trim limits | Local: `include`, `selector*`, `target_s`, `shot_min_s`, `shot_max_s`, `filler_words` |
+| `cut` | Shared (`cut.engine = "auto-editor"` stays: it starts another program), with `fillers`, `false_starts`, `repeats`, the trim limits and the length of a shot (`shot_min_s`, `shot_max_s`) | Local: `include`, `selector*`, `target_s`, `filler_words` |
 | `retakes`, `plan`, `chapters` | Shared | Local: `retakes.filler_words`, `retakes.editor_phrases` (free text can remove sentences). Never: every `*.llm` |
 | `picture`, `matte`, `skin`, `bokeh` | Shared. `picture.eq` is free text, so only `name=number` pairs of the known `eq` options pass | Local: `picture.lut`, `skin.device`. Never: `picture.plugins` |
 | `cards` | Local: they are made from web pages, and an agent session refuses the section | Never: `cards.enabled`, `cards.sources` |

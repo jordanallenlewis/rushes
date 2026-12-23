@@ -366,7 +366,8 @@ _shared(
     min_gap=(0, 1),
 )
 _shared("cut", "whether the cuts follow the beat of the music", "on_beat")
-_local("cut", "chosen for the length and the moments of one video", "target_s shot_min_s shot_max_s include")
+_shared("cut", "how long one shot lasts; never three cuts a second, which flickers", shot_min_s=(0.4, 60), shot_max_s=(0.4, 120))
+_local("cut", "chosen for the length and the moments of one video", "target_s include")
 _local("cut", "drops sentences to reach the length of one video", "selector selector_density selector_target_s")
 _local("cut", "words of one speaker; free text can remove speech", "filler_words")
 _shared("retakes", "which attempts are dropped", "enabled cut_fragments script_pick", min_shared_words=(2, 10))
@@ -709,6 +710,7 @@ LOCK_TELLS = frozenset(
 
 # Settings where the first may not be larger than the second (``profiles.validate`` has a few more).
 ORDERED = (
+    ("cut.shot_min_s", "cut.shot_max_s"),
     ("captions.min_duration", "captions.max_duration"),
     ("layout.min_s", "layout.max_s"),
     ("layout.min_screen_s", "layout.max_screen_s"),
