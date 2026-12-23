@@ -12,6 +12,7 @@ The words validator requires whole sentences and word boundaries. Other engines 
 so the scan covers every sentence overlapping a final piece.
 
 Invariants:
+- Give a whole opening word room at the recording boundary. Test: tests/test_edges.py::test_recording_head_has_room_for_finished_bus
 - Play chosen scripted takes in script order. Test: tests/test_script_takes.py::test_cut_plays_the_five_chosen_takes_in_script_order
 - Persist verified word ends on the edit for output mapping. Test: tests/test_holds.py::test_overshot_word_survives_output_mapping
 - Both pass-through and silence cuts exclude scan-prohibited sentences. Test: tests/test_declared_reads.py::test_a_non_word_engine_never_keeps_a_scan_drop
@@ -1708,6 +1709,10 @@ def build_edl(
         allow_pad = bool(ctx.p("cut.lead_pad", True)) or hands_off
         edl["edges"] = edge_info
         edl["lead_s"], edl["tail_s"] = edge_info["lead_s"], edge_info["tail_s"]
+        # The finished voice needs a quiet head even when the requested beat is shorter.
+        # At the recording boundary there is no earlier sound to recover. Extend only the held picture.
+        if allow_pad and pieces[0]["src0"] == 0 and not edge_info.get("start_open"):
+            lead_in = max(lead_in, edgelib.BUS_HEAD_S, edge_info["lead_s"] + edge_heal.get("head_pad_s", 0.0))
         short_lead, short_tail = edge_info["lead_s"] < lead_in - 1e-6, edge_info["tail_s"] < tail_beat - 1e-6
         pad = math.ceil((lead_in - edge_info["lead_s"]) * out_fps - 1e-6) / out_fps if short_lead and allow_pad else 0.0
         prefix_intro = (

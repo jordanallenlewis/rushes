@@ -147,7 +147,8 @@ If Rushes saved you an edit, a star helps others find it.
 | [WanGP](https://github.com/deepbeepmeep/WanGP) | Generated B-roll clips, music beds, stills and voice lines from open models on your own GPU ([guide](docs/how-to/wangp.md)) | pulled from upstream: you install and run WanGP yourself, then point a profile at it |
 
 Heavy stages can run on several computers on your LAN. [Find a sharing computer](docs/how-to/two-computers.md)
-with `rushes worker search` or type its address, then pair with a code. [Setup](docs/how-to/first-run-profile.md)
+with `rushes worker search` or type its address, then pair with a code. In **Hardware**, name each computer
+and see its devices together. [Setup](docs/how-to/first-run-profile.md)
 times a sample edit and estimates first-cut and export times separately.
 
 <details>

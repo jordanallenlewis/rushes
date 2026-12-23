@@ -285,6 +285,7 @@ def test_qa_frozen_under_speech_gate_fails_the_690_master_and_passes_with_b_roll
     assert r.gates["frozen_under_speech"] is False
     assert r.gates["no_black"] is True and "no_freeze" not in r.gates
     assert r.info["frozen_under_speech"][0]["frames"] == 47
+    monkeypatch.setattr(qa_mod, "_camera_moves", lambda *args: pytest.fail("decoded an exempt run"))
     broll["spans"] = [{"out0": 90.0, "out1": 94.0}]  # edit time 90-94 s = master 90.5-94.5 s covers it
     r = make()
     qa_mod.picture_detector_gates(r)
@@ -367,3 +368,66 @@ def test_frozen_speech_across_camera_pieces(tmp_path, bodies):
     picture_detector_gates(r)
     assert r.gates["frozen_under_speech"] is False
     assert r.info["frozen_under_speech"] == [{"start": 0.6, "end": 1.4, "frames": 24}]
+
+
+def test_local_motion_ignores_grain_and_compression_steps():
+    rng = np.random.default_rng(690)
+    frames = rng.integers(105, 136, (10, 540, 960), dtype=np.uint8)
+    frames[4:, 80:100, 260:280] += 8
+    assert not holds.local_motion(frames)
+    frames[::2, 160:180, 460:480] += 18
+    assert holds.local_motion(frames)
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("mouth_moves", [False, True])
+def test_caption_change_under_speech(tmp_path, mouth_moves):
+    from rushes.stages.qa import picture_detector_gates
+
+    # A small changing glyph in a raised caption. Either change is too local for freezedetect.
+    master = tmp_path / "caption.mkv"
+    frames = np.full((24, 540, 960), 100, np.uint8)
+    frames[::2, 120:140, 320:340] = 235
+    if mouth_moves:
+        frames[::2, 200:220, 440:460] = 125
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "gray",
+            "-s",
+            "960x540",
+            "-r",
+            "30",
+            "-i",
+            "-",
+            "-c:v",
+            "ffv1",
+            str(master),
+        ],
+        input=frames.tobytes(),
+        check=True,
+    )
+    arts = {
+        "work/layout.json": {"appearances": [{"body": [0, 24]}]},
+        "work/captions.json": {"placement": {"cues": [{"t0": 0, "t1": 0.8, "box": [0.3, 0.2, 0.4, 0.1]}]}},
+    }
+    r = SimpleNamespace(
+        Q={"max_black": 0.5, "max_freeze": 0.5, "max_freeze_speech_s": 0.5},
+        master=master,
+        duration=0.8,
+        fps=30,
+        edl={},
+        master_json={"captions_burned": True},
+        speech_words=[[0, 0.8, "speech"]],
+        gates={},
+        info={},
+        art=lambda path, *a: arts.get(path),
+    )
+    picture_detector_gates(r)
+    assert not r.gates["no_freeze"]
+    assert r.gates["frozen_under_speech"] is mouth_moves

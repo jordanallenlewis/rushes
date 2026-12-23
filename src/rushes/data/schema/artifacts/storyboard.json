@@ -219,6 +219,90 @@
     }
    },
    "additionalProperties": true
+  },
+  "waiting": {
+   "type": "boolean"
+  },
+  "opening": {
+   "type": [
+    "integer",
+    "null"
+   ],
+   "minimum": 1
+  },
+  "openings": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "first": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "heard": {
+      "type": "string"
+     },
+     "how": {
+      "enum": [
+       "as it is",
+       "start",
+       "move",
+       "again"
+      ]
+     },
+     "why": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "first",
+     "heard",
+     "how",
+     "why"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "alternative_titles": {
+   "type": "array",
+   "maxItems": 2,
+   "uniqueItems": true,
+   "items": {
+    "type": "string"
+   }
+  },
+  "thumbnail": {
+   "anyOf": [
+    {
+     "type": "null"
+    },
+    {
+     "type": "object",
+     "properties": {
+      "shot": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "file": {
+       "type": "string"
+      },
+      "time": {
+       "type": "number",
+       "minimum": 0
+      },
+      "idea": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "shot",
+      "file",
+      "time",
+      "idea"
+     ],
+     "additionalProperties": false
+    }
+   ]
   }
  },
  "additionalProperties": false,
@@ -512,6 +596,10 @@
     "alternatives": {
      "type": "array",
      "maxItems": 3
+    },
+    "again": {
+     "type": "boolean",
+     "description": "This line plays here and once more in its own place."
     }
    },
    "additionalProperties": false

@@ -3,7 +3,7 @@
   // where it is and how long it has left, then whatever the state needs (the fix for a failure, the sign-off, the
   // way on to the review) and the phase rail.
   import { onMount, tick } from 'svelte';
-  import type { RunSummary, RemedyAction } from '../lib/runState';
+  import type { ComputerNames, RunSummary, RemedyAction } from '../lib/runState';
   import { computeLine, costLine, failureMeta, phases as phaseViews } from '../lib/runState';
   import { fmtTime, leadStage, type RunView } from '../lib/runModel';
   import Icon from './Icon.svelte';
@@ -12,10 +12,10 @@
   import { app } from '../lib/app.svelte';
 
   let {
-    summary, run, lastSecs, detailsOpen = false, allSigned = false, busy = false,
+    names, summary, run, lastSecs, detailsOpen = false, allSigned = false, busy = false,
     ontoggle, onremedy, onsign, onreview, onoutputs, onresume, master = false, changed = false, onretry, readOnly = false,
   }: {
-    summary: RunSummary; run: RunView; lastSecs: Record<string, number>; detailsOpen?: boolean; allSigned?: boolean; busy?: boolean;
+    names?: ComputerNames; summary: RunSummary; run: RunView; lastSecs: Record<string, number>; detailsOpen?: boolean; allSigned?: boolean; busy?: boolean;
     ontoggle: () => void; onremedy: (action: RemedyAction) => void; onsign: () => void; onreview: () => void;
     onoutputs: () => void; onresume: () => void;
     master?: boolean; changed?: boolean; onretry?: () => void;
@@ -27,7 +27,7 @@
   const repair = $derived(summary.failure?.repair);
   const ps = $derived(phaseViews(run, lastSecs));
   const cur = $derived(leadStage(run, lastSecs));
-  const compute = $derived(computeLine(run, lastSecs));
+  const compute = $derived(computeLine(run, lastSecs, names));
   const started = $derived(run.started == null ? null : new Date(run.started * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }));
   const going = $derived(summary.kind === 'running' || summary.kind === 'starting' || summary.kind === 'paused');
   // A run that is going needs no icon: the headline says what it does. The others say their state with one.
@@ -196,7 +196,7 @@
   {#if ps.length && summary.kind !== 'done'}<PhaseBar phases={ps} waitingForSignoff={summary.kind === 'needs-you'} />{/if}
   {#if compute}<p class="compute"><Icon name="chip" />{compute} <button bind:this={whereButton} class="where" aria-label="Where steps run" onclick={() => (whereOpen = true)}>Devices</button></p>{/if}
 </section>
-{#if whereOpen}<WhereStepsRun {run} {lastSecs} live={app.caps.stage_devices === true} returnTo={whereButton} onclose={() => (whereOpen = false)} />{/if}
+{#if whereOpen}<WhereStepsRun {names} {run} {lastSecs} live={app.caps.stage_devices === true} returnTo={whereButton} onclose={() => (whereOpen = false)} />{/if}
 
 <style>
   .status-strip { position: relative; min-width: 0; }
@@ -237,7 +237,7 @@
   .sign-steps .signed { color: var(--c-success); }
   .sign-steps .current { color: var(--c-muted); }
   .sign-steps .stale { color: var(--c-warning); }
-  .compute { display: flex; align-items: center; gap: var(--s-4); margin-top: var(--s-5); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .compute { overflow-wrap: anywhere; display: flex; align-items: center; gap: var(--s-4); margin-top: var(--s-5); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .where { min-height: 28px; padding: 0 var(--s-4); border: 1px solid var(--c-line); border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-muted); font: inherit; font-size: var(--fs-sm); }
   @media (pointer: coarse) { .where { min-height: 44px; } }
   @media (max-width: 600px) {

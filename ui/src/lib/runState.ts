@@ -398,7 +398,27 @@ export interface ComputeRow {
   timing: string;
 }
 
-function computeDevice(raw: string | null): string {
+export interface ComputerNames {
+  local?: string;
+  workers: { name: string; machine?: string; address: string }[];
+}
+
+/** Schedules store the worker's GPU label. Never guess between computers with the same GPU. */
+export function namedDevice(raw: string | null | undefined, names?: ComputerNames, lane?: string | null): string | null {
+  if (!names || !raw) return null;
+  const device = deviceLabel(raw);
+  if (device.kind !== 'remote') {
+    if (!names.local) return null;
+    return `${names.local} · ${device.kind === 'cpu' ? 'CPU' : 'GPU'}`;
+  }
+  const match = names.workers.filter((w) => w.machine && [raw, lane].includes(`remote:${w.machine}`));
+  const worker = match.length === 1 ? match[0] : names.workers.length === 1 ? names.workers[0] : null;
+  return worker ? `${worker.name || worker.address} · GPU` : null;
+}
+
+function computeDevice(raw: string | null, names?: ComputerNames, lane?: string | null): string {
+  const named = namedDevice(raw, names, lane);
+  if (named) return named;
   if (!raw) return 'Not run yet';
   const device = deviceLabel(raw);
   if (device.kind === 'cpu') return /local/i.test(device.name) ? 'This computer · CPU' : device.name;
@@ -408,7 +428,7 @@ function computeDevice(raw: string | null): string {
   return where.charAt(0).toUpperCase() + where.slice(1);
 }
 
-export function computeRows(r: RunView, lastSecs: Record<string, number>): ComputeRow[] {
+export function computeRows(r: RunView, lastSecs: Record<string, number>, names?: ComputerNames): ComputeRow[] {
   return r.order.flatMap((name) => {
     if (!HEAVY.has(name)) return [];
     const stage = r.stages[name];
@@ -417,7 +437,7 @@ export function computeRows(r: RunView, lastSecs: Record<string, number>): Compu
     return [{
       stage: name,
       name: COMPUTE_NAMES[name] ?? capitalize(plainStage(name).replace(/^the /, '')),
-      device: computeDevice(stage?.backend ?? stage?.lane ?? null),
+      device: computeDevice(stage?.backend ?? stage?.lane ?? null, names, stage?.lane),
       timing: secs == null ? state : `${state} ${fmtSecs(secs)}`,
     }];
   });
@@ -434,14 +454,16 @@ function remoteWhere(raw: string): string {
   return `${source} GPU`;
 }
 
-export function computeLine(r: RunView, lastSecs: Record<string, number>): string | null {
+export function computeLine(r: RunView, lastSecs: Record<string, number>, names?: ComputerNames): string | null {
   const running = r.order.map((name) => r.stages[name]).filter((stage) => stage?.status === 'running' && HEAVY.has(stage.name));
   if (!running.length) return null;
   const lead = leadStage({ ...r, order: running.map((stage) => stage.name) }, lastSecs) ?? running[0];
   const raw = lead.backend ?? lead.lane;
   const device = deviceLabel(raw);
+  const named = namedDevice(raw, names, lead.lane);
   let where: string;
-  if (device.kind === 'cpu') where = `this computer's CPU`;
+  if (named) where = named;
+  else if (device.kind === 'cpu') where = `this computer's CPU`;
   else if (device.kind === 'gpu') where = `this computer's GPU`;
   else where = remoteWhere(raw ?? device.name);
   return `${COMPUTE_NAMES[lead.name] ?? capitalize(plainStage(lead.name).replace(/^the /, ''))} runs on ${where}${pieceText(lead)}.`;

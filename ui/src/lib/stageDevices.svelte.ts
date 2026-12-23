@@ -12,7 +12,7 @@ export const DEVICE_CHOICES: { value: DeviceChoice; label: string }[] = [
   { value: 'auto', label: 'Auto (fastest measured)' },
   { value: 'cpu', label: 'This computer · CPU' },
   { value: 'gpu', label: 'This computer · GPU' },
-  { value: 'remote', label: 'Remote worker' },
+  { value: 'remote', label: 'Any available worker' },
 ];
 type DeviceStage = typeof DEVICE_STAGES[number];
 type RunChoices = Partial<Record<DeviceStage, DeviceChoice>> & { copilot?: CopilotLevel };

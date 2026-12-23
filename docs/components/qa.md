@@ -57,7 +57,7 @@ presidio-image-redactor can also blur detected regions.
 - **Pinned:** `rapidocr 3.10.1; tesseract 5.5.5 (Debian 5.5.0)`  **Update source:** `pypi:rapidocr`
 - **Repo:** https://github.com/RapidAI/RapidOCR  **Home:** https://rapidai.github.io/RapidOCRDocs/
 - **Install:** `pip install rapidocr onnxruntime`
-- **Used by:** scan, screen, thumbnail-qa  **Formats:** all  **Hardware:** cpu, cuda, apple
+- **Used by:** scan, transcribe, screen, thumbnail-qa  **Formats:** all  **Hardware:** cpu, cuda, apple
 - **Fallback:** tesseract-ocr (Debian)
 
 ONNX, light. PaddleOCR 3.8 (Apache) more accurate but heavy.

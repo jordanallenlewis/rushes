@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from . import hardware, lease, settings
+from . import hardware, lan, lease, settings, workers
 
 VENDOR = {"cuda": "nvidia", "rocm": "amd", "coreml": "apple"}
 ACCEL = {"coreml": "metal"}  # backend -> the hardware.accel value to write (metal also covers PyTorch on Apple)
@@ -195,6 +195,21 @@ def _gpu_rows(caps: dict, usable: str | None, *, models: bool = True, export: st
             why += f" Video export runs on {by_export}."
         r["why"] = why.strip()
     return rows
+
+
+def worker_components(backends: list[str]) -> list[dict]:
+    """Names for the worker's model devices, plus the processor and any other graphics."""
+    caps = hardware.detect(probe_encoders=False)
+    components = []
+    used = set()
+    for backend in backends:
+        gpu = next((g for g in _gpu_rows(caps, backend) if g["usable"]), None)
+        if gpu:
+            used.add(gpu["id"])
+            components.append({"name": gpu["name"], "kind": gpu["kind"], "backend": backend})
+    components.append({"name": caps.get("cpu_name") or "Processor", "kind": "CPU", "backend": "cpu"})
+    components.extend({"name": g["name"], "kind": g["kind"]} for g in _gpu_rows(caps, None) if g["id"] not in used)
+    return components
 
 
 def describe(caps: dict, *, accel: str, encode: str, usable: str | None) -> dict[str, Any]:
@@ -436,7 +451,7 @@ def _worker_row(remote: str) -> dict[str, Any] | None:
     mem = [v for v in st.device_memory_gb.values() if isinstance(v, (int, float))]
     return {
         "address": st.worker,
-        "name": st.machine,
+        **workers.identity(st, st.worker),
         "memory_gb": round(mem[0]) if mem else None,
         "state": st.state if st.state in ("ok", "busy") else "missing",
         "why": st.reason,
@@ -458,6 +473,8 @@ def report() -> dict[str, Any]:
     download = os.getenv("RUSHES_GRAPHICS_MB", "")
     return {
         **({"graphics_mb": int(download)} if os.getenv("RUSHES_DESKTOP") == "cpu" and download.isdecimal() else {}),
+        "name": workers.local_name(next((g["name"] for g in desc["gpus"]), "")),
+        "address": lan.lan_address(),
         "gpus": desc["gpus"],
         "gpu": {
             "available": usable is not None,
@@ -579,7 +596,6 @@ def check(ai: Callable[[], dict[str, Any]]) -> dict[str, Any]:
     prof = load("talking-head")
     rows = [_check_model(prof), _check_encode(prof)]
     if prof.get("hardware.remote") != "off":
-        from . import workers  # noqa: PLC0415
         from .engines.remote import paired_configs  # noqa: PLC0415
 
         if (w := _check_worker()) is not None:
@@ -717,7 +733,7 @@ def _check_worker() -> dict[str, Any] | None:
     ms = (time.monotonic() - t0) * 1000
     if st.state == "none":
         return None
-    where = st.machine or st.worker
+    where = workers.identity(st, st.worker)["name"]
     if st.state == "ok":
         return _row("Worker", where, "ok", f"Answered in {ms:.0f} ms. No footage was sent.")
     if st.state == "busy":

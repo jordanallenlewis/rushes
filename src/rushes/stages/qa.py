@@ -57,6 +57,7 @@ qa.json also lists every engine and external program each stage used (backend, v
 with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a contact sheet.
 
 Invariants:
+- Confirm speech freezes on camera pixels outside burned captions. Test: tests/test_holds.py::test_caption_change_under_speech
 - Fail unexpected ready-tool fallbacks and report missing tools. Test: tests/test_toolreport.py::test_first_choice_gate
 - Check speech-band changes around effects even when recorded spans are clear. Test: tests/test_sfx_content.py::test_speech_band_gate_checks_the_mix_even_when_spans_are_clear
 - Check every stored matte frame for possible interior dips. Test: tests/test_qa_v2.py::test_matte_dips_do_not_depend_on_piece_boundaries
@@ -77,6 +78,7 @@ import collections
 import functools
 import importlib
 import io
+import itertools
 import json
 import math
 import os
@@ -964,9 +966,55 @@ def picture_detector_gates(r: QARun) -> None:
         bad = holdslib.frozen_speech_runs(
             freezes, words, _authored_still_spans(r, off), speech_freeze, within=_camera_picture_spans(r, off)
         )
+        bad = [(a, b) for a, b in bad if not _camera_moves(r, a, b, off)]
         r.info["frozen_under_speech"] = [{"start": a, "end": b, "frames": round((b - a) * r.fps)} for a, b in bad[:20]]
         r.gates["frozen_under_speech"] = not bad
     insert_picture_gates(r, _qa_gray_frames(r.master))
+
+
+def _camera_moves(r: QARun, start: float, end: float, offset: float) -> bool:
+    """Revisit only the speech candidates. The first moving frame at freeze_end belongs to the next run."""
+    from ..engines.matte import _frames_from  # noqa: PLC0415
+
+    boxes = []
+    if r.master_json.get("captions_burned"):
+        captions = r.art("work/captions.json", "captions", {}) or {}
+        placement = captions.get("placement") or {}
+        cues = placement.get("cues") or captions.get("cues") or []
+        if not cues:
+            return False  # no timing or placement evidence to rule out changing text
+        for cue in cues:
+            if float(cue["t0"]) + offset < end and float(cue["t1"]) + offset > start:
+                if not cue.get("box"):
+                    return False  # unplaced burned text cannot safely be separated from picture motion
+                boxes.append(cue["box"])
+    first, stop = round(start * r.fps), round(end * r.fps)
+    if stop - first < 3 or not Path(r.master).is_file():
+        return False
+    seek = max(0.0, (first - 0.1) / r.fps)
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-nostdin",
+        "-ss",
+        str(seek),
+        "-i",
+        str(r.master),
+        "-map",
+        "0:v:0",
+        "-frames:v",
+        str(stop - first),
+        "-vf",
+        "scale=960:540:flags=area,format=gray",
+        "-fps_mode",
+        "passthrough",
+        "-f",
+        "rawvideo",
+        "-",
+    ]
+    frames = _frames_from(cmd, 960 * 540, "ffmpeg could not confirm a speech freeze")
+    return holdslib.local_motion((np.frombuffer(buf, np.uint8) for buf in frames), boxes)
 
 
 def _freeze_runs(detector_stderr: str, duration: float) -> list[tuple[float, float]]:
@@ -2552,7 +2600,7 @@ def _alpha_health_rows(  # noqa: ANN001
 
     wanted = _sample_indices(total)
 
-    def measure(i: int, alpha: np.ndarray, picture: np.ndarray | None) -> dict:
+    def measure(i: int, alpha: np.ndarray, picture: np.ndarray | None, neighbours: tuple) -> dict:
         row: dict = {"file": name, "frame": i}
         if source_start is not None:
             row["source_frame"] = source_start + i
@@ -2562,7 +2610,7 @@ def _alpha_health_rows(  # noqa: ANN001
             return {**row, "dip_fraction": 0.0, "dip_pixels": 0, "largest_dip_component": 0}
         if picture is not None and picture_filter is not None:
             picture = picture_filter(alpha, picture)
-        row.update(interior_dips(alpha, picture, visible=mask))
+        row.update(interior_dips(alpha, picture, visible=mask, neighbours=neighbours))
         if source_start is not None and i in wanted and picture is not None:
             from ..picture.strands import strand_residue  # noqa: PLC0415
 
@@ -2573,14 +2621,25 @@ def _alpha_health_rows(  # noqa: ANN001
     waiting: collections.deque = collections.deque()
     workers = min(6, os.cpu_count() or 1)  # a 4K frame, its picture and its measurement hold about 0.5 GB
     camera = iter(pictures) if pictures is not None else iter(())
+    pairs = ((alpha, next(camera, None)) for alpha in frames)
+    previous = None
+    current = next(pairs, None)
     with ThreadPoolExecutor(workers) as pool:
-        for i, alpha in enumerate(frames):
-            picture = next(camera, None)
+        for i, following in enumerate(itertools.chain(pairs, [None])):
+            if current is None:
+                break
+            alpha, picture = current
+            neighbours = (
+                tuple(pair for pair in (previous, following) if pair is not None and pair[1] is not None)
+                if source_start is not None
+                else ()
+            )
+            previous, current = current, following
             if source_start is None and i not in wanted:
                 continue
             if samples is not None:
                 samples.append(np.asarray(alpha, np.float32).copy())
-            waiting.append(pool.submit(measure, i, alpha, picture))
+            waiting.append(pool.submit(measure, i, alpha, picture, neighbours))
             if len(waiting) > workers:
                 rows.append(waiting.popleft().result())
         rows += [f.result() for f in waiting]
@@ -3895,7 +3954,7 @@ def _tone_facts(t: object) -> dict:
 EDGE_WORDS = {
     "lead_ok": "it starts less than qa.min_lead_s before the first word",
     "scene_ok": "it starts before the scene start (a title or black card)",
-    "bus_ok": "the voice is already sounding at the very first or last instant",
+    "whole_ok": "the edit starts inside speech",
     "black_ok": "the first frames are black",
     "hold_ok": "the held lead-in or closing picture is not what the cut planned",
     "complete_ok": "voice follows the edit that the transcript does not account for (it may end mid-sentence)",
@@ -3915,8 +3974,14 @@ def _edge_heal(r: QARun) -> dict:
         bounds["min_lead_s"] = round(float(r.Q.get("min_lead_s", edgelib.MIN_START_LEAD)) + frame, 4)
     if end.get("tail_ok") is False:
         bounds["min_tail_s"] = round(float(r.Q.get("min_tail_s", 0.3)) + frame, 4)
+    head = start.get("bus_ok") is False
+    first = (r.edl.get("pieces") or [{}])[0]
+    if head and first.get("src0") == 0 and not (r.edl.get("edges") or {}).get("start_open"):
+        # Processing can bring up sound even earlier than the source onset. Cover the entire check.
+        bounds["head_pad_s"] = edgelib.BUS_HEAD_S
+        head = False
     heal: dict = {"edges": bounds} if bounds else {}
-    if any(side.get("bus_ok") is False for side in (start, end)):
+    if head or end.get("bus_ok") is False:
         heal["audio"] = True
     return heal
 
@@ -3924,10 +3989,10 @@ def _edge_heal(r: QARun) -> dict:
 def edges_problem(info: object) -> str:
     """The failed ``edges_clean`` checks (``info.edges``), in words."""
     got = [
-        EDGE_WORDS[k]
-        for side in ("start", "end")
+        (f"the voice is audible in the {position} {window:g} seconds" if k == "bus_ok" else EDGE_WORDS[k])
+        for side, position, window in (("start", "first", edgelib.BUS_HEAD_S), ("end", "last", edgelib.BUS_TAIL_S))
         for k, v in ((info or {}).get(side) or {}).items()
-        if v is False and k in EDGE_WORDS
+        if v is False and (k in EDGE_WORDS or k == "bus_ok")
     ]
     return "; ".join(dict.fromkeys(got)) or "unmeasured"
 
@@ -4037,7 +4102,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 
 @stage(
     "qa",
-    version=8,
+    version=9,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "captions.max_chars", "lint", "platforms"),
         *("captions.min_duration", "captions.max_duration", "captions.max_cps", "captions.min_gap_frames"),

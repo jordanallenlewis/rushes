@@ -1,6 +1,7 @@
 """Health measurements for subject alpha mattes.
 
 Invariants:
+- A moving gap needs overlapping camera and alpha evidence in an adjacent frame. Test: tests/test_alpha_health.py::test_moving_gap_needs_matching_picture
 - A clean soft silhouette must score zero interior dips. Test: tests/test_alpha_health.py::test_clean_soft_silhouette_has_no_interior_dips
 - Repair weak alpha on dark clothing while preserving visible background inside it. Test: tests/test_alpha_health.py::test_repair_preserves_background_inside_black_pocket
 - Repair an enclosed hand patch above half alpha without filling the gap beside it. Test: tests/test_alpha_health.py::test_repair_fills_a_thumb_over_a_gap_only_while_the_hand_covers_it
@@ -263,11 +264,52 @@ def _looks_like_gap(component: np.ndarray, alpha: np.ndarray, picture: np.ndarra
     if np.count_nonzero(ring) < max(9, round(alpha.size * 0.00001)):
         return False
 
+    return _gap_material(core_sample, ring, alpha, picture, texture)
+
+
+def _gap_material(core_sample: np.ndarray, ring: np.ndarray, alpha: np.ndarray, picture: np.ndarray, texture: np.ndarray) -> bool:
     inside, around = np.median(picture[core_sample], axis=0), np.median(picture[ring], axis=0)
     if float(alpha[core_sample].min()) < 0.5:
         if abs(float(inside.mean() - around.mean())) >= OPEN_BRIGHTNESS_STEPS * BRIGHTNESS_STEP:
             return True
     return bool(_different_material(inside, np.median(texture[core_sample]), around, np.median(texture[ring])))
+
+
+def _moving_gap_pixels(
+    component: np.ndarray,
+    alpha: np.ndarray,
+    picture: np.ndarray,
+    neighbours: tuple[tuple[np.ndarray, np.ndarray], ...],
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """An opening can shrink to a soft sliver whose own rim already shows the room. Look for that same
+    material in a wider opening one frame away. Only inspect the patch and its immediate surroundings."""
+    minimum = max(9, round(alpha.size * 0.00001))
+    if np.count_nonzero(component) < minimum:
+        return None
+    y, x = np.nonzero(component)
+    radius = max(2, round(0.015 * min(alpha.shape)))
+    crop = np.s_[max(0, y.min() - radius) : y.max() + radius + 1, max(0, x.min() - radius) : x.max() + radius + 1]
+    patch = component[crop]
+    for other, camera in neighbours:
+        a = other[crop]
+        overlap = patch & (a < 0.5)
+        if np.count_nonzero(overlap) <= len(y) / 2 or np.median(a[patch]) >= np.median(alpha[crop][patch]):
+            continue
+        core = _opening_core(overlap, a, alpha.shape)
+        if core is None:
+            continue
+        ring = binary_dilation(patch, iterations=radius) & (a >= 0.95)
+        if np.count_nonzero(ring) < minimum:
+            continue
+        p = _picture_array(camera[crop], a.shape)
+        # Cloth covering the opening now must not inherit the previous frame's exemption.
+        if np.median(np.abs(p[core] - picture[crop][core]).mean(axis=1)) > BRIGHTNESS_STEP:
+            continue
+        if _gap_material(core, ring, a, p, _texture(p)):
+            # An adjoining fault can share the label. Keep counting pixels that were solid in the neighbour.
+            soft = other[y, x] < 0.9
+            return y[soft], x[soft]
+    return None
 
 
 def dip_bound(alpha: np.ndarray, visible: np.ndarray | None = None) -> float:
@@ -304,7 +346,11 @@ def dip_bound(alpha: np.ndarray, visible: np.ndarray | None = None) -> float:
 
 
 def interior_dips(
-    alpha: np.ndarray, picture: np.ndarray | None = None, *, visible: np.ndarray | None = None
+    alpha: np.ndarray,
+    picture: np.ndarray | None = None,
+    *,
+    visible: np.ndarray | None = None,
+    neighbours: tuple[tuple[np.ndarray, np.ndarray], ...] = (),
 ) -> dict[str, float | int]:
     """Measure suspicious low alpha well inside a subject silhouette.
 
@@ -314,8 +360,9 @@ def interior_dips(
 
     With alpha alone, an enclosed component with a core below 0.05 is treated as a real hole. With a matching optional
     camera ``picture``, every enclosed component instead needs a coherent deepest half whose colour or texture differs
-    from the surrounding solid subject. Its whole connected soft region then counts as a gap. Thin contours, scattered
-    low samples and a low-alpha patch whose picture still contains the surrounding clothing remain dips.
+    from the surrounding solid subject. Its whole connected soft region then counts as a gap.
+    Stored mattes can also supply adjacent (alpha, picture) pairs to confirm a shrinking opening at the same pixels.
+    Thin contours, scattered low samples and patches that still show the surrounding clothing remain dips.
     """
     a = np.asarray(alpha, np.float32)
     if a.ndim != 2:
@@ -339,7 +386,7 @@ def interior_dips(
     opening[low_labels[~filled & (a < 0.5)]] = True
     openings_mask = interior & opening[low_labels]
     texture = _texture(p) if p is not None else None
-    gap_labels: list[int] = []
+    holes_mask = np.zeros_like(interior)
     candidate_labels = np.unique(low_labels[interior])
     for k in candidate_labels[candidate_labels > 0]:
         if opening[k]:
@@ -348,11 +395,15 @@ def interior_dips(
         if p is not None:
             assert texture is not None
             is_gap = _looks_like_gap(component, a, p, texture)
+            if not is_gap and neighbours:
+                pixels = _moving_gap_pixels(component, a, p, neighbours)
+                if pixels is not None:
+                    holes_mask[pixels] = True
         else:
             is_gap = bool(np.any(component & (a < CLEAR_ALPHA)))
         if is_gap:
-            gap_labels.append(int(k))
-    holes_mask = interior & np.isin(low_labels, gap_labels)
+            holes_mask[component] = True
+    holes_mask &= interior
     _, holes = label(holes_mask)
     exempt = holes_mask | openings_mask
     dips = interior & (a < 0.9) & ~exempt

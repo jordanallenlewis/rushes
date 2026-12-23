@@ -338,6 +338,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "whisper_cpp_model": (S, "Path to a ggml model for whisper.cpp (env RUSHES_WHISPER_MODEL overrides).", {}),
         "language": (S, "Spoken language code, or auto.", {}),
+        "sign_names": (B, "Use repeated camera signs to spell nearby spoken English names when RapidOCR is installed.", {}),
         "vocabulary": (
             L,
             "Names and terms the recogniser should spell right (people, products, places). Sent to the recogniser with "

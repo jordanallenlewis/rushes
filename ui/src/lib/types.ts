@@ -98,8 +98,9 @@ export interface HardwareGpu {
   id: string; name: string; kind: string; builtin: boolean; memory_gb: number | null; backend: string | null; usable: boolean;
   does: 'models_and_export' | 'models' | 'export' | 'none'; does_text: string; why: string;
 }
-export interface HardwareWorker { address: string; name: string; memory_gb: number | null; state: 'ok' | 'busy' | 'missing'; why: string; chosen: boolean; }
+export interface HardwareWorker { machine?: string; default_name?: string; address: string; name: string; memory_gb: number | null; state: 'ok' | 'busy' | 'missing'; why: string; chosen: boolean; }
 export interface Hardware {
+  name?: string; address?: string | null;
   graphics_mb?: number;
   gpus: HardwareGpu[];
   gpu: { available: boolean; chosen: boolean; missing: string | null };
@@ -126,11 +127,13 @@ export interface HardwareLive { at: number; devices: DeviceLive[]; jobs: Record<
 export interface WorkerTest { ok: boolean; name: string; memory_gb: number | null; ms?: number | null; message: string; }
 /** GET /api/workers: one worker this computer may use. `source` "environment" is the one RUSHES_REMOTE_URL names. */
 export interface PairedWorker {
+  machine?: string; default_name?: string;
+  components?: { name: string; kind: string }[];
   id: string; address: string; name: string; source: 'paired' | 'environment'; version: string;
   state: 'ok' | 'busy' | 'missing' | 'update'; why: string;
   /** Which computer to update when the versions differ: "this computer" or "the worker". */
   update: string | null;
-  devices: { backend: string; memory_gb: number | null; on: boolean }[];
+  devices: { name?: string; kind?: string; backend: string; memory_gb: number | null; on: boolean }[];
 }
 /** A computer paired with this one (GET /api/sharing): when it was added and last used (Unix seconds, null: never). */
 export interface SharingPair { id: string; name: string; added: number | null; used: number | null; }
@@ -140,7 +143,7 @@ export interface Sharing {
   on: boolean; address: string | null; code: string | null; code_s: number | null; about: string; error: string | null;
   pairs?: SharingPair[]; paired?: SharingPair | null;
 }
-export interface Workers { workers: PairedWorker[]; sharing: Sharing; }
+export interface Workers { local?: string; workers: PairedWorker[]; sharing: Sharing; }
 export interface HardwareChoice { gpu: boolean; worker: boolean; reserve: 'run' | 'studio'; }
 /** POST /api/setup/check: what ran where. `estimate` holds only a speed measured by this check. */
 export interface SetupCheck {

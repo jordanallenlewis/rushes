@@ -706,13 +706,14 @@ route('POST', '/api/ai/choose', async (req, res) => {
 CAPS.setup = !argv.includes('--no-setup');
 let setupDone = !EMPTY;
 const hardware = {
+  name: 'Editing desk',
   gpus: [
     { id: 'nvidia-0', name: 'Example GPU 16', kind: 'GPU', builtin: false, memory_gb: 16, backend: 'cuda', usable: true, does: 'models_and_export', does_text: 'Runs models and exports video', why: '' },
     { id: 'intel-0', name: 'Built-in graphics', kind: 'Built-in graphics', builtin: true, memory_gb: null, backend: null, usable: false, does: 'none', does_text: 'Not used', why: 'Rushes runs models on one GPU at a time and uses Example GPU 16. Video export runs on Example GPU 16.' },
   ],
   gpu: { available: true, chosen: true, missing: null },
   cpu: { cores: 16, name: 'Example CPU 16', does_text: 'Always used' },
-  worker: { address: 'http://gpu-box.example:8477', name: 'Example GPU 24', memory_gb: 24, state: 'ok', why: '', chosen: true },
+  worker: { address: 'http://gpu-box.example:8477', name: 'Example GPU 24', machine: 'Example GPU 24', memory_gb: 24, state: 'ok', why: '', chosen: true },
   reserve: 'run',
   reserved: { studio: false, run: null },
   programs: { known: true, big: [{ pid: 4242, name: 'example-game', mib: 4300 }] },
@@ -784,10 +785,10 @@ function hostOf(text) {
   const t = String(text ?? '').trim();
   try { return new URL(/^[a-z]+:\/\//i.test(t) ? t : `https://${t}`).hostname; } catch { return ''; }
 }
-const envRow = () => hardware.worker && { id: 'env', address: hardware.worker.address, name: hardware.worker.name, source: 'environment', version: '0.4.0', state: hardware.worker.state, why: hardware.worker.why, update: null, devices: [{ backend: 'cuda', memory_gb: hardware.worker.memory_gb, on: hardware.worker.chosen }] };
+const envRow = () => hardware.worker && { id: 'env', address: hardware.worker.address, name: hardware.worker.name, machine: hardware.worker.machine, source: 'environment', version: '0.4.0', state: hardware.worker.state, why: hardware.worker.why, update: null, devices: [{ backend: 'cuda', memory_gb: hardware.worker.memory_gb, on: hardware.worker.chosen }] };
 const workerRows = () => [envRow(), ...paired].filter(Boolean);
 const workerById = (id) => (id === 'env' ? envRow() : paired.find((w) => w.id === id));
-liveRoute('GET', '/api/workers', 'workers', 'serve workers', () => ({ workers: workerRows(), sharing }));
+liveRoute('GET', '/api/workers', 'workers', 'serve workers', () => ({ local: hardware.name, workers: workerRows(), sharing }));
 liveRoute('POST', '/api/workers/search', 'workers', 'serve workers search', () => ({ workers: [], note: 'No computers found.' }));
 liveRoute('POST', '/api/workers', 'workers', 'serve workers pair', (b) => {
   const host = hostOf(b.address);
@@ -797,8 +798,16 @@ liveRoute('POST', '/api/workers', 'workers', 'serve workers pair', (b) => {
   const address = `https://${host}:8792`;
   const big = host.startsWith('gpu-box');
   const w = { id: `w${Date.now().toString(36)}`, address, name: big ? 'Example GPU 24' : 'Example GPU 12', source: 'paired', version: '0.4.0', state: 'ok', why: '', update: null, devices: [{ backend: 'cuda', memory_gb: big ? 24 : 12, on: true }] };
+  w.devices[0].name = w.machine = w.name;
   paired.splice(0, paired.length, ...paired.filter((x) => x.address !== address), w);
   return { worker: w, workers: workerRows() };
+});
+liveRoute('POST', '/api/workers/{worker}/name', 'workers', 'serve computer name', (b, p) => {
+  const target = p.worker === 'local' ? hardware : p.worker === 'env' ? hardware.worker : workerById(p.worker);
+  if (!target) return { refused: 'No such computer.' };
+  target.default_name ??= target.name;
+  target.name = b.name || target.default_name;
+  return { name: b.name };
 });
 liveRoute('POST', '/api/workers/{worker}/test', 'workers', 'serve workers test', (b, p) => {
   const w = workerById(p.worker);

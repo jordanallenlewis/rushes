@@ -16,9 +16,9 @@
 
   let adding = $state(false);
   let paired = $state('');
-  async function useWorker(address: string) {
+  async function useWorker(name: string) {
     adding = false;
-    paired = `Paired with ${address}.`;
+    paired = `Paired with ${name}.`;
     busy = true;
     check = null;
     try {
@@ -226,7 +226,7 @@
 
 {#if adding}
   <div class="pairing">
-    <AddWorker onclose={() => (adding = false)} onadded={(worker) => void useWorker(worker.address)} />
+    <AddWorker ownAddress={hw?.address} onclose={() => (adding = false)} onadded={(worker) => void useWorker(worker.name || worker.address)} />
   </div>
 {/if}
 

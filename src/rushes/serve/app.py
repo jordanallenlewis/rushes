@@ -1763,7 +1763,10 @@ def build_app(cfg: Config) -> Starlette:
     async def workers_ep(request: Request) -> Response:
         from .. import workers  # noqa: PLC0415
 
-        return _ok("serve workers", {"workers": await anyio.to_thread.run_sync(workers.rows), "sharing": sharing_state()})
+        return _ok(
+            "serve workers",
+            {"local": workers.local_name(), "workers": await anyio.to_thread.run_sync(workers.rows), "sharing": sharing_state()},
+        )
 
     @handle("serve workers search")
     async def workers_search_ep(request: Request) -> Response:
@@ -1781,13 +1784,28 @@ def build_app(cfg: Config) -> Starlette:
             raise RushesError("usage", "send the address and the code", fix='{"address": "...", "code": "123456"}')
 
         def pair() -> dict:
-            entry = workers.pair(body["address"], body["code"])
+            entry = workers.pair(body["address"], body["code"], studio=True)
             return {"worker": workers.row(workers.config_of(entry["id"]), patient=True), "workers": workers.rows()}
 
         try:
             return _ok("serve workers pair", await anyio.to_thread.run_sync(pair))
         except workers.PairError as e:
             raise _pair_error(e) from e
+
+    @handle("serve computer name")
+    async def computer_name_ep(request: Request) -> Response:
+        from .. import workers  # noqa: PLC0415
+
+        wid = worker_id(request)
+        body = await _small_body(request)
+        name = body.get("name")
+        if set(body) != {"name"} or not isinstance(name, str) or len(name) > 60 or not name.isprintable():
+            raise RushesError("usage", "Use up to 60 printable characters.", fix="Send an empty name to reset it.")
+        try:
+            await anyio.to_thread.run_sync(workers.set_name, wid, name)
+        except workers.PairError as e:
+            raise _Answer(404, "not_found", str(e), "GET /api/workers lists them") from e
+        return _ok("serve computer name", {"name": name})
 
     @handle("serve workers test")
     async def workers_test_ep(request: Request) -> Response:
@@ -1902,12 +1920,18 @@ def build_app(cfg: Config) -> Starlette:
 
     @handle("serve sharing code")
     async def sharing_code_ep(request: Request) -> Response:
+        from .. import lan  # noqa: PLC0415
+
         if body := await _small_body(request):
             raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
         s = shared.get("on")
-        if s is None:
-            raise RushesError("usage", "switch on Share this computer first", fix='POST /api/sharing {"on": true}')
-        s.show_code()
+        try:
+            if s is None:
+                lan.require_pairing()
+                raise RushesError("usage", "switch on Share this computer first", fix='POST /api/sharing {"on": true}')
+            s.show_code()
+        except RuntimeError as e:
+            raise _Answer(503, "missing_tool", str(e), "Restart Rushes after installing.") from e
         return _ok("serve sharing code", sharing_state())
 
     @handle("serve sharing pair remove")
@@ -1986,6 +2010,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/workers", workers_ep, methods=["GET"]),
         Route("/api/workers", workers_pair_ep, methods=["POST"]),
         Route("/api/workers/search", workers_search_ep, methods=["POST"]),
+        Route("/api/workers/{worker}/name", computer_name_ep, methods=["POST"]),
         Route("/api/workers/{worker}/test", workers_test_ep, methods=["POST"]),
         Route("/api/workers/{worker}/device", workers_device_ep, methods=["POST"]),
         Route("/api/workers/{worker}/remove", workers_remove_ep, methods=["POST"]),

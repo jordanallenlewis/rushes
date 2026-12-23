@@ -38,7 +38,7 @@
   {#if hw.worker}
     <li class="device" data-device="worker">
       <div class="row">
-        <span class="name" id="{uid}-worker">{hw.worker.name || 'Worker'}</span>
+        <span class="name" id="{uid}-worker">{hw.worker.name || hw.worker.address || 'No address set'}</span>
         {#if hw.worker.memory_gb}<span class="dim num">{hw.worker.memory_gb} GB</span>{/if}
         <span class="live {worker.tone}" id="{uid}-worker-now">{worker.text}</span>
         <button class="switch" role="switch" aria-checked={choice.worker} aria-labelledby="{uid}-worker" aria-describedby="{uid}-worker-now {uid}-worker-about" onclick={() => set({ worker: !choice.worker })}></button>

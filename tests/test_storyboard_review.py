@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rushes.storyboard import board, review
+from rushes.storyboard import board, promise, review
 from tests.storyboard_look import TEXT, row, shot, silent, spoken
 from tests.test_storyboard_propose import answers, story
 
@@ -159,3 +159,89 @@ def test_the_same_picture_twice_is_a_repeat(tmp_path):
     assert not any(f["check"] == "repeats" for f in review.faults(st, st.settle(plan)))
     new, _ = review.repair(st, plan, fault(fix="restore", first=long[1], last=long[1]))
     assert review.weight(st, new) > review.weight(st, plan) + 1.0  # so it is never kept, whatever a model prefers
+
+
+def test_a_title_that_does_not_fit_gets_another_title(setup, monkeypatch):
+    st, plan, maker, document, _ = setup
+    plan.title = "The harbour on a yesterday"
+    assert any(f["check"] == "promise" for f in review.faults(st, plan))
+    names = {"titles": ["This boat was under water for eleven", "This boat was under water for eleven years", "Eleven years under water"], "best": 1}  # fmt: skip
+    base = by_label(monkeypatch, [fault(fix="none")], new_one)
+    ask = st.ask
+    monkeypatch.setattr(st, "ask", lambda label, *a, **k: names if label == "title" else ask(label, *a, **k))
+    doc = review.improve(st, plan, document, maker)
+    assert base and doc["title"] == "Eleven years under water"
+    assert not any(f["check"] == "promise" and not f["kept"] for f in doc["review"])
+
+
+def test_a_better_title_is_a_repair(setup):
+    st, plan, *_ = setup
+    plan.title = "The boat"
+    new, _ = review.repair(st, plan, fault(fix="retitle", say="Eleven years under water"))
+    assert new.title == "Eleven years under water" and new.alternative_titles == ["The boat"]
+    for bad in ("The boat", "And nobody thought it would", "Raised in Bergen"):
+        assert review.repair(st, plan, fault(fix="retitle", say=bad))[0] is None
+
+
+def test_the_same_fault_is_noted_once(setup, monkeypatch):
+    st, plan, maker, document, _ = setup
+    looks = [fault(first=99, last=99, check=c) for c in ("order", "truth", "order", "ending")]
+    by_label(monkeypatch, looks, new_one)
+    doc = review.improve(st, plan, document, maker)
+    seen = [(f["check"], f["what"]) for f in doc["review"]]
+    assert len(seen) == len(set(seen)) and "greeting says nothing" not in board.show(doc)
+
+
+def test_review_cannot_open_on_an_answer(tmp_path):
+    st, plan = story(tmp_path, spoken(["Welcome to the park .", "What stood here ?", "The tallest tower stood here ."]))
+    plan.fixed, plan.starts = True, set(plan.order)
+    assert review.repair(st, plan, fault(fix="open_on", first=3))[0] is None
+
+
+def test_review_opens_on_a_later_line(setup):
+    st, plan, *_ = setup
+    new, _ = review.repair(st, plan, fault(fix="open_on", first=5))
+    first = board.group(st.by_n, new)[0]
+    assert new is not None and st.by_n[first[0]]["text"] == st.by_n[5]["text"] and new.opening == 5
+
+
+def test_a_line_said_twice_and_then_cut_has_moved(setup):
+    st, plan, *_ = setup
+    plan.promise = "The harbour, yesterday"
+    new, _ = review.repair(st, plan, fault(fix="open_on", first=5))
+    if not st.by_n[new.order[0]].get("again"):
+        promise.open_with(st, new, {"first": 5, "units": [5], "how": "again", "cost": 0.0})
+        st.settle(new)
+    cut, _ = review.repair(st, new, fault(fix="drop", first=5, last=5))
+    assert cut.order[0] == 5 and 5 not in cut.drop and cut.order.count(5) == 1
+
+
+def test_only_a_line_with_more_of_the_promise_takes_over_the_opening(setup):
+    st, plan, *_ = setup
+    plan.promise = "This boat was under water for eleven years"
+    assert 2 in review.better_openings(st, plan) and 4 not in review.better_openings(st, plan)
+    assert review.repair(st, plan, fault(fix="open_on", first=4))[0] is None
+
+
+def test_a_card_nobody_asked_for_is_a_fault(setup):
+    st, plan, *_ = setup
+    plan.notes.setdefault(1, {})["cards"] = [{"kind": "callout", "text": "11 years", "sub": ""}]
+    assert any(f["check"] == "joins and cards" and "nobody asked" in f["what"] for f in review.faults(st, plan))
+    new, _ = review.repair(st, plan, fault(fix="remove_text"))
+    assert not any(f["check"] == "joins and cards" for f in review.faults(st, new))
+    st.cards = {"callout"}
+    assert not any(f["check"] == "joins and cards" for f in review.faults(st, plan))
+
+
+def test_a_picture_that_comes_back_joins_its_recording_and_never_follows_the_ending(tmp_path):
+    look = silent()
+    look["files"][0]["shots"] = [shot(k * 3.0, k * 3.0 + 3, None) for k in range(4)]
+    st, plan = story(tmp_path, look)
+    a = [n for n, u in st.by_n.items() if u["file"] == look["files"][0]["name"]]
+    other = next(n for n, u in st.by_n.items() if u["file"] != look["files"][0]["name"])
+    plan.drop, plan.order = {a[1]: "x"}, [a[0], a[2], other, a[3], a[1]]
+    new, _ = review.repair(st, plan, fault(fix="restore", first=a[1], last=a[1]))
+    assert [n for n in new.order if n not in new.drop] == [a[0], a[1], a[2], other, a[3]]
+    plan.order, plan.drop = [a[0], a[2], a[1], other], {a[1]: "x"}
+    new, _ = review.repair(st, plan, fault(fix="end_on", first=a[0], last=a[0]))
+    assert [n for n in new.order if n not in new.drop] == [a[2], other, a[0]]  # moved there, nothing lost

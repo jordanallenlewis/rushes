@@ -39,6 +39,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/workers", None),
     ("POST", "/api/workers", None),
     ("POST", "/api/workers/search", None),
+    ("POST", "/api/workers/{worker}/name", None),
     ("POST", "/api/workers/{worker}/test", None),
     ("POST", "/api/workers/{worker}/device", None),
     ("POST", "/api/workers/{worker}/remove", None),
@@ -145,7 +146,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "profile_preview": True,
         "hardware_live": True,
         "style": True,  # GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes
-        # GET/POST /api/workers (pair with a code), .../{worker}/test|device|remove, /api/sharing (+ /code, /pairs) (#776)
+        # GET/POST /api/workers (pair with a code), .../{worker}/name|test|device|remove, /api/sharing (+ /code, /pairs) (#776)
         "workers": True,
         "sharing": True,
         "storyboard": "storyboard" in sub.choices,  # GET /storyboard, POST .../edits and .../make, /media/{take}/@light (#849)
