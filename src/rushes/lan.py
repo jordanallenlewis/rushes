@@ -513,13 +513,13 @@ class Pairing:
             return answer
         if (c := self.code) is not None:
             c.done.clear()  # the client has its token: nothing here keeps it any longer
-        self.on_pair(self._row(new))
         w = self.files.read().reach(new["link"])
         if w is not None and w.get("sharing"):
             try:
                 answer["reached"] = peer_fingerprint(w["url"], REACH_S) == w["pin"]
             except (OSError, ValueError):
                 answer["reached"] = False
+        self.on_pair(self._row(new) | {"reached": answer.get("reached")})
         return answer
 
     def ask(self, pair_id: str, address: str, body: dict[str, Any]) -> dict[str, Any]:

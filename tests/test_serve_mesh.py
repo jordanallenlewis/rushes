@@ -76,6 +76,89 @@ def test_saying_no_for_this_device_still_pairs(studio, device):  # noqa: F811
         assert workers.rows()[0]["state"] == "ok"
 
 
+@pytest.fixture
+def wall(monkeypatch):
+    """A made-up firewall in front of this studio: ``wall.now`` is what it says, ``wall.after`` once the person answered."""
+    from types import SimpleNamespace
+
+    from rushes import firewall
+
+    w = SimpleNamespace(now=firewall.Answer("ask", "Windows asks."), after=None, asked=0)
+
+    def allow(host, port):  # noqa: ANN001, ANN202
+        w.asked += 1
+        w.now = w.after or w.now
+        return w.now
+
+    monkeypatch.setattr(firewall, "check", lambda host, port: w.now)
+    monkeypatch.setattr(firewall, "allow", allow)
+    w.open = firewall.Answer("open", "Others get in.")
+    w.public = firewall.Answer("blocked", "A public network.", ("Make it private.",))
+    return w
+
+
+def test_the_firewall_is_asked_before_anything_is_paired(studio, device, wall, monkeypatch):  # noqa: F811
+    tower = device("tower").share()
+    code = tower.sharing.show_code()
+    body = {"address": tower.sharing.url, "code": code, "share": True}
+    with monkeypatch.context() as m:
+        m.setattr(workers, "pair", lambda *a, **kw: pytest.fail("the code was sent before the firewall was asked"))
+        for now in (wall.now, wall.public):
+            wall.now = now
+            got = _post(studio, "/api/workers", body)
+            assert got["worker"] is None and got["pair"] is None and not got["sharing"]["on"]
+            assert got["sharing"]["firewall"]["state"] == now.state and wall.asked == 0
+        wall.now = wall.after = now = wall.public  # No: the same state, said again
+        assert _post(studio, "/api/workers", {**body, "allow": True})["worker"] is None and wall.asked == 1
+    state = _ok(studio.get("/api/sharing", headers=AUTH))
+    assert state["firewall"]["state"] is None and not state["pairs"] and not share_again.read(share_folder()).on
+    assert tower.used_by() == tower.uses() == []
+    wall.after = wall.open  # Yes, with the code that is still open: no try was used up
+    got = _post(studio, "/api/workers", {**body, "allow": True})
+    assert got["pair"] == {"both": True, "reached": True} and got["sharing"]["on"]
+
+
+def test_going_on_without_the_firewall_is_one_way(studio, device, wall):  # noqa: F811
+    tower = device("tower").share()
+    got = _add(studio, tower)
+    assert got["pair"]["reached"] is None and not got["sharing"]["on"] and wall.asked == 0
+    with tower.at():
+        assert (workers.rows()[0]["state"], workers.rows()[0]["why"]) == ("off", mesh.NOT_SHARED)
+
+
+def test_the_other_direction_waits_for_the_firewall_too(studio, device, wall, monkeypatch):  # noqa: F811
+    tower = device("tower").share()
+    with monkeypatch.context() as m:
+        _old_server(m)
+        wid = _add(studio, tower)["worker"]["id"]
+    got = _post(studio, f"/api/workers/{wid}/both", {})
+    assert got["number"] is None and got["sharing"]["firewall"]["state"] == "ask" and not tower.sharing.pairing.asks()
+    wall.after = wall.open
+    assert _post(studio, "/api/sharing", {"on": True, "allow": True})["on"]
+    assert _post(studio, f"/api/workers/{wid}/both", {})["number"]
+
+
+def test_a_device_that_was_kept_out_is_said_until_it_gets_through(studio, device, monkeypatch):  # noqa: F811
+    tower = device("tower").share()
+    seen = []
+    tower.sharing.pairing.on_pair = seen.append
+    real = lan.peer_fingerprint
+    blocked = [True]
+
+    def peer(url, *a, **kw):  # noqa: ANN001, ANN002, ANN003, ANN202
+        if blocked[0] and "127.0.0.41" in url and a == (lan.REACH_S,):
+            raise TimeoutError("no answer")
+        return real(url, *a, **kw)
+
+    monkeypatch.setattr(lan, "peer_fingerprint", peer)
+    got = _add(studio, tower, share=True)
+    assert got["pair"] == {"both": True, "reached": False} and got["worker"]["reached"] is False
+    assert seen[0]["both"] is True and seen[0]["reached"] is False
+    blocked[0] = False
+    tower.tick()  # its next hello gets here
+    assert _ok(studio.get("/api/workers", headers=AUTH))["workers"][0]["reached"] is True
+
+
 def test_an_older_device_is_said_to_be_older(studio, device, monkeypatch):  # noqa: F811
     tower = device("tower").share()
     with monkeypatch.context() as m:
@@ -126,6 +209,10 @@ def test_the_owner_of_this_device_is_asked(studio, device, monkeypatch, allow): 
 
 
 def test_bad_bodies_are_refused(studio):
-    for bad in ({"address": "192.0.2.4", "code": "123456", "share": "yes"}, {"address": "192.0.2.4", "share": True}):
+    for bad in (
+        {"address": "192.0.2.4", "code": "123456", "share": "yes"},
+        {"address": "192.0.2.4", "share": True},
+        {"address": "192.0.2.4", "code": "123456", "allow": True},
+    ):
         _post(studio, "/api/workers", bad, 400)
     _post(studio, "/api/workers/nope/both", {}, 404)

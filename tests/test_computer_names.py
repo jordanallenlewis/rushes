@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from rushes import devices, lan, settings, worker, workers
+from rushes import devices, firewall, lan, settings, worker, workers
 from rushes.engines import remote
 
 from .test_serve_api import AUTH, make_client
@@ -176,6 +176,7 @@ def test_taken_port_leaves_no_address(tmp_path, monkeypatch):
     monkeypatch.setattr(lan, "ensure_cert", lambda _: (None, "", None))
     monkeypatch.setattr(lan, "server_context", Mock())
     monkeypatch.setattr(worker, "_share_host", lambda _: "192.0.2.1")
+    monkeypatch.setattr(firewall, "check", lambda *_: firewall.Answer("open", ""))
     monkeypatch.setattr(worker, "make_server", Mock(side_effect=OSError("Port in use")))
     monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "cache"))
     c = make_client(tmp_path, share_port=8792)

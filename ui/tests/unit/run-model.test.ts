@@ -209,7 +209,7 @@ describe('run model', () => {
     expect(deviceLabel('gpu:Radeon 890M')).toEqual({ kind: 'gpu', name: 'Radeon 890M' });
     expect(deviceLabel('cpu')).toEqual({ kind: 'cpu', name: 'CPU' });
     expect(deviceLabel(undefined)).toEqual({ kind: 'cpu', name: 'CPU' });
-    expect(deviceLabel('worker-5080')).toEqual({ kind: 'remote', name: '5080 worker' });
+    expect(deviceLabel('worker-5080')).toEqual({ kind: 'remote', name: 'remote 5080' });
   });
 });
 

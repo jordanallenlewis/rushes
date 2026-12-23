@@ -1,13 +1,13 @@
-# Two computers: make one video with both
+# Your device mesh: make one video with two or more devices
 
-Use a second computer on your local network, for example a desktop with a GPU, from the one you edit on. Both run
-Rushes. You pair them once with a short code, and then each may use the other. Devices paired this way are your
-**device mesh**. After that, every run sends pieces of its heavy steps (matting, skin,
-background blur and other model work) to each worker you chose, and to more than one at a time when you pair several.
+Your **device mesh** is this device and the ones paired with it: for example the laptop you edit on and a desktop with a
+GPU, on the same local network. All of them run Rushes. You pair two of them once with a short code, and then each may
+use the other. After that, every run sends pieces of its heavy steps (matting, skin, background blur and other model
+work) to each device you chose, and to more than one at a time when you pair several.
 
-Matte inference sends a lossless proxy of the requested range. Finishing a matte on a worker's processor sends
+Matte inference sends a lossless proxy of the requested range. Finishing a matte on another device's processor sends
 the **whole source file**, including unused footage, and the low-resolution alpha. The processor can belong to a
-different worker from the GPU. Skin and blur can also send whole files. Results travel back to the editing computer.
+different device from the GPU. Skin and blur can also send whole files. Results travel back to the editing computer.
 Pairing checks that the computer at the address you typed is the one showing the code, and pins its own certificate:
 after that, footage and the token always travel encrypted, and only to that computer. Rushes lists and accepts only
 addresses on your own network (private, link-local, loopback or an overlay VPN range).
@@ -24,10 +24,10 @@ pip install 'rushes[serve,lan]'
 To find computers automatically when you ask, install the optional `discovery` extra on both computers
 (`pip install 'rushes[serve,lan,discovery]'`). Without it you can still type the address.
 
-You can [check for missing parts](#check-for-missing-parts) after pairing. A paired worker with another Rushes version, or with other engine versions, is
-listed with the side to update ("Update the worker" or "Update this computer") and gets no pieces until both match. (The
-worker `RUSHES_REMOTE_URL` names is compared by its engine versions only, as [../remote-workers.md](../remote-workers.md)
-says.)
+You can [check for missing parts](#check-for-missing-parts) after pairing. A paired device with another Rushes
+version, or with other engine versions, is listed with the side to update ("Update the other device" or "Update this
+computer") and gets no pieces until both match. (A device that `RUSHES_REMOTE_URL` names is compared by its engine
+versions only, as [../remote-workers.md](../remote-workers.md) says.)
 
 ## Name your computers
 
@@ -54,6 +54,37 @@ can send it work. Switching it off (or Ctrl+C) closes the listener, stops the pa
 here and starts no new one; the pairs stay until you remove them. One sharing runs at a time: switching it on in the
 studio while `rushes worker share` runs (or the other way round) says so and changes nothing.
 
+### When Windows, macOS or Linux asks
+
+Most computers keep other devices out until you allow a program. The program that listens for Rushes is Python, so the
+system's own words say Python, not Rushes. Rushes says what will happen before it does, on the same page or dialog where
+you let others use this device: **Hardware**, or **Add device**, which asks before it pairs anything.
+
+**Windows.** Nothing is shared until you allow it. Rushes explains the question, and asks Windows when you press
+**Continue**. Windows then asks if **Windows PowerShell** may make changes to this device: choose **Yes**. Rushes uses it to
+add a firewall rule named **Rushes sharing**, for the program that shares, on TCP port 8792 and UDP port 5353 (so that
+**Find devices** sees this one), from your own private network only. If you choose No, nothing changes and you can press
+**Continue** again. If someone pressed Cancel earlier when Windows asked about Python, Windows stored that as a block.
+**Continue** removes those blocks for this one program.
+
+In **Add device** you can also choose **Pair one way** instead: this device then uses the other one, but not the other way
+round until you allow it under **Hardware**.
+
+If Windows calls your network public, Rushes does not open anything. It shows how to mark your home network as private.
+
+**macOS.** If its firewall is on, macOS asks about a program such as **python3.13**. Choose **Allow**. If you chose
+Don't Allow, open System Settings, Network, Firewall, Options, and allow it there.
+
+**Linux.** Nothing asks. If ufw or firewalld is on, Hardware shows the command that opens the port to your own network.
+
+A computer cannot test from the inside whether others reach it. Hardware says what the firewall allows, and says so when
+the first other device connects. When you pair, the other device tries at once: if it gets no answer, the dialog says that
+only one direction works, and Hardware changes by itself once it gets through.
+
+Switching sharing off closes the ports. The Windows rule stays for the next time, with nothing listening behind it.
+**Remove the permission** deletes it. Uninstalling Rushes does not: remove the permission first, or delete
+**Rushes sharing** in Windows Defender Firewall with Advanced Security.
+
 ### After a restart
 
 The studio and the desktop app remember **Others may use this device**. Left on, it is switched on again a few
@@ -63,6 +94,8 @@ seconds after the next start, and **Hardware** says so. Switched off, it stays o
 - It comes back only in a network where you switched it on, told by its address range (such as `192.168.1.x`). In another
   one, Hardware says so; switch sharing off and on to share there too.
 - If the address or the port is missing, for example before the Wi-Fi is up, Hardware says which and Rushes keeps trying.
+- If the firewall no longer lets others in, nothing listens. Hardware asks again; Rushes never opens the system's question
+  by itself.
 
 `rushes worker share` in a terminal is not remembered: it shares until you stop it.
 
@@ -97,8 +130,8 @@ Each device's own edits come first. While one runs, the device takes no work fro
 that work itself. Work is never passed on to a third device, and two devices paired with the same third one are not
 paired with each other.
 
-If the dialog says that the other device does not reach this one, allow Rushes in this device's firewall for private
-networks.
+If this device's firewall keeps others out, the dialog says so before it pairs
+([what it asks](#when-windows-macos-or-linux-asks)).
 
 **An older Rushes on the other device** pairs in one direction. Update Rushes there, then use the next section.
 
@@ -171,33 +204,33 @@ report goes to standard output. Press Enter to skip an item.
 
 ## 4. Choose the devices
 
-Each device of each worker is one row on the Hardware screen, with its own switch, its memory and its state (Ready,
+Each GPU or processor of each device is one row on the Hardware screen, with its own switch, its memory and its state (Ready,
 Busy, Off, Not shared, Offline, Update ...). **Test connection** asks it now and sends no footage. A switch applies to the next
 run. **Remove this device** ends the pair on both devices.
 
-A worker set with `RUSHES_REMOTE_URL` ([../remote-workers.md](../remote-workers.md)) keeps working and is one more row.
+A device set with `RUSHES_REMOTE_URL` ([../remote-workers.md](../remote-workers.md)) keeps working and is one more row.
 
 ## 5. Make the video
 
-Run as usual, from the studio or with `rushes run`. Before the first heavy step, the run gives every chosen worker
+Run as usual, from the studio or with `rushes run`. Before the first heavy step, the run gives every chosen device
 (paired or named by `RUSHES_REMOTE_URL`) the same cold-start wait (`hardware.remote_cold_start_s`), all at once, and
 asks each one whether it has the models the run needs: one that lacks a model is left out with the command to fetch it,
 and the others take its pieces. `hardware.remote = "on"` and transcription without faster-whisper on this computer
-count paired workers too. A stage's pieces go to every chosen worker that can run it: each worker takes the next piece
+count paired devices too. A stage's pieces go to every chosen device that can run it: each device takes the next piece
 as soon as it has room, and the faster one is offered pieces first, so it does more of them. The stage record lists how
-many pieces each worker made (`worker_pieces`).
+many pieces each device made (`worker_pieces`).
 
-If a worker stops answering, its pieces go to the other workers: at once when its connection breaks (its owner closed
+If a device stops answering, its pieces go to the others: at once when its connection breaks (its owner closed
 Rushes), and after about 45 seconds of silence when it just stops (a computer that went to sleep sends nothing); a busy
-worker sends a line every few seconds, so it never looks silent. With only one worker the run waits for it as before.
-When no worker is left, the run goes on on this computer as before.
+device sends a line every few seconds, so it never looks silent. With only one other device the run waits for it as before.
+When none is left, the run goes on on this computer as before.
 
-The result does not depend on which computer made a piece: workers join a stage only when they run the same engine
-version with the same output choices, so the cache keys, the pictures and the checks are the same as with one worker,
-and a finished stage stays cached when one of the workers is switched off. Devices of another kind (CUDA beside
-ROCm, say) are not mixed in one stage: the first worker's kind decides, and the tolerance checks between devices apply
-as with one worker.
+The result does not depend on which computer made a piece: devices join a stage only when they run the same engine
+version with the same output choices, so the cache keys, the pictures and the checks are the same as with one device,
+and a finished stage stays cached when one of the devices is switched off. Devices of another kind (CUDA beside
+ROCm, say) are not mixed in one stage: the first device's kind decides, and the tolerance checks between devices apply
+as with one device.
 
 ## Not yet
 
-- The desktop app has no switch of its own: use the studio inside it.
+- The switch in the desktop app's icon menu opens **Hardware** when the firewall has a question: it is answered there.

@@ -28,6 +28,7 @@ import platform
 import re
 import secrets
 import socket
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -126,7 +127,30 @@ def _reach(url: str, *, studio: bool = False) -> tuple[str, str]:
             return at, lan.peer_fingerprint(at, TIMEOUT_S)
         except (OSError, ValueError) as e:
             err = e
-    raise PairError(f"the other computer does not answer at {url}: is sharing on there? ({err})")
+    raise PairError(unanswered(url, err)) from err
+
+
+LOOK_THERE = (
+    "on that device, open Hardware in Rushes and look under Others may use this device. It says whether its firewall lets "
+    "others in, and what to press"
+)
+
+
+def unanswered(url: str, err: BaseException | None) -> str:
+    """Why nothing came back from ``url``, for a person. A firewall drops a connection without a word, so silence points
+    there; a refusal means the computer was reached and nothing is shared on it."""
+    if isinstance(err, ConnectionRefusedError):
+        return f"the device at {url} was reached, but it is not shared: switch on Others may use this device there"
+    text = (
+        f"the other device does not answer at {url}. Its firewall may be keeping this one out: {LOOK_THERE}. "
+        "Check too that both are on the same network."
+    )
+    if sys.platform == "darwin" and getattr(err, "errno", None) == errno.EHOSTUNREACH:
+        text += (
+            " This Mac may also be keeping Rushes off your network: open System Settings, Privacy & Security, Local "
+            "Network, and switch on Rushes."
+        )
+    return text
 
 
 ANSWER_BYTES = 64 * 1024  # the most read of an answer: the other side may be anything on the network
@@ -258,6 +282,9 @@ def pair(
         if isinstance(e, lan.PairingRefused):
             raise PairError(str(e)) from e
         raise
+    if answer.get("reached") is False:
+        with contextlib.suppress(OSError):
+            files.edit(entry["id"], reached=False)  # until that device gets here (`mesh.Files.here`)
     if replaced:
         with contextlib.suppress(OSError):
             mesh.send_notices(files, only=replaced)
@@ -318,7 +345,7 @@ def set_device(worker_id: str, backend: str, on: bool) -> dict[str, Any]:
         rows = entries()
         w = next((x for x in rows if x["id"] == worker_id), None)
         if w is None:
-            raise PairError("that worker is not paired with this computer")
+            raise PairError("that device is not paired with this one")
         off = set(w["off"]) - {backend} if on else set(w["off"]) | {backend}
         w["off"] = sorted(off)
         _save(rows)
@@ -339,14 +366,14 @@ def _version_tuple(v: str) -> tuple[int, ...]:
 
 
 def update_side(theirs: str, ours: str | None = None) -> str | None:
-    """Which computer to update when a worker runs another Rushes version: ``"this computer"``, ``"the worker"`` or
+    """Which computer to update when a worker runs another Rushes version: ``"this computer"``, ``"the other device"`` or
     None when they are the same."""
     from . import __version__  # noqa: PLC0415
 
     ours = ours or __version__
     if not theirs or theirs == ours:
         return None
-    return "this computer" if _version_tuple(theirs) > _version_tuple(ours) else "the worker"
+    return "this computer" if _version_tuple(theirs) > _version_tuple(ours) else "the other device"
 
 
 def host_name() -> str:
@@ -441,6 +468,8 @@ def row(cfg: Any, *, patient: bool = False, ask: bool = True) -> dict[str, Any]:
     why = st.reason
     if side and st.version:
         state, why = "update", f"it runs Rushes {st.version} and this computer {__version__}: update {side}"
+    elif cfg.worker_id and st.state == "unreachable":
+        why = f"{why}. If it is on and shared, its firewall may be keeping this one out: {LOOK_THERE}"
     stored = (find(cfg.worker_id) or {}) if cfg.worker_id else None
     return {
         "id": cfg.worker_id or ENV_ID,
@@ -455,6 +484,7 @@ def row(cfg: Any, *, patient: bool = False, ask: bool = True) -> dict[str, Any]:
         "devices": devices,
         # a pair in both directions; what an offer for the other direction waits for, or what became of it
         "both": bool((stored or {}).get("link")),
+        "reached": (stored or {}).get("reached") is not False,  # False: it got no answer from this device when they were paired
         "offer": ((stored or {}).get("offer") or {}).get("number"),
         "said": (stored or {}).get("said"),
     }
@@ -492,7 +522,7 @@ def config_of(worker_id: str) -> Any:
 
     cfg = next((c for c in remote.configs_from_env(quiet=True) if (c.worker_id or ENV_ID) == worker_id), None)
     if cfg is None:
-        raise PairError("that worker is not set up on this computer")
+        raise PairError("that device is not set up on this one")
     return cfg
 
 
@@ -500,7 +530,7 @@ def set_name(worker_id: str, name: str) -> None:
     """Only an explicit rename changes a local alias. Empty restores the reported name."""
     if worker_id in ("local", ENV_ID):
         if worker_id == ENV_ID and not os.environ.get("RUSHES_REMOTE_URL", "").strip():
-            raise PairError("No worker address is set.")
+            raise PairError("No address is set for the other device.")
         settings.write({}, names={worker_id: name})
         return
     with lan.locked(path()):

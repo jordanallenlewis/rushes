@@ -461,11 +461,11 @@ export interface LaneRow {
 
 const LANE_ORDER = ['cpu', 'vaapi', 'gpu', 'worker', '5080'];
 
-/** A lane id for people: `local-cpu` -> `local CPU`, `local-vaapi` -> `local VAAPI`, `worker-5080` -> `5080 worker`. */
+/** A lane id for people: `local-cpu` -> `local CPU`, `local-vaapi` -> `local VAAPI`, `worker-5080` -> `remote 5080`. */
 export function laneLabel(id: string): string {
   const parts = id.split(/[-_ ]+/).filter(Boolean);
   const up = (p: string) => (/^(cpu|gpu|vaapi|cuda|rocm|npu|qsv|nvenc)$/i.test(p) ? p.toUpperCase() : p);
-  if (parts[0]?.toLowerCase() === 'worker' && parts.length > 1) return `${parts.slice(1).map(up).join(' ')} worker`;
+  if (parts[0]?.toLowerCase() === 'worker' && parts.length > 1) return `remote ${parts.slice(1).map(up).join(' ')}`;
   return parts.map(up).join(' ');
 }
 

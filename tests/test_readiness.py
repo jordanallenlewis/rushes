@@ -205,7 +205,7 @@ def test_studio_owner(parts, tmp_path, monkeypatch):
         url="https://192.0.2.1",
     )
     monkeypatch.setattr(worker.Sharing, "start", lambda **kw: fake)
-    client = make_client(tmp_path)
+    client = make_client(tmp_path, share_host="127.0.0.1")
 
     def post(body):
         return client.post("/api/sharing/preparation", headers=AUTH, json=body)

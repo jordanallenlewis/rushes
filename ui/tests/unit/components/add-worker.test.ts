@@ -36,7 +36,7 @@ it('only searches on request and selecting a result still requires a fresh code'
 const off = { on: false, address: null, code: null, code_s: null, about: '', error: null };
 const worker = { id: 'one', source: 'paired' as const, address: 'https://192.0.2.2:8792', name: 'Tower', version: '1.2', state: 'ok' as const, why: '', update: null, devices: [] };
 
-async function pairWith(sharing: object, answer: object, click = false) {
+async function pairWith(sharing: object, answer: object, click = false, shows = 'pair-made') {
   Object.assign(app.caps, { workers: true, sharing: true });
   vi.spyOn(app.client, 'sharing').mockResolvedValue({ ...off, ...sharing });
   const pair = vi.spyOn(app.client, 'pair').mockResolvedValue({ worker, workers: [worker], ...answer });
@@ -48,8 +48,8 @@ async function pairWith(sharing: object, answer: object, click = false) {
   await fireEvent.input(screen.getByLabelText('Address'), { target: { value: '192.0.2.2' } });
   await fireEvent.input(screen.getByLabelText(/Code shown/), { target: { value: '123456' } });
   await fireEvent.click(screen.getByRole('button', { name: 'Pair' }));
-  expect(pair).toHaveBeenCalledWith('192.0.2.2', '123456', on);
-  return { on, said: (await screen.findByTestId('pair-made')).textContent };
+  expect(pair).toHaveBeenCalledWith('192.0.2.2', '123456', on, false);
+  return { on, said: (await screen.findByTestId(shows)).textContent };
 }
 
 it('suggests this device’s switch once, and never again to an owner who switched it off', async () => {
@@ -57,14 +57,26 @@ it('suggests this device’s switch once, and never again to an owner who switch
   expect(await pairWith({}, both)).toMatchObject({ on: true, said: expect.stringContaining('You may use each other.') });
   cleanup();
   const quiet = { pair: { both: true, reached: null }, sharing: off };
-  expect(await pairWith({ declined: true }, quiet)).toMatchObject({ on: false, said: expect.stringContaining('can start once') });
+  expect(await pairWith({ declined: true }, quiet)).toMatchObject({ on: false, said: expect.stringContaining('not the other way round until') });
   cleanup();
   expect(await pairWith({}, quiet, true)).toMatchObject({ on: false }); // no for this device
 });
 
 it('says what is in the way of the second direction', async () => {
   const on = { ...off, on: true };
-  expect((await pairWith({ on: true }, { pair: { both: true, reached: false }, sharing: on })).said).toContain('firewall');
+  expect((await pairWith({ on: true }, { pair: { both: true, reached: false }, sharing: on })).said).toContain('gets no answer from this one');
   cleanup();
   expect((await pairWith({ on: true }, { pair: { both: false, reached: null }, sharing: on })).said).toContain('older Rushes');
+});
+
+it('asks about the firewall before it pairs, and says No as one direction', async () => {
+  const wall = { state: 'ask' as const, text: 'Windows keeps other devices out.', steps: ['Press Continue.', 'Choose Yes.'], command: '', scope: 'Only port 8792.', reached: false, permission: false };
+  const stop = { worker: null, pair: null, sharing: { ...off, firewall: wall } };
+  await pairWith({}, stop, false, 'pair-firewall');
+  const step = await screen.findByTestId('pair-firewall');
+  expect(step).toHaveTextContent(/Not paired yet.*Choose Yes.*Only port 8792.*not the other way round until it is allowed/);
+  await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(app.client.pair).toHaveBeenLastCalledWith('192.0.2.2', '123456', true, true); // the person has read it
+  await fireEvent.click(await screen.findByRole('button', { name: 'Pair one way' }));
+  expect(app.client.pair).toHaveBeenLastCalledWith('192.0.2.2', '123456', false, false);
 });

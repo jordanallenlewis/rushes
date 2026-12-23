@@ -213,6 +213,11 @@ fn switch(app: &AppHandle, shared: &Shared) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let after = runs::sharing(&answer.body)
         .ok_or_else(|| format!("The engine answered {}.", answer.status))?;
+    if !now.wanted() && after.firewall_asks() {
+        lock(&shared.going).sharing = after;
+        window::go(app, "/hardware"); // the page says what the system will ask, and goes on from there
+        return Ok(());
+    }
     let failed = (after.wanted() == now.wanted()).then(|| {
         after
             .error

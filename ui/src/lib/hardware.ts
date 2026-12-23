@@ -113,7 +113,7 @@ export function deviceRows(hw: Hardware, live: HardwareLive | null, choice: Hard
       : (busy(l) ?? (hw.worker.state === 'busy' && !l ? { text: 'Busy', tone: 'busy' } : { text: 'Ready', tone: 'ready' }));
     rows.push({
       id: 'worker', worker: 'env', name: model || fallback || (first ? first.backend.toUpperCase() : 'Connection'),
-      kind: first?.kind || 'Remote worker', toggles: 'worker', on: choice.worker, state, warning: null, does: '', about: '',
+      kind: first?.kind || 'Remote GPU', toggles: 'worker', on: choice.worker, state, warning: null, does: '', about: '',
       ...meters(l), size: first?.memory_gb ? `${first.memory_gb} GB` : hw.worker.memory_gb ? `${hw.worker.memory_gb} GB` : '',
     });
     if (env) {
@@ -154,7 +154,7 @@ export function pairedRows(paired: PairedWorker[], live: HardwareLive | null = n
     }
     for (const d of w.devices) {
       rows.push({
-        ...base, ...sample(`paired-${w.id}-${d.backend}`, d.on), name: d.name || (w.machine === undefined && w.name) || `${d.backend.toUpperCase()} GPU`, kind: d.backend === 'cpu' ? 'CPU' : `${d.kind || 'Worker'} · ${d.backend.toUpperCase()}`, toggles: 'device', on: d.on,
+        ...base, ...sample(`paired-${w.id}-${d.backend}`, d.on), name: d.name || (w.machine === undefined && w.name) || `${d.backend.toUpperCase()} GPU`, kind: d.backend === 'cpu' ? 'CPU' : `${d.kind || 'GPU'} · ${d.backend.toUpperCase()}`, toggles: 'device', on: d.on,
         backend: d.backend, size: d.memory_gb ? `${d.memory_gb} GB` : '',
       });
     }

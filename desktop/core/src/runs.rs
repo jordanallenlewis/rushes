@@ -69,12 +69,28 @@ pub struct Shared {
     /// It was on when Rushes closed and cannot start yet: the engine keeps trying.
     #[serde(default)]
     pub waiting: bool,
+    #[serde(default)]
+    pub firewall: Option<Firewall>,
+}
+
+/// What this device's firewall does with other devices: only the part the app acts on.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct Firewall {
+    /// `ask` and `blocked` keep sharing off until the person did something; nothing yet is null.
+    #[serde(default)]
+    pub state: Option<String>,
 }
 
 impl Shared {
     /// Where the owner's switch stands.
     pub fn wanted(&self) -> bool {
         self.on || self.waiting
+    }
+
+    /// Sharing stays off until the person has read about the firewall, which the studio's Hardware page explains.
+    pub fn firewall_asks(&self) -> bool {
+        let state = self.firewall.as_ref().and_then(|f| f.state.as_deref());
+        !self.on && matches!(state, Some("ask" | "blocked"))
     }
 }
 
@@ -191,6 +207,7 @@ mod tests {
             jobs: 2,
             error: None,
             waiting: false,
+            firewall: None,
         };
         assert_eq!(got, Some(want));
         let waits =
@@ -198,6 +215,18 @@ mod tests {
         assert!(waits.wanted() && !waits.on);
         assert_eq!(sharing(r#"{"data": {"on": true}}"#).unwrap().jobs, 0); // an engine from before
         assert_eq!(sharing(r#"{"data": null}"#), None);
+        for (state, on, asks) in [
+            (r#""ask""#, false, true),
+            (r#""blocked""#, false, true),
+            (r#""check""#, true, false),
+            (r#""ask""#, true, false),
+            ("null", false, false),
+        ] {
+            let body = format!(
+                r#"{{"data": {{"on": {on}, "firewall": {{"state": {state}, "text": "x", "steps": []}}}}}}"#
+            );
+            assert_eq!(sharing(&body).unwrap().firewall_asks(), asks, "{body}");
+        }
     }
 
     #[test]

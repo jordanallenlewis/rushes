@@ -989,6 +989,20 @@ def _sync_video(target: Path, requested: str | None) -> tuple[Path, str | None]:
     return max(matches, key=lambda p: p.stat().st_size), role
 
 
+def _someone_answers() -> bool:
+    """Standard input is a terminal. Windows calls NUL one too, so there the console itself is asked."""
+    if not sys.stdin.isatty():
+        return False
+    if sys.platform != "win32":
+        return True
+    import ctypes  # noqa: PLC0415
+    import msvcrt  # noqa: PLC0415
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    return bool(kernel32.GetConsoleMode(msvcrt.get_osfhandle(sys.stdin.fileno()), ctypes.byref(ctypes.c_ulong())))
+
+
 def cmd_setup(args: argparse.Namespace) -> int:
     from . import devices, firstrun, settings  # noqa: PLC0415
 
@@ -1003,7 +1017,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
         services = ai.services(load("talking-head").section("llm"), "talking-head")
         _out(args, {"done": settings.exists(), "hardware": devices.report(), "ai": services}, "")
         return 0
-    if not sys.stdin.isatty():
+    if not _someone_answers():
         fix = "run it in a terminal, use the studio (rushes serve --open), or see the state with rushes setup --json"
         raise RushesError("usage", "rushes setup asks questions and needs a terminal", fix=fix)
     firstrun.run()
@@ -1026,13 +1040,13 @@ def _pair_note(doc: dict[str, Any]) -> str:
         )
     if doc["reached"] is None:
         return (
-            "you may use each other. This device is not shared now: switch on Others may use this device in the studio, "
-            "or run `rushes worker share`"
+            "this device may use that one. That one can use this device once it is shared: switch on Others may use this "
+            "device in the studio, or run `rushes worker share`"
         )
     if not doc["reached"]:
         return (
-            "you may use each other, but that device does not reach this one now. Allow Rushes in this device's firewall "
-            "for private networks"
+            "this device may use that one. That one gets no answer from this device yet, so not the other way round until "
+            "this device's firewall allows it: the studio says how, under Hardware, Others may use this device"
         )
     return "you may use each other"
 
@@ -2573,13 +2587,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "worker",
-        help="the device mesh: share this device, pair it with others on your network, list, check, prepare, remove",
+        help="your device mesh: share this device, pair it with others on your network, list, check, prepare, remove",
     )
     wsub = p.add_subparsers(dest="worker_cmd", required=True)
     w = wsub.add_parser("share", help="let paired devices use this device's GPU and processor (off: Ctrl+C)")
     w.add_argument("--host", help="the address to listen on (default: this computer's LAN address)")
     w.add_argument("--port", type=int, default=8792)
-    w = wsub.add_parser("search", help="find computers sharing Rushes on this network")
+    w = wsub.add_parser("search", help="find devices sharing Rushes on this network")
     w.add_argument("--json", action="store_true")
     w = wsub.add_parser("pair", help="pair with a device using the code on its screen: each may then use the other")
     w.add_argument("address", help="the address it shows, or its name such as gpu-box.local")
@@ -2593,7 +2607,7 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--json", action="store_true")
     w = wsub.add_parser("list", help="the devices this one may use, asked now")
     w.add_argument("--json", action="store_true")
-    w = wsub.add_parser("check", help="check this computer and paired computers for missing parts")
+    w = wsub.add_parser("check", help="check this device and the paired ones for missing parts")
     w.add_argument("id", nargs="?", help="local or a paired computer id")
     w.add_argument("--json", action="store_true")
     w = wsub.add_parser("prepare", help="review and request missing models")

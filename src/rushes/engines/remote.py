@@ -1402,7 +1402,9 @@ def _rushes_mismatch(client: Client, health: Mapping[str, Any]) -> str | None:
     if side is None and theirs:
         return None
     shown = printable(redact_url(theirs or "unknown"), 80)
-    return f"worker {display_url(client.cfg.url)} runs Rushes {shown} and this computer {__version__}: update {side or 'both'}"
+    return (
+        f"the device {display_url(client.cfg.url)} runs Rushes {shown} and this computer {__version__}: update {side or 'both'}"
+    )
 
 
 def _version_mismatch(manifest: Manifest, worker_info: Mapping[str, Any]) -> str:

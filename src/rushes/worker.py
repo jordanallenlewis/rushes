@@ -43,6 +43,7 @@ import atexit
 import contextlib
 import hashlib
 import hmac
+import ipaddress
 import json
 import multiprocessing
 import os
@@ -64,7 +65,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import __version__, discovery, lan, mesh
+from . import __version__, discovery, firewall, lan, mesh
 from .engines.ports import PORTS, EngineCtx, EngineError, ProviderCreationError
 from .engines.remote import (
     PROTOCOL,
@@ -2061,6 +2062,7 @@ class _SharedServer(ThreadingHTTPServer):
         self._conns: dict[Any, _Conn] = {}
         self._known: dict[str, set[str]] = {}  # address -> the pairs seen there
         self._conns_lock = threading.Lock()
+        self.reached = False  # another computer has connected: the only proof that this one can be reached
         super().__init__(addr, handler)
 
     def server_bind(self) -> None:
@@ -2070,6 +2072,8 @@ class _SharedServer(ThreadingHTTPServer):
 
     def verify_request(self, request: Any, client_address: Any) -> bool:
         ip = str(client_address[0])
+        if not self.reached and ip != self.server_address[0] and not ipaddress.ip_address(ip.split("%")[0]).is_loopback:
+            self.reached = True
         with self._conns_lock:
             room = MAX_CONNECTIONS - (0 if self._known.get(ip) else RESERVED_CONNECTIONS)
             if len(self._conns) >= room or sum(c.address == ip for c in self._conns.values()) >= MAX_CONNECTIONS_PER_ADDRESS:
@@ -2146,16 +2150,14 @@ def share_pairs(folder: Path | None = None) -> lan.Pairing:
 
 
 SHARE_ABOUT = (
-    "Devices on this network that you pair with can send footage here and run Rushes' models on this device's GPU "
-    "and processor. Your own edits come first. With discovery installed, it announces the GPU, memory and Rushes version on this network."
+    "Devices you pair with can send footage here and run Rushes' models on this device. Your own edits come first. "
+    "With discovery installed, this network also sees its GPU, memory and Rushes version."
 )
 
 
 def _share_host(host: str | None) -> str:
     """The address a shared computer listens on: this computer's LAN address by default; an IP address on the user's
     own network otherwise. Never every interface (0.0.0.0, ::): that would also listen on a public one."""
-    import ipaddress  # noqa: PLC0415
-
     host = host or lan.lan_address()
     if host is None:
         raise RuntimeError("this computer has no address on a private network to share on")
@@ -2200,12 +2202,14 @@ class Sharing:
         port: int = lan.SHARE_PORT,
         root: Path | None = None,
         folder: Path | None = None,
+        announce: bool = True,
         show: Callable[[str], None] = lambda s: None,
         **worker_kw: Any,
     ) -> Sharing:
         """RuntimeError when there is no private address to share on, no way to make a certificate, or another worker
-        holds the work folder or the port. ``show`` gets what the person at this computer should read: the address,
-        each code, each new pair."""
+        holds the work folder or the port. The caller looks at the firewall first (`rushes.firewall.check`): listening
+        without a rule makes Windows ask about Python. ``announce`` False keeps this computer out of Find computers.
+        ``show`` gets what the person at this computer should read: the address, each code, each new pair."""
         import secrets  # noqa: PLC0415
 
         from .cache import RunLock  # noqa: PLC0415
@@ -2254,7 +2258,7 @@ class Sharing:
         pairing.on_code = lambda c: show(f"Pairing code: {lan.shown(c)} (for {lan.CODE_S / 60:.0f} minutes)") if c else None
         pairing.on_pair = lambda row: show(
             f"Paired with {row.get('name') or 'a device'} ({row['id']})"
-            + (": you may use each other" if row.get("both") else ": it may use this device")
+            + (": you may use each other" if row.get("both") and row.get("reached") else ": it may use this device")
         )
         pairing.on_ask = lambda row: show(
             f"{row['name']} at {row['address']} asks that you may use it too. Only when its screen shows {row['number']}: "
@@ -2269,9 +2273,14 @@ class Sharing:
         threading.Thread(target=sharing._watch, daemon=True, name="rushes-share-pairs").start()
         with contextlib.suppress(OSError):
             pairing.files.listens((host, srv.server_address[1]))
-        sharing.announcement = discovery.announce(host, srv.server_address[1])
-        show(f"Sharing this computer at {url}. {SHARE_ABOUT}")
+        sharing.announcement = discovery.announce(host, srv.server_address[1]) if announce else None
+        show(f"Sharing this device at {url}. {SHARE_ABOUT}")
         return sharing
+
+    @property
+    def reached(self) -> bool:
+        """Another computer has connected since sharing started: nothing on this computer can test that."""
+        return bool(getattr(self.server, "reached", False))
 
     def show_code(self) -> str:
         """Open a new pairing code (the one before it closes): only the person at this computer does this."""
@@ -2359,6 +2368,34 @@ def preload_gpu_runtime() -> None:
             _log(f"onnxruntime.preload_dlls failed: {type(e).__name__}: {e}")
 
 
+def _terminal_firewall(host: str, port: int) -> firewall.Answer | None:
+    """`firewall.check` for a terminal: says what the system will ask, waits for Enter, then asks. None: do not share.
+    Without a person at the terminal nothing is asked, and sharing starts whatever the firewall says."""
+
+    def say(a: firewall.Answer) -> None:
+        print("\n".join([a.text, *(f"  {s}" for s in a.steps), *([f"  {a.command}"] if a.command else [])]), flush=True)
+
+    lan.require_pairing()
+    answer = firewall.check(host, port)
+    if answer.state != "open":
+        say(answer)
+    if not answer.stops or sys.stdin is None or not sys.stdin.isatty():
+        return answer
+    if answer.state == "ask":
+        if sys.platform == "win32":
+            print(firewall.scope(port), flush=True)
+        try:
+            input("Press Enter to continue, or Ctrl+C to stop: ")
+        except (KeyboardInterrupt, EOFError):
+            return None
+        answer = firewall.allow(host, port)
+        if answer.stops:
+            say(answer)
+    if answer.stops:
+        print("Nothing is shared. To try again, run this command again.", flush=True)
+    return None if answer.stops else answer
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m rushes.worker", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -2394,8 +2431,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "share":
         try:
+            host = _share_host(a.host)
+            answer = _terminal_firewall(host, a.port)
+            if answer is None:
+                return 1
             sharing = Sharing.start(
-                host=a.host, port=a.port, root=Path(a.root) if a.root else None, show=lambda t: print(t, flush=True)
+                host=host,
+                port=a.port,
+                root=Path(a.root) if a.root else None,
+                announce=answer.announce,
+                show=lambda t: print(t, flush=True),
             )
         except (RuntimeError, OSError) as e:
             print(f"rushes worker share: {e}", file=sys.stderr)

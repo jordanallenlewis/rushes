@@ -11,7 +11,7 @@ it('keeps keyboard focus in setup and announces search and check results', async
     gpus: [], gpu: { available: false, chosen: false, missing: null }, cpu: { cores: 4, name: 'CPU', does_text: 'Always used' },
     worker: null, reserve: 'run', reserved: { studio: false, run: null }, programs: { known: true, big: [] },
   });
-  vi.spyOn(app.client, 'searchWorkers').mockResolvedValue({ workers: [], note: 'No computers found.' });
+  vi.spyOn(app.client, 'searchWorkers').mockResolvedValue({ workers: [], note: 'No devices found.' });
   vi.spyOn(app.client, 'aiServices').mockReturnValue(new Promise(() => {}));
   vi.spyOn(app.client, 'setupCheck').mockResolvedValue({
     ok: true, rows: [], estimate: { speed: 5, encoder: 'x' },
@@ -30,7 +30,7 @@ it('keeps keyboard focus in setup and announces search and check results', async
   const find = screen.getByRole('button', { name: 'Find devices' });
   expect(find).toHaveFocus();
   await fireEvent.click(find);
-  expect((await screen.findByText('No computers found.')).closest('[role=status]')).toBeTruthy();
+  expect((await screen.findByText('No devices found.')).closest('[role=status]')).toBeTruthy();
   await fireEvent.keyDown(dialog, { key: 'Escape' });
   expect(sheet.inert).toBe(false);
   await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
@@ -68,6 +68,6 @@ it('chooses the paired worker in setup only after the code exchange', async () =
   await fireEvent.input(screen.getByLabelText(/Code shown/), { target: { value: '123456' } });
   await fireEvent.click(screen.getByRole('button', { name: 'Pair' }));
   expect((await screen.findByText(/Paired with/)).closest('[role=status]')).toBeTruthy();
-  expect(pair).toHaveBeenCalledWith(address, '123456', false);
+  expect(pair).toHaveBeenCalledWith(address, '123456', false, false);
   expect(save).toHaveBeenCalledWith({ worker: true });
 });

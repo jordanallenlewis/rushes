@@ -95,7 +95,7 @@
           </div>
           {#if app.caps.setup}
             <div class="set-row">
-              <div class="set-what"><span>Hardware</span><small>The devices, a worker in another computer and the GPU's reservation.</small></div>
+              <div class="set-what"><span>Hardware</span><small>This device, the others of your device mesh and the GPU's reservation.</small></div>
               <a class="btn" href="#/hardware">Open Hardware</a>
             </div>
           {/if}

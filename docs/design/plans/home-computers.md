@@ -222,6 +222,13 @@ the other's certificate. A is the device where the code is typed, B the one that
   before the second, and the next start finishes or undoes what a crash left between them.
 - **Listening is the owner's.** The offer says whether A is shared. The dialog holds that switch, and pairing works with it
   off: B then lists A as not shared, with that reason, and does not ask it.
+- **The firewall comes first.** Switching sharing on, from the switch, the dialog or an offer, looks at this device's
+  firewall before anything listens or leaves this device. If the firewall keeps others out, the answer is the explanation
+  and nothing was sent: the code is still good. **Continue** opens the system's own question and then pairs, **Pair one
+  way** pairs without sharing. A restart looks too but never opens the question. macOS asks only once a program listens,
+  so there the reach test of step 3 decides.
+- **Reached or not is kept.** When B could not call A, A stores that beside the pair. Its screens then say that only one
+  direction works, until a call from B arrives.
 - **Moving.** Each device says hello to the devices it is linked with when something changes, and every two minutes. B takes only
   the port from the message and the address from the connection, so a device can say where it is and nothing else. A wrong
   address leads nowhere, because the certificate is pinned. A studio on a server and the desktop app do the same.

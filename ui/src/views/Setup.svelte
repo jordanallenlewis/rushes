@@ -24,8 +24,8 @@
     try {
       hw = await app.client.chooseHardware({ worker: true });
       choice.worker = true;
-      paired += ' Runs stop if no chosen worker answers.';
-    } catch (e) { app.error(e, 'Paired, but could not save the worker choice'); }
+      paired += ' Runs stop if no chosen device answers.';
+    } catch (e) { app.error(e, 'Paired, but could not save the choice'); }
     finally { busy = false; }
   }
 

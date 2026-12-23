@@ -449,8 +449,8 @@ function remoteWhere(raw: string): string {
   const source = (named ?? raw).replace(/[-_]+/g, ' ').trim();
   if (/^(pc|worker pc)$/i.test(source)) return `your PC's GPU`;
   const rest = source.replace(/^worker\s*/i, '').replace(/\bgpu\b/i, '').trim();
-  if (!named && !rest) return 'a remote GPU worker';
-  if (!named) return `the ${rest} worker`;
+  if (!named && !rest) return 'a remote GPU';
+  if (!named) return `the remote ${rest}`;
   return `${source} GPU`;
 }
 

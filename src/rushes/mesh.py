@@ -241,6 +241,7 @@ class Files:
                 d.replace(pin=w["pin"], url=w["url"], keep=link)
                 new = g
             if link and g.get("link") == link and w is not None:
+                w.pop("reached", None)  # it got here, whatever kept it out when the two were paired
                 moved(w, url_at(address, body.get("port")))
                 w["sharing"] = body.get("sharing") is True and url_at(address, body.get("port")) is not None
                 if name := said_name(body.get("name")):

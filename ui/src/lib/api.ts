@@ -38,7 +38,7 @@ import type {
   Workers,
   PairedWorker,
   Sharing,
-  NewPair,
+  PairAnswer,
   KeyValue,
   ProfilePreview,
   SetupCheck,
@@ -302,11 +302,13 @@ export class Client {
   }
   /** Pair with the code read from that device's screen, so that each may use the other. `share`: switch on Others may use
    * this device as well. */
-  pair(address: string, code: string, share = false): Promise<{ worker: PairedWorker; workers: PairedWorker[]; pair?: NewPair; sharing?: Sharing }> {
-    return this.post('api/workers', { address, code, ...(share ? { share } : {}) });
+  /** `share` also lets others use this device; `allow` goes on to the system's own question about that. */
+  pair(address: string, code: string, share = false, allow = false): Promise<PairAnswer> {
+    return this.post('api/workers', { address, code, ...(share ? { share } : {}), ...(share && allow ? { allow } : {}) });
   }
-  /** Offer a device this one uses to use this one too; its owner agrees there. Switches this device's sharing on. */
-  useBothWays(id: string): Promise<{ number: string; workers: PairedWorker[]; sharing: Sharing }> {
+  /** Offer a device this one uses to use this one too; its owner agrees there. Switches this device's sharing on.
+   * `number` null: the firewall has a question first (sharing.firewall). */
+  useBothWays(id: string): Promise<{ number: string | null; workers: PairedWorker[]; sharing: Sharing }> {
     return this.post(`api/workers/${encodeURIComponent(id)}/both`, {});
   }
   /** This owner's answer to a paired device that offers the other direction. */
@@ -335,8 +337,9 @@ export class Client {
   sharing(): Promise<Sharing> {
     return this.get<Sharing>('api/sharing');
   }
-  setSharing(on: boolean): Promise<Sharing> {
-    return this.post<Sharing>('api/sharing', { on });
+  /** `ask` goes on to the system's own question: allow with `on`, remove the permission without. */
+  setSharing(on: boolean, ask = false): Promise<Sharing> {
+    return this.post<Sharing>('api/sharing', ask ? { on, [on ? 'allow' : 'forget']: true } : { on });
   }
   /** Open a new pairing code on this computer (the one before it closes). */
   showSharingCode(): Promise<Sharing> {

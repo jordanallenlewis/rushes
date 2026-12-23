@@ -1,4 +1,4 @@
-"""Share this computer stays as the owner left it: kept beside the pairs, switched on again when Rushes starts, on the
+"""Others may use this device stays as the owner left it: kept beside the pairs, switched on again when Rushes starts, on the
 same private network, for paired computers only and without a pairing code."""
 
 from __future__ import annotations
@@ -162,3 +162,19 @@ def test_only_a_started_server_shares_again(start):
     c = start(share_again=False)
     time.sleep(0.2)
     assert not _say(c)["on"]
+
+
+def test_a_restart_never_asks_the_system_and_waits_for_the_firewall(start, monkeypatch):
+    from rushes import firewall
+
+    first = start()
+    _say(first, {"on": True})
+    _pair()
+    state = [firewall.Answer("ask", "Windows asks.")]
+    monkeypatch.setattr(firewall, "check", lambda host, port: state[0])
+    monkeypatch.setattr(firewall, "allow", lambda host, port: pytest.fail("nobody pressed Continue"))
+    again = start()
+    got = _until(again, lambda s: s["waiting"])
+    assert not got["on"] and got["error"] is None and got["firewall"]["state"] == "ask"
+    state[0] = firewall.Answer("open", "Others get in.")
+    assert _until(again, lambda s: s["on"])["restored"]

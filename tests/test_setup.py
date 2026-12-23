@@ -20,7 +20,7 @@ from rushes.pipeline import load_state, preflight_plan, run
 from rushes.profiles import ProfileError, load
 from rushes.serve import ai
 
-from .test_lease import holder_process, wait_held
+from .test_lease import end, holder_process, wait_held
 from .test_remote_preflight import _fake_client, _health, _matte_ctx, _matte_stage
 
 WORKER = "http://worker.invalid"
@@ -213,7 +213,7 @@ def test_a_chosen_worker_that_is_gone_stops_the_run_before_any_work(ctx_factory,
     ctx = _matte_ctx(ctx_factory, **chosen)
     assert run(ctx, only=["matte"]) is False and ran == []
     rec = load_state(ctx)["stages"]["matte"]
-    assert rec["phase"] == "preflight" and "the worker you chose, http://worker.invalid, does not answer" in rec["error"]
+    assert rec["phase"] == "preflight" and "the device you chose, http://worker.invalid, does not answer" in rec["error"]
     assert "Only the CPU is left" in rec["error"] and "rushes setup" in rec["fix"]
 
 
@@ -245,7 +245,7 @@ def test_fallback_goes_on_with_a_warning(ctx_factory, monkeypatch, matte):
     chosen = {"hardware.remote": "on", "hardware.missing": "fallback", "hardware.remote_cold_start_s": 0}
     plan = preflight_plan(_matte_ctx(ctx_factory, **chosen), {"matte": _matte_stage()}, ["matte"])["matte"]
     assert plan["backend"] == "cpu"
-    assert any(s.startswith("WARNING: the worker you chose") and "far slower" in s for s in said)
+    assert any(s.startswith("WARNING: the device you chose") and "far slower" in s for s in said)
 
 
 def test_a_chosen_worker_is_used_when_this_computers_gpu_is_not(ctx_factory, monkeypatch, matte):
@@ -276,15 +276,14 @@ def test_a_named_gpu_an_engine_cannot_use_is_said_in_the_run(ctx_factory, matte)
 def test_a_studio_reservation_is_busy_for_others_and_open_to_its_own_runs(monkeypatch):
     studio = holder_process(lease.STUDIO)
     try:
-        wait_held(studio)
+        pid = wait_held(studio)
         assert lease.reserved_by_studio() and lease.busy(lease.LEASE)
         assert not lease.try_acquire(lease.LEASE, "me")
-        assert lease.holder(lease.LEASE) == f"pid {studio.pid}: test holder"
-        monkeypatch.setenv(lease.STUDIO_ENV, str(studio.pid))  # a run that studio started
+        assert lease.holder(lease.LEASE) == f"pid {pid}: test holder"
+        monkeypatch.setenv(lease.STUDIO_ENV, str(pid))  # a run that studio started
         assert not lease.busy(lease.LEASE) and lease.try_acquire(lease.LEASE, "me")
     finally:
-        studio.kill()
-        studio.wait()
+        end(studio)
     monkeypatch.delenv(lease.STUDIO_ENV)
     assert not lease.reserved_by_studio()  # a studio that died reserves nothing
 
@@ -292,15 +291,20 @@ def test_a_studio_reservation_is_busy_for_others_and_open_to_its_own_runs(monkey
 def test_one_action_releases_every_reservation(gpu, capsys):
     studio, other = holder_process(lease.STUDIO), None
     try:
-        wait_held(studio)
-        env = {**os.environ, lease.STUDIO_ENV: str(studio.pid)}
-        code = "import time\nfrom rushes import lease\nlease.acquire('gpu', 'a run')\nprint('held', flush=True)\ntime.sleep(600)"
+        studio_pid = wait_held(studio)
+        env = {**os.environ, lease.STUDIO_ENV: str(studio_pid)}
+        code = "import os, time\nfrom rushes import lease\nlease.acquire('gpu', 'a run')\nprint('held', os.getpid(), flush=True)\ntime.sleep(600)"
         other = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True, env=env)
-        wait_held(other)
+        other_pid = wait_held(other)
         assert main(["setup", "--release"]) == 0
         out = capsys.readouterr().out
-        assert f"pid {studio.pid}" in out and f"pid {other.pid}: a run" in out
-        assert other.poll() is None and not lease.busy(lease.LEASE) and not lease.reserved_by_studio()
+        assert f"pid {studio_pid}" in out and f"pid {other_pid}: a run" in out
+        assert other.poll() is None
+        if os.name == "nt":  # a file that another process has open stays, and the hold with it, until that process ends
+            assert len(lease.release_everything()["kept"]) == 2 and lease.reserved_by_studio()
+            for p in (other, studio):
+                end(p)
+        assert not lease.busy(lease.LEASE) and not lease.reserved_by_studio()
         assert lease.try_acquire(lease.LEASE, "me")
         lease.release_all()
         assert main(["setup", "--release"]) == 0 and "No GPU reservation" in capsys.readouterr().out

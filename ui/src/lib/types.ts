@@ -130,20 +130,26 @@ export interface PairedWorker {
   components?: { name: string; kind: string }[];
   id: string; address: string; name: string; source: 'paired' | 'environment'; version: string;
   state: 'ok' | 'busy' | 'missing' | 'update' | 'off'; why: string;
-  /** Which computer to update when the versions differ: "this computer" or "the worker". */
+  /** Which computer to update when the versions differ: "this computer" or "the other device". */
   update: string | null;
   devices: { name?: string; kind?: string; backend: string; memory_gb: number | null; on: boolean }[];
   /** Each device may use the other. False: this one may use that one only. */
   both?: boolean;
+  /** False: it got no answer from this device when they were paired, and has not got through since. */
+  reached?: boolean;
   /** This device offered the other direction: the number its owner sees there. `said`: what became of that. */
   offer?: string | null; said?: string;
 }
 /** What a new pair can do. `reached`: whether that device could reach this one just now (null: not tried). */
 export interface NewPair { both: boolean; reached: boolean | null; }
+/** POST /api/workers. Without a `worker` nothing was paired: this device's firewall has a question first (sharing.firewall). */
+export type PairAnswer = { worker: PairedWorker; workers: PairedWorker[]; pair?: NewPair; sharing?: Sharing } | { worker: null; pair: null; sharing: Sharing };
 /** A device paired in one direction whose owner offers the other one (POST /api/sharing/pairs/{id}/answer). */
 export interface SharingAsk { id: string; name: string; address: string; number: string; left_s: number; }
 /** A computer paired with this one (GET /api/sharing): when it was added and last used (Unix seconds, null: never). */
 export interface SharingPair { id: string; name: string; added: number | null; used: number | null; both?: boolean; }
+/** `reached` (a new pair): whether this device could reach that one just then. Null: that one is not shared. */
+export interface NewSharingPair extends SharingPair { reached?: boolean | null; }
 /** GET /api/sharing: this computer shared on the local network; `code` while a pairing code is open (opened here only,
  * POST /api/sharing/code); `pairs` the computers paired with it; `paired` the last one, announced. */
 export interface Part { id: string; name: string; licence: string; size: number | null; download: boolean; fix?: string; }
@@ -160,10 +166,18 @@ export interface Sharing {
   jobs?: number;
   /** The owner left it on, and Rushes switched it on again at this start (`restored`) or keeps trying (`waiting`). */
   restored?: boolean; waiting?: boolean;
-  pairs?: SharingPair[]; paired?: SharingPair | null;
+  pairs?: SharingPair[]; paired?: NewSharingPair | null;
   asks?: SharingAsk[];
   /** The owner switched sharing off, so the pairing dialog does not suggest it. */
   declined?: boolean;
+  firewall?: SharingFirewall;
+}
+/** What this device's firewall does with others. `ask`: the person must allow it first (setSharing with ask, pair with
+ * allow); `blocked`: only a system setting changes it. `reached`: another device has connected since sharing started.
+ * `permission`: Rushes' Windows rule exists. */
+export interface SharingFirewall {
+  state: 'open' | 'ask' | 'blocked' | 'check' | null; text: string; steps: string[]; command: string; scope: string;
+  reached: boolean; permission: boolean;
 }
 export interface Workers { local?: string; workers: PairedWorker[]; sharing: Sharing; }
 export interface HardwareChoice { gpu: boolean; worker: boolean; reserve: 'run' | 'studio'; }

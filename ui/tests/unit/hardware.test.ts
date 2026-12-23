@@ -5,7 +5,7 @@ import * as platform from '../../src/lib/platform';
 import { app, hashFor, parseHash } from '../../src/lib/app.svelte';
 import { clock, deviceRows, gb, jobTime, lastJobs, otherApps, pairedRows, workerUrl } from '../../src/lib/hardware';
 import { modelsRunOn, sectionOf, sectionShown, SETTINGS_SECTIONS } from '../../src/lib/settings';
-import type { DeviceLive, Hardware, HardwareChoice, HardwareGpu, HardwareLive, PairedWorker } from '../../src/lib/types';
+import type { DeviceLive, Hardware, HardwareChoice, HardwareGpu, HardwareLive, PairedWorker, SharingFirewall } from '../../src/lib/types';
 
 vi.mock('../../src/lib/platform', async (original) => ({ ...await original<typeof platform>(), chrome: 'native', requestGraphicsInstall: vi.fn() }));
 
@@ -43,7 +43,7 @@ describe('paired workers as rows', () => {
     const two = [paired(), paired({ id: 'def456', name: '', address: 'https://gpu-box-2.local:8792', devices: [{ backend: 'cuda', memory_gb: 8, on: false }, { backend: 'rocm', memory_gb: null, on: true }] })];
     const rows = deviceRows(hw(), null, on, null, two);
     expect(rows.map((r) => r.id)).toEqual(['nvidia-0', 'cpu', 'intel-0', 'worker', 'paired-abc123-cuda', 'paired-def456-cuda', 'paired-def456-rocm']);
-    expect(row(rows, 'paired-abc123-cuda')).toMatchObject({ name: 'Example GPU 12', kind: 'Worker · CUDA', toggles: 'device', on: true, worker: 'abc123', backend: 'cuda', size: '12 GB', state: { text: 'Ready', tone: 'ready' } });
+    expect(row(rows, 'paired-abc123-cuda')).toMatchObject({ name: 'Example GPU 12', kind: 'GPU · CUDA', toggles: 'device', on: true, worker: 'abc123', backend: 'cuda', size: '12 GB', state: { text: 'Ready', tone: 'ready' } });
     expect(row(rows, 'paired-def456-cuda')).toMatchObject({ name: 'CUDA GPU', on: false, state: { text: 'Off', tone: 'muted' } });
     expect(row(rows, 'paired-def456-rocm').size).toBe('');
   });
@@ -51,11 +51,11 @@ describe('paired workers as rows', () => {
   it('says when a paired worker does not answer or runs another version, whatever its switch, and leaves out the environment one', () => {
     const rows = deviceRows(hw(), null, on, null, [
       paired({ state: 'missing', devices: [] }),
-      paired({ id: 'up', state: 'update', update: 'the worker', devices: [{ backend: 'cuda', memory_gb: 12, on: false }] }),
+      paired({ id: 'up', state: 'update', update: 'the other device', devices: [{ backend: 'cuda', memory_gb: 12, on: false }] }),
       paired({ id: 'env', source: 'environment' }),
     ]);
     expect(row(rows, 'paired-abc123')).toMatchObject({ toggles: null, state: { text: 'Offline', tone: 'danger' } });
-    expect(row(rows, 'paired-up-cuda').state).toEqual({ text: 'Update the worker', tone: 'danger' });
+    expect(row(rows, 'paired-up-cuda').state).toEqual({ text: 'Update the other device', tone: 'danger' });
     expect(rows.some((r) => r.id.startsWith('paired-env'))).toBe(false);
   });
 });
@@ -63,7 +63,7 @@ describe('paired workers as rows', () => {
 describe('the devices as rows', () => {
   it('lists the GPU, the worker, the CPU and a GPU Rushes cannot use, each with its kind and its switch', () => {
     const rows = deviceRows(hw(), null, on);
-    expect(rows.map((r) => [r.id, r.kind, r.toggles])).toEqual([['nvidia-0', 'Local GPU', 'gpu'], ['cpu', 'CPU', null], ['intel-0', 'Built-in graphics', null], ['worker', 'Remote worker', 'worker']]);
+    expect(rows.map((r) => [r.id, r.kind, r.toggles])).toEqual([['nvidia-0', 'Local GPU', 'gpu'], ['cpu', 'CPU', null], ['intel-0', 'Built-in graphics', null], ['worker', 'Remote GPU', 'worker']]);
     expect(row(rows, 'nvidia-0')).toMatchObject({ name: 'Example GPU 16', on: true, size: '16 GB', state: { text: 'Ready', tone: 'ready' }, does: 'Runs models and exports video', memory: null, util: null, temp: null });
     expect(row(rows, 'cpu')).toMatchObject({ name: 'Processor', size: '16 cores', state: { text: 'Always used' } });
     expect(row(rows, 'intel-0')).toMatchObject({ state: { text: 'Not used', tone: 'muted' }, about: expect.stringContaining('uses Example GPU 16') });
@@ -209,9 +209,9 @@ describe('the parts of the settings', () => {
   });
 
   it('says where the models run from the hardware choice', () => {
-    expect(modelsRunOn(hw())).toBe('Example GPU 16 and Example GPU 24 (worker)');
+    expect(modelsRunOn(hw())).toBe('Example GPU 16 and Example GPU 24 (other device)');
     expect(modelsRunOn(hw({ gpu: { available: true, chosen: false, missing: null }, worker: null }))).toBe('CPU');
-    expect(modelsRunOn(hw({ gpu: { available: false, chosen: true, missing: 'gone' } }))).toBe('Example GPU 24 (worker)');
+    expect(modelsRunOn(hw({ gpu: { available: false, chosen: true, missing: 'gone' } }))).toBe('Example GPU 24 (other device)');
   });
 });
 
@@ -332,4 +332,54 @@ it('lists a device whose owner does not share it with that state, whatever its l
   const quiet = { id: 'q', source: 'paired' as const, address: 'https://192.0.2.2:8792', name: 'Tower', version: '1.2', state: 'off' as const, why: 'its owner has not switched on Others may use this device', update: null, devices: [] };
   const [row] = pairedRows([quiet], { at: 0, devices: [{ id: 'paired-q', state: 'offline', doing: null, since: 1, used_mib: null, total_mib: null, util: null, temp_c: null }], jobs: {} });
   expect(row.state).toEqual({ text: 'Not shared', tone: 'muted' });
+});
+
+it('explains the firewall first, goes on only on Continue, and says when No was chosen', async () => {
+  const before = { ...app.caps };
+  Object.assign(app.caps, { setup: true, workers: true, sharing: true });
+  const none: SharingFirewall = { state: null, text: '', steps: [], command: '', scope: '', reached: false, permission: false };
+  const ask = { ...none, state: 'ask' as const, text: 'Windows keeps other devices out.', steps: ['Press Continue.', 'Choose Yes.'], scope: 'Only port 8792.' };
+  const off = { on: false, address: null, code: null, code_s: null, about: '', error: null, firewall: none };
+  const on = { ...off, on: true, address: 'https://192.0.2.1:8792', firewall: { ...none, state: 'open' as const, text: 'Others get in.', permission: true } };
+  vi.spyOn(app.client, 'hardware').mockResolvedValue(hw());
+  vi.spyOn(app.client, 'workers').mockResolvedValue({ workers: [], sharing: off });
+  const live = vi.spyOn(app.client, 'sharing').mockResolvedValue(on);
+  const set = vi.spyOn(app.client, 'setSharing').mockResolvedValueOnce({ ...off, firewall: ask });
+  try {
+    render(HardwareView);
+    const sw = await screen.findByRole('switch', { name: 'Others may use this device' });
+    await fireEvent.click(sw);
+    const go = await screen.findByRole('button', { name: 'Continue' });
+    expect(set.mock.calls).toEqual([[true, false]]); // nothing was asked yet
+    const box = screen.getByTestId('sharing-firewall');
+    expect(screen.getAllByRole('button', { name: 'Not now' })).toHaveLength(1);
+    expect(box).toHaveTextContent(/Not shared yet.*Choose Yes.*Only port 8792/);
+    expect(sw).toHaveAttribute('aria-checked', 'false');
+    expect(screen.queryByTestId('sharing-show-code')).toBeNull();
+
+    let answer!: (s: typeof off) => void;
+    set.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    await fireEvent.click(go);
+    expect(set).toHaveBeenLastCalledWith(true, true);
+    expect(box).toHaveTextContent('Waiting for your answer');
+    answer({ ...off, firewall: { ...ask, text: 'Nothing was changed.' } }); // No
+    expect(await screen.findByText(/Nothing was changed/)).toBeVisible();
+
+    set.mockResolvedValueOnce(on); // Yes
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByText(/No other device has connected yet/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+    live.mockResolvedValue({ ...on, firewall: { ...on.firewall, reached: true } });
+    expect(await screen.findByText(/Another device has connected/, {}, { timeout: 3000 })).toBeVisible();
+
+    set.mockResolvedValueOnce({ ...off, firewall: { ...none, permission: true } });
+    await fireEvent.click(sw);
+    set.mockResolvedValueOnce(off);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Remove the permission' }));
+    expect(set).toHaveBeenLastCalledWith(false, true);
+  } finally {
+    cleanup();
+    app.caps = before;
+    vi.restoreAllMocks();
+  }
 });

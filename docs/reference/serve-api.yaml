@@ -421,7 +421,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
     post:
       tags: [serve]
-      summary: "Pair with the device at address using the code read from its screen (it opens there: Show a code, POST /api/sharing/code on that device), so that each may use the other: {worker, workers, pair: {both, reached}, sharing}. share: true also switches this device's sharing on, as POST /api/sharing does. both false: that device runs an older Rushes and paired in one direction; reached false: it could not reach this device just now, null: not tried. Stored only after that computer proved it knows the code (SPAKE2 bound to its certificate). A wrong, expired or used code, a public address or a changed certificate is a 400 that says which"
+      summary: "Pair with the device at address using the code read from its screen (it opens there: Show a code, POST /api/sharing/code on that device), so that each may use the other: {worker, workers, pair: {both, reached}, sharing}. share: true also switches this device's sharing on, as POST /api/sharing does; when this device's firewall has a question first, nothing is sent or paired and the answer is {worker: null, pair: null, sharing} with sharing.firewall saying it. allow: true goes with share and opens the system's own question, from this device only (403 otherwise). both false: that device runs an older Rushes and paired in one direction; reached false: it could not reach this device just now, null: not tried. Stored only after that computer proved it knows the code (SPAKE2 bound to its certificate). A wrong, expired or used code, a public address or a changed certificate is a 400 that says which"
       requestBody:
         required: true
         content:
@@ -434,6 +434,7 @@ paths:
                 address: {type: string}
                 code: {type: string}
                 share: {type: boolean}
+                allow: {type: boolean}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -518,7 +519,7 @@ paths:
   /api/workers/{worker}/both:
     post:
       tags: [serve]
-      summary: "Offer a device this one uses by a pair in one direction to use this one too. Switches this device's sharing on, and asks that device's owner, who has to agree there: {number, state, workers, sharing}. Both screens show the number"
+      summary: "Offer a device this one uses by a pair in one direction to use this one too. Switches this device's sharing on, and asks that device's owner, who has to agree there: {number, state, workers, sharing}. Both screens show the number. number is null and state \"firewall\" when this device's firewall has a question first: nothing was sent"
       parameters: [{name: worker, in: path, required: true, schema: {type: string}}]
       requestBody:
         required: true
@@ -587,13 +588,13 @@ paths:
   /api/sharing:
     get:
       tags: [serve]
-      summary: "Share this computer: {on, address, code, code_s, about, jobs, error, restored, waiting, pairs: [{id, name, added, used, both}], paired, asks: [{id, name, address, number, left_s}]}. both: this device may use that one too; declined: its owner switched sharing off; asks: paired devices whose owner offers the other direction, answered with .../answer. restored: it was on when Rushes closed and was switched on again at this start; waiting: the same, but the address, port or network is missing (error says which) and it is tried again; jobs is how many jobs of paired computers run here now; code is the pairing code to read out while one is open; pairs the computers paired with this one; paired the last new pair, announced"
+      summary: "Others may use this device: {on, address, code, code_s, about, jobs, error, restored, waiting, pairs: [{id, name, added, used, both}], paired, asks: [{id, name, address, number, left_s}], firewall: {state, text, steps, command, scope, reached, permission}}. both: this device may use that one too; declined: its owner switched sharing off; asks: paired devices whose owner offers the other direction, answered with .../answer. restored: it was on when Rushes closed and was switched on again at this start; waiting: the same, but the address, port, network or the firewall's permission is missing (error or firewall says which) and it is tried again; jobs is how many jobs of paired devices run here now; code is the pairing code to read out while one is open; pairs the devices paired with this one; paired the last new pair, announced, with reached: whether this device could reach that one (null: not tried). firewall.state is open, ask (the person must allow it: on with allow), blocked (a system setting: steps), check (Rushes cannot tell) or null (not looked yet); sharing does not start while it is ask or blocked. firewall.reached: another device has connected since sharing started. permission: Rushes' own Windows rule exists"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
     post:
       tags: [serve]
-      summary: "Switch sharing on (a TLS worker on this computer's LAN address that takes pairs) or off (the listener closes): the new state. The choice is kept for the next start (rushes serve and the desktop app)"
+      summary: "Switch sharing on (a TLS worker on this device's LAN address that takes pairs) or off (the listener closes): the new state. The choice is kept for the next start (rushes serve and the desktop app) once it is on. on with allow, and off with forget, add or remove the Windows permission through the system's own administrator question, from this device only (403 otherwise)"
       requestBody:
         required: true
         content:
@@ -604,10 +605,13 @@ paths:
               required: [on]
               properties:
                 on: {type: boolean}
+                allow: {type: boolean, enum: [true]}
+                forget: {type: boolean, enum: [true]}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
         "415": {$ref: "#/components/responses/Error"}
   /api/sharing/code:
     post:

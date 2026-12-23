@@ -68,6 +68,28 @@ TEXT_EXT = {
     ".toml",
 }
 MEDIA_EXT = VIDEO_EXT | {".jpg", ".jpeg", ".png", ".webp", ".gif", ".wav", ".m4a", ".mp3"}
+# What the studio's own page and media are sent as. Python reads these from the system, and on Windows any program can
+# leave a wrong one in the registry: a script sent as text/plain is refused by the browser and the window stays black.
+WEB_TYPES = {
+    ".html": "text/html",
+    ".js": "text/javascript",
+    ".mjs": "text/javascript",
+    ".css": "text/css",
+    ".json": "application/json",
+    ".webmanifest": "application/manifest+json",
+    ".wasm": "application/wasm",
+    ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".woff2": "font/woff2",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mp3": "audio/mpeg",
+}
 # a take's own files as the source routes serve them (by extension; mimetypes has no or odd types for some)
 SOURCE_TYPES = {
     ".mp4": "video/mp4",
@@ -1684,7 +1706,7 @@ def build_app(cfg: Config) -> Starlette:
     def worker_id(request: Request) -> str:
         wid = request.path_params["worker"]
         if not (wid.isalnum() and len(wid) <= 40):
-            raise _Answer(404, "not_found", "no such worker", "GET /api/workers lists them")
+            raise _Answer(404, "not_found", "no such device", "GET /api/workers lists them")
         return wid
 
     from .. import readiness  # noqa: PLC0415
@@ -1752,12 +1774,22 @@ def build_app(cfg: Config) -> Starlette:
         from .. import workers  # noqa: PLC0415
 
         body = await _small_body(request)
-        share = body.pop("share", False)
+        share, allow = body.pop("share", False), body.pop("allow", False)
         if set(body) != {"address", "code"} or not all(isinstance(body[k], str) for k in body) or not isinstance(share, bool):
             raise RushesError("usage", "send the address and the code", fix='{"address": "...", "code": "123456"}')
+        if not isinstance(allow, bool) or (allow and not share):
+            raise RushesError("usage", "allow goes with share", fix='{"share": true, "allow": true}')
+        if allow and not _loopback(request):
+            raise _Answer(403, "usage", "Only the person at this device can allow this.", "Open Hardware there.")
 
         def pair() -> dict:
-            started = share and share_for_now()
+            started = share and share_for_now(allow)
+            if share and firewall_stops():  # nothing was sent: the person answers first, or pairs without sharing
+                asked = sharing_state()
+                with sharing_lock:
+                    if "on" not in shared and "waiting" not in shared:
+                        shared.pop("firewall", None)  # the question belongs to that dialog, not to the page behind it
+                return {"worker": None, "pair": None, "sharing": asked}
             try:
                 entry = workers.pair(body["address"], body["code"], studio=True)
             except BaseException:
@@ -1789,6 +1821,8 @@ def build_app(cfg: Config) -> Starlette:
             if workers.find(wid) is None:
                 raise _Answer(404, "not_found", "that device is not paired here", "GET /api/workers lists them")
             sharing = set_sharing(True)
+            if firewall_stops():
+                return {"number": None, "state": "firewall", "workers": workers.rows(), "sharing": sharing}
             if not sharing["on"]:
                 raise workers.PairError(sharing["error"] or "this device cannot be shared now")
             offer = workers.use_both_ways(wid)
@@ -1849,7 +1883,7 @@ def build_app(cfg: Config) -> Starlette:
         if set(body) != {"backend", "on"} or not isinstance(body["on"], bool) or not isinstance(body["backend"], str):
             raise RushesError("usage", "send the device and the choice", fix='{"backend": "cuda", "on": false}')
         if wid == workers.ENV_ID:
-            raise RushesError("usage", "the worker RUSHES_REMOTE_URL names is chosen as a whole", fix="POST /api/hardware")
+            raise RushesError("usage", "the device RUSHES_REMOTE_URL names is chosen as a whole", fix="POST /api/hardware")
 
         def switch() -> dict:
             workers.set_device(wid, body["backend"], body["on"])
@@ -1868,9 +1902,9 @@ def build_app(cfg: Config) -> Starlette:
         if body := await _small_body(request):
             raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
         if wid == workers.ENV_ID:
-            raise RushesError("usage", "this worker is named by RUSHES_REMOTE_URL", fix="unset it where Rushes starts")
+            raise RushesError("usage", "this device is named by RUSHES_REMOTE_URL", fix="unset it where Rushes starts")
         if not await anyio.to_thread.run_sync(workers.remove, wid):
-            raise _Answer(404, "not_found", "no such worker", "GET /api/workers lists them")
+            raise _Answer(404, "not_found", "no such device", "GET /api/workers lists them")
         return _ok("serve workers remove", {"workers": await anyio.to_thread.run_sync(workers.rows)})
 
     shared: dict[str, Any] = {}  # "on": the running `rushes.worker.Sharing`, "error": why it could not start
@@ -1905,6 +1939,7 @@ def build_app(cfg: Config) -> Starlette:
             "declined": s is None and share_again.declined(share_folder()),
             "automatic": s.worker.preparation.automatic if s else False,
             "preparation": s.worker.preparation.snapshot() if s else None,
+            "firewall": firewall_state(s),
         }
 
     def busy_here() -> str:
@@ -1913,35 +1948,84 @@ def build_app(cfg: Config) -> Starlette:
 
         return OWN_EDIT if any(r.state == "running" and not r.exited for r in runs.list()) else own_edit()
 
-    def share_for_now() -> bool:
-        """Switch sharing on for a pair about to be made; whether this did it."""
+    def firewall_state(s: Any) -> dict:
+        """What the firewall was last seen to do, and whether another device has connected (the proof)."""
+        from .. import firewall  # noqa: PLC0415
+
+        answer, at = shared.get("firewall") or (None, 0.0)
+        reached = bool(getattr(s, "reached", False))
+        if s is not None and answer is not None and not reached and time.monotonic() - at > FIREWALL_AGAIN_S:
+            shared["firewall"] = (answer, time.monotonic())  # one look at a time, behind this answer
+
+            def look() -> None:
+                found = firewall.check(shared["host"], cfg.share_port)
+                if shared.get("on") is s:
+                    shared["firewall"] = (found, time.monotonic())
+
+            threading.Thread(target=look, daemon=True, name="rushes-firewall").start()
+        asks = answer is not None and answer.state == "ask" and sys.platform == "win32"
+        return {
+            **(answer.public() if answer is not None else {"state": None, "text": "", "steps": [], "command": ""}),
+            "scope": firewall.scope(cfg.share_port) if asks else "",
+            "reached": reached,
+            "permission": firewall.permitted(),
+        }
+
+    def forget_permission() -> dict:
+        from .. import firewall  # noqa: PLC0415
+
+        with sharing_lock:
+            shared.pop("error", None)
+            if shared.get("on") is None and not firewall.forget():
+                shared["error"] = "The Windows permission is still there. To remove it, choose Yes when Windows asks."
+        return sharing_state()
+
+    def share_for_now(allow: bool) -> bool:
+        """Switch sharing on for a pair about to be made; whether this did it. Still off with `firewall_stops`: the
+        person has to answer the firewall's question first."""
         with sharing_lock:
             if "on" not in shared:
-                shared.pop("error", None)
-                start_sharing()
+                start_sharing(allow)
                 return "on" in shared
         return False
+
+    def firewall_stops() -> bool:
+        return "on" not in shared and "firewall" in shared and shared["firewall"][0].stops
 
     def stop_again() -> None:
         with sharing_lock:
             if s := shared.pop("on", None):
                 s.stop()
+            shared.pop("firewall", None)
 
-    def start_sharing() -> None:
-        """Caller holds ``sharing_lock``."""
-        from ..worker import Sharing  # noqa: PLC0415
+    def start_sharing(allow: bool = False) -> None:
+        """Caller holds ``sharing_lock``. Every way to switch sharing on comes through here, so nothing listens before the
+        firewall lets others in (Windows would ask about Python). ``allow``: the person has read what the system will ask."""
+        from .. import firewall, lan  # noqa: PLC0415
+        from ..worker import Sharing, _share_host  # noqa: PLC0415
 
         notes: list[str] = []
         try:
-            shared["on"] = s = Sharing.start(host=cfg.share_host, port=cfg.share_port, show=notes.append, busy_check=busy_here)
+            lan.require_pairing()
+            shared["host"] = host = _share_host(cfg.share_host)
+            answer = (firewall.allow if allow else firewall.check)(host, cfg.share_port)
+            shared["firewall"] = (answer, time.monotonic())
+            if answer.stops:
+                shared["error"] = None
+                return
+            shared["on"] = s = Sharing.start(
+                host=host, port=cfg.share_port, announce=answer.announce, show=notes.append, busy_check=busy_here
+            )
         except (RuntimeError, OSError, ValueError) as e:
             shared["error"] = str(e)
+            shared.pop("firewall", None)
         else:
             s.pairing.on_pair = paired_news.append
             shared["error"] = next((n for n in notes if "certificate" in n), None)
 
-    def set_sharing(on: bool) -> dict:
+    def set_sharing(on: bool, allow: bool = False) -> dict:
         """The owner's switch: what it is set to is kept for the next start."""
+        from .. import firewall  # noqa: PLC0415
         from ..worker import share_folder  # noqa: PLC0415
         from . import share_again  # noqa: PLC0415
 
@@ -1950,11 +2034,14 @@ def build_app(cfg: Config) -> Starlette:
                 shared.pop(k, None)
             if on:
                 if "on" not in shared:
-                    start_sharing()
+                    start_sharing(allow)
+                elif allow:
+                    shared["firewall"] = (firewall.allow(shared["host"], cfg.share_port), time.monotonic())
             else:
                 shared.pop("waiting", None)
                 if s := shared.pop("on", None):
                     s.stop()
+                shared.pop("firewall", None)
             try:
                 if s := shared.get("on"):
                     share_again.remember(share_folder(), s.server.server_address[0])
@@ -1978,11 +2065,13 @@ def build_app(cfg: Config) -> Starlette:
                 start_sharing()
             elif why:
                 shared["error"] = why
+                shared.pop("firewall", None)
             if wanted and "on" not in shared:
                 shared["waiting"] = True
                 return True
             if shared.pop("waiting", None) and not wanted:
                 shared.pop("error", None)
+                shared.pop("firewall", None)
             if "on" in shared:
                 shared["restored"] = True
             return False
@@ -1994,7 +2083,8 @@ def build_app(cfg: Config) -> Starlette:
         for pause in itertools.chain(PAUSES, itertools.repeat(PAUSES[-1])):
             if closing.wait(pause) or not share_again_now():
                 break
-            if (why := shared.get("error")) != last:
+            why = shared.get("error") or ("the firewall keeps other devices out" if firewall_stops() else None)
+            if why != last:
                 last = why
                 log(f"sharing is not on again yet: {why}")
         if "restored" in shared:
@@ -2005,9 +2095,16 @@ def build_app(cfg: Config) -> Starlette:
         if request.method == "GET":
             return _ok("serve sharing", await anyio.to_thread.run_sync(sharing_state))  # it imports the worker
         body = await _small_body(request)
-        if set(body) != {"on"} or not isinstance(body["on"], bool):
+        on = body.get("on")
+        # allow (with on) and forget (with off) go on to the system's own question, on this computer's screen
+        ask = body == {"on": on, "allow" if on else "forget": True}
+        if not isinstance(on, bool) or not (ask or body == {"on": on}):
             raise RushesError("usage", "send on: true or false", fix='{"on": true}')
-        return _ok("serve sharing", await anyio.to_thread.run_sync(set_sharing, body["on"]))
+        if ask and not _loopback(request):
+            raise _Answer(403, "usage", "Only the person at this device can allow this.", "Open Hardware there.")
+        if ask and not on:
+            return _ok("serve sharing", await anyio.to_thread.run_sync(forget_permission))
+        return _ok("serve sharing", await anyio.to_thread.run_sync(set_sharing, on, ask))
 
     @handle("serve sharing code")
     async def sharing_code_ep(request: Request) -> Response:
@@ -2189,6 +2286,8 @@ def build_app(cfg: Config) -> Starlette:
         Route("/media/{take}/{profile}/file/{name}", file_ep),
         Route("/media/{take}/{profile}/beforeafter/{stage}", beforeafter_ep),
     ]
+    for ext, kind in WEB_TYPES.items():
+        mimetypes.add_type(kind, ext)
     if cfg.ui_dir is not None and (cfg.ui_dir / "index.html").is_file():
         routes.append(Mount("/", StaticFiles(directory=cfg.ui_dir, html=True), name="ui"))
     else:
@@ -2645,6 +2744,7 @@ async def _body(request: Request) -> dict:
     return _parse(await request.body())
 
 
+FIREWALL_AGAIN_S = 30.0  # while no other computer has connected, the firewall is read again this often
 SMALL_BODY = 64 << 10  # a JSON body of the new-project endpoints: names and flags only
 
 
