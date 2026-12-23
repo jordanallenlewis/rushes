@@ -141,6 +141,16 @@
         "additionalProperties": false
       }
     },
+    "missing": {
+      "description": "Each thumbnail that was asked for and not made, with the reason.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["candidate", "reason"],
+        "properties": {"candidate": {"type": "integer", "minimum": 1}, "reason": {"type": "string"}},
+        "additionalProperties": false
+      }
+    },
     "steps": {
       "type": "object",
       "additionalProperties": {"type": "number", "minimum": 0}

@@ -148,7 +148,10 @@ def detail_crop(frame: np.ndarray, canvas: tuple[int, int], faces: list[list[flo
     if faces:
         return cover_crop(width, height, canvas, faces)
     aspect = canvas[0] / canvas[1]
-    crop_h = round(min(height, width / aspect) * DETAIL_ZOOM)
+    full_h = min(height, width / aspect)
+    # an upright canvas on a wide frame (or the other way round) is a close-up already: zooming in more loses the subject
+    zoom = max(DETAIL_ZOOM, min(1.0, DETAIL_ZOOM * max(height / full_h, width / (full_h * aspect))))
+    crop_h = round(full_h * zoom)
     crop_w = min(width, round(crop_h * aspect))
     gray = cv2.cvtColor(np.asarray(frame, np.uint8), cv2.COLOR_RGB2GRAY).astype(np.float32)
     energy = cv2.magnitude(cv2.Sobel(gray, cv2.CV_32F, 1, 0), cv2.Sobel(gray, cv2.CV_32F, 0, 1))
@@ -214,7 +217,20 @@ def _draw_word(draw: ImageDraw.ImageDraw, xy: tuple[float, float], word: str, fo
     return x - xy[0] - tracking * font.size
 
 
+def words_reach(words: list[str], font_path: Path, canvas: tuple[int, int], look: str, max_words: int) -> float:
+    """How far a block of ``words`` at the top or bottom edge reaches into the canvas, half its fade included."""
+    words, _accent = trim_words([word.upper() for word in words], set(), max(1, max_words))
+    if not words:
+        return 0.0
+    rows, font = _layout(words, font_path, canvas, look)
+    sizes = [_line_size(font, " ".join(words[i] for i in row), TRACKING[look]) for row in rows]
+    block = sum(b - t for _w, t, b in sizes) + round(font.size * 0.12) * (len(rows) - 1)
+    rule = round(font.size * 0.5) if look == "thin" else 0
+    return min(0.6, EDGE_INSET * 1.5 + (block + rule) / canvas[1])
+
+
 POSTER_GATES = ("clear_of_faces", "text_contrast", "legible_at_168")
+MIN_SHRINK = 0.55  # smaller than this, the words go beside the face instead
 MIN_SIDE_ROOM = 0.2  # of the canvas width a column of words beside a face needs
 
 
@@ -241,9 +257,11 @@ def render_poster(
     crop: str = "frame",
     max_words: int = 3,
     ocr: bool = True,
+    box: tuple[int, int, int, int] | None = None,
 ) -> BandResult:
     """Render one poster thumbnail from a real ``frame`` (HxWx3 uint8). ``faces``: face boxes ``[x, y, w, h]`` in frame
-    pixels. ``position``: auto, top, bottom or side (where the words sit). ``accent``: auto (the frame's hue) or ``#RRGGBB``."""
+    pixels. ``position``: where the words sit: auto, top, bottom, side (beside the faces), or left or right (that half). ``box``: the part of the
+    frame to show, when the frame was chosen for it. ``accent``: auto (the frame's hue) or ``#RRGGBB``."""
     frame = np.asarray(frame, np.uint8)
     if frame.ndim != 3 or frame.shape[2] != 3:
         raise ValueError("frame must be an HxWx3 uint8 array")
@@ -255,6 +273,8 @@ def render_poster(
     x0, y0, crop_w, crop_h = (detail_crop if crop == "detail" else lambda f, c, fa: cover_crop(f.shape[1], f.shape[0], c, fa))(
         frame, canvas, faces
     )
+    if box is not None:
+        x0, y0, crop_w, crop_h = box
     if position == "side":
         x0, y0, crop_w, crop_h = side_crop((x0, y0, crop_w, crop_h), frame.shape[1], faces)
     image = Image.fromarray(frame[y0 : y0 + crop_h, x0 : x0 + crop_w]).resize((width, height), Image.Resampling.LANCZOS)
@@ -273,7 +293,10 @@ def render_poster(
         return picture_alone(image, canvas, [x0, y0, crop_w, crop_h], "rushes.thumb-poster/1", POSTER_GATES)
 
     left_right, room0, room1 = side_room(width, canvas_faces)
-    beside = position == "side" and room1 - room0 >= MIN_SIDE_ROOM * width
+    if position in ("left", "right"):
+        left_right = position
+        room0, room1 = (0.035 * width, 0.48 * width) if position == "left" else (0.52 * width, 0.965 * width)
+    beside = position in ("side", "left", "right") and room1 - room0 >= MIN_SIDE_ROOM * width
     badge_room = height * 0.3 if beside and number else 0.0  # the badge sits above the column
     column = (room0, room1) if beside else (0.0, float(width))
     rows, fnt = (
@@ -298,6 +321,21 @@ def render_poster(
             + float(energy[rect[1] : rect[3]].mean()) / max(float(energy.mean()), 1e-6),
             4,
         )
+    if box is not None and canvas_faces and not beside:  # a picture chosen for its portrait: the words fit its free edge
+        spare = {
+            "top": min(b[1] - 0.1 * b[3] for b in canvas_faces) - inset - rule_room,
+            "bottom": height - inset - max(b[1] + 1.05 * b[3] for b in canvas_faces),
+        }
+        freer = max(spare, key=lambda k: (spare[k], k == "bottom"))
+        if position not in spare or spare[position] < block_h:
+            position = position if position in spare and spare[position] >= 0.8 * spare[freer] else freer
+            shrink = spare[position] / block_h
+            if MIN_SHRINK <= shrink < 1:
+                fnt = ImageFont.truetype(str(font_path), int(fnt.size * shrink))
+                gap = int(fnt.size * 0.12)
+                sizes = [_line_size(fnt, " ".join(words[i] for i in row), tracking) for row in rows]
+                block_h = sum(b - t for _w, t, b in sizes) + gap * (len(rows) - 1)
+                spots = {"bottom": height - inset - block_h, "top": inset + rule_room}
     if beside:
         side, block_top = left_right, badge_room + (height - badge_room - block_h) / 2
     else:
@@ -305,7 +343,7 @@ def render_poster(
         if position == "auto" and costs[side] >= 100.0 and side_room_fits(frame, canvas, faces, canvas_faces):
             return render_poster(
                 frame, canvas, words, accent_index, faces=faces, look=look, position="side", accent=accent, font=font,
-                number=number, crop=crop, max_words=max_words, ocr=ocr,
+                number=number, crop=crop, max_words=max_words, ocr=ocr, box=box,
             )  # fmt: skip
         block_top = spots[side]
     block = (int(column[0]), int(block_top), int(column[1]), int(block_top + block_h))
