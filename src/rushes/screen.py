@@ -8,6 +8,7 @@ they are normalised.
 from __future__ import annotations
 
 import functools
+import os
 import re
 import shutil
 from collections.abc import Callable, Sequence
@@ -30,6 +31,10 @@ CHROME_WORD = re.compile(
     r"(?:https?://|www\.|localhost|new\s+tab|address|bookmarks?|extensions?|file|edit|view|history|window|help|downloads?)",
     re.I,
 )
+BROWSER_WORD = re.compile(
+    r"(?:https?://|www\.|localhost|new\s+tab|\baddress\b|\bbookmarks?\b|\bextensions?\b|\bhistory\b|\bdownloads?\b)", re.I
+)
+MENU_WORD = re.compile(r"^\W*(?:file|edit|view|window|help)\W*$", re.I)  # any desktop program's own menu bar has these
 CLOCK = re.compile(r"^(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*[ap]m)?$", re.I)
 SYSTEM_READOUT = re.compile(
     r"(?:\b(?:cpu|gpu|ram|memory|mem|disk|swap|uptime|load)\b|\b\d+(?:\.\d+)?\s*(?:gb|mb|mhz|ghz)\b)", re.I
@@ -37,8 +42,10 @@ SYSTEM_READOUT = re.compile(
 
 
 def main_role(ingest: dict, layout: str, source: str) -> str:
-    """A separate camera or PiP assigns the main input to the screen."""
-    return "screen" if ingest.get("cam") or layout == "pip" else source
+    """A separate camera file assigns the main input to the screen. ``layout = "pip"`` without one falls back to a
+    single picture, and one recording often mixes full-frame camera and screen: its pieces are then measured
+    (``screen_evidence``) unless ``screen.source`` says which it is."""
+    return "screen" if ingest.get("cam") else source
 
 
 def screen_evidence(first: Image.Image, second: Image.Image) -> dict:
@@ -102,13 +109,21 @@ def tesseract_available() -> bool:
     return True
 
 
+def one_thread_tesseract() -> Any:
+    """``pytesseract`` whose child processes use one thread. Tesseract's own threads read the same words from a frame
+    for three to five times the processor time, and wait for each other when the processor is shared."""
+    import pytesseract  # noqa: PLC0415
+
+    pytesseract.pytesseract.environ = {**os.environ, "OMP_THREAD_LIMIT": "1"}  # only for the programs it starts
+    return pytesseract
+
+
 def ocr_boxes(img: Image.Image, available: Callable[[], bool] = tesseract_available) -> tuple[list[dict[str, Any]], str]:
     """Tesseract words as pixel boxes, or an empty heuristic result without the optional OCR stack."""
     if not available():
         return [], "heuristic"
     try:
-        import pytesseract  # noqa: PLC0415
-
+        pytesseract = one_thread_tesseract()
         d = pytesseract.image_to_data(img.convert("RGB"), output_type=pytesseract.Output.DICT, config="--psm 11")
     except Exception:  # noqa: BLE001 - a missing language pack/broken binary degrades to geometry
         return [], "heuristic"
@@ -314,11 +329,14 @@ def chrome_present(
     """Whether a proposed crop still contains recognisable OS/browser chrome."""
     boxes = boxes if boxes is not None else ocr_boxes(img)[0]
     reasons = []
+    top = [(word["box"], str(word.get("text") or "").strip()) for word in boxes]
+    top = [(box, text) for box, text in top if box[1] + box[3] / 2 < img.height * 0.20]
+    # "File Edit View Help" alone is the recorded program's own menu bar: the system's comes with a clock or browser words
+    system_bar = any(CLOCK.match(t) or (CHROME_WORD.search(t) and not _program_word(t)) for _box, t in top)
+    reasons += [f"browser text: {t}" for _box, t in top if CHROME_WORD.search(t) and (system_bar or not _program_word(t))]
     for word in boxes:
         x, y, w, h = word["box"]
         text = str(word.get("text") or "").strip()
-        if y + h / 2 < img.height * 0.20 and CHROME_WORD.search(text):
-            reasons.append(f"browser text: {text}")
         if y + h / 2 > img.height * 0.86 and CLOCK.match(text):
             reasons.append(f"OS clock: {text}")
         if (x + w / 2 < img.width * 0.12 or x + w / 2 > img.width * 0.88) and CLOCK.match(text):
@@ -337,18 +355,24 @@ def chrome_present(
     for name, band, area in bands:
         axis = 1 if name.startswith(("top", "bottom")) else 0
         busy = band.size and float((band > 55).mean()) > 0.28 and float(np.std(band.mean(axis))) > 10
-        if busy and len(_app_words(boxes, area)) < APP_STRIP_WORDS:
+        if busy and len(_app_words(boxes, area, menus=not system_bar)) < APP_STRIP_WORDS:
             reasons.append(name)
     return bool(reasons), reasons
+
+
+def _program_word(text: str) -> bool:
+    """A menu name every desktop program uses, or a longer label that only contains one ("Viewport", "UVEditing")."""
+    return bool(MENU_WORD.match(text)) or not BROWSER_WORD.search(text)
 
 
 APP_STRIP_WORDS = 2  # app words that make a busy edge strip the app's own navigation, not OS chrome
 
 
-def _app_words(boxes: list[dict], area: tuple[float, float, float, float]) -> list[str]:
+def _app_words(boxes: list[dict], area: tuple[float, float, float, float], *, menus: bool = False) -> list[str]:
     """Words centred in ``area`` (x0, y0, x1, y1 in pixels) that are not chrome: a nav label or tab name, as opposed
     to a clock, a browser or menu word, or a system readout. A busy strip with app words in it is the recorded app's
-    own side nav or tab bar; a dock or taskbar strip carries icons, a clock and OS words (#475)."""
+    own side nav or tab bar; a dock or taskbar strip carries icons, a clock and OS words (#475). ``menus`` counts the
+    menu names too (the program's own menu bar)."""
     x0, y0, x1, y1 = area
     out = []
     for word in boxes:
@@ -356,7 +380,8 @@ def _app_words(boxes: list[dict], area: tuple[float, float, float, float]) -> li
         text = str(word.get("text") or "").strip()
         if not (x0 <= x + w / 2 <= x1 and y0 <= y + h / 2 <= y1) or sum(c.isalpha() for c in text) < 3:
             continue
-        if not (CHROME_WORD.search(text) or CLOCK.match(text) or SYSTEM_READOUT.search(text)):
+        chrome = CHROME_WORD.search(text) and not (menus and _program_word(text))
+        if not (chrome or CLOCK.match(text) or SYSTEM_READOUT.search(text)):
             out.append(text)
     return out
 
@@ -465,7 +490,9 @@ def _cut_words(boxes: Sequence[dict], crop: Sequence[int]) -> int:
     return cuts
 
 
-def _border_cut_share(edge: np.ndarray, crop: Sequence[int], maps: tuple[np.ndarray, np.ndarray] | None = None) -> float:
+def _border_cut_share(
+    edge: np.ndarray, crop: Sequence[int], maps: tuple[np.ndarray, np.ndarray] | None = None, n_labels: int | None = None
+) -> float:
     """Share of a crop's inner border occupied by strong edges or detail continuing outside it."""
     x, y, w, h = (int(v) for v in crop)
     depth = max(2, round(min(w, h) * 0.008))
@@ -494,12 +521,21 @@ def _border_cut_share(edge: np.ndarray, crop: Sequence[int], maps: tuple[np.ndar
             (slice(None), slice(w - depth, w)),
         ),
     )
+    count = int(labels.max(initial=0)) + 1 if n_labels is None else n_labels
     for inside, outside, dst in sides:
-        crossing = np.intersect1d(np.unique(inside), np.unique(outside))
-        crossing = crossing[crossing != 0]
-        if crossing.size:
-            cut[dst] |= np.isin(inside, crossing)
+        # by label number, not np.unique / np.isin: this runs for thousands of candidate crops per sample
+        there, crossing = np.zeros(count, bool), np.zeros(count, bool)
+        there[outside.ravel()] = True
+        crossing[inside.ravel()] = True
+        crossing &= there
+        crossing[0] = False
+        if crossing.any():
+            cut[dst] |= crossing[inside]
     border_pixels = max(1, 2 * depth * (w + h) - 4 * depth * depth)
+    if min(w, h) > 2 * depth:  # nothing is marked inside the border
+        middle = cut[depth:-depth]
+        marked = (cut[:depth], cut[-depth:], middle[:, :depth], middle[:, -depth:])
+        return float(sum(int(np.count_nonzero(m)) for m in marked) / border_pixels)
     return float(cut.sum() / border_pixels)
 
 
@@ -550,29 +586,33 @@ def _nested_safe_window(
                 chosen.append(peak)
                 if len(chosen) == 12:
                     break
-    for nx in x_candidates:
-        nx = min(xmax, max(xmin, nx))
-        for ny in y_candidates:
-            ny = min(ymax, max(ymin, ny))
-            region = [nx, ny, w, h]
-            boundary_alignment = max(
-                float(col_strength[nx]),
-                float(col_strength[min(edge.shape[1] - 1, nx + w)]),
-                float(row_strength[ny]),
-                float(row_strength[min(edge.shape[0] - 1, ny + h)]),
+    spots = sorted(  # once each: clamping puts many candidates on the same spot
+        {(min(xmax, max(xmin, nx)), min(ymax, max(ymin, ny))) for nx in x_candidates for ny in y_candidates}
+    )
+    # the order below is by cut words, then by what lies under the overlay: only the spots that tie there need a score
+    cheap = [(_cut_words(boxes, [nx, ny, w, h]), round(overlay_at([nx, ny, w, h]), 6)) for nx, ny in spots]
+    fewest = min(cheap)
+    for (nx, ny), (cuts, overlay) in zip(spots, cheap, strict=True):
+        if (cuts, overlay) != fewest:
+            continue
+        boundary_alignment = max(
+            float(col_strength[nx]),
+            float(col_strength[min(edge.shape[1] - 1, nx + w)]),
+            float(row_strength[ny]),
+            float(row_strength[min(edge.shape[0] - 1, ny + h)]),
+        )
+        candidates.append(
+            (
+                cuts,
+                overlay,
+                -score_at(nx, ny),
+                round(border_at([nx, ny, w, h]), 6),
+                -round(boundary_alignment, 6),
+                abs(nx - x) + abs(ny - y),
+                nx,
+                ny,
             )
-            candidates.append(
-                (
-                    _cut_words(boxes, region),
-                    round(overlay_at(region), 6),
-                    -score_at(nx, ny),
-                    round(border_at(region), 6),
-                    -round(boundary_alignment, 6),
-                    abs(nx - x) + abs(ny - y),
-                    nx,
-                    ny,
-                )
-            )
+        )
     _cuts, _overlay, neg_score, _border, _alignment, _shift, x, y = min(candidates)
     # When a long panel edge is available, finish on it instead of a few pixels inside the panel. The border metric
     # still accounts for the line itself; this snap distinguishes an intact outline from cutting the card body.
@@ -718,8 +758,14 @@ def _region_scorer(
         components = ndi.binary_fill_holes(ndi.binary_closing(_detail_coverage(edge) > 0, iterations=2))
         border_maps = (border_maps[0], ndi.label(components)[0])
 
+    n_labels = int(border_maps[1].max(initial=0)) + 1
+    shares: dict[tuple[int, ...], float] = {}  # the score and the crop's own border check ask for the same crops
+
     def border_share(region: Sequence[int]) -> float:
-        return _border_cut_share(edge, region, border_maps if nested else None)
+        key = tuple(int(v) for v in region)
+        if key not in shares:
+            shares[key] = _border_cut_share(edge, key, border_maps, n_labels) if nested else _border_cut_share(edge, key)
+        return shares[key]
 
     def overlay_detail_share(region: Sequence[int]) -> float:
         if not overlay_box or detail_ii is None:
