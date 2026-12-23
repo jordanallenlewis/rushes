@@ -1303,6 +1303,8 @@ def pick_frame_scores(
     pictures_only: bool = False,
     height_share: float = 0.47,
     headline: list[str] | None = None,
+    screens: list[tuple[float, float]] | None = None,
+    unusable: list[dict] | None = None,
 ) -> list[dict]:
     """The same picks as :func:`pick_frames`, with the auditable components used to rank every returned frame.
     For pictures, ``windows`` (edit shots), ``moments`` (story beats) and ``excluded`` (privacy) are take-time spans.
@@ -1310,6 +1312,9 @@ def pick_frame_scores(
     boxes)`` gives the part of a frame that the cover shows (the whole frame by default): a picture is judged on that part.
     ``pictures_only``: no search for a presenter's portrait; the edit's pictures and portraits of whoever is in them
     compete on one scale (`rushes.thumbs.pictures`). ``height_share`` and ``headline``: the room and the words of the headline.
+    ``screens``: the take-time spans that show a recorded screen. Every picture's ``strength`` is its score before what the
+    edit prefers (a story moment, a shot the video shows), and ``scene`` the same without what a portrait adds.
+    ``unusable`` receives the best record of each shot without a usable picture.
     ``limits``: ``min_eye_open``, ``max_pucker``, ``min_face_sharpness``, ``max_mouth_open`` (``LIMITS`` by default).
     ``need``: how many picks must meet the limits (default ``n``); when fewer do, the limits relax step by step
     (`relax_steps`) and every record carries the ``limits`` and ``relax_step`` it was chosen under. ``threads``: the
@@ -1379,12 +1384,20 @@ def pick_frame_scores(
         looks = (meas(t, _around(rgb, sure[0])) or {}) if meas and looks_at_faces and sure else None
         crops = {view(rgb, boxes) for boxes in ([], sure)} if view else {(0, 0, frame_w, frame_h)}
         hints = hint(rgb) if hint else []
+        screen = any(a <= t - off <= b for a, b in screens or [])
         best = None
         for x, y, w, h in sorted(crops, reverse=True):  # the whole view, and closer on the person
             part = np.ascontiguousarray(rgb[y : y + h, x : x + w])
             inside_part = [{**face, "box": [face["box"][0] - x, face["box"][1] - y, *face["box"][2:]]} for face in people]
             scored, preview = pictures.picture(
-                part, quality(rgb), position, inside_part, looks, height_share, [[b[0] - x, b[1] - y, *b[2:]] for b in hints]
+                part,
+                quality(rgb),
+                position,
+                inside_part,
+                looks,
+                height_share,
+                [[b[0] - x, b[1] - y, *b[2:]] for b in hints],
+                screen,
             )
             if best is None or scored["total"] > best[0]["total"]:
                 best = scored, preview, part, [x / frame_w, y / frame_h, w / frame_w, h / frame_h]
@@ -1395,6 +1408,7 @@ def pick_frame_scores(
         Image.fromarray(part).save(packed, "JPEG", quality=95)
         shown[t] = packed.getvalue()
         transition = any(abs(cut - t) < 0.2 for cut in cuts)
+        metrics["strength"] = metrics["total"]
         metrics["total"] *= (1 + STORY * story) * (0.1 if transition else 1)
         away = 0.0 if t in inside else pictures.outside_edit(t - off, windows)
         if away:
@@ -1404,6 +1418,7 @@ def pick_frame_scores(
                 "t": t,
                 "shot": shot,
                 "in_edit": not away,
+                "screen": screen,
                 "story": story,
                 "transition": transition,
                 "pose": None,
@@ -1431,9 +1446,9 @@ def pick_frame_scores(
         from .assemble import _ocr_rows  # noqa: PLC0415 - the one OCR wrapper; optional engine
 
         part = Image.open(io.BytesIO(shown[row["t"]])).convert("RGB")
-        return pictures.words_in_picture(_ocr_rows(part), part.size, headline or [])
+        return pictures.words_in_picture(_ocr_rows(part), part.size, headline or [], bool(row.get("screen")))
 
-    return pictures.distinct(rows, previews, n, minimum, words_factor if pictures_only else None)
+    return pictures.distinct(rows, previews, n, minimum, words_factor if pictures_only else None, unusable)
 
 
 FACE_HINT = 0.35  # detector score from which words stay off a place

@@ -172,6 +172,16 @@ export function itemSize(item: OutputItem): string {
   return bytes(item.files[0]?.size);
 }
 
+/** Why a run made fewer thumbnails than asked for, in the words of `out/thumbnails.json`; empty when it made them all. */
+export function thumbnailSummary(text: string | undefined): string {
+  try {
+    const said = (JSON.parse(text ?? '{}') as { summary?: unknown } | null)?.summary;
+    return typeof said === 'string' ? said : '';
+  } catch {
+    return '';
+  }
+}
+
 /** A thumbnail's check result as one line. */
 export function gateLine(info: { pass?: boolean; fails?: string[] } | undefined): { text: string; bad: boolean } | null {
   if (!info) return null;
