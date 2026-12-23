@@ -1,6 +1,7 @@
 """transcribe: word-timed transcript (whisper.cpp, faster-whisper, or a sidecar file) -> words.json + sentences.json.
 
 Invariants:
+- Spell sign names before grouping recognised words, never on a sidecar. Test: tests/test_signs.py::test_transcript
 - Master QA skips an unavailable selected engine. Test: tests/test_master_speech.py::test_selected_but_missing_engine_skips
 - Ask every recogniser window for written sentences. Test: tests/test_asr_context.py::test_every_window_is_asked_for_written_sentences
 - Tied DTW starts keep token order without overlaps. Test: tests/test_asr_context.py::test_equal_dtw_starts_keep_word_order
@@ -23,9 +24,12 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from ..artifacts import write_artifact
+from .. import signs
+from ..artifacts import read_artifact, write_artifact
+from ..cache import hashes_memo, rush_hash
 from ..contract import RushesError
 from ..pipeline import Ctx, StageFailed, stage
+from ..timeline import video_offset_s
 from ..trims import UNALIGNED_TOLD, is_filler, norm
 from ..util import jload, log, run, which
 from ..vocab import shown_names, unique
@@ -237,6 +241,8 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
         values = {**values, "whisper_cpp": (model, dtw_preset(model))}
 
     values = names_key(ctx, values)
+    if version := _sign_version(ctx):
+        values["rapidocr"] = version
     if str(ctx.p("transcribe.align", "auto")) != "auto" or not trims_wanted(ctx) or align.language_note(_lang(ctx)):
         return values
     side = _sidecar(ctx.take)
@@ -296,6 +302,8 @@ def join_words(words: list[dict]) -> list[dict]:
             continue
         prev = out[-1]
         prev["w"] += word["w"]
+        if "_probability" in word and word["w"].isalpha():
+            prev["_probability"] = max(prev.get("_probability", 0), word["_probability"])
         prev["t1"] = max(prev["t1"], word["t1"])
         if "asr_t0" in prev or "asr_t0" in word:
             prev.setdefault("asr_t0", prev["t0"])
@@ -490,6 +498,8 @@ def whisper_cpp(
             else:  # a later token of the same word ("20" + "23"): its end, never before the word's DTW start
                 words[-1]["w"] += tx
                 words[-1]["t1"] = max(t1, words[-1]["t1"], words[-1]["t0"] + 0.02, at + 0.02 if at is not None else 0.0)
+            if tx.strip().isalpha() and t.get("p") is not None:
+                words[-1]["_probability"] = max(words[-1].get("_probability", 0), float(t["p"]))
     if preset:  # heuristic ends can run past the next word's DTW start
         for a, b in zip(words, words[1:]):
             a["t1"] = min(a["t1"], b["t0"])
@@ -699,9 +709,51 @@ def _voice_seconds(ctx: Ctx) -> float | None:
         return None
 
 
+def _sign_version(ctx: Ctx) -> str:
+    from importlib.metadata import PackageNotFoundError, version  # noqa: PLC0415
+
+    if (
+        ctx.p("transcribe.sign_names", True)
+        and _lang(ctx) in ("en", "auto")
+        and asr_engine(ctx) in ("whisper.cpp", "faster-whisper")
+    ):
+        with contextlib.suppress(PackageNotFoundError):
+            return version("rapidocr")
+    return ""
+
+
+def _sign_names(ctx: Ctx, words: list[dict]) -> dict:
+    version = _sign_version(ctx)
+    if not version or not ctx.w("ingest.json").is_file():
+        return {}
+    groups = signs.mentions(words, [*listed_names(ctx), *(ctx.p("lint.proper") or {})])
+    if not groups:
+        return {}
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    role = "cam" if ing.get("cam") else "main"
+    if role == "main" and ctx.p("screen.source") == "screen":
+        return {}
+    path = Path(ing[role])
+    try:
+        digest = rush_hash(path, hashes_memo(ctx.outdir))
+        data = signs.evidence(path, ing["duration"], video_offset_s(ing, role), version, ctx.w("signs.json"), digest)
+    except Exception:  # noqa: BLE001 - optional OCR or a broken picture must not lose a transcript
+        ctx.events.notice("notice", "Could not read camera signs. Keeping the transcript.")
+        return {}
+    changes = signs.correct(groups, data["names"])
+    if data["names"]:
+        message = f"Camera signs supplied {len(changes)} spelling corrections. See work/signs.json for frames and times."
+        log(f"transcribe: {message}")
+        ctx.events.notice("notice", message)
+    return {"signs": {"camera": role, "reads": data["reads"], "changes": changes}}
+
+
 def _inputs(ctx: Ctx) -> list[Path]:
     side = _sidecar(ctx.take)
-    return [ctx.w("voice.wav")] + ([side] if side else [])
+    paths = [ctx.w("voice.wav")] + ([side] if side else [])
+    if _sign_version(ctx):
+        paths.append(ctx.w("ingest.json"))
+    return paths
 
 
 def asr_engine(ctx: Ctx, sidecar: bool = True) -> str:
@@ -739,7 +791,7 @@ def _a_worker() -> bool:
 @stage(
     "transcribe",
     reads=[
-        *("transcribe", "hardware.accel", "lint.proper", *TRIM_KEYS, *NAME_KEYS),
+        *("transcribe", "screen.source", "hardware.accel", "lint.proper", *TRIM_KEYS, *NAME_KEYS),
         *("asr", "plugins.allow", "hardware.remote", "hardware.remote_families"),
     ],
     inputs=_inputs,
@@ -749,8 +801,8 @@ def _a_worker() -> bool:
     tool="ffmpeg",
     engine="asr",
     uses_engine=lambda ctx: asr_engine(ctx) == "faster-whisper",
-    needs=["work/voice.wav"],
-    writes=["work/transcribe.json", "work/transcript.txt", "work/voice16.wav", "work/whisper*"],
+    needs=["work/voice.wav", "work/ingest.json"],
+    writes=["work/signs.json", "work/transcribe.json", "work/transcript.txt", "work/voice16.wav", "work/whisper*"],
     share=True,
 )
 def transcribe(ctx: Ctx) -> None:
@@ -768,7 +820,6 @@ def transcribe(ctx: Ctx) -> None:
     if vocab_dropped:
         log(f"transcribe: vocabulary has {vocab_dropped} more terms than the {VOCAB_MAX} sent to the recogniser")
     context = asr_context(prompt or style_prompt(ctx), vocabulary)
-    configured_language = str(ctx.p("transcribe.language", "en"))
     language_record: dict[str, str] = {}
     ran: dict[str, Any] = {}
     if eng == "sidecar":
@@ -814,7 +865,10 @@ def transcribe(ctx: Ctx) -> None:
                 f"transcribe: {len(unheard)} possible inserted words left out of captions and description: "
                 + ", ".join(f"'{u['w']}' at {u['t0']:.2f}s" for u in unheard[:8])
             )
+    language = language_record.get("language", "") if _lang(ctx) == "auto" else _lang(ctx)
+    sign_record = _sign_names(ctx, words) if words and language == "en" and eng in ("whisper.cpp", "faster-whisper") else {}
     for i, w in enumerate(words):
+        w.pop("_probability", None)
         w["i"] = i
     proper = ctx.p("lint.proper") or {}
     for w in words:
@@ -845,12 +899,9 @@ def transcribe(ctx: Ctx) -> None:
             **({"speech_gaps": gaps} if gaps else {}),
             **({"alignment": align_quality(words)} if timing == "aligned" else {}),
             **_align_record(ctx, why),
+            **sign_record,
             **({"ran": ran} if ran else {}),
-            **(
-                {"language": language_record.get("language", "")}
-                if configured_language.split("-")[0].lower() == "auto"
-                else {"language": configured_language.split("-")[0].lower()}
-            ),
+            "language": language,
         },
     )
     log(f"transcribe: {len(words)} words, {len(sents)} sentences")

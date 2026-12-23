@@ -88,6 +88,8 @@ The picture probe samples the picture under the captions at 320 px wide: the mai
   B-roll clips (below) are guesses: they replace only words with the same letters that cannot be an ordinary phrase
   ("ice sat" becomes ICESat; "El Nino" becomes El Niño; "salt" never becomes SALT). A word that sounds like a name but
   has other letters ("voyages" for Voyager) is not changed here; listing the name lets the recogniser hear it.
+  Earlier, [transcribe](transcribe.md#camera-signs) can use repeated camera signs to correct a name by sound in
+  the shared transcript. Set `transcribe.sign_names = false` to turn that off. Manual cue edits still win.
 - **Commas** the recogniser wrote for a pause go (English): after a word the sentence cannot stop on ("the, changes
   in, aerosols"), and inside the same halting phrase. Commas of lists, clauses and asides stay.
 - **Capitals** inside a sentence go (English) when the word is no name: a function word ("All", "Other") or one the

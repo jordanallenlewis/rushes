@@ -110,6 +110,16 @@ def test_pairing_gives_a_token_that_works_over_the_pinned_connection(share):
     assert entry["token"] not in stored  # the worker keeps only the token's sha256
 
 
+def test_pairing_package_failure_answers_json(share, monkeypatch):
+    import sys
+
+    s = share()
+    s.show_code()
+    monkeypatch.setitem(sys.modules, "spake2", None)
+    status, answer = _post(s.url, "/v1/pair", {"msg": "00"}, s.pairing.cert_fp)
+    assert status == 503 and "spake2" in answer["error"]["message"]
+
+
 def test_pairing_refuses_wrong_expired_and_reused_codes(share):
     s = share()
     code = s.show_code()

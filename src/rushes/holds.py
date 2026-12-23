@@ -29,6 +29,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
+import numpy as np
+
 from .damage import piece_offsets
 
 TRANSITION_ACTIVITY = 0.08  # mean luma change per sample over a whole second: a hard cut on every sample (SCENE_MIN)
@@ -187,6 +189,29 @@ def unheld_crossings(
             cuts = interior_cuts(float(p["src0"]), float(p["src1"]), scenes)
             out.append({"piece": i, "cuts": [round(c, 3) for c in cuts], "frames": len(loose)})
     return out
+
+
+def local_motion(frames: Iterable[np.ndarray], boxes: Iterable[Sequence[float]] = ()) -> bool:
+    """Look for repeated motion in one 20 px block of a 960x540 grey freeze candidate.
+
+    Average 5x5 cells before differencing to suppress grain. Compare each block to the frame's noise floor,
+    and require two successive changes in the same block so a single compression step cannot clear a hold.
+    Mask the union of burned cue boxes throughout, including where a cue disappears.
+    """
+    visible = np.ones((108, 192), bool)
+    for x, y, w, h in boxes:
+        visible[max(0, int(y * 108) - 1) : int((y + h) * 108) + 2, max(0, int(x * 192) - 1) : int((x + w) * 192) + 2] = False
+    previous = active = None
+    for frame in frames:
+        cells = frame.reshape(108, 5, 192, 5).mean(axis=(1, 3), dtype=np.float32)
+        if previous is not None:
+            change = (np.abs(cells - previous) * visible).reshape(27, 4, 48, 4).mean(axis=(1, 3))
+            moving = change > max(4.0, 3 * float(np.median(change)))
+            if active is not None and np.any(active & moving):
+                return True
+            active = moving
+        previous = cells
+    return False
 
 
 def frozen_speech_runs(

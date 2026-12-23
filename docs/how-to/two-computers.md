@@ -28,6 +28,18 @@ listed with the side to update ("Update the worker" or "Update this computer") a
 worker `RUSHES_REMOTE_URL` names is compared by its engine versions only, as [../remote-workers.md](../remote-workers.md)
 says.)
 
+## Name your computers
+
+**Hardware** shows this computer first, then the other computers and their devices. A computer that is offline or
+needs an update keeps its last known devices. Select a device for details. Use the arrow keys to move between rows.
+
+Choose **Rename** beside any computer, including one set through `RUSHES_REMOTE_URL`. Enter up to 60 printable
+characters. Press Enter to save or Escape to cancel. Save an empty field to use the reported name again. If none
+is available, Rushes uses the GPU name or address.
+
+Names are saved here only. Renaming another computer does not change its settings. When pairing, the other
+computer sees the name you chose for this one. Network discovery still uses a random name.
+
 ## 2. Share the computer with the GPU
 
 On the computer with the GPU, either:
@@ -40,6 +52,10 @@ such as `https://ADDRESS:8792`. It answers only computers on your own network, a
 can send it work. Switching it off (or Ctrl+C) closes the listener, stops the paired computers' jobs that are running
 here and starts no new one; the pairs stay until you remove them. One sharing runs at a time: switching it on in the
 studio while `rushes worker share` runs (or the other way round) says so and changes nothing.
+
+If sharing says it needs `spake2`, run `pip install "rushes[lan]"` in the environment that runs Rushes, then
+restart Rushes. If the port is taken, close the other listener before trying again. In **Add worker**, enter
+the address shown on the other computer.
 
 ## 3. Pair from the computer you edit on
 

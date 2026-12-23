@@ -145,8 +145,8 @@ test('live scrub: scrub back through rendered frames, then go live; lanes show w
   await page.getByRole('button', { name: 'Details' }).click();
   const lanes = page.getByRole('region', { name: 'Machine lanes' });
   await expect(lanes).toBeVisible({ timeout: 20_000 });
-  await expect(lanes.getByLabel('Lane local CPU')).toBeVisible();
-  await expect(lanes.getByLabel('Lane 5080 worker')).toBeVisible();
+  await expect(lanes.getByLabel('Lane Editing desk · CPU')).toBeVisible();
+  await expect(lanes.getByLabel('Lane Example GPU 24 · GPU')).toBeVisible();
   await expect(lanes).toContainText('waits for');
   const slider = page.getByRole('slider', { name: /^Scrub rendered (matte|skin|bokeh|render) frames$/ });
   await expect(slider).toBeVisible({ timeout: 30_000 });

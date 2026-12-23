@@ -8,6 +8,16 @@ Runs deterministic checks on the finished master. If any gate fails, the stage f
 
 The gates come in families, one function each in `rushes/stages/qa.py`, run in order from `GATE_FAMILIES`: master (size, frames, A/V), sound, picture detectors (black, freeze), edit and text, picture layers, notices, overlays, VMAF. A picture stage with its own gate function (`matte_gates`, `skin_gates`, `bokeh_gates`) is listed in `PICTURE_LAYER_GATES` and qa calls it on the stage's artifact when the stage ran; qa never re-implements those measurements. A stage that reports notices is listed in `NOTICE_SOURCES` (camoverlay: the camera mostly lost; skin and bokeh: on but no piece processed, so the master lacks the effect asked for); its notices go to `qa.json` `notices` and never fail the run.
 
+**Opening room.** At the start of a recording with a complete first word, cut rounds the missing part of the
+150 ms quiet head up to whole frames and holds the first picture. The hold precedes the finished mix. The timed
+opening fade ends by the first word. QA checks the actual held frame count and measures the rest of the window
+on the finished voice in 10 ms bins. If processing brings up sound sooner, a hands-off run can request a full
+150 ms hold and check the new render once. An edit inside an existing voiced run fails `start.whole_ok` even
+with a hold. Sound inside the quiet window alone does not prove a clipped word.
+
+**Skin smoothing.** The skin stage [checks and reduces the blend per piece](skin.md#automatic-repairs) before
+the master is made. QA checks the measurements at each delivered strength and lists adjustments in `notices`.
+
 **Failure semantics** (DESIGN 10.15): a failed gate ends the run with exit 1 and `error.kind = "gate_failed"`; a gate named in `qa.warn_only` is listed under `warned` instead. No stage retries itself to pass a gate. A check that cannot be measured on this machine is recorded in `info` as not available and is not a gate at all.
 
 **First-choice tools** (`first_choice`). Rushes checks availability before the edit and lists missing tools with setup instructions. QA uses that same snapshot to check motion graphics, effects, voice clean-up, simple-chain loudness, background blur and generated B-roll. A fallback when the tool was available fails QA by default, including for existing profiles. The failure names the job and a fix. An unavailable tool produces a notice. Disabled jobs, deliberate alternatives and jobs with nothing to do stay quiet.
@@ -44,6 +54,12 @@ the same, nothing after it runs again and the run ends with the first verdict.
 
 **A still screen under speech is normal.** `frozen_under_speech` looks at camera pictures only. In a recording that
 mixes both, the pieces `work/screen.json` calls a screen are left out, also when a small face sits in the corner.
+
+After excluding authored stills and applying `qa.max_freeze_speech_s`, QA decodes only the remaining
+`freezedetect` candidates again at 960×540 in grey. It ignores burned caption boxes and averages 5×5 cells
+to suppress grain. A 20×20 block must change by more than four grey levels and three times the median block
+change on two consecutive frame pairs to show motion. This catches a moving mouth even when the whole frame
+changes very little. The separate `no_freeze` gate still uses the full-frame detector.
 
 **B-roll pictures** (`broll_no_bars`, `broll_not_static`): see [broll.md](broll.md#picture).
 
@@ -102,7 +118,7 @@ Every gate is a measurement against a number, so the same master always gets the
 | `matte_empty` | Only when the matte stage matted pieces: the subject covers at least `qa.matte_min_area` of the frame where the face track has a face. |
 | `matte_refine_area` | Only when the matte stage refined pieces (`matte.refine`): the refinement lost at most 1 % of the coarse matte's subject inside its box (pixels that were at least 0.5 and fell below it, plus alpha lowered where the coarse matte was above 0.9). |
 | `matte_refine_blocks` | Only when pieces were refined: the refinement added no block structure (blockiness, the gradient energy on 2/4/8/16 px tile borders against inside the tiles in the soft band, at most 1.5 over the coarse matte's own). |
-| `matte_interior_dips` | Checks every stored frame: a quick bound on the largest possible dip first, then the full measurement where the frame could fail. Stored mattes must have no enclosed low-alpha contour or broad soft hole over 0.05 % of their measured interior. With the matching camera frame, the deepest half of a thick low-alpha component is excluded only when its chroma and brightness, or texture, differ from the surrounding solid subject. Where its alpha is below 0.5, a large difference in brightness alone is enough. This accepts a real opening even when its alpha stays above 0.5, while a thin contour or dark clothing fold remains a fault. Outside the twelve evenly spaced frames, a dip up to twice the limit must last two frames. |
+| `matte_interior_dips` | Checks every stored frame: a quick bound on the largest possible dip first, then the full measurement where the frame could fail. Stored mattes must have no enclosed low-alpha contour or broad soft hole over 0.05 % of their measured interior. With the matching camera frame, the deepest half of a thick low-alpha component is excluded only when its chroma and brightness, or texture, differ from the surrounding solid subject. Where its alpha is below 0.5, a large difference in brightness alone is enough. This accepts a real opening even when its alpha stays above 0.5, while a thin contour or dark clothing fold remains a fault. For a gap opening or closing, an immediately adjacent frame of the same piece must show an opening below half alpha over most of the patch. Its camera pixels must differ from nearby solid material and match the current patch. Pixels that were solid in that neighbour still count as dips. Outside the twelve evenly spaced frames, a dip up to twice the limit must last two frames. |
 | `matte_strands` | Sampled stored mattes keep no visible low-alpha strand (alpha 0.05-0.5) more than 11 px at 1920 wide from the subject's core whose camera colour lies inside the range of the visible background around it (an alpha-weighted share of the frame above 0.02 %): the ghost outlines a fast gesture leaves. The finished matte already drops such strands (`rushes.picture.strands`); the gate catches an engine or change that brings them back. |
 | `camoverlay_interior_alpha` | The same enclosed-dip measurement on final cut-out camera clips, after overlay rendering. Premultiplied colour is divided by its alpha first, so a hole is compared by its own colour. |
 | `skin_change_mean` | Only when the skin stage retouched pieces: mean change inside skin at most 1.0/255 per piece (the limit is stated at the default strength and scaled by strength / 0.3 above it). |

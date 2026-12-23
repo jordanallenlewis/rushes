@@ -5,7 +5,7 @@ plan before running the individual installers. Status checks and edits never ins
 
 HyperFrames is installed **pinned** from the committed lockfile (``rushes/data/node/hyperframes/package-lock.json``)
 into ``<user cache>/node/hyperframes@<pin>`` (``RUSHES_HYPERFRAMES_DIR`` moves it) with ``npm ci --ignore-scripts``,
-together with the headless browser it renders in (``chrome-headless-shell`` at the version HyperFrames 0.10.25
+together with the headless browser it renders in (``chrome-headless-shell`` at the version HyperFrames 0.10.63
 manages, downloaded by the pinned ``@puppeteer/browsers`` into the same folder). That command is the only network use;
 ``rushes run`` never downloads: the browser path is fixed by ``HYPERFRAMES_BROWSER_PATH`` and every invocation runs
 with telemetry, update checks and automatic installs turned off (`hyperframes_env`). Never ``npx <pkg>@latest``.
@@ -37,9 +37,9 @@ from typing import Any
 from .contract import RushesError
 from .util import deep_filter_path, log, user_cache_dir, user_data_dir
 
-HYPERFRAMES_PIN = "0.10.25"
-CHROME_PIN = "158.0.8127.107"  # chrome-headless-shell HyperFrames 0.10.25 manages (its CHROME_VERSION)
-# Folder digests of that build per platform, as HyperFrames 0.10.25 pins them (PINNED_SHELL_DIGESTS): sha256 over the
+HYPERFRAMES_PIN = "0.10.63"
+CHROME_PIN = "158.0.8127.107"  # chrome-headless-shell HyperFrames 0.10.63 manages (its CHROME_VERSION)
+# Folder digests of that build per platform, as HyperFrames 0.10.63 pins them (PINNED_SHELL_DIGESTS): sha256 over the
 # sorted lines "<relative path>\0<sha256 of the file>\n" of the folder holding the executable.
 CHROME_DIGESTS = frozenset(
     {

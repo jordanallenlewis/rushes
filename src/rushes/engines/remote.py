@@ -838,6 +838,8 @@ class Client:
             "rushes_worker": h.get("rushes_worker"),
             "rushes_worker_minor": h.get("rushes_worker_minor", 0),
             "version": h.get("version"),
+            "computer": h.get("computer") if isinstance(h.get("computer"), str) else "",
+            "components": h.get("components") if isinstance(h.get("components"), list) else [],
             "machine": h.get("machine") if isinstance(h.get("machine"), str) else "",
             "engines": h.get("engines") if isinstance(h.get("engines"), dict) else {},
             "device_memory_gb": h.get("device_memory_gb") if isinstance(h.get("device_memory_gb"), dict) else {},

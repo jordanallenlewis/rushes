@@ -24,6 +24,15 @@ describe('WhereStepsRun (#93)', () => {
     expect(screen.getByText('This server cannot choose a device per step yet.')).toBeVisible();
   });
 
+  it('names this computer and all candidates for remote work', () => {
+    const names = { local: 'Desk', workers: [{ name: 'Blue', address: '' }, { name: 'Green', address: '' }] };
+    render(WhereStepsRun, { run: run(), lastSecs: {}, onclose: vi.fn(), live: true, names });
+    const choice = screen.getByRole('combobox', { name: 'Device for Matting' });
+    expect(choice).toHaveTextContent('Desk · CPU');
+    expect(choice).toHaveTextContent('Desk · GPU');
+    expect(choice).toHaveTextContent('Blue, Green');
+  });
+
   it('chooses a device per step and the next run sends it as a reviewed set key', async () => {
     render(WhereStepsRun, { run: run(), lastSecs: {}, onclose: vi.fn(), live: true });
     const matte = screen.getByRole('combobox', { name: 'Device for Matting' });

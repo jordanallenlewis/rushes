@@ -1755,3 +1755,53 @@ def test_fit_edges_reports_a_run_on_ending_and_the_gate_fails_it():
         edl, e, min_tail_s=0.3, master_s=pieces[-1]["src1"] - pieces[0]["src0"] + 3.0, last_word_out_s=1.0, tail_pad_s=3.0
     )
     assert not ok and gate["end"]["sentence_ok"] is False
+
+
+def test_recording_head_has_room_for_finished_bus(tmp_path):
+    from rushes.stages.cut import build_edl
+    from rushes.stages.qa import QARun, _edge_heal, edges_problem
+
+    ctx = _cut_ctx(tmp_path, [("Good", 0.08, 0.35), ("morning.", 0.4, 1.1)], [(0.11, 1.1)], 3.0)
+    ctx.profile.values.update({"cut.lead_in": 0.1, "qa.min_lead_s": 0.1, "review.signoff": False})
+    edl = build_edl(ctx)
+    assert edl["pieces"][0]["src0"] == 0
+    assert edl["lead_pad_s"] + edl["lead_s"] >= edges.BUS_HEAD_S
+    ok, checked = _qa_edges_hands_off(ctx, edl)
+    assert ok and checked["start"]["hold_ok"], checked
+    env = env_of(3.0, [(0.11, 1.1)])
+    gate = dict(min_tail_s=0.3, master_s=2, last_word_out_s=1.1, bus_env=env)
+    old = edges.edges_gate(edl, env, lead_pad_s=1 / 30, **gate)[1]
+    assert old["start"]["lead_ok"] and not old["start"]["bus_ok"]
+    assert "first 0.15 seconds" in edges_problem(old)
+    assert edges.edges_gate(edl, env, lead_pad_s=edl["lead_pad_s"], **gate)[1]["start"]["ok"]
+    # Even earlier activity after processing needs a cut repair, even if audio already ran.
+    gate["bus_env"] = env_of(3.0, [(0.01, 1.1)])
+    run = QARun(ctx, {}, ctx.o("master.mp4"), {})
+    run._arts["work/edl.json"] = edl
+    run.info["edges"] = edges.edges_gate(edl, env, lead_pad_s=edl["lead_pad_s"], **gate)[1]
+    heal = _edge_heal(run)
+    assert heal == {"edges": {"head_pad_s": edges.BUS_HEAD_S}}
+    ctx.w("qa-heal.json").write_text(json.dumps(heal))
+    fixed = build_edl(ctx)
+    assert fixed["pieces"] == edl["pieces"]
+    assert edges.edges_gate(fixed, env, lead_pad_s=fixed["lead_pad_s"], **gate)[1]["start"]["ok"]
+
+
+def test_hold_never_hides_an_edit_inside_speech():
+    edl = _edl()
+    edl["pieces"][0]["src0"] = 10.05
+    ok, info = edges_gate_pad(edl, env_of(11, [(0, 10)]), 0.8)
+    assert not ok and not info["start"]["whole_ok"]
+    # Longer than the bounded onset search, so the preceding voiced sample matters.
+    edl["pieces"][0]["src0"] = 12.0
+    assert not edges_gate_pad(edl, env_of(11, [(0, 10)]), 0.8)[0]
+
+
+@pytest.mark.parametrize("mode", ["crossfade", "roomtone", "fade"])
+def test_head_fade_stops_before_an_early_word(mode):
+    from rushes.stages.audio import splice_pcm
+
+    x = np.full(16000, 0.2, np.float32)
+    y = splice_pcm(x, 16000, [{"src0": 0, "src1": 1}], mode=mode, words=[(0.003, 0.4)], first_onset=0.005)
+    assert y[0] < x[0]
+    np.testing.assert_array_equal(y[48:6400], x[48:6400])

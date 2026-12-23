@@ -17,8 +17,8 @@ Per kept piece of the presenter rush selected by `skin.rushes`, at the **output 
 2. **Landmarks**: MediaPipe face landmarker (478 points) on a copy at most 1280 px wide, smoothed over frames (EMA
    0.55) and reset when the face jumps more than 1.5 % of its width. Lips use the current frame's landmarks so
    the exclusion follows speech even when the head stays still. Every piece gets a fresh
-   landmarker: its tracking never carries over from the piece before, so a piece's pixels depend only on its own
-   frames (what the range cache key assumes).
+   landmarker: its tracking never carries over from the piece before, so each candidate at a given strength depends only on
+   the frames in that piece.
 3. **Mask**: the face oval grown by 3 % of the face width, minus the eyes, brows, lips and nostrils (their hulls plus
    1.75 %, softly excluded); with the selfie multiclass segmenter (every 5th frame, blended) times face-skin and minus hair;
    minus anything with strong fine texture (the hair guard: stubble, brow hair, the hairline), with a threshold set
@@ -32,7 +32,7 @@ Per kept piece of the presenter rush selected by `skin.rushes`, at the **output 
 4. **Frequency separation**: `low = Gaussian(I, 0.45 % of the face width, at least 1.5 px)`. `I - low` (pores,
    stubble, lashes) is never modified.
 5. **Tone**: a self-guided filter on `low` (radius 2.2 % of the face width, eps 0.016^2) evens blotches and bumps and
-   keeps real edges; its change is low-passed again at the split scale, so it carries no grain and does not shimmer.
+   keeps real edges; its change is low-passed again at the split scale, to reduce grain and shimmer.
 6. **Redness**: in CIE Lab, a* is pulled toward the *local* skin mean (sigma 14 % of the face width) only where it is
    redder, by `skin.redness` of the excess; a spot that is red and darker is lifted by half its deficit. The face's
    overall colour never moves.
@@ -114,6 +114,24 @@ Every open retouch model found is generative (GFPGAN, CodeFormer), so none is us
   `null` with a lossy mezzanine codec such as ProRes, which cannot be compared byte for byte. A skipped piece records
   `skipped` with the reason.
 - With skin as the writer: `work/mezz/<piece>.mkv` and `work/mezz.json`.
+
+## Automatic repairs
+
+The requested strength is a ceiling. Skin checks each result against the same limits as QA, including results
+read from the range cache. For excess shimmer, change or patch gradient, or lost texture, it estimates a weaker
+blend from the largest excess and aims 10% below the limit. For a mask or outside-skin failure it halves the
+strength and checks again. Each piece gets at most two additional renders. If it still fails, the original
+picture passes through and the failed file stays out of the mezzanine.
+
+Across a join in the same shot, skin compares the mean absolute change on skin in the last frame on the left
+and the first on the right. It measures the retouch separately from changes in the lighting of the original.
+When the difference exceeds 0.25/255 and the strengths differ, both use the lower strength. Matching counts
+toward the same retry budget. A detected scene change between the two source positions stops matching.
+
+`params.strength` records the request. Each piece records its applied `strength` (zero for pass-through),
+`first_change` and `last_change` for measured pieces, and `adjustment` when reduced. The QA notes explain
+which pieces had less smoothing and why. The stage key includes the algorithm revision and each cached
+candidate uses its own strength. Joins are checked again when a new edit reuses those candidates.
 
 ## Gates (in qa)
 

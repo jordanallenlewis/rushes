@@ -2,8 +2,8 @@
 
 ``AsrReq(audio, model, language, prompt)`` -> ``AsrRes(words, language)``: ``audio`` is the 16 kHz mono voice the
 transcribe stage made, ``words`` are ``{"w", "t0", "t1"}`` in seconds of that audio with optional ``_space`` (a leading
-space was present in the token stream), and ``language`` is the detected language (empty when unknown). Behind the
-normal engine selection, so a remote worker that offers CUDA takes it first
+space was present in the token stream) and ``_probability`` (word confidence for camera sign matching), and ``language``
+is the detected language (empty when unknown). Behind the normal engine selection, so a remote worker that offers CUDA takes it first
 (``remote:cuda``) and a busy or missing worker falls back to this machine under ``hardware.remote_busy``, exactly like
 matting.
 
@@ -268,6 +268,8 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
             marked = any(w.word[0].isspace() for w in segment)
             for i, w in enumerate(segment):
                 word = {"w": w.word.strip(), "t0": round(float(w.start), 3), "t1": round(float(w.end), 3)}
+                if getattr(w, "probability", None) is not None:
+                    word["_probability"] = float(w.probability)
                 # Carry the tokenizer's boundary through the worker. A new segment starts afresh.
                 if marked and words:
                     word["_space"] = i == 0 or w.word[0].isspace()
