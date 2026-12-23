@@ -16,7 +16,7 @@ async function problems(page: Page): Promise<string[]> {
     const visible = (el: Element) => {
       const r = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
-      return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0;
+      return el.checkVisibility() && r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0;
     };
     const inList = (el: Element) => lists.some((l) => el.closest(l));
     const overlay = (el: Element) => !!el.closest('[role="dialog"], .toast, .pop, .box');

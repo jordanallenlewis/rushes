@@ -60,7 +60,7 @@
   .step { display: flex; align-items: center; gap: var(--s-4); min-height: var(--h-sm); }
   .num { margin-left: auto; }
   .where button { margin-left: auto; }
-  @media (pointer: coarse) { .where button { min-height: var(--h-touch); } }
+  @media (pointer: coarse) { .phases { margin-top: var(--s-4); } .step + .step { margin-top: var(--s-4); } .where button { min-height: var(--h-touch); } }
   @container (max-width: 840px) {
     .phases button span { display: none; }
     small { display: inline; }
