@@ -61,7 +61,8 @@ PLAIN = re.compile(r"[a-z0-9][a-z0-9._:/-]{0,59}")  # every text value: no space
 NO_ID = "0" * 32
 TEXT = """Rushes can send a small anonymous report after each run. It shows which steps are slow or fail on which kind of computer.
 A report holds the Rushes version, the kind of system, processor and graphics chip, the time per step and, after a failure, the kind of error.
-It never holds footage, pictures, sound, words, names, folders, addresses or keys. Reports are deleted after 90 days."""
+It never holds footage, pictures, sound, words, names, folders, addresses or keys.
+Reports are deleted after 90 days, and from backups up to 30 days later."""
 _SENDERS: list[subprocess.Popen] = []
 
 

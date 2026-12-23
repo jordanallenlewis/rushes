@@ -43,7 +43,7 @@
   <div class="row">
     <div class="what">
       <span id="ur-send">Send anonymous usage reports</span>
-      <small id="ur-what">After each run: the Rushes version, the kind of system, processor and graphics chip, the time per step and the kind of error. Never footage, words, names, folders, addresses or keys. Deleted after 90 days.</small>
+      <small id="ur-what">After each run: the Rushes version, the kind of system, processor and graphics chip, the time per step and the kind of error. Never footage, words, names, folders, addresses or keys. Deleted after 90 days, and from backups up to 30 days later.</small>
     </div>
     <button class="switch" role="switch" aria-labelledby="ur-send" aria-describedby="ur-what" aria-checked={on} disabled={!setup && !now} aria-disabled={busy} onclick={toggle}></button>
   </div>

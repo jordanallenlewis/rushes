@@ -524,7 +524,8 @@ def test_the_notice_comes_first_and_its_own_run_is_not_reported(tmp_path, serve,
     assert capsys.readouterr().err == "" and telemetry.status()["notice_due"] and telemetry.waiting() == []
     telemetry.after_run(run, CAPS, person=True)
     said = capsys.readouterr().err
-    assert "rushes telemetry off" in said and "rushes telemetry show" in said and "90 days" in said
+    assert "rushes telemetry off" in said and "rushes telemetry show" in said
+    assert "deleted after 90 days" in said and "backups up to 30 days later" in said
     assert telemetry.waiting() == [] and server.hits == 0 and not telemetry.status()["notice_due"]
     telemetry.after_run(run, CAPS, person=True)
     assert capsys.readouterr().err == ""  # said once
@@ -820,9 +821,18 @@ def test_the_terminal_setup_asks_only_when_reports_are_collected(serve, monkeypa
     assert not telemetry.status()["enabled"] and telemetry.status()["id"] is None
 
 
+def test_every_place_says_how_long_a_report_really_lasts():
+    """90 days, and the backups of the database after that: "deleted after 90 days" alone would not be true."""
+    for place in ("src/rushes/telemetry.py", "ui/src/components/UsageReports.svelte", "docs/reference/telemetry.md"):
+        text = " ".join((ROOT / place).read_text(encoding="utf-8").split())
+        assert re.search(r"[Dd]eleted after 90 days, and from backups up to 30 days later", text), place
+    page = " ".join((ROOT / "docs" / "reference" / "telemetry.md").read_text(encoding="utf-8").split())
+    assert "Cloudflare" in page and "sees the network address" in page  # who sees the address, by name
+
+
 def test_the_page_lists_every_field_with_its_reason():
     page = (ROOT / "docs" / "reference" / "telemetry.md").read_text(encoding="utf-8")
-    assert "not switched on yet" in page and "90 days" in page
+    assert "not switched on yet" in page
     rows = dict(re.findall(r"^\| `([^`]+)` \| ([^|]+) \|", page, re.M))
     wanted = {p.replace("[]", ""): n["description"] for p, n in leaves(telemetry.schema()) if p and n.get("type") != "object"}
     for path, node in leaves(telemetry.schema()):  # a list's own question, not its items'

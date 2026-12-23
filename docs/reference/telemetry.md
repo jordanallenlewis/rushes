@@ -67,8 +67,16 @@ empty, because the plan was not about those.
 Footage, pictures, sound, transcripts, prompts, the names of files, projects and profiles, folders, computer names,
 network addresses, account names, keys, and free text of any kind.
 
-Any server on the internet sees the network address a request comes from. It is not part of a report. Whoever switches
-the reports on must make sure that the server does not keep it.
+Any server on the internet sees the network address a request comes from. It is not part of a report, and the server
+that is prepared for the reports neither stores nor logs it: it keeps the report and the day it came in. It uses the
+address for a moment to stop floods.
+
+That server runs at Cloudflare, a network provider, which sees more than we keep:
+
+- It sees the network address each report comes from, the time, and the name `rushes` that the program gives itself.
+- It keeps a sample of the requests to the sites it serves for its statistics, for at least 31 days
+  ([its documentation](https://developers.cloudflare.com/observability/logs/datasets/)). Treat that sample as holding
+  network addresses. It is kept apart from the reports.
 
 ## How a report is sent
 
@@ -79,4 +87,6 @@ never followed.
 
 ## How long reports are kept
 
-Reports are to be kept for 90 days and then deleted. As nobody collects them yet, there is nothing to delete today.
+Reports are to be deleted after 90 days, and from backups up to 30 days later: the database can always be restored to any
+minute of the last [30 days](https://developers.cloudflare.com/d1/reference/time-travel/). As nobody collects reports yet,
+there is nothing to delete today.
