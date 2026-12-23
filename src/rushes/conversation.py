@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import deque
 from pathlib import Path
 from typing import Any
@@ -38,9 +39,10 @@ def _choices(run: Path) -> list[dict]:
     """Only recent editorial reasons. Never include logs, arguments or diagnostic events."""
     path = run / "work/events.ndjson"
     rows: deque[dict] = deque(maxlen=20)
-    if path.is_file():
+    try:
         with path.open("rb") as stream:
-            stream.seek(max(0, path.stat().st_size - 512_000))
+            size = stream.seek(0, 2)
+            stream.seek(max(0, size - 512_000))
             for line in stream:
                 try:
                     event = json.loads(line)
@@ -50,6 +52,8 @@ def _choices(run: Path) -> list[dict]:
                     rows.append(
                         {k: event[k][:300] for k in ("message", "choice", "why", "reason") if isinstance(event.get(k), str)}
                     )
+    except FileNotFoundError:  # Before the first event or while the next run rotates the stream.
+        return []
     return list(rows)
 
 
@@ -76,8 +80,8 @@ def _answer(ctx: Any, text: str, messages: list, at: float | None, selected: str
         from . import edit_log  # noqa: PLC0415
         from .serve.storyboard import Boards  # noqa: PLC0415
 
-        entries = edit_log.add_up(**edit_log.load(ctx.take))["entries"]
-        board = Boards().board(ctx.outdir, ctx.profile.name, entries)
+        entries = edit_log.snapshot(ctx.take)
+        board = Boards().board(ctx.outdir, ctx.profile.name, entries, read_only=True)
         if board:
             doc = board[0]
             context["storyboard"] = {
@@ -189,10 +193,16 @@ def _undo(ctx: Any, reply: dict) -> None:
         receipt.unlink()
 
 
-def turn(ctx: Any, mode: str, text: str, at: float | None, selected: str | None, undo: str | None) -> dict:
+def turn(
+    ctx: Any, mode: str, text: str, at: float | None, selected: str | None, undo: str | None, words: str | None = None
+) -> dict:
     text = text.strip()
     if mode not in ("ask", "change", "undo") or not 0 < len(text) <= directions.MAX_TEXT:
         raise RushesError("usage", "Invalid message.", fix="Ask a short question or describe a change.")
+    if words is not None and (
+        mode != "change" or not isinstance(words, str) or not 0 < len(words.strip()) <= directions.MAX_TEXT
+    ):
+        raise RushesError("usage", "Invalid reply.", fix="Give a short answer.")
     take, profile = ctx.take, ctx.profile
     with file_lock(take / thread.LOCK):
         msgs = thread.load(take)["messages"]
@@ -201,7 +211,7 @@ def turn(ctx: Any, mode: str, text: str, at: float | None, selected: str | None,
         mine = {
             "id": f"m{n + 1}",
             "from": "you",
-            "text": text,
+            "text": words or text,
             "profile": profile.name,
             "at": stamp,
             "t": at,
@@ -217,9 +227,17 @@ def turn(ctx: Any, mode: str, text: str, at: float | None, selected: str | None,
                 raise RushesError("usage", "Unknown change.", fix="Reload the conversation.")
             _undo(ctx, target)
             reply["text"] = "Undone. Run again to update the video."
+        elif selected and selected.startswith("board:"):
+            reply.update(status="unchanged", text="I can't change that yet. The storyboard has not changed.")
+        elif not (ctx.outdir / "work/edl.json").is_file():
+            reply.update(status="unchanged", text="I can't change that yet. There is no cut to edit.")
         else:
             parsed = directions.parse_to_run(ctx, profile, text, at=at, selected=selected)
             note = {"text": text, "scope": "video", "t": float(at or 0)}
+            pick = re.fullmatch(r"Script line ([1-9]\d{0,5}): use take ([1-9]\d{0,5})", text, re.I)
+            unavailable = parsed.get("unavailable")
+            if pick or unavailable:
+                parsed = {"understood": True, "changes": []}
             if not parsed["understood"]:
                 probe = feedback.apply_to_run(ctx, profile, dry_run=True, direction=thread._merge({}, parsed, note))
                 if not probe["edits_changed"] and all(n["status"] == "not_understood" for n in probe["notes"]):
@@ -229,9 +247,18 @@ def turn(ctx: Any, mode: str, text: str, at: float | None, selected: str | None,
             files = _files(ctx)
             before = {k: _read(p, k) for k, p in files.items()}
             scoped = thread._merge({}, parsed, note)
-            feedback.save(take, ctx.outdir, thread._merge(before["feedback"], parsed, note), profile)
-            result = feedback.apply_to_run(ctx, profile, direction=scoped)
+            if not pick and not unavailable:
+                feedback.save(take, ctx.outdir, thread._merge(before["feedback"], parsed, note), profile)
+            result = feedback.apply_to_run(
+                ctx, profile, direction=scoped, take_choice=(int(pick[1]), int(pick[2])) if pick else None
+            )
+            if pick and result["edits_changed"]:
+                parsed["changes"].append({"say": text})
             status, answer, said = thread._reply(parsed, result, note)
+            if status == "noted":
+                answer = "I can't change that yet. Saved as a note. The video has not changed."
+            elif not result["edits_changed"] and (pick or unavailable or result["conflicts"] or words):
+                status, answer, said = "unchanged", "I can't change that yet. The video has not changed.", []
             reply.update(
                 text=answer,
                 status=status,

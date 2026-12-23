@@ -1240,7 +1240,7 @@ def _cards(ctx: Ctx) -> dict:
             g = tools.graphics_status(st)  # HyperFrames not ready (Node too old, not installed): loud, never silent
             msg = f"graphics: off, {g['reason']}; {len(todo)} card(s) not drawn"
             log(f"WARNING: {msg}; run: {g['fix']}")
-            ctx.events.notice("warning", msg, fix=g["fix"])
+            ctx.events.notice("warning", msg, fix=g["fix"], video_t=min(c["out0"] for c in todo))
             for c in todo:
                 kind, grouped = card_type(c)
                 status = "unsupported" if grouped or kind not in cinetic_kinds else "unavailable"
@@ -1398,7 +1398,7 @@ def _cards(ctx: Ctx) -> dict:
                 msg = f"graphics: {eng.manifest.id} does not draw {what}; using the built-in renderer"
                 if named:  # the profile asked for this engine by name; with "auto" the mix is the plan, not a problem
                     log(f"WARNING: {msg}")
-                    ctx.events.notice("warning", msg)
+                    ctx.events.notice("warning", msg, video_t=c["out0"])
                 else:
                     log(msg)
         try:

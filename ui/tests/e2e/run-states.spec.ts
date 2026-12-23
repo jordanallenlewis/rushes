@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { phoneBarDistinct } from './util';
+import { phoneBarDistinct, resetFeedback } from './util';
 
 async function startRun(page: Page) {
   await page.goto('#/take/sample-take/talking-head/run');
@@ -14,6 +14,7 @@ async function startRun(page: Page) {
 // First in this file: the recorded run is finished, and the tests below start another one.
 test.describe('phone, finished run', () => {
   test.use({ viewport: { width: 393, height: 852 }, hasTouch: true });
+  test.beforeEach(async ({ page }) => resetFeedback(page));
   test('a finished run offers the video, with one name per button', async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('rushes.autonomy', 'hands-off'));
     await page.goto('#/take/sample-take/talking-head/run');
@@ -28,16 +29,16 @@ test.describe('phone, finished run', () => {
     await expect(bar.getByRole('button', { name: 'Watch' })).toHaveCount(0);
   });
 
-  test('a completed run with optional questions offers Answer and never claims to wait for review', async ({ page }) => {
+  test('a completed run with optional questions offers Watch and never claims to wait for review', async ({ page }) => {
     await page.goto('#/take/sample-take/talking-head/run');
     const bar = page.getByRole('navigation', { name: 'Take controls' });
-    await expect(bar.getByRole('button', { name: 'Answer' })).toBeVisible();
-    expect(await phoneBarDistinct(page)).toBe('Answer');
+    await expect(page.getByRole('button', { name: 'Agent, 2 questions' })).toBeVisible();
+    expect(await phoneBarDistinct(page)).toBe('Watch');
     await expect(bar.getByRole('tab', { name: 'Review' })).not.toHaveClass(/attention/);
     await expect(page.getByText('Waiting for you')).toHaveCount(0);
   });
 
-  test('Answer takes priority while running and Pause moves into More', async ({ page }) => {
+  test('Pause stays available while optional changes queue and questions go through', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
     const active = { run_id: 'active-test', take: 'sample-take', profile: 'talking-head', state: 'running', argv: [] };
     await page.route('**/api/runs', route => route.fulfill({ json: {
@@ -46,23 +47,28 @@ test.describe('phone, finished run', () => {
     await page.goto('#/take/sample-take/talking-head/run');
     await expect(page.locator('.status-pill')).toContainText('Running');
     const bar = page.getByRole('navigation', { name: 'Take controls' });
-    const answer = bar.getByRole('button', { name: 'Answer' });
-    await expect(answer).toBeVisible();
-    expect(await phoneBarDistinct(page)).toBe('Answer');
-    await page.getByRole('button', { name: /^More: cancel run/ }).click();
-    await expect(page.getByRole('menuitem', { name: 'Pause run' })).toBeVisible();
-    await page.keyboard.press('Escape');
+    await expect(bar.getByRole('button', { name: 'Pause' })).toBeVisible();
+    expect(await phoneBarDistinct(page)).toBe('Pause');
+    const answer = page.getByRole('button', { name: /^Agent, / });
     await answer.click();
     const prompt = page.getByTestId('agent-question');
     await expect(prompt).toBeFocused();
     await expect(prompt).toBeInViewport();
+    await expect(prompt).toContainText("I'll keep working.");
+    await expect(page.getByText('Changes wait until this run ends')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Queue', exact: true })).toBeDisabled();
     await prompt.getByText('Key lines only').click();
+    const box = page.getByLabel('Message to Rushes');
+    const asked = page.waitForRequest(r => r.method() === 'POST' && r.url().includes('/thread'));
+    await box.fill('Why this opening?');
+    await box.press('Enter');
+    expect((await asked).postDataJSON()).toMatchObject({ mode: 'ask' });
     const remove = prompt.getByRole('button', { name: 'Remove zoom' });
     await expect(remove).toBeInViewport();
     expect((await remove.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await remove.click();
-    const outcome = page.getByTestId('agent-decision').filter({ hasText: 'when this run ends' });
-    await outcome.getByRole('button', { name: 'Undo' }).click();
+    const queued = page.getByRole('log').locator('.you').filter({ hasText: 'Remove zoom' }).filter({ hasText: 'Queued' });
+    await queued.getByRole('button', { name: 'Cancel' }).click();
     await expect(remove).toBeVisible();
     await page.keyboard.press('Escape');
     await answer.click();

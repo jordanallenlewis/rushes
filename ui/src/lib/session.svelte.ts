@@ -25,7 +25,8 @@ export function usable(ev: unknown): ev is RushesEvent {
 
 export class Session {
   draft = $state('');
-  kept = $state<string[]>([]);
+  // Keep dismissals across desktop and phone layouts for this run only.
+  answers = $state<{ run: string | null; count: number; closed: Record<string, { time: number; line: string }> }>({ run: null, count: 0, closed: {} });
   point = $state<import('./conversation').Point | null>(null);
   board = $state.raw<import('./boardSession.svelte').BoardSession | null>(null);
   review = $state.raw<{ list: import('./reviewModel').Decision[]; seek: (time: number) => void; saving: boolean; src: string; off: number } | null>(null);

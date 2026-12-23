@@ -6,15 +6,21 @@ export async function openMode(page: Page): Promise<void> {
   await page.locator('summary', { hasText: 'Mode' }).click();
 }
 
-// Review: a direction goes in the agent's one box (D opens it); return the box. Enter
-// sends it, and in Review a change waits with the others until Apply.
+// D opens the conversation and preserves the selected item.
 export async function direct(page: Page) {
   await page.keyboard.press('d');
   const box = page.getByLabel('Message to Rushes');
   await expect(box).toBeFocused();
-  const answer = page.getByRole('button', { name: /^Stop answering/ });
-  if (await answer.isVisible()) await answer.click();
   return box;
+}
+
+// Some recordings have enough timing history for a confirmation before the POST.
+export async function submitChange(page: Page, submit: () => Promise<void>) {
+  const confirm = page.getByRole('button', { name: /^(Make change|Go ahead)$/ });
+  const post = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/thread'));
+  await submit();
+  if (await Promise.race([post.then(() => false), confirm.waitFor().then(() => true)])) await confirm.click();
+  return (await post).postDataJSON();
 }
 
 // Review's primary: "Apply 2 changes". What it re-runs from is in its tooltip.

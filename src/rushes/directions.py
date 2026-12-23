@@ -218,6 +218,24 @@ def parse(text: str, pack: dict, *, at: float | None = None, selected: str | Non
     s, question = _words(text)
     if question:
         return no(f"“{text.strip()}” reads as a question, not a direction")
+    if selected and (
+        match := re.fullmatch(r"remove (zoom|camera move|dissolve|all music|background sound)(?: at [0-9]+:[0-5][0-9])?", s)
+    ):
+        hit = _index(pack).get(selected)
+        sound = {"all music": "music", "background sound": "ambience"}.get(match[1])
+        if not hit or hit[1].get("stale") or hit[0] != ("sound" if sound else "moves") or (sound and hit[1]["kind"] != sound):
+            return {**no("The selected choice is no longer available"), "unavailable": True}
+        sec, item = hit
+        entry = {"id": selected, "rev": item["rev"], "action": "reject"}
+        change = _change(entry, sec, text, item.get("out0"), item)
+        return {"understood": True, "changes": [change], "message": text}
+    if match := re.fullmatch(
+        r"captions: (key lines only|every sentence|off)(?:, instead of (?:every sentence|key lines only|off))?", s
+    ):
+        mode = {"key lines only": "emphasis", "every sentence": "running", "off": "off"}[match[1]]
+        say = f"Captions: {match[1]}"
+        change = {"profile": {"captions.mode": mode}, "say": say, "stage": "captions", "t": None}
+        return {"understood": True, "changes": [change], "message": say}
     parts = _JOIN.split(s)
     changes: list[dict] = []
     for part in parts:

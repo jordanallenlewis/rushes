@@ -87,3 +87,12 @@ describe("serve's own considering / decided (events.py)", () => {
     expect(s.decisions[0].choice).toBe('jump cut at 4.00 s: none of them');
   });
 });
+
+it('retains clip-relative playback and the chosen take after run_end', () => {
+  const candidates = [
+    { label: 'Take 1', source: 'first.mp4', start: 3, duration: 2, score: 0.9, recommended: false },
+    { label: 'Take 2', source: 'next.mp4', start: 0, duration: 1, score: 0.8, recommended: true },
+  ];
+  const s = fold([e('decided', { stage: 'retakes', message: 'take of line 4', candidates }), e('run_end')]);
+  expect(s.decisions[0].takes).toMatchObject({ question: 'Script line 4', candidates });
+});

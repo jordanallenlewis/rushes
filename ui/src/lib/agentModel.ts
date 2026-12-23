@@ -8,6 +8,10 @@ export interface Candidate {
   id: string;
   label: string;
   score?: number;
+  recommended?: boolean;
+  source?: string;
+  start?: number;
+  duration?: number;
   evidence?: string;
   preview?: string; // run-relative image or audio path
 }
@@ -30,6 +34,7 @@ export interface Decided {
   stage: string | null;
   t: number;
   video_t?: number;
+  takes?: Considering;
 }
 export interface Uncertain {
   id: string;
@@ -68,6 +73,7 @@ const items = (v: unknown): { text: string; reason: string | null }[] =>
 const candidates = (v: unknown): Candidate[] =>
   Array.isArray(v)
     ? v.filter(obj).filter((x) => typeof x.label === 'string').map((x, i) => ({
+        recommended: x.recommended === true, source: str(x.source) || undefined, start: num(x.start), duration: num(x.duration),
         id: str(x.id, `o${i}`), label: x.label as string, score: num(x.score), evidence: str(x.evidence) || undefined, preview: str(x.preview) || undefined,
       }))
     : [];
@@ -141,6 +147,10 @@ export function agentReduce(s: AgentView, ev: { type: string; run?: string }): A
       const when = str(e.message).match(/ at (\d+(?:\.\d+)?)\s?s$/);
       if (d.video_t == null && when) d.video_t = Number(when[1]);
       d.rejected = d.rejected.map((x) => ({ ...x, label: plainRejected(x.label) }));
+      const line = str(e.message).match(/^take of line (\d+)$/)?.[1];
+      if (line && Array.isArray(e.candidates) && e.candidates.length > 1) {
+        d.takes = { id: str(e.of) || d.id, stage: e.stage, t: e.t, question: `Script line ${line}`, criteria: [], candidates: options(e.candidates, e.scores) };
+      }
       // A decided closes the open considering (the one it names with `of`, when it names one).
       const closes = s.considering && (!str(e.of) || s.considering.id === str(e.of));
       const considering = closes ? null : s.considering;

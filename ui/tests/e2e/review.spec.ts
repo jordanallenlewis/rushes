@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { applyButton, detailX, direct, resetFeedback, seekOverview } from './util';
+import { applyButton, detailX, direct, submitChange, resetFeedback, seekOverview } from './util';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
@@ -142,11 +142,15 @@ test('before / after at the playhead', async ({ page }) => {
   await expect(page.locator('.ba img').first()).toBeVisible();
 });
 
-test('a direction said to the agent in Review is proposed before it is applied', async ({ page }) => {
-  const box = await direct(page);
-  await box.fill('Tighter cut in the intro');
-  await box.press('Enter');
-  await expect(page.getByText('direction: Tighter cut in the intro')).toBeVisible();
+test('Review lets the person clear the selected reference while keeping the question', async ({ page }) => {
+  const item = page.locator('li.dec').filter({ hasText: 'Piece 2' });
+  await item.locator('button.body').click();
+  await direct(page);
+  const reference = page.getByRole('button', { name: /Remove reference to Piece 2, [0-9]+:[0-9]+/ });
+  await expect(reference).toBeVisible();
+  await reference.click();
+  await expect(reference).toHaveCount(0);
+  await expect(page.getByTestId('agent-question')).toBeVisible();
 });
 
 test('before / after offers a stage without pictures as off, with the reason and a re-run that keeps them (#455)', async ({ page }) => {
@@ -170,33 +174,24 @@ test('before / after offers a stage without pictures as off, with the reason and
   await expect.poll(() => body).toMatchObject({ only: ['skin', 'bokeh'], force: true, set: ['render.keep_mezzanine=true'] });
 });
 
-// Typed directions (#453): the parser's proposal shows in plain words before Apply; what it does not understand is
-// kept as a note and the studio says plainly that it was NOT applied.
-test('a typed direction about the picked decision becomes a proposed change in plain words', async ({ page }) => {
-  const list = page.getByRole('region', { name: 'Decisions', exact: true });
-  const piece = list.locator('li.dec').filter({ hasText: 'Piece 2' });
+test('a Review direction uses the picked decision in a normal change', async ({ page }) => {
+  const piece = page.locator('li.dec').filter({ hasText: 'Piece 2' });
   await piece.locator('button.body').click();
   const box = await direct(page);
   await box.fill('Remove this.');
-  await box.press('Enter');
-  await expect(page.getByRole('log', { name: 'Conversation with the agent' })).toContainText('Proposed: Remove piece 2. Press Apply to make it so.');
-  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText('Remove piece 2');
-  await expect(piece.getByRole('button', { name: /^Reject/ })).toHaveAttribute('aria-pressed', 'false'); // proposed, not voted
-  await page.getByRole('button', { name: /^Save feedback/ }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Feedback saved' })).toBeVisible();
-  const fb = await page.evaluate(async () => (await (await fetch('/api/takes/sample-take/feedback?profile=talking-head')).json()).data);
-  expect(fb.decisions).toContainEqual(expect.objectContaining({ id: 'cut:6b42507e1c', action: 'reject', note: '[proposed] Remove piece 2' }));
+  const body = await submitChange(page, () => box.press('Enter'));
+  expect(body).toMatchObject({ id: await piece.getAttribute('data-id'), text: 'Remove this.', mode: 'change' });
+  const reply = page.getByTestId('thread-message').last();
+  await expect(reply).toContainText('Changed: Remove this.');
+  await reply.getByText('Undo').click();
+  await expect(reply).toContainText('Undone.');
 });
 
 test('a direction nothing understands stays a note and says it was not applied', async ({ page }) => {
   const box = await direct(page);
   await box.fill('Make it feel more cinematic');
-  await box.press('Enter');
-  await expect(page.getByRole('log', { name: 'Conversation with the agent' })).toContainText('NOT applied');
-  const shape = page.getByRole('region', { name: 'Shape the video' });
-  await expect(shape.locator('.proposed.kept')).toContainText('Not applied · kept as notes');
-  await expect(shape.locator('.proposed.kept')).toContainText('direction: Make it feel more cinematic');
-  await expect(shape.locator('.proposed:not(.kept)').filter({ hasText: 'Make it feel more cinematic' })).toHaveCount(0); // not listed as something Apply will do
+  await submitChange(page, () => box.press('Enter'));
+  await expect(page.getByTestId('thread-message').last()).toContainText("I can't change that yet.");
 });
 
 // Apply after a reject or a restore (#454): apply names the stage, and the studio re-runs from it, with a toast.

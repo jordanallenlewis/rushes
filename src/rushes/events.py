@@ -603,7 +603,14 @@ class Events:
             self.emit("gate", stage, gate=name, ok=bool(ok), warn_only=bool(warn_only))
 
     def notice(
-        self, kind: str, message: str, *, fix: str = "", models: list[str] | None = None, stage: str | None = None
+        self,
+        kind: str,
+        message: str,
+        *,
+        fix: str = "",
+        models: list[str] | None = None,
+        stage: str | None = None,
+        video_t: float | None = None,
     ) -> None:
         """Something the user should know or fix while the running stage goes on in a degraded way (a missing model):
         ``kind`` warning or notice, ``message``, ``fix`` (one command, for the GUI to offer), ``models`` it names.
@@ -612,7 +619,9 @@ class Events:
             stage = self._current(stage)
             if stage is None:
                 return
-            extra = {"models": list(models)} if models else {}
+            extra: dict[str, Any] = {"models": list(models)} if models else {}
+            if video_t is not None:
+                extra["video_t"] = video_t
             self.emit("notice", stage, kind=kind, message=message[:2000], fix=fix, **extra)
 
     def device(self, backend: str, engine: str | None = None) -> None:

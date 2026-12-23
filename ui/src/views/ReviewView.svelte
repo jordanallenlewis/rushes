@@ -224,7 +224,7 @@
   function seek(x: number) {
     unskim();
     t = Math.min(Math.max(0, x), duration || 0);
-    s.point = { at: t };
+    if (!s.point?.id) s.point = { at: t };
     if (video && Math.abs(video.currentTime - (t + off)) > 0.01) video.currentTime = t + off;
   }
   // Skimming: the picture shows the moment you point at on the timeline; the playhead and its timecode stay.
@@ -262,7 +262,7 @@
   function pick(d: Decision, focus = false) {
     seek(d.t0 + 0.001);
     picked = d.id;
-    s.point = { id: d.id, at: d.t0, label: d.text?.slice(0, 36) || 'Selection' };
+    s.point = { id: d.id, at: d.t0, label: d.label };
     if (focus) void focusRow(d.id);
   }
   // Keys keep the focus on the row they act on, so the next key lands where you are looking. A focus that is
@@ -859,7 +859,7 @@
 
   <Timeline
     {duration}
-    bind:time={() => t, (value) => { t = value; s.point = { at: value }; }}
+    bind:time={() => t, (value) => { t = value; if (!s.point?.id) s.point = { at: value }; }}
     bind:span
     peaks={s.peaks}
     words={s.words}

@@ -1207,7 +1207,8 @@ paths:
         supply the saved reply id in undo and the original profile. Undo restores the affected values without starting
         a run and refuses a conflicting later edit. The three modes return message, reply, rerun_from, next and run.
         The optional undoable flag on a reply is computed from a local undo record beside the Studio settings.
-        Studio queues messages while a run holds the take. A direct write while busy returns 409.
+        Studio queues changes and undo while a run holds the take. Questions can read the latest snapshots during a run.
+        For a choice, text names the subject and words contains the person's reply for the conversation. A direct write while busy returns 409.
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       requestBody:
         content:
@@ -1219,6 +1220,7 @@ paths:
                 text: {type: string}
                 profile: {type: string}
                 mode: {type: string, enum: [ask, change, undo]}
+                words: {type: string, minLength: 1, maxLength: 2000}
                 undo: {type: string}
                 at: {type: number}
                 id: {type: string}

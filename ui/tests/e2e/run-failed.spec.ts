@@ -16,10 +16,10 @@ test('both final checks and the video come before details on a phone', async ({ 
   const watch = strip.locator('.actions button').first();
   await expect(watch).toHaveText('Watch the video');
   expect(await strip.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  expect(await phoneBarDistinct(page)).toBe('Answer'); // the strip keeps the fixes
+  expect(await phoneBarDistinct(page)).toBe(''); // the strip keeps the fixes
   await watch.click();
   await expect(page).toHaveURL(/\/outputs$/);
-  expect(await phoneBarDistinct(page)).toBe('Answer');
+  expect(await phoneBarDistinct(page)).toBe('Checks');
 });
 
 test('a failed check explains the problem and sends the named repair', async ({ page }) => {

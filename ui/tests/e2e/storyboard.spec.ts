@@ -195,6 +195,9 @@ test('a refused edit is taken back and says why', async ({ page }) => {
 });
 
 test('making one: nothing, then the files, then parts that can be looked at while it goes on', async ({ page }) => {
+  await page.route('**/api/runs', route => route.fulfill({ json: {
+    rushes_json: 1, command: 'serve runs', ok: true, warnings: [], data: [],
+  } }));
   const s = await open(page, { ready: false });
   await expect(page.getByRole('heading', { name: 'See your video before it is made' })).toBeVisible();
   await page.getByRole('button', { name: 'Make storyboard' }).click();

@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { resetFeedback } from './util';
+import { resetFeedback, submitChange } from './util';
 
 test.beforeEach(async ({ page }) => {
   await resetFeedback(page);
+  await page.route('**/api/runs', r => r.fulfill({ json: { rushes_json: 1, command: 'serve runs', ok: true, warnings: [], data: [] } }));
   await page.goto('#/take/sample-take/talking-head/run');
 });
 
@@ -13,11 +14,12 @@ test('every decision is one short message; the unsure one asks inside its own, a
   await expect(agent.getByRole('region', { name: 'Worth a look' })).toHaveCount(0);
   const current = log.getByTestId('agent-question');
   await expect(current).toHaveCount(1);
-  await expect(current).toContainText('1 more question after this');
-  await expect(log.locator(':scope > :last-child')).toContainText('I used captions on every sentence.');
+  await expect(current).toContainText('Optional, 1 of 2');
+  await expect(log.locator(':scope > :last-child')).toContainText('Which lines should have captions?');
   await expect(agent.getByText('Bigger captions')).toHaveCount(0);
-  await current.getByRole('button', { name: 'Key lines only' }).click();
-  await expect(log.getByRole('button', { name: 'Save feedback' })).toBeVisible();
+  await current.getByRole('button', { name: /Every sentence/ }).click();
+  await expect(log.getByText('Kept: every sentence')).toBeVisible();
+  await expect(current).toContainText('Optional, 2 of 2');
   const unsure = current.getByTestId('agent-decision');
   await expect(unsure).toHaveCount(1);
   await expect(unsure).toContainText('Does the slight zoom at 0:21 help?');
@@ -27,41 +29,33 @@ test('every decision is one short message; the unsure one asks inside its own, a
   expect(widths).toHaveLength(2);
   expect(widths[0]).toBeCloseTo(widths[1], 0);
   await unsure.getByText('Keep zoom').click();
-  const outcome = log.getByTestId('agent-decision').filter({ hasText: 'Zoom kept.' });
-  await outcome.getByRole('button', { name: 'Undo' }).click();
-  await expect(unsure.getByText('Keep zoom')).toBeVisible();
-  // what it says has no percentages: they wait behind Details
-  const said = await log.evaluate((el) => [...el.querySelectorAll('[data-testid="agent-decision"] > p')].map((p) => p.textContent).join(' '));
-  expect(said).not.toContain('%');
-  // a sure choice offers Show me and Change on hover only
+  await expect(log.getByText('Kept: zoom')).toBeVisible();
+  await expect(current).toHaveCount(0);
   const sure = log.getByTestId('agent-decision').filter({ hasText: 'I kept the second take' });
-  const bar = sure.locator('.acts');
-  expect(await bar.evaluate((el) => getComputedStyle(el).opacity)).toBe('0');
-  await sure.hover();
-  await expect.poll(() => bar.evaluate((el) => getComputedStyle(el).opacity)).toBe('1');
-  // the finished steps are one quiet line that opens
-  const steps = log.getByRole('button', { name: /^Finished \d+ editing steps$/ });
+  const menu = sure.getByRole('button', { name: /^Actions for/ });
+  await expect(menu).toBeVisible();
+  await menu.press('Enter');
+  await expect(sure.getByRole('button', { name: 'Change' })).toBeVisible();
+  const steps = log.getByRole('button', { name: /^\d+ steps completed$/ });
   await expect(steps).toHaveAttribute('aria-expanded', 'false');
   await steps.click();
   await expect(steps).toHaveAttribute('aria-expanded', 'true');
 });
 
-test('Show me pins a rendered frame, Change gives the box the moment, and an answer is kept as feedback', async ({ page }) => {
+test('a linked time pins a rendered frame and Change gives the box the moment', async ({ page }) => {
   const agent = page.getByRole('complementary', { name: 'Agent' });
   const log = agent.getByRole('log', { name: 'Conversation with the agent' });
   const timed = log.getByTestId('agent-decision').filter({ hasText: 'I zoomed in at 0:12' });
-  await timed.hover();
-  await timed.getByRole('button', { name: 'Show me' }).click();
+  await timed.getByRole('button', { name: '0:12', exact: true }).click();
   await expect(page.getByLabel('Live frame')).toContainText('rendered frame');
-  await timed.hover();
+  await timed.getByRole('button', { name: /^Actions for/ }).click();
   await timed.getByRole('button', { name: 'Change' }).click();
-  await expect(agent.getByRole('button', { name: 'Remove reference to 0:12' })).toBeVisible();
+  await expect(agent.getByRole('button', { name: 'Remove reference to Zoom, 0:12' })).toBeVisible();
   await expect(agent.getByLabel('Message to Rushes')).toBeFocused();
 
-  await log.getByTestId('agent-question').first().getByRole('button', { name: 'Keep it' }).click();
-  await page.getByRole('tab', { name: 'Review' }).click();
-  await expect(page.locator('[data-command="review.save"]:visible')).toContainText('Save feedback');
-  await expect(page.getByLabel('unsaved')).toBeVisible();
+  await agent.getByRole('button', { name: /Remove reference/ }).click();
+  await expect(agent.getByText('About Zoom, 0:12')).toHaveCount(0);
+  await log.getByTestId('agent-notes').getByRole('button', { name: 'Watch 0:21' }).click();
 });
 
 test('where-steps-run lists heavy work, lets the heavy steps choose a device and closes with Escape', async ({ page }) => {
@@ -83,23 +77,33 @@ test('where-steps-run lists heavy work, lets the heavy steps choose a device and
   await expect(page.getByRole('button', { name: 'Where steps run' })).toBeFocused();
 });
 
-test('a saved answer and keep survive opening Run directly and appear in Review', async ({ page }) => {
+test('an offered choice posts one contextual change, survives reload and supports Undo', async ({ page }) => {
   const log = page.getByRole('log', { name: 'Conversation with the agent' });
-  try {
-    await log.getByText('Key lines only', { exact: true }).click();
-    await log.getByText('Keep zoom', { exact: true }).click();
-    const outcome = log.getByTestId('agent-decision').filter({ hasText: 'Zoom kept.' });
-    const saved = page.waitForRequest(r => r.method() === 'POST' && /\/feedback\?/.test(r.url()));
-    await outcome.getByRole('button', { name: 'Save feedback' }).click();
-    expect((await saved).postDataJSON().decisions).toContainEqual({ id: 'move:7a2f10c3d4', action: 'approve' });
-    await expect(outcome).toContainText('Feedback saved.');
-    await page.reload();
-    await expect(outcome).toContainText('Feedback saved.');
-    await expect(log).toContainText('You answered “Key lines only”.');
-    await expect(log.getByTestId('agent-question')).toHaveCount(0);
-    await page.getByRole('tab', { name: 'Review', exact: true }).click();
-    await expect(page.locator('li.dec[data-id="move:7a2f10c3d4"]')).toHaveAttribute('data-state', 'kept');
-  } finally {
-    await resetFeedback(page);
-  }
+  const body = await submitChange(page, () => log.getByRole('button', { name: 'Key lines only' }).click());
+  expect(body).toMatchObject({ mode: 'change', words: 'Key lines only', text: 'Captions: key lines only, instead of every sentence' });
+  const reply = log.getByTestId('thread-message').filter({ hasText: 'Changed: Captions:' }).last();
+  await expect(reply.getByText('Undo')).toBeVisible();
+  await page.reload();
+  await expect(log.getByTestId('thread-message').getByText('Key lines only', { exact: true }).last()).toBeVisible();
+  await reply.getByText('Undo').click();
+  await expect(log.getByTestId('thread-message').last()).toContainText('Undone.');
+});
+
+test('compare source takes, inspect a score and send the numbered choice', async ({ page }) => {
+  await page.getByRole('button', { name: 'Compare 2 takes' }).click();
+  const options = page.getByRole('region', { name: 'Deciding between' });
+  await expect(options.getByText('Recommended')).toBeVisible();
+  const score = options.getByText('Take 1, score: 0.41');
+  await expect(score).toBeHidden();
+  await options.locator('summary').first().click();
+  await expect(score).toBeVisible();
+  await options.getByRole('button', { name: /Play Take 1 at 0:03, 2.1 seconds/ }).click();
+  const clip = options.locator('video');
+  await expect(clip).toHaveAttribute('src', /source\/take\.mp4/);
+  await expect.poll(() => clip.evaluate(el => (el as HTMLVideoElement).currentTime)).toBeGreaterThanOrEqual(3.19);
+  const turn = await submitChange(page, () => options.getByRole('button', { name: 'Use take 1' }).click());
+  expect(turn).toMatchObject({ mode: 'change', words: 'Use take 1', text: 'Script line 3: use take 1' });
+  const reply = page.getByTestId('thread-message').filter({ hasText: 'Changed: Script line 3:' }).last();
+  await reply.getByText('Undo').click();
+  await expect(page.getByTestId('thread-message').last()).toContainText('Undone.');
 });

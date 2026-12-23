@@ -839,6 +839,7 @@ def test_graphics_on_without_hyperframes_is_a_loud_notice_not_silence(ctx_factor
     evs = [json.loads(x) for x in sink.getvalue().splitlines() if x.strip()]
     (n,) = [e for e in evs if e["type"] == "notice"]
     assert n["kind"] == "warning" and n["fix"] == "rushes tools install hyperframes"
+    assert n["video_t"] == 1.0
     assert "Node 20 is too old (need 22.19+)" in n["message"]
     assert any(x.startswith("WARNING") and "rushes tools install hyperframes" in x for x in logs)
     doc = read_artifact(ctx.w("graphics.json"), "graphics")

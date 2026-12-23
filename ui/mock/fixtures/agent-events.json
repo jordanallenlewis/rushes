@@ -27,7 +27,7 @@
     {
       "type": "considering",
       "id": "c-retake-3",
-      "question": "Which take of \u201cThe first thing you need to know\u201d?",
+      "question": "Script line 3",
       "criteria": [
         "fluency",
         "no false start",
@@ -36,15 +36,23 @@
       "candidates": [
         {
           "id": "take-1",
-          "label": "First attempt",
+          "label": "Take 1",
           "score": 0.41,
-          "evidence": "stops after \u201cis that.\u201d"
+          "evidence": "stops after \u201cis that.\u201d",
+          "source": "take.mp4",
+          "start": 3.2,
+          "duration": 2.1,
+          "recommended": false
         },
         {
           "id": "take-2",
-          "label": "Second attempt",
+          "label": "Take 2",
           "score": 0.92,
-          "evidence": "complete, steady pace"
+          "evidence": "complete, steady pace",
+          "source": "take.mp4",
+          "start": 7.1,
+          "duration": 3.5,
+          "recommended": true
         }
       ],
       "_hold": 6
@@ -63,7 +71,30 @@
       ],
       "confidence": 0.92,
       "video_t": 7.1,
-      "decision": "removed:7.1"
+      "decision": "removed:7.1",
+      "message": "take of line 3",
+      "candidates": [
+        {
+          "id": "take-1",
+          "label": "Take 1",
+          "score": 0.41,
+          "evidence": "stops after \u201cis that.\u201d",
+          "source": "take.mp4",
+          "start": 3.2,
+          "duration": 2.1,
+          "recommended": false
+        },
+        {
+          "id": "take-2",
+          "label": "Take 2",
+          "score": 0.92,
+          "evidence": "complete, steady pace",
+          "source": "take.mp4",
+          "start": 7.1,
+          "duration": 3.5,
+          "recommended": true
+        }
+      ]
     }
   ],
   "plan": [
@@ -124,7 +155,8 @@
       "type": "notice",
       "kind": "warning",
       "message": "no face track on piece 4: the camera moves leave it static",
-      "fix": "rushes run sample-take --only analyze --force"
+      "fix": "rushes run sample-take --only analyze --force",
+      "video_t": 21
     },
     {
       "type": "considering",

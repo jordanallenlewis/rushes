@@ -20,21 +20,21 @@ test('agent panel says each decision with its reason from a recorded run (audit 
   const decision = (text: string) => agent.getByTestId('agent-decision').filter({ hasText: text });
   await expect(agent).toContainText('I kept the second take because you finished the sentence and spoke more steadily.');
   const retake = decision('I kept the second take');
-  await retake.hover();
-  await retake.getByRole('button', { name: 'Details' }).click(); // what it turned down, how sure, the raw record: behind Details
+  await retake.getByRole('button', { name: /^Actions for/ }).click();
+  await retake.getByRole('button', { name: /^Details:/ }).click(); // what it turned down, how sure, the raw record: behind Details
   await expect(retake).toContainText('Instead of: First attempt (false start)');
   // serve's own shapes (events.py): decided with message / chosen / reason / decision_id, and a notice
   await expect(agent).toContainText('I zoomed in at 0:12 to hide the cut.');
   const timed = decision('I zoomed in at 0:12');
-  await timed.hover();
+  await timed.getByRole('button', { name: /^Actions for/ }).click();
   await timed.getByRole('button', { name: 'Details' }).click();
   await expect(timed).toContainText('punch-in at 12.40 s: kind punch-in');
   await expect(timed).toContainText('How sure: fairly sure, 87%');
   // a note is a message of its own, and a question stays open at the bottom with its choices
-  await expect(agent.getByTestId('agent-notes')).toContainText(/I couldn’t follow your face in part 4/i);
-  const question = agent.getByTestId('agent-question').filter({ hasText: 'I used captions on every sentence.' });
+  await expect(agent.getByTestId('agent-notes')).toContainText(/I lost track of your face/i);
+  const question = agent.getByTestId('agent-question').filter({ hasText: 'Which lines should have captions?' });
   await expect(question.getByRole('button', { name: 'Key lines only' })).toBeVisible();
-  await expect(question.getByRole('button', { name: 'Keep it' })).toBeVisible();
+  await expect(question.getByRole('button', { name: /Current:.*Every sentence/ })).toBeVisible();
   await expect(agent.getByRole('textbox')).toHaveCount(1);
 });
 
@@ -125,13 +125,14 @@ test('agent panel: deciding between, and pick this instead', async ({ page }) =>
   await startExistingRun(page);
   const deciding = page.getByRole('region', { name: 'Deciding between' });
   await expect(deciding).toBeVisible({ timeout: 20_000 });
-  // two rows, each with its score as a bar, and a plain 28 px button to overrule the agent
-  await expect(deciding.getByRole('meter')).toHaveCount(2);
-  const pick = deciding.getByRole('button', { name: /^Pick this/ }).first();
-  expect((await pick.boundingBox())!.height).toBe(28);
-  await expect(pick).not.toHaveClass(/primary/);
-  await pick.click();
-  await expect(page.getByRole('status').filter({ hasText: 'Asked the agent to use' })).toBeVisible();
+  await expect(deciding.getByRole('meter')).toHaveCount(0);
+  await expect(deciding.getByText('Recommended')).toBeVisible();
+  await expect(deciding.getByRole('button', { name: /Play Take 1/ })).toBeVisible();
+  await deciding.locator('summary').first().click();
+  await expect(deciding.getByText(/score: 0.41/)).toBeVisible();
+  await deciding.getByRole('button', { name: 'Use take 1' }).click();
+  await expect(page.getByRole('log').getByText('Queued')).toBeVisible();
+  await page.getByRole('log').getByRole('button', { name: 'Cancel' }).click();
   await cancelLiveRun(page);
 });
 

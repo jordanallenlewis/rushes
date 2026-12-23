@@ -2,7 +2,7 @@ import type { BoardSession } from './boardSession.svelte';
 import { promiseOf, place, TITLE_MOST } from './storyboard';
 
 export interface BoardQuestion {
-  id: string; label: string; ask: string; options: string[]; fallback: string; important: boolean;
+  id: string; current: string; label: string; ask: string; options: string[]; fallback: string; important: boolean;
   choose?: (value: string) => void;
 }
 
@@ -13,7 +13,7 @@ export function boardQuestions(board: BoardSession): BoardQuestion[] {
   const titles = promiseOf(board.doc, board.now.title).titles;
   const questions: BoardQuestion[] = [];
   if (parts.length > 1) questions.push({
-    id: 'opening', label: 'Opening', ask: 'Which part should open the video?',
+    id: 'opening', current: board.names[parts[0].id], label: 'Opening', ask: 'Which part should open the video?',
     options: parts.slice(0, 3).map(p => board.names[p.id]), important: true,
     fallback: 'I kept the opening with “' + board.names[parts[0].id] + '”.',
     choose(value) {
@@ -23,7 +23,7 @@ export function boardQuestions(board: BoardSession): BoardQuestion[] {
     },
   });
   questions.push({
-    id: 'title', label: 'Title', ask: 'What should we call it?', important: false,
+    id: 'title', current: board.now.title, label: 'Title', ask: 'What should we call it?', important: false,
     options: [...new Set([board.now.title, ...titles].filter(Boolean))],
     fallback: 'I kept the title “' + board.now.title + '”.',
     choose(value) {
@@ -32,14 +32,14 @@ export function boardQuestions(board: BoardSession): BoardQuestion[] {
     },
   });
   for (const part of parts.slice(1)) questions.push({
-    id: part.id, label: 'Story', ask: `Keep “${board.names[part.id]}” in the story?`,
+    id: part.id, current: 'Keep it', label: 'Story', ask: `Keep “${board.names[part.id]}” in the story?`,
     options: ['Keep it', 'Leave it out'], fallback: '', important: false,
     choose(value) {
       if (value === 'Leave it out') board.edit(`Removed “${board.names[part.id]}”`, { [`beats/${part.id}/keep`]: { keep: false } });
     },
   });
   board.doc.questions.forEach((q, i) => questions.push({
-    id: 'board-' + i, label: 'Plan', ask: q.ask, options: ['Keep the plan', 'Revisit this'],
+    id: 'board-' + i, current: 'Keep the plan', label: 'Plan', ask: q.ask, options: ['Keep the plan', 'Revisit this'],
     fallback: 'I kept the proposed plan.', important: !!q.beat,
   }));
   return questions;

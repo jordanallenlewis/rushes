@@ -261,10 +261,10 @@ it('preserves local and remote display names in status and device details', () =
   }
 });
 
-it('offers Answer before Pause, Resume, Watch and Fix, except for read-only or sign-off', () => {
+it('reserves Answer for a pending decision outside a run or sign-off', () => {
   for (const kind of ['running', 'paused', 'done', 'failed']) {
     const summary = { kind, needsYou: null } as RunSummary;
-    expect(offerAnswer(summary, true, false)).toBe(true);
+    expect(offerAnswer(summary, true, false)).toBe(kind === 'done' || kind === 'failed');
     expect(offerAnswer(summary, false, false)).toBe(false);
     expect(offerAnswer(summary, true, true)).toBe(false);
   }

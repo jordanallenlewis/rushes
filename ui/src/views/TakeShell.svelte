@@ -46,7 +46,8 @@
   let confirmState = $state<null | { title: string; message: string; confirmLabel: string; cancelLabel?: string; destructive?: boolean; action: () => void }>(null);
   const onBoard = $derived(app.route.view === 'storyboard' && !!app.caps.storyboard);
   let panel = $state<ReturnType<typeof AgentPanel>>();
-  let hasQuestion = $state(false);
+  let count = $state(0);
+  let blocking = $state(false);
   let sheet = $state<HTMLDialogElement>();
   const inspectorOpen = $derived(shell.inspector());
   const inspectorKeys = $derived(commands.shown('panel.inspector', 'Mod+Alt+I'));
@@ -82,7 +83,7 @@
     if (!sheet || sheet.open) return;
     sheet.showModal();
     sheet.focus();
-    panel?.reveal(hasQuestion);
+    panel?.reveal(count > 0);
   }
   async function talk() {
     if (shell.phone) openSheet();
@@ -131,7 +132,7 @@
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
-  const answerFirst = $derived(shell.phone && offerAnswer(summary, hasQuestion, readOnly));
+  const answerFirst = $derived(shell.phone && offerAnswer(summary, blocking, readOnly));
   // Unsigned groups alone never mean the render is waiting.
   const awaitsReview = $derived(!!summary.needsYou);
   const modeLive = $derived(!!s.active || summary.kind === 'needs-you');
@@ -258,7 +259,7 @@
     {:else if summary.kind === 'idle' && !s.loadError && !readOnly}{#if !onBoard}<button class="btn primary bar-action" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Run</button>{/if}{/if}
     <button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{inspectorOpen ? 'Hide' : 'Show'} the inspector" aria-pressed={inspectorOpen} title="{inspectorOpen ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector()}><Icon name="inspector" /></button>
     <!-- a phone's bottom bar holds the views and one next step (#236): the agent's sheet opens from up here -->
-    {#if shell.phone}<button class="btn icon ghost" aria-label="Agent" title="Agent" aria-haspopup="dialog" onclick={openSheet}><Icon name="bot" /></button>{/if}
+    {#if shell.phone}<button class="btn ghost agent-link" aria-label={count ? `Agent, ${count} ${count === 1 ? 'question' : 'questions'}` : 'Agent'} title="Agent" aria-haspopup="dialog" onclick={openSheet}><Icon name="bot" />{count || ''}</button>{/if}
     <div class="more-wrap" bind:this={moreWrap}>
       <button class="btn icon ghost" bind:this={moreButton} aria-label="More: cancel run, output folder, shortcuts" aria-haspopup="menu" aria-expanded={moreOpen} onclick={openMore}><Icon name="more" /></button>
       {#if moreOpen}
@@ -269,7 +270,7 @@
             <button role="menuitem" data-command="review.redo" disabled={!s.canRedo} onclick={() => s.redo()}>Redo<span class="kbd">{redoKeys}</span></button>
           {/if}
           <!-- where the view has the toolbar's actions (Review), pausing and starting the run are here -->
-          {#if s.active && (viewHasActions || answerFirst)}<button role="menuitem" data-command="run.pause" disabled={busy} onclick={() => { closeMore(); void control(paused ? 'resume' : 'pause'); }}>{paused ? 'Resume run' : 'Pause run'}</button>{/if}
+          {#if s.active && viewHasActions}<button role="menuitem" data-command="run.pause" disabled={busy} onclick={() => { closeMore(); void control(paused ? 'resume' : 'pause'); }}>{paused ? 'Resume run' : 'Pause run'}</button>{/if}
           {#if !hasRun && viewHasActions && !s.active && !readOnly}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>Start the run</button>{/if}
           {#if s.active}<button role="menuitem" data-command="run.cancel" onclick={() => { closeMore(false); cancelRun(); }}>Cancel run</button>{/if}
           {#if hasRun && !readOnly}<button role="menuitem" data-command="run.start" onclick={() => { closeMore(false); void startFromHeader(); }}>{run.ended ? 'Run again' : 'Run from the start'}</button>{/if}
@@ -299,7 +300,7 @@
   </div>
   {#snippet conversation()}
     {#if summary.failure && !onBoard}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
-    <div class="agent-panel"><AgentPanel bind:this={panel} bind:hasQuestion bind:copilot tabbed={!shell.phone && (onReview || onOutputs) && !!shell.slots.item} {s} {readOnly} {summary} onclose={shell.phone ? () => sheet?.close() : undefined} /></div>
+    <div class="agent-panel"><AgentPanel bind:this={panel} bind:count bind:blocking bind:copilot tabbed={!shell.phone && (onReview || onOutputs) && !!shell.slots.item} {s} {readOnly} {summary} onclose={shell.phone ? () => sheet?.close() : undefined} /></div>
   {/snippet}
   {#if shell.phone}
     {#if (onReview || onOutputs) && shell.slots.item}
@@ -341,6 +342,7 @@
 {#if confirmState}<ConfirmDialog title={confirmState.title} message={confirmState.message} confirmLabel={confirmState.confirmLabel} cancelLabel={confirmState.cancelLabel} destructive={confirmState.destructive} oncancel={() => closeConfirm()} onconfirm={() => closeConfirm(true)} />{/if}
 
 <style>
+  .agent-link { min-width: var(--h-touch); min-height: var(--h-touch); padding-inline: var(--s-2); }
   .phone-item { border-top: 1px solid var(--c-line); }
   /* the phone's sheet: the box at its foot stays above the keyboard (--keyboard is how much of the screen it covers) */
   dialog[open] { display: flex; flex-direction: column; width: 100%; max-width: 100%; height: min(90dvh, calc(100dvh - var(--keyboard, 0px) - var(--s-8))); max-height: none; margin: auto 0 var(--keyboard, 0px); padding: 0 0 env(safe-area-inset-bottom); border: 0; border-radius: var(--r-lg) var(--r-lg) 0 0; background: var(--c-surface); color: var(--c-text); overflow: hidden; }

@@ -136,9 +136,9 @@ export interface RunSummary {
   stoppedStage: string | null;
 }
 
-// An optional question takes the phone action even during a run. A sign-off has its own action.
-export function offerAnswer(summary: RunSummary, hasQuestion: boolean, readOnly: boolean) {
-  return hasQuestion && !readOnly && !summary.needsYou;
+// Only a pending confirmation or disambiguation needs a reply. Sign-off has its own action.
+export function offerAnswer(summary: RunSummary, blocking: boolean, readOnly: boolean) {
+  return blocking && !readOnly && !summary.needsYou && !['running', 'starting', 'paused'].includes(summary.kind);
 }
 
 const GROUP_LABELS: Record<SignoffGroupName, string> = { cut: 'Cut', look: 'Look', package: 'Package' };

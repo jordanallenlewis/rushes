@@ -1153,6 +1153,7 @@ def apply_to_run(
     decisions: list[dict] | None = None,
     copilot_action: str | None = None,
     direction: dict | None = None,
+    take_choice: tuple[int, int] | None = None,
 ) -> dict:
     """``rushes feedback apply``: read ``<take>/feedback.json``, build the current review pack of the run, apply,
     check the per-take profile values, then write ``<take>/edits.json`` (only when it changed) and append the
@@ -1229,6 +1230,20 @@ def apply_to_run(
             pack, doc, edits, graphics_anchors=anchors, log=log, force=force, where=str(path(take)),
             sentences=sentences, base=base_profile.get, bounds=_bounds, locks=locks, scoped=decisions is not None,
         )  # fmt: skip
+        if take_choice:
+            # Resolve the displayed number against the stage artifact under both locks.
+            # Never accept an arbitrary recording offset from the browser.
+            line, number = take_choice
+            flags = run / "work/flags.json"
+            script = read_artifact(flags, "flags", unwrap=False).get("script") if flags.is_file() else None
+            row = next((r for r in (script or {}).get("lines", []) if r["line"] == line), None)
+            enabled = ctx.p("retakes.enabled", True) and ctx.p("retakes.script")
+            if enabled and row and number <= len(row["attempts"]) and number - 1 != row["chosen"]:
+                attempt = row["attempts"][number - 1]
+                choice = {"line": line, "t": (attempt["t"] + attempt["t1"]) / 2}
+                others = [x for x in edits.get("takes", []) if x["line"] != line]
+                res["edits"]["takes"] = [*others, choice]
+                res["changes"].append({"path": "takes", "op": "set", "value": choice})
         redone = None
         if copilot_action == "undo" and decisions:
             res["changes"] = _undo_scoped(res["edits"], log, decisions[0], locks)

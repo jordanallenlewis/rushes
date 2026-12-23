@@ -1,1 +1,1 @@
-Studio brings questions, editing decisions, messages and Review suggestions together in Agent on Storyboard, Run and Review. Point to a selection, queue a message during a run, change how often the editor asks and undo a change after reopening the project.
+Studio brings questions, editing decisions, messages and Review suggestions together in Agent on Storyboard, Run and Review. Point to a selection, ask during a run, compare scripted takes, queue or cancel a change, change how often the editor asks and undo a change after reopening the project.

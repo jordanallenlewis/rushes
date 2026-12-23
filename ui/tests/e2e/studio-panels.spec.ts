@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { waitIdle } from './util';
+import { waitIdle, submitChange } from './util';
 
 const run = '#/take/sample-take/talking-head/run';
 
@@ -8,15 +8,9 @@ test('thread keeps a note across reloads', async ({ page }) => {
   await waitIdle(page); // during a run the message waits in the queue until the run ends
   const message = page.getByLabel('Message to Rushes');
   await expect(message).toBeVisible();
-  await page.getByRole('button', { name: /^Stop answering/ }).click();
   await message.fill('Remember the opening shot');
-  await message.press('Enter');
-  // words the direction grammar does not know may still change the edit: a long re-run is confirmed first
-  const confirm = page.getByRole('button', { name: 'Go ahead' });
-  const answer = page.getByTestId('thread-message').last();
-  await expect(confirm.or(answer).first()).toBeVisible();
-  if (await confirm.isVisible()) await confirm.click();
-  await expect(answer).toContainText('Noted');
+  await submitChange(page, () => message.press('Enter'));
+  await expect(page.getByTestId('thread-message').last()).toContainText('Saved as a note. The video has not changed.');
   await page.reload();
   await expect(page.getByRole('log', { name: 'Conversation with the agent' })).toContainText('Remember the opening shot');
 });

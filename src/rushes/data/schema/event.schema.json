@@ -284,6 +284,11 @@
       ],
       "description": "decided: the R2 decision id (rushes.decision-id/1, e.g. move:0123456789), reversible; null when nothing was placed."
     },
+    "video_t": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Output seconds for a notice or decision when known."
+    },
     "t_out": {
       "type": "number",
       "minimum": 0,
@@ -688,6 +693,31 @@
           "stage": {
             "type": "string",
             "minLength": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {"type": {"const": "decided"}, "stage": {"const": "retakes"}, "message": {"pattern": "^take of line [0-9]+$"}},
+        "required": ["stage", "message", "candidates"]
+      },
+      "then": {
+        "properties": {
+          "candidates": {
+            "items": {
+              "type": "object",
+              "required": ["label", "source", "start", "duration", "score", "evidence", "recommended"],
+              "properties": {
+                "label": {"type": "string"},
+                "source": {"type": "string"},
+                "start": {"type": "number", "minimum": 0},
+                "duration": {"type": "number", "minimum": 0},
+                "score": {"type": "number"},
+                "evidence": {"type": "string"},
+                "recommended": {"type": "boolean"}
+              }
+            }
           }
         }
       }

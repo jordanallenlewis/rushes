@@ -6,19 +6,31 @@ import { groupDecisions, type DecisionGroup } from './decisionGroups';
 import type { Decided, Uncertain } from './agentModel';
 
 export interface Point { at: number; label?: string; id?: string; part?: string }
-export interface DecisionUpdate { id?: string; text: string; undo?: string; busy?: boolean; pair?: string[] }
-export interface Pending { text: string; point: Point | null; mode: 'ask' | 'change' | 'undo'; undo?: string; decision?: string }
-/** A question the next message in the box answers, and what to do with the answer. */
-export interface Answering { id: string; label: string; send: (text: string) => void; point?: Point }
+export interface Pending {
+  text: string; words?: string; point: Point | null; mode: 'ask' | 'change' | 'undo'; undo?: string; cancel?: () => void;
+}
+export interface Answering {
+  id: string; label: string; options: string[]; send: (choice: string, words: string) => void;
+}
 
-export function answerIntent(text: string, answering: boolean) {
-  if (answering) return /[?？]$/.test(text.trim()) ? 'ask' : 'answer';
-  return intent(text);
+export function option(text: string, choices: string[]) {
+  const clean = (s: string) => s.toLowerCase().replace(/[\p{P}\s]+/gu, ' ').trim();
+  const value = clean(text);
+  return value ? choices.find(c => clean(c) === value) : undefined;
+}
+
+export function wording(q: Uncertain) {
+  if (questionLabel(q) === 'Captions') return 'Which lines should have captions?';
+  const text = plain(q.question).trim().replace(/[.!]+$/, '');
+  if (/[?？]$/.test(text)) return text;
+  if (/^(what|how|which|should|do|would|where|when|is|can)\b/i.test(text)) return text + '?';
+  return text ? `What should I use for ${text}?` : `What should I use for ${questionLabel(q)}?`;
 }
 
 export function questionLabel(q: Uncertain) {
-  if (/caption/i.test(q.question + q.id)) return 'Captions';
-  return q.stage ? sentence(q.stage.replaceAll('_', ' ')).replace(/\.$/, '') : plain(q.question);
+  if (q.stage === 'captions' || /caption/i.test(q.question + q.id)) return 'Captions';
+  if (/opening/i.test(q.question)) return 'Opening';
+  return q.stage ? sentence(q.stage.replaceAll('_', ' ')).replace(/\.$/, '') : plain(q.question).replace(/[?？]$/, '') || 'This edit';
 }
 
 export function used(q: Uncertain) {
@@ -46,7 +58,8 @@ export function estimate(run: RunView, previous: Record<string, number>) {
 }
 
 export function nextTurn(queue: Pending[], active: boolean, sending: boolean) {
-  return !active && !sending ? queue[0] : undefined;
+  if (sending) return undefined;
+  return active ? queue.find(turn => turn.mode === 'ask') : queue[0];
 }
 
 /** What one message box does with a message: answer it, make the change, or (a request phrased as a question, "could you
@@ -191,19 +204,26 @@ export function spoken(d: Choice): { did: string; why: string } {
 export function decisionQuestion(d: Decided) {
   const did = action(d);
   const skipped = /(?:^|: )(?:none(?: of them)?|off)\.?$/i.test(d.choice);
+  if (/^track: audio stream/i.test(d.choice)) {
+    return { skipped: true, label: 'Voice track', context: sentence(did), ask: 'Is this the right voice track?', keep: 'Keep this track', remove: 'Choose another track' };
+  }
+  if (/^room ambience/i.test(d.choice)) {
+    return { skipped, label: 'Background sound', context: sentence(did), ask: 'Should I add background sound?',
+      keep: skipped ? 'Leave it out' : 'Keep background sound', remove: skipped ? 'Add background sound' : 'Remove background sound' };
+  }
   if (skipped) {
     const what = did.includes('music') ? 'music' : did.includes('zoom') ? 'a zoom' : null;
     return {
-      skipped, label: 'Edit', context: sentence(did), ask: 'Does it work better this way?',
+      skipped, label: what === 'music' ? 'Music' : 'Edit', context: sentence(did), ask: what === 'music' ? 'Should I add music?' : 'Does it work better this way?',
       keep: 'Keep as is', remove: what ? 'Add ' + what : 'Try another option',
     };
   }
   const zoom = did.startsWith('I zoomed');
-  const noun = zoom ? 'zoom' : did.includes('music') ? 'music' : did.includes('sound effect') ? 'sound effect' : 'edit';
+  const noun = zoom ? 'zoom' : /^dissolve/i.test(d.choice) ? 'dissolve' : d.stage === 'moves' ? 'camera move' : did.includes('music') ? 'music' : did.includes('sound effect') ? 'sound effect' : 'edit';
   const subject = zoom ? `the ${did.includes('a little') ? 'slight ' : ''}zoom` : 'this ' + noun;
   return {
     skipped, ask: `Does ${subject}${moment(d)} help?`, label: sentence(noun).slice(0, -1),
-    keep: 'Keep ' + noun, remove: 'Remove ' + noun, context: zoom ? '' : sentence(did.replace(moment(d), '')),
+    keep: 'Keep ' + noun, remove: noun === 'music' ? 'Remove all music' : 'Remove ' + noun, context: zoom ? '' : sentence(did.replace(moment(d), '')),
   };
 }
 
@@ -221,10 +241,12 @@ export function candidateLabel(label: string) {
 
 export function noticeLine(text: string) {
   const face = text.match(/no face track on piece (\d+)/i);
-  if (face) return `I couldn’t follow your face in part ${face[1]}, so I kept the framing still.`;
+  if (face) return 'I lost track of your face, so the camera stays still here.';
   if (/no face track/i.test(text)) return 'I couldn’t follow your face, so I skipped the camera moves that depend on it.';
   if (/no camera moves/i.test(text)) return 'I kept the framing still.';
   if (/^retakes: script line/.test(text)) return 'I couldn’t find every line of the script in the recording.';
+  if (/^graphics: off,/.test(text)) return 'I couldn’t draw the cards for this video.';
+  if (/using the built-in renderer/.test(text)) return 'I used the built-in renderer. Check how the graphics look.';
   if (/no headroom/.test(text)) return 'I kept the picture still to avoid cutting off the top of your head.';
   if (/^short .*layout checks failed/.test(text)) return 'Some graphics may be hard to see in the short video.';
   return 'I found something worth checking. Open Details for the original note.';

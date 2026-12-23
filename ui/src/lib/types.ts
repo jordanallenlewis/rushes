@@ -473,6 +473,7 @@ export interface DeviceEvent extends EventBase {
 /** notice: the stage goes on degraded (a warning or a plain notice), with one command that fixes it. */
 export interface NoticeEvent extends EventBase {
   type: 'notice';
+  video_t?: number;
   stage: string;
   kind: string;
   message: string;

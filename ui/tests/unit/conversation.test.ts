@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { candidateLabel, consideringLine, used, decisionRows, intent, merge, nextTurn, past, plain, question, routineLine, shouldAsk, spoken, answerIntent, type Pending } from '../../src/lib/conversation';
+import { candidateLabel, consideringLine, used, decisionRows, intent, merge, nextTurn, past, plain, question, routineLine, shouldAsk, spoken, option, wording, decisionQuestion, type Pending } from '../../src/lib/conversation';
 
 describe('Agent conversation', () => {
   it('removes the technical rerun suffix', () => {
     expect(plain('Changed. The re-run starts at audio.')).toBe('Changed.');
   });
-  it('holds the first turn until idle and preserves its reference', () => {
+  it('sends questions during a run and holds undo', () => {
     const queue: Pending[] = [{ text: 'Why?', point: { at: 17 }, mode: 'ask' }, { text: 'Undo', mode: 'undo', point: null, undo: 'm2' }];
-    expect(nextTurn(queue, true, false)).toBeUndefined();
+    expect(nextTurn(queue, true, false)?.mode).toBe('ask');
     expect(nextTurn(queue, false, true)).toBeUndefined();
     expect(nextTurn(queue, false, false)?.point?.at).toBe(17);
     queue.shift();
@@ -39,12 +39,18 @@ describe('Agent conversation', () => {
     expect(spoken({ choice: 'none of them', why: '', rejected: [] }).did).toBe('I passed over every option.');
     expect(['trim', 'shorten', 'use', 'keep', 'swap'].map(past)).toEqual(['trimmed', 'shortened', 'used', 'kept', 'swapped']);
   });
-  it('routes answers and explicit questions, including requests with a question mark', () => {
-    expect(answerIntent('Key lines only', true)).toBe('answer');
-    expect(answerIntent('Key lines only', false)).toBe('change');
-    expect(answerIntent('Can you shorten this? ', true)).toBe('ask');
-    expect(answerIntent('Can you shorten this?', false)).toBe('unsure');
-    expect(answerIntent('Why？', true)).toBe('ask');
+  it('only matches a whole option, ignoring punctuation and case', () => {
+    expect(option(' KEY lines only!', ['Key lines only'])).toBe('Key lines only');
+    expect(option('key lines only for me', ['Key lines only'])).toBeUndefined();
+  });
+  it.each([
+    ['captions', 'Caption every sentence?', 'Which lines should have captions?'],
+    ['cut', 'Which length', 'Which length?'],
+    ['cut', 'Keep the opening?', 'Keep the opening?'],
+    ['audio', 'music', 'What should I use for music?'],
+    ['audio', '', 'What should I use for Audio?'],
+  ])('asks a question for %s / %s', (stage, question, expected) => {
+    expect(wording({ stage, question, id: 'q', t: 1, options: [], default: null, assumption: true })).toBe(expected);
   });
 
   it('folds routine choices of a kind into one line and keeps every unsure one as its own message', () => {
@@ -108,4 +114,17 @@ it('does not invent a default or expose technical camera settings while comparin
   expect(consideringLine('punch-in at 12.40 s')).toBe('I’m comparing zoom options at 0:12.');
   expect(candidateLabel('scale 1')).toBe('No zoom');
   expect(candidateLabel('scale 1.12')).toBe('Zoom to 112%');
+});
+
+it.each([
+  ['track: audio stream 0 is the voice', 'Is this the right voice track?', 'Choose another track'],
+  ['music under the opening: none', 'Should I add music?', 'Add music'],
+  ['music under the opening: bed', 'Does this music help?', 'Remove all music'],
+  ['room ambience: none', 'Should I add background sound?', 'Add background sound'],
+  ['dissolve at 2.00 s: frames 2', 'Does this dissolve at 0:02 help?', 'Remove dissolve'],
+  ['drift at 2.00 s: scale 1', 'Does this camera move at 0:02 help?', 'Remove camera move'],
+  ['punch-in at 2.00 s: scale 1', 'Does the zoom at 0:02 help?', 'Remove zoom'],
+])('asks about %s', (choice, ask, remove) => {
+  expect(decisionQuestion({ id: 'd', choice, why: '', decision: null, stage: choice.includes(' at ') ? 'moves' : 'audio',
+    confidence: 0.5, rejected: [], t: 1 })).toMatchObject({ ask, remove });
 });

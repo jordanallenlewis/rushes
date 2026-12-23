@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { submitChange } from './util';
 
 test('ask, change, reload, undo, answer and open the phone sheet', async ({ page }) => {
   const messages: {id: string; from: string; text: string; at: string; undoable?: boolean}[] = [];
@@ -6,13 +7,14 @@ test('ask, change, reload, undo, answer and open the phone sheet', async ({ page
     const request = route.request();
     let data: object = { messages };
     if (request.method() === 'POST') {
-      const { mode, text, undo } = request.postDataJSON();
+      const { mode, text, words, undo } = request.postDataJSON();
       const at = new Date().toISOString();
-      const message = { id: 'm' + (messages.length + 1), from: 'you', text, at };
+      const message = { id: 'm' + (messages.length + 1), from: 'you', text: words ?? text, at };
       if (undo) messages.find(m => m.id === undo)!.undoable = false;
       const reply = { id: 'm' + (messages.length + 2), from: 'rushes', at,
-        text: mode === 'ask' ? 'The opening introduces the topic.' : mode === 'undo' ? 'Undone.' : 'Removed the music.',
-        ...(mode === 'change' ? { status: 'applied', undoable: true } : {}) };
+        text: mode === 'ask' ? 'The opening introduces the topic.' : mode === 'undo' ? 'Undone.' :
+          words ? "I can't change that yet." : 'Removed the music.',
+        ...(words ? { status: 'noted' } : mode === 'change' ? { status: 'applied', undoable: true } : {}) };
       messages.push(message, reply);
       data = { message, reply, run: null };
     }
@@ -20,12 +22,15 @@ test('ask, change, reload, undo, answer and open the phone sheet', async ({ page
   });
   await page.goto('#/take/sample-take/talking-head/run');
   const box = page.getByLabel('Message to Rushes');
-  await expect(page.getByText('Answering: Captions')).toBeVisible();
+  await expect(page.getByText('Answering: Captions')).toHaveCount(0);
+  await expect(page.getByText('Which lines should have captions?')).toBeVisible();
   await box.fill('Why this opening?');
   await box.press('Enter');
   await expect(page.getByText('The opening introduces the topic.')).toBeVisible();
-  await page.getByRole('button', { name: 'Stop answering: Captions' }).click();
-  await expect(box).toHaveAttribute('placeholder', 'Ask about the edit or request a change.');
+  await page.getByText('Write another answer').click();
+  await expect(page.getByText('Answering: Captions')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel reply' }).click();
+  await expect(box).toHaveAttribute('placeholder', 'Ask or request a change');
   await box.fill('No music');
   await box.press('Enter');
   const confirm = page.getByRole('button', { name: /Make change|Go ahead/ });
@@ -46,13 +51,16 @@ test('ask, change, reload, undo, answer and open the phone sheet', async ({ page
   await page.getByRole('button', { name: 'How often to ask' }).click();
   await page.getByRole('radio', { name: 'Hands-on' }).check();
   await page.keyboard.press('Escape');
-  await expect(box).toHaveAttribute('placeholder', 'Type your answer');
+  await page.getByText('Write another answer').click();
+  await expect(box).toHaveAttribute('placeholder', 'Ask or request a change');
   await expect(page.getByText('Something else…')).toHaveCount(0);
   await box.fill('Just the introduction');
-  await box.press('Enter');
-  await expect(page.getByText(/You answered “Just the introduction”/)).toBeVisible();
+  const change = await submitChange(page, () => box.press('Enter'));
+  expect(change).toMatchObject({ mode: 'change', text: 'Captions: just the introduction, instead of every sentence', words: 'Just the introduction' });
+  await expect(page.getByText('Just the introduction', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('thread-message').last()).toContainText("I can't change that yet.");
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('navigation', { name: 'Take controls' }).getByRole('button', { name: 'Answer' }).click();
+  await page.getByRole('button', { name: 'Agent, 1 question', exact: true }).click();
   const prompt = page.getByTestId('agent-question');
   await expect(prompt).toBeFocused();
   await expect(prompt).toBeInViewport();
@@ -77,10 +85,11 @@ test('a suggested edit fills the box without submitting or replacing a draft', a
   });
   await page.goto('#/take/sample-take/talking-head/run');
   const box = page.getByLabel('Message to Rushes');
-  const suggestion = page.getByRole('button', { name: 'Make the opening shorter' });
+  const suggestion = page.getByRole('button', { name: /How did you place the captions|Why did you zoom in/ });
+  const example = await suggestion.innerText();
   await suggestion.click();
   await expect(box).toBeFocused();
-  await expect(box).toHaveValue('Make the opening shorter');
+  await expect(box).toHaveValue(example);
   await expect(suggestion).toHaveCount(0);
   await box.fill('Keep the opening');
   await expect(page.getByText('Bigger captions')).toHaveCount(0);
@@ -92,15 +101,15 @@ test('Review previews the decision in the main player on desktop and the sheet p
   await page.goto('#/take/sample-take/talking-head/review');
   await page.getByRole('tab', { name: 'Agent', exact: true }).click();
   const prompt = page.getByTestId('agent-question');
-  await prompt.getByRole('button', { name: 'Key lines only' }).click();
+  await prompt.getByRole('button', { name: /Every sentence/ }).click();
   const preview = prompt.getByRole('button', { name: 'Preview at 0:21' });
   const main = page.locator('.viewer .stage video');
   await expect.poll(() => main.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(0);
   await preview.click();
   await expect.poll(() => main.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeCloseTo(21, 0);
-  await expect(page.getByText('Answering: Zoom')).toBeVisible();
+  await expect(page.getByText('Answering: Zoom')).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('navigation', { name: 'Take controls' }).getByRole('button', { name: 'Answer' }).click();
+  await page.getByRole('button', { name: 'Agent, 1 question', exact: true }).click();
   await preview.click();
   const movie = prompt.locator('video');
   await expect(movie).toBeInViewport();
