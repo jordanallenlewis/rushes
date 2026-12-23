@@ -1,16 +1,27 @@
 """Measured dialogue cuts and delivered audio regressions from issue #177."""
 
+import json
+import tempfile
+from pathlib import Path
+
 import numpy as np
 import pytest
 import soundfile as sf
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
-from rushes import trims
+from rushes import review_pack, trims
 from rushes.audio.soundscape import accent_peak, mix_sfx
+from rushes.pipeline import Ctx
+from rushes.profiles import load
 from rushes.stages.audio import splice_pcm
-from rushes.stages.cut import StageFailed, protect_joins, tighten_joins
+from rushes.stages.cut import _word_conflicts, build_edl, protect_joins, tighten_joins
 from rushes.stages.qa import QARun, accent_offset, delivery_audio_gates, dialogue_change, word_end_drops
 from rushes.stages.render import fill_tail
+from rushes.stages.transcribe import sentences_from_words
 from rushes.trims import envelope
+
+from .test_edges import _cut_ctx, words_of
 
 SR = 48000
 
@@ -317,14 +328,104 @@ def test_release_floor_moves_the_next_piece_start():
 
 
 def test_release_floor_never_moves_into_the_next_word():
-    # The next word starts inside the floor: its start can't move, nothing was removed, so the cut still fails.
-    with pytest.raises(StageFailed, match="No room for the release"):
-        _release_join(1.02, 1.03, onset=1.06)
+    pieces, notes = _release_join(1.02, 1.03, onset=1.06)
+    assert 1.0 <= pieces[0]["src1"] <= pieces[1]["src0"] == 1.03
+    assert notes[0]["kind"] == "release" and notes[0]["t"] == 1.0
 
 
-def test_release_floor_across_a_scene_cut_still_fails():
-    with pytest.raises(StageFailed, match="No room for the release"):
-        _release_join(1.02, 1.04, scenes=[1.04])
+def test_release_floor_stays_before_the_scene_cut():
+    pieces, notes = _release_join(1.02, 1.04, scenes=[1.04])
+    assert 1.0 <= pieces[0]["src1"] < 1.04
+    assert notes[0]["kind"] == "release" and notes[0]["release_s"] < trims.TAIL
+
+
+def test_tight_release_before_dropped_sentence():
+    words = [
+        dict(i=0, w="first.", t0=181.32, t1=181.78),
+        dict(i=1, w="again.", t0=181.84, t1=182.5),
+        dict(i=2, w="next.", t0=183.2, t1=183.6),
+    ]
+    env = np.full(18400, -20.0)
+    env[18179:18182] = -80
+    pieces = [dict(src0=181, src1=181.83), dict(src0=183, src1=184)]
+    notes = []
+    protect_joins(pieces, words, {0, 2}, {0: 0, 1: 1, 2: 2}, set(), set(), env, 50, 0.15, notes=notes)
+    assert pieces[0]["src1"] == 181.80
+    assert notes[0]["kind"] == "release" and notes[0]["t"] == 181.78
+
+
+def test_word_past_recording_is_limited_and_reviewable(tmp_path):
+    ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=load("talking-head", hardware="cpu"))
+    words = words_of([("Last.", 631.1, 631.6)])
+    ctx.w("words.json").write_text(json.dumps({"schema": "rushes.words/1", "words": words}))
+    ctx.w("sentences.json").write_text(json.dumps({"schema": "rushes.sentences/1", "sentences": sentences_from_words(words)}))
+    ctx.w("ingest.json").write_text('{"main":"take.mp4","duration":631.30,"fps":30}')
+    edl = build_edl(ctx)
+    assert not edl["reject"] and edl["pieces"][-1]["src1"] == 631.30
+    assert edl["pieces"][-1]["word_ends"] == [[631.1, 631.6, 631.3]]
+    assert any("631.30s" in w and "Last." in w for w in review_pack.pack(edl)["warnings"])
+
+
+def test_overlapping_retake_drops_only_the_conflicting_phrase(tmp_path):
+    spec = [("First.", 0.5, 1), ("Overlap.", 1.1, 1.6), ("Retake.", 1.5, 2), ("Last.", 3, 3.5)]
+    ctx = _cut_ctx(tmp_path, spec, [(0.5, 2), (3, 3.5)], 4, edits={"cut": [2]})
+    edl = build_edl(ctx)
+    assert edl["kept_sentences"] == [0, 3]
+    assert edl["pieces"][0]["src1"] <= 1.1
+    assert any("Overlap." in w and "1.60s" in w and "dropped" in w for w in edl["warnings"])
+
+
+def test_short_phrase_between_two_discards_is_dropped_with_a_note(tmp_path):
+    spec = [("First.", 0.5, 1), ("Cut.", 1.2, 2), ("Tiny.", 2, 2.04), ("Again.", 2.04, 3), ("Last.", 3, 3.5)]
+    ctx = _cut_ctx(tmp_path, spec, [(0.5, 1), (1.2, 3.5)], 4, edits={"cut": [1, 3]})
+    edl = build_edl(ctx)
+    assert edl["kept_sentences"] == [0, 4]
+    assert any("Tiny." in w and "dropped" in w for w in edl["warnings"])
+
+
+def test_frame_margin_on_a_scan_drop_never_silently_clips_a_kept_word(tmp_path):
+    spec = [("Cut.", 0.5, 1.01), ("First.", 1.02, 1.6)]
+    ctx = _cut_ctx(tmp_path, spec, [(0.5, 1.6)], 2.5)
+    edl = build_edl(ctx, prohibit={0})
+    assert edl["pieces"][0]["src0"] >= 1.01
+    # A piece starts on a frame, so less than one frame may be missing; anything longer needs a note.
+    late = edl["pieces"][0]["src0"] - 1.02
+    assert late < 1 / edl["fps"] or any("First." in w and "1.02s" in w for w in edl["warnings"])
+
+
+def test_touching_word_needs_no_extra_frame_of_discarded_speech():
+    words = words_of([("First.", 0.5, 1.013), ("Cut.", 1.013, 2), ("Last.", 2.5, 3)])
+    pieces = [dict(src0=0, src1=1.0333), dict(src0=2.2, src1=3.5)]
+    notes = []
+    protect_joins(pieces, words, {0, 2}, {0: 0, 1: 1, 2: 2}, set(), set(), np.full(350, -20.0), 30, 0.15, notes=notes)
+    assert pieces[0]["src1"] == 1.013
+    assert notes[0]["kind"] == "release" and notes[0]["release_s"] == 0
+
+
+@settings(deadline=None, max_examples=100)
+@example([(3, 0, True, True), (30, 50, False, False)])  # scene at the aligned end, voice already over
+@given(st.lists(st.tuples(st.integers(3, 50), st.integers(0, 110), st.booleans(), st.booleans()), min_size=1, max_size=7))
+def test_tight_cuts_keep_whole_words_or_explain_the_repair(layout):
+    # The first complete sentence always provides a usable cut.
+    spec, drops, scenes = [("First.", 0.5, 1.0)], [], []
+    for i, (length, gap, drop, scene) in enumerate(layout, 1):
+        end = spec[-1][2]
+        start = round(end + gap / 100, 2)
+        if scene:
+            scenes.append(round(end + min(gap, 4) / 100, 2))
+        spec.append((f"Word{i}.", start, round(start + length / 100, 2)))
+        if drop:
+            drops.append(i)
+    with tempfile.TemporaryDirectory() as d:
+        ctx = _cut_ctx(Path(d), spec, [(a, b) for _, a, b in spec], spec[-1][2] + 0.5, edits={"cut": drops}, scenes=scenes)
+        ctx.profile.values["cut.end_complete_within_s"] = 0  # isolate join repairs from pitch-based ending selection
+        edl = build_edl(ctx)
+    assert edl["pieces"] and not edl["reject"] and not set(drops).intersection(edl["kept_sentences"])
+    for i, (word, a, b) in enumerate(spec):
+        if i in drops:
+            continue
+        if i not in edl["kept_sentences"] or not any(p["src0"] <= a and b <= p["src1"] for p in edl["pieces"]):
+            assert any(word in note and (f"{b:.2f}s" in note or f"{a:.2f}s" in note) for note in edl["warnings"])
 
 
 def _env(n, spans, base=-60.0):
@@ -353,13 +454,23 @@ def test_a_hesitation_the_aligner_glued_to_the_kept_word_is_cut_at_its_own_pause
     assert 0.8 + trims.TAIL <= pieces[0]["src1"] <= 1.3  # the release kept, the "uh" sound (1.30 on) left out
 
 
-def test_a_hesitation_glued_to_the_kept_word_with_no_pause_still_fails():
+def test_a_hesitation_glued_to_the_kept_word_with_no_pause_is_kept():
     words = [dict(i=0, w="direction.", t0=0.4, t1=0.8), dict(i=1, w="Uh,", t0=0.8, t1=1.0), dict(i=2, w="so", t0=2.0, t1=2.1)]
     env = _env(300, [(0.4, 1.5, -22), (2.0, 2.4, -24)])  # the "uh" runs on from the word: no quiet to cut at
-    with pytest.raises(StageFailed, match="Stranded hesitation"):
-        protect_joins(
-            [dict(src0=0, src1=1.0), dict(src0=1.9, src1=3)], words, {0, 1}, {0: 0, 1: 0, 2: 1}, set(), set(), env, 30, 0.15
-        )
+    notes, removed = [], set()
+    protect_joins(
+        [dict(src0=0, src1=1.0), dict(src0=1.9, src1=3)],
+        words,
+        {0, 1},
+        {0: 0, 1: 0, 2: 1},
+        removed,
+        set(),
+        env,
+        30,
+        0.15,
+        notes=notes,
+    )
+    assert not removed and notes[0]["kind"] == "untrim" and notes[0]["kept"] == "Uh,"
 
 
 def test_an_aligned_filler_opening_a_dropped_sentence_leaves_room_for_the_release():
@@ -425,3 +536,11 @@ def test_oversized_rolls_share_the_pause_budget(pre, post):
     before, after, _, pieces = _stranded_and(1.4, pre=pre, post=post)
     assert before > 1.2 and after <= 0.9 + 1e-6
     assert pieces[0]["src1"] >= 1 + trims.TAIL and pieces[1]["src0"] <= 5 - trims.HEAD
+
+
+@pytest.mark.parametrize(("late_ms", "noted"), [(1, False), (29, False), (45, True)])
+def test_only_a_loss_of_a_whole_frame_is_noted(late_ms, noted):
+    words = [{"i": 0, "w": "one", "t0": 1.0, "t1": 1.4}, {"i": 1, "w": "two", "t0": 2.0, "t1": 2.4}]
+    pieces = [{"src0": 0.9, "src1": 1.5}, {"src0": 2.0 + late_ms / 1000, "src1": 2.6}]
+    conflicts = _word_conflicts(pieces, words, {0}, {0: 0, 1: 0}, set(), 1 / 30)
+    assert bool(conflicts) == noted
