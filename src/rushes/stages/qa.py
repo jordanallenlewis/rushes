@@ -4049,7 +4049,7 @@ def _uses_asr(ctx: Ctx) -> bool:
         "picture.layout",
         "graphics.credit",
         *("graphics.enabled", "graphics.engine", "audio.denoise", "sound.sfx", "sound.sfx_source"),
-        *("matte.enabled", "matte.engine", "bokeh.enabled", "broll.enabled", "broll.inserts", "generate"),
+        *("matte.enabled", "matte.engine", "bokeh.enabled", "skin.enabled", "broll.enabled", "broll.inserts", "generate"),
         *("broll.fit", "broll.max_static_s", "broll.static_motion"),
         *("cut.fillers", "cut.repeats", "cut.false_starts", "cut.filler_words", "cut.max_false_start_words"),
         *("cut.max_restart_words", "cut.voice_lead_frames", "transcribe"),

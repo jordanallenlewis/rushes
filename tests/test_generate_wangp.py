@@ -247,6 +247,7 @@ def test_video_clip_end_to_end_with_provenance_and_cache(server, tmp_path):
         "mist over a pine forest", (1920, 1080), 5, ctx=_ctx(server.url), seed=1, cache_dir=tmp_path / "g"
     )
     assert again.cached and again.path == res.path and len(server.generated) == 1
+    assert again.version == res.version == meta["version"] == "1.30.0"
 
 
 @ffmpeg_only
@@ -450,6 +451,7 @@ def test_a_run_uses_a_generated_broll_clip_and_music_bed(tmp_path, server):
     assert made["provider"] == "local:wangp" and made["asset"].startswith("generate/")
     spans = read_artifact(work / "broll.json", "broll")["spans"]
     assert len(spans) == 1 and spans[0]["generated"]["provider"] == "local:wangp"
+    assert spans[0]["generated"]["version"] == "1.30.0"
     assert spans[0]["layout"] == "screen+cam"  # generated media never takes the speaker off screen
     assert (work / "broll" / "span-0000.mkv").is_file()
     rep = read_artifact(work / "audio.json", "audio")
@@ -758,3 +760,19 @@ def test_the_token_goes_only_to_the_configured_origin_not_another_port_on_the_sa
         ours.close()
     assert all("Authorization" not in h for h in elsewhere.seen)
     assert ours.seen[0].get("Authorization") == "Bearer dummy-test-token"
+
+
+def test_version_from_the_generating_session(monkeypatch, tmp_path):
+    def reply(self, body, *args):
+        if body["method"] == "initialize":
+            return {"result": _fixture("initialize.json")}
+        if body["method"] == "notifications/initialized":
+            return None
+        data = {"media_id": "clip"} if body["params"]["name"] == "wangp_generate" else {"url": "/clip.mp4"}
+        return {"result": {"structuredContent": data}}
+
+    monkeypatch.setattr(wangp.McpClient, "_post", reply)
+    monkeypatch.setattr(wangp, "_download", lambda *args: None)
+    request = Request(Capability.VIDEO_CLIP, "waves", (1280, 720), tmp_path / "clip.mp4", duration_s=3)
+    result = wangp.WanGPProvider()._session(request, "http://192.0.2.1", "", 10, time.monotonic() + 10)
+    assert result.version == "1.30.0"

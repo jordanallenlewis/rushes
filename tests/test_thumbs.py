@@ -537,7 +537,7 @@ class _FixedScene:
                 ImageDraw.Draw(image).ellipse((width * 0.55, height * 0.15, width * 0.95, height * 0.9), fill=(30, 90, 200))
                 request.output.parent.mkdir(parents=True, exist_ok=True)
                 image.save(request.output)
-                return Generated(request.output, model="fixed")
+                return Generated(request.output, model="fixed", version="3.0")
 
         return Fixed()
 
@@ -588,6 +588,7 @@ def test_staged_scenes_are_the_default_when_a_scene_generator_runs(ctx_factory, 
     scene, pair = cards[0], cards[1]
     assert scene["staged"]["side"] in ("left", "right") and scene["cutout"] is not None  # the real cut-out
     assert scene["staged"]["scenes"]["scene"]["provider"] == "local:fixed-scene"
+    assert scene["staged"]["scenes"]["scene"]["version"] == "3.0"
     assert scene["staged"]["scenes"]["scene"]["prompt"].endswith("no text, no people")
     assert set(pair["staged"]["scenes"]) == {"before", "scene"} and pair["cutout"] is None
     assert all(prompt.endswith("no text, no people") for prompt in prompts)

@@ -1,0 +1,1 @@
+The desktop app now installs optional packages with its own installer and explains when Git is needed. The tool report includes transcription, word timing and skin retouching, keeps tool versions, and checks that voice clean-up and background blur reached the finished video.

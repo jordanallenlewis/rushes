@@ -214,7 +214,13 @@ Sources: `moves` and `dissolves` from `work/moves.json` (plus camera-card dissol
 
 ### Which tool did each job (`tools`)
 
-`out/features.json` `tools` has one row per job: motion graphics, sound effects, voice clean-up, background blur, generated B-roll and thumbnails. Each row names the first-choice tool (`best`), what ran (`used`), `status` (`best`, `fallback`, `off` in the profile, or `idle` when the job had nothing to do), `why`, and the `fix` that gives the job to the first choice. The run prints the rows at its end. When the first choice could run on this machine and something else did the job, the run also sends a `notice` event, so an installed tool is never left unused without a word. `rushes doctor` lists the same tools under `first-choice tools`.
+The `tools` list in `out/features.json` covers transcription, word alignment, skin retouching, motion graphics,
+sound effects, voice clean-up, background blur, generated B-roll and thumbnails. The simple audio chain also
+reports loudness. Tool versions come from the records saved during processing. The master must carry the voice
+mix directly or through the effects mix. Blurred shots must match the master’s processed pieces or a visible
+full-frame camera overlay.
+
+Each row names the first-choice tool (`best`), what ran (`used`), `status` (`best`, `fallback`, `off` in the profile, or `idle` when the job had nothing to do), `why`, and the `fix` that gives the job to the first choice. The run prints the rows at its end. When the first choice could run on this machine and something else did the job, the run also sends a `notice` event, so an installed tool is never left unused without a word. `rushes doctor` lists the same tools under `first-choice tools`.
 
 ## GPU and hardware
 

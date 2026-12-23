@@ -508,6 +508,7 @@ def birefnet_model(accel: str = "auto", model: str = "auto") -> str:
 def best_plan() -> dict:
     """Offline inventory shared by setup and the CLI. Package and browser sizes are estimates."""
     from . import deps, hardware, models, toolreport  # noqa: PLC0415
+    from .engines.graphics_cinetic import cinetic_status  # noqa: PLC0415
     from .generate.scene import MIN_GPU_GB  # noqa: PLC0415
 
     ready = toolreport.machine({"audio.chain": "simple"}.get)
@@ -528,8 +529,16 @@ def best_plan() -> dict:
             offer("deepfilternet", "DeepFilterNet", f"{build['size'] / 1e6:.1f} MB", registry["deepfilternet3"]["licence"])
     if _platform() in node_pin()["files"] or find_node()[0]:
         offer("hyperframes", "HyperFrames", "~250 MB including browser and Node", "Apache-2.0, BSD, MIT")
-    offer("cinetic", "Cinetic", "~50 MB", "MIT, BSD, Apache-2.0")
-    offer("earshot", "earshot", "~10 MB", registry["earshot"]["licence"])
+
+    git = shutil.which("git")
+    if git or cinetic_status()["dir"]:
+        offer("cinetic", "Cinetic", "~50 MB", "MIT, BSD, Apache-2.0")
+    elif not ready["Cinetic"][0]:
+        guides.append("For Cinetic, install Git from git-scm.com, restart Rushes and install first-choice tools again.")
+    if git:
+        offer("earshot", "earshot", "~10 MB", registry["earshot"]["licence"])
+    elif not ready["earshot"][0]:
+        guides.append("For earshot, install Git from git-scm.com, restart Rushes and install first-choice tools again.")
     offer("ffmpeg-normalize", "ffmpeg-normalize", "~2 MB", registry["ffmpeg-normalize"]["licence"])
     mid = birefnet_model()
     model = next(m for m in models.listing() if m["id"] == mid)
@@ -548,7 +557,7 @@ def plan_text(plan: dict) -> str:
 def _packages(*requirements: str) -> None:
     import sys  # noqa: PLC0415
 
-    uv = shutil.which("uv")
+    uv = os.environ.get("RUSHES_UV") or shutil.which("uv")
     cmd = [uv, "pip", "install", "--python", sys.executable] if uv else [sys.executable, "-m", "pip", "install"]
     _run([*cmd, *requirements], Path.cwd(), dict(os.environ))
 

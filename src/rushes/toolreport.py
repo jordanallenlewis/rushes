@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -23,8 +24,9 @@ def machine(cfg: Cfg, section: Callable[[str], dict] | None = None) -> Ready:
     """Whether each first-choice tool can run on this machine, and the command or key that gets it. No network, no
     model load. ``section``: a profile's ``section(name)`` (its values are flat dotted keys, which ``cfg("generate")``
     does not gather); without it the section is looked up as one value."""
-    from . import generate, models, tools  # noqa: PLC0415
+    from . import align, generate, models, tools  # noqa: PLC0415
     from .engines.graphics_cinetic import cinetic_status  # noqa: PLC0415
+    from .mediapipe_runtime import mediapipe_available  # noqa: PLC0415
     from .util import find_deep_filter  # noqa: PLC0415
 
     cin, hf = cinetic_status(), tools.hyperframes_status()
@@ -35,13 +37,30 @@ def machine(cfg: Cfg, section: Callable[[str], dict] | None = None) -> Ready:
 
     matte = tools.birefnet_model(cfg("hardware.accel", "auto"), cfg("matte.params.model", "auto"))
     have_ort = importlib.util.find_spec("onnxruntime") is not None
+    fetched = {m["id"] for m in models.listing() if m["status"] == "fetched"}
+    blocked = align.readiness()
+    cpp_model = os.environ.get("RUSHES_WHISPER_MODEL") or cfg("transcribe.whisper_cpp_model", "")
+    cpp = shutil.which(os.environ.get("RUSHES_WHISPER_BIN") or "whisper-cli")
     ready = {
+        "faster-whisper": (
+            importlib.util.find_spec("faster_whisper") is not None,
+            "install rushes[asr] or supply transcript.json",
+        ),
+        "whisper.cpp": (
+            bool(cpp and cpp_model and Path(cpp_model).expanduser().is_file()),
+            "install whisper-cli and set transcribe.whisper_cpp_model",
+        ),
+        "CTC": (blocked is None, blocked[1] if blocked else "check the transcript and re-run transcribe"),
+        "MediaPipe": (
+            mediapipe_available() and "mediapipe-face-landmarker" in fetched,
+            "install rushes[face] and run rushes models fetch mediapipe-face-landmarker",
+        ),
         "Cinetic": (bool(cin["ok"]), "rushes tools install best"),
         "HyperFrames": (bool(hf["ok"]), tools.INSTALL_CMD),
         "earshot": gen("earshot", how="rushes tools install best"),
         "DeepFilterNet": (find_deep_filter() is not None, "rushes tools install deepfilternet"),
         "BiRefNet cut-out": (
-            have_ort and any(m["id"] == matte and m["status"] == "fetched" for m in models.listing()),
+            have_ort and matte in fetched,
             f"rushes models fetch {matte}" if have_ort else "rushes tools install best",
         ),
         "a local scene model": gen("flux2", how="rushes tools install best (requires a compatible GPU, docs/generate.md)"),
@@ -157,6 +176,106 @@ def _sfx(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     return _row(job, best, "built-in sounds", "fallback", why, "" if ok else how)
 
 
+def _transcription(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
+    job, best = "transcription", "faster-whisper"
+    doc = _load(outdir, "work/transcribe.json")
+    engine = doc.get("engine")
+    requested = cfg("transcribe.engine", "auto")
+    if requested == "whisper.cpp":
+        best = requested
+    if requested == "none":
+        return _row(job, best, None, "off", "transcribe.engine = none")
+    if not engine:
+        return _row(job, best, None, "idle", "no transcription record")
+    if engine == "none":
+        return _row(job, best, None, "fallback", "no recogniser ran")
+    if engine == "sidecar":
+        return _row(job, best, engine, "idle", "the take supplied a transcript")
+    # Automatic selection prefers a configured whisper.cpp binary and model.
+    if requested == "auto" and engine == "whisper.cpp":
+        best = engine
+    if engine != best:
+        return _row(job, best, engine, "fallback", f"{best} did not produce the transcript") | {"version": doc.get("version")}
+    return _row(job, best, engine, "best") | {"version": doc.get("version")}
+
+
+def _alignment(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
+    job, best = "word alignment", "CTC"
+    doc = _load(outdir, "work/transcribe.json")
+    mode = cfg("transcribe.align", "auto")
+    if mode == "none" or cfg("transcribe.engine", "auto") == "none":
+        return _row(job, best, None, "off", "alignment or transcription is off")
+    if doc.get("timing") == "aligned":
+        quality = doc.get("alignment") or {}
+        if quality.get("aligned") == 0:
+            return _row(job, best, None, "fallback", "CTC aligned no words", "check the transcript and audio")
+        return _row(job, best, best, "best") | {"version": quality.get("version")}
+    issue = doc.get("align") or {}
+    if issue:
+        status = "fallback" if issue.get("rerun") else "idle"
+        return _row(job, best, None, status, issue["problem"], issue["fix"])
+    if mode == "ctc" and doc.get("words"):
+        return _row(job, best, None, "fallback", "no aligned words were recorded")
+    return _row(
+        job, best, None, "idle", "exact word times supplied" if doc.get("timing") == "sidecar" else "no alignment requested"
+    )
+
+
+def _skin(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
+    job, best = "skin retouch", "MediaPipe"
+    if not cfg("skin.enabled", False):
+        return _row(job, best, None, "off", "skin.enabled = false")
+    doc = _load(outdir, "work/skin.json")
+    pieces = list((doc.get("pieces") or {}).values())
+    failed = [p["skipped"] for p in pieces if str(p.get("skipped", "")).startswith("skin unavailable")]
+    done = any(p.get("face_frames") and not p.get("skipped") for p in pieces)
+    if failed:
+        return _row(job, best, best if done else None, "fallback", failed[0]) | {"version": doc.get("version")}
+    if done:
+        return _row(job, best, best, "best") | {"version": doc.get("version")}
+    return _row(job, best, None, "idle", doc.get("reason") or "no visible face needed retouching")
+
+
+def _voice_delivered(outdir: Path) -> bool:
+    if not (outdir / "out/master.json").exists():
+        return True
+    mix = _load(outdir, "out/master.json").get("mix")
+    if mix in (None, "work/mix.wav"):  # None: a master from before the record existed, which proves nothing either way
+        return True
+    # SFX always starts with audio's mix.wav and writes mix_sfx.wav only for placed events.
+    sfx = _load(outdir, "work/sfx.json")
+    return mix == "work/mix_sfx.wav" and sfx.get("mix") == mix and bool(sfx.get("events"))
+
+
+def _blur_delivered(outdir: Path, bokeh: dict) -> bool:
+    if not (outdir / "out/master.json").exists():
+        return True
+    master = _load(outdir, "out/master.json")
+    made = {key: p for key, p in bokeh["pieces"].items() if not p.get("skipped")}
+    if bokeh.get("role") == "cam":
+        # Only the full-frame layout clips are refreshed from blurred camera pieces.
+        shown = master.get("overlay_ids") or []
+        clips = [
+            a["body"]
+            for a in _load(outdir, "work/layout.json").get("appearances", [])
+            if a.get("overlay") in shown and a.get("body")
+        ]
+        return all(
+            p.get("output") and all(any(a <= start and end <= z for a, z in clips) for start, end in p["output"])
+            for p in made.values()
+        )
+    mezz = _load(outdir, "work/mezz.json")
+    files = {k: p for k, p in mezz.get("pieces", {}).items() if p.get("file")}
+    return (
+        master.get("mezzanine_writer") == mezz.get("writer") == "bokeh"
+        and master.get("mezzanine_pieces") == len(files)
+        and all(
+            key in files and not files[key].get("passthrough") and files[key].get("frames") == piece["frames"]
+            for key, piece in made.items()
+        )
+    )
+
+
 def _denoise(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     job, best = "voice clean-up", "DeepFilterNet"
     if cfg("audio.denoise", "auto") == "off":
@@ -164,6 +283,8 @@ def _denoise(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     audio = _load(outdir, "work/audio.json")  # the voice chain writes ``stages``, the simple chain a list of ``steps``
     steps = [str(x) for x in audio.get("steps") or [] if str(x).startswith("denoise")]
     done = str((audio.get("stages") or {}).get("denoise") or "") or (steps[0] if steps else "")
+    if ("DeepFilterNet" in done or "afftdn" in done) and not _voice_delivered(outdir):
+        return _row(job, best, None, "fallback", "the voice mix did not reach the master", "re-run audio, sfx and render")
     if "DeepFilterNet" in done:
         return _row(job, best, best, "best") | {"version": audio.get("denoise_version")}
     if "afftdn" not in done and cfg("audio.denoise", "auto") == "deepfilternet":
@@ -207,6 +328,8 @@ def _background(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     ):
         return _row(job, best, None, "fallback", "no cut-out reached the blur")
     if any(not p.get("skipped") and p.get("frames", 0) > 0 for p in pieces):
+        if not _blur_delivered(outdir, bokeh):
+            return _row(job, best, None, "fallback", "the blurred pieces did not reach the master", "re-run bokeh and render")
         engine = matte.get("engine")
         if engine == "matte/birefnet":
             return _row(job, best, engine, "best") | {"version": matte.get("version")}
@@ -231,7 +354,7 @@ def _broll(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
         made = {n: i["generated"] for n, i in ingested.items() if i.get("generated")}
     missing = set(asked) - made.keys()
     if not missing:
-        versions = sorted({made[n]["model"] for n in asked if made[n].get("model")})
+        versions = sorted({made[n]["version"] for n in asked if made[n].get("version")})
         return _row(job, best, ", ".join(sorted({made[n].get("provider") or best for n in asked})), "best") | {
             "version": ", ".join(versions) or None
         }
@@ -258,7 +381,7 @@ def thumbnail_row(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     if staged.get("used") and any(i.get("staged") for i in doc["items"]):
         scenes = [scene for item in doc["items"] for scene in (item.get("staged") or {}).get("scenes", {}).values()]
         names = sorted({s["provider"] for s in scenes if s.get("provider")})
-        versions = sorted({s["model"] for s in scenes if s.get("model")})
+        versions = sorted({s["version"] for s in scenes if s.get("version")})
         return _row(job, best, ", ".join(names) or "staged scenes", "best") | {"version": ", ".join(versions) or None}
     ok, how = ready[best]
     return _row(
@@ -271,12 +394,17 @@ def thumbnail_row(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     )
 
 
-JOBS = (_graphics, _sfx, _denoise, _background, _broll, thumbnail_row)
+JOBS = (_transcription, _alignment, _skin, _graphics, _sfx, _denoise, _background, _broll, thumbnail_row)
 
 
 def requests(cfg: Cfg, *, after_qa: bool = True) -> list[tuple[str, str, str]]:
     """Jobs for which the profile wants the first choice, with their stages."""
     jobs = {}
+    engine = cfg("transcribe.engine", "auto")
+    if engine in ("auto", "faster-whisper", "whisper.cpp"):
+        jobs["transcribe"] = ("transcription", "whisper.cpp" if engine == "whisper.cpp" else "faster-whisper")
+    if cfg("skin.enabled", False):
+        jobs["skin"] = ("skin retouch", "MediaPipe")
     if cfg("graphics.enabled", False) and cfg("graphics.engine", "auto") in ("auto", "graphics/cinetic", "cinetic"):
         jobs["graphics"] = ("motion graphics", "Cinetic")
     if cfg("sound.sfx", "off") not in ("off", "none", False) and cfg("sound.sfx_source", "auto") in (
@@ -307,6 +435,8 @@ def requests(cfg: Cfg, *, after_qa: bool = True) -> list[tuple[str, str, str]]:
     if "matte" in skipped:
         skipped.add("bokeh")
     result = [(stage, *pair) for stage, pair in jobs.items() if stage not in skipped]
+    if engine != "none" and "transcribe" not in skipped and cfg("transcribe.align", "auto") != "none":
+        result.append(("transcribe", "word alignment", "CTC"))
     if cfg("audio.chain", "voice") == "simple" and "audio" not in skipped:
         result.append(("audio", "loudness", "ffmpeg-normalize"))
     return result
@@ -316,7 +446,11 @@ def preflight(cfg: Cfg, ready: Ready, stages: list[str]) -> list[str]:
     return [
         f"{job}: {tool} is not ready; {ready[tool][1]}"
         for stage, job, tool in requests(cfg)
-        if stage in stages and not ready[tool][0]
+        if stage in stages
+        and not ready[tool][0]
+        # Auto can use a supplied transcript or exact times. Only transcribe can tell whether a tool is needed.
+        and not (job == "transcription" and cfg("transcribe.engine", "auto") == "auto")
+        and not (job == "word alignment" and cfg("transcribe.align", "auto") == "auto")
     ]
 
 

@@ -1032,6 +1032,16 @@ def model_keys(profile: Any) -> list[str]:
     return sorted((choose & set(SAFE_SET_KEYS)) - set(profile.get("locks") or []))
 
 
+def notes_provider(provider: Any) -> Any:
+    """Also tag a provider supplied directly to propose, without changing the caller's other requests."""
+    cfg = getattr(provider, "cfg", {})
+    if cfg.get("job") == "notes":
+        return provider
+    tagged = copy.copy(provider)
+    tagged.cfg = {**cfg, "job": "notes"}
+    return tagged
+
+
 def propose(provider: Any, pack: dict, for_agent: dict, profile: Any = None) -> tuple[list[dict], dict, list[str]]:
     """Proposals from the LLM port for the notes and free text (``--propose`` only): decision entries in the
     feedback format, each validated against the pack like a feedback entry (``check_entry``), and, given the take's
@@ -1106,6 +1116,7 @@ def propose(provider: Any, pack: dict, for_agent: dict, profile: Any = None) -> 
             errs += check_entry({k: v for k, v in p.items() if k != "why"}, index)
         return errs + profile_check(d.get("profile") or {})
 
+    provider = notes_provider(provider)
     try:
         r = ask_json(provider, system, user + "\n\nReviewer:\n" + "\n".join(asks), schema, check)
     except LLMError as e:
@@ -1229,7 +1240,7 @@ def apply_to_run(
 
             with bound(ctx):  # the notes hold transcript text: a remote model gets them only after the take's check
                 proposals, profile_proposal, pwarn = propose(
-                    Provider(base_profile.section("llm")), pack, res["for_agent"], take_prof
+                    Provider({**base_profile.section("llm"), "job": "notes"}), pack, res["for_agent"], take_prof
                 )
         recs = [{**r, "at": now()} for r in res["applied"] + res["approved"]]
         for applied in res["applied"]:

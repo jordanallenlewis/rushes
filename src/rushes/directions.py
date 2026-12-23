@@ -442,7 +442,8 @@ def parse_to_run(
     why = r["message"]
     if not llm:
         return {**r, "via": None, "text": text, "message": f"{NOT_APPLIED}: {why}. {KEPT}"}
-    provider = Provider(base_profile.section("llm"))  # the base profile's [llm]: edits.json never picks where notes go
+    # edits.json never picks where notes go.
+    provider = Provider({**base_profile.section("llm"), "job": "notes"})
     if not getattr(provider, "enabled", False):
         msg = f"{NOT_APPLIED}: {why}. There is no language model set up ([llm] in the profile) to read it. {KEPT}"
         return {**r, "via": None, "text": text, "message": msg}

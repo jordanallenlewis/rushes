@@ -66,6 +66,7 @@ class Generated:
     model: str | None = None
     id: str | None = None
     notices: list[str] = field(default_factory=list)
+    version: str | None = None
 
 
 class Provider(ABC):

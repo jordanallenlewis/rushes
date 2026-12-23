@@ -47,6 +47,8 @@ def test_private_denoiser(tmp_path, monkeypatch):
 def test_best_plan_is_offline_and_hardware_aware(monkeypatch):
     from rushes import hardware, toolreport
 
+    monkeypatch.setattr(tools.shutil, "which", lambda _: "installed")
+
     monkeypatch.setattr(hardware, "gpu_vram_gb", lambda _: 0)
     monkeypatch.setattr(
         toolreport,
@@ -140,3 +142,86 @@ def test_cli_and_audio_use_the_private_copy(tmp_path, monkeypatch):
     rep = {"stages": {"denoise": "denoise: DeepFilterNet"}}
     audio._record_versions(rep)
     assert rep["denoise_version"] == "deep-filter 0.5.6" and seen == [[str(exe), "--version"]]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="shell stand-in for the bundled executable")
+def test_desktop_install_without_path_tools(tmp_path, monkeypatch):
+    import sys
+    import venv
+    from collections import defaultdict
+
+    from rushes import hardware, toolreport
+    from rushes.engines import graphics_cinetic
+
+    venv.create(tmp_path / "private", with_pip=False)
+    python = tmp_path / "private/bin/python"
+    uv = tmp_path / "rushes-uv"
+    args = tmp_path / "args"
+    uv.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$RECORD"\n')
+    uv.chmod(0o700)
+    monkeypatch.setenv("RECORD", str(args))
+    monkeypatch.setenv("RUSHES_UV", str(uv))
+    monkeypatch.setenv("PATH", str(python.parent))
+    monkeypatch.setattr(sys, "executable", str(python))
+    monkeypatch.setattr(hardware, "gpu_vram_gb", lambda _: 0)
+    monkeypatch.setattr(graphics_cinetic, "cinetic_status", lambda: {"dir": None, "ok": False})
+
+    monkeypatch.setattr(
+        toolreport,
+        "machine",
+        lambda *_: defaultdict(lambda: (True, ""), {name: (False, "") for name in ("Cinetic", "earshot", "ffmpeg-normalize")}),
+    )
+    plan = tools.best_plan()
+    assert [i["id"] for i in plan["items"]] == ["ffmpeg-normalize"]
+    for name in ("Cinetic", "earshot"):
+        assert any(name in g and "Git" in g for g in plan["guides"])
+    assert tools.install_best(plan) == {}
+    argv = args.read_text().splitlines()
+    assert argv[:4] == ["pip", "install", "--python", str(python)]
+    assert argv[4].startswith("ffmpeg-normalize==")
+
+
+def test_bundled_uv_installs_offline_into_the_private_python(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+    import sys
+    import venv
+    import zipfile
+
+    from rushes import cli, deps
+
+    binary = shutil.which("uv")
+    if not binary:
+        pytest.skip("needs uv to stand in for the desktop sidecar")
+    uv = tmp_path / ("rushes-uv.exe" if os.name == "nt" else "rushes-uv")
+    shutil.copy2(binary, uv)
+    env = venv.EnvBuilder(with_pip=False)
+    env.create(tmp_path / "private")
+    python = env.ensure_directories(tmp_path / "private").env_exe
+    version = next(c["pinned_version"] for c in deps.load() if c["id"] == "ffmpeg-normalize")
+    name = f"ffmpeg_normalize-{version}"
+    with zipfile.ZipFile(tmp_path / f"{name}-py3-none-any.whl", "w") as wheel:
+        info = name + ".dist-info/"
+        wheel.writestr(info + "WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+        wheel.writestr(info + "METADATA", f"Metadata-Version: 2.1\nName: ffmpeg-normalize\nVersion: {version}\n")
+        wheel.writestr(info + "RECORD", "")
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setenv("RUSHES_UV", str(uv))
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    monkeypatch.setenv("UV_NO_INDEX", "1")
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("UV_FIND_LINKS", tmp_path.as_uri())
+    monkeypatch.setattr(sys, "executable", python)
+    assert not any(shutil.which(name) for name in ("git", "uv", "pip"))
+    item = {"id": "ffmpeg-normalize", "name": "ffmpeg-normalize", "size": "1 kB", "licence": "MIT"}
+    monkeypatch.setattr(tools, "best_plan", lambda: {"items": [item], "guides": []})
+    assert cli.main(["tools", "install", "best", "--yes", "--json"]) == 0
+    subprocess.run(
+        [
+            python,
+            "-I",
+            "-c",
+            f"from importlib import metadata,util; assert not util.find_spec('pip'); assert metadata.version('ffmpeg-normalize') == {version!r}",
+        ],
+        check=True,
+    )
