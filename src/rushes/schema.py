@@ -2792,6 +2792,30 @@ TOP: dict[str, tuple] = {
         "Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it).",
         {"additionalProperties": {"type": S}},
     ),
+    "share": (
+        D,
+        "Written by rushes profile export: what a shared style is and where it came from (docs/reference/shared-styles.md). "
+        "No stage reads it.",
+        {
+            "additionalProperties": False,
+            "properties": {
+                "format": {"type": I, "description": "Version of this table."},
+                "id": {"type": S, "description": "handle/name on a hub; empty in a file exported without one."},
+                "version": {"type": I, "description": "Version of the style: whole numbers, counted by the hub."},
+                "schema": {"type": I, "description": "Version of the profile settings."},
+                "made_with": {"type": S, "description": "Rushes version that wrote the file."},
+                "licence": {"type": S, "description": "Always CC0-1.0."},
+                "parent": {"type": S, "description": "handle/name@version it was forked from; information only."},
+                "values_sha256": {"type": S, "description": "SHA-256 of the lock file."},
+                "works_best_with": {
+                    "type": L,
+                    "items": {"type": S},
+                    "description": "Engine families the look needs; advice, not a switch.",
+                },
+                "fixed": {"type": L, "items": {"type": S}, "description": "Settings the author recommends keeping; advice."},
+            },
+        },
+    ),
 }
 
 BRAND: dict[str, tuple] = {

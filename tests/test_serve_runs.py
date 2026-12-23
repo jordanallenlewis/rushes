@@ -481,9 +481,9 @@ def test_ws_refused_without_a_run_folder_and_capped_globally(root, monkeypatch):
     import rushes.serve.app as A
 
     c = make_client(root)
-    with pytest.raises(WebSocketDisconnect) as e:  # take1 has never run: no _rushes/talking-head
-        with c.websocket_connect("/api/events/take1", headers=WS) as ws:
-            ws.receive_text()
+    # take1 has never run: no _rushes/talking-head. It opens first: a browser is told no code of a refused socket
+    with c.websocket_connect("/api/events/take1", headers=WS) as ws, pytest.raises(WebSocketDisconnect) as e:
+        ws.receive_text()
     assert e.value.code == 4404
     monkeypatch.setattr(A, "WS_TOTAL", 3)
     c = make_client(root)

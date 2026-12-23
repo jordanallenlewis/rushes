@@ -77,23 +77,21 @@ rushes profile diff my-show@2 my-show          # what changed since version 2
 rushes profile restore my-show@2               # put it back (the current file is kept first)
 ```
 
-`rushes profile export my-show [-o my-show.rushes-profile.toml]` writes one file to share: your own layers merged
-over the built-in profile they extend (`extends = "builtin:talking-head"`). A brand file is named, never embedded:
-share it and its fonts and logo yourself. The export refuses absolute and home paths, private host names (IP
-addresses, `localhost`, one-word and `.local` / `.lan` / `.internal` names) and credential-shaped values.
-`rushes profile import my-show.rushes-profile.toml [--dir DIR]` validates the file, shows the diff against a profile
-of the same name and asks before replacing it (`--yes` replaces without asking; the replaced file goes into the
-history).
+`rushes profile export my-show [-o my-show.rushes-profile.toml]` writes a style to share: your own layers merged over
+the built-in profile they extend (`extends = "builtin:talking-head"`), and beside it a lock file that keeps the look the
+same when a later Rushes changes its built-in profiles. Send both.
+`rushes profile import my-show.rushes-profile.toml [--dir DIR]` checks them, shows the diff against a profile of the
+same name and asks before replacing it (`--yes` replaces without asking; the replaced file goes into the history).
 
-Program settings stay local. Export omits them and import refuses them even with `--yes`, naming each key.
-This prevents a shared style from authorizing a program to run or giving it access to environment variables.
-The rule covers `plugins.allow`, generation providers’ `command`, `env` and `path` (a local LUMEN checkout),
-and `cli:` selections in `generate.provider`, `generate.preference`, `sound.sfx_source` and
-`thumbnails.creative.provider`. If a preference list includes a CLI provider, export omits the whole list.
+Only settings that shape the look travel. What belongs to one video or computer stays with you, and so does everything
+private: paths, logo, music, texts, programs that may run (`plugins.allow`, a generation provider's `command`), servers,
+the names of variables that hold keys, and publishing. Export lists what it left out and why. Import refuses a file that
+holds any of it, even with `--yes`. Otherwise a sender could run a program on your computer, or have your key and your
+transcript sent to their server. The format, the classes and the limits are in
+[reference/shared-styles.md](reference/shared-styles.md).
 
-Server addresses and the names of variables that hold keys stay local the same way: `llm.base_url`, `llm.api_key_env`,
-and a generation provider's `url`, `base_url_env` and `api_key_env`. A sender who set both could have your key and your
-transcript sent to their server.
+An export is not a full copy. To move your own profile to another computer of yours, copy its `.toml` file, the brand
+file and the files they name.
 
 ## Validation
 

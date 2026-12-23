@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import math
 import os
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -49,6 +50,10 @@ def _check_value(entry: str, value: object) -> None:
         valid &= all(_number(row[k]) and row[k] >= 0 for k in ("t0", "t1") if k in row)
     elif section == "brief":
         valid = isinstance(value, str)
+    elif section == "title":
+        valid = isinstance(value, str) and bool(value.strip())
+    elif section == "storyboard":
+        valid = isinstance(row.get("rev"), str) and bool(row["rev"])
     elif section == "files":
         valid = row.get("role") in ("talk", "camera", "screen", "footage", "music", "ignore")
     elif section == "joins":
@@ -74,7 +79,20 @@ def _check_value(entry: str, value: object) -> None:
         raise _error(f"Invalid value for {entry}.")
 
 
+_CHECKED: set[str] = set()  # rows that were found right: a long history is not checked again for every new edit
+
+
 def _check(row: dict) -> None:
+    known = repr(row)
+    if known in _CHECKED:
+        return
+    _check_row(row)
+    if len(_CHECKED) > 20_000:
+        _CHECKED.clear()
+    _CHECKED.add(known)
+
+
+def _check_row(row: dict) -> None:
     if not isinstance(row, dict) or row.get("schema") != SCHEMA:
         raise _error("This version of the edit log is missing or unknown.")
     error = next(_validator("edit_log").iter_errors(row), None)
@@ -163,11 +181,34 @@ def add_up(start: dict, operations: list[dict]) -> dict:
     }
 
 
-def reasons(state: dict, op: str) -> list[str]:
-    """Explain missing prerequisites and name the later edits that replaced this one."""
-    result = [f"Waiting for {key}." for key in state["waiting"].get(op, [])]
+# What an entry is called when nobody knows its own name: never the key itself.
+_PLAIN = {
+    "beats": "a part of the video", "order": "the place of a part", "title": "the title", "brief": "what the video is for",
+    "storyboard": "the storyboard you see", "thumbnail": "the thumbnail", "captions": "a caption", "cut": "a cut",
+    "keep": "a sentence that stays", "keep_trims": "a word that stays", "chapters": "a chapter", "joins": "how two parts join",
+    "needs": "a missing shot", "files": "what a file is for", "graphics": "a text on the picture", "overlays": "a text on the picture",
+    "cards": "a card", "moves": "a camera move", "layout": "the layout", "broll": "a clip over the voice", "profile": "a style setting",
+    "redact": "a hidden area", "shorts": "a short", "takes": "the choice of a take", "cold_open": "the opening",
+}  # fmt: skip
+
+
+def plain(entry: str, names: dict[str, str] | None = None) -> str:
+    """An entry in words a person knows. ``names``: beat id -> what the page calls that part."""
+    section, _, rest = entry.partition("/")
+    name = (names or {}).get(rest.partition("/")[0])
+    if name and section in ("beats", "order"):
+        what = {"start": "the start of ", "end": "the end of "}.get(rest.rpartition("/")[2], "")
+        return f"{'the place of ' if section == 'order' else what}\u201c{name}\u201d"
+    return _PLAIN.get(section, "something else")
+
+
+def reasons(state: dict, op: str, names: dict[str, str] | None = None, say: dict[str, str] | None = None) -> list[str]:
+    """Why an edit is not in force, in plain words. ``say``: operation id -> what History calls it."""
+    result = [f"Waiting: {plain(key, names)} is not in the video now." for key in state["waiting"].get(op, [])]
     for key, winner in state["changed"].get(op, {}).items():
-        result.append(f"{key} was changed again later by {winner}.")
+        later = (say or {}).get(winner)
+        name = plain(key, names)
+        result.append(f"{name[0].upper()}{name[1:]} was changed again later{f': {later}' if later else ''}.")
     return result
 
 
@@ -266,7 +307,9 @@ def _read(raw: bytes) -> tuple[list[dict], int, bytes]:
     return rows, len(raw), b""
 
 
-def _update(take: Path, operation: dict | None) -> tuple[dict, dict]:
+def _update(
+    take: Path, operations: tuple[dict, ...] = (), check: Callable[[dict, dict], None] | None = None
+) -> tuple[dict, dict]:
     path = take / LOG
     lock = take / ".edit-log.lock"
     if lock.is_symlink():
@@ -297,10 +340,11 @@ def _update(take: Path, operation: dict | None) -> tuple[dict, dict]:
             rows.append(
                 {"schema": SCHEMA, "op": uuid4().hex, "by": "file", "at": now(), "say": "Changed edits.json", "set": changes}
             )
-        if operation is not None:
-            rows.append(operation)
+        rows += operations
         history = {"start": start, "operations": rows[1:]}
         state = add_up(**history)
+        if check is not None:
+            check(state, history)  # it refuses by raising: nothing is written then
         try:
             payload = separator + b"".join((json.dumps(row, allow_nan=False) + "\n").encode() for row in rows[count:])
         except (ValueError, TypeError) as exc:
@@ -317,18 +361,25 @@ def _update(take: Path, operation: dict | None) -> tuple[dict, dict]:
 
 def load(take: Path) -> dict:
     """Sync and return the start and operations together for replay on the page."""
-    return _update(take, None)[1]
+    return _update(take)[1]
 
 
 def sync(take: Path) -> dict:
     """Import the starting file once, record any hand changes and return the current state."""
-    return _update(take, None)[0]
+    return _update(take)[0]
 
 
 def append(take: Path, operation: dict) -> dict:
     """Sync and append one operation. For redo, pass an undo targeting an earlier undo."""
-    if not isinstance(operation, dict):
-        raise _error("Expected an edit.")
-    if operation.get("by") == "file":
-        raise _error("Only changes read from edits.json can be recorded as file edits.")
-    return _update(take, operation)[0]
+    return record(take, [operation])[0]
+
+
+def record(take: Path, operations: list[dict], check: Callable[[dict, dict], None] | None = None) -> tuple[dict, dict]:
+    """Sync and append operations, all or none: (state, history). ``check(state, history)`` sees the result before
+    anything is written and refuses it by raising."""
+    for operation in operations:
+        if not isinstance(operation, dict):
+            raise _error("Expected an edit.")
+        if operation.get("by") == "file":
+            raise _error("Only changes read from edits.json can be recorded as file edits.")
+    return _update(take, tuple(operations), check)

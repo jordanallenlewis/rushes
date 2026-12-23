@@ -26,8 +26,8 @@ def toml_value(v: Any) -> str:
         return "true" if v else "false"
     if isinstance(v, (int, float)):
         return repr(v)
-    if isinstance(v, str):
-        return json.dumps(v)
+    if isinstance(v, str):  # as JSON, but TOML has no surrogate pairs: an emoji is one \U escape
+        return '"' + "".join(json.dumps(c)[1:-1] if ord(c) < 0x10000 else f"\\U{ord(c):08x}" for c in v) + '"'
     if isinstance(v, (list, tuple)):
         return "[" + ", ".join(toml_value(x) for x in v) + "]"
     raise RushesError("usage", f"cannot write {v!r} into a profile", fix="set the value by hand")
@@ -88,8 +88,17 @@ def set_keys(
     history first (``rushes.profile_history``, with ``reason``)."""
     from .cache import atomic_write  # noqa: PLC0415
     from .profile_history import snapshot  # noqa: PLC0415
+    from .profiles import hub_ref, shared_file  # noqa: PLC0415
 
     path = Path(path)
+    if ref := hub_ref(path):
+        raise RushesError(
+            "usage",
+            f"{ref} is a shared style, and its versions never change",
+            fix=f"make your own: rushes profile new my-style --extends hub:{ref}, then change that",
+        )
+    if shared_file(path):
+        raise RushesError("usage", f"{path.name} is a shared style", fix="import it (rushes profile import), then change yours")
     text = path.read_text()
     for key, value, provenance in changes:
         text = _edit(path, text, key, value, provenance, lock, effective_locks)

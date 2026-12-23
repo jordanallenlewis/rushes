@@ -46,3 +46,11 @@ def test_a_squint_ranks_below_open_eyes_but_a_real_smile_pays_less():
     assert 0 < narrow < narrower
     assert pick.squint_penalty({**eyes, "smile": 0.9, "squint": 0.85}) < narrower
     assert np.isfinite(narrower)
+
+
+def test_a_detail_crop_does_not_zoom_into_a_frame_the_canvas_already_cuts():
+    from rushes.thumbs.poster import detail_crop
+
+    wide = np.zeros((1080, 1920, 3), np.uint8)
+    assert detail_crop(wide, (1280, 720), [])[3] == 648, "same shape: 60 % of the height"
+    assert detail_crop(wide, (1080, 1920), [])[3] == 1080, "an upright cover keeps the whole height"

@@ -3,6 +3,7 @@
 import subprocess
 
 import numpy as np
+from PIL import Image
 
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.stages.thumbnails import thumbnails
@@ -93,7 +94,10 @@ def test_poster_uses_distinct_shots_and_retries_failed_lead(ctx_factory, tmp_pat
     thumbnails(ctx)
     cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
     assert cards[0]["pass"] and len(attempts) == 4
-    assert cards[0]["source_t"] < 8
+    # the picture that failed does not lead. (The three views are one pattern, mirrored: which comes first is near a tie.)
+    lead = np.asarray(Image.open(ctx.o(cards[0]["file"])).convert("RGB"), np.float32)
+    apart = [float(np.abs(lead - np.asarray(made.image.convert("RGB"), np.float32)).mean()) for made in attempts]
+    assert apart[0] > 10 * min(apart[1:]), apart
     assert {c["frame_scores"]["shot"] for c in cards} == {0, 1, 2}
     for card in cards:
         assert all(card["frame_scores"][key] is None for key in ("expression", "eye_contact", "pose"))
