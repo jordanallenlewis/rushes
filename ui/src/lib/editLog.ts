@@ -1,0 +1,128 @@
+/** In-memory replay of rushes.edit_log/1. Shared cases live in tests/data/edit-log-examples.json. */
+export type Entries = Record<string, unknown>;
+type Change = { entry: string } & ({ to: unknown } | { drop: true });
+export type Operation = {
+  schema: 'rushes.edit_log/1';
+  op: string;
+  by: 'person' | 'agent' | 'model' | 'profile' | 'file';
+  at: string;
+  say?: string;
+} & ({ set: Change[]; needs?: string[] } | { undo: string });
+
+export interface EditState {
+  entries: Entries;
+  undone: string[];
+  /** Missing entries, by operation id. */
+  waiting: Record<string, string[]>;
+  /** For each edit changed again later, which edit now wins each entry. */
+  changed: Record<string, Record<string, string>>;
+  order: string[];
+}
+
+const entry = /^(brief|cold_open|thumbnail|(beats|order|joins|needs|files|cut|keep|keep_trims|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)\/\S.*)$/;
+const name = (v: unknown): v is string => typeof v === 'string' && /\S/.test(v);
+const key = (v: unknown): v is string => name(v) && entry.test(v);
+const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+function checkValue(k: string, value: unknown) {
+  const row = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Entries;
+  const section = k.split('/', 1)[0];
+  function valid() {
+    switch (section) {
+      case 'order': return number(row.rank);
+      case 'beats': return ('keep' in row || 't0' in row || 't1' in row)
+        && (!('keep' in row) || typeof row.keep === 'boolean')
+        && ['t0', 't1'].every(f => !(f in row) || (number(row[f]) && row[f] >= 0));
+      case 'brief': return typeof value === 'string';
+      case 'files': return ['talk', 'camera', 'screen', 'footage', 'music', 'ignore'].includes(row.role as string);
+      case 'joins': return typeof row.style === 'string' && number(row.s) && row.s >= 0;
+      case 'needs': return typeof row.say === 'string' && number(row.hold) && row.hold > 0;
+      case 'cut':
+      case 'keep': return Number.isInteger(value) && k === section + '/' + value;
+      case 'keep_trims': return typeof value === 'string' && value.startsWith('trim:');
+      case 'cold_open': return value === 'off' || (number(value) && Number.isInteger(value) && value >= 0);
+      case 'thumbnail': return value !== null && typeof value === 'object' && !Array.isArray(value);
+      case 'captions': return ('text' in row || 'hide' in row || 't' in row)
+        && (!('hide' in row) || typeof row.hide === 'boolean')
+        && (!('text' in row) || (typeof row.text === 'string' && row.text.length > 0));
+      case 'profile': return value !== undefined;
+      default: return Object.keys(row).length > 0;
+    }
+  }
+  if (!key(k) || !valid()) throw new Error('Invalid edit for ' + k);
+}
+
+const fields = new Set(['schema', 'op', 'by', 'at', 'say', 'set', 'needs', 'undo']);
+function check(row: Operation, seen: Set<string>) {
+  if (row.schema !== 'rushes.edit_log/1' || !name(row.op) || seen.has(row.op)
+    || !['person', 'agent', 'model', 'profile', 'file'].includes(row.by)
+    || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/.test(row.at)
+    || !Number.isFinite(Date.parse(row.at)) || ('say' in row && !name(row.say))
+    || Object.keys(row).some(k => !fields.has(k))) throw new Error('Invalid edit record.');
+  if ('undo' in row) {
+    if ('set' in row || 'needs' in row || !seen.has(row.undo)) throw new Error('Invalid undo.');
+  } else {
+    if (!Array.isArray(row.set) || !row.set.length || ('needs' in row && (!Array.isArray(row.needs)
+      || !row.needs.every(key) || new Set(row.needs).size !== row.needs.length))) throw new Error('Invalid edit.');
+    const keys = new Set<string>();
+    for (const change of row.set) {
+      if (!key(change.entry) || keys.has(change.entry) || Object.keys(change).length !== 2) throw new Error('Invalid entry.');
+      keys.add(change.entry);
+      if ('to' in change) checkValue(change.entry, change.to);
+      else if (change.drop !== true) throw new Error('Missing edit value.');
+    }
+  }
+  seen.add(row.op);
+}
+
+/** Resolve undo backwards, then apply whole groups in order. Entry values are shared read-only. */
+export function addUp(start: Entries, rows: readonly Operation[]): EditState {
+  for (const [k, v] of Object.entries(start)) checkValue(k, v);
+  const seen = new Set<string>();
+  for (const row of rows) check(row, seen);
+  const off = new Set<string>();
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if ('undo' in row && !off.has(row.op)) off.add(row.undo);
+  }
+
+  const entries = { ...start };
+  const waiting: EditState['waiting'] = Object.create(null);
+  const changed: EditState['changed'] = Object.create(null);
+  const undone: string[] = [];
+  const winners = new Map<string, number>();
+  rows.forEach((row, i) => {
+    if (off.has(row.op)) undone.push(row.op);
+    else if ('set' in row) {
+      const missing = row.needs?.filter(k => !Object.hasOwn(entries, k));
+      if (missing?.length) {
+        waiting[row.op] = missing;
+        return;
+      }
+      for (const change of row.set) {
+        if ('drop' in change) delete entries[change.entry];
+        else entries[change.entry] = change.to;
+        winners.set(change.entry, i);
+      }
+    }
+  });
+  rows.forEach((row, i) => {
+    if ('set' in row) for (const { entry } of row.set) {
+      const later = winners.get(entry);
+      if (later !== undefined && later > i) (changed[row.op] ??= {})[entry] = rows[later].op;
+    }
+  });
+  const ranks = Object.entries(entries).filter(([k]) => k.startsWith('order/'))
+    .map(([k, v]) => ({ id: k.slice(6), rank: (v as { rank: number }).rank }));
+  ranks.sort((a, b) => a.rank - b.rank || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return { entries, waiting, changed, undone, order: ranks.map(r => r.id) };
+}
+
+/** Explain why an edit is waiting or why undo would leave a later value in place. */
+export function reasons(state: EditState, op: string): string[] {
+  const result = (state.waiting[op] ?? []).map(k => `Waiting for ${k}.`);
+  for (const [k, winner] of Object.entries(state.changed[op] ?? {})) {
+    result.push(`${k} was changed again later by ${winner}.`);
+  }
+  return result;
+}
