@@ -64,6 +64,8 @@ pub struct Shared {
     pub engine_version: Mutex<String>,
     /// The running engine's port, 0 without one: the window may go there and nowhere else.
     pub port: AtomicU16,
+    /// The page of the running engine has finished loading, which does not say that it drew (core::drawn).
+    pub loaded: AtomicBool,
     /// Counts engine starts, so the thread that watches an older one ends.
     pub launch: AtomicU64,
     pub restarts: Mutex<Restarts>,
@@ -72,7 +74,7 @@ pub struct Shared {
     pub screen: Mutex<Screen>,
     /// Held while the app starts an engine: one start at a time.
     pub starting: Mutex<()>,
-    /// The window shows a failure, so leaving now is not a good start (state::State::begin_start).
+    /// The window shows a failure, or no studio for too long, so leaving now is not a good start (state::State::begin_start).
     pub failed: AtomicBool,
     pub quitting: AtomicBool,
     pub going: Mutex<Going>,
@@ -116,6 +118,7 @@ impl Shared {
             engine: Mutex::new(None),
             engine_version: Mutex::new(String::new()),
             port: AtomicU16::new(0),
+            loaded: AtomicBool::new(false),
             launch: AtomicU64::new(0),
             restarts: Mutex::new(Restarts::default()),
             route: Mutex::new(None),

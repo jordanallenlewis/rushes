@@ -792,3 +792,14 @@ def test_desktop_replaces_install_commands_in_diagnostics_only(monkeypatch):
     shown = json.loads(_ok("test", data).body)["data"]
     assert shown.pop("title") == command
     assert "pip install" not in str(shown)
+
+
+def test_the_studio_says_that_it_drew(root):
+    """The desktop app must not take a loaded but empty page for an open studio (desktop/core/src/drawn.rs)."""
+    client, url = make_client(root), "/api/studio/shown"
+    assert client.get(url).status_code == client.post(url, json={}).status_code == 401
+    assert client.get("/", headers=AUTH).status_code == 200  # the page alone says nothing
+    assert client.get(url, headers=AUTH).json()["data"] == {"shown": False}
+    assert client.post(url, headers=AUTH, json={"shown": False}).status_code == 400
+    assert client.post(url, headers=AUTH, json={}).json()["data"] == {"shown": True}
+    assert client.get(url, headers=AUTH).json()["data"] == {"shown": True}
