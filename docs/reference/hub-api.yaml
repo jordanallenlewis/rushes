@@ -1,0 +1,604 @@
+openapi: 3.1.0
+info:
+  title: Rushes hub
+  version: "1"
+  summary: Publish, find, rate and discuss shared styles.
+  license: {name: Apache-2.0, identifier: Apache-2.0}
+  description: |
+    A hub keeps shared styles: small text files of settings, each with its lock (see "Shared styles" in the reference).
+    Anyone may run a hub that speaks this API; a client takes the hub's address from `RUSHES_HUB_URL`.
+
+    **Reading** needs no account. **Writing** needs a token from the device flow below, sent as
+    `Authorization: Bearer <token>`. A hub's own web pages use a signed-in browser instead.
+
+    **Never trust a hub.** A client checks every file and lock itself before it installs them, compares the SHA-256 of
+    what it got with the signed index, and refuses what is on the index's block list.
+
+    **Errors** are JSON: `error` is a word that does not change, `message` is a sentence for people, `field` names the
+    input to correct where there is one, and `problems` lists what the check of a style or text found, with the same
+    codes the client's own check gives. The device flow's errors are those of RFC 8628.
+
+    **Versions** of a style are whole numbers from 1. A published version never changes; the same number never means
+    other bytes. Unknown fields in an answer are to be ignored.
+
+    **Limits.** A hub limits what one account and one address can add in a day (429, `daily_limit`) and how fast anyone
+    may ask (429, `rate_limited`, with `Retry-After`).
+servers:
+  - url: https://rushes.cloud
+security: [{}]
+tags:
+  - {name: read}
+  - {name: write}
+  - {name: account}
+  - {name: sign in}
+  - {name: index}
+paths:
+  /hub/v1:
+    get:
+      tags: [read]
+      operationId: about
+      summary: What this hub is and takes
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/About"}}}}
+        "404": {description: No hub at this address, or it is closed}
+  /hub/v1/profiles:
+    get:
+      tags: [read]
+      operationId: browse
+      summary: Browse and search
+      parameters:
+        - {name: q, in: query, description: "Words that must all be in the name, handle, description or good_for. At most 40 characters count.", schema: {type: string}}
+        - {name: kind, in: query, schema: {$ref: "#/components/schemas/Kind"}}
+        - {name: pace, in: query, schema: {$ref: "#/components/schemas/Pace"}}
+        - {name: extends, in: query, description: Name of the built-in profile it starts from, schema: {type: string}}
+        - {name: sort, in: query, schema: {enum: [best, new, name], default: best}}
+        - {$ref: "#/components/parameters/page"}
+      description: A value that is not known is ignored, never an error.
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/List"}}}}
+  /hub/v1/people/{handle}:
+    get:
+      tags: [read]
+      operationId: person
+      summary: An author and their styles
+      parameters: [{$ref: "#/components/parameters/handle"}, {$ref: "#/components/parameters/page"}]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/List"}
+                  - {type: object, required: [handle, since], properties: {handle: {$ref: "#/components/schemas/Handle"}, since: {$ref: "#/components/schemas/Time"}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /hub/v1/profiles/{handle}/{name}:
+    parameters: [{$ref: "#/components/parameters/handle"}, {$ref: "#/components/parameters/name"}]
+    get:
+      tags: [read]
+      operationId: style
+      summary: One style with its versions
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Style"}}}}
+        "404": {$ref: "#/components/responses/Error"}
+    patch:
+      tags: [write]
+      operationId: describe
+      summary: Change good_for and not_for without a new version
+      security: [{token: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, minProperties: 1, properties: {good_for: {type: string, maxLength: 200}, not_for: {type: string, maxLength: 200}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Style"}}}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [write]
+      operationId: withdraw
+      summary: Withdraw a style
+      description: It leaves every list and page. A version still downloads by its exact number, for people who use it. Publishing a new version brings the style back.
+      security: [{token: []}]
+      responses:
+        "200": {$ref: "#/components/responses/Done"}
+        default: {$ref: "#/components/responses/Error"}
+  /hub/v1/profiles/{handle}/{name}/versions:
+    parameters: [{$ref: "#/components/parameters/handle"}, {$ref: "#/components/parameters/name"}]
+    get:
+      tags: [read]
+      operationId: versions
+      summary: Its versions, the newest first
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, required: [versions], properties: {versions: {type: array, items: {$ref: "#/components/schemas/Version"}}}}}}}
+        "404": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [write]
+      operationId: publish
+      summary: Publish the next version
+      description: |
+        Send what `rushes profile export` wrote. The hub checks it, writes the file and the lock again itself, with
+        `handle/name` and the version number in it, and answers with the result. Nothing is public before the check
+        said yes.
+
+        `base` is the version the client saw last, 0 for a new style. If it is not the newest any more, the answer is
+        409 `version_conflict` with `latest`. Sending the same request again after a lost answer gives 200 and
+        `created: false`.
+      security: [{token: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [file, lock, base, licence]
+              properties:
+                file: {type: string, description: The style file, at most 64 KB}
+                lock: {type: string, description: Its lock file, at most 64 KB}
+                base: {type: integer, minimum: 0}
+                licence: {const: CC0-1.0, description: The author's yes to the licence}
+                changes: {type: string, maxLength: 120, description: One line on what changed}
+                good_for: {type: string, maxLength: 200}
+                not_for: {type: string, maxLength: 200}
+      responses:
+        "201": {description: Published, content: {application/json: {schema: {$ref: "#/components/schemas/Published"}}}}
+        "200": {description: This very version was published before, content: {application/json: {schema: {$ref: "#/components/schemas/Published"}}}}
+        "409": {description: "version_conflict (with latest), unchanged, looks_alike, no_handle or too_many", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "422": {description: "refused (with problems), bad_name or licence", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "503": {description: "read_only, check_unavailable or hub_full: nothing was published", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /hub/v1/profiles/{handle}/{name}/versions/{version}:
+    parameters: [{$ref: "#/components/parameters/handle"}, {$ref: "#/components/parameters/name"}, {$ref: "#/components/parameters/version"}]
+    delete:
+      tags: [write]
+      operationId: withdrawVersion
+      summary: Withdraw one version
+      security: [{token: []}]
+      responses:
+        "200": {$ref: "#/components/responses/Done"}
+        default: {$ref: "#/components/responses/Error"}
+  /hub/v1/profiles/{handle}/{name}/versions/{version}.toml:
+    parameters: [{$ref: "#/components/parameters/handle"}, {$ref: "#/components/parameters/name"}, {$ref: "#/components/parameters/version"}]
+    get:
+      tags: [read]
+      operationId: file
+      summary: The style file of one version
+      responses:
+        "200": {$ref: "#/components/responses/Text"}
+        "404": {$ref: "#/components/responses/Error"}
+        "410": {$ref: "#/components/responses/Blocked"}
+  /hub/v1/profiles/{handle}/{name}/versions/{version}.lock.json:
+    parameters: [{$ref: "#/components/parameters/handle"}, {$ref: "#/components/parameters/name"}, {$ref: "#/components/parameters/version"}]
+    get:
+      tags: [read]
+      operationId: lock
+      summary: The lock of one version
+      responses:
+        "200": {$ref: "#/components/responses/Text"}
+        "404": {$ref: "#/components/responses/Error"}
+        "410": {$ref: "#/components/responses/Blocked"}
+  /hub/v1/previews/{values_sha256}/{what}:
+    parameters:
+      - {name: values_sha256, in: path, required: true, schema: {$ref: "#/components/schemas/Sha256"}}
+      - {name: what, in: path, required: true, schema: {enum: [clip, poster]}}
+    get:
+      tags: [read]
+      operationId: preview
+      summary: The hub's own preview of these settings
+      description: Answers range requests. Styles with equal settings share one.
+      responses:
+        "200": {description: The clip or picture, content: {video/mp4: {}, image/jpeg: {}, image/png: {}, image/webp: {}}}
+        "206": {description: The part that was asked for}
+        "404": {$ref: "#/components/responses/Error"}
+  /hub/v1/profiles/{handle}/{name}/ratings:
+    parameters: [{$ref: "#/components/parameters/handle"}, {$ref: "#/components/parameters/name"}]
+    get:
+      tags: [read]
+      operationId: ratings
+      summary: The newest 100 ratings, and the aspects counted
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ratings, aspects]
+                properties:
+                  ratings: {type: array, items: {$ref: "#/components/schemas/Rating"}}
+                  aspects:
+                    type: array
+                    items:
+                      type: object
+                      required: [aspect, well, so-so, badly]
+                      properties: {aspect: {$ref: "#/components/schemas/Aspect"}, well: {type: integer}, so-so: {type: integer}, badly: {type: integer}}
+        "404": {$ref: "#/components/responses/Error"}
+  /hub/v1/profiles/{handle}/{name}/rating:
+    parameters: [{$ref: "#/components/parameters/handle"}, {$ref: "#/components/parameters/name"}]
+    get:
+      tags: [write]
+      operationId: myRating
+      summary: Your rating of this style
+      security: [{token: []}]
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/MyRating"}}}}
+        default: {$ref: "#/components/responses/Error"}
+    put:
+      tags: [write]
+      operationId: rate
+      summary: Rate it, or replace your rating
+      description: One rating a person and style. Nobody can rate their own (403 `own_style`).
+      security: [{token: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [stars, version]
+              properties:
+                stars: {type: integer, minimum: 1, maximum: 5}
+                version: {type: integer, minimum: 1, description: The version you used}
+                aspects: {$ref: "#/components/schemas/Aspects"}
+                good: {type: string, maxLength: 500}
+                better: {type: string, maxLength: 500}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/MyRating"}}}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [write]
+      operationId: unrate
+      summary: Remove your rating
+      security: [{token: []}]
+      responses:
+        "200": {$ref: "#/components/responses/Done"}
+        default: {$ref: "#/components/responses/Error"}
+  /hub/v1/profiles/{handle}/{name}/comments:
+    parameters: [{$ref: "#/components/parameters/handle"}, {$ref: "#/components/parameters/name"}]
+    get:
+      tags: [read]
+      operationId: comments
+      summary: Comments with their replies, the oldest first
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, required: [comments], properties: {comments: {type: array, items: {$ref: "#/components/schemas/Thread"}}}}}}}
+        "404": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [write]
+      operationId: comment
+      summary: Comment, or reply to a comment
+      description: Plain text without links. Replies go one level deep.
+      security: [{token: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [text], properties: {text: {type: string, minLength: 1, maxLength: 1000}, reply_to: {type: string, description: Id of a comment that is not itself a reply}}}
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [comment]
+                properties:
+                  comment: {type: object, required: [id, handle, text, reply_to], properties: {id: {type: string}, handle: {$ref: "#/components/schemas/Handle"}, text: {type: string}, reply_to: {type: [string, "null"]}, author: {type: boolean}}}
+        default: {$ref: "#/components/responses/Error"}
+  /hub/v1/comments/{id}:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    delete:
+      tags: [write]
+      operationId: uncomment
+      summary: Delete your comment
+      security: [{token: []}]
+      responses:
+        "200": {$ref: "#/components/responses/Done"}
+        default: {$ref: "#/components/responses/Error"}
+  /hub/v1/reports:
+    post:
+      tags: [write]
+      operationId: report
+      summary: Report a style, comment, rating or person
+      description: A person looks at it. Nothing disappears because of a report alone, and the person reported is not told who sent it.
+      security: [{token: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, target, reason]
+              properties:
+                type: {enum: [style, comment, rating, person]}
+                target: {type: string, description: "handle/name for a style, the handle for a person, otherwise the id"}
+                version: {type: integer, minimum: 1}
+                reason: {enum: [harmful, harassment, impersonation, private, spam, broken, other]}
+                note: {type: string, maxLength: 1000}
+      responses:
+        "201": {$ref: "#/components/responses/Done"}
+        default: {$ref: "#/components/responses/Error"}
+  /hub/v1/blocks:
+    get:
+      tags: [index]
+      operationId: blocks
+      summary: Blocked files, for people to look at
+      description: A client takes the block list from the signed index, never from here.
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, required: [blocked], properties: {blocked: {type: array, items: {$ref: "#/components/schemas/Block"}}}}}}}
+  /hub/v1/index.json:
+    get:
+      tags: [index]
+      operationId: index
+      summary: The signed index
+      description: |
+        `index` is a string: the JSON text of an Index object. The signature is Ed25519 over the bytes
+        `rushes-hub-index-v1\n` followed by that string in UTF-8, exactly as received. To read it:
+
+        1. Find a signature whose `key_id` belongs to a public key the client carries. The id is the first 16 hexadecimal
+           digits of the SHA-256 of the 32-byte public key. Check the signature. Without a good one, stop.
+        2. Only then parse `index`. Refuse another `format`.
+        3. Refuse a `sequence` lower than the highest one ever accepted from this hub; keep the new one.
+        4. Refuse it after `expires_at` for anything new. What is installed goes on working.
+        5. Refuse a version whose `file_sha256` is in `blocked`, and a download whose SHA-256 is not the one listed.
+
+        A new index follows within minutes after a version is published or blocked, and every night. `ETag` and
+        `If-None-Match` work.
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/SignedIndex"}}}}
+        "304": {description: Not changed}
+        "503": {description: "no_index: this hub has not made one yet", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /hub/v1/snapshot/{sha256}.json.gz:
+    parameters: [{name: sha256, in: path, required: true, schema: {$ref: "#/components/schemas/Sha256"}}]
+    get:
+      tags: [index]
+      operationId: snapshot
+      summary: Every style in one file
+      description: Gzipped JSON with the newest public version of every style, its lock and its rating totals, made every night. Its address and hash are in the signed index. Anyone may copy it. No comments and no raters are in it.
+      responses:
+        "200": {description: OK, content: {application/gzip: {}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /hub/v1/device:
+    post:
+      tags: [sign in]
+      operationId: deviceStart
+      summary: Start signing in (RFC 8628)
+      requestBody:
+        content:
+          application/x-www-form-urlencoded: {schema: {$ref: "#/components/schemas/DeviceAsk"}}
+          application/json: {schema: {$ref: "#/components/schemas/DeviceAsk"}}
+      responses:
+        "200": {description: "Show user_code and verification_uri, then ask for the token every interval seconds", content: {application/json: {schema: {$ref: "#/components/schemas/Device"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /hub/v1/device/token:
+    post:
+      tags: [sign in]
+      operationId: deviceToken
+      summary: Ask whether the person has said yes
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded: {schema: {$ref: "#/components/schemas/DevicePoll"}}
+          application/json: {schema: {$ref: "#/components/schemas/DevicePoll"}}
+      responses:
+        "200":
+          description: "The token, given once. Keep it where other secrets are kept"
+          content:
+            application/json:
+              schema: {type: object, required: [access_token, token_type, expires_in, scope], properties: {access_token: {type: string}, token_type: {const: Bearer}, expires_in: {type: integer}, scope: {const: hub}}}
+        "400":
+          description: Not yet, or not at all
+          content:
+            application/json:
+              schema: {type: object, required: [error], properties: {error: {enum: [authorization_pending, slow_down, access_denied, expired_token, invalid_grant, unsupported_grant_type]}}}
+  /hub/v1/me:
+    get:
+      tags: [account]
+      operationId: me
+      summary: Who the token belongs to
+      security: [{token: []}]
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, required: [handle, may_write], properties: {handle: {oneOf: [{$ref: "#/components/schemas/Handle"}, {type: "null"}]}, may_write: {type: boolean}, since: {type: [string, "null"]}}}}}}
+        "401": {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [account]
+      operationId: deleteAccountData
+      summary: Delete everything of yours on the hub
+      description: In the browser only. Styles, versions, ratings, comments, reports, apps and the handle go at once and for good.
+      security: [{browser: []}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [confirm], properties: {confirm: {const: delete}}}}}}
+      responses:
+        "200": {$ref: "#/components/responses/Done"}
+        default: {$ref: "#/components/responses/Error"}
+  /hub/v1/me/handle:
+    put:
+      tags: [account]
+      operationId: takeHandle
+      summary: Take a handle
+      description: In the browser only. One an account, for good.
+      security: [{browser: []}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [handle], properties: {handle: {$ref: "#/components/schemas/Handle"}}}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, required: [handle], properties: {handle: {$ref: "#/components/schemas/Handle"}}}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /hub/v1/me/export:
+    get:
+      tags: [account]
+      operationId: exportAccountData
+      summary: Everything the hub keeps about you, as JSON
+      description: In the browser only.
+      security: [{browser: []}]
+      responses:
+        "200": {description: OK, content: {application/json: {}}}
+        default: {$ref: "#/components/responses/Error"}
+components:
+  securitySchemes:
+    token: {type: http, scheme: bearer, description: "From the device flow. It can publish, withdraw, rate, comment and report, and nothing else."}
+    browser: {type: apiKey, in: cookie, name: session, description: The hub's own web sign-in. What it is called is up to the hub.}
+  parameters:
+    handle: {name: handle, in: path, required: true, schema: {$ref: "#/components/schemas/Handle"}}
+    name: {name: name, in: path, required: true, schema: {$ref: "#/components/schemas/Name"}}
+    version: {name: version, in: path, required: true, schema: {type: integer, minimum: 1}}
+    page: {name: page, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 1}}
+  responses:
+    Error: {description: Refused, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    Blocked: {description: "blocked: do not use this version", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    Done: {description: Done, content: {application/json: {schema: {type: object, required: [ok], properties: {ok: {const: true}, message: {type: string}}}}}}
+    Text: {description: The exact bytes the hash in the index is of, content: {text/plain: {schema: {type: string, maxLength: 65536}}}}
+  schemas:
+    Handle: {type: string, pattern: "^[a-z0-9]+(-[a-z0-9]+)*$", minLength: 3, maxLength: 30}
+    Name: {type: string, pattern: "^[a-z0-9]+(-[a-z0-9]+)*$", minLength: 1, maxLength: 60}
+    Id: {type: string, pattern: "^[a-z0-9-]{3,30}/[a-z0-9-]{1,60}$", description: handle/name}
+    Sha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+    Time: {type: string, format: date-time}
+    Kind: {enum: [camera, screen, narrated, vertical]}
+    Pace: {enum: [tight, natural, loose]}
+    Aspect: {enum: [pacing, captions, picture, movement, graphics, sound, shorts, easy]}
+    Aspects: {type: object, propertyNames: {$ref: "#/components/schemas/Aspect"}, additionalProperties: {enum: [well, so-so, badly]}}
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error: {type: string}
+        message: {type: string}
+        field: {type: string}
+        latest: {type: integer}
+        problems:
+          type: array
+          items: {type: object, required: [code, key, text], properties: {code: {type: string}, key: {type: string}, text: {type: string}}}
+    About:
+      type: object
+      required: [hub, api, licence, writing, releases, limits]
+      properties:
+        hub: {type: string}
+        api: {const: 1}
+        licence: {const: CC0-1.0}
+        writing: {type: boolean, description: Whether anything can be added now}
+        releases: {type: [array, "null"], items: {type: string}, description: "Rushes releases whose styles the hub takes. Null when it can't say right now"}
+        limits: {type: object, additionalProperties: {type: integer}}
+    Card:
+      type: object
+      required: [id, handle, name, version, description, extends, kind, pace, rating, comments, published_at, updated_at]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        handle: {$ref: "#/components/schemas/Handle"}
+        name: {$ref: "#/components/schemas/Name"}
+        version: {type: integer, minimum: 1, description: The newest public version}
+        description: {type: string, maxLength: 200}
+        extends: {type: string}
+        kind: {$ref: "#/components/schemas/Kind"}
+        pace: {enum: [tight, natural, loose, ""]}
+        rating:
+          type: object
+          required: [count, average]
+          properties:
+            count: {type: integer, minimum: 0}
+            average: {type: [number, "null"], minimum: 1, maximum: 5, description: Null below three ratings}
+        comments: {type: integer, minimum: 0}
+        published_at: {$ref: "#/components/schemas/Time"}
+        updated_at: {$ref: "#/components/schemas/Time"}
+        facts: {type: object, description: "Some of the settings, by their full name"}
+        poster: {type: [string, "null"]}
+    List:
+      type: object
+      required: [styles, page, more]
+      properties: {styles: {type: array, items: {$ref: "#/components/schemas/Card"}}, page: {type: integer}, more: {type: boolean}}
+    Version:
+      type: object
+      required: [version, release, extends, parent, changes, changed_settings, file, lock, file_sha256, values_sha256, published_at]
+      properties:
+        version: {type: integer, minimum: 1}
+        release: {type: string, description: The Rushes release it was made with}
+        extends: {type: string}
+        parent: {type: [string, "null"], description: "handle/name@version it was made from"}
+        changes: {type: string}
+        changed_settings: {type: array, items: {type: string}, description: Counted by the hub against the version before}
+        file: {type: string, description: Path of the style file}
+        lock: {type: string, description: Path of the lock}
+        file_sha256: {$ref: "#/components/schemas/Sha256"}
+        values_sha256: {$ref: "#/components/schemas/Sha256"}
+        published_at: {$ref: "#/components/schemas/Time"}
+    Style:
+      allOf:
+        - {$ref: "#/components/schemas/Card"}
+        - type: object
+          required: [good_for, not_for, licence, get, versions, preview, settings]
+          properties:
+            good_for: {type: string}
+            not_for: {type: string}
+            licence: {const: CC0-1.0}
+            get: {type: string, description: The command that installs it}
+            settings: {type: array, description: "[key, value, what it is] of every setting the file changes", items: {type: array, minItems: 3, maxItems: 3}}
+            text: {type: string, description: The newest version's file}
+            same_as: {type: [string, "null"], description: An older style with the same settings}
+            preview:
+              type: object
+              required: [clip, poster, measured]
+              properties:
+                clip: {type: [string, "null"]}
+                poster: {type: [string, "null"]}
+                measured: {type: [object, "null"], description: Numbers measured on the preview, additionalProperties: {type: number}}
+            versions: {type: array, minItems: 1, items: {$ref: "#/components/schemas/Version"}}
+    Published:
+      type: object
+      required: [created, style, page]
+      properties: {created: {type: boolean}, style: {$ref: "#/components/schemas/Style"}, page: {type: string, format: uri}}
+    Rating:
+      type: object
+      required: [id, handle, version, stars, aspects, good, better, rated_at]
+      properties:
+        id: {type: string}
+        handle: {$ref: "#/components/schemas/Handle"}
+        version: {type: integer}
+        stars: {type: integer, minimum: 1, maximum: 5}
+        aspects: {$ref: "#/components/schemas/Aspects"}
+        good: {type: string}
+        better: {type: string}
+        rated_at: {$ref: "#/components/schemas/Time"}
+    MyRating: {type: object, required: [rating], properties: {rating: {oneOf: [{$ref: "#/components/schemas/Rating"}, {type: "null"}]}}}
+    Comment:
+      type: object
+      required: [id, handle, author, text, at]
+      properties:
+        id: {type: string}
+        handle: {type: [string, "null"], description: Null when the comment is gone and only its replies are left}
+        author: {type: boolean, description: Whether the style's author wrote it}
+        text: {type: [string, "null"]}
+        at: {$ref: "#/components/schemas/Time"}
+    Thread:
+      allOf:
+        - {$ref: "#/components/schemas/Comment"}
+        - {type: object, required: [replies], properties: {replies: {type: array, items: {$ref: "#/components/schemas/Comment"}}}}
+    Block: {type: object, required: [file_sha256, reason], properties: {file_sha256: {$ref: "#/components/schemas/Sha256"}, reason: {type: string}}}
+    SignedIndex:
+      type: object
+      required: [index, signatures]
+      properties:
+        index: {type: string, contentMediaType: application/json, contentSchema: {$ref: "#/components/schemas/Index"}}
+        signatures:
+          type: array
+          minItems: 1
+          items: {type: object, required: [key_id, signature], properties: {key_id: {type: string, pattern: "^[0-9a-f]{16}$"}, signature: {type: string, description: 64 bytes in base64}}}
+    Index:
+      type: object
+      required: [format, hub, sequence, created_at, expires_at, versions, blocked, snapshot]
+      properties:
+        format: {const: 1}
+        hub: {type: string}
+        sequence: {type: integer, minimum: 1}
+        created_at: {$ref: "#/components/schemas/Time"}
+        expires_at: {$ref: "#/components/schemas/Time"}
+        versions:
+          type: array
+          description: Every version that can be downloaded, withdrawn ones included
+          items: {type: object, required: [id, version, file_sha256, values_sha256], properties: {id: {$ref: "#/components/schemas/Id"}, version: {type: integer}, file_sha256: {$ref: "#/components/schemas/Sha256"}, values_sha256: {$ref: "#/components/schemas/Sha256"}}}
+        blocked: {type: array, items: {$ref: "#/components/schemas/Block"}}
+        snapshot:
+          type: [object, "null"]
+          required: [path, sha256, bytes, created_at, styles, complete]
+          properties: {path: {type: string}, sha256: {$ref: "#/components/schemas/Sha256"}, bytes: {type: integer}, created_at: {$ref: "#/components/schemas/Time"}, styles: {type: integer}, complete: {type: boolean, description: False when the hub has more styles than fit}}
+    DeviceAsk: {type: object, properties: {system: {enum: [linux, mac, windows], description: Shown to the person who confirms}}}
+    Device:
+      type: object
+      required: [device_code, user_code, verification_uri, verification_uri_complete, expires_in, interval]
+      properties: {device_code: {type: string}, user_code: {type: string}, verification_uri: {type: string, format: uri}, verification_uri_complete: {type: string, format: uri}, expires_in: {type: integer}, interval: {type: integer}}
+    DevicePoll: {type: object, required: [device_code], properties: {device_code: {type: string}, grant_type: {const: "urn:ietf:params:oauth:grant-type:device_code"}}}
