@@ -1594,6 +1594,8 @@ def caption_ocr_text(image) -> tuple[str, str | None]:  # noqa: ANN001
 
 def caption_alignment_errors(subs, words: list, active: str, single: bool) -> list[str]:
     """Compare actual ASS colour runs to the edited transcript, including offsets and missing words."""
+    from .captions import ONSET_BACK_S  # noqa: PLC0415
+
     colour = active.lstrip("#")
     tag = "{\\1c&H00" + colour[4:] + colour[2:4] + colour[:2] + "&}"
     errors = []
@@ -1630,9 +1632,11 @@ def caption_alignment_errors(subs, words: list, active: str, single: bool) -> li
     if active:
         if len(runs) != len(words):
             errors.append(f"{len(runs)} highlights for {len(words)} words")
-        for (start, end, token), (a, b, w), last in zip(runs, words, latest):
+        # the sound of a word may start before its first letter does: from the pause before it, never from the word before
+        earliest = [a if not k else min(a, max(words[k - 1][1], a - ONSET_BACK_S)) for k, (a, _b, _w) in enumerate(words)]
+        for (start, end, token), (a, b, w), first, last in zip(runs, words, earliest, latest):
             shown = w.replace("{", "(").replace("}", ")").replace("\\", "/")
-            off = max(abs(start - 1000 * a), 1000 * b - end, end - 1000 * max(b, last))
+            off = max(start - 1000 * a, 1000 * first - start, 1000 * b - end, end - 1000 * max(b, last))
             if token.casefold() != shown.casefold() or off > 80:
                 errors.append(f"{a:.3f}s: wrong word or highlight outside 80 ms")
     return errors[:20]
