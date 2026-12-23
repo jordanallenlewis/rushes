@@ -91,7 +91,7 @@ test('after the run the agent waits for the review', async ({ page }) => {
 
 test('run view follows a live run: stages, frame, device, pause and cancel', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
-  await page.getByRole('button', { name: 'Details' }).click();
+  await page.getByRole('button', { name: 'Details', exact: true }).click();
   await expect(page.getByLabel('Pipeline stages')).toBeVisible();
   await waitIdle(page);
   // This mock serves capabilities.signoff: hands-on sends `signoff: true` and the server takes it.
@@ -150,7 +150,7 @@ test('live scrub: scrub back through rendered frames, then go live; lanes show w
   await page.goto('#/take/sample-take/talking-head/run');
   await waitIdle(page);
   await startExistingRun(page);
-  await page.getByRole('button', { name: 'Details' }).click();
+  await page.getByRole('button', { name: 'Details', exact: true }).click();
   const lanes = page.getByRole('region', { name: 'Machine lanes' });
   await expect(lanes).toBeVisible({ timeout: 20_000 });
   await expect(lanes.getByLabel('Lane Editing desk · CPU')).toBeVisible();

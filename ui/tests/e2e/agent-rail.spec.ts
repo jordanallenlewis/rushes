@@ -51,7 +51,7 @@ test('Show me pins a rendered frame, Change gives the box the moment, and an ans
 });
 
 test('where-steps-run lists heavy work, lets the heavy steps choose a device and closes with Escape', async ({ page }) => {
-  await page.getByRole('button', { name: 'Details' }).click();
+  await page.getByRole('button', { name: 'Details', exact: true }).click();
   await page.getByRole('button', { name: 'Where steps run' }).click();
   const dialog = page.getByRole('dialog', { name: 'Where steps run' });
   await expect(dialog).toBeVisible();

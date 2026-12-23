@@ -136,7 +136,8 @@
     <!-- the spaces are values: Svelte drops whitespace at the edge of a block -->
     <p>{#if doubt}<span class="doubt">Not sure about this one.</span>{/if}{doubt ? ' ' : ''}{words.did}{words.why ? ' ' : ''}{#if words.why}<span class="why">{words.why}</span>{/if}</p>
     {#if doubt && !accepted.includes(d.id)}
-      {#if d.video_t != null}
+      <!-- the storyboard is a sketch: a moment of the rendered video is not a moment of it -->
+      {#if d.video_t != null && !s.board}
         {@const frame = frameAt(d.video_t)}
         <button class="moment" onclick={() => show(d.video_t)}>
           {#if frame}<img src={frame} alt="" />{:else}<span class="blank"><Icon name="eye" /></span>{/if}
@@ -148,14 +149,14 @@
         <button class="btn sm" onclick={() => (accepted = [...accepted, d.id])}>Keep it</button>
         {#if other}<button class="btn sm" disabled={readOnly} onclick={() => thread?.say(other.say, { at: d.video_t ?? 0, ...(d.decision ? { id: d.decision } : {}) }, 'change')}>{other.label}</button>
         {:else}<button class="btn sm" disabled={readOnly} onclick={() => change(d)}>Change it</button>{/if}
-        <button class="btn sm ghost" aria-expanded={open.includes(key)} onclick={() => toggle(key)}>Details</button>
+        <button class="btn sm ghost" aria-label="Details: {words.did}" aria-expanded={open.includes(key)} onclick={() => toggle(key)}>Details</button>
       </div>
     {:else}
       {#if doubt}<small>You kept it.</small>{/if}
       <div class="acts hover">
-        {#if d.video_t != null}<button class="btn sm ghost" onclick={() => show(d.video_t)}>Show me</button>{/if}
+        {#if d.video_t != null && !s.board}<button class="btn sm ghost" onclick={() => show(d.video_t)}>Show me</button>{/if}
         {#if !readOnly}<button class="btn sm ghost" onclick={() => change(d)}>Change</button>{/if}
-        <button class="btn sm ghost" aria-expanded={open.includes(key)} onclick={() => toggle(key)}>Details</button>
+        <button class="btn sm ghost" aria-label="Details: {words.did}" aria-expanded={open.includes(key)} onclick={() => toggle(key)}>Details</button>
       </div>
     {/if}
     {#if open.includes(key)}{@render details(d)}{/if}
@@ -166,7 +167,7 @@
   {#if item.kind === 'decision'}{@render said(item.decision)}
   {:else if item.kind === 'routine'}
     <div class="msg fold enter">
-      <button class="line" aria-expanded={open.includes(item.key)} onclick={() => toggle(item.key)}><Icon name="check" size={14} />{routineLine(item.group, item.items.length)}</button>
+      <button class="foldline" aria-expanded={open.includes(item.key)} onclick={() => toggle(item.key)}><Icon name="check" size={14} />{routineLine(item.group, item.items.length)}</button>
       {#if open.includes(item.key)}
         <div class="folded">
           {#each item.items as d (d.id)}{@render said(d)}{/each}
@@ -176,7 +177,7 @@
     </div>
   {:else if item.kind === 'steps'}
     <div class="msg fold enter">
-      <button class="line" aria-expanded={open.includes('steps')} onclick={() => toggle('steps')}><Icon name="check" size={14} />Finished {finished.length} editing steps</button>
+      <button class="foldline" aria-expanded={open.includes('steps')} onclick={() => toggle('steps')}><Icon name="check" size={14} />Finished {finished.length} editing steps</button>
       {#if open.includes('steps')}
         <ul class="folded steps">{#each finished as name}<li>{activity(name)}<span class="num">{r.stages[name].cache === 'hit' ? 'Reused' : fmtTime(r.stages[name].secs ?? 0)}</span></li>{/each}</ul>
       {/if}
@@ -296,9 +297,9 @@
 
   /* a quiet line that opens: routine choices, finished steps */
   .fold { gap: var(--s-2); }
-  .line { display: inline-flex; align-items: center; gap: var(--s-3); align-self: flex-start; min-height: var(--h-xs); padding: 0; border: 0; background: transparent; color: var(--c-muted); font-size: var(--fs-sm); text-align: left; cursor: pointer; }
-  .line :global(svg) { color: var(--c-success); }
-  .line:hover, .line[aria-expanded='true'] { color: var(--c-text); }
+  .foldline { display: inline-flex; align-items: center; gap: var(--s-3); align-self: flex-start; min-height: var(--h-xs); padding: 0; border: 0; background: transparent; color: var(--c-muted); font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+  .foldline :global(svg) { color: var(--c-success); }
+  .foldline:hover, .foldline[aria-expanded='true'] { color: var(--c-text); }
   .folded { display: flex; flex-direction: column; gap: var(--s-5); margin: var(--s-2) 0 0 7px; padding: var(--s-2) 0 var(--s-2) var(--s-5); border-left: 1px solid var(--c-line); }
   .steps { margin-top: var(--s-2); gap: var(--s-2); list-style: none; color: var(--c-muted); font-size: var(--fs-sm); }
   .steps li { display: flex; justify-content: space-between; gap: var(--s-4); }
@@ -319,5 +320,5 @@
   .now b { color: var(--c-text); font-weight: 500; }
   .now :global(svg) { flex: none; }
   .pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c-text); animation: pulse 1.6s ease-in-out infinite; }
-  @media (pointer: coarse) { .line { min-height: var(--h-touch); } }
+  @media (pointer: coarse) { .foldline { min-height: var(--h-touch); } }
 </style>

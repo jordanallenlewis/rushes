@@ -101,7 +101,7 @@ test('the Details panel of a finished run fits its column at 1920x1080', async (
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto('#/take/sample-take/talking-head/run');
   await expect(page.locator('.status-strip h1')).toContainText('Finished');
-  await page.getByRole('button', { name: 'Details' }).click();
+  await page.getByRole('button', { name: 'Details', exact: true }).click();
   const panel = page.getByRole('dialog', { name: 'Run details' });
   await expect(panel).toBeVisible();
   await expect(panel.getByLabel('Pipeline stages')).toBeVisible();
@@ -147,7 +147,7 @@ test('running and paused states keep one clear action', async ({ page }) => {
   await cancel.getByRole('button', { name: 'Keep running' }).click();
   await expect(cancel).toBeHidden();
 
-  await page.getByRole('button', { name: 'Details' }).click();
+  await page.getByRole('button', { name: 'Details', exact: true }).click();
   await expect(page.getByLabel('Pipeline stages')).toBeVisible();
   expect(await page.locator('.btn.primary:visible').count()).toBeLessThanOrEqual(1);
   await page.getByRole('button', { name: 'Pause' }).first().click();

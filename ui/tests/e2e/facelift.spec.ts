@@ -770,7 +770,7 @@ test.describe('run', () => {
   test('dark mode: nothing on the run screen is blue or purple; colour is only success, warning, danger', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'dark' });
     await open(page);
-    await page.getByRole('button', { name: 'Details' }).click(); // the steps and the lanes too
+    await page.getByRole('button', { name: 'Details', exact: true }).click(); // the steps and the lanes too
     await expect(page.getByLabel('Pipeline stages')).toBeVisible();
     const media = await page.getByLabel('Live frame').boundingBox();
     const shot = (await page.screenshot()).toString('base64');

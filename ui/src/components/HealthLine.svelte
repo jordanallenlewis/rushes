@@ -13,7 +13,7 @@
   <div class="msg note enter" data-testid="agent-notes">
     <p><span class="lead">A note.</span> {sentence(plain(newest[0].message))}</p>
     {#if newest.length > 1 || newest[0].fix}
-      <div class="acts"><button class="btn sm ghost" aria-expanded={open} onclick={() => (open = !open)}>{newest.length > 1 ? `${newest.length - 1} more ${newest.length === 2 ? 'note' : 'notes'}` : 'Details'}</button></div>
+      <div class="acts"><button class="btn sm ghost" aria-label={newest.length > 1 ? undefined : `Details: ${sentence(plain(newest[0].message))}`} aria-expanded={open} onclick={() => (open = !open)}>{newest.length > 1 ? `${newest.length - 1} more ${newest.length === 2 ? 'note' : 'notes'}` : 'Details'}</button></div>
     {/if}
     {#if open}
       <ul>

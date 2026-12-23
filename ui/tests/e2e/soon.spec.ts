@@ -14,7 +14,7 @@ test('feedback and drafts show as coming soon', async ({ page }) => {
 // scrub still works from the frames this page saw arrive.
 test('no SCHED fields: no lanes; scrub from captured frames', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
-  await page.getByRole('button', { name: 'Details' }).click();
+  await page.getByRole('button', { name: 'Details', exact: true }).click();
   await expect(page.getByLabel('Pipeline stages')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Machine lanes' })).toHaveCount(0);
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();

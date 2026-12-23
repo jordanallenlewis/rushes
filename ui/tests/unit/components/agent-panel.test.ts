@@ -102,7 +102,7 @@ it('says each decision in one message and asks about the unsure one inside its o
   expect(screen.getByRole('button', { name: /The moment at 0:21/ })).toBeVisible();
   await fireEvent.click(screen.getByRole('button', { name: 'No push-in' }));
   await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text: 'No push-in', id: 'move:21', mode: 'change' })));
-  await fireEvent.click(screen.getAllByRole('button', { name: 'Details' }).at(-1)!);
+  await fireEvent.click(screen.getAllByRole('button', { name: /^Details: / }).at(-1)!);
   expect(screen.getByText(/How sure: unsure, 62%/)).toBeVisible();
 });
 
