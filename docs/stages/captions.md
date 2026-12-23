@@ -115,6 +115,7 @@ The picture probe samples the picture under the captions at 320 px wide: the mai
   transcript mostly writes small. A noun it only ever writes with a capital is left alone.
 - **A word broken off and said again** ("a fi- It's the fifth") is shown once, whole. The cut lists it in
   `caption_dropped_words`; `captions.clean_repeats = false` shows every word.
+- **Words of a cut sentence** that the lead or tail of a kept one still holds (`stray_words` in the EDL) are never shown.
 
 ## Why this tool
 
