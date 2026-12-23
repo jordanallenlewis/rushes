@@ -90,6 +90,14 @@ def test_no_storyboard_yet(client, take):
     assert client.get("/api/takes/..%2f..%2fetc/storyboard").status_code == 404
 
 
+def test_a_board_of_another_version_can_be_made_again(client, take):
+    path = take / "_rushes/talking-head/work/storyboard/proposal.json"
+    for text in (json.dumps({**DATA["board"], "from_the_future": 1}), "{"):
+        path.write_text(text)
+        got = show(client)
+        assert got["state"] == "none" and "another version" in got["problem"]
+
+
 def test_an_edit_and_its_undo(client, take):
     r = send(client, change("a", f"beats/{A}/keep", {"keep": False}))
     assert r.status_code == 200, r.text

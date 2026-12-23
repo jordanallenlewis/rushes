@@ -62,7 +62,7 @@ class Boards:
             if (hit := self._docs.get(str(path))) and hit[0] == ident:
                 return hit[1], hit[2]
             doc = read_artifact(path, "storyboard")
-        except (OSError, ValueError):
+        except (OSError, ValueError, RushesError):
             return None
         rev = rev_of({k: v for k, v in doc.items() if k != "made"})
         if len(self._docs) > 200:
@@ -207,7 +207,10 @@ def view(
     """The answer of ``GET /storyboard``; ``{"same": true}`` when nothing changed since the page's ``stamp``."""
     new = boards.newest(run) if run.is_dir() else None
     if new is None:
-        return {"state": "none", "stamp": "", "making": making}
+        # a storyboard of another Rushes version, or a damaged one: it can be made again, the edits stay in the log
+        there = (run / "work" / "storyboard" / "proposal.json").is_file()
+        problem = "This storyboard was made by another version of Rushes and cannot be opened here." if there else ""
+        return {"state": "none", "stamp": "", "making": making, "problem": problem}
     files = boards.files(take, prof)
     now_ = rev_of([new[1], rev, _log_stamp(take), files])
     if stamp == now_:

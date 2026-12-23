@@ -40,7 +40,8 @@ export interface Making {
   improved: number; problems: string[]; error: string;
 }
 export interface BoardAnswer {
-  state: 'none' | 'ready'; stamp: string; making: Making | null;
+  /** problem: why a storyboard that is there cannot be shown (`none`). */
+  state: 'none' | 'ready'; problem?: string; stamp: string; making: Making | null;
   rev: string; newest: string; board: BoardDoc; words: Words; captions: Record<string, [number, number, string][]>;
   files: Record<string, FileInfo>; log: { start: Entries; operations: Operation[] };
 }
@@ -333,7 +334,7 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
     if (b.seen?.kind === 'missing') {
       const at = b.seen.start ? Math.min(inPart(p, b.seen.start.t), Math.max(0, p.s - 1.5)) : 0;
       const dur = Math.min(p.s - at, Math.max(1.5, b.seen.hold ?? 3));
-      inserts.push({ at: p.from + at, dur, picture: { kind: 'missing', say: view(b.seen) }, box: tall ? [0.08, 0.06, 0.84, 0.2] : [0.58, 0.07, 0.37, 0.34] });
+      inserts.push({ at: p.from + at, dur, picture: { kind: 'missing', say: view(b.seen) }, box: tall ? [0.08, 0.06, 0.84, 0.2] : [0.16, 0.04, 0.68, 0.14] });
     }
     for (const c of b.cards ?? []) {
       const at = c.t !== undefined ? inPart(p, c.t) : c.kind === 'callout' ? Math.min(0.6, p.s / 4) : c.kind === 'end-card' ? Math.max(0, p.s - 3) : 0;

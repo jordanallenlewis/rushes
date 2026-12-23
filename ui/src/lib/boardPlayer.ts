@@ -541,7 +541,7 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
     }
     if (cue.kind === 'missing') {
       const small = !!cue.box; // over the speaker, who is what plays until somebody films it
-      Object.assign(inner.style, { display: 'grid', placeContent: 'center', gap: '1cqmin', padding: '3cqmin', background: small ? 'var(--c-media-scrim, rgb(0 0 0 / .72))' : 'var(--c-surface, black)', color: small ? 'var(--c-on-media, white)' : 'var(--c-text, white)', border: '1px dashed currentColor', borderRadius: 'var(--r-md)', fontSize: small ? '3.9cqmin' : 'var(--fs-lg)', lineHeight: '1.3', textAlign: 'center', textWrap: 'balance' });
+      Object.assign(inner.style, { display: 'grid', placeContent: 'center', gap: '1cqmin', padding: small ? '1cqmin 3cqmin' : '3cqmin', background: small ? 'var(--c-media-scrim, rgb(0 0 0 / .72))' : 'var(--c-surface, black)', color: small ? 'var(--c-on-media, white)' : 'var(--c-text, white)', border: '1px dashed currentColor', borderRadius: 'var(--r-md)', fontSize: small ? '3.9cqmin' : 'var(--fs-lg)', lineHeight: '1.3', textAlign: 'center', textWrap: 'balance' });
       div(inner, {}, `Missing shot: ${cue.say ?? ''}`);
     }
     const note = div(wrap, { ...CHIP, right: 'var(--s-3)', top: 'var(--s-3)' });

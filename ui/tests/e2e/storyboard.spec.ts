@@ -220,6 +220,16 @@ test('a newer version waits until it is asked for, and can be undone', async ({ 
   await expect(page.getByText('Switched to the newer version')).toBeVisible();
 });
 
+test('the toolbar has room for the four views on a small laptop', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page);
+  const lead = (await page.locator('.crumb').boundingBox())!;
+  const tabs = (await page.getByRole('tablist', { name: 'Views of this project' }).boundingBox())!;
+  const run = (await page.locator('.crumb .sw').boundingBox())!;
+  expect(Math.max(lead.x + lead.width, run.x + run.width)).toBeLessThanOrEqual(tabs.x);
+  await expect(page.getByTestId('project-name')).toBeInViewport();
+});
+
 test('a failed one says why and can be tried again', async ({ page }) => {
   await open(page, { ready: false, making: { state: 'failed', step: 'reading', started: 1, files: [], improved: 0, problems: [], error: 'No recording here opens.' } });
   await expect(page.getByRole('alert')).toContainText('No recording here opens.');

@@ -184,6 +184,7 @@
     sketch: 'Finding the story and the reasons', story: 'Checking its own work', done: 'Nearly there',
   };
   const doing = $derived(STEPS[b.making?.step ?? 'files']);
+  const trouble = $derived(b.making?.state === 'failed' ? b.making.error : (b.answer?.problem ?? ''));
   const thumb = $derived.by(() => {
     const t = promise?.thumbnail;
     const f = t && b.answer?.files[t.file];
@@ -225,7 +226,7 @@
       {#each out as p (p.id)}
         {@const beat = b.beats.get(p.id)!}
         <li class:on={p.id === selected}>
-          <div><p>{beat.heard.text || nameOf(beat)}</p><small>{beat.why ? beat.why[0].toUpperCase() + beat.why.slice(1) : 'You removed it'}, {seconds(p.s)}</small></div>
+          <div><p>{beat.heard.text || nameOf(beat)}</p><small>{seconds(p.s)}. {beat.keep || !beat.why ? 'You removed it.' : beat.why[0].toUpperCase() + beat.why.slice(1)}</small></div>
           <button class="btn sm" aria-label="Bring back: {nameOf(beat)}" onclick={() => bringBack(p.id)}>Bring back</button>
         </li>
       {/each}
@@ -261,7 +262,7 @@
     <div class="start enter">
       <h1>See your video before it is made</h1>
       <p>Rushes watches your footage, picks the parts worth keeping and lays them out as a story you can play. Change anything you like: nothing is rendered, and every change can be undone.</p>
-      {#if b.making?.state === 'failed'}<p class="trouble" role="alert"><Icon name="warn" /><span>{b.making.error}</span></p>{/if}
+      {#if trouble}<p class="trouble" role="alert"><Icon name="warn" /><span>{trouble}</span></p>{/if}
       {#if !readOnly}<button class="btn primary" disabled={starting} data-command="board.make" onclick={make}>{b.making?.state === 'failed' ? 'Try again' : 'Make storyboard'}</button>{/if}
       <p class="faint">It takes about two minutes for a short video. Your footage stays as it is.</p>
     </div>
@@ -361,7 +362,7 @@
   .title:focus { background: var(--c-raised); outline: none; }
   .point { max-width: 110ch; color: var(--c-muted); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-md); }
   .facts { display: flex; align-items: center; gap: var(--s-2); min-height: var(--h-xs); color: var(--c-faint); }
-  .others { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); }
+  .others { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); padding-bottom: var(--s-3); }
   .flag { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--c-warning); }
   .question { display: flex; gap: var(--s-4); color: var(--c-text); }
   .question :global(svg) { flex: none; margin-top: var(--s-1); color: var(--c-warning); }
