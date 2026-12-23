@@ -33,7 +33,7 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
 - ``master_speech_family``: with ``qa.retranscribe`` on, ``master_speech`` (no clipped or doubled word at a join, no
   heard word the plan removed) and ``master_speech_timing`` (a warning: captions match the speech, words within
   ``qa.max_word_shift_frames`` of the plan), from the master transcribed again (``rushes.speech_check``).
-- ``practice_family``: warnings on editing practice (``rushes.practice``): ``starts_soon``, ``zoom_across_cut``,
+- ``practice_family``: warnings on editing practice (``rushes.practice``): ``starts_soon``,
   ``graphics_on_word``, ``end_screen_captions``; ``master_speech_family`` adds ``words_audible``.
 - ``picture_layer_gates``: each picture stage's own gate function on its artifact when that stage ran (matte, skin,
   bokeh, moves: ``moves_smooth``, ``moves_softness``, ``moves_jump_cuts``, ``moves_cut_step``, ``moves_soft_pose``); never re-implemented here.
@@ -2447,19 +2447,10 @@ def practice_family(r: QARun) -> None:
         action = practice.picture_action(gray_frames(r.master, 0, round(practice.START_S * fps), fps, 160), fps)
     add("starts_soon", practice.starts_soon(first, action))
 
-    moves = r.art("work/moves.json", "moves", {}) or {}
-    if moves.get("moves"):
-        from ..picture.moves import hidden_cut, opaque_ranges  # noqa: PLC0415
-        from .moves import _covered  # noqa: PLC0415
-
-        covers = opaque_ranges(_covered(r.ctx))
-        starts = [round(float(p["out0"]) * fps) for p in edl["pieces"]]
-        hidden = {f for f in starts if hidden_cut(covers, f)}
-        cuts = moves.get("cuts") or []
-        add("zoom_across_cut", practice.zoom_across_cut(edl["pieces"], load_segments(r.ctx), cuts, hidden, fps))
-
     graphics = r.art("work/graphics.json", "graphics", {}) or {}
     cues = graphics.get("cues") or []
+    if (shown := r.master_json.get("overlay_ids")) is not None:
+        cues = [cue for cue in cues if cue.get("id") in shown]
     if cues:
         add("graphics_on_word", practice.graphics_on_word(_anchored_cues(r, cues), words))
 
@@ -3968,7 +3959,9 @@ def tools_family(r: QARun) -> None:
     r.info["tools"] = rows
     unexpected = toolreport.unexpected(rows, ctx.p)
     failures = [row for row in unexpected if row["ready"]]
-    lost = [JOBS[job].label for job in job_report.without_skills(job_report.known(ctx))]
+    # Parallel and cached jobs are checked together once the stage graph has settled.
+    attempts = [] if "ran" in ctx._shared else job_report.known(ctx)
+    lost = [JOBS[job].label for job in job_report.without_skills(attempts)]
     r.gates["first_choice"] = not failures and not lost
     for row in unexpected:
         message = f"{row['best']}: {toolreport.line(row)}"

@@ -455,3 +455,14 @@ def test_an_answer_that_slipped_goes_to_its_own_beat(tmp_path):
     got = st.on_their_beat(rows, groups, list(range(1, len(groups) + 1)))
     assert {r["beat"]: r["title"] for r in got} == dict(enumerate(begins, 1))
     assert st.on_their_beat([{"beat": 2, "title": "x"}], groups, [1, 2])[0]["beat"] == 2
+
+
+def test_split_only_describes_requested_beats(tmp_path, monkeypatch):
+    st, plan = story(tmp_path)
+    groups = board.group(st.by_n, st.settle(plan))
+    asked = []
+    monkeypatch.setattr(st, "beat_line", lambda i, g, p: f"detail-{i}")
+    monkeypatch.setattr(st, "ask", lambda task, user, *a, **kw: asked.append(user))
+    st.no_room = False
+    st._pictures(plan, groups, [(1, groups[0])], "model")
+    assert "detail-1" in asked[0] and "detail-2" not in asked[0]

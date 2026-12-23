@@ -929,7 +929,7 @@ class Story:
             item |= {"words_on_screen": _text(36)}
         item |= {"move_in": {"type": "boolean"}}
         schema = _obj(beats={"type": "array", "minItems": len(some), "maxItems": len(some), "items": _obj(**item)})
-        lines = "\n".join(self.beat_line(i, g, new) for i, g in enumerate(groups, 1))
+        lines = "\n".join(self.beat_line(i, g, new) for i, g in some)
         other = "\n".join(f"{k}: {v['says']} ({v['length']:.0f} s)" for k, v in options.items()) or "none"
         ask = "" if len(some) == len(groups) else f"Answer for beats {numbers[0]} to {numbers[-1]} only.\n"
         user = (

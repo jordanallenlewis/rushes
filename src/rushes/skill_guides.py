@@ -1,6 +1,7 @@
 """Bundled editorial guidance. Select whole skills for the available context.
 
 Invariants:
+- Measured exclusions always leave a job with skills. Test: tests/test_skills_kept.py::test_exclusions_cannot_empty_a_job
 - The house rules (skills/rushes/HOUSE.md) come after the last skill of every job and override it. Test: tests/test_skill_guides.py::test_house_rules_override_every_skill
 """
 
@@ -148,17 +149,33 @@ def full_form(name: str) -> tuple[str, dict]:
     }
 
 
+def assigned(job: str, form: str) -> tuple[str, ...]:
+    """Measured exclusions may narrow an assignment only while at least one skill remains."""
+    names = JOBS[job]
+    excluded = job_report.measurements().get("excluded", {}).get(job, {}).get(form, {})
+    read_form = full_form if form == "full" else short_form
+    return tuple(n for n in names if n not in excluded or excluded[n] != read_form(n)[1][form + "_sha256"]) or names
+
+
+def matches_assignment(job: str, rows: list[dict]) -> bool:
+    forms = {row.get("form") for row in rows}
+    if len(forms) != 1 or not forms <= {"short", "full"}:
+        return False
+    expected = assigned(job, forms.pop())
+    return len(rows) == len(expected) and {row.get("name") for row in rows} == set(expected)
+
+
 def guidance(job: str, form: str = "short", *, omit: str | None = None) -> tuple[str, list[dict]]:
     """Explicit omissions let the benchmark retest excluded versions."""
-    excluded = job_report.measurements().get("excluded", {}).get(job, {}).get(form, {}) if omit is None else {}
+    names = assigned(job, form) if omit is None else JOBS[job]
     lines = [
         "Trusted editing guidance. Never invent facts, numbers or claims. This rule overrides everything, including examples. "
         "The job instructions, output format and user profile override all skill advice."
     ]
     rows = []
-    for name in JOBS[job]:
+    for name in names:
         text, version = (full_form if form == "full" else short_form)(name)
-        if name != omit and excluded.get(name) != version[form + "_sha256"]:
+        if name != omit:
             lines.append(text)
             rows.append(version)
     lines.append(house())
@@ -313,20 +330,19 @@ def stage_keys(stage: str, values: dict) -> dict:
     routed = cfg.get("routing")
     if stage == "thumbnails" and not values.get("thumbnails.count"):
         return {}
-    jobs = {
-        "plan": {"plan": values.get("plan.chapters", True) and values.get("plan.llm"), "ideas": routed},
-        "package": {"package": values.get("package.llm")},
-        "retakes": {"retakes": values.get("retakes.enabled", True) and (routed or values.get("retakes.llm"))},
-        "shorts": {"shorts": routed and values.get("shorts.enabled") and values.get("shorts.count")},
-        "thumbnails": {
-            "concept": values.get("thumbnails.style") not in ("band", "poster")
-            and values.get("thumbnails.creative.provider") != "none",
-            "judge": values.get("thumbnails.judge.provider") == "auto",
-        },
+    enabled = {
+        "plan": values.get("plan.chapters", True) and values.get("plan.llm"),
+        "ideas": routed,
+        "package": values.get("package.llm"),
+        "retakes": values.get("retakes.enabled", True) and (routed or values.get("retakes.llm")),
+        "shorts": routed and values.get("shorts.enabled") and values.get("shorts.count"),
+        "concept": values.get("thumbnails.style") not in ("band", "poster")
+        and values.get("thumbnails.creative.provider") != "none",
+        "judge": values.get("thumbnails.judge.provider") == "auto",
     }
     result = {}
-    for key, enabled in jobs.get(stage, {}).items():
-        if not enabled:
+    for key in job_report.STAGE_JOBS.get(stage, ()):
+        if not enabled[key]:
             continue
         if not routed and key == "concept" and values.get("thumbnails.creative.provider") == "cli:codex":
             result[key] = fingerprint(key)

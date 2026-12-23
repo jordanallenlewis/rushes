@@ -209,7 +209,10 @@ If neither set fits beside a request, Rushes tries these in order:
 3. The job stops, the rules' result stands, and a message says how large a context the model needs.
 
 A server that quietly cuts a long request is noticed when it reports far fewer tokens than the request has. That reply
-is not used. QA fails a run in which a model did a job without its skills (`first_choice`,
+is discarded. An explicit context overflow also triggers the next service or a split. Strict replay follows the recorded
+splits and validates the saved answers for each part. Retake labels and co-pilot changes can refer only to items in
+that part. If a single sentence still cannot fit, the retakes stage discards all proposed labels.
+QA fails a run in which a model did a job without its skills (`first_choice`,
 [stages/qa.md](stages/qa.md)).
 
 In a conversation about a take every message is one complete request: the skills, your own rules (`style.notes` and
@@ -229,7 +232,8 @@ unset the benchmark uses only a detected local server and synthetic inputs, incl
 Each job table compares correct answers in both choice orders, mean seconds and mean text bytes per
 request without skills, with short forms and with full texts. Additional trials omit one skill at a time.
 Check `variants` and `regressions` in the output. When omission improves the total correct answers across
-services, the report excludes that version for that form and job. The normal disclosure gate still applies.
+services, the report excludes that version for that form and job. If that would leave the job with no skills,
+Rushes keeps its full assignment. The normal disclosure gate still applies.
 The command writes the date, versions, scores and
 recommended order to `src/rushes/data/job-order.json`. Pass one or more QA report paths instead of
 `--profile` to rank by the fraction of submitted proposals that passed validation. Use `--output FILE` to
@@ -245,7 +249,8 @@ Write that result to another file with `--output`. A small benchmark can check b
 model, one with and one without the skills under test (default: those of agent-video-editor). The same model then compares
 them without skills and without being told which is which, once in each order. Only a storyboard preferred in both orders
 wins. No service outside this computer is asked. Run it again with the same `--out` to continue or to add recordings, and
-keep that folder out of the repository: it holds the words of the recordings.
+keep that folder out of the repository because it holds the words of the recordings. Changing the tested set or the
+storyboard guidance starts a new comparison and rebuilds both storyboards.
 
 Measured on 2026-12-23 with one local model (the server gives its name only as `local`): seven comparisons on six
 recordings.

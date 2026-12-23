@@ -273,3 +273,277 @@ def test_turning_the_model_off_keeps_the_record_of_the_conversation(tmp_path):
     write_artifact(ctx.o("qa.json"), "qa", {"pass": True, "failed": [], "gates": {}})
     job_report.finish_report(ctx)
     assert [r["job"] for r in jload(ctx.w("ai_jobs.json"))] == ["notes"]
+
+
+@pytest.mark.parametrize("job", skill_guides.JOBS)
+@pytest.mark.parametrize("form,size", [("short", 0), ("full", None)])
+def test_exclusions_cannot_empty_a_job(job, form, size, monkeypatch, tmp_path):
+    server = Server(monkeypatch, 5000, lambda user: {})
+    monkeypatch.setattr(skill_guides, "context", lambda cfg: size)
+    read = skill_guides.short_form if form == "short" else skill_guides.full_form
+    excluded = {n: read(n)[1][form + "_sha256"] for n in skill_guides.JOBS[job]}
+    monkeypatch.setattr(job_report, "measurements", lambda: {"excluded": {job: {form: excluded}}})
+    ctx = _ctx(tmp_path)
+    with disclosure.bound(ctx):
+        llm.Provider({**LOCAL, "job": job}).complete("s", "u")
+    assert all(read(n)[0] in server.sent[0][0] for n in excluded)
+    assert [s["name"] for s in ctx._shared["ai_jobs"][0]["skills"]] == list(excluded)
+
+
+@pytest.mark.parametrize("job", skill_guides.JOBS)
+def test_wrong_assignment_fails_proof(job):
+    row = _row(job, "full")
+    row["skills"][0]["name"] = "other"
+    assert job_report.without_skills([row]) == [job]
+
+
+def test_incomplete_selection_never_sent(monkeypatch):
+    server = Server(monkeypatch, 5000, lambda user: {})
+    monkeypatch.setattr(skill_guides, "select", lambda *a: ("house", _row("plan", "short")["skills"][1:]))
+    with pytest.raises(llm.NoRoom):
+        llm.Provider({**LOCAL, "job": "plan"}).complete("s", "u")
+    assert not server.sent
+
+
+@pytest.mark.parametrize("routed", [False, True])
+def test_strict_replay_split(tmp_path, monkeypatch, routed):
+    from rushes import reply_cache
+
+    server = Server(monkeypatch, 800, lambda user: {})
+    monkeypatch.setattr(reply_cache, "_props", lambda *a: {})
+    cfg = {**(ROUTED if routed else LOCAL), "job": "retakes"}
+
+    def ask(text):
+        try:
+            return [llm.ask_json(llm.Provider(cfg), "s", text, SCHEMA, splits=len(text) > 500)]
+        except llm.NoRoom:
+            assert len(text) > 500
+            return ask(text[:500]) + ask(text[500:])
+
+    for mode in ("record", "strict"):
+        with reply_cache.using(reply_cache.ReplyStore(tmp_path, mode)):
+            assert ask("a" * 500 + "b" * 500) == [{}, {}]
+    assert len(server.sent) == 2
+
+
+def test_program_replay_keeps_skills(tmp_path, monkeypatch):
+    from rushes import reply_cache
+    from rushes.agent.detect import TEXT_PROGRAMS
+
+    ctx = _ctx(tmp_path)
+    monkeypatch.setattr("rushes.agent.text.complete", lambda *a: ("{}", "1"))
+    _sentences(ctx)
+    cfg = {"provider": next(iter(TEXT_PROGRAMS)), "job": "retakes"}
+    for mode in ("record", "strict"):
+        with disclosure.bound(ctx), reply_cache.using(reply_cache.ReplyStore(tmp_path, mode)):
+            assert llm.ask_json(llm.Provider(cfg), "s", "u", SCHEMA) == {}
+    assert ctx._shared["ai_jobs"][-1]["outcome"] == "replayed"
+    assert job_report.without_skills(ctx._shared["ai_jobs"]) == []
+
+
+@pytest.mark.parametrize("sid", ["0", "2"])
+def test_retakes_stop_keeps_only_rules(tmp_path, monkeypatch, sid):
+    from rushes.stages.retakes import retakes
+
+    ctx = _stage_ctx(tmp_path, **{"retakes.llm": True})
+    _sentences(ctx, ["A clear opening.", "word " * 2000, "Another sentence."])
+    server = Server(monkeypatch, 1500, lambda user: {sid: ["tangent"]})
+    decisions = []
+    monkeypatch.setattr(ctx.events, "decided", lambda msg, why, **kw: decisions.append(msg))
+    with disclosure.bound(ctx):
+        retakes(ctx)
+    assert server.sent and all("2: Another" not in user for _, user in server.sent)
+    assert not read_artifact(ctx.w("flags.json"), "flags", unwrap=False).get("model")
+    assert not any(msg.startswith("retake labels") for msg in decisions)
+    if sid == "2":
+        assert len(server.sent) == 2
+
+
+def test_explicit_overflow_splits(monkeypatch):
+    from urllib.error import HTTPError
+
+    def answer(user):
+        if len(user) > 1:
+            raise HTTPError("", 400, "bad request", {}, BytesIO(b'{"code":"context_length_exceeded"}'))
+        return {}
+
+    server = Server(monkeypatch, 5000, answer)
+    monkeypatch.setattr(skill_guides, "context", lambda cfg: 0)
+    monkeypatch.setattr(llm, "_REFUSED", {})
+
+    def ask(rows, splits):
+        return llm.ask_tiers({**ROUTED, "job": "retakes"}, "s", "".join(rows), SCHEMA, splits=splits)
+
+    assert llm.in_parts(ask, ["a", "b"], lambda parts: parts).data == [{}, {}]
+    assert [u for _, u in server.sent] == ["ab", "a", "b"] and not llm._REFUSED
+
+
+def test_repair_capacity_is_separate(tmp_path, monkeypatch):
+    ctx = _ctx(tmp_path)
+    server = Server(monkeypatch, 40, lambda user: [])
+    with disclosure.bound(ctx):
+        result = llm.ask_tiers({**ROUTED, "job": "retakes"}, "s", "u", SCHEMA)
+    assert len(server.sent) == 1 and result.data is None
+    rows = ctx._shared["ai_jobs"]
+    assert [s["form"] for r in rows if r["sent"] for s in r["skills"]] == ["short"]
+    assert any(r["outcome"] == "no room" and not r["sent"] for r in rows)
+
+
+@pytest.mark.parametrize(
+    "stage,jobs",
+    [
+        ("plan", ["plan", "ideas"]),
+        ("package", ["package"]),
+        ("retakes", ["retakes"]),
+        ("thumbnails", ["concept", "judge"]),
+        ("shorts", ["shorts"]),
+    ],
+)
+def test_deterministic_rerun_replaces_stage_attempts(tmp_path, stage, jobs):
+    from rushes.pipeline import mark
+    from rushes.util import jsave
+
+    ctx = _ctx(tmp_path, **{"llm.provider": "none"})
+    mark(ctx, stage, "done", key="cached")
+    jsave(ctx.w("ai_jobs.json"), [_row(job, "none", "sent") for job in jobs] + [_row("notes", "short")])
+    assert set(job_report.without_skills(job_report.known(ctx))) == set(jobs)
+    ctx._shared["ran"] = {stage}
+    assert [r["job"] for r in job_report.known(ctx)] == ["notes"]
+
+
+def test_legacy_missing_evidence_is_distinct(tmp_path):
+    from rushes.util import jsave
+
+    ctx = _ctx(tmp_path)
+    jsave(ctx.w("ai_jobs.json"), [_row("plan", None), _row("package", "none")])
+    assert job_report.without_skills(job_report.known(ctx)) == ["package"]
+
+
+@pytest.mark.parametrize("mode", ["late", "cached", "only"])
+def test_late_failure_and_recovery(tmp_path, monkeypatch, mode):
+    from rushes import pipeline, toolreport
+    from rushes.util import jload
+
+    ctx = _stage_ctx(tmp_path)
+
+    def qa(c):
+        write_artifact(c.o("qa.json"), "qa", {"pass": True, "failed": [], "gates": {"first_choice": True}, "info": {}})
+
+    def shorts(c):
+        c._shared["ai_jobs"] = [_row("shorts", "none")]
+
+    stages = pipeline.load_stages().copy()
+    for name, fn in (("qa", qa), ("shorts", shorts)):
+        stages[name] = pipeline.Stage(name, fn, [], [], ["out/qa.json"] if name == "qa" else [], "")
+    monkeypatch.setattr(pipeline, "load_stages", lambda: stages)
+    monkeypatch.setattr(pipeline, "cache_key", lambda c, st, *a, **kw: st.name)
+    monkeypatch.setattr(pipeline, "write_features", lambda c: None)
+    monkeypatch.setattr(toolreport, "machine", lambda *a: {})
+    errors = []
+    emit = ctx.events.emit
+
+    def capture(event, stage, **fields):
+        if event == "error":
+            errors.append((stage, fields))
+        return emit(event, stage, **fields)
+
+    monkeypatch.setattr(ctx.events, "emit", capture)
+    if mode != "late":
+        assert pipeline.run(ctx, only=["qa"])
+    names = ["shorts"] if mode == "only" else ["qa", "shorts"]
+    assert not pipeline.run(ctx, only=names)
+    record = pipeline.load_state(ctx)["stages"]["qa"]
+    assert ctx.failed == "qa" and record["status"] == "failed"
+    assert record["kind"] == "gate_failed" and record["fix"] and "first_choice" in record["error"]
+    assert record["failed_checks"][0]["id"] == "first_choice"
+    assert errors[0][0] == "qa" and errors[0][1]["failed_checks"] == record["failed_checks"]
+    assert not pipeline.run(ctx, only=["qa"])  # the bad Shorts result is reused
+    assert jload(ctx.w("ai_jobs.json"))[0]["job"] == "shorts"
+    stages["shorts"].fn = lambda c: None
+    assert pipeline.run(ctx, only=["shorts"], force=True)
+    assert not job_report.known(ctx)
+    assert read_artifact(ctx.o("qa.json"), "qa")["pass"]
+    assert pipeline.load_state(ctx)["stages"]["qa"]["status"] == "done"
+    assert pipeline.run(ctx, only=["qa"])
+    assert read_artifact(ctx.o("qa.json"), "qa")["pass"]
+
+
+def test_copilot_limits_each_ballot(tmp_path, monkeypatch):
+    ctx = _ctx(tmp_path)
+    _sentences(ctx)
+    pack = {"cuts": [{"id": str(i), "rev": 1, "text": "word " * 50} for i in range(16)]}
+
+    def answer(user):
+        data = json.loads(user)
+        if "decisions" not in data:
+            return dict.fromkeys(copilot.FIELDS, "boat")
+        return {"changes": [{"id": "15", "reason": "outside"}]} if data["decisions"][0]["id"] == "0" else {"changes": []}
+
+    server = Server(monkeypatch, 2500, answer)
+    report = {"suggestions": []}
+    copilot._direct(ctx, ROUTED, pack, {}, [], report)
+    assert len(server.sent) > 1
+    assert not report["suggestions"]
+
+
+def test_partial_run_saves_attempts_for_resume(tmp_path, monkeypatch):
+    from rushes import pipeline
+    from rushes.util import jload
+
+    ctx = _stage_ctx(tmp_path)
+
+    def plan(c):
+        c._shared["ai_jobs"] = [_row("plan", "full"), _row("ideas", "short")]
+
+    stages = pipeline.load_stages().copy()
+    stages["plan"] = pipeline.Stage("plan", plan, [], [], [], "")
+    monkeypatch.setattr(pipeline, "load_stages", lambda: stages)
+    monkeypatch.setattr(pipeline, "cache_key", lambda c, st, *a, **kw: st.name)
+    assert pipeline.run(ctx, only=["plan"])
+    assert len(jload(ctx.w("ai_jobs.json"))) == 2
+    assert pipeline.run(ctx, only=["plan"])
+    assert ctx._shared["ran"] == set() and len(job_report.known(ctx)) == 2
+    ctx.profile.values.update({"llm.provider": "none", "llm.routing": ""})
+    stages["plan"].fn = lambda c: None
+    assert pipeline.run(ctx, only=["plan"], force=True)
+    assert not jload(ctx.w("ai_jobs.json"))
+
+
+def test_unproved_current_attempt_still_fails_on_resume(tmp_path):
+    from rushes.pipeline import mark
+
+    ctx = _ctx(tmp_path)
+    mark(ctx, "plan", "done", key="cached")
+    ctx._shared["ai_jobs"] = [_row("plan", None)]
+    assert job_report.without_skills(job_report.attempts(ctx)) == ["plan"]
+    ctx._shared.pop("ai_jobs")
+    assert job_report.without_skills(job_report.known(ctx)) == ["plan"]
+
+
+def test_empty_storyboard_replaces_earlier_questions(tmp_path):
+    from rushes.util import jsave
+
+    ctx = _ctx(tmp_path)
+    jsave(ctx.w("ai_jobs.json"), [_row("storyboard", "none"), _row("notes", "short")])
+    jsave(ctx.w("storyboard") / "work" / "ai_jobs.json", [])
+    assert [r["job"] for r in job_report.known(ctx)] == ["notes"]
+
+
+def test_late_warning_clears_without_masking_other_gates(tmp_path):
+    ctx = _ctx(tmp_path, **{"qa.warn_only": ["first_choice"]})
+    write_artifact(ctx.o("qa.json"), "qa", {"pass": False, "failed": ["sound"], "gates": {"sound": False}})
+    ctx._shared["ai_jobs"] = [_row("judge", "none")]
+    assert job_report.finish_report(ctx) == []
+    assert read_artifact(ctx.o("qa.json"), "qa")["warned"] == ["first_choice"]
+    ctx._shared["ai_jobs"] = [_row("judge", "full")]
+    assert job_report.finish_report(ctx) == []
+    report = read_artifact(ctx.o("qa.json"), "qa")
+    assert not report["warned"] and report["failed"] == ["sound"] and not report["pass"]
+
+
+def test_rules_only_run_drops_inactive_draft_attempts(tmp_path):
+    from rushes.util import jsave
+
+    ctx = _ctx(tmp_path, **{"llm.provider": "none"})
+    jsave(ctx.w("ai_jobs.json"), [_row(j, "none") for j in ("review", "copilot", "critic", "storyboard")])
+    assert not job_report.known(ctx)

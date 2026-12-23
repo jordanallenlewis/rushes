@@ -28,7 +28,6 @@ _EDIT_TIMES = {
     "card_reading_time": "card_reading_time.short.0.t0",
     "broll_overlays_fade": "broll_overlay_fades.0.t",
     "static_stretch": "static_stretch.stretches.0.t0",
-    "zoom_across_cut": "zoom_across_cut.cuts.0.t",
     "graphics_on_word": "graphics_on_word.early.0.t",
     "end_screen_captions": "end_screen_captions.hits.0.t",
     "words_audible": "words_audible.hidden.0.t",

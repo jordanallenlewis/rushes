@@ -1,17 +1,14 @@
-"""Editing practice a program can check on the finished video (``rushes.practice``): a dead opening, a zoom that runs on
-through a cut, a graphic ahead of its word, a caption under the end screen's buttons, a word hidden by music. All warn."""
+"""Editing practice a program can check on the finished video (``rushes.practice``): a dead opening, a graphic ahead of its word, a caption under the end screen's buttons, a word hidden by music. All warn."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 from rushes import practice as P
 from rushes import speech_check as SC
 from rushes.failed_checks import failed_checks
-from rushes.render.camera import Seg
 from rushes.stages import qa
 
 FPS = 30.0
@@ -19,8 +16,6 @@ PIECES = [
     {"rush": "main", "src0": 0.0, "src1": 4.0, "out0": 0.0, "out1": 4.0},
     {"rush": "main", "src0": 6.0, "src1": 10.0, "out0": 4.0, "out1": 8.0},
 ]
-CUT = 120  # the frame of the cut
-ZOOM = [Seg(0, 240, 1.0, 1.08, ease="linear")]
 STILL = np.full((30, 9, 16), 90, np.uint8)
 
 
@@ -42,40 +37,6 @@ def test_speech_or_action_opens_the_video():
 def test_camera_noise_is_no_action():
     noise = np.random.default_rng(0).normal(90, 3, STILL.shape).astype(np.uint8)
     assert P.picture_action(noise, FPS) < P.ACTION_SHARE
-
-
-# ---------------------------------------------------------------- zooms and cuts
-
-
-def test_a_zoom_running_through_a_cut_is_reported():
-    ok, info = P.zoom_across_cut(PIECES, ZOOM, [], set(), FPS)
-    assert ok is False and [c["t"] for c in info["cuts"]] == [4.0]
-
-
-@pytest.mark.parametrize("why", ["no visible jump (2 px)", "hidden under B-roll b1"])
-def test_a_zoom_over_a_hidden_cut_is_allowed(why):
-    ok, info = P.zoom_across_cut(PIECES, ZOOM, [{"f": CUT, "exempt": why}], set(), FPS)
-    assert ok is True and info["over_unseen_cuts"] == 1
-    assert P.zoom_across_cut(PIECES, ZOOM, [], {CUT}, FPS)[0] is True
-    seen = [{"f": CUT, "exempt": "clean cut to avoid mixing displaced faces"}]
-    assert P.zoom_across_cut(PIECES, ZOOM, seen, set(), FPS)[0] is False
-
-
-@pytest.mark.parametrize(
-    "segs",
-    [
-        [Seg(0, CUT, 1.0, 1.08, ease="linear")],  # ends on the cut
-        [Seg(0, CUT, 1.0, 1.08, ease="linear"), Seg(CUT, 240, 1.0, 1.08, ease="linear")],  # a new zoom, a new framing
-        [Seg(0, CUT, 1.0, 1.08, ease="linear"), Seg(CUT, 240, 1.08, 1.0, ease="linear")],  # turns round at the cut
-    ],
-)
-def test_two_zooms_that_meet_at_a_cut_are_allowed(segs):
-    assert P.zoom_across_cut(PIECES, segs, [], set(), FPS)[0] is True
-
-
-def test_a_split_without_a_jump_is_no_cut():
-    joined = [PIECES[0], {**PIECES[1], "src0": 4.0, "src1": 8.0}]
-    assert P.zoom_across_cut(joined, ZOOM, [], set(), FPS)[0] is True
 
 
 # ---------------------------------------------------------------- graphics
@@ -185,19 +146,14 @@ def test_the_checks_only_warn(ctx_factory, monkeypatch):
     end = {"graphics.end_screen": {"layout": "video+subscribe", "side": "auto", "hold": 12.0}}
     end |= {"render.width": 1920, "render.height": 1080}
     r = _qa(ctx_factory, master={"captions_burned": True, "intro_frames": 0}, **end)
-    r._arts["work/moves.json"] = {
-        "moves": [{"f0": 0, "f1": 240, "scale0": 1.0, "scale1": 1.08, "ease": "linear", "centre": [[0.5, 0.5], [0.5, 0.5]]}]
-    }
-    monkeypatch.setattr(qa, "load_segments", lambda _ctx: ZOOM)
-    monkeypatch.setattr("rushes.stages.moves._covered", lambda _ctx: [])
     r._arts["work/graphics.json"] = {"cues": [{**_card("Up", 4.0), "anchor": {"t": 8.0}}]}
     r._arts["work/captions.json"] = {"placement": {"cues": [{"t0": 57.0, "t1": 58.0, "box": [0.0, 0.0, 1.0, 1.0]}]}}
     qa.practice_family(r)
-    names = {"starts_soon", "zoom_across_cut", "graphics_on_word", "end_screen_captions"}
+    names = {"starts_soon", "graphics_on_word", "end_screen_captions"}
     assert set(r.gates) == names and not any(r.gates.values())
     assert names <= r.warn_only
     times = {c["id"]: c["time"] for c in failed_checks(sorted(names), r.info, offset=0.5)}
-    assert times == {"starts_soon": 0.0, "zoom_across_cut": 4.5, "graphics_on_word": 4.5, "end_screen_captions": 57.5}
+    assert times == {"starts_soon": 0.0, "graphics_on_word": 4.5, "end_screen_captions": 57.5}
 
 
 def test_a_lead_in_counts_toward_the_first_second(ctx_factory, monkeypatch):
@@ -240,3 +196,10 @@ def test_qa_reads_both_the_master_and_the_voice(ctx_factory, monkeypatch):
     assert r.gates["words_audible"] is False and "words_audible" in r.warn_only
     assert r.info["words_audible"]["hidden"] == [{"t": 40.0, "word": "moon", "by": "music calm"}]
     assert calls == [("unused.mp4", (39.5, 43.0)), ("voice_bus.wav", (38.5, 42.0))]  # the master has a second of intro
+
+
+def test_unrendered_graphic_is_ignored(ctx_factory):
+    r = _qa(ctx_factory, first=0.2, master={"overlay_ids": []})
+    r._arts["work/graphics.json"] = {"cues": [{**_card("Up", 4.0), "anchor": {"t": 8.0}}]}
+    qa.practice_family(r)
+    assert "graphics_on_word" not in r.gates

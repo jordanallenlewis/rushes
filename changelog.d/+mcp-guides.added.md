@@ -1,1 +1,1 @@
-The MCP server provides task guides as tools and resources and requires a guide read before editing. Skill installation offers related third-party skills, and doctor reports missing or outdated copies.
+The MCP server provides task guides as tools and resources and requires a successful read of the guide and house rules before editing. Reminders include the requested stages’ skills and quote project decisions as data. Skill installation offers related third-party skills, and doctor reports missing or outdated copies.

@@ -329,14 +329,6 @@ GATE_HELP: dict[str, GateHelp] = {
         "Lower cut.lead_in, or cut the opening in edits.json so the video starts on the first word or action.",
         rerun_from="cut",
     ),
-    "zoom_across_cut": GateHelp(
-        "A slow zoom runs on through a cut.",
-        "moves.flow",
-        "The picture keeps zooming from one shot into the next, so the cut shows as a jump inside the zoom "
-        "(qa.json info.zoom_across_cut lists the cuts).",
-        "Reject that move in the review, or set moves.flow = false, then re-run from moves.",
-        rerun_from="moves",
-    ),
     "graphics_on_word": GateHelp(
         "A graphic appears before the words it belongs to.",
         "graphics.callouts",

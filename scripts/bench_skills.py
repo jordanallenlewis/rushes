@@ -98,25 +98,31 @@ def facts(doc: dict, seconds: float) -> dict:
     }
 
 
-def storyboard(take: Path, prof: Profile, out: Path, names: tuple[str, ...]) -> tuple[str, dict]:
+def storyboard(take: Path, prof: Profile, out: Path, names: tuple[str, ...], identity: dict) -> tuple[str, dict]:
     """The storyboard as text and its facts, kept in ``out`` so a stopped run never asks for it twice."""
     kept = out / "made.json"
     if kept.exists():
         doc = json.loads(kept.read_text())
-        return doc["text"], doc["facts"]
+        if doc.get("identity") == identity:
+            return doc["text"], doc["facts"]
     t0 = time.monotonic()
     with without(names):
         doc = propose.Maker(take, prof, out).make()
     text, row = board.show(doc), facts(doc, time.monotonic() - t0)
     kept.parent.mkdir(parents=True, exist_ok=True)
-    kept.write_text(json.dumps({"text": text, "facts": row}, ensure_ascii=False))
+    kept.write_text(json.dumps({"identity": identity, "text": text, "facts": row}, ensure_ascii=False))
     return text, row
 
 
 def run(takes: list[tuple[Path, Profile]], names: tuple[str, ...], out: Path, minutes: float) -> dict:
     path = out / "result.json"
     old = json.loads(path.read_text()) if path.exists() else {}
-    rows, note = old.get("rows", []) if old.get("skills") == list(names) else [], None
+    identity = {
+        "skills": list(names),
+        "guidance": skill_guides.fingerprint("storyboard"),
+        "versions": [skill_guides.short_form(name)[1] for name in names],
+    }
+    rows, note = old.get("rows", []) if all(old.get(k) == v for k, v in identity.items()) else [], None
     todo = [(t, p) for t, p in takes if (t.name, p.name) not in {(r["take"], r["profile"]) for r in rows}]
     total = len(rows) + len(todo)
     for take, prof in todo:
@@ -127,8 +133,8 @@ def run(takes: list[tuple[Path, Profile]], names: tuple[str, ...], out: Path, mi
                 break
         prof, local = on_this_computer(prof)
         folder = out / f"{take.name}-{prof.name}"
-        with_skills, with_facts = storyboard(take, prof, folder / "with", ())
-        without_skills, without_facts = storyboard(take, prof, folder / "without", names)
+        with_skills, with_facts = storyboard(take, prof, folder / "with", (), identity)
+        without_skills, without_facts = storyboard(take, prof, folder / "without", names, identity)
         row = {"take": take.name, "profile": prof.name, "model": local["model"], "with": with_facts, "without": without_facts}
         provider = llm.Provider(local)  # no job: the judge gets no skills, so it cannot favour their advice
         row |= judge(lambda p, model=provider: llm.ask_json(model, SYSTEM, p, SCHEMA)["better"], with_skills, without_skills)
@@ -136,8 +142,8 @@ def run(takes: list[tuple[Path, Profile]], names: tuple[str, ...], out: Path, mi
             row |= {"winner": "tie", "note": "a storyboard was made without the model"}  # rules alone say nothing here
         rows.append(row)
         print(f"{take.name}: {row['winner']} (first {row['first']}, swapped {row['swapped']})", flush=True)
-        path.write_text(json.dumps({"skills": list(names), "rows": rows, **summary(rows)}, indent=2, ensure_ascii=False) + "\n")
-    return {"skills": list(names), "rows": rows, **summary(rows), "note": note}
+        path.write_text(json.dumps({**identity, "rows": rows, **summary(rows)}, indent=2, ensure_ascii=False) + "\n")
+    return {**identity, "rows": rows, **summary(rows), "note": note}
 
 
 def main() -> None:
@@ -159,7 +165,7 @@ def main() -> None:
         takes.append((Path(folder).resolve(), prof))
     result = run(takes, tuple(args.skills), args.out, args.minutes)
     (args.out / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
-    print(json.dumps({k: v for k, v in result.items() if k != "rows"}, indent=2))
+    print(json.dumps({k: v for k, v in result.items() if k not in ("rows", "versions", "guidance")}, indent=2))
     if not result["keep"]:
         print("They did not win more takes than they lost: take them out of JOBS in src/rushes/skill_guides.py.")
 

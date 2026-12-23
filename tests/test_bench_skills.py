@@ -105,3 +105,38 @@ def test_a_short_run_takes_them_all(monkeypatch, tmp_path):
 def test_a_sketch_without_the_model_never_counts(monkeypatch, tmp_path):
     result, _ = _bench(monkeypatch, tmp_path, 1, 10.0, calls=0)
     assert result["tie"] == 1 and result["keep"] is False
+
+
+def test_changed_skills_remake_both_sides(monkeypatch, tmp_path):
+    _, made = _bench(monkeypatch, tmp_path, 1, 10)
+
+    def compare():
+        bench.run([(tmp_path / "t0", SimpleNamespace(name="p"))], ("hook-and-retention",), tmp_path, 60)
+
+    compare()
+    assert len(made) == 4
+    original = skill_guides.short_form
+    monkeypatch.setattr(skill_guides, "short_form", lambda n: ("changed", original(n)[1]))
+    compare()
+    assert len(made) == 6
+
+
+def test_final_result_preserves_the_resume_key(monkeypatch, tmp_path):
+    result, made = _bench(monkeypatch, tmp_path, 1, 10)
+    path = tmp_path / "result.json"
+    assert result["guidance"] == bench.json.loads(path.read_text())["guidance"]
+    path.write_text(bench.json.dumps(result))
+    rows = [(tmp_path / "t0", SimpleNamespace(name="p"))]
+    bench.run(rows, skill_guides.UPSTREAM_VIDEO_EDITOR, tmp_path, 60)
+    assert len(made) == 2
+    original = skill_guides.short_form
+
+    def changed(name):
+        text, version = original(name)
+        if name == "graphics-and-text":
+            version["short_sha256"] = "0" * 64
+        return text, version
+
+    monkeypatch.setattr(skill_guides, "short_form", changed)
+    bench.run(rows, skill_guides.UPSTREAM_VIDEO_EDITOR, tmp_path, 60)
+    assert len(made) == 4

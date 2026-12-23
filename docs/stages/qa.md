@@ -25,7 +25,10 @@ the master is made. QA checks the measurements at each delivered strength and li
 See `out/qa.json` under `info.tools` for the evidence, including on a failed check. For new renders Rushes matches graphics and generated inserts against the overlay IDs in the master and effects against the delivered mix. The completed run also lists the tools in `out/features.json`. Thumbnails run alongside QA and check their scene result when their own stage finishes. Their row appears in the final summary.
 
 The same gate fails a job a language model did without its editing skills (`work/ai_jobs.json` lists the skills of every
-call). Jobs that end after QA, such as thumbnails and Shorts, are checked when the run finishes and fail it the same way.
+call). Rushes checks the assigned names and forms. A cached stage keeps its evidence across resumes. Running the
+stage again replaces that evidence even if only rules ran. Older records without a skills field are marked as legacy.
+Jobs that end after QA, such as thumbnails and Shorts, are checked when the run finishes. A failure updates the QA
+report, stage state and failure event even if QA was cached.
 
 Each motion graphic needs its own evidence in `work/graphics.json`. A template, font or word entrance Cinetic
 does not support can use HyperFrames. A successful card cannot excuse a failed, blank or missing one. For sound
@@ -119,8 +122,7 @@ Every gate is a measurement against a number, so the same master always gets the
 | `master_speech_timing` | With `master_speech`, a warning: caption words the speech no longer matches (`caption_mismatch`) and words heard more than `qa.max_word_shift_frames` from their planned time (`shifted`). |
 | `words_audible` | A warning. Only with `qa.retranscribe` on, and music or effects in the mix: each word they hide is named, with its time and the sound over it (`info.words_audible.hidden`). A word missing from the master's transcript is read again on its own (1.5 s of sound on each side), in the master and in the finished voice without music and effects (`work/voice_bus.wav`); it counts as hidden only when the master still lacks it and the voice alone says it. At most 12 such places are read again; a notice says from when on the rest was not checked. |
 | `starts_soon` | A warning when nobody speaks and nothing moves within one second of the first frame (2 % of the picture changing within 0.2 s counts as moving). |
-| `zoom_across_cut` | A warning when one zoom runs on through a cut the viewer can see: the scale is still changing in the same direction on both sides, with a step of at most 1 % between them. Cuts under B-roll and cuts where the face does not visibly jump are left out. The slow flow (`moves.flow`) does this on purpose where no dissolve or reframe fits, so expect this warning with it on. `info.zoom_across_cut.cuts` lists them. |
-| `graphics_on_word` | A warning when a stat, quote, link or phrase card enters more than 0.5 s before its word: the number its title shows when that number is said within 5 s, else the phrase or sentence it is tied to. Titles, chapters, name labels and end cards belong to no word. A time set in `edits.json` is not judged. |
+| `graphics_on_word` | A warning when a rendered stat, quote, link or phrase card enters more than 0.5 s before its word: the number its title shows when that number is said within 5 s, else the phrase or sentence it is tied to. Titles, chapters, name labels and end cards belong to no word. A time set in `edits.json` is not judged. |
 | `end_screen_captions` | A warning, only with `graphics.end_screen` on: a burned caption lies under the video or the subscribe button while the end screen shows (as drawn, else over the last `hold` seconds, 5 to 20). |
 | `lint` | No hard match from `lint.banned` in the caption text. Soft matches (`lint.soft`) are reported only. |
 | `matte_stability` | Only when the matte stage matted pieces: each piece's matte flickers at most `qa.matte_stability` (share of pixels crossing alpha 0.5 per frame, static-camera frames). |
@@ -167,13 +169,12 @@ Every gate is a measurement against a number, so the same master always gets the
 | `subject_step` | Checks cuts within one known camera setup after correction. The limit is `qa.max_subject_step` (18 luma levels by default). With exposure off, violations warn. Under `auto`, a residual step at the correction cap also warns. An uncapped violation can still fail. `info.subject_step` gives the worst failing cut or, if none fails, the largest measured step. |
 | `subject_exposure` | Warn-only when the delivered master's camera subject remains low while its scene still has unused highlight range. `info.subject_exposure` records subject p75, scene p95/p99, sample count and the reason. A dark subject alone never fails this test. |
 
-How often the five practice warnings above (`rushes.practice`) were wrong, measured on finished runs before any of them may
+How often the four practice warnings above (`rushes.practice`) were wrong, measured on finished runs before any of them may
 fail a run (they never do today):
 
 | Warning | Measured on | Reported | Wrong |
 |---|---|---|---|
 | `starts_soon` | 13 runs with speech | 0 | 0. None had a dead opening, so what it misses was not measured. |
-| `zoom_across_cut` | 10 runs with camera moves | 48 cuts in 5 runs | 0: each is a slow flow zoom over a cut that the plan itself lists as visible. |
 | `graphics_on_word` | 14 cards in 4 runs | 1 | 0: the card showed its number 2.9 s before it was said. |
 | `end_screen_captions` | 6 runs, checked as if an end screen had been asked for | 0 | 0 |
 | `words_audible` | 635 words in 6 runs with music | 1 | 1. With a single reading of the master it would have been 57. |

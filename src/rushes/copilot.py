@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
@@ -29,7 +30,9 @@ def _object(fields: dict) -> dict:
     return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
 
 
-def _ask(cfg: dict, prompt: str, data: dict, schema: dict, images: list[str] | None = None, join: Any = None) -> dict:
+def _ask(
+    cfg: dict, prompt: str, data: dict, schema: dict | Callable[[dict], dict], images: list[str] | None = None, join: Any = None
+) -> dict:
     """One question; where the skills do not fit beside it, each half of ``data`` on its own and then ``join``."""
     deadline = time.monotonic() + float(cfg.get("timeout", 300))
 
@@ -38,7 +41,7 @@ def _ask(cfg: dict, prompt: str, data: dict, schema: dict, images: list[str] | N
             roles.for_job({**cfg, "images": request[1]}, "copilot"),
             prompt + DATA,
             json.dumps(request[0]),
-            schema,
+            schema(request[0]) if callable(schema) else schema,
             label="copilot",
             budget=llm.TierBudget(2, deadline),
             splits=splits,
@@ -95,13 +98,17 @@ def _direct(ctx: Ctx, cfg: dict, pack: dict, data: dict, images: list[str], repo
     choices = [
         {k: r[k] for k in ("id", "kind", "sids", "sid", "title", "text", "t0", "t1", "reason") if k in r} for r in rows.values()
     ]
-    proposal = _object({"id": {"enum": list(rows)}, "reason": TEXT})
+
+    def ballot(part: dict) -> dict:
+        proposal = _object({"id": {"enum": [row["id"] for row in part["decisions"]]}, "reason": TEXT})
+        return _object({"changes": {"type": "array", "maxItems": 8, "items": proposal}})
+
     answer = _ask(
         cfg,
         "Direct the edit using rushes_feedback_apply. Select only decisions to reject (removed restores a line). "
         'Keep at least one cut. Reply {"changes":[{"id":"listed id","reason":"why"}]} or an empty changes list.',
         {"brief": brief, "decisions": choices},
-        _object({"changes": {"type": "array", "maxItems": 8, "items": proposal}}),
+        ballot,
         join=lambda parts: {"changes": [c for d in parts for c in d["changes"]][:8]},
     )
     selected = {c["id"]: c["reason"] for c in answer.get("changes", [])}

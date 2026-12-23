@@ -134,16 +134,15 @@ class Provider:
         if self.cfg.get("images") and (not self.cfg.get("frames") or p in TEXT_PROGRAMS):
             raise LLMError("frames not allowed")
         if p not in ("none", "auto") and self.cfg.get("job") and not take_free:
-            from .skill_guides import select, with_talk  # noqa: PLC0415
+            from .skill_guides import matches_assignment, select, with_talk  # noqa: PLC0415
 
-            try:
-                block, self.skills = select(self.cfg, system, user, schema)
-            except NoRoom as e:
-                self.skills = e.rows
-                raise
+            block, skills = select(self.cfg, system, user, schema)
+            if not block or not matches_assignment(self.cfg["job"], skills):
+                raise NoRoom("incomplete editing skills", skills)
+            self.skills = skills
             if self.cfg.get("talk"):  # only the talk is shortened, never the skills or the rules
                 user = with_talk(self.cfg, system, block, user, schema)
-            system = f"{system}\n\n{block}" if block else system
+            system = f"{system}\n\n{block}"
             self.system, self.user = system, user
         if not take_free and (
             p in TEXT_PROGRAMS
@@ -260,27 +259,29 @@ class Provider:
             headers["authorization"] = f"Bearer {key}"
         opener = _DIRECT if is_loopback(base) else urllib.request.build_opener()
 
-        def post(doc: dict) -> dict:
+        def post(doc: dict, constrained: bool) -> dict:
             req = urllib.request.Request(f"{base}/chat/completions", data=json.dumps(doc).encode(), headers=headers)
             self.sent = True
-            with opener.open(req, timeout=float(self.cfg.get("timeout", 300))) as r:
-                doc = json.loads(r.read())
-            self._whole(doc.get("usage"), system, user)
-            return doc["choices"][0]
-
-        try:
             try:
-                choice = post(req_body)
+                with opener.open(req, timeout=float(self.cfg.get("timeout", 300))) as r:
+                    doc = json.loads(r.read())
             except urllib.error.HTTPError as e:
-                if schema is None or e.code not in (400, 404, 415, 422, 501):
+                detail = e.read(4096).decode("utf-8", "replace").strip()
+                if self.skills and "context_length_exceeded" in detail.lower():
+                    self._overflow("the server rejected a request longer than its context")
+                if not constrained or e.code not in (400, 404, 415, 422, 501):
                     raise
-                detail = e.read(300).decode("utf-8", "replace").strip()
                 why = f"{p} at {base} refused {mode} constraint (HTTP {e.code}: {detail[:160]}); free text instead"
                 with _PROBE_LOCK:
                     _REFUSED[(base, mode)] = why
                 log(f"llm: {why}")
                 self.constraint = {"mode": "none", "why": why}
-                choice = post({k: v for k, v in req_body.items() if k not in _CONSTRAINT_KEYS})
+                return post({k: v for k, v in doc.items() if k not in _CONSTRAINT_KEYS}, False)
+            self._whole(doc.get("usage"), system, user)
+            return doc["choices"][0]
+
+        try:
+            choice = post(req_body, schema is not None)
         except NoRoom:
             raise
         except Exception as e:  # noqa: BLE001
@@ -303,8 +304,11 @@ class Provider:
         read = usage.get("prompt_tokens") if isinstance(usage, dict) else None
         if self.skills and type(read) is int and 0 < read * LETTERS_PER_TOKEN < len(system) + len(user):
             why = f"the server read only {read} tokens of the request"
-            self.skills = [{**row, "form": "none", "reason": why} for row in self.skills]
-            raise NoRoom(f"{why}, too few to hold the editing skills", self.skills)
+            self._overflow(f"{why}, too few to hold the editing skills")
+
+    def _overflow(self, why: str) -> None:
+        self.skills = [{**row, "form": "none", "reason": why} for row in self.skills]
+        raise NoRoom(why, self.skills)
 
     def _anthropic(self, system: str, user: str, schema: dict | None = None) -> str:
         try:
@@ -409,8 +413,8 @@ def ask_json(
         answer = ask_tiers(provider.cfg, system, user, schema, check, retries=retries, splits=splits)
         if answer.data is None:
             raise NoRoom(answer.why) if answer.no_room else LLMError(answer.why)
-        if provider.cfg.get("routing"):
-            provider.answered = answer.choice()
+        provider.answered = answer.choice()
+        provider.skills = answer.skills
         return answer.data
     try:
         return ask_json_detail(provider, system, user, schema, check, retries).data
@@ -460,14 +464,19 @@ def ask_json_detail(
 
 def _first_that_fits(provider: Provider, system: str, asks: list[str], schema: dict, rejected: list[str]) -> str:
     """The reply to the first of ``asks`` the skills fit beside: a repair round drops the rejected reply before a skill."""
-    for user in asks:
+    for i, user in enumerate(asks):
         try:
             return provider.complete(system, user, schema)
-        except NoRoom:
+        except NoRoom as error:
             if not rejected:
                 raise
-    # the request itself had room, so asking for less would not help
-    raise LLMError(f"LLM output failed validation: {rejected[:5]}")
+            if i + 1 < len(asks):
+                continue
+            from .roles import record  # noqa: PLC0415
+
+            record(provider.cfg, provider.cfg["provider"], "no room", skills=error.rows)
+            raise LLMError(f"LLM output failed validation and repair had no room: {error}") from error
+    raise ValueError("No request to send")
 
 
 # ------------------------------------------------------------------------------------------------------- text tiers

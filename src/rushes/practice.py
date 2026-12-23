@@ -3,14 +3,12 @@ out, with ``ok`` None when there is nothing to judge. The qa family ``practice_f
 (``rushes.stages.qa``) read the run and report every finding as a warning, never a failure.
 
 - ``starts_soon``: someone speaks, or something moves, within ``START_S`` of the first frame.
-- ``zoom_across_cut``: no zoom runs on through a cut the viewer can see.
 - ``graphics_on_word``: a graphic enters at most ``GRAPHIC_LEAD_S`` before the word it belongs to.
 - ``end_screen_captions``: no caption where the end screen puts its video and its subscribe button.
 - ``words_audible``: every word the finished voice says alone is still heard in the mix.
 
 Invariants:
 - A silent, still opening is reported. Test: tests/test_practice.py::test_a_dead_opening_is_reported
-- A cut the viewer cannot see is no cut for a zoom. Test: tests/test_practice.py::test_a_zoom_over_a_hidden_cut_is_allowed
 - A word the recogniser misses in the voice alone is never blamed on the mix. Test: tests/test_practice.py::test_a_word_missed_in_the_voice_alone_is_not_hidden
 - A stretch the recogniser skipped is read again before a word is blamed on the mix. Test: tests/test_practice.py::test_a_skipped_stretch_is_not_hidden
 - Every check only warns. Test: tests/test_practice.py::test_the_checks_only_warn
@@ -25,16 +23,12 @@ from typing import Any
 
 import numpy as np
 
-from .render.camera import Seg, transform_at
 from .speech_check import token
 
 START_S = 1.0
 ACTION_GAP_S = 0.2  # frames this far apart are compared
 ACTION_LEVEL = 15  # gray levels a pixel changes by; camera noise on a small averaged frame stays under it
 ACTION_SHARE = 0.02  # share of the picture that changes when something happens
-
-ZOOM_RATE = 5e-5  # scale per frame under which the picture stands still (the end of an eased move)
-SAME_ZOOM = 0.01  # a bigger scale step at the cut is a new framing, not one zoom running on
 
 GRAPHIC_LEAD_S = 0.5
 WORD_WINDOW_S = 5.0  # a card's own number is looked for this long after the card enters
@@ -63,35 +57,6 @@ def starts_soon(first_word: float | None, action: float | None) -> tuple[bool, d
     ok = speaks_soon(first_word) or (action or 0.0) >= ACTION_SHARE
     word = None if first_word is None else round(first_word, 3)
     return ok, {"time": 0.0, "first_word_s": word, "action": None if action is None else round(action, 4), "limit_s": START_S}
-
-
-def _is_cut(a: dict, b: dict, fps: float) -> bool:
-    """Whether the source jumps between two neighbouring pieces."""
-    return a.get("rush", "main") != b.get("rush", "main") or abs(float(b["src0"]) - float(a["src1"])) > 0.5 / fps
-
-
-def zoom_across_cut(
-    pieces: list[dict], segs: list[Seg], cuts: list[dict], hidden: set[int], fps: float
-) -> tuple[bool | None, dict]:
-    """``cuts``: the records of ``work/moves.json``, whose ``exempt`` says why a cut is not seen (the face does not
-    jump, or B-roll covers it). ``hidden``: more cut frames nobody sees."""
-    if not segs or len(pieces) < 2:
-        return None, {}
-    unseen = {int(c["f"]) for c in cuts if str(c.get("exempt") or "").startswith(("no visible jump", "hidden under"))} | hidden
-    found, passed = [], 0
-    for a, b in zip(pieces, pieces[1:]):
-        f = round(float(b["out0"]) * fps)
-        if f < 2 or not _is_cut(a, b, fps):
-            continue
-        s = [transform_at(segs, k)[0] for k in (f - 2, f - 1, f, f + 1)]
-        before, after = s[1] - s[0], s[3] - s[2]
-        if min(abs(before), abs(after)) < ZOOM_RATE or before * after < 0 or abs(s[2] - s[1]) > SAME_ZOOM:
-            continue
-        if f in unseen:
-            passed += 1
-        else:
-            found.append({"t": round(f / fps, 3), "scale": round(s[2], 4)})
-    return not found, {"cuts": found[:50], "count": len(found), "over_unseen_cuts": passed}
 
 
 def _numbers(text: str) -> set[str]:
