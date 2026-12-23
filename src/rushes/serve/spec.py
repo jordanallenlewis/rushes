@@ -58,6 +58,23 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/profiles/{profile}/learn", "profile learn"),
     ("POST", "/api/profiles/{profile}/learn", "profile learn"),
     ("POST", "/api/profiles/{profile}/notes", "profile notes"),
+    ("POST", "/api/profiles/{profile}/update", "profile update"),
+    ("POST", "/api/profiles/{profile}/remove", "profile remove"),
+    ("POST", "/api/profiles/{profile}/publish", "profile publish"),
+    ("GET", "/api/hub", "profile hub"),
+    ("POST", "/api/hub", "profile hub"),
+    ("GET", "/api/hub/styles", "profile search"),
+    ("GET", "/api/hub/styles/{handle}/{name}", "profile look"),
+    ("GET", "/api/hub/styles/{handle}/{name}/poster.jpg", None),
+    ("POST", "/api/hub/styles/{handle}/{name}/get", "profile get"),
+    ("POST", "/api/hub/styles/{handle}/{name}/fork", "profile fork"),
+    ("POST", "/api/hub/styles/{handle}/{name}/try", "profile try"),
+    ("POST", "/api/hub/styles/{handle}/{name}/rating", "profile rate"),
+    ("POST", "/api/hub/styles/{handle}/{name}/report", "profile report"),
+    ("POST", "/api/hub/styles/{handle}/{name}/withdraw", "profile withdraw"),
+    ("GET", "/api/hub/updates", "profile update"),
+    ("POST", "/api/hub/signin", "profile sign-in"),
+    ("POST", "/api/hub/signout", "profile sign-out"),
     ("GET", "/api/takes/{take}/files", None),
     ("POST", "/api/takes/{take}/name", "project rename"),
     ("POST", "/api/takes/{take}/delete", "project delete"),
@@ -152,6 +169,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "workers": True,
         "sharing": True,
         "storyboard": "storyboard" in sub.choices,  # GET /storyboard, POST .../edits and .../make, /media/{take}/@light (#849)
+        "hub": True,  # /api/hub and below: shared styles from the internet; whether it is on and open is in GET /api/hub (#825)
         "example": _example_bundled(),  # POST /api/takes/example: false in an install without the sample take
     }
 

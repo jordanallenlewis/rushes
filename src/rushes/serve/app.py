@@ -2149,6 +2149,9 @@ def build_app(cfg: Config) -> Starlette:
         Route("/media/{take}/{profile}/file/{name}", file_ep),
         Route("/media/{take}/{profile}/beforeafter/{stage}", beforeafter_ep),
     ]
+    from .shared import routes as hub_routes  # noqa: PLC0415 - the hub's client only where the studio is
+
+    routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs)
     for ext, kind in WEB_TYPES.items():
         mimetypes.add_type(kind, ext)
     if cfg.ui_dir is not None and (cfg.ui_dir / "index.html").is_file():

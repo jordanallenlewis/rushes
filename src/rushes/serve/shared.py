@@ -1,0 +1,254 @@
+"""The studio's routes for shared styles from the internet: the commands of ``rushes.hub_cli``, one route each.
+
+The page never talks to the hub and never gets the sign-in: this server asks, checks and cleans (``rushes.hub``). A
+preview picture is painted again here. What writes comes in two steps: the same request first answers with what would
+happen, and does it with ``"yes": true``. Publishing asks for more: the hash of exactly what was shown (``seen``), the
+style's name typed by the person (``confirm``), and a request that comes from the studio's own page.
+
+A refusal of the hub's client is an error envelope whose ``data.code`` is a word that does not change (``off``,
+``closed``, ``unreachable``, ``signed_out``, ``blocked``, …), so that the page can say it its own way.
+
+Invariants:
+- The sign-in is in no answer. Test: tests/test_serve_hub.py::test_the_page_never_gets_the_sign_in
+- A slow hub holds up nothing but the pages about it. Test: tests/test_serve_hub.py::test_a_slow_hub_holds_up_nothing_else
+- Nothing is published without the hash of what was shown and the name typed. Test: tests/test_serve_hub.py::test_publishing_from_the_page
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import anyio
+from starlette.requests import Request
+from starlette.responses import Response
+from starlette.routing import Route
+
+from .. import hub, hub_cli, hub_styles, share
+from ..contract import RushesError, envelope
+from ..hub import HubError
+from ..profiles import list_profiles
+from .media import _LRU
+
+STATUS = {
+    "off": 409, "signed_out": 409, "version_conflict": 409, "changed": 409, "confirm": 403, "closed": 503, "unreachable": 503, "no_key": 503, "no_index": 503,
+    "expired": 503, "bad_answer": 502, "bad_signature": 502, "old_index": 502, "not_found": 404, "agent": 403,
+    "rate_limited": 429, "daily_limit": 429,
+}  # fmt: skip
+AT_ONCE = 4  # requests of the page that wait for the hub at the same time
+STYLE = "/api/hub/styles/{handle}/{name}"
+
+
+class SignIn:
+    """The one sign-in under way. A thread asks the hub; the page only sees the code, the link and how it went."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._n = 0
+        self.view: dict[str, Any] | None = None
+
+    def start(self) -> dict[str, Any]:
+        s = hub.sign_in()
+        with self._lock:
+            self._n += 1
+            mine = self._n
+            self.view = {"state": "waiting", "code": s.code, "link": s.link, "message": ""}
+        threading.Thread(target=self._wait, args=(s, mine), daemon=True, name="hub-sign-in").start()
+        return self.view
+
+    def stop(self) -> None:
+        with self._lock:
+            self._n += 1
+            self.view = None
+
+    def _wait(self, s: hub.SignIn, mine: int) -> None:
+        end: dict[str, Any] | None = None
+        while end is None:
+            time.sleep(s.every)
+            if self._n != mine:
+                return
+            try:
+                if s.ask():
+                    end = {"state": "done", "code": "", "link": "", "message": ""}
+            except HubError as e:
+                if e.code != "unreachable" or time.monotonic() > s.ends:
+                    end = {"state": "failed", "code": "", "link": "", "message": e.message}
+            except (RushesError, OSError) as e:
+                end = {"state": "failed", "code": "", "link": "", "message": getattr(e, "message", "it could not be saved here")}
+        with self._lock:
+            if self._n == mine:
+                self.view = end
+
+
+def _only(body: dict[str, Any], **kinds: type) -> dict[str, Any]:
+    """The fields of a request: known names, of their kind."""
+    for k, v in body.items():
+        if k not in kinds or not isinstance(v, kinds[k]) or (kinds[k] is int and isinstance(v, bool)):
+            raise RushesError("usage", f"unknown field or wrong kind: {k[:40]!r}", fix=f"send only {', '.join(kinds)}")
+    return body
+
+
+def routes(
+    handle: Callable, small_body: Callable, ok: Callable, as_json: Callable, take_dir: Callable, runs: Any, profile_dirs: Callable
+) -> list[Route]:
+    limiter = anyio.CapacityLimiter(AT_ONCE)
+    signing = SignIn()
+    pictures = _LRU(64)
+
+    def on(path: str, command: str, *methods: str) -> Callable:
+        """A route whose handler returns the data. Its work runs in a thread, a few at a time."""
+
+        def deco(fn: Callable) -> Route:
+            @handle(command)
+            async def ep(request: Request) -> Response:
+                body = await small_body(request) if request.method == "POST" else {}
+                try:
+                    data = await anyio.to_thread.run_sync(fn, request, body, limiter=limiter)
+                except HubError as e:
+                    more = {k: v for k, v in e.more.items() if k in ("problems", "latest") and v}
+                    status = STATUS.get(e.code, 503 if e.kind == "engine_unavailable" else 400)
+                    return as_json(envelope(command, False, {"code": e.code, **more}, e), status)
+                return data if isinstance(data, Response) else ok(command, data, 202 if command == "profile try" else 200)
+
+            return Route(path, ep, methods=list(methods or ("GET",)))
+
+        return deco
+
+    def style(request: Request, version: object = None) -> str:
+        ref = f"{request.path_params['handle']}/{request.path_params['name']}"
+        hub_styles.split(ref)
+        return f"{ref}@{version}" if version else ref
+
+    def step(plan: hub_styles.Plan, body: dict[str, Any]) -> dict[str, Any]:
+        """What would happen, or with ``yes`` what did."""
+        return plan.do() if body.get("yes") is True else plan.data | {"lines": plan.lines, "question": plan.question}
+
+    def state() -> dict[str, Any]:
+        return hub_cli.state() | {"signin": signing.view}
+
+    @on("/api/hub", "profile hub", "GET", "HEAD")
+    def _state(_r: Request, _b: dict) -> dict:
+        return state()
+
+    @on("/api/hub", "profile hub", "POST")
+    def _switch(_r: Request, b: dict) -> dict:
+        if not isinstance(_only(b, enabled=bool).get("enabled"), bool):
+            raise RushesError("usage", "say on or off", fix='{"enabled": false}')
+        hub_cli.switch(b["enabled"])
+        if not b["enabled"]:
+            signing.stop()
+        return state()
+
+    @on("/api/hub/styles", "profile search")
+    def _search(r: Request, _b: dict) -> dict:
+        q = r.query_params
+        kind, pace, sort, page = q.get("kind", ""), q.get("pace", ""), q.get("sort", "best"), q.get("page", "1")
+        if (kind and kind not in hub.KINDS) or (pace and pace not in hub.PACES) or sort not in hub.SORTS:
+            raise RushesError("usage", "unknown kind, pace or sort", fix="see hub-api.yaml")
+        if not (page.isascii() and page.isdigit() and len(page) <= 2 and 1 <= int(page) <= 50):
+            raise RushesError("usage", "pages go from 1 to 50", fix="?page=2")
+        return hub.search(q.get("q", ""), kind=kind, pace=pace, sort=sort, page=int(page))
+
+    @on(STYLE, "profile look")
+    def _look(r: Request, _b: dict) -> dict:
+        d = hub.style(style(r))
+        try:
+            said = {"ratings": [], "aspects": []} if d["copy_of"] else hub.ratings(d["id"])
+        except HubError:  # the style is what was asked for
+            said = {"ratings": [], "aspects": []}
+        yours = [k for k, v in hub_styles.mine().items() if v.rpartition("@")[0] == d["id"]]
+        return d | said | {"yours": yours}
+
+    @on(STYLE + "/poster.jpg", "serve hub picture")
+    def _poster(r: Request, _b: dict) -> Response:
+        hub._on()  # noqa: SLF001 - switched off is also off for what is remembered
+        ref = style(r)
+        kept = pictures.get((hub.address(), ref))
+        if kept is None or time.monotonic() - kept[0] > 600:
+            kept = (time.monotonic(), hub.poster(ref))
+            pictures.put((hub.address(), ref), kept)
+        return Response(kept[1], media_type="image/jpeg", headers={"Cache-Control": "private, max-age=600"})
+
+    @on(STYLE + "/get", "profile get", "POST")
+    def _get(r: Request, b: dict) -> dict:
+        _only(b, version=int, name=str, yes=bool)
+        return step(hub_styles.get(style(r, b.get("version")), b.get("name")), b)
+
+    @on(STYLE + "/fork", "profile fork", "POST")
+    def _fork(r: Request, b: dict) -> dict:
+        _only(b, version=int, name=str, yes=bool)
+        return step(hub_styles.fork(style(r, b.get("version")), b.get("name", "")), b)
+
+    @on(STYLE + "/try", "profile try", "POST")
+    def _try(r: Request, b: dict) -> dict:
+        _only(b, version=int, take=str)
+        hub.person_only("try a style")
+        t: Path = take_dir(b.get("take", ""))
+        here = hub_styles.bring(style(r, b.get("version")))
+        name = share.split_hub(f"hub:{here.name}")
+        prof = f"{name[0]}--{name[1]}"
+        argv = ["run", str(t), "--profile", f"hub:{here.name}", "--tier", "draft"]
+        run = runs.start(b["take"], prof, t / "_rushes" / prof, argv, False)
+        return run.view() | {"profile": prof, "style": here.name, "notes": here.notes}
+
+    @on(STYLE + "/rating", "profile rate", "POST")
+    def _rate(r: Request, b: dict) -> dict:
+        _only(b, version=int, stars=int, aspects=dict, good=str, better=str)
+        return hub_styles.rate(style(r, b.get("version")), b.get("stars"), b.get("aspects"), b.get("good"), b.get("better"))
+
+    @on(STYLE + "/report", "profile report", "POST")
+    def _report(r: Request, b: dict) -> dict:
+        _only(b, version=int, reason=str, note=str)
+        return hub_styles.report(style(r, b.get("version")), b.get("reason", ""), b.get("note"))
+
+    @on(STYLE + "/withdraw", "profile withdraw", "POST")
+    def _withdraw(r: Request, b: dict) -> dict:
+        _only(b, version=int, yes=bool)
+        return step(hub_styles.withdraw(style(r, b.get("version"))), b)
+
+    @on("/api/hub/updates", "profile update")
+    def _updates(_r: Request, _b: dict) -> dict:
+        return {"profiles": hub_styles.overview()}
+
+    @on("/api/hub/signin", "profile sign-in", "POST")
+    def _sign_in(_r: Request, b: dict) -> dict:
+        _only(b)
+        return signing.start()
+
+    @on("/api/hub/signout", "profile sign-out", "POST")
+    def _sign_out(_r: Request, b: dict) -> dict:
+        _only(b)
+        signing.stop()
+        return {"signed_out": hub.sign_out()}
+
+    @on("/api/profiles/{profile}/update", "profile update", "POST")
+    def _update(r: Request, b: dict) -> dict:
+        _only(b, yes=bool)
+        plan = hub_styles.update(r.path_params["profile"])
+        return plan if isinstance(plan, dict) else step(plan, b)
+
+    @on("/api/profiles/{profile}/remove", "profile remove", "POST")
+    def _remove(r: Request, b: dict) -> dict:
+        _only(b, yes=bool)
+        return step(hub_styles.remove(r.path_params["profile"]), b)
+
+    @on("/api/profiles/{profile}/publish", "profile publish", "POST")
+    def _publish(r: Request, b: dict) -> dict:
+        _only(b, name=str, changes=str, good_for=str, not_for=str, base=int, seen=str, confirm=str)
+        profile = r.path_params["profile"]
+        if profile not in {n for n, _file, _about in list_profiles(profile_dirs())}:  # a name, never a path
+            raise RushesError("usage", "that is not the name of a profile", fix="GET /api/profiles lists them")
+        texts = {k: b.get(k) for k in ("changes", "good_for", "not_for", "base")}
+        plan = hub_styles.publish(profile, b.get("name"), paths=profile_dirs(), **texts)
+        if "seen" not in b:
+            return step(plan, {})
+        if not r.headers.get("origin") or b.get("confirm") != plan.data["style"]:  # the guard checked whose page it is
+            raise HubError("confirm", "a person publishes, on the studio's own page, by typing the style's name", "", "usage")
+        if b["seen"] != plan.data["seen"]:
+            raise HubError("changed", "it is no longer what you were shown", "look at it again", "locked")
+        return plan.do()
+
+    return [v for v in locals().values() if isinstance(v, Route)]

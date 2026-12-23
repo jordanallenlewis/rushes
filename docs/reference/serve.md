@@ -85,6 +85,11 @@ and `contract`. The HTTP status follows the error kind:
 | `POST /api/hardware/release {}` | give up every GPU reservation on this computer (`rushes setup --release`); stops no run |
 | `GET /api/takes` | the takes under the root, their run folders and states |
 | `GET /api/profiles` | `rushes profile list` (name and description; the profiles a run of this server can use) |
+| `GET /api/hub`, `POST /api/hub {enabled}` | `rushes profile hub`: whether [shared styles](shared-styles.md#on-the-internet) are on here and who is signed in (never the sign-in itself). `GET` asks nobody |
+| `GET /api/hub/styles`, `GET /api/hub/styles/{handle}/{name}`, `.../poster.jpg`, `GET /api/hub/updates` | `rushes profile search`, `look`, the preview picture made again here, `update`. The page never talks to the hub itself |
+| `POST /api/hub/styles/{handle}/{name}/get`, `/fork`, `/withdraw`, `POST /api/profiles/{profile}/update`, `/remove` | the commands of the same names: first the answer says what would happen, `"yes": true` does it |
+| `POST /api/hub/styles/{handle}/{name}/try`, `/rating`, `/report`, `POST /api/hub/signin`, `/signout` | `rushes profile try` (202 with `run_id`), `rate`, `report`, `sign-in` (this server waits for the browser; poll `GET /api/hub`), `sign-out` |
+| `POST /api/profiles/{profile}/publish` | `rushes profile publish`: the first answer is exactly what becomes public and its hash. It is sent only with that hash (`seen`), the style's name typed by the person (`confirm`) and from the studio's own page |
 | `POST /api/takes {name, exist_ok?}` | make a new take folder under the root (201; 409 when it exists, unless `exist_ok`) |
 | `GET /api/takes/{take}/files` | the take's video and audio files (also for an empty folder) and a count of the rest |
 | `PUT /api/takes/{take}/upload/{name}` | upload one video or audio file (raw body with `Content-Length`); never overwrites |
