@@ -82,6 +82,11 @@ end. This is `cut.on_beat`: `auto` (the default) does it when the track has a cl
    has enough good moments; if not, a notice gives the length it has.
 5. A cut is on the frame nearest to its beat, counted from the beat itself, so rounding never adds up.
 
+When the edit follows an approved storyboard, the storyboard comes first: its moments and their order stay as approved,
+and only the edges of the stretches without words move to a beat, by a quarter of a second per part at most (what
+`storyboard_match` allows). A cut with no beat that near stays where it was approved; a notice says how many, and
+`cuts_on_beat` judges the others.
+
 Every cut is listed in plain words ("cut on the bar, 0:08") in `work/music.json` and `work/decisions.json`. A track with
 no clear beat, or shot limits that hold no whole number of beats, gives a notice and the edit is cut as with `off`. So
 does music made after the cut (`audio.music_generate`). The `cuts_on_beat` gate measures the finished file

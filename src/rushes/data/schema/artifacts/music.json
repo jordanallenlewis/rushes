@@ -28,6 +28,11 @@
     "fps": {"type": "number", "exclusiveMinimum": 0},
     "beats": {"type": "array", "items": {"type": "number", "minimum": 0}, "description": "beat times in the edit (s), 0 first"},
     "bars": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "indices into beats: the first beat of each bar"},
+    "as_approved": {
+      "type": "array",
+      "items": {"type": "integer", "minimum": 1},
+      "description": "output frames of the cuts an approved storyboard keeps off the beat: no beat is near enough"
+    },
     "cuts": {
       "type": "array",
       "description": "every cut of the edit, the end last",

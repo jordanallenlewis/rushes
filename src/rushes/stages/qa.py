@@ -2286,18 +2286,24 @@ def cuts_on_beat_gate(r: QARun, wav: Path) -> None:
     change = np.concatenate([[0.0], np.abs(np.diff(pictures, axis=0)).mean((1, 2))]) if len(pictures) else np.zeros(0)
     first = round(head * fps)
     off, seen = [], 0
-    for planned in ends:
+    kept = set(doc.get("as_approved") or [])  # cuts of an approved storyboard with no beat near enough: they are not on one
+    if kept:
+        info["as_approved"] = len(kept & set(int(e) for e in ends))
+    for planned in (e for e in ends if int(e) not in kept):
         at = seen_cut(change, first + int(planned)) if planned != total else None
         seen += at is not None
         t = ((at - first) if at is not None else int(planned)) / fps
         off.append((t, (t - beatlib.nearest(beats, t)) * 1000))
+    if not off:
+        info["problem"] = "no cut was laid on a beat"
+        return
     worst = max(off, key=lambda x: abs(x[1]))
     info |= {
         "worst_ms": round(abs(worst[1]), 1),
         "worst_at_s": round(worst[0], 3),
         "share": round(sum(abs(d) <= limit for _, d in off) / len(off), 4),
         "median_ms": round(float(np.median([abs(d) for _, d in off])), 1),
-        "cuts": len(off) - 1,
+        "cuts": sum(int(e) != total and int(e) not in kept for e in ends),
         "seen_in_picture": seen,
         "music_lag_ms": [min(x["lag_ms"] for x in heard), max(x["lag_ms"] for x in heard)],
         "off_ms": [round(d, 1) for _, d in off],

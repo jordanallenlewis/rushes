@@ -52,7 +52,7 @@ from ..lint import chapters as lint_chapters
 from ..media import conformed_frame_count, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
 from ..storyboard import pins
-from ..storyboard.follow_cut import Board
+from ..storyboard.follow_cut import NEAR_S, Board
 from ..templates import load_spec
 from ..templates import resolve as resolve_template
 from ..timeline import (
@@ -278,6 +278,63 @@ NO_BEAT_CUTS = "The cuts are not on the beat of the music: "
 MAX_BEAT_TRIES = 6  # times the engine is asked for more seconds when shots that fit no whole beats leave the edit short
 
 
+def _no_beat_cuts(ctx: Ctx):  # noqa: ANN202
+    """Records why the cuts are not on the beat, and says so."""
+
+    def no(doc: dict, reason: str) -> tuple[None, str]:
+        note = NO_BEAT_CUTS + reason
+        write_artifact(ctx.w(soundrun.MUSIC_FILE), "music", {"on_beat": False} | doc | {"notice": note})
+        return None, note
+
+    return no
+
+
+@dataclass
+class BeatGrid:
+    """The beats of the music an edit gets, counted from its first frame."""
+
+    doc: dict  # work/music.json so far
+    times: np.ndarray
+    down: np.ndarray
+    period: float
+    asset: str
+    say: tuple[str, str]  # which track and how fast; where it starts
+
+
+def beat_grid(ctx: Ctx, target_s: float, out_words: list, fits) -> tuple[BeatGrid | None, dict, str]:  # noqa: ANN001
+    """``(grid, {}, "")``, or ``(None, what is known, why there is none)``. ``fits(beats)``: why these beats are no use."""
+    music, why = soundrun.edit_music(ctx, target_s, out_words)
+    if music is None:
+        return None, {}, why and why + "."
+    meta, name = music.asset.meta, music.asset.path.name
+    beats = beatlib.track(music.y, soundrun.SR, music.asset.bpm, float(meta["beat0"]) if "beat0" in meta else None)
+    doc: dict = {
+        "on_beat": False,
+        "asset": music.asset.record(),
+        "bed": "sound.music" if music.pick else "audio.music",
+        "cycle_s": round(music.cycle_s, 6),
+    }
+    if music.pick:
+        doc["pick"] = music.pick
+    if beats is not None:
+        doc["beat"] = {"bpm": beats.bpm, "confidence": beats.confidence, "from": beats.source} | beats.facts
+
+    if beats is None or not beats.reliable:
+        return None, doc, f"{name} has no steady beat to cut on. Choose a track with a clear beat, or set cut.on_beat = off."
+    doc["beat"]["drift"] = beats.drift()
+    if why := fits(beats):
+        return None, doc, why
+    asked = float(ctx.p("sound.music_start", -1.0))
+    if asked >= 0:
+        start, start_why = beatlib.nearest(beats.times, asked % music.cycle_s), "the beat nearest to sound.music_start"
+    else:
+        start, start_why = beatlib.energetic_start(music.y, soundrun.SR, beats, target_s)
+    times, down = beatlib.on_lane(beats, music.cycle_s, start, target_s + 4 * onbeat.BAR * beats.period)
+    doc |= {"start_s": round(start, 6), "start_reason": start_why}
+    say = f"{name} ({beats.bpm:g} bpm)", f"the music starts at {mmss(start)}, {start_why}"
+    return BeatGrid(doc, times, down, beats.period, music.asset.id, say), {}, ""
+
+
 def beat_cuts(
     ctx: Ctx, choice: HighlightChoice, pieces: list[dict], words: list[dict], keep: list[list[float]], out_fps: float
 ) -> tuple[list[dict] | None, str]:
@@ -294,11 +351,7 @@ def beat_cuts(
     def inside(w: dict) -> bool:
         return any(p["src0"] < float(w["t1"]) and float(w["t0"]) < p["src1"] for p in pieces)
 
-    def no(doc: dict, reason: str) -> tuple[None, str]:
-        note = NO_BEAT_CUTS + reason
-        write_artifact(f, "music", {"on_beat": False} | doc | {"notice": note})
-        return None, note
-
+    no = _no_beat_cuts(ctx)
     heard = [w for w in words if inside(w)]
     if heard and mode == "auto":  # the words set the rhythm of an edit with speech
         return None, ""
@@ -307,47 +360,28 @@ def beat_cuts(
     out_words = [
         (t0, t1) for t0, t1, _ in words_in_pieces(words, frame_pieces([(p["src0"], p["src1"]) for p in pieces], out_fps))
     ]
-    music, why = soundrun.edit_music(ctx, choice.target_s, out_words)
-    if music is None:
-        return (None, "") if not why else no({}, why + ".")
-    meta, name = music.asset.meta, music.asset.path.name
-    beats = beatlib.track(music.y, soundrun.SR, music.asset.bpm, float(meta["beat0"]) if "beat0" in meta else None)
-    doc: dict = {
-        "on_beat": False,
-        "asset": music.asset.record(),
-        "bed": "sound.music" if music.pick else "audio.music",
-        "cycle_s": round(music.cycle_s, 6),
-    }
-    if music.pick:
-        doc["pick"] = music.pick
-    if beats is not None:
-        doc["beat"] = {"bpm": beats.bpm, "confidence": beats.confidence, "from": beats.source} | beats.facts
-
-    if beats is None or not beats.reliable:
-        return no(doc, f"{name} has no steady beat to cut on. Choose a track with a clear beat, or set cut.on_beat = off.")
-    doc["beat"]["drift"] = beats.drift()
     lo, hi = choice.shot_s
-    limits = onbeat.whole_beats(beats.period, lo, hi, out_fps)
-    if limits is None:
-        return no(
-            doc,
+
+    def fits(beats) -> str:  # noqa: ANN001
+        if onbeat.whole_beats(beats.period, lo, hi, out_fps):
+            return ""
+        return (
             f"no whole number of beats at {beats.bpm:g} bpm lasts between cut.shot_min_s ({lo:g} s) and cut.shot_max_s "
-            f"({hi:g} s). Allow a wider range.",
+            f"({hi:g} s). Allow a wider range."
         )
-    room_s = choice.target_s + 4 * onbeat.BAR * beats.period
-    asked = float(ctx.p("sound.music_start", -1.0))
-    if asked >= 0:
-        start, start_why = beatlib.nearest(beats.times, asked % music.cycle_s), "the beat nearest to sound.music_start"
-    else:
-        start, start_why = beatlib.energetic_start(music.y, soundrun.SR, beats, choice.target_s)
-    times, down = beatlib.on_lane(beats, music.cycle_s, start, room_s)
+
+    grid, doc, why = beat_grid(ctx, choice.target_s, out_words, fits)
+    if grid is None:
+        return no(doc, why) if why else (None, "")
+    doc, times, down = grid.doc, grid.times, grid.down
+    limits = onbeat.whole_beats(grid.period, lo, hi, out_fps)
     blocked = [] if heard else [(float(w["t0"]), float(w["t1"])) for w in words]  # an edit without speech stays one
     if choice.picture is not None:
         blocked += highlights.steps_between(choice.picture["fade"])
     named = [*choice.include, *keep]
     spans = highlights.scene_spans(choice.duration, choice.scenes, choice.joins, out_fps)
     best: onbeat.Fit | None = None
-    ask, bar = choice.target_s, onbeat.BAR * beats.period
+    ask, bar = choice.target_s, onbeat.BAR * grid.period
     for _ in range(MAX_BEAT_TRIES):
         shots = choice.shots(ask, limits, include=keep, blocked=blocked)
         for s in shots:
@@ -386,8 +420,6 @@ def beat_cuts(
     n = best.at[-1] + 1
     doc |= {
         "on_beat": True,
-        "start_s": round(start, 6),
-        "start_reason": start_why,
         "fps": out_fps,
         "beats": [round(float(t), 5) for t in times[:n]],
         "bars": [i for i in range(n) if down[i]],
@@ -401,15 +433,66 @@ def beat_cuts(
     write_artifact(f, "music", doc)
     inner = cuts[:-1]
     bars = sum(c["bar"] for c in inner)
-    why = (
-        f"{len(inner)} cuts on the beat of {name} ({beats.bpm:g} bpm), {bars} of them on a bar; the music starts at "
-        f"{mmss(start)}, {start_why}"
-    )
-    did = decision_key("beat", ["cuts", music.asset.id])
+    why = f"{len(inner)} cuts on the beat of {grid.say[0]}, {bars} of them on a bar; {grid.say[1]}"
+    did = decision_key("beat", ["cuts", grid.asset])
     decisions.record(ctx.work, {"id": did, "stage": "cut", "kind": "beat", "reason": why, "cuts": cuts})
     ctx.events.decided("cuts on the beat", why, chosen="on the beat", decision_id=did, rejected=["cuts at any time"])
     log(f"cut (highlights): {why}; " + "; ".join(c["say"] for c in cuts))
     return best.pieces, doc.get("notice", "")
+
+
+def board_beats(
+    ctx: Ctx, board: Board, pieces: list[dict], words: list[dict], avoid: list[tuple[float, float]], ends: list[float],
+    fps: float, duration: float,
+) -> str:  # fmt: skip
+    """The approved storyboard and the beat together (``on_beat.nudge``): moments and order stay, only the edges of the
+    stretches without words move to a beat, by no more than ``storyboard_match`` allows. Edits ``pieces``; returns a notice."""
+    ctx.w(soundrun.MUSIC_FILE).unlink(missing_ok=True)
+    if not _beat_wanted(ctx):
+        return ""
+    spoken = [any(p["src0"] < w["t1"] and w["t0"] < p["src1"] for w in words if w["i"] in board.kept_words) for p in pieces]
+    if all(spoken) or (any(spoken) and str(ctx.p("cut.on_beat")) == "auto"):  # the words set the rhythm
+        return ""
+    no = _no_beat_cuts(ctx)
+    if any(spoken) and ctx.p("render.intro") and ctx.p("intro.place", "after_hook") == "after_hook":
+        return no({}, "an intro clip is placed after the opening words and moves them (intro.place).")[1]
+    total = sum(p["src1"] - p["src0"] for p in pieces)
+    said = [w for w in words if w["i"] in board.kept_words]
+    placed = [(t0, t1) for t0, t1, _ in words_in_pieces(said, frame_pieces([(p["src0"], p["src1"]) for p in pieces], fps))]
+    grid, doc, why = beat_grid(ctx, total, placed, lambda _beats: "")
+    if grid is None:
+        return no(doc, why)[1] if why else ""
+    of = board.silent_part(pieces)
+    shut = sorted([*avoid, *((float(w["t0"]), float(w["t1"])) for w in words)])
+    laid = onbeat.nudge(
+        [(p["src0"], p["src1"]) for p in pieces], [None if s else k for s, k in zip(spoken, of)], grid.times, grid.down,
+        fps=fps, reach_s=NEAR_S, blocked=shut, ends=[0.0, *ends, duration],
+    )  # fmt: skip
+    for p, (a, b) in zip(pieces, laid.spans):
+        p["src0"], p["src1"] = a, b
+    fit = onbeat.Fit([], laid.at, laid.frames, 0)
+    cuts = onbeat.say(fit, grid.times, grid.down, fps)
+    if not cuts:
+        return no(grid.doc, "the approved parts are not near enough to a beat.")[1]
+    if laid.kept:  # words, or a beat further away than an approved edge may move
+        n = len(laid.kept)
+        note = f"{n} of {len(pieces)} cuts stay where you approved them, off the beat of the music: the beat was too far away."
+        grid.doc |= {"as_approved": laid.kept, "notice": note}
+    at = range(laid.last + 1)
+    grid.doc |= {
+        "on_beat": True,
+        "fps": fps,
+        "beats": [round(float(grid.times[i]), 5) for i in at],
+        "bars": [i for i in at if grid.down[i]],
+        "cuts": cuts,
+    }
+    write_artifact(ctx.w(soundrun.MUSIC_FILE), "music", grid.doc)
+    why = f"{len(cuts)} cuts of the approved storyboard moved to the beat of {grid.say[0]}; {grid.say[1]}"
+    did = decision_key("beat", ["cuts", grid.asset])
+    decisions.record(ctx.work, {"id": did, "stage": "cut", "kind": "beat", "reason": why, "cuts": cuts})
+    ctx.events.decided("cuts on the beat", why, chosen="on the beat", decision_id=did, rejected=["cuts at any time"])
+    log(f"cut (storyboard): {why}; " + "; ".join(c["say"] for c in cuts))
+    return grid.doc.get("notice", "")
 
 
 def _end(fit: onbeat.Fit, times: np.ndarray) -> float:
@@ -1918,6 +2001,11 @@ def build_edl(
         snap(sorted(pieces, key=lambda p: p["src0"]), ing["fps"], ing["duration"])
         if ends != [p["src0"] for p in pieces[:1] + pieces[-1:]]:
             edge_info = {}  # the video starts or ends on a picture without a voice: there is no first or last word to frame
+    if board is not None:
+        pieces = place(pieces, out_fps)
+        shots = [*scene_starts(ctx), *clip_joins(ing)]
+        if note := board_beats(ctx, board, pieces, words, [*frame_drops, *avoid], shots, out_fps, float(ing["duration"])):
+            warn_edges.append(note)
     pieces = place(pieces, out_fps)  # no piece with zero output frames
     if not pieces:
         if persisted and prohibit:

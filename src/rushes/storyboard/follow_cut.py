@@ -100,6 +100,11 @@ class Board:
                 taken += [(p["src0"], p["src1"]) for p in new]
         return [p for _, p in sorted(placed, key=lambda x: x[0])]
 
+    def silent_part(self, pieces: list[dict]) -> list[int | None]:
+        """Per piece the part without words it shows, or None."""
+        mid = [(p["src0"] + p["src1"]) / 2 for p in pieces]
+        return [next((k for k, a in self.silent if any(t0 <= t <= t1 for t0, t1 in a["spans"])), None) for t in mid]
+
     def chapter_rows(self, words: list[dict]) -> list[dict]:
         """The approved chapters as the plan writes them, each at the first word of its part."""
         first = {a["id"]: next((i for i in a["words"] if i in self.kept_words), None) for a in self.parts}
