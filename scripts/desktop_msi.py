@@ -124,6 +124,17 @@ def find(name: str, holds: int) -> int | None:
     return None
 
 
+def question() -> tuple[int, int] | None:
+    """Windows Installer's own "Are you sure you want to uninstall this product?" and its Yes."""
+    window = None
+    while window := user32.FindWindowExW(None, window, None, "Windows Installer"):
+        button = None
+        while user32.IsWindowVisible(window) and (button := user32.FindWindowExW(window, button, "Button", None)):
+            if text(button).replace("&", "") == "Yes":
+                return window, button
+    return None
+
+
 def on_screen() -> list[str]:
     window, found = None, []
     while window := user32.FindWindowExW(None, window, None, None):
@@ -178,10 +189,10 @@ class Screen:
         """Until a window has this title (a pattern); then take its picture."""
         end, seen = time.monotonic() + seconds, None
         while time.monotonic() < end:
-            if box := find("#32770", 6):
-                # `msiexec /x` asks this itself, before our window. Settings does not.
-                self.take(box, "windows-asks")
-                user32.PostMessageW(user32.GetDlgItem(box, 6), BM_CLICK, 0, 0)
+            if yes := question():  # `msiexec /x` asks this itself, before our window
+                self.take(yes[0], "windows-asks")
+                user32.PostMessageW(yes[1], BM_CLICK, 0, 0)
+                time.sleep(1)
             if window := find(CLASS, TITLE):
                 seen = text(user32.GetDlgItem(window, TITLE))
                 if re.search(title, seen):

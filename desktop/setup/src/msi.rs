@@ -127,7 +127,7 @@ fn start(install: MSIHANDLE, resources: PathBuf, level: &mut u32) -> u32 {
     let basic = *level & LEVEL <= LEVEL_BASIC;
     let removes = get(install, "REMOVE").eq_ignore_ascii_case("ALL");
     let from_app = has("AUTOLAUNCHAPP");
-    // `msiexec /x`, which Settings runs, and `/f`, which our own Repair runs, are basic ones, but somebody is there
+    // `msiexec /x` and `/f`, which our own Repair runs, are basic ones, but somebody is there
     let asks = !from_app
         && *level & (PROGRESS_ONLY | HIDE_CANCEL) == 0
         && (!basic || removes || has("REINSTALL"));
