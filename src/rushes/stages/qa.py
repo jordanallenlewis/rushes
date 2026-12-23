@@ -4230,7 +4230,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 
 @stage(
     "qa",
-    version=9,
+    version=10,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),
         *("captions", "graphics", "brand_values", "cards.enabled", "chapters.strip"),
