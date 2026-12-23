@@ -1,0 +1,504 @@
+"""Rushes looks at its own storyboard: one concrete fault at a time, fixed, compared, and only a better one kept.
+
+First the faults code can see (``faults``): a line that leans on something cut away, a beat gone before it is heard, two
+beats that say the same, a view that never changes. Then a second look by the model, which gets the words and the
+storyboard but not the reasons the first pass gave. It names one fault from ``CHECKS`` and one repair; code carries the
+repair out and checks it, and then the old and the new are compared twice, in both orders, without saying which is new.
+What cannot be repaired becomes at most two questions to the person.
+
+A model's opinion of its own work is no measure of quality, so no score is ever written down.
+
+Invariants:
+- A repair that code refuses, or that the comparison does not prefer, leaves the storyboard as it was. Test: tests/test_storyboard_review.py::test_a_worse_board_is_not_kept
+- The second look never sees the reasons of the first. Test: tests/test_storyboard_review.py::test_the_second_look_does_not_see_the_reasons
+- It ends: after ``MISSES`` looks in a row without a gain, or ``ROUNDS`` looks. Test: tests/test_storyboard_review.py::test_it_stops_when_nothing_gets_better
+- At most two questions are asked. Test: tests/test_storyboard_review.py::test_at_most_two_questions
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from typing import Any
+
+from .. import broll
+from ..cold_open import points_back
+from ..phrases import is_function
+from ..util import log
+from . import board
+from .board import Plan
+from .propose import NEEDS_MOST, Story, _obj, _text, mend, unsupported
+
+ROUNDS, MISSES, QUESTIONS_MOST = 12, 4, 2
+SAME_VIEW_S = 25.0  # one unchanged picture for longer than this is a fault
+FLASH_S = 1.6  # a spoken beat shorter than this is gone before it is heard
+
+CHECKS = {
+    "opening": "the first line makes somebody want the next one, and makes sense with nothing before it",
+    "one point": "there is one clear point and every part serves it",
+    "earns its place": "every beat adds something new; take it out and the video would lose something",
+    "repeats": "nothing is said twice, nothing rambles",
+    "order": "each beat builds on the one before; nothing is used before it is explained, and every answer has its question before it",
+    "pictures": "the picture changes for a reason and shows exactly what is being said, no more and no less",
+    "missing shots": "the shots asked for are the right ones, few, and somebody could go and film them",
+    "joins and cards": "joins, words on the screen and music serve the moment they are at",
+    "ending": "the last line closes the story; it does not just stop",
+    "house style": "it does what the maker asked for",
+    "truth": "nothing is distorted, taken out of its context or missing a condition that belongs to it",
+}
+FIXES = ("drop", "restore", "open_on", "end_on", "move", "split", "join_beats", "picture", "remove_text", "ask", "none")
+
+
+# ------------------------------------------------------------------------------------------------- what code can see
+def faults(story: Story, plan: Plan) -> list[dict]:
+    """``{check, beat, what, weight}`` for every fault code can prove, worst first. ``beat`` counts from 1."""
+    by_n = story.by_n
+    groups = board.group(by_n, plan)
+    out: list[dict] = []
+
+    def add(check: str, beat: int, what: str, weight: float = 1.0) -> None:
+        out.append({"check": check, "beat": beat, "what": what, "weight": weight})
+
+    if not groups:
+        return [{"check": "one point", "beat": 0, "what": "nothing is left", "weight": 100.0}]
+    text = [" ".join(by_n[n]["text"] for n in g) for g in groups]
+    if text[0]:
+        line = board._opening(text[0])[0]
+        first = by_n[groups[0][0]]
+        toks = [t for t in (broll.norm(w) for w in line.split()) if t]
+        if not first["first"]:
+            add("opening", 1, "the first line begins in the middle of a sentence", 2.0)
+        if why := points_back(toks[:12], line):
+            add("opening", 1, f"the first line needs something before it: it {why}", 0.8)
+        last = by_n[groups[-1][-1]]
+        if not last["last"]:
+            add("ending", len(groups), "the last line stops in the middle of a sentence", 3.0)
+    said: list[tuple[int, set[tuple[str, ...]]]] = []
+    for i, (g, t) in enumerate(zip(groups, text), 1):
+        length = board._length(by_n, g)
+        if t and length < FLASH_S:
+            add("earns its place", i, f"it is over after {length:.1f} s", 1.0)
+        words = [w for w in (broll.norm(x) for x in t.split()) if w and not is_function(w)]
+        runs = {tuple(words[k : k + 3]) for k in range(len(words) - 2)}
+        for j, other in said:
+            if runs and len(runs & other) >= max(1, 0.34 * min(len(runs), len(other))):
+                add("repeats", i, f"it says what beat {j} already said", 1.5)
+        said.append((i, runs))
+        for a, b in zip(g, g[1:]):
+            if (
+                b != a + 1
+                and not (by_n[a]["last"] and by_n[b]["first"])
+                and any(by_n[n]["flag"] is None for n in range(a + 1, b))
+            ):
+                add("truth", i, f'words are missing inside a sentence after "{by_n[a]["text"][-40:]}"', 1.0)
+    same, since = 0.0, 1
+    for i, g in enumerate(groups, 1):
+        note = plan.notes.get(g[0], {})
+        shot = by_n[g[0]]["shot"]
+        changed = note.get("seen") or note.get("push") or note.get("cards") or (i > 1 and shot != by_n[groups[i - 2][0]]["shot"])
+        if changed:
+            same, since = 0.0, i
+        same += board._length(by_n, g)
+        if text[0] and same > SAME_VIEW_S:
+            add("pictures", since, f"the same picture for {same:.0f} s, from beat {since} to beat {i}", 1.0)
+            same, since = 0.0, i + 1
+    needs = [i for i, g in enumerate(groups, 1) if (plan.notes.get(g[0], {}).get("seen") or {}).get("kind") == "missing"]
+    if len(needs) > NEEDS_MOST:
+        add("missing shots", needs[-1], f"{len(needs)} shots asked for are too many", 1.0)
+    target = story.target()
+    total = sum(board._length(by_n, g) for g in groups)
+    if target and not 0.7 * target <= total <= 1.3 * target:
+        add("house style", 0, f"{total:.0f} s long, and about {target:.0f} s were wanted", 2.0)
+    if whys := [i for i, g in enumerate(groups, 1) if not plan.notes.get(g[0], {}).get("why")]:
+        add("earns its place", whys[0], f"{len(whys)} beats give no reason", 0.3 * len(whys))
+    return sorted(out, key=lambda f: -f["weight"])
+
+
+def weight(story: Story, plan: Plan) -> float:
+    """How much is provably wrong. Missing reasons do not count: they are written anew after a repair."""
+    return round(sum(f["weight"] for f in faults(story, plan) if "give no reason" not in f["what"]), 2)
+
+
+def tidy(story: Story, plan: Plan) -> list[dict]:
+    """Repairs that need no opinion: a flash of a beat joins its neighbour."""
+    done = []
+    for _ in range(20):
+        groups = board.group(story.by_n, plan)
+        hit = None
+        for k, g in enumerate(groups):
+            if not story.by_n[g[0]]["text"] or board._length(story.by_n, g) >= FLASH_S:
+                continue
+            for a, b in ((k, k + 1), (k - 1, k)):  # it leads into what comes next, or closes what came before
+                if a < 0 or b >= len(groups):
+                    continue
+                both = [*groups[a], *groups[b]]
+                one_file = len({story.by_n[n]["file"] for n in both}) == 1
+                if one_file and both == sorted(both) and board._length(story.by_n, both) <= board.BEAT_GOOD_S:
+                    hit = (k, a, b)
+                    break
+            if hit:
+                break
+        if hit is None:
+            break
+        k, a, b = hit
+        done.append({"check": "earns its place", "beat": k + 1, "what": "it was over before it could be heard",
+                     "did": f"joined beats {a + 1} and {b + 1}", "kept": True, "by": "rules"})  # fmt: skip
+        merge(plan, groups[a][0], groups[b][0])
+    return done
+
+
+def merge(plan: Plan, first: int, second: int) -> None:
+    """Two neighbouring beats become one; what the longer-lived first one lacks comes from the second."""
+    gone = plan.notes.pop(second, {})
+    plan.starts.discard(second)
+    note = plan.notes.setdefault(first, {})
+    for key, value in gone.items():
+        note.setdefault(key, value)
+    if second in plan.chapters:
+        plan.chapters.setdefault(first, plan.chapters.pop(second))
+
+
+# -------------------------------------------------------------------------------------------------------- the repairs
+def repair(story: Story, plan: Plan, fault: dict) -> tuple[Plan | None, str]:
+    """(the plan with the repair a look proposed, what was done) or (None, why it cannot be done)."""
+    new = plan.copy()
+    by_n, groups = story.by_n, board.group(story.by_n, plan)
+    kind, first, last = fault["fix"], fault["first"], fault["last"]
+    kept = [n for g in groups for n in g]
+    span = [n for n in range(first, last + 1) if n in by_n]
+    what = " ".join(fault["what"].split()).rstrip(".")
+    if kind in ("drop", "restore") and not span:
+        return None, "there are no such parts"
+    if kind == "drop":
+        gone = [n for n in span if n in kept]
+        if not gone:
+            return None, "those parts are out already"
+        if sum(by_n[n]["s"] for n in gone) > 0.35 * sum(by_n[n]["s"] for n in kept):
+            return None, "too much would go at once"
+        new.drop |= dict.fromkeys(gone, what)
+        did = f'left out "{_short(by_n, gone)}"'
+    elif kind == "restore":
+        back = [n for n in span if n in new.drop and by_n[n]["flag"] is None]
+        if not back:
+            return None, "those parts are in already, or cannot be used"
+        for n in back:
+            new.drop.pop(n)
+        did = f'brought back "{_short(by_n, back)}"'
+    elif kind == "open_on":
+        if first not in by_n or by_n[first]["flag"]:
+            return None, "there is no such part to open on"
+        if first == kept[0]:
+            return None, "it opens there already"
+        new.drop.pop(first, None)
+        order = [n for n in new.order if n not in new.drop]
+        before = order[: order.index(first)]
+        if sum(by_n[n]["s"] for n in before) <= 0.3 * sum(by_n[n]["s"] for n in order):
+            new.drop |= dict.fromkeys(before, "the video starts better on the line after it")
+        else:  # too good to lose: the beat comes first and the rest follows
+            part = next((g for g in groups if first in g), [first])
+            part = part[part.index(first) :]
+            new.order = [*part, *(n for n in new.order if n not in part)]
+        new.starts.add(first)
+        did = f'opens on "{_short(by_n, [first])}"'
+    elif kind == "end_on":
+        if first not in by_n or by_n[first]["flag"] or not by_n[first]["last"]:
+            return None, "that part does not close a sentence"
+        if first == kept[-1]:
+            return None, "it ends there already"
+        new.drop.pop(first, None)
+        order = [n for n in new.order if n not in new.drop]
+        after = order[order.index(first) + 1 :]
+        if sum(by_n[n]["s"] for n in after) > 0.25 * sum(by_n[n]["s"] for n in order):
+            return None, "too much would be lost after it"
+        new.drop |= dict.fromkeys(after, "the ending is stronger one line earlier")
+        did = f'ends on "{_short(by_n, [first])}"'
+    else:
+        if not 1 <= fault["beat"] <= len(groups):
+            return None, "there is no such beat"
+        part = groups[fault["beat"] - 1]
+        note = new.notes.setdefault(part[0], {})
+        if kind == "move":
+            if not 0 <= fault["after"] <= len(groups) or fault["after"] in (fault["beat"], fault["beat"] - 1):
+                return None, "that is where it is"
+            rest = [g for g in groups if g is not part]
+            at = fault["after"] - (fault["after"] > fault["beat"])
+            rows = [*rest[:at], part, *rest[at:]]
+            flat = [n for g in rows for n in g]
+            new.order = [*flat, *(n for n in new.order if n not in set(flat))]
+            did = f'moved "{_short(by_n, part)}" ' + (f"after beat {fault['after']}" if fault["after"] else "to the start")
+        elif kind == "split":
+            if first not in part[1:]:
+                return None, "there is nothing to split there"
+            new.starts.add(first)
+            did = f'a new beat begins at "{_short(by_n, [first])}"'
+        elif kind == "join_beats":
+            if fault["beat"] >= len(groups):
+                return None, "it is the last beat"
+            nxt = groups[fault["beat"]]
+            if board._length(by_n, [*part, *nxt]) > board.BEAT_MAX_S or by_n[nxt[0]]["file"] != by_n[part[0]]["file"]:
+                return None, "together they would be too long"
+            merge(new, part[0], nxt[0])
+            did = f"joined beats {fault['beat']} and {fault['beat'] + 1}"
+        elif kind == "remove_text":
+            if not note.pop("cards", None):
+                return None, "there are no words on the screen there"
+            did = "took the words off the screen"
+        elif kind == "picture":
+            old = note.pop("seen", None)
+            if old and "your profile" in old.get("why", ""):
+                return None, "the profile puts that clip there"
+            held = len(story.refused)
+            if not story.set_picture(
+                new, part, fault["picture"], fault["from_word"], fault["say"], story.options(), story.source()
+            ):
+                return None, story.refused[held:][-1] if story.refused[held:] else "that picture does not fit"
+            if note.get("seen") == old:
+                return None, "that is what it shows already"
+            seen = note.get("seen")
+            did = (
+                ("asks for " + seen["say"] if seen["kind"] == "missing" else "shows " + seen["file"])
+                if seen
+                else "shows what was filmed"
+            )
+        else:
+            return None, "no repair"
+    told = mend(new, story.units)
+    if kind == "drop" and told:
+        return None, told[0]
+    if kind in ("drop", "restore", "open_on", "end_on"):
+        _keep_starts(by_n, plan, new)
+    story.settle(new)
+    if board.group(by_n, new) == groups and new.notes == plan.notes:
+        return None, "it changes nothing"
+    return new, did
+
+
+def _keep_starts(by_n: dict[int, dict], old: Plan, new: Plan) -> None:
+    """A beat that lost its first part keeps its title and picture; parts brought back join the beat they belong to."""
+    for g in board.group(by_n, old):
+        left = [n for n in g if n not in new.drop]
+        if left and left[0] != g[0]:
+            new.starts.add(left[0])
+            if g[0] in new.notes:
+                note = new.notes.pop(g[0])
+                note.pop("why", None)  # it was written for the words that went
+                new.notes.setdefault(left[0], note)
+            if g[0] in new.chapters:
+                new.chapters.setdefault(left[0], new.chapters.pop(g[0]))
+    row = [n for n in new.order if n not in new.drop]
+    was = {n for n in old.order if n not in old.drop}
+    for a, n in zip([None, *row], row):
+        if n not in was and (a is None or by_n[a]["last"] or a + 1 != n):
+            new.starts.add(n)
+
+
+def _short(by_n: dict[int, dict], part: list[int]) -> str:
+    text = " ".join(by_n[n]["text"] for n in part) or f"{by_n[part[0]]['file']} {board.clock_text(by_n[part[0]]['t0'])}"
+    return text if len(text) <= 60 else text[:57].rsplit(" ", 1)[0] + " ..."
+
+
+# --------------------------------------------------------------------------------------------------- the second look
+def board_text(story: Story, plan: Plan) -> str:
+    """The storyboard as the second look gets it: what is heard, seen and written on the picture, and no reasons."""
+    rows = []
+    shots = {s["n"]: s for r in story.look["files"] for s in r["shots"]}
+    files = {r["name"]: r for r in story.look["files"]}
+    before = None
+    for i, g in enumerate(board.group(story.by_n, plan), 1):
+        us = [story.by_n[n] for n in g]
+        note = plan.notes.get(g[0], {})
+        length = board._length(story.by_n, g)
+        seen = board.seen(note.get("seen"), us, shots, files, length)
+        text = board.spell(" ".join(u["text"] for u in us), plan.spelling)
+        parts = f"part {g[0]}" if len(g) == 1 else "parts " + ", ".join(map(str, g))
+        rows.append(f"{i}. ({length:.0f} s, {parts})" + (f' heard: "{text}"' if text else ""))
+        rows.append("   seen: " + board.seen_text(seen, before).replace("\n", "; "))
+        if note.get("cards"):
+            rows.append("   on the screen: " + " / ".join(c["text"] for c in note["cards"]))
+        before = seen
+    return "\n".join(rows)
+
+
+LOOK_TASK = """You did not make this storyboard. Read it as somebody with little time who may stop watching at any \
+second, and who also knows everything that was recorded. Check it against this list:
+{checks}
+
+Name the ONE fault that hurts the video most and one repair for it. Faults must be concrete: which words or which \
+picture, and why that is wrong here. Do not name a fault for the sake of it: if nothing would make the video clearly \
+better, answer fix "none". Do not repeat these, they were tried and did not help:
+{tried}
+
+The repairs, and what they need (fill the rest with 0 and ""):
+- drop: leave out parts first..last.   - restore: bring back parts first..last from the parts left out.
+- open_on: part first becomes the opening.   - end_on: part first becomes the ending.
+- move: beat goes to the place after beat "after" (0 = the start).   - split: a new beat begins at part first.
+- join_beats: beat and the next one become one.   - remove_text: no words on the screen in that beat.
+- picture: show another picture over beat: picture = "filmed", a code from the list, or "missing" with say = the shot to \
+film; from_word = the word it starts on.
+- ask: only the maker can settle it: say = one short question with a question mark.
+"what" says the fault in at most 20 plain words."""
+
+
+def second_look(story: Story, plan: Plan, tried: list[str], closed: set[str]) -> dict | None:
+    """``closed``: points of the list whose last repair did not help; they come back once something else got better."""
+    ids = [u["n"] for u in story.units]
+    options = story.options()
+    n = {"type": "integer", "minimum": 0, "maximum": ids[-1]}
+    count = len(board.group(story.by_n, plan))
+    beat = {"type": "integer", "minimum": 0, "maximum": count}
+    schema = _obj(
+        check={"enum": [k for k in CHECKS if k not in closed]}, beat=beat, what=_text(160), fix={"enum": list(FIXES)}, first=n, last=n, after=beat,
+        picture={"enum": ["", "filmed", "missing", *options]}, from_word=_text(30), say=_text(140),
+    )  # fmt: skip
+    other = "\n".join(f"{k}: {v['says']} ({v['length']:.0f} s)" for k, v in options.items()) or "none"
+    checks = "\n".join(f"- {k}: {v}" for k, v in CHECKS.items() if k not in closed)
+    out = [u for u in story.units if u["n"] in plan.drop]
+    user = (
+        f"{story.brief()}\n\nEverything that was recorded, in numbered parts:\n{story.parts_text(story.units)}\n\n"
+        f"Other pictures there are:\n{other}\n\nThe point it should make: {plan.point or 'not decided'}\n\n"
+        f"The storyboard:\n{board_text(story, plan)}\n\nParts left out: {', '.join(str(u['n']) for u in out) or 'none'}\n\n"
+        + LOOK_TASK.format(checks=checks, tried="\n".join(f"- {t}" for t in tried[-8:]) or "- nothing yet")
+    )
+    return story.ask("second look", user, schema, most=400)
+
+
+def prefers(story: Story, old: Plan, new: Plan) -> bool | None:
+    """Whether the new storyboard is the better one: asked twice, each shown first once, never told which is new.
+    None when the two answers disagree or none came."""
+    votes = []
+    lines = {id(p): board_text(story, p).split("\n") for p in (old, new)}
+    bare = {k: {x.split(". ", 1)[-1] for x in v} for k, v in lines.items()}  # a beat that only got another number is the same
+    only = {id(p): [x for x in lines[id(p)] if x.split(". ", 1)[-1] not in bare[id(q)]] for p, q in ((old, new), (new, old))}
+    for flip in (False, True):
+        a, b = (new, old) if flip else (old, new)
+        user = (
+            f"{story.brief()}\n\nEverything that was recorded:\n{story.parts_text(story.units)}\n\nTwo storyboards for the same "
+            f"video.\n\nSTORYBOARD A\n{board_text(story, a)}\n\nSTORYBOARD B\n{board_text(story, b)}\n\nOnly in A:\n"
+            + ("\n".join(only[id(a)]) or "(nothing; the order or the parts left out differ)")
+            + "\n\nOnly in B:\n"
+            + ("\n".join(only[id(b)]) or "(nothing; the order or the parts left out differ)")
+            + "\n\nThink of somebody who sees only the finished video and never this page. Where A and B differ: which one "
+            "would he rather go on watching, understand better, and be told the truth by? First one short sentence about what "
+            'the difference does to him, then decide: "A", "B", or "same" when he would not notice.'
+        )
+        got = story.ask("comparison", user, _obj(difference=_text(160), better={"enum": ["A", "B", "same"]}), most=150)
+        if got is None or got["better"] == "same":
+            votes.append(None)
+        else:
+            votes.append((got["better"] == "A") == flip)
+        if got:
+            log(
+                f"storyboard: {'the new one' if votes[-1] else 'no gain' if votes[-1] is None else 'the old one'}: {got['difference']}"
+            )
+        if votes[0] is False:  # the old one won already: a second vote cannot make the new one the clear winner
+            return False
+    return votes[0] if votes[0] == votes[1] else None
+
+
+# --------------------------------------------------------------------------------------------------------- the loop
+def improve(story: Story, plan: Plan, document: Callable[..., dict], maker: Any) -> dict:
+    """Look, repair, compare, keep the better one; every kept repair is an event with the new document."""
+    started = time.monotonic()
+    found = tidy(story, plan)
+    asks: list[str] = []
+    tried: list[str] = []
+
+    def doc() -> dict:
+        return document(plan, review=found, questions=questions(story, plan, asks))
+
+    if found:
+        maker.tell("improved", fault=found[-1], board=maker.write(doc()))
+    plan = _reasons(story, plan)
+    misses, closed = 0, set()
+    for _ in range(ROUNDS):
+        if misses >= MISSES:
+            break
+        got = second_look(story, plan, tried, closed)
+        if got is None or got["fix"] == "none":
+            break
+        row = {"check": got["check"], "beat": got["beat"], "what": got["what"], "fix": got["fix"], "kept": False, "by": "model"}
+        if got["fix"] == "ask":
+            ask = " ".join(got["say"].split())
+            if ask.endswith("?") and len(ask) > 12 and not unsupported(ask, story.source()):
+                asks.append(ask)
+                row["did"] = "asks you"
+            misses += 1
+            closed.add(got["check"])
+            tried.append(f"{got['what']} (the maker is asked)")
+            found.append(row)
+            continue
+        new, did = repair(story, plan, got)
+        row["did"] = did
+        if new is not None:
+            tidy(story, new)
+            a, b = weight(story, plan), weight(story, new)
+            if b > a + 1.0:
+                row["did"] = f"{did}: not kept, it makes a new fault ({faults(story, new)[0]['what']})"
+            else:
+                row["kept"] = prefers(story, plan, new) is True
+                if not row["kept"]:
+                    row["did"] = f"{did}: not kept, it was no better"
+        found.append(row)
+        tried.append(f"{got['fix']} at beat {got['beat']} ({got['what']}): {row['did']}")
+        if row["kept"]:
+            plan, misses = new, 0
+            closed.clear()
+            row["at"] = round(time.monotonic() - maker.reader.started, 2)
+            maker.tell("improved", fault=row, board=maker.write(doc()))
+        else:
+            misses += 1
+            closed.add(got["check"])
+            maker.tell("checked", fault=row)
+    plan = _reasons(story, story.apply_house(plan))
+    found += [dict(f, kept=False, by="rules", did="still open") for f in faults(story, plan)]
+    maker.seconds["improving"] = round(time.monotonic() - started, 2)
+    return doc()
+
+
+def _reasons(story: Story, plan: Plan) -> Plan:
+    """Beats that lost or never had a reason get one, written for the words they hold now."""
+    from .propose import text_problem  # noqa: PLC0415
+
+    groups = board.group(story.by_n, plan)
+    bare = [i for i, g in enumerate(groups, 1) if not all(plan.notes.get(g[0], {}).get(k) for k in ("why", "title"))]
+    if not bare:
+        return plan
+    lines = "\n".join(story.beat_line(i, g, plan) for i, g in enumerate(groups, 1))
+    rows = _obj(beat={"enum": bare}, title=_text(44), why=_text(120))
+    user = (
+        f"The point of the video: {plan.point}\n\nThe video, beat by beat:\n{lines}\n\nFor beats "
+        f"{', '.join(map(str, bare))} write a title (2 to 5 words, naming the thing itself) and why the beat is there: one "
+        "plain sentence of at most 16 words on what it is good for here: what we learn, feel or finally see. Name the thing. Not "
+        '"He says that ...": that only tells the line again. No word about editing, no number or name '
+        "that is not in the beat."
+    )
+    got = story.ask(
+        "reasons", user, _obj(beats={"type": "array", "maxItems": len(bare), "items": rows}), most=100 + 80 * len(bare)
+    )
+    new, source = plan.copy(), story.source()
+    for row in (got or {}).get("beats", []):  # a reason that only retells the line may stand here: it is the second try
+        note = new.notes.setdefault(groups[row["beat"] - 1][0], {})
+        if not note.get("title"):
+            story.set_title(new, groups[row["beat"] - 1][0], row["title"], source)
+        why = " ".join(row["why"].split())
+        if not note.get("why"):
+            if bad := text_problem(why, source, 120):
+                story.refuse(f'the reason "{why}": {bad}')
+            else:
+                note["why"] = why
+    return new
+
+
+def questions(story: Story, plan: Plan, asks: list[str]) -> list[dict]:
+    """What only the person can settle: the shots that are wanted come first, then what the second look asked."""
+    out = []
+    for i, g in enumerate(board.group(story.by_n, plan), 1):
+        seen = plan.notes.get(g[0], {}).get("seen") or {}
+        if seen.get("kind") == "missing" and not out:
+            say = seen["say"][:1].lower() + seen["say"][1:]
+            out.append({"beat": i, "ask": f"Do you have this shot, or can you film it: {say}?"})
+    out += [{"beat": 0, "ask": a} for a in dict.fromkeys(asks)]
+    return out[:QUESTIONS_MOST]
+
+
+__all__ = ["CHECKS", "faults", "improve", "prefers", "repair", "second_look", "tidy"]

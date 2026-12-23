@@ -37,6 +37,7 @@ JOBS = {
     "judge": Job("Thumbnail judging", hard=True, frames=True),
     "copilot": Job("Edit brief and direction", hard=True, long=True, optional_frames=True),
     "critic": Job("Co-pilot draft critic", hard=True, long=True, optional_frames=True),
+    "storyboard": Job("Storyboard", hard=True, long=True, optional_frames=True),
     "review": Job("Draft review", hard=True, long=True, frames=True, default="off"),
 }
 

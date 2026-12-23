@@ -1,0 +1,627 @@
+"""The storyboard document (``rushes.storyboard/1``): beats, what they show, why, and how it reads as text.
+
+``units`` cuts the words of the light read into the smallest parts worth choosing: a sentence, or a clause of a long
+one. A *plan* says which units stay, in which order, where a beat begins and what each beat shows. ``lay_out`` turns
+units and plan into the document. Rules and models only ever change the plan; everything a person sees is computed here,
+from the recording's own words and times.
+
+Invariants:
+- The same read, plan and profile give the same bytes. Test: tests/test_storyboard_board.py::test_same_input_same_bytes
+- A beat is never longer than 12 s unless one part cannot be split, and then it says so. Test: tests/test_storyboard_board.py::test_no_beat_over_twelve_seconds_without_a_reason
+- A kept beat only holds words that were said, in the order they were said in that beat. Test: tests/test_storyboard_board.py::test_words_are_never_invented_or_reordered
+- A rule is never given as a reason. Test: tests/test_storyboard_board.py::test_a_rule_is_not_a_reason
+"""
+
+from __future__ import annotations
+
+import re
+import textwrap
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .. import broll, trims
+from ..decision_id import decision_key, ms, rev_of
+
+BEAT_MIN_S, BEAT_GOOD_S, BEAT_MAX_S = 4.0, 9.0, 12.0
+UNIT_S = 5.0  # a sentence longer than this is offered in clauses
+UNIT_MIN_S = 1.4
+LOOK_MIN_S, LOOK_MAX_S = 2.0, 6.0  # beats without speech
+JOINS = ("cut", "dissolve")  # what the render can put between two shots of the recording
+CLIP_JOINS = ("cut", "dissolve", "dip", "whip", "zoom", "slide")  # and into or out of an insert
+_END = re.compile(r"[.?!…][\"')\]]*$")
+_CLAUSE = re.compile(r"[,;:—–][\"')\]]*$")
+_TURN = {"and", "but", "so", "because", "which", "when", "while", "or", "then", "if", "although", "though", "until"}
+_LEAD = {"and", "but", "so", "or", "well", "okay", "ok", "alright", "um", "uh", "yeah", "now", "then"}
+_TIE = set(
+    "the a an of to in on at my your our their his her its is are was were be been have has had do does did very really "
+    "with for by from as that this than like just not can could will would should may might must i we you he she they it "
+    "im its so and but or because when which if".split()
+)  # a line never stops after one of these
+
+
+# ------------------------------------------------------------------------------------------------------------- units
+def _played(words: list[dict], idx: list[int], max_pause: float) -> tuple[float, list[list[float]]]:
+    """Seconds the words ``idx`` play for, and the spans inside them that are taken out."""
+    out, gone = 0.0, []
+    for k, i in enumerate(idx):
+        w = words[i]
+        out += w["t1"] - w["t0"]
+        if k:
+            gap = w["t0"] - words[idx[k - 1]]["t1"]
+            skipped = i - idx[k - 1] > 1
+            keep = min(gap, 0.15 if skipped else max_pause)
+            out += max(0.0, keep)
+            if gap - keep > 0.05:
+                a = words[idx[k - 1]]["t1"] + keep / 2
+                gone.append([round(a, 2), round(a + gap - keep, 2)])
+    return round(out, 2), gone
+
+
+def _clean(words: list[dict], idx: list[int]) -> str:
+    """The words as a person would write them down: a dash or comma left alone by a cut stumble goes."""
+    text = " ".join(words[i]["w"] for i in idx)
+    text = re.sub(r"\s+([,.?!;:])", r"\1", text)
+    text = re.sub(r"([,;:]) *(?=[,;:.?!])", "", text)
+    return re.sub(r"[,\s-]+$", "", text) if text.rstrip().endswith((",", "-")) else text.strip()
+
+
+def removed_words(row: dict, sents: list[dict], prof: Any) -> set[int]:
+    """The stumbles the profile takes out (``cut.fillers``, ``cut.repeats``, ``cut.false_starts``)."""
+    keys = {"filler": "cut.fillers", "repeat": "cut.repeats", "false_start": "cut.false_starts"}
+    kinds = {k for k, key in keys.items() if prof.get(key, "keep") == "remove"}
+    if not kinds or not row["words"]:
+        return set()
+    sent_of = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
+    found = trims.detect(
+        row["words"], row.get("language") or "en", extra_fillers=list(prof.get("cut.filler_words") or []), sent_of=sent_of
+    )
+    return {i for t in found if t["reason"] in kinds for i in range(t["w0"], t["w1"] + 1)}
+
+
+def _split(words: list[dict], idx: list[int], edges: list[float], max_pause: float) -> list[list[int]]:
+    """A long sentence in clauses: at commas, breaths and turns ("but", "which") and where the picture changes."""
+    long = _played(words, idx, max_pause)[0]
+    best = None
+    for k in range(1, len(idx)):
+        left, right = words[idx[k - 1]], words[idx[k]]
+        gap = right["t0"] - left["t1"]
+        a, b = _played(words, idx[:k], max_pause)[0], _played(words, idx[k:], max_pause)[0]
+        if min(a, b) < UNIT_MIN_S or (k + 1 < len(idx) and broll.norm(left["w"]) in _TIE):
+            continue
+        turn = broll.norm(right["w"]) in _TURN
+        clause = bool(_CLAUSE.search(left["w"]))
+        if not (clause or turn or gap >= 0.35) and long <= BEAT_GOOD_S:
+            continue
+        picture = any(left["t1"] - 0.4 <= e <= right["t0"] + 0.4 for e in edges)
+        score = 1.2 * clause + min(gap, 0.8) + 0.7 * turn - 1.2 * abs(a - b) / long + 0.8 * picture
+        if best is None or score > best[0]:
+            best = (score, k, picture)
+    if best is None or (long <= UNIT_S and not best[2]):
+        return [idx]
+    k = best[1]
+    return [*_split(words, idx[:k], edges, max_pause), *_split(words, idx[k:], edges, max_pause)]
+
+
+def units_of(look: dict, prof: Any) -> list[dict]:
+    """Every part of the material that can be kept, dropped or moved, numbered from 1 in the order of the recordings.
+    ``flag`` marks what the rules leave out: a retake, talk to the editor, a pure filler or a line cut off at the end."""
+    from ..stages.retakes import flag_sentences  # noqa: PLC0415
+    from ..stages.transcribe import sentences_from_words  # noqa: PLC0415
+
+    max_pause = float(prof.get("cut.max_pause", 0.9))
+    out: list[dict] = []
+    start = 0.0
+    talk = [r for r in look["files"] if r["role"] == "talk"]
+    for r in look["files"]:
+        r["start"] = round(start, 3)
+        start += float(r["duration"]) or 5.0
+    for r in talk:
+        words = r["words"]
+        sents = sentences_from_words(words, float(prof.get("transcribe.sentence_gap", 1.6)), None, r.get("language") or "en")
+        flags = flag_sentences(
+            sents, set(prof.get("retakes.filler_words") or []), prof.get("retakes.editor_phrases") or [],
+            int(prof.get("retakes.min_shared_words", 3)),
+        ) if prof.get("retakes.enabled", True) else {}  # fmt: skip
+        gone = removed_words(r, sents, prof)
+        edges = [s["t0"] for s in r["shots"][1:]]
+        for s in sents:
+            idx = [i for i in range(s["w0"], s["w1"] + 1) if i not in gone]
+            if not idx:
+                continue
+            flag = (flags.get(s["id"]) or [None])[0]
+            if s is sents[-1] and not _END.search(words[idx[-1]]["w"]):
+                flag = flag or "cut_off"
+            parts = [idx] if flag else _split(words, idx, edges, max_pause)
+            for n, part in enumerate(parts):
+                played, trimmed = _played(words, part, max_pause)
+                a, b = words[part[0]]["t0"], words[part[-1]]["t1"]
+                before = words[part[0] - 1]["t1"] if part[0] else 0.0
+                out.append(
+                    {
+                        "file": r["name"], "t0": round(a, 3), "t1": round(b, 3), "s": played, "idx": part, "trims": trimmed,
+                        "text": _clean(words, part), "sentence": (r["name"], s["id"]), "first": n == 0,
+                        "last": n == len(parts) - 1, "pause": round(a - before, 2), "flag": flag, "rank": round(r["start"] + a, 3),
+                    }
+                )  # fmt: skip
+    if not out:
+        out = _looks(look, prof)
+    for n, u in enumerate(out, 1):
+        u["n"] = n
+        u["shot"] = shot_at(look, u["file"], u["t0"], u["t1"])
+    return out
+
+
+def _looks(look: dict, prof: Any) -> list[dict]:
+    """No speech: one part per shot worth seeing, its calmest-to-liveliest stretch, 2 to 6 s."""
+    out = []
+    most = min(LOOK_MAX_S, max(LOOK_MIN_S, float(prof.get("cut.shot_max_s", LOOK_MAX_S))))
+    for r in look["files"]:
+        if r["role"] not in ("footage", "still", "screen"):
+            continue
+        for s in r["shots"]:
+            still = r["role"] == "still"
+            length = 3.0 if still else s["t1"] - s["t0"]
+            flag = "empty" if s["empty"] else "short" if length < 1.0 else None
+            n = 1 if still or length < 3 * most else min(4, int(length // (3 * most)) + 1)
+            for k in range(n):  # a long shot offers several moments
+                part = length / n
+                hold = min(part, most) if still or part <= most else most
+                a = 0.0 if still else s["t0"] + k * part + (part - hold) / 2
+                out.append(
+                    {
+                        "file": r["name"], "t0": round(a, 3), "t1": round(a + hold, 3), "s": round(hold, 2), "idx": [],
+                        "trims": [], "text": "", "sentence": None, "first": True, "last": True, "pause": 0.0, "flag": flag,
+                        "rank": round(r["start"] + a, 3), "motion": s["motion"],
+                    }
+                )  # fmt: skip
+    return out
+
+
+def shot_at(look: dict, file: str, t0: float, t1: float) -> int | None:
+    """The shot (its number in the whole material, see ``number_shots``) that fills most of a stretch of a file."""
+    row = next((r for r in look["files"] if r["name"] == file), None)
+    best = max(row["shots"] if row else [], key=lambda s: min(t1, s["t1"]) - max(t0, s["t0"]), default=None)
+    return best.get("n") if best else None
+
+
+def number_shots(look: dict) -> dict[int, dict]:
+    """Number every shot of the material from 1; the number is how rules and models name a picture."""
+    out: dict[int, dict] = {}
+    for r in look["files"]:
+        for s in r["shots"]:
+            s["n"], s["file"] = len(out) + 1, r["name"]
+            s["role"] = r["role"]
+            out[s["n"]] = s
+    return out
+
+
+# -------------------------------------------------------------------------------------------------------------- plan
+@dataclass
+class Plan:
+    """What was decided. Units are named by number, a beat by the number of its first unit."""
+
+    drop: dict[int, str] = field(default_factory=dict)  # unit -> why it is left out
+    order: list[int] = field(default_factory=list)  # kept units, as they play
+    starts: set[int] = field(default_factory=set)  # units where an idea begins
+    fixed: bool = False  # ``starts`` are the beats, not only a wish
+    notes: dict[int, dict] = field(default_factory=dict)  # beat -> {title, why, seen, join, card, push}
+    chapters: dict[int, str] = field(default_factory=dict)
+    title: str = ""
+    point: str = ""
+    spelling: dict[str, str] = field(default_factory=dict)  # as heard -> as written
+    by: str = "rules"
+
+    def copy(self) -> Plan:
+        import copy  # noqa: PLC0415
+
+        return copy.deepcopy(self)
+
+
+def group(units: dict[int, dict], plan: Plan) -> list[list[int]]:
+    """The kept units in beats of one idea, 4 to 9 s where the words allow it and never over 12 s: the cheapest way to
+    cut the row, where a break is cheap at a sentence end, a pause, another picture or a wished start."""
+    row = [n for n in plan.order if n not in plan.drop]
+    if not row:
+        return []
+    if plan.fixed:
+        out: list[list[int]] = []
+        for n in row:
+            if not out or n in plan.starts:
+                out.append([n])
+            else:
+                out[-1].append(n)
+        return [b for g in out for b in _fit(units, g)]
+    return _best(units, row, plan.starts)
+
+
+def _length(units: dict[int, dict], part: list[int], pause: float = 0.35) -> float:
+    return sum(units[n]["s"] for n in part) + sum(
+        min(max(0.0, units[b]["t0"] - units[a]["t1"]), pause) for a, b in zip(part, part[1:]) if b == a + 1
+    )
+
+
+def _fit(units: dict[int, dict], part: list[int]) -> list[list[int]]:
+    return [part] if _length(units, part) <= BEAT_MAX_S or len(part) == 1 else _best(units, part, set())
+
+
+def _best(units: dict[int, dict], row: list[int], starts: set[int]) -> list[list[int]]:
+    cost = [0.0] + [float("inf")] * len(row)
+    back = [0] * (len(row) + 1)
+    for j in range(1, len(row) + 1):
+        for i in range(j - 1, -1, -1):
+            part = row[i:j]
+            s = _length(units, part)
+            if s > BEAT_MAX_S and len(part) > 1:
+                break
+            if not units[part[0]]["text"] and len(part) > 1:
+                break  # without speech every shot is a beat of its own
+            if any(units[b]["file"] != units[a]["file"] or b < a for a, b in zip(part, part[1:])):
+                break
+            c = cost[i] + max(0.0, BEAT_MIN_S - s) * 0.9 + max(0.0, s - BEAT_GOOD_S) * 0.5
+            if i:
+                a, b = units[row[i - 1]], units[row[i]]
+                c += 0.0 if a["last"] else 1.2 if _CLAUSE.search(a["text"]) or broll.norm(b["text"].split()[0]) in _TURN else 3.0
+                c -= 1.6 * (a["shot"] != b["shot"]) + 0.4 * (b["pause"] > 1.0)
+                if starts:
+                    c += -1.2 if row[i] in starts else 0.8
+            if starts:
+                c += 0.8 * sum(n in starts for n in part[1:])
+            if c < cost[j]:
+                cost[j], back[j] = c, i
+    out, j = [], len(row)
+    while j:
+        out.append(row[back[j] : j])
+        j = back[j]
+    return out[::-1]
+
+
+# ---------------------------------------------------------------------------------------------------------- document
+def spell(text: str, spelling: dict[str, str]) -> str:
+    for heard, write in spelling.items():
+        text = re.sub(rf"(?<!\w){re.escape(heard)}(?!\w)", write, text)
+    return text
+
+
+def _opening(text: str) -> tuple[str, int]:
+    """The first line without the small words that lean on something before it, and how many went."""
+    words = text.split()
+    k = 0
+    while k < min(3, len(words) - 3) and broll.norm(words[k]) in _LEAD:
+        k += 1
+    rest = " ".join(words[k:])
+    return (rest[:1].upper() + rest[1:], k) if k else (text, 0)
+
+
+def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) -> dict:
+    """The document. ``extra``: ``questions``, ``review``, ``made``."""
+    by_n = {u["n"]: u for u in units}
+    shots = number_shots(look)
+    rows = {r["name"]: r for r in look["files"]}
+    beats: list[dict] = []
+    clock = 0.0
+    groups = group(by_n, plan)
+    chapter = None
+    for k, part in enumerate(groups):
+        note = plan.notes.get(part[0], {})
+        us = [by_n[n] for n in part]
+        length = round(_length(by_n, part), 2)
+        text = spell(" ".join(u["text"] for u in us), plan.spelling)
+        lead = 0
+        if k == 0 and text:
+            text, lead = _opening(text)
+        if any(n in plan.chapters for n in part):
+            chapter = {"id": decision_key("chapter", [us[0]["file"], ms(us[0]["t0"])]), "title": plan.chapters[
+                next(n for n in part if n in plan.chapters)]}  # fmt: skip
+        words = rows[us[0]["file"]]["words"]
+        idx = [i for u in us for i in u["idx"]][lead:]
+        t0 = words[idx[0]]["t0"] if idx else us[0]["t0"]
+        at: dict[str, Any] = {"file": us[0]["file"], "t0": round(t0, 2), "t1": round(us[-1]["t1"], 2)}
+        if idx:
+            at |= {"words": [words[i]["w"] for i in idx[:3]], "end": [words[i]["w"] for i in idx[-2:]]}
+        cuts = [t for u in us for t in u["trims"]]
+        cuts += [
+            [round(a["t1"] + 0.1, 2), round(b["t0"] - 0.1, 2)] for a, b in zip(us, us[1:]) if b["t0"] - a["t1"] > 0.6
+        ]  # a pause, or a part left out, between two units
+        beat: dict[str, Any] = {
+            "id": decision_key("beat", [at["file"], ms(at["t0"])]),
+            "units": part,
+            "keep": True,
+            "at": at,
+            "plays": {"from": round(clock, 2), "s": length},
+            "title": note.get("title", ""),
+            "heard": {"text": text, "trims": sorted(cuts)},
+            "seen": seen(note.get("seen"), us, shots, rows, length),
+            "next": None,
+            "cards": [c for c in note.get("cards", []) if c],
+            "camera": {"kind": "push-in"} if note.get("push") else None,
+            "why": note.get("why", ""),
+            "from": plan.by if note.get("why") or note.get("title") else "rules",
+            "open": [],
+        }
+        if note.get("long"):
+            beat["long"] = note["long"]
+        elif length > BEAT_MAX_S:
+            beat["long"] = "one unbroken line: there is no breath to cut at"
+        if chapter:
+            beat["chapter"] = chapter["id"]
+        if note.get("alternatives"):
+            beat["alternatives"] = note["alternatives"][:3]
+        beats.append(beat)
+        clock += length
+    _run_on(beats, [*look["files"], *look.get("library", [])])
+    _joins(beats, by_n, plan, prof)
+    _ranks(beats, by_n)
+    out = _left_out(units, plan, by_n)
+    for b in [*beats, *out]:
+        b["rev"] = rev_of({k: v for k, v in b.items() if k not in ("id", "plays", "units", "from")})
+    kept_files = {b["at"]["file"] for b in beats} | {b["seen"].get("file") for b in beats}
+    doc = {
+        "schema": "rushes.storyboard/1",
+        "take": Path(rows[units[0]["file"]]["path"]).parent.name if units else "",
+        "profile": prof.name,
+        "title": plan.title,
+        "point": plan.point,
+        "seconds": round(clock, 2),
+        "beats": beats,
+        "left_out": out,
+        "chapters": [
+            {"id": b["chapter"], "beat": b["id"], "title": t}
+            for b in beats
+            if (t := next((plan.chapters[n] for n in b["units"] if n in plan.chapters), None))
+        ],
+        "music": music(prof),
+        "spelling": [{"heard": a, "write": b} for a, b in sorted(plan.spelling.items())],
+        "unused": [r["name"] for r in look["files"] if r["name"] not in kept_files and r["role"] not in ("unreadable", "screen")],
+        "problems": [r["problem"] for r in look["files"] if r["problem"]],
+        "questions": [],
+        "review": [],
+        "made": {"by": plan.by},
+    }
+    return doc | extra
+
+
+def seen(choice: dict | None, us: list[dict], shots: dict[int, dict], rows: dict[str, dict], length: float) -> dict:
+    """What the beat shows. No choice: the recording itself, and whether that is somebody talking or the scene."""
+    main = shots.get(us[0]["shot"] or 0)
+    own = max(us, key=lambda u: u["s"])
+    main = shots.get(own["shot"] or 0) or main
+    if rows[us[0]["file"]]["role"] == "talk":
+        talking = main is None or main["face"] is None or main["face"] >= 0.5
+        filmed = {"kind": "speaker" if talking and rows[us[0]["file"]].get("width") else "scene" if main else "sound"}
+    else:
+        filmed = {
+            "kind": "still" if rows[us[0]["file"]]["role"] == "still" else "clip",
+            "file": us[0]["file"],
+            "from": us[0]["t0"],
+        }
+    if main and main.get("shows"):
+        filmed["shows"] = main["shows"]
+    if main and main.get("still"):
+        filmed["shot"] = main["n"]
+    if not choice:
+        return filmed
+    if choice["kind"] == "missing":
+        return {**choice, "hold": min(length, choice.get("hold") or 3.0), "until_then": filmed}
+    return {**choice, "hold": round(min(length, choice.get("hold") or length), 2), "otherwise": filmed}
+
+
+def _run_on(beats: list[dict], files: list[dict]) -> None:
+    """A clip shown over two beats in a row goes on where it was; it does not start again."""
+    length = {r["name"]: r["duration"] for r in files}
+    for a, b in zip(beats, beats[1:]):
+        x, y = (a["seen"], b["seen"])
+        if x["kind"] != "clip" or y["kind"] != "clip" or x["file"] != y["file"] or not a["heard"]["text"] or "more" in x:
+            continue
+        on = round(x["from"] + x.get("hold", 0.0), 2)
+        if x["from"] <= y["from"] < on and on + 1.0 <= length.get(x["file"], 0.0):
+            y["from"], y["hold"] = on, round(min(y.get("hold", 3.0), length[x["file"]] - on), 2)
+
+
+def _joins(beats: list[dict], by_n: dict[int, dict], plan: Plan, prof: Any) -> None:
+    """How each beat goes over into the next: only joins the render can make, and what the join has to hide."""
+    clip_style = str(prof.get("transitions.style", "dissolve"))
+    clip_style = {"none": "cut"}.get(clip_style, clip_style if clip_style in CLIP_JOINS else "dissolve")
+    for a, b in zip(beats, beats[1:]):
+        ua, ub = by_n[a["units"][-1]], by_n[b["units"][0]]
+        note = plan.notes.get(a["units"][0], {}).get("join")
+        gap = ub["t0"] - ua["t1"] if ua["file"] == ub["file"] else None
+        into = {x["seen"]["kind"] for x in (a, b)} & {"clip", "still", "screen"}
+        if a["seen"]["kind"] in ("clip", "still") and "until" in a["seen"]:
+            into = {b["seen"]["kind"]} & {"clip", "still", "screen"}
+        if ub["text"] and gap is not None and 0 <= gap < 0.6 and ub["n"] == ua["n"] + 1:
+            join = {"join": clip_style if into else "none", "why": "runs straight on"}
+            if into:
+                join["why"] = "the voice runs on"
+        elif into:
+            join = {"join": clip_style}
+        elif ua["shot"] != ub["shot"] or gap is None:
+            join = {"join": "cut", "why": "another view"}
+        else:
+            join = {"join": "cut", "hide": True}  # same view, words taken out between: a jump
+            taken = f"{gap:.0f} s taken out" if gap and gap >= 1 else "a pause taken out"
+            join["why"] = f"{taken}: the picture is a little closer after it, so it does not jump" if b["camera"] else taken
+        if note and note in (CLIP_JOINS if into else JOINS):
+            join |= {"join": note}
+        a["next"] = join
+    if beats:
+        beats[-1]["next"] = {"join": "end"}
+
+
+def _ranks(beats: list[dict], by_n: dict[int, dict]) -> None:
+    """A beat's place in the recordings; a moved beat gets a number between its two new neighbours."""
+    natural = [by_n[b["units"][0]]["rank"] for b in beats]
+    fixed = _rising(natural)
+    for k, b in enumerate(beats):
+        if k in fixed:
+            b["rank"] = natural[k]
+            continue
+        lo = next((natural[i] for i in range(k - 1, -1, -1) if i in fixed), 0.0)
+        hi = next((natural[i] for i in range(k + 1, len(beats)) if i in fixed), lo + 10.0)
+        same = [i for i in range(len(beats)) if i not in fixed and _between(i, k, fixed)]
+        b["rank"] = round(lo + (hi - lo) * (same.index(k) + 1) / (len(same) + 1), 3)
+        b["moved"] = True
+
+
+def _between(i: int, k: int, fixed: set[int]) -> bool:
+    a, b = sorted((i, k))
+    return not any(x in fixed for x in range(a, b + 1))
+
+
+def _rising(xs: list[float]) -> set[int]:
+    """Positions of the longest rising run of values: the beats that did not move."""
+    best: list[list[int]] = []
+    for i, x in enumerate(xs):
+        prev = max((b for b in best if xs[b[-1]] < x), key=len, default=[])
+        best.append([*prev, i])
+    return set(max(best, key=len, default=[]))
+
+
+FLAG_WHY = {
+    "retake": "said again, better, right after",
+    "editor": "talk about the recording itself",
+    "filler": "no words in it",
+    "fragment": "breaks off",
+    "cut_off": "the recording stops in the middle of it",
+    "empty": "a black or empty picture",
+    "short": "over before anyone can see what it is",
+}
+
+
+def _left_out(units: list[dict], plan: Plan, by_n: dict[int, dict]) -> list[dict]:
+    out: list[dict] = []
+    for u in units:
+        if u["n"] not in plan.drop:
+            continue
+        why = plan.drop[u["n"]]
+        if out and out[-1]["units"][-1] == u["n"] - 1 and out[-1]["why"] == why and by_n[u["n"] - 1]["file"] == u["file"]:
+            last = out[-1]
+            last["units"].append(u["n"])
+            last["at"]["t1"] = round(u["t1"], 2)
+            last["heard"]["text"] = f"{last['heard']['text']} {spell(u['text'], plan.spelling)}".strip()
+            last["s"] = round(last["s"] + u["s"], 2)
+            continue
+        out.append(
+            {
+                "id": decision_key("beat", [u["file"], ms(u["t0"])]), "units": [u["n"]], "keep": False,
+                "at": {"file": u["file"], "t0": round(u["t0"], 2), "t1": round(u["t1"], 2)}, "rank": u["rank"],
+                "heard": {"text": spell(u["text"], plan.spelling), "trims": []}, "s": u["s"], "why": why,
+            }
+        )  # fmt: skip
+    return out
+
+
+def music(prof: Any) -> dict | None:
+    kind = str(prof.get("sound.music", "none") or "none")
+    if kind == "none":
+        return None
+    own = prof.get("audio.music") or (kind if kind not in ("auto", "generate") else "")
+    mood = str(prof.get("sound.music_mood", "auto"))
+    return {"track": Path(str(own)).name if own else "", "mood": "" if mood == "auto" else mood,
+            "where": str(prof.get("sound.music_where", "all"))}  # fmt: skip
+
+
+# -------------------------------------------------------------------------------------------------------------- text
+def clock_text(t: float) -> str:
+    return f"{int(t + 0.5) // 60}:{int(t + 0.5) % 60:02d}"
+
+
+def _file_text(name: str) -> str:
+    return re.sub(r"[-_]+", " ", Path(name).stem)
+
+
+def seen_text(s: dict, before: dict | None = None) -> str:
+    shows = s.get("shows", "").rstrip(".")
+    kind = s["kind"]
+    if before and kind in ("speaker", "scene") and before.get("shot") == s.get("shot") and "shot" in s:
+        return "The speaker, as before" if kind == "speaker" else "The same view"
+    if before and kind == "clip" and before.get("file") == s.get("file") and "start" in s and before["kind"] == "clip":
+        return f"Still {_lower(shows or _file_text(s['file']))}"
+    if kind == "speaker":
+        return "The speaker, on camera" + (f": {shows[:1].lower() + shows[1:]}" if shows else "")
+    if kind == "scene":
+        return shows or "What the camera is pointed at while the speaker talks"
+    if kind == "sound":
+        return "No picture yet: this is a sound recording"
+    if kind == "missing":
+        when = f' (from "{s["start"]["word"]}" on)' if s.get("start") else ""
+        return f"SHOT NEEDED: {s['say'].rstrip('.')}{when}\nUntil you have it: {_lower(seen_text(s['until_then'], before))}"
+    what = f"{shows} ({s['file']})" if shows else f"{_file_text(s['file'])} ({s['file']})"
+    if word := (s.get("start") or {}).get("word"):
+        what += f'\nfrom "{word}" on, for {max(1, round(s["hold"]))} s'
+    for m in s.get("more", []):
+        what += f'\nthen {_file_text(m["file"])} ({m["file"]}) from "{m["start"]["word"]}" on'
+    return what
+
+
+def _lower(text: str) -> str:
+    return text[:1].lower() + text[1:]
+
+
+JOIN_TEXT = {"none": "", "cut": "Cut", "dissolve": "Soft blend", "dip": "Dip to black", "whip": "Whip pan", "zoom": "Zoom",
+             "slide": "Slide", "end": ""}  # fmt: skip
+
+
+def show(doc: dict, width: int = 92) -> str:
+    """The storyboard as a page to read: per beat what is heard, what is seen and why."""
+
+    def para(label: str, text: str) -> list[str]:
+        rows = []
+        for k, line in enumerate(text.split("\n")):
+            head = f"      {label if not k else '':<7}"
+            rows += textwrap.wrap(line, width, initial_indent=head, subsequent_indent=" " * 13)
+        return rows
+
+    beats = doc["beats"]
+    lines = [doc["title"] or doc["take"] or "Storyboard"]
+    lines += ["=" * len(lines[0]), f"{clock_text(doc['seconds'])} long, {len(beats)} beats", ""]
+    if doc["point"]:
+        lines += [*textwrap.wrap(doc["point"], width), ""]
+    if doc["made"]["by"] == "rules":
+        lines += textwrap.wrap(doc["made"].get("note") or RULES_NOTE, width) + [""]
+    if m := doc.get("music"):
+        lines += [f"Music: {m['track'] or ' '.join(x for x in (m['mood'], 'music') if x)}, low under the voice", ""]
+    titles = {c["beat"]: c["title"] for c in doc["chapters"]}
+    for k, b in enumerate(beats, 1):
+        if b["id"] in titles:
+            lines += [f"--- {titles[b['id']]} ---", ""]
+        head = f"{k:>3}.  {b['title']}" if b["title"] else f"{k:>3}."
+        lines.append(f"{head:<{width - 14}}{clock_text(b['plays']['from']):>6}  {b['plays']['s']:>3.0f} s")
+        if b["heard"]["text"]:
+            lines += para("Heard", f'"{b["heard"]["text"]}"')
+        lines += para("Seen", seen_text(b["seen"], beats[k - 2]["seen"] if k > 1 else None))
+        for c in b["cards"]:
+            label = {"title-card": "Title", "end-card": "End"}.get(c["kind"], "Text")
+            lines += para(label, c["text"] + (f" / {c['sub']}" if c.get("sub") else ""))
+        if b["camera"]:
+            lines += para("Camera", "moves in slowly")
+        if b["why"]:
+            lines += para("Why", b["why"])
+        if b.get("long"):
+            lines += para("Long", b["long"])
+        nxt = b["next"] or {}
+        if JOIN_TEXT.get(nxt.get("join", "")):
+            lines += para("Then", JOIN_TEXT[nxt["join"]] + (f" ({nxt['why']})" if nxt.get("why") else ""))
+        lines.append("")
+    if doc["left_out"]:
+        lines.append("LEFT OUT")
+        for b in doc["left_out"]:
+            said = f'"{b["heard"]["text"]}"' if b["heard"]["text"] else f"{b['at']['file']} {clock_text(b['at']['t0'])}"
+            lines += textwrap.wrap(f"{said}: {b['why']}", width, initial_indent="  - ", subsequent_indent="    ")
+        lines.append("")
+    if doc["unused"]:
+        lines += [
+            "NOT USED YET",
+            *textwrap.wrap(", ".join(doc["unused"]), width, initial_indent="  ", subsequent_indent="  "),
+            "",
+        ]
+    for head, rows in (("QUESTIONS FOR YOU", [q["ask"] for q in doc["questions"]]), ("GOOD TO KNOW", doc["problems"])):
+        if rows:
+            lines.append(head)
+            for r in rows:
+                lines += textwrap.wrap(r, width, initial_indent="  - ", subsequent_indent="    ")
+            lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+RULES_NOTE = "This sketch holds the order and the cuts only. No model has read the words yet, so it gives no reasons."

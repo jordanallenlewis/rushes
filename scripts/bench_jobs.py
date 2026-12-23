@@ -29,6 +29,7 @@ CASES = {
     "judge": ("Which frame has the highest contrast?", "Second", "First"),
     "copilot": ("What should open a quick bread tutorial?", "Show the loaf", "Repeat the credits"),
     "critic": ("A cue ends before it starts. What needs fixing?", "Caption timing", "Music level"),
+    "storyboard": ("Which line opens the video?", "This boat was under water for eleven years.", "Hello and welcome back."),
     "review": ("Which frame is completely black?", "First", "Second"),
 }
 SCHEMA = {"type": "object", "required": ["pick"], "properties": {"pick": {"enum": ["A", "B"]}}, "additionalProperties": False}

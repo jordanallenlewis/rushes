@@ -21,6 +21,7 @@ JOBS = {
     "judge": ("thumbnail-design",),
     "copilot": ("hook-writing", "script-structure", "retention-editing", "video-use"),
     "critic": ("video-use", "captions-overlay", "retention-editing"),
+    "storyboard": ("hook-writing", "script-structure", "retention-editing"),
     "review": ("video-use", "captions-overlay"),
 }
 TOOL_SKILLS = ("rushes", "talking-head", "review-and-apply-notes")

@@ -19,6 +19,7 @@ EXPECTED = {
     "judge": "thumbnail-design",
     "copilot": "hook-writing script-structure retention-editing video-use",
     "critic": "video-use captions-overlay retention-editing",
+    "storyboard": "hook-writing script-structure retention-editing",
     "review": "video-use captions-overlay",
 }
 
