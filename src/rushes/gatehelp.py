@@ -322,6 +322,45 @@ GATE_HELP: dict[str, GateHelp] = {
         "Read out/qa.json info.master_speech (caption_mismatch, shifted); re-run transcribe if the words were "
         "misheard, or raise qa.max_word_shift_frames.",
     ),
+    "starts_soon": GateHelp(
+        "Nothing happens at the start of the video.",
+        "cut.lead_in",
+        "Nobody speaks and nothing moves in the first second of the video.",
+        "Lower cut.lead_in, or cut the opening in edits.json so the video starts on the first word or action.",
+        rerun_from="cut",
+    ),
+    "zoom_across_cut": GateHelp(
+        "A slow zoom runs on through a cut.",
+        "moves.flow",
+        "The picture keeps zooming from one shot into the next, so the cut shows as a jump inside the zoom "
+        "(qa.json info.zoom_across_cut lists the cuts).",
+        "Reject that move in the review, or set moves.flow = false, then re-run from moves.",
+        rerun_from="moves",
+    ),
+    "graphics_on_word": GateHelp(
+        "A graphic appears before the words it belongs to.",
+        "graphics.callouts",
+        "A graphic enters more than half a second before its number or phrase is said, so it gives the point away "
+        "(qa.json info.graphics_on_word lists each one).",
+        "Tie the callout to the phrase that says the number (graphics.callouts), or set its time in edits.json graphics.",
+        rerun_from="graphics",
+    ),
+    "end_screen_captions": GateHelp(
+        "A caption sits where the end screen puts its buttons.",
+        "graphics.end_screen",
+        "While the end screen shows, a caption is under the video or the subscribe button.",
+        "Leave more room after the last word (cut.tail), shorten graphics.end_screen.hold, or pick another "
+        "graphics.end_screen.layout.",
+        rerun_from="cut",
+    ),
+    "words_audible": GateHelp(
+        "Music or a sound effect hides a word.",
+        "sound.music_under_db",
+        "The voice alone says the word, but it cannot be made out in the finished sound (qa.json info.words_audible "
+        "names each word and the sound).",
+        "Lower the music with sound.music_under_db, or mute the effect with sound.sfx_mute, then re-run from audio.",
+        rerun_from="audio",
+    ),
     "captions": GateHelp(
         "Some captions are too long or hard to read in time.",
         "captions.max_chars",

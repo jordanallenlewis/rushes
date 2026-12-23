@@ -33,6 +33,8 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
 - ``master_speech_family``: with ``qa.retranscribe`` on, ``master_speech`` (no clipped or doubled word at a join, no
   heard word the plan removed) and ``master_speech_timing`` (a warning: captions match the speech, words within
   ``qa.max_word_shift_frames`` of the plan), from the master transcribed again (``rushes.speech_check``).
+- ``practice_family``: warnings on editing practice (``rushes.practice``): ``starts_soon``, ``zoom_across_cut``,
+  ``graphics_on_word``, ``end_screen_captions``; ``master_speech_family`` adds ``words_audible``.
 - ``picture_layer_gates``: each picture stage's own gate function on its artifact when that stage ran (matte, skin,
   bokeh, moves: ``moves_smooth``, ``moves_softness``, ``moves_jump_cuts``, ``moves_cut_step``, ``moves_soft_pose``); never re-implemented here.
 - ``notice_family``: notices a stage reports (camoverlay; layout: the face share, stretch and close beat; skin and bokeh when on but nothing was processed), listed
@@ -2377,6 +2379,140 @@ def master_speech_family(r: QARun) -> None:
         "counts": {key: len(res[key]) for key in ("joins", "kept_removed", "shifted", "caption_mismatch")},
         "sheets": sheets,
     }
+    words_audible_gate(r, eng, planned, heard)
+
+
+def _sounds_over_speech(r: QARun) -> list[dict]:
+    """The effects and music beds of the mix, edit time: ``{t0, t1, kind, name}``."""
+    sfx = (r.art("work/sfx.json", "sfx", {}) or {}).get("events") or []
+    out_ = [
+        {"t0": float(e["span"][0]), "t1": float(e["span"][1]), "kind": "effect", "name": str(e.get("asset") or "")}
+        for e in sfx
+        if e.get("span") and "sfx" not in (r.ctx.p("stages.skip") or [])
+    ]
+    audio = r.art("work/audio.json", "audio", {}) or {}
+    if (audio.get("stages") or {}).get("music") or any(str(s).startswith("music bed") for s in audio.get("steps") or []):
+        out_.append({"t0": 0.0, "t1": math.inf, "kind": "music", "name": ""})
+    for d in (audio.get("sound") or {}).get("decisions") or []:
+        if d.get("kind") == "music" and d.get("chosen"):
+            out_.append({"t0": float(d["t0"]), "t1": float(d["t1"]), "kind": "music", "name": str(d["chosen"])})
+    return out_
+
+
+def words_audible_gate(r: QARun, eng: str, planned: list[dict], heard: list[list]) -> None:
+    """``words_audible``, a warning (``rushes.practice.words_audible``): each word that music or an effect hides. Only a
+    missing word under such a sound is read again, from the master and from the finished voice before music and effects
+    (``work/voice_bus.wav``)."""
+    from .. import practice  # noqa: PLC0415
+    from .. import speech_check as SC  # noqa: PLC0415
+
+    sounds = _sounds_over_speech(r)
+    if not sounds or not planned:
+        return
+    offset, bus = master_offset_s(r.edl, r.master_json), r.ctx.w("voice_bus.wav")
+
+    def read(which: str, span: tuple[float, float]) -> list[list] | None:
+        if which == "voice":
+            return SC.transcribe_master(r.ctx, bus, eng, span) if bus.exists() else None
+        return SC.transcribe_master(r.ctx, r.master, eng, (span[0] + offset, span[1] + offset))
+
+    ok, info = practice.words_audible(planned, practice.unheard(planned, heard), sounds, read)
+    r.info["words_audible"] = info
+    if ok is None:
+        r.notices.append(f"words_audible: not checked, {info['note']}")
+        return
+    if "not_checked_from_s" in info:
+        r.notices.append(f"words_audible: too many words to check, not checked from {info['not_checked_from_s']:.0f} s on")
+    r.warn_only.add("words_audible")
+    r.gates["words_audible"] = ok
+    for h in info["hidden"]:
+        log(f"qa: words_audible: {h['t']:.2f} s '{h['word']}' is hidden by {h['by']}")
+
+
+def practice_family(r: QARun) -> None:
+    """Warnings on editing practice (``rushes.practice``), in edit time except ``starts_soon`` (master time)."""
+    from .. import practice  # noqa: PLC0415
+
+    def add(name: str, result: tuple[bool | None, dict]) -> None:
+        ok, info = result
+        if ok is not None:
+            r.warn_only.add(name)
+            r.gates[name], r.info[name] = ok, info
+
+    edl, fps = r.edl, r.fps
+    words = r.speech_words
+    first = min((float(w[0]) for w in words), default=None)
+    first = None if first is None else first + master_offset_s(edl, r.master_json)
+    action = None
+    if not practice.speaks_soon(first):  # the picture is read only when no voice opens the video
+        action = practice.picture_action(gray_frames(r.master, 0, round(practice.START_S * fps), fps, 160), fps)
+    add("starts_soon", practice.starts_soon(first, action))
+
+    moves = r.art("work/moves.json", "moves", {}) or {}
+    if moves.get("moves"):
+        from ..picture.moves import hidden_cut, opaque_ranges  # noqa: PLC0415
+        from .moves import _covered  # noqa: PLC0415
+
+        covers = opaque_ranges(_covered(r.ctx))
+        starts = [round(float(p["out0"]) * fps) for p in edl["pieces"]]
+        hidden = {f for f in starts if hidden_cut(covers, f)}
+        cuts = moves.get("cuts") or []
+        add("zoom_across_cut", practice.zoom_across_cut(edl["pieces"], load_segments(r.ctx), cuts, hidden, fps))
+
+    graphics = r.art("work/graphics.json", "graphics", {}) or {}
+    cues = graphics.get("cues") or []
+    if cues:
+        add("graphics_on_word", practice.graphics_on_word(_anchored_cues(r, cues), words))
+
+    if r.master_json.get("captions_burned", False):
+        placed = ((r.art("work/captions.json", "captions", {}) or {}).get("placement") or {}).get("cues") or []
+        add("end_screen_captions", practice.end_screen_captions(placed, *_end_screen(r, cues)))
+
+
+def _anchored_cues(r: QARun, cues: list[dict]) -> list[tuple[dict, float | None]]:
+    """Each graphic with the output time of the phrase or sentence it is tied to. One whose time a person set in
+    edits.json is left out: they chose it."""
+    from ..timeline import to_output  # noqa: PLC0415
+    from .graphics import _override, _sentence_start  # noqa: PLC0415
+
+    edits = r.ctx.edits() if (r.ctx.take / "edits.json").exists() else {}
+    pieces = from_dicts(r.edl["pieces"], r.fps)
+    sents = r.art("work/sentences.json", "sentences", []) or []
+    rows = []
+    for c in cues:
+        a = c.get("anchor") or {}
+        if "time" in (_override(edits.get("graphics") or [], str(c.get("kind")), a) or {}):
+            continue
+        at = (
+            _sentence_start(sents, pieces, int(a["sid"]))
+            if "sid" in a
+            else to_output(pieces, float(a["t"]))
+            if "t" in a
+            else None
+        )
+        rows.append((c, at))
+    return rows
+
+
+def _end_screen(r: QARun, cues: list[dict]) -> tuple[list[dict], tuple[float, float]]:
+    """The element areas and the window (edit time) of the end screen the profile asks for: as drawn, else the areas of
+    its layout over the last seconds, where the person places the elements in YouTube Studio. ``([], (0, 0))`` when none
+    is asked for or the video is too short for one."""
+    from ..endscreen_place import MAX_S, MIN_S, MIN_VIDEO_S, choose, norm  # noqa: PLC0415
+
+    es = r.ctx.p("graphics.end_screen") or {}
+    layout = str(es.get("layout") or "none")
+    if layout == "none":
+        return [], (0.0, 0.0)
+    drawn = next((c for c in cues if c.get("end_screen")), None)
+    if drawn is not None:
+        return drawn["end_screen"].get("slots") or [], (float(drawn["out0"]), float(drawn["out1"]))
+    end = float(r.edl["runtime"]) + float(r.edl.get("tail_pad_s") or 0.0)
+    if end < MIN_VIDEO_S:
+        return [], (0.0, 0.0)
+    hold = min(MAX_S, max(MIN_S, float(es.get("hold") or 12.0)))
+    slots = choose(layout, str(es.get("side") or "auto"), [], *r.size)[1]
+    return [norm(s, *r.size) for s in slots], (end - hold, end)
 
 
 def _refused_trims(r: QARun, heard: list, skip: set[int], kinds: set[str], whys: tuple[str, ...]) -> list[dict]:
@@ -3866,6 +4002,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     disfluency_family,
     align_family,
     master_speech_family,
+    practice_family,
     edges_gates,
     picture_layer_family,
     broll_picture_gate,  # combines master flashes with the span-plan gate
