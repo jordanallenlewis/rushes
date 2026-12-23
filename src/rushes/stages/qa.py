@@ -4043,7 +4043,7 @@ def storyboard_family(r: QARun) -> None:
     if not (r.ctx.outdir / approve.FILE).is_file():
         return
     approved = approve.load(r.ctx.outdir)
-    names = ("words", "ingest", "edl", "broll", "graphics", "moves", "audio", "words_out")
+    names = ("words", "ingest", "edl", "broll", "graphics", "moves", "audio", "words_out", "captions")
     docs = {n: r.art(f"work/{n}.json", n) for n in names}
     said = {}
     for owner in check.OWNERS:
@@ -4053,7 +4053,7 @@ def storyboard_family(r: QARun) -> None:
     film = check.Film(r.master, r.fps, lead, r.size, voice=r.ctx.w("voice.wav"))
     res = check.match(
         approved, docs, said, film, board_files(r.ctx), skipped=set(r.ctx.p("stages.skip") or []),
-        own_music=Path(str(r.ctx.p("audio.music") or "")).name,
+        own_music=Path(str(r.ctx.p("audio.music") or "")).name, inks=_caption_inks(r),
     )  # fmt: skip
     r.gates["storyboard_match"] = not res["faults"]
     r.info["storyboard_match"] = res
@@ -4061,6 +4061,17 @@ def storyboard_family(r: QARun) -> None:
         r.notices.append(res["text"])
         r.ctx.events.notice("warning", res["text"])
     log("qa: " + res["text"])
+
+
+def _caption_inks(r: QARun) -> list[tuple[int, int, int]]:
+    """The colours the burned running captions are written in, or [] when the picture has none."""
+    from .captions import active_colour  # noqa: PLC0415
+
+    C, brand = r.ctx.profile.section("captions"), r.ctx.profile.section("brand_values")
+    if not r.master_json.get("captions_burned") or C.get("mode", "running") != "running":
+        return []
+    text = str(brand.get("text_color") or "#FFFFFF")
+    return [tuple(bytes.fromhex(c.lstrip("#")[:6])) for c in (text, active_colour(brand))]
 
 
 GATE_FAMILIES: list[Callable[[QARun], None]] = [

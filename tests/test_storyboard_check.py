@@ -21,8 +21,8 @@ pytestmark = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 ENGINE = "graphics.engine=graphics/fake"
 
 
-def judge(run):
-    ctx = ctx_of(run, ENGINE)
+def judge(run, *sets):
+    ctx = ctx_of(run, *(sets or [ENGINE]))
     master = ctx.o("master.mp4")
     r = qa.QARun(ctx=ctx, Q=ctx.profile.section("qa"), master=master, probe=probe(master))
     qa.storyboard_family(r)
