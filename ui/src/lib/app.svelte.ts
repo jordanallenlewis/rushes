@@ -19,7 +19,8 @@ export function parseHash(hash: string): Route {
     return { view: 'takes', take: null, profile: 'talking-head' };
   }
   if (parts[0] === 'new') return { view: 'new', take: parts[1] || null, profile: parts[3] || 'talking-head', ...(parts[2] === 'footage' ? { section: 'footage' } : {}) };
-  if (parts[0] === 'setup') return { view: 'setup', take: null, profile: 'talking-head' };
+  // #/setup/reports is the one step about usage reports, for an update of a Rushes that was set up before
+  if (parts[0] === 'setup') return { view: 'setup', take: null, profile: 'talking-head', ...(parts[1] === 'reports' ? { section: 'reports' } : {}) };
   if (parts[0] === 'hardware') return { view: 'hardware', take: null, profile: 'talking-head' };
   if (parts[0] === 'profiles') return { view: 'profiles', take: null, profile: 'talking-head', section: parts[1] || undefined };
   // #/ai is the AI part of the settings (and all of them on a serve without the setup)
@@ -35,7 +36,8 @@ export function parseHash(hash: string): Route {
 export function hashFor(r: Partial<Route>): string {
   if (r.view === 'new') return !r.take ? '#/new' : `#/new/${encodeURIComponent(r.take)}${r.section === 'footage' ? `/footage/${encodeURIComponent(r.profile ?? 'talking-head')}` : ''}`;
   if (r.view === 'settings' || r.view === 'profiles') return r.section ? `#/${r.view}/${encodeURIComponent(r.section)}` : `#/${r.view}`;
-  if (r.view === 'setup' || r.view === 'hardware') return `#/${r.view}`;
+  if (r.view === 'setup') return r.section === 'reports' ? '#/setup/reports' : '#/setup';
+  if (r.view === 'hardware') return '#/hardware';
   if (!r.take || r.view === 'takes') return '#/';
   return `#/take/${encodeURIComponent(r.take)}/${encodeURIComponent(r.profile ?? 'talking-head')}/${r.view ?? 'run'}`;
 }

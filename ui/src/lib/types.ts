@@ -48,6 +48,8 @@ export interface Capabilities {
   ai_services?: boolean;
   /** The first run and the settings page: /api/setup, /api/hardware and POST /api/ai/choose. */
   setup?: boolean;
+  /** GET/POST /api/telemetry and GET /api/telemetry/report: the anonymous usage reports. */
+  telemetry?: boolean;
   /** Run bodies take `hardware.where.<stage>` in `set`: "Where steps run" picks a device per heavy stage (#93). */
   stage_devices?: boolean;
   /** GET /api/hardware/live: each device's meters and its last jobs, sampled about once a second. */
@@ -148,6 +150,10 @@ export interface Sharing {
   pairs?: SharingPair[]; paired?: SharingPair | null;
 }
 export interface Workers { local?: string; workers: PairedWorker[]; sharing: Sharing; }
+/** GET/POST /api/telemetry: `collecting` is false while Rushes has no address to send usage reports to. */
+export interface TelemetryStatus { collecting: boolean; enabled: boolean; sending: boolean; why: string; notice_due: boolean; waiting: number; id: string | null; }
+/** GET /api/telemetry/report: the exact text of what is sent. */
+export interface TelemetryReport { kind: 'waiting' | 'last' | 'example'; reports: string[]; }
 export interface HardwareChoice { gpu: boolean; worker: boolean; reserve: 'run' | 'studio'; }
 /** POST /api/setup/check: what ran where. `estimate` holds only a speed measured by this check. */
 export interface SetupCheck {

@@ -11,7 +11,7 @@ minor release.
 
 | Command | Tier | Arguments | Flags | What it does |
 |---|---|---|---|---|
-| `run` | stable | `take` | `--copilot` `--events` `--force` `--from` `--hardware` `--height` `--json` `--no-signoff` `--only` `--out` `--profile` `--profile-path` `--replay` `--serial` `--set` `--tier` `--to` `-p` | run the pipeline on a take folder |
+| `run` | stable | `take` | `--copilot` `--events` `--force` `--from` `--hardware` `--height` `--json` `--no-signoff` `--offline` `--only` `--out` `--profile` `--profile-path` `--replay` `--serial` `--set` `--tier` `--to` `-p` | run the pipeline on a take folder |
 | `draft` | beta | `take` | `--force` `--hardware` `--height` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | fast review proxy (480p/720p, no matte/skin/bokeh, placeholder graphics) in work/draft/, never out/ |
 | `voiceover` | beta | `recording` | `--gap` `--hardware` `--json` `--out` `--profile` `--profile-path` `--script` `--set` `--voice` `-p` | speak a written script, place it at its cue times over a recording and write a narrated take |
 | `eval` | beta | `corpus` | `--force` `--json` `--only` `--out` `--replay` | run a corpus of takes and report each clip's quality criteria (today: the QA gates) |
@@ -22,6 +22,7 @@ minor release.
 | `stages` | beta | - | `--json` | list stages |
 | `profile` | stable | `action` `name` `other` `more` | `--accept` `--answers` `--ask` `--description` `--dir` `--extends` `--file` `--hardware` `--json` `--keep` `--keys` `--lock` `--markdown` `--min-share` `--min-takes` `--output` `--profile-path` `--reject` `--rows` `--set` `--style` `--takes` `--text` `--write` `--yes` `-o` | list, show, explain, diff, validate, create or suggest profiles |
 | `setup` | beta | - | `--json` `--release` | first run: choose the hardware and the AI service, then a short check (change it any time) |
+| `telemetry` | beta | `action` `take` | `--json` `--out` `--profile` `-p` | anonymous usage reports (not collected yet): status, show, on, off, reset |
 | `worker` | beta | `worker_cmd` `address` `id` | `--code` `--host` `--json` `--port` `--remove` | use other computers on your network: share this one and list its pairs; pair, list, remove |
 | `doctor` | stable | `run` `target` | `--accel` `--json` `--landmarker` `--profile` `--rush` `--wake-remote` | detect hardware, accelerators and tools |
 | `deps` | beta | `action` `ids` | `--dir` `--fail-outdated` `--json` `--tier` `--to` | component registry: check for updates, bump pins, generate docs |

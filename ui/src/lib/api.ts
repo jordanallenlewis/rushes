@@ -40,6 +40,8 @@ import type {
   KeyValue,
   ProfilePreview,
   SetupCheck,
+  TelemetryReport,
+  TelemetryStatus,
   ExplainRow,
   ProfileHistory,
   StyleLearn,
@@ -180,6 +182,7 @@ export class Client {
       copilot: caps.copilot === true,
       ai_services: caps.ai_services === true,
       setup: caps.setup === true,
+      telemetry: caps.telemetry === true,
       stage_devices: caps.stage_devices === true,
       hardware_live: caps.hardware_live === true,
       workers: caps.workers === true,
@@ -348,6 +351,15 @@ export class Client {
   }
   setupDone(): Promise<{ done: boolean }> {
     return this.post('api/setup');
+  }
+  telemetry(): Promise<TelemetryStatus> {
+    return this.get<TelemetryStatus>('api/telemetry');
+  }
+  setTelemetry(body: { enabled?: boolean; seen?: boolean; reset?: boolean }): Promise<TelemetryStatus> {
+    return this.post<TelemetryStatus>('api/telemetry', body);
+  }
+  telemetryReport(): Promise<TelemetryReport> {
+    return this.get<TelemetryReport>('api/telemetry/report');
   }
   setupCheck(): Promise<SetupCheck> {
     return this.post<SetupCheck>('api/setup/check');

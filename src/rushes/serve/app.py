@@ -1723,6 +1723,35 @@ def build_app(cfg: Config) -> Starlette:
         await anyio.to_thread.run_sync(settings.write, {})  # skipped steps write nothing: every default stands
         return _ok("serve setup", {"done": True})
 
+    @handle("telemetry status")
+    async def telemetry_ep(request: Request) -> Response:
+        """`rushes telemetry status`; a POST decides first: ``enabled`` (on, off), ``seen`` (the notice was read) or
+        ``reset`` (a new id)."""
+        from .. import telemetry  # noqa: PLC0415
+
+        if request.method == "POST":
+            body = await _small_body(request)
+            if set(body) - {"enabled", "seen", "reset"} or not all(isinstance(v, bool) for v in body.values()):
+                raise RushesError("usage", "enabled, seen and reset are true or false", fix='send for example {"enabled": false}')
+
+            def decide() -> None:
+                if "enabled" in body:
+                    telemetry.choose(body["enabled"])
+                if body.get("reset"):
+                    telemetry.reset()
+                if body.get("seen") and telemetry.address():
+                    telemetry.seen()
+
+            await anyio.to_thread.run_sync(decide)
+        return _ok("telemetry status", await anyio.to_thread.run_sync(telemetry.status))
+
+    @handle("telemetry show")
+    async def telemetry_report_ep(request: Request) -> Response:
+        from .. import telemetry  # noqa: PLC0415
+
+        kind, bodies = await anyio.to_thread.run_sync(telemetry.example)
+        return _ok("telemetry show", {"kind": kind, "reports": [b.decode("ascii") for b in bodies]})
+
     @handle("serve hardware")
     async def hardware_ep(request: Request) -> Response:
         from .. import devices  # noqa: PLC0415
@@ -2074,6 +2103,8 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/setup", setup_done_ep, methods=["POST"]),
         Route("/api/setup/tools", setup_tools_ep, methods=["GET", "POST"]),
         Route("/api/setup/check", setup_check_ep, methods=["POST"]),
+        Route("/api/telemetry", telemetry_ep, methods=["GET", "POST"]),
+        Route("/api/telemetry/report", telemetry_report_ep, methods=["GET"]),
         Route("/api/doctor", doctor_ep),
         Route("/api/hardware", hardware_ep, methods=["GET"]),
         Route("/api/hardware", hardware_choose_ep, methods=["POST"]),
