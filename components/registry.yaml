@@ -1669,7 +1669,13 @@ components:
   hardware_profiles:
   - cpu
   notes: The Apache-2.0 Python adapter calls the Apache-2.0 Tesseract program as a subprocess; neither is vendored.
-  contract: {pending: thumbnails}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_pytesseract.py
+    entry: rushes.screen:ocr_boxes
+    checked: "2026-12-22"
+    functions: [image_to_data, image_to_string]
+    mode: RGB  # what word boxes are read from
+    boxes: {config: "--psm 11", output_type: dict}  # sparse text
+    headline_configs: ["--psm 6", "--psm 11", "--psm 11"]  # grey block, grey sparse, binarised sparse
 - id: imagehash
   stage: thumbnails
   name: ImageHash
