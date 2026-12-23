@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import uuid
 from pathlib import Path
 
 import pytest
@@ -806,7 +807,7 @@ def test_words_and_backgrounds_are_made_ahead_and_stay_the_same(ctx_factory, tmp
     def draw(prompt, size, **kwargs):  # noqa: ANN001, ANN003, ANN202
         if not isinstance(kwargs.get("ctx"), dict):  # not the plain background
             waited.append(next_text.wait(60))  # the first is still drawn when the second text is asked for
-        path = tmp_path / f"drawn-{len(waited)}.png"
+        path = tmp_path / f"drawn-{uuid.uuid4().hex}.png"
         Image.new("RGB", size, (20, 40, 80)).save(path)
         return SimpleNamespace(path=path, provider="fake", notices=[])
 
@@ -837,7 +838,7 @@ def _ahead_run(ctx_factory, tmp_path, monkeypatch, creative, count=3):  # noqa: 
     def draw(prompt, size, **kwargs):  # noqa: ANN001, ANN003, ANN202
         if not isinstance(kwargs.get("ctx"), dict):  # not the plain background
             drawn.append(prompt)
-        path = tmp_path / f"drawn-{len(drawn)}.png"
+        path = tmp_path / f"drawn-{uuid.uuid4().hex}.png"  # two at once never share a file, as with the real maker
         Image.new("RGB", size, (20, 40, 80)).save(path)
         return SimpleNamespace(path=path, provider="fake", notices=[])
 
