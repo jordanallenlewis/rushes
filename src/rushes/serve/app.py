@@ -1609,7 +1609,9 @@ def build_app(cfg: Config) -> Starlette:
     async def setup_ep(request: Request) -> Response:
         from .. import settings  # noqa: PLC0415
 
-        return _ok("serve setup", {"done": settings.exists()})
+        done = settings.exists()
+        # `first`: the studio opens the setup by itself, without waiting for anything else
+        return _ok("serve setup", {"done": done, "first": not done and not await anyio.to_thread.run_sync(_takes, root, runs)})
 
     @handle("serve setup")
     async def setup_tools_ep(request: Request) -> Response:
@@ -1891,7 +1893,7 @@ def build_app(cfg: Config) -> Starlette:
     @handle("serve sharing")
     async def sharing_ep(request: Request) -> Response:
         if request.method == "GET":
-            return _ok("serve sharing", sharing_state())
+            return _ok("serve sharing", await anyio.to_thread.run_sync(sharing_state))  # it imports the worker
         body = await _small_body(request)
         if set(body) != {"on"} or not isinstance(body["on"], bool):
             raise RushesError("usage", "send on: true or false", fix='{"on": true}')

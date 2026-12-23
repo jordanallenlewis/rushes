@@ -312,7 +312,7 @@ paths:
   /api/setup:
     get:
       tags: [serve]
-      summary: "Whether the first run was finished or skipped on this computer (settings.toml exists): {done}"
+      summary: "Whether the first run was finished or skipped on this computer (settings.toml exists): {done, first}. first: it was not, and there is no project yet, so the studio opens the setup by itself"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}

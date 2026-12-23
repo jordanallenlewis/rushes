@@ -164,6 +164,11 @@ def serve(args) -> int:  # noqa: ANN001
         share_again=True,
     )
     app = build_app(cfg)
+    if supervised:
+        from . import warm  # noqa: PLC0415
+
+        app_pipe = take_stdin()  # before the first start's programs run: they inherit standard input
+        warm.first_start()
     lan = is_lan(host)
     ready = {"url": url, "token": token, "port": port, "host": host, "root": str(root), "pid": os.getpid(), "lan": lan}
     ready |= {"api": spec.API, "api_min": spec.API_MIN, "version": __version__}
@@ -194,6 +199,6 @@ def serve(args) -> int:  # noqa: ANN001
         )
     )
     if supervised:
-        stop_at_eof(take_stdin(), lambda: setattr(server, "should_exit", True))
+        stop_at_eof(app_pipe, lambda: setattr(server, "should_exit", True))
     server.run(sockets=[sock])
     return 0
