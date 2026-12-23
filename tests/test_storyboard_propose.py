@@ -227,3 +227,13 @@ def test_one_shot_in_many_pieces_is_not_a_story(tmp_path, monkeypatch):
 
 def test_a_reason_names_no_part_by_number():
     assert propose.no_numbers("same smoke as part 6") == "same smoke as another part"
+
+
+def test_a_reason_is_said_plainly():
+    assert propose.plainly("Shows that the crew never gave the boat up.") == "The crew never gave the boat up."
+    assert propose.plainly("Shows the boat.") == "Shows the boat."
+
+
+def test_counting_is_not_claiming():
+    source = " ".join(TEXT)
+    assert unsupported("The three of them", source) is None and unsupported("Raised after three years", source)

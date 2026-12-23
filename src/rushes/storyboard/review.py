@@ -492,7 +492,7 @@ def improve(story: Story, plan: Plan, document: Callable[..., dict], maker: Any)
 
 def _reasons(story: Story, plan: Plan) -> Plan:
     """Beats that lost or never had a reason get one, written for the words they hold now."""
-    from .propose import text_problem  # noqa: PLC0415
+    from .propose import plainly, text_problem  # noqa: PLC0415
 
     groups = board.group(story.by_n, plan)
     bare = [i for i, g in enumerate(groups, 1) if not all(plan.notes.get(g[0], {}).get(k) for k in ("why", "title"))]
@@ -507,6 +507,10 @@ def _reasons(story: Story, plan: Plan) -> Plan:
         '"He says that ...": that only tells the line again. No word about editing, no number or name '
         "that is not in the beat."
     )
+    if turned_down := [r for r in story.refused if r.startswith("the reason")][-6:]:
+        user += "\nThese were turned down; write something else, about the thing itself:\n" + "\n".join(
+            f"- {r}" for r in turned_down
+        )
     got = story.ask(
         "reasons", user, _obj(beats={"type": "array", "maxItems": len(bare), "items": rows}), most=100 + 80 * len(bare)
     )
@@ -515,7 +519,7 @@ def _reasons(story: Story, plan: Plan) -> Plan:
         note = new.notes.setdefault(groups[row["beat"] - 1][0], {})
         if not note.get("title"):
             story.set_title(new, groups[row["beat"] - 1][0], row["title"], source)
-        why = " ".join(row["why"].split())
+        why = plainly(" ".join(row["why"].split()))
         if not note.get("why"):
             if bad := text_problem(why, source, 120):
                 story.refuse(f'the reason "{why}": {bad}')

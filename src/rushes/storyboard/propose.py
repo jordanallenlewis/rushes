@@ -178,10 +178,19 @@ def house_style(doc: dict, prof: Any) -> dict:
 
 
 # --------------------------------------------------------------------------------------------------- what may be written
+_UNIT = re.compile(
+    r"(second|minute|hour|day|week|month|year|decade|centur|degree|met(er|re)|mile|kilo|gram|pound|ton|foot|feet|inch|percent|"
+    r"hundred|thousand|million|billion|time|dollar|euro|people)"
+)
+
+
 def _facts(text: str) -> set[str]:
     """Numbers in a text, as digits, whether they were written or spelled out."""
     out = set()
-    for w in re.findall(r"[A-Za-z]+|\d[\d,.]*", text.lower()):
+    words = re.findall(r"[A-Za-z]+|\d[\d,.]*", text.lower())
+    for w, after in zip(words, [*words[1:], ""]):
+        if w in ("two", "three") and not _UNIT.match(after):
+            continue  # "the two of them", "three reasons": counted, not claimed
         if w[0].isdigit():
             out.add(re.sub(r"[,.]", "", w.rstrip(".,")))
         elif w in _NUMBER_WORDS and w not in ("first", "second", "third", "one", "half"):
@@ -219,6 +228,15 @@ def sounds(word: str) -> str:
     bare = re.sub(r"[^a-z]", "", word.lower())
     key = re.sub(r"(.)\1+", r"\1", re.sub(r"[aeiouyhw]", "", bare.replace("ph", "f").replace("ck", "k").replace("c", "k")))
     return key if len(key) >= 3 else bare
+
+
+def plainly(why: str) -> str:
+    """ "Shows the crew never gave the boat up" is "The crew never gave the boat up" with an editor in front of it."""
+    m = re.match(
+        r"(?:shows|tells us|reveals|proves)(?: us)?(?: that)? (?=(?:the|a|an|how|why|we|they|it|this|his|her|their) )", why, re.I
+    )
+    rest = why[m.end() :] if m else why
+    return rest[:1].upper() + rest[1:] if m and len(rest.split()) >= 5 else why
 
 
 def no_numbers(why: str) -> str:
@@ -537,8 +555,8 @@ class Story:
 
     @staticmethod
     def least(total: float, target: float) -> float:
-        """Seconds that must stay: most of what was wanted, and of short recordings more than half."""
-        return min(0.75 * target, 0.7 * total) if target else 0.6 * total
+        """Seconds that must stay: most of what was wanted. Of recordings no longer than that a fifth may go at most."""
+        return min(0.75 * target, 0.8 * total) if target else 0.6 * total
 
     def signs(self) -> dict[str, str]:
         """{as heard: as a sign in the picture has it} for names that sound the same: "Molly's" beside a sign MALLYS."""
@@ -642,7 +660,7 @@ class Story:
     def _beat(self, plan: Plan, part: list[int], row: dict, options: dict, source: str, note: dict) -> None:
         if row.get("title"):
             self.set_title(plan, part[0], row["title"], source)
-        why = " ".join(row["why"].split()).strip()
+        why = plainly(" ".join(row["why"].split()))
         shown = " ".join((self.shot(self.by_n[n]["shot"]) or {}).get("shows", "") for n in part)
         if bad := text_problem(why, source, 120) or repeats(why, shown) or retells(why):
             self.refuse(f'the reason "{why}": {bad}')
