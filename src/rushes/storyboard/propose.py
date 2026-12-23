@@ -221,6 +221,11 @@ def sounds(word: str) -> str:
     return key if len(key) >= 3 else bare
 
 
+def no_numbers(why: str) -> str:
+    """ "Same as part 6" means nothing to a person, who never sees the parts numbered."""
+    return re.sub(r"\b(?:parts?|beats?|shots?) \d+(?:(?:-| to | and |, )\d+)*", "another part", why)
+
+
 def retells(why: str) -> str | None:
     """ "He says that ..." tells the line again. It may stand when nothing better comes (see ``review._reasons``)."""
     return "it only tells the line again" if RETELLS.search(why) else None
@@ -442,7 +447,7 @@ class Story:
             else:
                 setattr(new, key, text)
         for c in got["cut"]:
-            why = " ".join(c["why"].split()).rstrip(".")
+            why = no_numbers(" ".join(c["why"].split()).rstrip("."))
             span = [n for n in range(c["first"], c["last"] + 1) if n in self.by_n]
             left = sum(u["s"] for u in self.units if u["n"] not in new.drop and u["n"] not in span)
             if not span or c["first"] > c["last"]:
@@ -533,7 +538,7 @@ class Story:
     @staticmethod
     def least(total: float, target: float) -> float:
         """Seconds that must stay: most of what was wanted, and of short recordings more than half."""
-        return min(0.75 * target, 0.9 * total) if target else 0.6 * total
+        return min(0.75 * target, 0.7 * total) if target else 0.6 * total
 
     def signs(self) -> dict[str, str]:
         """{as heard: as a sign in the picture has it} for names that sound the same: "Molly's" beside a sign MALLYS."""

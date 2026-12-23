@@ -223,3 +223,7 @@ def test_one_shot_in_many_pieces_is_not_a_story(tmp_path, monkeypatch):
                                     ideas=[{"first": n, "title": "The boat"} for n in long]))  # fmt: skip
     new = st.understand(plan)
     assert len(long) == 4 and sum(n not in new.drop for n in long) == 2
+
+
+def test_a_reason_names_no_part_by_number():
+    assert propose.no_numbers("same smoke as part 6") == "same smoke as another part"

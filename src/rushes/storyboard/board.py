@@ -610,9 +610,17 @@ def show(doc: dict, width: int = 92) -> str:
         lines.append("")
     if doc["left_out"]:
         lines.append("LEFT OUT")
+        rows: dict[tuple[str, str], str] = {}  # without words, one line per file and reason
         for b in doc["left_out"]:
-            said = f'"{b["heard"]["text"]}"' if b["heard"]["text"] else f"{b['at']['file']} {clock_text(b['at']['t0'])}"
-            lines += textwrap.wrap(f"{said}: {b['why']}", width, initial_indent="  - ", subsequent_indent="    ")
+            at = clock_text(b["at"]["t0"])
+            if b["heard"]["text"]:
+                rows[b["id"], b["why"]] = f'"{b["heard"]["text"]}"'
+            elif (key := (b["at"]["file"], b["why"])) in rows:
+                rows[key] += f", {at}"
+            else:
+                rows[key] = f"{b['at']['file']} at {at}"
+        for (_, why), said in rows.items():
+            lines += textwrap.wrap(f"{said}: {why}", width, initial_indent="  - ", subsequent_indent="    ")
         lines.append("")
     if doc["unused"]:
         lines += [

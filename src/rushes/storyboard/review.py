@@ -28,7 +28,7 @@ from ..phrases import is_function
 from ..util import log
 from . import board
 from .board import Plan
-from .propose import NEEDS_MOST, Story, _obj, _text, mend, unsupported
+from .propose import NEEDS_MOST, Story, _obj, _text, mend, no_numbers, unsupported
 
 ROUNDS, MISSES, QUESTIONS_MOST = 12, 4, 2
 SAME_VIEW_S = 25.0  # one unchanged picture for longer than this is a fault
@@ -109,7 +109,8 @@ def faults(story: Story, plan: Plan) -> list[dict]:
         add("missing shots", needs[-1], f"{len(needs)} shots asked for are too many", 1.0)
     target = story.target()
     total = sum(board._length(by_n, g) for g in groups)
-    if target and not 0.7 * target <= total <= 1.3 * target:
+    there = sum(u["s"] for u in story.units if u["flag"] is None)  # nobody can fill a minute with half a minute
+    if target and not 0.7 * min(target, there) <= total <= 1.3 * target:
         add("house style", 0, f"{total:.0f} s long, and about {target:.0f} s were wanted", 2.0)
     if whys := [i for i, g in enumerate(groups, 1) if not plan.notes.get(g[0], {}).get("why")]:
         add("earns its place", whys[0], f"{len(whys)} beats give no reason", 0.3 * len(whys))
@@ -168,7 +169,7 @@ def repair(story: Story, plan: Plan, fault: dict) -> tuple[Plan | None, str]:
     kind, first, last = fault["fix"], fault["first"], fault["last"]
     kept = [n for g in groups for n in g]
     span = [n for n in range(first, last + 1) if n in by_n]
-    what = " ".join(fault["what"].split()).rstrip(".")
+    what = no_numbers(" ".join(fault["what"].split()).rstrip("."))
     if kind in ("drop", "restore") and not span:
         return None, "there are no such parts"
     if kind == "drop":
@@ -295,7 +296,7 @@ def _keep_starts(by_n: dict[int, dict], old: Plan, new: Plan) -> None:
 
 
 def _short(by_n: dict[int, dict], part: list[int]) -> str:
-    text = " ".join(by_n[n]["text"] for n in part) or f"{by_n[part[0]]['file']} {board.clock_text(by_n[part[0]]['t0'])}"
+    text = " ".join(by_n[n]["text"] for n in part).strip() or f"{by_n[part[0]]['file']} {board.clock_text(by_n[part[0]]['t0'])}"
     return text if len(text) <= 60 else text[:57].rsplit(" ", 1)[0] + " ..."
 
 
