@@ -163,6 +163,7 @@ impl Canvas {
                 ..Default::default()
             })?;
             let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let _ = smooth(&write).map(|how| target.SetTextRenderingParams(&how));
             Ok(Canvas {
                 inter: inter(&write, resources).ok(),
                 mark: shape(&factory).ok(),
@@ -359,6 +360,22 @@ impl Canvas {
             .and_then(|l| unsafe { l.GetMetrics(&mut m) })
             .map_or(1, |()| m.lineCount)
     }
+}
+
+/// The shapes of the letters as they were drawn. Small ones are bent to whole pixels otherwise and look narrow at 100 %.
+unsafe fn smooth(write: &IDWriteFactory) -> Result<IDWriteRenderingParams> {
+    let own = write.CreateRenderingParams()?;
+    let factory: IDWriteFactory3 = write.cast()?;
+    let how = factory.CreateCustomRenderingParams(
+        own.GetGamma(),
+        own.GetEnhancedContrast(),
+        1.0,
+        0.0,
+        DWRITE_PIXEL_GEOMETRY_FLAT,
+        DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+        DWRITE_GRID_FIT_MODE_DISABLED,
+    )?;
+    how.cast()
 }
 
 /// Inter from the files that came with the installer. Nothing is installed on the computer.

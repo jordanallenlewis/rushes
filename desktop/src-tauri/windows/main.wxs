@@ -3,7 +3,7 @@
   names in braces and builds it with WiX 3. Its own template installs for all users; this one keeps what fits from it
   (tauri-bundler 2.11, src/bundle/windows/msi/main.wxs, MIT or Apache-2.0).
 
-  The windows are in setup.wxs and ../../setup. Why it is built this way: docs/design/adr/0024.
+  The windows are in setup.wxs and ../../setup. Why it is built this way: docs/design/adr/0025.
 -->
 <?define Win64 = "yes" ?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">

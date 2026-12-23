@@ -1,6 +1,6 @@
 [package]
 name = "rushes-setup"
-description = "The windows of the Windows installer: a user interface inside the MSI (docs/design/adr/0024)"
+description = "The windows of the Windows installer: a user interface inside the MSI (docs/design/adr/0025)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

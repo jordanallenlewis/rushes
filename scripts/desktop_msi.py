@@ -4,11 +4,13 @@
   desktop_msi.py pictures WINDOWS.EXE RESOURCES OUT      a picture of every window at 100, 150 and 200 %
   desktop_msi.py following                          the version after this one, for NEXT.msi
   desktop_msi.py check --setup OLD.exe --msi THIS.msi --next NEXT.msi --out OUT
+  desktop_msi.py person (the same)                  `check` as a new person who is no administrator
 
 `pictures` starts desktop/setup's example `windows`. `check` does with the real files what people do: install, update from
 the setup program (NSIS) that Rushes had before, update by hand, go back, fail, repair and remove, silently and by
 pressing the buttons, with a picture of every window it meets. It changes this person's Windows, and wants one without
-Rushes.
+Rushes. `person` needs an administrator, who makes the account and removes it again: a Windows that asks for an
+administrator anywhere would stop that person. It also proves that nobody else has Rushes then.
 """
 
 from __future__ import annotations
@@ -17,6 +19,8 @@ import argparse
 import ctypes
 import os
 import re
+import secrets
+import shutil
 import struct
 import subprocess
 import sys
@@ -120,7 +124,7 @@ def find(name: str, holds: int) -> int | None:
 
 def picture(window: int, to: Path) -> None:
     """Asked from the window itself, else copied from the screen."""
-    r = wintypes.RECT()
+    r, seen = wintypes.RECT(), wintypes.RECT()
     user32.GetWindowRect(window, ctypes.byref(r))
     w, h = r.right - r.left, r.bottom - r.top
     screen = user32.GetDC(None)
@@ -140,8 +144,16 @@ def picture(window: int, to: Path) -> None:
         if drawn := len(set(pixels.raw[::997])) > 3:
             break
     user32.ReleaseDC(None, screen)
+    # without the border that Windows keeps for the mouse and does not show (DWMWA_EXTENDED_FRAME_BOUNDS)
+    ctypes.WinDLL("dwmapi").DwmGetWindowAttribute(wintypes.HWND(window), 9, ctypes.byref(seen), ctypes.sizeof(seen))
+    if seen.right > seen.left and r.left <= seen.left and seen.right <= r.right and seen.bottom <= r.bottom:
+        x, y, wide, high = seen.left - r.left, seen.top - r.top, seen.right - seen.left, seen.bottom - seen.top
+    else:
+        x, y, wide, high = 0, 0, w, h
+    raw = pixels.raw
+    shown = b"".join(raw[((y + i) * w + x) * 4 : ((y + i) * w + x + wide) * 4] for i in range(high))
     to.parent.mkdir(parents=True, exist_ok=True)
-    to.write_bytes(png(w, h, pixels.raw))
+    to.write_bytes(png(wide, high, shown))
     if not drawn:
         raise Failed(f"{to.name} is empty: nothing was drawn")
 
@@ -226,6 +238,31 @@ def entries() -> list[dict]:
     return found
 
 
+def installed_for(everyone: bool = False) -> list[tuple[str, int, str]]:
+    """Rushes as Windows Installer itself has it: product, context (1 a person, managed; 2 a person; 4 the computer) and
+    the person's SID (MsiEnumProductsExW). `everyone` needs an administrator."""
+    msi, found = ctypes.WinDLL("msi"), []
+    for i in range(10_000):
+        product, sid = ctypes.create_unicode_buffer(39), ctypes.create_unicode_buffer(200)
+        context, size = ctypes.c_int(), wintypes.DWORD(200)
+        who = "s-1-1-0" if everyone else None
+        r = msi.MsiEnumProductsExW(None, who, 7, i, product, ctypes.byref(context), sid, ctypes.byref(size))
+        if r == 259:  # ERROR_NO_MORE_ITEMS
+            return found
+        if r:
+            raise Failed(f"MsiEnumProductsEx: error {r}")
+        name, length = ctypes.create_unicode_buffer(500), wintypes.DWORD(500)
+        whose = sid.value or None
+        msi.MsiGetProductInfoExW(product, whose, context, "InstalledProductName", name, ctypes.byref(length))
+        if name.value == "Rushes":
+            found.append((product.value, context.value, sid.value))
+    raise Failed("MsiEnumProductsEx does not end")
+
+
+def administrator() -> bool:
+    return bool(ctypes.WinDLL("shell32").IsUserAnAdmin())
+
+
 def running(program: Path) -> bool:
     ask = "Get-Process rushes-desktop -ErrorAction SilentlyContinue | ForEach-Object { $_.Path }"
     said = subprocess.run(["powershell", "-NoProfile", "-Command", ask], capture_output=True, text=True).stdout
@@ -261,7 +298,12 @@ class Check:
     def installed(self, folder: Path) -> None:
         there = entries()
         expect(f"one Rushes in the list of apps: {[e['key'] for e in there]}", len(there) == 1)
-        expect("it is this person's own", not there[0]["everybody"])
+        own = installed_for()
+        expect(f"Windows Installer has it for this person: {own}", [context for _, context, _ in own] == [2])
+        if not administrator():  # with an administrator's rights Windows writes the same entry in the computer's part
+            expect("the entry in the list is this person's own", not there[0]["everybody"])
+        elif there[0]["everybody"]:
+            print("     (its entry in the list is in the computer's part: this is an administrator)")
         expect(f"the app and uv are in {folder}", all((folder / f).is_file() for f in ("rushes-desktop.exe", "rushes-uv.exe")))
         expect("the engine is there once", len(list((folder / "engine").glob("*.whl"))) == 1)
         expect("the Start menu has it", (self.menu / "Rushes.lnk").is_file())
@@ -293,6 +335,7 @@ class Check:
         time.sleep(2)
 
     def all(self) -> None:
+        print(f"this person is {'an' if administrator() else 'no'} administrator")
         expect("a Windows without Rushes", not entries() and not self.fresh.exists() and not self.old.exists())
         self.silent()
         self.by_hand()
@@ -393,6 +436,86 @@ class Check:
         expect("now that is gone too", not any(f.exists() for f in self.saved()))
 
 
+class Person:
+    """A new account without an administrator's rights."""
+
+    def __init__(self):
+        self.name, self.password = "rushes-person", "Aa1-" + secrets.token_hex(5)
+        self.folder = Path(os.environ["PUBLIC"]) / "rushes-check"
+
+    def __enter__(self):
+        subprocess.run(["net", "user", self.name, self.password, "/add"], check=True, stdout=subprocess.DEVNULL)
+        shutil.rmtree(self.folder, ignore_errors=True)
+        shutil.copytree(sys.base_prefix, self.folder / "python")  # this one is in the administrator's own folder
+        shutil.copytree(Path(__file__).parent, self.folder / "scripts")
+        users = "*S-1-5-32-545:(OI)(CI)M"
+        subprocess.run(["icacls", str(self.folder), "/grant", users, "/T", "/Q"], check=True, stdout=subprocess.DEVNULL)
+        return self
+
+    def __exit__(self, *_):
+        subprocess.run(["net", "user", self.name, "/delete"], stdout=subprocess.DEVNULL)
+
+    def run(self, command: str, seconds: float) -> tuple[int, str]:
+        """Run it on this screen as this person (CreateProcessWithLogonW, which lets them use the screen)."""
+
+        class Startup(ctypes.Structure):
+            _fields_ = [
+                ("cb", wintypes.DWORD),
+                *[(n, wintypes.LPWSTR) for n in ("reserved", "desktop", "title")],
+                *[(n, wintypes.DWORD) for n in ("x", "y", "w", "h", "cw", "ch", "fill", "flags")],
+                *[(n, wintypes.WORD) for n in ("show", "cb2")],
+                *[(n, ctypes.c_void_p) for n in ("reserved2", "stdin", "stdout", "stderr")],
+            ]
+
+        class Process(ctypes.Structure):
+            _fields_ = [
+                ("process", wintypes.HANDLE),
+                ("thread", wintypes.HANDLE),
+                ("pid", wintypes.DWORD),
+                ("tid", wintypes.DWORD),
+            ]
+
+        said = self.folder / "said.txt"
+        line = ctypes.create_unicode_buffer(f'cmd.exe /d /s /c "{command} > "{said}" 2>&1"')
+        start, process, code = Startup(cb=ctypes.sizeof(Startup)), Process(), wintypes.DWORD()
+        advapi, kernel = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+        no_window, with_profile = 0x08000000, 1
+        if not advapi.CreateProcessWithLogonW(
+            self.name, ".", self.password, with_profile, None, line, no_window, None, str(self.folder),
+            ctypes.byref(start), ctypes.byref(process),
+        ):  # fmt: skip
+            raise ctypes.WinError(ctypes.get_last_error())
+        ended = kernel.WaitForSingleObject(process.process, int(seconds * 1000)) == 0
+        kernel.GetExitCodeProcess(process.process, ctypes.byref(code))
+        text = said.read_text(encoding="utf-8", errors="replace") if said.exists() else ""
+        if not ended:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
+            raise Failed(f"not finished after {seconds:g} s:\n{text}")
+        return code.value, text
+
+
+def as_person(setup: Path, msi: Path, following: Path, out: Path) -> None:
+    with Person() as p:
+        files = [Path(shutil.copy2(f, p.folder)) for f in (setup, msi, following)]
+        (p.folder / "out").mkdir()
+        python, script = p.folder / "python" / "python.exe", p.folder / "scripts" / "desktop_msi.py"
+        args = f'--setup "{files[0]}" --msi "{files[1]}" --next "{files[2]}" --out "{p.folder / "out"}"'
+        try:
+            code, said = p.run(f'"{python}" -X utf8 "{script}" check {args}', 1200)
+            print(said, flush=True)
+            expect("everything works without an administrator", code == 0 and "this person is no administrator" in said)
+        finally:
+            shutil.copytree(p.folder / "out", out, dirs_exist_ok=True)
+        print("--- and nobody else has it")
+        code, said = p.run(f'msiexec /i "{files[1]}" /qn', 600)
+        expect(f"that person installs it {said}", code == 0)
+        everyone = installed_for(everyone=True)
+        expect(f"Windows has it for one person: {everyone}", len(everyone) == 1 and everyone[0][1] == 2)
+        expect("another person of this computer does not have it", not installed_for() and not entries())
+        code, said = p.run(f'msiexec /x "{files[1]}" /qn', 600)
+        expect(f"that person removes it {said}", code == 0 and not installed_for(everyone=True))
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="do", required=True)
@@ -400,9 +523,10 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("program", "resources", "out"):
         p.add_argument(name, type=Path)
     sub.add_parser("following")
-    c = sub.add_parser("check")
-    for name in ("--setup", "--msi", "--next", "--out"):
-        c.add_argument(name, type=Path, required=True)
+    for do in ("check", "person"):
+        c = sub.add_parser(do)
+        for name in ("--setup", "--msi", "--next", "--out"):
+            c.add_argument(name, type=Path, required=True)
     args = ap.parse_args(argv)
     if args.do == "following":
         print(following(tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]))
@@ -415,6 +539,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.do == "pictures":
             pictures(args.program, args.resources, args.out)
+        elif args.do == "person":
+            as_person(args.setup, args.msi, args.next, args.out)
         else:
             check = Check(args.setup, args.msi, args.next, args.out)
             try:

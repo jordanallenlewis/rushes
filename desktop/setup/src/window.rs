@@ -386,8 +386,7 @@ unsafe fn build(
         SWP_NOZORDER | SWP_NOACTIVATE,
     );
     if look.scale.is_none() {
-        me.scale.set(GetDpiForWindow(window) as f32 / 96.0); // it may have moved to another screen
-        me.dress();
+        me.fit(GetDpiForWindow(window)); // it may have moved to another screen
         let (w, h) = me.outer();
         let _ = SetWindowPos(
             window,
@@ -431,7 +430,7 @@ impl Inside {
             ),
         };
         let name = if id == Id::Licence {
-            HSTRING::from(LICENCE.trim_start_matches('\n').replace('\n', "\r\n"))
+            HSTRING::from(licence())
         } else {
             HSTRING::new()
         };
@@ -454,6 +453,18 @@ impl Inside {
                 let _ = SetWindowTheme(h, w!("DarkMode_Explorer"), None); // a dark scroll bar
             }
             Id::Bar => {
+                // the control gives itself a frame while it is made
+                let frame = GetWindowLongPtrW(h, GWL_EXSTYLE) & !(WS_EX_STATICEDGE.0 as isize);
+                SetWindowLongPtrW(h, GWL_EXSTYLE, frame);
+                let _ = SetWindowPos(
+                    h,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
                 SendMessageW(h, PBM_SETRANGE32, Some(WPARAM(0)), Some(LPARAM(1000)));
                 let _ = SetWindowSubclass(h, Some(on_control), 1, 0);
             }
@@ -480,6 +491,23 @@ impl Inside {
         let dpi = GetDpiForWindow(self.window);
         let _ = AdjustWindowRectExForDpi(&mut r, style, false, WS_EX_CONTROLPARENT, dpi);
         (r.right - r.left, r.bottom - r.top)
+    }
+
+    /// Take the scaling of the screen, or less when the window would not fit: nobody could reach its buttons.
+    unsafe fn fit(&self, dpi: u32) {
+        self.scale.set(dpi as f32 / 96.0);
+        let mut screen = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let on = MonitorFromWindow(self.window, MONITOR_DEFAULTTONEAREST);
+        if GetMonitorInfoW(on, &mut screen).as_bool() {
+            let (r, (w, h)) = (screen.rcWork, self.outer());
+            let share =
+                ((r.right - r.left) as f32 / w as f32).min((r.bottom - r.top) as f32 / h as f32);
+            self.scale.set(self.scale.get() * share.clamp(0.4, 1.0));
+        }
+        self.dress();
     }
 
     /// Everything that depends on the scaling and on Windows' colours.
@@ -975,6 +1003,20 @@ impl Inside {
     }
 }
 
+/// The licence for a text field: without the empty first line and the spaces that put its title in the middle, which only
+/// works in a font where every letter is as wide.
+fn licence() -> String {
+    let lines = LICENCE.trim_start().lines().map(|line| {
+        let text = line.trim_start();
+        if line.len() - text.len() > 12 {
+            text
+        } else {
+            line
+        }
+    });
+    lines.collect::<Vec<_>>().join("\r\n") // lines() takes the \r of a checkout on Windows as well
+}
+
 unsafe fn text_of(h: HWND) -> String {
     let mut wide = vec![0u16; GetWindowTextLengthW(h) as usize + 1];
     let n = GetWindowTextW(h, &mut wide);
@@ -1055,6 +1097,11 @@ unsafe extern "system" fn on_window(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             }
             return LRESULT(0);
         }
+        WM_GETMINMAXINFO if me.look.scale.is_some() => {
+            // a picture for a larger screen than this one
+            (*(l.0 as *mut MINMAXINFO)).ptMaxTrackSize = POINT { x: 8000, y: 8000 };
+            return LRESULT(0);
+        }
         WM_CLOSE => {
             me.way_out(false);
             return LRESULT(0);
@@ -1067,10 +1114,9 @@ unsafe extern "system" fn on_window(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             return LRESULT(me.ground.get().0 as isize);
         }
         WM_DPICHANGED if me.look.scale.is_none() => {
-            me.scale.set((w.0 as u16) as f32 / 96.0);
-            me.dress();
+            me.fit(w.0 as u16 as u32);
             let r = &*(l.0 as *const RECT);
-            let (wide, high) = (r.right - r.left, r.bottom - r.top);
+            let (wide, high) = me.outer();
             let _ = SetWindowPos(
                 h,
                 None,
