@@ -5,7 +5,8 @@
 // - Sound is the clock. The voice is fetched in 2 s byte ranges of its WAV file, at most AHEAD s ahead, and placed in
 //   Web Audio at exact times with FADE s fades at the ends of each piece. Time never waits for a picture.
 // - A picture that is not ready, or whose file is missing, shows its still (with "Picture on its way") instead.
-//   A video is shown only while it is within MAX_DRIFT frames of the clock.
+//   A video is shown only while it is within MAX_DRIFT frames of the clock; until the still has loaded, the last
+//   picture of the same shot stays under it, so a pause or a seek never flashes black.
 // - The video elements are muted and reused; the next shot is placed PREROLL s early and runs hidden.
 // - destroy() leaves no element, timer, request, audio node or context behind.
 
@@ -34,6 +35,8 @@ export interface Source {
   /** 24 kHz mono 16-bit WAV. */
   voice?: string;
 }
+/** look: `title` is large and centred, `callout` stands at the left; without one it is a plain note. */
+export interface Card { at: number; dur: number; title: string; text?: string; box: Box; look?: 'title' | 'callout' }
 /** A board laid out in output time. `shots` follow each other without gaps; `inserts` lie over them. */
 export interface PlayBoard {
   width: number;
@@ -42,9 +45,9 @@ export interface PlayBoard {
   sources: Record<string, Source>;
   shots: Shot[];
   inserts?: Insert[];
-  cards?: { at: number; dur: number; title: string; text?: string; box: Box }[];
-  /** y: the baseline's share of the height; size: the text's share of the height. */
-  captions?: { at: number; dur: number; lines: string[]; y: number; size: number }[];
+  cards?: Card[];
+  /** y: the baseline's share of the height; size: the text's share of the height; starts: when each word is said. */
+  captions?: { at: number; dur: number; lines: string[]; starts?: number[]; y: number; size: number }[];
   /** gain: the level alone; under: what is left of it under speech. */
   music?: { url: string; from?: number; gain: number; under: number };
 }
@@ -199,7 +202,7 @@ export function wavLayout(head: ArrayBuffer): WavLayout {
 
 interface Block { abort: AbortController; buffer?: AudioBuffer | null }
 interface Playing { node: AudioBufferSourceNode; gain: GainNode }
-interface Slot { wrap: HTMLDivElement; el: HTMLVideoElement; cue: Cue | null; url: string; starting: boolean; moved: boolean }
+interface Slot { wrap: HTMLDivElement; el: HTMLVideoElement; cue: Cue | null; seen: boolean; url: string; starting: boolean; moved: boolean }
 interface Flat { wrap: HTMLDivElement; inner: HTMLDivElement; note: HTMLDivElement; since: number }
 
 const div = (parent: HTMLElement, style: Partial<CSSStyleDeclaration> = {}, text = '') => {
@@ -211,6 +214,12 @@ const div = (parent: HTMLElement, style: Partial<CSSStyleDeclaration> = {}, text
 };
 const FILL = { position: 'absolute', inset: '0', overflow: 'hidden' } as const;
 const CHIP = { position: 'absolute', padding: 'var(--s-1) var(--s-3)', borderRadius: 'var(--r-sm)', background: 'var(--c-media-scrim, rgb(0 0 0 / .72))', color: 'var(--c-on-media, white)', fontSize: 'var(--fs-sm)' } as const;
+/** As the finished video burns them: one line, a crisp dark edge and no box (captions.outline, captions.active_colour). */
+const CAPTION = { color: 'white', fontWeight: '700', WebkitTextStroke: '0.1em #101010', paintOrder: 'stroke fill', letterSpacing: '0' } as const;
+const SPOKEN = '#ffd34d';
+const LETTERS = { position: 'absolute', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '1cqmin', color: 'var(--c-on-media, white)', textShadow: '0 0 3cqmin rgb(0 0 0 / .7), 0 0.3cqmin 0.8cqmin rgb(0 0 0 / .5)', pointerEvents: 'none', textWrap: 'balance' } as const;
+const TITLE = { alignItems: 'center', textAlign: 'center', padding: '0 8%' } as const;
+const CALLOUT = { alignItems: 'flex-start', textAlign: 'left' } as const;
 const round = (n: number) => Math.round(n * 1000) / 1000;
 
 export function createBoardPlayer(container: HTMLElement, options: { videos?: number } = {}): BoardPlayer {
@@ -237,7 +246,7 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
     el.tabIndex = -1;
     el.setAttribute('aria-hidden', 'true');
     Object.assign(el.style, { width: '100%', height: '100%', objectFit: 'cover' });
-    return { wrap, el, cue: null, url: '', starting: false, moved: false };
+    return { wrap, el, cue: null, seen: false, url: '', starting: false, moved: false };
   });
   name();
 
@@ -434,6 +443,7 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
       const slot = free.sort((a, b) => fit(a) - fit(b)).shift();
       if (!slot) return;
       slot.cue = cue;
+      slot.seen = false;
       if (slot.url !== cue.url) {
         slot.url = cue.url!;
         slot.el.src = cue.url!;
@@ -535,7 +545,8 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
       Object.assign(img.style, { width: '100%', height: '100%', objectFit: 'cover' });
     }
     if (cue.kind === 'missing') {
-      Object.assign(inner.style, { display: 'grid', placeItems: 'center', background: 'var(--c-surface, black)', color: 'var(--c-text, white)', fontSize: 'var(--fs-lg)', textAlign: 'center' });
+      const small = !!cue.box; // over the speaker, who is what plays until somebody films it
+      Object.assign(inner.style, { display: 'grid', placeContent: 'center', gap: '1cqmin', padding: small ? '1cqmin 3cqmin' : '3cqmin', background: small ? 'var(--c-media-scrim, rgb(0 0 0 / .72))' : 'var(--c-surface, black)', color: small ? 'var(--c-on-media, white)' : 'var(--c-text, white)', border: '1px dashed currentColor', borderRadius: 'var(--r-md)', fontSize: small ? '3.9cqmin' : 'var(--fs-lg)', lineHeight: '1.3', textAlign: 'center', textWrap: 'balance' });
       div(inner, {}, `Missing shot: ${cue.say ?? ''}`);
     }
     const note = div(wrap, { ...CHIP, right: 'var(--s-3)', top: 'var(--s-3)' });
@@ -565,8 +576,15 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
         ({ wrap } = video);
         inner = video.el;
         visible.add(wrap);
+        video.seen = true;
       } else {
         const f = flat(cue);
+        if (slot?.seen && usable(cue)) {
+          visible.add(slot.wrap);
+          boxed(slot.wrap, cue.box);
+          Object.assign(slot.wrap.style, { opacity: String(opacity), transform, zIndex: String(cue.z * 1000 + cues.indexOf(cue) % 1000) });
+          slot.el.style.transform = camera(cue, t);
+        }
         kept.add(cue);
         ({ wrap, inner } = f);
         if (cue.kind === 'video') {
@@ -596,26 +614,48 @@ export function createBoardPlayer(container: HTMLElement, options: { videos?: nu
     dip.style.opacity = String(Math.max(0, black));
   }
 
+  /** The word being said lights up, as in the finished video. */
+  function light(e: HTMLDivElement, caption: NonNullable<PlayBoard['captions']>[number], t: number): void {
+    const spans = e.querySelectorAll('span');
+    if (caption.starts?.length !== spans.length) return;
+    const lit = caption.starts.filter((at) => at <= t + EPS).length - 1;
+    spans.forEach((span, i) => { span.style.color = i === lit ? SPOKEN : ''; });
+  }
+
   function words(t: number): void {
     const on = new Set<object>();
     for (const card of board?.cards ?? []) {
       if (t < card.at || t >= card.at + card.dur) continue;
       on.add(card);
       if (shown.has(card)) continue;
-      const e = div(overlays, { ...CHIP, fontSize: 'var(--fs-lg)', overflow: 'hidden' });
+      const e = div(overlays, card.look ? { ...LETTERS, ...(card.look === 'title' ? TITLE : CALLOUT) } : { ...CHIP, fontSize: 'var(--fs-lg)', overflow: 'hidden' });
       boxed(e, card.box);
-      div(e, { fontWeight: '600' }, card.title);
-      if (card.text) div(e, {}, card.text);
+      const [big, small] = card.look === 'title' ? ['9cqmin', '4.4cqmin'] : ['7cqmin', '4cqmin'];
+      div(e, { fontWeight: '650', ...(card.look && { fontSize: big, lineHeight: '1.1', letterSpacing: '-0.02em' }) }, card.title);
+      if (card.text) div(e, card.look ? { fontSize: small, lineHeight: '1.3', opacity: '0.85' } : {}, card.text);
       shown.set(card, e);
     }
     for (const caption of board?.captions ?? []) {
       if (t < caption.at || t >= caption.at + caption.dur) continue;
       on.add(caption);
-      if (shown.has(caption)) continue;
-      const e = div(overlays, { ...CHIP, left: '50%', bottom: `${(1 - caption.y) * 100}%`, transform: 'translateX(-50%)', textAlign: 'center', whiteSpace: 'nowrap', lineHeight: '1.2' });
+      const there = shown.get(caption);
+      if (there) {
+        light(there, caption, t);
+        continue;
+      }
+      const e = div(overlays, { ...CAPTION, position: 'absolute', left: '50%', bottom: `${(1 - caption.y) * 100}%`, transform: 'translateX(-50%)', textAlign: 'center', whiteSpace: 'nowrap', lineHeight: '1.2' });
       e.style.fontSize = `${caption.size * 100}cqh`;
-      for (const line of caption.lines) div(e, {}, line);
+      for (const line of caption.lines) {
+        const row = div(e, {});
+        line.split(' ').forEach((word, i) => {
+          if (i) row.append(' ');
+          const span = document.createElement('span');
+          span.textContent = word;
+          row.append(span);
+        });
+      }
       shown.set(caption, e);
+      light(e, caption, t);
     }
     for (const [key, e] of shown) {
       if (on.has(key)) continue;

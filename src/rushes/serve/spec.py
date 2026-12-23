@@ -93,11 +93,16 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/takes/{take}/qa", None),
     ("GET", "/api/takes/{take}/data/{name}", None),
     ("POST", "/api/takes/{take}/open", None),
+    ("GET", "/api/takes/{take}/storyboard", "storyboard show"),
+    ("POST", "/api/takes/{take}/storyboard/edits", None),
+    ("POST", "/api/takes/{take}/storyboard/make", "storyboard make"),
     ("GET", "/api/takes/{take}/outputs", None),
     ("GET", "/api/takes/{take}/frames", None),
     ("GET", "/api/takes/{take}/compare", None),
     ("GET", "/media/{take}/source/{name}", None),
     ("GET", "/media/{take}/source/{name}/poster.jpg", None),
+    ("GET", "/media/{take}/@light/{key}/still.jpg", None),
+    ("GET", "/media/{take}/@light/{key}/{path}", None),
     ("GET", "/media/{take}/{profile}/master", None),
     ("GET", "/media/{take}/{profile}/draft", None),
     ("GET", "/media/{take}/{profile}/preview/{path}", None),
@@ -151,6 +156,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         # GET/POST /api/workers (pair with a code), .../{worker}/name|test|device|remove, /api/sharing (+ /code, /pairs) (#776)
         "workers": True,
         "sharing": True,
+        "storyboard": "storyboard" in sub.choices,  # GET /storyboard, POST .../edits and .../make, /media/{take}/@light (#849)
         "example": _example_bundled(),  # POST /api/takes/example: false in an install without the sample take
     }
 

@@ -21,6 +21,7 @@ JOBS = {
     "judge": ("thumbnail-design",),
     "copilot": ("hook-writing", "script-structure", "retention-editing", "video-use"),
     "critic": ("video-use", "captions-overlay", "retention-editing"),
+    "storyboard": ("hook-writing", "script-structure", "retention-editing"),
     "notes": ("video-use", "captions-overlay"),
     "review": ("video-use", "captions-overlay"),
 }

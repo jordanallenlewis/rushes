@@ -151,8 +151,10 @@ def test_racing_writers_during_run(tmp_path):
 
 def test_reasons_name_the_entry_and_winner():
     state = edit_log.add_up({}, [OPS[k] for k in ["show", "hide", "pair"]])
-    assert edit_log.reasons(state, "show") == ["beats/a was changed again later by hide."]
-    assert edit_log.reasons(state, "pair") == ["Waiting for captions/b."]
+    assert edit_log.reasons(state, "show") == ["A part of the video was changed again later."]
+    assert edit_log.reasons(state, "pair") == ["Waiting: a caption is not in the video now."]
+    named = edit_log.reasons(state, "show", {"a": "The first number"}, {"hide": "Removed it"})
+    assert named == ["\u201cThe first number\u201d was changed again later: Removed it."]
 
 
 def test_refuse_bad_history_before_import(tmp_path):
@@ -227,3 +229,36 @@ def test_complete_operation_without_terminator(tmp_path):
     path.write_bytes(path.read_bytes().rstrip(b"\n"))
     assert edit_log.append(tmp_path, OPS["u"])["entries"] == {}
     assert records(tmp_path)[1:] == [OPS["show"], OPS["u"]]
+
+
+def test_no_reason_names_an_internal_key():
+    sections = edit_log._validator("edit_log").schema["$defs"]["entry"]["pattern"]
+    for section in set(sections.replace("^(", "").replace("(", "").split(")/")[0].split("|")):
+        entry = section if section in ("brief", "title", "cold_open", "thumbnail") else f"{section}/x@14.20"
+        said = edit_log.plain(entry)
+        assert said != "something else" and "/" not in said and "_" not in said and "@" not in said, entry
+
+
+def test_several_at_once_or_none(tmp_path):
+    state, history = edit_log.record(tmp_path, [OPS["show"], OPS["hide"]])
+    assert state["entries"] == {"beats/a": {"keep": False}} and len(history["operations"]) == 2
+    before = (tmp_path / "edit-log.ndjson").read_bytes()
+    with pytest.raises(RushesError):
+        edit_log.record(tmp_path, [OPS["title"], OPS["show"]])  # the second one is there already
+
+    def refuse(_state, _history):
+        raise RushesError("usage", "no")
+
+    with pytest.raises(RushesError):
+        edit_log.record(tmp_path, [OPS["title"]], refuse)
+    assert (tmp_path / "edit-log.ndjson").read_bytes() == before
+
+
+def test_a_changed_row_is_checked_again():
+    good = {**OPS["show"]}
+    edit_log.add_up({}, [good])
+    with pytest.raises(RushesError):
+        edit_log.add_up({}, [{**good, "by": "nobody"}])
+    good["at"] = "yesterday"
+    with pytest.raises(RushesError):
+        edit_log.add_up({}, [good])

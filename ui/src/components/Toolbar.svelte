@@ -38,7 +38,7 @@
   .c { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--c-muted); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
   a.c { flex: none; }
   a.c:hover { color: var(--c-text); }
-  .c.here { color: var(--c-text); font-weight: 600; }
+  .c.here { min-width: 4ch; color: var(--c-text); font-weight: 600; }
   .centre { display: flex; justify-content: center; min-width: 0; }
   .trail { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; gap: var(--s-4); min-width: 0; }
   .nav-open { display: none; }

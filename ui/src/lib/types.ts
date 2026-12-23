@@ -64,6 +64,8 @@ export interface Capabilities {
   style?: boolean;
   /** GET / POST /api/takes/{take}/keep, its two pictures, and POST /api/profiles/{profile}/restore (#906). */
   keep?: boolean;
+  /** /api/takes/{take}/storyboard, its edits and making it (#849). */
+  storyboard?: boolean;
 }
 
 /** GET /api/ai: what a profile's [llm] could use. Report only; a key is "set or not", never its value. */
@@ -188,6 +190,8 @@ export interface TakeRun {
   name_source?: 'manual' | 'title' | 'take';
   /** The finished video's title (out/meta.json), when the package stage wrote it. */
   title?: string | null;
+  /** A storyboard was made (#849). */
+  storyboard?: boolean;
 }
 
 /** One project of a delete (POST /api/takes/{take}/delete, #257). */
