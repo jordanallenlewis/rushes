@@ -11,6 +11,7 @@
   import RunPhases from '../components/RunPhases.svelte';
   import LiveFrame from '../components/LiveFrame.svelte';
   import LiveScrub from '../components/LiveScrub.svelte';
+  import SourceList from '../components/SourceList.svelte';
   import StatusStrip from '../components/StatusStrip.svelte';
   import ResultCards from '../components/ResultCards.svelte';
   import VersionHistory from '../components/VersionHistory.svelte';
@@ -89,6 +90,7 @@
 
   // The finished video has its own player: one set of controls, not two.
   const playing = $derived(!s.active && s.run.ended && s.run.ok && master && !pinned);
+  const neverRan = $derived(!s.active && !r.run && !s.status && (s.conn === 'live' || s.conn === 'norun'));
   let preview = $state<HTMLDivElement>();
   function togglePreview() {
     const video = playing ? preview?.querySelector<HTMLVideoElement>('video.master') : null;
@@ -125,8 +127,10 @@
 
 <div class="run-view">
   <div class="top">
-    {#if !s.active && !r.run && !s.status && (s.conn === 'live' || s.conn === 'norun')}
+    {#if neverRan}
       <h1>This take has not run yet</h1>
+      {#if !readOnly}<p class="next">The picture, the progress and your choices appear here while it runs.</p>{/if}
+      {#if s.sources.length}<div class="sources" aria-label="Sources of this take"><SourceList sources={s.sources} /></div>{/if}
     {:else}
       <StatusStrip {oncontrol}
         {master} {readOnly} changed={s.status?.qa_inputs_changed === true} onretry={() => startRun()}
@@ -136,7 +140,7 @@
         onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={() => startRun({ from: summary.stoppedStage ?? undefined })}
       />
     {/if}
-    <RunPhases {names} run={r} lastSecs={s.lastSecs} bind:detailsOpen bind:selected {readOnly} onrerun={rerun} />
+    {#if !neverRan}<RunPhases {names} run={r} lastSecs={s.lastSecs} bind:detailsOpen bind:selected {readOnly} onrerun={rerun} />{/if}
     {#if detailsOpen && !s.active && (lastTurn || (!readOnly && app.caps.versions && s.status?.versions?.length))}
       <details><summary>Outputs and versions</summary>
         {#if lastTurn}<ResultCards turn={lastTurn} take={s.take} profile={s.profile} />{/if}
@@ -144,12 +148,16 @@
       </details>
     {/if}
   </div>
+  {#if !neverRan}
   {#key r.run}<div class="preview" bind:this={preview}><LiveFrame {s} {master} pinned={following ? null : pinned} /></div>{/key}
   {#if !playing}<LiveScrub frames={kept} stage="video" duration={s.duration} peaks={s.peaks} decisions={s.agent.decisions.filter(d => videoChoice(d, r.unneeded))} bind:following bind:pinned={() => pinned, scrub} />{/if}
+  {/if}
 </div>
 
 <style>
   h1 { font-size: var(--fs-xl); }
+  .next { margin: var(--s-2) 0 var(--s-5); color: var(--c-muted); }
+  .sources { max-width: 44rem; }
   summary { padding: var(--s-3) 0; color: var(--c-muted); cursor: pointer; }
   .run-view { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--s-5); min-height: 0; flex: 1; container-type: size; }
   .top { min-width: 0; max-height: min(38dvh, 48cqh); overflow: auto; }
