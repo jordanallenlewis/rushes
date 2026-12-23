@@ -1,1 +1,0 @@
-A local model server that sleeps when idle is given time to load its model again, up to `llm.timeout`, and is used as soon as it is ready. It was taken for a server that is down, and titles and chapter names came from the rules instead.
