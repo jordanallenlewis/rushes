@@ -92,6 +92,12 @@ def test_a_long_run_stops_at_six_takes_and_says_so(monkeypatch, tmp_path):
     assert result["takes"] == 6 and "6 of 7 takes" in result["note"]
 
 
+def test_one_recording_with_two_profiles_is_two_comparisons(monkeypatch, tmp_path):
+    _, made = _bench(monkeypatch, tmp_path, 1, 10.0)
+    other = [(tmp_path / "t0", SimpleNamespace(name="q"))]
+    assert bench.run(other, skill_guides.UPSTREAM_VIDEO_EDITOR, tmp_path, 60.0)["takes"] == 2 and len(made) == 4
+
+
 def test_a_short_run_takes_them_all(monkeypatch, tmp_path):
     assert _bench(monkeypatch, tmp_path, 7, 60.0)[0]["takes"] == 7
 

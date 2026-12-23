@@ -126,8 +126,9 @@ def run(takes: list[tuple[Path, Profile]], names: tuple[str, ...], out: Path, mi
                 note = f"stopped after {len(rows)} of {total} takes: all would take {each * total / 60:.0f} minutes"
                 break
         prof, local = on_this_computer(prof)
-        with_skills, with_facts = storyboard(take, prof, out / take.name / "with", ())
-        without_skills, without_facts = storyboard(take, prof, out / take.name / "without", names)
+        folder = out / f"{take.name}-{prof.name}"
+        with_skills, with_facts = storyboard(take, prof, folder / "with", ())
+        without_skills, without_facts = storyboard(take, prof, folder / "without", names)
         row = {"take": take.name, "profile": prof.name, "model": local["model"], "with": with_facts, "without": without_facts}
         provider = llm.Provider(local)  # no job: the judge gets no skills, so it cannot favour their advice
         row |= judge(lambda p, model=provider: llm.ask_json(model, SYSTEM, p, SCHEMA)["better"], with_skills, without_skills)

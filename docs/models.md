@@ -239,6 +239,33 @@ Rushes ships without measured scores, so until you run the profile benchmark you
 arguments the command scores two offline controls (shortest answer and first answer) to check the scoring itself.
 Write that result to another file with `--output`. A small benchmark can check basic choices, but it cannot predict how a viewer will like an edit.
 
+### Measuring what a skill does to a storyboard
+
+`uv run python scripts/bench_skills.py TAKE:PROFILE ... --out DIR` makes two storyboards of each recording with the local
+model, one with and one without the skills under test (default: those of agent-video-editor). The same model then compares
+them without skills and without being told which is which, once in each order. Only a storyboard preferred in both orders
+wins. No service outside this computer is asked. Run it again with the same `--out` to continue or to add recordings, and
+keep that folder out of the repository: it holds the words of the recordings.
+
+Measured on 2026-12-23 with one local model (the server gives its name only as `local`): seven comparisons on six
+recordings.
+
+| Recording | In the first order | In the swapped order | Result |
+|---|---|---|---|
+| Walk | without | with | tie |
+| Interview | with | with | the new skills |
+| Documentary | with | without | tie |
+| Second vlog | without | with | tie |
+| Interview with silent clips | with | with | the new skills |
+| Silent footage | without | with | tie |
+| Silent footage with a note from the maker | with | with | the new skills |
+
+Three wins, no loss, four ties, so `pacing-and-cuts` and `hook-and-retention` stay in the storyboard job. This is a weak
+result: by chance alone three wins out of three happen one time in eight, the last two rows are the same footage, and in
+every tie the model preferred the same place twice. The checks refused 18 of the model's proposals with the new skills and
+20 without. The storyboards took about 10 % longer to make, leaving out the walk, whose time includes loading the model. The plan, the ideas, the critic and the notes use the new
+skills too, and were not measured.
+
 ## Co-pilot
 
 The co-pilot is off by default. Off starts no co-pilot program and sends no data for these jobs.
