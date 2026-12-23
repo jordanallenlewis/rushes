@@ -260,6 +260,34 @@ def caption_take(tmp_path):
     return ctx
 
 
+def test_highlight_follows_voice_after_pause_only(caption_take):
+    import numpy as np
+    import soundfile as sf
+
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.stages.captions import captions
+
+    ctx = caption_take
+    words = [
+        {"i": 0, "w": "Wait.", "t0": 0.0, "t1": 0.4},
+        {"i": 1, "w": "Go", "t0": 1.2, "t1": 1.5},
+        {"i": 2, "w": "now.", "t0": 1.5, "t1": 1.9},
+    ]
+    write_artifact(ctx.w("words.json"), "words", words)
+    originals = [ctx.w(name) for name in ("words.json", "edl.json")]
+    before = [p.read_bytes() for p in originals]
+    voice = np.zeros(32000)
+    voice[:6400] = voice[16000:30400] = 0.1
+    sf.write(ctx.w("voice.wav"), voice, 16000)
+
+    captions(ctx)
+
+    events = [e for e in pysubs2.load(str(ctx.w("captions.ass"))) if e.layer == 1]
+    assert [e.start for e in events] == pytest.approx([0, 1000, 1500], abs=10)
+    assert [p.read_bytes() for p in originals] == before
+    assert read_artifact(ctx.w("words_out.json"), "words_out")[1][0] == 1.2
+
+
 def test_caption_stage_uses_clean_text_for_ass_srt_vtt_and_shared_transcript(caption_take):
     import json
 

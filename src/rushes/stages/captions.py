@@ -15,6 +15,7 @@ its start), never hidden.
 The take's edits.json ``captions`` overrides (``{t, text?, hide?}``, `apply_overrides`) then change or hide single cues.
 
 Invariants:
+- Spoken highlights can advance only within a pause in the same piece. Test: tests/test_captions_edited_words.py::test_highlight_follows_voice_after_pause_only
 - One-line cues stay on one row across highlight changes. Test: tests/test_modern_captions.py::test_one_line
 - Preserve words with tied frame starts. Test: tests/test_captions_animate.py::test_word_mode_keeps_words_on_the_same_frame
 - Keep repeated words on opposite sides of an edit cut. Test: tests/test_captions_edited_words.py::test_clean_verbatim_keeps_repeat_across_an_edit_cut
@@ -36,6 +37,7 @@ from pathlib import Path
 import pysubs2
 
 from .. import caption_scrim as scrim_mod
+from .. import edges
 from .. import overlays as overlays_mod
 from .. import trims as trims_mod
 from ..artifacts import read_artifact, schema_id, write_artifact
@@ -652,6 +654,27 @@ def _cover_restarts(ow: list[list], src: list[int], ps: list[Piece], by_i: dict[
             if token[0] < original:
                 starts.add(token[0])
     return starts
+
+
+def _highlight_onsets(ow: list[list], pieces: list[Piece], voice: Path) -> None:
+    """Advance caption starts to the voice rising out of quiet before the first letter spike."""
+    env = trims_mod.envelope_file(voice, edges.HOP)
+    # A pause between words can be louder than the room tone at the ends of the take.
+    quiet = edges.speech_relative_floor(env) + 12
+    for prev, word in zip(ow, ow[1:]):
+        t = word[0]
+        if t - prev[1] < 0.06 - EPS_T or t >= word[1]:
+            continue
+        piece = next((p for p in pieces if p.out0 <= t < p.out1), None)
+        if piece is None:
+            continue
+        offset = piece.src0 - piece.out0
+        # Leave the previous letter its release and never listen across a cut.
+        lo = max(piece.src0, prev[1] + offset + 0.03)
+        dip = trims_mod.valley(env, edges.HOP, lo, t + offset, quiet)
+        if dip is not None:
+            onset = edges.onset_back(env, t + offset, quiet, lo=dip, margin=0, max_back=0.25)
+            word[0] = round(onset - offset, 4)
 
 
 def sentence_starts(src_idx: Sequence[int], sentences: Sequence[dict]) -> list[int]:
@@ -2138,6 +2161,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
         REGULAR,
         ctx.w("edl.json"),
         ctx.w("words.json"),
+        ctx.w("voice.wav"),
         ctx.w("trims.json"),
         ctx.w("sentences.json"),  # a sentence the transcript ends on a pause starts a cue (``chunk_words``)
         ctx.w("transcribe.json"),
@@ -2615,6 +2639,7 @@ def _emphasis_captions(
     needs=[
         *("work/edl.json", "work/words.json", "work/sentences.json", "work/transcribe.json", "work/ingest.json"),
         "work/trims.json",
+        "work/voice.wav",
         "work/analysis.json",
         *("work/plan.json", "work/salience.json", "work/moves.json", "work/screen.json", "work/broll.json"),
         *("work/layout.json", "work/overlays/*.json"),
@@ -2700,6 +2725,8 @@ def captions(ctx: Ctx) -> None:
             cuts=[p.out1 for p in pieces[:-1]],
         )
     write_caption_words([word for chunk in chunks for word in chunk])
+    if highlight_mode(C) in ("spoken", "both") and ctx.w("voice.wav").exists():
+        _highlight_onsets(ow, pieces, ctx.w("voice.wav"))
     chunks, spans = apply_overrides(
         chunks,
         src_idx,
