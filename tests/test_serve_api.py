@@ -760,3 +760,15 @@ def test_devices_follow_the_root_but_saved_profiles_follow_the_user(root, tmp_pa
     for store, values in [("devices", {"take1": {"skin": "cpu"}}), ("profiles", {"wide": {"answers": {}, "set": {}}})]:
         assert first.post(url, headers=AUTH, json={"store": store, "values": values}).status_code == 200
         assert second.post(url, headers=AUTH, json={"store": store}).json()["data"] == (values if store == "profiles" else {})
+
+
+def test_desktop_replaces_install_commands_in_diagnostics_only(monkeypatch):
+    from rushes.serve.app import _ok
+
+    command = "pip install 'rushes[cut]'"
+    data = {"message": command, "fix": command, "warnings": [command], "title": command}
+    assert json.loads(_ok("test", data).body)["data"] == data
+    monkeypatch.setenv("RUSHES_DESKTOP", "external")
+    shown = json.loads(_ok("test", data).body)["data"]
+    assert shown.pop("title") == command
+    assert "pip install" not in str(shown)

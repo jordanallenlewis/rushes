@@ -24,6 +24,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -32,7 +33,7 @@ APP = ROOT / "desktop" / "src-tauri"
 FFMPEG = tuple(ROOT / "desktop" / "engine" / name for name in ("get_ffmpeg.py", "ffmpeg.json"))
 ICON = ROOT / "docs" / "assets" / "brand" / "icon-512-dark.png"
 PYTHON = "3.13"  # the version docs/how-to/install.md recommends: every extra has packages for it
-EXTRAS = ("all", "serve")
+EXTRAS = ("all", "serve", "lan", "discovery")
 # Tools the engine works without, and that have no package for every system below: the app goes on when they fail.
 OPTIONAL = ("auto-editor",)
 # The oldest systems the app promises (docs/desktop.md) as uv names them, with the macOS version where it counts.
@@ -99,6 +100,35 @@ def check_platforms(requirements: Path) -> None:
         print(f"the engine's packages exist for {name} {macos or ''}".rstrip())
 
 
+def stage_graphics(out: Path) -> dict:
+    """Select only the desktop Python ABI and architecture. The welcome size counts the same wheels uv installs."""
+    packages = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]
+    locked = {p["name"]: p for p in packages}
+    libs = locked["rushes"]["dev-dependencies"]["desktop-cuda"]
+    abi = "cp" + PYTHON.replace(".", "")
+    graphics = {}
+    for system, tag in (("windows", "win_"), ("linux", "manylinux")):
+        names = ["onnxruntime-gpu", *(lib["name"] for lib in libs if system == "linux" or "win32" in lib["marker"])]
+        lines = []
+        size = 0
+        for name in names:
+            package = locked[name]
+            wheels = [
+                w
+                for w in package["wheels"]
+                if re.search(rf"-(?:{abi}-{abi}|py3-none)-{tag}[^/]*?(?:x86_64|amd64)\.whl$", w["url"])
+            ]
+            if len(wheels) != 1 or not wheels[0]["hash"].startswith("sha256:"):
+                raise Refused(f"expected one locked {name} wheel for {system} {abi}")
+            wheel = wheels[0]
+            size += wheel["size"]
+            lines.append(f"{name}=={package['version']} --hash={wheel['hash']}")
+        file = f"cuda-{system}.txt"
+        (out / file).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        graphics[system] = {"requirements": file, "mb": (size + 999_999) // 1_000_000}
+    return graphics
+
+
 def stage_engine(wheel: Path, out: Path, version: str) -> dict:
     """Wheel, requirements and engine.json into ``out``; returns engine.json's content."""
     check_wheel(wheel, version)
@@ -119,6 +149,7 @@ def stage_engine(wheel: Path, out: Path, version: str) -> dict:
         "wheel_sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
         "requirements": "requirements.txt",
         "optional": "optional.txt",
+        "graphics": stage_graphics(out),
     }
     (out / "engine.json").write_text(json.dumps(about, indent=2) + "\n", encoding="utf-8")
     return about

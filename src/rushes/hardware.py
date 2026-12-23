@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import importlib
 import importlib.metadata
 import importlib.util
@@ -209,7 +210,7 @@ def detect(probe_encoders: bool = True, accel: str = "auto") -> dict:
         except Exception:  # noqa: BLE001
             ort = []
     ct2_cuda = 0
-    if py["faster_whisper"]:
+    if py["faster_whisper"] and os.getenv("RUSHES_DESKTOP") != "cpu":
         try:
             import ctranslate2  # noqa: PLC0415
 
@@ -259,6 +260,8 @@ def opencv_conflict(dists: list[str]) -> str | None:
     """A doctor warning when more than one OpenCV distribution shares the ``cv2`` module, else None."""
     if len(dists) < 2:
         return None
+    if os.getenv("RUSHES_DESKTOP"):
+        return "Several OpenCV packages are installed. Reinstall the engine if video processing fails."
     keep = "opencv-python-headless" if "opencv-python-headless" in dists else dists[0]
     return (
         f"{len(dists)} OpenCV distributions are installed ({', '.join(dists)}) and all install the same cv2 module, so "
@@ -937,6 +940,14 @@ def _provider_error_reason(error: BaseException) -> str:
     return text[:300]
 
 
+@functools.cache
+def _preload_cuda() -> None:
+    """Use the NVIDIA wheels beside the managed GPU runtime before the first CUDA session."""
+    import onnxruntime as ort  # noqa: PLC0415
+
+    ort.preload_dlls(directory="")
+
+
 def ort_session(
     model: Path,
     providers: list[str],
@@ -964,6 +975,8 @@ def ort_session(
 
     import onnxruntime as ort  # noqa: PLC0415 - optional extra
 
+    if os.getenv("RUSHES_DESKTOP") == "cuda" and ("cuda" in providers or "CUDAExecutionProvider" in providers):
+        _preload_cuda()
     opts = ort.SessionOptions()
     opts.enable_cpu_mem_arena = False
     if low_memory:

@@ -77,6 +77,7 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | matanyone-2 | none | not called by Rushes: only generic plugin adapter and bench mentions; no call in tree |
 | microsoft-presidio | none | not called by Rushes: no import; PII scan is own regex (scan.py) |
 | mlt-melt | none | not called by Rushes: no call |
+| nvidia-cuda-libraries | none | libraries loaded by faster-whisper and ONNX Runtime: no import of ours |
 | openmontage | none | not called by Rushes: skill/doctrine, excluded or roadmap-only entry; no call in src/rushes |
 | openscreen | none | not called by Rushes: no call |
 | openshorts | none | not called by Rushes: no call |

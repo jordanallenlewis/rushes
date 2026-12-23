@@ -7,6 +7,7 @@
   import { clock, deviceRows, jobTime, lastJobs, type DeviceRow, type Meter } from '../lib/hardware';
   import { choiceBody, currentChoice, holderText } from '../lib/setup';
   import { shell } from '../lib/shell.svelte';
+  import { chrome, requestGraphicsInstall } from '../lib/platform';
   import type { Hardware, HardwareChoice as Choice, HardwareLive, PairedWorker, Sharing, SharingPair, WorkerTest } from '../lib/types';
   import AddWorker from '../components/AddWorker.svelte';
   import EmptyState from '../components/EmptyState.svelte';
@@ -301,6 +302,12 @@
     {#if !app.caps.setup && app.capsLoaded}
       <EmptyState icon="chip" title="This Rushes server does not list its hardware"><p>Update Rushes to choose the devices from the studio.</p></EmptyState>
     {:else if hw}
+      {#if chrome === 'native' && hw.graphics_mb}
+        <button class="btn" onclick={requestGraphicsInstall}>Install NVIDIA support ({hw.graphics_mb} MB)</button>
+        <p class="note pad">The files come from NVIDIA, under NVIDIA's own licence.</p>
+      {:else if chrome === 'native' && !hw.gpu.available && !hw.gpus.length}
+        <p class="note pad">No supported graphics card was found. Local models run on the processor.</p>
+      {/if}
       <div class="cols" aria-hidden="true"><span>Device</span><span>Memory</span><span>Load</span><span>Temp</span><span>State</span><span class="use">Use</span></div>
       <ul class="devices" bind:this={list} aria-label="Devices">
         {#each rows as r, i (r.id)}

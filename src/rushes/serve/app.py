@@ -151,10 +151,27 @@ class Config:
     share_port: int = 8792  # rushes.lan.SHARE_PORT
 
 
+def _desktop_help(value: Any, key: str = "") -> Any:
+    """Stages also send terminal instructions through errors and run events. Leave project content alone."""
+    if isinstance(value, dict):
+        return {k: _desktop_help(v, k) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_desktop_help(v, key) for v in value]
+    if (
+        isinstance(value, str)
+        and key in {"message", "fix", "warnings", "warning", "error", "why", "reason", "detail", "install", "hint", "log"}
+        and "pip install" in value
+    ):
+        return "This feature needs extra software that is unavailable in the desktop app."
+    return value
+
+
 def _json(env: dict, status: int | None = None) -> Response:
     if status is None:
         status = 200 if env["ok"] else STATUS.get((env.get("error") or {}).get("kind"), 500)
     body = json.dumps(env, default=str)
+    if os.getenv("RUSHES_DESKTOP") and "pip install" in body:
+        body = json.dumps(_desktop_help(env), default=str)
     return Response(body, status_code=status, media_type="application/json")
 
 
@@ -2027,7 +2044,11 @@ async def _follow(ws: WebSocket, path: Path) -> None:
                     skipping = False
                     continue
                 if line.strip():
-                    await ws.send_text(line.decode("utf-8", errors="replace"))
+                    text = line.decode("utf-8", errors="replace")
+                    if os.getenv("RUSHES_DESKTOP") and "pip install" in text:
+                        with contextlib.suppress(ValueError):
+                            text = json.dumps(_desktop_help(json.loads(text)))
+                    await ws.send_text(text)
             if len(buf) > WS_MAX_LINE:
                 buf, skipping = b"", True  # a runaway partial line: dropped up to its newline
         if len(chunk) < WS_MAX_LINE:

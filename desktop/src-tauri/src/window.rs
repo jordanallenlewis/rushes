@@ -34,6 +34,10 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .inner_size(1440.0, 900.0)
         .min_inner_size(720.0, 560.0)
         .on_navigation(move |url| {
+            if is_studio(&goes, url) && url.path() == "/desktop/install-graphics" {
+                boot::retry_graphics(&goes);
+                return false;
+            }
             let stays = is_start_page(url) || is_studio(&goes, url);
             if !stays {
                 open_outside(&goes, url);

@@ -339,3 +339,40 @@ def test_worker_reason_is_printable_and_local_fallbacks_are_ignored(tmp_path, tw
 def test_only_offer_matching_builds():
     assert devices.torch_lines(caps({"apple": {"metal": False}}, cpu=None, os="Darwin")) == []
     assert devices.torch_lines(caps({"amd": {}}, cpu=None, os="Windows")) == []
+
+
+def test_desktop_graphics_help(monkeypatch):
+    from rushes.serve import ai
+
+    assert "pip install" in devices._no_runtime("nvidia", "Windows")
+    monkeypatch.setenv("RUSHES_DESKTOP", "cpu")
+    for kind in ("nvidia", "amd", "intel", "apple"):
+        why = devices._no_runtime(kind, "Windows")
+        assert "processor" in why and "pip" not in why
+    assert ai._provider_row(ai.PROVIDERS[0], {})["install"] is None
+    monkeypatch.setattr(devices, "_ct2_gpus", lambda: 1)
+    assert not devices.gpu_ready("cuda")
+
+
+def test_desktop_cuda_needs_both_speech_libraries_and_model_execution(monkeypatch):
+    from rushes.engines.asr import faster_whisper
+
+    runs = []
+    monkeypatch.setattr(devices, "_run_tiny", runs.append)
+    monkeypatch.setattr(faster_whisper, "probe", lambda backend: False)
+    with pytest.raises(RuntimeError, match="speech"):
+        devices.check_desktop_cuda()
+    monkeypatch.setattr(faster_whisper, "probe", lambda backend: backend == "cuda")
+    devices.check_desktop_cuda()
+    assert runs == ["cuda"]
+
+
+def test_desktop_retry_size_is_only_for_the_managed_processor_engine(monkeypatch):
+    monkeypatch.setattr(hardware, "detect", lambda **kw: caps({}, cpu=CORE))
+    monkeypatch.setattr(devices, "usable_gpu", lambda: None)
+    monkeypatch.setattr(devices.settings, "read", dict)
+    monkeypatch.setenv("RUSHES_GRAPHICS_MB", "1800")
+    monkeypatch.setenv("RUSHES_DESKTOP", "cpu")
+    assert devices.report()["graphics_mb"] == 1800
+    monkeypatch.setenv("RUSHES_DESKTOP", "cuda")
+    assert "graphics_mb" not in devices.report()

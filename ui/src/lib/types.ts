@@ -98,6 +98,7 @@ export interface HardwareGpu {
 }
 export interface HardwareWorker { address: string; name: string; memory_gb: number | null; state: 'ok' | 'busy' | 'missing'; why: string; chosen: boolean; }
 export interface Hardware {
+  graphics_mb?: number;
   gpus: HardwareGpu[];
   gpu: { available: boolean; chosen: boolean; missing: string | null };
   /** `name`: the processor's, when the system says it. */

@@ -16,6 +16,7 @@
 
 use crate::engine::{Invocation, Launcher};
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -35,9 +36,25 @@ pub struct Bundle {
     /// Tools the engine works without, in a file of their own: not every supported system has a package for them.
     #[serde(default)]
     pub optional: Option<String>,
+    #[serde(default)]
+    pub graphics: HashMap<String, Download>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Download {
+    pub requirements: String,
+    pub mb: u32,
 }
 
 impl Bundle {
+    pub fn nvidia_mb(&self, system: &str, cards: &str) -> Option<u32> {
+        let download = self.graphics.get(system)?;
+        cards
+            .lines()
+            .any(|line| line.starts_with("GPU "))
+            .then_some(download.mb)
+    }
+
     pub fn read(folder: &Path) -> io::Result<Bundle> {
         let text = fs::read_to_string(folder.join("engine.json"))?;
         serde_json::from_str(&text).map_err(io::Error::from)
@@ -91,7 +108,7 @@ impl Engines {
         let Ok(text) = fs::read_to_string(self.folder(version).join(MARKER)) else {
             return false;
         };
-        let same = bundle.is_none_or(|b| text.trim() == b.wheel_sha256);
+        let same = bundle.is_none_or(|b| text.lines().next() == Some(b.wheel_sha256.as_str()));
         same && self.python(version).exists()
     }
 
@@ -180,12 +197,112 @@ impl Engines {
         Ok(steps)
     }
 
-    /// The last thing an install does.
+    /// Old markers contain just the wheel hash. Replace the marker atomically so a failed
+    /// graphics write cannot invalidate the already installed processor engine.
     pub fn mark_installed(&self, bundle: &Bundle) -> io::Result<()> {
-        fs::write(
-            self.folder(&bundle.version).join(MARKER),
-            &bundle.wheel_sha256,
-        )
+        self.mark_graphics(bundle, "cpu")
+    }
+
+    pub fn mark_graphics(&self, bundle: &Bundle, set: &str) -> io::Result<()> {
+        let marker = self.folder(&bundle.version).join(MARKER);
+        let temp = marker.with_extension("tmp");
+        fs::write(&temp, format!("{}\n{set}\n", bundle.wheel_sha256))?;
+        fs::rename(temp, marker)
+    }
+
+    pub fn graphics(&self, version: &str) -> String {
+        fs::read_to_string(self.folder(version).join(MARKER))
+            .unwrap_or_default()
+            .lines()
+            .nth(1)
+            .unwrap_or("cpu")
+            .to_owned()
+    }
+
+    fn graphics_folder(&self, version: &str) -> PathBuf {
+        self.folder(version).join("graphics")
+    }
+
+    /// The two runtimes own the same module. Only the checked target precedes site-packages.
+    /// The processor copy stays intact even on cancellation, disk full or offline recovery.
+    pub fn graphics_env(&self, version: &str, mut invocation: Invocation) -> Invocation {
+        let folder = self.graphics_folder(version);
+        let nvidia = folder.join("nvidia");
+        let (key, dirs) = if cfg!(windows) {
+            ("PATH", ["cu13/bin/x86_64", "cudnn/bin", "cublas/bin"])
+        } else {
+            ("LD_LIBRARY_PATH", ["cu13/lib", "cudnn/lib", "cublas/lib"])
+        };
+        let old = invocation
+            .env
+            .iter()
+            .rev()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+            .or_else(|| {
+                if invocation.env_remove.iter().any(|k| k == key) {
+                    None
+                } else {
+                    std::env::var_os(key)
+                }
+            })
+            .unwrap_or_default();
+        let paths = dirs
+            .map(|dir| nvidia.join(dir))
+            .into_iter()
+            .chain(std::env::split_paths(&old).filter(|p| !p.as_os_str().is_empty()));
+        if let Ok(value) = std::env::join_paths(paths) {
+            invocation = invocation.env(key, value);
+        }
+        invocation
+            .env("PYTHONPATH", folder)
+            .env("RUSHES_DESKTOP", "cuda")
+    }
+
+    pub fn discard_graphics(&self, bundle: &Bundle) {
+        let _ = self.mark_graphics(bundle, "failed");
+        let _ = fs::remove_dir_all(self.graphics_folder(&bundle.version));
+    }
+
+    pub fn install_graphics(
+        &self,
+        bundle: &Bundle,
+        system: &str,
+        resources: &Path,
+        uv: &Path,
+        mut run: impl FnMut(Invocation) -> bool,
+    ) {
+        let Some(download) = bundle.graphics.get(system) else {
+            return;
+        };
+        let folder = self.graphics_folder(&bundle.version);
+        self.discard_graphics(bundle);
+        let install = self
+            .uv(uv)
+            .args(["pip", "install", "--python"])
+            .arg(self.python(&bundle.version))
+            .arg("--target")
+            .arg(&folder)
+            .args([
+                "--no-deps",
+                "--only-binary",
+                ":all:",
+                "--require-hashes",
+                "-r",
+            ])
+            .arg(resources.join(&download.requirements));
+        let check = Invocation::new(self.python(&bundle.version)).args([
+            "-P",
+            "-c",
+            "from rushes.devices import check_desktop_cuda; check_desktop_cuda()",
+        ]);
+        if fs::create_dir(&folder).is_err()
+            || !run(install)
+            || !run(check)
+            || self.mark_graphics(bundle, "cuda").is_err()
+        {
+            self.discard_graphics(bundle);
+        }
     }
 
     /// Treat a version as not installed, so the next start installs it again.
@@ -333,5 +450,89 @@ mod tests {
         }
         engines.prune(&["0.4.0", "0.3.1"]);
         assert_eq!(engines.installed(), ["0.3.1", "0.4.0"]);
+    }
+
+    #[test]
+    fn only_a_detected_card_with_a_matching_download_has_a_size() {
+        let mut bundle = bundle();
+        bundle.graphics.insert(
+            "windows".into(),
+            Download {
+                requirements: "cuda.txt".into(),
+                mb: 1500,
+            },
+        );
+        assert_eq!(
+            bundle.nvidia_mb("windows", "GPU 0: NVIDIA card"),
+            Some(1500)
+        );
+        assert_eq!(bundle.nvidia_mb("macos", "GPU 0: NVIDIA card"), None);
+        assert_eq!(bundle.nvidia_mb("windows", "No devices were found"), None);
+        assert_eq!(bundle.nvidia_mb("windows", ""), None);
+    }
+
+    #[test]
+    fn a_failed_download_never_activates_a_partial_target() {
+        let engines = Engines::new(folder("partial-cuda"));
+        let mut bundle = bundle();
+        bundle.graphics.insert(
+            "windows".into(),
+            Download {
+                requirements: "cuda.txt".into(),
+                mb: 1500,
+            },
+        );
+        pretend_installed(&engines, &bundle.version, "aa");
+        assert_eq!(engines.graphics(&bundle.version), "cpu");
+        engines.install_graphics(&bundle, "macos", Path::new("res"), Path::new("uv"), |_| {
+            panic!("no download")
+        });
+        engines.install_graphics(&bundle, "windows", Path::new("res"), Path::new("uv"), |i| {
+            assert_eq!(i.program, Path::new("uv"));
+            fs::write(engines.graphics_folder(&bundle.version).join("partial"), "").unwrap();
+            false
+        });
+        assert!(!engines.graphics_folder(&bundle.version).exists());
+        assert!(engines.is_installed(&bundle.version, Some(&bundle)));
+        assert_eq!(engines.graphics(&bundle.version), "failed");
+    }
+
+    #[test]
+    fn failed_graphics_check_leaves_the_cpu_engine_and_a_manual_retry() {
+        let engines = Engines::new(folder("graphics"));
+        let bundle: Bundle = serde_json::from_str(r#"{"version":"1","python":"3.13","wheel":"app","wheel_sha256":"hash","requirements":"base","graphics":{"linux":{"requirements":"cuda.txt","mb":1500}}}"#).unwrap();
+        let python = engines.python("1");
+        fs::create_dir_all(python.parent().unwrap()).unwrap();
+        fs::write(&python, "").unwrap();
+        engines.mark_installed(&bundle).unwrap();
+        let mut steps = vec![];
+        let run = |i: Invocation| {
+            steps.push(i);
+            steps.len() == 1
+        };
+        engines.install_graphics(&bundle, "linux", Path::new("res"), Path::new("uv"), run);
+        assert_eq!(steps.len(), 2);
+        assert!(steps[0].args.iter().any(|a| a == "--require-hashes"));
+        assert!(steps[0].args.iter().any(|a| a == "--target"));
+        assert_eq!(steps[1].program, python);
+        assert!(engines.is_installed("1", Some(&bundle)));
+        assert_eq!(engines.graphics("1"), "failed");
+        assert!(!engines.graphics_folder("1").exists());
+        engines.install_graphics(&bundle, "linux", Path::new("res"), Path::new("uv"), |_| {
+            true
+        });
+        assert_eq!(engines.graphics("1"), "cuda");
+        let gpu = engines.graphics_env("1", Invocation::new(&python));
+        assert!(gpu
+            .env
+            .iter()
+            .any(|(k, v)| k == "PYTHONPATH" && v == engines.graphics_folder("1").as_os_str()));
+        assert!(gpu
+            .env
+            .iter()
+            .any(|(k, v)| k == "RUSHES_DESKTOP" && v == "cuda"));
+        engines.discard_graphics(&bundle);
+        assert!(engines.is_installed("1", Some(&bundle)));
+        assert!(!engines.graphics_folder("1").exists());
     }
 }

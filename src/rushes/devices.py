@@ -39,6 +39,8 @@ def gpu_ready(backend: str) -> bool:
         return False
     if b == "mps":
         return platform.system() == "Darwin" and platform.machine() == "arm64"
+    if b == "cuda" and os.getenv("RUSHES_DESKTOP") == "cpu":
+        return False  # a driver alone can make CTranslate2 report a device
     runtime = hardware.ort_backend_available(b)
     if b == "cuda":
         runtime = runtime or hardware.asr_device("auto", {"ctranslate2_cuda_devices": _ct2_gpus()})[0] == "cuda"
@@ -122,6 +124,8 @@ def _no_runtime(kind: str, os_name: str) -> str:
         install = "rushes[directml]"
     elif kind == "amd" and os_name == "Linux":
         install = "rushes[rocm]"
+    if os.getenv("RUSHES_DESKTOP"):
+        return "This engine cannot run models on this graphics card. Models run on the processor."
     if install:
         return f'No model runtime for it is installed, so models run on the processor. To use it: pip install "{install}".'
     vendor = {"amd": "AMD", "intel": "Intel"}.get(kind, "these")
@@ -244,6 +248,8 @@ def torch_lines(caps: dict) -> list[str]:
     for build in wanted:
         if build in available:
             status = f"{build} available"
+        elif os.getenv("RUSHES_DESKTOP"):
+            status = "Skin and bokeh run on the processor."
         elif build == "MPS":
             status = "MPS unavailable. On Apple silicon install the standard macOS arm64 torch wheel from PyPI"
         else:
@@ -449,7 +455,9 @@ def report() -> dict[str, Any]:
     studio = lease.studio_held() or lease.reserved_by_studio()
     run = lease.busy(lease.LEASE) and not lease.reserved_by_studio()
     desc = describe(caps, accel=str(accel), encode=str(chosen.get("hardware.encode") or "auto"), usable=usable)
+    download = os.getenv("RUSHES_GRAPHICS_MB", "")
     return {
+        **({"graphics_mb": int(download)} if os.getenv("RUSHES_DESKTOP") == "cpu" and download.isdecimal() else {}),
         "gpus": desc["gpus"],
         "gpu": {
             "available": usable is not None,
@@ -747,6 +755,15 @@ def tiny_model() -> bytes:
     nodes = [_msg(1, _msg(1, b"x%d" % i), _msg(1, b"x0"), _msg(2, b"x%d" % (i + 1)), _msg(4, b"MatMul")) for i in range(LAYERS)]
     graph = _msg(7, *nodes, _msg(2, b"check"), value(11, b"x0"), value(12, b"x%d" % LAYERS))
     return _int(1, 8) + graph + _msg(8, _msg(1, b""), _int(2, 13))
+
+
+def check_desktop_cuda() -> None:
+    """The app runs this in a disposable process before it enables the graphics packages."""
+    from .engines.asr import faster_whisper  # noqa: PLC0415
+
+    if not faster_whisper.probe("cuda"):
+        raise RuntimeError("The speech engine could not load its CUDA libraries.")
+    _run_tiny("cuda")
 
 
 def _run_tiny(backend: str) -> float:
