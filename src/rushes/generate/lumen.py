@@ -6,7 +6,8 @@ perfect loops. Rushes vendors none of it: ``rushes tools install lumen`` downloa
 ``RUSHES_LUMEN_DIR`` or the provider table's ``path`` points at a checkout of the user's own instead.
 
 Rushes drives the studio's own page headless (Playwright Chromium, the ``cards`` extra) in a child process with a
-deadline: every network request is refused (the page asks for web fonts and analytics; the shader needs neither),
+deadline, without the user's secrets or a network (`rushes.closed`): every network request is refused (the page asks
+for web fonts and analytics; the shader needs neither),
 ``Math.random`` is seeded so LUMEN's per-style randomizer picks the same form, texture and motion for the same seed, the
 style is locked, the palette is replaced by one built from the brand colours (`palette`), and frames are read back from
 its WebGL2 canvas with ``Engine.renderAt(phase)``. Without a GPU Chromium renders through SwiftShader on the CPU.
@@ -36,6 +37,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from .. import closed
 from ..contract import RushesError
 from ..util import log, user_cache_dir
 from .providers import Capability, Generated, Limits, Provider, ProviderKind, Request
@@ -222,18 +224,15 @@ def _version(d: Path) -> str:
 def _run(job: dict[str, Any], timeout_s: float) -> dict[str, Any]:
     """Run one render job in a child process with a deadline; its JSON result, or `LumenError`."""
     try:
-        r = subprocess.run(
-            [sys.executable, "-m", "rushes.generate.lumen", json.dumps(job)],
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-        )
+        with closed.closed_command([sys.executable, "-m", "rushes.generate.lumen", json.dumps(job)]) as shut:
+            r = subprocess.run(shut.command, env=closed.page_env(), capture_output=True, text=True, timeout=timeout_s)
+            network = closed.record(shut.network, shut.why)
     except subprocess.TimeoutExpired as e:
         raise LumenError(f"LUMEN render took longer than {timeout_s:.0f} s") from e
     if r.returncode != 0:
         raise LumenError(f"LUMEN render failed: {(r.stderr or r.stdout).strip()[-600:]}")
     try:
-        return json.loads(r.stdout.strip().splitlines()[-1])
+        return json.loads(r.stdout.strip().splitlines()[-1]) | network
     except (ValueError, IndexError) as e:
         raise LumenError(f"LUMEN render gave no result: {r.stdout[-300:]}") from e
 
@@ -306,6 +305,7 @@ def loop(
         "renderer": got.get("renderer"),
         "cache_key": key,
         "asset": clip.name,
+        **{k: got[k] for k in ("network", "network_why") if k in got},
     }
     meta_path.write_text(json.dumps(meta, indent=2) + "\n")
     return clip, meta
@@ -363,8 +363,9 @@ def _child(job: dict[str, Any]) -> dict[str, Any]:  # pragma: no cover - the chi
 
     index = Path(job["checkout"]) / "index.html"
     out = Path(job["out"])
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True, args=["--enable-unsafe-swiftshader", "--mute-audio"])
+    with closed.closed_proxy() as port, sync_playwright() as pw:
+        args = ["--enable-unsafe-swiftshader", "--mute-audio", *closed.browser_args(port)]
+        browser = pw.chromium.launch(headless=True, args=args)
         try:
             page = browser.new_page(viewport={"width": 1280, "height": 800})
             page.route("**/*", lambda route: route.continue_() if route.request.url.startswith("file:") else route.abort())

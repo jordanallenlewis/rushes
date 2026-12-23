@@ -8,7 +8,9 @@ into ``<user cache>/node/hyperframes@<pin>`` (``RUSHES_HYPERFRAMES_DIR`` moves i
 together with the headless browser it renders in (``chrome-headless-shell`` at the version HyperFrames 0.10.63
 manages, downloaded by the pinned ``@puppeteer/browsers`` into the same folder). That command is the only network use;
 ``rushes run`` never downloads: the browser path is fixed by ``HYPERFRAMES_BROWSER_PATH`` and every invocation runs
-with telemetry, update checks and automatic installs turned off (`hyperframes_env`). Never ``npx <pkg>@latest``.
+with telemetry, update checks and automatic installs turned off (`hyperframes_env`). Never ``npx <pkg>@latest``. A
+render gets only the variables a renderer needs and no way to a network (`rushes.closed`); an installer gets those, the
+proxy and certificate settings and what it reads itself (`rushes.closed.install_env`).
 
 Node comes from ``RUSHES_NODE`` (a path to the ``node`` binary), else the node recorded at install time, else Rushes'
 private Node, else ``node`` on ``PATH``; it must be at least 22.19. When none is (Debian 13 ships Node 20), ``rushes
@@ -34,6 +36,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from . import closed
 from .contract import RushesError
 from .util import deep_filter_path, log, user_cache_dir, user_data_dir
 
@@ -58,7 +61,7 @@ LOCK_DIR = Path(__file__).resolve().parent / "data" / "node" / "hyperframes"
 MANIFEST = "rushes-install.json"
 
 # Every HyperFrames call: no telemetry, no update check or self-install, no optional downloads, no skills sync, and the
-# page may only reach the local render server.
+# page may not reach private addresses. `rushes.closed` closes the network as a whole.
 QUIET_ENV = {
     "HYPERFRAMES_NO_TELEMETRY": "1",
     "DO_NOT_TRACK": "1",
@@ -86,7 +89,8 @@ def install_dir() -> Path:
 
 def _version(node: str) -> tuple[int, int, int] | None:
     try:
-        out = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=20).stdout.strip()
+        probe = subprocess.run([node, "--version"], env=closed.page_env(), capture_output=True, text=True, timeout=20)
+        out = probe.stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
     m = re.match(r"v?(\d+)\.(\d+)\.(\d+)", out)
@@ -397,8 +401,9 @@ def hyperframes_status() -> dict[str, Any]:
 
 
 def hyperframes_env(d: Path, base: dict[str, str] | None = None) -> dict[str, str]:
-    """The environment of every HyperFrames call: telemetry and updates off, config and caches inside ``d``."""
-    env = dict(os.environ if base is None else base)
+    """The environment of every HyperFrames call: the variables a renderer needs (or ``base``), telemetry and updates
+    off, config and caches inside ``d``."""
+    env = closed.page_env() if base is None else dict(base)
     env.update(QUIET_ENV)
     env["HYPERFRAMES_CONFIG_DIR"] = str(d / "config")
     env["HYPERFRAMES_CACHE_DIR"] = str(d / "cache")  # render history and locks stay in the install, not ~/.cache
@@ -456,7 +461,7 @@ def install_hyperframes(force: bool = False) -> dict[str, Any]:
     d.mkdir(parents=True, exist_ok=True)
     for f in ("package.json", "package-lock.json"):
         shutil.copyfile(LOCK_DIR / f, d / f)
-    env = hyperframes_env(d)
+    env = hyperframes_env(d, closed.install_env("npm"))
     env["PATH"] = str(Path(node).parent) + os.pathsep + env.get("PATH", "")
     log(f"hyperframes {HYPERFRAMES_PIN}: npm ci into {d}")
     _run([*npm_cmd, "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--omit=dev"], d, env)
@@ -465,6 +470,7 @@ def install_hyperframes(force: bool = False) -> dict[str, Any]:
         raise RushesError("stage_failed", f"installed hyperframes {got}, expected {HYPERFRAMES_PIN}", fix="re-run with --force")
     browsers = d / "node_modules" / "@puppeteer" / "browsers" / "lib" / "main-cli.js"
     log(f"hyperframes {HYPERFRAMES_PIN}: chrome-headless-shell {CHROME_PIN} into {d / 'chrome'}")
+    env = hyperframes_env(d, closed.install_env())  # the registry's sign-in was for npm alone
     out = _run([node, str(browsers), "install", f"chrome-headless-shell@{CHROME_PIN}", "--path", str(d / "chrome")], d, env)
     exe = next(
         (Path(t) for t in out.split() if t.endswith("chrome-headless-shell") or t.endswith("chrome-headless-shell.exe")), None
@@ -559,7 +565,7 @@ def _packages(*requirements: str) -> None:
 
     uv = os.environ.get("RUSHES_UV") or shutil.which("uv")
     cmd = [uv, "pip", "install", "--python", sys.executable] if uv else [sys.executable, "-m", "pip", "install"]
-    _run([*cmd, *requirements], Path.cwd(), dict(os.environ))
+    _run([*cmd, *requirements], Path.cwd(), closed.install_env("python"))
 
 
 def _install_best_item(key: str) -> None:
@@ -594,7 +600,7 @@ def _install_best_item(key: str) -> None:
             dest.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=dest.parent) as folder:
                 root = Path(folder)
-                _run(["git", "clone", "--depth", "1", "--branch", pin, cin.UPSTREAM, "source"], root, dict(os.environ))
+                _run(["git", "clone", "--depth", "1", "--branch", pin, cin.UPSTREAM, "source"], root, closed.install_env("git"))
                 studio = root / "source" / "skills" / "cinetic-studio"
                 if not all((studio / "scripts" / f).is_file() for f in cin.NEEDED):
                     raise RuntimeError("Cinetic Studio scripts missing from release")
@@ -615,7 +621,7 @@ def _install_best_item(key: str) -> None:
                 MODEL,
             ],
             Path.cwd(),
-            dict(os.environ),
+            closed.install_env("huggingface"),
         )
     else:
         raise ValueError(key)

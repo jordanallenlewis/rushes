@@ -324,7 +324,7 @@ def test_jobs_refuse_to_start_without_lumen(tmp_path, no_lumen):
 
 def test_run_turns_a_hang_or_a_crash_into_a_lumen_error(monkeypatch):
     def hang(cmd, **kw):  # noqa: ANN001, ANN003
-        assert cmd[1:3] == ["-m", "rushes.generate.lumen"] and kw["timeout"] == 5
+        assert cmd[-3:-1] == ["-m", "rushes.generate.lumen"] and kw["timeout"] == 5
         raise subprocess.TimeoutExpired(cmd, 5)
 
     monkeypatch.setattr(lumen.subprocess, "run", hang)
@@ -335,7 +335,8 @@ def test_run_turns_a_hang_or_a_crash_into_a_lumen_error(monkeypatch):
         lumen._run({}, 5)  # noqa: SLF001
     ok = subprocess.CompletedProcess([], 0, 'log line\n{"frames": 3}\n', "")
     monkeypatch.setattr(lumen.subprocess, "run", lambda cmd, **kw: ok)
-    assert lumen._run({}, 5) == {"frames": 3}  # noqa: SLF001
+    got = lumen._run({}, 5)  # noqa: SLF001
+    assert got["frames"] == 3 and got["network"] in ("namespace", "settings")
     monkeypatch.setattr(lumen.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", ""))
     with pytest.raises(lumen.LumenError, match="no result"):
         lumen._run({}, 5)  # noqa: SLF001

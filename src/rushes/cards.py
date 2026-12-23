@@ -34,6 +34,7 @@ from urllib.request import url2pathname
 from PIL import Image
 
 from .broll import kept_words, norm, phrase_tokens
+from .closed import page_env
 from .decision_id import decision_key, ms
 from .timeline import Piece, to_output
 from .util import user_cache_dir
@@ -1565,6 +1566,7 @@ def _run_browser(request: dict, timeout_ms: int, *, resolver=None, fetcher=None)
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
+            env=page_env() | {k: v for k, v in os.environ.items() if k.startswith("_RUSHES_")},
             start_new_session=os.name == "posix",
             creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0,
         )

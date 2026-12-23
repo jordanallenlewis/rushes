@@ -96,8 +96,9 @@ re-renders from graphics onward and checks once more.
   (`rushes/data/node/hyperframes/package-lock.json`, `npm ci --ignore-scripts`) into
   `~/.cache/rushes/node/hyperframes@0.10.63`, with chrome-headless-shell 158.0.8127.107 checked against the folder
   digests HyperFrames pins. That command is the only network use; `rushes run` never installs or downloads. Every call
-  sets `HYPERFRAMES_NO_TELEMETRY=1`, `DO_NOT_TRACK=1`, no update check, no auto-install, a page restricted to the local
-  render server, and keeps HyperFrames' config, history and locks inside the install folder. Rushes never runs
+  sets `HYPERFRAMES_NO_TELEMETRY=1`, `DO_NOT_TRACK=1`, no update check, no auto-install, a page without a network or your
+  environment's secrets ([what a card can reach](../how-to/graphics.md#what-a-card-can-reach)), and keeps
+  HyperFrames' config, history and locks inside the install folder. Rushes never runs
   `npx <pkg>@latest` or the cloud, share, auto, publish or transcribe commands. Its dependency tree is permissive except
   sharp's prebuilt libvips (LGPL-3.0), loaded only inside the HyperFrames process.
 - Needs Node 22.19 or newer: `node` on `PATH`, or `RUSHES_NODE=/path/to/node` (recorded at install).

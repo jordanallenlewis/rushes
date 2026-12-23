@@ -722,7 +722,7 @@ def test_hyperframes_env_disables_telemetry(tmp_path, monkeypatch):
     for arg in seen["cmd"]:
         assert "@latest" not in arg and "npx" not in Path(arg).name
         assert arg not in ("cloud", "auto", "share", "publish", "upload", "login")
-    assert str(inst) in seen["cmd"][1]  # the pinned install's binary, never a global one
+    assert seen["cmd"][seen["cmd"].index("render") - 1] == str(tools.hyperframes_bin(inst))  # the pinned one, never a global
 
 
 # ------------------------------------------------------------------------------------------------- golden (node)
@@ -1411,3 +1411,28 @@ def test_html_closing_text_waits_for_the_scrim(tmp_path, template):
     assert [r[0] for r in rows] == pytest.approx([0, 0.578125, 0.984375, 1, 1])
     assert all(r[1:] == ["hidden", "hidden"] for r in rows[:3])
     assert all(r[1:] == ["visible", "visible"] for r in rows[3:])
+
+
+@ffmpeg_only
+def test_how_each_card_was_closed_is_recorded_and_warned_about_once(ctx_factory, fake_graphics, monkeypatch):
+    import dataclasses
+    import io
+
+    from rushes import closed
+    from rushes.events import Events
+
+    draw = fake_graphics.fn
+    why = "network namespace unavailable (Operation not permitted)"
+    monkeypatch.setattr(fake_graphics, "fn", lambda q, c: dataclasses.replace(draw(q, c), network="settings", network_why=why))
+    monkeypatch.setattr(closed.sys, "platform", "linux")
+    tc = {"template": "title-card/clean", "title": "Opening", "subtitle": "", "hold": 3.0}
+    chapters = [{"t": 0.0, "title": "Intro"}, {"t": 20.0, "title": "Later"}]
+    ctx = _ctx(ctx_factory, runtime=60.0, chapters=chapters, **{"graphics.title_card": tc, "graphics.chapter_cards": True})
+    sink = io.StringIO()
+    ctx.events = Events(sinks=[sink], throttle_s=0.0, work_file=False)
+    ctx.events.start_run(ctx.outdir, ["graphics"], take="take", profile="t")
+    assert run_stage(ctx, load_stages()["graphics"])
+    cues = read_artifact(ctx.w("graphics.json"), "graphics")["cues"]
+    assert len(cues) == 2 and all((c["network"], c["network_why"]) == ("settings", why) for c in cues)
+    said = [e for e in map(json.loads, sink.getvalue().splitlines()) if e["type"] == "notice" and why in e["message"]]
+    assert len(said) == 1 and said[0]["kind"] == "warning" and "What a card can reach" in said[0]["fix"]

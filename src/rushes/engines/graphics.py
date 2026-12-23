@@ -12,7 +12,8 @@ brand's font, else the bundled OFL Inter).
 Engines: ``graphics/hyperframes`` (the default; the pinned, telemetry-free install from `rushes.tools`, rendered out
 of process in headless Chrome; Apache-2.0) and ``fake_engine()`` (numpy rectangles on the same motion schedule, for
 tests; not registered: tests call ``GRAPHICS.register``). A missing Node or install is ``unavailable`` with the fix
-``rushes tools install hyperframes``; ``rushes run`` never installs or downloads anything.
+``rushes tools install hyperframes``; ``rushes run`` never installs or downloads anything. The page renders without the
+user's secrets and without a network (`rushes.closed`); ``GraphicsRes.network`` says how that was done.
 
 Invariants:
 - Pad a one-frame shortfall with transparency and reject a three-frame shortfall. Test: tests/test_graphics.py::test_conform_pads_short_render_with_transparent_frame_and_fails_beyond
@@ -31,7 +32,7 @@ from typing import Any
 
 import numpy as np
 
-from .. import tools
+from .. import closed, tools
 from ..ffpipe import Pipe
 from ..fonts import BOLD, REGULAR
 from ..media import count_frames, fps_rational, probe, video_stream
@@ -63,6 +64,8 @@ class GraphicsReq:
 class GraphicsRes:
     clip: Path
     frames: int
+    network: str = ""  # how the page was kept off the network: `closed.NAMESPACE` or `closed.SETTINGS`; "" draws no page
+    network_why: str = ""  # with `closed.SETTINGS`: why there was no namespace
 
 
 GRAPHICS: Port[GraphicsReq, GraphicsRes] = Port("graphics")
@@ -246,9 +249,12 @@ def _render_hyperframes(req: GraphicsReq, ctx: EngineCtx) -> GraphicsRes:
     prepare_project(req, project)
     out = ctx.scratch / "clip.mov"
     cmd = hyperframes_command(d, str(st["node"]), project, out, req.fps)
-    env = tools.hyperframes_env(d)
     try:
-        r = subprocess.run(cmd, cwd=str(project), env=env, capture_output=True, text=True, timeout=120 + 30 * req.duration)
+        with closed.closed_proxy() as port, closed.closed_command(cmd) as shut:
+            env = tools.hyperframes_env(d) | closed.node_env(port)
+            limit = 120 + 30 * req.duration
+            r = subprocess.run(shut.command, cwd=str(project), env=env, capture_output=True, text=True, timeout=limit)
+            network, why = shut.network, shut.why
     except subprocess.TimeoutExpired as e:
         raise EngineError("failed", f"HyperFrames render timed out after {e.timeout:.0f} s") from e
     if r.returncode != 0 or not out.is_file():
@@ -258,7 +264,7 @@ def _render_hyperframes(req: GraphicsReq, ctx: EngineCtx) -> GraphicsRes:
     if have != n:
         ctx.log(f"conformed {have} -> {n} frames")
     check_clip(out, n)
-    return GraphicsRes(out, n)
+    return GraphicsRes(out, n, network, why)
 
 
 hyperframes: FnEngine = GRAPHICS.engine(
