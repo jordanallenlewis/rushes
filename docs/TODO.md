@@ -7,18 +7,6 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 
 ## P0: Broken or blocking. Fix now.
 
-- [#552](https://github.com/jordanallenlewis/rushes/issues/552) Invocation contracts for every component Rushes calls, with a coverage table  
-  _0.4: Steer the edit; enhancement_  
-  Follow-up to #546.
-- [#590](https://github.com/jordanallenlewis/rushes/issues/590) Desktop app: spike a small native shell around the local studio  
-  _0.4: Steer the edit; enhancement; area:ui_  
-  The browser studio (rushes serve) already runs locally.
-- [#689](https://github.com/jordanallenlewis/rushes/issues/689) bokeh: a duplicate silhouette of the speaker shows in the blurred background (white or black ghost)  
-  _0.4: Steer the edit; bug_  
-  Seen on a full-length interview run (NASA climate interview, 8:19, 4K, main at 57e9f1e).
-- [#702](https://github.com/jordanallenlewis/rushes/issues/702) perf: skin, bokeh and thumbnail picture work on the GPU (local or remote), render on the fastest encoder  
-  _0.4: Steer the edit_  
-  In the full-length interview run (8:19 master, 4K), the stages that use a GPU were fast and the stages on the CPU took most of the 6.5 hour…
 - [#810](https://github.com/jordanallenlewis/rushes/issues/810) desktop: use the graphics card without a terminal step  
   _0.4: Steer the edit_  
   The desktop app installs the engine for the processor only (EXTRAS = all, serve in scripts/desktop_stage.py).
@@ -28,9 +16,6 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#816](https://github.com/jordanallenlewis/rushes/issues/816) A finished edit proves that the best tools were used, or says why not  
   _0.4: Steer the edit; enhancement_  
   After a run Rushes notes which tool did each job, but only for some jobs, and the note can never fail a run.
-- [#817](https://github.com/jordanallenlewis/rushes/issues/817) A connected agent cannot start an edit before it has read the Rushes skills  
-  _0.4: Steer the edit; enhancement_  
-  An agent such as Claude Code or Codex can drive Rushes over MCP.
 - [#824](https://github.com/jordanallenlewis/rushes/issues/824) feat(profiles): a profile file that is safe to share and looks the same later  
   _0.4.5: Shared styles; enhancement; area:profiles_  
   Work packages P1 to P3, on top of the export and import from #396.
@@ -40,6 +25,21 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#826](https://github.com/jordanallenlewis/rushes/issues/826) feat(ui): browse styles, look at examples and get one in the studio  
   _0.4.5: Shared styles; enhancement; area:ui_  
   Work package P6.
+- [#827](https://github.com/jordanallenlewis/rushes/issues/827) feat(ui): ratings, comments and reports for shared styles  
+  _0.4.5: Shared styles; enhancement; area:ui_  
+  Work package P7.
+- [#829](https://github.com/jordanallenlewis/rushes/issues/829) docs: a starter set of polished styles for the first day  
+  _0.4.5: Shared styles; enhancement; area:profiles_  
+  An empty gallery helps nobody.
+- [#849](https://github.com/jordanallenlewis/rushes/issues/849) storyboard: a playable sketch of the whole video before any heavy work  
+  _0.4.5: Shared styles; enhancement_  
+  Before any heavy work, Rushes shows a rough, playable sketch of the finished video.
+- [#850](https://github.com/jordanallenlewis/rushes/issues/850) edits: undo anything, in any order, and remake only what changed  
+  _0.4.5: Shared styles; enhancement_  
+  Every change in Rushes can be undone, at any time and in any order, and only the part it touches is made again.
+- [#702](https://github.com/jordanallenlewis/rushes/issues/702) perf: skin, bokeh and thumbnail picture work on the GPU (local or remote), render on the fastest encoder  
+  _0.5: Short-form action reels_  
+  In the full-length interview run (8:19 master, 4K), the stages that use a GPU were fast and the stages on the CPU took most of the 6.5 hour…
 - [#61](https://github.com/jordanallenlewis/rushes/issues/61) Speed: thumbnails, skin evening and background blur dominate a CPU run  
   _0.7: Formats proven on a public benchmark; enhancement; area:workers_  
   On a CPU-only machine the thumbnails stage takes about 20 minutes; skin evening takes about 13 and background blur about 9 on a 60 second i…
@@ -49,27 +49,12 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#383](https://github.com/jordanallenlewis/rushes/issues/383) Order of operations: keep a clean layered picture; derived outputs compose from layers, the master is a leaf  
   _0.3: Finish the first formats; enhancement_  
   Rushes should run its stages in an order that keeps every option open and every output at the best quality it can have.
+- [#828](https://github.com/jordanallenlewis/rushes/issues/828) feat(profiles): a signed list of shared styles that works when the site is down  
+  _0.4.5: Shared styles; enhancement; area:profiles_  
+  Work package P12.
 - [#147](https://github.com/jordanallenlewis/rushes/issues/147) Skin and background blur should use a free GPU worker instead of only the local CPU  
-  _0.4: Steer the edit; enhancement_  
+  _0.5: Short-form action reels; enhancement_  
   What happens
-- [#298](https://github.com/jordanallenlewis/rushes/issues/298) graphics: animated spoken-phrase cards and grouped word entrances  
-  _0.4: Steer the edit; enhancement; help wanted; area:profiles_  
-  Captions show every word the same way, and cards (lower third, title, stat, chapter) fade or slide in as a block.
-- [#315](https://github.com/jordanallenlewis/rushes/issues/315) perf(matte): overlap piece upload, GPU compute and download on a remote worker  
-  _0.4: Steer the edit_  
-  On a long 4K take (10:31, about 18,900 frames) with matting on a remote GPU worker, the matte stage runs at roughly 1.1–2.4 frames/s and it…
-- [#414](https://github.com/jordanallenlewis/rushes/issues/414) parity: layered timeline export with every decision on its own track (Premiere, Resolve, Final Cut)  
-  _0.4: Steer the edit; enhancement_  
-  The exported timeline (timeline.otio / timeline.edl) carries the cuts.
-- [#520](https://github.com/jordanallenlewis/rushes/issues/520) render: finished master runs a constant 1-4 frames early against edl.json output times  
-  _0.4: Steer the edit; bug_  
-  On two profile renders of the nasa-gavin-60 test clip, sound and picture stay in sync (0-frame audio-picture delta at all confident points).
-- [#561](https://github.com/jordanallenlewis/rushes/issues/561) qa: re-transcribe the finished master and compare it with the plan  
-  _0.4: Steer the edit; enhancement_  
-  After render, run the speech engine on the finished master and compare it with the planned kept sentences and the caption text.
-- [#784](https://github.com/jordanallenlewis/rushes/issues/784) copilot: a connected AI service directs the edit and sends helpers  
-  _0.4: Steer the edit; enhancement_  
-  Rushes makes a finished video with local models alone, and that stays the default.
 - [#220](https://github.com/jordanallenlewis/rushes/issues/220) Signals-first highlight scoring  
   _0.5: Short-form action reels; enhancement; help wanted; area:reels_  
   Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
@@ -100,9 +85,18 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#230](https://github.com/jordanallenlewis/rushes/issues/230) Telemetry overlays, hook text and cover frame  
   _0.5: Short-form action reels; enhancement; help wanted; area:reels_  
   Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#298](https://github.com/jordanallenlewis/rushes/issues/298) graphics: animated spoken-phrase cards and grouped word entrances  
+  _0.5: Short-form action reels; enhancement; help wanted; area:profiles_  
+  Captions show every word the same way, and cards (lower third, title, stat, chapter) fade or slide in as a block.
+- [#315](https://github.com/jordanallenlewis/rushes/issues/315) perf(matte): overlap piece upload, GPU compute and download on a remote worker  
+  _0.5: Short-form action reels_  
+  On a long 4K take (10:31, about 18,900 frames) with matting on a remote GPU worker, the matte stage runs at roughly 1.1–2.4 frames/s and it…
 - [#411](https://github.com/jordanallenlewis/rushes/issues/411) parity: gameplay profile that edits the whole video around detected moments  
   _0.5: Short-form action reels; enhancement_  
   The built-in gameplay profile is still v0.1: silence tightening and captions.
+- [#784](https://github.com/jordanallenlewis/rushes/issues/784) copilot: a connected AI service directs the edit and sends helpers  
+  _0.5: Short-form action reels; enhancement_  
+  Rushes makes a finished video with local models alone, and that stays the default.
 - [#86](https://github.com/jordanallenlewis/rushes/issues/86) feat(generate): vendor-neutral media generation (local models first, any API or subscription CLI opt-in)  
   _0.6: Edit anything; enhancement_  
   Context.
@@ -124,6 +118,18 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#301](https://github.com/jordanallenlewis/rushes/issues/301) Matte: motion-blurred fingertips keep their alpha to the blur's edge, without hard steps in the cut-out  
   _0.7: Formats proven on a public benchmark; bug_  
   Follow-up to #179 (remainder after #262 and #285).
+- [#561](https://github.com/jordanallenlewis/rushes/issues/561) qa: re-transcribe the finished master and compare it with the plan  
+  _0.7: Formats proven on a public benchmark; enhancement_  
+  After render, run the speech engine on the finished master and compare it with the planned kept sentences and the caption text.
+- [#414](https://github.com/jordanallenlewis/rushes/issues/414) parity: layered timeline export with every decision on its own track (Premiere, Resolve, Final Cut)  
+  _0.8: Publish and accessible outputs; enhancement_  
+  The exported timeline (timeline.otio / timeline.edl) carries the cuts.
+- [#831](https://github.com/jordanallenlewis/rushes/issues/831) feat(publish): connect your YouTube channel in the studio and publish from there  
+  _0.8: Publish and accessible outputs; enhancement; area:ui_  
+  Uploading to YouTube works today (rushes publish), but it needs a Google Cloud project of your own and the command line.
+- [#832](https://github.com/jordanallenlewis/rushes/issues/832) feat(publish): publish to Instagram, TikTok and other platforms from the studio  
+  _0.8: Publish and accessible outputs; enhancement; area:ui_  
+  The same panel as for YouTube, one platform at a time, behind the existing Publisher interface.
 - [#101](https://github.com/jordanallenlewis/rushes/issues/101) macOS and Windows test suites must pass (nightly gate)  
   _0.9: Stable contract and trust; tests; platform:windows; platform:macos; ci_  
   The nightly build (#85, .github/workflows/nightly.yml) runs the full suite on ubuntu, macOS and Windows x Python 3.11 and 3.13.
@@ -145,27 +151,6 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 
 ## P2: Planned for an upcoming milestone.
 
-- [#93](https://github.com/jordanallenlewis/rushes/issues/93) Per-stage device override: let the run API and scheduler honour a chosen device  
-  _0.4: Steer the edit; enhancement; area:ui; area:workers_  
-  Part of #56 (compute choice).
-- [#595](https://github.com/jordanallenlewis/rushes/issues/595) setup: reserve the selected GPUs and workers for Rushes  
-  _0.4: Steer the edit; enhancement_  
-  When a person picks a GPU or another computer for Rushes, they expect it to be there for their edit.
-- [#596](https://github.com/jordanallenlewis/rushes/issues/596) setup: find other computers on the network that can lend a GPU  
-  _0.4: Steer the edit; enhancement_  
-  A remote worker works today, but you type its address and token by hand (docs/remote-workers.md).
-- [#597](https://github.com/jordanallenlewis/rushes/issues/597) setup: connect AI services from one screen  
-  _0.4: Steer the edit; enhancement_  
-  Rushes can use a local model server, an API you choose, or an agent program you already have.
-- [#598](https://github.com/jordanallenlewis/rushes/issues/598) setup: a guided first run for footage, AI and hardware  
-  _0.4: Steer the edit; enhancement_  
-  A new user meets Rushes through a list of settings.
-- [#723](https://github.com/jordanallenlewis/rushes/issues/723) serve: real endpoints for the studio's hardware, workers and profile screens  
-  _0.4: Steer the edit; enhancement_  
-  The studio's hardware screen, add-worker flow and profile editor use four capabilities that only the UI mock provides today (#722).
-- [#725](https://github.com/jordanallenlewis/rushes/issues/725) desktop: title bar and start page follow the studio's theme  
-  _0.4: Steer the edit; enhancement_  
-  The desktop title bar follows the system's light or dark setting, not the studio's.
 - [#219](https://github.com/jordanallenlewis/rushes/issues/219) Action-footage ingest and telemetry extraction  
   _0.5: Short-form action reels; enhancement; help wanted; area:reels_  
   Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
@@ -250,9 +235,18 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#344](https://github.com/jordanallenlewis/rushes/issues/344) feat(captions): line-break rules per language instead of English-only word lists  
   _0.8: Publish and accessible outputs; enhancement; area:captions; project_  
   Context
+- [#93](https://github.com/jordanallenlewis/rushes/issues/93) Per-stage device override: let the run API and scheduler honour a chosen device  
+  _0.9: Stable contract and trust; enhancement; area:ui; area:workers_  
+  Part of #56 (compute choice).
 - [#340](https://github.com/jordanallenlewis/rushes/issues/340) ui: automated accessibility scan in the browser tests, and fix what it finds  
   _0.9: Stable contract and trust; accessibility; help wanted; tests; area:ui_  
   Context
+- [#595](https://github.com/jordanallenlewis/rushes/issues/595) setup: reserve the selected GPUs and workers for Rushes  
+  _0.9: Stable contract and trust; enhancement_  
+  When a person picks a GPU or another computer for Rushes, they expect it to be there for their edit.
+- [#725](https://github.com/jordanallenlewis/rushes/issues/725) desktop: title bar and start page follow the studio's theme  
+  _0.9: Stable contract and trust; enhancement_  
+  The desktop title bar follows the system's light or dark setting, not the studio's.
 - [#81](https://github.com/jordanallenlewis/rushes/issues/81) Launch: product-release video for 1.0  
   _1.0: Launch; documentation_  
   Context.
@@ -277,9 +271,6 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#652](https://github.com/jordanallenlewis/rushes/issues/652) Thumbnail formats: three candidates use three different proven layouts  
   _no milestone; enhancement_  
   Today the three candidates share one style and differ in the frame.
-- [#660](https://github.com/jordanallenlewis/rushes/issues/660) matte: one empty frame moves the worker to fp32 for every later piece  
-  _no milestone; bug_  
-  _GuardedFp16Session._check treats an all-black alpha like a non-finite one and switches to fp32.
 - [#705](https://github.com/jordanallenlewis/rushes/issues/705) cut: hold the last good picture over a short flash of damage in a separate camera file  
   _no milestone; bug_  
   Follow-up to #696.
@@ -409,6 +400,18 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 
 ## Not yet prioritised
 
+- [#864](https://github.com/jordanallenlewis/rushes/issues/864) studio: the right bar is one conversation with the agent  
+  _0.4.5: Shared styles; P1_  
+  The right bar of the studio is one conversation with the agent.
+- [#866](https://github.com/jordanallenlewis/rushes/issues/866) perf: use a paired computer's processor and GPU for every heavy stage  
+  _0.4.5: Shared styles; P1_  
+  With a second computer paired, only its GPU is used, only for transcription, matting, skin and background blur, and it often waits for the…
+- [#870](https://github.com/jordanallenlewis/rushes/issues/870) feat(ai): prove every AI step keeps its editing skills for the whole run  
+  _0.4.5: Shared styles; P1_  
+  Every AI step must work with the editing skills meant for it, all the way through a run.
+- [#882](https://github.com/jordanallenlewis/rushes/issues/882) Captions: a word after a pause lights up when its sound starts  
+  _0.4: Steer the edit; P1_  
+  The caption highlight starts at a word's first letter spike from the CTC aligner.
 - [#348](https://github.com/jordanallenlewis/rushes/issues/348) Flaky test: test_cancel_kills_children_that_outlive_the_leader  
   _no milestone; bug; P2_  
   tests/test_serve_runs.py::test_cancel_kills_children_that_outlive_the_leader failed on a docs-only PR (#347, Python 3.11 job, run 501259911…

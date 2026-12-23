@@ -57,8 +57,7 @@ def test_picture_change_inside_last_word_keeps_the_caption_lit_to_its_end():
     nxt = min(e.start for e in evs if e.start > 20600)
     assert shown[-1].end == nxt  # the line stays visible until the next cue
     assert len({e.plaintext for e in shown}) == 1
-    assert all(r"\1c" in e.text for e in shown[:-1]) and r"\1c" not in shown[-1].text
-    assert abs(shown[-1].start - 20554) < 40
+    assert all(r"\1c" in e.text for e in shown)  # the last word keeps its light until the caption goes
     assert "\\pos(960,928)" in shown[0].text and "\\pos(960,988)" in shown[-1].text
     assert shown[0].text.split("\\blur")[0] != shown[-1].text.split("\\blur")[0]  # the baseline moved
 

@@ -20,7 +20,8 @@ Text tiers (ADR 0002): rules run first and always give a result; then ``tiers`` 
 **hosted** provider when ``llm.provider`` names one. ``ask_tiers`` asks each in turn and returns the first proposal
 that validates, with a record of every attempt. Detection is one ``GET <url>/models`` per loopback candidate with
 ``llm.detect_timeout``, cached per process and opt-out (``llm.detect = false`` or ``RUSHES_LLM_DETECT=0``). A local
-tier is probed the same way before each request, so a down endpoint falls back at once. The detected local tier never
+tier is probed the same way before each request, so a down endpoint falls back at once; one that is running but busy
+loading its model gets up to ``WAKE_S``. The detected local tier never
 reads ``api_key_env`` and never sends an authorization header; attempt records and logs never hold headers or keys.
 """
 
@@ -425,7 +426,8 @@ class _LoopbackRedirect(urllib.request.HTTPRedirectHandler):
 
 _DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}), _LoopbackRedirect())  # loopback never goes through a proxy
 PROBE_TTL_S = 300.0  # a cached answer is reused for this long: one run sees one answer, a long-lived server re-checks
-_PROBES: dict[tuple[str, bool], tuple[float, bool, str | None]] = {}
+WAKE_S = 120.0  # a running server that is still loading its model gets this long before the next tier is asked
+_PROBES: dict[tuple[str, bool], tuple[float, bool, str | None, bool]] = {}  # last: connected, but no answer in time
 _MODEL_WINDOWS: dict[str, dict[str, int]] = {}
 _ANNOUNCED: set[tuple[str, str | None]] = set()
 _PROBE_LOCK = threading.Lock()
@@ -440,20 +442,22 @@ def reset_probes() -> None:
         _REFUSED.clear()
 
 
-def probe(base_url: str, timeout: float, *, strict: bool) -> tuple[bool, str | None]:
+def probe(base_url: str, timeout: float, *, strict: bool, wake: float = 0) -> tuple[bool, str | None]:
     """(up, first model id) for an OpenAI-compatible base URL: one ``GET <base>/models``, cached for ``PROBE_TTL_S``.
     ``strict`` (detection): only a well-formed OpenAI-compatible model list counts (``{"data": [{"id": "<str>"},
     ...]}`` with at least one model), so an unrelated service on a well-known port is never taken for an LLM;
-    otherwise any HTTP answer means the server is up."""
+    otherwise any HTTP answer means the server is up. ``wake``: a server that takes the connection but does not answer
+    within ``timeout`` is running and busy (a local model that sleeps when idle loads again first), so it is asked once
+    more and given up to ``wake`` seconds. A server that refuses the connection is down at once either way."""
     base = base_url.rstrip("/")
     key = (base, strict)
     now = time.monotonic()
     with _PROBE_LOCK:
         hit = _PROBES.get(key)
-        if hit and now - hit[0] < PROBE_TTL_S:
+        if hit and now - hit[0] < PROBE_TTL_S and not (hit[3] and wake > timeout):
             return hit[1], hit[2]
     opener = _DIRECT if is_loopback(base) else urllib.request.build_opener()
-    up, model = False, None
+    up, model, silent = False, None, False
     windows = {}
     try:
         req = urllib.request.Request(f"{base}/models", headers={"accept": "application/json"})
@@ -477,10 +481,21 @@ def probe(base_url: str, timeout: float, *, strict: bool) -> tuple[bool, str | N
             up = not strict
     except urllib.error.HTTPError:
         up = not strict
-    except Exception:  # noqa: BLE001 - refused, timed out, unreachable: down
+    except TimeoutError:  # connected, no answer yet (a connection that cannot be made is a URLError)
+        if wake > timeout:
+            log(f"llm: {base} is running but not answering yet; waiting up to {wake:.0f} s for its model to load")
+            with _PROBE_LOCK:
+                _PROBES.pop(key, None)
+            got = probe(base, wake, strict=strict)
+            with _PROBE_LOCK:  # waited for once: a server that never answers is down until the entry expires
+                if hit := _PROBES.get(key):
+                    _PROBES[key] = (*hit[:3], False)
+            return got
+        silent = True
+    except Exception:  # noqa: BLE001 - refused, unreachable: down
         up = False
     with _PROBE_LOCK:
-        _PROBES[key] = (now, up, model)
+        _PROBES[key] = (time.monotonic(), up, model, silent)
         _MODEL_WINDOWS[base] = windows
     return up, model
 
@@ -679,7 +694,8 @@ def ask_tiers(
         if budget and (budget.remaining <= 0 or time.monotonic() >= budget.deadline):
             break
         if t.url:
-            up, model = probe(t.url, detect_timeout(cfg), strict=False)
+            wake = min(WAKE_S, budget.deadline - time.monotonic()) if budget else WAKE_S
+            up, model = probe(t.url, detect_timeout(cfg), strict=False, wake=wake)
             if not up:
                 attempts.append({"tier": t.name, "why": t.why, "ok": False, "error": f"endpoint down at {t.url}"})
                 record(cfg, t.why, "unavailable")

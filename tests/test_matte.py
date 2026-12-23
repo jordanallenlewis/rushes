@@ -226,6 +226,70 @@ def test_remote_piece_pipeline_overlaps_post_and_respects_its_byte_budget(ctx_fa
     assert list(read_artifact(ctx.w("matte.json"), "matte")["pieces"]) == ["0000", "0001", "0002"]
 
 
+def test_a_piece_at_the_worker_lends_its_memory_to_the_next_one():
+    """With room for one piece only, the next is still prepared and sent while the first is away; two never hold frames
+    at once, and the earliest piece gets the memory first."""
+    import threading
+
+    from rushes.stages.matte import _Room
+
+    room = _Room(lambda: 10, lambda: False)
+    second_away, order, live, peak = threading.Event(), [], [0], [0]
+    lock = threading.Lock()
+
+    def work(what: str) -> None:
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+            order.append(what)
+        with lock:
+            live[0] -= 1
+
+    def piece(n: int) -> None:
+        with room.held(n, 10):
+            work(f"prepare {n}")
+        if n == 1:
+            second_away.set()
+        elif not second_away.wait(20):
+            order.append("starved")
+        with room.place(n, 10):
+            work(f"finish {n}")
+
+    threads = [threading.Thread(target=piece, args=(n,)) for n in (0, 1)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert "starved" not in order and peak[0] == 1 and room.used == 0
+    assert set(order) == {"prepare 0", "finish 0", "prepare 1", "finish 1"}
+
+
+def test_freed_memory_goes_to_the_earliest_waiter_even_when_empty():
+    from rushes.stages.matte import _Room
+
+    room = _Room(lambda: 10, lambda: False)
+    room.waiting = [2, 1]
+    assert not room._fits(2, 10)
+    assert room._fits(1, 12)  # a piece larger than the whole budget runs alone
+
+
+def test_a_stopped_matte_run_leaves_no_piece_waiting_for_memory():
+    from rushes.stages.matte import _Room
+
+    stopped = [False]
+    room = _Room(lambda: 10, lambda: stopped[0])
+    with room.held(0, 10):
+        stopped[0] = True
+        for wait in (room.held, room.place):
+            with pytest.raises(KeyboardInterrupt), wait(1, 10):
+                pass
+        assert room.used == 10 and room.waiting == []
+    assert room.used == room.finishing == 0
+    for wait in (room.held, room.place):
+        with pytest.raises(KeyboardInterrupt), wait(1, 10):
+            pass
+
+
 def test_a_4k_piece_leaves_room_for_the_next_one_when_memory_is_free(monkeypatch):
     """#315: one 4K piece took 379 of the 384 MiB all pieces shared, so the remote GPU always waited for this box."""
     from rushes import hardware
@@ -1551,6 +1615,9 @@ def test_mem_headroom_is_the_lowest_of_memavailable_and_the_cgroup(tmp_path):
     (tmp_path / "cg" / "job" / "memory.max").write_text(str(3 * 2**30))
     (tmp_path / "cg" / "job" / "memory.current").write_text(str(2 * 2**30))
     assert hardware.mem_headroom_bytes(str(meminfo), str(proc), str(tmp_path / "cg")) == 2**30
+    # file cache the kernel drops on demand is free memory there too, as in MemAvailable
+    (tmp_path / "cg" / "job" / "memory.stat").write_text(f"anon {2**30}\ninactive_file {2**29}\nactive_file 4096\n")
+    assert hardware.mem_headroom_bytes(str(meminfo), str(proc), str(tmp_path / "cg")) == 2**30 + 2**29
 
 
 @ffmpeg_only

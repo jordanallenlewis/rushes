@@ -67,6 +67,211 @@ def test_pieces_are_shared_only_with_both_speeds_measured(tmp_path, monkeypatch,
     assert frames.transfer_rate(WORKER) == pytest.approx(123e6) and frames.speeds("skin") == {WORKER: 20.0, "cpu": 500.0}
 
 
+def _shares(monkeypatch, frames_each: list[int], there: list[bool], speeds: tuple[float, float]):  # noqa: ANN202
+    from types import SimpleNamespace
+
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(frames.time, "monotonic", lambda: clock.now)
+    jobs = [{"k": k} for k in range(len(frames_each))]
+    return clock, frames.Shares(jobs, frames_each, there, speeds)
+
+
+def test_last_worker_piece_has_a_future_before_request_construction():
+    import threading
+    from types import SimpleNamespace
+
+    started, resume = threading.Event(), threading.Event()
+    job = {}
+    shares = frames.Shares([job], [10], [True], (10.0, 1.0))
+    ctx = SimpleNamespace(_shared={})
+    remote = frames.Remote(ctx, SimpleNamespace(engine=SimpleNamespace(cancel_all=lambda *_: None)))
+
+    def request(_job):  # noqa: ANN001, ANN202
+        started.set()
+        assert resume.wait(5)
+        raise RuntimeError("request failed")
+
+    try:
+        remote.serve(shares, request)
+        assert started.wait(5) and shares.all_begun()
+        future = job["future"]
+        resume.set()
+        with pytest.raises(RuntimeError, match="request failed"):
+            future.result(5)
+    finally:
+        resume.set()
+        remote.close()
+
+
+def test_cancelling_a_losing_copy_leaves_the_next_skin_batch_usable():
+    from types import SimpleNamespace
+
+    from rushes.engines.remote import RemoteEngine
+
+    client = SimpleNamespace(cancel_all=lambda owner, _reason: owner.set())
+    engine = RemoteEngine(frames.skin_piece, client)
+    bound = frames.BoundEngine(engine, ("remote:cuda",))
+    ctx = SimpleNamespace(_shared={}, cancelled=lambda: False)
+    first = frames.Remote(ctx, bound)
+    first.shares = frames.Shares([{}], [10], [True], (10.0, 1.0))
+    first.shares.take(True)
+    first.close()
+    assert first.bound.engine._cancelled.is_set()
+    retry = frames.Remote(ctx, bound)
+    try:
+        assert not retry.bound.engine._cancelled.is_set()
+    finally:
+        retry.close()
+
+
+def test_stop_interrupts_a_piece_taken_over_here():
+    from types import SimpleNamespace
+
+    from rushes.pipeline import cancel_run
+
+    ctx = SimpleNamespace(_shared={})
+    remote = frames.Remote(ctx, SimpleNamespace(engine=SimpleNamespace(cancel_all=lambda *_: None)))
+    shares = frames.Shares([{}, {}], [10, 10], [True, True], (1.0, 10.0))
+    job = shares.take(False)
+    try:
+        remote.width = 0
+        remote.serve(shares, lambda _: ())
+        cancel_run(ctx)
+        with pytest.raises(KeyboardInterrupt):
+            shares.check(job)(1)
+        with pytest.raises(KeyboardInterrupt):
+            shares.take(False)
+    finally:
+        remote.close()
+
+
+def test_a_lane_that_runs_dry_takes_what_the_other_would_finish_later(monkeypatch):
+    """The worker measured slower than it is (its own bench was old): it ends early and takes over what this computer
+    has not begun, but leaves the piece this computer is about to finish."""
+    clock, shares = _shares(monkeypatch, [90, 80, 70, 60, 50], [True, False, False, False, True], (10.0, 10.0))
+    there, here = shares.take(True), shares.take(False)
+    assert (there["k"], here["k"]) == (0, 1)  # each lane's longest first
+    clock.now = 3.0
+    shares.done(True, there)  # 30 frames/s in truth
+    last = shares.take(True)
+    assert last["k"] == 4
+    clock.now = 5.0
+    shares.done(True, last)
+    moved = shares.take(True)  # this computer still has 5 s of piece 1, then 130 frames at 10 a second
+    assert moved["k"] == 2 and shares.moved == 1
+    clock.now = 8.0
+    shares.done(False, here)
+    assert shares.take(False)["k"] == 3  # its own last piece: begun, so nobody takes it any more
+    shares.done(True, moved)
+    assert shares.take(True) is None and shares.take(False) is None and shares.all_begun()
+    assert shares.count == {True: 3, False: 2}
+
+
+def test_the_slower_lane_leaves_the_last_piece_to_the_faster_one(monkeypatch):
+    clock, shares = _shares(monkeypatch, [100, 100, 100], [True, True, False], (50.0, 5.0))
+    shares.take(True)
+    here = shares.take(False)
+    clock.now = 1.0
+    assert shares.take(False) is None  # 20 s here, 3 s on the worker
+    assert shares.take(True)["k"] == 1
+    assert here["k"] == 2
+
+
+def test_no_piece_is_left_or_made_twice_after_the_worker_is_lost(monkeypatch):
+    _, shares = _shares(monkeypatch, [40, 30, 20, 10], [True, True, True, False], (50.0, 5.0))
+    gone = shares.take(True)
+    shares.lose(RuntimeError("asleep"))
+    assert shares.take(True) is None and not shares.all_begun()
+    left = []
+    while (job := shares.take(False)) is not None:
+        left.append(job["k"])
+    assert gone["k"] == 0 and sorted(left) == [1, 2, 3] and shares.all_begun()
+
+
+def test_the_worker_starts_over_a_piece_this_machine_is_far_too_slow_with(monkeypatch):
+    """A real run: the worker made six of seven pieces in five minutes, then sat idle for eight more while this
+    computer, busy with other stages, was at the seventh."""
+    clock, shares = _shares(monkeypatch, [100, 100], [True, False], (10.0, 10.0))
+    there, here = shares.take(True), shares.take(False)
+    seen = shares.check(here)
+    clock.now = 10.0
+    seen(50)
+    shares.done(True, there)
+    assert shares.take(True) is None and shares._race_target(10.0) is None  # half done in 10 s: as soon ready here
+    clock.now = 100.0
+    seen(60)  # it nearly stopped: 67 s to go, and the worker makes the whole piece in 10
+    assert shares.race() is here and shares.raced_there == 1 and shares._race_target(100.0) is None  # once
+    done = object()
+    assert shares.claim(True, here, done) and here["future"] is done
+    with pytest.raises(frames.Superseded):
+        seen(61)
+    assert not shares.done(False, here) and shares.done(True, here)
+    assert shares.count == {True: 2, False: 0}
+
+
+def test_a_losing_worker_copy_does_not_count_as_a_second_finished_piece(monkeypatch):
+    from types import SimpleNamespace
+
+    clock, shares = _shares(monkeypatch, [100], [False], (100.0, 1.0))
+    job = shares.take(False)
+    clock.now = 10.0
+    shares.check(job)(1)
+    assert shares.race() is job and shares.done(False, job)
+    # The stage records its split before close cancels the unfinished duplicate.
+    record = {}
+    shares.note(SimpleNamespace(stage="skin"), SimpleNamespace(record=lambda _: record))
+    assert record["shared"]["worker"] == 0 and record["shared"]["here"] == 1
+
+
+@pytest.mark.parametrize("worker_first", [True, False])
+def test_the_first_copy_of_a_piece_is_kept_and_the_other_never_touches_its_file(tmp_path, monkeypatch, worker_first):
+    import contextlib
+    import threading
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(frames, "RACE_AFTER_S", 0.0)
+    events = SimpleNamespace(stage_thread=lambda _s: contextlib.nullcontext(), piece=lambda **_k: contextlib.nullcontext())
+    cancelled = threading.Event()
+    engine = SimpleNamespace(cancel_all=lambda *_a: cancelled.set(), lanes=1)
+    ctx = SimpleNamespace(events=events, stage="skin", _shared={})
+    dst, started, go = tmp_path / "0000.mkv", threading.Event(), threading.Event()
+
+    def run_piece(_bound, _req, _ctx, out):  # noqa: ANN001, ANN202
+        started.set()
+        if not go.wait(20) or cancelled.is_set():
+            raise RuntimeError("cancelled")
+        out.write_text("worker")
+        return {"by": "worker"}
+
+    monkeypatch.setattr(frames, "run_piece", run_piece)
+    job: dict = {"k": 0}
+    shares = frames.Shares([job], [100], [False], (1000.0, 1.0))
+    assert shares.take(False) is job
+    seen = shares.check(job)
+    time.sleep(0.05)
+    seen(1)
+    remote = frames.Remote(ctx, SimpleNamespace(engine=engine))
+    remote.serve(shares, lambda _job: (None, dst, {}))
+    assert started.wait(20)
+    if worker_first:
+        go.set()
+        with pytest.raises(frames.Superseded):
+            for n in range(2, 2000):
+                time.sleep(0.01)
+                seen(n)
+        dst.write_text("half of this computer's")  # until it lets go, the file is its own
+        time.sleep(0.05)
+        assert dst.read_text() != "worker" and not shares.done(False, job)
+        assert job["future"].result(20) == {"by": "worker"} and dst.read_text() == "worker"
+    else:
+        dst.write_text("here")
+        assert shares.done(False, job) and "future" not in job
+        remote.cancel = lambda *_a: (cancelled.set(), go.set())
+    remote.close()
+    assert dst.read_text() == ("worker" if worker_first else "here") and cancelled.is_set() is not worker_first
+    assert [p.name for p in tmp_path.iterdir()] == ["0000.mkv"]
+
+
 # ------------------------------------------------------------------------------------------------- a worker process
 def _free_port() -> int:
     with socket.socket() as s:

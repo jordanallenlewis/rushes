@@ -98,7 +98,9 @@ listed in `rushes.disclosure.OUTBOUND` (gated, or why it carries no take data); 
 
 A proposal that fails its checks (schema, ids, phrase and length rules, lint) gets one repair round, then the next
 tier is asked; with no valid proposal the rules result stands. A local endpoint is probed before each request, so a
-server that is down costs at most `llm.detect_timeout`, not `llm.timeout`. `plan.json` `text_tier` and `copy.json`
+server that is down costs at most `llm.detect_timeout`, not `llm.timeout`. One that takes the connection
+but does not answer yet, such as a llama.cpp server waking from `--sleep-idle-seconds`, gets up to two minutes to load
+its model, and the log says so. `plan.json` `text_tier` and `copy.json`
 `text_tier` / `title_source` record which tier produced the text and why, and the stages emit
 `decided` events with the same.
 

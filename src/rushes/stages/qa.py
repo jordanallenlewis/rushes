@@ -82,7 +82,6 @@ import io
 import itertools
 import json
 import math
-import os
 import re
 import shutil
 import subprocess
@@ -1595,21 +1594,28 @@ def caption_ocr_text(image) -> tuple[str, str | None]:  # noqa: ANN001
 
 def caption_alignment_errors(subs, words: list, active: str, single: bool) -> list[str]:
     """Compare actual ASS colour runs to the edited transcript, including offsets and missing words."""
-    from .captions import lit_until  # noqa: PLC0415
+    from .captions import ONSET_BACK_S  # noqa: PLC0415
 
     colour = active.lstrip("#")
     tag = "{\\1c&H00" + colour[4:] + colour[2:4] + colour[:2] + "&}"
     errors = []
     runs = []
     previous = None
-    latest = [lit_until(w, n) for w, n in zip(words, [*words[1:], None])]  # the light may stay on up to the next word
+    # the light stays on its word up to the next one; the last word keeps it until the captions end
+    end = max((ev.end for ev in subs if ev.layer == 1), default=0) / 1000
+    latest = [n[0] for n in words[1:]] + [end]
+    lit_before = None  # (its end, its words) of the event before, when it had a lit word
     for ev in subs:
         if ev.layer != 1:
             continue
         if single and "\n" in ev.plaintext:
             errors.append(f"{ev.start} ms: multiple rows")
         if active:
-            for token in re.findall(re.escape(tag) + r"([^{]+)", ev.text, re.I):
+            found = re.findall(re.escape(tag) + r"([^{]+)", ev.text, re.I)
+            if not found and lit_before == (ev.start, ev.plaintext):
+                errors.append(f"{ev.start} ms: the highlight goes out before the next word")
+            lit_before = (ev.end, ev.plaintext) if found else None
+            for token in found:
                 # A picture cut may split one word across two baselines.
                 state = ev.text.split("}", 1)[-1]
                 expected_end = 1000 * latest[len(runs) - 1] if 0 < len(runs) <= len(words) else 0
@@ -1626,9 +1632,11 @@ def caption_alignment_errors(subs, words: list, active: str, single: bool) -> li
     if active:
         if len(runs) != len(words):
             errors.append(f"{len(runs)} highlights for {len(words)} words")
-        for (start, end, token), (a, b, w), last in zip(runs, words, latest):
+        # the sound of a word may start before its first letter does: from the pause before it, never from the word before
+        earliest = [a if not k else min(a, max(words[k - 1][1], a - ONSET_BACK_S)) for k, (a, _b, _w) in enumerate(words)]
+        for (start, end, token), (a, b, w), first, last in zip(runs, words, earliest, latest):
             shown = w.replace("{", "(").replace("}", ")").replace("\\", "/")
-            off = max(abs(start - 1000 * a), 1000 * b - end, end - 1000 * max(b, last))
+            off = max(start - 1000 * a, 1000 * first - start, 1000 * b - end, end - 1000 * max(b, last))
             if token.casefold() != shown.casefold() or off > 80:
                 errors.append(f"{a:.3f}s: wrong word or highlight outside 80 ms")
     return errors[:20]
@@ -2708,15 +2716,18 @@ def _alpha_health_rows(  # noqa: ANN001
     samples: list[np.ndarray] | None = None,
     visible=None,
     source_start: int | None = None,
+    workers: int = 6,
 ) -> list[dict]:
     """Twelve evenly spaced frames of a final overlay; ``samples`` collects their alphas. With ``source_start`` every
     frame of a stored matte: the full measurement runs where the frame could fail or is one of the twelve, and only
-    those twelve get the strand residue. Frames are measured side by side, a few in memory at a time."""
+    those twelve get the strand residue. Frames are measured ``workers`` side by side, a few in memory at a time."""
     from ..picture.alpha_health import DIP_FRACTION_LIMIT, dip_bound, interior_dips  # noqa: PLC0415
 
     wanted = _sample_indices(total)
 
     def measure(i: int, alpha: np.ndarray, picture: np.ndarray | None, neighbours: tuple) -> dict:
+        if alpha.dtype == np.uint16:  # a stored matte as read: the conversion belongs to the workers, not the reader
+            alpha = alpha.astype(np.float32) / np.float32(65535)
         row: dict = {"file": name, "frame": i}
         if source_start is not None:
             row["source_frame"] = source_start + i
@@ -2735,7 +2746,7 @@ def _alpha_health_rows(  # noqa: ANN001
 
     rows: list[dict] = []
     waiting: collections.deque = collections.deque()
-    workers = min(6, os.cpu_count() or 1)  # a 4K frame, its picture and its measurement hold about 0.5 GB
+    workers = max(1, workers)
     camera = iter(pictures) if pictures is not None else iter(())
     pairs = ((alpha, next(camera, None)) for alpha in frames)
     previous = None
@@ -2760,6 +2771,19 @@ def _alpha_health_rows(  # noqa: ANN001
                 rows.append(waiting.popleft().result())
         rows += [f.result() for f in waiting]
     return rows
+
+
+ALPHA_HEALTH_FRAME_GB = 0.5  # a 4K frame, its picture and its measurement
+
+
+def _alpha_health_plan(pieces: int, threads: int) -> tuple[int, int]:
+    """(pieces read at once, frames measured at once in each): one reader feeds about four measuring threads, and all
+    frames together take at most half of the free memory. At least one of each."""
+    from ..hardware import mem_headroom_bytes  # noqa: PLC0415
+
+    fits = max(1, int(mem_headroom_bytes() / 1024**3 / 2 / ALPHA_HEALTH_FRAME_GB))
+    readers = max(1, min(pieces, threads // 4, fits // 4))
+    return readers, max(1, min(6, threads // readers, fits // readers - 1))
 
 
 def _overlay_picture(alpha: np.ndarray, picture: np.ndarray) -> np.ndarray:
@@ -2814,20 +2838,26 @@ def interior_alpha_family(r: QARun) -> None:
     visible = _matte_visibility(
         matte, r.art("work/layout.json", "layout", {}), cam, r.art("work/picture.json", "picture", {}), load_segments(r.ctx)
     )
-    matte_rows = []
-    for key, rec in (matte.get("pieces") or {}).items():
+    stored = [(k, p) for k, p in (matte.get("pieces") or {}).items() if not p.get("skipped")]
+    stored = [(k, p) for k, p in stored if (r.ctx.w("matte") / f"{k}.mkv").exists()]
+    readers, workers = _alpha_health_plan(len(stored), r.ctx.compute_threads())
+
+    def check(item: tuple[str, dict]) -> list[dict]:
+        key, rec = item
         path = r.ctx.w("matte") / f"{key}.mkv"
-        if not rec.get("skipped") and path.exists():
-            picture_path = piece_file(r.ctx, matte.get("role") or "main", key)
-            pictures = _alpha_health_pictures(picture_path) if picture_path.exists() else None
-            matte_rows += _alpha_health_rows(
-                path.name,
-                read_alpha(path),
-                int(rec.get("frames") or 0),
-                pictures,
-                visible=functools.partial(visible, rec),
-                source_start=(rec.get("src") or [0])[0],
-            )
+        picture_path = piece_file(r.ctx, matte.get("role") or "main", key)
+        return _alpha_health_rows(
+            path.name,
+            read_alpha(path, raw=True, threads_=workers),
+            int(rec.get("frames") or 0),
+            _alpha_health_pictures(picture_path) if picture_path.exists() else None,
+            visible=functools.partial(visible, rec),
+            source_start=(rec.get("src") or [0])[0],
+            workers=workers,
+        )
+
+    with ThreadPoolExecutor(readers) as pool:  # pieces side by side, their rows in the order of the edit
+        matte_rows = [row for rows in pool.map(check, stored) for row in rows]
     if matte_rows:
         ok, info = _alpha_health_result(matte_rows, "matte_interior_dips")
         r.gates["matte_interior_dips"] = ok
@@ -4236,7 +4266,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 
 @stage(
     "qa",
-    version=10,
+    version=11,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),
         *("captions", "graphics", "brand_values", "cards.enabled", "chapters.strip"),

@@ -626,6 +626,46 @@ def test_blob_store_cap_counts_partial_uploads_and_the_current_file(worker_facto
     assert sum(f.stat().st_size for f in (w.root / "blobs").iterdir()) <= 4000
 
 
+def test_kept_uploads_leave_room_on_the_disk(worker_factory, monkeypatch):
+    """The oldest uploads go once the disk is short, whatever ``max_blob_gb`` allows; a job or an upload that would
+    still fill it is refused with the reason, so the client uses another device."""
+    import hashlib
+    from collections import namedtuple
+
+    from rushes import worker as wk
+
+    w = worker_factory(max_blob_gb=1).worker
+    disk, other = 100_000, 80_000  # of a small disk 5000 bytes stay free; the owner's files take ``other``
+    files = {"other": other}
+
+    def usage(_path):
+        used = files["other"] + sum(f.stat().st_size for f in w.blobs.iterdir())
+        return namedtuple("usage", "total used free")(disk, used, disk - used)
+
+    monkeypatch.setattr(wk.shutil, "disk_usage", usage)
+
+    def put(n: int, size: int) -> str:
+        data = bytes([n]) * size
+        sha = hashlib.sha256(data).hexdigest()
+        w.put_chunk(sha, 0, data, final=True)
+        os.utime(w.blob(sha), (n, n))
+        return sha
+
+    kept = [put(n, 6000) for n in (1, 2, 3)]
+    assert [w.blob(s).exists() for s in kept] == [False, True, True]  # 12000 of the 15000 bytes there are
+
+    files["other"] = 85_000  # the owner saves something: the next job gives way
+    w._job_room()
+    assert [w.blob(s).exists() for s in kept] == [False, False, True]
+
+    files["other"] = 99_500
+    for act in (w._job_room, lambda: put(4, 1000)):
+        with pytest.raises(EngineError) as e:
+            act()
+        assert e.value.kind == "unavailable" and "almost full" in e.value.message
+    assert not [f for f in w.blobs.iterdir() if not f.name.endswith(".part")]
+
+
 def test_worker_dying_mid_run_is_unavailable(src, tmp_path):
     """A worker killed mid-job (its owner started a game) must make the run fall back, not crash the stage."""
     import socket
@@ -1568,6 +1608,27 @@ def test_stream_disconnect_cancels_its_client_job(tmp_path, monkeypatch):
     # run thread's job registration is applied from pending_cancel as "client request".
     assert finished.wait(30)
     assert len(ended) == 1 and ended[0] in {"client disconnected", "client request"} and not w.active
+
+
+def test_a_busy_stream_still_samples_the_gpu(monkeypatch):
+    """#447: the GPU was sampled only while a job was silent, so a job that logs every batch was never seen busy."""
+    from types import SimpleNamespace
+
+    import rushes.worker as worker_module
+
+    monkeypatch.setattr(worker_module, "STREAM_HEARTBEAT_S", 0.2)
+    monkeypatch.setattr("rushes.utilization.snapshot", lambda cpu=None: {"gpu_busy_pct": {"nvidia:0": 97.0}})
+
+    def run(msg, put, control):  # noqa: ANN001
+        for i in range(60):
+            put({"log": f"batch {i}"})
+            time.sleep(0.02)
+        return {}
+
+    seen: list[dict] = []
+    worker_module._stream_run(SimpleNamespace(run=run, cancel_job=lambda *a: True), {"job": "4" * 32}, seen.append)
+    last_line = max(i for i, item in enumerate(seen) if "log" in item)
+    assert [i for i, item in enumerate(seen) if "utilization" in item and i < last_line]
 
 
 def test_cancel_during_upload_starts_no_later_run_and_deletes_every_registered_job(tmp_path):

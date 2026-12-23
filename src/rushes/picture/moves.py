@@ -7,10 +7,10 @@ peak: ``rushes.picture.prosody``) reaches the style's ``min_salience``:
 
 - **punch-in** (cut-in, PF1): a salient sentence starts within ``OPEN_S`` of a jump cut (a piece start): that piece is
   framed tight (a style scale, the larger for a strong moment) and the cut back to wide is covered by the same change.
-  Two punch-ins are never neighbours; a chapter start resets to wide. A cut after a retake / filler / false start with
+  Two punch-ins are never neighbours; a chapter start skips the punch. A cut after a retake / filler / false start with
   nothing salient is still covered, ranked after every real moment.
 - **push-in**: on a face piece long enough for it, a slow eased push (``ease-in-out``) toward the face that starts at
-  least ``PUSH_LEAD_S`` before a salient sentence and ends on the piece's last frame (it resets at the cut). Its end
+  least ``PUSH_LEAD_S`` before a salient sentence and ends on the piece's last frame. Its end
   scale stays ``MIN_STEP`` below the next punch-in, so the cut after it still changes framing.
 - **ken-burns**: the same slow push, centred, on confirmed screen pieces while a salient
   sentence is said, capped where on-screen text would go soft (``text_cap``, from OCR line heights); without that
@@ -43,6 +43,8 @@ scale to ``headroom x max_upscale``; ``"warn"`` keeps it (qa then fails above ``
 decision id ``move:<hash>`` over its Take-time anchor (``review_pack.assign_ids``).
 
 Invariants:
+- A short still before a push holds the previous framing across a visible face cut below moves.min_cut_step.
+  Test: tests/test_moves_flow.py::test_short_tail_before_a_push_holds_the_framing_across_a_chapter_cut
 - Without face tracking, leave presenter shots still and warn why. Test: tests/test_moves.py::test_no_face_engine_places_nothing_and_says_why
 - Move IDs must be unique within a plan and stable across identical plans. Test: tests/test_moves.py::test_ids_are_r2_decision_ids_and_stable
 """
@@ -94,6 +96,7 @@ DELIBERATE_STEP = 0.12  # qa report: a scale step under this at a visible jump r
 MAX_CUT_STEP = 0.07  # qa: a larger instant scale step at a cut reads as a jolt (the old 1.10x punch stepped 0.10)
 # flow (``moves.flow``): slow continuous push-ins, pull-outs and drifts on the face pieces no other move takes
 FLOW_STEP = 0.05  # the scale step a flow move makes at a visible jump cut (at least MIN_STEP, under SOFT_FROM)
+TURN_HOLD_S = 0.5  # hold the scale before reversing a slow zoom
 FLOW_MIN_S = 3.0  # the shortest flow move
 FLOW_SCORE = 0.3  # a flow move's score: below every moment, it never takes a slot from one
 FLOW_ROOM = 0.02  # a flow needs a scale cap at least this far above 1.0
@@ -133,6 +136,11 @@ class Style:
     cover: float = 1.06  # the static reframe of a cut cover (alternates with 1.00): a hard punch, at most 1 + HARD_MAX
     idle_s: float = 8.0  # flow: the longest a face piece stays still, and the planned length of one flow move
     region: float = 1.0  # region punch-in (#412): the largest scale on an on-screen event box; 1.0 = none
+
+    @property
+    def slow_rate(self) -> float:
+        """Maximum scale change per output second for an automatic slow zoom."""
+        return (self.push[1] - 1.0) / self.push_dur[0]
 
 
 STYLES: dict[str, Style] = {
@@ -576,6 +584,15 @@ def plan(
             m["reason"] += f"; framed in review at {peak:.2f}x"
         elif fr is not None and m["kind"] not in COVER_KINDS and not m.get("flow"):
             reframe(m, fr, cap, head)
+        elif m.get("path") and _slow_rate(m) > S.slow_rate + 1e-9:
+            # A source card can expose just the fastest part of an ease. Hold the
+            # end away from the card so the adjoining visible shot stays continuous.
+            edge = 0 if m["_ord"][0] == m["f0"] else -1
+            _, scale_at_edge, x, y = m.pop("path")[edge]
+            m["scale0"] = m["scale1"] = scale_at_edge
+            m["centre"] = [[x, y], [x, y]]
+            m["ease"], m["upscale"] = "hold", _round(scale_at_edge / head)
+            m["reason"] += "; holds framing because the visible part would zoom too fast"
         m["rev"] = rev_of([m["scale0"], m["scale1"], m["ease"], m["f1"] - m["f0"], m["centre"], m.get("path")])
     assign_ids([m for m in moves if m["kind"] not in COVER_KINDS], lambda m: "move")
     assign_ids([m for m in moves if m["kind"] in COVER_KINDS], lambda m: "cover")
@@ -594,7 +611,7 @@ def plan(
             vetoed_punch.add(m["piece"])
     moves = kept
     if min_step > 0:  # moves.min_cut_step: 0 keeps the small hard punches
-        moves = _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of, ms, min_step)
+        moves = _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of, ms, min_step, S.slow_rate)
     opaque_cut = lambda f: hidden_cut(opaque, f)  # noqa: E731
     # Check the final camera path, including review edits. Cards show the unscaled source.
     total = max([frames, *(g.f1 for g in segments(moves))])
@@ -840,6 +857,7 @@ def reframe(m: dict, fr: dict, cap: float, head: float) -> None:
     """A reviewer's framing (edits.json moves ``centre`` / ``scale``) on a planned move, in place: a punch-in holds the
     new scale and centre, a push-in or Ken Burns ends on them (its start stays as planned). The scale is kept within
     1..``cap`` (the headroom cap the plan used) and the centre is clamped so the crop stays inside the picture."""
+    m["reviewed"] = True
     m.pop("path", None)  # an explicit sampled path would override the reviewed scale and centre in the renderer
     s1 = min(max(1.0, float(fr.get("scale", m["scale1"]))), max(1.0, cap))
     c1 = fr.get("centre", m["centre"][1])
@@ -889,7 +907,6 @@ def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_m
         out.warnings.append(f"no headroom for flow moves (scale cap {cap:.3f})")
         return []
     idle = float(out.cfg["_idle_s"])
-    rate = (S.push[1] - 1.0) / S.push_dur[0]  # scale per second: a full push takes at least push_dur[0]
     n = len(pieces)
     fixed = segments(moves) if moves else []  # the moments' moves, then each planned flow region (entries look back)
 
@@ -962,8 +979,7 @@ def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_m
                 alt = s - FLOW_STEP if s - FLOW_STEP >= 1.0 - 1e-9 else s + FLOW_STEP
                 if alt <= smax + 1e-9:
                     s0, hard = alt, True
-            secs = (b - t) / fps
-            amt = rate * secs
+            amt = S.slow_rate * (b - t) / fps
             if s0 < 1.0 + (smax - 1.0) / 2 - 1e-9:
                 kind, s1 = "push-in", min(smax, s0 + amt)
             else:
@@ -980,7 +996,7 @@ def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_m
             if abs(s1 - s0) > 1e-9:
                 kind = "push-in" if s1 > s0 else "pull-out"
             st = {"a": t, "b": b, "s0": s0, "s1": s1, "kind": kind, "off0": off0, "off1": off1, "hard": hard, "prev": s}
-            parts = _stroke_parts(st, pieces, R, fps)
+            parts = _stroke_parts(st, pieces, R, fps, S.slow_rate, strokes[-1] if strokes else None)
             out_t = _out_at(pieces[parts[0]["k"]], t)  # the move's out0 exactly, as the budget and the record see it
             trial = sorted([*taken, out_t])
             why = None
@@ -990,7 +1006,7 @@ def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_m
                 why = f"closer than {gap_s:g} s to another move"
             elif not all(sum(a <= x < a + WINDOW_S for x in trial) <= per_min for a in trial):
                 why = f"over moves.max_per_min ({per_min:g} per minute)"
-            elif not all(smoothness(m)[0] for m in _stroke_moves(st, pieces, info, R, fps, head, idle, S_of)):
+            elif not all(smoothness(m)[0] for m in _stroke_moves(st, parts, pieces, info, fps, head, idle, S_of)):
                 why = f"{b - t} frames is too short to move smoothly (moves_smooth)"  # #604: the gate would reject it
             if why:
                 out.considered.append(_skip(pieces[parts[0]["k"]], kind, f"flow at {out_t:.2f} s: {why}"))
@@ -1011,13 +1027,17 @@ def _plan_flow(out, pieces, info, moves, chosen, fps, S, cap, head, taken, per_m
             if hard:
                 last_hard = t
             strokes.append(st)
-            s, off, last_kind, t, pending = s1, off1, kind, b, snapped
+            s, off, last_kind, t, pending = st["s1"], off1, kind, b, snapped
         if strokes and strokes[-1]["b"] == B and exit_:  # a stretched last move still meets the next piece
             st = strokes[-1]
             st["s1"] = _meet(st["s1"], exit_, smax)
             if abs(st["s1"] - st["s0"]) > 1e-9:
                 st["kind"] = "push-in" if st["s1"] > st["s0"] else "pull-out"
-        planned = [m for st in strokes for m in _stroke_moves(st, pieces, info, R, fps, head, idle, S_of)]
+        planned = []
+        for j, st in enumerate(strokes):
+            # A veto or the budget may have stretched the stroke across more cuts.
+            parts = _stroke_parts(st, pieces, R, fps, S.slow_rate, strokes[j - 1] if j else None)
+            planned.extend(_stroke_moves(st, parts, pieces, info, fps, head, idle, S_of))
         out_moves += planned
         fixed += segments(planned)
     return out_moves
@@ -1051,18 +1071,37 @@ def _meet(s1: float, exit_: tuple, smax: float) -> float:
     return max(1.0, x)
 
 
-def _stroke_parts(st: dict, pieces: list[dict], R: list[int], fps: float) -> list[dict]:
-    """A flow move's parts, one per piece it crosses, with the share of the move each part does (the speed carries
-    across the cuts: half weight for the eased first and last parts, full for the linear middle)."""
-    parts = []
+def _stroke_parts(st: dict, pieces: list[dict], R: list[int], fps: float, rate: float, prev: dict | None) -> list[dict]:
+    """Split a stroke at cuts and after any hold. Limit its end scale in place to what the parts can reach.
+    Eased ends normally get half weight so the speed carries across the cuts."""
+    reverse = prev and not st["hard"] and (prev["s1"] - prev["s0"]) * (st["s1"] - st["s0"]) < 0
+    start = st["a"] + (round(TURN_HOLD_S * fps) if reverse else 0)
+    holds, parts = [], []
     for k in R:
         f0, f1 = int(pieces[k]["f0"]), int(pieces[k]["f1"])
         a, b = max(st["a"], f0), min(st["b"], f1)
+        if a < min(start, b):
+            holds.append(
+                {
+                    "k": k,
+                    "f0": a,
+                    "f1": min(start, b),
+                    "src0": float(pieces[k]["src0"]) + (a - f0) / fps,
+                    "ease": "hold",
+                    "p0": 0.0,
+                    "p1": 0.0,
+                }
+            )
+            a = start
         if b > a:
             parts.append({"k": k, "f0": a, "f1": b, "src0": float(pieces[k]["src0"]) + (a - f0) / fps})
     m = len(parts)
     for j, q in enumerate(parts):
         d = q["f1"] - q["f0"]
+        p = pieces[q["k"]]
+        seconds = _out_at(p, q["f1"]) - _out_at(p, q["f0"])
+        # Round down to the scale precision of moves.json.
+        q["room"] = max(0, math.floor(rate * seconds * 1e6 + 1e-8)) / 1e6
         long = d >= EASE_FRAMES
         if m == 1:
             q["ease"], q["w"] = ("ease-in-out" if long else "linear"), 1.0
@@ -1072,17 +1111,25 @@ def _stroke_parts(st: dict, pieces: list[dict], R: list[int], fps: float) -> lis
             q["ease"], q["w"] = ("ease-out", d / 2) if long else ("linear", d)
         else:
             q["ease"], q["w"] = "linear", d
-    tot = sum(q["w"] for q in parts) or 1.0
+    # Half-weight eased ends can force a short middle piece over the limit. In that case
+    # share the distance by available output time, shortening the zoom if even that won't fit.
+    tot = sum(q["w"] for q in parts)
+    delta = st["s1"] - st["s0"]
+    if any(abs(delta) * q["w"] > q["room"] * tot + 1e-12 for q in parts):
+        tot = sum(q["room"] for q in parts)
+        for q in parts:
+            q["w"] = q["room"]
+        st["s1"] = st["s0"] + math.copysign(min(abs(delta), tot), delta)
+    tot = tot or 1.0
     acc = 0.0
     for q in parts:
         q["p0"] = acc / tot
         acc += q["w"]
         q["p1"] = acc / tot
-    return parts
+    return holds + parts
 
 
-def _stroke_moves(st, pieces, info, R, fps, head, idle, S_of) -> list[dict]:  # noqa: ANN001
-    parts = _stroke_parts(st, pieces, R, fps)
+def _stroke_moves(st, parts, pieces, info, fps, head, idle, S_of) -> list[dict]:  # noqa: ANN001
     s0, s1, o0, o1 = st["s0"], st["s1"], st["off0"], st["off1"]
     secs = (st["b"] - st["a"]) / fps
     p = pieces[parts[0]["k"]]
@@ -1261,13 +1308,22 @@ def _move_anchor(d: dict, p: dict, fps: float, ms) -> None:  # noqa: ANN001
     d["key"] = [d["kind"], d["rush"], ms(src)]
 
 
-def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of, ms, min_step) -> list[dict]:  # noqa: ANN001, PLR0913
+def _slow_rate(m: dict) -> float:
+    """Mean scale change per output second, excluding deliberate fast moves and review edits."""
+    if m.get("kind") not in ("push-in", "pull-out") or m.get("reviewed"):
+        return 0.0
+    path = m.get("path")
+    delta = path[-1][1] - path[0][1] if path else m["scale1"] - m["scale0"]
+    return abs(delta) * fps_of(m) / max(1, m["f1"] - m["f0"])
+
+
+def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of, ms, min_step, rate) -> list[dict]:  # noqa: ANN001, PLR0913
     """No framing step too small to read as deliberate (#195): an instant scale change at a face cut under
     ``min_step`` (``moves.min_cut_step``; the 4-6% hard punches, a push-in's reset to wide) reads as an accident, not a new shot. Such a
     step becomes no step: a held punch-in or static cut cover that makes it is left out; a move that starts on the cut
     starts from the scale and centre the frame before it ends on and eases to its own end (a slow push-in or
-    pull-out); a still piece after it gets a slow pull-out back to its framing over at least ``MIN_GLIDE_S`` (the
-    piece's still run where shorter). Jump cuts this leaves bare get a morph cut (``_morph_cuts``). Screen cuts keep
+    pull-out); a still piece after it gets a slow pull-out back to its framing over at least ``MIN_GLIDE_S`` or
+    holds the previous framing until the next move. Jump cuts this leaves bare get a morph cut (``_morph_cuts``). Screen cuts keep
     their plan; under B-roll or a card only a held punch is left out (it would still step where the speaker returns)."""
     from ..review_pack import assign_ids  # noqa: PLC0415
 
@@ -1286,8 +1342,8 @@ def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of,
             step = abs(sc[f] - sc[f - 1])
             if step < 1e-4 or step >= min_step - 1e-9:
                 break
-            at = [m for m in moves if int(m["f0"]) == f and not m.get("path")]
-            held = [m for m in at if m["kind"] in ("punch-in", "cut-cover") and m.get("ease") == "hold"]
+            at = [m for m in moves if int(m["f0"]) == f]
+            held = [m for m in at if m["kind"] in ("punch-in", "cut-cover") and m.get("ease") == "hold" and not m.get("path")]
             why = f"a {step * 100:.0f}% step at the cut reads as an accident, not a new shot"
             if hidden and not held:
                 break
@@ -1296,37 +1352,63 @@ def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of,
                     moves.remove(m)
                     out.considered.append(_skip(pieces[k], m["kind"], why))
                 continue
-            if at:
-                m = at[0]
-                was = {x: m[x] for x in ("kind", "scale0", "centre", "upscale", "reason")}
+            p = pieces[k]
+            gap = None
+            move = at[0] if at else None
+            if not move:
+                stop = int(p["f1"])
+                nxt = min((m for m in moves if f < m["f0"] < stop), key=lambda m: m["f0"], default=None)
+                start = nxt["f0"] if nxt else stop
+                grid = fps_of(p)
+                rest = round(TURN_HOLD_S * grid)
+                end = start - rest if nxt else start
+                length = math.ceil(max(MIN_GLIDE_S, step / rate) * grid - 1e-9)
+                centre = (cx[f - 1], cy[f - 1])
+                kind = "pull-out" if sc[f - 1] > sc[f] else "push-in"
+                if f + length <= end:
+                    gap = _move(kind, k, p, f, f + length, sc[f - 1], sc[f], centre, (cx[f], cy[f]),
+                                "ease-out", f"slow {kind} back to the piece's framing ({why})", FLOW_SCORE, head)  # fmt: skip
+                if not gap or not smoothness(gap)[0] or _slow_rate(gap) > rate + 1e-9:
+                    # A rushed glide would recreate the step. Carry the framing into the next move.
+                    move = nxt
+                    incoming = sc[f - 1] - sc[f - 2] if f > 1 else 0.0
+                    if move and incoming * (move["scale1"] - sc[f - 1]) < 0:
+                        start = max(start, f + rest)
+                        if start >= move["f1"]:
+                            break
+                    gap = _move(move["kind"] if move else kind, k, p, f, start, sc[f - 1], sc[f - 1], centre, centre,
+                                "hold", f"hold the framing before the cut ({why})", FLOW_SCORE, head)  # fmt: skip
+            if move:
+                m = move.copy()
+                if m.get("reviewed") or m.get("path") or m["ease"] == "hold":
+                    break
+                if gap:
+                    # Keep the original review anchor when the rest delays the zoom.
+                    m["f0"], m["out0"] = gap["f1"], gap["out1"]
                 m["scale0"], m["centre"] = _round(sc[f - 1]), [[_round(cx[f - 1]), _round(cy[f - 1])], m["centre"][1]]
                 if abs(m["scale1"] - m["scale0"]) > 1e-9:
                     m["kind"] = "push-in" if m["scale1"] > m["scale0"] else "pull-out"
                 m["upscale"] = _round(max(m["scale0"], m["scale1"]) / head)
                 m["reason"] += f"; starts at the framing before the cut ({why})"
                 if not smoothness(m)[0]:  # too short to take the step smoothly (#538): it keeps its plan, the cut stays
-                    m.update(was)
-                    out.considered.append(_skip(pieces[k], m["kind"], f"{why}, but {_short(m)}"))
+                    out.considered.append(_skip(p, move["kind"], f"{why}, but {_short(m)}"))
+                    break
+                turns = any(
+                    n["piece"] == k and n["f0"] == m["f1"] and (n["scale1"] - n["scale0"]) * (m["scale1"] - m["scale0"]) < 0
+                    for n in moves
+                )
+                if _slow_rate(m) > rate + 1e-9 or turns:
+                    out.considered.append(_skip(p, move["kind"], f"{why}, but no room for a slow zoom: a clean cut instead"))
                     break
                 set_rev(m)
-            else:
-                p = pieces[k]
-                nxt = min([int(m["f0"]) for m in moves if f < int(m["f0"]) < int(p["f1"])] + [int(p["f1"])])
-                f1 = min(nxt, max(f + round(MIN_GLIDE_S * fps), f + 1))
-                c1 = (cx[f1 - 1], cy[f1 - 1]) if f1 - 1 < len(cx) else (0.5, 0.5)
-                kind = "pull-out" if sc[f - 1] > sc[f] else "push-in"
-                m = _move(kind, k, p, f, f1, sc[f - 1], sc[f1 - 1] if f1 - 1 < len(sc) else 1.0,
-                          (cx[f - 1], cy[f - 1]), c1, "ease-out", f"slow {kind} back to the piece's framing ({why})",
-                          FLOW_SCORE, head)  # fmt: skip
-                if not smoothness(m)[0]:  # #538: a glide clamped this short would be the step it hides; hold instead
-                    out.considered.append(_skip(p, kind, f"{why}, but {_short(m)}"))
-                    break
-                _move_anchor(m, p, fps, ms)
-                m["_ord"] = [m["f0"]]
-                set_rev(m)
-                assign_ids([m], lambda _m: "move")
-                m.pop("_ord", None)
-                moves.append(m)
+                move.update(m)
+            if gap:
+                _move_anchor(gap, p, fps, ms)
+                gap["_ord"] = [gap["f0"]]
+                set_rev(gap)
+                assign_ids([gap], lambda _m: "move")
+                gap.pop("_ord", None)
+                moves.append(gap)
     moves.sort(key=lambda m: m["f0"])
     return moves
 
@@ -1878,6 +1960,7 @@ def gates(doc: dict) -> tuple[dict[str, bool], dict]:
             "allowed_upscale": max_up,
             "jitter": jitter,
             "same_framing_cuts": same,
+            "max_slow_scale_per_s": _round(max(map(_slow_rate, moves), default=0.0)),
             "max_cut_step": round(max((st for _f, st in steps), default=0.0), 4),
             "cut_step_limit": MAX_CUT_STEP,
             "jarring_cuts": jarring,

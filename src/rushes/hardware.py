@@ -632,7 +632,9 @@ PROC_MEMINFO = "/proc/meminfo"
 def mem_headroom_bytes(meminfo: str | None = None, proc_cgroup: str | None = None, root: str | None = None) -> int:
     """Memory this process could still take now, in bytes: ``MemAvailable`` (``/proc/meminfo``), lowered to its
     cgroup's headroom (the limit `cgroup_limit_gb` finds minus ``memory.current``, or ``memory.usage_in_bytes`` under
-    cgroup v1) when that is less. Without ``/proc/meminfo`` (not Linux): half the RAM it may use."""
+    cgroup v1) when that is less. File cache the kernel drops on demand (``inactive_file`` of ``memory.stat``) counts
+    as free there, as it does in ``MemAvailable``: a run that wrote gigabytes of pieces has not used up its memory.
+    Without ``/proc/meminfo`` (not Linux): half the RAM it may use."""
     avail: int | None = None
     try:
         for line in Path(meminfo or PROC_MEMINFO).read_text().splitlines():
@@ -648,8 +650,18 @@ def mem_headroom_bytes(meminfo: str | None = None, proc_cgroup: str | None = Non
         where = Path(lim[1])
         limit = _read_int(str(where)) or int(lim[0] * 1024**3)
         used = _read_int(str(where.parent / "memory.current")) or _read_int(str(where.parent / "memory.usage_in_bytes"))
-        avail = min(avail, max(0, limit - (used or 0)))
+        held = max(0, (used or 0) - _idle_file_cache(where.parent / "memory.stat"))
+        avail = min(avail, max(0, limit - held))
     return avail
+
+
+def _idle_file_cache(stat: Path) -> int:
+    """``inactive_file`` bytes of a cgroup's ``memory.stat`` (0 when unreadable)."""
+    try:
+        rows = dict(line.split(maxsplit=1) for line in stat.read_text().splitlines() if " " in line)
+        return max(0, int(rows.get("total_inactive_file", rows.get("inactive_file", 0))))
+    except (OSError, ValueError):
+        return 0
 
 
 def total_ram_gb(cgroup_root: str | None = None) -> float:

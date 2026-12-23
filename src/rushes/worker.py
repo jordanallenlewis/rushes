@@ -8,7 +8,8 @@
 The client side and the wire protocol are in `rushes.engines.remote`. The worker runs Rushes' own in-process engines
 (the same code and version as the client, checked per request), with two bounded requests in flight, each in a folder under
 ``--root``; it never runs plugins. Inputs arrive as sha256-named blobs (kept up to ``--max-blob-gb``, oldest evicted
-first), results are fetched by the client and the job folder deleted (or removed after an hour).
+first; fewer where the disk is short, ``KEEP_FREE``), results are fetched by the client and the job folder deleted (or
+removed after an hour).
 
 Safety: every request except ``/v1/ping`` needs the bearer token (compared in constant time); bind to a LAN address,
 and allow only the client with ``--allow-ip`` and the host firewall. Request and result types are imported only from
@@ -25,6 +26,7 @@ per request and caps connections in total and per address; removing a pair or sw
 jobs, closes its connections and starts no new GPU process.
 
 Invariants:
+- Kept uploads never fill the owner's disk. Test: tests/test_remote.py::test_kept_uploads_leave_room_on_the_disk
 - A second start fails and touches nothing. Test: tests/test_lan_sharing.py::test_a_second_start_fails_and_touches_nothing
 - A silent caller is cut; a paired upload is not. Test: tests/test_lan_sharing.py::test_a_silent_caller_is_cut_but_a_paired_upload_is_not
 - Removing a pair or switching sharing off ends its work. Test: tests/test_lan_sharing.py::test_removing_a_pair_or_switching_sharing_off_ends_its_work
@@ -78,6 +80,7 @@ PAIR_PATHS = ("/v1/pair", "/v1/pair/confirm")  # a shared computer's code exchan
 # A shared computer (`Sharing`) answers on the local network, in the studio's own process: a caller that has not shown a
 # token gets `UNAUTHENTICATED_S` seconds per request (the TLS handshake included), and connections are capped in total
 # and per address. Once a request carries a pair's token it has no time limit, so a long upload or run is never cut.
+KEEP_FREE = 10_000_000_000  # bytes of the disk that uploads leave free (5% of a disk under 200 GB)
 UNAUTHENTICATED_S = 15.0
 MAX_CONNECTIONS = 64
 MAX_CONNECTIONS_PER_ADDRESS = 16
@@ -432,6 +435,19 @@ def release_sessions() -> None:
 RELEASE_HOOKS: list[Callable[[], None]] = []
 
 
+def processor_jobs() -> int:
+    """Pieces this machine's processor works on at once for a client (``RUSHES_WORKER_CPU_JOBS``): one for every eight
+    threads, and as many as half of its memory holds at 4 GB each (a 4K piece takes about 3)."""
+    from .compute import thread_count  # noqa: PLC0415
+    from .hardware import total_ram_gb  # noqa: PLC0415
+
+    try:
+        asked = int(os.environ.get("RUSHES_WORKER_CPU_JOBS") or 0)
+    except ValueError:
+        asked = 0
+    return asked if asked > 0 else max(1, min(thread_count(reserve=0) // 8, int(total_ram_gb() / 8), 4))
+
+
 def worker_engines(engine_ids: Sequence[str] | None = None) -> dict[str, Any]:
     """Build the worker engine registry in this process.
 
@@ -781,6 +797,8 @@ class Worker:
         self._warm_children: list[WarmChild] = []
         self._closed = False
         self.inflight = threading.BoundedSemaphore(max(2, int(max_inflight)))
+        self.cpu_jobs = processor_jobs()
+        self.processor = threading.BoundedSemaphore(self.cpu_jobs)  # jobs for this machine's processor, beside the GPU's
         self.active: dict[str, JobControl] = {}
         self.active_lock = threading.Lock()
         self.pending_cancel: dict[str, float] = {}
@@ -885,6 +903,7 @@ class Worker:
             "components": probed.get("components", []),
             "engines": probed["engines"],
             "device_memory_gb": probed["device_memory_gb"],
+            "cpu_jobs": self.cpu_jobs,
         }
 
     def _device_memory(self, backends: list[str]) -> dict[str, float | None]:
@@ -947,9 +966,28 @@ class Worker:
             self._evict(keep=sha)
             return done.stat().st_size
 
+    def _disk(self) -> tuple[int, int]:
+        """Free bytes on the work folder's disk, and how many of them stay free for its owner and the job's own files."""
+        disk = shutil.disk_usage(self.blobs)
+        return disk.free, min(KEEP_FREE, disk.total // 20)
+
+    def _limit(self) -> int:
+        """The bytes uploads may take now: ``max_blob_gb``, or less where the disk is short."""
+        free, keep = self._disk()
+        used = sum(p.stat().st_size for p in self.blobs.iterdir() if p.is_file())
+        return min(self.max_blob_bytes, max(0, used + free - keep))
+
+    def _job_room(self) -> None:
+        """Before a job writes its frames: drop kept uploads where the disk is short, and refuse a job it cannot hold."""
+        with self.blob_lock:
+            self._evict(keep="")
+            free, keep = self._disk()
+        if free < keep // 5:
+            raise EngineError("unavailable", f"the disk of this computer is almost full ({free / 1e9:.1f} GB free)")
+
     def _room(self, sha: str, size: int, part: Path) -> None:
         """Make room for ``sha`` growing to ``size`` bytes: completed and partial uploads together stay within
-        ``max_blob_gb`` (older completed blobs are evicted first); otherwise the upload is refused."""
+        ``_limit`` (older completed blobs are evicted first); otherwise the upload is refused."""
         cap = self.max_blob_bytes
         if size > cap:
             part.unlink(missing_ok=True)
@@ -958,11 +996,16 @@ class Worker:
         def used() -> int:
             return sum(p.stat().st_size for p in self.blobs.iterdir() if p != part and p.is_file())
 
-        if used() + size <= cap:
+        limit = self._limit()
+        if used() + size <= limit:
             return
         have = part.stat().st_size if part.exists() else 0
-        self._evict(keep=sha, budget=cap - (size - have))  # its counted total includes this part's ``have`` bytes
-        if used() + size > cap:
+        self._evict(keep=sha, budget=limit - (size - have))  # its counted total includes this part's ``have`` bytes
+        if used() + size > limit:
+            if limit < cap:
+                raise EngineError(
+                    "unavailable", f"the disk of this computer is almost full ({self._disk()[0] / 1e9:.1f} GB free)"
+                )
             raise EngineError(
                 "unavailable", f"worker blob store full: other uploads in progress use it (max_blob_gb = {cap / 1e9:g})"
             )
@@ -971,7 +1014,7 @@ class Worker:
         files = sorted((p for p in self.blobs.iterdir() if SHA_RE.match(p.name)), key=lambda p: p.stat().st_mtime)
         parts = sum(p.stat().st_size for p in self.blobs.iterdir() if p.name.endswith(".part") and p.is_file())
         total = sum(p.stat().st_size for p in files) + parts  # partial uploads count, and are not evicted here
-        limit = self.max_blob_bytes if budget is None else budget
+        limit = self._limit() if budget is None else budget
         for p in files:
             if total <= limit:
                 break
@@ -1413,6 +1456,7 @@ class Worker:
                 return dst
 
             req = decode_value(msg.get("req"), path_for, self.type_prefixes, request_types(eng))
+            self._job_room()  # the job holds its inputs by now
             raw_params = msg.get("params")
             params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
             self._check_params(eid, eng, params)
@@ -1421,6 +1465,7 @@ class Worker:
 
             split = isinstance(req, (MatteLowReq, MatteLowBatchReq))
             isolated = self._isolation_enabled(backend)
+            on_processor = backend == "cpu" and bool(getattr(eng, "processor", False))
 
             def job_log(line: object) -> None:
                 text = str(line)[:500]
@@ -1442,7 +1487,7 @@ class Worker:
                 scratch=out,
                 params=params,
                 log=job_log,
-                threads=thread_count(),
+                threads=max(1, thread_count() // self.cpu_jobs) if on_processor else thread_count(),
                 infer_lock=self.gpu if split else None,
                 cancelled=control.event.is_set,
                 warn=job_warn,
@@ -1454,10 +1499,13 @@ class Worker:
             hold = self.sessions.hold(
                 session_key, control, job_log, backend=backend, need_mib=need_mib, report=vram, isolated=isolated
             )
+            slot: contextlib.AbstractContextManager = self.inflight
+            if on_processor:  # it loads no model and touches no GPU: it neither waits for the GPU's jobs nor holds them up
+                hold, slot = contextlib.nullcontext(), self.processor
             try:
-                with self.inflight, self.keep_awake(), hold:
+                with slot, self.keep_awake(), hold:
                     control.check()
-                    gate = contextlib.nullcontext() if split or isolated else self.gpu
+                    gate = contextlib.nullcontext() if split or isolated or on_processor else self.gpu
                     _log(f"job {control.jid[:8]} {eid} on {backend} starts; GPU {_gpu_memory() or 'unknown'}")
                     with gate:
                         reason = self.busy_check()  # again after this request has reached its bounded execution slot
@@ -1627,12 +1675,18 @@ def _stream_run(worker: Worker, msg: dict, write: Callable[[dict], None]) -> Non
             lines.put(None)
 
     threading.Thread(target=work, daemon=True).start()
+    sampled = time.monotonic()
     try:
         while True:
+            # by the clock, not only when the job is silent: silence is mostly the GPU waiting, so a busy one read as idle
+            if time.monotonic() - sampled >= STREAM_HEARTBEAT_S and (sample := utilization_sample()) is not None:
+                sampled = time.monotonic()
+                write({"utilization": sample})
             try:
                 item = lines.get(timeout=STREAM_HEARTBEAT_S)
             except queue.Empty:
                 sample = utilization_sample()
+                sampled = time.monotonic()
                 item = {"utilization": sample or {}}
             worker.last_request = time.monotonic()
             if item is None:

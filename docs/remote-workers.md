@@ -13,8 +13,10 @@ A remote worker is `python -m rushes.worker serve` on the GPU machine. On the ma
 unreachable, busy or fails. Results, cache keys and gates are the same as for a local GPU run (ADR 0011).
 
 This is one of the few things that use the network ([SECURITY.md](../SECURITY.md#what-can-use-the-network)): with the variable set, the engine's inputs are
-uploaded to the worker (for matting, a downscaled lossless proxy of each requested range; for other engines, whole
-input files), and the token is sent over **plain HTTP** unless a TLS proxy is in front of it. Use it only with your own machine on a trusted local network (see Security notes below).
+uploaded to the worker. Matte inference sends a downscaled lossless proxy of each requested range. Matte finishing
+on a worker's processor sends the **whole source file**, including unused footage, and the low-resolution alpha.
+Other engines can also send whole files. The token and footage travel over **plain HTTP** unless a TLS proxy is in
+front of it. Use it only with your own machine on a trusted local network (see Security notes below).
 
 ## Set up the worker (GPU machine)
 
@@ -159,7 +161,7 @@ Five profile keys control the worker per profile; the URL and the token stay in 
 | Key | Default | Meaning |
 |---|---|---|
 | `hardware.remote` | `"auto"` | `auto` uses the worker when `RUSHES_REMOTE_URL` is set. `off` keeps every engine on this machine, even with the variable set. `on` (what `rushes setup` writes when you choose the worker) also uses it with `hardware.accel = "cpu"`, which then only speaks for this machine, and lets `hardware.missing` stop a run whose worker is gone. |
-| `hardware.remote_families` | `[]` | Families the worker may run, e.g. `["matte"]`. Empty = every family with a GPU backend. With `RUSHES_REMOTE_FAMILIES` also set, a family must be in both. |
+| `hardware.remote_families` | `[]` | Families the worker may run. Empty includes GPU engines and `matte_finish`. Use `["matte"]` for matte inference alone. With `RUSHES_REMOTE_FAMILIES` also set, a family must be in both. |
 | `hardware.remote_busy` | `"wait"` | What a run does when the worker is busy: `wait`, `fallback` or `fail` (see below). |
 | `hardware.remote_wait_max` | `1800` | Seconds a run may wait in total for a busy worker before it falls back. |
 | `hardware.remote_cold_start_s` | `90` | Seconds run preflight retries unavailable health checks before it plans local lanes; `0` makes one attempt. A paired computer gets at most 5 seconds: it is on or off. |
@@ -232,7 +234,7 @@ is in the key already). Changing it never re-runs a finished stage. A busy worke
 | `--engines` | all core engines | Engine ids to offer. Plugins are never served. |
 | `--busy-cmd` | none | Run before every job, and again once the job holds the GPU (it may have waited behind another one): a non-zero exit refuses the job (its first output line is the reason) and the client falls back. Use it to keep the GPU for games or other work. |
 | `--idle-exit` | `0` (never) | Exit after this many seconds without a request, so a supervisor can start the worker on demand. |
-| `--max-blob-gb` | `20` | Uploaded input files kept for reuse, completed and in-progress uploads together; the oldest are evicted first, and a file larger than the store is refused. |
+| `--max-blob-gb` | `20` | Uploaded input files kept for reuse, completed and in-progress uploads together; the oldest are evicted first, earlier where the disk has less than 10 GB free (5% of a small disk), and a file larger than the store is refused. |
 | `--max-inflight` | `2` | Requests allowed to decode/encode or transfer concurrently. GPU model calls stay bounded and ordered by the inference gate; values below 2 are raised to 2. |
 | `--keep-warm` | `last` (`RUSHES_WORKER_KEEP_WARM`) | `last` keeps the most recent engine configuration loaded while the configured headroom remains; `none` releases it after every job. Isolated GPU jobs keep the model in their warm child process. |
 | `--warm-headroom-gb` | `0.5` (`RUSHES_WORKER_WARM_HEADROOM_GB`) | Free GPU memory a kept-warm model must leave after its job; with less, the model is released at once. |
@@ -249,6 +251,12 @@ health requests skip sampling, and live samples never enter the worker health ca
 `remote:<backend>` rows (never a host name or address). It also includes `device_memory_gb`, the total memory of the
 GPU per backend it offers (`null` when unknown), which the client uses to resolve `"auto"` parameters (below).
 
+A worker's processor is a device of its own beside its GPU, with its own switch on the Hardware page. It takes pieces of
+work that need no model: for now the second half of a matte piece (`matte_finish/tiles`), while this computer finishes
+another one. `cpu_jobs` in the health answer is how many it takes at once: one for every eight threads, as far as memory
+allows; set `RUSHES_WORKER_CPU_JOBS` on the worker to change it. With `--engines`, add `matte_finish/tiles` to the
+list. The stage record says how many pieces each computer finished (`finished`).
+
 `GET /v1/ping` needs no token and returns `{"ok": true}`: use it for supervisor health checks.
 
 ## How it works
@@ -262,18 +270,20 @@ GPU per backend it offers (`null` when unknown), which the client uses to resolv
   concrete value is what the worker runs, what the cache keys hold and what `state.json` records under `resolved`, so
   two workers with different GPUs never share a cache entry. A worker that does not report its memory (an older
   version) gets the engine's unknown-memory choice (BiRefNet: `general-lite`); update it, or name the model.
-- **Matting sends a proxy, not the rush (protocol 3).** For `matte/birefnet` the client decodes only the requested
+- **Matte inference sends a proxy (protocol 3).** For `matte/birefnet` the client decodes only the requested
   range (plus the temporal overlap), squashes each frame to the model's square input (1024 x 1024, or 2048 x 2048
   for `hr-matting`) exactly as a local run does, and writes it losslessly (FFV1). The worker infers each frame and
-  returns the low-resolution alpha (1024 px wide, 16-bit FFV1). The client then lifts it onto its own
-  full-resolution frames: guided upsample, temporal filter, feather, encode. So the worker never decodes, filters or
-  encodes 4K and the GPU is never left waiting on its CPU. On the 4K NASA interview, a 124-frame piece moves about 62 MB up (the proxy; 150 MB for 10 s) and
+  returns the low-resolution alpha (1024 px wide, 16-bit FFV1). The client or a worker's processor then lifts it onto
+  full-resolution frames, smooths, feathers and encodes it. A worker finishing the piece needs the whole rush, even
+  when another worker ran inference. For inference alone on the 4K NASA interview, a 124-frame piece moves about 62 MB up (the proxy; 150 MB for 10 s) and
   about 4 MB down (the low-resolution alpha). Protocol 1 uploaded the whole 6.3 GB source file and downloaded the
   4K alpha (about 45-70 MB for the same piece).
-- **Pieces overlap without changing pixels.** The client keeps the current piece plus at most two pieces ahead,
+- **Pieces overlap without changing pixels.** The client keeps the current piece plus at most three pieces ahead for one
+  worker (one on its GPU, one arriving, one being prepared), and two more for each further worker,
   bounded by each piece's in-flight frame count x source resolution: room for all of them while the memory they
   really take (about 2.8 GB a piece at 4K) is at most half of what is free, or `RUSHES_MATTE_BUDGET_MB` for all pieces
-  together when it is set. A piece's small frames are kept on disk (at most 8 GB) so that the source is decoded twice
+  together when it is set. A piece holds that memory only while this computer prepares or finishes it and lends it to
+  the next piece while it is at the worker, so the worker's GPU is fed even when one piece fits at a time. A piece's small frames are kept on disk (at most 8 GB) so that the source is decoded twice
   instead of four times; a longer uncut shot is decoded again. Thus upload and worker inference for piece N+1 can run while piece N is lifted, temporally filtered, feathered and encoded locally.
   Results are consumed in EDL order. Concurrent tiny pieces below `RUSHES_REMOTE_TINY_FRAMES` share one worker job and
   are split before the unchanged per-piece post-processing, so temporal state never crosses a cut. Any error cancels
@@ -422,7 +432,10 @@ python -m rushes.stage_bench take/main.mp4 --frames 120 --save
 `--save` keeps the numbers on this machine. From then on the worker and this machine share each of the two stages:
 longest piece first, each piece goes to the side that would finish it sooner, counting the measured upload of what the
 worker does not hold yet (the rush once, a skin piece made here). Both work at the same time, each piece's record says
-which made it (`frames_on`), and the run plan says `shared` with the numbers. When one side measured under 5 % of the
+which made it (`frames_on`), and the run plan says `shared` with the numbers. That split is only the start: when one
+side runs out of pieces it takes what the other has not begun, by the speeds of this run. When this machine is far too
+slow with its last piece, the worker makes that piece as well and the first copy done is kept. The stage record
+(`shared`) counts the pieces of each side, those that `moved` and those `raced`. When one side measured under 5 % of the
 other's speed, all pieces go to the faster one. Without the numbers a GPU goes before the CPU. `hardware.remote = "on"`
 always means the worker alone. A piece either side made earlier is taken from the range cache whichever side would
 make it now.
