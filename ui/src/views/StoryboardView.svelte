@@ -297,7 +297,7 @@
         <div class="controls">
           <button class="btn primary play" data-command="board.play" aria-label={playing ? 'Pause' : 'Play'} onclick={toggle}><Icon name={playing ? 'pause' : 'play'} />{playing ? 'Pause' : 'Play'}</button>
           <span class="tc num" data-testid="timecode">{clock(time)} <span>/ {clock(b.now!.seconds)}</span></span>
-          <p class="last" role="status">{#if b.refused}<span class="trouble">{b.refused}</span>{:else if last}{last.say}{/if}</p>
+          <p class="last" class:refused={!!b.refused} role="status">{#if b.refused}<span class="trouble">{b.refused}</span>{:else if last}{last.say}{/if}</p>
           <button class="btn icon ghost" data-command="board.undo" aria-label="Undo" title="Undo ({undoKeys})" disabled={!b.steps.undo && !b.draft} onclick={() => undo()}><Icon name="undo" /></button>
           <button class="btn icon ghost" data-command="board.redo" aria-label="Redo" title="Redo ({redoKeys})" disabled={!b.steps.redo} onclick={redo}><Icon name="redo" /></button>
         </div>
@@ -334,7 +334,7 @@
     {#if !shell.phone}
       <BoardStrip {b} selected={part?.id ?? null} {time} onselect={select} onmove={moveTo} ontrim={trimTo} onseek={(t) => { cued = null; player?.seek(t); }} onout={(ids) => { if (ids.length === 1) { selected = ids[0]; pane = 'part'; } else { selected = ids[0]; pane = 'out'; } }} />
     {/if}
-    <p class="honest">A quick sketch without music. The full edit does not follow the storyboard yet. <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy} or <button class="link" onclick={make}>make the storyboard again</button>{/if}</p>
+    <p class="honest">A quick sketch without music. The full edit does not follow the storyboard yet. <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}{' or '}<button class="link" onclick={make}>make the storyboard again</button>{/if}</p>
   </div>
 {/if}
 
@@ -407,7 +407,13 @@
     .screen, .stand { width: min(100cqw, 56dvh * var(--ratio, 1.78)); }
     .top { flex-wrap: wrap; }
   }
+  .last.refused { white-space: normal; }
   @media (max-width: 600px) {
+    /* no room for the last edit beside the time: History has it. Why an edit was refused gets a line of its own. */
+    .last:not(.refused) { opacity: 0; }
+    .last.refused { order: 9; flex: 1 0 100%; padding-bottom: var(--s-3); text-align: left; }
+    .controls:has(.refused) { flex-wrap: wrap; }
+    .controls:has(.refused) .tc { flex: 1; }
     .board { gap: var(--s-5); padding: 0; }
     .top { gap: var(--s-4); }
     .promise { flex-basis: 100%; }

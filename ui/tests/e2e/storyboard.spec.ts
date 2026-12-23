@@ -240,7 +240,7 @@ test('on a phone the picture stays in view while a part is changed', async ({ br
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, baseURL: test.info().project.use.baseURL });
   const page = await context.newPage();
   await page.goto('');
-  await open(page);
+  const s = await open(page);
   const rows = page.locator('.line');
   await expect(rows).toHaveCount(4);
   await rows.nth(2).tap();
@@ -253,6 +253,11 @@ test('on a phone the picture stays in view while a part is changed', async ({ br
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const small = await page.locator('.board button:visible').evaluateAll((all) => all.filter((b) => b.getBoundingClientRect().height < 40 && !b.classList.contains('link')).map((b) => b.textContent));
   expect(small).toEqual([]);
+  s.refuse = 'This part is not in the storyboard any more.';
+  await page.getByRole('button', { name: 'Remove', exact: true }).tap();
+  const line = page.getByText(s.refuse);
+  await expect(line).toBeInViewport();
+  expect(await page.locator('.last').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
   await context.close();
 });
 
