@@ -62,6 +62,9 @@ def _played(words: list[dict], idx: list[int], max_pause: float) -> tuple[float,
 def _clean(words: list[dict], idx: list[int]) -> str:
     """The words as a person would write them down: a dash or comma left alone by a cut stumble goes."""
     said = [words[i]["w"] for i in idx]
+    for k in range(1, len(said)):
+        if idx[k] - idx[k - 1] > 1:  # a stumble went: its comma goes with it
+            said[k - 1] = said[k - 1].rstrip(",-–—") or said[k - 1]
     for k in range(1, len(said)):  # a capital the recogniser put in the middle of a sentence
         if not _END.search(said[k - 1]) and said[k] != "I" and not said[k].startswith("I'") and is_function(said[k]):
             said[k] = said[k][:1].lower() + said[k][1:]
@@ -594,7 +597,8 @@ def show(doc: dict, width: int = 92) -> str:
         lines.append(f"{head:<{width - 14}}{clock_text(b['plays']['from']):>6}  {b['plays']['s']:>3.0f} s")
         if b["heard"]["text"]:
             lines += para("Heard", f'"{b["heard"]["text"]}"')
-        lines += para("Seen", seen_text(b["seen"], beats[k - 2]["seen"] if k > 1 else None))
+        before = beats[k - 2]["seen"] if k > 1 else None
+        lines += para("Seen", seen_text(b["seen"], before["until_then"] if before and before["kind"] == "missing" else before))
         for c in b["cards"]:
             label = {"title-card": "Title", "end-card": "End"}.get(c["kind"], "Text")
             lines += para(label, c["text"] + (f" / {c['sub']}" if c.get("sub") else ""))

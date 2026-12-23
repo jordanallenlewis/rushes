@@ -118,3 +118,12 @@ def test_it_reads_as_a_page():
     for part in ("The boat", "It floats.", "Heard", "Seen", "Why    So long", "LEFT OUT", "a greeting", "harbour view.mp4"):
         assert part in text
     assert max(map(len, text.splitlines())) <= 92 and board.RULES_NOTE[:20] not in text
+
+
+def test_the_comma_of_a_stumble_goes_with_it():
+    look = spoken(["The boat was , um , under water for eleven years ."])
+    words = look["files"][0]["words"]
+    assert (
+        board._clean(words, [i for i, w in enumerate(words) if "um" not in w["w"]])
+        == "The boat was under water for eleven years."
+    )

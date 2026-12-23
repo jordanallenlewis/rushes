@@ -51,7 +51,7 @@ SYSTEM = (
 JARGON = re.compile(
     r"^(?:opens|holds|lingers|cuts|shifts|pulls|moves|shows|closes) (?:on|from|back|in|out|the|to|with)\b|"
     r"\b(viewers?|audience|engag\w+|hooks?|highlight\w*|emphasi[sz]\w*|showcas\w+|sets? (?:the|up)|introduc\w+|provid\w+|"
-    r"watch(?:es|ing)?|context|narrative|pacing|compelling|powerful|dynamic|visually|transitions?|storytelling|segment|beat|clip shows how|"
+    r"watch(?:es|ing)?|attention|anticipation|the (?:whole )?(?:clip|video)|context|narrative|pacing|compelling|powerful|dynamic|visually|transitions?|storytelling|segment|beat|clip shows how|"
     r"key (?:point|moment|message)|important (?:point|moment)|keeps? (?:the )?(?:tone|pace|energy|interest|attention)|flow)\b",
     re.I,
 )

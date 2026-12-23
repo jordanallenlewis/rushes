@@ -75,6 +75,15 @@ def faults(story: Story, plan: Plan) -> list[dict]:
         last = by_n[groups[-1][-1]]
         if not last["last"]:
             add("ending", len(groups), "the last line stops in the middle of a sentence", 3.0)
+    where: dict[Any, tuple[int, int]] = {}  # sentence -> (beat, unit) of its last part so far
+    at = 0
+    for i, g in enumerate(groups, 1):
+        for n in g:
+            at += 1
+            key = by_n[n]["sentence"]
+            if key is not None and key in where and where[key][1] != at - 1:
+                add("order", i, f"a sentence is torn apart: its beginning plays in beat {where[key][0]}", 2.0)
+            where[key] = (i, at)
     said: list[tuple[int, set[tuple[str, ...]]]] = []
     for i, (g, t) in enumerate(zip(groups, text), 1):
         length = board._length(by_n, g)

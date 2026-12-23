@@ -128,3 +128,13 @@ def test_moving_and_joining(setup):
     groups = board.group(st.by_n, plan)
     new, _ = review.repair(st, plan, fault(fix="move", beat=len(groups), after=0))
     assert board.group(st.by_n, new) == [groups[-1], *groups[:-1]]
+
+
+def test_a_sentence_torn_apart_is_a_fault(tmp_path):
+    st, plan = story(tmp_path)
+    parts = [u["n"] for u in st.units if u["sentence"] == st.units[0]["sentence"]]
+    st.units[1]["sentence"] = st.units[0]["sentence"]
+    assert len(parts) == 1 and not any("torn" in f["what"] for f in review.faults(st, st.settle(plan)))
+    plan.order = [1, 3, 2, *plan.order[3:]]
+    plan.starts = set(plan.order)
+    assert any("torn" in f["what"] and f["check"] == "order" for f in review.faults(st, plan))
