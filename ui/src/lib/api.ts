@@ -188,6 +188,7 @@ export class Client {
       profile_preview: caps.profile_preview === true,
       style: caps.style === true,
       storyboard: caps.storyboard === true,
+      storyboard_approval: caps.storyboard_approval === true,
     };
   }
   takes(): Promise<Take[]> {
@@ -421,6 +422,8 @@ export class Client {
   /** Edits of the storyboard, all or none; `seen`: how many operations of the log the page has. */
   storyboardEdit(take: string, profile: string, operations: EditSent[], seen: number): Promise<{ operations: Operation[]; total: number }> { return this.request('POST', `api/takes/${enc(take)}/storyboard/edits`, { profile }, { operations, seen }); }
   storyboardMake(take: string, profile: string, stop = false): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...(stop ? { stop } : {}) }); }
+  /** Approve exactly the version the page shows (`approval.seen`), or take the approval back. */
+  storyboardApprove(take: string, profile: string, seen: string | null): Promise<{ approved: boolean }> { return this.post(`api/takes/${enc(take)}/storyboard/approve`, { profile, ...(seen === null ? { withdraw: true } : { seen }) }); }
   /** A light copy, the voice or a still of a recording. */
   light(take: string, key: string, path: string, at?: number): string { return this.url(`media/${enc(take)}/@light/${key}/${path}`, { at }, true); }
   source(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}`, {}, true); }

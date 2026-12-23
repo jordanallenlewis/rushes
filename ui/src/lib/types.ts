@@ -64,6 +64,8 @@ export interface Capabilities {
   style?: boolean;
   /** /api/takes/{take}/storyboard, its edits and making it (#849). */
   storyboard?: boolean;
+  /** POST .../storyboard/approve, and `storyboard: ask | auto` on run and rerun. */
+  storyboard_approval?: boolean;
 }
 
 /** GET /api/ai: what a profile's [llm] could use. Report only; a key is "set or not", never its value. */
@@ -286,6 +288,8 @@ export interface RunRequest {
   set?: string[];
   force?: boolean;
   no_signoff?: boolean;
+  /** Who approves the storyboard before anything heavy starts: the person, or the profile. */
+  storyboard?: 'ask' | 'auto';
   /** Hands-on: hold the render for the sign-offs (serve maps it to review.signoff=true; only true is accepted). */
   signoff?: true;
 }

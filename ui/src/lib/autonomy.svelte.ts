@@ -4,6 +4,8 @@
 //   guided     -> rushes run                         (the profile decides; the default)
 //   hands-on   -> run body `signoff: true` = rushes run --set review.signoff=true (holds the render until cut, look
 //                 and package are signed; review.signoff is a gate key, so serve takes it as its own field, not in set)
+// With `capabilities.storyboard_approval` it also says who approves the storyboard before anything heavy starts
+// (`storyboard: ask | auto`, review.storyboard): the profile when hands-off, else the person.
 // Per-gate overrides (sign a group automatically) are kept here for the R4/R6 auto-sign endpoint; until it exists
 // they are shown as coming soon.
 import { readPref, writePref } from './prefs';
@@ -25,8 +27,8 @@ export const autonomy = new AutonomyState();
 
 /** `canSignoff`: the serve advertises `capabilities.signoff`; without it hands-on runs as guided (an older serve
  * would ignore the field or refuse it). */
-export function runRequestFor(profile: string, level: Autonomy = autonomy.level, canSignoff = true, copilot: CopilotLevel = 'off'): RunRequest {
-  const request: RunRequest = copilot === 'off' ? { profile } : { profile, copilot };
+export function runRequestFor(profile: string, level: Autonomy = autonomy.level, canSignoff = true, copilot: CopilotLevel = 'off', canApprove = false): RunRequest {
+  const request: RunRequest = { profile, ...(copilot === 'off' ? {} : { copilot }), ...(canApprove ? { storyboard: level === 'hands-off' ? 'auto' : 'ask' } : {}) };
   if (level === 'hands-off') return { ...request, no_signoff: true };
   if (level === 'hands-on' && canSignoff) return { ...request, signoff: true };
   return request;

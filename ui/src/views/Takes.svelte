@@ -3,6 +3,7 @@
   // project's picture skims through its frames under the pointer. Footage dropped anywhere here starts a project.
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
+  import { autonomy } from '../lib/autonomy.svelte';
   import { commands } from '../lib/commands.svelte';
   import { readPref, writePref } from '../lib/prefs';
   import type { Status, Take, TrashEntry } from '../lib/types';
@@ -87,7 +88,7 @@
   function setSort(next: string) { sort = next === 'name' ? 'name' : 'recent'; keep('rushes.home.sort', sort); }
 
   const hasSample = $derived(!!takes?.some((t) => t.take === 'sample-take'));
-  async function start(take: string, profile: string) { starting = take; try { await app.client.run(take, { profile }); app.go({ view: 'run', take, profile }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { starting = null; } }
+  async function start(take: string, profile: string) { starting = take; try { await app.client.run(take, { profile, ...(app.caps.storyboard_approval ? { storyboard: autonomy.level === 'hands-off' ? 'auto' : 'ask' } : {}) }); app.go({ view: 'run', take, profile }); } catch (e) { app.error(e, `Could not start ${take}`); } finally { starting = null; } }
   const needsNew = (state: ProjectState) => (state.action.id === 'add' || state.action.id === 'start') && !app.caps.new_take;
   function act(r: Row) {
     const { t, state, profile } = r;

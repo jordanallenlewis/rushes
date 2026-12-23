@@ -887,6 +887,10 @@ def build_app(cfg: Config) -> Starlette:
             argv.append("--set=review.signoff=true")  # a fixed value, not through the set allowlist
         if body.get("no_signoff"):
             argv.append("--no-signoff")
+        if "storyboard" in body:  # who approves the storyboard. "off" is no answer here: that is for a person's command line
+            if body["storyboard"] not in ("ask", "auto"):
+                raise RushesError("usage", f"storyboard {body['storyboard']!r}", fix='"storyboard": "ask" or "auto"')
+            argv.append(f"--set=review.storyboard={body['storyboard']}")  # a fixed value, not through the set allowlist
         tier = body.get("tier") or "full"
         if tier not in ("full", "draft"):
             raise RushesError("usage", f"tier {tier!r}", fix='"tier": "full" or "draft"')
@@ -1233,6 +1237,14 @@ def build_app(cfg: Config) -> Starlette:
         if body.get("stop") is True:
             return _ok("storyboard make", {"making": makers.stop(take, prof)})
         return _ok("storyboard make", {"making": await anyio.to_thread.run_sync(makers.start, take, prof, profile_flags())}, 202)
+
+    @handle("storyboard approve")
+    async def storyboard_approve_ep(request: Request) -> Response:
+        take = request.path_params["take"]
+        body = await _small_body(request)
+        prof = profile_of(body.get("profile"))
+        t, run = run_dir(take, prof)
+        return _ok("storyboard approve", await anyio.to_thread.run_sync(story_mod.decide, t, run, prof, body))
 
     LIGHT = {"Cache-Control": "private, max-age=3600"}  # the folder's name is the hash of what is in it
 
@@ -2092,6 +2104,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/storyboard", storyboard_ep, methods=["GET"]),
         Route("/api/takes/{take}/storyboard/edits", storyboard_edits_ep, methods=["POST"]),
         Route("/api/takes/{take}/storyboard/make", storyboard_make_ep, methods=["POST"]),
+        Route("/api/takes/{take}/storyboard/approve", storyboard_approve_ep, methods=["POST"]),
         Route("/api/takes/{take}/data/{name}", data_ep),
         # before /media/{take}/{profile}/...: "source" in the profile place is the take's own files
         Route("/media/{take}/source/{name}", source_ep, methods=["GET", "HEAD"]),

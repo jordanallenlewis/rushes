@@ -124,6 +124,26 @@ export class BoardSession {
     this.making = (await this.client.storyboardMake(this.take, this.profile, true)).making;
   }
 
+  /** Approve what the page shows: every edit is sent first, and the server is asked what it adds up to there. */
+  async approve(): Promise<void> {
+    this.settle();
+    while (this.sending) await new Promise((done) => setTimeout(done, 50));
+    if (this.refused) return;
+    const shown = () => JSON.stringify([this.answer?.rev, this.operations.map((r) => r.op)]);
+    const before = shown();
+    this.answer = this.answer && { ...this.answer, stamp: '' };
+    await this.refresh();
+    if (shown() !== before) throw new Error('The storyboard was changed somewhere else. Look at it again, then approve it.');
+    const seen = this.answer?.approval?.seen;
+    if (!seen) throw new Error(this.failed ?? 'The storyboard could not be read.');
+    await this.client.storyboardApprove(this.take, this.profile, seen);
+    await this.refresh();
+  }
+  async withdraw(): Promise<void> {
+    await this.client.storyboardApprove(this.take, this.profile, null);
+    await this.refresh();
+  }
+
   // ---- edits ----
 
   edit(say: string, set: Record<string, unknown>, needs?: string[]): void {

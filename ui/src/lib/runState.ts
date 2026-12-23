@@ -104,7 +104,8 @@ export type Tone = 'running' | 'success' | 'warning' | 'danger' | 'info' | 'neut
 export interface NeedsYou {
   title: string;
   covers: string;
-  group: SignoffGroupName;
+  /** null: the storyboard waits for the person, not a sign-off. */
+  group: SignoffGroupName | null;
   steps: { group: SignoffGroupName; label: string; state: 'signed' | 'current' | 'next' | 'stale' }[];
 }
 
@@ -289,6 +290,14 @@ function signoffHold(r: RunView, signoff: SignoffStatus | null, held: boolean): 
   return gate || (held && r.failed === 'render') ? signoffNeed(signoff) : null;
 }
 
+/** The run stopped before the first heavy step because the storyboard is not approved (review.storyboard). */
+const BOARD_FIRST = 'The storyboard comes first';
+function boardHold(r: RunView): NeedsYou | null {
+  if (!r.ended || r.ok !== false) return null;
+  const error = r.order.map((name) => r.stages[name]?.error).find((e) => e?.kind === 'gate_failed' && e.title === BOARD_FIRST);
+  return error ? { title: 'Waiting for you to approve the storyboard', covers: error.message, group: null, steps: [] } : null;
+}
+
 function pieceText(stage: StageView | null): string {
   return stage?.piece != null && stage.pieces != null ? `, piece ${stage.piece + 1} of ${stage.pieces}` : '';
 }
@@ -327,7 +336,7 @@ export function summarize(i: {
   const detectedFailure = makeFailure(r, i.lastSecs);
   // A failure seen in this run's own events outranks an older interruption read from persisted status.
   const failure = detectedFailure;
-  const hold = signoffHold(r, i.signoff, !!i.renderHeld);
+  const hold = boardHold(r) ?? signoffHold(r, i.signoff, !!i.renderHeld);
   let kind: RunKind;
   let needsYou: NeedsYou | null = null;
   if (hold) {

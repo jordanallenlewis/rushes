@@ -1900,6 +1900,18 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
         raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the recordings")
     prof = _load(args)
     outdir = _outdir(take, prof.name, args.out)
+    if args.action in ("approve", "withdraw"):
+        from .storyboard import approve  # noqa: PLC0415
+
+        if args.action == "withdraw":
+            there = approve.withdraw(outdir)
+            _out(args, {"withdrawn": there}, "The approval was taken back." if there else "Nothing was approved.")
+            return 0
+        doc = approve.approve(take, outdir, prof.name)
+        n = len(doc["parts"])
+        text = f"Approved: {n} part{'' if n == 1 else 's'}, {sum(p['seconds'] for p in doc['parts']):.0f} s. The next run follows it."
+        _out(args, doc, text)
+        return 0
     if args.action == "show":
         path = outdir / "work" / "storyboard" / "proposal.json"
         if not path.exists():
@@ -2856,9 +2868,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "storyboard",
         help="the video as a storyboard before anything is rendered: what is heard, seen and why, beat by beat "
-        "(make: read the recordings and propose one; show: print the last one)",
+        "(make: read the recordings and propose one; show: print the last one; approve: the edit follows it from now on; "
+        "withdraw: take the approval back)",
     )
-    p.add_argument("action", choices=["make", "show"])
+    p.add_argument("action", choices=["make", "show", "approve", "withdraw"])
     p.add_argument("take", help="folder with the recordings: videos, sounds and pictures")
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")

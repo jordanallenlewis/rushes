@@ -284,3 +284,50 @@ def test_making_can_be_stopped_and_started_once(client, tmp_path):
 def test_the_project_list_knows_a_storyboard(client):
     (row,) = client.get("/api/takes").json()["data"][0]["runs"]
     assert row["storyboard"] is True and row["status"] == "none"
+
+
+# --------------------------------------------------------------------------------------------------------- the approval
+def decide(c, **body):
+    return c.post(f"{URL}/approve", json=body)
+
+
+def test_the_person_approves_what_the_page_shows(client, take):
+    got = show(client)
+    assert got["approval"]["state"] == "none" and got["approval"]["changes"] == []
+    r = decide(client, seen=got["approval"]["seen"])
+    assert r.status_code == 200 and r.json()["data"]["approved"] is True, r.text
+    after = show(client, stamp=got["stamp"])
+    assert after["approval"]["state"] == "approved" and after["approval"]["by"] == "person"
+    assert send(client, change("a", f"beats/{A}/keep", {"keep": False})).status_code == 200
+    changed = show(client)["approval"]
+    assert changed["state"] == "changed" and [(c["id"], c["what"]) for c in changed["changes"]] == [(A, "removed")]
+    r = decide(client, seen=got["approval"]["seen"])  # a page that did not see the change
+    assert r.status_code == 400 and "changed since you looked" in r.json()["error"]["message"]
+    assert decide(client, seen=changed["seen"]).status_code == 200
+    assert decide(client, withdraw=True).status_code == 200
+    assert show(client)["approval"]["state"] == "none"
+
+
+@pytest.mark.parametrize("body", [{}, {"seen": 1}, {"seen": "../../x"}, {"seen": "00000000", "by": "agent"}, {"withdraw": "yes"}])
+def test_an_approval_of_nothing_is_refused(client, take, body):
+    assert decide(client, **body).status_code == 400
+    assert not (take / "_rushes/talking-head/storyboard.json").exists()
+
+
+def test_a_run_says_who_approves(client, take, monkeypatch):
+    from rushes.serve.runs import Runs
+
+    seen = []
+
+    class Started:
+        def view(self):
+            return {"id": "r"}
+
+    monkeypatch.setattr(Runs, "start", lambda self, take, prof, out, argv, events: (seen.append(argv), Started())[1])
+    for who in ("ask", "auto"):
+        r = client.post("/api/takes/harbour/run", json={"storyboard": who})
+        assert r.status_code == 202, r.text
+        assert f"--set=review.storyboard={who}" in seen[-1]
+    assert client.post("/api/takes/harbour/run", json={"storyboard": "off"}).status_code == 400
+    assert client.post("/api/takes/harbour/run", json={"set": ["review.storyboard=off"]}).status_code == 400
+    assert len(seen) == 2

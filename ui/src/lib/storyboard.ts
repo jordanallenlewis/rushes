@@ -44,6 +44,22 @@ export interface BoardAnswer {
   state: 'none' | 'ready'; problem?: string; stamp: string; making: Making | null;
   rev: string; newest: string; board: BoardDoc; words: Words; captions: Record<string, [number, number, string, number[]?][]>;
   files: Record<string, FileInfo>; log: { start: Entries; operations: Operation[] };
+  approval?: Approval;
+}
+/** What the person approved, against what the page shows. */
+export interface Approval {
+  state: 'none' | 'approved' | 'changed';
+  /** The version of what is shown: approving sends it back, so nothing unseen is ever approved. */
+  seen: string; at: string | null; by: 'person' | 'profile' | null;
+  changes: { id: string; n: number; title: string; what: 'changed' | 'added' | 'removed' }[];
+}
+/** The changes since the approval, in a few words. */
+export function changedParts(rows: Approval['changes'], most = 3): string {
+  const said = { changed: '', added: ' (new)', removed: ' (removed)' };
+  const names = rows.map((r) => (r.id ? `“${r.title}”${said[r.what]}` : r.title));
+  const head = names.slice(0, most), more = names.length - head.length;
+  if (more > 0) return `${head.join(', ')} and ${more} more`;
+  return head.length > 1 ? `${head.slice(0, -1).join(', ')} and ${head.at(-1)}` : (head[0] ?? '');
 }
 
 export const LEAD_S = 0.08;

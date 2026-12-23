@@ -22,23 +22,25 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const file = (key: string, duration: number) => ({ key, kind: 'video', duration, width: 640, height: 360, fps: 30, voice: true, light: [true] });
 
-interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean }
+interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[] }
 async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Promise<Board> {
   const s: Board = { ops: [], posts: 0, refuse: null, making: null, board: data.board, newest: 'aaaaaaaa', ready: true, ...o };
   const json = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: null, ...(body as object) }) });
   await page.route('**/api/contract', async (r) => {
     const got = await (await r.fetch()).json();
     got.data.serve.capabilities.storyboard = true;
+    got.data.serve.capabilities.storyboard_approval = !!s.approves;
     await r.fulfill({ json: got });
   });
   await page.route('**/api/takes/sample-take/storyboard?**', (r) => {
-    const stamp = `${s.ops.length}:${s.newest}:${s.ready}:${JSON.stringify(s.board).length}`;
+    const stamp = `${s.approved?.ops}:${s.ops.length}:${s.newest}:${s.ready}:${JSON.stringify(s.board).length}`;
     if (!s.ready) return json(r, { data: { state: 'none', stamp: '', making: s.making } });
     if (new URL(r.request().url()).searchParams.get('stamp') === stamp) return json(r, { data: { same: true, stamp, making: s.making } });
     const pinned = s.ops.some((x) => x.say?.startsWith('Switched')) ? s.newest : 'aaaaaaaa';
     return json(r, { data: {
       state: 'ready', stamp, making: s.making, rev: s.making ? s.newest : pinned, newest: s.newest, board: s.board, words: data.words, captions: data.captions,
       files: { 'harbour.mov': file('h', 25), 'low-water.mp4': file('l', 25) }, log: { start: {}, operations: s.ops },
+      ...(s.approves ? { approval: { state: !s.approved ? 'none' : s.approved.ops === s.ops.length ? 'approved' : 'changed', seen: `0000000${s.ops.length}`, at: null, by: s.approved?.by ?? null, changes: s.approved && s.approved.ops !== s.ops.length ? [{ id: data.board.beats[1].id, n: 2, title: 'Tied to the wall', what: 'removed' }] : [] } } : {}),
     } });
   });
   await page.route('**/api/takes/sample-take/storyboard/edits?**', (r) => {
@@ -47,6 +49,14 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
     const body = r.request().postDataJSON() as { operations: Op[]; seen: number };
     s.ops = [...s.ops, ...body.operations.map((x) => ({ schema: 'rushes.edit_log/1', by: 'person', at: '2026-01-01T10:00:00Z', ...x }))];
     return json(r, { data: { operations: s.ops.slice(body.seen), total: s.ops.length } });
+  });
+  await page.route('**/api/takes/sample-take/storyboard/approve', (r) => {
+    const body = r.request().postDataJSON();
+    (s.sent ??= []).push(body);
+    if (body.withdraw) s.approved = null;
+    else if (body.seen !== `0000000${s.ops.length}`) return json(r, { ok: false, error: { kind: 'usage', message: 'The storyboard changed since you looked at it.', fix: '' } }, 400);
+    else s.approved = { ops: s.ops.length, by: 'person' };
+    return json(r, { data: { approved: !!s.approved } });
   });
   await page.route('**/api/takes/sample-take/storyboard/make', (r) => {
     s.making = r.request().postDataJSON().stop ? { ...s.making, state: 'stopped' } : { state: 'running', step: 'reading', started: 1, files: [{ name: 'harbour.mov', kind: 'video', duration: 25, words: null, pictures: false }], improved: 0, problems: [], error: '' };
@@ -274,4 +284,41 @@ test('footage for a missing shot is added from the part that needs it', async ({
   await expect(page).toHaveURL(/#\/new\/sample-take\/footage\/talking-head$/);
   await page.getByRole('button', { name: 'Back to the storyboard' }).click();
   await expect(page).toHaveURL(/#\/take\/sample-take\/talking-head\/storyboard$/);
+});
+
+test('approve builds the video, a change asks again, and the approval can be taken back', async ({ page }) => {
+  const s = await open(page, { approves: true });
+  const runs: unknown[] = [];
+  await page.route('**/api/takes/sample-take/run', (r) => {
+    runs.push(r.request().postDataJSON());
+    return r.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'serve run', ok: true, error: null, warnings: [], data: { run_id: 'r1', take: 'sample-take', profile: 'talking-head', state: 'done', argv: [] } }) });
+  });
+  const approve = page.getByRole('button', { name: 'Approve and build', exact: true });
+  await expect(approve).toBeVisible();
+  await expect(page.getByText('Nothing is rendered before you approve them.')).toBeVisible();
+  await expect(page.locator('.btn.primary:visible')).toHaveCount(1);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/approve-none.png` });
+  await approve.click();
+  await expect.poll(() => runs.length).toBe(1);
+  expect(runs[0]).toMatchObject({ profile: 'talking-head', storyboard: 'ask' });
+  expect(s.sent).toEqual([{ profile: 'talking-head', seen: '00000000' }]);
+  await page.goto('#/take/sample-take/talking-head/storyboard');
+  await expect(page.locator('.approved')).toContainText('Approved');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/approve-done.png` });
+  await part(page, TITLES[1]).click();
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  const again = page.getByRole('button', { name: 'Approve and build again' });
+  await expect(again).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('Changed since you approved it: “Tied to the wall” (removed).')).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/approve-changed.png` });
+  await page.setViewportSize({ width: 393, height: 852 });
+  await expect(again).toBeInViewport();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/approve-changed-phone.png` });
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await again.click();
+  await expect.poll(() => runs.length).toBe(2);
+  await page.goto('#/take/sample-take/talking-head/storyboard');
+  await page.getByRole('button', { name: 'Take it back' }).click();
+  await expect(approve).toBeVisible();
+  expect(s.sent?.at(-1)).toEqual({ profile: 'talking-head', withdraw: true });
 });

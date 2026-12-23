@@ -14,9 +14,9 @@
   import { commands } from '../lib/commands.svelte';
   import { reducedMotion } from '../lib/motion';
   import { shell } from '../lib/shell.svelte';
-  import { clock, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Part } from '../lib/storyboard';
+  import { changedParts, clock, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Part } from '../lib/storyboard';
 
-  let { s, take, profile, readOnly = false }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean } = $props();
+  let { s, take, profile, readOnly = false, onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void> } = $props();
   // svelte-ignore state_referenced_locally
   const b = new BoardSession(app.client, take, profile);
   $effect(() => {
@@ -167,6 +167,16 @@
   const undo = (op = b.steps.undo) => { b.settle(); const target = op ?? b.steps.undo; changed(target, () => b.undo(target)); };
   const redo = () => { b.settle(); changed(b.steps.redo, () => b.redo()); };
 
+  // ---- the approval ----
+  const approval = $derived(app.caps.storyboard_approval ? b.answer?.approval : undefined);
+  let deciding = $state(false);
+  const deciding_ = $derived(!!approval && approval.state !== 'approved' && !b.busy && !readOnly);
+  async function approve() {
+    deciding = true;
+    try { await b.approve(); await onbuild?.(); } catch (e) { app.error(e, 'Not approved'); } finally { deciding = false; }
+  }
+  async function takeBack() { try { await b.withdraw(); } catch (e) { app.error(e, 'Could not take it back'); } }
+
   let titleText = $state('');
   let titleOn = $state(false);
   $effect(() => { if (!titleOn) titleText = b.now?.title ?? ''; });
@@ -219,6 +229,7 @@
       { id: 'board.undo', title: 'Undo', group: 'Storyboard', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', hint: true, when: () => !!b.steps.undo || !!b.draft, run: () => undo() },
       { id: 'board.redo', title: 'Redo', group: 'Storyboard', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => !!b.steps.redo, run: redo },
       { id: 'board.history', title: 'Show or hide the history', group: 'Storyboard', keys: 'H', icon: 'clock', aliases: ['changes'], when: ready, run: () => (pane = pane === 'history' ? 'part' : 'history') },
+      { id: 'board.approve', title: 'Approve the storyboard and build', group: 'Storyboard', icon: 'check', aliases: ['render', 'accept'], when: () => deciding_ && !deciding && !s?.active, run: () => void approve() },
       { id: 'board.make', get title() { return b.doc ? 'Make the storyboard again' : 'Make the storyboard'; }, group: 'Storyboard', icon: 'spark', when: () => !b.busy && !readOnly, run: () => void make() },
     ], 'view');
     return () => { unbind(); window.removeEventListener('pagehide', settle); b.settle(); b.close(); player?.destroy(); };
@@ -240,6 +251,16 @@
       {/each}
     </ul>
   {:else}<p class="muted">Everything is in the video. What you remove waits here, and one press brings it back.</p>{/if}
+{/snippet}
+{#snippet decision()}
+  {#if approval && deciding_}
+    <div class="decide">
+      <button class="btn primary" data-command="board.approve" disabled={deciding || !!s?.active} onclick={approve}>{approval.state === 'changed' ? 'Approve and build again' : 'Approve and build'}</button>
+      <p class="muted">{s?.active ? 'A run is going. Approve when it is done, or stop it first.' : approval.state === 'changed' ? `Changed since you approved it: ${changedParts(approval.changes)}. Only what depends on that is made again.` : 'Rushes makes the full video from these parts. Nothing is rendered before you approve them.'}</p>
+    </div>
+  {:else if approval?.state === 'approved'}
+    <div class="decide"><p class="approved"><Icon name="check" />{approval.by === 'profile' ? 'Approved by your profile' : 'Approved'}{#if !readOnly}<button class="btn sm ghost" disabled={!!s?.active} onclick={takeBack}>Take it back</button>{/if}</p></div>
+  {/if}
 {/snippet}
 {#snippet progress()}
   <div class="doing" role="status"><span class="spin" aria-hidden="true"></span><span>{doing}</span><button class="btn sm ghost" onclick={stop}>Stop</button></div>
@@ -289,6 +310,7 @@
       </div>
       {#if thumb}<figure class="thumb"><img src={thumb.url} alt="Idea for the thumbnail" /><figcaption><b>Thumbnail idea</b> {thumb.idea}</figcaption></figure>{/if}
       <div class="side-top">
+        {@render decision()}
         {#if b.busy}{@render progress()}
         {:else if b.newer}<div class="doing"><span>Rushes has a newer version.</span><button class="btn sm" onclick={() => b.edit('Switched to the newer version', { [`storyboard/${profile}`]: { rev: b.answer!.newest } })}>Show it</button></div>
         {:else if b.making?.state === 'failed'}<div class="doing" role="alert"><span>{b.making.error}</span><button class="btn sm" onclick={make}>Try again</button></div>
@@ -303,7 +325,7 @@
           <div class="screen" bind:this={screen} onclick={toggle}></div>
         </div>
         <div class="controls">
-          <button class="btn primary play" data-command="board.play" aria-label={playing ? 'Pause' : 'Play'} onclick={toggle}><Icon name={playing ? 'pause' : 'play'} />{playing ? 'Pause' : 'Play'}</button>
+          <button class="btn play" class:primary={!deciding_} data-command="board.play" aria-label={playing ? 'Pause' : 'Play'} onclick={toggle}><Icon name={playing ? 'pause' : 'play'} />{playing ? 'Pause' : 'Play'}</button>
           <span class="tc num" data-testid="timecode">{clock(time)} <span>/ {clock(b.now!.seconds)}</span></span>
           <p class="last" class:refused={!!b.refused} role="status">{#if b.refused}<span class="trouble">{b.refused}</span>{:else if last}{last.say}{/if}</p>
           <button class="btn icon ghost" data-command="board.undo" aria-label="Undo" title="Undo ({undoKeys})" disabled={!b.steps.undo && !b.draft} onclick={() => undo()}><Icon name="undo" /></button>
@@ -379,7 +401,10 @@
   .thumb img { width: 144px; aspect-ratio: 16 / 9; border-radius: var(--r-sm); object-fit: cover; }
   .thumb figcaption { color: var(--c-muted); }
   .thumb b { display: block; color: var(--c-text); font-weight: 500; }
-  .side-top { flex: none; }
+  .side-top { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-4); }
+  .decide { display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-3); max-width: 340px; text-align: right; text-wrap: pretty; }
+  .approved { display: flex; align-items: center; gap: var(--s-3); }
+  .approved > :global(svg) { color: var(--c-success); }
   .doing { display: flex; align-items: center; gap: var(--s-4); min-height: var(--h-sm); color: var(--c-muted); }
   .spin { width: 14px; height: 14px; border: 2px solid var(--c-line-strong); border-top-color: var(--c-text); border-radius: 50%; animation: spin 0.9s linear infinite; }
 
@@ -428,7 +453,9 @@
     .promise { flex-basis: 100%; }
     .point { font-size: var(--fs-md); line-height: var(--lh-md); }
     .facts .btn { margin: calc(-1 * var(--s-4)) 0; }
-    .side-top:empty { display: none; }
+    .side-top:not(:has(*)) { display: none; }
+    .side-top { flex: 1; align-items: stretch; }
+    .decide { max-width: none; align-items: stretch; text-align: left; }
     .title { min-height: 0 !important; margin: 0; padding: 0; font-size: var(--fs-2xl); line-height: var(--lh-2xl); }
     .fit { gap: var(--s-6); }
     /* the picture stays in view while a part below it is changed */

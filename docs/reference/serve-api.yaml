@@ -58,7 +58,7 @@
 # 20. The storyboard (#849): GET /api/takes/{take}/storyboard answers the proposal, the edit log and what the page needs
 #     to play it; the page adds the two up itself (ui/src/lib/storyboard.ts, the same sum as rushes.storyboard.edits)
 #     and draws the video from /media/{take}/@light/... No edit starts a process or renders anything. The edits belong
-#     to the take and go to <take>/edit-log.ndjson; a run neither blocks them nor follows them yet.
+#     to the take and go to <take>/edit-log.ndjson; a run does not block them. POST .../approve freezes what the page shows; a run follows that.
 # 19. Source media, so the UI can show a take before any run: GET (and HEAD) /media/{take}/source/{name} streams a
 #     video or audio file directly in the take folder (Range like the master; a regular file opened without following
 #     a link; never anything under _rushes; Content-Type by extension; Cache-Control private, no-store).
@@ -907,6 +907,7 @@ paths:
                 set: {type: array, items: {type: string, description: "KEY=VALUE; KEY from rushes.setkeys.SAFE_SET_KEYS only"}}
                 no_signoff: {type: boolean}
                 signoff: {const: true, description: "hands-on: the render waits for sign-off (review.signoff=true). Only true (else 400), not with no_signoff; no_signoff renders without"}
+                storyboard: {enum: [ask, auto], description: "who approves the storyboard before anything heavy starts (review.storyboard): a person, or the profile"}
       responses:
         "202": {$ref: "#/components/responses/RunStarted"}
         "400": {$ref: "#/components/responses/Error"}
@@ -1068,7 +1069,7 @@ paths:
   /api/takes/{take}/storyboard:
     get:
       tags: [serve]
-      summary: "The storyboard of a take and profile: {state: none|ready, problem?, stamp, making, rev, newest, board, words, captions, files, log}"
+      summary: "The storyboard of a take and profile: {state: none|ready, problem?, stamp, making, rev, newest, board, words, captions, files, log, approval}"
       description: |
         board is the proposal (rushes.storyboard/1) the person works on: the one an entry storyboard/<profile> of the log
         names, else the newest. newest is the newest proposal's rev; when it differs from rev a better version waits and
@@ -1078,7 +1079,8 @@ paths:
         /media/{take}/@light/{key}. log: {start, operations} of rushes.edit_log/1. With ?stamp= of the last answer an
         unchanged storyboard is {same: true, stamp, making}. making: null, or {state: running|done|failed|stopped,
         step: files|reading|sketch-pictures|read|sketch|story|done, started, files: [{name, kind, duration, words,
-        pictures}], improved, problems, error}.
+        pictures}], improved, problems, error}. approval: {state: none|approved|changed, seen, at, by: person|profile,
+        changes: [{id, n, title, what: changed|added|removed}]}; seen is the version shown, for POST .../approve.
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {$ref: "#/components/parameters/profile"}
@@ -1147,6 +1149,25 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "202": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/storyboard/approve:
+    post:
+      tags: [serve]
+      summary: "The person approves the storyboard the page shows: {approved, at, parts}; withdraw: true takes it back"
+      description: |
+        seen is approval.seen of GET .../storyboard; when the storyboard changed since, nothing is approved (400). The
+        approved parts are frozen in <run>/storyboard.json and the next run follows them. No tool of an agent does this.
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: {profile: {type: string}, seen: {type: string, pattern: "^[0-9a-f]{8}$"}, withdraw: {const: true}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/outputs:
@@ -1609,6 +1630,7 @@ components:
         force: {type: boolean}
         no_signoff: {type: boolean}
         signoff: {const: true, description: "hands-on: the render waits for sign-off (review.signoff=true). Only true (else 400), not with no_signoff; no_signoff renders without"}
+        storyboard: {enum: [ask, auto], description: "who approves the storyboard before anything heavy starts (review.storyboard): a person, or the profile"}
     Status:
       type: object
       required: [schema, take, profile, stages]

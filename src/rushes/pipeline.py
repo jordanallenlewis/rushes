@@ -942,7 +942,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         st = load_state(ctx)
         s = st["stages"].setdefault(name, {})
         s.pop("planned_key", None)  # set again only by a run whose result is keyed by a fallback (run_stage)
-        for attr in ("title", "detail", "reportable", "failed_checks", "qa_inputs", "frames_on", "notices", "chosen"):
+        for attr in ("title", "detail", "reportable", "failed_checks", "qa_inputs", "frames_on", "notices", "chosen", "before"):
             s.pop(attr, None)
         if status == "done":
             for attr in ("error", "kind", "fix"):
@@ -1011,6 +1011,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
             st.idle(ctx)
         ctx.events.done("skip", note="stages.skip")
         return True
+    if not _storyboard_gate(ctx, st.name):
+        return False
     prev = load_state(ctx)["stages"].get(st.name, {})
     key = finished_key(ctx, st, prev) or cache_key(ctx, st)  # finished work stays finished, whatever devices are here now
     # a result made by a local fallback while the planned remote worker was busy is keyed by what ran; it stands for
@@ -1152,6 +1154,25 @@ def _from_store(ctx: Ctx, st: Stage, key: str) -> bool:
     if st.name not in ctx.events.unneeded():
         log(f"{st.name}: from the take store (another profile of this take made it with the same key)")
     _stage_done(ctx, st, "hit", note="take store")
+    return True
+
+
+def _storyboard_gate(ctx: Ctx, name: str) -> bool:
+    """Whether ``name`` may start: a light step always, every other one once the storyboard is settled
+    (``rushes.storyboard.approve``). A step that was finished before it was held is finished again when it may start."""
+    gate = ctx._shared.get("storyboard")
+    if gate is not None and (err := gate.hold(ctx, name)) is not None:
+        old = load_state(ctx)["stages"].get(name, {})
+        before = old if old.get("status") == "done" else old.get("before")
+        mark(ctx, name, "held", error=err.message, kind=err.kind, fix=err.fix, before=before)
+        log(f"{name}: held: {err.message}")
+        ctx.events.error(err.kind, err.message, err.fix, title="The storyboard comes first", detail=err.message)
+        return False
+    with STATE_LOCK:
+        st = load_state(ctx)
+        if (old := st["stages"].get(name, {})).get("status") == "held" and old.get("before"):
+            st["stages"][name] = old["before"]
+            write_artifact(state_path(ctx), "state", st)
     return True
 
 
@@ -1799,6 +1820,14 @@ def _run(
     names = only or STAGE_NAMES[STAGE_NAMES.index(start or STAGE_NAMES[0]) : STAGE_NAMES.index(stop or STAGE_NAMES[-1]) + 1]
     mode = schedule_mode(ctx)
     deps = run_graph(ctx, stages, names)
+    storyboard = importlib.import_module("rushes.storyboard.approve")
+    ctx._shared["storyboard"] = gate = storyboard.open_run(ctx)
+    now_names = names
+    if gate is not None:  # the storyboard is judged once, when everything it is checked against is there
+        light = {n for n in names if n in storyboard.LIGHT}
+        deps = {n: d if n in light else d | light for n, d in deps.items()}
+        if gate.closed:  # nothing is fetched or woken up for steps that may not start
+            now_names = sorted(light, key=names.index)
     ctx.failed = None
     ctx.model_notices.clear()  # run-scoped: notices told, failed auto-fetches, what transcribe's aligner found
     ctx._shared.pop("cancelled", None)  # a Ctx reused for another run (serve) starts uncancelled
@@ -1819,7 +1848,9 @@ def _run(
     try:
         # a finished stage needs no device: a missing worker or model never stops the run over it
         done = set() if force else _standing(ctx, stages, names, deps)
-        plans = preflight_plan(ctx, stages, [n for n in names if n not in done])
+        plans = preflight_plan(ctx, stages, [n for n in now_names if n not in done])
+        if gate is not None:
+            gate.preflight = lambda: preflight_plan(ctx, stages, [n for n in names if n not in done and n not in now_names])
     except RushesError as e:
         plans = ctx._shared.get("stage_plan") or {}
         ctx.failed = e.stage or next(iter(plans), names[0] if names else None)

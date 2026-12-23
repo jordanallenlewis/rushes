@@ -679,6 +679,7 @@ built-in `base` profile. `rushes profile explain <name>` prints the effective va
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `signoff` | boolean |  | Hold the final render until cut, look and package are signed off for the current stage keys (`rushes signoff`, docs/how-to/sign-off.md); `rushes run --no-signoff` overrides it for one run. |
+| `storyboard` | string | `ask`, `auto`, `off` | Whether the storyboard is approved before the edit is made. ask: only the light steps (reading the recordings and the words) run until a person approved it. auto: the profile approves it once the full words are there. off: nobody is asked. An approved storyboard is followed in each case, and the finished video is checked against it. An agent can neither approve nor change this. |
 
 ## [style]
 
