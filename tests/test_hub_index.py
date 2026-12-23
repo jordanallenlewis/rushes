@@ -22,6 +22,7 @@ def _code(f, *a, **kw):
 
 def test_without_a_key_the_list_is_refused_and_not_even_asked_for(fake_hub, monkeypatch):
     monkeypatch.delenv("RUSHES_HUB_KEY")
+    monkeypatch.setattr(hub, "KEYS", ())
     with pytest.raises(hub.HubError, match="no key to check") as e:
         hub.index()
     assert e.value.code == "no_key" and "Update Rushes".lower() in e.value.fix.lower()

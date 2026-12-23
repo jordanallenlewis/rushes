@@ -1,5 +1,6 @@
 """The hub's client (#825): what it asks, what it refuses to believe, and that nothing a hub does can hold anyone up."""
 
+import base64
 import io
 import json
 import re
@@ -30,7 +31,9 @@ def _refused(code, f, *a, **kw):
 # ---- where, and whether at all
 def test_the_address_is_one_constant_and_only_a_safe_one_replaces_it(monkeypatch):
     monkeypatch.delenv("RUSHES_HUB_URL")
-    assert hub.address() == hub.URL == "https://rushes.cloud" and hub.KEYS == ()
+    assert hub.address() == hub.URL == "https://rushes.cloud"
+    keys = [base64.b64decode(k, validate=True) for k in hub.KEYS]
+    assert len(set(keys)) == 2 and all(len(k) == 32 for k in keys)  # the one in use and the next
     for good in ("https://mirror.example/styles", "http://127.0.0.1:8080", "http://localhost:1"):
         monkeypatch.setenv("RUSHES_HUB_URL", good)
         assert hub.address() == good

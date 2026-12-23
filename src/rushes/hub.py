@@ -54,9 +54,12 @@ from .util import user_cache_dir, user_data_dir
 
 URL = "https://rushes.cloud"  # the hub's address; RUSHES_HUB_URL names another one, or "none"
 NAME = "rushes.cloud"  # what that hub's list says it is the list of
-# The public halves of the keys that may sign that list: the one in use and the next, 32 bytes each in base64. Empty until
-# the release key exists: until then every list is refused. RUSHES_HUB_KEY gives the key of a hub of your own.
-KEYS: tuple[str, ...] = ()
+# The public halves of the keys that may sign that list: the one in use and the next, 32 bytes each in base64. Without a
+# key every list is refused. RUSHES_HUB_KEY gives the key of a hub of your own.
+KEYS: tuple[str, ...] = (
+    "RPDM8fnjri5AlqWOa+pDSBRktzdcnG8Mh4TJB1mYfCc=",
+    "kd5OATQcITK1mxExxKsKNbmZJIEhNg2OT+9/NAcWnqs=",  # the next one, kept apart: a lost key is replaced without an update here
+)
 CONTEXT = b"rushes-hub-index-v1\n"
 
 KINDS = ("camera", "screen", "narrated", "vertical")
