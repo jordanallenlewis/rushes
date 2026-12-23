@@ -1,6 +1,6 @@
 # Talk to the Agent
 
-Open the inspector on Storyboard, Run or Review and choose **Agent**. On a phone, tap **Agent** in the bottom bar.
+Open the inspector on Storyboard, Run or Review and choose **Agent**. On a phone, tap the **Agent** button in the top bar.
 Press Enter to send or Shift+Enter for a new line. **Auto** shows whether the message will ask a question or request
 an edit. Choose **Ask** or **Change** to override the guess. Questions never apply feedback.
 
