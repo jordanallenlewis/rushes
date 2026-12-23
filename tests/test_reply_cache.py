@@ -119,7 +119,7 @@ def test_no_store_or_no_model_goes_straight_through(tmp_path: Path) -> None:
 
 def test_ask_tiers_replays_the_recorded_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls = itertools.count()
-    monkeypatch.setattr(llm, "probe", lambda url, timeout, strict: (True, "local"))
+    monkeypatch.setattr(llm, "probe", lambda url, timeout, strict, wake=0: (True, "local"))
     monkeypatch.setattr(llm.Provider, "complete", lambda self, s, u, schema=None: json.dumps({"topic": f"t{next(calls)}"}))
     with using(ReplyStore(tmp_path)):
         rec = llm.ask_tiers(LOCAL, "sys", "transcript", SCHEMA, label="plan")
@@ -129,7 +129,7 @@ def test_ask_tiers_replays_the_recorded_answer(tmp_path: Path, monkeypatch: pyte
         raise AssertionError("asked the model on a hit")
 
     monkeypatch.setattr(llm.Provider, "complete", down)
-    monkeypatch.setattr(llm, "probe", lambda url, timeout, strict: (False, None))
+    monkeypatch.setattr(llm, "probe", lambda url, timeout, strict, wake=0: (False, None))
     for _ in range(2):
         with using(ReplyStore(tmp_path, "strict")):
             got = llm.ask_tiers(LOCAL, "sys", "transcript", SCHEMA, label="plan")
@@ -139,7 +139,7 @@ def test_ask_tiers_replays_the_recorded_answer(tmp_path: Path, monkeypatch: pyte
 
 
 def test_ask_tiers_records_once_not_per_inner_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(llm, "probe", lambda url, timeout, strict: (True, "local"))
+    monkeypatch.setattr(llm, "probe", lambda url, timeout, strict, wake=0: (True, "local"))
     monkeypatch.setattr(llm.Provider, "complete", lambda self, s, u, schema=None: json.dumps({"topic": "x"}))
     store = ReplyStore(tmp_path, "replay")
     with using(store):
