@@ -223,6 +223,11 @@ the mark. The marked notes show again on the frame they were drawn on.
   one moment that found no single target (`no_target`, `needs_pick`) is logged under `unresolved` and keeps that
   answer: its time belongs to the video it was written on, and the same second of the recut video shows something else.
   Delete the log to apply everything again.
+- **It says who decided.** Each entry saved through the studio or `rushes feedback save`, and each applied change,
+  has an author: `person`, `agent` or `model` (a language model's suggestion, also when a person pressed Apply). The
+  log carries it as `by`; for saved entries it is in `<take>/feedback_by.json`. A `feedback.json` written by hand has
+  no author. [`rushes keep`](house-style.md#keep-choices-from-a-finished-video)
+  offers only what a `person` decided.
 - **Sign-offs follow the normal cascade.** Applying feedback only edits `edits.json`. The next run re-keys the stages
   that read what changed, and the sign-offs over those stages go stale ([sign-off.md](sign-off.md)): a rejected piece
   re-opens `cut` (and every later group whose stages read the EDL), a changed caption re-opens `package`.

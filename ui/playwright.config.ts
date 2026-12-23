@@ -22,7 +22,7 @@ export default defineConfig({
   projects: real
     ? [{ name: 'real', testMatch: /real\.spec\.ts/, use: { baseURL: real } }]
     : [
-        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|storyboard-player|usage-reports)\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P}/?t=e2e` } },
+        { name: 'mock', testIgnore: /(soon|real|run-failed|run-hold|run-states|home\.empty|new-project\.no-capability|projects|setup|review|facelift|hardware-settings|profiles|storyboard-player|keep-style|usage-reports)\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P}/?t=e2e` } },
         // it reads the recorded run and its decisions from start to end: a run another file starts would change both.
         // Its colour check reads screenshot pixels: text is drawn in greyscale, since subpixel (LCD) text, which
         // fontconfig turns on for some machines (GitHub's Ubuntu runners), gives every glyph blue and red edges.
@@ -44,8 +44,10 @@ export default defineConfig({
         { name: 'hardware', testMatch: /hardware-settings\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 12}/?t=e2e` } },
         // the profile editor saves profiles, and every profile picker lists them
         { name: 'profiles', testMatch: /(?<![\w.-])profiles\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 13}/?t=e2e` } },
+        // it signs a run off and answers what to keep from it, which would put a question on every other file's pages
+        { name: 'keep', testMatch: /keep-style\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 14}/?t=e2e` } },
         // usage reports as if somebody collected them: a step in the setup, and the notice after an update
-        { name: 'reports', testMatch: /usage-reports\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 14}/?t=e2e` } },
+        { name: 'reports', testMatch: /usage-reports\.spec\.ts/, use: { baseURL: `http://127.0.0.1:${P + 15}/?t=e2e` } },
         // the player on its own page and server (made by the spec; needs ffmpeg): no mock, and its timings are measured
         { name: 'player', testMatch: /storyboard-player\.spec\.ts/ },
       ],
@@ -66,6 +68,7 @@ export default defineConfig({
         { command: `node mock/server.mjs --port ${P + 9} --token e2e --empty --ui ${dist}`, url: `http://127.0.0.1:${P + 9}/`, reuseExistingServer: false, stdout: 'ignore' },
         { command: `node mock/server.mjs --port ${P + 12} --token e2e --ui ${dist}`, url: `http://127.0.0.1:${P + 12}/`, reuseExistingServer: false, stdout: 'ignore' },
         { command: `node mock/server.mjs --port ${P + 13} --token e2e --ui ${dist}`, url: `http://127.0.0.1:${P + 13}/`, reuseExistingServer: false, stdout: 'ignore' },
-        { command: `node mock/server.mjs --port ${P + 14} --token e2e --reports --ui ${dist}`, url: `http://127.0.0.1:${P + 14}/`, reuseExistingServer: false, stdout: 'ignore' },
+        { command: `node mock/server.mjs --port ${P + 14} --token e2e --speed 6 --signoff --keep --ui ${dist}`, url: `http://127.0.0.1:${P + 14}/`, reuseExistingServer: false, stdout: 'ignore' },
+        { command: `node mock/server.mjs --port ${P + 15} --token e2e --reports --ui ${dist}`, url: `http://127.0.0.1:${P + 15}/`, reuseExistingServer: false, stdout: 'ignore' },
       ],
 });

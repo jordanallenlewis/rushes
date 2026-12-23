@@ -9,7 +9,7 @@ report is made and again just before it is sent.
 ``ADDRESS`` is empty: nobody collects reports yet. Then nothing is written, sent or announced.
 
 On by default once there is an address, but only after the person saw the notice: at the end of a run in a terminal, in
-`rushes setup`, or in the studio. That first run is not reported. ``DO_NOT_TRACK``, a CI job and ``--offline`` keep it
+`rushes setup`, or in the studio. That first run is not reported. ``DO_NOT_TRACK``, a CI job and ``--no-report`` keep it
 off. A run writes its report into a small folder next to the settings and starts a process of its own that sends it
 (`send_waiting`), so a slow or broken server costs the run nothing. A report is taken out of the folder before it is
 sent: one that fails is gone, and none is sent twice.
@@ -111,7 +111,7 @@ def _choice() -> dict[str, Any]:
         return fresh | {"enabled": False, "broken": True}
 
 
-def why_off(*, offline: bool = False) -> str | None:
+def why_off(*, unreported: bool = False) -> str | None:
     """Why no report is made or sent now; None when it may be (the notice is asked for apart from this)."""
     if not address():
         return "Reports are not being collected yet: this version of Rushes has no address to send them to."
@@ -119,8 +119,8 @@ def why_off(*, offline: bool = False) -> str | None:
         return "DO_NOT_TRACK is set, so nothing is sent."
     if ci := next((n for n in CI if _set(n)), None):
         return f"This is an automated job ({ci} is set), so nothing is sent."
-    if offline:
-        return "This run is offline, so nothing is sent."
+    if unreported:
+        return "This run was started with --no-report, so nothing is sent."
     got = _choice()
     if got.get("broken"):
         return f"Your choice cannot be read ({choice_path()}), so nothing is sent. Choose again: rushes telemetry on, or off."
@@ -543,7 +543,7 @@ def after_run(
     *,
     failed: str | None = None,
     ran: Collection[str] | None = None,
-    offline: bool = False,
+    unreported: bool = False,
     person: bool = False,
 ) -> None:
     """A run ended: write its report down and start sending it. ``person``: somebody reads this terminal, so the notice
@@ -556,7 +556,7 @@ def after_run(
                 _start_sender()
 
     try:
-        if why_off(offline=offline) is not None:
+        if why_off(unreported=unreported) is not None:
             return
         if _choice()["notice"] < NOTICE:
             if person:

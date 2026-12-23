@@ -28,6 +28,7 @@
   import { deleteProjects } from '../lib/projectActions';
   import DeleteDialog from '../components/DeleteDialog.svelte';
   import RenameDialog from '../components/RenameDialog.svelte';
+  import KeepStyle from '../components/KeepStyle.svelte';
   import OutputsView from './OutputsView.svelte';
   import ReviewView from './ReviewView.svelte';
   import RunView from './RunView.svelte';
@@ -95,6 +96,7 @@
   // #236: a finished run that still waits for sign-off marks the phone's Review tab: the bar's one slot offers a next
   // step no tab offers, so no two items of the bar share a name.
   const awaitsReview = $derived(summary.kind === 'done' && !!s.signoff?.groups.length && !s.signoff.groups.every((group) => group.state === 'signed'));
+  const accepted = $derived(summary.kind === 'done' && !!s.signoff?.groups.length && !awaitsReview);
   const modeLive = $derived(!!s.active || summary.kind === 'needs-you');
 
   onMount(() => {
@@ -241,6 +243,7 @@
 </Toolbar>
 
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
+{#if app.caps.keep && !s.loadError && !readOnly}<KeepStyle {take} {profile} client={app.client} {accepted} brief={!onOutputs} onopen={() => app.go({ view: 'outputs' })} />{/if}
 
 <div class="body" class:agent={inspectorOpen}>
   <div class="view" class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>

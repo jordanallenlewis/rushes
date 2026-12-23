@@ -8,6 +8,9 @@ import type {
   Edl,
   Envelope,
   Feedback,
+  KeepBody,
+  KeepQuestion,
+  KeepResult,
   Peaks,
   ReviewPack,
   Run,
@@ -190,6 +193,7 @@ export class Client {
       profile_keys: caps.profile_keys === true,
       profile_preview: caps.profile_preview === true,
       style: caps.style === true,
+      keep: caps.keep === true,
       storyboard: caps.storyboard === true,
     };
   }
@@ -408,6 +412,12 @@ export class Client {
   profileLearnAnswer(profile: string, body: { accept?: string[]; reject?: string[] }): Promise<StyleLearn & { written?: string[] }> {
     return this.post<StyleLearn & { written?: string[] }>(`api/profiles/${enc(profile)}/learn`, body);
   }
+  // keep choices from a finished video (capability keep): rushes keep, and rushes profile restore to take it back
+  keep(take: string, profile: string): Promise<KeepQuestion> { return this.get<KeepQuestion>(`api/takes/${enc(take)}/keep`, { profile }); }
+  keepAnswer(take: string, profile: string, body: KeepBody): Promise<KeepResult> { return this.post<KeepResult>(`api/takes/${enc(take)}/keep`, body, { profile }); }
+  /** One scene before or after the changes; `rev` only makes a changed question a new address. */
+  keepPicture(take: string, profile: string, view: 'before' | 'after', rev: string): string { return this.media(take, profile, `keep/${view}`, { rev }); }
+  restoreProfile(profile: string, n: number): Promise<{ profile: string; restored: number }> { return this.post(`api/profiles/${enc(profile)}/restore`, { n }); }
   /** Style notes mapped onto the profile. write (your own profile only) with `rows` saves exactly those values. */
   profileNotes(profile: string, body: NotesBody, signal?: AbortSignal): Promise<StyleNotes> { return this.request<StyleNotes>('POST', `api/profiles/${enc(profile)}/notes`, {}, body, signal); }
   /** The profile text the answers would write; `set` (capability profile_keys) adds reviewed keys to it. */

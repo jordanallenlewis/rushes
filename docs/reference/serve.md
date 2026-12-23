@@ -69,7 +69,7 @@ and `contract`. The HTTP status follows the error kind:
 
 | Endpoint | Mirrors |
 |---|---|
-| `GET /api/contract` | `rushes contract` (with `serve.capabilities`: `feedback`, `draft`, `pause`, `open_folder`, `outputs`, `frame_history`, `cam_corner`, `signoff`: run bodies take `"signoff": true`, `new_take`, `upload`, `example`, `source_media`, `ai_services`, `setup`, `thread`, `versions`, `upload_resume`, `doctor`, `telemetry`) |
+| `GET /api/contract` | `rushes contract` (with `serve.capabilities`: `feedback`, `draft`, `pause`, `open_folder`, `outputs`, `frame_history`, `cam_corner`, `signoff`: run bodies take `"signoff": true`, `new_take`, `upload`, `example`, `source_media`, `ai_services`, `setup`, `thread`, `versions`, `upload_resume`, `doctor`, `keep`, `telemetry`) |
 | `GET /api/ai?profile=` | the AI services the profile's `[llm]` could use: the local model server, the API providers (whether the key's variable is set, never its value) and the agent programs `rushes doctor` lists |
 | `POST /api/ai/signin {service, device?}` | start `cli:claude-code` or `cli:codex` sign-in on the computer running Rushes when the row reports `signin`. Device mode requires both `device` and `terminal` so the program can display instructions directly. Waits up to ten minutes for exit. Check `GET /api/ai` again for status. |
 | `POST /api/ai/test {service, profile?}` | one short text request to `local` (up to three minutes), an API provider, `cli:claude-code` or `cli:codex`; nothing is sent when it is not set up; one at a time (429) |
@@ -100,6 +100,8 @@ and `contract`. The HTTP status follows the error kind:
 | `POST /api/runs/{id}/cancel`, `/pause`, `/resume` | SIGTERM to the run's process group (SIGKILL after 5 s), SIGSTOP, SIGCONT |
 | `WS /api/events/{take}?profile=` | `work/events.ndjson`: replayed from the top, then followed |
 | `GET /api/takes/{take}/review-pack` | `rushes review-pack` |
+| `GET, POST /api/takes/{take}/keep {answers, rev, name?}` or `{close: true}` | `rushes keep`: what the person could keep from the finished video; `answers` gives each key `always`, `video` or `again` |
+| `POST /api/profiles/{profile}/restore {n}` | `rushes profile restore <profile>@<n>` |
 | `GET /api/takes/{take}/signoff`, `POST .../signoff/{cut,look,package}` | `rushes signoff status`, `rushes signoff <group>` |
 | `GET, POST /api/takes/{take}/feedback`, `POST .../feedback/apply {force?, dry_run?}` | `rushes feedback show`, `rushes feedback save` (checked, then written to `<take>/feedback.json`), `rushes feedback apply` (starts no run; `rerun_from` names the stage to re-run from) |
 | `POST /api/takes/{take}/feedback/parse {text, at?, id?, propose?}` | `rushes feedback parse` (a typed direction as proposed changes in plain words; writes no feedback or edits, only the review pack it reads, as `GET review-pack` does; a body over 64 KB is 413, a `text` over 2000 characters or an `at` that is not a finite number of seconds is a usage error) |
@@ -118,6 +120,7 @@ and `contract`. The HTTP status follows the error kind:
 | `GET /media/{take}/{profile}/live/{stage}.jpg` | the stage's latest live frame (`frame` events) |
 | `GET /media/{take}/{profile}/live/{stage}/{k}.jpg` | a kept live frame, for scrubbing a running stage |
 | `GET /media/{take}/{profile}/file/{name}` | a file directly under `out/`; text as `text/plain`, JSON as `application/json`, `?download=1` to save it |
+| `GET /media/{take}/{profile}/keep/{before,after}` | PNG: one scene before or after the choices `rushes keep` lists (404 when no picture shows a difference) |
 | `GET /media/{take}/{profile}/beforeafter/{stage}?at=&view=&h=` | PNG: the source frame against the stage's picture at output time `at` |
 
 After a render or revert, Rushes keeps up to ten distinct output copies per project under `<run>/versions/<n>`.

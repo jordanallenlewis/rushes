@@ -15,7 +15,7 @@ Rushes are used, and which steps fail.
   you update from an older version you see the notice too.
 - Switch them off at any time in the studio under Settings, in `rushes setup`, or with `rushes telemetry off`. That
   holds at once, deletes the reports that were waiting and forgets the random id.
-- `DO_NOT_TRACK=1`, an automated job (`CI` and the variables of common build services) and `rushes run --offline` keep
+- `DO_NOT_TRACK=1`, an automated job (`CI` and the variables of common build services) and `rushes run --no-report` keep
   them off, whatever was chosen.
 
 The commands:

@@ -16,9 +16,12 @@ from .contract import RushesError
 
 
 def locked(prof: Any, rows: list[dict]) -> tuple[list[dict], list[dict]]:
-    """``(open, blocked_by_lock)``: rows whose key is in the profile's ``locks`` cannot be proposed."""
-    locks = set(prof.get("locks") or [])
-    return [r for r in rows if r["key"] not in locks], [r for r in rows if r["key"] in locks]
+    """``(open, blocked_by_lock)``: rows whose key, or the section it is in, is in the profile's ``locks`` cannot be
+    proposed."""
+    from .profiles import _locked  # noqa: PLC0415
+
+    held = set(_locked({r["key"]: None for r in rows}, prof.get("locks") or []))
+    return [r for r in rows if r["key"] not in held], [r for r in rows if r["key"] in held]
 
 
 def select(rows: list[dict], accept: str | None) -> list[dict]:

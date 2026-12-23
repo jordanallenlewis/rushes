@@ -554,10 +554,10 @@ def test_do_not_track_and_ci_keep_it_off(tmp_path, serve, monkeypatch, name, cap
     assert telemetry.status()["sending"]
 
 
-def test_offline_keeps_it_off_for_that_run(tmp_path, serve):
+def test_no_report_keeps_it_off_for_that_run(tmp_path, serve):
     server = serve()
     telemetry.seen()
-    telemetry.after_run(a_run(tmp_path / "run"), CAPS, offline=True, person=True)
+    telemetry.after_run(a_run(tmp_path / "run"), CAPS, unreported=True, person=True)
     assert telemetry.waiting() == [] and server.hits == 0
 
 
@@ -783,7 +783,7 @@ def test_the_command_ends_the_same_with_a_bad_server(tmp_path, serve, how):
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
-def test_the_run_command_shows_the_notice_then_reports_and_offline_does_not(tmp_path, serve, monkeypatch, capsys):
+def test_the_run_command_shows_the_notice_then_reports_and_no_report_does_not(tmp_path, serve, monkeypatch, capsys):
     serve()
     made = []
     monkeypatch.setattr(telemetry, "_start_sender", lambda: made.append(1))
@@ -798,7 +798,7 @@ def test_the_run_command_shows_the_notice_then_reports_and_offline_does_not(tmp_
     monkeypatch.setattr(sys.stderr, "isatty", lambda: True, raising=False)
     assert main(cmd) == 0
     assert "Nothing was sent about this run" in capsys.readouterr().err and not made and not telemetry.waiting()
-    assert main([*cmd, "--offline"]) == 0 and not made
+    assert main([*cmd, "--no-report"]) == 0 and not made
     assert main(cmd) == 0 and len(made) == 1
     doc = json.loads(telemetry.waiting()[0].read_bytes())
     assert [r["step"] for r in doc["steps"]] == ["ingest"] and doc["footage"]["length"] == "under-1-min"

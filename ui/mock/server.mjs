@@ -43,6 +43,11 @@ CAPS.cam_corner = argv.includes('--cam-corner');
 // `signoff: true` on run / rerun (hands-on) arrives with a newer serve (capabilities.signoff); off unless --signoff.
 // `--scenario failed|hold` replaces the end of each simulated run with a deterministic check failure or sign-off hold.
 if (argv.includes('--signoff')) CAPS.signoff = true;
+// Keep choices from a finished video (#906): `--keep` offers three on any signed-off run, `--keep-built-in` as for a
+// profile that ships with Rushes. In memory only.
+const KEEP_BUILT_IN = argv.includes('--keep-built-in');
+CAPS.keep = argv.includes('--keep') || KEEP_BUILT_IN;
+const keepAnswers = new Map(); // take/profile -> {key: answer}, once answered or closed
 const NO_NEW = argv.includes('--no-new-take');
 Object.assign(CAPS, { new_take: !NO_NEW, upload: !NO_NEW && !argv.includes('--no-upload'), example: !NO_NEW, source_media: !NO_NEW });
 const EMPTY = argv.includes('--empty');
@@ -1307,6 +1312,35 @@ route('POST', '/api/takes/{take}/signoff/{group}', async (req, res, p) => {
   if (!groups.slice(0, i).every((g) => g.state === 'signed')) return fail(res, 400, 'signoff', 'usage', `sign ${groups[i - 1].group} first`, `rushes signoff ${groups[i - 1].group} ${p.take}`);
   Object.assign(groups[i], { state: 'signed', at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), note: b.note ?? '', changed: [] });
   send(res, 200, env(`signoff ${p.group}`, signoffData(p.take, profile, p.group)));
+});
+const KEEP_ROWS = [
+  { key: 'captions.position', label: 'Caption height on the frame', was: '88 %', now: '70 %', why: 'You set this while editing', current: 0.879, proposed: 0.7 },
+  { key: 'cut.max_pause', label: 'Longest pause kept', was: '0.9 s', now: '0.4 s', why: 'You set this while editing', current: 0.9, proposed: 0.4 },
+  { key: 'sound.music', label: 'Music', was: 'auto', now: 'none', why: 'You set this while editing', current: 'auto', proposed: 'none' },
+];
+function keepData(take, profile) {
+  const given = keepAnswers.get(`${take}/${profile}`);
+  const rows = KEEP_ROWS.filter((r) => given?.[r.key] !== 'always').map((r) => ({ ...r, answer: given?.[r.key] ?? null }));
+  return { profile, own: !KEEP_BUILT_IN, copy_name: `my-${profile}`, accepted: true, answered: !!given, ask: !given, rev: `r${rows.length}`, rows, blocked_by_lock: [], picture: true };
+}
+route('GET', '/api/takes/{take}/keep', (req, res, p, url) => takeOk(res, p.take, prof(url)) && send(res, 200, env('keep', keepData(p.take, prof(url)))));
+route('POST', '/api/takes/{take}/keep', async (req, res, p, url) => {
+  const b = (await body(req)) ?? {};
+  if (!takeOk(res, p.take, prof(url))) return;
+  const k = `${p.take}/${prof(url)}`;
+  const answers = b.close ? {} : (b.answers ?? {});
+  const written = Object.keys(answers).filter((key) => answers[key] === 'always');
+  if (written.length && KEEP_BUILT_IN && !b.name) return fail(res, 400, 'keep', 'usage', `${prof(url)} is built in, so it is not changed`, 'save a copy under a name of your own');
+  if (b.name === 'taken') return fail(res, 400, 'keep', 'usage', 'there is already a profile named taken', 'choose another name');
+  keepAnswers.set(k, { ...(keepAnswers.get(k) ?? {}), ...answers });
+  send(res, 200, env('keep', { profile: b.name ?? prof(url), file: null, written, undo: written.length && !b.name ? 1 : null, answers }));
+});
+route('POST', '/api/profiles/{profile}/restore', async (req, res, p) => {
+  for (const [k, given] of keepAnswers) if (k.endsWith(`/${p.profile}`)) keepAnswers.set(k, Object.fromEntries(Object.entries(given).filter(([, a]) => a !== 'always')));
+  send(res, 200, env('profile restore', { profile: p.profile, restored: (await body(req))?.n }));
+});
+route('GET', '/media/{take}/{profile}/keep/{view}', (req, res, p) => {
+  if (takeOk(res, p.take, p.profile)) sendFile(req, res, path.join(runDir(p.take, p.profile), 'mock', 'beforeafter', `bokeh-${p.view}.png`));
 });
 route('GET', '/api/takes/{take}/qa', (req, res, p, url) => {
   if (!takeOk(res, p.take, prof(url))) return;
