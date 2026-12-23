@@ -4,6 +4,7 @@ import json
 import socket
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -165,16 +166,26 @@ def test_a_waking_model_is_waited_for(detect_on, fake, waking):
     assert ans.tier == "local" and ans.data == {"topic": "three good words"}
 
 
-def test_waking_wait_is_bounded(detect_on, waking, monkeypatch):
-    """A server that never answers is waited for once, not before every request."""
-    monkeypatch.setattr(llm, "WAKE_S", 0.6)
-    waking.delay = 30
-    cfg = {"provider": "openai-compatible", "base_url": waking.url, "detect_timeout": 0.05}
+def test_requests_made_together_all_wait_for_the_model(detect_on, fake, waking):
+    fake.replies = [json.dumps({"topic": "three good words"})] * 3
+    cfg = {"provider": "openai-compatible", "base_url": waking.url, "detect_timeout": 0.05, "timeout": 10}
+    with ThreadPoolExecutor(3) as pool:
+        got = list(pool.map(lambda _: llm.ask_tiers(cfg, "s", "u", SCHEMA, _check).tier, range(3)))
+    assert got == ["local"] * 3
+
+
+def test_waking_wait_happens_once_and_a_late_model_is_used(detect_on, fake, waking):
+    """A model that loads for longer than the full wait: later requests look again briefly and find it."""
+    fake.replies = [json.dumps({"topic": "three good words"})]
+    waking.delay = 1.0
+    cfg = {"provider": "openai-compatible", "base_url": waking.url, "detect_timeout": 0.05, "timeout": 0.5}
     t0 = time.perf_counter()
     for _ in range(3):
         ans = llm.ask_tiers(cfg, "s", "u", SCHEMA, _check)
         assert ans.data is None and "endpoint down" in ans.attempts[0]["error"]
-    assert 0.6 < time.perf_counter() - t0 < 1.2
+    assert 0.5 < time.perf_counter() - t0 < 0.95, "one long wait, then only brief looks"
+    time.sleep(0.7)
+    assert llm.ask_tiers(cfg, "s", "u", SCHEMA, _check).tier == "local"
 
 
 def test_hosted_only_when_configured(detect_on):

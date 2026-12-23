@@ -21,7 +21,7 @@ Text tiers (ADR 0002): rules run first and always give a result; then ``tiers`` 
 that validates, with a record of every attempt. Detection is one ``GET <url>/models`` per loopback candidate with
 ``llm.detect_timeout``, cached per process and opt-out (``llm.detect = false`` or ``RUSHES_LLM_DETECT=0``). A local
 tier is probed the same way before each request, so a down endpoint falls back at once; one that is running but busy
-loading its model gets up to ``WAKE_S``. The detected local tier never
+loading its model gets up to ``llm.timeout``, once. The detected local tier never
 reads ``api_key_env`` and never sends an authorization header; attempt records and logs never hold headers or keys.
 """
 
@@ -426,7 +426,7 @@ class _LoopbackRedirect(urllib.request.HTTPRedirectHandler):
 
 _DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}), _LoopbackRedirect())  # loopback never goes through a proxy
 PROBE_TTL_S = 300.0  # a cached answer is reused for this long: one run sees one answer, a long-lived server re-checks
-WAKE_S = 120.0  # a running server that is still loading its model gets this long before the next tier is asked
+_WAITED: set[str] = set()  # servers that did not finish loading within the full wait: only looked at briefly from then on
 _PROBES: dict[tuple[str, bool], tuple[float, bool, str | None, bool]] = {}  # last: connected, but no answer in time
 _MODEL_WINDOWS: dict[str, dict[str, int]] = {}
 _ANNOUNCED: set[tuple[str, str | None]] = set()
@@ -440,6 +440,7 @@ def reset_probes() -> None:
         _MODEL_WINDOWS.clear()
         _ANNOUNCED.clear()
         _REFUSED.clear()
+        _WAITED.clear()
 
 
 def probe(base_url: str, timeout: float, *, strict: bool, wake: float = 0) -> tuple[bool, str | None]:
@@ -448,7 +449,9 @@ def probe(base_url: str, timeout: float, *, strict: bool, wake: float = 0) -> tu
     ...]}`` with at least one model), so an unrelated service on a well-known port is never taken for an LLM;
     otherwise any HTTP answer means the server is up. ``wake``: a server that takes the connection but does not answer
     within ``timeout`` is running and busy (a local model that sleeps when idle loads again first), so it is asked once
-    more and given up to ``wake`` seconds. A server that refuses the connection is down at once either way."""
+    more and given up to ``wake`` seconds. That happens once: after a wait in vain each caller with ``wake`` looks again
+    for ``timeout`` only, so a model that finishes loading later is used. A server that refuses the connection is down
+    at once either way."""
     base = base_url.rstrip("/")
     key = (base, strict)
     now = time.monotonic()
@@ -482,20 +485,25 @@ def probe(base_url: str, timeout: float, *, strict: bool, wake: float = 0) -> tu
     except urllib.error.HTTPError:
         up = not strict
     except TimeoutError:  # connected, no answer yet (a connection that cannot be made is a URLError)
-        if wake > timeout:
+        with _PROBE_LOCK:
+            wait = wake > timeout and base not in _WAITED
+        if wait:
             log(f"llm: {base} is running but not answering yet; waiting up to {wake:.0f} s for its model to load")
             with _PROBE_LOCK:
                 _PROBES.pop(key, None)
             got = probe(base, wake, strict=strict)
-            with _PROBE_LOCK:  # waited for once: a server that never answers is down until the entry expires
-                if hit := _PROBES.get(key):
-                    _PROBES[key] = (*hit[:3], False)
+            if not got[0]:
+                with _PROBE_LOCK:
+                    _WAITED.add(base)
+                log(f"llm: {base} did not answer within {wake:.0f} s")
             return got
         silent = True
     except Exception:  # noqa: BLE001 - refused, unreachable: down
         up = False
     with _PROBE_LOCK:
         _PROBES[key] = (time.monotonic(), up, model, silent)
+        if up:  # it may sleep and wake again later
+            _WAITED.discard(base)
         _MODEL_WINDOWS[base] = windows
     return up, model
 
@@ -694,7 +702,7 @@ def ask_tiers(
         if budget and (budget.remaining <= 0 or time.monotonic() >= budget.deadline):
             break
         if t.url:
-            wake = min(WAKE_S, budget.deadline - time.monotonic()) if budget else WAKE_S
+            wake = budget.deadline - time.monotonic() if budget else float(cfg.get("timeout", 300))
             up, model = probe(t.url, detect_timeout(cfg), strict=False, wake=wake)
             if not up:
                 attempts.append({"tier": t.name, "why": t.why, "ok": False, "error": f"endpoint down at {t.url}"})
