@@ -362,6 +362,7 @@ _shared(
     min_trim=(0, 1),
     min_gap=(0, 1),
 )
+_shared("cut", "whether the cuts follow the beat of the music", "on_beat")
 _local("cut", "chosen for the length and the moments of one video", "target_s shot_min_s shot_max_s include")
 _local("cut", "drops sentences to reach the length of one video", "selector selector_density selector_target_s")
 _local("cut", "words of one speaker; free text can remove speech", "filler_words")
@@ -542,6 +543,7 @@ _shared(
 _local("audio", "made for one voice and microphone", "eq")
 _local("audio", "a music file of yours", "music")
 _never("audio", "starts a paid or remote generator", "music_generate music_generate_s")
+_local("sound", "a place in one music track", "music_start")
 _shared(
     "sound",
     "how much music and how many effects",

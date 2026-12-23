@@ -109,19 +109,16 @@ EDIT_STAGE |= {"takes": "retakes"}  # #562: a changed take choice re-runs from r
 def rerun_from(changes: list[dict], ctx: Any = None) -> str | None:
     """The earliest stage (pipeline order) that reads what ``changes`` (apply's ``path`` / ``op`` / ``value``) touch:
     the owner stage of an edits.json section, or for ``profile.<key>`` every stage whose ``reads`` covers the key.
-    With ``ctx``, the music counts for the cut only when this take's cuts are laid on it (``cut.on_beat``). None for no
-    change."""
+    The music counts for the cut only with a ``ctx`` whose cuts are laid on it (``cut.on_beat``). None for no change."""
     from .pipeline import STAGE_NAMES, load_stages  # noqa: PLC0415
 
     found: set[str] = set()
     keys = {str(c["path"]).removeprefix("profile.") for c in changes if str(c["path"]).startswith("profile.")}
     if keys:
         stages = load_stages()
-        unread: dict[str, set[str]] = {}
-        if ctx is not None:
-            from .stages.cut import music_unread  # noqa: PLC0415
+        from .stages.cut import music_unread  # noqa: PLC0415
 
-            unread["cut"] = {k for k in keys if music_unread(ctx, k)}
+        unread = {"cut": {k for k in keys if music_unread(ctx, k)}}
         for name, st in stages.items():
             read = {k for r in st.reads for k in keys if r == k or k.startswith(r + ".")}
             if read - unread.get(name, set()):

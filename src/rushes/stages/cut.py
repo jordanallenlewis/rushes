@@ -2100,9 +2100,10 @@ def _beat_wanted(ctx: Ctx) -> bool:
     return ctx.p("cut.engine", "words") == "highlights" and ctx.p("cut.on_beat", "off") != "off"
 
 
-def music_unread(ctx: Ctx, key: str) -> bool:
-    """Whether ``key`` is a setting of the music that this take's cut does not use (``rushes.feedback.rerun_from``)."""
-    return any(key == p or key.startswith(p + ".") for p in soundrun.MUSIC_READS) and not _beat_wanted(ctx)
+def music_unread(ctx: Ctx | None, key: str) -> bool:
+    """Whether ``key`` is a setting of the music that this take's cut does not use, as in most takes (``ctx`` None)."""
+    music = any(key == p or key.startswith(p + ".") for p in soundrun.MUSIC_READS)
+    return music and (ctx is None or not _beat_wanted(ctx))
 
 
 def _cut_key_values(ctx: Ctx, values: dict) -> dict:

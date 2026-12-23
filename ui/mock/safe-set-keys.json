@@ -190,6 +190,7 @@
  "sound.music_gap_db",
  "sound.music_mood",
  "sound.music_sections",
+ "sound.music_start",
  "sound.music_under_db",
  "sound.music_where",
  "sound.peak_dip_db",
