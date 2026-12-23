@@ -74,7 +74,7 @@ deterministically, and the LLM port (any provider, local first) handles the rest
 --propose` already does this for one take; this part brings it to the profile.
 
 **From your corrections** ([#392](https://github.com/jordanallenlewis/rushes/issues/392)). When you make the same fix
-take after take (reject every Ken Burns, drag the captions up, shorten every lower third), the feedback logs show it. A
+take after take (reject every punch-in, drag the captions up, shorten every lower third), the feedback logs show it. A
 deterministic rule per kind of correction proposes the profile change once the pattern holds across enough takes.
 
 **From your own finished videos** ([#393](https://github.com/jordanallenlewis/rushes/issues/393)). Rushes measures a

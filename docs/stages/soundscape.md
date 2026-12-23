@@ -43,7 +43,7 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
   - `roomtone` and `pack` force one source; `none` turns the bed off.
 - **Sound design** (the `sfx` stage, after `captions`). `sound.sfx_on` chooses which event groups may carry sound.
   The shipped default is `["graphics"]`: camera moves and camera-overlay transitions are silent. Opt-in `moves`
-  permits punch-ins with `subtle`; `energetic` also permits push-ins and Ken Burns moves, a little louder.
+  permits punch-ins with `subtle`; `energetic` also permits push-ins, a little louder.
   Opt-in `jokes` puts a soft pop in the pause right after each punchline (`work/salience.json` reason `punchline`):
   the sound starts on the frame after the line's last word, and the event records the line as its `reason`.
   Opt-in `moments` reads `impact`, `hit`, `fail`, `win`, `reveal` and `scene-change` from an optional

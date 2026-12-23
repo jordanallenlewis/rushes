@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 from collections.abc import Callable, Sequence
+from math import ceil
 from typing import Any
 
 import numpy as np
@@ -25,6 +26,7 @@ MIN_CONTENT_SHARE = 0.55
 SCAN_W = 640
 INITIAL_PICK_W = 960
 GRID = (17, 11)
+SIDES = ("left", "top", "right", "bottom")
 READABILITY_MARGIN = 1.15
 MAX_ZOOM_EVALUATIONS = 6
 CHROME_WORD = re.compile(
@@ -87,6 +89,8 @@ def screen_evidence(first: Image.Image, second: Image.Image) -> dict:
     sparse = min(still / 0.90, uniform / 0.70, density / 0.0004)
     player = min(rail / 0.55, strip / 0.25)
     score = max(desktop, sparse, player)
+    if score < 1 and still >= 0.90 and uniform >= 0.90 and sum(ln["glyphs"] for ln in text_lines(first)) >= MIN_PAGE_GLYPHS:
+        score = 1.0  # a page with little on it, or a 4K one: too few hard edges, but flat, still and with lines of text
     return {
         "still": still,
         "uniform": uniform,
@@ -231,17 +235,20 @@ def chrome_bounds(img: Image.Image, boxes: list[dict] | None = None) -> dict[str
     (left, left_score), (right, right_score) = _side_boundary(gray, True), _side_boundary(gray, False)
     words = boxes or []
     ocr_hits = []
+    named = set()
+    top_names = _top_names(words, img.height, top / scale if top_score else 0.0)
     for word in words:
         x, y, bw, bh = word["box"]
         text = str(word.get("text") or "")
         edge_y = y + bh / 2
         edge_x = x + bw / 2
-        hit_top = edge_y <= img.height * CHROME_TOP_MAX and bool(CHROME_WORD.search(text))
+        hit_top = any(word is name for name in top_names)
         hit_bottom = edge_y >= img.height * (1 - CHROME_BOTTOM_MAX) and bool(CLOCK.match(text.strip()))
         hit_left = edge_x <= img.width * CHROME_SIDE_MAX and bool(CLOCK.match(text.strip()))
         hit_right = edge_x >= img.width * (1 - CHROME_SIDE_MAX) and bool(CLOCK.match(text.strip()))
         if hit_top or hit_bottom or hit_left or hit_right:
             ocr_hits.append(text)
+            named |= {n for n, hit in zip(SIDES, (hit_left, hit_top, hit_right, hit_bottom)) if hit}
             if hit_top:
                 top = max(top, round((y + bh + 4) * scale))
                 top_score = max(top_score, 20.0)
@@ -258,6 +265,15 @@ def chrome_bounds(img: Image.Image, boxes: list[dict] | None = None) -> dict[str
         top, bottom, top_score, bottom_score = 0, h, 0.0, 0.0
     if right - left < MIN_CONTENT_SHARE * w:
         left, right, left_score, right_score = 0, w, 0.0, 0.0
+    # A band that carries the recorded program's own words is its menu, toolbar or status line, not a browser's.
+    if "top" not in named and _own_band(words, (0, 0, img.width, max(top / scale, img.height / 10))):
+        top, top_score = 0, 0.0
+    if "bottom" not in named and _own_band(words, (0, min(bottom / scale, img.height * 0.9), img.width, img.height)):
+        bottom, bottom_score = h, 0.0
+    if "left" not in named and _own_band(words, (0, 0, max(left / scale, img.width / 14), img.height)):
+        left, left_score = 0, 0.0
+    if "right" not in named and _own_band(words, (min(right / scale, img.width * 13 / 14), 0, img.width, img.height)):
+        right, right_score = w, 0.0
     rect = [round(left / scale), round(top / scale), round((right - left) / scale), round((bottom - top) / scale)]
     return {
         "content": rect,
@@ -272,6 +288,7 @@ def chrome_bounds(img: Image.Image, boxes: list[dict] | None = None) -> dict[str
             "right": round(right_score, 3),
         },
         "ocr_hits": ocr_hits,
+        "named": sorted(named),
     }
 
 
@@ -306,6 +323,7 @@ def median_chrome_bounds(frames: Sequence[Image.Image], boxes: Sequence[list[dic
         "detected": any((left, top, right, bottom)),
         "bands": {name: {"px": med[name], "support": support[name]} for name in sides},
         "ocr_hits": sorted({hit for row in rows for hit in row["ocr_hits"]}),
+        "named": [n for n in SIDES if 2 * sum(n in row["named"] for row in rows) >= len(frames) and med[n]],
     }
 
 
@@ -331,8 +349,7 @@ def chrome_present(
     reasons = []
     top = [(word["box"], str(word.get("text") or "").strip()) for word in boxes]
     top = [(box, text) for box, text in top if box[1] + box[3] / 2 < img.height * 0.20]
-    # "File Edit View Help" alone is the recorded program's own menu bar: the system's comes with a clock or browser words
-    system_bar = any(CLOCK.match(t) or (CHROME_WORD.search(t) and not _program_word(t)) for _box, t in top)
+    system_bar = _system_bar(boxes, img.height * 0.20)
     reasons += [f"browser text: {t}" for _box, t in top if CHROME_WORD.search(t) and (system_bar or not _program_word(t))]
     for word in boxes:
         x, y, w, h = word["box"]
@@ -358,6 +375,39 @@ def chrome_present(
         if busy and len(_app_words(boxes, area, menus=not system_bar)) < APP_STRIP_WORDS:
             reasons.append(name)
     return bool(reasons), reasons
+
+
+def _system_bar(boxes: Sequence[dict], below: float) -> bool:
+    """Whether the bar in the top ``below`` pixels is the system's or a browser's. "File Edit View Help" alone is the
+    recorded program's own menu bar: the system's comes with a clock or browser words."""
+    top = [str(b.get("text") or "").strip() for b in boxes if b["box"][1] + b["box"][3] / 2 < below]
+    return any(CLOCK.match(t) or (CHROME_WORD.search(t) and not _program_word(t)) for t in top)
+
+
+def _top_names(words: Sequence[dict], height: int, separator: float) -> list[dict]:
+    """The words that name a browser or system bar at the top. An address, a browser menu or a clock names it; the menu
+    names every program has ("File", "Edit") count only beside one of those, on the first line. The bar is one block:
+    a word below its ``separator`` line, or far under the last one that counted, belongs to the page."""
+    rows = sorted((w for w in words if w["box"][1] + w["box"][3] / 2 <= height * CHROME_TOP_MAX), key=lambda w: w["box"][1])
+    if not _system_bar(rows, height * CHROME_TOP_MAX):
+        return []
+    named, end = [], 0.0
+    limit = separator if any(_names_bar(w, height) and w["box"][1] < separator for w in rows) else height * CHROME_TOP_MAX
+    for w in rows:
+        if _names_bar(w, height) and w["box"][1] < limit and w["box"][1] <= end + height * 0.06:
+            named.append(w)
+            end = max(end, w["box"][1] + w["box"][3])
+    return named
+
+
+def _names_bar(word: dict, height: int) -> bool:
+    text = str(word.get("text") or "").strip()
+    first_line = word["box"][1] + word["box"][3] / 2 <= height * 0.05
+    return bool(BROWSER_WORD.search(text)) or (first_line and bool(MENU_WORD.match(text) or CLOCK.match(text)))
+
+
+def _own_band(boxes: list[dict], area: tuple[float, float, float, float]) -> bool:
+    return len(_app_words(boxes, area, menus=True)) >= APP_STRIP_WORDS
 
 
 def _program_word(text: str) -> bool:
@@ -800,21 +850,6 @@ def _region_scorer(
     return edge, score, border_share, overlay_detail_share
 
 
-def score_salient_region(
-    frame: Image.Image,
-    region: Sequence[int],
-    *,
-    boxes: list[dict] | None = None,
-    terms: Sequence[str] = (),
-    changed: np.ndarray | None = None,
-    overlay_box: Sequence[float] | None = None,
-    nested: bool = False,
-) -> float:
-    """Score an existing crop on the current frame with the selector used for a new crop."""
-    _edge, score, _border, _overlay = _region_scorer(frame, boxes or [], terms, changed, overlay_box, nested=nested)
-    return round(score(region), 3)
-
-
 def _select_nested_region(
     frame: Image.Image,
     first: Sequence[int],
@@ -1017,42 +1052,242 @@ def select_readable_region(
     return result
 
 
-def smooth_reframes(
-    targets: Sequence[dict[str, Any]], *, min_interval_s: float = 4.0, max_zoom: float = 2.5
-) -> list[dict[str, Any]]:
-    """Suppress close targets, clamp scale, and retain deterministic eased pan destinations.
+# ---------------------------------------------------------------------------- when a screen goes closer
 
-    A target is ``{t, zoom, centre, score}``, optionally with the held crop's ``held_score`` on that same frame and
-    ``content_changed``. Near-identical framings collapse; a new framing replaces the held one only when it is clearly
-    stronger on the current frame (or that frame substantially changed), and never more often than ``min_interval_s``.
-    """
-    out: list[dict[str, Any]] = []
-    for raw in sorted(targets, key=lambda x: (float(x["t"]), -float(x.get("score", 0.0)))):
-        row = {
-            **raw,
-            "t": round(float(raw["t"]), 6),
-            "zoom": round(min(max_zoom, max(1.0, float(raw["zoom"]))), 6),
-            "centre": [round(float(v), 6) for v in raw["centre"]],
-            "ease": "ease-in-out",
-        }
-        if out:
-            previous = out[-1]
-            same = (
-                abs(row["zoom"] - previous["zoom"]) <= 0.01
-                and max(abs(a - b) for a, b in zip(row["centre"], previous["centre"])) <= 0.01
-            )
-            held_score = float(row.get("held_score", previous.get("score", 0.0)))
-            improvement = float(row.get("score", 0.0)) - held_score
-            clearly_better = improvement >= max(1.0, abs(held_score) * 0.08)
-            changed = bool(row.get("content_changed", False) or row.get("held_flat", False))  # a blank held view gives way
-            if same or (row["t"] - previous["t"] >= min_interval_s and not (clearly_better or changed)):
-                continue
-        if out and row["t"] - out[-1]["t"] < min_interval_s:
-            if clearly_better or changed:
-                out[-1] = row
+SMALL_LETTERS = 0.0052  # small letters (an x) under this share of the picture's height, 5.6 px at 1080p, are too small
+CLEAR_LETTERS = 0.0075  # the size a close-up brings them to: about 8 px at 1080p, a 15 px font
+MIN_CLOSE = 1.25  # a close-up under this is a nudge, not a new view: the whole screen stays instead
+SMALL_SHARE = 0.75  # with nobody working on one spot, this share of all the text must be small
+EMPTY_FILL = 0.001  # a strip with less than this share of non-flat pixels holds nothing at all
+INK_STEP = 36.0  # a pixel this far (luma 0..255) from its panel's own colour is ink
+PAGE_SPREAD = 1.2  # text being worked on is at most this much smaller than the page's smaller text
+MIN_LINE_GLYPHS = 4
+MIN_PAGE_GLYPHS = 24  # a flat, still picture with this much text on it is a screen
+MIN_WORK_GLYPHS = 12  # less changed text than this (a clock, a counter) is not what somebody is working on
+
+
+def _mid(values: list[int]) -> int:
+    return sorted(values)[len(values) // 2]
+
+
+def text_lines(frame: Image.Image) -> list[dict[str, Any]]:
+    """The lines of text on a full-size screen frame, without OCR: ``{box: [x, y, w, h], letter, glyphs}`` in pixels,
+    ``letter`` the height of its small letters. A line is at least ``MIN_LINE_GLYPHS`` separate marks of a similar
+    height side by side, which icons, pictures and window borders are not. Headline text (over 6 % of the height) is
+    left out: it is never the small text this looks for."""
+    gray = np.asarray(frame.convert("L"), np.float32)
+    h, w = gray.shape
+    side = max(16, round(h / 20))  # a panel's own colour is the middle value of a block this big
+    padded = np.pad(gray, ((0, -h % side), (0, -w % side)), mode="edge")
+    rows, cols = padded.shape[0] // side, padded.shape[1] // side
+    blocks = padded.reshape(rows, side, cols, side)[:, ::2, :, ::2].transpose(0, 2, 1, 3).reshape(rows, cols, -1)
+    back = np.repeat(np.repeat(np.median(blocks, axis=2), side, axis=0), side, axis=1)
+    step = np.abs(padded - back)[:h, :w]
+    labels, _n = ndi.label(step > INK_STEP, structure=np.ones((3, 3), bool))
+    marks = []
+    for sl in ndi.find_objects(labels):
+        y0, y1, x0, x1 = sl[0].start, sl[0].stop, sl[1].start, sl[1].stop
+        if 4 <= y1 - y0 <= h * 0.06 and x1 - x0 <= 6 * (y1 - y0):
+            solid = np.flatnonzero(step[sl].max(axis=1) >= 0.5 * step[sl].max())  # without the soft rim of its edges
+            marks.append((x0, y0 + int(solid[0]), x1, y0 + int(solid[-1]) + 1))
+    lines: list[list[tuple[int, int, int, int]]] = []
+    growing: list[list[tuple[int, int, int, int]]] = []
+    for mark in sorted(marks):
+        tall = mark[3] - mark[1]
+        growing = [ln for ln in growing if mark[0] - ln[-1][2] <= 3 * _mid([q[3] - q[1] for q in ln])]
+        for ln in growing:
+            last, height = ln[-1], _mid([q[3] - q[1] for q in ln])
+            level = min(mark[3], last[3]) - max(mark[1], last[1]) >= 0.5 * min(tall, last[3] - last[1])
+            if level and mark[0] - last[2] <= 1.6 * height and 0.4 * height <= tall <= 2.2 * height:
+                ln.append(mark)
+                break
+        else:
+            lines.append([mark])
+            growing.append(lines[-1])
+    out = []
+    for ln in lines:
+        if len(ln) < MIN_LINE_GLYPHS:
             continue
-        out.append(row)
+        x0, y0 = ln[0][0], min(q[1] for q in ln)
+        x1, y1 = max(q[2] for q in ln), max(q[3] for q in ln)
+        letter = float(np.percentile([q[3] - q[1] for q in ln], 30))
+        out.append({"box": [x0, y0, x1 - x0, y1 - y0], "letter": letter, "glyphs": len(ln)})
     return out
+
+
+def working_text(
+    lines: Sequence[dict[str, Any]],
+    size: tuple[int, int],
+    *,
+    changed: np.ndarray | None = None,
+    spoken: Sequence[Sequence[float]] = (),
+) -> dict[str, Any]:
+    """How big the text is that the viewer has to read now, from ``text_lines`` of a ``size`` frame: ``{letter_share,
+    lines, located}``. The text somebody works on is what changed since the last sample (``changed``, a 0..1 map of
+    the picture at any scale) and what is being said (``spoken``, normalised boxes of words read on the screen).
+    ``lines`` are the ones that count: when nothing says where the work is, or the whole page is new, that is all the
+    text, and the share is one that three quarters of it stay under. ``letter_share`` is None without text."""
+    w, h = size
+    located = []
+    page_is_new = changed is not None and float(np.mean(changed >= 0.5)) >= 0.25
+    for line in lines:
+        x, y, lw, lh = line["box"]
+        hit = any(sx < (x + lw) / w and sx + sw > x / w and sy < (y + lh) / h and sy + sh > y / h for sx, sy, sw, sh in spoken)
+        if not hit and changed is not None and not page_is_new:
+            kx, ky = changed.shape[1] / w, changed.shape[0] / h
+            part = changed[int(y * ky) : max(int(y * ky) + 1, ceil((y + lh) * ky)), int(x * kx) : ceil((x + lw) * kx)]
+            hit = int((part >= 0.5).sum()) >= max(3, 0.03 * part.size)
+        if hit:
+            located.append(line)
+    if sum(line["glyphs"] for line in located) < MIN_WORK_GLYPHS:
+        located = []
+    chosen = located or list(lines)
+    letters = [line["letter"] for line in chosen for _ in range(line["glyphs"])]
+    if not letters:
+        return {"letter_share": None, "lines": [], "located": False}
+    share = float(np.percentile(letters, 50 if located else 100 * SMALL_SHARE)) / h
+    if located:  # a program sets its text in similar sizes: marks far smaller than the rest of the page are no text
+        page = [line["letter"] for line in lines for _ in range(line["glyphs"])]
+        share = max(share, float(np.percentile(page, 25)) / h / PAGE_SPREAD)
+    return {"letter_share": round(share, 6), "lines": chosen, "located": bool(located)}
+
+
+def text_subject(lines: Sequence[dict[str, Any]], size: tuple[int, int], zoom: float) -> list[float] | None:
+    """The normalised box a close-up of ``zoom`` is about: the lines in the window of its size that holds the most
+    text, the upper left one on a tie. None without a line that fits."""
+    w, h = size
+    ww, wh = 0.92 * w / max(1.0, zoom), 0.92 * h / max(1.0, zoom)  # a little air around the text
+    if not lines:
+        return None
+    x, y, lw, lh = (np.array([ln["box"][i] for ln in lines], np.float64) for i in range(4))
+    glyphs = np.array([ln["glyphs"] for ln in lines])
+    best: tuple[int, np.ndarray] | None = None
+    for top in np.unique(y):
+        rows = (y >= top) & (y + lh <= top + wh)
+        for left in np.unique(x[rows]):
+            inside = rows & (x >= left) & (x + lw <= left + ww)
+            count = int(glyphs[inside].sum())
+            if count and (best is None or count > best[0]):
+                best = count, inside
+    if best is None:
+        return None
+    k = best[1]
+    x0, y0, x1, y1 = x[k].min(), y[k].min(), (x + lw)[k].max(), (y + lh)[k].max()
+    return [round(float(v), 6) for v in (x0 / w, y0 / h, (x1 - x0) / w, (y1 - y0) / h)]
+
+
+def shows(zoom: float, centre: Sequence[float], box: Sequence[float] | None) -> bool:
+    """Whether the view of ``zoom`` around ``centre`` holds the whole normalised ``box`` (None: nothing to hold)."""
+    if box is None:
+        return True
+    half = 0.5 / max(1.0, zoom) + 1e-6
+    return all(centre[i] - half <= box[i] and box[i] + box[i + 2] <= centre[i] + half for i in (0, 1))
+
+
+def aim(zoom: float, centre: Sequence[float], box: Sequence[float] | None) -> list[float]:
+    """``centre`` moved as little as needed for the view of ``zoom`` to hold ``box``; unchanged when it cannot fit."""
+    size = 1.0 / max(1.0, zoom)
+    if box is None or box[2] > size or box[3] > size:
+        return [float(v) for v in centre]
+    out = []
+    for i in (0, 1):
+        spare = min(0.1 * size, (size - box[i + 2]) / 2)  # not flush with the edge
+        lo, hi = box[i] + box[i + 2] + spare - size / 2, box[i] - spare + size / 2
+        out.append(min(1 - size / 2, max(size / 2, min(hi, max(lo, float(centre[i]))))))
+    return out
+
+
+def calm_views(targets: Sequence[dict[str, Any]], *, min_hold_s: float = 4.0) -> list[dict[str, Any]]:
+    """The views of one uninterrupted stretch of screen, from its samples in time order.
+
+    A target is ``{t0, t1, zoom, centre, close, subject}``: the time it stands for, the view it would like, whether
+    that is a close-up, and the box it is about. A close-up is kept while it still shows its subject large enough; a
+    view close to one used before becomes exactly that one; a view held for under ``min_hold_s`` gives way to its
+    neighbour, so no view is a flash. Returns the targets with their final ``zoom``, ``centre``, ``close``."""
+    rows = [dict(t) for t in targets]
+    used: list[dict[str, Any]] = []
+    held: dict[str, Any] | None = None
+    for row in rows:
+        if row["close"]:
+            for view in ([held] if held and held["close"] else []) + used:
+                near = max(abs(a - b) for a, b in zip(view["centre"], row["centre"])) <= 0.15 / view["zoom"]
+                keeps = view is held and (row.get("subject") is not None or near)
+                if (
+                    (keeps or near)
+                    and view["zoom"] >= 0.8 * row["zoom"]
+                    and shows(view["zoom"], view["centre"], row.get("subject"))
+                ):
+                    row.update(zoom=view["zoom"], centre=list(view["centre"]))
+                    break
+            else:
+                used.append(row)
+        held = row
+
+    def view_of(row: dict[str, Any]) -> tuple:
+        return (row["zoom"], *row["centre"], row["close"])
+
+    while True:
+        runs: list[list[int]] = []
+        for i, row in enumerate(rows):
+            if runs and view_of(rows[runs[-1][0]]) == view_of(row):
+                runs[-1].append(i)
+            else:
+                runs.append([i])
+        length = [rows[r[-1]]["t1"] - rows[r[0]]["t0"] for r in runs]
+        if len(runs) < 2 or min(length) >= min_hold_s - 1e-6:
+            return rows
+        k = length.index(min(length))
+        source = rows[runs[k - 1 if k else 1][0]]
+        for i in runs[k]:
+            rows[i].update(zoom=source["zoom"], centre=list(source["centre"]), close=source["close"], reason=source.get("reason"))
+
+
+def crop_window(
+    frames: Sequence[Image.Image], detected: dict[str, Any], choice: bool | str, aspect: float
+) -> tuple[list[int] | None, str]:
+    """Whether browser bars and taskbars are left out of the picture, decided once for the whole recording, and why:
+    ``(window, reason)``, the window ``[x, y, w, h]`` in frame pixels at the output shape, None for the whole screen.
+
+    ``choice`` is ``screen.crop_chrome``. ``True`` always leaves out what was found. ``"auto"`` does so only when the
+    bars are named (an address, a browser menu, a clock) and nothing else is lost: a crop keeps the picture's shape,
+    so leaving out a bar at the top also takes a strip off the sides, and that strip has to be empty."""
+    if choice is False or not frames:
+        return None, "the browser and window bars stay: screen.crop_chrome is off"
+    if not detected.get("detected"):
+        return None, "no browser bar or taskbar was found"
+    fw, fh = frames[0].size
+    x, y, w, h = (int(v) for v in detected["content"])
+    if choice is not True:  # only the bars that have a name count
+        cut = {n: b["px"] if n in detected.get("named", ()) else 0 for n, b in (detected.get("bands") or {}).items()}
+        if not any(cut.values()):
+            return None, "the whole screen stays: nothing names the bars at its edges as a browser's or the system's"
+        x, y, w, h = cut["left"], cut["top"], fw - cut["left"] - cut["right"], fh - cut["top"] - cut["bottom"]
+    ww, wh = _fit_window([x, y, w, h], 1.0, aspect, (fw, fh))
+    spots = sorted({x, x + (w - ww) // 2, x + w - ww}), sorted({y, y + (h - wh) // 2, y + h - wh})
+
+    rim = max(2, round(fh * 0.01))  # a bar's own border line, just past where it was found to end, is no content
+    sy, sh = y + (rim if y > 0 else 0), h - (rim if y > 0 else 0) - (rim if y + h < fh else 0)
+
+    def lost(px: int, py: int) -> float:
+        strips = (
+            [x, sy, px - x, sh],
+            [px + ww, sy, x + w - px - ww, sh],
+            [px, y, ww, py - y],
+            [px, py + wh, ww, y + h - py - wh],
+        )
+        return max((content_fill(f, s) for f in frames for s in strips if s[2] > 0 and s[3] > 0), default=0.0)
+
+    if all(content_fill(f, [x, y, w, h]) < MIN_FILL for f in frames):
+        return None, "the whole screen stays: without the bars found at its edges it would be empty"
+    middle = (x + (w - ww) // 2, y + (h - wh) // 2)
+    share, px, py = min((lost(a, b), a, b) for a in spots[0] for b in spots[1])
+    if choice is True:
+        px, py = middle if lost(*middle) <= share + 1e-9 else (px, py)
+        return [px, py, ww, wh], "the bars are left out, once for the whole recording: screen.crop_chrome asks for it"
+    if share >= EMPTY_FILL:
+        return None, "the whole screen stays: leaving out the bars would also cut content off its sides"
+    px, py = middle if lost(*middle) < EMPTY_FILL else (px, py)
+    return [px, py, ww, wh], "browser or system bars are left out, once for the whole recording; nothing else is lost"
 
 
 TEXT_LINE_MAX_H = 0.055  # an edge component taller than this share of the frame is not a line of text

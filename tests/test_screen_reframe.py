@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 from rushes.pipeline import Ctx
 from rushes.profiles import load
 from rushes.render.camera import move_filter, move_segments
-from rushes.screen import frame_gates, median_chrome_bounds, select_readable_region, select_salient_region, smooth_reframes
+from rushes.screen import frame_gates, median_chrome_bounds, select_readable_region, select_salient_region
 from rushes.stages import moves as moves_stage
 
 from .conftest import has_ffmpeg
@@ -123,9 +123,9 @@ def test_screen_plan_copies_max_zoom_readability_warning_to_artifact(tmp_path, m
     monkeypatch.setattr(
         moves_stage,
         "median_chrome_bounds",
-        lambda _frames, _boxes: {"content": [0, 0, 960, 540], "detected": True},
+        lambda _frames, _boxes: {"content": [0, 0, 960, 540], "detected": False},
     )
-    profile = load("screen-tutorial", overrides=["screen.max_zoom=1.8"])
+    profile = load("screen-tutorial", overrides=["screen.max_zoom=1.8", "screen.max_upscale=1.0", "screen.reframe=follow"])
     ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=profile)
     edl = {"pieces": [{"src0": 0.0, "src1": 2.0, "out0": 0.0, "out1": 2.0, "f0": 0, "f1": 60, "rush": "main"}]}
     doc, _moves, _screen = moves_stage.screen_plan(
@@ -140,60 +140,6 @@ def test_screen_plan_copies_max_zoom_readability_warning_to_artifact(tmp_path, m
     )
     assert len(doc["warnings"]) == 1 and "max zoom 1.80x" in doc["warnings"][0]
     assert doc["samples"][0]["text_height_share"] < 0.0138
-
-
-def test_screen_plan_rescores_held_crop_on_sparser_current_page(tmp_path, monkeypatch):
-    source = tmp_path / "screen.mkv"
-    source.touch()
-    frame = Image.new("RGB", (960, 540), "white")
-    draw = ImageDraw.Draw(frame)
-    draw.rectangle((80, 80, 400, 300), outline="black", width=3)
-    draw.rectangle((560, 330, 880, 500), outline="black", width=3)  # the second pick holds content too (#468)
-    monkeypatch.setattr(moves_stage, "_screen_batch", lambda *_: (lambda *_args: frame.copy(), {}, {}))
-    monkeypatch.setattr(moves_stage, "ocr_boxes", lambda _frame: ([], "heuristic"))
-    monkeypatch.setattr(
-        moves_stage,
-        "median_chrome_bounds",
-        lambda _frames, _boxes: {"content": [0, 0, 960, 540], "detected": True},
-    )
-    picks = iter(
-        [
-            {"region": [0, 0, 480, 270], "centre": [0.25, 0.25], "zoom": 2.0, "score": 40.0},
-            {"region": [480, 270, 480, 270], "centre": [0.75, 0.75], "zoom": 2.0, "score": 12.0},
-        ]
-    )
-
-    def picked(*_args, **_kwargs):  # noqa: ANN202
-        return next(picks) | {
-            "line_px": None,
-            "ocr_words": 0,
-            "text_height_share": 0.014,
-            "text_height_method": "edge",
-            "readability_limited": False,
-            "warning": None,
-        }
-
-    monkeypatch.setattr(moves_stage, "select_readable_region", picked)
-    monkeypatch.setattr(moves_stage, "score_salient_region", lambda *_args, **_kwargs: 1.0)
-    ctx = Ctx(
-        take=tmp_path,
-        outdir=tmp_path / "run",
-        profile=load("screen-tutorial", overrides=["camoverlay.enabled=false"]),
-    )
-    edl = {"pieces": [{"src0": 0.0, "src1": 6.0, "out0": 0.0, "out1": 6.0, "f0": 0, "f1": 180, "rush": "main"}]}
-    doc, moves, _screen = moves_stage.screen_plan(
-        ctx,
-        {"main": str(source), "cam": "present", "offsets": {"main": 0.0}},
-        edl,
-        {"rushes": {"main": {"faces": [], "face_engine": None}}},
-        [],
-        1.0,
-        (3840, 2160),
-        30.0,
-    )
-    assert len(doc["samples"]) == 2
-    assert any(segment["centre"][1] == [0.75, 0.75] for segment in doc["segments"])
-    assert moves[-1]["centre"][-1] == [0.75, 0.75]
 
 
 def test_nested_crop_edge_shifts_to_avoid_cutting_word():
@@ -218,52 +164,6 @@ def test_nested_crop_stays_within_first_pick_plus_eight_percent():
     fx, fy, fw, fh = got["first_region"]
     assert fx - round(fw * 0.08) <= x and x + w <= fx + fw + round(fw * 0.08)
     assert fy - round(fh * 0.08) <= y and y + h <= fy + fh + round(fh * 0.08)
-
-
-def test_static_screen_samples_collapse_to_one_framing():
-    picked = select_readable_region(card_canvas(), [0, 0, 960, 540], 1.6, 2.5, output_size=(1920, 1080))
-    targets = [{"t": t, "zoom": picked["zoom"], "centre": picked["centre"], "score": picked["score"]} for t in (0.0, 4.0, 8.0)]
-    assert len(smooth_reframes(targets)) == 1
-
-
-def test_reframe_smoothing_holds_four_seconds_and_clamps_zoom():
-    got = smooth_reframes(
-        [
-            {"t": 0, "zoom": 1.7, "centre": [0.3, 0.5], "score": 2},
-            {"t": 2, "zoom": 3.2, "centre": [0.7, 0.5], "score": 1},
-            {"t": 4.1, "zoom": 2.8, "centre": [0.7, 0.4], "score": 3},
-        ],
-        max_zoom=2.5,
-    )
-    assert [x["t"] for x in got] == [0, 4.1]
-    assert max(x["zoom"] for x in got) == 2.5 and all(x["ease"] == "ease-in-out" for x in got)
-
-
-def test_sparser_page_elsewhere_beats_held_crop_scored_on_current_frame():
-    got = smooth_reframes(
-        [
-            {"t": 0, "zoom": 2.0, "centre": [0.25, 0.4], "score": 40},
-            {"t": 4.1, "zoom": 2.0, "centre": [0.75, 0.4], "score": 12, "held_score": 1},
-        ]
-    )
-    assert [row["centre"] for row in got] == [[0.25, 0.4], [0.75, 0.4]]
-
-
-def test_large_page_change_takes_new_pick_even_when_scores_fall():
-    got = smooth_reframes(
-        [
-            {"t": 0, "zoom": 2.0, "centre": [0.25, 0.4], "score": 40},
-            {
-                "t": 4.1,
-                "zoom": 2.0,
-                "centre": [0.75, 0.4],
-                "score": 4,
-                "held_score": 3.9,
-                "content_changed": True,
-            },
-        ]
-    )
-    assert got[-1]["centre"] == [0.75, 0.4]
 
 
 @ffmpeg_only
@@ -291,7 +191,8 @@ def test_screen_plan_transform_is_applied_by_the_render_filter(tmp_path, monkeyp
         ],
         check=True,
     )
-    ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=load("screen-tutorial"))
+    profile = load("screen-tutorial", overrides=["screen.crop_chrome=true"])
+    ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=profile)
     monkeypatch.setattr(moves_stage, "ocr_boxes", lambda _im: ([], "heuristic"))
     edl = {"pieces": [{"src0": 0.0, "src1": 2.0, "out0": 0.0, "out1": 2.0, "f0": 0, "f1": 20, "rush": "main"}]}
     doc, moves, _screen = moves_stage.screen_plan(
@@ -318,7 +219,7 @@ def test_screen_plan_transform_is_applied_by_the_render_filter(tmp_path, monkeyp
 
 @ffmpeg_only
 def test_screen_plan_with_ocr_words_writes_plain_json(tmp_path, monkeypatch):
-    """A 1080p+ screen rush with OCR words goes through region picking, chrome bounds and smoothing, which answer in
+    """A 1080p+ screen rush with OCR words goes through region picking and chrome bounds, which answer in
     numpy scalars: screen.json and the moves hold plain Python values (a run once failed writing screen.json)."""
     import json
 
@@ -336,7 +237,8 @@ def test_screen_plan_with_ocr_words_writes_plain_json(tmp_path, monkeypatch):
         for i, t in enumerate(["open", "the", "settings", "panel", "then", "save"])
     ]
     monkeypatch.setattr(moves_stage, "ocr_boxes", lambda _im: (words, "tesseract"))
-    ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=load("screen-tutorial"))
+    profile = load("screen-tutorial", overrides=["screen.reframe=follow"])
+    ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=profile)
     edl = {"pieces": [{"src0": 0.0, "src1": 2.0, "out0": 0.0, "out1": 2.0, "f0": 0, "f1": 20, "rush": "main"}]}
     spoken = [{"w": "settings", "s": 0.4, "e": 0.8}, {"w": "save", "s": 1.2, "e": 1.5}]
     doc, moves, screen = moves_stage.screen_plan(
