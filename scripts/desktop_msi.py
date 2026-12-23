@@ -1,0 +1,431 @@
+#!/usr/bin/env python3
+"""Look at the Windows installer and use it, on a real Windows (stdlib only). desktop-ci.yml runs all of it.
+
+  desktop_msi.py pictures WINDOWS.EXE RESOURCES OUT      a picture of every window at 100, 150 and 200 %
+  desktop_msi.py following                          the version after this one, for NEXT.msi
+  desktop_msi.py check --setup OLD.exe --msi THIS.msi --next NEXT.msi --out OUT
+
+`pictures` starts desktop/setup's example `windows`. `check` does with the real files what people do: install, update from
+the setup program (NSIS) that Rushes had before, update by hand, go back, fail, repair and remove, silently and by
+pressing the buttons, with a picture of every window it meets. It changes this person's Windows, and wants one without
+Rushes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import os
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+import zlib
+from pathlib import Path
+
+if sys.platform == "win32":  # the pure parts below are tested everywhere
+    import winreg
+    from ctypes import wintypes
+
+    user32, gdi32 = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("gdi32")
+    user32.GetDlgItem.restype = user32.GetDC.restype = user32.FindWindowExW.restype = wintypes.HWND
+    user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user32.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.SendMessageTimeoutW.argtypes = [
+        wintypes.HWND, wintypes.UINT, wintypes.WPARAM, ctypes.c_void_p, wintypes.UINT, wintypes.UINT, ctypes.c_void_p,
+    ]  # fmt: skip
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
+    user32.GetDC.argtypes = user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    gdi32.CreateCompatibleDC.restype = wintypes.HDC
+    gdi32.CreateCompatibleDC.argtypes = gdi32.DeleteDC.argtypes = [wintypes.HDC]
+    gdi32.CreateCompatibleBitmap.restype = gdi32.SelectObject.restype = wintypes.HGDIOBJ
+    gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+    gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+    gdi32.BitBlt.argtypes = [wintypes.HDC, *[ctypes.c_int] * 4, wintypes.HDC, ctypes.c_int, ctypes.c_int, wintypes.DWORD]
+    gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+    gdi32.GetDIBits.argtypes = [
+        wintypes.HDC, wintypes.HGDIOBJ, wintypes.UINT, wintypes.UINT, ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT,
+    ]  # fmt: skip
+
+ROOT = Path(__file__).resolve().parents[1]
+PAGES = (
+    "install options licence installing installed failed update running updating goback choose repairing remove removing removed"
+).split()
+SCALES = (1, 1.5, 2)
+CLASS = "RushesSetup"
+# the controls' numbers (desktop/setup/src/window.rs)
+MAIN, OTHER, SIDE, CHECK, TITLE, TEXT = 101, 102, 103, 105, 106, 107
+WM_GETTEXT, BM_CLICK = 0x0D, 0xF5
+UNINSTALL = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
+RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
+OURS = r"Software\Rushes\Rushes"
+
+
+class Failed(Exception):
+    """Something is not as a person needs it; the message says what."""
+
+
+def png(width: int, height: int, bgra: bytes) -> bytes:
+    """A picture file from Windows' own order of colours, top row first."""
+    rows = bytearray()
+    for y in range(height):
+        row = bgra[y * width * 4 : (y + 1) * width * 4]
+        rgb = bytearray(width * 3)
+        rgb[0::3], rgb[1::3], rgb[2::3] = row[2::4], row[1::4], row[0::4]
+        rows += b"\0" + rgb
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    head = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(bytes(rows))) + chunk(b"IEND", b"")
+
+
+def following(version: str) -> str:
+    """The version after this one, the Python way: 0.4.0b1, 0.4.0b2; 0.4.0, 0.4.1b1."""
+    m = re.fullmatch(r"(\d+\.\d+\.)(\d+)(?:(a|b|rc)(\d+))?", version)
+    if not m:
+        raise Failed(f"{version!r} is not a version")
+    return f"{m[1]}{m[2]}{m[3]}{int(m[4]) + 1}" if m[3] else f"{m[1]}{int(m[2]) + 1}b1"
+
+
+def updater_command(msi: Path) -> str:
+    """How an installed app starts an update (tauri-plugin-updater 2.14, src/updater.rs)."""
+    return f'msiexec.exe /i "{msi}" /passive /promptrestart AUTOLAUNCHAPP=True LAUNCHAPPARGS=""'
+
+
+# ------------------------------------------------------------------------------------------------ windows and pictures
+
+
+def text(window: int) -> str:
+    buffer, done = ctypes.create_unicode_buffer(2048), ctypes.c_size_t()
+    user32.SendMessageTimeoutW(window, WM_GETTEXT, 2048, buffer, 2, 5000, ctypes.byref(done))
+    return buffer.value
+
+
+def find(name: str, holds: int) -> int | None:
+    """The visible window of a class that has the control `holds`."""
+    window = None
+    while window := user32.FindWindowExW(None, window, name, None):
+        if user32.IsWindowVisible(window) and user32.GetDlgItem(window, holds):
+            return window
+    return None
+
+
+def picture(window: int, to: Path) -> None:
+    """Asked from the window itself, else copied from the screen."""
+    r = wintypes.RECT()
+    user32.GetWindowRect(window, ctypes.byref(r))
+    w, h = r.right - r.left, r.bottom - r.top
+    screen = user32.GetDC(None)
+    pixels = ctypes.create_string_buffer(w * h * 4)
+    for from_screen in (False, True):
+        dc, bitmap = gdi32.CreateCompatibleDC(screen), gdi32.CreateCompatibleBitmap(screen, w, h)
+        before = gdi32.SelectObject(dc, bitmap)
+        if from_screen:
+            gdi32.BitBlt(dc, 0, 0, w, h, screen, r.left, r.top, 0x00CC0020)  # SRCCOPY
+        else:
+            user32.PrintWindow(window, dc, 2)  # PW_RENDERFULLCONTENT
+        gdi32.SelectObject(dc, before)
+        head = ctypes.create_string_buffer(struct.pack("<IiiHHIIiiII", 40, w, -h, 1, 32, 0, 0, 0, 0, 0, 0), 44)
+        gdi32.GetDIBits(dc, bitmap, 0, h, pixels, head, 0)
+        gdi32.DeleteObject(bitmap)
+        gdi32.DeleteDC(dc)
+        if drawn := len(set(pixels.raw[::997])) > 3:
+            break
+    user32.ReleaseDC(None, screen)
+    to.parent.mkdir(parents=True, exist_ok=True)
+    to.write_bytes(png(w, h, pixels.raw))
+    if not drawn:
+        raise Failed(f"{to.name} is empty: nothing was drawn")
+
+
+class Screen:
+    """The installer's window, as somebody in front of it uses it."""
+
+    def __init__(self, out: Path):
+        self.out, self.count = out, 0
+
+    def wait(self, title: str, name: str, seconds: float = 120) -> int:
+        """Until a window has this title (a pattern); then take its picture."""
+        end, seen = time.monotonic() + seconds, None
+        while time.monotonic() < end:
+            if (box := find("#32770", 6)) and "uninstall" in text(user32.GetDlgItem(box, 0xFFFF) or box).lower():
+                # `msiexec /x` asks this itself, before our window. Settings does not.
+                self.take(box, "windows-asks")
+                user32.PostMessageW(user32.GetDlgItem(box, 6), BM_CLICK, 0, 0)
+            if window := find(CLASS, TITLE):
+                seen = text(user32.GetDlgItem(window, TITLE))
+                if re.search(title, seen):
+                    time.sleep(0.7)  # the last frame of it
+                    self.take(window, name)
+                    return window
+            time.sleep(0.2)
+        raise Failed(f"no window {title!r} after {seconds:g} s; the last one said {seen!r}")
+
+    def take(self, window: int, name: str) -> None:
+        self.count += 1
+        picture(window, self.out / f"{self.count:02}-{name}.png")
+
+    def press(self, window: int, button: int, says: str) -> None:
+        control = user32.GetDlgItem(window, button)
+        if text(control) != says:
+            raise Failed(f"the button says {text(control)!r}, not {says!r}")
+        user32.PostMessageW(control, BM_CLICK, 0, 0)
+
+
+def pictures(program: Path, resources: Path, out: Path) -> None:
+    for scale in SCALES:
+        for page in PAGES:
+            shown = subprocess.Popen([str(program), str(resources), page, str(scale)])
+            try:
+                end = time.monotonic() + 30
+                while not (window := find(CLASS, TITLE)):
+                    if shown.poll() is not None or time.monotonic() > end:
+                        raise Failed(f"the window {page} did not open")
+                    time.sleep(0.1)
+                time.sleep(1)
+                picture(window, out / f"{page}-{scale * 100:.0f}.png")
+            finally:
+                shown.kill()
+                shown.wait()
+    print(f"{len(SCALES) * len(PAGES)} pictures in {out}")
+
+
+# ------------------------------------------------------------------------------------------------ what Windows knows
+
+
+def value(key: str, name: str | None) -> str | None:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            return winreg.QueryValueEx(k, name)[0]
+    except OSError:
+        return None
+
+
+def entries() -> list[dict]:
+    """Every Rushes in Windows' list of apps, for this person and for all."""
+    found = []
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(root, UNINSTALL, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as all_of:
+                for i in range(winreg.QueryInfoKey(all_of)[0]):
+                    name = winreg.EnumKey(all_of, i)
+                    with winreg.OpenKey(all_of, name) as k:
+                        values = dict(winreg.EnumValue(k, n)[:2] for n in range(winreg.QueryInfoKey(k)[1]))
+                    if values.get("DisplayName") == "Rushes":
+                        found.append(values | {"key": name, "everybody": root == winreg.HKEY_LOCAL_MACHINE})
+        except FileNotFoundError:
+            pass
+    return found
+
+
+def running(program: Path) -> bool:
+    ask = "Get-Process rushes-desktop -ErrorAction SilentlyContinue | ForEach-Object { $_.Path }"
+    said = subprocess.run(["powershell", "-NoProfile", "-Command", ask], capture_output=True, text=True).stdout
+    return str(program).lower() in said.lower()
+
+
+def expect(what: str, holds: object) -> None:
+    print(f"{'ok  ' if holds else 'FAIL'} {what}", flush=True)
+    if not holds:
+        raise Failed(what)
+
+
+class Check:
+    def __init__(self, setup: Path, msi: Path, following: Path, out: Path):
+        self.setup, self.msi, self.next, self.out = (p.resolve() for p in (setup, msi, following, out))
+        self.screen = Screen(self.out)
+        self.local = Path(os.environ["LOCALAPPDATA"])
+        self.fresh, self.old = self.local / "Programs" / "Rushes", self.local / "Rushes"
+        self.logs = 0
+
+    def run(self, *args: str, code: int = 0) -> None:
+        """msiexec, to its end."""
+        r = self.start(*args).wait(600)
+        expect(f"msiexec {' '.join(a for a in args if '/' in a or '=' in a)} ends with {code}", r == code)
+
+    def start(self, *args: str) -> subprocess.Popen:
+        self.logs += 1
+        return subprocess.Popen(["msiexec.exe", *args, "/l*v", str(self.out / f"msi-{self.logs:02}.log")])
+
+    def version(self) -> str:
+        return value(OURS, "Version") or ""
+
+    def installed(self, folder: Path) -> None:
+        there = entries()
+        expect(f"one Rushes in the list of apps: {[e['key'] for e in there]}", len(there) == 1)
+        expect("it is this person's own", not there[0]["everybody"])
+        expect(f"the app and uv are in {folder}", all((folder / f).is_file() for f in ("rushes-desktop.exe", "rushes-uv.exe")))
+        expect("the engine is there once", len(list((folder / "engine").glob("*.whl"))) == 1)
+        expect("the Start menu has it", (self.menu / "Rushes.lnk").is_file())
+        expect(
+            "a rushes:// link opens it",
+            str(folder).lower() in (value(r"Software\Classes\rushes\shell\open\command", None) or "").lower(),
+        )
+
+    @property
+    def menu(self) -> Path:
+        return Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+
+    def saved(self) -> list[Path]:
+        return [
+            self.local / "cloud.rushes.desktop" / "logs" / "keep.log",
+            self.local / "rushes" / "cache" / "models" / "keep.bin",
+        ]
+
+    def save(self) -> None:
+        for file in self.saved():
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("keep", encoding="utf-8")
+
+    def code(self) -> str:
+        return entries()[0]["key"]
+
+    def end_app(self) -> None:
+        subprocess.run(["taskkill", "/F", "/T", "/IM", "rushes-desktop.exe"], capture_output=True)
+        time.sleep(2)
+
+    def all(self) -> None:
+        expect("a Windows without Rushes", not entries() and not self.fresh.exists() and not self.old.exists())
+        self.silent()
+        self.by_hand()
+        self.from_setup()
+        self.newer_and_back()
+        self.failure()
+        self.repair()
+        self.remove()
+
+    def silent(self) -> None:
+        print("--- a first install, without a window")
+        self.run("/i", str(self.msi), "/qn")
+        self.installed(self.fresh)
+        self.run("/x", str(self.msi), "/qn")
+        expect("nothing of it is left", not entries() and not self.fresh.exists() and not (self.menu / "Rushes.lnk").exists())
+
+    def by_hand(self) -> None:
+        print("--- a first install, by hand, with its options")
+        p = self.start("/i", str(self.msi))
+        self.screen.press(self.screen.wait("^Install Rushes$", "install"), SIDE, "Options")
+        self.screen.press(self.screen.wait("^Options$", "options"), SIDE, "Read the licence")
+        self.screen.press(self.screen.wait("^Licence$", "licence"), MAIN, "Back")
+        self.screen.press(self.screen.wait("^Options$", "options-again"), MAIN, "Done")
+        self.screen.press(self.screen.wait("^Install Rushes$", "install-again"), MAIN, "Install")
+        self.screen.press(self.screen.wait("^Rushes is ready$", "installed", 300), OTHER, "Close")
+        expect("the installer ends well", p.wait(60) == 0)
+        self.installed(self.fresh)
+        self.run("/x", str(self.msi), "/qn")
+
+    def from_setup(self) -> None:
+        print("--- the app updates itself from the setup program's version")
+        subprocess.run([str(self.setup), "/S"], check=True, timeout=300)
+        expect("the setup program's version is there", (self.old / "uninstall.exe").is_file() and len(entries()) == 1)
+        self.save()
+        (self.old / "engine" / "rushes-0.0.0-py3-none-any.whl").write_text("the engine before", encoding="utf-8")
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN) as k:
+            winreg.SetValueEx(k, "Rushes", 0, winreg.REG_SZ, str(self.old / "rushes-desktop.exe"))
+        p = subprocess.Popen(updater_command(self.msi))
+        self.screen.wait("^Updating to ", "updating-by-itself")
+        expect("the update ends well", p.wait(600) == 0)
+        self.installed(self.old)
+        expect("nothing in a second folder", not self.fresh.exists())
+        expect("the setup program is gone", not (self.old / "uninstall.exe").exists())
+        expect("what the app saved is there", all(f.is_file() for f in self.saved()))
+        time.sleep(5)
+        expect("the app runs again", running(self.old / "rushes-desktop.exe"))
+
+    def newer_and_back(self) -> None:
+        print("--- the next version by hand while Rushes is open, and back")
+        first = self.version()
+        p = self.start("/i", str(self.next))
+        self.screen.press(self.screen.wait("^Update to ", "update"), MAIN, "Update")
+        self.screen.press(self.screen.wait("^Rushes is open$", "rushes-is-open"), MAIN, "Close Rushes")
+        self.screen.press(self.screen.wait("^Rushes is up to date$", "updated", 300), OTHER, "Close")
+        expect("the update ends well", p.wait(60) == 0)
+        self.installed(self.old)
+        newer = self.version()
+        expect(f"{newer} replaced {first}", newer not in ("", first))
+        self.run("/i", str(self.msi), "/qn", code=1603)
+        expect("an older version does not replace it unasked", self.version() == newer)
+        p = self.start("/i", str(self.msi))
+        self.screen.press(self.screen.wait("^Go back to ", "go-back"), MAIN, "Go back")
+        self.screen.press(self.screen.wait("^You are back on ", "went-back", 300), OTHER, "Close")
+        expect("going back ends well", p.wait(60) == 0)
+        self.installed(self.old)
+        expect(f"{first} is back", self.version() == first)
+
+    def failure(self) -> None:
+        print("--- an update that fails")
+        before = self.version()
+        blocked = Path(tempfile.mkdtemp()) / "a-file"
+        blocked.write_text("not a folder", encoding="utf-8")
+        self.run("/i", str(self.next), "/qn", f"INSTALLDIR={blocked}\\Rushes", code=1603)
+        self.installed(self.old)
+        expect("the version before is still there", self.version() == before)
+
+    def repair(self) -> None:
+        print("--- a missing file")
+        (self.old / "rushes-uv.exe").unlink()
+        self.start("/i", str(self.msi))
+        self.screen.press(self.screen.wait("^Rushes is installed$", "repair-or-remove"), MAIN, "Repair")
+        self.screen.press(self.screen.wait("^Rushes is repaired$", "repaired", 300), OTHER, "Close")
+        time.sleep(3)
+        self.installed(self.old)
+
+    def remove(self) -> None:
+        print("--- removing it, first without and then with what it saved")
+        p = self.start("/x", self.code())
+        self.screen.press(self.screen.wait(r"^Remove Rushes\?$", "remove"), MAIN, "Remove")
+        self.screen.press(self.screen.wait("^Rushes is removed$", "removed", 300), MAIN, "Close")
+        expect("removing ends well", p.wait(60) == 0)
+        expect("nothing in the list of apps", not entries())
+        expect("the app is gone", not (self.old / "rushes-desktop.exe").exists())
+        expect("it does not start with Windows any more", value(RUN, "Rushes") is None)
+        expect("what it saved is still there", all(f.is_file() for f in self.saved()))
+        self.run("/i", str(self.msi), "/qn")
+        self.run("/x", self.code(), "/qn", "RUSHES_REMOVE_DATA=1")
+        expect("now that is gone too", not any(f.exists() for f in self.saved()))
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="do", required=True)
+    p = sub.add_parser("pictures")
+    for name in ("program", "resources", "out"):
+        p.add_argument(name, type=Path)
+    sub.add_parser("following")
+    c = sub.add_parser("check")
+    for name in ("--setup", "--msi", "--next", "--out"):
+        c.add_argument(name, type=Path, required=True)
+    args = ap.parse_args(argv)
+    if args.do == "following":
+        print(following(tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]))
+        return 0
+    if sys.platform != "win32":
+        print("desktop_msi: this needs Windows", file=sys.stderr)
+        return 2
+    user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # real pixels, not stretched ones
+    args.out.mkdir(parents=True, exist_ok=True)
+    try:
+        if args.do == "pictures":
+            pictures(args.program, args.resources, args.out)
+        else:
+            check = Check(args.setup, args.msi, args.next, args.out)
+            try:
+                check.all()
+            finally:
+                check.end_app()
+    except (Failed, OSError, subprocess.SubprocessError) as e:
+        print(f"desktop_msi: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

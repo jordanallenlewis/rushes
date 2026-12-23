@@ -1,4 +1,4 @@
-# Sign one file with Azure Trusted Signing. Tauri calls this for the app, uv, the uninstaller and the installer
+# Sign one file with Azure Trusted Signing. Tauri calls this for the app, uv, the installer and its windows
 # (bundle.windows.signCommand, set by .github/workflows/desktop-release.yml). No key and no password exists here: the
 # workflow's own identity (OIDC) gets a short-lived Azure login, and the private key never leaves Microsoft's HSM.
 param([Parameter(Mandatory = $true)][string]$File)

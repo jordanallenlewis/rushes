@@ -1,0 +1,199 @@
+<!--
+  The Windows installer: what it puts where, for one person, without an administrator. The Tauri CLI fills in the
+  names in braces and builds it with WiX 3. Its own template installs for all users; this one keeps what fits from it
+  (tauri-bundler 2.11, src/bundle/windows/msi/main.wxs, MIT or Apache-2.0).
+
+  The windows are in setup.wxs and ../../setup. Why it is built this way: docs/design/adr/0024.
+-->
+<?define Win64 = "yes" ?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="{{product_name}}" UpgradeCode="{{upgrade_code}}" Language="!(loc.TauriLanguage)"
+           Manufacturer="{{manufacturer}}" Version="{{version}}">
+
+    <Package Id="*" Keywords="Installer" InstallerVersion="500" Languages="0" Compressed="yes"
+             SummaryCodepage="!(loc.TauriCodepage)" />
+    <Media Id="1" Cabinet="app.cab" EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- For this person, which Windows never asks an administrator for. The two together make Windows Installer 5 take
+         the person's own folders and registry for ProgramFiles64Folder and HKMU (Microsoft: Single Package Authoring). -->
+    <Property Id="ALLUSERS" Value="2" Secure="yes" />
+    <Property Id="MSIINSTALLPERUSER" Value="1" Secure="yes" />
+    <Condition Message="Rushes installs for one person. Start it without ALLUSERS and MSIINSTALLPERUSER.">
+      Installed OR NOT ALLUSERS OR (ALLUSERS = 2 AND MSIINSTALLPERUSER = 1)
+    </Condition>
+    <Condition Message="Rushes installs for one person, so it cannot be installed as SYSTEM. Install it in the person's own session.">
+      <![CDATA[Installed OR UserSID <> "S-1-5-18"]]>
+    </Condition>
+    <Property Id="WINDOWS_10">
+      <RegistrySearch Id="Windows10" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+                      Name="CurrentMajorVersionNumber" Type="raw" Win64="yes" />
+    </Property>
+    <Condition Message="Rushes needs Windows 10 or 11.">Installed OR WINDOWS_10</Condition>
+
+    <!-- Replace every file, older or not: going back is allowed. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
+
+    <!-- Properties for the command line (docs/desktop.md). The app's updater sets the first two. -->
+    <Property Id="AUTOLAUNCHAPP" Secure="yes" />
+    <Property Id="LAUNCHAPPARGS" Secure="yes" />
+    <Property Id="RUSHES_DESKTOP" Value="1" Secure="yes" />
+    <Property Id="RUSHES_GO_BACK" Secure="yes" />
+    <Property Id="RUSHES_REMOVE_DATA" Secure="yes" />
+    <PropertyRef Id="RUSHES_VERSION" />
+
+    <!-- One version at a time. An older one replaces a newer one only when that is asked for. -->
+    <Upgrade Id="{{upgrade_code}}">
+      <UpgradeVersion Property="RUSHES_OLDER" Minimum="0.0.0" IncludeMinimum="yes" Maximum="{{version}}"
+                      IncludeMaximum="yes" MigrateFeatures="no" />
+      <UpgradeVersion Property="RUSHES_NEWER" Minimum="{{version}}" IncludeMinimum="no" MigrateFeatures="no" />
+    </Upgrade>
+    <CustomAction Id="NewerIsThere"
+                  Error="A newer version of Rushes is installed. To go back to this one, open this file without /quiet or add RUSHES_GO_BACK=1." />
+
+    <!-- Where Rushes is. The setup program before this installer wrote its folder as the key's own value. -->
+    <Property Id="RUSHES_SETUP_FOLDER" Secure="yes">
+      <RegistrySearch Id="FolderOfSetup" Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" Type="raw" />
+    </Property>
+    <Property Id="RUSHES_FOLDER" Secure="yes">
+      <RegistrySearch Id="Folder" Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="InstallDir" Type="raw" />
+    </Property>
+    <Property Id="RUSHES_DESKTOP_THERE" Secure="yes">
+      <DirectorySearch Id="Desktop" Path="[DesktopFolder]" Depth="0">
+        <FileSearch Id="DesktopShortcut" Name="{{product_name}}.lnk" />
+      </DirectorySearch>
+    </Property>
+    <Property Id="INSTALLDIR" Secure="yes" />
+    <!-- The same folder as before, so a pinned icon and "Start Rushes with This Computer" still find it. -->
+    <SetProperty Action="FolderFromSetup" Id="INSTALLDIR" Value="[RUSHES_SETUP_FOLDER]" After="AppSearch" Sequence="both">RUSHES_SETUP_FOLDER AND NOT RUSHES_FOLDER AND NOT INSTALLDIR</SetProperty>
+    <SetProperty Action="FolderFromBefore" Id="INSTALLDIR" Value="[RUSHES_FOLDER]" After="FolderFromSetup" Sequence="both">RUSHES_FOLDER AND NOT INSTALLDIR</SetProperty>
+    <SetProperty Action="SetupToRemove" Id="SETUPBEFORE" Value="[RUSHES_SETUP_FOLDER]" After="FolderFromBefore" Sequence="both">RUSHES_SETUP_FOLDER</SetProperty>
+
+    <!-- Settings, Apps -->
+    <Icon Id="ProductIcon" SourceFile="{{icon_path}}" />
+    <Property Id="ARPPRODUCTICON" Value="ProductIcon" />
+    <Property Id="ARPNOREPAIR" Value="yes" /> <!-- "Modify" opens our window, which offers it when it can work -->
+    <Property Id="ARPURLINFOABOUT" Value="{{homepage}}" />
+    <Property Id="ARPHELPLINK" Value="{{homepage}}" />
+    <Property Id="ARPURLUPDATEINFO" Value="{{homepage}}/releases" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLDIR]" After="CostFinalize" Sequence="execute" />
+    <SetProperty Id="ARPCOMMENTS" Value="[RUSHES_VERSION]" After="CostFinalize" Sequence="execute" />
+
+    <UIRef Id="RushesSetup" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder" Name="PFiles">
+        <Directory Id="INSTALLDIR" Name="{{product_name}}" />
+        <!-- The setup program's folder, when there is one (SetupToRemove). Else a name that nothing has. -->
+        <Directory Id="SETUPBEFORE" Name="Rushes setup">
+          <Directory Id="SetupBeforeEngine" Name="engine" />
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+      <Directory Id="DesktopFolder" />
+    </Directory>
+
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="Path" Guid="{{path_component_guid}}">
+        <File Id="Path" Source="{{main_binary_path}}" KeyPath="yes" Checksum="yes" />
+      </Component>
+      {{#each binaries as |bin| ~}}
+      <Component Id="{{bin.id}}" Guid="{{bin.guid}}">
+        <File Id="Bin_{{bin.id}}" Source="{{bin.path}}" KeyPath="yes" />
+      </Component>
+      {{/each~}}
+      {{resources}}
+      <Component Id="Registry" Guid="665686da-2eec-4068-ac41-4f53ae2b8512">
+        <RegistryKey Root="HKMU" Key="Software\\{{manufacturer}}\\{{product_name}}">
+          <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+          <RegistryValue Name="Version" Type="string" Value="[RUSHES_VERSION]" />
+        </RegistryKey>
+        {{#each deep_link_protocols as |protocol| ~}}
+        <RegistryKey Root="HKMU" Key="Software\Classes\\{{protocol}}">
+          <RegistryValue Type="string" Name="URL Protocol" Value="" />
+          <RegistryValue Type="string" Value="URL:{{bundle_id}} protocol" />
+          <RegistryKey Key="DefaultIcon">
+            <RegistryValue Type="string" Value="&quot;[#Path]&quot;,0" />
+          </RegistryKey>
+          <RegistryKey Key="shell\open\command">
+            <RegistryValue Type="string" Value="&quot;[#Path]&quot; &quot;%1&quot;" />
+          </RegistryKey>
+        </RegistryKey>
+        {{/each~}}
+        <RemoveFolder Id="RemoveInstallDir" On="uninstall" />
+      </Component>
+    </DirectoryRef>
+
+    <!-- The setup program (NSIS) that Rushes had before this installer: its files and its entry in Windows' list go in
+         the same transaction, so when something fails it is there as before. Only names it wrote: the engine keeps its
+         models in a folder below the same one (src/rushes/util.py, user_cache_dir). -->
+    <DirectoryRef Id="SETUPBEFORE">
+      <Component Id="SetupBefore" Guid="4638e4e4-56a2-4065-a8fc-41d16c055a1e">
+        <RegistryValue Root="HKMU" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="Installer" Type="string" Value="msi" KeyPath="yes" />
+        <RemoveFile Id="SetupApp" Name="{{main_binary_name}}.exe" On="install" />
+        <RemoveFile Id="SetupUv" Name="rushes-uv.exe" On="install" />
+        <RemoveFile Id="SetupUninstaller" Name="uninstall.exe" On="install" />
+        <RemoveFile Id="SetupEngine" Directory="SetupBeforeEngine" Name="*" On="install" />
+        <RemoveFolder Id="SetupEngineFolder" Directory="SetupBeforeEngine" On="install" />
+        <RemoveFolder Id="SetupFolder" On="install" />
+        <RemoveRegistryKey Id="SetupEntry" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\\{{product_name}}" Action="removeOnInstall" />
+        <RemoveRegistryValue Id="SetupFolderValue" Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" />
+        <RemoveRegistryValue Id="SetupLanguage" Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="Installer Language" />
+      </Component>
+    </DirectoryRef>
+
+    <!-- Straight in the Start menu, where the setup program had it: its shortcut becomes this one. -->
+    <DirectoryRef Id="ProgramMenuFolder">
+      <Component Id="StartMenu" Guid="1e389cb1-a493-497d-b230-4e7a8318af87">
+        <Shortcut Id="StartMenuShortcut" Name="{{product_name}}" Description="Edit videos with AI on your own computer"
+                  Target="[#Path]" Icon="ProductIcon" WorkingDirectory="INSTALLDIR">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="{{bundle_id}}" />
+        </Shortcut>
+        <RegistryValue Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="Start Menu Shortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="DesktopFolder">
+      <Component Id="Desktop" Guid="b119a23d-d75d-475c-8b5f-2299ad83a622">
+        <!-- An update keeps what the person did with it. -->
+        <Condition>RUSHES_DESKTOP_THERE OR (RUSHES_DESKTOP AND NOT RUSHES_OLDER AND NOT RUSHES_NEWER AND NOT RUSHES_SETUP_FOLDER)</Condition>
+        <Shortcut Id="DesktopShortcutNew" Name="{{product_name}}" Description="Edit videos with AI on your own computer"
+                  Target="[#Path]" Icon="ProductIcon" WorkingDirectory="INSTALLDIR" />
+        <RegistryValue Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="Desktop Shortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="Rushes" Title="{{product_name}}" Level="1" AllowAdvertise="no" Absent="disallow">
+      <ComponentRef Id="Path" />
+      <ComponentRef Id="Registry" />
+      <ComponentRef Id="SetupBefore" />
+      <ComponentRef Id="StartMenu" />
+      <ComponentRef Id="Desktop" />
+      {{#each binaries as |bin| ~}}
+      <ComponentRef Id="{{bin.id}}" />
+      {{/each~}}
+      {{#each resource_file_ids as |resource_file_id| ~}}
+      <ComponentRef Id="{{resource_file_id}}" />
+      {{/each~}}
+    </Feature>
+
+    <!-- WebView2 shows the app's window. Windows 11 has it; Microsoft's own small program gets it for this person. -->
+    <Property Id="WEBVIEW2">
+      <RegistrySearch Id="WebView2Computer" Root="HKLM" Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Name="pv" Type="raw" Win64="no" />
+      <RegistrySearch Id="WebView2Person" Root="HKCU" Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Name="pv" Type="raw" />
+    </Property>
+    <Binary Id="WebView2Setup" SourceFile="{{webview2_bootstrapper_path}}" />
+    <CustomAction Id="GetWebView2" BinaryKey="WebView2Setup" ExeCommand="{{webview_installer_args}} /install" Execute="deferred" Return="check" />
+
+    <CustomAction Id="CloseRushes" BinaryKey="RushesSetupDll" DllEntry="CloseRushes" Execute="immediate" Return="ignore" />
+    <CustomAction Id="AfterRemove" BinaryKey="RushesSetupDll" DllEntry="AfterRemove" Execute="immediate" Return="ignore" />
+    <CustomAction Id="OpenRushes" FileKey="Path" ExeCommand="[LAUNCHAPPARGS]" Return="asyncNoWait" />
+
+    <InstallExecuteSequence>
+      <Custom Action="NewerIsThere" After="FindRelatedProducts">RUSHES_NEWER AND NOT RUSHES_GO_BACK AND NOT Installed</Custom>
+      <Custom Action="CloseRushes" Before="InstallValidate">1</Custom>
+      <RemoveExistingProducts After="InstallInitialize" />
+      <Custom Action="GetWebView2" Before="InstallFinalize"><![CDATA[NOT REMOVE AND (NOT WEBVIEW2 OR WEBVIEW2 = "0.0.0.0")]]></Custom>
+      <Custom Action="OpenRushes" After="InstallFinalize">AUTOLAUNCHAPP AND NOT Installed</Custom>
+      <Custom Action="AfterRemove" After="OpenRushes">REMOVE = "ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>

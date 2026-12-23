@@ -8,6 +8,8 @@
                       and ffmpeg.json, which fetch FFmpeg on a computer without it
   binaries/           uv itself, the copy on this machine's PATH, as rushes-uv-<triple>
   icons/              the brand's app icon in every size (tauri icon)
+  setup/              on Windows: rushes_setup.dll, the installer's own windows (desktop/setup), built here because the
+                      MSI carries it as a file (windows/setup.wxs)
 
 The wheel is the one the Python package is released from: a wheel of another version than the app, or one without the
 studio, is refused, so an app never carries an engine or a studio from another commit's version.
@@ -166,6 +168,15 @@ def stage_uv(out: Path, triple: str) -> Path:
     return to
 
 
+def stage_setup(out: Path) -> Path:
+    """The installer's windows, with Microsoft's C library inside: a new computer may not have that one yet."""
+    target = ROOT / "desktop" / "target" / "setup"
+    env = os.environ | {"RUSTFLAGS": "-C target-feature=+crt-static"}
+    cmd = ["cargo", "rustc", "--release", "--locked", "-p", "rushes-setup", "--lib", "--crate-type", "cdylib"]
+    subprocess.run([*cmd, "--target-dir", str(target)], cwd=ROOT / "desktop", env=env, check=True)
+    return Path(shutil.copy2(target / "release" / "rushes_setup.dll", fresh(out)))
+
+
 def stage_icons(out: Path) -> None:
     cli = ROOT / "desktop" / "node_modules" / "@tauri-apps" / "cli" / "tauri.js"
     if not cli.is_file():
@@ -185,7 +196,10 @@ def main(argv: list[str] | None = None) -> int:
         about = stage_engine(args.wheel, APP / "resources" / "engine", app_version())
         if args.check_platforms:
             check_platforms(APP / "resources" / "engine" / "requirements.txt")
-        uv = stage_uv(APP / "binaries", args.triple or host_triple())
+        triple = args.triple or host_triple()
+        uv = stage_uv(APP / "binaries", triple)
+        if "windows" in triple:
+            stage_setup(APP / "setup")
         stage_icons(APP / "icons")
     except (Refused, subprocess.CalledProcessError, OSError) as e:
         print(f"desktop_stage: {e}", file=sys.stderr)

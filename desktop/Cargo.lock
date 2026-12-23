@@ -2980,6 +2980,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rushes-setup"
+version = "0.4.0-beta.1"
+dependencies = [
+ "serde_json",
+ "windows",
+ "windows-numerics",
+]
+
+[[package]]
 name = "rust-ini"
 version = "0.21.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
