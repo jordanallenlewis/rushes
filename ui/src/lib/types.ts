@@ -139,6 +139,8 @@ export interface SharingPair { id: string; name: string; added: number | null; u
  * POST /api/sharing/code); `pairs` the computers paired with it; `paired` the last one, announced. */
 export interface Sharing {
   on: boolean; address: string | null; code: string | null; code_s: number | null; about: string; error: string | null;
+  /** Jobs of paired computers running here now. */
+  jobs?: number;
   pairs?: SharingPair[]; paired?: SharingPair | null;
 }
 export interface Workers { local?: string; workers: PairedWorker[]; sharing: Sharing; }
@@ -255,6 +257,8 @@ export interface Run {
   exit_code?: number | null;
   events_run?: string | null;
   last_event?: RushesEvent | null;
+  /** Seconds until it ends, by the rule of `runEta` (runModel.ts); null while unknown. */
+  left_s?: number | null;
   envelope?: Envelope | null;
   stderr_tail?: string;
 }

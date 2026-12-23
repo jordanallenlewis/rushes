@@ -56,7 +56,7 @@ jobs:
       - name: Tauri's system packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev libxdo-dev patchelf xdg-utils file xvfb dbus-x11
+          sudo apt-get install -y --no-install-recommends build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libssl-dev librsvg2-dev libxdo-dev patchelf xdg-utils file xvfb dbus-x11
       - name: Rust
         run: |
           rustup toolchain install stable --profile minimal

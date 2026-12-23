@@ -4,6 +4,7 @@
 //! ends; the button changes the saved state and calls `launch` again, which walks the same steps past it. So there is
 //! one path through, however often it is interrupted.
 
+use rushes_desktop_core::background::Phase;
 use rushes_desktop_core::compat::{python_version, Old};
 use rushes_desktop_core::engine::{
     output, version_of, Engine, Invocation, Launcher, StartError, START_TIMEOUT,
@@ -92,6 +93,18 @@ impl Screen {
 
 fn show(shared: &Shared, screen: Screen) {
     *lock(&shared.screen) = screen;
+}
+
+pub fn phase(shared: &Shared) -> Phase {
+    if shared.ready().is_some() {
+        return Phase::Ready;
+    }
+    let screen = lock(&shared.screen);
+    if screen.busy || screen.buttons.is_empty() {
+        Phase::Starting
+    } else {
+        Phase::NeedsYou
+    }
 }
 
 /// Where an engine came from decides what to do when it does not start.
@@ -782,12 +795,15 @@ pub fn studio_shown(app: &AppHandle) {
     }
 }
 
-/// Look at the engine every moment: start it again when it crashed, and tell the user when a run ended.
+/// Look at the engine every moment: start it again when it crashed, note what it does, and tell the user when a run
+/// ended or needs an answer while the window is hidden.
 fn watch(app: &AppHandle, this_launch: u64) {
     let shared = app.state::<Shared>();
     let mut watcher = Watcher::default();
+    let mut look = 0u32;
     loop {
-        thread::sleep(Duration::from_millis(1500));
+        let hidden = window::is_hidden(app);
+        thread::sleep(Duration::from_millis(if hidden { 3000 } else { 1500 }));
         if shared.launch.load(Ordering::SeqCst) != this_launch
             || shared.quitting.load(Ordering::SeqCst)
         {
@@ -807,15 +823,26 @@ fn watch(app: &AppHandle, this_launch: u64) {
             }
         };
         // a theme chosen in the studio reaches the title bar within this moment
-        window::follow_studio_theme(app, &ready);
-        let Ok(answer) = http::get(&ready, "/api/runs", Duration::from_secs(5)) else {
+        if !hidden {
+            window::follow_studio_theme(app, &ready);
+        }
+        look = (look + 1) % 3;
+        if look == 1 {
+            let sharing = shared.sharing(&ready);
+            let mut going = lock(&shared.going);
+            going.can_share = sharing.is_some();
+            going.sharing = sharing.unwrap_or_default();
+        }
+        let Some(all) = http::get(&ready, "/api/runs", Duration::from_secs(5))
+            .ok()
+            .and_then(|answer| runs::parse(&answer.body))
+        else {
             continue;
         };
-        for notice in runs::parse(&answer.body)
-            .map(|all| watcher.update(&all))
-            .unwrap_or_default()
-        {
-            if !window::is_in_front(app) {
+        let notices = watcher.update(&all);
+        lock(&shared.going).runs = all;
+        if window::is_hidden(app) {
+            for notice in notices {
                 notify(app, &notice.title, &notice.body);
             }
         }

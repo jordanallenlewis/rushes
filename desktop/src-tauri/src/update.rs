@@ -14,7 +14,7 @@ use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::shared::{lock, Shared};
-use crate::window::{ask, may_stop_runs, say};
+use crate::window::{self, ask, may_stop_runs, say};
 
 const FIRST_LOOK: Duration = Duration::from_secs(30);
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -70,11 +70,13 @@ fn find(app: &AppHandle, asked: Asked, to: Option<&str>) -> Result<Option<Update
 fn install(app: &AppHandle, update: &Update, file: Vec<u8>) -> Result<(), String> {
     let shared = app.state::<Shared>();
     shared.quitting.store(true, Ordering::SeqCst);
+    shared.change(|s| s.show_next = true);
     shared.stop_engine(); // Windows cannot replace what is running, and its installer ends the app by itself
     match update.install(file) {
         Ok(()) => app.restart(),
         Err(e) => {
             shared.quitting.store(false, Ordering::SeqCst);
+            shared.change(|s| s.show_next = false);
             Err(e.to_string())
         }
     }
@@ -189,7 +191,7 @@ pub fn go_back(app: &AppHandle) {
     });
 }
 
-/// Look now and then, download quietly, and ask once per version when no run is going.
+/// Look now and then, download quietly, and ask once per version when nothing is going and the window is open.
 pub fn in_background(app: &AppHandle) {
     if cannot(app).is_some() {
         return;
@@ -205,7 +207,7 @@ pub fn in_background(app: &AppHandle) {
                 match find(&app, Asked::App, None) {
                     Ok(Some(update)) if update.version != told => match download(&update) {
                         Ok(file) => {
-                            while shared.live_runs() > 0 {
+                            while !shared.work().is_none() || window::is_away(&app) {
                                 thread::sleep(Duration::from_secs(30));
                             }
                             told = update.version.clone();
