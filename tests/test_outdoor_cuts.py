@@ -192,7 +192,9 @@ END = [("We", 0.5, 0.7), ("left.", 0.8, 1.2), ("This", 3.6, 3.8), ("is", 3.9, 4.
 END += [("But", 5.2, 5.4), ("the", 5.5, 5.6), ("road", 5.7, 5.98)]
 
 
-def test_a_complete_sentence_before_the_fragment_is_the_ending_on_a_louder_street(tmp_path):
+def test_a_complete_sentence_before_the_fragment_is_the_ending_on_a_louder_street(tmp_path, monkeypatch):
+    # the level rule alone: a speech detector does not take these test tones for a voice
+    monkeypatch.setattr("rushes.voice_activity.speech_spans", lambda path: None)
     x = street(-38, [(0.5, 1.2, -18), (3.6, 4.5, -18), (5.2, 6.0, -18)], duration=6.0)
     edl, _ = build(cut_ctx(tmp_path / "a", END, x))
     assert edl["kept_sentences"] == [0, 1] and edl["cut_sentences"] == [2]  # was [0]: the street "ran on" after "fine."

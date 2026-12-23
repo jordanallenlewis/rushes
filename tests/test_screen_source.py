@@ -110,7 +110,6 @@ def test_mixed_take_never_feeds_camera_to_ocr_or_chrome(ctx_factory, monkeypatch
     ("settings", "cam", "expected"),
     [
         ({}, "sidecar.mp4", True),
-        ({"picture.layout": "pip"}, None, True),
         ({"screen.source": "screen"}, None, True),
         ({"screen.source": "camera"}, None, False),
         ({"screen.reframe": "off"}, "sidecar.mp4", False),
@@ -123,6 +122,14 @@ def test_explicit_source(ctx_factory, monkeypatch, settings, cam, expected):
     assert bool(screens) == bool(actions) == expected
     assert len(calls) == int(expected)
     assert not doc["decisions"][0]["measures"]
+
+
+def test_a_screen_profile_measures_a_recording_that_mixes_camera_and_screen(ctx_factory, monkeypatch):
+    ctx = ctx_factory(**{"picture.layout": "pip"})
+    monkeypatch.setattr(moves, "ocr_boxes", lambda _: ([], "heuristic"))
+    doc, actions, screens, _calls = plan(ctx, monkeypatch, [camera(0), ui("editor", 1)])
+    assert [d["source"] for d in doc["decisions"]] == ["camera", "screen"] and screens == {1}
+    assert {m["piece"] for m in actions} == {1}  # the camera shot is never zoomed like a screen
 
 
 def test_gate_uses_only_visible_screen_even_with_no_transform(ctx_factory, monkeypatch):

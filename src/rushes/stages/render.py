@@ -8,6 +8,7 @@ lossless FFV1 parts joined with explicit durations, one delivery encode. Both ar
 
 Invariants:
 - Record the mix and overlays carried by the master. Test: tests/test_toolreport.py::test_master_must_carry_the_result
+- Record the overlays that play over the held last picture too. Test: tests/test_render_timing.py::test_an_end_card_after_the_edit_is_in_the_master_record
 - Fail rendering if the recorded effects mix is missing. Test: tests/test_sound_stage.py::test_sfx_master_missing_means_a_rerun_and_render_never_falls_back
 - Exclude the effects record from cache inputs when effects are off. Test: tests/test_sound_stage.py::test_render_key_ignores_sfx_record_and_code_when_sfx_is_off
 """
@@ -207,17 +208,18 @@ def lead_pad_frames(edl: dict, fps: float) -> int:
 
 def _tail_pad(
     wl: Window, tail_n: int, sources: WindowSources, overlays: list[dict], enc: EncoderChoice, one: Path, hold: Path
-) -> list[tuple[Path, int]]:
-    """The held last picture after the edit (``tail_n`` frames after window ``wl``, the edit's last), as parts. An
-    overlay that runs on past the edit (an end card that waits for the last word) keeps playing over the held picture:
-    the hold is then composed like the windows, on the last picture without those overlays."""
+) -> tuple[list[tuple[Path, int]], set[str]]:
+    """The held last picture after the edit (``tail_n`` frames after window ``wl``, the edit's last), as parts, and the
+    ids of the overlays seen in it. An overlay that runs on past the edit, or starts after it (an end card that waits for
+    the last word), plays over the held picture: the hold is then composed like the windows, on the last picture without
+    those overlays."""
     on = split_range(wl.f1, wl.f1 + tail_n, sources.fps, [o for o in overlays if str(o["id"]) in sources.overlays])
     carried = {i for w in on for i in w.overlays}
     last = replace(wl, out0=wl.out1 - 1 / sources.fps, f0=wl.f1 - 1, overlays=tuple(i for i in wl.overlays if i not in carried))
     compose_window(last, sources, None, enc, one)
     hold_frame(one, hold, tail_n, sources.fps, enc, sources.col)
     if not carried:
-        return [(hold, tail_n)]
+        return [(hold, tail_n)], carried
     held = replace(
         sources,
         base=[(wl.f1, Source(str(hold), 0, tail_n))],  # the held picture, under the overlays that run on
@@ -239,7 +241,7 @@ def _tail_pad(
         dst = one.with_name(f"tail_pad_{k:02d}.mkv")
         compose_window(w, held, None, enc, dst)
         parts.append((dst, w.frames))
-    return parts
+    return parts, carried
 
 
 def mix_covers_tail(mix: Path, fps: float, edit_frames: int, tail_n: int) -> bool:
@@ -417,13 +419,16 @@ def window_path(
         else:
             spans.append([w.f0, w.f1])
     audio_segments: list[tuple] = [(mix, hi - lo, lo) for lo, hi in spans] if selected else [(mix, timeline_frames)]
+    shown = {oid for w in windows for oid in w.overlays}
     bumper_frames = intro_frames = timeline_intro_frames = 0
     inserts: list[Path] = []
     tail_n = 0 if selected else tail_pad_frames(edl, fps)
     if tail_n and windows:  # the speech runs straight on in the source: hold the last picture after the last word
         one, hold = rd / "tail_pad_one.mkv", rd / "tail_pad.mkv"
         wl = windows[-1]
-        parts += _tail_pad(wl, tail_n, sources, overlays, enc, one, hold)
+        held, held_ids = _tail_pad(wl, tail_n, sources, overlays, enc, one, hold)
+        parts += held
+        shown |= held_ids
         bumper_frames += tail_n
         if mix_covers_tail(mix, fps, timeline_frames, tail_n):  # a music bed carries on under the hold (audio stage)
             audio_segments[-1] = (mix, timeline_frames + tail_n)
@@ -557,7 +562,7 @@ def window_path(
         "encoder": used,
         "path": "windows",
         "windows": len(windows),
-        "overlay_ids": sorted({oid for w in windows for oid in w.overlays}),
+        "overlay_ids": sorted(shown),
         "mix": f"work/{mix.name}",
         "mezzanine": enc.encoder,
         "mezzanine_writer": writer,

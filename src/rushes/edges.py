@@ -1,7 +1,7 @@
 """edges: how an edit begins and ends, and where its pauses stay (PACE, findings 52 and 53).
 
 Everything here reads the voice's level envelope (``rushes.trims.envelope_file``, 10 ms frames) and the word times,
-never a model:
+never a model. Its callers take a loud, steady background out of that envelope first (``rushes.voice_activity``):
 
 * ``onset_back`` / ``voice_end``: where the voice really starts and stops. Whisper's word times can be a second late
   (and a number such as "2023" was never aligned), so the first word's own time is not trusted: the start walks back
@@ -43,6 +43,7 @@ BUS_HEAD_S = 0.15
 BUS_TAIL_S = 0.1
 SENTENCE_GAP = 0.4  # quiet after a word's voice this long is a sentence pause
 RUN_ON_S = 0.2  # the voice that follows a sentence's last word within this long (no real pause) runs on: it is not an ending
+RELEASE_S = 0.08  # a sound this short after a stop's closure is the release of a final d, t, k or p, not the next word
 FOLLOW_GAP = 0.07  # the tail stops this long before voice that follows the last word (a 24 fps frame snap stays clear)
 
 
@@ -219,14 +220,21 @@ def pause_follows(
 ) -> bool:
     """Is the voice after the word ending at ``t`` quiet for ``min_pause`` or more before it sounds again? A recogniser's
     full stop does not make a pause: speech that follows within ``min_pause`` of the voice's end runs on (the cut would
-    stop inside it). Quiet to the end of the recording, or an empty envelope, counts as a pause. Quiet is judged against
-    the background around ``t`` (``local_floor``): street noise in a pause is not the voice running on."""
+    stop inside it). The release of a final stop ("end.", "it.") belongs to its word. Quiet to the end of the recording, or an
+    empty envelope, counts as a pause. Quiet is judged against the background around ``t`` (``local_floor``): street
+    noise in a pause is not the voice running on."""
     if len(env) == 0:
         return True
     floor = local_floor(env, t, floor, hop)
     ve = voice_end(env, t, floor, margin=margin, hop=hop)
     nxt = onset_after(env, ve, floor, within=min_pause, margin=margin, hop=hop)
-    return nxt is None or nxt - ve >= min_pause - 1e-6
+    if nxt is None or nxt - ve >= min_pause - 1e-6:
+        return True
+    end = voice_end(env, nxt + DIP_FRAMES * hop, floor, margin=margin, hop=hop)
+    if end - nxt > RELEASE_S + 1e-6:
+        return False
+    after = onset_after(env, end, floor, within=min_pause, margin=margin, hop=hop)
+    return after is None or after - end >= min_pause - 1e-6
 
 
 def onset_after(
@@ -618,6 +626,9 @@ def fit_edges(
     # cut speech after the last word starts where the voice does (its word time can run late): walk back to it, but
     # never into the voice that ends the last word
     nxt_cut = [onset_back(env, a, floor, lo=ve, hop=hop) for a, _b in forbidden if a >= wl["t1"] - 1e-6]
+    if any(a <= ve for a in nxt_cut) and (sounds := onset_after(env, ve + hop, floor, hop=hop)) is not None:
+        # a cut word timed before the last word's voice is over, with quiet after that voice: it starts at the next sound
+        nxt_cut = [max(a, sounds) if a <= ve else a for a in nxt_cut]
     # voice after the edit that no speech the cut removes accounts for: the recogniser missed it (the edit may end
     # mid-sentence). Cut words are accounted for from where their voice really starts to a little after their end.
     covered = [(onset_back(env, a, floor, lo=ve, hop=hop) - 0.05, b + 0.3) for a, b in forbidden if a >= wl["t1"] - 1e-6]
@@ -680,6 +691,16 @@ def fit_edges(
         ),
     }
     return edge_report(pieces, info, duration)
+
+
+def silent_words(piece: dict, info: dict, words: list[dict], env: np.ndarray, floor: float, hop: float = HOP) -> set[int]:
+    """Words after the edit's last one that the recogniser timed inside the last piece's tail while nothing sounds there
+    (it starts a word early, before its sound). They are not in the edit: no caption shows them and none counts as its
+    last word. Empty when there is any voice in the tail."""
+    a, b = _i(info["voice_end"] + hop, len(env), hop), _i(piece["src1"], len(env), hop)
+    if bool(np.any(env[a:b] > floor + VOICED_DB)):
+        return set()
+    return {w["i"] for w in words if info["last_word_t1"] - 1e-6 <= w["t0"] < piece["src1"]}
 
 
 def edge_report(pieces: list[dict], info: dict, duration: float) -> dict:

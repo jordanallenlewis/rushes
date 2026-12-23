@@ -148,13 +148,25 @@ $USER, then log out and back in`.
 
 | Vendor | Encode | ASR | Models | Install |
 |---|---|---|---|---|
-| NVIDIA | `h264_nvenc`, `hevc_nvenc`, `av1_nvenc` (RTX 40+) | faster-whisper CUDA, whisper.cpp `-DGGML_CUDA=1` | ONNX Runtime CUDA EP | `pip install "rushes[cuda]"` (CUDA 12 runtime libraries required) |
+| NVIDIA | `h264_nvenc`, `hevc_nvenc`, `av1_nvenc` (RTX 40+) | faster-whisper CUDA, whisper.cpp `-DGGML_CUDA=1` | ONNX Runtime CUDA EP | `pip install "rushes[cuda]"` (CUDA 13 for ONNX Runtime, cuBLAS 12 for speech) |
 | AMD | VAAPI on Linux (`h264_vaapi`, `hevc_vaapi`, `av1_vaapi` on RDNA3+), AMF on Windows | whisper.cpp `-DGGML_VULKAN=1` or `-DGGML_HIP=1` | ONNX Runtime ROCm / MIGraphX | `pip install "rushes[rocm]"` (wheels from AMD's index; see ONNX Runtime docs) |
 | Intel | QSV or VAAPI | whisper.cpp CPU / Vulkan / SYCL | ONNX Runtime OpenVINO EP | `pip install onnxruntime-openvino` |
 | Apple | VideoToolbox | whisper.cpp (Metal by default), mlx-whisper (roadmap) | ONNX Runtime CoreML EP | `pip install "rushes[apple]"` |
 | CPU | libx264, libx265, SVT-AV1 | faster-whisper int8, whisper.cpp | ONNX Runtime CPU | `pip install "rushes[asr]"` |
 
 Windows DirectML: `pip install "rushes[directml]"`.
+
+### Desktop app
+
+The [desktop app](desktop.md) installs its own packages. Its optional NVIDIA download combines
+[ONNX Runtime 1.32](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider) (CUDA 13, cuDNN 9)
+with [CTranslate2 4.9.2](https://github.com/OpenNMT/CTranslate2/blob/v4.9.2/python/tools/prepare_build_environment_linux.sh)
+for faster-whisper (also needs cuBLAS 12). The GPU runtime and its libraries live in a separate folder. Only a
+checked installation takes precedence over the processor runtime, so recovery works offline.
+
+Skin and bokeh keep their processor paths. The app leaves out the separate PyTorch download because the speedup
+depends on the card and the footage. On Windows the locked DirectML build would downgrade ONNX Runtime from
+1.32 to 1.24 and add a dependency on SymPy, so AMD and Intel cards keep processor inference.
 
 ## Another machine's GPU
 

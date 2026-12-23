@@ -20,6 +20,10 @@ and open the timeline in the editor; every path in it is relative to the zip's f
 | `media/` | the source footage, the rendered B-roll, inserts and graphics clips, the processed voice, the music and every sound effect |
 | `captions.srt` | the captions, in master time |
 
+The copies of your recordings in `media/` carry no location, device, owner, recording time or timecode: picture and
+sound are copied as they are, without a new encode. A recording that cannot be cleaned this way is left out and named;
+relink the original in the editor.
+
 To get a layered timeline with every run, set `render.export_timeline = "layered"`: the render then also writes
 `out/timeline-layered.otio`, using paths relative to the timeline. `true` (the default) keeps writing only the cut
 (`out/timeline.otio` or `out/timeline.edl`).

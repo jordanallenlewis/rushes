@@ -29,6 +29,9 @@ import importlib
 import inspect
 import json
 import os
+import shutil
+import subprocess
+import tempfile
 import threading
 import time
 import traceback
@@ -1140,10 +1143,14 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             if not (heal := _useful_heal(ctx, heal, ran)):
                 log("qa: no automatic repair would change this result; not rendering again")
                 return ok
-            if heal.get("edges") or heal.get("overlays"):
-                jsave(ctx.w("qa-heal.json"), heal)
             restart = "cut" if heal.get("edges") else "audio" if heal.get("audio") else "graphics"
             retry_stop = max(only, key=STAGE_NAMES.index) if only else stop
+            if not heal.get("overlays") and not _repair_changes_the_edit(ctx, heal, restart):
+                log(f"qa: the repair of {', '.join(sorted(heal))} leaves the edit as it was; nothing is run again")
+                ctx.failed = "qa"
+                return False
+            if heal.get("edges") or heal.get("overlays"):
+                jsave(ctx.w("qa-heal.json"), heal)
             log(f"qa: repairing {', '.join(sorted(heal))} once; re-running {restart} onward through {retry_stop or 'the run'}")
             ctx.events.notice(
                 "notice",
@@ -1152,6 +1159,53 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             return _run(ctx, restart, retry_stop, False, None, force_audio=bool(heal.get("audio")))
     finally:
         _release_when_done(lock, [ctx])
+
+
+def _repair_changes_the_edit(ctx: Ctx, heal: dict, restart: str) -> bool:
+    """Try a QA repair on the step it changes, alone: does the cut plan (``work/edl.json``), or the finished voice
+    (``work/voice_bus.wav``), come out different? When neither does, the same master would be rendered and fail the same
+    checks, so the run ends with the first verdict and its files as they were. The trial is not on the event stream."""
+    edl, bus, heal_file = ctx.w("edl.json"), ctx.w("voice_bus.wav"), ctx.w("qa-heal.json")
+    if not (edl.is_file() if restart == "cut" else bus.is_file()):
+        return True  # nothing to compare with
+    live, ctx.events = ctx.events, Events(work_file=False)
+    try:
+        if restart == "cut" and _recut_differs(ctx, edl, heal_file, heal):
+            return True
+        if not heal.get("audio") or not bus.is_file():
+            return False
+        was = _sound(bus)
+        return not _run(ctx, "audio", "audio", False, None, force_audio=True) or _sound(bus) != was
+    finally:
+        ctx.events = live
+
+
+def _sound(path: Path) -> bytes:
+    """A digest of the samples alone: the file around them carries the time it was made."""
+    r = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-map", "0:a:0", "-c", "copy", "-f", "hash", "-"], capture_output=True
+    )
+    return r.stdout if r.returncode == 0 else hashlib.sha256(path.read_bytes()).digest()
+
+
+def _recut_differs(ctx: Ctx, edl: Path, heal_file: Path, heal: dict) -> bool:
+    """Plan the cut again with the repair's margins. Another plan (or a failure, which the full re-run reports) stays;
+    the same plan is undone, times included, so the finished stages after it stay finished."""
+    steps = STAGE_NAMES[STAGE_NAMES.index("cut") : STAGE_NAMES.index("scan") + 1]  # scan writes redactions into the plan
+    made = [ctx.outdir / rel for rel, f in (load_state(ctx).get("files") or {}).items() if f.get("stage") in steps]
+    runs = [state_path(ctx), heal_file, ctx.w("utilization.json"), ctx.w(SCHEDULE_FILE)]
+    was = jload(edl)
+    with tempfile.TemporaryDirectory(dir=ctx.outdir, prefix=".repair-") as d:
+        kept = [(f, Path(d) / str(i)) for i, f in enumerate(dict.fromkeys([edl, *made, *runs])) if f.is_file()]
+        for f, backup in kept:
+            shutil.copy2(f, backup)
+        jsave(heal_file, heal)
+        if not _run(ctx, steps[0], steps[-1], False, None) or jload(edl) != was:
+            return True
+        heal_file.unlink(missing_ok=True)
+        for f, backup in kept:
+            shutil.copy2(backup, f)
+    return False
 
 
 def _useful_heal(ctx: Ctx, heal: dict, ran: set[str]) -> dict:

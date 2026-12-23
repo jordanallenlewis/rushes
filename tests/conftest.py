@@ -202,6 +202,9 @@ def _blocked(calls: list[str]):
     return refuse
 
 
+PHONE_TAGS = {"artist": "Invented Owner", "comment": "Invented Phone at +12.3456-098.7654/"}
+
+
 def _build_sample_run(base: Path) -> None:
     from rushes.cli import main
 
@@ -209,8 +212,10 @@ def _build_sample_run(base: Path) -> None:
 
     take = base / "take"
     take.mkdir(parents=True)
-    for f in ("take.mp4", "transcript.json"):
-        atomic_copy(SAMPLE / f, take / f)
+    atomic_copy(SAMPLE / "transcript.json", take / "transcript.json")
+    # as from a phone: an (invented) position and owner in the file, which nothing in out/ may repeat (test_e2e.py)
+    tags = [x for k, v in PHONE_TAGS.items() for x in ("-metadata", f"{k}={v}")]
+    atomic_ffmpeg(take / "take.mp4", "-i", SAMPLE / "take.mp4", "-map", "0", "-c", "copy", *tags)
     calls: list[str] = []
     refuse = _blocked(calls)
     buf = io.StringIO()

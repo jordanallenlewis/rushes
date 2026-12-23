@@ -169,6 +169,7 @@ def build(
     Raises ValueError for a bad script and RuntimeError (with every provider notice) when a line cannot be spoken."""
     from . import generate  # noqa: PLC0415
     from .media import fps_of, probe, video_stream  # noqa: PLC0415
+    from .source_tags import DROP  # noqa: PLC0415
 
     sections = parse_script(script)
     info = probe(recording)
@@ -217,7 +218,7 @@ def build(
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(recording), "-i", str(out / "narration.wav")]
     cmd += ["-filter_complex", hold_filter(plan["holds"], frames, fps), "-map", "[v]", "-map", "1:a", "-r", f"{fps:.6f}"]
     cmd += ["-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "pcm_s24le"]
-    cmd += ["-metadata:s:a:0", "title=voice", str(out / TAKE_VIDEO)]
+    cmd += [*DROP, "-metadata:s:a:0", "title=voice", str(out / TAKE_VIDEO)]
     done = subprocess.run(cmd, capture_output=True, text=True)
     if done.returncode:
         raise RuntimeError(f"could not write {TAKE_VIDEO}: {done.stderr.strip()[-400:]}")

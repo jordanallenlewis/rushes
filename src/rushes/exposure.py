@@ -3,15 +3,19 @@
 The decision uses the subject and the whole scene.  A face box improves the subject
 sample, but never decides by itself: highlight headroom is required too.  The
 result is one bounded gain for the take and role, expressed as a luma-only curve.
+
+Invariants:
+- A lift never pushes skin or sky that still has detail to white. Test: tests/test_exposure.py::test_a_lift_stops_where_highlights_would_clip
 """
 
 from __future__ import annotations
 
+import functools
 import io
 import math
 import subprocess
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 import numpy as np
 from PIL import Image
@@ -21,6 +25,11 @@ MAX_STOPS = 1.2
 TARGET_SUBJECT = 148.0
 DEAD_BAND_STOPS = 0.18
 SAMPLES = 7
+CLIP_LEVEL = 250  # an 8-bit colour channel at or over this holds no detail
+BRIGHT = 90  # 8-bit luma: a darker saturated colour (a blue lamp, a stage light) may fill one channel, it never bleaches
+HEADROOM_STEP = 0.1  # stops
+MAX_NEW_CLIP = 0.02  # of the frame: a lamp may go white, a patch of sky may not
+MAX_NEW_SKIN_CLIP = 0.01  # of the face box
 
 
 def sample_times(pieces: Sequence[dict], count: int = SAMPLES) -> list[float]:
@@ -101,6 +110,48 @@ def _crop(y: np.ndarray, box: Sequence[float] | None) -> tuple[np.ndarray, str]:
     return y[iy0:iy1, ix0:ix1], reason
 
 
+def clip_table(curve: Callable[[np.ndarray, float], np.ndarray], limit: float) -> np.ndarray:
+    """``table[luma, brightest channel]``: how many ``HEADROOM_STEP`` lifts, up to ``limit`` stops, keep that pixel below
+    ``CLIP_LEVEL``. ``curve(codes, stops)`` maps video-range luma. The filters move luma only, so every channel moves by the
+    luma's change. A pixel that is already clipped, or too dark to look bleached, never counts."""
+    steps = round(limit / HEADROOM_STEP)
+    codes = BLACK + (WHITE - BLACK) * np.arange(256) / 255
+    table = np.zeros((256, 256), np.uint8)
+    peak = np.arange(256)[None, :]
+    for step in range(1, steps + 1):
+        lift = (curve(codes, step * HEADROOM_STEP) - codes) * 255 / (WHITE - BLACK)
+        table += peak + lift[:, None] < CLIP_LEVEL
+    table[:, CLIP_LEVEL:] = steps
+    table[:BRIGHT] = steps
+    return table
+
+
+def headroom(rgb: np.ndarray, y: np.ndarray, box: Sequence[float] | None, table: np.ndarray) -> float:
+    """The largest lift (stops) that clips almost no new pixel of the frame (sky, walls) or of the face."""
+    room = table[np.clip(np.rint(y), 0, 255).astype(np.uint8), rgb.max(axis=2)]
+    areas = [(room, MAX_NEW_CLIP)]
+    if box is not None:
+        h, w = y.shape
+        x, top, bw, bh = (float(v) for v in box)
+        face = room[max(0, round(top * h)) : round((top + bh) * h), max(0, round(x * w)) : round((x + bw) * w)]
+        if face.size:
+            areas.append((face, MAX_NEW_SKIN_CLIP))
+    steps = int(table.max())
+    for area, share in areas:
+        lost = np.cumsum(np.bincount(area.ravel(), minlength=steps + 1))  # lost[k]: pixels that clip at step k + 1
+        steps = min(steps, int(np.count_nonzero(lost[:steps] <= share * area.size)))
+    return round(steps * HEADROOM_STEP, 2)
+
+
+def _curve(codes: np.ndarray, stops: float) -> np.ndarray:
+    return apply_lut(codes, {"applied": True, "gain": 2**stops})
+
+
+@functools.cache
+def _table() -> np.ndarray:
+    return clip_table(_curve, MAX_STOPS)
+
+
 def measure_arrays(frames: Sequence[np.ndarray], boxes: Sequence[Sequence[float] | None] | None = None) -> dict:
     """Robust per-frame percentiles, then medians across frames (odd frames cannot own the result)."""
     boxes = list(boxes or [None] * len(frames))
@@ -118,11 +169,14 @@ def measure_arrays(frames: Sequence[np.ndarray], boxes: Sequence[Sequence[float]
                 "subject_p50": float(np.percentile(subject, 50)),
                 "subject_p75": float(np.percentile(subject, 75)),
                 "subject_p90": float(np.percentile(subject, 90)),
+                "headroom": headroom(frame, y, box, _table()),
             }
         )
     if not rows:
         return {"samples": 0, "reason": "no frame could be measured"}
     result = {key: round(float(np.median([r[key] for r in rows])), 2) for key in rows[0]}
+    # one gain serves the whole take, so its brightest moment sets the limit
+    result["headroom"] = min(r["headroom"] for r in rows)
     result |= {"samples": len(rows), "subject_area": max(set(reasons), key=reasons.count)}
     return result
 
@@ -149,6 +203,11 @@ def decide(measured: dict, mode: str = "auto", strength: float = 1.0) -> dict:
     gain = target * (1 - x) / (x * (1 - target))
     stops = max(0.0, math.log2(max(1.0, gain)))
     stops = min(MAX_STOPS, stops) * min(1.0, max(0.0, float(strength)))
+    room = float(measured.get("headroom", MAX_STOPS))
+    if stops > room and room < DEAD_BAND_STOPS:
+        return out | {"applied": False, "stops": 0.0, "gain": 1.0, "reason": "a lift would clip skin or sky"}
+    limited = stops > room
+    stops = min(stops, room)
     if stops < DEAD_BAND_STOPS:
         return out | {"applied": False, "stops": 0.0, "gain": 1.0, "reason": "required lift is inside the dead band"}
     gain = 2**stops
@@ -157,7 +216,8 @@ def decide(measured: dict, mode: str = "auto", strength: float = 1.0) -> dict:
         "stops": round(stops, 4),
         "gain": round(gain, 6),
         "target_subject": TARGET_SUBJECT,
-        "reason": "low subject percentiles and unused scene highlights agree; one bounded take-wide curve is used",
+        "reason": "low subject percentiles and unused scene highlights agree; one bounded take-wide curve is used"
+        + (", held back so skin and sky keep their detail" if limited else ""),
     }
 
 

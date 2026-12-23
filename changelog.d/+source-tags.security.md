@@ -1,0 +1,1 @@
+Videos Rushes makes (master, draft, review clips) and the recordings in `rushes export` zips no longer carry what a phone or camera wrote into your files: GPS location, device, owner, recording time, timecode and chapters. Masters rendered before this version may still hold it: run the take again before you share them.

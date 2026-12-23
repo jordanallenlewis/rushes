@@ -154,3 +154,40 @@ def test_yuv_means_reads_the_last_frames_and_gray_frames_reads_a_window(tmp_path
     assert [j["frame"] for j in tail_jumps(m, first, set(), 3.0, 1.5)] == [60]
     g = gray_frames(clip, 55, 10, 30.0, width=64)
     assert g.shape[0] == 10 and g[0].mean() < g[-1].mean()
+
+
+@ffmpeg_only
+def test_a_change_the_recording_makes_itself_is_no_tail_fault(tmp_path: Path):
+    """A click in a screen recording opens another view in the last second: the edit shows it as recorded."""
+    from types import SimpleNamespace
+
+    from rushes.stages.qa import source_makes_jump, tail_continuity_gate
+
+    def clip(name: str, first: float) -> Path:
+        out = tmp_path / name
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=0x606060:s=160x90:r=30:d={first}",
+                        "-f", "lavfi", "-i", "color=c=0x404040:s=160x90:r=30:d=0.5", "-filter_complex",
+                        "[0:v][1:v]concat=n=2:v=1[v]", "-map", "[v]", "-c:v", "libx264", "-preset", "ultrafast",
+                        "-pix_fmt", "yuv420p", out], check=True)  # fmt: skip
+        return out
+
+    master, source = clip("master.mp4", 2.0), clip("source.mp4", 5.0)  # the piece starts 3 s into the recording
+    piece = {"rush": "main", "src0": 3.0, "src1": 5.5, "out0": 0.0, "out1": 2.5, "f0": 0, "f1": 75}
+    arts = {"work/ingest.json": {"main": str(source), "fps": 30.0}}
+
+    def qa_run():
+        ctx = SimpleNamespace(w=lambda n: tmp_path / "work" / n, p=lambda k, d=None: d, outdir=tmp_path)
+        return SimpleNamespace(ctx=ctx, Q={}, master=master, fps=30.0, edl={"pieces": [piece], "runtime": 2.5, "master_offset_s": 0.0},
+                               master_json={}, gates={}, info={}, art=lambda path, *a: arts.get(path, {}))  # fmt: skip
+
+    jump = {"frame": 60, "dY": -27.0, "dU": 0.0, "dV": 0.0}
+    assert source_makes_jump(qa_run(), jump)
+    assert not source_makes_jump(qa_run(), {**jump, "dY": 27.0})  # the other way: the edit's own
+    assert not source_makes_jump(qa_run(), {**jump, "frame": 50})  # nothing happens there in the recording
+    r = qa_run()
+    tail_continuity_gate(r)
+    assert r.gates["tail_continuity"] and r.info["tail_continuity"]["recorded"][0]["frame"] == 60
+    arts["work/ingest.json"]["main"] = str(clip("steady.mp4", 20.0))
+    r = qa_run()
+    tail_continuity_gate(r)
+    assert not r.gates["tail_continuity"]

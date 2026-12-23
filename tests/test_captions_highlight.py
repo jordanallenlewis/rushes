@@ -112,7 +112,7 @@ def test_style_maps_onto_highlight_and_auto_is_byte_identical(style, mode):
     assert highlight_mode(old | {"highlight": "both"}) == "both"
 
 
-def test_short_keeps_the_active_word():
+def test_a_short_obeys_an_explicit_highlight():
     from rushes.stages.shorts import short_highlight
 
     class Ctx:
@@ -122,4 +122,11 @@ def test_short_keeps_the_active_word():
         def p(self, key, default=None):
             return self.h if key == "captions.highlight" else default
 
-    assert [short_highlight(Ctx(h)) for h in ("auto", "keywords", "spoken", "both")] == ["auto", "auto", "spoken", "both"]
+    every = ("auto", "keywords", "spoken", "both", "none")
+    assert [short_highlight(Ctx(h)) for h in every] == list(every)
+    words = _said([(0.0, "about"), (0.5, "10"), (1.0, "degrees")])
+    # the Short's own settings: the vertical style, with the profile's choice of what to emphasise
+    lines = {h: [ev.text for ev in _ass([words], _cap(style="highlight", highlight=h, accent_numbers=True))] for h in every}
+    assert len(lines["auto"]) == len(lines["spoken"]) == 3  # word by word, as before
+    assert len(lines["keywords"]) == 1 and ACTIVE in lines["keywords"][0]  # one still line, only the number coloured
+    assert len(lines["none"]) == 1 and "\\1c" not in lines["none"][0]

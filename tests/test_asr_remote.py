@@ -219,3 +219,10 @@ def test_no_cuda_device_never_touches_the_libraries(ct2_env, monkeypatch):
     monkeypatch.setattr(asr_mod, "cuda_devices", lambda: 0)
     assert not ASR.engines()["asr/faster-whisper"].probe("cuda")
     assert ct2_env["loaded"] == []
+
+
+def test_desktop_processor_fallback_ignores_system_cuda(ct2_env, monkeypatch):
+    ct2_env["system"].update(asr_mod.CT2_CUDA_LIBS["win32"])
+    monkeypatch.setenv("RUSHES_DESKTOP", "cpu")
+    assert not ASR.engines()["asr/faster-whisper"].probe("cuda")
+    assert not ct2_env["loaded"]

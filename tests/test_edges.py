@@ -226,6 +226,35 @@ def test_fit_edges_lead_in_uses_the_room_there_is():
     assert info["tail_s"] >= 0.65
 
 
+def test_the_tail_beat_survives_a_cut_word_timed_inside_the_last_words_voice():
+    """The recogniser starts the next, cut word (4.1) before the last word's voice is over (4.2); it sounds at 5.2."""
+    w = words_of([("It", 3.0, 3.3), ("flew.", 3.4, 3.9), ("Next", 4.1, 5.5), ("up.", 5.6, 6.0)])
+    s = sentences_from_words(w)
+    e = env_of(8.0, [(3.0, 4.2), (5.2, 6.05)])
+    kept = {s[0]["id"]}
+    pieces = build_pieces(w, kept, s, E)
+    info = edges.fit_edges(
+        pieces,
+        w,
+        kept,
+        s,
+        e,
+        edges.floor_db(e),
+        duration=8.0,
+        scene_starts=[],
+        lead_in=0.4,
+        tail=0.7,
+        post_roll=0.3,
+        forbidden=[(4.1, 5.5), (5.6, 6.0)],
+    )
+    assert info["voice_end"] == pytest.approx(4.2, abs=0.03)
+    assert pieces[-1]["src1"] == pytest.approx(4.9, abs=0.05)  # the whole tail beat, and well before the next word sounds
+    cut_words = [x for x in w if x["i"] >= 2]
+    assert edges.silent_words(pieces[-1], info, cut_words, e, edges.floor_db(e)) == {2}  # no caption for a word nobody hears
+    heard = env_of(8.0, [(3.0, 4.2), (4.5, 6.05)])
+    assert edges.silent_words(pieces[-1], info, cut_words, heard, edges.floor_db(heard)) == set()
+
+
 def test_fit_edges_never_plans_less_than_the_gate_minimum():
     w = words_of([("Hello", 2.0, 2.4), ("there.", 2.5, 3.0)])
     s = sentences_from_words(w)
@@ -1677,6 +1706,19 @@ RUN_ON_END = [
 
 def _run_on_env():
     return env_of(640.0, [(622.0, 623.14), (623.5, 625.05), (625.16, 626.08)], floor=-60.0)
+
+
+def test_the_release_of_a_final_d_or_t_is_not_the_next_word():
+    def env(*runs: tuple[int, int]) -> np.ndarray:  # 10 ms frames, 2 s, quiet at -60 dB
+        e = np.full(200, -60.0)
+        for a, b in runs:
+            e[a:b] = -20.0
+        return e
+
+    word = (50, 100)
+    assert edges.pause_follows(env(word, (107, 112)), 1.0, -60.0) is True  # closure 70 ms, release 50 ms, quiet
+    assert edges.pause_follows(env(word, (107, 130)), 1.0, -60.0) is False  # 230 ms of voice: the next word
+    assert edges.pause_follows(env(word, (107, 112), (118, 160)), 1.0, -60.0) is False  # released into the next word
 
 
 def test_pause_follows_needs_a_real_pause_not_a_full_stop():

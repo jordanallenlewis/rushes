@@ -29,8 +29,13 @@ impl Os {
 
 /// Variables that would change which engine, studio or Python libraries run. `RUSHES_UI_DIR` is the important one: the
 /// app must show the studio of the engine it started, whatever a developer's shell exports.
-pub const NEVER_INHERITED: [&str; 4] =
-    ["RUSHES_UI_DIR", "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP"];
+pub const NEVER_INHERITED: [&str; 5] = [
+    "RUSHES_UI_DIR",
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "PYTHONSTARTUP",
+    "RUSHES_GRAPHICS_MB",
+];
 
 /// Where programs are installed that a desktop session's PATH may not name, most specific first.
 pub fn program_folders(os: Os, home: &Path, local_app_data: Option<&Path>) -> Vec<PathBuf> {

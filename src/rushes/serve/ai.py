@@ -64,7 +64,7 @@ def _provider_row(p: APIProvider, cfg: dict[str, Any]) -> dict[str, Any]:
         "key_env": env,
         "key_set": bool(os.environ.get(env)),  # presence only
         "installed": p.module is None or importlib.util.find_spec(p.module) is not None,
-        "install": f'pip install "rushes[{p.extra}]"' if p.extra else None,
+        "install": f'pip install "rushes[{p.extra}]"' if p.extra and not os.getenv("RUSHES_DESKTOP") else None,
         "model": (cfg.get("model") or None) if cfg.get("provider") == p.id else None,
         "in_use": cfg.get("provider") == p.id,
     }

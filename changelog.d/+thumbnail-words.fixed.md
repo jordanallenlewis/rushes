@@ -1,0 +1,1 @@
+Thumbnail text is a complete phrase or left out, never the first words of a longer line. Words that would cover a face move to the other edge, beside the face or to another frame, and are left out when nothing fits.

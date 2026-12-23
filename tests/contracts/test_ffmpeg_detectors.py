@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
+import soundfile
 
 from rushes import contracts, media
 from rushes.stages import cut, qa
@@ -34,7 +36,7 @@ def _picture(monkeypatch) -> None:
 
 
 def _opening(monkeypatch, tmp_path) -> None:
-    (tmp_path / "voice.wav").touch()
+    soundfile.write(tmp_path / "voice.wav", np.zeros(16000, np.float32), 16000)
     monkeypatch.setattr(qa.trimlib, "envelope_file", lambda *a: None)
     monkeypatch.setattr(qa.edgelib, "edges_gate", lambda *a, **kw: (True, {"start": {}}))
     run = SimpleNamespace(

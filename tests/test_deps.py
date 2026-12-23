@@ -24,7 +24,7 @@ def test_registry_shape():
 def test_nc_and_gpl_are_never_core():
     for c in deps.load(REG):
         flags = set(c.get("licence_flags") or [])
-        if flags & {"nc", "agpl", "no-licence", "source-available"}:
+        if flags & {"nc", "agpl", "no-licence", "source-available", "proprietary"}:
             assert (
                 c["licence_fit_for_core"] != "core" or "subprocess" in c["licence"].lower() or c["id"] in {"hyperframes-skills"}
             ), c["id"]

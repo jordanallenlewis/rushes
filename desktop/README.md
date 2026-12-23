@@ -26,7 +26,7 @@ Then, from the repository's root:
 ```sh
 uv build --wheel                                           # the engine, with the studio in it
 npm ci --prefix desktop
-python3 scripts/desktop_stage.py --wheel dist/rushes-*.whl  # engine, uv and icons into src-tauri
+uv run --no-project --python 3.13 python scripts/desktop_stage.py --wheel dist/rushes-*.whl  # engine, uv and icons into src-tauri
 npm --prefix desktop run build                             # installers in desktop/target/release/bundle
 ```
 

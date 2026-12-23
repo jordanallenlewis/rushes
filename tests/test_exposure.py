@@ -177,3 +177,32 @@ def test_filter_matches_the_reference_curve_in_8_and_10_bit(pix_fmt, scale, dtyp
     out = np.frombuffer(subprocess.run(cmd, input=raw, capture_output=True, check=True).stdout, dtype)
     got = out[: frame.shape[1]][8::16] / scale
     assert np.allclose(got, apply_lut(levels, record), atol=1)
+
+
+def test_a_lift_stops_where_highlights_would_clip():
+    """A dim subject under a pale sky: the subject alone asks for a full lift, the sky (and lit skin) has none to give."""
+
+    def outdoors(sky: tuple[int, int, int]) -> np.ndarray:
+        frame = _frame(80)
+        frame[:24] = sky
+        return frame
+
+    room = decide(measure_arrays([_frame(80)] * 5))
+    held = decide(measure_arrays([outdoors((120, 170, 228))] * 5))
+    assert room["stops"] > 0.8
+    assert held["stops"] < room["stops"] / 2
+    codes = 16 + 219 * np.array([0.2126 * 120 + 0.7152 * 170 + 0.0722 * 228]) / 255
+    lift = (apply_lut(codes, held) - codes)[0] * 255 / 219
+    assert 228 + lift < 250  # the blue of the sky survives
+
+    # one bright moment in the take limits the one gain the whole take gets
+    moment = decide(measure_arrays([_frame(80)] * 6 + [outdoors((120, 170, 245))]))
+    assert not moment["applied"] and "clip skin or sky" in moment["reason"]
+
+    # a small lamp, a dark blue stage light and an already white window take nothing away from a dim room
+    lamp, neon, window = _frame(80), _frame(80), _frame(80)
+    lamp[:8, :12] = 235
+    neon[:, :30] = (0, 20, 235)
+    window[:4] = 255
+    for frame in (lamp, neon, window):
+        assert decide(measure_arrays([frame] * 5))["headroom"] >= room["stops"]

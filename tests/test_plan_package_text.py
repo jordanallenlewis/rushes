@@ -210,6 +210,70 @@ def test_package_local_proposal_accepted_and_bad_titles_dropped(sample_run, tmp_
     assert copy["title_source"]["tier"] == "local"
 
 
+def _said_ctx(sample_run, tmp_path, fake, text: str):
+    """Package on a copy of the sample run whose speech is ``text``."""
+    out = tmp_path / "run"
+    for name in ("edl", "words", "plan"):
+        (out / "work").mkdir(parents=True, exist_ok=True)
+        (out / "work" / f"{name}.json").write_text((sample_run.out / "work" / f"{name}.json").read_text())
+    (tmp_path / "Project test").mkdir()
+    ctx = _pkg_ctx(tmp_path / "Project test", out, **{"llm.base_url": fake.url, "llm.local_urls": []})
+    words = [{"w": w, "t0": round(i * 0.2, 2), "t1": round(i * 0.2 + 0.18, 2), "i": i} for i, w in enumerate(text.split())]
+    write_artifact(ctx.w("words.json"), "words", words)
+    return ctx
+
+
+def test_package_copy_carries_no_prompt_labels(sample_run, tmp_path, fake):
+    fake.replies = [json.dumps({
+        "titles": [{"angle": "plain", "title": "Plain: A short sample take about this pipeline and its parts"},
+                   {"angle": "curiosity", "title": "2. Curiosity: \"what a short sample take shows about the pipeline\""}],
+        "lead": "Description: A short sample take. It shows the pipeline.", "tags": ["#sample", "Tags: pipeline"], "names": [],
+    })]  # fmt: skip
+    ctx = _said_ctx(sample_run, tmp_path, fake, "This is a short sample take about the pipeline and its parts.")
+    package(ctx)
+    copy = read_artifact(ctx.w("copy.json"), "copy")
+    assert copy["titles"] == [
+        "A short sample take about this pipeline and its parts",
+        "What a short sample take shows about the pipeline",
+    ]
+    assert copy["lead"].startswith("A short sample take.") and copy["tags"] == ["sample", "pipeline"]
+    title = read_artifact(ctx.o("meta.json"), "meta")["snippet"]["title"]
+    assert title in copy["titles"]
+    from rushes.projects import video_title  # what the studio shows as the project's name
+
+    assert video_title(ctx.outdir) == title
+
+
+def test_package_drops_names_nobody_said(sample_run, tmp_path, fake):
+    fake.replies = [json.dumps({
+        "titles": [{"angle": "plain", "title": "A short sample take about the pipeline in Ottawa"},
+                   {"angle": "search", "title": "Sample take about the pipeline and its many parts"}],
+        "lead": "A short sample take. It was made in Ottawa.", "tags": ["ottawa", "sample take", "Pipeline"],
+        "names": ["Ottawa"],
+    })]  # fmt: skip
+    ctx = _said_ctx(sample_run, tmp_path, fake, "This is a short sample take about the pipeline and its parts.")
+    package(ctx)
+    meta = ctx.o("meta.json").read_text() + ctx.o("description.txt").read_text() + ctx.w("titles.json").read_text()
+    assert "ottawa" not in meta.lower()
+    copy = read_artifact(ctx.w("copy.json"), "copy")
+    assert copy["titles"] == ["Sample take about the pipeline and its many parts"]
+    assert copy["tags"] == ["sample take", "Pipeline"] and copy["unsaid_names"] == ["Ottawa"]
+
+
+def test_plan_titles_are_clean_and_only_name_what_was_said(tmp_path, fake):
+    fake.replies = [json.dumps({"topic": "Topic: how stations track temperature anomalies", "chapters": [
+        {"id": 0, "title": "1. Intro"}, {"id": 2, "title": "Chapter 2: Why stations disagree"},
+        {"id": 4, "title": "Stations in Ottawa"}]})]  # fmt: skip
+    ctx = _ctx(tmp_path, **{"llm.base_url": fake.url, "llm.local_urls": []})
+    _sentences(ctx)
+    plan(ctx)
+    p = read_artifact(ctx.w("plan.json"), "plan")
+    assert p["source"] == "llm" and p["topic"] == "How stations track temperature anomalies"
+    titles = [c["title"] for c in p["chapters"]]
+    assert titles[:2] == ["Intro", "Why stations disagree"]
+    assert "Ottawa" not in titles[2] and titles[2]
+
+
 def test_package_uses_one_model_pass_without_a_network_server(sample_run, tmp_path, monkeypatch):
     """Exercise the package model pass without relying on a loopback socket."""
     from rushes.llm import TierAnswer

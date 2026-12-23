@@ -85,10 +85,11 @@
    "auto",
    "spoken",
    "keywords",
-   "both"
+   "both",
+   "none"
   ],
   "default": "auto",
-  "help": "The spoken word, the keywords, or both; auto follows the caption style."
+  "help": "The spoken word, the keywords, both or none; auto follows the caption style."
  },
  {
   "id": "camoverlay_style",

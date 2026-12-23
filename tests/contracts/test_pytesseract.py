@@ -31,6 +31,7 @@ def seen(monkeypatch):
         image_to_data=record("image_to_data", {"text": [], "conf": []}),
         image_to_string=record("image_to_string", "words"),
         Output=SimpleNamespace(DICT="dict"),
+        pytesseract=SimpleNamespace(environ={}),  # what the programs it starts get
     )
     monkeypatch.setitem(sys.modules, "pytesseract", fake)
     monkeypatch.setattr(screen, "tesseract_available", lambda: True)
@@ -52,6 +53,7 @@ def _read(reader: str, seen: list) -> list[tuple[str, str, dict]]:
 def test_word_boxes_honour_the_contract(seen, reader):
     ((function, mode, kw),) = _read(reader, seen)
     assert function == "image_to_data" and mode == CONTRACT["mode"]
+    assert contracts.kwarg_mismatches(sys.modules["pytesseract"].pytesseract.environ, CONTRACT["env"]) == []
     assert contracts.kwarg_mismatches(kw, CONTRACT["boxes"]) == []
     for key, value in CONTRACT["boxes"].items():
         dropped = {k: v for k, v in kw.items() if k != key}
@@ -62,6 +64,7 @@ def test_word_boxes_honour_the_contract(seen, reader):
 def test_a_headline_is_read_as_the_contract_states(seen):
     calls = _read("headline", seen)
     assert {function for function, _, _ in calls} == {"image_to_string"}
+    assert contracts.kwarg_mismatches(sys.modules["pytesseract"].pytesseract.environ, CONTRACT["env"]) == []
     assert [kw["config"] for _, _, kw in calls] == CONTRACT["headline_configs"]
 
 

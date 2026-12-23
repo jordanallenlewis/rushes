@@ -43,11 +43,12 @@ class Refused(Exception):
     """Nothing was written; the message says why."""
 
 
-def asset(version: str, ours: str, end: str) -> str:
-    return f"Rushes-{version}-{ours}{end}"
+def asset(ours: str, end: str) -> str:
+    """No version in the name: /releases/latest/download/<name> then always gives the newest app."""
+    return f"Rushes-{ours}{end}"
 
 
-def collect(bundle: Path, triple: str, version: str, out: Path) -> list[str]:
+def collect(bundle: Path, triple: str, out: Path) -> list[str]:
     """Copy the installers (and the signatures, when there are some) of one platform; returns their names."""
     ours = PLATFORMS[triple][0]
     out.mkdir(parents=True, exist_ok=True)
@@ -58,7 +59,7 @@ def collect(bundle: Path, triple: str, version: str, out: Path) -> list[str]:
             continue  # only made for updates; the .dmg is the installer
         if len(found) != 1:
             raise Refused(f"{bundle / pattern}: {len(found)} files, expected one")
-        name = asset(version, ours, end)
+        name = asset(ours, end)
         shutil.copy2(found[0], out / name)
         names.append(name)
         signature = found[0].with_name(found[0].name + ".sig")
@@ -91,7 +92,7 @@ def make(files: Path, tag: str, percent: int, pubkey: str, now: datetime | None 
     platforms = {}
     for ours, theirs in PLATFORMS.values():
         end = next(end for _, end, update in FILES[ours.split("-")[0]] if update)
-        name = asset(version, ours, end)
+        name = asset(ours, end)
         signature = files / f"{name}.sig"
         if not (files / name).is_file() or not signature.is_file():
             raise Refused(f"{name} or its signature is missing")
@@ -129,10 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     try:
         if args.do == "collect":
-            from app_version import read_cargo  # noqa: PLC0415 (beside this file)
-
-            version = read_cargo((ROOT / "desktop" / "Cargo.toml").read_text(encoding="utf-8"))
-            print("\n".join(collect(args.bundle, args.triple, version, args.out)))
+            print("\n".join(collect(args.bundle, args.triple, args.out)))
         elif args.do == "make":
             pubkey = json.loads(CONF.read_text(encoding="utf-8"))["plugins"]["updater"]["pubkey"]
             write(args.files / "latest.json", make(args.files, args.tag, args.percent, pubkey))

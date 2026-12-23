@@ -31,7 +31,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
-from ..phrases import FUNCTION_WORDS
+from ..phrases import FUNCTION_WORDS, half_phrase, shorten
 
 FONT = Path(__file__).parents[1] / "data" / "fonts" / "Anton-Regular.ttf"
 BAND_OPACITY = 0.85
@@ -66,12 +66,27 @@ def _clean(word: str) -> str:
     return re.sub(r"[^0-9A-Za-z%°+\-'/&?!.,:]", "", word).upper()
 
 
-def headline_words(lines: list[dict[str, Any]] | None, series_text: str = "", fallback: str = "") -> tuple[list[str], set[int]]:
-    """The band's words (upper case, at most ``MAX_WORDS``) and the indexes of its accent words (at most ``MAX_ACCENT``).
+def fit_words(words: list[str], accent: set[int], max_words: int) -> tuple[list[str], set[int]]:
+    """At most ``max_words`` of a line as a complete phrase around its accent words (`rushes.phrases.shorten`), else no
+    words: a line cut in the middle ("WE BUILT OUR") says nothing."""
+    if len(words) <= max_words:
+        return words, accent
+    found = shorten(words, max_words, accent)
+    if found is None:
+        return [], set()
+    start, end = found
+    return [*words[start : end - 1], words[end - 1].rstrip(":,;.")], {i - start for i in accent if start <= i < end}
+
+
+def headline_words(
+    lines: list[dict[str, Any]] | None, series_text: str = "", fallback: str = "", max_words: int = MAX_WORDS
+) -> tuple[list[str], set[int]]:
+    """The band's words (upper case, at most ``max_words``) and the indexes of its accent words (at most ``MAX_ACCENT``).
+    A longer line gives a complete phrase out of it (`fit_words`) or no words; the user's own text is then kept whole.
 
     ``series_text`` wins when set; its accent words are wrapped in asterisks (``"THIS WEEK IN *RUSHES*"``). Otherwise
     the creative lines are joined in order and the emphasized line's words are the accent; a headline longer than
-    ``MAX_WORDS`` keeps only the emphasized line. Numbers are preferred as accents when the emphasized line is long."""
+    ``max_words`` keeps only the emphasized line. Numbers are preferred as accents when the emphasized line is long."""
     if series_text.strip():
         words, accent = [], set()
         for raw in _WORD.findall(series_text):
@@ -82,13 +97,14 @@ def headline_words(lines: list[dict[str, Any]] | None, series_text: str = "", fa
             if marked:
                 accent.add(len(words))
             words.append(word)
-        return words[:MAX_WORDS], {index for index in accent if index < MAX_WORDS}
+        short, marks = fit_words(words, accent, max_words)
+        return (short, marks) if short else (words, accent)
     rows = [line for line in lines or [] if str(line.get("text") or "").strip()]
     if not rows:
-        return [_clean(word) for word in _WORD.findall(fallback)][:MAX_WORDS] or ["VIDEO"], set()
+        return fit_words([word for word in map(_clean, _WORD.findall(fallback)) if word], set(), max_words)
     emphasized = [index for index, line in enumerate(rows) if line.get("emphasis")] or [0]
     total = sum(len(_WORD.findall(str(line["text"]))) for line in rows)
-    if total > MAX_WORDS:
+    if total > max_words:
         rows = [rows[emphasized[0]]]
         emphasized = [0]
     words: list[str] = []
@@ -101,8 +117,8 @@ def headline_words(lines: list[dict[str, Any]] | None, series_text: str = "", fa
             if index in emphasized:
                 accent_candidates.append(len(words))
             words.append(word)
-    words = words[:MAX_WORDS]
-    accent_candidates = [index for index in accent_candidates if index < len(words)]
+    words, kept = fit_words(words, set(accent_candidates), max_words)
+    accent_candidates = sorted(kept)
     if len(accent_candidates) > MAX_ACCENT:
         numeric = [index for index in accent_candidates if any(ch.isdigit() for ch in words[index])]
         if numeric:
@@ -174,7 +190,7 @@ def _usable_headline(words: list[str]) -> bool:
     bare = [word for word in bare if word]
     if any(word in _SPLIT_CONTRACTION or word.startswith("'") for word in bare):
         return False
-    if len(set(bare)) < len(bare):
+    if len(set(bare)) < len(bare) or half_phrase(words):
         return False
     # "ARE TIED THAT": a headline that ends on a word that needs a continuation reads as a fragment (#115)
     return any(word.lower() not in FUNCTION_WORDS for word in bare) and bare[-1].lower() not in _DANGLING
@@ -194,15 +210,17 @@ def card_texts(cues: list[dict[str, Any]], kind: str) -> list[str]:
     return texts
 
 
-def fallback_headlines(cues: list[dict[str, Any]], title: str) -> list[tuple[list[str], set[int]]]:
+def fallback_headlines(cues: list[dict[str, Any]], title: str, max_words: int = MAX_WORDS) -> list[tuple[list[str], set[int]]]:
     """Deterministic headlines when no creative model answers (both styles), most specific first: the edit's own stat
     cards (the number and its line), then its title card, then the video title. Lower thirds and end cards (labels and
-    credits) are never used. Each is at most ``MAX_WORDS`` words with ``_auto_accent`` accents."""
+    credits) are never used. Each is a complete phrase of at most ``max_words`` words with ``_auto_accent`` accents; a text
+    that has none is left out. With no text left: one entry without words (the picture stands alone)."""
     texts = [*card_texts(cues, "stat-card"), *card_texts(cues, "title-card"), title]
     out: list[tuple[list[str], set[int]]] = []
     seen: set[str] = set()
     for position, text in enumerate(texts):
-        words = [word for word in (_clean(raw) for raw in _WORD.findall(text)) if word.strip(":,;.")][:MAX_WORDS]
+        words = [word for word in (_clean(raw) for raw in _WORD.findall(text)) if word.strip(":,;.")]
+        words, _ = fit_words(words, _auto_accent(words) if any(c.isdigit() for c in text) else set(), max_words)
         while len(words) > 1 and words[-1].rstrip(":,;.") in _CONNECTORS:
             words.pop()
         if words:
@@ -213,7 +231,7 @@ def fallback_headlines(cues: list[dict[str, Any]], title: str) -> list[tuple[lis
         if words and key not in seen:
             seen.add(key)
             out.append((words, _auto_accent(words)))
-    return out or [(["VIDEO"], set())]
+    return out or [([], set())]
 
 
 def _luminance(rgb: np.ndarray) -> np.ndarray:
@@ -353,6 +371,22 @@ def _ocr_reads(image: Image.Image, words: list[str]) -> bool | None:
     return matched >= 0.8 * len(wanted)
 
 
+BAND_GATES = ("one_line", "accent_words_max_2", "band_clear_of_faces", "text_contrast_7", "legible_at_168")
+
+
+def picture_alone(
+    image: Image.Image, canvas: tuple[int, int], crop: list[int], schema: str, gates: tuple[str, ...]
+) -> BandResult:
+    """The graded picture with no words on it: for a headline that has no complete phrase, or nowhere to go but the face."""
+    brief = {
+        "schema": schema,
+        "canvas": {"width": canvas[0], "height": canvas[1]},
+        "frame_crop": crop,
+        "text": {"words": [], "accent_words": [], "position": "none"},
+    }
+    return BandResult(image, brief, {"position": "none", "words": 0, "crop": crop}, dict.fromkeys(gates, True))
+
+
 def render_band(
     frame: np.ndarray,
     canvas: tuple[int, int],
@@ -369,8 +403,6 @@ def render_band(
     frame = np.asarray(frame, np.uint8)
     if frame.ndim != 3 or frame.shape[2] != 3:
         raise ValueError("frame must be an HxWx3 uint8 array")
-    if not words:
-        raise ValueError("the band needs at least one word")
     width, height = canvas
     faces = [list(map(float, box[:4])) for box in faces or []]
     x0, y0, crop_w, crop_h = cover_crop(frame.shape[1], frame.shape[0], canvas, faces)
@@ -379,6 +411,8 @@ def render_band(
     image = ImageEnhance.Color(image).enhance(GRADE_SATURATION)
     scale = width / crop_w
     canvas_faces = [[(box[0] - x0) * scale, (box[1] - y0) * scale, box[2] * scale, box[3] * scale] for box in faces]
+    if not words:
+        return picture_alone(image, canvas, [x0, y0, crop_w, crop_h], "rushes.thumb-band/1", BAND_GATES)
     pixels = np.asarray(image, np.uint8).copy()
     side, costs = choose_position(pixels, canvas_faces, position)
     rect = band_rect(canvas, side)

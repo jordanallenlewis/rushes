@@ -10,7 +10,7 @@
 #                         reference = ideas or algorithms only; do not depend on or copy code
 #                         exclude   = not used (dead, non-commercial with no need, or conflicts with project rules)
 #   licence_flags: nc, agpl, gpl, source-available, weights-separate, no-licence, telemetry, cloud-key, attribution,
-#                  content-id-risk, node22
+#                  content-id-risk, node22, proprietary (closed source, the vendor's own terms)
 #   hardware_profiles: cpu | cuda | rocm | vulkan | vaapi | apple | qsv
 #   update_source.type: github (git ls-remote tags) | github-commits (HEAD) | pypi | npm | debian | gitlab | docker | hf |
 #                       manual | none (home-built: this repository)
@@ -322,6 +322,32 @@ components:
   - apple
   notes: About 65 ms word-boundary error (TIMIT). PyTorch; ROCm via AMD gfx1150 wheels.
   contract: {none: "not called by Rushes: no import"}
+- id: nvidia-cuda-libraries
+  stage: foundation
+  name: NVIDIA CUDA runtime libraries (cuBLAS, cuDNN, cuFFT, cuRAND, NVRTC, nvJitLink)
+  repo: https://pypi.org/project/nvidia-cudnn-cu13/
+  homepage: https://docs.nvidia.com/cuda/
+  licence: NVIDIA proprietary (CUDA Toolkit EULA)
+  licence_flags:
+  - proprietary
+  licence_fit_for_core: plugin
+  pinned_version: "9.26.0.51"
+  update_source:
+    type: pypi
+    id: nvidia-cudnn-cu13
+  install: 'optional: the desktop app downloads them from PyPI after the person agrees, or the desktop-cuda extra'
+  used_by:
+  - transcribe
+  - matte
+  fallback: the processor (CTranslate2 int8, ONNX Runtime CPU)
+  format_coverage:
+  - talking-head
+  - podcast
+  - screen-tutorial
+  hardware_profiles:
+  - cuda
+  notes: 'Not open source. Never part of the installer or the wheel; versions and hashes come from uv.lock.'
+  contract: {none: "libraries loaded by faster-whisper and ONNX Runtime: no import of ours"}
 - id: crisperwhisper
   stage: transcribe
   name: CrisperWhisper (verbatim, fillers)
@@ -1815,6 +1841,7 @@ components:
     checked: "2026-12-22"
     functions: [image_to_data, image_to_string]
     mode: RGB  # what word boxes are read from
+    env: {OMP_THREAD_LIMIT: "1"}  # one thread reads the same words for a third of the processor time or less
     boxes: {config: "--psm 11", output_type: dict}  # sparse text
     headline_configs: ["--psm 6", "--psm 11", "--psm 11"]  # grey block, grey sparse, binarised sparse
 - id: imagehash

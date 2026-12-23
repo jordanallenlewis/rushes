@@ -2,10 +2,15 @@
 
 Samples and stretches use take seconds. The renderer maps them to the original
 file's CFR frames before slicing windows, even for a piece-local mezzanine.
+
+Invariants:
+- A view from a walking or handheld camera is no setup: sun and shade passing by are never matched. Test: tests/test_exposure_match.py::test_a_handheld_walk_keeps_its_light
+- A brighter correction never pushes skin or sky that still has detail to white. Test: tests/test_exposure_match.py::test_a_match_stops_where_highlights_would_clip
 """
 
 from __future__ import annotations
 
+import functools
 import math
 import tempfile
 from bisect import bisect_left
@@ -14,15 +19,18 @@ from itertools import groupby
 
 import numpy as np
 
-from .exposure import _crop, _luma, apply_lut, filter_for
+from .exposure import _crop, _luma, apply_lut, clip_table, filter_for, headroom
 from .holds import split
 from .media import fps_rational
 from .timeline import Piece
 
-# Video-range codes. Chroma is relative to neutral.
-FIELDS = ("subject", "background", "u", "v", "clipped", "face", "surround")
+# Video-range codes. Chroma is relative to neutral, headroom is in stops.
+FIELDS = ("subject", "background", "u", "v", "clipped", "face", "surround", "headroom")
 TOLERANCE = np.array([12, 13, 6, 6])
 IDENTITY = (0.0, 1.0, 0, 0)
+# Median likeness of neighbouring samples in one view. A tripod holds over 0.995 whatever the light does; a camera walking
+# with its subject stays near 0.97 even while the view as a whole looks the same.
+STILL_VIEW = 0.99
 JUMP_S = 0.6  # the shortest exposure jump the median over five samples lets through
 
 
@@ -56,7 +64,7 @@ def _measure(rgb: np.ndarray, y: np.ndarray, box: list | None) -> list[float]:
         float(np.median((rgb[:, sides, channel] - bg)[valid])) * factor if valid.any() else 0
         for channel, factor in ((2, 0.473), (0, 0.558))
     )
-    return [round(value, 3) for value in (subject, b, u, v, float((y >= 253).mean()), f, s)]
+    return [round(value, 3) for value in (subject, b, u, v, float((y >= 253).mean()), f, s, headroom(rgb, y, box, _table()))]
 
 
 def _structure(y: np.ndarray) -> np.ndarray:
@@ -115,7 +123,20 @@ def _setups(features: np.ndarray, fps: float) -> list[int]:
             b -= b.mean()
             if score >= 0.88 or a @ b > 0.96 * np.linalg.norm(a) * np.linalg.norm(b):
                 ids[i] = adjacent
-    return ids
+    return _still(features, ids)
+
+
+def _still(features: np.ndarray, ids: list[int]) -> list[int]:
+    """Drop the setups whose picture keeps moving (handheld, walking): their light belongs to the place."""
+    alike = np.einsum("ij,ij->i", features[1:], features[:-1])
+    views = np.array(ids)
+    same = views[1:] == views[:-1]
+    names = {0: 0}
+    for setup in range(1, max(ids, default=0) + 1):
+        near = alike[same & (views[1:] == setup)]
+        if near.size and np.median(near) >= STILL_VIEW:
+            names[setup] = len(names)
+    return [names.get(setup, 0) for setup in ids]
 
 
 def samples(frames: Iterable[np.ndarray], faces: list[dict], fps: float, offset: float) -> list[list[float]]:
@@ -223,6 +244,17 @@ def _level(y: float, params: tuple) -> float:
     headroom = 1 - 0.38 * gain
     level = gain * x if x <= 0.38 else 1 - headroom * ((1 - x) / 0.62) ** (0.62 * gain / headroom)
     return min(234.0, y + max(5.0, (y - 32) * 2), 16 + 219 * level)
+
+
+@functools.cache
+def _table() -> np.ndarray:
+    return clip_table(lambda codes, stops: np.array([_level(float(c), (stops, 1, 0, 0)) for c in codes]), 1.0)
+
+
+def _within(params: tuple, room: float) -> tuple:
+    """``params`` with its lift held to ``room`` stops."""
+    stops, gamma, u, v = params
+    return params if stops <= max(0.0, room) else (max(0.0, math.floor(room * 100 + 1e-6) / 100), max(1.0, gamma), u, v)
 
 
 def _stats(row: np.ndarray, params: tuple = IDENTITY) -> dict:
@@ -366,7 +398,8 @@ def _plan_setup(
         if np.max(abs(trace[i] - trace[groups[-1][0]]) / TOLERANCE) > 1:
             groups.append([])
         groups[-1].append(i)
-    params = {}
+    room = smooth[:, -1]
+    corrections = []
     for group in groups:
         row = np.median(smooth[group[0] : group[-1] + 1], axis=0)
         match = False
@@ -375,8 +408,18 @@ def _plan_setup(
             delta = abs(row[:4] - ref[:4]) / TOLERANCE
             match = delta[0] > 1 or np.max(delta[1:]) > 0.55
         correction = _correction(row, ref, strength, limit) if match else IDENTITY
-        for k in group:
-            params[k] = correction
+        corrections.append(_within(correction, float(room[group[0] : group[-1] + 1].min())))
+    # A ramp passes through light of its own: hold back both of its ends until every sample on it keeps its highlights.
+    for k, (left, right) in enumerate(zip(groups, groups[1:])):
+        a, b = left[-1], right[0]
+        q = (times[a + 1 : b] - times[a]) / (times[b] - times[a])
+        lift = corrections[k][0] + q * (corrections[k + 1][0] - corrections[k][0])
+        over = lift > room[a + 1 : b]
+        if over.any():
+            share = float(np.min(room[a + 1 : b][over] / lift[over]))
+            for j in (k, k + 1):
+                corrections[j] = _within(corrections[j], corrections[j][0] * share)
+    params = {k: correction for group, correction in zip(groups, corrections, strict=True) for k in group}
     results = []
 
     def at(i: int) -> tuple:

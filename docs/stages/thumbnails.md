@@ -25,10 +25,11 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    whose source face box leaves room for the whole head and hair plus side margins, and logs the passing count. Only
    when none pass does it retain the best cropped-head frames and mark them `head_cropped`. The stage then offers only the
    picks that pass `frame_flattering` (eyes open, mouth closed or smiling, face sharp; a frame whose face was not measured never
-   passes) whenever any does, so a mid-word frame is never chosen over repeating a good one, and flags any card whose frame
+   passes) whenever any does, so a mid-word frame is never used just to fill a slot, and flags any card whose frame
    fails it. Picks whose expression was measured are already apart in time and expression; only unmeasured frames also
-   need a minimum perceptual-hash distance (a locked-off interview camera makes every frame hash alike). If the take has fewer distinct frames than requested,
-   the better frames are reused so every requested slot is filled. A smile ranks above every neutral face. Lips parted
+   need a minimum perceptual-hash distance (a locked-off interview camera makes every frame hash alike). A frame shows once:
+   when the take has fewer distinct usable frames than requested, the stage writes fewer thumbnails and every card's
+   `notices` says so. Only a generated scene may place the same cut-out again. Among frames with open eyes, a squint ranks lower. A smile ranks above every neutral face. Lips parted
    past a narrow gap (teeth showing) count as a grin only with a strong lip-corner lift and the jaw up (`real_smile`), so
    a mid-word open mouth with a hint of a smile is rejected like any open mouth. When no pick shows a smile, every card's
    `notices` says the take offered no engaged expression.
@@ -157,7 +158,8 @@ default stays `face`, and `auto` takes the band only when no presenter frame pas
 - **Band:** one black band at 85 % opacity across the full width, 24.5 % of the height, in the upper or lower third.
   `thumbnails.band.position = "auto"` takes the side that covers no detected face and the least detail.
 - **Text:** one line of at most six upper-case words in the bundled condensed display face (Anton, OFL), sized to fill
-  92 % of the width, no taller than two thirds of the band. No stroke, glow, shadow, arrows or logos.
+  92 % of the width, no taller than two thirds of the band. No stroke, glow, shadow, arrows or logos. A longer line gives
+  a complete phrase out of it, never its first words ("WE BUILT OUR"); with none in it, the picture has no words.
 - **Accent:** up to two words (the creative headline's emphasized line, numbers first) in one accent colour: the
   frame's dominant saturated hue, or `thumbnails.band.accent = "#RRGGBB"`, lifted towards white until it reaches 7:1
   on the band. The rest is white.
@@ -166,6 +168,10 @@ default stays `face`, and `auto` takes the band only when no presenter frame pas
 Band gates: one line, at most two accent words, no face box under the band, text contrast at least 7:1, and the
 headline readable at 168x94 (an OCR round trip when an OCR engine is installed, else at least 9 px glyph height).
 A failed gate makes the card `needs_a_look`. The brief is `rushes.thumb-band/1`.
+
+Words never ship over a face, in this style or the poster's. When the band or the words would cover one, the stage tries,
+in this order: the other edge, the words stacked beside the face, the same on the next ranked frames nobody shows, and at
+last the picture without words. `notices` says what changed and why.
 
 ## Poster style
 
@@ -181,7 +187,7 @@ three looks (`thumbnails.poster.look`), so channels of different kinds get diffe
 
 - **Words:** at most `max_words` (default 3), upper case. `thumbnails.poster.text = "OUTSIDE THE *STATION*"` fixes
   the headline (asterisks mark accent words); otherwise the creative headline, else the edit's own cards or title. A
-  longer headline keeps its accent words and the words around them.
+  longer headline gives a complete phrase around its accent words, or no words.
 - **Font:** `thumbnails.poster.font` takes `anton` or `inter` (bundled), a font file relative to the profile, or an
   installed family (looked up with fontconfig's `fc-match`). Empty: the brand font (`brand.toml` `font`) when one is
   set, so the thumbnail and the captions share a face; else the look's own. A font that cannot be found falls back
@@ -284,7 +290,7 @@ face/matte, or unavailable requested panel/plate makes `needs_a_look` true with 
 
 | Key | Default | Meaning |
 | --- | ---: | --- |
-| `thumbnails.count` | `3` | Number of candidates; strong frames are reused when fewer distinct frames exist. |
+| `thumbnails.count` | `3` | Number of candidates; fewer are written when the take has fewer distinct usable frames. |
 | `thumbnails.width`, `height` | `1280`, `720` | Output canvas. |
 | `thumbnails.presenter_source` | `auto` | Prefer a face-bearing camera rush, or explicitly select `main`/`cam`. |
 | `thumbnails.subject_still` | `[]` | Approved stills of the presenter, preferred over take frames when they pass the same gates. A still that passes keeps `style = "auto"` on the face-led design; `style = "band"` does not use them. |
