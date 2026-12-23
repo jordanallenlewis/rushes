@@ -132,6 +132,15 @@ def fitting_command(cmd: Iterable[Any]) -> Iterator[list[str]]:
         yield args
 
 
+def any_of(conditions: list[str]) -> str:
+    """An ffmpeg expression that is true where one of ``conditions`` is: their sum, in halves once it is long, because
+    ffmpeg refuses a sum of more than 100 terms (a long video has more camera moves than that)."""
+    if len(conditions) <= 64:
+        return "+".join(conditions)
+    mid = len(conditions) // 2
+    return f"({any_of(conditions[:mid])})+({any_of(conditions[mid:])})"
+
+
 def run(cmd: Iterable[Any], **k: Any) -> subprocess.CompletedProcess:
     k.setdefault("check", True)
     with fitting_command(cmd) as args:

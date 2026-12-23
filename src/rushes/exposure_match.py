@@ -23,6 +23,7 @@ from .exposure import _crop, _luma, apply_lut, clip_table, filter_for, headroom
 from .holds import split
 from .media import fps_rational
 from .timeline import Piece
+from .util import any_of
 
 # Video-range codes. Chroma is relative to neutral, headroom is in stops.
 FIELDS = ("subject", "background", "u", "v", "clipped", "face", "surround", "headroom")
@@ -600,7 +601,7 @@ def filters(spans: list[tuple], at: int, frames: int) -> str:
         if lo == 0 and hi == frames:
             return "," + _lut(params)
         enabled.setdefault(params, []).append(f"between(n,{lo},{hi - 1})")
-    return "".join(f",{_lut(params)}:enable='{'+'.join(ranges)}'" for params, ranges in enabled.items())
+    return "".join(f",{_lut(params)}:enable='{any_of(ranges)}'" for params, ranges in enabled.items())
 
 
 def source_filter(exposure: str | dict, at: float, frames: int = 1, fps: float = 1) -> str:
