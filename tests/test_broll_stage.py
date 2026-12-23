@@ -454,7 +454,8 @@ def test_qa_fails_a_contained_pillarbox_held_still(tmp_path):
     out = _run(tmp_path, take, "broll.fit=contain", "broll.push_in=1.0")
     r = _broll_qa(tmp_path, out, take)
     assert r.gates == {"broll_no_flash": True, "broll_no_bars": False, "broll_not_static": False}, r.info
-    assert r.info["broll_picture"]["spans"][0]["bars"]["left"] > 0.25
+    # a one-line caption reaches into the bars, but at most 68 % of the width: 16 % always stays dark on each side
+    assert r.info["broll_picture"]["spans"][0]["bars"]["left"] >= 0.16
 
 
 @ffmpeg_only
