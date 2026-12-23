@@ -16,6 +16,10 @@ class Hub {
   /** The project that is waiting for a style, and the one picked for it. */
   forTake = $state<string | null>(null);
   picked = $state<string | null>(null);
+  /** The profile that project had chosen when somebody went looking: what to compare with, and what it keeps. */
+  forProfile = $state('');
+  /** A profile whose update is to be shown at once. */
+  showUpdate = '';
   tried = $state.raw<Tried | null>(null);
   /** What the last check for updates said. Only asked when the person opens shared styles or presses the button. */
   have = $state.raw<StyleHave[]>([]);

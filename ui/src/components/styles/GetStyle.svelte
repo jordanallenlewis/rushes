@@ -4,7 +4,7 @@
   import { styleName, trouble } from '../../lib/styleWords';
   import type { SharedStyle } from '../../lib/types';
   import Icon from '../Icon.svelte';
-  let { style, taken, onclose, ongot }: { style: SharedStyle; taken: string[]; onclose: () => void; ongot: (name: string) => void } = $props();
+  let { style, taken, keep = false, onclose, ongot }: { style: SharedStyle; taken: string[]; keep?: boolean; onclose: () => void; ongot: (name: string) => void } = $props();
   // svelte-ignore state_referenced_locally
   const free = (() => { let n = style.name; for (let i = 2; taken.includes(n); i++) n = `${style.name}-${i}`; return n; })();
   let name = $state(free); let busy = $state(false); let said = $state('');
@@ -20,11 +20,11 @@
 <div class="smoke scrim" role="presentation" onclick={onclose}></div>
 <div class="get dialog" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="gs-title" use:focusTrap={onclose}>
   <form onsubmit={save} novalidate>
-    <h2 id="gs-title">Get {styleName(style.name)}</h2>
-    <p class="about">It becomes a profile of yours, to choose for any project. It never changes by itself, and you can change it as you like.</p>
+    <h2 id="gs-title">{keep ? 'Keep' : 'Get'} {styleName(style.name)}</h2>
+    <p class="about">It becomes a profile of yours, to choose for any project. It never changes by itself.</p>
     <label><span>Name in your profiles</span><input class="input" data-first bind:value={name} type="text" autocomplete="off" spellcheck="false" maxlength="63" aria-describedby="gs-said" aria-invalid={!!problem} oninput={() => (said = '')} /></label>
     <p id="gs-said" class="said" class:bad={!!problem || !!said} role="status">{#if problem || said}<Icon name="warn" size={14} />{problem || said}{:else if slug !== name.trim()}Saved as {slug}{/if}</p>
-    <div class="acts"><button type="button" class="btn ghost" onclick={onclose}>Cancel</button><button type="submit" class="btn primary" disabled={!!problem || busy}>{busy ? 'Getting it…' : 'Get this style'}</button></div>
+    <div class="acts"><button type="button" class="btn ghost" onclick={onclose}>Cancel</button><button type="submit" class="btn primary" disabled={!!problem || busy}>{busy ? 'Getting it…' : keep ? 'Keep this style' : 'Get this style'}</button></div>
   </form>
 </div>
 

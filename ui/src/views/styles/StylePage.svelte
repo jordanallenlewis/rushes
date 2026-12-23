@@ -27,17 +27,21 @@
 
   let style = $state.raw<SharedStyle | null>(null); let wrong = $state.raw<Trouble | null>(null);
   let profiles = $state.raw<ProfileRow[]>([]); let takes = $state.raw<Take[]>([]);
-  let compared = $state.raw<StyleCompare | null>(null); let against = $state(''); let compareBad = $state('');
+  let compared = $state.raw<StyleCompare | null>(null); let against = $state(''); let lastUsed = $state(''); let compareBad = $state('');
   let getting = $state(false); let report = $state.raw<{ type?: 'comment' | 'rating'; id?: string; name: string } | null>(null); let confirm = $state<'withdraw' | string | null>(null); let asking = $state(false);
-  let choosing = $state(false); let take = $state(''); let starting = $state(false); let tryBad = $state(''); let show = $state<'mine' | 'sample'>('mine'); let got = $state('');
+  let choosing = $state(false); let take = $state(''); let starting = $state(false); let tryBad = $state(''); let show = $state<'mine' | 'sample'>('mine'); let got = $state(''); let triedOn = $state(''); let tryBox = $state<HTMLElement>(); let tryButton = $state<HTMLButtonElement>();
   // svelte-ignore state_referenced_locally
   const [handle, slug] = id.split('/');
   const own = $derived(!!hub.handle && handle === hub.handle);
+  /** The profile of yours it was shared from, on this computer. */
+  const profile = $derived(Object.entries(hub.state?.shared ?? {}).find(([, v]) => v.style === id)?.[0] ?? '');
   const offline = $derived(!!style?.copy_of);
   const have = $derived(Object.entries(hub.state?.profiles ?? {}).filter(([, v]) => v.startsWith(`${id}@`)).map(([name, v]) => ({ name, version: Number(v.split('@')[1]) })));
   const tried = $derived(hub.tried?.style === id ? hub.tried : null);
   const running = $derived(tried?.run.state === 'running' || tried?.run.state === 'paused');
   const done = $derived(tried?.run.state === 'done');
+  /** The project a style is wanted for: the one somebody came from, or the one it was just tried on. */
+  const project = $derived(hub.forTake ?? (got ? triedOn : ''));
   $effect(() => { document.title = `${styleName(slug)} · Rushes`; });
 
   async function load() {
@@ -49,7 +53,8 @@
     profiles = p.filter((x) => x.name !== 'base'); takes = t.filter((x) => x.videos.length);
     const names = new Set(profiles.map((x) => x.name));
     const last = [...runs].sort((a, b) => (b.started ?? 0) - (a.started ?? 0)).find((r) => names.has(r.profile))?.profile ?? takes.flatMap((x) => x.profiles).find((x) => names.has(x));
-    against = last ?? (names.has('talking-head') ? 'talking-head' : profiles[0]?.name ?? '');
+    lastUsed = last ?? '';
+    against = (hub.forTake && names.has(hub.forProfile) ? hub.forProfile : last) ?? (names.has('talking-head') ? 'talking-head' : profiles[0]?.name ?? '');
     take = hub.forTake && takes.some((x) => x.take === hub.forTake) ? hub.forTake : takes[0]?.take ?? '';
   }
   onMount(() => { void load(); void around(); });
@@ -67,8 +72,8 @@
   async function start(which: string) {
     if (!which) return;
     starting = true; tryBad = '';
-    const profile = `${handle}--${slug}`; const had = takes.find((t) => t.take === which)?.profiles.includes(profile) ?? false;
-    try { const run = await app.client.styleTry(id, which); hub.tried = { style: id, take: which, profile: run.profile, run, had }; choosing = false; show = 'mine'; hub.playing = ''; } catch (e) { const t = trouble(e); tryBad = `${t.title}. ${t.text}`; choosing = true; } finally { starting = false; }
+    const had = takes.find((t) => t.take === which)?.profiles.includes(`${handle}--${slug}`) ?? false;
+    try { const run = await app.client.styleTry(id, which); hub.tried = { style: id, take: which, profile: run.profile, run, had }; choosing = false; show = 'mine'; hub.playing = ''; triedOn = which; requestAnimationFrame(() => tryBox?.focus()); } catch (e) { const t = trouble(e); tryBad = `${t.title}. ${t.text}`; choosing = true; } finally { starting = false; }
   }
   function tryIt() {
     if (hub.forTake && take === hub.forTake) void start(take); else choosing = true;
@@ -82,15 +87,26 @@
     return () => clearInterval(t);
   });
   function again() { hub.tried = null; choosing = true; }
-  async function stop() { if (!tried) return; try { await app.client.post(`api/runs/${encodeURIComponent(tried.run.run_id)}/cancel`, {}); } catch { /* it had ended */ } hub.tried = null; }
+  /** Stop, and leave nothing of it behind: a half-made draft goes to the trash once its run has ended. */
+  async function stop() {
+    const t = tried; if (!t) return;
+    hub.tried = null; triedOn = ''; requestAnimationFrame(() => tryButton?.focus());
+    const url = `api/runs/${encodeURIComponent(t.run.run_id)}`;
+    try { await app.client.post(`${url}/cancel`, {}); } catch { /* it had ended */ }
+    if (t.had) return;
+    try {
+      for (let n = 0; n < 20 && ['running', 'paused'].includes((await app.client.get<Run>(url)).state); n++) await new Promise((r) => setTimeout(r, 500));
+      await app.client.deleteProjects(t.take, [t.profile]);
+    } catch { /* there was nothing yet */ }
+  }
   async function notForMe() {
     const t = tried; if (!t) return;
-    hub.tried = null;
+    hub.tried = null; triedOn = ''; requestAnimationFrame(() => tryButton?.focus());
     if (t.had) { app.toast('info', 'The draft stays in its project.'); return; }
     try { await app.client.deleteProjects(t.take, [t.profile]); app.toast('info', 'The draft is in the trash.'); } catch (e) { app.error(e, 'Could not remove the draft'); }
   }
   async function gotIt(name: string) { getting = false; got = name; await refresh(); profiles = (await app.client.profiles().catch(() => profiles)).filter((x) => x.name !== 'base'); }
-  function use(name: string) { const t = hub.forTake; hub.picked = name; hub.forTake = null; app.go({ view: 'new', take: t, section: undefined }); }
+  function use(name: string) { const t = project || null; hub.picked = name; hub.forTake = null; app.go({ view: 'new', take: t, section: undefined }); }
   async function confirmed() {
     const what = confirm; confirm = null;
     try {
@@ -102,7 +118,7 @@
   const menu = $derived([
     ...(hub.handle ? [{ label: `Sign out ${hub.handle}`, icon: 'person', run: () => void hub.signOut() }] : [{ label: 'Sign in', icon: 'person', run: () => (asking = true) }]),
     ...have.map((h) => ({ label: `Remove ${h.name}`, icon: 'trash', run: () => (confirm = h.name) })),
-    ...(own ? [{ label: 'Withdraw this style', icon: 'eye-off', danger: true, run: () => (confirm = 'withdraw') }] : offline || !style ? [] : [{ label: 'Report this style', icon: 'flag', run: () => (report = { name: styleName(slug) }) }]),
+    ...(own || offline || !style ? [] : [{ label: 'Report this style', icon: 'flag', run: () => (report = { name: styleName(slug) }) }]),
   ]);
   const rows = $derived(compared ? sayChanges(compared.changes, style?.facts) : []);
 </script>
@@ -121,17 +137,18 @@
     <div class="wrap">
       <header>
         <div class="what">
-          <a class="back" href="#/styles"><Icon name="back" size={14} />All styles</a>
+          <a class="back" href="#/styles"><Icon name="back" size={14} />All styles</a>{#if hub.forTake}<span class="for">For your project {hub.forTake}</span>{/if}
           <h1>{styleName(style.name)}</h1>
           <p class="plain">{sayFacts(style.facts)}</p>
           <p class="by"><span>by <a href={styleHref(`@${style.handle}`)}>{style.handle}</a></span><Stars rating={style.rating} /></p>
         </div>
         <div class="acts">
-          {#if done && !have.length}<button class="btn lg" onclick={again}>Try another video</button><button class="btn primary" onclick={() => (getting = true)}>Keep this style</button>
-          {:else if hub.forTake && have.length}<button class="btn lg" onclick={tryIt} disabled={running || starting}>Try it first</button><button class="btn primary" onclick={() => use(have[0].name)}>Use it for {hub.forTake}</button>
+          {#if done && !have.length}<button class="btn lg" onclick={notForMe} title={tried?.had ? 'The draft stays in its project' : 'The draft goes to the trash'}>Not for me</button><button class="btn primary" onclick={() => (getting = true)}>Keep this style</button>
+          {:else if own}<button class="btn lg" onclick={() => (confirm = 'withdraw')} disabled={offline}>Withdraw</button>{#if profile}<a class="btn lg" href="#/profiles/{encodeURIComponent(profile)}/share">Share a new version</a>{/if}
+          {:else if project && have.length}{#if !got}<button class="btn lg" onclick={tryIt} disabled={running || starting}>Try it first</button>{/if}<button class="btn primary" onclick={() => use(have[0].name)}>Use it for {project}</button>
           {:else}
             {#if !have.length && !offline}<button class="btn lg" onclick={() => (getting = true)}>Get this style</button>{/if}
-            {#if !offline || have.length}<button class="btn primary" onclick={tryIt} disabled={running || starting || !takes.length}>{starting ? 'Starting…' : 'Try it on my video'}</button>{/if}
+            {#if !offline || have.length}<button class="btn primary" bind:this={tryButton} onclick={tryIt} disabled={running || starting || !takes.length}>{starting ? 'Starting…' : hub.forTake ? `Try it on ${hub.forTake}` : 'Try it on my video'}</button>{/if}
           {/if}
         </div>
       </header>
@@ -151,12 +168,12 @@
             </section>
           {/if}
           {#if tried}
-            <section class="try" aria-live="polite" data-testid="try" data-state={tried.run.state}>
+            <section class="try" bind:this={tryBox} tabindex="-1" aria-label="Your draft" aria-live="polite" data-testid="try" data-state={tried.run.state}>
               {#if running}
                 <p><b>Making a draft of {tried.take} in this style</b></p><div class="bar" role="progressbar" aria-label="Making the draft"><i></i></div>
                 <div class="row"><span class="quiet">This can take some minutes. You can leave this page: the draft waits here.</span><button class="btn ghost end" onclick={stop}>Stop</button></div>
               {:else if done}
-                <div class="row"><b class="grow">{tried.take} in this style</b><span class="seg" role="group" aria-label="What to look at"><button aria-pressed={show === 'mine'} onclick={() => (show = 'mine')}>Your video</button><button aria-pressed={show === 'sample'} onclick={() => (show = 'sample')}>The sample</button></span></div>
+                <div class="row"><b class="grow">{tried.take} in this style</b><span class="seg" role="group" aria-label="What to look at"><button aria-pressed={show === 'mine'} onclick={() => (show = 'mine')}>Your video</button><button aria-pressed={show === 'sample'} onclick={() => (show = 'sample')}>The sample</button></span><button class="btn ghost" onclick={again}>Try another video</button></div>
               {:else}
                 <p class="bad">The draft could not be made. {tried.run.envelope?.error?.message ?? ''}</p>{#if tried.run.envelope?.error?.fix}<p class="quiet">{tried.run.envelope.error.fix}</p>{/if}
                 <div class="row"><button class="btn" onclick={() => start(tried.take)}>Try again</button><button class="btn ghost" onclick={() => (hub.tried = null)}>Close</button></div>
@@ -167,13 +184,10 @@
             <!-- svelte-ignore a11y_media_has_caption -->
             <video class="mine" controls playsinline preload="metadata" src={app.client.media(tried.take, tried.profile, 'draft')} data-testid="try-video"></video>
           {:else}<StyleMedia {style} big />{#if !style.clip}<p class="quiet">No sample yet. This drawing is made from its settings.</p>{/if}{/if}
-          {#if done && tried}
-            {#if !have.length}<div class="row"><button class="btn" onclick={notForMe}>Not for me</button><span class="quiet">{tried.had ? 'The draft stays in its project.' : 'The draft goes to the trash.'}</span></div>{/if}
-          {/if}
 
           <section aria-labelledby="st-changes">
             <div class="head"><h2 id="st-changes">What it changes</h2>
-              {#if profiles.length}<label class="against"><span>compared with</span><select class="input" bind:value={against}>{#each profiles as p (p.name)}<option value={p.name}>{profileName(p.name)}</option>{/each}</select></label>{/if}</div>
+              {#if profiles.length}<label class="against"><span>compared with</span><select class="input" bind:value={against}>{#each profiles as p (p.name)}<option value={p.name}>{profileName(p.name)}{p.name === (hub.forTake ? hub.forProfile : lastUsed) ? (hub.forTake ? ', chosen now' : ', used last') : ''}</option>{/each}</select></label>{/if}</div>
             {#if compareBad}<p class="quiet">It cannot be compared right now. {compareBad}</p>
             {:else if !compared}<div class="skeleton t2 short" aria-busy="true"></div>
             {:else if rows.length}<ChangeRows {rows} />
@@ -188,7 +202,7 @@
           {#each have as h (h.name)}
             <UpdateStyle profile={h.name} version={h.version} newest={style.version} {offline} onchanged={refresh} />
           {/each}
-          {#if got && !hub.forTake}<p class="quiet" role="status">Choose {got} when you start a project.</p>{/if}
+          {#if got && !project}<p class="quiet" role="status">Choose {got} when you start a project.</p>{/if}
           {#if style.description}<blockquote>{style.description}</blockquote>{/if}
           <dl>
             {#if style.good_for}<div><dt>Good for</dt><dd>{style.good_for}</dd></div>{/if}
@@ -204,7 +218,7 @@
   {/if}
 </main>
 
-{#if getting && style}<GetStyle {style} taken={profiles.map((p) => p.name)} onclose={() => (getting = false)} ongot={gotIt} />{/if}
+{#if getting && style}<GetStyle {style} keep={done} taken={profiles.map((p) => p.name)} onclose={() => (getting = false)} ongot={gotIt} />{/if}
 {#if report}<ReportForm style={id} what={report} onclose={() => (report = null)} />{/if}
 {#if confirm}<ConfirmDialog title={confirm === 'withdraw' ? `Withdraw ${styleName(slug)}?` : `Remove ${confirm}?`} message={confirm === 'withdraw' ? 'It leaves the site, with its ratings and comments. People who have it keep it.' : 'It leaves your profiles. Projects you made with it keep their videos.'} confirmLabel={confirm === 'withdraw' ? 'Withdraw' : 'Remove'} cancelLabel="Keep it" destructive onconfirm={() => void confirmed()} oncancel={() => (confirm = null)} />{/if}
 
@@ -214,6 +228,8 @@
   header { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: var(--s-6); }
   .what { flex: 1 1 380px; min-width: 0; }
   .back { display: inline-flex; align-items: center; gap: var(--s-2); min-height: var(--h-sm); margin-bottom: var(--s-3); color: var(--c-muted); text-decoration: none; }
+  .for { margin-left: var(--s-5); color: var(--c-muted); overflow-wrap: anywhere; }
+  .try:focus { outline: none; }
   .back:hover { color: var(--c-text); }
   h1 { font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-xl); overflow-wrap: anywhere; }
   .plain { margin-top: var(--s-2); font-size: var(--fs-lg); line-height: var(--lh-lg); }

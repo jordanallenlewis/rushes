@@ -130,9 +130,13 @@ test('withdrawn and blocked styles', async ({ page }) => {
 
 test('a style for a new project: found, got and picked there', async ({ page }) => {
   await page.goto('#/new/sample-take');
+  await page.getByRole('radio', { name: /^Vlog/ }).check();
   await page.getByRole('link', { name: 'Find more styles' }).click();
   await expect(page.getByText('For your project sample-take.')).toBeVisible();
   await tile(page, Q).getByRole('link').click();
+  await expect(page.getByText('For your project sample-take')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Try it on sample-take' })).toBeVisible();
+  await expect(page.getByLabel('compared with').locator('option:checked')).toHaveText('Vlog, chosen now');
   await page.getByRole('button', { name: 'Get this style' }).click();
   const dialog = page.getByRole('dialog', { name: 'Get Quick cuts' });
   await expect(dialog.getByLabel('Name in your profiles')).toBeFocused();
@@ -154,14 +158,27 @@ test('try it on a video of yours, then keep it or not', async ({ page }) => {
     await expect(page.getByTestId('try-video')).toBeVisible({ timeout: 20_000 });
     if (keep) {
       await page.getByRole('button', { name: 'Keep this style' }).click();
-      await page.getByRole('dialog').getByRole('button', { name: 'Get this style' }).click();
+      await page.getByRole('dialog', { name: 'Keep Quick cuts' }).getByRole('button', { name: 'Keep this style' }).click();
       await expect(page.getByTestId('style-yours')).toContainText('You have it as quick-cuts, version 3.');
+      await expect(page.getByRole('button', { name: 'Use it for sample-take' })).toBeVisible();
     } else {
       await page.getByRole('button', { name: 'Not for me' }).click();
       await expect(page.getByTestId('try-video')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Try it on my video' })).toBeFocused();
       await expect(page.getByText('The draft is in the trash.').first()).toBeVisible();
     }
   }
+});
+
+test('a try that is stopped leaves no draft behind', async ({ page }) => {
+  await page.goto(`#/styles/${Q}`);
+  await page.getByRole('button', { name: 'Try it on my video' }).click();
+  await page.getByLabel('Which project?').selectOption('sample-take');
+  await page.getByRole('button', { name: 'Make a draft' }).click();
+  const gone = page.waitForRequest((r) => r.method() !== 'GET' && /projects|delete|trash/.test(r.url()) && (r.postData() ?? '').includes('paper-boat--quick-cuts'));
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await gone;
+  await expect(page.getByTestId('try')).toHaveCount(0);
 });
 
 test('an update shows what it changes, keeps your changes, and one click goes back', async ({ page }) => {
@@ -173,9 +190,9 @@ test('an update shows what it changes, keeps your changes, and one click goes ba
   expect(asked, 'opening Profiles asks the site nothing (SECURITY.md)').toEqual([]);
   await page.getByRole('button', { name: 'Check for updates' }).click();
   await page.getByRole('link', { name: 'See the update' }).click();
-  await page.getByRole('button', { name: 'Version 3 is out: see what changes' }).click();
   const yours = page.getByTestId('style-yours');
-  await expect(yours).toContainText('yours stays: medium');
+  await expect(yours).toContainText('What version 3 changes');
+  await expect(yours).not.toContainText('yours stays'); // what does not change is no change
   await expect(yours).toContainText('Your own changes stay: Caption size.');
   await yours.getByRole('button', { name: 'Update fast' }).click();
   await expect(yours).toContainText('version 3');
@@ -195,6 +212,9 @@ test('sign in with a code, rate, comment, answer and report; other people\'s wor
   await set(page, { confirm: 'morning-light' });
   await expect(page.getByRole('form', { name: 'Your rating' })).toBeVisible();
   await page.getByRole('radio', { name: '4 of 5' }).check();
+  await page.getByText('Rate single parts').click();
+  await page.getByRole('radio', { name: '5 of 5' }).check();
+  await page.getByRole('group', { name: 'Captions' }).getByRole('button', { name: 'Good' }).click();
   await page.getByLabel('What do you like? (optional)').fill('Easy to follow');
   await page.getByRole('button', { name: 'Publish my rating' }).click();
   await expect(page.getByText('Easy to follow')).toBeVisible();
@@ -230,21 +250,33 @@ test('share a style: all of it is shown, the name is typed, and it can be withdr
   await page.goto('#/profiles/my-show');
   await page.getByRole('link', { name: 'Share this style' }).click();
   await expect(page.getByRole('heading', { name: 'What becomes public' })).toBeVisible();
-  await expect(page.getByText('words you look for can be private')).toBeVisible();
-  await page.getByText('Show the exact file').click();
+  await expect(page.getByText('Words you look for can be private')).toBeVisible();
+  const exact = page.getByRole('region', { name: 'What becomes public' });
+  await expect(exact).toContainText('My own style');
+  await page.getByText('Show the exact files').click();
+  await expect(page.getByTestId('publish-lock')).toContainText('hardware.where.matte');
   await expect(page.getByTestId('publish-file')).toContainText('id = "morning-light/my-show"');
   const button = page.getByRole('button', { name: 'Publish', exact: true });
   await expect(button).toBeDisabled();
   await page.getByLabel('Good for (optional)').fill('Cooking at home');
+  await expect(exact).toContainText('Cooking at home');
   await page.getByTestId('publish-confirm').fill('my-show');
   await expect(button).toBeDisabled();
   await page.getByTestId('publish-confirm').fill('morning-light/my-show');
   await button.click();
   await page.getByRole('link', { name: 'See its page' }).click();
   await expect(page.getByText('Cooking at home')).toBeVisible();
-  await page.getByRole('button', { name: /^More/ }).click();
-  await page.getByRole('menuitem', { name: 'Withdraw this style' }).click();
-  await page.getByRole('button', { name: 'Withdraw', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'Share a new version' })).toBeVisible();
+  // Profiles knows it, and a new version starts from what the page says
+  await page.goto('#/profiles/my-show');
+  await expect(page.locator('[data-profile="my-show"]')).toContainText('Public');
+  await page.getByRole('link', { name: 'Its public page' }).click();
+  await page.getByRole('link', { name: 'Share a new version' }).click();
+  await expect(page.getByLabel('Good for (optional)')).toHaveValue('Cooking at home');
+  await expect(page.getByRole('button', { name: 'Publish version 2' })).toBeDisabled();
+  await page.goto('#/styles/morning-light/my-show');
+  await page.getByRole('button', { name: 'Withdraw' }).click();
+  await page.getByRole('alertdialog').or(page.getByRole('dialog')).getByRole('button', { name: 'Withdraw' }).click();
   await expect(list(page)).toBeVisible();
   await expect(tile(page, 'morning-light/my-show')).toHaveCount(0);
 });

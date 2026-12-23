@@ -81,7 +81,7 @@
   // profiles that build on a shared style. Opening this page asks nobody: the site is only contacted on a click.
   const shared = $derived(current ? hub.state?.profiles[current.id] ?? null : null);
   const fromSite = $derived(!!hub.state?.enabled && Object.keys(hub.state.profiles).length > 0);
-  $effect(() => { if (app.caps.hub) untrack(() => { hub.forTake = null; void hub.load(); }); });
+  $effect(() => { if (app.caps.hub) untrack(() => { hub.forTake = null; hub.forProfile = ''; void hub.load(); }); });
   async function checkStyles() {
     try { await hub.check(); if (!all.some((e) => hub.news(e.id))) app.toast('ok', 'Your styles are up to date.'); } catch (e) { const t = trouble(e); app.toast('error', t.title, t.text); }
   }
@@ -245,7 +245,7 @@
   <li class="prow" class:on={current?.id === e.id} data-profile={e.id}>
     <button class="pick" aria-current={current?.id === e.id ? 'true' : undefined} onclick={() => select(e.id)} onkeydown={(ev) => rowKeys(ev, e.id)}>
       <span class="name">{e.label}</span>
-      {#if changed(e)}<span class="mark">{e.kind === 'draft' ? 'Not saved' : 'Changed'}</span>{:else if hub.news(e.id)}<span class="mark">{hub.news(e.id)}</span>{/if}
+      {#if changed(e)}<span class="mark">{e.kind === 'draft' ? 'Not saved' : 'Changed'}</span>{:else if hub.news(e.id)}<span class="mark">{hub.news(e.id)}</span>{:else if hub.state?.shared?.[e.id]}<span class="mark quiet">Public</span>{/if}
     </button>
   </li>
 {/snippet}
@@ -416,7 +416,8 @@
             {/if}
           {/if}
         </p>
-        {#if shared}<a class="btn" href={styleHref(shared.split('@')[0])}>{hub.news(current.id) === 'Update' ? 'See the update' : 'Its shared style'}</a>
+        {#if shared}<a class="btn" href={styleHref(shared.split('@')[0])} onclick={() => { if (hub.news(current.id) === 'Update') hub.showUpdate = current.id; }}>{hub.news(current.id) === 'Update' ? 'See the update' : 'Its shared style'}</a>
+        {:else if hub.state?.shared?.[current.id]}<a class="btn" href={styleHref(hub.state.shared[current.id].style)}>Its public page</a>
         {:else if app.caps.hub && current.kind === 'own' && !dirty}<a class="btn" href="#/profiles/{encodeURIComponent(current.id)}/share">Share this style</a>{/if}
         {#if work}
           {#if current.kind === 'draft'}<button class="btn ghost" onclick={discard}>Discard</button>{/if}
@@ -451,6 +452,7 @@
   .prow.on .pick, .pick:hover { color: var(--c-text); }
   .pick .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mark { flex: none; color: var(--c-warning); font-size: var(--fs-micro); line-height: var(--lh-micro); }
+  .mark.quiet { color: var(--c-muted); }
   .find { display: flex; align-items: center; gap: var(--s-3); min-height: var(--h-sm); margin-top: var(--s-5); padding: 0 var(--s-4); border-radius: var(--r-sm); border: 0; background: none; color: var(--c-muted); font: inherit; text-decoration: none; cursor: pointer; }
   .find + .find { margin-top: 0; }
   .find:hover { background: var(--c-hover); color: var(--c-text); }

@@ -14,9 +14,9 @@
   const named = (yes: (a: SharedStyle['aspects'][number]) => boolean) => style.aspects.filter(yes).map((a) => ASPECTS[a.aspect] ?? a.aspect);
   const good = $derived(named((a) => a.well > a.badly)); const worse = $derived(named((a) => a.badly >= a.well && a.badly > 0));
   let open = $state(false); let stars = $state(0); let votes = $state<Record<string, string>>({}); let well = $state(''); let better = $state(''); let busy = $state(false); let bad = $state('');
-  let form = $state<HTMLElement>();
+  let form = $state<HTMLElement>(); let parts = $state(false);
   function start() {
-    stars = mine?.stars ?? 0; votes = { ...(mine?.aspects ?? {}) }; well = mine?.good ?? ''; better = mine?.better ?? ''; bad = ''; open = true;
+    stars = mine?.stars ?? 0; votes = { ...(mine?.aspects ?? {}) }; well = mine?.good ?? ''; better = mine?.better ?? ''; bad = ''; open = true; parts = Object.keys(votes).length > 0;
     requestAnimationFrame(() => form?.querySelector<HTMLElement>('input, button')?.focus());
   }
   const vote = (k: string, v: string) => { const next = { ...votes }; if (next[k] === v) delete next[k]; else next[k] = v; votes = next; };
@@ -42,10 +42,10 @@
         <form onsubmit={send} aria-label="Your rating">
           <fieldset class="stars"><legend>How good is it?</legend>
             <div>{#each [1, 2, 3, 4, 5] as n (n)}<label class:on={n <= stars}><input type="radio" name="stars" value={n} bind:group={stars} /><Icon name="star" size={20} /><span class="sr-only">{n} of 5</span></label>{/each}</div></fieldset>
-          <details open={Object.keys(votes).length > 0}><summary>Say what is good and what could be better (optional)</summary>
-            <div class="votes">{#each Object.entries(ASPECTS) as [k, label] (k)}<div role="group" aria-label={label}><span>{label}</span><span class="seg"><button type="button" aria-pressed={votes[k] === 'well'} onclick={() => vote(k, 'well')}>Good</button><button type="button" aria-pressed={votes[k] === 'badly'} onclick={() => vote(k, 'badly')}>Could be better</button></span></div>{/each}</div></details>
           <label class="text"><span>What do you like? (optional)</span><textarea class="input" rows="2" maxlength="500" bind:value={well}></textarea></label>
           <label class="text"><span>What would make it better? (optional)</span><textarea class="input" rows="2" maxlength="500" bind:value={better}></textarea></label>
+          <details bind:open={parts}><summary>Rate single parts, such as captions or sound (optional)</summary>
+            <div class="votes">{#each Object.entries(ASPECTS) as [k, label] (k)}<div role="group" aria-label={label}><span>{label}</span><span class="seg"><button type="button" aria-pressed={votes[k] === 'well'} onclick={() => vote(k, 'well')}>Good</button><button type="button" aria-pressed={votes[k] === 'badly'} onclick={() => vote(k, 'badly')}>Could be better</button></span></div>{/each}</div></details>
           {#if bad}<p class="bad" role="alert">{bad}</p>{/if}
           <div class="acts"><button class="btn lg" disabled={!stars || busy}>{busy ? 'Sending…' : 'Publish my rating'}</button><button type="button" class="btn ghost" onclick={() => (open = false)}>Cancel</button><span class="quiet">Public, as {hub.handle}</span></div>
         </form>

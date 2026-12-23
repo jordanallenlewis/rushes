@@ -33,13 +33,20 @@
     }, untrack(() => (plan ? 400 : 0)));
     return () => { clearTimeout(t); stop.abort(); };
   });
+  // a new version starts from what the page says today
+  let filled = false;
+  $effect(() => {
+    if (!plan || filled) return;
+    filled = true;
+    if (plan.base > 0 && plan.status !== 'withdrawn') app.client.sharedStyle(plan.style).then((s) => { good_for ||= s.good_for; not_for ||= s.not_for; }).catch(() => undefined);
+  });
   async function publish(e: SubmitEvent) {
     e.preventDefault(); if (!plan || !matches || busy || checking) return;
     busy = true; refused = [];
     try {
       const body = Object.fromEntries(Object.entries(said).filter(([, v]) => v));
       done = await app.client.stylePublish(profile, { ...body, base: plan.base, seen: plan.seen, confirm: typed.trim() });
-      hub.styles = null;
+      hub.styles = null; void hub.load();
     } catch (err) {
       // what the site said stays beside the button; what is shown above is looked at again, since it may have changed
       const t = trouble(err); const found = problemsOf(err); refused = found.length ? found : [t.kind === 'other' ? t.text : `${t.title}. ${t.text}`];
@@ -71,16 +78,19 @@
             {#if wrong}<div class="bad" role="alert"><p>{wrong.text}</p>{#each details as d (d)}<p>{d}</p>{/each}</div>{/if}
           </section>
           {#if plan}
-            <section class:dim={checking} aria-busy={checking}>
-              <h2>What becomes public</h2>
-              <p class="quiet">Your name on the site, {hub.handle}, the texts above, and these {plan.settings.length} settings:</p>
-              <dl>{#each plan.settings as s (s.key)}<div><dt>{sayLabel(s.key, s.label)}</dt><dd>{s.key === 'captions.size' ? sayCaptionSize(s.value, plan.settings.some((x) => x.key === 'render.height' && Number(x.value) > 1200)) : sayValue(s.key, s.value)}</dd></div>{/each}</dl>
-              {#if plan.lock_says_you_set.length}<p class="quiet">The file also names {plan.lock_says_you_set.length === 1 ? 'one more setting you changed, without its value' : `${plan.lock_says_you_set.length} more settings you changed, without their values`}: {plan.lock_says_you_set.map((k) => sayLabel(k, k)).join(', ')}.</p>{/if}
-              <details><summary>Show the exact file</summary><pre class="mono" data-testid="publish-file">{plan.file}</pre></details>
+            <section class:dim={checking} aria-busy={checking} aria-labelledby="sh-public">
+              <h2 id="sh-public">What becomes public</h2>
+              <dl>
+                <div><dt>By</dt><dd>{hub.handle}</dd></div><div><dt>Name</dt><dd>{plan.style.split('/')[1]}</dd></div>
+                {#if plan.description}<div><dt>Description</dt><dd>{plan.description}<br /><small>From your profile. Change it there.</small></dd></div>{/if}
+                {#if said.good_for}<div><dt>Good for</dt><dd>{said.good_for}</dd></div>{/if}{#if said.not_for}<div><dt>Not for</dt><dd>{said.not_for}</dd></div>{/if}{#if said.changes}<div><dt>What is new</dt><dd>{said.changes}</dd></div>{/if}
+                {#each plan.settings as s (s.key)}<div><dt>{sayLabel(s.key, s.label)}</dt><dd>{s.key === 'captions.size' ? sayCaptionSize(s.value, plan.settings.some((x) => x.key === 'render.height' && Number(x.value) > 1200)) : sayValue(s.key, s.value)}</dd></div>{/each}</dl>
+              <p class="quiet">With it go the usual settings it builds on, so that it looks the same everywhere.{#if plan.lock_says_you_set.length}{' '}That list also names {plan.lock_says_you_set.length === 1 ? 'a setting' : 'settings'} you changed, but not the value: {plan.lock_says_you_set.map((k) => sayLabel(k, k)).join(', ')}.{/if}</p>
+              <details><summary>Show the exact files</summary><h3>The style</h3><pre class="mono" data-testid="publish-file">{plan.file}</pre>{#if plan.lock}<h3>All settings</h3><pre class="mono" data-testid="publish-lock">{plan.lock}</pre>{/if}</details>
             </section>
             <section>
               <h2>What stays with you</h2>
-              {#if plan.left_out.length}<dl>{#each plan.left_out as l (l.key)}<div><dd>{l.why.charAt(0).toUpperCase() + l.why.slice(1)}</dd><dt class="mono">{l.key}</dt></div>{/each}</dl>{:else}<p class="quiet">Nothing had to be left out. Your videos, files and names of folders are never part of a style.</p>{/if}
+              {#if plan.left_out.length}<p class="quiet">Rushes leaves these settings of yours out, and why:</p><dl>{#each plan.left_out as l (l.key)}<div><dd>{l.why.charAt(0).toUpperCase() + l.why.slice(1)}</dd><dt class="mono">{l.key}</dt></div>{/each}</dl>{:else}<p class="quiet">Nothing had to be left out. Your videos, files and names of folders are never part of a style.</p>{/if}
             </section>
             <section class="last">
               <h2>Publish it</h2>
@@ -109,6 +119,7 @@
   small, .quiet { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
   dl { margin: 0; } dl > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--s-5); padding: var(--s-4) 0; border-bottom: 1px solid var(--c-line); } dt { color: var(--c-muted); overflow-wrap: anywhere; } dd { margin: 0; overflow-wrap: anywhere; }
   summary { width: fit-content; color: var(--c-muted); cursor: pointer; } pre { margin: var(--s-4) 0 0; padding: var(--s-6); overflow: auto; border-radius: var(--r-md); background: var(--c-raised); font-size: var(--fs-sm); line-height: var(--lh-md); user-select: text; }
+  h3 { margin-top: var(--s-5); font-size: var(--fs-md); } pre { max-height: 320px; }
   .last { padding-top: var(--s-7); border-top: 1px solid var(--c-line); }
   .acts { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--s-4); } .acts.mid { justify-content: center; margin-top: var(--s-6); }
   .bad { color: var(--c-danger); } .skeleton { height: 280px; }

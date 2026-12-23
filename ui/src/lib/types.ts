@@ -850,7 +850,7 @@ export type StyleSort = 'best' | 'new' | 'name';
 export type StyleFacts = Record<string, string | number | boolean>;
 export interface HubSignin { state: 'waiting' | 'done' | 'failed'; code: string; link: string; message: string }
 /** GET /api/hub: asks nobody. `profiles`: a profile of yours -> `handle/name@version`; `back`: the version an update can be undone to. */
-export interface HubState { enabled: boolean; address: string; handle: string; profiles: Record<string, string>; back?: Record<string, number>; signin: HubSignin | null }
+export interface HubState { enabled: boolean; address: string; handle: string; profiles: Record<string, string>; back?: Record<string, number>; shared?: Record<string, { style: string; version: number }>; signin: HubSignin | null }
 export interface StyleCard {
   id: string; handle: string; name: string; version: number; description: string; kind: StyleKind | ''; pace: StylePace | '';
   rating: { count: number; average: number | null }; comments: number; published_at: string; updated_at: string;
@@ -872,7 +872,7 @@ export interface StyleUpdate { profile: string; style: string; from: number; to:
 /** `newest`: null when the site no longer has the style, 0 when that cannot be told now. */
 export interface StyleHave { profile: string; style: string; version: number; newest: number | null; blocked: string | null }
 export interface StylePlan {
-  status?: string;
+  status?: string; description?: string; lock?: string;
   style: string; version: number; base: number; seen: string; file: string; licence: string; changed_settings: string[]; done: boolean; created?: boolean; note?: string;
   settings: { key: string; label: string; value: unknown; usual: unknown }[]; left_out: { key: string; class: string; why: string }[]; lock_says_you_set: string[];
 }

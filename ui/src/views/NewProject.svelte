@@ -30,7 +30,7 @@
   let folder = $state(''); let files = $state<TakeFile[]>([]); let other = $state(0); let growing = $state<Set<string>>(new Set()); let loadedFiles = $state(false);
   let fileError = $state(false);
   let profileError = $state(false);
-  let profiles = $state<ProfileRow[] | null>(null); let profile = $state(hub.picked ?? 'talking-head'); let startingRun = $state(false); let copied = $state(false); let nameInput = $state<HTMLInputElement | null>(null);
+  let profiles = $state<ProfileRow[] | null>(null); let profile = $state((hub.picked ?? hub.forProfile) || 'talking-head'); let startingRun = $state(false); let copied = $state(false); let nameInput = $state<HTMLInputElement | null>(null);
   interface Upload { name: string; size: number; sent: number; state: 'waiting' | 'sending' | 'done' | 'failed'; error?: string; }
   let uploads = $state<Upload[]>([]); let announce = $state(''); let dragging = $state(false); let fileInput = $state<HTMLInputElement | null>(null);
   let advancedOpen = $state(false);
@@ -58,7 +58,7 @@
   }
   onMount(() => {
     if (take && (hub.picked || hub.forTake === take)) step = 'profile'; // back from the shared styles
-    hub.forTake = null;
+    hub.forTake = null; hub.forProfile = '';
     hub.picked = null;
     if (!take) { if (!name) name = suggestTakeName(); queueMicrotask(() => nameInput?.select()); return; }
     void focusStep(step);
@@ -150,7 +150,7 @@
           {#if profileError || profiles?.length === 0}
             <div role="alert">{profileError ? 'Could not load profiles.' : 'No profiles available.'} <button class="btn" onclick={() => { profiles = null; profileError = false; }}>Try again</button></div>
           {:else if profiles === null}<div class="profile-grid" aria-busy="true">{#each [1,2,3] as n}<div class="choice skeleton" aria-hidden="true">{n}</div>{/each}</div>{:else}<fieldset class="profile-grid"><legend>Profile</legend>{#each profiles as item (item.name)}<label class="profile" title={item.name}><input type="radio" name="profile" value={item.name} bind:group={profile} /><span class="choice"><span class="profile-title"><b>{profileName(item.name)}</b>{#if basic(item.name)}<span class="basic-tag">Basic</span>{/if}</span><small>{description(item)}</small><small class="profile-id">{item.name}</small></span></label>{/each}</fieldset>
-            {#if app.caps.hub}<a class="btn ghost more-styles" href="#/styles" onclick={() => (hub.forTake = take)}><Icon name="search" />Find more styles</a>{/if}{/if}
+            {#if app.caps.hub}<a class="btn ghost more-styles" href="#/styles" onclick={() => { hub.forTake = take; hub.forProfile = profile; }}><Icon name="search" />Find more styles</a>{/if}{/if}
           <details class="advanced" bind:open={advancedOpen}><summary aria-expanded={advancedOpen}><span class="advanced-title"><span class="advanced-chevron"><Icon name="chevron-down" /></span>Review and pipeline choices</span><small>{choiceSummary}</small></summary><div class="advanced-body"><div class="mode-row"><div><h3>Autonomy</h3><p data-testid="autonomy-says">{autonomyText}</p></div><ModeChip /></div><div><h3>Pipeline preview</h3><div class="pipeline" aria-label="Pipeline preview">{#each graph.levels as level, i}<div class="level">{#each level.stages as stage}<span class="chip">{stage}</span>{/each}</div>{#if i < graph.levels.length - 1}<Icon name="next" />{/if}{/each}</div></div></div></details>
           <div class="nav"><button class="btn ghost" onclick={() => (step = 'footage')}><Icon name="back" />Footage</button><button class="btn primary" disabled={!profiles?.length} onclick={() => (step = 'start')}>Continue<Icon name="next" /></button></div>
         </section>

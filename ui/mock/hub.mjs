@@ -79,7 +79,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
   const yours = (id) => [...mine].filter(([, v]) => v.style === id).map(([k]) => k);
   const facts = (name) => (mine.has(name) ? STYLES.find((x) => x.id === mine.get(name).style)?.facts ?? USUAL : { ...USUAL, ...(BASES[name] ?? {}) });
   const differ = (from, to) => Object.keys(LABEL).filter((k) => from[k] !== to[k]).map((key) => ({ key, label: LABEL[key], about: '', from: from[key], to: to[key] }));
-  const state = () => ({ enabled: s.state !== 'off', address: 'https://styles.example', has_key: true, handle: s.handle, profiles: Object.fromEntries([...mine].map(([k, v]) => [k, `${v.style}@${v.version}`])), back: Object.fromEntries([...mine].filter(([, v]) => v.before).map(([k, v]) => [k, v.before])), signin: s.signin });
+  const state = () => ({ enabled: s.state !== 'off', address: 'https://styles.example', has_key: true, shared: Object.fromEntries(s.own.filter((x) => x.profile).map((x) => [x.profile, { style: x.id, version: x.version }])), handle: s.handle, profiles: Object.fromEntries([...mine].map(([k, v]) => [k, `${v.style}@${v.version}`])), back: Object.fromEntries([...mine].filter(([, v]) => v.before).map(([k, v]) => [k, v.before])), signin: s.signin });
 
   route('POST', '/__mock/hub', async (req, res) => {
     const b = await body(req);
@@ -188,13 +188,13 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     const old = s.own.find((x) => x.id === id); const next = (old?.version ?? 0) + 1;
     const seen = crypto.createHash('sha256').update(JSON.stringify([id, next, b.changes, b.good_for, b.not_for])).digest('hex');
     const file = `description = "My own style"\nextends = "builtin:talking-head"\n\n[share]\nformat = 1\nid = "${id}"\nversion = ${next}\nlicence = "CC0-1.0"\n\n[captions]\nsize = 0.1\nstyle = "highlight"\n\n[cut]\nmax_pause = 0.35\n`;
-    const plan = { style: id, version: next, base: next - 1, licence: 'CC0-1.0', changes: b.changes ?? '', good_for: b.good_for ?? '', not_for: b.not_for ?? '', file, lock: '', lock_says_you_set: ['hardware.where.matte'], seen, changed_settings: old ? ['cut.max_pause'] : [],
+    const plan = { style: id, version: next, base: next - 1, licence: 'CC0-1.0', changes: b.changes ?? '', good_for: b.good_for ?? '', not_for: b.not_for ?? '', file, status: old ? 'public' : '', description: 'My own style', lock: `${JSON.stringify({ format: 1, settings: { ...USUAL, 'captions.size': 0.1, 'captions.style': 'highlight', 'cut.max_pause': 0.35 }, you_set: ['hardware.where.matte'] }, null, 1)}\n`, lock_says_you_set: ['hardware.where.matte'], seen, changed_settings: old ? ['cut.max_pause'] : [],
       settings: [['captions.size', 0.1], ['captions.style', 'highlight'], ['cut.max_pause', 0.35]].map(([key, value]) => ({ key, label: LABEL[key], about: '', value, usual: USUAL[key] })),
       left_out: [{ key: 'scan.words', class: 'private', why: 'words you look for can be private' }, { key: 'sound.music_file', class: 'path', why: 'a file on your computer' }, { key: 'llm.model', class: 'machine', why: 'the AI service you use' }] };
     if (!b.confirm) return send(res, 200, env('profile publish', { ...plan, done: false }));
     if (b.confirm !== id) return say(res, 403, 'profile publish', 'confirm', 'the name was not typed');
     if (b.seen !== seen) return say(res, 409, 'profile publish', 'changed', 'it is not what you were shown any more');
-    s.own = [{ ...STYLES[0], id, handle: s.handle, name, version: next, description: 'My own style', facts: { ...USUAL, 'captions.size': 0.1, 'captions.style': 'highlight', 'cut.max_pause': 0.35 }, rating: { count: 0, average: null }, good_for: b.good_for ?? '', not_for: b.not_for ?? '', clip: false, videos: [], age: 0, changes: b.changes ?? '' }, ...s.own.filter((x) => x.id !== id)];
+    s.own = [{ ...STYLES[0], id, profile: p.profile, handle: s.handle, name, version: next, description: 'My own style', facts: { ...USUAL, 'captions.size': 0.1, 'captions.style': 'highlight', 'cut.max_pause': 0.35 }, rating: { count: 0, average: null }, good_for: b.good_for ?? '', not_for: b.not_for ?? '', clip: false, videos: [], age: 0, changes: b.changes ?? '' }, ...s.own.filter((x) => x.id !== id)];
     s.gone.delete(id);
     send(res, 200, env('profile publish', { ...plan, created: true, page: `https://styles.example/styles/${id}`, note: '', done: true }));
   });
