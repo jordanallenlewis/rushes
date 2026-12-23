@@ -440,7 +440,7 @@ export class Client {
   hub(): Promise<HubState> { return this.get('api/hub'); }
   hubSwitch(enabled: boolean): Promise<HubState> { return this.post('api/hub', { enabled }); }
   hubSignIn(): Promise<HubSignin> { return this.post('api/hub/signin', {}); }
-  hubSignOut(): Promise<{ signed_out: boolean }> { return this.post('api/hub/signout', {}); }
+  hubSignOut(): Promise<{ signed_out: boolean; told?: boolean }> { return this.post('api/hub/signout', {}); }
   sharedStyles(query: { q?: string; kind?: string; pace?: string; sort?: string; page?: number }, signal?: AbortSignal): Promise<StyleList> { return this.request('GET', 'api/hub/styles', query, undefined, signal); }
   stylesBy(handle: string, page = 1): Promise<StyleList> { return this.get(`api/hub/people/${enc(handle)}`, { page }); }
   styleUpdates(): Promise<{ profiles: StyleHave[] }> { return this.get('api/hub/updates'); }

@@ -10,7 +10,7 @@ class Hub {
   state = $state.raw<HubState | null>(null);
   q = $state(''); kind = $state(''); pace = $state(''); sort = $state<StyleSort>('best');
   styles = $state.raw<StyleCard[] | null>(null);
-  page = $state(1); more = $state(false); copyOf = $state<string | null>(null);
+  page = $state(1); more = $state(false); copyOf = $state<string | null>(null); copyBecause = $state('');
   loading = $state(false); trouble = $state.raw<Trouble | null>(null);
   scroll = 0;
   /** The project that is waiting for a style, and the one picked for it. */
@@ -20,6 +20,8 @@ class Hub {
   /** What the last check for updates said. Only asked when the person opens shared styles or presses the button. */
   have = $state.raw<StyleHave[]>([]);
   checking = $state(false); checked = $state(false);
+  /** Signed out here, but the site could not be told. */
+  untold = $state(false);
   signing = $state(false); signProblem = $state('');
   /** The card or page whose clip is playing: one at a time. */
   playing = $state('');
@@ -45,7 +47,7 @@ class Hub {
       if (n !== this.asked) return;
       const known = new Set(next ? this.styles?.map((s) => s.id) : []);
       this.styles = next ? [...(this.styles ?? []), ...d.styles.filter((s) => !known.has(s.id))] : d.styles;
-      this.page = page; this.more = d.more && page < 50; this.copyOf = d.copy_of; this.trouble = null;
+      this.page = page; this.more = d.more && page < 50; this.copyOf = d.copy_of; this.copyBecause = d.copy_because ?? ''; this.trouble = null;
     } catch (e) {
       if (n !== this.asked) return;
       if (next) app.toast('error', trouble(e).title, trouble(e).text); else { this.trouble = trouble(e); this.styles = null; }
@@ -70,7 +72,7 @@ class Hub {
 
   async signIn(): Promise<void> {
     if (this.signing) return;
-    this.signing = true; this.signProblem = '';
+    this.signing = true; this.signProblem = ''; this.untold = false;
     try {
       const signin = await app.client.hubSignIn();
       if (this.state) this.state = { ...this.state, signin };
@@ -96,7 +98,7 @@ class Hub {
     await this.load();
   }
   async signOut(): Promise<void> {
-    try { await app.client.hubSignOut(); await this.load(); app.toast('ok', 'Signed out'); } catch (e) { app.error(e, 'Could not sign out'); }
+    try { const d = await app.client.hubSignOut(); await this.load(); this.untold = d.signed_out && d.told === false; if (!this.untold) app.toast('ok', 'Signed out'); } catch (e) { app.error(e, 'Could not sign out'); }
   }
 }
 export const hub = new Hub();

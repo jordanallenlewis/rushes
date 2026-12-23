@@ -43,7 +43,8 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     return [...s.own, ...base].filter((x) => !s.gone.has(x.id) && !s.blocked.has(x.id));
   };
   const file = (x, ending) => { const f = path.join(CLIPS, `${(x.from ?? x.id).replace('/', '--')}.${ending}`); return x.clip && fs.existsSync(f) ? f : null; };
-  const down = () => s.state === 'down';
+  const down = () => s.state === 'down' || s.state === 'resting';
+  const because = () => (s.state === 'resting' ? 'the hub has answered enough for today' : s.state === 'down' ? 'the hub cannot be reached right now' : '');
   const card = (x) => ({
     id: x.id, handle: x.handle, name: x.name, version: version(x), description: x.description, extends: x.extends, kind: x.kind, pace: paceOf(x.facts), rating: x.rating,
     comments: count(x), published_at: published(x), updated_at: published(x), facts: x.facts, poster: !down() && !!file(x, 'jpg'), clip: !down() && !!file(x, 'mp4'), good_for: x.good_for, not_for: x.not_for, licence: 'CC0-1.0', same_as: null,
@@ -53,6 +54,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
   const say = (res, status, command, code, message, more = {}) => send(res, status, { ...env(command, null, { kind: status >= 500 ? 'engine_unavailable' : 'usage', message, stage: null, file: null, fix: '' }), data: { code, ...more } });
   /** What stops a request before it is answered; true when it was. */
   const stopped = (res, command, copy = false) => {
+    if (s.deny && !copy) return !say(res, 503, command, s.deny[0], 'the hub can take no more', { retry_after: s.deny[1] }) || true;
     if (s.state === 'off') return !say(res, 409, command, 'off', 'shared styles from the internet are switched off here') || true;
     if (s.state === 'closed') return !say(res, 503, command, 'closed', 'shared styles are not open yet') || true;
     if (s.state === 'nothing' || (down() && !copy)) return !say(res, 503, command, 'unreachable', 'the hub cannot be reached right now') || true;
@@ -61,7 +63,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
   const outside = (res, command) => { if (s.handle) return false; say(res, 409, command, 'signed_out', 'you are not signed in to the hub'); return true; };
   const find = (res, command, p) => {
     const id = `${p.handle}/${p.name}`;
-    if (s.blocked.has(id)) { say(res, 409, command, 'blocked', `${id} was blocked by the people who run the hub: it pretends to be someone else`); return null; }
+    if (s.blocked.has(id)) { say(res, 409, command, 'blocked', `${id} was blocked by the people who run the hub: they took the whole style down`); return null; }
     const x = all().find((y) => y.id === id);
     if (!x) say(res, 404, command, 'not_found', `there is no shared style ${id}: it may have been withdrawn`);
     return x ?? null;
@@ -81,9 +83,11 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
 
   route('POST', '/__mock/hub', async (req, res) => {
     const b = await body(req);
-    if (b.reset) { mine.forEach((_, k) => profiles.delete(k)); mine.clear(); s.own = []; s.gone.clear(); s.blocked.clear(); s.news.clear(); s.signin = null; s.handle = ''; s.slow = 0; s.state = 'open'; fresh(); }
+    if (b.reset) { mine.forEach((_, k) => profiles.delete(k)); mine.clear(); s.own = []; s.gone.clear(); s.blocked.clear(); s.news.clear(); s.signin = null; s.handle = ''; s.slow = 0; s.deny = null; s.untold = false; s.state = 'open'; fresh(); }
     if (b.state) s.state = b.state;
     if ('handle' in b) s.handle = b.handle;
+    if ('deny' in b) s.deny = b.deny; // [code, seconds]: every request that is not the list or a page
+    if ('untold' in b) s.untold = b.untold;
     if ('slow' in b) s.slow = b.slow;
     if (b.confirm && s.signin) { s.handle = b.confirm; s.signin = { state: 'done', code: '', link: '', message: '' }; }
     if (b.refuse && s.signin) s.signin = { state: 'failed', code: '', link: '', message: 'the sign-in was refused in the browser' };
@@ -103,13 +107,13 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     const hit = all().filter((x) => words.every((w) => `${x.id} ${x.description} ${x.good_for}`.toLowerCase().includes(w)) && (!q.get('kind') || x.kind === q.get('kind')) && (!q.get('pace') || paceOf(x.facts) === q.get('pace')));
     const by = { best: (a, b) => (b.rating.average ?? 0) - (a.rating.average ?? 0), new: (a, b) => a.age - b.age, name: (a, b) => a.name.localeCompare(b.name) }[q.get('sort') || 'best'];
     hit.sort(by);
-    send(res, 200, env('profile search', { styles: hit.slice((page - 1) * 24, page * 24).map(card), page, more: hit.length > page * 24, copy_of: down() ? COPY : null }));
+    send(res, 200, env('profile search', { styles: hit.slice((page - 1) * 24, page * 24).map(card), page, more: hit.length > page * 24, copy_of: down() ? COPY : null, copy_because: because() }));
   });
   route('GET', '/api/hub/people/{handle}', (req, res, p) => {
     if (stopped(res, 'serve hub person', true)) return;
     const theirs = all().filter((x) => x.handle === p.handle);
     if (!theirs.length) return say(res, 404, 'serve hub person', 'not_found', `nobody called @${p.handle} shares styles`);
-    send(res, 200, env('serve hub person', { handle: p.handle, styles: theirs.map(card), page: 1, more: false, copy_of: down() ? COPY : null }));
+    send(res, 200, env('serve hub person', { handle: p.handle, styles: theirs.map(card), page: 1, more: false, copy_of: down() ? COPY : null, copy_because: because() }));
   });
   route('GET', '/api/hub/updates', (req, res) => {
     if (stopped(res, 'profile update', true)) return;
@@ -120,7 +124,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     for (const r of rows) for (const [k, v] of Object.entries(r.aspects)) (votes[k] ??= { aspect: k, well: 0, 'so-so': 0, badly: 0 })[v]++;
     const n = version(x);
     send(res, 200, env('profile look', { ...card(x), versions: Array.from({ length: down() ? 1 : n }, (_, i) => ({ version: n - i, release: '0.4.0', extends: x.extends, parent: null, changes: i === 0 ? x.changes : i === n - 1 ? '' : 'Smaller fixes.', changed_settings: i === n - 1 ? [] : ['captions.position'], published_at: new Date(Date.parse(published(x)) - i * 12 * 864e5).toISOString() })),
-      videos: x.videos ?? [], measured: {}, copy_of: down() ? COPY : null, ratings: down() ? [] : rows, aspects: down() ? [] : Object.values(votes), yours: yours(x.id), your_versions: Object.fromEntries(yours(x.id).map((k) => [k, mine.get(k).version])) }));
+      videos: x.videos ?? [], measured: {}, copy_of: down() ? COPY : null, copy_because: because(), ratings: down() ? [] : rows, aspects: down() ? [] : Object.values(votes), yours: yours(x.id), your_versions: Object.fromEntries(yours(x.id).map((k) => [k, mine.get(k).version])) }));
   }, 'profile look', { copy: true }));
   for (const [ending, what] of [['jpg', 'poster.jpg'], ['mp4', 'clip.mp4']])
     route('GET', `${ONE}/${what}`, about((res, x, b, url, req) => { const f = file(x, ending); if (!f) return say(res, 404, 'serve hub picture', 'not_found', 'this style has no preview yet'); sendFile(req, res, f, { 'Cache-Control': 'private, max-age=600' }); }, 'serve hub picture'));
@@ -195,5 +199,5 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     send(res, 200, env('profile publish', { ...plan, created: true, page: `https://styles.example/styles/${id}`, note: '', done: true }));
   });
   route('POST', '/api/hub/signin', (req, res) => { if (stopped(res, 'profile sign-in')) return; s.signin = { state: 'waiting', code: 'BCDF-GHJK', link: 'https://styles.example/hub/device?code=BCDF-GHJK', message: '' }; send(res, 200, env('profile sign-in', s.signin)); });
-  route('POST', '/api/hub/signout', (req, res) => { const was = !!s.handle; s.handle = ''; s.signin = null; send(res, 200, env('profile sign-out', { signed_out: was })); });
+  route('POST', '/api/hub/signout', (req, res) => { const was = !!s.handle; s.handle = ''; s.signin = null; send(res, 200, env('profile sign-out', { signed_out: was, told: was && !s.untold })); });
 }

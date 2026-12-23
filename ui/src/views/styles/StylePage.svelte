@@ -6,7 +6,7 @@
   import { ApiError } from '../../lib/api';
   import { profileName } from '../../lib/home';
   import { hub } from '../../lib/hub.svelte';
-  import { sayChanges, sayFacts, sayLabel, styleName, trouble, when, type Trouble } from '../../lib/styleWords';
+  import { sayChanges, sayCopy, sayFacts, sayLabel, styleName, trouble, when, type Trouble } from '../../lib/styleWords';
   import type { ProfileRow, Run, SharedStyle, StyleCompare, Take } from '../../lib/types';
   import ConfirmDialog from '../../components/ConfirmDialog.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -18,6 +18,7 @@
   import HubTrouble from '../../components/styles/HubTrouble.svelte';
   import Ratings from '../../components/styles/Ratings.svelte';
   import ReportForm from '../../components/styles/ReportForm.svelte';
+  import SignedOutHere from '../../components/styles/SignedOutHere.svelte';
   import SignIn from '../../components/styles/SignIn.svelte';
   import Stars from '../../components/styles/Stars.svelte';
   import StyleMedia from '../../components/styles/StyleMedia.svelte';
@@ -135,7 +136,8 @@
         </div>
       </header>
       {#if asking && !hub.handle}<SignIn why="Sign in to rate, comment and share your own styles." />{/if}
-      {#if offline}<p class="note" data-testid="copy-of"><Icon name="cloud" size={14} />The site cannot be reached. This is the copy of {when(style.copy_of)}. {have.length ? 'Yours keeps working.' : 'You can get this style when you are online again.'}</p>{/if}
+      <SignedOutHere />
+      {#if offline}<p class="note" data-testid="copy-of"><Icon name="cloud" size={14} />{sayCopy(style.copy_of, style.copy_because)}. {have.length ? 'Yours keeps working.' : 'You can get this style when the site answers again.'}</p>{/if}
 
       <div class="cols">
         <div class="left">

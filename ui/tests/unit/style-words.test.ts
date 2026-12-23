@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../src/lib/api';
 import { hashFor, parseHash } from '../../src/lib/app.svelte';
-import { problemsOf, sayChanges, sayFacts, sayValue, styleName, trouble, when } from '../../src/lib/styleWords';
+import { problemsOf, sayChanges, sayCopy, sayFacts, sayValue, styleName, trouble, when } from '../../src/lib/styleWords';
 import type { Envelope } from '../../src/lib/types';
 
 const facts = { 'cut.max_pause': 0.3, 'captions.burn': true, 'captions.size': 0.11, 'moves.style': 'energetic', 'sound.music': 'none', 'render.width': 1920, 'render.height': 1080 };
@@ -43,14 +43,22 @@ describe('what a style does, in words', () => {
 
 describe('what went wrong, for a person', () => {
   it('names each state and never a command or "hub"', () => {
-    for (const [code, kind] of [['closed', 'closed'], ['off', 'off'], ['unreachable', 'unreachable'], ['signed_out', 'signed_out'], ['not_found', 'gone'], ['blocked', 'blocked'], ['bad_signature', 'old'], ['daily_limit', 'other'], ['new_word', 'other']]) {
+    for (const [code, kind] of [['closed', 'closed'], ['off', 'off'], ['unreachable', 'unreachable'], ['signed_out', 'signed_out'], ['not_found', 'gone'], ['blocked', 'blocked'], ['bad_signature', 'old'], ['daily_limit', 'busy'], ['gone', 'gone'], ['hub_full', 'busy'], ['busy', 'busy'], ['resting', 'busy'], ['new_word', 'other']]) {
       const t = trouble(error(code));
       expect(t.kind).toBe(kind);
       expect(`${t.title} ${t.text}`).not.toMatch(/\bhub\b|rushes profile|undefined/);
     }
   });
-  it('says why a style was blocked', () => {
-    expect(trouble(error('blocked', 409, 'a/b was blocked by the people who run the hub: it is spam')).text).toBe('The people who run the site blocked it: it is spam.');
+  it('says that a style was taken down, and never more about why', () => {
+    expect(trouble(error('blocked', 409, 'a/b was blocked by the people who run the hub: they stopped this version')).text).toBe('The people who run the site stopped this version of it.');
+    expect(trouble(error('blocked', 409, 'a/b was blocked by the people who run the hub: a private note')).text).toBe('The people who run the site took it down.');
+    expect(trouble(error('removed')).kind).toBe('blocked');
+  });
+  it('says when to try again, when the site did', () => {
+    expect(trouble(error('busy', 503, 'x', { retry_after: 90 })).text).toBe('Try again in 2 minutes.');
+    expect(trouble(error('resting', 503, 'x', { retry_after: 20000 })).text).toContain('Try again in 6 hours.');
+    expect(trouble(error('hub_full', 503)).text).toContain('Try again later.');
+    expect(sayCopy('2026-12-19T10:00:00Z', 'the hub has answered enough for today')).toBe('The site has answered enough for today. This is the copy of 19 December 2026');
   });
   it('lists what the site found', () => {
     expect(problemsOf(error('refused', 400, 'no', { problems: [{ key: 'good_for', text: 'Take the address out.' }, {}] }))).toEqual(['Take the address out.']);

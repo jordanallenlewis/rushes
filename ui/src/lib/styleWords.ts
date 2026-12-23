@@ -94,24 +94,41 @@ export function when(iso: string | null | undefined): string {
   return t && !Number.isNaN(t.getTime()) ? t.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
 }
 
-export type HubTrouble = 'closed' | 'off' | 'unreachable' | 'signed_out' | 'gone' | 'blocked' | 'old' | 'other';
+export type HubTrouble = 'closed' | 'off' | 'unreachable' | 'signed_out' | 'gone' | 'blocked' | 'old' | 'busy' | 'other';
 export interface Trouble { kind: HubTrouble; title: string; text: string }
 /** One sentence for what went wrong and one for the way on. The server's own words name commands; these name the page. */
 export function trouble(e: unknown): Trouble {
   const code = e instanceof ApiError ? String((e.envelope?.data as { code?: unknown } | null)?.code ?? '') : '';
   const said = e instanceof ApiError && e.envelope?.error ? sentence(e.message) : '';
   if (e instanceof ApiError && e.status === 0) return { kind: 'other', title: 'Rushes is not running', text: 'Start it again, then reload this page.' };
+  const again = `Try again ${inTime((e as ApiError | undefined)?.envelope?.data)}.`;
   switch (code) {
     case 'closed': return { kind: 'closed', title: 'Shared styles are not open yet', text: 'The site where people share styles is still being built. Until then you can send a style as a file: export it from one Rushes and import it in another.' };
     case 'off': return { kind: 'off', title: 'Shared styles are switched off', text: 'Rushes does not ask the internet for styles while this is off. Styles you have keep working.' };
     case 'unreachable': case 'bad_answer': return { kind: 'unreachable', title: 'The site cannot be reached', text: 'Styles you have keep working. Try again when you are online.' };
     case 'signed_out': return { kind: 'signed_out', title: 'You are signed out', text: 'Sign in, then do it again. Nothing you wrote is lost.' };
-    case 'not_found': case 'not_listed': return { kind: 'gone', title: 'This style is not shared any more', text: 'Its author may have withdrawn it. If you have it, it keeps working.' };
-    case 'blocked': return { kind: 'blocked', title: 'This style was taken down', text: `The people who run the site blocked it${said.includes(': ') ? `: ${said.slice(said.indexOf(': ') + 2)}` : '.'}` };
+    case 'not_found': case 'not_listed': case 'gone': return { kind: 'gone', title: 'This style is not shared any more', text: 'Its author may have withdrawn it. If you have it, it keeps working.' };
+    // only whether it is one version or all of it: what the people who run the site wrote about it stays with them
+    case 'blocked': case 'removed': return { kind: 'blocked', title: 'This style was taken down', text: /stopped this version/.test(said) ? 'The people who run the site stopped this version of it.' : 'The people who run the site took it down.' };
     case 'no_key': case 'no_index': case 'expired': case 'bad_signature': case 'old_index': return { kind: 'old', title: 'This style cannot be checked right now', text: 'Rushes only takes styles whose list it can verify. Try again later, and update Rushes if it stays like this.' };
-    case 'rate_limited': case 'daily_limit': return { kind: 'other', title: 'Too many at once', text: 'Wait a while, then try again.' };
+    case 'rate_limited': case 'daily_limit': return { kind: 'busy', title: 'Too many at once', text: `The site takes only so much from one person. ${again}` };
+    case 'hub_full': return { kind: 'busy', title: 'The site is full', text: `Nothing was stored there. ${again}` };
+    case 'busy': return { kind: 'busy', title: 'Too many people are signing in', text: again };
+    case 'resting': return { kind: 'busy', title: 'The site has answered enough for today', text: `Styles you have keep working. ${again}` };
     default: return { kind: 'other', title: 'That did not work', text: said || 'Try again in a moment.' };
   }
+}
+/** When the site said to come back, "later" when it did not. */
+function inTime(data: unknown): string {
+  const s = num((data as { retry_after?: unknown } | null)?.retry_after);
+  if (!s || s < 0) return 'later';
+  const [n, unit] = s < 60 ? [Math.ceil(s), 'second'] : s < 5400 ? [Math.ceil(s / 60), 'minute'] : [Math.ceil(s / 3600), 'hour'];
+  return `in ${n} ${unit}${n === 1 ? '' : 's'}`;
+}
+/** Above a copy of the list or of a style: why it is one, and from when. */
+export function sayCopy(of: string | null | undefined, because = ''): string {
+  const why = /enough for today/.test(because) ? 'The site has answered enough for today.' : /cannot be reached|^$/.test(because) ? 'The site cannot be reached.' : 'The site cannot be asked right now.';
+  return `${why} This is the copy of ${when(of)}`;
 }
 function sentence(s: string): string {
   const t = s.replaceAll('the hub', 'the site').trim();

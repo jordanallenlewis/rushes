@@ -77,10 +77,41 @@ test('without the site: the copy with its date, and yours still works', async ({
   await page.goto('#/styles');
   await expect(page.getByTestId('copy-of')).toContainText('19 December 2026');
   await tile(page, 'slow-river/calm-talk').getByRole('link').click();
-  await expect(page.getByTestId('copy-of')).toContainText('You can get this style when you are online again');
+  await expect(page.getByTestId('copy-of')).toContainText('You can get this style when the site answers again');
   await expect(page.getByRole('button', { name: 'Get this style' })).toHaveCount(0);
   await page.goto(`#/styles/${Q}`);
   await expect(page.getByTestId('copy-of')).toContainText('Yours keeps working');
+});
+
+test('a site that is full, busy or resting says so, and when to try again', async ({ page }) => {
+  await set(page, { state: 'resting' });
+  await page.goto('#/styles');
+  await expect(page.getByTestId('copy-of')).toContainText('The site has answered enough for today. This is the copy of 19 December 2026');
+  await set(page, { reset: true, handle: 'morning-light' });
+  await set(page, { handle: 'morning-light' });
+  await page.goto(`#/styles/${Q}`);
+  await page.getByRole('button', { name: 'Write a comment' }).click();
+  await page.getByLabel('Your comment').fill('Thank you');
+  await set(page, { deny: ['hub_full', 7000] });
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText('The site is full. Nothing was stored there. Try again in 2 hours.');
+  await expect(page.getByLabel('Your comment')).toHaveValue('Thank you');
+});
+
+test('signing out when the site cannot be told says so, with the way to end it there', async ({ page }) => {
+  await set(page, { handle: 'morning-light', untold: true });
+  await page.goto('#/styles');
+  await page.getByRole('button', { name: /^More: sign in/ }).click();
+  await page.getByRole('menuitem', { name: 'Sign out morning-light' }).click();
+  await expect(page.getByTestId('untold')).toContainText('The site could not be told');
+  await expect(page.getByRole('link', { name: 'Open your page' })).toHaveAttribute('href', 'https://styles.example/hub');
+});
+
+test('a picture that cannot be shown leaves the drawing, and nothing looks broken', async ({ page }) => {
+  await page.route('**/poster.jpg*', (r) => r.fulfill({ status: 502, body: '' }));
+  await page.goto('#/styles');
+  await expect(tile(page, Q).locator('.media svg').first()).toBeVisible();
+  await expect(tile(page, Q).locator('img')).toHaveCount(0);
 });
 
 test('withdrawn and blocked styles', async ({ page }) => {
@@ -91,7 +122,7 @@ test('withdrawn and blocked styles', async ({ page }) => {
   await set(page, { reset: true, block: Q, have: ['fast', Q, 2] });
   await set(page, { block: Q, have: ['fast', Q, 2] });
   await page.reload();
-  await expect(page.getByText('The people who run the site blocked it: it pretends to be someone else.')).toBeVisible();
+  await expect(page.getByText('The people who run the site took it down.')).toBeVisible();
   await page.getByRole('button', { name: 'Remove fast' }).click();
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(page.getByText('You have it as')).toHaveCount(0);
