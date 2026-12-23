@@ -451,6 +451,7 @@ def plan(
     taken: list[float] = []
     chosen: dict[int, dict] = {}
     used: set[int] = set()  # one move per moment
+    still = set(cfg.get("asked_still") or ())  # approved: here only a cut cover may change the framing
     push_room = S.push[0] <= lo_p - MIN_STEP + 1e-9
     for k in dict.fromkeys((cfg.get("asked_push") or {}).values()):  # approved: no budget or gap turns it down
         i = info[k]
@@ -472,7 +473,9 @@ def plan(
         k, kd = c["k"], c["kind"]
         why = None
         trial = sorted([*taken, c["t"]])
-        if k in chosen:
+        if k in still:
+            why = "the approved storyboard holds the picture still"
+        elif k in chosen:
             why = "another move already covers this piece"
         elif kd == "punch-in" and any(j in chosen and chosen[j]["kind"] == "punch-in" for j in (k - 1, k + 1)):
             why = "a punch-in right next to it already covers the cut"
@@ -551,7 +554,7 @@ def plan(
         moves.append(m)
 
     if flow:
-        moves += _plan_flow(out, pieces, info, moves, set(chosen), fps, S, cap, head, taken, per_min, gap_s, vetoed, S_of)
+        moves += _plan_flow(out, pieces, info, moves, set(chosen) | still, fps, S, cap, head, taken, per_min, gap_s, vetoed, S_of)
     covers, dissolves, seen = _plan_covers(out, pieces, info, moves, fps, frames, S, cap, head)
     moves += covers
     moves.sort(key=lambda m: m["f0"])

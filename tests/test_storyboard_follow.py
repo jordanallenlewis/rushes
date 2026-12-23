@@ -3,7 +3,7 @@
 import pytest
 
 from rushes.artifacts import read_artifact
-from rushes.picture.moves import gates
+from rushes.picture.moves import COVER_KINDS, gates
 from rushes.pipeline import load_stages, load_state, run_stage
 from rushes.stages.cut import timeline
 from rushes.storyboard import bind, follow, pins
@@ -182,7 +182,8 @@ def moved(tmp_path, asks_of, *overrides):
     assert run_stage(ctx, load_stages()["moves"]), load_state(ctx)["stages"]["moves"].get("error")
     ok, info = gates(read_artifact(ctx.w("moves.json"), "moves"))
     assert all(ok.values()), (ok, info)
-    rows = read_artifact(ctx.work / "followed/moves.json", "followed")["rows"]
+    said = ctx.work / "followed/moves.json"
+    rows = read_artifact(said, "followed")["rows"] if said.exists() else []
     return read_artifact(ctx.w("moves.json"), "moves"), rows
 
 
@@ -190,6 +191,18 @@ def test_the_camera_moves_in_where_approved(tmp_path):
     doc, rows = moved(tmp_path, lambda p: [camera(3, p)], "moves.max_per_min=0.1")
     assert [m["piece"] for m in doc["moves"] if "approved storyboard" in m["reason"]] == [3]
     assert rows[0]["state"] == "followed"
+
+
+def test_the_picture_is_held_still_where_somebody_decided_it(tmp_path):
+    """Only what hides a jump at a cut is left; the rules' own push-ins and slow moves stay away."""
+    calm = lambda doc, ks: [m for m in doc["moves"] if m["piece"] in ks and m["kind"] not in COVER_KINDS]  # noqa: E731
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    free, _ = moved(tmp_path / "a", lambda p: [])
+    busy = {m["piece"] for m in calm(free, range(99))}
+    assert busy  # without the decision the camera does move there
+    doc, rows = moved(tmp_path / "b", lambda p: [camera(k, p) | {"key": f"beat:{k:02x}/still"} for k in sorted(busy)])
+    assert not calm(doc, busy) and {r["state"] for r in rows} == {"followed"}
 
 
 @pytest.mark.parametrize("bars", ["shown", "cut-off", "cut-off-large"])

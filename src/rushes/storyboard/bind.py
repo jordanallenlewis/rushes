@@ -244,6 +244,8 @@ def pins_of(approved: dict, rows: list[dict], ingest: dict | None = None) -> dic
             out["moves"].append({"key": f"{p['id']}/join", **where[k], "next": where[k + 1]})
         if (p["camera"] or {}).get("kind") == "push-in":
             out["moves"].append({"key": f"{p['id']}/camera", **where[k]})
+        elif (p["camera"] or {}).get("kind") == "still":  # somebody decided it; no camera at all leaves it to the profile
+            out["moves"].append({"key": f"{p['id']}/still", **where[k]})
         for n, c in enumerate(p["cards"]):
             at = r["at"].get(c["t"]) if c.get("t") is not None else None
             card = {"kind": c["kind"], "text": c["text"], "sub": c.get("sub") or "", "at": at}

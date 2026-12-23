@@ -1102,6 +1102,7 @@ def moves(ctx: Ctx) -> None:
     clock = follow.Clock(edl["pieces"], words, fps)
     if asked:
         cfg["asked_push"] = follow.pushes([a for a in asked if a["key"].endswith("/camera")], clock)
+        cfg["asked_still"] = follow.stills([a for a in asked if a["key"].endswith("/still")], clock)
         cfg["asked_dissolve"] = follow.dissolves([a for a in asked if a["key"].endswith("/join")], clock)
         cfg["asked_frames"] = max(M.DISSOLVE_FRAMES, round((J.join_s(ctx.p, "layout") or 0.25) * fps))
     screen_doc, screen_moves, screen_pieces = screen_plan(ctx, ing, edl, an, words, head, src, fps, edits=cfg["vetoes"],

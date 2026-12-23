@@ -173,6 +173,18 @@ def pushes(asks: list[dict], clock: Clock) -> dict[str, int]:
     return out
 
 
+def stills(asks: list[dict], clock: Clock) -> list[int]:
+    """The pieces a part that is held still fills for the most part."""
+    out: set[int] = set()
+    for ask in asks:
+        for _, _, f0, f1 in clock.stretches(ask):
+            for k, p in enumerate(clock.pieces):
+                a, b = int(p["f0"]), int(p["f1"])
+                if min(b, f1) - max(a, f0) >= (b - a) / 2:
+                    out.add(k)
+    return sorted(out)
+
+
 def dissolves(asks: list[dict], clock: Clock) -> dict[str, int | None]:
     """Ask -> the piece the next part starts with, None where no cut lies between the two parts."""
     out: dict[str, int | None] = {}

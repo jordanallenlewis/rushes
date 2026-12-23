@@ -33,7 +33,14 @@ OWNERS = {"cut": "The cut", "broll": "The extra pictures", "graphics": "The card
 STAGE = {"cut": "scan"}  # the step that writes the record of an owner, where it has another name
 WHOLE = {"chapters": "Chapters", "end": "The room for the end card", "only": "What else is shown", "spelling": "Names",
          "music": "Music"}  # fmt: skip
-WHAT = {"words": "What is said", "picture": "The picture", "join": "The dissolve", "camera": "The camera", "card": "The card"}
+WHAT = {
+    "words": "What is said",
+    "picture": "The picture",
+    "join": "The dissolve",
+    "camera": "The camera",
+    "still": "The camera",
+    "card": "The card",
+}
 START_S, LONG_S = 0.3, 0.5
 RATE, VOICE_HZ, LAG_S = 16000, (200, 3400), 0.08
 # The sound of a part and its recording are compared as waves in the range of a voice: music, noise removal and a voice
@@ -634,6 +641,13 @@ class _Look:
                 if float(m["scale1"]) > float(m["scale0"]) + 1e-6 and any(m["f0"] < f1 and f0 < m["f1"] for _, _, f0, f1 in rows)
             ]  # fmt: skip
             return self._moved_in(a, near) if near else "the camera does not move in"
+        if a["key"].endswith("/still"):
+            move = [
+                m for m in doc.get("moves") or []
+                if m["kind"] not in ("cut-cover", "dissolve") and abs(float(m["scale1"]) - float(m["scale0"])) > 1e-6
+                and any(min(m["f1"], f1) - max(m["f0"], f0) > (m["f1"] - m["f0"]) / 2 for _, _, f0, f1 in rows)
+            ]  # fmt: skip
+            return "the camera moves in there" if move else ""
         start = self.at(a["next"])
         at = {int(d["f"]) for d in doc.get("dissolves") or []}
         return "" if start and start[0][2] in at else "there is no dissolve"

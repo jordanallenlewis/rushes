@@ -245,6 +245,21 @@ def test_a_camera_move_is_measured_in_the_finished_picture(tmp_path):
             assert look.count["cameras"] == 1 and (said == "") is ok, (size, name, said)
 
 
+def test_a_move_in_a_part_held_still_is_reported():
+    pieces = [{"src0": 0.0, "src1": 4.0, "f0": 0, "f1": 120, "out0": 0.0, "out1": 4.0}]
+    ask = {"key": "beat:00/still", "id": "beat:00", "words": [], "spans": [[0.0, 4.0]]}
+    row = {"kind": "push-in", "f0": 0, "f1": 120, "scale0": 1.0, "scale1": 1.05}
+    for move, ok in (
+        (row, False),
+        (row | {"kind": "cut-cover"}, True),
+        (row | {"scale1": 1.0}, True),
+        (row | {"f0": 200, "f1": 300}, True),
+    ):
+        docs = {"words": [], "ingest": {}, "edl": {"pieces": pieces}, "moves": {"moves": [move]}}
+        look = check._Look(check.follow.Clock(pieces, [], 30.0), docs, None, {}, {}, {"cut": []}, "")
+        assert (look._moves(ask, "followed") == "") is ok, move
+
+
 # ------------------------------------------------------------------------------------------- whole made-up videos
 LOOKS = {
     # an upright video in 24 frames a second from noisy sound, with music, strong colours, captions over the pictures
