@@ -243,7 +243,7 @@ def test_the_audio_stages_bed_and_the_gate_on_the_finished_file(tmp_path):
     edl = build_edl(ctx)
     doc = _music(ctx)
     noise = np.random.default_rng(5).standard_normal((round(edl["runtime"] * 48000), 1)) * 0.01
-    beds_fn, sound = soundrun.plan_beds(ctx, {}, [], edl)
+    beds_fn, sound = soundrun.plan_beds(ctx, {"target_lufs": -14.0}, [], edl)
     beds, _ = beds_fn(np.repeat(noise, 2, 1).astype(np.float32), 48000, [])
     bed = beds[0]
     assert sound["decisions"][0]["chosen"] == doc["asset"]["id"]

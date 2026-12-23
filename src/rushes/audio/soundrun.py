@@ -53,6 +53,12 @@ def no_speech(source: list[dict] | None, edited: list) -> bool:
     return source == [] and not edited
 
 
+def has_music(rep: dict) -> bool:
+    """Whether the audio stage's mix (``work/audio.json``) holds a music bed, explicit or from the soundscape."""
+    chosen = any(d.get("kind") == "music" and d.get("chosen") for d in (rep.get("sound") or {}).get("decisions") or [])
+    return chosen or "music" in (rep.get("stages") or {})
+
+
 def section(ctx: Ctx) -> dict:
     try:
         return dict(ctx.profile.section("sound") or {})
@@ -295,6 +301,7 @@ def plan_beds(ctx: Ctx, A: dict, words: list[tuple[float, float]], edl: dict) ->
                 beat_align=bool(S.get("beat_align", False)),
                 start_s=music_start(ctx),
                 head_s=ON_BEAT_HEAD_S if planned else None,
+                ref=float(A["target_lufs"]) if w == [] else None,  # confirmed no speech: no voice to sit under
             )
             if dip := A.get("peak_dip"):  # the dip before the top-salience moment (rushes#665)
                 bed, info["music"]["dip"] = chain.dip_bed(bed, sr, dip)

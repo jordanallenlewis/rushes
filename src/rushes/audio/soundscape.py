@@ -571,17 +571,18 @@ def music_bed(
     pad: float = SPEECH_PAD,
     start_s: float = 0.0,
     head_s: float | None = None,
+    ref: float | None = None,
 ) -> tuple[np.ndarray, dict]:
     """The stereo bed ``(n, 2)``: each section's track looped, levelled to ``gap_db`` under the voice's integrated
     loudness, equal-power crossfades inside the word gaps at section changes (consecutive sections with one track
     play on), head fade ending at the first word, tail fade after the last; ducked ``under_db - gap_db`` while the
     voice speaks (``duck_env``; ``hold`` is the real pause between words: ``act`` was widened by ``pad`` each side). With ``beat_align`` the incoming track starts on the phase that puts one of its beats
     on the crossfade centre. ``start_s``: where in its track the first music starts; ``head_s``: the length of the head
-    fade (None: up to the first word)."""
+    fade (None: up to the first word). ``ref``: the loudness to sit under instead of the voice's (an edit without speech)."""
     n = len(voice)
     runtime = n / sr
     bed = np.zeros((n, 2), np.float32)
-    iv = integrated_loudness(voice, sr)
+    iv = integrated_loudness(voice, sr) if ref is None else ref
     want = iv - gap_db
     # runs of sections that share a track
     runs: list[dict] = []
