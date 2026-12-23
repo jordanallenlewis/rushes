@@ -132,4 +132,5 @@ class SceneProvider(Provider):
         ).images[0]
         request.output.parent.mkdir(parents=True, exist_ok=True)
         image.save(request.output, format="PNG")
-        return Generated(request.output, model=model)
+        version = getattr(importlib.import_module("diffusers"), "__version__", None)
+        return Generated(request.output, model=model, version=version)

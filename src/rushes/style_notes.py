@@ -307,13 +307,13 @@ SYSTEM = (
 def _ask_model(prof: Any, phrases_: list[str], provider: Any) -> tuple[list[dict], dict]:
     """Rows for the phrases the phrasebook missed, from the LLM port, and how it went (``ai``); each value is checked
     against the schema on its own, so one bad row never costs the others."""
-    from .feedback import _short  # noqa: PLC0415
+    from .feedback import _short, notes_provider  # noqa: PLC0415
     from .llm import LLMError, Provider, TierBudget, ask_json, ask_tiers, log  # noqa: PLC0415
     from .profiles import value_errors  # noqa: PLC0415
-    from .roles import for_job  # noqa: PLC0415
 
     if not getattr(provider, "enabled", False):
         return [], {"state": "off", "message": "no AI service (llm.provider): only the phrases Rushes knows were matched"}
+    provider = notes_provider(provider)
     ask = phrases_[:MAX_ASK]
 
     def line(key: str) -> str:
@@ -325,7 +325,7 @@ def _ask_model(prof: Any, phrases_: list[str], provider: Any) -> tuple[list[dict
     start = time.monotonic()
     try:
         if isinstance(provider, Provider):
-            cfg = for_job({**provider.cfg, "max_tokens": MODEL_TOKENS}, "copilot")
+            cfg = {**provider.cfg, "max_tokens": MODEL_TOKENS}
             budget = TierBudget(2, start + MODEL_SECONDS)
             answer = ask_tiers(cfg, SYSTEM, user, _schema(len(ask)), label="style notes", budget=budget)
             if answer.data is None:

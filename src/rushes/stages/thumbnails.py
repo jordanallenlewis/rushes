@@ -1120,6 +1120,7 @@ def _staged_thumbnails(
                     "file": str(result.path),
                     "provider": result.provider,
                     "model": result.model,
+                    "version": result.version,
                     "seed": result.seed,
                     "prompt": prompt,
                     "generated": True,

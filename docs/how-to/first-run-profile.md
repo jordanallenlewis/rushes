@@ -34,8 +34,8 @@ fails, and names any failures. Run the same command to retry. Sizes marked with 
 
 The list includes [DeepFilterNet](../stages/audio.md#installing-deepfilternet), the graphics engines, earshot,
 ffmpeg-normalize and the BiRefNet weights for this computer. The FLUX.2 Klein scene model needs a CUDA or ROCm
-GPU with at least 10 GB of memory. Python packages install into the Rushes environment using uv or pip. Cinetic
-and earshot need Git. [WanGP](wangp.md) needs a running server and is listed separately with its guide.
+GPU with at least 10 GB of memory. The desktop app uses its bundled uv to install Python packages in its private environment.
+For earshot and a first install of Cinetic, install Git and restart Rushes to see them in the list. [WanGP](wangp.md) needs a running server and is listed separately with its guide.
 
 ## Make a profile
 

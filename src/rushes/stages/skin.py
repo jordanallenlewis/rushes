@@ -2031,6 +2031,7 @@ def skin(ctx: Ctx) -> None:
         "reason": None,
         "params": params,
         "device": " + ".join(lanes_used) or there_name or here_name or "cpu",  # what made the pieces, worker first
+        "version": ALGO,
         "models": info or None,
         "pieces": recs,
     }

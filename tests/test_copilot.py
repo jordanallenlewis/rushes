@@ -461,3 +461,40 @@ def test_redo_refuses_a_changed_edit(take):
     edits["captions"] = [{**edits["captions"][0], "text": "Newer"}]
     with pytest.raises(RushesError, match="has changed"):
         feedback._redo_scoped(edits, log, decision, set())
+
+
+@pytest.mark.parametrize("broken", ["copilot", "critic", None])
+def test_draft_skill_wire_and_failure(take, monkeypatch, broken):
+    from rushes import copilot, profiles, skill_guides
+
+    folder, run, _ = take
+    profile = profiles.load("talking-head")
+    profile.values.update(
+        {"llm.routing": "local", "llm.provider": "openai-compatible", "llm.base_url": llm.DEFAULT_LOCAL_URLS[0]}
+    )
+    ctx = pipeline.Ctx(folder, run, profile)
+    logs, notices, sent = [], [], []
+    monkeypatch.setattr(copilot, "log", logs.append)
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, msg, **kw: notices.append((kind, msg, kw)))
+    monkeypatch.setattr(llm, "probe", lambda *a, **kw: (True, "test"))
+    source = skill_guides.source
+    missing = {"copilot": "hook-writing", "critic": "captions-overlay"}.get(broken)
+    monkeypatch.setattr(skill_guides, "source", lambda name: folder / "missing" if name == missing else source(name))
+
+    def answer(self, system, user, *args):
+        job = self.cfg["job"]
+        sent.append(job)
+        for name in skill_guides.JOBS[job]:
+            assert name in system
+        return json.dumps(
+            BRIEF if system.startswith("Write an edit brief") else {"changes": []} if job == "copilot" else {"findings": []}
+        )
+
+    monkeypatch.setattr(llm.Provider, "_openai", answer)
+    copilot.prepare(ctx, profile, "advise")
+    if broken:
+        assert broken not in sent
+        for visible in (logs, notices, ctx._shared["copilot"]["stopped"]):
+            assert missing in str(visible) and "reinstall rushes" in str(visible)
+    else:
+        assert sent == ["copilot", "copilot", "critic"]

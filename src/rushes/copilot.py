@@ -116,8 +116,10 @@ def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:
     started = time.monotonic()
     report = ctx._shared["copilot"] = {"level": mode, "suggestions": [], "rounds": [], "applied": []}
     attempts = []
+    job = "co-pilot"
 
     def review(shared, proxy, video):
+        nonlocal job
         pack = tools.draft_tool("rushes_review_pack", shared, profile)
         critic = roles.for_job(cfg, "critic")
         args = draft_review.inputs(shared, proxy, video)
@@ -125,6 +127,7 @@ def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:
             data, images = draft_review.evidence(critic, *args)
             if not report["rounds"]:
                 _direct(shared, cfg, pack, data, images, report)
+            job = "critic"
             findings = draft_review.assess(critic, args[1], data, images) if roles.order(critic) else []
         suggestions = review_pack.draft_findings(findings, pack["captions"])
         # A finding can flag any caption. Only a small spelling fix can write words into the edit.
@@ -164,8 +167,12 @@ def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:
                 if any(a["job"] == "critic" and a["outcome"] == "accepted" for a in attempts):
                     draft.run_draft(ctx, reviewer=review)
     except (RushesError, OSError, ValueError, KeyError, TypeError) as exc:
-        report["stopped"] = type(exc).__name__
-        log(f"co-pilot stopped ({type(exc).__name__}), continuing with the normal run")
+        reason = type(exc).__name__
+        if isinstance(exc, RushesError) and exc.kind == "missing_tool":
+            reason = f"{job}: {exc.message} {exc.fix}".strip()
+            ctx.events.notice("warning", f"{job}: {exc.message}", fix=exc.fix)
+        report["stopped"] = reason
+        log(f"co-pilot stopped ({reason}), continuing with the normal run")
     report["seconds"] = round(time.monotonic() - started, 2)
     report["calls"] = sum(bool(a["sent"]) for a in attempts)
     log(f"co-pilot: {report['calls']} calls, {len(report['applied'])} decisions applied. See out/qa.json.")

@@ -255,7 +255,7 @@ def generate_insert(ctx: Ctx, name: str, ins: dict, size: tuple[int, int]) -> tu
     if res.path is None:
         return None, None
     asset = res.path.resolve().relative_to(ctx.work.resolve()).as_posix()
-    return res.path, {"provider": res.provider, "model": res.model, "prompt": res.prompt, "asset": asset}
+    return res.path, {"provider": res.provider, "model": res.model, "version": res.version, "prompt": res.prompt, "asset": asset}
 
 
 def _generated_still(ctx: Ctx, name: str, prompt: str, size: tuple[int, int], seconds: float) -> tuple[Path | None, dict | None]:
@@ -286,7 +286,7 @@ def _generated_still(ctx: Ctx, name: str, prompt: str, size: tuple[int, int], se
             )
             return None, None
     work = ctx.work.resolve()
-    made = {"provider": res.provider, "model": res.model, "prompt": res.prompt, "capability": "image"}
+    made = {"provider": res.provider, "model": res.model, "version": res.version, "prompt": res.prompt, "capability": "image"}
     return clip, made | {
         "asset": clip.resolve().relative_to(work).as_posix(),
         "image": res.path.resolve().relative_to(work).as_posix(),

@@ -11,7 +11,19 @@ import pytest
 from rushes import features, toolreport
 from rushes.artifacts import SCHEMA_DIR
 
-NAMES = ("Cinetic", "HyperFrames", "earshot", "DeepFilterNet", "BiRefNet cut-out", "a local scene model", "a video generator")
+NAMES = (
+    "whisper.cpp",
+    "faster-whisper",
+    "CTC",
+    "MediaPipe",
+    "Cinetic",
+    "HyperFrames",
+    "earshot",
+    "DeepFilterNet",
+    "BiRefNet cut-out",
+    "a local scene model",
+    "a video generator",
+)
 ALL = {n: (True, f"get {n}") for n in NAMES}
 NONE = {n: (False, f"get {n}") for n in NAMES}
 
@@ -37,6 +49,12 @@ def _graphics(out, *engines):
 def test_the_first_choice_did_the_job(tmp_path):
     _put(
         tmp_path,
+        "work/transcribe.json",
+        {"engine": "faster-whisper", "timing": "aligned", "words": 2, "alignment": {"aligned": 2}},
+    )
+    _put(tmp_path, "work/skin.json", {"pieces": {"0": {"face_frames": 3}}})
+    _put(
+        tmp_path,
         "work/graphics.json",
         {
             "cues": [
@@ -59,7 +77,7 @@ def test_the_first_choice_did_the_job(tmp_path):
         },
     )
     rows = _rows(
-        tmp_path, ALL, graphics__enabled=True, sound__sfx="subtle", bokeh__enabled=True, matte__enabled=True,
+        tmp_path, ALL, skin__enabled=True, graphics__enabled=True, sound__sfx="subtle", bokeh__enabled=True, matte__enabled=True,
         broll__inserts={"sea": {"generate": "waves"}},
     )  # fmt: skip
     assert {r["status"] for r in rows.values()} == {"best"}
@@ -151,6 +169,21 @@ def test_the_machine_reads_the_generate_section_of_a_flat_profile(monkeypatch):
 @pytest.mark.parametrize(
     "tool,job,settings,artifact,doc",
     [
+        ("faster-whisper", "transcription", {"transcribe.engine": "auto"}, "transcribe", {"engine": "none"}),
+        (
+            "CTC",
+            "word alignment",
+            {"transcribe.align": "auto"},
+            "transcribe",
+            {"engine": "sidecar", "words": 2, "align": {"problem": "missing", "fix": "fetch the model", "rerun": True}},
+        ),
+        (
+            "MediaPipe",
+            "skin retouch",
+            {"skin.enabled": True},
+            "skin",
+            {"pieces": {"0": {"skipped": "skin unavailable: missing landmarker"}}},
+        ),
         ("Cinetic", "motion graphics", {"graphics.enabled": True}, "graphics", {"cues": [{"engine": "graphics/hyperframes"}]}),
         ("earshot", "sound effects", {"sound.sfx": "subtle"}, "sfx", {"events": [{"id": "a"}]}),
         ("DeepFilterNet", "voice clean-up", {}, "audio", {"steps": ["denoise: ffmpeg afftdn"]}),
@@ -443,3 +476,86 @@ def test_thumbnail_gate_needs_a_delivered_scene_even_before_master(ctx_factory):
 def test_explicit_generator_stays_quiet():
     cfg = _cfg(generate__enabled=True, generate__provider="other", broll__inserts={"sea": {"generate": "waves"}})
     assert not toolreport.preflight(cfg, NONE, ["broll", "thumbnails"])
+
+
+def test_new_jobs_use_producer_records(tmp_path):
+    _put(
+        tmp_path,
+        "work/transcribe.json",
+        {
+            "engine": "faster-whisper",
+            "version": "1.2",
+            "words": 4,
+            "timing": "aligned",
+            "alignment": {"version": "ctc-1", "aligned": 4},
+        },
+    )
+    _put(tmp_path, "work/skin.json", {"pieces": {"0": {"face_frames": 3}}, "version": "skin/9"})
+    rows = _rows(tmp_path, NONE, skin__enabled=True)
+    for job, version in [("transcription", "1.2"), ("word alignment", "ctc-1"), ("skin retouch", "skin/9")]:
+        assert rows[job]["status"] == "best" and rows[job]["version"] == version
+    _put(tmp_path, "work/transcribe.json", {"engine": "sidecar", "timing": "sidecar", "words": 3})
+    rows = _rows(tmp_path, ALL)
+    assert rows["transcription"]["used"] == "sidecar" and rows["word alignment"]["status"] == "idle"
+    assert not toolreport.unexpected(list(rows.values()), _cfg())
+    _put(tmp_path, "work/transcribe.json", {"engine": "none"})
+    _put(tmp_path, "work/skin.json", {"pieces": {"0": {"skipped": "skin unavailable: missing landmarker"}}})
+    rows = _rows(tmp_path, ALL, skin__enabled=True)
+    assert {r["job"] for r in toolreport.unexpected(list(rows.values()), _cfg(skin__enabled=True))} == {
+        "transcription",
+        "skin retouch",
+    }
+    _put(
+        tmp_path,
+        "work/transcribe.json",
+        {
+            "engine": "faster-whisper",
+            "timing": "asr",
+            "words": 3,
+            "align": {"problem": "model not fetched", "fix": "fetch it", "rerun": True},
+        },
+    )
+    row = _rows(tmp_path, NONE)["word alignment"]
+    assert row["status"] == "fallback" and row["fix"] == "fetch it"
+
+
+def test_master_must_carry_voice_and_blur(tmp_path):
+    _put(tmp_path, "work/audio.json", {"steps": ["denoise: DeepFilterNet"]})
+    _put(tmp_path, "work/matte.json", {"engine": "matte/birefnet"})
+    _put(tmp_path, "work/bokeh.json", {"role": "main", "pieces": {"0000": {"frames": 8}}})
+    _put(tmp_path, "work/mezz.json", {"writer": "bokeh", "pieces": {"0000": {"file": "0000.mkv", "frames": 8}}})
+
+    def check(status, **master):
+        _put(tmp_path, "out/master.json", master)
+        rows = _rows(tmp_path, ALL, bokeh__enabled=True, matte__enabled=True)
+        for name in ("voice clean-up", "background blur"):
+            assert rows[name]["status"] == status
+            assert bool(rows[name]["used"]) == (status == "best")
+
+    # a master from before it named its sound proves nothing: a good video must not fail its check for that
+    _put(tmp_path, "out/master.json", {"mezzanine_writer": "bokeh", "mezzanine_pieces": 1})
+    rows = _rows(tmp_path, ALL, bokeh__enabled=True, matte__enabled=True)
+    assert rows["voice clean-up"]["status"] == rows["background blur"]["status"] == "best"
+    check("fallback", mix="work/other.wav", mezzanine_writer="skin", mezzanine_pieces=1)
+    check("fallback", mix="work/mix_sfx.wav", mezzanine_writer="bokeh", mezzanine_pieces=0)
+    check("best", mix="work/mix.wav", mezzanine_writer="bokeh", mezzanine_pieces=1)
+    _put(tmp_path, "work/sfx.json", {"mix": "work/mix_sfx.wav", "events": [{}]})
+    check("best", mix="work/mix_sfx.wav", mezzanine_writer="bokeh", mezzanine_pieces=1)
+
+
+def test_generator_version_is_not_the_model(tmp_path):
+    generated = {"provider": "local:wangp", "model": "summer", "version": "1.30"}
+    _put(tmp_path, "work/broll.json", {"spans": [{"insert": "sea", "generated": generated}]})
+    _put(tmp_path, "out/thumbnails.json", {"staged": {"used": True}, "items": [{"staged": {"scenes": {"scene": generated}}}]})
+    rows = _rows(tmp_path, ALL, broll__inserts={"sea": {"generate": "waves"}})
+    for name in ("generated B-roll", "thumbnails"):
+        assert rows[name]["version"] == "1.30"
+
+
+def test_blurred_camera_needs_the_matching_layout_overlay(tmp_path):
+    _put(tmp_path, "work/bokeh.json", {"role": "cam", "pieces": {"0000": {"frames": 8, "output": [[1, 7]]}}})
+    _put(tmp_path, "work/matte.json", {"engine": "matte/birefnet"})
+    _put(tmp_path, "work/layout.json", {"appearances": [{"body": [1, 7], "overlay": "face"}]})
+    for overlay, status in (("other", "fallback"), ("face", "best")):
+        _put(tmp_path, "out/master.json", {"overlay_ids": [overlay]})
+        assert _rows(tmp_path, ALL, bokeh__enabled=True, matte__enabled=True)["background blur"]["status"] == status

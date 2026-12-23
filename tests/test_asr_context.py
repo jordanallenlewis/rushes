@@ -33,7 +33,7 @@ def _capture(monkeypatch, tmp_path):
             seen.update(kw)
             return iter([]), types.SimpleNamespace(language="en")
 
-    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=WhisperModel))
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=WhisperModel, __version__="1.2"))
     run = ASR.engines()["asr/faster-whisper"].fn
     return wav, seen, lambda req: run(req, EngineCtx("cpu", tmp_path, {}, lambda m: None))
 
@@ -242,9 +242,15 @@ def test_token_boundaries_reach_alignment_and_transcript(monkeypatch, tmp_path, 
 
     monkeypatch.setattr(sys.modules["faster_whisper"].WhisperModel, "transcribe", decode)
     result = run(AsrReq(wav, "tiny", "en"))
+    assert result.version == "1.2"
     ctx = ctx_factory(**{"transcribe.engine": "faster-whisper", "transcribe.language": "en"})
     monkeypatch.setattr(tr, "run", lambda *a, **kw: None)
-    monkeypatch.setattr(tr, "faster_whisper", lambda *a, **kw: result.words)
+
+    def recognise(*args, language_out, **kw):
+        language_out["version"] = result.version
+        return result.words
+
+    monkeypatch.setattr(tr, "faster_whisper", recognise)
     monkeypatch.setattr(tr, "align_mode", lambda *a: ("ctc", "test"))
 
     def align(ctx, path, words):
@@ -254,6 +260,8 @@ def test_token_boundaries_reach_alignment_and_transcript(monkeypatch, tmp_path, 
 
     monkeypatch.setattr(tr, "align_ctc", align)
     tr.transcribe(ctx)
+    record = read_artifact(ctx.w("transcribe.json"), "transcribe")
+    assert record["version"] == "1.2" and record["alignment"]["version"].startswith("wav2vec2-base-960h-onnx@")
     words = read_artifact(ctx.w("words.json"), "words")
     assert [w["i"] for w in words] == list(range(6))
     assert [(s["w0"], s["w1"], s["text"]) for s in read_artifact(ctx.w("sentences.json"), "sentences")] == [
@@ -355,3 +363,14 @@ def test_the_five_split_tokens_join_into_written_words():
     assert [(w["t0"], w["t1"]) for w in out] == [(i, i + 2) for i in range(0, 10, 2)]
     spaced = tr.join_words([dict(w, _space=i % 2 == 0) for i, w in enumerate(raw)])
     assert [w["w"] for w in spaced] == want
+
+
+def test_worker_version_survives_the_wire():
+    from rushes.engines.asr import AsrRes
+    from rushes.engines.remote import decode_value
+
+    doc = encode_value(AsrRes([], version="1.2"), {})
+    assert "version" in doc["optional"]
+    assert decode_value(doc, None, ("rushes.",)).version == "1.2"
+    del doc["fields"]["version"]
+    assert not decode_value(doc, None, ("rushes.",)).version

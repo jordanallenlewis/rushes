@@ -209,7 +209,11 @@ def test_codex_tier_is_text_only(monkeypatch, tmp_path, creative_request, cleare
     }
     result = write_creative(cfg, creative_request)
     assert result.source == "cli:codex"
+    from rushes import skill_guides
+
     prompt = capture.read_text()
+    for name in ("thumbnail-design", "title-craft"):
+        assert skill_guides.full_form(name)[0] in prompt
     assert base64.b64encode(frame).decode() not in prompt
     assert "frames_base64" not in prompt
     assert result.attempts == [{"tier": "cli:codex", "ok": True, "attempt": 1}]

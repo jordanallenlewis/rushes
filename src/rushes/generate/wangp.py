@@ -560,7 +560,7 @@ class WanGPProvider(Provider):
         target = request.output.with_suffix(suffix)
         _download(_download_url(base, descriptor), target, deadline, token, base)
         model = str(item.get("model_type") or result.get("model_type") or wanted["template"])
-        return Generated(target, model=f"wangp:{model}", id=job or str(item["media_id"]))
+        return Generated(target, model=f"wangp:{model}", id=job or str(item["media_id"]), version=client.server.get("version"))
 
 
 def install_wangp_provider() -> None:

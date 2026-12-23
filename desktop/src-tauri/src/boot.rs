@@ -445,6 +445,18 @@ fn open_current(
     };
     let engines = &shared.engines;
     let version = &bundle.version;
+    // Only the managed server installs into this environment. Its scripts include ffmpeg-normalize.
+    let mut base = base.env("RUSHES_UV", shared.uv.as_os_str());
+    let python = engines.python(version);
+    let inherited = shared.path();
+    let path = python
+        .parent()
+        .into_iter()
+        .map(std::path::Path::to_path_buf)
+        .chain(std::env::split_paths(&inherited));
+    if let Ok(path) = std::env::join_paths(path) {
+        base = base.env("PATH", path);
+    }
     let mut cpu = base.clone().env("RUSHES_DESKTOP", "cpu");
     if cfg!(target_os = "macos") && engines.graphics(version) == "cpu" {
         let check = shared.outside(Invocation::new(engines.python(version)).args([
