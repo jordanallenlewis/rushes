@@ -43,6 +43,7 @@
   let sending = $state(false);
   let failed = $state(false);
   let minutes = $state(0);
+  let unsure = $state(false);
   let scroll = $state<HTMLElement>();
   let content = $state<HTMLElement>();
   let box = $state<HTMLTextAreaElement>();
@@ -199,6 +200,7 @@
           const duration = stages.length === 1 && stages[0] ? cost(stages[0], s.run, s.lastSecs) ?? seconds : seconds;
           if (duration >= 60) {
             minutes = Math.ceil(duration / 60);
+            unsure = parsed?.understood === false; // the server reads it again and may find a change
             return;
           }
         }
@@ -269,9 +271,9 @@
       {/each}
       {#if failed || minutes}
         <div class="msg enter">
-          <p>{failed ? 'Could not send. Try again when the project is free.' : `Updating the video could take about ${minutes} min. Make this change?`}</p>
+          <p>{failed ? 'Could not send. Try again when the project is free.' : unsure ? `If this changes the edit, updating the video could take about ${minutes} min. Go ahead?` : `Updating the video could take about ${minutes} min. Make this change?`}</p>
           <div class="acts">
-            <button class="btn sm" onclick={() => { if (failed) failed = false; else if (pending) { minutes = 0; void deliver(pending, true); } }}>{failed ? 'Try again' : 'Make change'}</button>
+            <button class="btn sm" onclick={() => { if (failed) failed = false; else if (pending) { minutes = 0; void deliver(pending, true); } }}>{failed ? 'Try again' : unsure ? 'Go ahead' : 'Make change'}</button>
             <button class="btn sm ghost" onclick={() => { queue.shift(); failed = false; minutes = 0; }}>Cancel</button>
           </div>
         </div>

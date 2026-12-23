@@ -11,7 +11,7 @@ test('thread keeps a note across reloads', async ({ page }) => {
   await message.fill('Remember the opening shot');
   await message.press('Enter');
   // words the direction grammar does not know may still change the edit: a long re-run is confirmed first
-  const confirm = page.getByRole('button', { name: 'Make change' });
+  const confirm = page.getByRole('button', { name: 'Go ahead' });
   const answer = page.getByTestId('thread-message').last();
   await expect(confirm.or(answer).first()).toBeVisible();
   if (await confirm.isVisible()) await confirm.click();
