@@ -22,7 +22,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 it('says that sharing was switched on again', async () => {
-  expect(await show({ ...OFF, on: true, address: 'https://192.168.1.4:8792', restored: true })).toHaveAttribute('aria-checked', 'true');
+  expect(await show({ ...OFF, on: true, address: 'https://192.0.2.4:8792', restored: true })).toHaveAttribute('aria-checked', 'true');
   expect(screen.getByText('Sharing was on when Rushes closed, so it was switched on again.')).toBeVisible();
 });
 

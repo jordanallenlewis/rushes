@@ -104,14 +104,14 @@ def test_nothing_listens_while_no_computer_is_paired(start):
 
 
 def test_another_network_is_not_shared_on_until_the_owner_says_so(start):
-    share_again.remember(worker.share_folder(), "192.168.7.20")
+    share_again.remember(worker.share_folder(), "192.0.2.20")
     _pair()
     c = start()
     state = _until(c, lambda s: s["waiting"])
     assert not state["on"] and "another network" in state["error"]
     assert _say(c, {"on": False})["error"] is None  # off, then on: shared here too
     assert _say(c, {"on": True})["on"]
-    assert _kept()["networks"] == ["192.168.7.0/24", "127.0.0.0/24"]
+    assert _kept()["networks"] == ["192.0.2.0/24", "127.0.0.0/24"]
 
 
 def test_a_missing_address_or_port_is_said_and_tried_again(start, monkeypatch):
@@ -150,7 +150,7 @@ def test_a_start_that_fails_is_not_remembered(start, monkeypatch):
 def test_a_public_address_is_never_kept_or_used(tmp_path):
     (tmp_path / "sharing.json").write_text('{"on": true, "networks": ["8.8.8.0/24", 7, "nonsense"]}')
     kept = share_again.read(tmp_path)
-    assert kept.on and not kept.knows("8.8.8.8") and not kept.knows("192.168.1.4")
+    assert kept.on and not kept.knows("8.8.8.8") and not kept.knows("198.51.100.4")
     (tmp_path / "sharing.json").write_text("not json")
     assert not share_again.read(tmp_path).on
 
