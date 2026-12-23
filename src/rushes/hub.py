@@ -64,6 +64,7 @@ PACES = ("tight", "natural", "loose")
 SORTS = ("best", "new", "name")
 ASPECTS = ("pacing", "captions", "picture", "movement", "graphics", "sound", "shorts", "easy")
 VERDICTS = ("well", "so-so", "badly")
+WHY = {"blocked": "they stopped this version", "removed": "they took the whole style down"}  # the hub's two words for it
 STATES = ("public", "withdrawn", "hidden", "removed")  # of a style of one's own
 REASONS = ("harmful", "harassment", "impersonation", "private", "spam", "broken", "other")
 MAX_ABOUT = 200  # good_for, not_for
@@ -560,6 +561,7 @@ def _index(d: dict[str, Any]) -> Index:
     blocked, blocked_ids = {}, {}
     for b in _rows(d, "blocked", 10**6):
         why, ref = share.clean(str(b.get("reason") or "")[:800])[:200], f"{b.get('id')}@{b.get('version')}"
+        why = WHY.get(why, why)
         if _match(b.get("file_sha256"), _SHA):
             blocked[b["file_sha256"]] = why
         if share._ref_ok(ref):  # noqa: SLF001

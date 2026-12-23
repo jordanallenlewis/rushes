@@ -148,6 +148,11 @@ def test_blocked_versions_are_known_by_name_and_by_hash(fake_hub):
     fake_hub.blocked, fake_hub.sequence = {sha: "harmful", "a" * 64: "left"}, 5
     got = hub.index()
     assert got.blocked_ids == {"example/quick-cuts@1": "harmful"} and got.blocked["a" * 64] == "left"
+    for word, said in (("blocked", "they stopped this version"), ("removed", "they took the whole style down")):
+        fake_hub.blocked, fake_hub.sequence = {sha: word}, fake_hub.sequence + 1
+        assert hub.index().blocked[sha] == said
+    fake_hub.blocked, fake_hub.sequence = {sha: "harmful"}, fake_hub.sequence + 1
+    hub.index()
     ref = "example/quick-cuts@1"
     assert hub.blocked_here("", ref, "test.hub") == "harmful" and hub.blocked_here("", ref, "other.hub") is None
     body = fake_hub.body()
@@ -159,7 +164,7 @@ def test_blocked_versions_are_known_by_name_and_by_hash(fake_hub):
     ]
     body["blocked"] = [{"file_sha256": "b" * 64, "reason": "x\x1b[2J", **o} for o in odd] + [7, {"file_sha256": "../"}]
     fake_hub.sequence += 1
-    fake_hub.answers[INDEX] = (200, fake_hub.signed(body | {"sequence": 6}), None)
+    fake_hub.answers[INDEX] = (200, fake_hub.signed(body | {"sequence": 20}), None)
     got = hub.index()
     assert got.blocked_ids == {} and list(got.blocked) == ["b" * 64] and "\x1b" not in got.blocked["b" * 64]
 
