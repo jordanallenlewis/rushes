@@ -313,6 +313,10 @@
   .log :global(.msg > p) { text-wrap: pretty; }
   .log :global(.msg.you) { align-self: flex-end; max-width: 86%; padding: var(--s-3) var(--s-5); border-radius: var(--r-lg) var(--r-lg) var(--r-xs) var(--r-lg); background: var(--c-raised); white-space: pre-wrap; }
   .log :global(.acts) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
+  /* a ghost button under a message is read as its words: no side padding, so it lines up with the text above, also
+     after a wrap. The hover bar of a sure choice floats over the message and keeps its padding. */
+  .log :global(.acts:not(.hover) > .btn.ghost) { padding-inline: 0; }
+  .log :global(.acts:not(.hover) > .btn.ghost:hover), .log :global(.acts:not(.hover) > .btn.ghost[aria-expanded='true']) { background: transparent; text-decoration: underline; text-underline-offset: 3px; }
   .log :global(small) { display: block; color: var(--c-muted); font-size: var(--fs-sm); }
   .log :global(details.more) { color: var(--c-muted); font-size: var(--fs-sm); }
   .log :global(details.more > summary) { display: inline-flex; align-items: center; min-height: var(--h-xs); padding: 0 var(--s-3); border-radius: var(--r-xs); cursor: pointer; list-style: none; }
