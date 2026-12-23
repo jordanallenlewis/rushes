@@ -58,6 +58,7 @@ with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a cont
 
 Invariants:
 - Confirm speech freezes on camera pixels outside burned captions. Test: tests/test_holds.py::test_caption_change_under_speech
+- Check burned caption alignment and reject unrequested graphics. Test: tests/test_modern_captions.py::test_requested_cards_and_rows
 - Fail unexpected ready-tool fallbacks and report missing tools. Test: tests/test_toolreport.py::test_first_choice_gate
 - Check speech-band changes around effects even when recorded spans are clear. Test: tests/test_sfx_content.py::test_speech_band_gate_checks_the_mix_even_when_spans_are_clear
 - Check every stored matte frame for possible interior dips. Test: tests/test_qa_v2.py::test_matte_dips_do_not_depend_on_piece_boundaries
@@ -606,12 +607,12 @@ def end_card_speech_check(cues: list[dict], words: list, release: float = END_CA
 
 def card_reading_gate(r: QARun) -> None:
     """``card_reading_time`` (``rushes.lint.card_reading``): every card in ``work/graphics.json`` stays up long enough to
-    read its text at the captions' reading speed (``captions.max_cps``). A warning, unless an end card is too short and
+    read its text at ``lint.MAX_CPS``, or ``captions.max_cps`` when that is slower (captions keep pace with speech, a card is read). A warning, unless an end card is too short and
     the profile asks for a failure (``qa.end_card_must_read``)."""
     cues = (r.art("work/graphics.json", "graphics", {}) or {}).get("cues") or []
     if not cues:
         return
-    cps, margin = float(r.ctx.p("captions.max_cps", MAX_CPS)), float(r.Q.get("card_reading_margin_s", 0.3))
+    cps, margin = min(MAX_CPS, float(r.ctx.p("captions.max_cps", MAX_CPS))), float(r.Q.get("card_reading_margin_s", 0.3))
     short = card_reading(cues, cps, margin, 1 / (r.fps or 30.0))
     strict = bool(r.Q.get("end_card_must_read", False)) and any(c["kind"] == "end-card" for c in short)
     if strict:  # the card that fails the run comes first
@@ -1592,6 +1593,118 @@ def caption_ocr_text(image) -> tuple[str, str | None]:  # noqa: ANN001
     return "", None
 
 
+def caption_alignment_errors(subs, words: list, active: str, single: bool) -> list[str]:
+    """Compare actual ASS colour runs to the edited transcript, including offsets and missing words."""
+    from .captions import lit_until  # noqa: PLC0415
+
+    colour = active.lstrip("#")
+    tag = "{\\1c&H00" + colour[4:] + colour[2:4] + colour[:2] + "&}"
+    errors = []
+    runs = []
+    previous = None
+    latest = [lit_until(w, n) for w, n in zip(words, [*words[1:], None])]  # the light may stay on up to the next word
+    for ev in subs:
+        if ev.layer != 1:
+            continue
+        if single and "\n" in ev.plaintext:
+            errors.append(f"{ev.start} ms: multiple rows")
+        if active:
+            for token in re.findall(re.escape(tag) + r"([^{]+)", ev.text, re.I):
+                # A picture cut may split one word across two baselines.
+                state = ev.text.split("}", 1)[-1]
+                expected_end = 1000 * latest[len(runs) - 1] if 0 < len(runs) <= len(words) else 0
+                if (
+                    runs
+                    and runs[-1][1] == ev.start
+                    and state == previous
+                    and abs(ev.end - expected_end) < abs(ev.start - expected_end)
+                ):
+                    runs[-1] = (runs[-1][0], ev.end, token)
+                else:
+                    runs.append((ev.start, ev.end, token))
+                previous = state
+    if active:
+        if len(runs) != len(words):
+            errors.append(f"{len(runs)} highlights for {len(words)} words")
+        for (start, end, token), (a, b, w), last in zip(runs, words, latest):
+            shown = w.replace("{", "(").replace("}", ")").replace("\\", "/")
+            off = max(abs(start - 1000 * a), 1000 * b - end, end - 1000 * max(b, last))
+            if token.casefold() != shown.casefold() or off > 80:
+                errors.append(f"{a:.3f}s: wrong word or highlight outside 80 ms")
+    return errors[:20]
+
+
+def caption_policy_gate(r: QARun, cj: dict) -> None:
+    """Check requested overlays and the actual burn-in track independently of cue timing lint."""
+    import pysubs2  # noqa: PLC0415
+
+    from .captions import active_colour, highlight_mode  # noqa: PLC0415
+
+    ctx = r.ctx
+    C = ctx.profile.section("captions")
+    graphics = ctx.profile.section("graphics")
+    allowed = set()
+    if graphics.get("enabled"):
+        for key, kind in (
+            ("chapter_cards", "chapter-card"),
+            ("link_cards", "link-card"),
+            ("phrase_cards", "phrase-card"),
+            ("subscribe", "subscribe"),
+        ):
+            if graphics.get(key):
+                allowed.add(kind)
+        for key in ("title_card", "end_card"):
+            card = graphics.get(key) or {}
+            if card.get("template") and card.get("title"):
+                allowed.add(key.replace("_", "-"))
+        if (graphics.get("end_screen") or {}).get("layout", "none") != "none":
+            allowed.add("end-card")
+        lt = graphics.get("lower_third") or {}
+        if lt.get("template") and lt.get("at") != "off":
+            allowed.add("lower-third")
+        for key, default in (("callouts", "stat-card"), ("quotes", "quote-card")):
+            for spec in (graphics.get(key) or {}).values():
+                allowed.add((spec.get("template") or default).split("/")[0])
+        allowed.update(o.get("kind") or "lower-third" for o in ctx.edits().get("overlays") or [])
+    actual = (r.art("work/graphics.json", "graphics", {}) or {}).get("cues") or []
+    shown = r.master_json.get("overlay_ids")
+    if shown is None:  # Older masters only have the stage records.
+        kinds = {c.get("kind") for c in actual}
+        sources = (r.art("work/cards.json", "cards", {}) or {}).get("cards")
+        labels = (r.art("work/overlays/chapterstrip.json", "overlays", {}) or {}).get("overlays")
+    else:
+        # Disabled stages can leave stale manifests. Check what was actually composited.
+        by_id = {c.get("id"): c.get("kind") for c in actual}
+        kinds = {by_id.get(oid, oid) for oid in shown if oid.startswith("gfx-") or oid in by_id}
+        sources = any(oid.startswith("source-card-") for oid in shown)
+        labels = any(oid.startswith("chapter-strip-") for oid in shown)
+    bad = sorted(str(kind) for kind in kinds - allowed)
+    if sources and not ctx.p("cards.enabled"):
+        bad.append("source-card")
+    if labels and not ctx.p("chapters.strip"):
+        bad.append("chapterstrip")
+    if cj.get("mode") == "emphasis" and C.get("mode") != "emphasis" and cj.get("cues"):
+        bad.append("emphasis")
+    r.gates["requested_cards"] = not bad
+    r.info["unrequested_cards"] = bad
+    if not r.master_json.get("captions_burned") or C.get("mode", "running") != "running":
+        return
+    single = C.get("lines", 1) == 1
+    active = (
+        active_colour(ctx.profile.section("brand_values"))
+        if highlight_mode(C) in ("spoken", "both") and C.get("show") != "word"
+        else ""
+    )
+    errors = ["multiple rows in captions.json"] if single and any("\n" in c["text"] for c in cj.get("cues", [])) else []
+    path = ctx.w("captions.ass")
+    if path.exists():
+        errors.extend(caption_alignment_errors(pysubs2.load(str(path)), cj.get("display_words", r.words_out), active, single))
+    else:
+        errors.append("missing captions.ass")
+    r.gates["caption_alignment"] = not errors
+    r.info["caption_alignment"] = errors
+
+
 def captions_render_gate(r: QARun, captions: dict) -> None:
     """Sample every emphasis card's opaque hold: measured contrast always; intended OCR when an extra is available."""
     if captions.get("mode") != "emphasis" or not captions.get("cues"):
@@ -1769,6 +1882,8 @@ def caption_picture_gate(r: QARun, cj: dict) -> None:
     split = picture_slivers([(float(c["t0"]), float(c["t1"])) for c in cues], picture_changes(spans), 0.5 / r.fps)
     rows = [{"t0": cues[k]["t0"], "change": b, "sliver": s, "text": cues[k]["text"].replace("\n", " ")} for k, b, s in split]
     r.info["caption_picture"] = rows[:20]
+    if (cj.get("reading") or {}).get("max_late_s") == 0:
+        return  # strict speech sync keeps the same line visible across the cut
     r.gates["caption_picture"] = not any(x["sliver"] < MIN_FLASH_S for x in rows)
 
 
@@ -1988,6 +2103,7 @@ def edit_gates(r: QARun) -> None:
     r.info["caption_lint"] = cj.get("lint", [])[:20]
     r.info["caption_placement_warnings"] = (cj.get("placement") or {}).get("warnings", [])[:20]
     r.gates["captions"] = len(cj.get("lint", [])) <= max(2, cj.get("chunks", 0) // 20)
+    caption_policy_gate(r, cj)
     captions_render_gate(r, cj)
     ok, tinfo = caption_timing_gate(ctx, r.fps, float(r.edl.get("runtime") or 0.0) or None)
     r.info.update(tinfo)
@@ -3463,6 +3579,7 @@ def caption_legibility_check(
     min_contrast: float,
     text: float = 255.0,
     scrim: float = 16.0,
+    edge_contrast: float = 0.0,
 ) -> tuple[bool | None, dict]:
     """``caption_legibility``: at each cue's sample times (``caption_scrim.sample_times``; over a B-roll span, its start,
     middle and end) the picture under the cue's box (``frame_at``: the composited picture without the captions) is
@@ -3485,6 +3602,8 @@ def caption_legibility_check(
             looked += 1
             op = full if s0 <= t < s1 else 0.0
             leg = cs.legibility(cs.crop(g, tuple(c["box"])), op, text, scrim)
+            if c.get("style") != "halo":
+                leg["contrast"] = max(leg["contrast"], edge_contrast)
             if cs.illegible(leg, busy_max, min_contrast):
                 bad.append({"t0": round(float(c["t0"]), 3), "at": t, "scrim": op, **leg})
                 break
@@ -3525,14 +3644,24 @@ def caption_legibility_family(r: QARun) -> None:
         return
     brand = r.ctx.profile.section("brand_values")
     C = r.ctx.profile.section("captions")
+    from .captions import active_colour, highlight_mode  # noqa: PLC0415
+
+    edge = _gray_of(brand.get("outline_color"), 16.0)
+    ink = _gray_of(brand.get("text_color"), 255.0)
+    colours = [ink]
+    if highlight_mode(C) in ("spoken", "both"):
+        colours.append(_gray_of(active_colour(brand), ink))
+    stroke = float(C.get("outline", 0)) * float(C.get("size", 0)) * r.size[1]
+    contrast = min(cs.contrast(c, edge) for c in colours) if stroke >= 1 and not C.get("box") else 0
     ok, info = caption_legibility_check(
         cues,
         frame_at,
         [(float(b["out0"]), float(b["out1"])) for b in spans],
         float(C.get("scrim_busy", cs.SCRIM_BUSY)),
         float(r.Q.get("caption_legible_contrast", cs.LEGIBLE_CONTRAST)),
-        _gray_of(brand.get("text_color"), 255.0),
-        _gray_of(brand.get("outline_color"), 16.0),
+        ink,
+        edge,
+        contrast,
     )
     r.info["caption_legibility"] = info
     if ok is not None:
@@ -3924,6 +4053,7 @@ def _needs(profile: object) -> list[str]:
         "work/captions.json",
         "work/screen.json",
     ]
+    fixed += ["work/captions.ass", "work/cards.json", "work/graphics.json"]
     fixed += ["work/audio.json", "work/transcribe.json", "work/mezz.json", "work/picture.json", "work/analysis.json"]
     fixed += list(dict.fromkeys(f"work/{e.artifact}.json" for e in (*PICTURE_LAYER_GATES, *NOTICE_SOURCES)))
     fixed += ["work/sfx.json", "work/mix.wav", "work/mix_sfx.wav", "work/voice_bus.wav", "work/voice.wav"]
@@ -4037,6 +4167,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     from .. import overlays as overlays_mod  # noqa: PLC0415
 
     fixed = ["out/master.mp4", "out/master.json", "work/edl.json", "work/scan.json", "work/captions.json", "work/screen.json"]
+    fixed += ["work/captions.ass", "work/cards.json", "work/graphics.json"]
     fixed += [
         "work/audio.json",
         "work/transcribe.json",
@@ -4063,6 +4194,9 @@ def _inputs(ctx: Ctx) -> list[Path]:
     present = [p for f in optional if (p := ctx.outdir / f).exists()]
     alpha_files = [*ctx.w("matte").glob("*.mkv"), *ctx.w("camoverlay").glob("*.mov")]
     inputs = [ctx.outdir / f for f in fixed] + present + overlays_mod.files(ctx) + alpha_files
+    strip = ctx.w("overlays") / "chapterstrip.json"
+    if strip.exists() and strip not in inputs:
+        inputs.append(strip)  # older masters without overlay_ids
     if intro := ctx.p("render.intro"):
         inputs.append(Path(intro).expanduser())
     try:
@@ -4083,7 +4217,7 @@ def cleanup_after_pass(ctx: Ctx) -> None:
 
 def _qa_key_values(ctx: Ctx, values: dict) -> dict:
     """Recheck the master when tool readiness changes or a recogniser becomes available."""
-    values = {**values, "tool_ready": ctx._shared.get("tool_ready")}
+    values = {**values, "tool_ready": ctx._shared.get("tool_ready"), "overlays": ctx.edits().get("overlays", [])}
     if not ctx.p("qa.retranscribe"):
         return values
     from ..speech_check import speech_engine  # noqa: PLC0415
@@ -4102,18 +4236,16 @@ def _uses_asr(ctx: Ctx) -> bool:
 
 @stage(
     "qa",
-    version=9,
+    version=10,
     reads=[
-        *("qa", "audio.target_lufs", "render.width", "render.height", "captions.max_chars", "lint", "platforms"),
-        *("captions.min_duration", "captions.max_duration", "captions.max_cps", "captions.min_gap_frames"),
-        "captions.max_late",
+        *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),
+        *("captions", "graphics", "brand_values", "cards.enabled", "chapters.strip"),
         "scan",
         "render.intro",
         "stages.skip",
         "audio.chain",
         "picture.layout",
-        "graphics.credit",
-        *("graphics.enabled", "graphics.engine", "audio.denoise", "sound.sfx", "sound.sfx_source"),
+        *("audio.denoise", "sound.sfx", "sound.sfx_source"),
         *("matte.enabled", "matte.engine", "bokeh.enabled", "skin.enabled", "broll.enabled", "broll.inserts", "generate"),
         *("broll.fit", "broll.max_static_s", "broll.static_motion"),
         *("cut.fillers", "cut.repeats", "cut.false_starts", "cut.filler_words", "cut.max_false_start_words"),

@@ -6,7 +6,7 @@ cue can draw there: ``captions.lines`` rows of ``captions.max_chars`` characters
 largest outline, shadow, halo or box padding the caption styles draw (``captions_place.cue_box``), centred. In
 emphasis mode the band is the emphasis card's one boxed line (up to ``EMPHASIS_CHARS`` characters) at
 ``captions.emphasis_position``. With the shipped keys the band
-covers about 0.79-0.94 of the frame height (16 %), inside title-safe.
+covers about 0.80-0.90 of the frame height, inside title-safe.
 
 No other element may enter the band: lower thirds, link, chapter and end cards, stat callouts, the chapter strip, the
 box-style camera card, source cards. Each owner asks `clear_of` for a box clear of it: kept when it misses the band, else slid
@@ -37,9 +37,7 @@ EPS = 1e-9
 TIMED_APART = frozenset({"graphics", "cards"})  # owners an emphasis card is timed around (``emphasis_overlays``)
 EMPHASIS_CHARS = 28  # the widest emphasis card the band holds (two or three words)
 # Profile keys the band depends on: a stage that keeps clear of it lists these in ``@stage(reads=...)``.
-_CAPTION_KEYS = (
-    "mode burn place position size lines max_chars bold outline shadow box emphasis_position emphasis_size emphasis_overlays"
-)
+_CAPTION_KEYS = "mode burn place position size lines max_chars bold outline shadow halo_above box emphasis_position emphasis_size emphasis_overlays"
 KEYS = (*(f"captions.{k}" for k in _CAPTION_KEYS.split()), "platforms", "stages.skip")
 
 Box = tuple[float, float, float, float]

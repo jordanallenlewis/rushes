@@ -1259,7 +1259,7 @@ route('POST', '/api/takes/{take}/feedback/parse', async (req, res, p, url) => {
   const ok = (changes) => send(res, 200, env('feedback parse', { understood: true, via: 'rules', changes, message: changes.map((c) => c.say).join('; '), text: b.text }));
   const sel = all.find((x) => x.id === b.id);
   const m = low.match(/^(?:(?:move|put) )?(?:the )?captions (?:to|at|in) the (top|middle|bottom)$/);
-  if (m) return ok([{ profile: { 'captions.position': { top: 0.2, middle: 0.55, bottom: 0.915 }[m[1]] }, say: `Put the captions at the ${m[1]}`, stage: 'broll', t: null }]);
+  if (m) return ok([{ profile: { 'captions.position': { top: 0.2, middle: 0.55, bottom: 0.879 }[m[1]] }, say: `Put the captions at the ${m[1]}`, stage: 'broll', t: null }]);
   if (/^(?:put|bring) (?:this|it|that) back$|^restore (?:this|it|that)$/.test(low) && sel?.id.startsWith('removed:')) return ok([{ decision: { id: sel.id, rev: sel.rev, action: 'reject' }, say: `Put back “${sel.text}”`, stage: 'cut', t: null }]);
   const onScreen = (x) => typeof x.out0 === 'number' && x.out0 <= (b.at ?? -1) && (b.at ?? -1) < x.out1;
   const target = sel ?? all.find((x) => x.id.startsWith('cut:') && onScreen(x));

@@ -6,19 +6,19 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const PROFILE_QUESTIONS = JSON.parse(fs.readFileSync(path.join(HERE, 'profile-questions.json'), 'utf8'));
 const DEFAULTS = Object.fromEntries(PROFILE_QUESTIONS.map((q) => [q.id, q.default]));
 const BY_ID = Object.fromEntries(PROFILE_QUESTIONS.map((q) => [q.id, q]));
-const POSITION = { top: 0.16, middle: 0.7, bottom: 0.915 };
+const POSITION = { top: 0.16, middle: 0.7, bottom: 0.879 };
 const PACING = {
   calm: { 'cut.max_pause': 1.1, 'cut.pre_roll': 0.35, 'cut.post_roll': 0.45, 'cut.max_cuts_per_min': 8 },
   natural: { 'cut.max_pause': 0.75, 'cut.pre_roll': 0.25, 'cut.post_roll': 0.32, 'cut.max_cuts_per_min': 12 },
   tight: { 'cut.max_pause': 0.5, 'cut.pre_roll': 0.15, 'cut.post_roll': 0.2, 'cut.max_cuts_per_min': 20 },
 };
 const BASES = {
-  'talking-head': [0.915, 'clean', 'auto', 'rounded', 'auto', 'auto', 'auto', 0.75, 0.25, 0.32, 12, 1920, 1080],
-  'screen-tutorial': [0.94, 'clean', 'auto', 'rounded', 'auto', 'auto', 'auto', 0.9, 0.25, 0.45, 12, 1920, 1080],
-  'podcast-2cam': [0.915, 'clean', 'auto', 'rounded', 'auto', 'auto', 'none', 1, 0.3, 0.4, 12, 1920, 1080],
-  vlog: [0.915, 'clean', 'auto', 'rounded', 'auto', 'auto', 'auto', 1.1, 0.35, 0.5, 12, 1920, 1080],
-  gameplay: [0.915, 'clean', 'auto', 'rounded', 'auto', 'auto', 'none', 1.5, 0.25, 0.32, 12, 1920, 1080],
-  'short-vertical': [0.72, 'highlight', 'auto', 'rounded', 'auto', 'auto', 'auto', 0.45, 0.12, 0.18, 12, 1080, 1920],
+  'talking-head': [0.879, 'clean', 'spoken', 'rounded', 'auto', 'auto', 'auto', 0.75, 0.25, 0.32, 12, 1920, 1080],
+  'screen-tutorial': [0.879, 'clean', 'spoken', 'rounded', 'auto', 'auto', 'auto', 0.9, 0.25, 0.45, 12, 1920, 1080],
+  'podcast-2cam': [0.879, 'clean', 'spoken', 'rounded', 'auto', 'auto', 'none', 1, 0.3, 0.4, 12, 1920, 1080],
+  vlog: [0.879, 'clean', 'spoken', 'rounded', 'auto', 'auto', 'auto', 1.1, 0.35, 0.5, 12, 1920, 1080],
+  gameplay: [0.879, 'clean', 'spoken', 'rounded', 'auto', 'auto', 'none', 1.5, 0.25, 0.32, 12, 1920, 1080],
+  'short-vertical': [0.708, 'highlight', 'spoken', 'rounded', 'auto', 'auto', 'auto', 0.45, 0.12, 0.18, 12, 1080, 1920],
 };
 const BASE_KEYS = [
   'captions.position',
@@ -89,7 +89,7 @@ function normalise(given) {
 
 function overrides(answer) {
   const result = {
-    'captions.position': POSITION[answer.caption_position],
+    'captions.position': answer.base_profile === 'short-vertical' && answer.caption_position === 'bottom' ? 0.708 : POSITION[answer.caption_position],
     'captions.style': answer.caption_style,
     'captions.highlight': answer.caption_highlight,
     'camoverlay.style': answer.camoverlay_style,

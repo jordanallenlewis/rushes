@@ -74,7 +74,7 @@ def test_repeated_corrections_propose_a_diff_with_evidence(tmp_path):
     d = sl.propose(prof, _takes(tmp_path))
     rows = {r["key"]: r for r in d["rows"]}
     assert d["takes"] == ["a", "b", "c", "d"]
-    assert rows["captions.position"]["proposed"] == 0.82 and rows["captions.position"]["current"] == 0.915
+    assert rows["captions.position"]["proposed"] == 0.82 and rows["captions.position"]["current"] == 0.879
     assert rows["captions.position"]["confidence"] == 0.75 and rows["captions.position"]["evidence"]["takes"] == ["a", "b", "c"]
     assert rows["sound.music"]["proposed"] == "none" and rows["sound.music"]["evidence"]["decisions"] == ["music:a"]
     assert rows["moves.max_per_min"]["proposed"] == 4  # half the subtle preset of 8
@@ -82,7 +82,7 @@ def test_repeated_corrections_propose_a_diff_with_evidence(tmp_path):
     assert rows["graphics.hold"]["proposed"] == 3.0  # median of the takes' medians 3.5, 3.0, 2.5
     assert "moves.flow" not in rows  # 2 of 4 takes: under the 60 % share
     assert "sound.sfx_mute" not in rows  # one take's sound ids are never a house-style value
-    assert "captions.position: 0.915 -> 0.82" in sl.text_report(d)
+    assert "captions.position: 0.879 -> 0.82" in sl.text_report(d)
 
 
 def test_a_rule_needs_min_takes_and_min_share(tmp_path):

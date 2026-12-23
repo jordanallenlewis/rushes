@@ -1,5 +1,4 @@
-"""#48: the default caption style reads over any background (bold, soft outline and shadow; an optional translucent
-box), stays understated (white text, no karaoke colours) and the placement box accounts for the heavier weight."""
+"""Bold running captions with a crisp outline and optional box or keyword marks."""
 
 import tomllib
 
@@ -21,16 +20,16 @@ def _subs(**kw):
     return build_subs([ws], {"captions": cap, "brand": {}}, 1920, 1080)
 
 
-def test_default_style_is_bold_with_soft_outline_and_shadow():
+def test_default_style_is_bold_with_crisp_outline():
     cap = _base_captions()
     assert cap["bold"] is True and cap["box"] == 0.0
-    assert cap["size"] >= 0.05 and cap["outline"] >= 0.05 and cap["shadow"] > 0
+    assert cap["size"] >= 0.05 and 0 < cap["outline"] <= 0.05 and cap["shadow"] == 0
     subs = _subs()
     st = subs.styles["Cap"]
     assert st.bold and st.borderstyle == 1
-    assert st.outline >= 2.5 and st.shadow >= 2.5  # px at 1080p: a real edge, not a hairline
+    assert st.outline == 4.2 and st.shadow == 0 and st.outlinecolor.a == 0
     assert (st.primarycolor.r, st.primarycolor.g, st.primarycolor.b) == (255, 255, 255)
-    assert all("\\blur" in ev.text for ev in subs)  # the outline and shadow are soft, never a hard sticker edge
+    assert all("\\blur" not in ev.text for ev in subs)
 
 
 def test_box_option_is_a_translucent_box():
@@ -104,11 +103,11 @@ def _said(text: str) -> list[list]:
 
 
 def _accent_text(text: str, **kw) -> str:
-    cap = _base_captions() | {"place": "off", "max_chars": 60} | kw
+    cap = _base_captions() | {"place": "off", "max_chars": 60, "highlight": "keywords"} | kw
     return build_subs([_said(text)], {"captions": cap, "brand": {}}, 1920, 1080).events[0].text
 
 
-def test_accent_off_by_default_keeps_captions_white():
+def test_keyword_marks_are_empty_by_default():
     assert "\\1c" not in _accent_text("over 2 degrees since the 19th century")
 
 
@@ -126,7 +125,7 @@ def test_accent_words_colour_whole_phrases_case_insensitively():
 
 
 def test_accent_uses_the_brand_accent_and_one_event_per_cue():
-    cap = _base_captions() | {"place": "off", "accent_numbers": True}
+    cap = _base_captions() | {"place": "off", "highlight": "keywords", "accent_numbers": True}
     subs = build_subs([_said("about 10 degrees")], {"captions": cap, "brand": {"accent_color": "#00FF00"}}, 1920, 1080)
     assert len(subs.events) == 1 and "{\\1c&H0000FF00&}10" in subs.events[0].text
 

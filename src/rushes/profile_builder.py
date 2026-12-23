@@ -73,15 +73,20 @@ _QUESTIONS = (
     Question("accent_colour", "Accent colour", "colour", (), "#ffd400", "Highlight colour as #RRGGBB."),
     Question("caption_position", "Caption position", "choice", ("top", "middle", "bottom"), "bottom", "Where captions sit."),
     Question(
-        "caption_style", "Caption style", "choice", ("clean", "highlight"), "clean", "Clean phrases or active-word highlighting."
+        "caption_style",
+        "Caption style",
+        "choice",
+        ("clean", "highlight"),
+        "clean",
+        "Both styles colour the spoken word by default.",
     ),
     Question(
         "caption_highlight",
         "Caption highlight",
         "choice",
         ("auto", "spoken", "keywords", "both", "none"),
-        "auto",
-        "The spoken word, the keywords, both or none; auto follows the caption style.",
+        "spoken",
+        "Colour the spoken word during speech. Choose keywords, both, none or the legacy auto style.",
     ),
     Question(
         "camoverlay_style",
@@ -110,7 +115,7 @@ _QUESTIONS = (
 )
 
 _BY_ID = {q.id: q for q in _QUESTIONS}
-_POSITION = {"top": 0.16, "middle": 0.7, "bottom": 0.915}
+_POSITION = {"top": 0.16, "middle": 0.7, "bottom": 0.879}
 _PACING = {
     "calm": {"cut.max_pause": 1.1, "cut.pre_roll": 0.35, "cut.post_roll": 0.45, "cut.max_cuts_per_min": 8.0},
     "natural": {"cut.max_pause": 0.75, "cut.pre_roll": 0.25, "cut.post_roll": 0.32, "cut.max_cuts_per_min": 12.0},
@@ -206,7 +211,9 @@ def _normalise(given: dict[str, Any]) -> dict[str, Any]:
 
 def _overrides(answer: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {
-        "captions.position": _POSITION[answer["caption_position"]],
+        "captions.position": 0.708
+        if answer["base_profile"] == "short-vertical" and answer["caption_position"] == "bottom"
+        else _POSITION[answer["caption_position"]],
         "captions.style": answer["caption_style"],
         "captions.highlight": answer["caption_highlight"],
         "camoverlay.style": answer["camoverlay_style"],

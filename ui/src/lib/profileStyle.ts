@@ -29,15 +29,15 @@ export interface Macro {
 const pacing = (word: string, answer: string, pause: number, pre: number, post: number, cuts: number): Stop => ({
   word, says: `Pauses longer than ${pause} s are shortened.`, answers: { pacing: answer }, keys: { 'cut.max_pause': pause, 'cut.pre_roll': pre, 'cut.post_roll': post, 'cut.max_cuts_per_min': cuts },
 });
-const captions = (word: string, says: string, style: string, highlight: string): Stop => ({
-  word, says, answers: { caption_style: style, caption_highlight: highlight }, keys: { 'captions.style': style, 'captions.highlight': highlight },
+const captions = (word: string, says: string, highlight: string): Stop => ({
+  word, says, answers: { caption_highlight: highlight }, keys: { 'captions.highlight': highlight },
 });
 const set = (word: string, says: string, keys: Record<string, KeyValue>): Stop => ({ word, says, set: keys, keys });
 
 export const MACROS: Macro[] = [
   { id: 'pacing', label: 'Pacing', ends: ['Relaxed', 'Tight'], through: 'answers', stops: [pacing('Relaxed', 'calm', 1.1, 0.35, 0.45, 8), pacing('Natural', 'natural', 0.75, 0.25, 0.32, 12), pacing('Tight', 'tight', 0.5, 0.15, 0.2, 20)] },
   { id: 'camera', label: 'Camera motion', ends: ['Still', 'Lively'], through: 'set', stops: [set('Still', 'No zooms are added.', { 'moves.style': 'off' }), set('Gentle', 'A few soft zooms where you stress something.', { 'moves.style': 'subtle' }), set('Lively', 'More and stronger zooms.', { 'moves.style': 'energetic' })] },
-  { id: 'captions', label: 'Captions', ends: ['Minimal', 'Highlighted'], through: 'answers', stops: [captions('Minimal', 'Plain captions, no word stands out.', 'clean', 'auto'), captions('Spoken word', 'The word being said is coloured.', 'highlight', 'spoken'), captions('Highlighted', 'The word being said and the key words are coloured.', 'highlight', 'both')] },
+  { id: 'captions', label: 'Captions', ends: ['Minimal', 'Highlighted'], through: 'answers', stops: [captions('Minimal', 'Plain captions, no word stands out.', 'none'), captions('Spoken word', 'The word being said is coloured.', 'spoken'), captions('Highlighted', 'The word being said and the key words are coloured.', 'both')] },
   {
     id: 'look', label: 'Look', ends: ['As filmed', 'Blurred background'], through: 'set',
     stops: [
@@ -210,7 +210,7 @@ export function duplicateOf(base: string, label: string, questions: ProfileQuest
   if (values['render.fps']) answers.render_fps = values['render.fps']; // zero follows the source
   if ('sound.ambience' in values) answers.ambience = values['sound.ambience'] !== 'none';
   const position = values['captions.position'];
-  if (position === 0.16 || position === 0.7 || position === 0.915) {
+  if (position === 0.16 || position === 0.7 || position === 0.879) {
     answers.caption_position = position === 0.16 ? 'top' : position === 0.7 ? 'middle' : 'bottom';
   } else if (typeof position === 'number') set['captions.position'] = position;
 

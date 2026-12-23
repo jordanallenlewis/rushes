@@ -113,16 +113,16 @@ why = "no captions are burned in"
 [[phrase]]
 pattern = '\b(big|bigger|large|larger|huge|giant)( \w+)? (captions?|subtitles?|text)\b|\b(captions?|subtitles?) (big|large|huge)\b'
 key = "captions.size"
-op = "at_least"
-value = 0.065
-why = "caption font size, as a share of the frame height"
+op = "mul"
+value = 1.2
+why = "a fifth larger than now, as a share of the frame height"
 
 [[phrase]]
 pattern = '\b(small|smaller|tiny|subtle|discreet)( \w+)? (captions?|subtitles?)\b'
 key = "captions.size"
-op = "at_most"
-value = 0.04
-why = "caption font size, as a share of the frame height"
+op = "mul"
+value = 0.75
+why = "a quarter smaller than now, as a share of the frame height"
 
 [[phrase]]
 pattern = '\bbold( \w+)? (captions?|subtitles?|text)\b'

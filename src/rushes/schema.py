@@ -1796,7 +1796,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "style": (
             S,
-            "clean = phrase appears; highlight = active word emphasised (vertical formats).",
+            "Both styles colour the spoken word by default. Style selects the legacy auto behaviour.",
             {"enum": ["clean", "highlight"]},
         ),
         "highlight": (
@@ -1810,7 +1810,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "animate": (
             S,
-            "How each burned-in caption enters: none (the plain 80 ms fades), fade (a slow 250 ms fade-in, for a calm "
+            "How each burned-in caption enters: none (static cues fade at block edges), fade (a slow 250 ms fade-in, for a calm "
             "documentary), pop (from 80 % scale to full in 120 ms), bounce (from 70 % past full and back, 220 ms, playful) "
             "or rise (up from just below its baseline while it fades in). Running captions animate each cue as it appears "
             "(the active word then only changes colour); with show = word every word enters on its own.",
@@ -1835,8 +1835,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             "distinct from the active word.",
             {"pattern": "^(#[0-9A-Fa-f]{6})?$"},
         ),
-        "max_chars": (I, "Maximum characters per caption line.", {"minimum": 8, "maximum": 80}),
-        "lines": (I, "Lines per caption (1 or 2).", {"minimum": 1, "maximum": 2}),
+        "max_chars": (
+            I,
+            "Target characters per line. A single long word or forced merge scales to fit one line.",
+            {"minimum": 8, "maximum": 80},
+        ),
+        "lines": (I, "One fixed line, or two balanced lines with extra rows for forced merges.", {"minimum": 1, "maximum": 2}),
         "size": (F, "Font size as a share of the frame height.", {"minimum": 0.01, "maximum": 0.2}),
         "position": (
             F,
@@ -1853,7 +1857,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "box": (
             F,
-            "Opacity of a translucent dark box behind each caption line (0 = no box: the soft outline and shadow only).",
+            "Opacity of a translucent dark box behind each caption line (0 = no box: no background).",
             {"minimum": 0, "maximum": 1},
         ),
         "srt": (B, "Write captions.srt for platform caption tracks.", {}),
@@ -1898,7 +1902,7 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "halo_above": (
             F,
-            "Mean background luma (0-255) behind the caption above which it gets a soft dark halo instead of the plain outline.",
+            "Mean background luma (0-255) behind the caption above which it gets a halo. 255 disables it.",
             {"minimum": 0, "maximum": 255},
         ),
         "scrim": (

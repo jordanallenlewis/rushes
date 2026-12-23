@@ -1,5 +1,5 @@
 """A picture change (B-roll or camera card ending) inside a cue's last word never blanks the caption: the line goes on
-at the new baseline with the same lit word until the next word's onset (issue 429)."""
+at the new baseline with the same lit word until its aligned end (issue 429)."""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ def _subs(pictures):
     return chunks, build_subs(chunks, CFG, W, H, placed[: len(chunks)], rules, pictures=pictures)
 
 
-def test_picture_change_inside_last_word_keeps_the_caption_lit_to_the_next_word():
+def test_picture_change_inside_last_word_keeps_the_caption_lit_to_its_end():
     chunks, subs = _subs([20.45])
     assert len(chunks) == 2
     evs = sorted((e for e in subs.events if e.layer == 1), key=lambda e: e.start)
@@ -55,8 +55,10 @@ def test_picture_change_inside_last_word_keeps_the_caption_lit_to_the_next_word(
     for a, b in zip(shown, shown[1:]):
         assert a.end == b.start  # no blank between the boundary halves
     nxt = min(e.start for e in evs if e.start > 20600)
-    assert shown[-1].end == nxt  # lit until the next word's onset (its frame)
-    assert len({e.text.split("}", 2)[-1] for e in shown}) == 1  # same text and active word on both sides
+    assert shown[-1].end == nxt  # the line stays visible until the next cue
+    assert len({e.plaintext for e in shown}) == 1
+    assert all(r"\1c" in e.text for e in shown[:-1]) and r"\1c" not in shown[-1].text
+    assert abs(shown[-1].start - 20554) < 40
     assert "\\pos(960,928)" in shown[0].text and "\\pos(960,988)" in shown[-1].text
     assert shown[0].text.split("\\blur")[0] != shown[-1].text.split("\\blur")[0]  # the baseline moved
 

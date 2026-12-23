@@ -36,7 +36,6 @@ WIDTH_MARGIN = 1.08  # safety margin on the estimated text width (real glyph adv
 BOLD_W = 1.03  # Inter Bold / Regular advance on running text
 LINE_H = 1.2  # line pitch as a share of the font size
 DESCENT = 0.22  # below the baseline, as a share of the font size (Inter: 0.20)
-SOFT_BLUR = 0.04  # plain outline/shadow blur, as a share of the font size (captions.build_subs)
 HALO_OUTLINE = 0.2  # bright-background glow outline, as a share of the font size
 HALO_BLUR = 0.15  # bright-background glow blur, as a share of the font size
 BOX_PAD = 0.22  # libass BorderStyle 3 padding, as a share of the font size
@@ -158,8 +157,8 @@ def cue_box(cue: dict, baseline: float, cfg: dict, W: int, H: int, cx: float = 0
     if float(cfg.get("box", 0.0) or 0.0) > 0:
         effect = BOX_PAD
     else:
-        plain = max(float(cfg.get("outline", 0.0)), float(cfg.get("shadow", 0.0))) + SOFT_BLUR
-        effect = max(plain, HALO_OUTLINE + HALO_BLUR)
+        plain = max(float(cfg.get("outline", 0.0)), float(cfg.get("shadow", 0.0)))
+        effect = max(plain, HALO_OUTLINE + HALO_BLUR) if float(cfg.get("halo_above", 255)) < 255 else plain
     py, px = fs * effect, fs * max(effect, side) * H / W
     x0, x1 = max(0.0, cx - w / 2 - px), min(1.0, cx + w / 2 + px)
     y0, y1 = max(0.0, top - py), min(1.0, bottom + py)
@@ -260,7 +259,7 @@ def _banded(c: dict, overlays: list[dict], activity: Callable | None, cfg: dict,
         "box": box,
         "luma": luma,
         "busy": info.get("busy"),
-        "style": "halo" if luma is not None and luma > float(cfg.get("halo_above", 150)) else "plain",
+        "style": "halo" if luma is not None and luma > float(cfg.get("halo_above", 255)) else "plain",
     }
     if any(intersection(box, b) > EPS for b in _overlay_boxes(overlays, t0, t1)):
         d["warning"] = f"an overlay enters the caption band at {t0:.2f}-{t1:.2f} s: the caption stays, the overlay must move"
@@ -362,7 +361,7 @@ def _banded_cutouts(
                 {
                     "luma": luma,
                     "busy": info.get("busy"),
-                    "style": "halo" if luma is not None and luma > float(cfg.get("halo_above", 150)) else "plain",
+                    "style": "halo" if luma is not None and luma > float(cfg.get("halo_above", 255)) else "plain",
                 }
             )
             remaining = [o for o in overlays if not _is_cutout(o)]
@@ -400,7 +399,7 @@ def place_cues(
     if str(cfg.get("place", "band")) == "band":
         return _banded_cutouts(cues, overlays, activity, cfg, W, H, rewrap)
     auto = str(cfg.get("place", "band")) == "auto"
-    busy_max, halo_above = float(cfg.get("busy", 0.06)), float(cfg.get("halo_above", 150))
+    busy_max, halo_above = float(cfg.get("busy", 0.06)), float(cfg.get("halo_above", 255))
     out = []
     for ci, c in enumerate(cues):
         t0, t1 = float(c["t0"]), float(c["t1"])

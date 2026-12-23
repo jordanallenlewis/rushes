@@ -72,7 +72,7 @@ def test_reserved_follows_the_caption_keys(tmp_path):
         prof = load("talking-head", hardware="cpu", overrides=list(ov))
         return reserved(Ctx(take=tmp_path, outdir=tmp_path / "o", profile=prof))
 
-    assert band() is not None and band().baseline == pytest.approx(0.915)
+    assert band() is not None and band().baseline == pytest.approx(0.879)
     assert band("captions.burn=false") is None
     assert band("captions.mode=off") is None
     assert band("captions.place=auto") is None
@@ -296,5 +296,6 @@ def test_the_sample_run_reserves_the_band_and_passes_the_gate(sample_run):
     assert pl["mode"] == "band" and {c["baseline"] for c in pl["cues"]} == {pl["band"]["baseline"]}
     qa = json.loads((out / "out" / "qa.json").read_text())
     assert qa["gates"]["caption_band"] is True
+    assert qa["gates"]["caption_alignment"] and qa["gates"]["requested_cards"]
     info = qa["info"]["caption_band"]
     assert info["tolerance_px"] == pytest.approx(2 * 360 / 1080, abs=1e-3) and info["drift"] == [] and info["intrusions"] == []

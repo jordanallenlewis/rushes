@@ -477,55 +477,111 @@
    [
     2.0,
     4.4,
-    "The boat lay under the harbour"
+    "The boat lay under the harbour",
+    [
+     2.0,
+     2.4,
+     2.8,
+     3.2,
+     3.6,
+     4.0
+    ]
    ],
    [
     4.4,
     5.5,
-    "for eleven years."
+    "for eleven years.",
+    [
+     4.4,
+     4.8,
+     5.2
+    ]
    ]
   ],
   "beat:bbbbbbbbbb": [
    [
     7.0,
     9.8,
-    "Nobody knew who had tied it to"
+    "Nobody knew who had tied it to",
+    [
+     7.0,
+     7.4,
+     7.8,
+     8.2,
+     8.6,
+     9.0,
+     9.4
+    ]
    ],
    [
     9.8,
     10.5,
-    "the wall."
+    "the wall.",
+    [
+     9.8,
+     10.2
+    ]
    ]
   ],
   "beat:cccccccccc": [
    [
     12.0,
     14.8,
-    "Then the water went down in one"
+    "Then the water went down in one",
+    [
+     12.0,
+     12.4,
+     12.8,
+     13.2,
+     13.6,
+     14.0,
+     14.4
+    ]
    ],
    [
     14.8,
     15.1,
-    "night."
+    "night.",
+    [
+     14.8
+    ]
    ]
   ],
   "beat:dddddddddd": [
    [
     17.0,
     19.8,
-    "We pulled it out with two old"
+    "We pulled it out with two old",
+    [
+     17.0,
+     17.4,
+     17.8,
+     18.2,
+     18.6,
+     19.0,
+     19.4
+    ]
    ],
    [
     19.8,
     20.1,
-    "tractors."
+    "tractors.",
+    [
+     19.8
+    ]
    ]
   ],
   "beat:eeeeeeeeee": [
    [
     0.2,
     1.7,
-    "So, hello and welcome."
+    "So, hello and welcome.",
+    [
+     0.2,
+     0.6,
+     1.0,
+     1.4
+    ]
    ]
   ]
  },

@@ -28,7 +28,8 @@ PART_MIN_S = 0.5  # a part shorter than this is no part
 SPAN_MIN_S = 0.04
 EPS = 1e-3
 TITLE_MOST = 120
-CAPTION_CHARS = 32
+CAPTION_CHARS = 32  # captions.max_chars of the built-in profiles
+CAPTION_CHARS_TALL = 18  # and of short-vertical
 SECTIONS = ("beats", "order", "title", "storyboard")
 
 
@@ -166,10 +167,11 @@ def words_of(doc: dict, files: dict[str, list[dict]]) -> dict[str, dict]:
     return out
 
 
-def captions_of(doc: dict, words: dict[str, dict]) -> dict[str, list[list]]:
-    """Per part its captions as ``[t0, t1, text]`` in the recording's time: the page only moves them."""
+def captions_of(doc: dict, words: dict[str, dict], *, tall: bool = False) -> dict[str, list[list]]:
+    """Per part its captions as ``[t0, t1, text, starts]`` in the recording's time: the page only moves them.
+    ``starts``: when each word of the text is said, for the word that lights up."""
     spelling = {s["heard"]: s["write"] for s in doc.get("spelling", [])}
-    out = {}
+    most, out = CAPTION_CHARS_TALL if tall else CAPTION_CHARS, {}
     for b in [*doc["beats"], *doc["left_out"]]:
         cues: list[list] = []
         for text, t0, t1 in (words.get(b["id"]) or {}).get("words", []):
@@ -177,12 +179,20 @@ def captions_of(doc: dict, words: dict[str, dict]) -> dict[str, list[list]]:
             if any(x <= mid <= y for x, y in b["heard"]["trims"]):
                 continue
             last = cues[-1] if cues else None
-            if last and len(last[2]) + 1 + len(text) <= CAPTION_CHARS and t0 - last[1] < 0.5 and last[2][-1] not in ".?!":
+            if last and len(last[2]) + 1 + len(text) <= most and t0 - last[1] < 0.5 and last[2][-1] not in ".?!":
                 last[1], last[2] = t1, f"{last[2]} {text}"
+                last[3].append(t0)
             else:
-                cues.append([t0, t1, text])
+                cues.append([t0, t1, text, [t0]])
         for a, c in zip(cues, cues[1:]):
             if c[0] - a[1] < 0.5:
                 a[1] = c[0]  # no flicker between two lines of one breath
-        out[b["id"]] = [[a, c, spell(text, spelling)] for a, c, text in cues]
+        rows = []
+        for a, c, text, starts in cues:
+            said = spell(text, spelling)
+            n = len(said.split())
+            if n != len(starts):  # a name written with more or fewer words: share the time evenly
+                starts = [r3(a + (c - a) * i / n) for i in range(n)]
+            rows.append([a, c, said, starts])
+        out[b["id"]] = rows
     return out

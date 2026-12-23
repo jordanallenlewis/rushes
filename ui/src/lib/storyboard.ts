@@ -42,7 +42,7 @@ export interface Making {
 export interface BoardAnswer {
   /** problem: why a storyboard that is there cannot be shown (`none`). */
   state: 'none' | 'ready'; problem?: string; stamp: string; making: Making | null;
-  rev: string; newest: string; board: BoardDoc; words: Words; captions: Record<string, [number, number, string][]>;
+  rev: string; newest: string; board: BoardDoc; words: Words; captions: Record<string, [number, number, string, number[]?][]>;
   files: Record<string, FileInfo>; log: { start: Entries; operations: Operation[] };
 }
 
@@ -342,11 +342,14 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
       // the title card says the board's title, also after the title was changed
       cards.push({ at: p.from + at, dur: Math.min(p.s - at, c.kind === 'callout' ? 2.5 : 3), title: c.kind === 'title-card' && now.title ? now.title : c.text, text: c.sub || undefined, look: c.kind === 'callout' ? 'callout' : 'title', box: c.kind === 'callout' ? [0.06, 0.6, 0.88, 0.16] : [0, 0.5, 1, 0.34] });
     }
-    for (const [a, c, text] of answer.captions[p.id] ?? []) {
+    for (const [a, c, text, said] of answer.captions[p.id] ?? []) {
       if (c <= p.t0 + EPS || a >= p.t1 - EPS) continue;
       const at = inPart(p, Math.max(a, p.t0));
       const end = inPart(p, Math.min(c, p.t1));
-      if (end - at > 0.05) captions.push({ at: p.from + at, dur: end - at, lines: [text], y: tall ? 0.82 : 0.93, size: tall ? 0.026 : 0.05 });
+      if (end - at > 0.05) captions.push({
+        at: p.from + at, dur: end - at, lines: [text], starts: said?.map((t) => p.from + inPart(p, Math.max(p.t0, Math.min(t, p.t1)))),
+        y: tall ? 0.708 : 0.879, size: tall ? 0.046 : 0.064,
+      });
     }
   });
   return { width: first?.width || 1920, height: first?.height || 1080, fps: first?.fps || 30, sources, shots, inserts, cards, captions };

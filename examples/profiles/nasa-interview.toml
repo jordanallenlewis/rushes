@@ -11,14 +11,15 @@
 #     sea-level-*.mp4             SVS 4853 https://svs.gsfc.nasa.gov/vis/a000000/a004800/a004853/sshc_no_cbar_2160p30.mp4
 #   (a take that holds its own screen-gistemp.mp4 uses that one: the take's file always wins over the library)
 # Conditions (NASA media guidelines): no speaker name or title in the graphics, no NASA logo, no implied endorsement;
-# the credit line stays in the description and on the end card.
+# the credit line stays in the description.
 # Run with:
 #   rushes run ./take --profile nasa-interview --profile-path examples/profiles
-description = "Example: interview with data-animation B-roll, stat cards, title and end cards, music and SFX"
+description = "Example: interview with data-animation B-roll, one-line captions and quiet music"
 extends = "talking-head"
 changelog = [
   "v1: talking-head A-roll + screen B-roll inserts (broll), speaker in the cut-out over the B-roll",
   "v2: the full toolbox: a B-roll library (GISTEMP map, heat / rainfall / sea-level montage), stat callouts for the numbers, title card, end card with the credit, chapter strip, a low music bed under everything, SFX on graphic entries, accented numbers in the captions",
+  "v3: no cards and no coloured keywords: one-line captions with the spoken word lit",
 ]
 
 [ingest]
@@ -40,8 +41,6 @@ eq = "contrast=1.05:saturation=1.08:gamma=0.98"  # a subtle, consistent grade: a
 
 [captions]
 burn = true
-accent_numbers = true         # the key numbers (2023, two degrees, 19th, 10 degrees) in the accent colour
-accent_words = ["a fifth"]
 
 [matte]
 enabled = true                # the subject matte: the bokeh and the cut-out card over the B-roll use it
@@ -120,30 +119,16 @@ sfx_max_per_min = 6
 chapter_every = 20            # a 60 s take still gets the 3 chapters YouTube needs when no model is available (fewer: none at all)
 
 [chapters]
-strip = true                  # a small topic label as each chapter starts (never over B-roll or a card)
+strip = false                 # chapters stay in the description
 
-[graphics]
-enabled = true
-title_card = { template = "title-card/clean", title = "The year of finding out", subtitle = "How far the planet has already warmed", hold = 3.5 }
-lower_third = { template = "lower-third/clean", at = "after_title", title = "Climate scientist" }  # generic label only: no name, title or NASA (SOURCE.md conditions)
-link_cards = true
-chapter_cards = false
-end_card = { template = "end-card/clean", title = "Warming is already here", subtitle = "Footage: NASA GSFC/SVS, public domain" }  # the full credit and no-endorsement line: [package] description
-
-[graphics.links]
-"temperature anomalies" = { label = "GISTEMP data", url = "https://data.giss.nasa.gov/gistemp/" }
-
-# Stat cards for the spoken numbers, each at its first mention.
-[graphics.callouts]
-"two degrees fahrenheit since" = { title = "+2°F", subtitle = "since the 1800s", hold = 4.5 }
-"10 degrees fahrenheit colder" = { title = "~10°F", subtitle = "colder: the last ice age", hold = 4.0 }
-"a fifth of an ice" = { title = "1/5", subtitle = "of an ice age, in reverse", hold = 4.0 }
+[graphics]                    # no cards: the picture and the one-line captions carry it (docs/how-to/graphics.md shows how to add some)
+enabled = false
 
 [qa]
 # What this profile wires up; a missing one is a warning in qa.json and out/features.json, never a failure.
 expect_features = [
-  "broll", "graphics.title-card", "graphics.lower-third", "graphics.stat-card", "graphics.end-card", "chapter_strip",
-  "music", "sfx", "captions.emphasis", "picture.grade", "picture.skin", "picture.bokeh", "moves",
+  "broll",
+  "music", "sfx", "picture.grade", "picture.skin", "picture.bokeh", "moves",
 ]
 
 [thumbnails]

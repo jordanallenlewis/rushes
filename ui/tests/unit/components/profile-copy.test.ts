@@ -18,11 +18,11 @@ it('shows inherited custom values and releases their overrides when a preset is 
   await fireEvent.click(await screen.findByRole('button', { name: 'Duplicate to edit' }));
   await waitFor(() => expect(draft).toHaveBeenCalledWith(
     expect.objectContaining({ caption_style: 'highlight', render_height: 1920 }),
-    expect.objectContaining({ 'captions.position': 0.72, 'cut.max_pause': 0.45 }),
+    expect.objectContaining({ 'captions.position': 0.708, 'cut.max_pause': 0.45 }),
   ));
   const position = screen.getByLabelText('Caption position');
   const pace = screen.getByLabelText('Pacing', { selector: 'select' });
-  expect(position).toHaveDisplayValue('Custom (0.72)');
+  expect(position).toHaveDisplayValue('Custom (0.708)');
   expect(pace).toHaveDisplayValue('Custom');
   await fireEvent.change(position, { target: { value: 'bottom' } });
   await fireEvent.change(pace, { target: { value: 'natural' } });

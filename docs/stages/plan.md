@@ -4,6 +4,8 @@
 
 ## What it does
 
+Chapters go in the description. With cards off, the optional visual ideas prompt and its response schema allow only B-roll footage. Ideas never schedule overlays.
+
 Decides the chapters of the video and a short topic line. Rules always run first: chapters start where the topic changes, about one per `chapter_every` seconds of kept speech, at sentence starts, and each is titled with a short phrase of its own. The topic is the best phrase of the whole transcript. Then the model tier may propose chapters and a topic instead (see [models](../models.md#text-model-tier)): a local server first, a hosted provider only when you configured one. The model only picks sentence ids and wording. Code supplies every timestamp, checks every proposal, and keeps the rules result when no tier gives a valid one.
 
 ### Rules chapters start at topic changes
@@ -68,7 +70,7 @@ Alternatives:
 
 ## Profile keys it reads
 
-`[plan]`, `[llm]` and `retakes.enabled`.
+`[plan]`, `[llm]`, `[graphics]`, `cards.enabled` and `retakes.enabled`.
 
 | Key | Default | Meaning |
 |---|---|---|
