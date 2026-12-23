@@ -214,3 +214,52 @@ def test_the_worker_says_how_many_pieces_its_processor_takes(monkeypatch):
     assert processor_jobs() == 1
     monkeypatch.setenv("RUSHES_WORKER_CPU_JOBS", "3")
     assert processor_jobs() == 3
+
+
+def test_the_paired_processor_is_a_device_with_its_own_switch(worker, tmp_path, monkeypatch):
+    import dataclasses
+
+    from rushes import workers
+
+    monkeypatch.setenv("RUSHES_CONFIG", str(tmp_path / "config"))
+    (cfg,) = rm.configs_from_env()
+    (cpu,) = [d for d in workers.row(cfg)["devices"] if d["backend"] == "cpu"]
+    assert cpu["on"] and cpu["kind"] == "CPU" and cpu["name"]
+    assert not any(c["kind"] == "CPU" for c in workers.row(cfg)["components"])  # one row, not two
+    off = workers.row(dataclasses.replace(cfg, off=frozenset({"cpu"})))
+    assert [d["on"] for d in off["devices"] if d["backend"] == "cpu"] == [False]
+    assert workers.PROCESSOR_ENGINES == {finish.manifest.id}
+
+
+@ffmpeg_only
+def test_a_paired_computer_finishes_pieces_over_its_pinned_tls_connection(tmp_path, monkeypatch):
+    pytest.importorskip("spake2")  # the pairing of rushes[lan]
+    from rushes import workers
+    from rushes.worker import Sharing
+
+    builtin_ports()
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "cache"))
+    for name in ("RUSHES_REMOTE_URL", "RUSHES_REMOTE_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    rush = _ramp_clip(tmp_path / "take.mp4", seconds=2.0)
+    here, _ = _piece(rush, tmp_path, 1, None)
+    expected = list(mt.read_alpha(here.alpha, raw=True))
+    there = [finish.manifest.id]
+    shared = Sharing.start(host="127.0.0.1", port=0, root=tmp_path / "b", folder=tmp_path / "b-cfg", engines=there)
+    try:
+        workers.pair(shared.url, shared.show_code())
+        rm.reset_clients()
+        (entry,) = workers.entries()
+        processors = Processors.of(_stage(), finish.manifest.id, rush, 18)
+        assert shared.url.startswith("https://") and processors is not None
+        room = _Room(lambda: 2**30, lambda: False, processors)
+        room.finishing = 1
+        made, _ = _piece(rush, tmp_path, 1, lambda: room.place(0, 10))
+        assert room.finished["worker"] == 1 and shared.worker.stats["runs"] == 1
+        assert np.array_equal(expected, list(mt.read_alpha(made.alpha, raw=True)))
+        workers.set_device(entry["id"], "cpu", False)
+        rm.reset_clients()
+        assert Processors.of(_stage(), finish.manifest.id, rush, 18) is None
+    finally:
+        shared.stop()
+        rm.reset_clients()

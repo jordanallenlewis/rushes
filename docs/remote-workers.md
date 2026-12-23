@@ -249,6 +249,12 @@ health requests skip sampling, and live samples never enter the worker health ca
 `remote:<backend>` rows (never a host name or address). It also includes `device_memory_gb`, the total memory of the
 GPU per backend it offers (`null` when unknown), which the client uses to resolve `"auto"` parameters (below).
 
+A worker's processor is a device of its own beside its GPU, with its own switch on the Hardware page. It takes pieces of
+work that need no model: for now the second half of a matte piece (`matte_finish/tiles`), while this computer finishes
+another one. `cpu_jobs` in the health answer is how many it takes at once: one for every eight threads, as far as memory
+allows; set `RUSHES_WORKER_CPU_JOBS` on the worker to change it. With `--engines`, add `matte_finish/tiles` to the
+list. The stage record says how many pieces each computer finished (`finished`).
+
 `GET /v1/ping` needs no token and returns `{"ok": true}`: use it for supervisor health checks.
 
 ## How it works
@@ -424,7 +430,10 @@ python -m rushes.stage_bench take/main.mp4 --frames 120 --save
 `--save` keeps the numbers on this machine. From then on the worker and this machine share each of the two stages:
 longest piece first, each piece goes to the side that would finish it sooner, counting the measured upload of what the
 worker does not hold yet (the rush once, a skin piece made here). Both work at the same time, each piece's record says
-which made it (`frames_on`), and the run plan says `shared` with the numbers. When one side measured under 5 % of the
+which made it (`frames_on`), and the run plan says `shared` with the numbers. That split is only the start: when one
+side runs out of pieces it takes what the other has not begun, by the speeds of this run. When this machine is far too
+slow with its last piece, the worker makes that piece as well and the first copy done is kept. The stage record
+(`shared`) counts the pieces of each side, those that `moved` and those `raced`. When one side measured under 5 % of the
 other's speed, all pieces go to the faster one. Without the numbers a GPU goes before the CPU. `hardware.remote = "on"`
 always means the worker alone. A piece either side made earlier is taken from the range cache whichever side would
 make it now.
