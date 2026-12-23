@@ -91,6 +91,13 @@ def test_only_light_steps_run_before_approval(sample_run, capsys, started, args)
     assert rc == 0, doc
 
 
+def test_a_waiting_run_plans_no_step_it_may_not_start(sample_run, capsys, started):
+    board(sample_run, capsys)
+    go(sample_run, capsys)
+    plan = json.loads((sample_run.out / "work/schedule.json").read_text())["plan"]
+    assert plan["steps"] and set(plan["steps"]) <= set(approve.LIGHT), "no time or device is promised for a held step"
+
+
 def test_without_a_storyboard_the_next_step_is_to_make_one(sample_run, capsys, started):
     rc, doc = go(sample_run, capsys)
     assert rc != 0 and not set(started) & set(HEAVY)

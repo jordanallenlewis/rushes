@@ -271,7 +271,7 @@ def test_the_paired_processor_is_a_device_with_its_own_switch(worker, tmp_path, 
     assert not any(c["kind"] == "CPU" for c in workers.row(cfg)["components"])  # one row, not two
     off = workers.row(dataclasses.replace(cfg, off=frozenset({"cpu"})))
     assert [d["on"] for d in off["devices"] if d["backend"] == "cpu"] == [False]
-    assert workers.PROCESSOR_ENGINES == {finish.manifest.id}
+    assert workers.PROCESSOR_ENGINES == {finish.manifest.id, "qa_alpha/screen"}
 
 
 @ffmpeg_only

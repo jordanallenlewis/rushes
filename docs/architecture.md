@@ -45,7 +45,9 @@ stage claims its memory estimate against `hardware.max_memory_gb`, and a stage b
 failed stage cancels only the stages that depend on it; the others finish and stay cached, and the run fails.
 `rushes run --serial` (or `hardware.schedule = "serial"`, or `RUSHES_SERIAL=1`) runs one stage at a time in the
 layer order. Lanes, waits and the graph are in the event stream (`waiting`, `lane`, `run_start.deps`), in
-`work/schedule.json` and in `rushes status --json` (`lane`, `waits_on` per stage).
+`work/schedule.json` and in `rushes status --json` (`lane`, `waits_on` per stage). Its `plan` is the whole run laid out
+before any heavy work (`rushes.runplan`): the order in which stages that are ready together start comes from it, and it
+is made again when a device of the mesh comes or goes or a stage is far off its estimate. It never picks a device or a model.
 
 `rushes publish` is a separate, explicit command, never part of `run`.
 

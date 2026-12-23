@@ -36,7 +36,16 @@ _SRC: dict[tuple[str, int, int], tuple[str, list[str]]] = {}  # (file, size, mti
 # Guidance is fingerprinted by content for each eligible job in pipeline.cache_key. Hashing the whole assignment
 # table here would also invalidate unrelated jobs and stages that use rules alone.
 _CODE_FINGERPRINT_EXCLUDE = frozenset(
-    {"rushes.compute", "rushes.utilization", "rushes.lease", "rushes.toolreport", "rushes.skill_guides"}
+    {
+        "rushes.compute",
+        "rushes.utilization",
+        "rushes.lease",
+        "rushes.toolreport",
+        "rushes.skill_guides",
+        "rushes.engines.lanes",
+        "rushes.engines.room",
+        "rushes.runplan",
+    }
 )
 # The generation layer (rushes#259) keys what it makes itself: every generated asset is cached under the hash of its
 # request (capability, provider, model, prompt, size, seed, settings), and a stage that asks for one carries the

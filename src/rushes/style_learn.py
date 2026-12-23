@@ -19,6 +19,8 @@ Invariants:
 - Every proposed value passes ``profiles.value_errors``; a key in ``locks`` goes to ``blocked_by_lock``.
 - A row the user rejected (``reject``) is remembered with its evidence digest and not offered again for the same
   evidence; new evidence offers it again.
+- ``rushes.keep_style`` asks the same rules (``changes_for``) about one finished video, with its own, stricter reading
+  of what counts there. ``propose`` never reads who made a correction.
 """
 
 from __future__ import annotations
@@ -97,9 +99,10 @@ def rule_profile(prof: Any, recs: list[dict], min_takes: int, min_share: float) 
             continue
         if all(_num(v) for _, v in seen):
             hits = seen
-            med = statistics.median(float(v) for _, v in seen)
+            med = statistics.median(float(v) for _, v in seen) if len(seen) > 1 else seen[0][1]
             cur = prof.get(key)
-            proposed: Any = int(round(med)) if isinstance(cur, int) and not isinstance(cur, bool) else round(med, 4)
+            whole = len(seen) > 1 and isinstance(cur, int) and not isinstance(cur, bool)
+            proposed: Any = int(round(med)) if whole else med if len(seen) == 1 else round(med, 4)
             why = f"set on {len(seen)} of {n} takes; the median"
         else:
             common, _c = Counter(json.dumps(v) for _, v in seen).most_common(1)[0]
@@ -204,13 +207,11 @@ def remember_rejected(profile_name: str, rows: list[dict]) -> None:
         Path(tmp).write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
 
 
-def propose(prof: Any, takes: list[Path], *, min_takes: int = MIN_TAKES, min_share: float = MIN_SHARE) -> dict:
-    """The profile diff the corrections on ``takes`` support. Returns ``{rows, blocked_by_lock, rejected, invalid,
-    takes}``; writes nothing."""
-    from .profile_proposal import locked  # noqa: PLC0415
+def changes_for(prof: Any, recs: list[dict], min_takes: int, min_share: float) -> tuple[list[dict], list[dict]]:
+    """``(rows, invalid)``: what every rule proposes from these takes' records, without the values the profile already
+    has and with the ones the schema refuses split off."""
     from .profiles import value_errors  # noqa: PLC0415
 
-    recs = [r for t in takes if (r := take_record(t, prof.name)) is not None]
     rows, invalid = [], []
     for rule in RULES:
         for row in rule(prof, recs, min_takes, min_share):
@@ -220,6 +221,16 @@ def propose(prof: Any, takes: list[Path], *, min_takes: int = MIN_TAKES, min_sha
                 invalid.append({**row, "errors": errs})
                 continue
             rows.append(row)
+    return rows, invalid
+
+
+def propose(prof: Any, takes: list[Path], *, min_takes: int = MIN_TAKES, min_share: float = MIN_SHARE) -> dict:
+    """The profile diff the corrections on ``takes`` support. Returns ``{rows, blocked_by_lock, rejected, invalid,
+    takes}``; writes nothing."""
+    from .profile_proposal import locked  # noqa: PLC0415
+
+    recs = [r for t in takes if (r := take_record(t, prof.name)) is not None]
+    rows, invalid = changes_for(prof, recs, min_takes, min_share)
     seen = _read(rejected_path(prof.name)).get("rejected") or {}
     rejected = [r for r in rows if evidence_digest(r) in (seen.get(r["key"]) or [])]
     rows = [r for r in rows if r not in rejected]

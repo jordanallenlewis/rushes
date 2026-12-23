@@ -23,7 +23,7 @@ Presenter source frames receive the same measured, take-wide camera exposure cur
    frame and why.
    A thumbnail idea approved in the storyboard is a moment of a recording: that frame is the first candidate, as if it
    was chosen in Review. It is not used, with the reason in Review, when another moment was chosen in Review, when it is
-   not a moment of the speaker's recording, when something private is there, or when a still is used.
+   not a moment of the recording the thumbnails are made from, when something private is there, or when a still is used.
 1. `pick_frame_scores` searches the whole non-redacted presenter take, never a sentence the scan dropped (any prohibited span in `work/scan.json`). Before expression ranking, it keeps only frames
    whose source face box leaves room for the whole head and hair plus side margins, and logs the passing count. Only
    when none pass does it retain the best cropped-head frames and mark them `head_cropped`. The stage then offers only the
@@ -149,6 +149,36 @@ before/after or a scene first; no words or a few near the top; no logo or stray 
 thumbnail's own words, with the `ocr` extra); colour rather than black; one large subject. `score.total` is the mean
 of the feed-size total and the study total, and `score.rank` orders the candidates by it.
 
+## Footage without a person on camera
+
+A face in the footage is not yet a presenter. The stage uses the edit's own pictures, with no portrait search, when no
+face is inside the edit, when the faces there are a weak and rare glimpse (every score under 0.8, in under 5 % of the
+samples), or when nobody speaks and faces look at the camera in under 5 % of the samples.
+
+- **Which frames:** up to five a second from every shot of the edit (`max_candidates` in all), taken from the source
+  footage, so no burned-in caption shows. In the `band` and `poster` styles, up to 40 portraits join them: a clear face at
+  least a tenth of the picture tall, also from outside the edit (more than 30 s away only when its colours match the edit's own pictures), never from a span the scan or a redaction excludes. Such
+  a frame scores a tenth less, and the card's `notices` say that the edit does not show it.
+- **One scale:** each frame is scored on the part its cover will show and the headline leaves free: exposure, sharpness
+  of the whole and of the subject, colour, and how much of the subject it holds. A strong portrait (sharp, lit, whole
+  head, eyes open) adds to the score, also when the person looks past the camera; a soft or hidden face takes away.
+  Light is judged on the subject: dark surroundings cost nothing, and white costs only in a picture that is bright all
+  over, so a flame, sparks or the sun do not count as overexposed. After the first portrait, a view of something else goes
+  before an about equal middling one.
+- **Words in the picture:** a frame with large readable words (a banner, a slide) keeps half its score, and under a third
+  when they are the headline's own. This needs the `ocr` extra.
+- **Where the headline goes:** top or bottom, and on a wide `poster` cover also left or right: where it hides least of
+  the subject, and off anything that may be a face (a visor, a mask). Over a portrait the letters shrink to fit the free
+  edge before they move beside the face.
+- **Different covers:** one per shot first, then a second view of a shot; never two nearly equal pictures, a dissolve,
+  or a blurred, black or washed-out picture.
+- **Too few good portraits** in the `band` and `poster` styles: the other covers come from shots that show no face.
+- **A drawn background** only when no frame is usable; `notices` says why.
+- **Fewer than asked for:** `missing` in `thumbnails.json` has a `{candidate, reason}` for each one, and the stage gives
+  a warning with the reason.
+
+When `band.series_text` or `poster.text` fixes the words, no language model is asked for a headline.
+
 ## Headline-band style
 
 `thumbnails.style = "band"` swaps the face-led design for an editorial headline band, for commentary, news,
@@ -196,7 +226,8 @@ three looks (`thumbnails.poster.look`), so channels of different kinds get diffe
   set, so the thumbnail and the captions share a face; else the look's own. A font that cannot be found falls back
   to the look's own with a notice on the card.
 - **Crop:** `frame` (the whole frame; a face stays in the crop) or `detail`: a close-up on the busiest part of the
-  frame (the highest blurred gradient energy: sparks, a tool, a menu), 60 % of its height.
+  frame (the highest blurred gradient energy: sparks, a tool, a menu), 60 % of its height. When the canvas already cuts
+  that much off the frame (an upright cover of wide footage), it does not zoom in further.
 - **Number:** `thumbnails.poster.number = "3"` draws a badge with a step or episode number in the accent colour, in
   the left corner away from the words.
 - **Accent:** the frame's dominant saturated hue, or `#RRGGBB`, lifted towards white until it reaches 4.5:1 against the

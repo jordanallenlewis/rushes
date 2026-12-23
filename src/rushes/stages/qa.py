@@ -64,6 +64,7 @@ Invariants:
 - Fail unexpected ready-tool fallbacks and report missing tools. Test: tests/test_toolreport.py::test_first_choice_gate
 - Fail a job a model did without its editing skills. Test: tests/test_toolreport.py::test_a_job_without_its_skills_fails_the_proof
 - Check speech-band changes around effects even when recorded spans are clear. Test: tests/test_sfx_content.py::test_speech_band_gate_checks_the_mix_even_when_spans_are_clear
+- Which device screens a matte changes no gate. Test: tests/test_qa_alpha.py::test_the_check_is_the_same_with_and_without_a_paired_device
 - Check every stored matte frame for possible interior dips. Test: tests/test_qa_v2.py::test_matte_dips_do_not_depend_on_piece_boundaries
 
 
@@ -88,6 +89,8 @@ import math
 import re
 import shutil
 import subprocess
+import tempfile
+import threading
 from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -115,7 +118,7 @@ from ..gatehelp import failure, track_hint
 from ..intro import speech_floor_db
 from ..lint import MAX_CPS, MIN_FLASH_S, caption_timing, card_reading, lint_text
 from ..media import count_frames, detect_runs, probe, video_stream
-from ..pipeline import MEZZ_DIR, STAGE_NAMES, Ctx, StageFailed, load_stages, load_state, stage, tool_fingerprint
+from ..pipeline import MEZZ_DIR, STAGE_NAMES, Ctx, StageFailed, cancelled, load_stages, load_state, stage, tool_fingerprint
 from ..render.camera import Seg, transform_at, unzoom_region
 from ..render.moves_io import load_dissolves, load_segments
 from ..screen import frame_gates, ocr_boxes
@@ -2708,7 +2711,9 @@ PICTURE_LAYER_GATES: list[StageGates] = [
 def _matte_visibility(matte: dict, layout: dict, cam: dict, picture: dict, moves: list[Seg]) -> Callable:
     """Map local alpha frames to the union of their consumers' source crops. None means check the full frame."""
 
-    def visible(rec: dict, index: int, shape: tuple[int, int]) -> np.ndarray | None:
+    from ..engines.qa_alpha import shown  # noqa: PLC0415
+
+    def crops_of(rec: dict, index: int, shape: tuple[int, int]) -> list | None:
         if not rec.get("out") or not rec.get("consumers"):
             return None
         frame = rec["out"][0] + index
@@ -2739,14 +2744,12 @@ def _matte_visibility(matte: dict, layout: dict, cam: dict, picture: dict, moves
                     continue
                 if round(clip["out0"] * rec["fps"]) <= frame < round(clip["out1"] * rec["fps"]):
                     crops.append(cam.get("framing", {}).get("cutout"))
-        mask = np.zeros(shape, bool)
-        for crop in crops:
-            if not crop:
-                return None
-            x, y, width, height = crop
-            mask[y : y + height, x : x + width] = True
-        return mask
+        return None if not all(crops) else [[int(v) for v in crop] for crop in crops]
 
+    def visible(rec: dict, index: int, shape: tuple[int, int]) -> np.ndarray | None:
+        return shown(crops_of(rec, index, shape), shape)
+
+    visible.crops = crops_of  # type: ignore[attr-defined]  # the same areas as numbers, for another computer
     return visible
 
 
@@ -2872,15 +2875,20 @@ def _alpha_health_rows(  # noqa: ANN001
     visible=None,
     source_start: int | None = None,
     workers: int = 6,
+    clear: Collection[int] = (),
 ) -> list[dict]:
     """Twelve evenly spaced frames of a final overlay; ``samples`` collects their alphas. With ``source_start`` every
     frame of a stored matte: the full measurement runs where the frame could fail or is one of the twelve, and only
-    those twelve get the strand residue. Frames are measured ``workers`` side by side, a few in memory at a time."""
+    those twelve get the strand residue. Frames are measured ``workers`` side by side, a few in memory at a time.
+    ``clear``: frames already found unable to fail (`_screened`)."""
     from ..picture.alpha_health import DIP_FRACTION_LIMIT, dip_bound, interior_dips  # noqa: PLC0415
 
     wanted = _sample_indices(total)
 
     def measure(i: int, alpha: np.ndarray, picture: np.ndarray | None, neighbours: tuple) -> dict:
+        if source_start is not None and i in clear and i not in wanted:
+            cleared = {"file": name, "frame": i, "source_frame": source_start + i, "between": True}
+            return {**cleared, "dip_fraction": 0.0, "dip_pixels": 0, "largest_dip_component": 0}
         if alpha.dtype == np.uint16:  # a stored matte as read: the conversion belongs to the workers, not the reader
             alpha = alpha.astype(np.float32) / np.float32(65535)
         row: dict = {"file": name, "frame": i}
@@ -2983,6 +2991,91 @@ def _alpha_health_result(rows: list[dict], gate: str) -> tuple[bool, dict]:
     return not bad, info
 
 
+SCREEN_FRAMES = 240  # one piece of screening: about a minute of processor time at 4K
+
+
+def _screened(ctx: Ctx, stored: list[tuple[str, dict]], crops: Callable) -> dict[str, set[int]]:
+    """Per matte piece the frames that cannot fail the check for holes, found on this computer and the processors of
+    the paired ones side by side; {} without one that helps, then the check finds them itself."""
+    frames = {key: int(rec.get("frames") or 0) for key, rec in stored}
+    if sum(frames.values()) < SCREEN_FRAMES:
+        return {}
+    lanes_api = importlib.import_module("rushes.engines.processors")
+    there = lanes_api.Processors.of(ctx, "qa_alpha/screen", None, sum(frames.values()))
+    if there is None:
+        return {}
+    from ..engines.ports import EngineCtx  # noqa: PLC0415
+    from ..engines.qa_alpha import QaAlphaReq, screen  # noqa: PLC0415
+
+    todo = [
+        (key, rec, a, min(n, a + SCREEN_FRAMES)) for key, rec in stored for n in [frames[key]] for a in range(0, n, SCREEN_FRAMES)
+    ]
+    todo.sort(key=lambda t: t[3] - t[2], reverse=True)
+    left = [sum(frames.values())]
+    clear: dict[str, set[int]] = {key: set() for key, _ in stored}
+    turn, busy_here = threading.Condition(), [False]
+    there.board.ahead = lambda: left[0]
+
+    def place(n: int) -> Any | None:
+        """A paired computer's processor, or None for this one, which does one part at a time."""
+        while True:
+            with turn:
+                if not busy_here[0]:
+                    busy_here[0] = True
+                    return None
+            if (client := there.take(n)) is not None:
+                return client
+            with turn:
+                turn.wait(0.2)
+            if cancelled(ctx):
+                return None  # the engine ends at its first look
+
+    def one(part: tuple[str, dict, int, int]) -> None:
+        key, rec, a, b = part
+        path, n = ctx.w("matte") / f"{key}.mkv", b - a
+        with turn:
+            left[0] -= n
+        info = video_stream(probe(path)) or {}
+        shape = (int(info["height"]), int(info["width"]))
+        req = QaAlphaReq(path, a, b, [crops(rec, i, shape) for i in range(a, b)])
+        with tempfile.TemporaryDirectory(prefix="qa-screen-", dir=ctx.w("matte").parent) as scratch:
+            stop = functools.partial(cancelled, ctx)
+            ectx = EngineCtx("cpu", Path(scratch), {}, log, threads=ctx.compute_threads(), cancelled=stop)
+            while True:
+                client = place(n)
+                if client is not None:
+                    found = None
+                    try:
+                        found = there.run(client, req, ectx)
+                    finally:
+                        there.give(client, done=found is not None)
+                    if found is None:
+                        continue  # it stopped helping: another one, or here
+                else:
+                    timed, found = there.here(n), None
+                    try:
+                        found = screen.run(req, ectx)
+                    finally:
+                        there.here_done(timed, done=found is not None)
+                        with turn:
+                            busy_here[0] = False
+                            turn.notify_all()
+                with turn:
+                    clear[key] |= {int(i) for i in found.clear if a <= int(i) < b}
+                return
+
+    pool = ThreadPoolExecutor(1 + there.places)
+    try:
+        for job in [pool.submit(one, part) for part in todo]:
+            job.result()
+    except BaseException:
+        there.stop()
+        raise
+    finally:
+        pool.shutdown(cancel_futures=True)
+    return clear
+
+
 def interior_alpha_family(r: QARun) -> None:
     """Check stored mattes and sample final cut-out clips for low-alpha contours inside the subject."""
     from ..engines.matte import read_alpha  # noqa: PLC0415
@@ -2996,6 +3089,7 @@ def interior_alpha_family(r: QARun) -> None:
     stored = [(k, p) for k, p in (matte.get("pieces") or {}).items() if not p.get("skipped")]
     stored = [(k, p) for k, p in stored if (r.ctx.w("matte") / f"{k}.mkv").exists()]
     readers, workers = _alpha_health_plan(len(stored), r.ctx.compute_threads())
+    clear = _screened(r.ctx, stored, visible.crops)
 
     def check(item: tuple[str, dict]) -> list[dict]:
         key, rec = item
@@ -3009,6 +3103,7 @@ def interior_alpha_family(r: QARun) -> None:
             visible=functools.partial(visible, rec),
             source_start=(rec.get("src") or [0])[0],
             workers=workers,
+            clear=clear.get(key, ()),
         )
 
     with ThreadPoolExecutor(readers) as pool:  # pieces side by side, their rows in the order of the edit
