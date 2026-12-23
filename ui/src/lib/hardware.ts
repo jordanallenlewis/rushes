@@ -143,7 +143,7 @@ export function pairedRows(paired: PairedWorker[], live: HardwareLive | null = n
   for (const w of paired.filter((x) => x.source === 'paired')) {
     const base = { does: '', about: '', warning: null, worker: w.id };
     function sample(id: string, on: boolean) {
-      const reading = live?.devices.find((d) => d.id === id) ?? live?.devices.find((d) => d.id === `paired-${w.id}`);
+      const reading = live?.devices.find((d) => d.id === id) ?? (id.endsWith('-cpu') ? undefined : live?.devices.find((d) => d.id === `paired-${w.id}`));
       const state = w.state === 'update' ? 'update' : reading?.state === 'offline' ? 'missing' : reading?.state === 'busy' ? 'busy' : w.state;
       return { id, ...meters(reading), state: pairedState({ ...w, state }, on) };
     }
@@ -153,7 +153,7 @@ export function pairedRows(paired: PairedWorker[], live: HardwareLive | null = n
     }
     for (const d of w.devices) {
       rows.push({
-        ...base, ...sample(`paired-${w.id}-${d.backend}`, d.on), name: d.name || (w.machine === undefined && w.name) || `${d.backend.toUpperCase()} GPU`, kind: `${d.kind || 'Worker'} · ${d.backend.toUpperCase()}`, toggles: 'device', on: d.on,
+        ...base, ...sample(`paired-${w.id}-${d.backend}`, d.on), name: d.name || (w.machine === undefined && w.name) || `${d.backend.toUpperCase()} GPU`, kind: d.backend === 'cpu' ? 'CPU' : `${d.kind || 'Worker'} · ${d.backend.toUpperCase()}`, toggles: 'device', on: d.on,
         backend: d.backend, size: d.memory_gb ? `${d.memory_gb} GB` : '',
       });
     }

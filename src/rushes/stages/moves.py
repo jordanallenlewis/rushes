@@ -929,7 +929,7 @@ def screen_plan(
     outputs=["work/moves.json", "work/screen.json"],
     needs=["work/scan_frames/**", *(f"work/{n}.json" for n in (*INPUTS, "broll", "cards", "layout")), "work/voice.wav"],
     writes=["work/edits_moves.json", "work/moves_frames/**"],
-    version=6,
+    version=7,
     tool="ffmpeg",
 )
 def moves(ctx: Ctx) -> None:

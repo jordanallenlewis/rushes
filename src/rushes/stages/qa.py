@@ -85,7 +85,6 @@ import io
 import itertools
 import json
 import math
-import os
 import re
 import shutil
 import subprocess
@@ -2845,15 +2844,18 @@ def _alpha_health_rows(  # noqa: ANN001
     samples: list[np.ndarray] | None = None,
     visible=None,
     source_start: int | None = None,
+    workers: int = 6,
 ) -> list[dict]:
     """Twelve evenly spaced frames of a final overlay; ``samples`` collects their alphas. With ``source_start`` every
     frame of a stored matte: the full measurement runs where the frame could fail or is one of the twelve, and only
-    those twelve get the strand residue. Frames are measured side by side, a few in memory at a time."""
+    those twelve get the strand residue. Frames are measured ``workers`` side by side, a few in memory at a time."""
     from ..picture.alpha_health import DIP_FRACTION_LIMIT, dip_bound, interior_dips  # noqa: PLC0415
 
     wanted = _sample_indices(total)
 
     def measure(i: int, alpha: np.ndarray, picture: np.ndarray | None, neighbours: tuple) -> dict:
+        if alpha.dtype == np.uint16:  # a stored matte as read: the conversion belongs to the workers, not the reader
+            alpha = alpha.astype(np.float32) / np.float32(65535)
         row: dict = {"file": name, "frame": i}
         if source_start is not None:
             row["source_frame"] = source_start + i
@@ -2872,7 +2874,7 @@ def _alpha_health_rows(  # noqa: ANN001
 
     rows: list[dict] = []
     waiting: collections.deque = collections.deque()
-    workers = min(6, os.cpu_count() or 1)  # a 4K frame, its picture and its measurement hold about 0.5 GB
+    workers = max(1, workers)
     camera = iter(pictures) if pictures is not None else iter(())
     pairs = ((alpha, next(camera, None)) for alpha in frames)
     previous = None
@@ -2897,6 +2899,19 @@ def _alpha_health_rows(  # noqa: ANN001
                 rows.append(waiting.popleft().result())
         rows += [f.result() for f in waiting]
     return rows
+
+
+ALPHA_HEALTH_FRAME_GB = 0.5  # a 4K frame, its picture and its measurement
+
+
+def _alpha_health_plan(pieces: int, threads: int) -> tuple[int, int]:
+    """(pieces read at once, frames measured at once in each): one reader feeds about four measuring threads, and all
+    frames together take at most half of the free memory. At least one of each."""
+    from ..hardware import mem_headroom_bytes  # noqa: PLC0415
+
+    fits = max(1, int(mem_headroom_bytes() / 1024**3 / 2 / ALPHA_HEALTH_FRAME_GB))
+    readers = max(1, min(pieces, threads // 4, fits // 4))
+    return readers, max(1, min(6, threads // readers, fits // readers - 1))
 
 
 def _overlay_picture(alpha: np.ndarray, picture: np.ndarray) -> np.ndarray:
@@ -2951,20 +2966,26 @@ def interior_alpha_family(r: QARun) -> None:
     visible = _matte_visibility(
         matte, r.art("work/layout.json", "layout", {}), cam, r.art("work/picture.json", "picture", {}), load_segments(r.ctx)
     )
-    matte_rows = []
-    for key, rec in (matte.get("pieces") or {}).items():
+    stored = [(k, p) for k, p in (matte.get("pieces") or {}).items() if not p.get("skipped")]
+    stored = [(k, p) for k, p in stored if (r.ctx.w("matte") / f"{k}.mkv").exists()]
+    readers, workers = _alpha_health_plan(len(stored), r.ctx.compute_threads())
+
+    def check(item: tuple[str, dict]) -> list[dict]:
+        key, rec = item
         path = r.ctx.w("matte") / f"{key}.mkv"
-        if not rec.get("skipped") and path.exists():
-            picture_path = piece_file(r.ctx, matte.get("role") or "main", key)
-            pictures = _alpha_health_pictures(picture_path) if picture_path.exists() else None
-            matte_rows += _alpha_health_rows(
-                path.name,
-                read_alpha(path),
-                int(rec.get("frames") or 0),
-                pictures,
-                visible=functools.partial(visible, rec),
-                source_start=(rec.get("src") or [0])[0],
-            )
+        picture_path = piece_file(r.ctx, matte.get("role") or "main", key)
+        return _alpha_health_rows(
+            path.name,
+            read_alpha(path, raw=True, threads_=workers),
+            int(rec.get("frames") or 0),
+            _alpha_health_pictures(picture_path) if picture_path.exists() else None,
+            visible=functools.partial(visible, rec),
+            source_start=(rec.get("src") or [0])[0],
+            workers=workers,
+        )
+
+    with ThreadPoolExecutor(readers) as pool:  # pieces side by side, their rows in the order of the edit
+        matte_rows = [row for rows in pool.map(check, stored) for row in rows]
     if matte_rows:
         ok, info = _alpha_health_result(matte_rows, "matte_interior_dips")
         r.gates["matte_interior_dips"] = ok

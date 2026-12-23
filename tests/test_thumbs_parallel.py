@@ -85,3 +85,41 @@ def test_cutout_announces_each_backend_before_work_and_explains_cpu_retry(tmp_pa
     assert events[:2] == ["cuda", "run cuda 3"]
     assert "no memory" in events[2]
     assert events[3:] == ["cpu", "run cpu 3"]
+
+
+def test_a_worker_too_small_for_the_large_model_cuts_out_with_the_smaller_one(tmp_path, monkeypatch):
+    """The 2048 px model did not fit a 16 GB card, and three stills then took minutes on this computer's processor with
+    the 1024 px model the card runs in seconds."""
+    from types import SimpleNamespace
+
+    from rushes.engines.ports import EngineError
+
+    ran = []
+
+    def bound(fails):  # noqa: ANN001, ANN202
+        def run(req, ctx):  # noqa: ANN001, ANN202
+            ran.append((ctx.backend, ctx.params["model"]))
+            if fails(ctx):
+                raise EngineError(fails.kind, "no")
+            return "made"
+
+        engine = SimpleNamespace(run=run)
+        return SimpleNamespace(
+            engine=engine, backends=("remote:cuda", "cpu"), backend="remote:cuda", manifest=SimpleNamespace(id="m")
+        )
+
+    def too_large(ctx) -> bool:  # noqa: ANN001
+        return ctx.params["model"] == "hr-matting"
+
+    def asleep(ctx) -> bool:  # noqa: ANN001
+        return ctx.backend != "cpu"
+
+    too_large.kind, asleep.kind = "oom", "unavailable"
+    params = {"remote:cuda": {"model": "hr-matting"}, "cpu": {"model": "portrait"}}
+    assert cutout._run_matte(bound(too_large), tmp_path / "clip", tmp_path, params, frames=3) == ("made", "remote:cuda")
+    assert ran == [("remote:cuda", "hr-matting"), ("remote:cuda", "portrait")]
+    assert params["remote:cuda"]["model"] == "portrait"  # the record names the model that ran
+    ran.clear()
+    params["remote:cuda"] = {"model": "hr-matting"}
+    assert cutout._run_matte(bound(asleep), tmp_path / "clip", tmp_path, params, frames=3)[1] == "cpu"
+    assert ran == [("remote:cuda", "hr-matting"), ("cpu", "portrait")]

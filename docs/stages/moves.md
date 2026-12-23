@@ -48,7 +48,12 @@ eased camera path, the way an editor keeps a talking head alive:
   starts where it ends, so the frame is never still for longer than `idle_s`. Flow moves count in `max_per_min` and
   `min_gap_s` like every move, after the moments' moves (which always win the slots); a flow move the budget refuses
   leaves the one before running longer (slower), or the piece wide, and is recorded as a skipped decision.
-- **Across cuts.** Where the face does not visibly jump, one move runs on across the cut (one part per piece:
+- Each part of a slow zoom, including the last, can change scale by at most `(push[1] - 1) / push_dur[0]` per
+  output second (about 0.0133 for subtle and 0.025 for energetic). If easing would make one part too fast, the planner
+  divides the scale change in proportion to each part’s duration and shortens the zoom as needed. If a source
+  card leaves only a fast part visible, the camera holds that framing. Before reversing within a shot, the flow
+  holds scale for half a second or drifts sideways at constant scale.
+- **Across cuts.** Where the face does not visibly jump, one move runs on across the cut (split at each cut:
   `ease-in`, `linear`, `ease-out`, so the speed carries across; `stroke` = `[part, parts]`, all `flow: true`) and the
   cut needs no cover. A move ends on a cut with a big face jump (30 px or more, or a cut retake / filler) near its
   planned end, and the next one starts 5% tighter or wider there: that small step covers the jump. Never two hard steps
@@ -310,6 +315,9 @@ why.
   screen reframe) also changes the scale and the crop centre by at most 0.005 per frame (`MAX_RATE`), so a move squeezed
   into a few frames fails as the step it is. The planner checks every move it makes against the same rule
   (`smoothness`): a slow glide that would be too short where the next move starts is left out and the cut stays clean.
+- QA reports the fastest automatic slow zoom in `info.moves.max_slow_scale_per_s` in `out/qa.json`. It measures
+  the absolute scale change divided by output duration for each push-in or pull-out, excluding punches and
+  reviewer framings. A plan without slow zooms reports zero.
 - `moves_softness`: effective upscale at most `max_upscale`.
 - `moves_jump_cuts`: every jump cut that is not exempt has a verified framing change or crossfade; this includes
   visible cuts on screen-main takes.
@@ -326,12 +334,12 @@ why.
   (`info.moves.mixed_pose_dissolves`) and one with no `pose_px` (`unmeasured_pose_dissolves`).
 - **No accidental steps, morph cuts** (`moves.min_cut_step`, default 0.12, #195). An instant scale change at a face cut
   smaller than this (the 4-6% hard punches, a push-in's reset to wide at the cut) reads as an accident, not a new
-  shot, so the planner makes none: a held punch-in or static cut cover that would make one is left out (its decision
+  shot. The planner leaves out a held punch-in or static cut cover that would make one (its decision
   says why). A hard punch-in steps at most 6%, so above that value none is planned at all and the piece stays free for
-  a push-in or the flow (a punch-in dropped only after selection had already taken its piece and its per-minute slot,
-  so `energetic`, which finds more of them, could end with no move at all: #452). A move that starts on the cut starts from the framing before it and eases on (a slow push-in or
-  pull-out), and a still piece after it gets a slow pull-out back over at least 1.5 s. Slow push-ins and the flow
-  stay the way framing varies. A same-angle cut where the face still visibly jumps (`SEE_PX`, or a retake / filler /
+  a push-in or the flow (#452). When time permits, a move starting on the cut eases from the previous framing.
+  A still piece can glide back to wide over at least 1.5 s, allowing half a second at wide before the next move
+  in that shot. If the change would be too fast or reverse immediately, the framing changes at the cut instead.
+  A same-angle cut where the face still visibly jumps (`SEE_PX`, or a retake / filler /
   false start was cut there) and nothing covers it (no B-roll or card, no dissolve, a chapter start or a clean cut
   included) gets a **morph cut**: the 8 frames around the join are blended (`dissolves`, `morph: true`, a `cover:`
   id; no frame added or lost, audio untouched; 4-6 beside a short piece, none under 4). qa counts it as covered. A face-box

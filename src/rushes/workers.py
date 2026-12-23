@@ -239,6 +239,9 @@ def local_name(gpu: str = "") -> str:
     return settings.computer_names().get("local") or host_name() or gpu or lan.lan_address() or "This computer"
 
 
+PROCESSOR_ENGINES = frozenset({"matte_finish/tiles"})  # work a paired computer's processor does (`engines.processors`)
+
+
 def _components(known: dict) -> list[dict]:
     """Only display fields from the authenticated health response."""
     from .engines import remote  # noqa: PLC0415
@@ -301,6 +304,10 @@ def row(cfg: Any, *, patient: bool = False) -> dict[str, Any]:
         devices.append(
             {**match, "backend": b, "memory_gb": round(mem, 1) if isinstance(mem, (int, float)) else None, "on": b not in cfg.off}
         )
+    if any(eid in PROCESSOR_ENGINES and "cpu" in (e.get("backends") or []) for eid, e in engines.items() if isinstance(e, dict)):
+        part = next((d for d in extra if d["kind"] == "CPU"), {"name": "Processor", "kind": "CPU"})
+        extra = [d for d in extra if d is not part]
+        devices.append({**part, "backend": "cpu", "memory_gb": None, "on": "cpu" not in cfg.off})
     side = update_side(st.version) if st.state in ("ok", "busy") else None
     state = st.state if st.state in ("ok", "busy") else ("update" if st.state == "protocol" else "missing")
     why = st.reason

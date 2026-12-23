@@ -6,7 +6,8 @@ version writes the piece a local GPU of the same kind would. The stages ask `wor
 goes first; without one, or after it refused, they run the piece here as before and say so in the run. When a bench
 measured both the worker and this machine (`speeds`), the pieces are shared: `split` gives each piece to the lane that
 would finish it first, counting the measured upload of what the worker does not hold yet (`transfer_rate`), and both
-lanes work at once.
+lanes work at once. That split is only the start: a lane that runs out of its own pieces takes one the other has not begun
+when it would finish it sooner at the speeds of this run (`Shares`), so neither computer ends idle behind the other.
 
 The rush (or bokeh's base) is uploaded once, the matte per piece; the written piece comes back. ``keep_results`` lets the
 worker keep what it made under its sha256, so bokeh's base (skin's output) is not uploaded again.
@@ -15,6 +16,8 @@ Invariants:
 - A piece made on a worker has the pixels and the record of the same piece made here. Test: tests/test_frames_remote.py::test_skin_pieces_run_on_the_worker_and_match_the_local_ones
 - A worker that fails hands the stage to this machine with a warning and a recorded fallback. Test: tests/test_frames_remote.py::test_a_failing_worker_falls_back_here_and_says_so
 - Pieces are shared only by measured speed: without both numbers every piece goes to the one chosen lane. Test: tests/test_frames_share.py::test_split_gives_each_piece_to_the_lane_that_finishes_it_first
+- Taking a piece publishes its worker future before the queue empties. Test: tests/test_frames_share.py::test_last_worker_piece_has_a_future_before_request_construction
+- Cancelling a losing copy affects only its batch. Test: tests/test_frames_share.py::test_cancelling_a_losing_copy_leaves_the_next_skin_batch_usable
 - A shared run makes the same pictures, within the stages' tolerance, as one made here. Test: tests/test_frames_share.py::test_skin_pieces_are_shared_with_a_worker_process
 """
 
@@ -24,9 +27,14 @@ import functools
 import importlib
 import importlib.util
 import json
+import math
 import os
 import shutil
-from dataclasses import asdict, dataclass, field, is_dataclass
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import Future
+from dataclasses import asdict, dataclass, field, is_dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -38,6 +46,8 @@ if TYPE_CHECKING:
     from ..pipeline import Ctx
 
 GPU_BACKENDS = ("cuda", "rocm", "mps")
+RACE_AFTER_S = 5.0  # a piece's own speed here counts after this long
+RACE_GAIN = 1.3  # the worker starts a piece over when this machine would need this many times as long for the rest
 IN_FLIGHT = 2  # pieces at the worker at once: one computes while the other's files travel
 SHARE_MIN = 0.05  # both lanes take pieces only when the slower measured at least this share of the faster one's speed
 TRANSFER = "transfer"  # stage-speed.json: MB/s of uploads to each worker, beside the families' frames per second
@@ -512,15 +522,199 @@ def fell_back(ctx: Ctx, bound: BoundEngine, e: EngineError, to: str, pieces: int
         ctx.on_backend(bound, to.removeprefix("torch:"))
 
 
+class Superseded(Exception):  # noqa: N818 - not an error: the other computer finished this piece first
+    """Raised in this machine's piece at its next frame once the worker's copy of it is done (`Shares.race`)."""
+
+
+class Shares:
+    """A stage's pieces while both computers make them. Each lane starts with its part of `split`, longest piece first;
+    with none left it takes one the other lane has not begun, if it would be done before the other gets through all it
+    still has, both at the speeds seen so far in this run (the bench's until a lane finished a piece). After the worker
+    was lost (`lose`) this machine takes everything left. When every piece is begun and the worker has nothing to do, it
+    also makes the one this machine would need longest for, if starting over there is still sooner (`race`): this machine
+    may be far slower than it measured, with other work beside it. The first copy done is kept. Pieces are plain dicts of the stage; every method is
+    thread-safe."""
+
+    def __init__(self, jobs: list[dict], frames: list[int], there: list[bool], measured: tuple[float, float]):
+        order = sorted(range(len(jobs)), key=lambda i: (-frames[i], i))
+        self.jobs = {id(j): j for j in jobs}
+        self.queue = {w: [(jobs[i], frames[i]) for i in order if there[i] is w] for w in (True, False)}
+        self.speed = {True: measured[0], False: measured[1]}
+        self.active: dict[bool, dict[int, tuple[int, float]]] = {True: {}, False: {}}  # id(job) -> (frames, started)
+        self.made = {True: 0, False: 0}  # frames finished
+        self.busy = {True: 0.0, False: 0.0}  # seconds a lane had at least one piece
+        self.since: dict[bool, float] = {}
+        self.count = {True: 0, False: 0}
+        self.moved = 0
+        self.frames_done: dict[int, tuple[float, float]] = {}  # id(job) here -> (frames done, at)
+        self.raced_there = 0
+        self.raced: dict[int, bool | None] = {}  # id(job) -> which computer's copy is kept; None: both are at it
+        self.lost: BaseException | None = None
+        self.stopped = False
+        self.cancelled: Callable[[], bool] = lambda: False
+        self.changed = threading.Condition()
+
+    def _left(self, there: bool, now: float) -> float:
+        """Seconds the lane needs for what it holds: its queue and the rest of its pieces in work."""
+        rate = self.speed[there]
+        begun = self.active[there].values()
+        doing = sum(n for n, _ in begun) - rate * (now - min((t for _, t in begun), default=now))
+        return (max(0.0, doing) + sum(n for _, n in self.queue[there])) / rate
+
+    def take(self, there: bool) -> dict | None:
+        """The lane's next piece, or None when it has nothing better to do than stop."""
+        with self.changed:
+            if self.cancelled():
+                if there:
+                    return None
+                raise KeyboardInterrupt("run cancelled")
+            alone = self.lost is not None or self.stopped
+            if there and alone:
+                return None
+            now = time.monotonic()
+            mine, other = self.queue[there], self.queue[not there]
+            if mine:
+                job, n = mine.pop(0)
+            else:
+                spare = self._left(not there, now) if not alone else math.inf
+                at = next((i for i, (_, n) in enumerate(other) if n / self.speed[there] < spare), None)
+                if at is None:
+                    return None
+                job, n = other.pop(at)
+                self.moved += 1
+            if there:
+                job["future"] = Future()
+            if not self.active[there]:
+                self.since[there] = now
+            self.active[there][id(job)] = (n, now)
+            self.count[there] += 1
+            self.changed.notify_all()
+            return job
+
+    def check(self, job: dict) -> Callable[[float], None]:
+        """For `Events.piece` of a piece made here: notes its frames, and ends it when the worker's copy is done."""
+
+        def seen(n: float) -> None:
+            if self.cancelled():
+                raise KeyboardInterrupt("run cancelled")
+            if self.raced.get(id(job)):
+                raise Superseded
+            self.frames_done[id(job)] = (float(n), time.monotonic())
+
+        return seen
+
+    def _race_target(self, now: float) -> int | None:
+        """The piece in work here that the worker, starting over, would still finish well before this machine."""
+        best, longest = None, 0.0
+        for key, (n, since) in self.active[False].items():
+            did, at = self.frames_done.get(key, (0.0, now))
+            if key in self.raced or did <= 0 or at - since < RACE_AFTER_S:
+                continue
+            left = (n - did) * (at - since) / did
+            if left > max(longest, RACE_GAIN * n / self.speed[True]):
+                best, longest = key, left
+        return best
+
+    def race(self) -> dict | None:
+        """For a worker lane with nothing to take: a piece this machine is at, to be made there too; waits while there may
+        be one. None when this machine is through, or the worker lost."""
+        with self.changed:
+            while self.active[False] and self.lost is None and not self.stopped and not self.cancelled():
+                now = time.monotonic()
+                if (key := self._race_target(now)) is not None:
+                    self.raced[key] = None
+                    self.raced_there += 1
+                    self.count[True] += 1
+                    n = self.active[False][key][0]
+                    if not self.active[True]:
+                        self.since[True] = now
+                    self.active[True][key] = (n, now)
+                    return self.jobs[key]
+                self.changed.wait(1.0)
+            return None
+
+    def claim(self, there: bool, job: dict, future: Any = None) -> bool:
+        """Whether this computer's copy of the piece is the one kept: the first to ask. ``future``: the worker's result,
+        in place before this machine's copy stops."""
+        with self.changed:
+            if self.raced.setdefault(id(job), there) is None:
+                self.raced[id(job)] = there
+            won = self.raced[id(job)] is there
+            if won and future is not None:
+                job["future"] = future
+            return won
+
+    def left_here(self, job: dict) -> None:
+        """Wait until this machine let go of the piece (and of its file)."""
+        with self.changed:
+            while id(job) in self.active[False] and not self.stopped:
+                self.changed.wait(0.5)
+
+    def done(self, there: bool, job: dict) -> bool:
+        """The lane is through with the piece; False when the other computer's copy is kept instead."""
+        kept = self.claim(there, job)
+        with self.changed:
+            now = time.monotonic()
+            n, _ = self.active[there].pop(id(job))
+            if not kept:
+                self.count[there] -= 1
+                self.changed.notify_all()
+                return False
+            self.made[there] += n
+            self.busy[there] += now - self.since[there]
+            self.since[there] = now
+            if self.busy[there] > 0:
+                self.speed[there] = self.made[there] / self.busy[there]
+            self.changed.notify_all()
+            return True
+
+    def lose(self, error: BaseException) -> None:
+        with self.changed:
+            self.lost = self.lost or error
+            self.changed.notify_all()
+
+    def stop(self) -> None:
+        with self.changed:
+            self.stopped = True
+            self.changed.notify_all()
+
+    def all_begun(self) -> bool:
+        """Wait until every piece was taken by a lane (True), or the worker was lost or the stage stopped (False)."""
+        with self.changed:
+            while any(self.queue.values()) and self.lost is None and not self.stopped:
+                if self.cancelled():
+                    raise KeyboardInterrupt("run cancelled")
+                self.changed.wait(0.5)
+            return not any(self.queue.values())
+
+    def note(self, ctx: Ctx, bound: BoundEngine) -> None:
+        """What each computer made in the end, in the stage record and the log."""
+        rec = bound.record(ctx).setdefault("shared", {})
+        # A losing copy can still be in flight. Failed assignments were completed here outside the queues.
+        with self.changed:
+            worker = self.count[True] - len(self.active[True])
+        here = sum(j.get("reason") is None for j in self.jobs.values()) - worker
+        rec |= {"worker": worker, "here": here, "moved": self.moved}
+        if self.raced_there:
+            rec["raced"] = self.raced_there
+            log(f"{ctx.stage}: the worker also made {self.raced_there} piece(s) this computer was slow with; the first was kept")
+        if self.moved:
+            log(f"{ctx.stage}: {self.moved} piece(s) changed computer while running: {worker} on the worker, {here} here")
+
+
 class Remote:
     """A stage's pieces at the worker: at most `IN_FLIGHT` at once, results asked for in order, cancelled with the run."""
 
     def __init__(self, ctx: Ctx, bound: BoundEngine):
         from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
 
+        if hasattr(bound.engine, "for_frame_batch"):
+            bound = replace(bound, engine=bound.engine.for_frame_batch())
         self.ctx, self.bound = ctx, bound
         lanes = getattr(bound.engine, "lanes", 1)  # several workers: each gets IN_FLIGHT pieces at once
-        self.pool = ThreadPoolExecutor(IN_FLIGHT * max(1, lanes), thread_name_prefix="rushes-remote-piece")
+        self.width = IN_FLIGHT * max(1, lanes)
+        self.pool = ThreadPoolExecutor(self.width, thread_name_prefix="rushes-remote-piece")
+        self.shares: Shares | None = None
         self.hooks = ctx._shared.setdefault("cancel_hooks", set())
         self.cancel = bound.engine.cancel_all  # type: ignore[attr-defined]
         self.hooks.add(self.cancel)
@@ -534,8 +728,69 @@ class Remote:
 
         return self.pool.submit(work)
 
+    def serve(self, shares: Shares, request: Callable[[dict], tuple[Any, Path, dict]]) -> None:
+        """Make the worker's part of ``shares`` and what it can take over: ``request(piece)`` gives the arguments of
+        `submit`; the piece's ``future`` holds its result. The first failure ends the worker's lane."""
+        self.shares = shares
+        shares.cancelled = lambda: _cancelled(self.ctx)
+
+        def lane() -> None:
+            while (job := shares.take(True)) is not None:
+                make(job)
+                if shares.lost is not None:
+                    return
+            while (job := shares.race()) is not None:
+                make_too(job)
+
+        def make_too(job: dict) -> None:
+            """The worker's copy of a piece this machine is at: a file of its own until it is the one kept."""
+            copy = None
+            future: Future = Future()
+            try:
+                req, dst, _ = request(job)
+                copy = dst.with_name(f".{dst.stem}.there{dst.suffix}")
+                with self.ctx.events.stage_thread(self.ctx.stage):
+                    made = run_piece(self.bound, req, self.ctx, copy)
+                if shares.claim(True, job, future):
+                    shares.left_here(job)
+                    if shares.stopped or shares.cancelled():
+                        future.cancel()
+                        return
+                    copy.replace(dst)
+                    shares.done(True, job)
+                    future.set_result(made)
+                else:
+                    shares.done(True, job)
+            except BaseException as e:  # noqa: BLE001 - this machine is still at the piece, so nothing is lost with it
+                if job.get("future") is future:
+                    future.set_exception(e)
+                if not shares.stopped:
+                    log(f"{self.ctx.stage}: the worker's copy of a piece failed ({e}); this computer finishes its own")
+                shares.lose(e)
+            finally:
+                if copy is not None:
+                    copy.unlink(missing_ok=True)
+
+        def make(job: dict) -> None:
+            future = job["future"]
+            try:
+                req, dst, piece = request(job)
+                with self.ctx.events.stage_thread(self.ctx.stage), self.ctx.events.piece(**piece):
+                    made = run_piece(self.bound, req, self.ctx, dst)
+                shares.done(True, job)
+            except BaseException as e:  # noqa: BLE001 - handed to the stage with the piece's result
+                future.set_exception(e)
+                shares.lose(e)
+                return
+            future.set_result(made)
+
+        for _ in range(self.width):
+            self.pool.submit(lane)
+
     def close(self, *, abandon: bool = False) -> None:
-        if abandon:
+        if self.shares is not None:
+            self.shares.stop()
+        if abandon or (self.shares is not None and self.shares.active[True]):  # what still runs there lost its race
             self.cancel("the stage stopped using the worker")
         self.pool.shutdown(wait=True, cancel_futures=True)
         self.hooks.discard(self.cancel)

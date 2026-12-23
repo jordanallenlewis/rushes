@@ -4,8 +4,9 @@ Use a second computer on your local network, for example a desktop with a GPU, f
 Rushes. You pair them once with a short code. After that, every run sends pieces of its heavy steps (matting, skin,
 background blur and other model work) to each worker you chose, and to more than one at a time when you pair several.
 
-What crosses the network: the footage each piece needs (for matting, a lossless proxy of the range; other steps can
-send whole files) and the results.
+Matte inference sends a lossless proxy of the requested range. Finishing a matte on a worker's processor sends
+the **whole source file**, including unused footage, and the low-resolution alpha. The processor can belong to a
+different worker from the GPU. Skin and blur can also send whole files. Results travel back to the editing computer.
 Pairing checks that the computer at the address you typed is the one showing the code, and pins its own certificate:
 after that, footage and the token always travel encrypted, and only to that computer. Rushes lists and accepts only
 addresses on your own network (private, link-local, loopback or an overlay VPN range).

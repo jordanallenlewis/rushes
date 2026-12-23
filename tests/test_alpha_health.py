@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from scipy.ndimage import gaussian_filter, uniform_filter1d
 
 from rushes.picture.alpha_health import FRAGMENT_FRACTION_LIMIT, fragment_residue, interior_dips, repair_interior
@@ -398,3 +399,36 @@ def test_cloth_fault_touching_a_moving_gap_counts_even_in_the_same_component():
     got = interior_dips(soft, blurred, neighbours=((opened, room),))
     assert got["dip_pixels"] == 150
     assert got["hole_pixels"] == 600
+
+
+def test_picture_scale_uses_single_precision_before_the_threshold():
+    alpha = np.ones((41, 53), np.float32)
+    alpha[15:25, 15:25] = 0
+    picture = np.full(alpha.shape, 0.7)
+    picture[15:25, 15:25] = 0.1
+    picture[0, 0] = np.nextafter(1.5, 2.0)
+    assert interior_dips(alpha, picture)["hole_pixels"] == 100
+
+
+def test_picture_must_match_even_without_a_thick_dip():
+    for picture in (np.zeros((4, 3)), np.zeros((3, 3, 2))):
+        with pytest.raises(ValueError, match="matching alpha"):
+            interior_dips(np.ones((3, 3)), picture)
+
+
+def test_opencv_and_scipy_measure_the_same_dips(monkeypatch):
+    """The fast silhouette is the same mask, on frames with many soft regions, gaps and cut-off subjects."""
+    from rushes.picture import alpha_health
+
+    pytest.importorskip("cv2")
+    rng = np.random.default_rng(7)
+    frames = []
+    for n in range(24):
+        a = gaussian_filter(rng.random((160, 220)).astype(np.float32), 2 + n % 5)
+        a = np.clip((a - a.min()) / np.ptp(a) * 2.5 - 0.4, 0, 1).astype(np.float32)
+        colour = np.stack([gaussian_filter(rng.random(a.shape), 4) for _ in range(3)], -1)
+        frames.append((a, (np.clip((colour - 0.4) * 5, 0, 1) * 255).astype(np.uint8)))
+    fast = [interior_dips(a, p) for a, p in frames]
+    monkeypatch.setattr(alpha_health, "cv2", None)
+    assert fast == [interior_dips(a, p) for a, p in frames]
+    assert any(m["dip_pixels"] for m in fast) and any(m["hole_pixels"] for m in fast)

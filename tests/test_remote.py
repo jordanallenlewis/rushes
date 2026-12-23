@@ -1570,6 +1570,27 @@ def test_stream_disconnect_cancels_its_client_job(tmp_path, monkeypatch):
     assert len(ended) == 1 and ended[0] in {"client disconnected", "client request"} and not w.active
 
 
+def test_a_busy_stream_still_samples_the_gpu(monkeypatch):
+    """#447: the GPU was sampled only while a job was silent, so a job that logs every batch was never seen busy."""
+    from types import SimpleNamespace
+
+    import rushes.worker as worker_module
+
+    monkeypatch.setattr(worker_module, "STREAM_HEARTBEAT_S", 0.2)
+    monkeypatch.setattr("rushes.utilization.snapshot", lambda cpu=None: {"gpu_busy_pct": {"nvidia:0": 97.0}})
+
+    def run(msg, put, control):  # noqa: ANN001
+        for i in range(60):
+            put({"log": f"batch {i}"})
+            time.sleep(0.02)
+        return {}
+
+    seen: list[dict] = []
+    worker_module._stream_run(SimpleNamespace(run=run, cancel_job=lambda *a: True), {"job": "4" * 32}, seen.append)
+    last_line = max(i for i, item in enumerate(seen) if "log" in item)
+    assert [i for i, item in enumerate(seen) if "utilization" in item and i < last_line]
+
+
 def test_cancel_during_upload_starts_no_later_run_and_deletes_every_registered_job(tmp_path):
     """A peer failure while another piece uploads closes both the pre-POST and register-after-cancel races."""
 

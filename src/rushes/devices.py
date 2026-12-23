@@ -416,7 +416,14 @@ def ran(outdir: Any, desc: dict) -> dict[str, Any]:
                 f"{s['step']} ran {jobtime(s['seconds'])} on the processor while {models['name']} was free. "
                 f'`rushes doctor` says why it did not use the GPU; hardware.where.{s["step"]} = "gpu" asks for it.'
             )
-    return {"devices": rows, "hint": hint}
+    now = {name: rec for name, _, rec in completed(sched, state)}
+    from . import idle  # noqa: PLC0415
+
+    return {
+        "devices": rows,
+        "hint": hint,
+        "idle": idle.find(now, _read(out / "work" / "utilization.json") or {}, desc, _worker_set()),
+    }
 
 
 def ran_lines(r: dict) -> list[str]:
@@ -427,7 +434,19 @@ def ran_lines(r: dict) -> list[str]:
         return f"{s['step']} {jobtime(s['seconds'])}{why}"
 
     out = [f"{d['device']}: " + ", ".join(map(step, d["steps"])) for d in r["devices"]]
-    return out + ([f"hint: {r['hint']}"] if r.get("hint") else [])
+    from . import idle  # noqa: PLC0415
+
+    return out + idle.lines(r.get("idle") or []) + ([f"hint: {r['hint']}"] if r.get("hint") else [])
+
+
+def _worker_set() -> bool:
+    """A worker is paired or named by the environment."""
+    from .engines import remote  # noqa: PLC0415
+
+    try:
+        return bool(remote.configs_from_env())
+    except (OSError, ValueError):
+        return False
 
 
 def _programs(usable: str | None) -> dict[str, Any]:

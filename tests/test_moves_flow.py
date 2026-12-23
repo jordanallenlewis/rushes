@@ -129,6 +129,81 @@ def test_a_long_piece_is_never_still_for_long_push_in_first_then_drift_and_pull_
     assert all(M.gates(plan.doc())[0].values())
 
 
+def _interview(start, gap):
+    """A three-part pull-out ends at 1.04 on a face jump, then a gap before a six-second push."""
+    pieces = make_pieces([start, 0.44, 4.57, 2.37, gap + 6.0])
+    sentences = sentences_for(pieces)
+    sentences[-1]["t0"] = pieces[-1]["src0"] + gap + 1.0
+    plan = M.plan(
+        pieces,
+        words_for(pieces),
+        track(pieces, [box()] * 4 + [box(0.03)]),
+        FPS,
+        cfg(flow=True, idle_s=start / 2, min_cut_step=0.12),
+        sentences=sentences,
+        salience=salience_for(pieces, [0.0] * 4 + [0.9]),
+    )
+    return pieces, plan
+
+
+def test_short_tail_before_a_push_resets_at_the_cut_instead_of_rushing_back_to_wide():
+    pieces, plan = _interview(17.08, 0.87)
+    pull = [m for m in plan.moves if m["kind"] == "pull-out"]
+    assert len(pull) == 3 and pull[-1]["scale1"] == 1.04
+    (push,) = [m for m in plan.moves if m["piece"] == 4]
+    assert push["out0"] == pytest.approx(25.33, abs=0.01)
+    assert (push["scale0"], push["scale1"]) == (1.0, 1.06)
+    assert set(scales(plan, pieces)[pieces[-1]["f0"] : push["f0"]]) == {1.0}
+    gates, info = M.gates(plan.doc())
+    assert all(gates.values())
+    assert info["moves"]["max_slow_scale_per_s"] == pytest.approx(0.01, abs=1e-5)
+
+
+def test_a_source_card_exposing_only_the_fast_part_of_a_zoom_holds_the_visible_end():
+    pieces = make_pieces([6.0])
+    plan = flow_plan(pieces, covered=[[0, 50, "card:source", 0]])
+    (part,) = plan.moves
+    assert part["f0"] == 50 and part["scale0"] == part["scale1"] == 1.08
+    assert part["ease"] == "hold" and all(M.gates(plan.doc())[0].values())
+
+
+def test_a_glide_with_room_leaves_a_hold_before_the_next_push():
+    _, plan = _interview(28.19, 3.77)
+    glide, push = [m for m in plan.moves if m["piece"] == 4]
+    assert glide["scale0"] == 1.04 and glide["scale1"] == push["scale0"] == 1.0
+    assert glide["out1"] - glide["out0"] >= 3.0
+    assert push["out0"] - glide["out1"] >= 0.5
+
+
+def test_flow_holds_at_wide_before_reversing_in_one_shot():
+    plan = flow_plan(make_pieces([40.0]))
+    pull = next(m for m in plan.moves if m["kind"] == "pull-out")
+    hold, push = plan.moves[plan.moves.index(pull) + 1 :][:2]
+    assert hold["ease"] == "hold" and hold["out1"] - hold["out0"] >= 0.5
+    assert pull["scale1"] == hold["scale0"] == hold["scale1"] == push["scale0"] == 1.0
+    assert push["scale1"] > push["scale0"]
+
+
+@pytest.mark.parametrize("style", ["subtle", "energetic"])
+def test_each_piece_of_a_fast_flow_stays_within_the_style_rate(style):
+    pieces = make_pieces([2.75, 2.38, 0.87])
+    plan = flow_plan(pieces, style=style)
+    assert len(plan.moves) == 3
+    rates = [abs(m["scale1"] - m["scale0"]) / (m["out1"] - m["out0"]) for m in plan.moves]
+    assert 0 < max(rates) <= M.STYLES[style].slow_rate + 1e-9
+    assert M.gates(plan.doc())[1]["moves"]["max_slow_scale_per_s"] == round(max(rates), 6)
+
+
+def test_qa_measures_the_short_tail_but_excludes_a_review_framing():
+    doc = _punch_doc(1.06)
+    tail = doc["moves"][0] | {"kind": "pull-out", "scale0": 1.04, "scale1": 1.0, "out0": 24.46, "out1": 25.33, "ease": "ease-out"}
+    doc["moves"] = [tail]
+    assert M.gates(doc)[1]["moves"]["max_slow_scale_per_s"] == round(0.04 / 0.87, 6)
+    tail["kind"] = "push-in"
+    M.reframe(tail, {"scale": 1.3}, cap=1.5, head=2.0)
+    assert M.gates(doc)[1]["moves"]["max_slow_scale_per_s"] == 0.0
+
+
 def test_flow_is_off_unless_asked():
     pieces = make_pieces([40.0])
     plan = M.plan(pieces, words_for(pieces), track(pieces, [box()]), FPS, cfg(), chapters=[],

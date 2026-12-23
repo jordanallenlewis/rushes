@@ -56,7 +56,7 @@ def test_a_short_piece_after_a_pushed_in_piece_holds_instead_of_a_3_frame_glide(
 
 
 def test_a_glide_with_room_is_still_planned():
-    pieces = make_pieces([6.0, 1.0])  # 30 frames: room for a 6 % glide under the per-frame limit
+    pieces = make_pieces([6.0, 5.0])  # room for a slow 6 % glide
     plan = plan_(pieces, words_for(pieces), face_track(pieces), FPS, cfg(min_cut_step=0.12), chapters=[])
     (glide,) = [m for m in plan.moves if "back to the piece's framing" in m["reason"]]
     assert M.smoothness(glide)[0] and _per_frame(glide) <= M.MAX_RATE + 1e-9
