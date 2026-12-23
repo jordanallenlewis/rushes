@@ -425,6 +425,53 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/workers/{worker}/readiness:
+    parameters: [{name: worker, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [serve]
+      summary: Check local or a paired computer for missing parts and current download progress
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [serve]
+      summary: Request selected missing models from this studio on loopback
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ids]
+              properties:
+                ids: {type: array, items: {type: string}, minItems: 1, maxItems: 16, uniqueItems: true}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /api/sharing/preparation:
+    post:
+      tags: [serve]
+      summary: Allow or decline one request, or change permission until sharing stops (loopback only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [automatic]
+                  properties: {automatic: {type: boolean}}
+                - type: object
+                  additionalProperties: false
+                  required: [key, allow]
+                  properties: {key: {type: string}, allow: {type: boolean}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
   /api/workers/{worker}/name:
     post:
       tags: [serve]

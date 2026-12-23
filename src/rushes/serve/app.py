@@ -373,6 +373,7 @@ def build_app(cfg: Config) -> Starlette:
         env, _rc = await anyio.to_thread.run_sync(call, ["contract"])
         if env["ok"]:  # the one per-request flag: the file manager opens on the serve host, so only for a local client
             env["data"]["serve"]["capabilities"]["open_folder"] = _loopback(request)
+            env["data"]["serve"]["capabilities"]["readiness"] = _loopback(request)
         return _json(env)
 
     @handle("profile questions")
@@ -1670,6 +1671,50 @@ def build_app(cfg: Config) -> Starlette:
             raise _Answer(404, "not_found", "no such worker", "GET /api/workers lists them")
         return wid
 
+    from .. import readiness  # noqa: PLC0415
+
+    local_parts = readiness.Preparation()
+
+    @handle("serve readiness")
+    async def readiness_ep(request: Request) -> Response:
+        wid = worker_id(request)
+        ids = None
+        if request.method == "POST":
+            if not _loopback(request):
+                raise _Answer(403, "usage", "Approve downloads on this computer.", "Open Hardware there.")
+            body = await _small_body(request)
+            if set(body) != {"ids"} or not isinstance(body["ids"], list):
+                raise RushesError("usage", "Choose only missing parts.", fix="Send an array of ids.")
+            ids = body["ids"]
+        try:
+            result = await anyio.to_thread.run_sync(readiness.check, wid, local_parts, ids)
+        except ValueError as e:
+            raise RushesError("usage", str(e), fix="Check the computer and try again.") from e
+        return _ok("serve readiness", result)
+
+    @handle("serve sharing preparation")
+    async def approval_ep(request: Request) -> Response:
+        if not _loopback(request):
+            raise _Answer(403, "usage", "Only the owner can approve downloads.", "Open Hardware there.")
+        body = await _small_body(request)
+        sharing = shared.get("on")
+        if not sharing:
+            raise RushesError("usage", "Sharing is off.", fix="Share this computer first.")
+        parts = sharing.worker.preparation
+        if set(body) == {"automatic"} and isinstance(body["automatic"], bool):
+            with parts.lock:
+                parts.automatic = body["automatic"]
+                if not parts.automatic and parts.job.get("state") == "downloading":
+                    parts.cancel()
+        elif set(body) == {"key", "allow"} and isinstance(body["allow"], bool):
+            try:
+                await anyio.to_thread.run_sync(parts.decide, body["key"], body["allow"])
+            except ValueError as e:
+                raise RushesError("usage", str(e), fix="Check the request again.") from e
+        else:
+            raise RushesError("usage", "Invalid decision.", fix="Choose Allow or Not now.")
+        return _ok("serve sharing preparation", sharing_state())
+
     @handle("serve workers")
     async def workers_ep(request: Request) -> Response:
         from .. import workers  # noqa: PLC0415
@@ -1797,6 +1842,8 @@ def build_app(cfg: Config) -> Starlette:
             "error": shared.get("error"),
             "pairs": pairs,
             "paired": news,
+            "automatic": s.worker.preparation.automatic if s else False,
+            "preparation": s.worker.preparation.snapshot() if s else None,
         }
 
     def set_sharing(on: bool) -> dict:
@@ -1921,6 +1968,8 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/workers", workers_ep, methods=["GET"]),
         Route("/api/workers", workers_pair_ep, methods=["POST"]),
         Route("/api/workers/search", workers_search_ep, methods=["POST"]),
+        Route("/api/workers/{worker}/readiness", readiness_ep, methods=["GET", "POST"]),
+        Route("/api/sharing/preparation", approval_ep, methods=["POST"]),
         Route("/api/workers/{worker}/name", computer_name_ep, methods=["POST"]),
         Route("/api/workers/{worker}/test", workers_test_ep, methods=["POST"]),
         Route("/api/workers/{worker}/device", workers_device_ep, methods=["POST"]),

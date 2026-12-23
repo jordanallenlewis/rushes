@@ -443,6 +443,14 @@ fn open_current(
     else {
         return open_studio(app, shared, choice, base.env("RUSHES_DESKTOP", "external"));
     };
+    let updates = if crate::update::cannot(app).is_none() {
+        "menu"
+    } else if cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_none() {
+        "package"
+    } else {
+        "installer"
+    };
+    let base = base.env("RUSHES_UPDATE_METHOD", updates);
     let engines = &shared.engines;
     let version = &bundle.version;
     // Only the managed server installs into this environment. Its scripts include ffmpeg-normalize.

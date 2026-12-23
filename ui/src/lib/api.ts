@@ -4,6 +4,7 @@
 // media and WebSocket URLs (serve sets a per-port session cookie and redirects the first load to drop ?t=, which covers those as well).
 import type {
   Capabilities,
+  Readiness,
   CopilotDecision,
   Edl,
   Envelope,
@@ -178,6 +179,7 @@ export class Client {
       stage_devices: caps.stage_devices === true,
       hardware_live: caps.hardware_live === true,
       workers: caps.workers === true,
+      readiness: caps.readiness === true,
       sharing: caps.sharing === true,
       profile_keys: caps.profile_keys === true,
       profile_preview: caps.profile_preview === true,
@@ -312,6 +314,13 @@ export class Client {
   }
   removeWorker(id: string): Promise<{ workers: PairedWorker[] }> {
     return this.post(`api/workers/${encodeURIComponent(id)}/remove`, {});
+  }
+  readiness(id: string, ids?: string[]): Promise<Readiness> {
+    const url = `api/workers/${encodeURIComponent(id)}/readiness`;
+    return ids ? this.post<Readiness>(url, { ids }) : this.get<Readiness>(url);
+  }
+  decide(body: { automatic: boolean } | { key: string; allow: boolean }): Promise<Sharing> {
+    return this.post<Sharing>('api/sharing/preparation', body);
   }
   sharing(): Promise<Sharing> {
     return this.get<Sharing>('api/sharing');

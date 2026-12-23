@@ -23,8 +23,7 @@ pip install 'rushes[serve,lan]'
 To find computers automatically when you ask, install the optional `discovery` extra on both computers
 (`pip install 'rushes[serve,lan,discovery]'`). Without it you can still type the address.
 
-On the shared computer, also install its GPU runtime and fetch the models its steps need, as for any GPU
-([../hardware.md](../hardware.md)). A paired worker with another Rushes version, or with other engine versions, is
+You can [check for missing parts](#check-for-missing-parts) after pairing. A paired worker with another Rushes version, or with other engine versions, is
 listed with the side to update ("Update the worker" or "Update this computer") and gets no pieces until both match. (The
 worker `RUSHES_REMOTE_URL` names is compared by its engine versions only, as [../remote-workers.md](../remote-workers.md)
 says.)
@@ -97,6 +96,40 @@ rushes worker pairs                 # id, name, added, last used
 rushes worker pairs --remove ID
 ```
 
+## Check for missing parts
+
+After **Pair**, Rushes checks the shared computer. **Hardware** shows the same check under each computer.
+Open **Details** to see what can run, which parts are missing and which work needs different hardware.
+For example, a computer without a suitable graphics card can still finish the edges of a cutout on its processor.
+The check uses the default model choices. A project that asks for a different model still gets its own check before work starts.
+
+Clear any models you don't need. **Download what's missing** shows the combined size and asks the selected
+computer to get those files. You can close the dialog and follow progress in **Hardware**.
+If the computer goes offline, reconnect and choose **Retry** to check what finished. Free disk space on the
+computer receiving the download if needed. A retry skips verified files.
+
+**On the shared computer**, open **Hardware** and choose **Allow** or **Not now**. Requests expire after five minutes.
+If you started sharing in a terminal, type the decision and request number it prints. To allow further requests
+while the studio shares this computer, switch on **Paired computers may add missing Rushes parts**.
+It starts off each time. Turn it off to ask again, remove a pair to revoke access, or stop sharing.
+
+Only missing, permissively licensed models with checked downloads are offered. For optional software, follow
+the instructions in **Details** on the computer that needs it. The desktop app offers **Install NVIDIA support**
+on eligible computers and asks you to review NVIDIA's licence. Speech recognition gets its own weights on first use.
+Package sizes vary by system. See [Hardware](../hardware.md) for installation options.
+
+In a terminal, use the id from `rushes worker list`, or `local` for this computer.
+
+```bash
+rushes worker check
+rushes worker check ID --json
+rushes worker prepare ID
+rushes worker prepare local --json
+```
+
+Preparation asks about each downloadable item. With `--json`, prompts go to standard error and the final
+report goes to standard output. Press Enter to skip an item.
+
 ## 4. Choose the devices
 
 Each device of each worker is one row on the Hardware screen, with its own switch, its memory and its state (Ready,
@@ -128,5 +161,4 @@ as with one worker.
 
 ## Not yet
 
-- A shared computer's processor (CPU) is not offered: only its GPU.
 - The desktop app has no switch of its own: use the studio inside it.

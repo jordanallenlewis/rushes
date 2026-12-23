@@ -802,6 +802,25 @@ liveRoute('POST', '/api/workers', 'workers', 'serve workers pair', (b) => {
   paired.splice(0, paired.length, ...paired.filter((x) => x.address !== address), w);
   return { worker: w, workers: workerRows() };
 });
+CAPS.readiness = CAPS.workers;
+const prepared = new Set();
+const readiness = (id) => {
+  const ready = id === 'local' || prepared.has(id);
+  const part = { id: 'birefnet-general-lite', name: 'Person separation', size: 224005088, licence: 'MIT', download: true };
+  return { tasks: [{ name: 'Separate a person', state: ready ? 'ready' : 'missing', missing: ready ? [] : [part.id] }], parts: ready ? [] : [part] };
+};
+liveRoute('GET', '/api/workers/{worker}/readiness', 'readiness', 'serve readiness', (_, p) => readiness(p.worker));
+liveRoute('POST', '/api/workers/{worker}/readiness', 'readiness', 'serve readiness', (b, p) => {
+  if (b.ids?.[0] !== 'birefnet-general-lite') return { refused: 'Unknown part' };
+  prepared.add(p.worker);
+  return { ...readiness(p.worker), job: { state: 'downloading', done: 12000000, total: 224005088 } };
+});
+liveRoute('POST', '/api/sharing/preparation', 'readiness', 'serve sharing preparation', b => {
+  if ('automatic' in b) sharing.automatic = b.automatic;
+  else sharing.preparation = null;
+  return sharing;
+});
+
 liveRoute('POST', '/api/workers/{worker}/name', 'workers', 'serve computer name', (b, p) => {
   const target = p.worker === 'local' ? hardware : p.worker === 'env' ? hardware.worker : workerById(p.worker);
   if (!target) return { refused: 'No such computer.' };
@@ -831,13 +850,14 @@ CAPS.sharing = CAPS.workers;
 liveRoute('GET', '/api/sharing', 'sharing', 'serve sharing', () => sharing);
 liveRoute('POST', '/api/sharing', 'sharing', 'serve sharing', (b) => Object.assign(sharing, b.on === true
   ? { on: true, address: 'https://studio-pc.local:8792' }
-  : { on: false, address: null, code: null, code_s: null }));
+  : { on: false, automatic: false, preparation: null, address: null, code: null, code_s: null }));
 // Show a code: the mock's other computer then pairs at once (as if someone typed it there), so the list and the
 // announcement show.
 liveRoute('POST', '/api/sharing/code', 'sharing', 'serve sharing code', () => {
   if (!sharing.on) return { refused: 'switch on Share this computer first' };
   const added = Math.round(Date.now() / 1000);
   const pair = { id: `p${added.toString(36)}`, name: 'Example laptop', added, used: null };
+  if (!sharing.automatic) sharing.preparation = { key: 'one', pair: pair.id, state: 'waiting', total: 224005088, parts: readiness('other').parts };
   return Object.assign(sharing, { code: '135 790', code_s: 120, pairs: [...sharing.pairs, pair], paired: pair });
 });
 liveRoute('POST', '/api/sharing/pairs/{pair}/remove', 'sharing', 'serve sharing pair remove', (b, p) => {

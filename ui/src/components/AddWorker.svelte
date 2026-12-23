@@ -1,16 +1,18 @@
 <script lang="ts">
   // Add a worker (Rushes on another computer of this network that shares itself): its address, then the code read
   // from its screen (opened there, never from here). Pairing pins its certificate. A server that cannot pair gets the setting to copy instead.
-  import { onMount } from 'svelte';
+  import Readiness from './Readiness.svelte';
+  import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { WORKERS_DOCS_URL } from '../lib/home';
   import type { PairedWorker } from '../lib/types';
   import Icon from './Icon.svelte';
 
   let { onclose, onadded, ownAddress }: { ownAddress?: string | null; onclose: () => void; onadded: (worker: PairedWorker, all: PairedWorker[]) => void } = $props();
+  let paired = $state<PairedWorker>();
   let value = $state(''); let code = $state(''); let pairing = $state(false);
   let problem = $state(''); let copied = $state(false);
-  let dialog: HTMLDivElement; let input: HTMLInputElement;
+  let dialog: HTMLDivElement; let input = $state<HTMLInputElement>();
   let codeInput = $state<HTMLInputElement>();
   let searching = $state(false);
   let results = $state<Awaited<ReturnType<typeof app.client.searchWorkers>> | null>(null);
@@ -38,16 +40,22 @@
 
   onMount(() => {
     const opener = document.activeElement as HTMLElement | null;
-    input.focus();
+    input?.focus();
     return () => requestAnimationFrame(() => opener?.isConnected && opener.focus());
   });
 
   /** The code is opened on the other computer (Show a code there); this one only types it. */
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (!app.caps.workers || !address || self || digits.length !== 6 || pairing) return;
+    if (paired || !app.caps.workers || !address || self || digits.length !== 6 || pairing) return;
     pairing = true; problem = '';
-    try { const r = await app.client.pair(address, digits); onadded(r.worker, r.workers); } catch (err) { problem = err instanceof Error ? err.message : 'The worker could not be paired.'; } finally { pairing = false; }
+    try {
+      const r = await app.client.pair(address, digits);
+      paired = r.worker;
+      onadded(r.worker, r.workers);
+      await tick();
+      dialog.focus();
+    } catch (err) { problem = err instanceof Error ? err.message : 'The worker could not be paired.'; } finally { pairing = false; }
   }
   async function copy() {
     try { await navigator.clipboard.writeText(setting); copied = true; setTimeout(() => (copied = false), 1600); } catch { app.toast('info', 'Select the line and press Ctrl+C or Cmd+C to copy it'); }
@@ -55,7 +63,7 @@
   function keys(e: KeyboardEvent) {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onclose(); return; }
     if (e.key === 'Tab') {
-      const items = [...dialog.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled])')];
+      const items = [...dialog.querySelectorAll<HTMLElement>('a[href], summary, button:not([disabled]), input:not([disabled])')].filter(item => item.getClientRects().length);
       const at = items.indexOf(document.activeElement as HTMLElement);
       const next = e.shiftKey ? (at <= 0 ? items.length - 1 : at - 1) : at === items.length - 1 ? 0 : at + 1;
       items[next]?.focus();
@@ -71,6 +79,11 @@
 <div class="add dialog" bind:this={dialog} role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="aw-title" onkeydown={keys}>
   <form onsubmit={submit} novalidate>
     <h2 id="aw-title">Add worker</h2>
+    {#if paired}
+      <p class="about">Paired with {paired.name || paired.address}</p>
+      <Readiness id={paired.id} />
+      <button type="button" class="btn" onclick={onclose}>Done</button>
+    {:else}
     <p class="about">A worker is Rushes on another computer of this network with <b>Share this computer</b> on. It gets the footage its models need, over an encrypted connection.</p>
     {#if app.caps.workers}
       <div class="field">
@@ -110,6 +123,7 @@
         <a href={WORKERS_DOCS_URL} target="_blank" rel="noopener noreferrer">How to start a worker</a>
         <button type="button" class="btn" onclick={onclose}>Close</button>
       </div>
+    {/if}
     {/if}
   </form>
 </div>

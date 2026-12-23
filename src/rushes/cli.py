@@ -1020,6 +1020,15 @@ def _when(t: object) -> str:
 def cmd_worker(args: argparse.Namespace) -> int:
     from . import workers  # noqa: PLC0415
 
+    if args.worker_cmd in ("check", "prepare"):
+        from . import readiness  # noqa: PLC0415
+
+        try:
+            reports = readiness.terminal(args.id, args.worker_cmd == "prepare", args.json)
+        except ValueError as e:
+            raise RushesError("usage", str(e), fix="rushes worker check") from e
+        _out(args, {"computers": reports}, readiness.describe(reports))
+        return 0
     if args.worker_cmd == "share":
         from .worker import main as worker_main  # noqa: PLC0415
 
@@ -2510,7 +2519,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_setup)
 
     p = sub.add_parser(
-        "worker", help="use other computers on your network: share this one and list its pairs; pair, list, remove"
+        "worker",
+        help="use other computers on your network: share this one and list its pairs; pair, list, check, prepare, remove",
     )
     wsub = p.add_subparsers(dest="worker_cmd", required=True)
     w = wsub.add_parser("share", help="share this computer's GPU and processor with computers you pair (off: Ctrl+C)")
@@ -2526,6 +2536,12 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--remove", metavar="ID", help="remove this pair: that computer can no longer use this one")
     w.add_argument("--json", action="store_true")
     w = wsub.add_parser("list", help="the workers this computer may use, asked now")
+    w.add_argument("--json", action="store_true")
+    w = wsub.add_parser("check", help="check this computer and paired computers for missing parts")
+    w.add_argument("id", nargs="?", help="local or a paired computer id")
+    w.add_argument("--json", action="store_true")
+    w = wsub.add_parser("prepare", help="review and request missing models")
+    w.add_argument("id", help="local or a paired computer id")
     w.add_argument("--json", action="store_true")
     w = wsub.add_parser("remove", help="forget a paired worker here and there")
     w.add_argument("id", help="its id (rushes worker list)")

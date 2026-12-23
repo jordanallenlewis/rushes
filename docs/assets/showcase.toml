@@ -33,7 +33,7 @@ watch = ["ui/src"]
 spokes = { "site" = 1 }
 
 [example.features]
-what = "The list of features, including one-line spoken-word captions, opt-in cards, bundled editing guidance, per-job service choices, draft review, Studio co-pilot controls, layered timeline export, local worker discovery, computer names and grouped devices, sample edit timing and optional desktop NVIDIA support"
-rev = 11
+what = "The list of features, including one-line spoken-word captions, opt-in cards, bundled editing guidance, per-job service choices, draft review, Studio co-pilot controls, layered timeline export, local worker discovery, computer names and grouped devices, worker readiness and approved model downloads, sample edit timing and optional desktop NVIDIA support"
+rev = 12
 watch = ["version"]
-spokes = { "README.md" = 11, "site" = 1 }
+spokes = { "README.md" = 12, "site/index.html" = 12, "site" = 1 }

@@ -54,6 +54,7 @@ export interface Capabilities {
   hardware_live?: boolean;
   /** GET/POST /api/workers and /api/workers/{id}/test|device|remove: pair with workers by a code, test, switch, remove. */
   workers?: boolean;
+  readiness?: boolean;
   /** GET/POST /api/sharing: share this computer on the local network. */
   sharing?: boolean;
   /** POST /api/profile/draft and /save take "set": reviewed profile keys beside the builder's answers. */
@@ -137,7 +138,15 @@ export interface PairedWorker {
 export interface SharingPair { id: string; name: string; added: number | null; used: number | null; }
 /** GET /api/sharing: this computer shared on the local network; `code` while a pairing code is open (opened here only,
  * POST /api/sharing/code); `pairs` the computers paired with it; `paired` the last one, announced. */
+export interface Part { id: string; name: string; licence: string; size: number | null; download: boolean; fix?: string; }
+export interface Preparation { state: string; message?: string; done: number; total: number; }
+export interface Readiness {
+  message?: string; can_update?: boolean; step?: string; job?: Preparation; parts?: Part[];
+  tasks?: { id: string; name: string; state: string; missing: string[] }[];
+}
 export interface Sharing {
+  automatic?: boolean;
+  preparation?: Preparation & { key: string; pair: string; parts: Part[] };
   on: boolean; address: string | null; code: string | null; code_s: number | null; about: string; error: string | null;
   pairs?: SharingPair[]; paired?: SharingPair | null;
 }

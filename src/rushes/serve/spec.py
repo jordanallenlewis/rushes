@@ -39,6 +39,9 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/workers", None),
     ("POST", "/api/workers", None),
     ("POST", "/api/workers/search", None),
+    ("GET", "/api/workers/{worker}/readiness", None),
+    ("POST", "/api/workers/{worker}/readiness", None),
+    ("POST", "/api/sharing/preparation", None),
     ("POST", "/api/workers/{worker}/name", None),
     ("POST", "/api/workers/{worker}/test", None),
     ("POST", "/api/workers/{worker}/device", None),
@@ -143,6 +146,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "style": True,  # GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes
         # GET/POST /api/workers (pair with a code), .../{worker}/name|test|device|remove, /api/sharing (+ /code, /pairs) (#776)
         "workers": True,
+        "readiness": True,
         "sharing": True,
         "example": _example_bundled(),  # POST /api/takes/example: false in an install without the sample take
     }

@@ -22,7 +22,7 @@ minor release.
 | `stages` | beta | - | `--json` | list stages |
 | `profile` | stable | `action` `name` `other` `more` | `--accept` `--answers` `--ask` `--description` `--dir` `--extends` `--file` `--hardware` `--json` `--keys` `--markdown` `--min-share` `--min-takes` `--output` `--profile-path` `--reject` `--rows` `--set` `--style` `--takes` `--text` `--write` `--yes` `-o` | list, show, explain, diff, validate, create or suggest profiles |
 | `setup` | beta | - | `--json` `--release` | first run: choose the hardware and the AI service, then a short check (change it any time) |
-| `worker` | beta | `worker_cmd` `address` `id` | `--code` `--host` `--json` `--port` `--remove` | use other computers on your network: share this one and list its pairs; pair, list, remove |
+| `worker` | beta | `worker_cmd` `address` `id` | `--code` `--host` `--json` `--port` `--remove` | use other computers on your network: share this one and list its pairs; pair, list, check, prepare, remove |
 | `doctor` | stable | `run` `target` | `--accel` `--json` `--landmarker` `--profile` `--rush` `--wake-remote` | detect hardware, accelerators and tools |
 | `deps` | beta | `action` `ids` | `--dir` `--fail-outdated` `--json` `--tier` `--to` | component registry: check for updates, bump pins, generate docs |
 | `models` | beta | `action` `id` | `--accept-licence` `--core` `--fp16` `--json` | model weights: list, fetch (the only network use, hash-verified), path |

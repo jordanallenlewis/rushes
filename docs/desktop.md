@@ -79,6 +79,10 @@ one, for example with GPU packages you added, put its path in `state.json` (in t
 
 ## Updates
 
+If paired computers run different versions, **Hardware** says which one to update. On a desktop installation
+that supports updates, **Check for Updates** opens the same check as the menu. On a packaged Linux installation,
+install the newer package. A paired computer cannot update this app.
+
 The app looks for an update soon after the start and every six hours. It downloads it quietly, checks its signature, and
 asks before it restarts. It never interrupts a run. Switch this off in the menu: Look for Updates Automatically. Check
 for Updates in the same menu always works.

@@ -734,6 +734,11 @@ class keep_awake:  # noqa: N801 - used as a context manager
             _log(f"SetThreadExecutionState failed: {e}")
 
 
+def disk_room(path: Path) -> tuple[int, int]:
+    disk = shutil.disk_usage(path)
+    return disk.free, min(KEEP_FREE, disk.total // 20)
+
+
 class Worker:
     """The worker's state; `make_server` puts it behind HTTP. ``engines``: ids to offer (None = every in-process engine
     of Rushes' core ports)."""
@@ -800,7 +805,11 @@ class Worker:
         self.cpu_jobs = processor_jobs()
         self.processor = threading.BoundedSemaphore(self.cpu_jobs)  # jobs for this machine's processor, beside the GPU's
         self.active: dict[str, JobControl] = {}
-        self.active_lock = threading.Lock()
+        from .readiness import Preparation  # noqa: PLC0415
+
+        self.preparation = Preparation(self)
+        self.preparation.audit = _log
+        self.active_lock = self.preparation.lock
         self.pending_cancel: dict[str, float] = {}
         self._machine: str | None = None
         self.blob_lock = threading.Lock()
@@ -823,6 +832,7 @@ class Worker:
 
     def cancel_pair(self, pair_id: str | None, reason: str) -> int:
         """Cancel the jobs one pair sent (every job when ``pair_id`` is None); how many were cancelled."""
+        self.preparation.cancel(pair_id)
         with self.active_lock:
             jids = [j for j, owner in self.owners.items() if pair_id is None or owner == pair_id]
             jids += [j for j in self.active if pair_id is None and j not in jids]
@@ -968,8 +978,7 @@ class Worker:
 
     def _disk(self) -> tuple[int, int]:
         """Free bytes on the work folder's disk, and how many of them stay free for its owner and the job's own files."""
-        disk = shutil.disk_usage(self.blobs)
-        return disk.free, min(KEEP_FREE, disk.total // 20)
+        return disk_room(self.blobs)
 
     def _limit(self) -> int:
         """The bytes uploads may take now: ``max_blob_gb``, or less where the disk is short."""
@@ -1064,6 +1073,8 @@ class Worker:
             raise EngineError("protocol", f"job lease must be {MIN_LEASE_S:g}..{MAX_LEASE_S:g} seconds")
         control = JobControl(jid, lease)
         with self.active_lock:
+            if self.preparation.job.get("state") == "downloading":
+                raise EngineError("unavailable", "Downloading missing parts. Try again shortly.")
             if jid in self.active:
                 raise EngineError("protocol", "job id is already running")
             self.active[jid] = control
@@ -1607,6 +1618,7 @@ class Worker:
     # ---- lifecycle
     def close(self) -> None:
         """End every isolated child so none can outlive the worker."""
+        self.preparation.cancel()
         with self._warm_lock:
             if self._closed:
                 return
@@ -1766,6 +1778,21 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             self._json(401, {"ok": False, "error": {"kind": "unavailable", "message": "bad or missing token"}})
             return False
 
+        def _prepare(self, body: dict | None = None) -> None:
+            if not self.pair_id or not worker.lan_only or not lan.private(self.client_address[0]):
+                return self._err(403, EngineError("unavailable", "Pair on this network first."))
+            try:
+                if body is None:
+                    return self._json(200, worker.preparation.poll(self.pair_id))
+                if set(body) != {"ids"}:
+                    raise ValueError("Send only model ids.")
+                worker.preparation.request(body["ids"], self.pair_id)
+                return self._json(200, worker.preparation.report(self.pair_id))
+            except TimeoutError as e:
+                return self._err(429, EngineError("unavailable", str(e)))
+            except ValueError as e:
+                return self._err(400, EngineError("bad_input", str(e)))
+
         def _pair(self, path: str) -> None:
             """``/v1/pair``: the client's SPAKE2 message for the worker's answer and proof; ``/v1/pair/confirm``: the
             client's proof for a token (`rushes.lan`). A code is opened only on this computer, never from here."""
@@ -1779,6 +1806,8 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                 body = None
             if not isinstance(body, dict):
                 return self._json(400, {"ok": False, "error": {"kind": "bad_input", "message": "body is not a JSON object"}})
+            if path == "/v1/prepare":
+                return self._prepare(body)
             try:
                 if path == "/v1/pair":
                     try:
@@ -1818,6 +1847,8 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             path, query = self._route()
             if path == "/v1/ping":
                 return self._json(200, {"ok": True})
+            if path == "/v1/readiness" and shared:
+                return self._prepare()
             if path == "/v1/health":
                 health = worker.health()
                 if query.get("live") == ["1"]:
@@ -1877,7 +1908,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             if not self._gate():
                 return
             path, _ = self._route()
-            if path in PAIR_PATHS and worker.pairing is not None:
+            if (path in PAIR_PATHS or path == "/v1/prepare") and worker.pairing is not None:
                 return self._pair(path)
             heartbeat = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})/heartbeat", path)
             if heartbeat:
@@ -2177,6 +2208,9 @@ class Sharing:
         while not self.watching.wait(self.WATCH_S):
             with self.worker.active_lock:
                 working = set(self.worker.owners.values())
+            job = self.worker.preparation.snapshot()
+            if job.get("state") in ("waiting", "downloading"):
+                working.add(job["pair"])
             working |= self.server.pairs_connected()  # type: ignore[attr-defined]
             if gone := working - {p["id"] for p in self.pairing.pairs()}:
                 for pid in gone:
@@ -2270,13 +2304,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"rushes worker share: {e}", file=sys.stderr)
             return 1
         try:
+            sharing.worker.preparation.notify = lambda line: print(line, flush=True)
             sharing.show_code()
             print("Press Enter for a new pairing code; Ctrl+C stops sharing.", flush=True)
             while sharing.thread.is_alive():
-                if sys.stdin is None or not sys.stdin.readline():  # no terminal: keep sharing, no new codes
+                if sys.stdin is None or not (line := sys.stdin.readline()):  # no terminal: keep sharing, no new codes
                     sharing.thread.join()
                     break
-                sharing.show_code()
+                action, _, key = line.strip().partition(" ")
+                if action in ("allow", "no"):
+                    try:
+                        sharing.worker.preparation.decide(key, action == "allow")
+                    except ValueError as e:
+                        print(e, flush=True)
+                else:
+                    sharing.show_code()
         except KeyboardInterrupt:
             sharing.stop()
         return 0

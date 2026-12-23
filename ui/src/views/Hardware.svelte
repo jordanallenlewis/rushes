@@ -9,6 +9,7 @@
   import { shell } from '../lib/shell.svelte';
   import { chrome, requestGraphicsInstall } from '../lib/platform';
   import type { Hardware, HardwareChoice as Choice, HardwareLive, PairedWorker, Sharing, SharingPair, WorkerTest } from '../lib/types';
+  import Readiness from '../components/Readiness.svelte';
   import AddWorker from '../components/AddWorker.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
@@ -153,6 +154,12 @@
       selected = rows[0]?.id ?? null;
     } catch (e) { app.error(e, 'Could not remove the worker'); }
   }
+  async function decide(body: Parameters<typeof app.client.decide>[0]) {
+    sharingBusy = true;
+    try { sharing = await app.client.decide(body); }
+    catch (e) { app.error(e, 'Could not change download permission'); }
+    finally { sharingBusy = false; }
+  }
   async function share(on: boolean) {
     if (sharingBusy) return;
     sharingBusy = true;
@@ -206,7 +213,7 @@
     list?.querySelectorAll<HTMLElement>('.pick')[to]?.focus();
   }
   function added(worker: PairedWorker, all: PairedWorker[]) {
-    paired = all; adding = false; tested = null;
+    paired = all; adding = !!app.caps.readiness; tested = null;
     said = `${worker.name || worker.address} was paired. It applies to the next run.`;
     const first = deviceRows(hw!, live, choice, offlineSince, all).find((r) => r.worker === worker.id);
     if (first) select(first.id);
@@ -379,6 +386,9 @@
                 {/if}
               {/if}
             </div>
+            {#if app.caps.readiness && group.id !== 'env' && !adding}
+              <div class="pad"><Readiness id={group.id} /></div>
+            {/if}
             <ul class="devices" aria-label={group.name}>
               {#each group.devices as r (r.id)}
                 <li class="drow" data-device={r.id} data-tone={r.state.tone} class:on={selected === r.id}>
@@ -410,6 +420,20 @@
           <p class="note" id="hw-share-about">{sharing.about}</p>
           {#if sharing.error}<p class="note bad"><Icon name="warn" size={12} />{sharing.error}</p>{/if}
           {#if sharing.on}
+            {#if app.caps.readiness}
+              <div class="opt">
+                <span id="hw-install">Paired computers may add missing Rushes parts</span>
+                <button class="switch" role="switch" aria-checked={!!sharing.automatic} aria-labelledby="hw-install" disabled={sharingBusy} onclick={() => decide({ automatic: !sharing?.automatic })}></button>
+              </div>
+              {@const request = sharing.preparation}
+              {#if request?.state === 'waiting'}
+                <p role="status">{sharing.pairs?.find(p => p.id === request.pair)?.name || 'A paired computer'} wants to download {request.parts.map(p => p.name + ' (' + p.licence + ')').join(', ')} · {(request.total / 1e6).toFixed(1)} MB</p>
+                <button class="btn primary" disabled={sharingBusy} onclick={() => decide({ key: request.key, allow: true })}>Allow</button>
+                <button class="btn" disabled={sharingBusy} onclick={() => decide({ key: request.key, allow: false })}>Not now</button>
+              {:else if request?.state === 'downloading'}
+                <progress aria-label="Adding parts" value={request.done} max={request.total}></progress>
+              {:else if request?.message}<p class="note">{request.message}</p>{/if}
+            {/if}
             <p class="note">Other computers add it with this address: <span class="mono" data-testid="sharing-address">{sharing.address}</span></p>
             {#if sharing.code}<p class="code" data-testid="sharing-code" aria-live="polite">Pairing code <b class="mono">{sharing.code}</b> <span class="dim">for {sharing.code_s} s</span></p>{/if}
             <p class="note"><button class="btn sm" data-testid="sharing-show-code" disabled={sharingBusy} onclick={showCode}>{sharing.code ? 'New code' : 'Show a code'}</button> Type the code on the other computer, under Add worker.</p>

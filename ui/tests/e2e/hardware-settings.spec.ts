@@ -241,6 +241,10 @@ test.describe('hardware', () => {
     await expect(dialog.locator('#aw-result')).toContainText('wrong code (2 tries left)');
     await code.fill('246 810');
     await code.press('Enter');
+    await dialog.getByRole('button', { name: /Download what's missing/ }).click();
+    await expect(dialog).toContainText('Downloading');
+    await expect(dialog).toContainText('Ready to help');
+    await dialog.getByRole('button', { name: 'Done' }).click();
     await expect(dialog).toBeHidden();
     await expect(page.getByText('Example GPU 12 was paired. It applies to the next run.')).toBeVisible();
     // the worker of the fixture stays: several workers at once, each device with its own switch
@@ -278,6 +282,13 @@ test.describe('hardware', () => {
     await expect(share.getByTestId('sharing-code')).toHaveCount(0); // no code until the person here asks for one
     await share.getByRole('button', { name: 'Show a code' }).click();
     await expect(share.getByTestId('sharing-code')).toContainText('135 790');
+    const permission = share.getByRole('switch', { name: 'Paired computers may add missing Rushes parts' });
+    await expect(permission).toHaveAttribute('aria-checked', 'false');
+    await expect(share.getByRole('button', { name: 'Allow', exact: true })).toBeVisible();
+    await share.getByRole('button', { name: 'Not now' }).click();
+    await expect(share.getByRole('button', { name: 'Not now' })).toBeHidden();
+    await permission.click();
+    await expect(permission).toHaveAttribute('aria-checked', 'true');
     await expect(share.getByRole('button', { name: 'New code' })).toBeVisible();
     // the mock's other computer pairs at once: announced, then listed with when it was added and last used
     await expect(share.getByTestId('sharing-paired')).toHaveText('Example laptop paired with this computer.');

@@ -147,7 +147,7 @@ If Rushes saved you an edit, a star helps others find it.
 
 Heavy stages can run on several computers on your LAN. [Find a sharing computer](docs/how-to/two-computers.md)
 with `rushes worker search` or type its address, then pair with a code. In **Hardware**, name each computer
-and see its devices together. [Setup](docs/how-to/first-run-profile.md)
+and see its devices together. Check for missing parts and download models with the owner’s approval. [Setup](docs/how-to/first-run-profile.md)
 times a sample edit and estimates first-cut and export times separately.
 
 <details>
