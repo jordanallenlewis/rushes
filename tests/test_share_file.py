@@ -15,7 +15,10 @@ from rushes import profiles as P
 from rushes import share
 from rushes.cli import main
 from rushes.contract import RushesError
+from rushes.pipeline import Ctx, run
 from tests.fixtures.share.make_bad_files import setting, style
+
+from .conftest import SAMPLE_SET, has_ffmpeg
 
 MINE = 'description = "Calm talk"\nextends = "talking-head"\n[captions]\nsize = 0.05\n'
 BUILT_IN = sorted(f.stem for f in P.BUILTIN.glob("*.toml"))
@@ -191,6 +194,26 @@ def test_every_built_in_makes_the_round_trip(tmp_path, capsys, name):
     assert differ <= left | {"qa.max_pause"}, "a setting was lost without a word"
     assert after.get("qa.max_pause") > max(after.get("cut.max_pause"), after.get("cut.key_pause"))
     assert P.validate(after) == []
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("name", [n for n in BUILT_IN if n != "base"])
+def test_every_shared_built_in_makes_a_video_that_passes(tmp_path, sample_take, capsys, name):
+    """The sample through the imported style, with the settings of the session's sample run (tests/conftest.py)."""
+    d, dest = _copies(tmp_path), tmp_path / "dest"
+    f = tmp_path / f"{name}.rushes-profile.toml"
+    assert main(["profile", "export", name, "--profile-path", str(d), "-o", str(f)]) == 0
+    assert main(["profile", "import", str(f), "--dir", str(dest)]) == 0
+    capsys.readouterr()
+    prof = P.load(name, [str(dest)], hardware="cpu", overrides=SAMPLE_SET)
+    ctx = Ctx(take=sample_take, outdir=tmp_path / "run", profile=prof)
+    run(ctx)
+    qa = json.loads((ctx.outdir / "out" / "qa.json").read_text())
+    # The built-in gameplay fails this check on the sample by itself: it cuts by silence, which does not limit the time
+    # between two words (cut.engine). Sharing it neither causes nor hides that.
+    known = ["pauses"] if name == "gameplay" else []
+    assert qa["failed"] == known, qa["info"]["long_pauses"]
 
 
 # ---------------------------------------------------------------------------------------------- coupled checks
