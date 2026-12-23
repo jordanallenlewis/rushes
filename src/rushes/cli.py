@@ -20,6 +20,7 @@
   rushes publish <take-dir> --profile ...           upload (private by default, read back)
   rushes cache info|gc [--max-gb N]                 the per-piece range cache of heavy engines; gc prunes it
   rushes project list|rename|delete|restore|trash|hide|unhide|hidden   a take's projects: name, delete (7 days), restore, hide its card
+  rushes telemetry status|show|on|off|reset         anonymous usage reports (not collected yet): see and decide
   rushes tools install|status hyperframes|lumen|deepfilternet|best  pinned outside tools (install is a network use; run never is)
   rushes showcase <run>                             deterministic layer-by-layer reel from a passed run
 
@@ -232,6 +233,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         _out(args, summary, text, warnings=warns)
         if human and args.json:
             print(f"OK: {ctx.outdir}", file=sys.stderr)
+        _report_usage(args, ctx, human)
         if not args.json:
             _offer_keep(ctx, prof)
         return 0
@@ -253,9 +255,22 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(f"Full report: {ctx.outdir / 'out' / 'qa.json'}", file=sys.stderr)
         else:
             print(f"FAILED: {ctx.outdir}\n{name}: {err.message}" + (f"\nfix: {err.fix}" if err.fix else ""), file=sys.stderr)
+    rc = EXIT[err.kind]
     if args.json:
-        return emit(envelope("run", False, summary, err, warnings=warns), compact=args.events == "-")
-    return EXIT[err.kind]
+        rc = emit(envelope("run", False, summary, err, warnings=warns), compact=args.events == "-")
+    _report_usage(args, ctx, human)
+    return rc
+
+
+def _report_usage(args: argparse.Namespace, ctx: Any, human: bool) -> None:
+    """The anonymous report of a run that ended (`rushes.telemetry`), after everything it had to say was said."""
+    from . import telemetry  # noqa: PLC0415
+
+    person = human and sys.stderr is not None and sys.stderr.isatty()
+    ran = ctx._shared.get("ran")
+    telemetry.after_run(
+        ctx.outdir, ctx._shared.get("caps") or {}, failed=ctx.failed, ran=ran, unreported=args.no_report, person=person
+    )
 
 
 def _sigterm_interrupts() -> None:
@@ -1129,6 +1144,59 @@ def cmd_setup(args: argparse.Namespace) -> int:
         fix = "run it in a terminal, use the studio (rushes serve --open), or see the state with rushes setup --json"
         raise RushesError("usage", "rushes setup asks questions and needs a terminal", fix=fix)
     firstrun.run()
+    return 0
+
+
+def cmd_telemetry(args: argparse.Namespace) -> int:
+    from . import telemetry  # noqa: PLC0415
+
+    if args.take and args.action != "show":
+        raise RushesError("usage", f"rushes telemetry {args.action} takes no folder", fix="only show does")
+    if args.action == "show":
+        return _telemetry_show(args)
+    if args.action in ("on", "off"):
+        telemetry.choose(args.action == "on")
+        if args.action == "on" and telemetry.address():
+            telemetry.seen()
+    elif args.action == "reset":
+        telemetry.reset()
+    now = telemetry.status()
+    text = [f"Usage reports: {'on' if now['enabled'] else 'off'}"]
+    if args.action == "off":
+        text += ["Reports that were waiting are deleted, and the random id is forgotten."]
+    else:
+        text += ["The random id was replaced."] if args.action == "reset" and now["id"] else []
+        text += [now["why"]] if now["why"] else []
+        text += [f"Random id: {now['id'] or 'none yet'}", f"Waiting to be sent: {now['waiting']}"]
+        text += ["What is in a report: rushes telemetry show. Change it: rushes telemetry on, off or reset."]
+    _out(args, now, "\n".join(text))
+    return 0
+
+
+def _telemetry_show(args: argparse.Namespace) -> int:
+    """The exact bytes of the reports on stdout and what they are on stderr, so the output can be saved or compared."""
+    from . import telemetry  # noqa: PLC0415
+
+    outdir = None
+    if args.take:
+        take = Path(args.take).resolve()
+        outdir = _outdir(take, Path(args.profile).stem if args.profile.endswith(".toml") else args.profile, args.out)
+        if not (outdir / "state.json").is_file():
+            raise RushesError("usage", f"no run in {outdir}", fix="pass a take folder that was run, and its --profile")
+    kind, bodies = telemetry.example(outdir)
+    if args.json:
+        _out(args, {"kind": kind, "reports": [b.decode("ascii") for b in bodies]}, "")
+        return 0
+    says = {
+        "waiting": "These reports wait to be sent, exactly as below.",
+        "last": "The last report that was made, exactly as below.",
+        "example": "An example made now, exactly as it would be sent.",
+    }
+    note = "" if telemetry.status()["sending"] else f" Nothing is sent now. {telemetry.status()['why']}"
+    print(says[kind] + note, file=sys.stderr, flush=True)
+    sys.stdout.flush()
+    sys.stdout.buffer.write(b"".join(bodies))
+    sys.stdout.buffer.flush()
     return 0
 
 
@@ -2600,6 +2668,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--no-signoff", action="store_true", help="render without the sign-offs review.signoff asks for")
     p.add_argument(
+        "--no-report",
+        action="store_true",
+        help="send no usage report about this run (an AI service or paired computer you set up is still used)",
+    )
+    p.add_argument(
         "--serial", action="store_true", help="one stage at a time in the layer order (default: stages run as a graph)"
     )
     p.add_argument(
@@ -2762,6 +2835,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--release", action="store_true", help="give up every GPU reservation on this computer; stops no run")
     p.add_argument("--json", action="store_true", help="show the devices, services and choices; ask and change nothing")
     p.set_defaults(fn=cmd_setup)
+
+    p = sub.add_parser("telemetry", help="anonymous usage reports (not collected yet): status, show, on, off, reset")
+    p.add_argument(
+        "action",
+        nargs="?",
+        choices=["status", "show", "on", "off", "reset"],
+        default="status",
+        help="status (default); show prints exactly what would be sent; reset makes a new random id",
+    )
+    p.add_argument("take", nargs="?", help="show: make the report of this take's last run")
+    p.add_argument("--profile", "-p", default="talking-head", help="show: the profile of that run (default talking-head)")
+    p.add_argument("--out", help="show: the output folder of that run (default <take>/_rushes/<profile>)")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    p.set_defaults(fn=cmd_telemetry)
 
     p = sub.add_parser(
         "worker", help="use other computers on your network: share this one and list its pairs; pair, list, remove"

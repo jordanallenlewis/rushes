@@ -41,13 +41,23 @@
   // It opens by itself once; after that the empty list offers it.
   // It is asked at once and by itself: on a computer's first start everything else can take long.
   let setup = $state(false); let first = $state(false);
-  onMount(() => { app.client.setup().then((s) => { setup = !s.done; first = !!s.first; }).catch(() => undefined); }); // an older serve has none
+  let known = $state(false); // whether the first run is done is known
+  onMount(() => { app.client.setup().then((s) => { setup = !s.done; first = !!s.first; known = true; }).catch(() => undefined); }); // an older serve has none
   $effect(() => {
     if (behind || !setup || !(first || takes?.length === 0) || recall('rushes.firstrun')) return;
     keep('rushes.firstrun', 'shown');
     app.go({ view: 'setup', take: null });
   });
   onMount(() => { void load(); void loadTrash(); return whileVisible(() => void load(), 4000); });
+  // After an update of a Rushes that was set up before, the notice about usage reports opens once by itself. Nothing is
+  // sent until it was answered there or in the settings. While nobody collects reports it never opens.
+  let notice = $state(false);
+  $effect(() => { if (app.caps.telemetry && !behind) app.client.telemetry().then((s) => (notice = s.notice_due)).catch(() => undefined); });
+  $effect(() => {
+    if (behind || !known || !notice || !takes || (setup && (first || !takes.length)) || recall('rushes.reports')) return;
+    keep('rushes.reports', 'shown');
+    app.go({ view: 'setup', take: null, section: 'reports' });
+  });
   $effect(() => { if (!behind) document.title = tabTitle(null); });
 
   // Projects (#256, #257): rename, delete one or several (select mode), and the trash of the last 7 days.

@@ -521,3 +521,14 @@ test.describe('settings', () => {
     await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Hardware' })).toHaveCount(0);
   });
 });
+
+test('while nobody collects usage reports the settings say so, and no notice opens', async ({ page }) => {
+  await page.goto('');
+  await expect(page.getByRole('button', { name: 'New project' }).first()).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.goto('#/settings');
+  const block = page.getByRole('region', { name: 'Usage reports' });
+  await expect(block).toContainText('Not switched on yet. Nobody collects reports, so nothing is sent.');
+  await block.getByRole('switch').click();
+  await expect(block.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+});
