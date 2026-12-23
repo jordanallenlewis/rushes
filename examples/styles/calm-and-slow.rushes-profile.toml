@@ -1,0 +1,64 @@
+# A Rushes style. Needs Rushes 0.4.0 or newer: rushes profile import <this file>
+description = "Slow and quiet talk, reading or guided rest: long pauses stay, soft colours, small captions, fades at both ends"
+extends = "builtin:talking-head"
+
+[share]
+format = 1
+id = ""
+version = 1
+schema = 1
+made_with = "0.4.0b1"
+licence = "CC0-1.0"
+values_sha256 = "91aad8aa951cffe52e73237637b58f655b5be940864a5181a107ac03945903a7"
+
+[audio]
+duck_attack = 0.4
+duck_hold = 3.0
+duck_release = 2.0
+target_lufs = -16.0
+
+[brand_values]
+accent_color = "#9FC8FF"
+text_color = "#F4F1EA"
+
+[captions]
+animate = "fade"
+case = "lower"
+position = 0.93
+size = 0.066
+
+[cut]
+edge_fade = 1.5
+fillers = "keep"
+key_pause = 1.9
+key_post = 1.2
+lead_in = 1.5
+lead_pad = false
+max_pause = 1.9
+min_piece = 3.0
+post_roll = 0.9
+tail = 2.5
+
+[moves]
+idle_s = 20.0
+max_per_min = 3.0
+
+[picture]
+eq = "contrast=0.94:saturation=0.84:gamma=1.04"
+
+[screen]
+reframe = "off"
+
+[shorts]
+enabled = false
+
+[sound]
+music = "calm-pad"
+music_gap_db = 16.0
+music_under_db = 26.0
+sfx = "off"
+
+[thumbnails]
+poster.look = "thin"
+poster.position = "top"
+style = "poster"

@@ -1,0 +1,54 @@
+# A Rushes style. Needs Rushes 0.4.0 or newer: rushes profile import <this file>
+description = "Hands at work on wood, food, clay or cloth: a still frame, captions at the top so the bench stays free, tool sounds instead of music"
+extends = "builtin:vlog"
+
+[share]
+format = 1
+id = ""
+version = 1
+schema = 1
+made_with = "0.4.0b1"
+licence = "CC0-1.0"
+values_sha256 = "7f1f706deeb15ceb032672c40af474b5c9b4d0b0c6a096a4aa62aadf554f71b1"
+
+[audio]
+chain = "simple"
+compress = false
+denoise = "off"
+target_lufs = -16.0
+
+[brand_values]
+accent_color = "#8FE0A0"
+text_color = "#FFF9EC"
+
+[captions]
+position = 0.16
+
+[cut]
+engine = "silence"
+max_pause = 1.9
+min_piece = 2.0
+silence_db = -50.0
+
+[moves]
+style = "off"
+
+[picture]
+denoise = "off"
+eq = "contrast=1.03:saturation=1.08:gamma=1.06:gamma_r=1.03:gamma_b=0.96"
+
+[screen]
+reframe = "off"
+
+[skin]
+enabled = false
+
+[sound]
+ambience = "none"
+music = "none"
+sfx = "off"
+
+[thumbnails]
+poster.max_words = 2
+poster.position = "top"
+style = "poster"

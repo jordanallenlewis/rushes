@@ -1,0 +1,62 @@
+# A Rushes style. Needs Rushes 0.4.0 or newer: rushes profile import <this file>
+description = "Showing what a product does: brisk and bright, true colours, short captions that slide up, quick zooms into detail shots"
+extends = "builtin:talking-head"
+
+[share]
+format = 1
+id = ""
+version = 1
+schema = 1
+made_with = "0.4.0b1"
+licence = "CC0-1.0"
+values_sha256 = "71509dcb786f0755d7494eb36e7419f84132b0d7e996054061f5904abe5483d3"
+
+[brand_values]
+accent_color = "#5BF08F"
+
+[broll]
+max_per_min = 6.0
+min_gap_s = 5.0
+
+[captions]
+animate = "rise"
+max_chars = 18
+position = 0.9
+
+[chapters]
+strip = true
+strip_style = "plain"
+
+[cut]
+key_pause = 0.8
+max_pause = 0.55
+min_piece = 1.0
+post_roll = 0.3
+pre_roll = 0.2
+voice_lead_frames = 4
+
+[moves]
+flow = false
+
+[picture]
+eq = "contrast=1.06:gamma=1.08"
+
+[screen]
+reframe = "off"
+
+[skin]
+enabled = false
+
+[sound]
+ambience = "none"
+music = "upbeat-pulse"
+sfx = "off"
+
+[thumbnails]
+poster.look = "outline"
+poster.max_words = 2
+poster.position = "bottom"
+style = "poster"
+
+[transitions]
+broll_in = { style = "zoom", duration_s = 0.3 }

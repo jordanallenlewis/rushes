@@ -1,0 +1,60 @@
+# A Rushes style. Needs Rushes 0.4.0 or newer: rushes profile import <this file>
+description = "The best moments of a ride, a match or a jump: strong contrast, the real sound up front, a driving track, very large capitals"
+extends = "builtin:vlog"
+
+[share]
+format = 1
+id = ""
+version = 1
+schema = 1
+made_with = "0.4.0b1"
+licence = "CC0-1.0"
+values_sha256 = "befeddc78646e21a68d728054aa5cfc6844755fb7c5a98bd7b81f359a79a967c"
+
+[audio]
+breaths_db = 0.0
+denoise = "off"
+expander = false
+target_lufs = -18.0
+true_peak = -2.2
+
+[brand_values]
+accent_color = "#C8FF2E"
+
+[captions]
+animate = "bounce"
+case = "upper"
+max_chars = 12
+outline = 0.08
+position = 0.84
+size = 0.095
+
+[cut]
+engine = "highlights"
+
+[moves]
+style = "off"
+
+[picture]
+denoise = "off"
+eq = "contrast=1.16:saturation=1.28"
+
+[screen]
+reframe = "off"
+
+[shorts]
+enabled = false
+
+[skin]
+enabled = false
+
+[sound]
+ambience = "none"
+music = "upbeat-pulse"
+music_gap_db = 6.0
+music_under_db = 14.0
+sfx = "off"
+
+[thumbnails]
+poster.position = "bottom"
+style = "poster"

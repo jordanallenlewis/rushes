@@ -375,7 +375,7 @@ colour comes from the shared tokens.
 
 | Risk | Answer | How it is tested |
 |---|---|---|
-| Nobody publishes at first | Seed the hub with strong profiles made by the project, credited to it | Count before the hub opens |
+| Nobody publishes at first | Seed the hub with strong profiles made by the project, credited to it: the ten [starter styles](../../styles/README.md) in `examples/styles` | Count before the hub opens |
 | A key on the list turns out to be unsafe | Every key classified; review rule as in `test_setkeys.py`; signed block list | Property test: random profiles over every schema key; only shared ones survive export; an unclassified key fails |
 | A style loses what defines it | Classes by what a key does, not by who may change it; the lock names what the style could not carry | Round trip of the built-ins (3.2) |
 | A look drifts because code changed, not values | The lock covers values only, so previews are rendered again for each release and compared | Nightly: 10 profiles, style-match difference under 5 points |

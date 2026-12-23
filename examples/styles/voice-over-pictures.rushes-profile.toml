@@ -1,0 +1,51 @@
+# A Rushes style. Needs Rushes 0.4.0 or newer: rushes profile import <this file>
+description = "A told story over photos and footage: pictures drift and melt into each other, muted film colours, a calm bed that breathes"
+extends = "builtin:voiceover-essay"
+
+[share]
+format = 1
+id = ""
+version = 1
+schema = 1
+made_with = "0.4.0b1"
+licence = "CC0-1.0"
+values_sha256 = "34bcc84bb59d19e09ab59b7008990f5c5eeffeb7efe8fd68d6358cb2344086ec"
+
+[brand_values]
+accent_color = "#FFB84D"
+text_color = "#FFF3D1"
+
+[broll]
+push_in = 1.12
+
+[captions]
+animate = "fade"
+max_chars = 18
+position = 0.9
+size = 0.068
+
+[cut]
+key_pause = 1.5
+max_pause = 1.0
+min_piece = 1.5
+voice_lead_frames = 8
+
+[picture]
+eq = "contrast=1.08:saturation=0.78:gamma_r=1.03:gamma_b=0.95"
+
+[screen]
+reframe = "off"
+
+[sound]
+music = "calm-pad"
+music_gap_db = 10.0
+music_under_db = 20.0
+
+[thumbnails]
+poster.look = "thin"
+poster.position = "bottom"
+style = "poster"
+
+[transitions]
+broll_in = { style = "dissolve", duration_s = 0.8 }
+broll_out = { style = "dissolve", duration_s = 0.8 }
