@@ -148,6 +148,10 @@ export interface Sharing {
   automatic?: boolean;
   preparation?: Preparation & { key: string; pair: string; parts: Part[] };
   on: boolean; address: string | null; code: string | null; code_s: number | null; about: string; error: string | null;
+  /** Jobs of paired computers running here now. */
+  jobs?: number;
+  /** The owner left it on, and Rushes switched it on again at this start (`restored`) or keeps trying (`waiting`). */
+  restored?: boolean; waiting?: boolean;
   pairs?: SharingPair[]; paired?: SharingPair | null;
 }
 export interface Workers { local?: string; workers: PairedWorker[]; sharing: Sharing; }
@@ -264,6 +268,8 @@ export interface Run {
   exit_code?: number | null;
   events_run?: string | null;
   last_event?: RushesEvent | null;
+  /** Seconds until it ends, by the rule of `runEta` (runModel.ts); null while unknown. */
+  left_s?: number | null;
   envelope?: Envelope | null;
   stderr_tail?: string;
 }

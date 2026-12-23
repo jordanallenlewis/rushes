@@ -56,7 +56,7 @@ jobs:
       - name: Tauri's system packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev libxdo-dev patchelf xdg-utils file xvfb dbus-x11
+          sudo apt-get install -y --no-install-recommends build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libssl-dev librsvg2-dev libxdo-dev patchelf xdg-utils file xvfb dbus-x11
       - name: Rust
         run: |
           rustup toolchain install stable --profile minimal
@@ -74,7 +74,7 @@ jobs:
           else echo "::warning title=No Cargo.lock::Commit the one in this run's artifact desktop-cargo-lock; a release needs it."; fi
           node node_modules/@tauri-apps/cli/tauri.js build --bundles appimage,deb -- "${locked[@]}"
       - name: It starts, installs its engine and shows the studio
-        # state.json gets "good" only when the studio's page has loaded in the window (desktop/src-tauri/src/boot.rs)
+        # state.json gets "good" only when the studio's page has drawn itself in the window (desktop/core/src/drawn.rs)
         run: |
           set -euo pipefail
           export XDG_DATA_HOME="$RUNNER_TEMP/data"

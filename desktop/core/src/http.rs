@@ -13,12 +13,26 @@ const MAX_ANSWER: u64 = 16 * 1024 * 1024;
 #[derive(Debug, PartialEq, Eq)]
 pub struct Answer {
     pub status: u16,
+    /// Its `Content-Type`, empty when it says none.
+    pub kind: String,
     pub body: String,
 }
 
 pub fn get(ready: &Ready, path: &str, timeout: Duration) -> io::Result<Answer> {
     let mut stream = connect(ready, timeout)?;
     write!(stream, "GET {path} HTTP/1.1\r\n{}\r\n", head(ready))?;
+    read_answer(stream)
+}
+
+/// `POST` a small JSON body.
+pub fn post(ready: &Ready, path: &str, json: &str, timeout: Duration) -> io::Result<Answer> {
+    let mut stream = connect(ready, timeout)?;
+    write!(
+        stream,
+        "POST {path} HTTP/1.1\r\n{}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{json}",
+        head(ready),
+        json.len()
+    )?;
     read_answer(stream)
 }
 
@@ -66,10 +80,14 @@ fn parse(bytes: &[u8]) -> Option<Answer> {
     let head = std::str::from_utf8(&bytes[..split]).ok()?;
     let mut lines = head.split("\r\n");
     let status = lines.next()?.split(' ').nth(1)?.parse().ok()?;
-    let chunked = lines.any(|l| {
-        let l = l.to_ascii_lowercase();
-        l.starts_with("transfer-encoding:") && l.contains("chunked")
-    });
+    let (mut chunked, mut kind) = (false, String::new());
+    for (name, value) in lines.filter_map(|l| l.split_once(':')) {
+        match name.to_ascii_lowercase().as_str() {
+            "transfer-encoding" => chunked = value.to_ascii_lowercase().contains("chunked"),
+            "content-type" => kind = value.trim().into(),
+            _ => {}
+        }
+    }
     let body = &bytes[split + 4..];
     let body = if chunked {
         unchunk(body)?
@@ -78,6 +96,7 @@ fn parse(bytes: &[u8]) -> Option<Answer> {
     };
     Some(Answer {
         status,
+        kind,
         body: String::from_utf8_lossy(&body).into_owned(),
     })
 }
@@ -155,7 +174,7 @@ mod tests {
     #[test]
     fn a_question_carries_the_token_and_the_right_host() {
         let (ready, server) = answering(
-            "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}",
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\ncontent-length: 2\r\n\r\n{}",
             b"\r\n\r\n",
         );
         let answer = get(&ready, "/api/runs", Duration::from_secs(5)).unwrap();
@@ -163,6 +182,7 @@ mod tests {
             answer,
             Answer {
                 status: 200,
+                kind: "application/json".into(),
                 body: "{}".into()
             }
         );
@@ -170,6 +190,21 @@ mod tests {
         assert!(sent.starts_with("GET /api/runs HTTP/1.1\r\n"));
         assert!(sent.contains(&format!("Host: 127.0.0.1:{}\r\n", ready.port)));
         assert!(sent.contains("Authorization: Bearer secret\r\n"));
+    }
+
+    #[test]
+    fn a_change_is_sent_as_json() {
+        let (ready, server) = answering("HTTP/1.1 200 OK\r\n\r\n{}", br#"{"on": true}"#);
+        let answer = post(
+            &ready,
+            "/api/sharing",
+            r#"{"on": true}"#,
+            Duration::from_secs(5),
+        );
+        assert_eq!(answer.unwrap().status, 200);
+        let sent = server.join().unwrap();
+        assert!(sent.starts_with("POST /api/sharing HTTP/1.1\r\n"));
+        assert!(sent.contains("Content-Type: application/json\r\nContent-Length: 12\r\n\r\n"));
     }
 
     #[test]

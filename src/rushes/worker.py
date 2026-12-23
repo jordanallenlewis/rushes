@@ -2193,6 +2193,11 @@ class Sharing:
     def pairs(self) -> list[dict[str, Any]]:
         return self.pairing.pairs()
 
+    def jobs(self) -> int:
+        """How many jobs of paired computers run or wait here now: closing Rushes would end them."""
+        with self.worker.active_lock:
+            return len(self.worker.owners)
+
     def remove_pair(self, pair_id: str) -> bool:
         """Remove a pair: its token is refused from now on, its jobs here are cancelled and its connections close."""
         removed = self.pairing.remove(pair_id)

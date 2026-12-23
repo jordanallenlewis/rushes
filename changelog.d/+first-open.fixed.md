@@ -1,0 +1,1 @@
+The studio opens the setup at once on a computer's first start and says what it is looking at, where slow computers showed an empty page for up to a minute. Finding the video encoders that work takes a fraction of the time.
