@@ -7,7 +7,7 @@
 // fromDirection) can also propose a reject: it is written with a PROPOSED note, so a reload keeps it a pending change
 // and not a vote. Per-take profile values (the captions band's `captions.position`) go in the file's own
 // `profile` (reviewed keys only), which apply writes to edits.json. Every other edit the reviewer makes by hand (a
-// caption shifted, a pick in the agent panel, a direction not understood) is still written down, so the agent
+// caption shifted, a reply without a thread service) is still written down, so the agent
 // driving Rushes sees it and can act on it or talk about it: as a note at its output time, or as a line of the free
 // text when it has no time. Those lines start with PROPOSED, so a reload turns them back into changes instead of
 // plain notes; `[set k=v ...]` on such a line names profile values a run would pass.
@@ -35,6 +35,8 @@ export interface Change {
   stage?: string;
   /** Anything else the view keeps for itself (undo labels, the dragged value). */
   value?: unknown;
+  /** Keep the question reference in the existing free-text feedback across reloads. */
+  answer?: boolean;
 }
 
 export function draftCorrection(f: DraftFinding): Change | null {
@@ -70,6 +72,7 @@ export function applies(c: Change): boolean {
 }
 
 function line(c: Change): string {
+  if (c.answer) return PROPOSED + '[answer ' + encodeURIComponent(c.id) + '] ' + c.label.replace(/\s+/g, ' ');
   return PROPOSED + c.label + (c.set?.length ? ` [set ${c.set.join(' ')}]` : '');
 }
 
@@ -120,7 +123,15 @@ export function changesFrom(f: Feedback | null | undefined): Change[] {
     if (n.text.startsWith(PROPOSED)) out.push({ id: `note:${n.t}:${i}`, t: n.t, ...parse(n.text) });
   });
   (f.text ?? '').split('\n').forEach((l, i) => {
-    if (l.startsWith(PROPOSED)) out.push({ id: `text:${i}`, ...parse(l) });
+    if (!l.startsWith(PROPOSED)) return;
+    const answer = l.slice(PROPOSED.length).match(/^\[answer ([^\]]+)\] (.+)$/);
+    if (answer) {
+      try {
+        out.push({ id: decodeURIComponent(answer[1]), label: answer[2], answer: true });
+        return;
+      } catch { /* preserve malformed feedback as text */ }
+    }
+    out.push({ id: `text:${i}`, ...parse(l) });
   });
   return out;
 }

@@ -49,7 +49,7 @@ export interface Interrupted {
  * failed with kind "interrupted" (Ctrl-C, a cancel, or `rushes serve` stopping, which cancels its runs).
  */
 export function interrupted(status: Status | null | undefined): Interrupted | null {
-  const stages = Object.entries(status?.stages ?? {});
+  const stages = Object.entries(status?.stages ?? {}).filter(([name]) => !status?.unneeded?.[name]);
   const hit = stages.find(([, s]) => s.status === 'failed' && (s.kind === 'interrupted' || s.error === 'interrupted'));
   if (!hit) return null;
   const at = hit[1].at ? Date.parse(hit[1].at) / 1000 : NaN;

@@ -495,3 +495,10 @@ def line(row: dict) -> str:
         did = f"{did} ({row['version']})"
     why = f" ({row['why']})" if row["why"] else ""
     return f"{row['job']}: {did}{why}" + (f"; {row['fix']}" if row["status"] == "fallback" and row["fix"] else "")
+
+
+def failed_check(info: dict) -> list[dict]:
+    """The ``first_choice`` gate as the report shows it: the sentence and the fix."""
+    from .failed_checks import failed_checks  # noqa: PLC0415
+
+    return failed_checks(["first_choice"], {"first_choice": info})

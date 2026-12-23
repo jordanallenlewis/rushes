@@ -757,7 +757,7 @@ def test_propose_uses_the_base_profile_llm_not_the_take_layer(tmp_path, monkeypa
 
     class C:
         def __init__(self):
-            self.take, self.outdir, self.profile = take, run, taken
+            self.take, self.outdir, self.profile, self._shared = take, run, taken, {}
 
         def p(self, k, d=None):
             return self.profile.get(k, d)

@@ -212,6 +212,22 @@ def test_first_choice_gate(ctx_factory, tool, job, settings, artifact, doc, read
     assert next(row for row in r.info["tools"] if row["job"] == job)["fix"]
 
 
+@pytest.mark.parametrize("form, ok", [("full", True), ("short", True), ("none", False), (None, False)])
+def test_a_job_without_its_skills_fails_the_proof(ctx_factory, form, ok):
+    from rushes.skill_guides import JOBS
+    from rushes.stages import qa
+
+    ctx = ctx_factory(**{"graphics.enabled": False, "sound.sfx": "none", "audio.denoise": "afftdn"})
+    ctx._shared["tool_ready"] = NONE
+    skills = [{"name": n, "form": form, "sha256": "0" * 64} for n in JOBS["plan"]] if form else []
+    ctx._shared["ai_jobs"] = [{"job": "plan", "service": "local", "outcome": "accepted", "sent": ["text"], "skills": skills}]
+    r = qa.QARun(ctx=ctx, Q={}, master=ctx.o("master.mp4"), probe={})
+    qa.tools_family(r)
+    assert r.gates["first_choice"] is ok
+    if not ok:
+        assert r.info["first_choice"]["jobs"] == "Content plan (editing skills)" and "re-run" in r.info["first_choice"]["fix"]
+
+
 def test_chosen_alternatives_and_off_are_quiet(ctx_factory):
     from rushes.stages import qa
 

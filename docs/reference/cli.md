@@ -88,17 +88,17 @@ With `--events -` stdout holds the events, then the envelope as the last line, o
 
 | Type | Fields |
 |---|---|
-| `run_start` | `stages` (in order), `take`, `outdir`, `profile`, `mode` (serial / dag), `deps` (stage -> stages it waits for) |
+| `run_start` | `stages` (in order), `unneeded` (stage to reason), `cut_mode`, `take`, `outdir`, `profile`, `mode` (serial / dag), `deps` (stage -> stages it waits for) |
 | `start` | a stage starts: `stage`, `layer`, `index` of `of`, `lane` (cpu, gpu:<backend>, remote:<machine>) |
 | `progress` | `fraction`, `piece` of `pieces`, `frames`, `fps`, `eta_s`, `message` (each when known) |
 | `preview` | a file to look at: `path` (relative to the run folder), `kind` (image / video), `piece` |
 | `gate` | one quality gate: `gate`, `ok`, `warn_only` |
 | `considering` | agent mind: options a stage weighs: `message`, `candidates`, `criteria`, `scores` |
-| `decided` | agent mind: the choice: `message`, `reason`, `chosen`, `rejected`, `confidence`, `decision_id` (R2 id) |
-| `done` | terminal: `secs`, `cache` (`hit`, `miss` or `skip`) |
+| `decided` | agent mind: the choice: `message`, `reason`, `candidates` (script takes include source, start, duration), `chosen`, `rejected`, `confidence`, `decision_id` (R2 id) |
+| `done` | terminal: `secs`, optional `nothing_to_do` (stage to reason), `cache` (`hit`, `miss` or `skip`) |
 | `error` | terminal: `kind` (an error kind above), `message`, `fix`, `secs`, optional `failed_checks` |
 | `frame` | a live frame: `path` (work/live/<stage>.jpg), `kind` (frame / matte / overlay), `t_out`, `piece` |
 | `device` | where the stage's engine runs: `backend` (cpu, gpu:<backend>, remote:<machine>), `engine` |
-| `notice` | the stage goes on degraded: `kind` (warning / notice), `message`, `fix` (one command), `models` |
+| `notice` | the stage goes on degraded: `kind` (warning / notice), `message`, `fix` (one command), `models`, optional output seconds `video_t` |
 | `waiting` | a stage cannot start yet: `waits_on` (missing inputs, `slot:<lane>`, `memory` or `placement`), `lane` |
 | `run_end` | `ok`, `failed` (the stage, or null), `secs`; a run that could not start (`locked`): `kind`, `message`, `fix` |

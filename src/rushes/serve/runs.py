@@ -314,6 +314,7 @@ class Runs:
                 r.log.close()
 
     def _events(self, run: Run, fd: int) -> None:
+        unneeded = set()
         with open(fd, encoding="utf-8", errors="replace") as f:
             for line in f:
                 try:
@@ -322,7 +323,13 @@ class Runs:
                     continue
                 if ev.get("type") == "run_start":
                     run.events_run = ev.get("run")
-                run.last_event = ev
+                    unneeded = set(ev.get("unneeded") or {})
+                if ev.get("type") == "done":
+                    unneeded.update(ev.get("nothing_to_do") or {})
+                if ev.get("stage") not in unneeded:
+                    run.last_event = ev
+                elif (run.last_event or {}).get("stage") in unneeded:
+                    run.last_event = None
 
     def _wait(self, run: Run, readers: list[threading.Thread], out: list[bytes]) -> None:
         if hasattr(os, "waitid"):  # wait for the exit without reaping: the pid stays ours until `exited` is set

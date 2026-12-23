@@ -18,10 +18,11 @@
   const count = $derived(b.now!.parts.filter((p) => p.keep).length);
   const said = $derived(b.answer!.words[id]);
   const words = $derived(part.cut ? tokens(b.doc!, beat, said, part) : []);
-  const seen = $derived(seenLines(beat));
+  const seen = $derived(seenLines(beat, b.now!.title));
   const unit = $derived(said?.words.length ? 'one word' : 'half a second');
   const asks = $derived(b.doc!.questions.filter((q) => b.doc!.beats[q.beat - 1]?.id === id && part.keep));
   const can = (side: 'start' | 'end', by: number) => step(beat, said, part, side, by) !== null;
+  let touched = $state(false);
 </script>
 
 <div class="panel-body">
@@ -54,7 +55,10 @@
   </dl>
 
   {#if part.keep}
+    <!-- the Earlier / Later pairs show when the hand is on the part (hover, focus, a touch); the keys work always -->
     <div class="tools">
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="steps" class:touched onpointerdown={(e) => { if (e.pointerType === 'touch') touched = true; }}>
       {#each [['start', 'Start'], ['end', 'End']] as const as [side, label] (side)}
         <div class="stepper" role="group" aria-label={label}>
           <span>{label}</span>
@@ -66,6 +70,7 @@
         <span>Place</span>
         <button class="btn" aria-label="Move before the part in front" title="Swap with the part before it" data-command="board.earlier" disabled={part.n === 1} onclick={() => onmove(id, -1)}>Earlier</button>
         <button class="btn" aria-label="Move after the next part" title="Swap with the part after it" data-command="board.later" disabled={part.n === count} onclick={() => onmove(id, 1)}>Later</button>
+      </div>
       </div>
       <button class="btn remove" data-command="board.remove" disabled={count < 2} onclick={() => onremove(id)}><Icon name="trash" />Remove</button>
     </div>
@@ -86,7 +91,11 @@
   .need { display: flex; gap: var(--s-4); }
   .need :global(svg) { flex: none; margin-top: var(--s-2); color: var(--c-warning); }
   .ask { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); margin-top: var(--s-2); color: var(--c-muted); font-size: var(--fs-md); }
-  .tools { display: flex; flex-direction: column; gap: var(--s-2); }
+  .tools, .steps { display: flex; flex-direction: column; gap: var(--s-2); }
+  .steps { opacity: 0; transition: opacity var(--m-fast) var(--ease); }
+  .panel-body:hover .steps, .steps:focus-within, .steps.touched { opacity: 1; }
+  /* a touch screen has no hover: the part was touched to be chosen, so its buttons are there */
+  @media (hover: none) { .steps { opacity: 1; } }
   .stepper { display: grid; grid-template-columns: 56px 1fr 1fr; align-items: center; gap: var(--s-2); min-height: var(--h-md); }
   .stepper span { color: var(--c-muted); }
   .remove { align-self: stretch; height: var(--h-md); margin-top: var(--s-4); }

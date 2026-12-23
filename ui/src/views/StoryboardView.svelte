@@ -7,6 +7,7 @@
   import BoardStrip from '../components/BoardStrip.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
+  import { autonomy } from '../lib/autonomy.svelte';
   import { app } from '../lib/app.svelte';
   import { createBoardPlayer, type BoardPlayer } from '../lib/boardPlayer';
   import { BoardSession } from '../lib/boardSession.svelte';
@@ -15,9 +16,14 @@
   import { shell } from '../lib/shell.svelte';
   import { clock, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type Part } from '../lib/storyboard';
 
-  let { take, profile, readOnly = false }: { take: string; profile: string; readOnly?: boolean } = $props();
+  let { s, take, profile, readOnly = false }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean } = $props();
   // svelte-ignore state_referenced_locally
   const b = new BoardSession(app.client, take, profile);
+  $effect(() => {
+    if (!s) return;
+    s.board = b;
+    return () => { if (s) s.board = null; };
+  });
   let selected = $state<string | null>(null);
   let pane = $state<'part' | 'out' | 'history'>('part');
   let time = $state(0);
@@ -35,7 +41,7 @@
   const missing = $derived(kept.filter((p) => b.beats.get(p.id)?.seen?.kind === 'missing'));
   const ratio = $derived(play_ ? play_.width / play_.height : 16 / 9);
   const promise = $derived(b.doc && b.now ? promiseOf(b.doc, b.now.title) : null);
-  const general = $derived((b.doc?.questions ?? []).filter((q) => !q.beat || b.beats.get(b.doc!.beats[q.beat - 1]?.id ?? '')?.seen?.kind !== 'missing'));
+  const general = $derived(autonomy.level === 'hands-off' ? [] : (b.doc?.questions ?? []).filter((q) => !q.beat || b.beats.get(b.doc!.beats[q.beat - 1]?.id ?? '')?.seen?.kind !== 'missing'));
   const last = $derived(b.operations.find((r) => r.op === b.steps.undo));
   const undoKeys = $derived(commands.shown('board.undo', 'Mod+Z'));
   const redoKeys = $derived(commands.shown('board.redo', 'Mod+Shift+Z'));
@@ -84,6 +90,7 @@
     void player.play();
   }
   function select(id: string) {
+    if (s) s.point = { part: id, at: b.now?.parts.find(p => p.id === id)?.from ?? 0, label: b.names[id] };
     selected = id;
     pane = 'part';
     show(b.now?.parts.find((p) => p.id === id));
@@ -335,7 +342,7 @@
     {#if !shell.phone}
       <BoardStrip {b} selected={part?.id ?? null} {time} onselect={select} onmove={moveTo} ontrim={trimTo} onseek={(t) => { cued = null; player?.seek(t); }} onout={(ids) => { if (ids.length === 1) { selected = ids[0]; pane = 'part'; } else { selected = ids[0]; pane = 'out'; } }} />
     {/if}
-    <p class="honest">A quick sketch without music. The full edit does not follow the storyboard yet. <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}{' or '}<button class="link" onclick={make}>make the storyboard again</button>{/if}</p>
+    <p class="honest">A quick sketch without music. The full edit does not follow the storyboard yet. <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}&nbsp;or <button class="link" onclick={make}>make the storyboard again</button>{/if}</p>
   </div>
 {/if}
 

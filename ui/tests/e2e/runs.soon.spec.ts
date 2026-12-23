@@ -6,10 +6,9 @@ import { expect, test } from '@playwright/test';
 test('a run stopped by a restart says so plainly and resumes; while it runs, the take leads with it (#16, #18)', async ({ page }) => {
   await page.goto('#/take/sample-take/screen-tutorial/run');
   const strip = page.locator('.status-strip');
-  await expect(strip).toContainText('Stopped at matte');
-  await expect(strip).toContainText('Not a failure: 9 finished stages are kept');
+  await expect(strip).toContainText('Stopped · Separating you from the background');
   const resume = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/[^/]+\/run/.test(r.url()));
-  await strip.getByRole('button', { name: 'Resume from matte' }).click();
+  await strip.getByRole('button', { name: 'Resume' }).click();
   expect((await resume).postDataJSON()).toMatchObject({ profile: 'screen-tutorial', from: 'matte' });
   await expect(page.getByRole('status').filter({ hasText: 'Running' })).toBeVisible();
 

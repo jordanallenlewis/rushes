@@ -16,37 +16,37 @@ describe('StatusStrip', () => {
     expect(screen.queryByText(/elapsed/)).toBeNull(); // no start time, no clock
     expect(screen.queryByRole('button', { name: /Re-run/ })).toBeNull();
   });
-  it('says where the run is, how long it has run and that it is still estimating, in one line', () => {
+  it('counts the current step and omits an unknown estimate', () => {
     const run = emptyRun();
     run.run = 'r1';
     run.order = ['ingest', 'render'];
     run.started = Date.now() / 1000 - 75;
     run.stages = { ingest: { ...stage('ingest', 0), status: 'done' }, render: { ...stage('render', 1), status: 'running', started: run.started } } as never;
     const { container } = render(StatusStrip, { summary: { ...base, eta: { text: 'Estimating...', finish: null } }, run, lastSecs: {}, ...callbacks });
-    expect(container.querySelector('.sub')!.textContent).toMatch(/^Deliver\s*step 2 of 2\s*1:1\d elapsed\s*estimating…\s*$/);
-    expect(container.querySelector('.eta')).toHaveClass('unknown');
+    expect(screen.getByText('Step 2 of 2')).toBeVisible();
+    expect(container.querySelector('.eta')).toBeNull();
     expect(container.querySelector('h1')).toHaveTextContent('Rendering the video');
   });
-  it('folds the phase rail away once the run is finished', async () => {
+  it('offers one next action when finished', async () => {
     const run = emptyRun();
     run.order = ['ingest'];
     run.stages = { ingest: { ...stage('ingest', 0), status: 'done' } } as never;
     const { rerender } = render(StatusStrip, { summary: base, run, lastSecs: {}, ...callbacks });
-    expect(screen.getByRole('list', { name: 'Phases' })).toBeInTheDocument();
+    expect(screen.getByRole('progressbar')).toBeVisible();
     await rerender({ summary: { ...base, kind: 'done', headline: 'Finished in 1:04 · 29 s video · 17 of 17 checks passed', eta: { text: '', finish: null } }, run, lastSecs: {}, ...callbacks });
     expect(screen.queryByRole('list', { name: 'Phases' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Review' })).toHaveClass('primary');
-    expect(screen.getByRole('button', { name: 'Open video' })).not.toHaveClass('primary');
+    expect(screen.queryByRole('progressbar')).toBeNull();
   });
   it('shows the sign-off control for needs-you', () => {
-    const summary: RunSummary = { ...base, kind: 'needs-you', headline: 'Your turn: sign off the look', eta: { text: '', finish: null }, needsYou: { title: 'Your turn: sign off the look', covers: 'the picture', waits: 'The render waits for you.', group: 'look', steps: [] } };
+    const summary: RunSummary = { ...base, kind: 'needs-you', headline: 'Waiting for you to sign off the look', eta: { text: '', finish: null }, needsYou: { title: 'Waiting for you to sign off the look', covers: 'the picture', group: 'look', steps: [] } };
     render(StatusStrip, { summary, run: emptyRun(), lastSecs: {}, ...callbacks });
     expect(screen.getByRole('button', { name: 'Sign off the look' })).toHaveClass('primary');
   });
   it('shows both plain-language repair choices for failure', () => {
     const action = { label: 'Re-run with softer blur', from: 'bokeh', set: ['bokeh.strength=0.3'], costSecs: 10 };
     const summary: RunSummary = { ...base, kind: 'failed', headline: 'The final check failed', eta: { text: '', finish: null }, failure: { title: 'The final check failed', why: 'The blur looks uneven.', stoppedAt: '', ranSecs: 10, kept: { done: 2, total: 3 }, gates: [], passed: 2, technical: { stage: 'qa', kind: 'gate_failed', gates: [], fix: null, message: 'raw diagnostic', reportable: false }, remedy: { primary: action, fallback: { ...action, label: 'Turn blur off and re-run' } } } };
-    render(StatusStrip, { summary, run: emptyRun(), lastSecs: {}, ...callbacks });
+    render(StatusStrip, { summary, run: emptyRun(), lastSecs: {}, ...callbacks, detailsOpen: true });
     expect(screen.getByRole('alert')).toHaveTextContent('The final check failed');
     expect(screen.getByRole('button', { name: 'Re-run with softer blur' })).toHaveClass('primary');
     expect(screen.getByRole('button', { name: 'Turn blur off and re-run' })).toBeInTheDocument();
@@ -61,13 +61,13 @@ describe('StatusStrip', () => {
     run.ok = false;
     run.failed = 'qa';
     run.endError = { kind: 'gate_failed', message: 'diagnostic', fix: '', failed_checks: checks };
-    const summary = summarize({ r: run, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, questions: [], stopped: null });
+    const summary = summarize({ r: run, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, stopped: null });
     const onretry = vi.fn();
-    const props = { summary, run, lastSecs: {}, ...callbacks, onretry };
+    const props = { summary, run, lastSecs: {}, ...callbacks, detailsOpen: true, onretry };
     const { rerender } = render(StatusStrip, props);
     expect(screen.queryByText('Watch the video')).toBeNull();
     expect(screen.queryByText('Try again')).toBeNull();
-    expect(screen.getByText('Check screen.crop_chrome')).toBeVisible();
+    expect(screen.getByText('See the repair step')).toBeVisible();
     // #684: five checks that name one setting are one entry: its first sentence, and how many more
     expect(within(screen.getByRole('list', { name: 'Failed checks by fix' })).getAllByRole('listitem')).toHaveLength(1);
     expect(screen.getAllByText(/Server sentence/)).toHaveLength(1);
@@ -105,10 +105,10 @@ describe('StatusStrip', () => {
     run.failed = 'qa';
     run.endError = { kind: 'gate_failed', message: 'gates failed', fix: '', detail: 'The result did not pass a quality check.', failed_checks: checks };
     const lastSecs = { cut: 10, broll: 20, matte: 300, bokeh: 120, captions: 20, render: 240, qa: 60 };
-    const summary = summarize({ r: run, active: false, paused: false, lastSecs, now: 0, signoff: null, questions: [], stopped: null });
+    const summary = summarize({ r: run, active: false, paused: false, lastSecs, now: 0, signoff: null, stopped: null });
     expect(summary.pill.label).toBe('Failed · 11 checks');
     const onremedy = vi.fn(); const onreview = vi.fn();
-    render(StatusStrip, { summary, run, lastSecs, ...callbacks, onremedy, onreview, master: true });
+    render(StatusStrip, { summary, run, lastSecs, ...callbacks, detailsOpen: true, onremedy, onreview, master: true });
     expect(screen.getByRole('alert')).toHaveTextContent('11 checks failed');
     const groups = within(screen.getByRole('list', { name: 'Failed checks by fix' })).getAllByRole('listitem');
     expect(groups.map((g) => g.querySelector('.label')!.textContent)).toEqual(['Cut-out of the person', 'Background blur', 'Cuts and pauses', 'Captions over B-roll', 'B-roll']);
@@ -138,8 +138,8 @@ describe('StatusStrip', () => {
     run.ok = false;
     run.failed = 'cut';
     run.endError = { kind: 'stage_failed', message, fix, detail: 'A word would be split at 3:01.', reportable: true };
-    const summary = summarize({ r: run, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, questions: [], stopped: null, videoSecs: null });
-    const { container } = render(StatusStrip, { summary, run, lastSecs: {}, ...callbacks });
+    const summary = summarize({ r: run, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, stopped: null, videoSecs: null });
+    const { container } = render(StatusStrip, { summary, run, lastSecs: {}, ...callbacks, detailsOpen: true });
     expect(screen.getByRole('alert')).toHaveTextContent('Rushes could not finish the cut');
     expect(screen.getByText('A word would be split at 3:01.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();

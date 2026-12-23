@@ -497,7 +497,10 @@ def test_mcp_schemas_match_cli_contract(capsys):
         if name == "rushes_guide":
             assert schema == {
                 "type": "object",
-                "properties": {"task": {"type": "string", "enum": ["edit", "feedback", "export"]}, "skill": {"type": "string"}},
+                "properties": {
+                    "task": {"type": "string", "enum": ["edit", "feedback", "export", "recipes"]},
+                    "skill": {"type": "string"},
+                },
                 "required": ["task"],
                 "additionalProperties": False,
             }

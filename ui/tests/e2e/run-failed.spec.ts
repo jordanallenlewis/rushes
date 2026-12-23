@@ -9,6 +9,7 @@ test('both final checks and the video come before details on a phone', async ({ 
   await page.getByRole('alertdialog').getByRole('button', { name: 'Run again' }).click();
   await expect(page.locator('.status-strip').getByRole('alert')).toHaveCount(0); // the run before this one failed too
   const strip = page.locator('.status-strip');
+  await strip.getByRole('button', { name: 'Details' }).click({ timeout: 30_000 });
   await expect(strip.getByText(/blur around the person/)).toBeInViewport({ timeout: 30_000 });
   await expect(strip.getByText(/window.*0:23/)).toBeInViewport();
   await expect(strip.locator('.technical')).not.toHaveAttribute('open', '');
@@ -16,10 +17,10 @@ test('both final checks and the video come before details on a phone', async ({ 
   const watch = strip.locator('.actions button').first();
   await expect(watch).toHaveText('Watch the video');
   expect(await strip.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  expect(await phoneBarDistinct(page)).toBe(''); // #236: on the run view the card holds the fixes
+  expect(await phoneBarDistinct(page)).toBe(''); // the strip keeps the fixes
   await watch.click();
   await expect(page).toHaveURL(/\/outputs$/);
-  expect(await phoneBarDistinct(page)).toBe('Checks'); // elsewhere, one way back to them
+  expect(await phoneBarDistinct(page)).toBe('Checks');
 });
 
 test('a failed check explains the problem and sends the named repair', async ({ page }) => {
@@ -31,6 +32,7 @@ test('a failed check explains the problem and sends the named repair', async ({ 
   // #684: two checks failed, and the card says so
   await expect(page.getByRole('status').filter({ hasText: /Failed.*2 checks/ })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('alert')).toContainText('2 checks failed');
+  await page.locator('.status-strip').getByRole('button', { name: 'Details' }).click();
   const groups = page.getByRole('list', { name: 'Failed checks by fix' }).getByRole('listitem');
   await expect(groups).toHaveCount(2);
   await expect(groups.nth(1).getByRole('button', { name: 'Review' })).toBeVisible();
@@ -41,14 +43,14 @@ test('a failed check explains the problem and sends the named repair', async ({ 
   const headline = (await page.getByRole('alert').innerText()).trim();
   const reasons = await page.locator('.status-strip .why').allInnerTexts();
   expect(reasons.join(' ')).not.toContain(headline.slice(0, 30));
-  // One call to action: no stopped-run card, questions folded away, no Live badge, jargon only in details.
+  // One call to action: no stopped-run card, a question is one message at the bottom (not a drawer), no Live badge,
+  // jargon only in details.
   await expect(page.getByTestId('agent-now')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /^Questions for you/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Questions for you/ })).toHaveCount(0);
+  await expect(page.getByTestId('agent-question').first()).toBeVisible();
   await expect(page.locator('figcaption.cap')).toHaveCount(0); // the rendered frame has its captions burned in
-  await expect(page.getByRole('button', { name: 'Let the agent decide' })).toHaveCount(0);
   await expect(page.getByText(/^Live ·/)).toHaveCount(0);
-  await page.getByRole('region', { name: 'Agent decisions' }).getByRole('button', { name: /Camera moves/ }).click();
-  const cards = await page.getByRole('complementary', { name: 'Agent' }).evaluate((el) => { const c = el.cloneNode(true) as HTMLElement; c.querySelectorAll('.raw').forEach((n) => n.remove()); return c.textContent ?? ''; });
+  const cards = await page.getByRole('complementary', { name: 'Agent' }).evaluate((el) => { const c = el.cloneNode(true) as HTMLElement; c.querySelectorAll('.raw, .facts').forEach((n) => n.remove()); return c.textContent ?? ''; });
   expect(cards).not.toMatch(/scale0|move:|removed:|not: scale/);
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
   await expect(page.locator('summary', { hasText: 'Mode' })).toBeVisible();
@@ -90,11 +92,12 @@ for (const width of [390, 1440]) {
     expect((await headline.innerText()).length).toBeLessThanOrEqual(70);
     expect(await headline.evaluate(el => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))).toBeLessThanOrEqual(3.05);
     await expect(strip).toContainText(detail);
+    await strip.getByRole('button', { name: 'Details' }).click();
     await expect(strip).toContainText('Your recording is untouched. Finished steps are kept.');
     expect(await page.locator('body').innerText()).not.toMatch(/EDL rejected|time unknown|Nothing was published|cut\.pre_roll/);
     const retry = strip.getByRole('button', { name: 'Try again' });
     await expect(retry).toBeEnabled();
-    await strip.locator('button.details').focus();
+    await strip.getByRole('button', { name: 'Details' }).focus();
     await page.keyboard.press('Tab');
     await expect(retry).toBeFocused();
     await page.keyboard.press('Tab');

@@ -60,6 +60,9 @@ class Shell {
   aiProfile = $state('talking-head');
   /** What the open view puts into the project's chrome: its own actions in the toolbar, the inspector's Item tab. */
   slots = $state.raw<{ actions?: Snippet; item?: Snippet }>({});
+  /** Counts the requests to put the caret in the agent's message box; the project page opens the panel and answers. */
+  talkAsk = $state(0);
+  talk(): void { this.talkAsk++; }
   private users = 0;
   private stop: (() => void) | null = null;
 

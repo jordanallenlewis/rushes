@@ -308,7 +308,7 @@ def _read(raw: bytes) -> tuple[list[dict], int, bytes]:
 
 
 def _update(
-    take: Path, operations: tuple[dict, ...] = (), check: Callable[[dict, dict], None] | None = None
+    take: Path, operations: tuple[dict, ...] = (), check: Callable[[dict, dict], None] | None = None, *, read_only: bool = False
 ) -> tuple[dict, dict]:
     path = take / LOG
     lock = take / ".edit-log.lock"
@@ -343,6 +343,8 @@ def _update(
         rows += operations
         history = {"start": start, "operations": rows[1:]}
         state = add_up(**history)
+        if read_only:
+            return state, history
         if check is not None:
             check(state, history)  # it refuses by raising: nothing is written then
         try:
@@ -357,6 +359,11 @@ def _update(
                 stream.flush()
                 os.fsync(stream.fileno())
         return state, history
+
+
+def snapshot(take: Path) -> dict:
+    """Read the current entries without importing or repairing the log during a run."""
+    return _update(take, read_only=True)[0]["entries"]
 
 
 def load(take: Path) -> dict:

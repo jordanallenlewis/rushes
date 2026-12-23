@@ -2,6 +2,7 @@
   // The inspector's Item tab on Review: the selected decision, in order of importance. What it is and when, how sure
   // the agent was and why, what it turned down, then Keep and Reject. The edit plan's own terms sit under Details.
   import type { Decided } from '../lib/agentModel';
+  import { spoken } from '../lib/conversation';
   import { confidenceWord } from '../lib/decisionGroups';
   import { proposeDirection } from '../lib/direct';
   import { plainStage } from '../lib/remedies';
@@ -57,8 +58,9 @@
         <span class="word">{conf.word} · <span class="num">{conf.pct}%</span></span>
       </div>
     {/if}
-    {#if a?.why}
-      <div class="why"><span class="label">Why</span><p>{a.why}</p></div>
+    {#if a}
+      {@const words = spoken(a)}
+      <div class="why"><p>{words.did} {words.why}</p></div>
     {/if}
     {#if a?.rejected.length}
       <div class="instead">
@@ -93,6 +95,7 @@
         <dt>Decision</dt><dd class="mono">{d.id}</dd>
         {#if d.rev}<dt>Revision</dt><dd class="mono">{d.rev}</dd>{/if}
         {#if a?.stage}<dt>Step</dt><dd>{plainStage(a.stage).replace(/^the /, '')}</dd>{/if}
+        {#if a?.why || d.reason}<dt>Original reason</dt><dd>{a?.why || d.reason}</dd>{/if}
         {#if a?.raw}<dt>Edit plan</dt><dd class="mono">{a.raw}</dd>{/if}
       </dl>
     </details>

@@ -1,0 +1,368 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import examples from '../../../../tests/data/storyboard-edits.json';
+import { BoardSession } from '../../../src/lib/boardSession.svelte';
+import type { BoardAnswer } from '../../../src/lib/storyboard';
+import AgentPanel from '../../../src/components/AgentPanel.svelte';
+import { app } from '../../../src/lib/app.svelte';
+import { autonomy } from '../../../src/lib/autonomy.svelte';
+import type { RunSummary } from '../../../src/lib/runState';
+import { Session } from '../../../src/lib/session.svelte';
+import type { ThreadMessage } from '../../../src/lib/types';
+
+const at = new Date().toISOString();
+const saved: ThreadMessage[] = [];
+const original = app.caps;
+beforeEach(() => {
+  app.caps = { ...original, thread: true, signoff: true, feedback: true };
+  saved.length = 0;
+  vi.spyOn(app.client, 'thread').mockImplementation(async () => ({ messages: saved.slice() }));
+  vi.spyOn(app.client, 'say').mockImplementation(async (_, body) => {
+    const message: ThreadMessage = { id: 'm' + (saved.length+1), text: body.words ?? body.text, from: 'you', at };
+    const reply: ThreadMessage = { id: 'm' + (saved.length+2), text: body.mode === 'ask' ? 'A quieter opening.' : body.undo ? 'Undone.' : 'Changed the music.', from: 'rushes', at, undoable: body.mode === 'change' };
+    saved.push(message, reply);
+    return { message, reply, run: null, next: null, rerun_from: null };
+  });
+});
+afterEach(() => { cleanup(); app.caps = original; autonomy.level = 'guided'; vi.restoreAllMocks(); });
+
+function open() {
+  const s = new Session('take', 'profile');
+  vi.spyOn(s, 'loadFeedback').mockResolvedValue();
+  const panel = render(AgentPanel, { s, summary: { kind: 'done' } as RunSummary });
+  return { s, panel };
+}
+
+async function send(text: string) {
+  const field = screen.getByLabelText('Message to Rushes');
+  await fireEvent.input(field, { target: { value: text } });
+  await fireEvent.keyDown(field, { key: 'Enter' });
+}
+
+it('queues changes with Cancel but sends questions immediately past them', async () => {
+  const { s } = open();
+  s.active = { state: 'running' } as never;
+  expect(await screen.findByText('Changes wait until this run ends')).toBeVisible();
+  expect(screen.getByText('Queue')).toBeDisabled();
+  await send('No music');
+  s.point = { at: 17 };
+  await send('Why here?');
+  expect(await screen.findByText('A quieter opening.')).toBeVisible();
+  expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ at: 17, mode: 'ask' }));
+  await fireEvent.click(screen.getByText('Cancel'));
+  s.active = null;
+  await send('Why?');
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledTimes(2));
+  expect(saved.map(m => m.text)).not.toContain('No music');
+});
+
+it('confirms expensive changes before writing and undoes a saved turn after remount', async () => {
+  const { s, panel } = open();
+  s.lastSecs = { render: 100 };
+  vi.spyOn(app.client, 'parseDirection').mockResolvedValue({ changes: [], understood: false, message: '', via: null });
+  await send('No music');
+  expect(await screen.findByText(/about 2 min/)).toBeVisible();
+  expect(app.client.say).not.toHaveBeenCalled();
+  await fireEvent.click(screen.getByRole('button', { name: 'Go ahead' }));
+  expect(await screen.findByText('Changed the music.')).toBeVisible();
+  panel.unmount();
+  open();
+  await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+  expect(await screen.findByText('Undone.')).toBeVisible();
+  expect(app.client.say).toHaveBeenLastCalledWith('take', expect.objectContaining({ mode: 'undo', undo: 'm2' }));
+});
+
+it('switches question frequency immediately and takes a free answer through the one box', async () => {
+  const { s } = open();
+  s.agent.uncertain = [{ id: 'intro', question: 'Which opening?', options: ['Short', 'Full'], default: 'Short', assumption: true, stage: null, t: 1 }];
+  expect(await screen.findByText(/I chose “Short”/)).toBeVisible();
+  await fireEvent.click(screen.getByRole('button', { name: /^How often to ask/ }));
+  await fireEvent.click(screen.getByRole('radio', { name: 'Hands-on' }));
+  expect(screen.getAllByRole('textbox')).toHaveLength(1);
+  expect(screen.getByPlaceholderText('Ask or request a change')).toBeVisible();
+  await fireEvent.click(screen.getByText('Write another answer'));
+  await send('Longer');
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ mode: 'change', words: 'Longer', text: 'Opening: longer, instead of short' })));
+  await fireEvent.click(screen.getByRole('radio', { name: 'Hands-off' }));
+  expect(screen.queryByRole('button', { name: 'Something else…' })).toBeNull();
+});
+
+it('says each decision in one message and asks about the unsure one inside its own message', async () => {
+  const { s } = open();
+  s.agent.decisions = [
+    { id: 'b', choice: 'Push in to 108% at 0:21', why: 'tightens a long pause', rejected: [{ label: 'No push-in' }], confidence: 0.62, decision: 'move:7a2f10c3d4', stage: 'moves', t: 2, video_t: 21 },
+    { id: 'a', choice: 'Keep the second attempt', why: 'the first one breaks off', rejected: [{ label: 'First take' }], confidence: 0.95, decision: null, stage: 'retakes', t: 1, video_t: 7 },
+  ];
+  expect(await screen.findByText('I kept the second take because the first take ended early.')).toBeVisible();
+  expect(screen.getByTestId('agent-question')).toHaveTextContent('Does the slight zoom at 0:21 help?');
+  await fireEvent.click(screen.getByRole('button', { name: /^Details: / }));
+  expect(screen.getByText(/How sure: unsure, 62%/)).toBeVisible();
+  expect(screen.queryByText(/Worth a look/)).toBeNull();
+  expect(screen.getByRole('button', { name: /Preview at 0:21/ })).toBeVisible();
+  await fireEvent.click(screen.getByRole('button', { name: 'Remove zoom' }));
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text: 'Remove zoom at 0:21', id: 'move:7a2f10c3d4', mode: 'change' })));
+});
+
+it('asks once whether to do or explain a request phrased as a question', async () => {
+  open();
+  await send('Could you cut the intro?');
+  expect(await screen.findByText('Do it or explain it?')).toBeVisible();
+  expect(app.client.say).not.toHaveBeenCalled();
+  await fireEvent.click(screen.getByRole('button', { name: 'Explain it' }));
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text: 'Could you cut the intro?', mode: 'ask' })));
+});
+
+it('uses the selected storyboard part and the existing board undo log', async () => {
+  const { s } = open();
+  const board = new BoardSession(app.client, s.take, s.profile);
+  board.answer = { ...examples, state: 'ready', rev: 'abc', log: { start: {}, operations: [] } } as unknown as BoardAnswer;
+  vi.spyOn(app.client, 'storyboardEdit').mockImplementation(() => new Promise(() => {}));
+  s.board = board;
+  const part = board.now!.parts.find(p => p.keep)!;
+  s.point = { at: part.from, part: part.id, label: board.names[part.id] };
+  await send('Remove this');
+  const undo = await screen.findByRole('button', { name: 'Undo' });
+  expect(board.now!.parts.find(p => p.id === part.id)?.keep).toBe(false);
+  expect(app.client.say).not.toHaveBeenCalled();
+  await fireEvent.click(undo);
+  expect(board.now!.parts.find(p => p.id === part.id)?.keep).toBe(true);
+});
+
+it('leaves the reader in place when the log grows', async () => {
+  let resize = () => {};
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(cb: () => void) { resize = cb; }
+    observe() {}
+    disconnect() {}
+  });
+  try {
+    open();
+    const box = screen.getByRole('log').parentElement!;
+    Object.defineProperties(box, { scrollHeight: { value: 900, writable: true }, clientHeight: { value: 300 } });
+    resize();
+    expect(box.scrollTop).toBe(900);
+    box.scrollTop = 120;
+    await fireEvent.scroll(box);
+    Object.defineProperty(box, 'scrollHeight', { value: 950 });
+    await send('Why?');
+    await screen.findByText('A quieter opening.');
+    resize();
+    expect(box.scrollTop).toBe(120);
+    expect(await screen.findByRole('button', { name: 'New' })).toBeVisible();
+  } finally { vi.unstubAllGlobals(); }
+});
+
+const captions = { id: 'style', question: 'Caption every sentence, or only the key lines?', default: 'Every sentence', options: ['Every sentence', 'Key lines only'], assumption: false, stage: 'captions', t: 3 };
+const zoom = { id: 'd3', choice: 'Push in to 108% at 0:21', why: 'technical reason 123', confidence: 0.62, video_t: 21, decision: 'move:7a2f10c3d4', rejected: [], stage: 'moves', t: 2 };
+
+it('keeps the question optional and sends just the selected answer through confirmation', async () => {
+  const { s } = open();
+  s.active = { state: 'running' } as never;
+  s.lastSecs = { render: 90 };
+  vi.spyOn(app.client, 'parseDirection').mockResolvedValue({ changes: [], understood: true, message: '', via: 'rules' });
+  s.agent.decisions = [zoom];
+  s.agent.uncertain = [captions];
+  const log = screen.getByRole('log');
+  expect(await screen.findByText(/Optional, 1 of 2/)).toHaveTextContent("I'll keep working.");
+  expect(screen.queryByText('Answering: Captions')).toBeNull();
+  await send('Make the opening shorter');
+  expect(log.lastElementChild).toHaveTextContent('Which lines should have captions?');
+  await fireEvent.click(screen.getByText('Cancel'));
+  await send('KEY lines only!');
+  expect(log).toHaveTextContent('Optional, 2 of 2');
+  expect(app.client.say).not.toHaveBeenCalled();
+  s.active = null;
+  await fireEvent.click(await screen.findByText('Make change'));
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({
+    mode: 'change', text: 'Captions: key lines only, instead of every sentence', words: 'KEY lines only!',
+  })));
+  expect(log).toHaveTextContent('KEY lines only!');
+  expect(log).not.toHaveTextContent('instead of');
+  expect(s.fb.dirty).toBe(false);
+});
+
+it('saves a note only when the conversation capability is absent', async () => {
+  app.caps.thread = false;
+  vi.spyOn(app.client, 'saveFeedback').mockResolvedValue(undefined as never);
+  const { s } = open();
+  s.agent.uncertain = [captions];
+  await fireEvent.click(await screen.findByText('Key lines only'));
+  expect(await screen.findByText('Saved as a note. The video has not changed.')).toBeVisible();
+  expect(app.client.saveFeedback).toHaveBeenCalledOnce();
+  expect(s.feedbackFile().text).toContain('Captions: key lines only');
+  expect(app.client.say).not.toHaveBeenCalled();
+});
+
+it('suggestions fill and focus the box, never overwrite a draft or send, and hide for a point and a queued turn', async () => {
+  const { s } = open();
+  const field = screen.getByLabelText('Message to Rushes');
+  s.run.stages.cut = { name: 'cut' } as never;
+  const example = 'Make the opening shorter';
+  await fireEvent.click(await screen.findByRole('button', { name: example }));
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue(example);
+  expect(app.client.say).not.toHaveBeenCalled();
+  expect(screen.queryByText('Bigger captions')).toBeNull();
+  s.agent.uncertain = [captions];
+  await screen.findByTestId('agent-question');
+  expect(field).toHaveValue(example);
+  expect(screen.queryByText('Answering: Captions')).toBeNull();
+  s.agent.uncertain = [];
+  await fireEvent.input(field, { target: { value: '' } });
+  await screen.findByText(example);
+  s.point = { at: 7 };
+  await screen.findByText('About 0:07');
+  expect(screen.queryByText('Bigger captions')).toBeNull();
+  s.active = { state: 'running' } as never;
+  await send('Shorten this');
+  expect(screen.queryByText('Bigger captions')).toBeNull();
+});
+
+it('keeps current values locally without requests or votes', async () => {
+  const { s } = open();
+  s.agent.uncertain = [captions];
+  s.agent.decisions = [zoom];
+  await send('Every sentence.');
+  expect(await screen.findByText('Kept: every sentence')).toBeVisible();
+  await fireEvent.click(screen.getByText('Keep zoom'));
+  expect(screen.getByText('Kept: zoom')).toBeVisible();
+  expect(s.fb.dirty).toBe(false);
+  expect(app.client.say).not.toHaveBeenCalled();
+});
+
+it('cancels a queued removal and uses the server undo for a delivered change', async () => {
+  const { s } = open();
+  s.active = { state: 'running' } as never;
+  s.agent.decisions = [zoom];
+  await fireEvent.click(await screen.findByText('Remove zoom'));
+  expect(screen.getByText('Queued')).toBeVisible();
+  expect(screen.queryByText('Keep zoom')).toBeNull();
+  await fireEvent.click(screen.getByText('Cancel'));
+  expect(screen.getByText('Keep zoom')).toBeVisible();
+  expect(app.client.say).not.toHaveBeenCalled();
+  await fireEvent.click(screen.getByText('Remove zoom'));
+  s.active = null;
+  await waitFor(() => expect(saved).toHaveLength(2));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+  await waitFor(() => expect(app.client.say).toHaveBeenLastCalledWith('take', expect.objectContaining({ mode: 'undo', undo: 'm2' })));
+  expect(await screen.findByText('Undone.')).toBeVisible();
+});
+
+it('shows the preview inside a sheet, preserves answer mode and exposes unfamiliar reasons only in Details', async () => {
+  const s = new Session('take', 'profile');
+  s.agent.decisions = [zoom];
+  render(AgentPanel, { s, onclose: vi.fn(), summary: { kind: 'done' } as RunSummary });
+  expect(screen.queryByText(zoom.why)).toBeNull();
+  await fireEvent.click(screen.getByText('Preview at 0:21'));
+  expect(screen.getByRole('img', { name: 'Preview at 0:21' })).toHaveAttribute('src', expect.stringContaining('at=21.000'));
+  expect(s.point).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: /^Details:/ }));
+  expect(screen.getByText(zoom.why)).toBeVisible();
+  await send('Keep zoom');
+  expect(screen.getByText('Kept: zoom')).toBeVisible();
+});
+
+it('shows one storyboard question, handles its typed answer, and shows only choices at hands-off', async () => {
+  const { s } = open();
+  const board = new BoardSession(app.client, s.take, s.profile);
+  board.answer = { ...examples, state: 'ready', rev: 'abc', log: { start: {}, operations: [] } } as unknown as BoardAnswer;
+  s.board = board;
+  autonomy.level = 'hands-on';
+  await fireEvent.click(await screen.findByText('Write another answer'));
+  expect(screen.getByText('Answering: Opening')).toBeVisible();
+  expect(screen.getAllByTestId('agent-question')).toHaveLength(1);
+  await send('Open on the garden');
+  expect(screen.getByText('What should we call it?')).toBeVisible();
+  autonomy.level = 'hands-off';
+  await waitFor(() => expect(screen.queryByTestId('agent-question')).toBeNull());
+});
+
+it('shows sign-off and current work separately and omits the heading beneath the tab', async () => {
+  const s = new Session('take', 'profile');
+  s.agent.uncertain = [captions];
+  s.run.order = ['audio', 'matte'];
+  s.run.stages = { audio: { name: 'audio', status: 'running' }, matte: { name: 'matte', status: 'waiting' } } as never;
+  const { rerender } = render(AgentPanel, { s, tabbed: true, summary: { kind: 'running' } as RunSummary });
+  expect(screen.queryByRole('heading', { name: 'Agent' })).toBeNull();
+  expect(screen.getByTestId('agent-now')).toHaveTextContent('Mixing the sound');
+  expect(screen.getByText('Next, separating you from the background.')).toBeVisible();
+  await rerender({ s, summary: { kind: 'needs-you', needsYou: { group: 'look' } } as RunSummary });
+  expect(screen.getByTestId('agent-now')).toHaveTextContent('Waiting for you');
+  expect(screen.queryByTestId('agent-question')).toBeNull();
+});
+
+it('offers one keyboard-accessible menu for frequency and co-pilot', async () => {
+  app.caps.copilot = true;
+  vi.spyOn(app.client, 'copilotAvailable').mockResolvedValue({ copilot: true });
+  open();
+  const trigger = screen.getByRole('button', { name: /^How often to ask/ });
+  expect(screen.queryByRole('combobox')).toBeNull();
+  await fireEvent.click(trigger);
+  expect(screen.getAllByRole('radio')).toHaveLength(3);
+  expect(screen.getByRole('radio', { name: 'Guided' })).toBeChecked();
+  expect(screen.getByRole('combobox', { name: 'Co-pilot' })).toBeVisible();
+  await fireEvent.keyDown(window, { key: 'Escape' });
+  expect(trigger).toHaveFocus();
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+});
+
+it('prioritizes a selected Review item over an open question and allows clearing it', async () => {
+  const { s } = open();
+  s.agent.uncertain = [captions];
+  await fireEvent.click(await screen.findByText('Write another answer'));
+  expect(screen.getByText('Answering: Captions')).toBeVisible();
+  s.point = { id: zoom.decision, at: 21, label: 'Camera' };
+  expect(await screen.findByText('About Camera, 0:21')).toBeVisible();
+  expect(screen.queryByText('Answering: Captions')).toBeNull();
+  await send('Key lines only');
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ id: zoom.decision, text: 'Key lines only' })));
+  expect(screen.getByText('Which lines should have captions?')).toBeVisible();
+});
+
+it('keeps explicit reply mode until cancelled and sends a free reply as a change', async () => {
+  const { s } = open();
+  s.agent.uncertain = [captions];
+  await fireEvent.click(await screen.findByText('Write another answer'));
+  s.agent.decisions = [zoom];
+  await fireEvent.click(await screen.findByLabelText('Cancel reply'));
+  expect(screen.queryByText('Answering: Captions')).toBeNull();
+  await fireEvent.click(screen.getByText('Write another answer'));
+  await send('Only the introduction?');
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({
+    mode: 'change', words: 'Only the introduction?', text: 'Captions: only the introduction?, instead of every sentence',
+  })));
+});
+
+it('plays and requests a scripted take by line number without sending the score', async () => {
+  app.caps.source_media = true;
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  const { s } = open();
+  s.agent.considering = { id: 'c', question: 'Script line 3', stage: 'retakes', criteria: [], t: 1, candidates: [
+    { id: 'a', label: 'Take 1', score: 0.4, source: 'take.mp4', start: 3, duration: 2 },
+    { id: 'b', label: 'Take 2', recommended: true },
+  ] };
+  await fireEvent.click(await screen.findByRole('button', { name: /Play Take 1/ }));
+  expect(play).toHaveBeenCalledOnce();
+  expect((screen.getByLabelText('Take 1') as HTMLVideoElement).currentTime).toBe(3);
+  expect(screen.getByLabelText('Take 1')).toHaveAttribute('src', expect.stringContaining('source/take.mp4'));
+  expect(screen.getByText('Recommended')).toBeVisible();
+  expect(screen.getByText(/score: 0.4$/)).not.toBeVisible();
+  await send('Use take 1');
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({
+    text: 'Script line 3: use take 1', words: 'Use take 1', mode: 'change',
+  })));
+});
+
+it('keeps planning records and empty choices out of the conversation', async () => {
+  const { s } = open();
+  s.run.unneeded = { captions: 'No words found' };
+  s.agent.uncertain = [captions];
+  s.agent.decisions = ['chapter titles: tier rules', 'topic line: tier none', 'Nothing to change'].map((choice, i) => ({
+    id: String(i), choice, why: i ? 'No text' : 'plan.llm = false', rejected: [], confidence: 0.3,
+    decision: null, stage: 'plan', t: 1,
+  }));
+  await waitFor(() => expect(screen.getByRole('textbox')).toBeVisible());
+  expect(screen.queryByTestId('agent-decision')).toBeNull();
+  expect(screen.queryByTestId('agent-question')).toBeNull();
+  expect(s.agent.decisions).toHaveLength(3);
+});

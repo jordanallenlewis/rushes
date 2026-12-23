@@ -1226,7 +1226,7 @@ paths:
   /api/takes/{take}/thread:
     get:
       tags: [cli]
-      summary: "rushes thread show <take> --json: the take's steering thread {schema, messages: [{id, from, text, at, status, changes, decisions, rerun_from}]} (<take>/thread.json; empty before the first message)"
+      summary: "rushes thread show <take> --json: the take's steering thread {schema, messages: [{id, from, text, at, status, changes, decisions, rerun_from, undoable}]} (<take>/thread.json; empty before the first message)"
       parameters: [{$ref: "#/components/parameters/take"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -1239,6 +1239,14 @@ paths:
         normal feedback.json entry, applied like feedback apply. The run takes no --from: the cache re-runs from
         rerun_from and keeps every stage before it. Sign-off is never chosen here: without signoff or no_signoff the
         profile's review.signoff holds.
+        Studio may send mode with text (1 to 2000 characters). With ask, only a message and answer are recorded.
+        The selected id may be board: followed by a part id for a storyboard question. With change, only the new
+        direction is applied, with checked model proposals available when the rules do not understand it. With undo,
+        supply the saved reply id in undo and the original profile. Undo restores the affected values without starting
+        a run and refuses a conflicting later edit. The three modes return message, reply, rerun_from, next and run.
+        The optional undoable flag on a reply is computed from a local undo record beside the Studio settings.
+        Studio queues changes and undo while a run holds the take. Questions can read the latest snapshots during a run.
+        For a choice, text names the subject and words contains the person's reply for the conversation. A direct write while busy returns 409.
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       requestBody:
         content:
@@ -1248,6 +1256,10 @@ paths:
               required: [text]
               properties:
                 text: {type: string}
+                profile: {type: string}
+                mode: {type: string, enum: [ask, change, undo]}
+                words: {type: string, minLength: 1, maxLength: 2000}
+                undo: {type: string}
                 at: {type: number}
                 id: {type: string}
                 propose: {type: boolean}
@@ -1682,6 +1694,11 @@ components:
         schema: {type: string}
         take: {type: string}
         profile: {type: string}
+        unneeded:
+          type: object
+          description: Steps excluded from progress, with a short reason for each.
+          additionalProperties: {type: string}
+        cut_mode: {type: [string, "null"], description: How this edit chooses what to keep}
         stages:
           type: object
           additionalProperties:

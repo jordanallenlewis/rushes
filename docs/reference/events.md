@@ -58,13 +58,26 @@ event of a run carries the same `run` id. A stage that fails ends with `error`, 
 stage its `error` event (`interrupted` or `internal`) and the run its `run_end`. `rushes.events.check_sequence(events)`
 checks all of this. It returns an empty list for a well-formed run.
 
+## Reporting progress
+
+The execution graph includes stages that write empty results or pass their input through unchanged.
+For progress, start with `run_start.stages` and exclude the keys of `run_start.unneeded`. This optional map
+gives a short reason for each exclusion. Merge any `done.nothing_to_do` map as results arrive. For example,
+a face search may find no presenter. Renumber the remaining steps and give excluded stages zero duration
+when estimating time along a dependency path. The original indices and dependency edges still describe execution.
+
+`rushes status --json` includes the accumulated `unneeded` map. Both status and `run_start` include
+`cut_mode` so a viewer can distinguish highlights from word and silence cuts. Older streams may lack these
+fields. A `done` event with `cache` set to `skip` also identifies work to exclude. The event log retains
+decision records even when they offer no editing choice.
+
 ## Fields
 
 Every event has `schema`, `type`, `seq`, `t` (Unix seconds), `run` and `stage` (`null` on `run_start` and `run_end`).
 
 | Type | Fields |
 |---|---|
-| `run_start` | `stages` (this run's stages, in order), `take`, `outdir`, `profile`, `mode` (`serial` or `dag`), `deps` (stage -> the stages it waits for), `stage_plan` (heavy stage -> preflight engine, concrete model, lane, candidates, decision and remote cold-start wait) |
+| `run_start` | `unneeded`, `cut_mode`, `stages` (this run's stages, in order), `take`, `outdir`, `profile`, `mode` (`serial` or `dag`), `deps` (stage -> the stages it waits for), `stage_plan` (heavy stage -> preflight engine, concrete model, lane, candidates, decision and remote cold-start wait) |
 | `waiting` | before a stage starts: `waits_on` (missing inputs, or `slot:<lane>` / `memory` / `placement`), `lane` once placed |
 | `start` | `layer` (source, words, safety, picture, gate, derived), `index` of `of`, `lane` (`cpu`, `gpu:<backend>`, `remote:<machine>`) |
 | `progress` | each when known: `fraction` (0-1), `piece` of `pieces` (0-based: the piece just finished; absent on progress inside a piece), `frames` (done so far), `fps`, `eta_s`, `message`; `heartbeat: true` marks a runner-generated update for an otherwise silent stage |
@@ -73,10 +86,14 @@ Every event has `schema`, `type`, `seq`, `t` (Unix seconds), `run` and `stage` (
 | `frame` | a live frame: `path` (`work/live/<stage>.jpg`, run-relative), `kind` (`frame`, `matte`: the source with the mask laid over it, `overlay`), and when known `t_out` (output seconds) and `piece` |
 | `device` | where the stage's engine runs: `backend` (`cpu`, `gpu:<backend>` such as `gpu:vulkan`, or `remote:<machine>`, the worker's own label, never a host name) and `engine` (`<family>/<name>`); once per engine and backend in a stage, so a fallback shows as a second `device` |
 | `considering` | agent mind: `message` (what is being decided), `candidates`, `criteria`, `scores` (one per candidate) |
-| `decided` | agent mind: `message`, `reason`, `chosen` (null: nothing placed), `rejected`, `confidence` (0-1), `decision_id` (the R2 id, e.g. `move:0123456789`) |
-| `done` | `secs`, `cache`: `hit` (cached result reused), `miss` (the stage ran), `skip` (the profile leaves the stage off); `note`: why, when known: `stages.skip`, `profile: <stage>.enabled = false` (a stage switched off in its section, such as `profile: matte.enabled = false`; it still writes its empty record, so its `secs` is not zero), `take store` (a hit copied from another profile's run of the take) |
+| `decided` | agent mind: `message`, `reason`, `chosen` (null: nothing placed), `rejected`, `confidence` (0-1), `decision_id` (the R2 id, e.g. `move:0123456789`), optional `candidates` |
+| `done` | optional `nothing_to_do`, `secs`, `cache`: `hit` (cached result reused), `miss` (the stage ran), `skip` (the profile leaves the stage off); `note`: why, when known: `stages.skip`, `profile: <stage>.enabled = false` (a stage switched off in its section, such as `profile: matte.enabled = false`; it still writes its empty record, so its `secs` is not zero), `take store` (a hit copied from another profile's run of the take) |
 | `error` | `kind` (an [error kind](cli.md#error-kinds-and-exit-codes)), `message`, `fix`, `secs`, optional [`failed_checks`](cli.md#commands) with the full list of failed checks |
 | `run_end` | `ok`, `failed` (the stage, or `null`), `secs`; when the run could not start: `kind` (`locked`), `message`, `fix` |
+
+An optional `video_t` gives the output video time in seconds for a notice or decision. Event time `t` measures run time and cannot locate a video frame.
+
+For a scripted line with multiple attempts, `retakes` sends `take of line N` with candidates in recording order. Each has a label, source filename, clip-relative start and duration in seconds, score, short evidence and a recommended flag for the chosen attempt. The chosen and rejected offsets remain in joined recording time.
 
 New optional fields may be added within version 1. A change to an existing field, or a new required field, means
 `rushes.event/2`.

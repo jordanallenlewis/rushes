@@ -1,17 +1,18 @@
 import { expect, test } from '@playwright/test';
-import { waitIdle } from './util';
+import { waitIdle, submitChange } from './util';
 
 const run = '#/take/sample-take/talking-head/run';
 
 test('thread keeps a note across reloads', async ({ page }) => {
   await page.goto(run);
+  await waitIdle(page); // during a run the message waits in the queue until the run ends
   const message = page.getByLabel('Message to Rushes');
   await expect(message).toBeVisible();
   await message.fill('Remember the opening shot');
-  await message.press('Enter');
-  await expect(page.getByTestId('thread-message').last()).toContainText('Noted');
+  await submitChange(page, () => message.press('Enter'));
+  await expect(page.getByTestId('thread-message').last()).toContainText('Saved as a note. The video has not changed.');
   await page.reload();
-  await expect(page.getByLabel('Thread', { exact: true })).toContainText('Remember the opening shot');
+  await expect(page.getByRole('log', { name: 'Conversation with the agent' })).toContainText('Remember the opening shot');
 });
 
 test('setup opens the doctor checklist', async ({ page }) => {
@@ -22,16 +23,18 @@ test('setup opens the doctor checklist', async ({ page }) => {
   await expect(page.getByTestId('doctor-row')).toHaveCount(3);
 });
 
-test('the completed run expands into a progress checklist', async ({ page }) => {
+test('the completed run expands one phase at a time', async ({ page }) => {
   await waitIdle(page);
   await page.goto(run);
-  await page.getByTestId('checklist-summary').click();
-  await expect(page.getByTestId('checklist-row').first()).toBeVisible();
+  await page.locator('.phases button').first().click();
+  await expect(page.locator('.run-view section .step').first()).toBeVisible();
 });
 
 test('result card opens the main cut', async ({ page }) => {
   await waitIdle(page);
   await page.goto(run);
+  await page.locator('.phases button').first().click();
+  await page.getByText('Outputs and versions').click();
   await expect(page.getByTestId('turn-summary')).toContainText('Rendered');
   await page.getByRole('button', { name: 'Open Main cut in the preview' }).click();
   await expect(page).toHaveURL(/\/outputs$/);
@@ -40,6 +43,8 @@ test('result card opens the main cut', async ({ page }) => {
 test('versions show sizes and compare the selected cuts', async ({ page }) => {
   await waitIdle(page);
   await page.goto(run);
+  await page.locator('.phases button').first().click();
+  await page.getByText('Outputs and versions').click();
   await page.getByRole('button', { name: /^Versions/ }).click();
   await expect(page.getByRole('region', { name: 'Versions' })).toContainText(/\d+ (KB|MB)/);
   for (const n of [1, 2]) await page.getByLabel(`Pick version ${n} to compare`).check();

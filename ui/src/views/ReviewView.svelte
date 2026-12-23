@@ -1,5 +1,4 @@
 <script lang="ts">
-  import CopilotPanel from '../components/CopilotPanel.svelte';
   import { applies, draftCorrection } from '../lib/changes';
   import { onMount, tick, untrack } from 'svelte';
   import { openRequest } from '../lib/openRequest.svelte';
@@ -52,7 +51,7 @@
     dismissed = [...dismissed, f];
   }
   let pack = $state<ReviewPack | null>(null);
-  let hasCopilot = $state(false);
+
   let packError = $state<string | null>(null);
   let signoff = $state<SignoffStatus | null>(null);
   let source = $state<'draft' | 'master' | 'ba'>('master');
@@ -92,7 +91,6 @@
   let playing = $state(false);
   let filter = $state<FilterId>('all');
   let bar = $state<ReturnType<typeof ShapePanel> | null>(null);
-  let barMode = $state<'note' | 'direct'>('note');
   let arrange = $state(false);
   let editCuts = $state(false);
   let saving = $state(false);
@@ -102,7 +100,7 @@
   const list = $derived(pack ? decisions(pack) : []);
   // what the agent said about each decision (how sure, why, what it turned down), and the ones it would have you see
   const joined = $derived(joinAgent(list, s.agent.decisions));
-  const worth = $derived(worthIds(joined, s.agent.decisions));
+  const worth = $derived(worthIds(joined));
   const shownList = $derived(filterDecisions(list, filter, joined, worth));
   const curD = $derived.by(() => { const i = currentIndex(shownList, t, undefined, picked); return i >= 0 ? shownList[i] : null; });
   const cur = $derived(curD ? list.indexOf(curD) : -1);
@@ -166,7 +164,6 @@
         })
         .catch(() => (draftOk = false));
     }
-    void s.loadFeedback();
   }
   onMount(() => {
     load();
@@ -185,9 +182,9 @@
         { id: 'review.next', title: 'Next decision', group: 'Review', keys: 'ArrowDown', run: () => jump(1) },
         { id: 'review.keep', title: 'Keep decision', group: 'Review', keys: 'A', icon: 'check', hint: 'Keep', aliases: ['approve', 'accept', 'yes'], when: () => !!curD, run: () => voteKey('approve') },
         { id: 'review.reject', title: 'Reject decision', group: 'Review', keys: 'R / X', icon: 'x', hint: 'Reject', aliases: ['decline', 'no', 'remove'], when: () => !!curD, run: () => voteKey('reject') },
-        { id: 'review.note', title: 'Note at the playhead', group: 'Review', keys: 'N', icon: 'note', aliases: ['comment', 'annotate'], run: () => bar?.focus('note') },
-        { id: 'review.mark', title: 'Mark the frame: point a note at a spot (circle, box or arrow)', group: 'Review', icon: 'pencil', aliases: ['circle', 'draw', 'arrow', 'box', 'point at'], when: () => source !== 'ba', run: () => { marking = !marking; bar?.focus('note'); } },
-        { id: 'review.direct', title: 'Direct the agent in plain words', group: 'Review', keys: 'D', icon: 'spark', aliases: ['tell', 'ask', 'direction', 'propose'], run: () => bar?.focus('direct') },
+        { id: 'review.note', title: 'Note at the playhead', group: 'Review', keys: 'N', icon: 'note', aliases: ['comment', 'annotate'], run: () => bar?.focus() },
+        { id: 'review.mark', title: 'Mark the frame: point a note at a spot (circle, box or arrow)', group: 'Review', icon: 'pencil', aliases: ['circle', 'draw', 'arrow', 'box', 'point at'], when: () => source !== 'ba', run: () => { marking = !marking; bar?.focus(); } },
+        { id: 'review.direct', title: 'Tell the agent what to change', group: 'Review', keys: 'D', icon: 'spark', aliases: ['tell', 'ask', 'direction', 'propose', 'direct'], run: () => shell.talk() },
         { id: 'review.before-after', title: 'Before / after', group: 'Review', keys: 'B', icon: 'split', aliases: ['compare', 'wipe'], run: () => (source = source === 'ba' ? (draftOk ? 'draft' : 'master') : 'ba') },
         { id: 'review.source', title: 'Draft or master', group: 'Review', keys: 'M', icon: 'film', run: () => (source = source === 'draft' ? 'master' : draftOk ? 'draft' : 'master') },
         { id: 'review.skim', title: 'Skim: point at the timeline to look ahead', group: 'Review', keys: 'S', icon: 'eye', aliases: ['skimming', 'hover scrub', 'preview'], run: () => (skimming = !skimming) },
@@ -220,9 +217,14 @@
     if (video.paused) void video.play();
     else video.pause();
   }
+  $effect(() => {
+    s.review = { list, seek, saving, src, off };
+    return () => { s.review = null; };
+  });
   function seek(x: number) {
     unskim();
     t = Math.min(Math.max(0, x), duration || 0);
+    if (!s.point?.id) s.point = { at: t };
     if (video && Math.abs(video.currentTime - (t + off)) > 0.01) video.currentTime = t + off;
   }
   // Skimming: the picture shows the moment you point at on the timeline; the playhead and its timecode stay.
@@ -260,6 +262,7 @@
   function pick(d: Decision, focus = false) {
     seek(d.t0 + 0.001);
     picked = d.id;
+    s.point = { id: d.id, at: d.t0, label: d.label };
     if (focus) void focusRow(d.id);
   }
   // Keys keep the focus on the row they act on, so the next key lands where you are looking. A focus that is
@@ -691,7 +694,7 @@
 </script>
 
 {#snippet actions()}
-  <Signoff take={s.take} profile={s.profile} status={signoff} readOnly={!!s.profileMissing} onchange={(v) => (signoff = v)} />
+  <Signoff take={s.take} profile={s.profile} status={signoff} readOnly={!!s.profileMissing} onchange={(v) => (s.signoff = signoff = v)} />
   {#if app.caps.feedback && s.fbAvailable !== false}
     <button class="btn ghost save" disabled={saving || !s.fb.dirty} data-command="review.save" aria-label="Save feedback{s.fb.dirty ? ' (unsaved)' : ''}" title="Save your votes and notes ({saveKeys})" onclick={save}>Save<span class="rest">{' '}feedback</span>{#if s.fb.dirty}<i class="dirty" aria-hidden="true"></i>{/if}</button>
     <button class="btn primary" disabled={saving || !pending || !!s.profileMissing} data-command="review.apply" onclick={apply} title={applyTitle}><Icon name="rerun" size={14} />{pending ? `Apply ${pending} change${pending === 1 ? '' : 's'}` : 'Apply'}</button>
@@ -715,11 +718,7 @@
     </div>
   {:else}
     {#if learnAsk && s.profile}<StyleOffer profile={s.profile} client={app.client} ask={learnAsk} />{/if}
-    {#if app.caps.copilot && !s.active}
-      <CopilotPanel take={s.take} profile={s.profile} {list} {seek} bind:hasCopilot
-        readOnly={!!s.profileMissing || !app.caps.feedback || s.fb.dirty || saving} />
-    {/if}
-    {#if !hasCopilot && pack?.findings?.length && source === 'draft'}
+    {#if !s.hasCopilot && pack?.findings?.length && source === 'draft'}
       <details class="findings">
         <summary>Draft suggestions ({pack.findings.length - dismissed.length})</summary>
         {#each pack.findings.filter(f => !dismissed.includes(f)) as f}
@@ -853,14 +852,14 @@
           </div>
         </Transport>
 
-        <ShapePanel bind:this={bar} {s} {selected} at={t} bind:mode={barMode} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
+        <ShapePanel bind:this={bar} {s} {selected} at={t} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
       </div>
     </div>
   {/if}
 
   <Timeline
     {duration}
-    bind:time={t}
+    bind:time={() => t, (value) => { t = value; if (!s.point?.id) s.point = { at: value }; }}
     bind:span
     peaks={s.peaks}
     words={s.words}

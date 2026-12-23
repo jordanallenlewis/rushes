@@ -15,13 +15,15 @@ Invariants:
 
 from __future__ import annotations
 
+import copy
 import math
 from collections import Counter
+from dataclasses import replace
 
 from .. import roles
 from ..artifacts import read_artifact, write_artifact
 from ..copytext import Said, clean, unsaid_names, words_in
-from ..llm import ask_tiers, choice_of, local_endpoint
+from ..llm import TierAnswer, ask_tiers, choice_of, in_parts, local_endpoint
 from ..phrases import frequencies, is_function, pick_phrase, proposal_problems, sentence_case, stem, tokens
 from ..pipeline import TAKE_EDITS, Ctx, stage
 from ..salience import REASONS, merge_model, rules_salience
@@ -224,7 +226,7 @@ def plan(ctx: Ctx) -> None:
             need = min(int(ctx.p("plan.min_chapters", 3)), chapters_that_fit(sorted(t0.values()), end, gap))
             # the rules a schema can carry go in it, so constrained decoding enforces them while the model writes
             # (kept sentence ids, the chapter count); only the timing rules stay with check()
-            schema = {
+            schema: dict = {
                 "type": "object",
                 "required": ["chapters"],
                 "properties": {
@@ -258,7 +260,7 @@ def plan(ctx: Ctx) -> None:
                 },
             }
 
-            def check(d: dict) -> list[str]:
+            def check(d: dict, need: int = need) -> list[str]:
                 errs = [f"chapter id {c['id']} is not a kept sentence" for c in d["chapters"] if c["id"] not in ids]
                 ordered = [c["id"] for c in d["chapters"]]
                 if ordered != sorted(ordered) or len(set(ordered)) != len(ordered):
@@ -277,19 +279,44 @@ def plan(ctx: Ctx) -> None:
                     errs += proposal_problems(clean(d["topic"], "topic", said.text), "topic", max_chars=80)
                 return errs
 
-            transcript = "\n".join(
-                f"[{s['id']} @{int(t0[s['id']]) // 60}:{int(t0[s['id']]) % 60:02d}] {s['text']}"
-                for s in sents
-                if s["id"] not in cut
-            )
-            ans = ask_tiers(
-                {**ctx.profile.section("llm"), "job": "plan"},
-                system,
-                "Transcript:\n" + transcript,
-                schema,
-                check,
-                label="plan",
-            )
+            whole = [s for s in sents if s["id"] not in cut]
+
+            def ask(part: list[dict], splits: bool) -> TierAnswer:
+                transcript = "\n".join(
+                    f"[{s['id']} @{int(t0[s['id']]) // 60}:{int(t0[s['id']]) % 60:02d}] {s['text']}" for s in part
+                )
+                asked, least = schema, need
+                if len(part) < len(whole):  # a long take read in parts: its share of the chapters, and only its sentences
+                    least = max(1, round(need * len(part) / len(whole)))
+                    transcript = (
+                        "This is one part of a longer recording that is read in parts. Choose chapters for this part only: "
+                        f"{least} or a few more.\n{transcript}"
+                    )
+                    asked = copy.deepcopy(schema)
+                    asked["properties"]["chapters"]["minItems"] = least
+                    asked["properties"]["chapters"]["items"]["properties"]["id"] = {"enum": [s["id"] for s in part]}
+                return ask_tiers(
+                    {**ctx.profile.section("llm"), "job": "plan"},
+                    system,
+                    "Transcript:\n" + transcript,
+                    asked,
+                    lambda d: check(d, least),
+                    label="plan",
+                    splits=splits,
+                )
+
+            def join(parts: list[dict]) -> dict:
+                rows: list[dict] = []
+                for c in (c for d in parts for c in d["chapters"]):
+                    if not rows or t0[c["id"]] - t0[rows[-1]["id"]] >= gap:  # two parts may meet inside one chapter
+                        rows.append(c)
+                salient = [x for d in parts for x in d.get("salient") or []]
+                topic_ = next((d["topic"] for d in parts if d.get("topic")), "")
+                return {"topic": topic_, "chapters": rows, "salient": salient}
+
+            ans = in_parts(ask, whole, join)
+            if ans.data is not None and (wrong := check(ans.data)):  # only parts put together can fail here
+                ans = replace(ans, data=None, tier=None, why=f"the parts do not make one plan ({'; '.join(wrong[:3])})")
             tier = ans.record()
             if ans.data is not None:
                 chs, src = said_chapters(ans.data["chapters"], sents, cut, said), "llm"

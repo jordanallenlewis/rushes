@@ -314,6 +314,8 @@ export interface ProfileMissing {
 }
 
 export interface Status {
+  unneeded?: Record<string, string>;
+  cut_mode?: string | null;
   qa_inputs_changed?: boolean;
   profile_missing?: ProfileMissing;
   schema: string;
@@ -376,6 +378,8 @@ interface EventBase {
 }
 export interface RunStartEvent extends EventBase {
   type: 'run_start';
+  unneeded?: Record<string, string>;
+  cut_mode?: string | null;
   stages: string[];
   /** Scheduler mode. Unknown or absent values are treated as serial by the UI. */
   mode?: string | null;
@@ -421,6 +425,7 @@ export interface GateEvent extends EventBase {
 }
 export interface DoneEvent extends EventBase {
   type: 'done';
+  nothing_to_do?: Record<string, string>;
   stage: string;
   secs: number;
   cache: 'hit' | 'miss' | 'skip';
@@ -481,6 +486,7 @@ export interface DeviceEvent extends EventBase {
 /** notice: the stage goes on degraded (a warning or a plain notice), with one command that fixes it. */
 export interface NoticeEvent extends EventBase {
   type: 'notice';
+  video_t?: number;
   stage: string;
   kind: string;
   message: string;
@@ -682,6 +688,7 @@ export interface DirectionAnswer {
 }
 /** One message of a take's steering thread (`<take>/thread.json`, #40). */
 export interface ThreadMessage {
+  undoable?: boolean;
   id: string;
   from: 'you' | 'rushes';
   text: string;
