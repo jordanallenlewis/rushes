@@ -9,6 +9,7 @@ Invariants:
 - The same read, plan and profile give the same bytes. Test: tests/test_storyboard_board.py::test_same_input_same_bytes
 - A beat is never longer than 12 s unless one part cannot be split, and then it says so. Test: tests/test_storyboard_board.py::test_no_beat_over_twelve_seconds_without_a_reason
 - A kept beat only holds words that were said, in the order they were said in that beat. Test: tests/test_storyboard_board.py::test_words_are_never_invented_or_reordered
+- A thumbnail always comes from the light read. Test: tests/test_storyboard_promise.py::test_a_thumbnail_is_a_still_of_the_light_read
 - A rule is never given as a reason. Test: tests/test_storyboard_board.py::test_a_rule_is_not_a_reason
 """
 
@@ -217,6 +218,13 @@ class Plan:
     notes: dict[int, dict] = field(default_factory=dict)  # beat -> {title, why, seen, join, card, push}
     chapters: dict[int, str] = field(default_factory=dict)
     title: str = ""
+    promise: str = ""  # the strongest true thing in the recordings, which title and opening were chosen for
+    alternative_titles: list[str] = field(default_factory=list)
+    thumbnail: dict | None = None
+    openings: list[dict] = field(default_factory=list)  # {first, heard, how, why}: the openings that were compared
+    opening: int | None = None  # the part it opens on; with a line that plays twice, where that line is from
+    waiting: bool = False
+    guess: str = ""
     point: str = ""
     spelling: dict[str, str] = field(default_factory=dict)  # as heard -> as written
     by: str = "rules"
@@ -302,10 +310,52 @@ def _opening(text: str) -> tuple[str, int]:
     return (rest[:1].upper() + rest[1:], k) if k else (text, 0)
 
 
+def stills(shots: dict[int, dict]) -> dict[int, dict]:
+    return {n: s for n, s in shots.items() if s.get("still") and not s["empty"] and s.get("still_t") is not None}
+
+
+def _thumbnail(plan: Plan, shots: dict[int, dict], groups: list[list[int]], by_n: dict) -> dict | None:
+    available = stills(shots)
+    if not available:
+        return None
+    choice = plan.thumbnail or {}
+    first = next((by_n[n]["shot"] for g in groups for n in g if by_n[n]["shot"] in available), next(iter(available)))
+    n = choice.get("shot", first)
+    if n not in available:
+        n, choice = first, {}
+    shot = available[n]
+    return {
+        "shot": n,
+        "file": shot["file"],
+        "time": shot["still_t"],
+        "idea": choice.get("idea", ""),
+    }
+
+
+def waiting_question(plan: Plan) -> dict:
+    guess = f" My guess, only from the pictures: {_lower(plan.guess.rstrip('.'))}." if plan.guess else ""
+    return {"beat": 0, "ask": f"What did you film here, and what is it for?{guess}"}
+
+
+def visible(shot: dict) -> str:
+    """Without words: what the still plainly shows, or what was measured. A guess at what it means stays a guess."""
+    if shot.get("shows"):
+        sign = shot.get("text", "")
+        letters = len(re.findall(r"[^\W\d_]", sign))
+        return shot["shows"] + (f', "{sign}" can be read' if letters and letters >= 0.5 * len(sign) else "")
+    if shot.get("role") == "still":
+        return "A still picture"
+    if (shot.get("face") or 0) >= 0.5:
+        return "A face"
+    return "A calm picture" if shot["motion"] < 0.01 else "A picture with movement"
+
+
 def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) -> dict:
     """The document. ``extra``: ``questions``, ``review``, ``made``."""
     by_n = {u["n"]: u for u in units}
     shots = number_shots(look)
+    if units and not units[0]["text"]:
+        shots = {n: dict(s, shows=visible(s)) for n, s in shots.items()}
     rows = {r["name"]: r for r in look["files"]}
     beats: list[dict] = []
     clock = 0.0
@@ -319,6 +369,7 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
         lead = 0
         if k == 0 and text:
             text, lead = _opening(text)
+            text = text[:1].upper() + text[1:]
         if any(n in plan.chapters for n in part):
             chapter = {"id": decision_key("chapter", [us[0]["file"], ms(us[0]["t0"])]), "title": plan.chapters[
                 next(n for n in part if n in plan.chapters)]}  # fmt: skip
@@ -333,8 +384,8 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
             [round(a["t1"] + 0.1, 2), round(b["t0"] - 0.1, 2)] for a, b in zip(us, us[1:]) if b["t0"] - a["t1"] > 0.6
         ]  # a pause, or a part left out, between two units
         beat: dict[str, Any] = {
-            "id": decision_key("beat", [at["file"], ms(at["t0"])]),
-            "units": part,
+            "id": decision_key("beat", [at["file"], ms(at["t0"]), *(["again"] if us[0].get("again") else [])]),
+            "units": [u.get("again") or u["n"] for u in us],
             "keep": True,
             "at": at,
             "plays": {"from": round(clock, 2), "s": length},
@@ -348,6 +399,8 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
             "from": plan.by if note.get("why") or note.get("title") else "rules",
             "open": [],
         }
+        if us[0].get("again"):
+            beat["again"] = True
         if note.get("long"):
             beat["long"] = note["long"]
         elif length > BEAT_MAX_S:
@@ -359,8 +412,14 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
         beats.append(beat)
         clock += length
     _run_on(beats, [*look["files"], *look.get("library", [])])
-    _joins(beats, by_n, plan, prof)
-    _ranks(beats, by_n)
+    _joins(beats, groups, by_n, plan, prof)
+    _ranks(beats, groups, by_n)
+    for b in beats:
+        if b.get("again"):
+            b["why"] = f"{b['why']} It plays first here and again in its own place.".strip()
+        elif b.get("moved") and b["heard"]["text"]:
+            b["why"] = ("Moved to the start. " if b is beats[0] else "Moved from its original place. ") + b["why"]
+            b["why"] = b["why"].strip()
     out = _left_out(units, plan, by_n)
     for b in [*beats, *out]:
         b["rev"] = rev_of({k: v for k, v in b.items() if k not in ("id", "plays", "units", "from")})
@@ -370,6 +429,11 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
         "take": Path(rows[units[0]["file"]]["path"]).parent.name if units else "",
         "profile": prof.name,
         "title": plan.title,
+        "alternative_titles": plan.alternative_titles,
+        "thumbnail": _thumbnail(plan, shots, groups, by_n),
+        "waiting": plan.waiting,
+        "openings": plan.openings,
+        "opening": (by_n[groups[0][0]].get("again") or groups[0][0]) if groups else None,
         "point": plan.point,
         "seconds": round(clock, 2),
         "beats": beats,
@@ -377,7 +441,7 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
         "chapters": [
             {"id": b["chapter"], "beat": b["id"], "title": t}
             for b in beats
-            if (t := next((plan.chapters[n] for n in b["units"] if n in plan.chapters), None))
+            if not b.get("again") and (t := next((plan.chapters[n] for n in b["units"] if n in plan.chapters), None))
         ],
         "music": music(prof),
         "spelling": [{"heard": a, "write": b} for a, b in sorted(plan.spelling.items())],
@@ -387,7 +451,10 @@ def lay_out(look: dict, units: list[dict], plan: Plan, prof: Any, **extra: Any) 
         "review": [],
         "made": {"by": plan.by},
     }
-    return doc | extra
+    doc.update(extra)
+    if plan.waiting:
+        doc["questions"] = [waiting_question(plan)]
+    return doc
 
 
 def seen(choice: dict | None, us: list[dict], shots: dict[int, dict], rows: dict[str, dict], length: float) -> dict:
@@ -439,13 +506,13 @@ def _run_on(beats: list[dict], files: list[dict]) -> None:
             y["from"], y["hold"] = on, round(min(y.get("hold", 3.0), length[x["file"]] - on), 2)
 
 
-def _joins(beats: list[dict], by_n: dict[int, dict], plan: Plan, prof: Any) -> None:
+def _joins(beats: list[dict], groups: list[list[int]], by_n: dict[int, dict], plan: Plan, prof: Any) -> None:
     """How each beat goes over into the next: only joins the render can make, and what the join has to hide."""
     clip_style = str(prof.get("transitions.style", "dissolve"))
     clip_style = {"none": "cut"}.get(clip_style, clip_style if clip_style in CLIP_JOINS else "dissolve")
-    for a, b in zip(beats, beats[1:]):
-        ua, ub = by_n[a["units"][-1]], by_n[b["units"][0]]
-        note = plan.notes.get(a["units"][0], {}).get("join")
+    for a, b, ga, gb in zip(beats, beats[1:], groups, groups[1:]):
+        ua, ub = by_n[ga[-1]], by_n[gb[0]]
+        note = plan.notes.get(ga[0], {}).get("join")
         gap = ub["t0"] - ua["t1"] if ua["file"] == ub["file"] else None
         into = {x["seen"]["kind"] for x in (a, b)} & {"clip", "still", "screen"}
         if a["seen"]["kind"] in ("clip", "still") and "until" in a["seen"]:
@@ -456,6 +523,8 @@ def _joins(beats: list[dict], by_n: dict[int, dict], plan: Plan, prof: Any) -> N
                 join["why"] = "the voice runs on"
         elif into:
             join = {"join": clip_style}
+        elif gap is not None and gap < 0:
+            join = {"join": "cut", "why": "back to the beginning" if a is beats[0] else "back to an earlier moment"}
         elif ua["shot"] != ub["shot"] or gap is None:
             join = {"join": "cut", "why": "another view"}
         else:
@@ -469,10 +538,12 @@ def _joins(beats: list[dict], by_n: dict[int, dict], plan: Plan, prof: Any) -> N
         beats[-1]["next"] = {"join": "end"}
 
 
-def _ranks(beats: list[dict], by_n: dict[int, dict]) -> None:
+def _ranks(beats: list[dict], groups: list[list[int]], by_n: dict[int, dict]) -> None:
     """A beat's place in the recordings; a moved beat gets a number between its two new neighbours."""
-    natural = [by_n[b["units"][0]]["rank"] for b in beats]
-    fixed = _rising(natural)
+    natural = [by_n[g[0]]["rank"] for g in groups]
+    # With two beats either could count as moved. Give the opening the reason.
+    offset = int(len(natural) > 1 and natural[0] > natural[1])
+    fixed = {i + offset for i in _rising(natural[offset:])}
     for k, b in enumerate(beats):
         if k in fixed:
             b["rank"] = natural[k]
@@ -512,7 +583,7 @@ FLAG_WHY = {
 def _left_out(units: list[dict], plan: Plan, by_n: dict[int, dict]) -> list[dict]:
     out: list[dict] = []
     for u in units:
-        if u["n"] not in plan.drop:
+        if u["n"] not in plan.drop or u.get("again"):
             continue
         why = plan.drop[u["n"]]
         if out and out[-1]["units"][-1] == u["n"] - 1 and out[-1]["why"] == why and by_n[u["n"] - 1]["file"] == u["file"]:
@@ -582,7 +653,7 @@ def _seen_text(s: dict, before: dict | None) -> str:
 
 
 def _lower(text: str) -> str:
-    return text[:1].lower() + text[1:]
+    return text if text[1:2].isupper() else text[:1].lower() + text[1:]
 
 
 JOIN_TEXT = {"none": "", "cut": "Cut", "dissolve": "Soft blend", "dip": "Dip to black", "whip": "Whip pan", "zoom": "Zoom",
@@ -600,8 +671,16 @@ def show(doc: dict, width: int = 92) -> str:
         return rows
 
     beats = doc["beats"]
-    lines = [doc["title"] or doc["take"] or "Storyboard"]
+    lines = [doc["title"] or f"Storyboard of {doc['take'] or 'this take'}"]
     lines += ["=" * len(lines[0]), f"{clock_text(doc['seconds'])} long, {len(beats)} beats", ""]
+    if doc.get("waiting"):
+        lines += [*textwrap.wrap(doc["questions"][0]["ask"], width)]
+        lines += [
+            *textwrap.wrap(
+                "This waits for your answer. Until then it only puts the views in an order; it tells no story.", width
+            ),
+            "",
+        ]
     if doc["point"]:
         lines += [*textwrap.wrap(doc["point"], width), ""]
     if doc["made"]["by"] == "rules":
@@ -633,6 +712,7 @@ def show(doc: dict, width: int = 92) -> str:
         if JOIN_TEXT.get(nxt.get("join", "")):
             lines += para("Then", JOIN_TEXT[nxt["join"]] + (f" ({nxt['why']})" if nxt.get("why") else ""))
         lines.append("")
+    lines += _promise_text(doc, width)
     if doc["left_out"]:
         lines.append("LEFT OUT")
         rows: dict[tuple[str, str], str] = {}  # without words, one line per file and reason
@@ -653,7 +733,8 @@ def show(doc: dict, width: int = 92) -> str:
             *textwrap.wrap(", ".join(doc["unused"]), width, initial_indent="  ", subsequent_indent="  "),
             "",
         ]
-    for head, rows in (("QUESTIONS FOR YOU", [q["ask"] for q in doc["questions"]]), ("GOOD TO KNOW", doc["problems"])):
+    asks = [] if doc.get("waiting") else [q["ask"] for q in doc["questions"]]
+    for head, rows in (("QUESTIONS FOR YOU", asks), ("GOOD TO KNOW", [*doc["problems"], *_spelled(doc)])):
         if rows:
             lines.append(head)
             for r in rows:
@@ -662,4 +743,27 @@ def show(doc: dict, width: int = 92) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-RULES_NOTE = "This sketch holds the order and the cuts only. No model has read the words yet, so it gives no reasons."
+def _spelled(doc: dict) -> list[str]:
+    pairs = ", ".join(f'"{s["heard"]}" as "{s["write"]}"' for s in doc.get("spelling", []))
+    return [f"Heard wrong and written right: {pairs}."] if pairs else []
+
+
+def _promise_text(doc: dict, width: int) -> list[str]:
+    """What else was thought of for the title, the picture and the start."""
+    bullet = {"initial_indent": "  - ", "subsequent_indent": "    "}
+    lines = []
+    if titles := doc.get("alternative_titles"):
+        lines += ["OTHER TITLES", *(x for t in titles for x in textwrap.wrap(t, width, **bullet)), ""]
+    thumb = doc.get("thumbnail")
+    if thumb and thumb["idea"]:
+        where = f"{thumb['idea']} ({thumb['file']} at {clock_text(thumb['time'])})"
+        lines += ["THUMBNAIL", *textwrap.wrap(where, width, **bullet), ""]
+    if others := [o for o in doc.get("openings", []) if o["first"] != doc.get("opening") and o["why"]]:
+        lines.append("OTHER WAYS TO OPEN")
+        for o in others[:3]:
+            lines += textwrap.wrap(f'"{o["heard"]} ...": {o["why"]}', width, **bullet)
+        lines.append("")
+    return lines
+
+
+RULES_NOTE = "This sketch uses the recordings and your profile. No model chose the cuts."

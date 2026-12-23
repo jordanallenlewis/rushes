@@ -1,6 +1,7 @@
 """The first proposal: rules, then a model whose every word is checked."""
 
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -25,12 +26,57 @@ def answers(monkeypatch, *replies):
     return asked
 
 
-def story(tmp_path, look=None, **values):
+def by_kind(monkeypatch, **replies):
+    """The same by kind of question: ``promise``, ``opening``, ``story``, ``title``, ``order`` ...; no reply: no answer.
+    Untold, the promise is line 2 and the opening is the first one offered."""
+    plain = {
+        "promise": {"finds": [{"part": 2, "what": "The boat was under water for eleven years."}], "best": 1},
+        "opening": lambda r: {
+            "openings": [],
+            "best": r["schema"]["properties"]["best"]["enum"][0],
+            "best_start": r["schema"]["properties"]["best"]["enum"][0],
+        },
+        "opening again": lambda r: {
+            "difference": "d",
+            "better": "1" if '1: "Hello' not in r["user"] and '1: "Sorry' not in r["user"] else "2",
+        },
+        "title": {"titles": ["Eleven years under water"], "best": 1},
+    }
+
+    def reply(req):
+        said = (plain | replies).get(req["label"].removeprefix("storyboard "))
+        return said(req) if callable(said) else said
+
+    return answers(monkeypatch, *[reply] * 40)
+
+
+def open_on(st, first):
+    """An answer to the comparison of openings: the one that begins with the words of part ``first``."""
+
+    def reply(req):
+        words = st.by_n[first]["text"].split()[1:4]
+        code = next(c for c, t in re.findall(r'^([A-H]) \(.*?\): "(.*)"$', req["user"], re.M) if " ".join(words) in t[:30])
+        letters = req["schema"]["properties"]["best"]["enum"]
+        return {
+            "openings": [{"opening": c, "why": "Eleven years is a long time."} for c in letters],
+            "best": code,
+            "best_start": letters[0],
+        }
+
+    return reply
+
+
+ABOUT = "The boat we raised in the harbour of Bergen, and how it floats again."
+
+
+def story(tmp_path, look=None, about="", **values):
     look = look or spoken()
     ctx = Ctx(take=tmp_path, outdir=tmp_path / "o", profile=profile(**values))
+    if about:  # as ``--set style.notes=...`` does
+        ctx.profile.values["style.notes"], ctx.profile.source["style.notes"] = about, "--set"
     board.number_shots(look)
     units = board.units_of(look, ctx.profile)
-    return Story(ctx, look, units, lambda *a, **k: None), rules_plan(look, units, ctx.profile)
+    return Story(ctx, look, units, lambda *a, **k: None), rules_plan(look, units, ctx.profile, about)
 
 
 def understood(**more):
@@ -53,7 +99,7 @@ def test_no_model_keeps_the_rules_sketch(tmp_path, monkeypatch):
 
 def test_the_story_opens_where_the_model_says(tmp_path, monkeypatch):
     st, plan = story(tmp_path)
-    answers(monkeypatch, understood(ending=last(st)))
+    by_kind(monkeypatch, story=understood(ending=last(st)), opening=open_on(st, 2))
     new = st.understand(plan)
     assert new.point == "The boat floats again." and 1 in new.drop and new.by == "model"
     assert board.group(st.by_n, new)[0][0] == 2
@@ -61,14 +107,14 @@ def test_the_story_opens_where_the_model_says(tmp_path, monkeypatch):
 
 def test_an_unknown_part_changes_nothing_and_is_reported(tmp_path, monkeypatch):
     st, plan = story(tmp_path)
-    answers(monkeypatch, understood(opening=1, ending=last(st), cut=[{"first": 5, "last": 3, "why": "?"}]))
+    by_kind(monkeypatch, story=understood(ending=last(st), cut=[{"first": 5, "last": 3, "why": "?"}]))
     new = st.understand(plan)
     assert new.drop == plan.drop and any("no such parts" in r for r in st.refused)
 
 
 def test_most_of_the_video_cannot_be_cut(tmp_path, monkeypatch):
     st, plan = story(tmp_path)
-    answers(monkeypatch, understood(opening=1, ending=last(st), cut=[{"first": 2, "last": last(st), "why": "dull"}]))
+    by_kind(monkeypatch, story=understood(ending=last(st), cut=[{"first": 2, "last": last(st), "why": "dull"}]))
     assert st.understand(plan).drop == plan.drop and any("too little" in r for r in st.refused)
 
 
@@ -78,8 +124,8 @@ def test_a_text_with_an_invented_fact_is_refused(tmp_path, monkeypatch):
     assert unsupported("Raised after 12 years", source)
     assert unsupported("The harbour of Bergen", source)
     st, plan = story(tmp_path)
-    answers(monkeypatch, understood(point="It sank near Bergen.", ending=last(st)))
-    assert st.understand(plan).point == "" and any("Bergen" in r for r in st.refused)
+    by_kind(monkeypatch, story=understood(point="It sank near Bergen.", ending=last(st)))
+    assert "Bergen" not in st.understand(plan).point and any("Bergen" in r for r in st.refused)
 
 
 def test_a_title_in_capitals_is_no_name():
@@ -183,7 +229,7 @@ def test_a_name_is_written_as_the_sign_in_the_picture_has_it(tmp_path, monkeypat
     look = spoken(["Now we are standing at Molly's , where it all began .", "It smells like it always did ."])
     look["files"][0]["shots"][0]["text"] = "MALLYS"
     st, plan = story(tmp_path, look)
-    answers(monkeypatch, understood(point="It all began here.", opening=1, ending=last(st)))
+    by_kind(monkeypatch, story=understood(point="It all began here.", ending=last(st)))
     new = st.understand(plan)
     assert new.spelling == {"Molly's": "Mallys"}
     assert "at Mallys, where" in board.lay_out(look, st.units, new, st.prof)["beats"][0]["heard"]["text"]
@@ -206,7 +252,7 @@ def test_telling_the_line_again_is_no_reason():
 
 
 def test_without_speech_the_order_is_the_story(tmp_path, monkeypatch):
-    st, plan = story(tmp_path, silent())
+    st, plan = story(tmp_path, silent(), about=ABOUT)
     good = [u["n"] for u in st.units if not u["flag"]]
     answers(monkeypatch, understood(point="It floats.", opening=good[-1], ending=good[0],
                                     ideas=[{"first": n, "title": "The boat"} for n in reversed(good)]))  # fmt: skip
@@ -217,7 +263,7 @@ def test_without_speech_the_order_is_the_story(tmp_path, monkeypatch):
 def test_one_shot_in_many_pieces_is_not_a_story(tmp_path, monkeypatch):
     look = silent()
     look["files"].append(row("long.mp4", "footage", shots=[shot(0, 60, None)]))
-    st, plan = story(tmp_path, look)
+    st, plan = story(tmp_path, look, about=ABOUT)
     long = [u["n"] for u in st.units if u["file"] == "long.mp4"]
     answers(monkeypatch, understood(point="It floats.", opening=long[0], ending=long[-1],
                                     ideas=[{"first": n, "title": "The boat"} for n in long]))  # fmt: skip
@@ -237,3 +283,174 @@ def test_a_reason_is_said_plainly():
 def test_counting_is_not_claiming():
     source = " ".join(TEXT)
     assert unsupported("The three of them", source) is None and unsupported("Raised after three years", source)
+
+
+# ------------------------------------------------------------------------------------------------- without a word spoken
+def described():
+    look = silent()
+    look["files"][0]["name"] = "rocket_test.mp4"
+    look["files"][0]["shots"][0] |= {"shows": "A bright orange stream falls from a dark pipe", "name": "Orange stream",
+                                     "text": "BAY 3", "guess": "molten metal poured in a foundry"}  # fmt: skip
+    look["files"][1]["shots"][0] |= {"shows": "Two men looking down", "name": "Two men", "text": "", "guess": "workers"}
+    return look
+
+
+def ordered(*ids):
+    return {"guess": "I think this is about a rocket test", "ideas": [{"first": n} for n in ids]}
+
+
+def test_a_profile_never_says_what_a_take_is_about(tmp_path, monkeypatch):
+    style = {"description": "Welding: vertical, fast cuts", "style.notes": "Loud music, a crane in every film"}
+    st, plan = story(tmp_path, described(), **style)
+    assert plan.waiting and not st.maker_words and "crane" not in st.source() and "says nothing about what" in st.brief()
+    by_kind(monkeypatch, order=ordered(4, 1))
+    doc = board.lay_out(st.look, st.units, st.understand(plan), st.prof)
+    assert "welding" not in board.show(doc).lower() and "crane" not in board.show(doc)
+
+
+def test_silent_footage_waits_for_one_answer(tmp_path, monkeypatch):
+    st, plan = story(tmp_path, described())
+    asked = by_kind(
+        monkeypatch,
+        order=ordered(4, 1),
+        views={
+            "views": [
+                {"view": 1, "why": "Two people, before anything moves."},
+                {"view": 2, "why": "Molten metal runs into the foundry."},
+            ]
+        },
+    )
+    new = st.pictures(st.wishes(st.understand(st.settle(plan))))
+    doc = board.lay_out(st.look, st.units, new, st.prof)
+    assert len(asked) == 2 and doc["waiting"] and [b["title"] for b in doc["beats"]] == ["Two men", "Orange stream"]
+    assert [q["ask"] for q in doc["questions"]] == [
+        "What did you film here, and what is it for? My guess, only from the pictures: a rocket test."
+    ]
+    page = " ".join(board.show(doc).split())
+    assert "waits for your answer" in page and "What did you film here" in page
+    assert "molten" not in page.lower() and any("only a guess" in r for r in st.refused)
+    assert [b["why"] for b in doc["beats"]] == ["Two people, before anything moves.", ""] and '"BAY 3" can be read' in page
+    assert doc["beats"][1]["seen"]["shows"].startswith("A bright orange stream") and not doc["title"] and not doc["point"]
+
+
+def test_silent_footage_waits_without_a_model_too(tmp_path, monkeypatch):
+    st, plan = story(tmp_path, silent())
+    answers(monkeypatch)
+    doc = board.lay_out(st.look, st.units, st.understand(plan), st.prof)
+    assert doc["waiting"] and "guess" not in doc["questions"][0]["ask"] and doc["questions"][0]["ask"].count("?") == 1
+    assert all("picture" in b["seen"]["shows"] for b in doc["beats"])
+
+
+def test_the_makers_answer_carries_the_story(tmp_path, monkeypatch):
+    st, plan = story(tmp_path, described(), about=ABOUT)
+    good = [u["n"] for u in st.units if not u["flag"]]
+    asked = by_kind(monkeypatch, story=understood(point="The boat from Bergen floats again.", title="The boat of Bergen", opening=good[0],
+                                                  ending=good[-1], ideas=[{"first": n, "title": "The boat"} for n in good]))  # fmt: skip
+    new = st.understand(plan)
+    doc = board.lay_out(st.look, st.units, new, st.prof)
+    assert not doc["waiting"] and doc["title"] == "The boat of Bergen" and "Bergen" in doc["point"] and ABOUT in asked[0]["user"]
+    assert unsupported("The harbour of Oslo", st.source()) and not unsupported("The harbour of Bergen", st.source())
+    assert st.unconfirmed("Metal in the foundry") and not st.unconfirmed("The boat floats")
+
+
+def test_the_makers_steps_give_the_order(tmp_path, monkeypatch):
+    st, plan = story(tmp_path, described(), about=ABOUT)
+    good = [u["n"] for u in st.units if not u["flag"]]
+    ideas = [{"first": n, "step": 2 - k, "title": "The boat"} for k, n in enumerate(good[:2])]
+    steps = ["The boat we raised", "It floats in Bergen"]
+    by_kind(monkeypatch, story=understood(point="It floats.", steps=steps, ending=good[0], ideas=ideas))
+    new = st.understand(plan)
+    row = [g[0] for g in board.group(st.by_n, new)]
+    assert row == [good[1], good[0]] and [new.notes[n]["step"] for n in row] == steps
+    assert "belongs to: The boat we raised" in st.beat_line(1, [row[0]], new)
+
+
+def test_a_shot_that_slipped_into_another_step_stays_with_its_recording(tmp_path):
+    look = described()
+    look["files"][0]["shots"] = [shot(k * 3.0, k * 3.0 + 3, None) for k in range(5)]
+    st, _ = story(tmp_path, look, about=ABOUT)
+    a = [u["n"] for u in st.units if u["file"] == "rocket_test.mp4"]
+    b = next(u["n"] for u in st.units if u["file"] == "b.mp4")
+    ideas = [{"first": n, "step": 1} for n in a[:-1]] + [{"first": b, "step": 2}, {"first": a[-1], "step": 6}]
+    st._one_step_a_file(ideas, 2)
+    assert [i["step"] for i in ideas] == [1] * (len(a) - 1) + [2, 1]
+
+
+def test_the_brief_in_the_edit_log_is_the_makers_answer(tmp_path):
+    from rushes import edit_log
+
+    op = {"schema": edit_log.SCHEMA, "op": "a" * 32, "by": "person", "at": "2026-01-01T10:00:00Z", "say": "Said what it is",
+          "set": [{"entry": "brief", "to": "The boat of Bergen"}]}  # fmt: skip
+    assert propose.maker_words(profile(), tmp_path) == "" and not (tmp_path / edit_log.LOG).exists()
+    edit_log.append(tmp_path, op)
+    assert propose.maker_words(profile(), tmp_path) == "The boat of Bergen"
+
+
+def test_stills_of_silent_footage_keep_the_guess_apart(tmp_path, monkeypatch):
+    from PIL import Image
+
+    look = silent()
+    still = tmp_path / "stills" / "1.jpg"
+    still.parent.mkdir()
+    Image.new("RGB", (64, 36), "red").save(still)
+    look["files"][0]["shots"][0]["still"] = str(still)
+    st, _ = story(tmp_path, look, **{"llm.frames": True})
+    row = {"n": 1, "shows": "A red wall", "name": "Red wall", "text": "", "guess": "a barn in Bergen", "other": "a ship"}
+    answers(monkeypatch, {"pictures": [row]})
+    st.describe()
+    assert look["files"][0]["shots"][0]["guess"] == "a barn in Bergen" and "Bergen" not in st.source()
+    assert still.with_suffix(".view.json").is_file() and not still.with_suffix(".shows.json").exists()
+
+
+def test_a_misheard_word_is_written_right_and_told(tmp_path, monkeypatch):
+    st, plan = story(tmp_path, spoken([TEXT[0], "We have worn the hull with an oven for two days .", TEXT[3]]))
+    pairs = [("worn", "warmed"), ("two", "ten"), ("days", "weeks"), ("oak", "oaken"), ("not", "now")]
+    rows = [{"heard": a, "write": b} for a, b in pairs]
+    by_kind(monkeypatch, words={"misheard": rows}, story=understood(ending=last(st)))
+    new = st.understand(plan)
+    assert new.spelling == {"worn": "warmed", "oak": "oaken"}
+    page = " ".join(board.show(board.lay_out(st.look, st.units, new, st.prof)).split())
+    assert "We have warmed the hull" in page and 'Heard wrong and written right: "oak" as "oaken", "worn" as "warmed".' in page
+
+
+CARDS = {
+    "graphics.enabled": True, "graphics.callouts": {"eleven years": {"title": "11 years"}},
+    "graphics.title_card": {"template": "t", "title": "The boat"}, "graphics.end_card": {"template": "t", "title": "Bye"},
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "notes, kinds",
+    [
+        ("", []),
+        ("Calm. No title card and never an end card, no text on the screen.", []),
+        ("Calm, with a title card.", ["title-card"]),
+        ("Number cards please, and an end card.", ["callout", "end-card"]),
+    ],
+)
+def test_no_card_unless_the_person_asks(tmp_path, monkeypatch, notes, kinds):
+    st, plan = story(tmp_path, **CARDS, **{"style.notes": notes})
+    row = {
+        "beat": 1,
+        "title": "The boat",
+        "why": "",
+        "picture": "filmed",
+        "from_word": "",
+        "words_on_screen": "",
+        "move_in": False,
+    }
+    asked = by_kind(monkeypatch, story=understood(ending=last(st)), beats={"beats": [row]})
+    new = st.apply_house(st.pictures(st.understand(plan)))
+    doc = propose.house_style(board.lay_out(st.look, st.units, new, st.prof), st.prof, st.cards)
+    assert sorted(c["kind"] for b in doc["beats"] for c in b["cards"]) == kinds
+    assert ("words_on_screen" in json.dumps(asked[-1]["schema"])) == ("callout" in kinds)
+
+
+def test_an_answer_that_slipped_goes_to_its_own_beat(tmp_path):
+    st, plan = story(tmp_path)
+    groups = board.group(st.by_n, st.settle(plan))
+    begins = [" ".join(st.by_n[g[0]]["text"].split()[:3]) for g in groups]
+    rows = [{"beat": max(1, i), "starts": b, "title": b} for i, b in enumerate(begins)]
+    got = st.on_their_beat(rows, groups, list(range(1, len(groups) + 1)))
+    assert {r["beat"]: r["title"] for r in got} == dict(enumerate(begins, 1))
+    assert st.on_their_beat([{"beat": 2, "title": "x"}], groups, [1, 2])[0]["beat"] == 2
