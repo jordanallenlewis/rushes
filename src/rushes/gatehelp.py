@@ -440,6 +440,22 @@ GATE_HELP: dict[str, GateHelp] = {
         "docs/profile-reference.md, or re-run transcribe so the word times are right.",
         rerun_from="captions",
     ),
+    "caption_alignment": GateHelp(
+        "The highlighted word in the captions does not match what is being said.",
+        "captions.highlight",
+        "A word lights up more than 80 ms early or late, or a caption takes more lines than the profile allows "
+        "(times in out/qa.json).",
+        "Re-run from the captions stage; if it persists, re-run transcribe so the word times are right, or set "
+        'captions.highlight = "none".',
+        rerun_from="captions",
+    ),
+    "requested_cards": GateHelp(
+        "The video shows a card the profile did not ask for.",
+        "graphics.enabled",
+        "Cards are off unless the profile turns them on; out/qa.json lists each one that got in.",
+        "Re-run from the graphics stage, or turn that card on in the profile if you want it.",
+        rerun_from="graphics",
+    ),
     "caption_sentences": GateHelp(
         "A caption runs into the next sentence.",
         "captions.max_late",

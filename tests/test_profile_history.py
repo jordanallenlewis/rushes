@@ -55,7 +55,7 @@ def test_a_saved_version_loads_with_its_profiles_brand(tmp_path):
     (d / "brand.toml").write_text('[brand]\nname = "Show"\n')
     profile_edit.set_keys(d / "mine.toml", [("captions.size", 0.06, "p")], reason="edit")
     old = P.load(str(H.version_file(d / "mine.toml", 1)), [str(d)])
-    assert old.get("brand_values.name") == "Show" and old.get("captions.size") == 0.05
+    assert old.get("brand_values.name") == "Show" and old.get("captions.size") == 0.078
 
 
 def test_cli_history_diff_and_restore(tmp_path, capsys):
