@@ -12,10 +12,12 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
+from http.client import HTTPException
 from pathlib import Path
 
 from .contract import RushesError
-from .util import user_cache_dir
+from .util import retry_download, user_cache_dir
 
 EXAMPLES_DIR = Path(__file__).resolve().parents[2] / "examples"
 CHUNK = 1 << 20
@@ -227,7 +229,7 @@ def _download(url: str, file: File, dest: Path, progress: Progress | None) -> No
         raise
     except urllib.error.HTTPError as exc:
         raise RushesError("stage_failed", f"{file.name}: download failed (HTTP {exc.code})", fix="retry later") from None
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, HTTPException, TimeoutError, OSError) as exc:
         reason = getattr(exc, "reason", None) or getattr(exc, "strerror", None) or type(exc).__name__
         raise RushesError("stage_failed", f"{file.name}: download failed ({reason})", fix="check the network and retry") from None
     finally:
@@ -249,7 +251,7 @@ def fetch(slug: str, progress: Progress | None = None) -> Path:
             if not url:
                 continue
             try:
-                _download(url, file, dest, progress)
+                retry_download(partial(_download, url, file, dest, progress), file.name)
                 break
             except RushesError as exc:
                 errors.append(exc)
