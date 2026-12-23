@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import sys
 from types import SimpleNamespace
 
@@ -61,7 +62,7 @@ def test_the_announcement_honours_the_contract(seen):
     record = seen["record"]
     assert record["type"] == CONTRACT["service"] and record["name"].endswith("." + CONTRACT["service"])
     assert record["server"] == record["name"].removesuffix(CONTRACT["service"]) + "local."
-    assert record["port"] == PORT and record["addresses"] == [bytes([10, 0, 0, 2])]
+    assert record["port"] == PORT and record["addresses"] == [socket.inet_aton(HOST)]
     assert sorted(k.decode() for k in record["properties"]) == sorted(CONTRACT["properties"])
 
 
