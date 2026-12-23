@@ -1,0 +1,1 @@
+The highlight in captions stays on its word until the next one starts, also through a short pause. It used to go out and come back. The final check now refuses a caption whose highlight goes out between two words.

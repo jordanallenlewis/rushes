@@ -5,7 +5,7 @@
 ## What it does
 
 Every built-in profile burns one line of bold text. Each word lights up from its aligned start until the next word.
-In a pause longer than 0.35 s the light goes out with the word; the line never moves. A crisp dark edge separates both colours from the picture.
+The light stays on a word until the next one starts, or until the caption goes, so it never blinks; the line never moves. A crisp dark edge separates both colours from the picture.
 Rushes uses the brand accent when it is bright on the outline (4.5:1) and plainly another colour than the text, otherwise it
 adjusts lightness. It never darkens a yellow to raise its contrast with white text: that turns it into mustard.
 At 1920×1080 the line centres near 84% of frame height, with a 4.2 px stroke. At 1080×1920 the centre is near 68%,

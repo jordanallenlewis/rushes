@@ -1890,16 +1890,6 @@ def keyword_tint(active_hex: str) -> str:
     return "#" + "".join(f"{round(v * 255):02X}" for v in (r, g, b))
 
 
-HIGHLIGHT_HOLD_S = 0.35  # a shorter gap between two words is speech, not a pause: the light passes on without going out
-
-
-def lit_until(word: Sequence, following: Sequence | None) -> float:
-    """When the highlight leaves ``word``: at the next word, or at its own end before a real pause."""
-    if following is not None and 0 <= following[0] - word[1] <= HIGHLIGHT_HOLD_S:
-        return following[0]
-    return word[1]
-
-
 def build_subs(
     chunks: list[list[list]],
     ctx_cfg: dict,
@@ -2085,13 +2075,12 @@ def build_subs(
                 while j < len(flat) and at_f(flat[j][0]) == start and at_f(flat[j][1]) == start and at_f(w[1]) == start:
                     tied[j] = i
                     j += 1
-                stop = max(start + 1, min(edges[j], at_f(lit_until(w, flat[j] if j < len(flat) else None))))
+                # the light stays on its word until the next one starts, or until the cue goes: it never blinks out
+                stop = max(start + 1, edges[j])
                 if cursor < start:
                     states.append((-1, cursor, start))
                 states.append((i, start, stop))
                 cursor = stop
-            if cursor < f1:
-                states.append((-1, cursor, f1))
         for i, s0, s1 in states:
             if word_mode:
                 one = esc(flat[i][2])
@@ -2615,7 +2604,7 @@ def _emphasis_captions(
 
 @stage(
     "captions",
-    version=6,
+    version=7,
     key_values=lambda ctx, values: {**names_key(ctx, values), "keep": ctx.edits().get("keep", [])},
     reads=[
         *("captions", "transcribe.language", "brand_values", "render.width", "render.height", "platforms"),

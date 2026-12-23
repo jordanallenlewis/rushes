@@ -1594,21 +1594,26 @@ def caption_ocr_text(image) -> tuple[str, str | None]:  # noqa: ANN001
 
 def caption_alignment_errors(subs, words: list, active: str, single: bool) -> list[str]:
     """Compare actual ASS colour runs to the edited transcript, including offsets and missing words."""
-    from .captions import lit_until  # noqa: PLC0415
-
     colour = active.lstrip("#")
     tag = "{\\1c&H00" + colour[4:] + colour[2:4] + colour[:2] + "&}"
     errors = []
     runs = []
     previous = None
-    latest = [lit_until(w, n) for w, n in zip(words, [*words[1:], None])]  # the light may stay on up to the next word
+    # the light stays on its word up to the next one; the last word keeps it until the captions end
+    end = max((ev.end for ev in subs if ev.layer == 1), default=0) / 1000
+    latest = [n[0] for n in words[1:]] + [end]
+    lit_before = None  # (its end, its words) of the event before, when it had a lit word
     for ev in subs:
         if ev.layer != 1:
             continue
         if single and "\n" in ev.plaintext:
             errors.append(f"{ev.start} ms: multiple rows")
         if active:
-            for token in re.findall(re.escape(tag) + r"([^{]+)", ev.text, re.I):
+            found = re.findall(re.escape(tag) + r"([^{]+)", ev.text, re.I)
+            if not found and lit_before == (ev.start, ev.plaintext):
+                errors.append(f"{ev.start} ms: the highlight goes out before the next word")
+            lit_before = (ev.end, ev.plaintext) if found else None
+            for token in found:
                 # A picture cut may split one word across two baselines.
                 state = ev.text.split("}", 1)[-1]
                 expected_end = 1000 * latest[len(runs) - 1] if 0 < len(runs) <= len(words) else 0
@@ -4257,7 +4262,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 
 @stage(
     "qa",
-    version=10,
+    version=11,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),
         *("captions", "graphics", "brand_values", "cards.enabled", "chapters.strip"),
