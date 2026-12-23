@@ -964,6 +964,9 @@ def ort_session(
 
     import onnxruntime as ort  # noqa: PLC0415 - optional extra
 
+    if os.environ.get("ORT_DISABLE_TELEMETRY") == "1":
+        # the variable stops the 1DS uploader only; a Windows build with the older TraceLogging backend needs the call
+        getattr(ort, "disable_telemetry_events", lambda: None)()
     opts = ort.SessionOptions()
     opts.enable_cpu_mem_arena = False
     if low_memory:
@@ -979,6 +982,8 @@ def ort_session(
     available = ort.get_available_providers()
     names = [n for n in (prepend_providers or []) if n in available]
     names += [n for n in ort_provider_names(providers, available) if n not in names]
+    if "DmlExecutionProvider" in names:  # DirectML runs without memory pattern (execution stays sequential)
+        opts.enable_mem_pattern = False
     gpu = [n for n in names if n != "CPUExecutionProvider"]
     wanted = [b for b in providers if model_backend(b) != "cpu" and b != "CPUExecutionProvider"]
     if wanted and gpu:  # profile the first runs to see where the nodes went (`_CpuShareGuard`)

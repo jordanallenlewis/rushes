@@ -90,7 +90,13 @@ components:
   format_coverage: [all]
   hardware_profiles: [cpu]
   notes: Optional mDNS discovery on the local network. Only sharing computers announce themselves.
-  contract: {pending: foundation}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_zeroconf.py. $host is the sharing interface.
+    entry: rushes.discovery:announce
+    checked: "2026-12-22"
+    service: _rushes._tcp.local.
+    network: {interfaces: [$host]}  # never the default, which is every interface
+    properties: [gpu, memory, version]
+    resolve_timeout_ms: 300
 - id: typed-ffmpeg
   stage: foundation
   name: typed-ffmpeg
@@ -2606,7 +2612,18 @@ components:
   - rocm
   - apple
   notes: Runs every ONNX model in the models list (BiRefNet, YuNet, wav2vec2, depth). The lock file pins the installed version; this entry tracks it for the component pages.
-  contract: {pending: foundation}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_onnxruntime.py; session blocks add up per backend and mode
+    entry: rushes.hardware:ort_session
+    checked: "2026-12-22"
+    env: {ORT_DISABLE_TELEMETRY: "1"}
+    disable_telemetry_events: true  # the variable covers the 1DS uploader only, not Windows TraceLogging (Privacy.md)
+    session: {enable_cpu_mem_arena: false}
+    low_memory: {enable_mem_pattern: false, graph_optimization_level: ORT_DISABLE_ALL, inter_op_num_threads: 1}
+    directml: {enable_mem_pattern: false}  # DirectML needs it off, with sequential execution (the default)
+    provider_options:
+      CUDAExecutionProvider: {arena_extend_strategy: kSameAsRequested, cudnn_conv_use_max_workspace: "0"}
+    run_config: {memory.enable_memory_arena_shrinkage: "gpu:0"}
+    preload_dlls: {directory: ""}  # the NVIDIA wheels, unless PyTorch already holds CUDA
 - id: opencv-python-headless
   stage: foundation
   name: OpenCV (headless wheel)
@@ -2630,7 +2647,24 @@ components:
   hardware_profiles:
   - cpu
   notes: Extras may pull opencv-contrib-python (mediapipe) instead; they all install the same cv2 module.
-  contract: {pending: foundation}
+  invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_opencv_python_headless.py
+    entry: rushes (every cv2 call)
+    checked: "2026-12-22"
+    # The most positional arguments per function. The next slot is often an optional output array: an option put there
+    # is dropped without an error.
+    positional: {BFMatcher: 1, Canny: 3, DISOpticalFlow_create: 1, GaussianBlur: 3, Laplacian: 2, ORB_create: 0,
+      Sobel: 4, blur: 2, boxFilter: 3, circle: 5, connectedComponentsWithStats: 1, convertScaleAbs: 1, convexHull: 1,
+      copyMakeBorder: 6, cvtColor: 2, dilate: 2, distanceTransform: 3, ellipse: 8, erode: 2,
+      estimateAffinePartial2D: 2, fillConvexPoly: 3, floodFill: 4, getPerspectiveTransform: 2, getRotationMatrix2D: 3,
+      getStructuringElement: 2, imwrite: 3, inpaint: 4, integral: 1, magnitude: 2, morphologyEx: 3, polylines: 6,
+      rectangle: 5, remap: 4, resize: 2, setNumThreads: 1, threshold: 4, warpAffine: 3, warpPerspective: 3}
+    keywords: {resize: [interpolation], connectedComponentsWithStats: [connectivity]}
+    connectivity: 8
+    threads: 1  # frame workers own the parallelism
+    # frames are RGB; BGRA only to hand a frame to imwrite
+    colour_codes: [COLOR_RGB2BGRA, COLOR_RGB2GRAY, COLOR_RGB2HSV, COLOR_HSV2RGB, COLOR_RGB2LAB, COLOR_LAB2RGB,
+      COLOR_RGB2YCrCb]
+    never: [imshow, namedWindow, waitKey, imread, VideoCapture, VideoWriter]  # headless; ffmpeg reads the media
 - id: ctranslate2
   stage: transcribe
   name: CTranslate2 (the faster-whisper inference engine)

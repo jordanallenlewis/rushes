@@ -504,7 +504,7 @@ def _remove_intruders(u8: np.ndarray, chin_y: float, strength: float) -> np.ndar
         np.uint8
     )
     skin[: int(chin_y + 0.12 * height)] = 0
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(skin, 8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(skin, connectivity=8)
     mask = np.zeros((height, width), np.uint8)
     for index in range(1, count):
         x, y, w, h, area = stats[index]
@@ -542,7 +542,7 @@ def _retouch(u8: np.ndarray, spec: dict[str, Any], zone: np.ndarray | None = Non
     light_blur = cv2.GaussianBlur(light, (0, 0), 14)
     spots = (((red_channel - red_blur) > 3.2) | (((light_blur - light) > 7) & ((red_channel - red_blur) > 1.5))) & (zone > 0.5)
     spots = cv2.morphologyEx(spots.astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(spots, 8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(spots, connectivity=8)
     keep = np.zeros((height, width), np.uint8)
     for index in range(1, count):
         if 4 <= stats[index, cv2.CC_STAT_AREA] <= 700:

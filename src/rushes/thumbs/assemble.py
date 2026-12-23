@@ -336,7 +336,7 @@ def _likely_text_bearing(frame: np.ndarray, alpha: np.ndarray) -> bool:
     gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
     edges = cv2.Canny(gray, 90, 180)
     edges[alpha <= 0.05] = 0
-    count, _, stats, centers = cv2.connectedComponentsWithStats(edges, 8)
+    count, _, stats, centers = cv2.connectedComponentsWithStats(edges, connectivity=8)
     height, width = gray.shape
     glyphs = []
     for index in range(1, count):

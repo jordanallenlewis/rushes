@@ -2,7 +2,7 @@
 
 Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do not edit by hand.
 
-12 of 42 components that Rushes calls have an invocation contract (29%). See [invocation contracts](../explanation/invocation-contracts.md).
+15 of 42 components that Rushes calls have an invocation contract (36%). See [invocation contracts](../explanation/invocation-contracts.md).
 
 | Component | State | Detail |
 |---|---|---|
@@ -14,8 +14,11 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | google-api-python-client | contract | rushes.publish.youtube:upload |
 | local-llm-via-llama-cpp-server | contract | rushes.llm:Provider.complete |
 | mediapipe | contract | rushes.engines.face:mediapipe |
+| onnxruntime | contract | rushes.hardware:ort_session |
+| opencv-python-headless | contract | rushes (every cv2 call) |
 | video-depth-anything | contract | rushes.engines.depth:vda_small |
 | whisper-cpp | contract | rushes.stages.transcribe:whisper_cpp |
+| zeroconf | contract | rushes.discovery:announce |
 | hardware-encoder-auto-select | covered by | ffmpeg |
 | svt-av1 | covered by | ffmpeg |
 | deepfilternet3 | pending | audio |
@@ -25,9 +28,6 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | pysubs2-libass | pending | captions |
 | playwright | pending | cards |
 | auto-editor | pending | cut |
-| onnxruntime | pending | foundation |
-| opencv-python-headless | pending | foundation |
-| zeroconf | pending | foundation |
 | flux2-klein | pending | generate |
 | wangp | pending | generate |
 | cinetic | pending | graphics |

@@ -646,7 +646,7 @@ def hand_occluder(rgb: np.ndarray, box: list[float] | None) -> float:
     region[top:bottom, left:right] = True
     candidate = (skin & region & ~face & ~neck).astype(np.uint8)
     candidate = cv2.morphologyEx(candidate, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    count, _labels, stats, _ = cv2.connectedComponentsWithStats(candidate, 8)
+    count, _labels, stats, _ = cv2.connectedComponentsWithStats(candidate, connectivity=8)
     area = 0
     for index in range(1, count):
         x, y, w, _h, pixels = stats[index]
