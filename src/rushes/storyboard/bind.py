@@ -75,6 +75,7 @@ def places(ingest: dict) -> dict[str, float]:
     """Recording name -> what to add to its own time to get take time, for every recording the take is made of."""
     offsets = ingest.get("offsets") or {}
     out = {Path(ingest[r]).name: -float(offsets.get(r) or 0.0) for r in ("audio_file", "cam", "main") if ingest.get(r)}
+    out |= {name: out[Path(ingest[r]).name] for r, name in (ingest.get("originals") or {}).items() if ingest.get(r)}
     if ingest.get("clips"):
         out |= {c["file"]: float(c["t0"]) + out[Path(ingest["main"]).name] for c in ingest["clips"]}
     return out

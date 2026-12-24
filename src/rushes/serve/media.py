@@ -22,6 +22,7 @@ import numpy as np
 from .. import procs
 from ..cache import read_text_shared
 from ..contract import RushesError
+from ..media import ON_FILE_CLOCK
 from ..util import jload, which
 from . import guard
 from .guard import Refused, confine
@@ -465,7 +466,7 @@ def _base_peaks(src: Path | Src, rel: str, stamp: dict, stream: int | None = Non
     (mono, PEAK_RATE) is read in chunks into a ``PeakAgg``: memory does not grow with the length of the file."""
     pick = ["-map", f"0:a:{stream}"] if stream is not None else []
     arg, fds = _arg(src)
-    cmd = [_ffmpeg(), "-v", "error", "-nostdin", "-i", arg, *pick, "-vn", "-ac", "1", "-ar", str(PEAK_RATE),
+    cmd = [_ffmpeg(), "-v", "error", "-nostdin", "-i", arg, *pick, "-vn", "-af", ON_FILE_CLOCK, "-ac", "1", "-ar", str(PEAK_RATE),
            "-f", "s16le", "-"]  # fmt: skip
     agg, odd = PeakAgg(PEAK_BASE), [b""]
 

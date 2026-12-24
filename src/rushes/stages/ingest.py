@@ -4,6 +4,8 @@ Invariants:
 - Automatic track selection prefers the raw edit microphone over the mix. Test: tests/test_ingest_tracks.py::test_auto_prefers_the_raw_edit_mic_track_over_the_mix
 - Record an explicit picture delay without looking up a probe model. Test: tests/test_ingest_tracks.py::test_picture_delay_override_wins_and_is_recorded_without_a_probe
 - Clips of different formats are joined on the first clip's size, rate and sound, each on whole frames. Test: tests/test_script_takes.py::test_clips_of_different_formats_are_conformed_to_the_first
+- Sound is read on the clock its picture is read on: silence where it starts late or has a hole. Test: tests/test_hard_recordings.py::test_sound_that_starts_late_stays_with_the_picture
+- A recording no later step reads right (cut off, interlaced, stretched pixels) gets a plain copy once, here. Test: tests/test_hard_recordings.py::test_an_interlaced_stretched_recording_gets_a_plain_copy
 - Record where each picture ends and warn when the sound runs past it (the render holds the last frame). Test: tests/test_render_timing.py::test_last_picture_held_while_the_sound_runs_past_the_video
 """
 
@@ -14,6 +16,7 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass, field
+from fractions import Fraction
 from numbers import Real
 from pathlib import Path
 
@@ -24,7 +27,18 @@ from scipy.signal import fftconvolve
 from ..artifacts import write_artifact
 from ..cache import atomic_write
 from ..contract import RushesError
-from ..media import AUDIO_EXT, VIDEO_EXT, audio_streams, detect_vfr, format_duration, fps_of, holds_nothing, probe, video_stream
+from ..media import (
+    AUDIO_EXT,
+    ON_FILE_CLOCK,
+    VIDEO_EXT,
+    audio_streams,
+    detect_vfr,
+    fps_of,
+    holds_nothing,
+    open_recording,
+    real_duration,
+    video_stream,
+)
 from ..pipeline import Ctx, StageFailed, stage
 from ..util import log, run
 
@@ -305,7 +319,7 @@ def _generated_still(ctx: Ctx, name: str, prompt: str, size: tuple[int, int], se
 
 def broll_info(f: Path) -> dict:
     """A B-roll file as the broll stage needs it: duration, rate, frames, size, audio (always muted)."""
-    pr = probe(f)
+    pr = open_recording(f)
     vs = video_stream(pr) or {}
     fps = fps_of(vs) if vs else 0.0
     dur = float(pr.get("format", {}).get("duration") or 0.0)
@@ -415,7 +429,7 @@ def video_delays(ctx: Ctx, main: Path, cam: Path | None, main_fps: float) -> dic
             if role == "main":
                 fps = main_fps
             else:
-                stream = video_stream(probe(rush)) or {}
+                stream = video_stream(open_recording(rush)) or {}
                 fps = fps_of(stream) if stream else main_fps
             rec = delay_record(setting, rush, fps, landmarker, model_reason, role=role)
         records[role] = rec
@@ -431,7 +445,8 @@ def video_delays(ctx: Ctx, main: Path, cam: Path | None, main_fps: float) -> dic
     return records
 
 
-CLIPS_DIR = "clips"  # work/clips: several recordings joined into the main one (ingest.clips)
+CLIPS_DIR = "clips"  # work/clips: several recordings joined into the main one (ingest.clips), plain copies
+MIN_TAKE_S = 0.5  # a shorter recording gives the cut nothing to work with
 
 
 def clip_files(ctx: Ctx, videos: list[Path]) -> list[Path]:
@@ -458,9 +473,64 @@ def _format_of(pr: dict) -> dict:
 HDR_TRANSFERS = ("arib-std-b67", "smpte2084")  # HLG and PQ
 
 
+def pixel_shape(v: dict) -> Fraction:
+    """How wide one stored pixel is shown for its height: 1 for almost every recording, 4/3 for HDV, 64/45 for wide DV."""
+    try:
+        w, h = map(int, str(v.get("sample_aspect_ratio") or "1:1").split(":"))
+        shape = Fraction(w, h)
+    except (ValueError, ZeroDivisionError):
+        return Fraction(1)
+    return shape if 0.98 > shape > 0.2 or 1.02 < shape < 5 else Fraction(1)  # a hair off, or nonsense: square
+
+
+def interlaced(v: dict) -> bool:
+    return v.get("field_order") in ("tt", "bb", "tb", "bt")
+
+
+def plain_filters(v: dict) -> str:
+    """Filters (each with a comma behind it) that make whole frames of square pixels; empty when they are already.
+    ``deint=interlaced`` leaves the frames alone that are whole in an interlaced file."""
+    fields = "bwdif=mode=send_frame:parity=auto:deint=interlaced," if interlaced(v) else ""
+    square = "scale='trunc(iw*sar/2+0.5)*2':'trunc(ih/2+0.5)*2':flags=lanczos,setsar=1," if pixel_shape(v) != 1 else ""
+    return fields + square
+
+
+def plain_copy(ctx: Ctx, src: Path, pr: dict, role: str) -> tuple[Path, dict, str]:
+    """``(file, probe, why)``: ``src`` itself, or a copy every later step reads right, in ``work/clips``. A recording
+    that was cut off has no end and no index: its streams are copied, so nothing is lost. Interlaced frames and
+    stretched pixels are made plain with a near-lossless encode."""
+    vs = video_stream(pr) or {}
+    seconds, cut_off = real_duration(pr, src)
+    filters = plain_filters(vs)
+    whys = [f"was cut off: the first {seconds:.1f} s can be used"] if cut_off else []
+    whys += ["is interlaced: each pair of fields became one whole frame"] if interlaced(vs) else []
+    whys += ["has stretched pixels: they were made square"] if pixel_shape(vs) != 1 else []
+    if not whys:
+        return src, pr, ""
+    from ..hardware import mezzanine_pix_fmt  # noqa: PLC0415
+    from ..media import output_colour  # noqa: PLC0415
+
+    dst = ctx.w(CLIPS_DIR) / f"{role}.mkv"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    picture = ["-c:v", "copy"]
+    if filters:
+        colour = output_colour(vs)
+        chain = f"{colour.tag()},{filters}format={mezzanine_pix_fmt(vs.get('pix_fmt'))}"
+        picture = ["-vf", chain, "-fps_mode", "passthrough"]
+        picture += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "12", *colour.args()]
+    raw = any(str(a.get("codec_name")).startswith("pcm") for a in audio_streams(pr))  # not every kind fits in Matroska
+    sound = ["-c:a", "flac" if filters or raw else "copy"]
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-fflags", "+genpts", "-i", src, "-map", "0:v:0", "-map", "0:a?"]
+    run([*cmd, *picture, *sound, "-f", "matroska", dst])
+    return dst, open_recording(dst), " and ".join(whys)
+
+
 def _shown_size(v: dict) -> tuple[int, int]:
-    """A video stream's size as it is shown: width and height swapped when it is stored a quarter turn round."""
+    """A video stream's size as it is shown: its pixels made square, width and height swapped when it is stored a
+    quarter turn round."""
     w, h = int(v.get("width") or 0), int(v.get("height") or 0)
+    if (shape := pixel_shape(v)) != 1:
+        w, h = int(w * shape / 2 + Fraction(1, 2)) * 2, int(h / 2 + 0.5) * 2
     turn = (v.get("tags") or {}).get("rotate") or next((d.get("rotation") for d in v.get("side_data_list") or []), 0)
     return (h, w) if round(float(turn or 0)) % 180 else (w, h)
 
@@ -518,11 +588,12 @@ def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[floa
         )
     graph, legs, lengths = [], [], []
     for i, (c, pr) in enumerate(zip(clips, probes)):
-        frames = max(1, round(format_duration(pr, c) * rate))
+        frames = max(1, round(real_duration(pr, c)[0] * rate))
         d = float(frames / rate)
         lengths.append(d)
         graph.append(
-            f"[{i}:v:0]{cfr_filter(float(rate))},scale={w}:{h}:force_original_aspect_ratio=decrease:"
+            f"[{i}:v:0]{plain_filters(video_stream(pr) or {})}{cfr_filter(float(rate))}:start_time=0,"
+            f"scale={w}:{h}:force_original_aspect_ratio=decrease:"
             f"out_color_matrix={colour.matrix},pad={w}:{h}:-1:-1,setsar=1,format={enc.pix_fmt},"
             f"tpad=stop_mode=clone:stop_duration={d},trim=end_frame={frames},setpts=PTS-STARTPTS[v{i}]"
         )
@@ -531,7 +602,7 @@ def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[floa
             lay = _layout(voice[j])
             src = f"[{i}:a:{j}]" if audio_streams(pr) else f"anullsrc=r=48000:cl={lay}[s{i}_{j}];[s{i}_{j}]"
             graph.append(
-                f"{src}aresample=48000,aformat=sample_rates=48000:channel_layouts={lay},apad,"
+                f"{src}{ON_FILE_CLOCK},aresample=48000,aformat=sample_rates=48000:channel_layouts={lay},apad,"
                 f"atrim=end_sample={round(d * 48000)},asetpts=N/SR/TB[a{i}_{j}]"
             )
             legs.append(f"[a{i}_{j}]")
@@ -549,20 +620,21 @@ def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict]]:
     """``clips`` one after the other in one file, and where each lies in it (``{file, t0, t1}``). Clips of one format
     are joined with their streams copied; when any differs (size, frame rate, codecs, sound format, no sound) they are
     conformed to the first clip and encoded losslessly instead (``conform_clips``)."""
-    probes = [probe(c) for c in clips]
+    probes = [open_recording(c) for c in clips]
     first = _format_of(probes[0])
     differ = {}
     for c, pr in zip(clips[1:], probes[1:]):
         if bad := [k for k, v in _format_of(pr).items() if v != first[k]]:
             differ[c.name] = bad
+    lengths = [real_duration(pr, c) for c, pr in zip(clips, probes)]
+    differ |= {c.name: ["cut off"] for c, (_s, cut_off) in zip(clips, lengths) if cut_off}  # no end to join the next to
     out_dir = ctx.w(CLIPS_DIR)
     out_dir.mkdir(parents=True, exist_ok=True)
     if differ:
         why = "; ".join(f"{n}: {', '.join(bad)}" for n, bad in differ.items())
         log(f"ingest: clips differ from {clips[0].name} ({why}); conforming them to it")
         dst = out_dir / "joined.mkv"
-        lengths = conform_clips(clips, probes, dst)
-        return dst, clip_spans(clips, lengths)
+        return dst, clip_spans(clips, conform_clips(clips, probes, dst))
     listing, dst = out_dir / "clips.txt", out_dir / f"joined{clips[0].suffix.lower()}"
     listing.write_text("".join("file '" + str(c.resolve()).replace("'", "'\\''") + "'\n" for c in clips), encoding="utf-8")
     run(
@@ -586,7 +658,7 @@ def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict]]:
             dst,
         ]
     )
-    return dst, clip_spans(clips, [format_duration(pr, c) for c, pr in zip(clips, probes)])
+    return dst, clip_spans(clips, [seconds for seconds, _cut_off in lengths])
 
 
 def clip_spans(clips: list[Path], lengths: list[float]) -> list[dict]:
@@ -682,6 +754,8 @@ def _voice_track(ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict])
             src_audio,
             "-map",
             f"0:a:{track}",
+            "-af",
+            ON_FILE_CLOCK,
             "-ac",
             "1",
             "-ar",
@@ -730,16 +804,38 @@ def ingest(ctx: Ctx) -> None:
         main, spans = join_clips(ctx, clips)
     aud_pat = ctx.p("ingest.audio")
     ext_audio = pick([f for f in files if f not in inserts], aud_pat, {main, cam}) if aud_pat else None
-    pr = probe(main)
-    vs = video_stream(pr)
-    if vs is None:
-        raise StageFailed(f"{main.name} has no video stream", detail="Check that the main recording plays and shows a picture.")
-    aud = audio_streams(pr)
+    pr = open_recording(main)
+    if video_stream(pr) is None:
+        raise StageFailed(
+            f"{main.name} has no picture, only sound",
+            kind="bad_input",
+            fix="put the video file in the take folder; a sound recording beside it is named with ingest.audio",
+            detail="Check that the main recording plays and shows a picture.",
+        )
+    probes = {"main": pr} | ({"cam": open_recording(cam)} if cam else {})
+    picks, originals, notes = {"main": main, "cam": cam}, {}, []
+    for role, was in list(probes.items()):
+        src = picks[role]
+        picks[role], probes[role], why = plain_copy(ctx, src, was, role)
+        if why:
+            originals[role] = src.name
+            notes.append(f"{src.name} {why}")
+            log("ingest: WARNING: " + notes[-1])
+    main, cam, pr = picks["main"], picks["cam"], probes["main"]
+    vs, aud = video_stream(pr) or {}, audio_streams(pr)
+    seconds = real_duration(pr, main)[0]
+    if seconds < MIN_TAKE_S:
+        raise StageFailed(
+            f"{originals.get('main', main.name)} is only {seconds:.2f} s long: there is nothing to edit",
+            kind="bad_input",
+            fix=f"use a recording of at least {MIN_TAKE_S:g} s",
+            detail="The recording is too short to edit.",
+        )
     info = {
         "main": str(main),
         "cam": str(cam) if cam else None,
         "audio_file": str(ext_audio) if ext_audio else None,
-        "duration": format_duration(pr, main),
+        "duration": seconds,
         "width": vs.get("width"),
         "height": vs.get("height"),
         "fps": fps_of(vs),
@@ -747,8 +843,10 @@ def ingest(ctx: Ctx) -> None:
         "rotation": int((vs.get("tags") or {}).get("rotate", 0) or 0),
         "audio_streams": len(aud),
         "offsets": {},
-        "warnings": [],
+        "warnings": notes,
     }
+    if originals:
+        info["originals"] = originals
     if spans:
         info["clips"] = spans
     if brolls:
@@ -788,12 +886,12 @@ def ingest(ctx: Ctx) -> None:
         )
         info["warnings"].append(msg)
         log("ingest: WARNING: " + msg)
-    if ext_audio and not audio_streams(probe(ext_audio)):
+    if ext_audio and not audio_streams(open_recording(ext_audio)):
         raise StageFailed(f"{ext_audio.name} has no audio stream", detail="Choose a file with an audio track.")
     if ext_audio or aud:
-        _voice_track(ctx, info, ext_audio or main, audio_streams(probe(ext_audio)) if ext_audio else aud)
+        _voice_track(ctx, info, ext_audio or main, audio_streams(open_recording(ext_audio)) if ext_audio else aud)
     else:  # no sound track at all: silence as long as the picture, so the take is edited like a silent one
-        message = f"{main.name} has no sound track: it is edited as a silent video."
+        message = f"{originals.get('main', main.name)} has no sound track: it is edited as a silent video."
         log(f"ingest: {message} (a separate recording: set [ingest] audio)")
         ctx.events.notice("notice", message, fix="to use a separate sound recording, set [ingest] audio")
         silence = ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", f"{info['duration']:.6f}"]
@@ -811,7 +909,7 @@ def ingest(ctx: Ctx) -> None:
         for role, f in extras.items():
             if f is None:
                 continue
-            if not audio_streams(probe(f)):
+            if not audio_streams(open_recording(f)):
                 info["offsets"][role] = 0.0
                 log(f"ingest: {role} has no audio; offset 0 assumed")
                 continue
@@ -826,6 +924,8 @@ def ingest(ctx: Ctx) -> None:
                     f,
                     "-map",
                     "0:a:0",
+                    "-af",
+                    ON_FILE_CLOCK,
                     "-ac",
                     "1",
                     "-ar",
@@ -848,7 +948,7 @@ def ingest(ctx: Ctx) -> None:
     else:
         info["offsets"] = {k: 0.0 for k, f in extras.items() if f}
     info["video_delays"] = video_delays(ctx, main, cam, float(info["fps"]))
-    hold_short_pictures(info, {"main": pr} | ({"cam": probe(cam)} if cam else {}))
+    hold_short_pictures(info, probes)
     write_artifact(ctx.w("ingest.json"), "ingest", info)
 
 

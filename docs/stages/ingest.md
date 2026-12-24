@@ -65,6 +65,16 @@ The choice applies to the file the voice comes from: the main file, or the `inge
 
 The choice and the reason are logged and recorded in `work/ingest.json` under `audio_track`: file, index, title, mode, reason, every candidate with its score, the decision id `track:<10 hex>`, and `override_key: "ingest.audio_track"`. When the file has more than one audio stream, the stage also emits a `considering` / `decided` event pair, so the web UI can show the choice. `ingest.audio_track` is a safe set key, so a take's `edits.json`, an agent or the web UI can override it.
 
+## Recordings that need a plain copy first
+
+Most recordings are read as they are. Three kinds get a copy in `work/clips/` once, so that every later step sees the same whole frames; the log and `work/ingest.json` `warnings` say so, and `originals` names the recording.
+
+- **Cut off** (the recorder crashed, or the copy stopped): the streams are copied unchanged up to the last whole packet, and the take is as long as that. An MP4 without its index cannot be opened by any player; Rushes says that the file is not complete.
+- **Interlaced** (camcorders, tape): each pair of fields becomes one whole frame at the recording's frame rate, so moving edges have no comb lines.
+- **Stretched pixels** (HDV, DV): scaled to square pixels, so the picture has its real shape.
+
+The last two are encoded near-lossless (H.264, CRF 12). Sound is always read on the clock of its picture: when it starts later than the picture, or has a hole, the gap is silence. A recording shorter than half a second is refused.
+
 ## Inputs and outputs
 
 - Input: the video and audio files in the take folder (the folder itself, not subfolders).

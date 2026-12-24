@@ -33,6 +33,7 @@ from pathlib import Path
 import numpy as np
 
 from .ffpipe import Pipe
+from .media import ON_FILE_CLOCK
 from .mediapipe_runtime import mediapipe_available, model_option
 
 FPS = 30.0
@@ -91,7 +92,7 @@ def _frames(path: Path, start: float, dur: float) -> Iterator[np.ndarray]:
 def _audio(path: Path, start: float, dur: float) -> np.ndarray:
     raw = subprocess.run(
         ["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(path), "-map", "0:a:0",
-         "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
+         "-af", ON_FILE_CLOCK, "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
         capture_output=True,
         check=True,
     ).stdout  # fmt: skip

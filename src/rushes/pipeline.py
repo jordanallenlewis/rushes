@@ -45,7 +45,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from . import lease, overlays, procs
 from .artifacts import read_artifact, stale_reason, validation_on, write_artifact
 from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_key
-from .contract import RushesError
+from .contract import RushesError, storage_error
 from .events import Events
 from .profiles import Profile
 from .util import fhash, jload, jsave, log, now, restore_replaced, stderr_of
@@ -1159,20 +1159,26 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         st.fn(ctx)
         ok, err, info = True, None, {}
     except RushesError as e:  # StageFailed, EngineError, licence_blocked, ...
+        e = storage_error(e, ctx.outdir) or e
         ok, err, info = False, str(e), {"kind": e.envelope_kind, "fix": e.fix, **failure_fields(st.name, e.envelope_kind, e)}
     except KeyboardInterrupt:  # Ctrl-C: record it (never leave "running" behind), then let the CLI report it
         ctx.stage = None
         mark(ctx, st.name, "failed", key=None, secs=round(time.time() - t, 1), error="interrupted", kind="interrupted")
         raise
     except Exception as e:  # noqa: BLE001
+        storage = storage_error(e, ctx.outdir)
         ok, err, info = (
-            False,
-            f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=-_TRACEBACK_FRAMES)}",
-            {
-                "kind": "internal",
-                "fix": "read the traceback in state.json, then report a bug",
-                **failure_fields(st.name, "internal"),
-            },
+            (False, storage.message, {"kind": storage.kind, "fix": storage.fix, **failure_fields(st.name, storage.kind, storage)})
+            if storage is not None
+            else (
+                False,
+                f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=-_TRACEBACK_FRAMES)}",
+                {
+                    "kind": "internal",
+                    "fix": "read the traceback in state.json, then report a bug",
+                    **failure_fields(st.name, "internal"),
+                },
+            )
         )
     finally:
         RUN.reset(run_token)

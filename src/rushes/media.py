@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -49,6 +50,73 @@ def duration(p: str | Path) -> float:
     return format_duration(probe(p), p)
 
 
+# Decoded sound on the file's own clock, the one its picture is read on: silence where the sound starts late or has a
+# hole, no stretching. Without it ffmpeg writes the samples back to back and everything after the hole comes too early.
+ON_FILE_CLOCK = "aresample=async=1:first_pts=0"
+TAIL_LOOK_S = 2.0  # the last packets are looked for from this long before the end a file claims
+CUT_OFF_S = 1.0  # a file whose last packet ends this long before the end it claims was cut off
+
+
+def open_recording(p: str | Path) -> dict:
+    """`probe`, or a ``bad_input`` error that says in plain words why the file does not open."""
+    p = Path(p)
+    if not p.stat().st_size:
+        raise RushesError("bad_input", f"{p.name} is empty (0 bytes)", file=str(p), fix="copy it again from the camera")
+    try:
+        return probe(p)
+    except subprocess.CalledProcessError as e:
+        if "moov atom not found" in (e.stderr or "") and _is_mp4(p):
+            why = f"{p.name} is not complete: the recording or the copy stopped before the end was written"
+            fix = "copy it again from the camera; if it is broken there too, a video repair tool may save it"
+        else:
+            why = f"{p.name} is damaged or not a video or sound file"
+            fix = "check that it plays in a video player; copy or export it again, or take it out of the folder"
+        raise RushesError("bad_input", why, file=str(p), fix=fix) from e
+
+
+def _is_mp4(p: Path) -> bool:
+    with p.open("rb") as f:
+        return f.read(12)[4:8] in (b"ftyp", b"mdat", b"wide", b"free", b"skip")
+
+
+def _last_packet(p: str | Path, start: float | None = None) -> float | None:
+    """When the last packet ends, on the file's own timestamps (read from ``start`` on); None when there is none."""
+    part = [] if start is None else ["-read_intervals", f"{max(0.0, start):.3f}%"]
+    cmd = ["ffprobe", "-v", "error", *part, "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", str(p)]
+    last = None
+    with subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace"
+    ) as proc:
+        for line in proc.stdout or ():  # one line a packet: an hour of them is never held in memory
+            at, _, lasts = line.strip().partition(",")
+            try:
+                end = float(at) + (float(lasts.strip(",")) if lasts.strip(",") not in ("", "N/A") else 0.0)
+            except ValueError:
+                continue
+            last = end if last is None else max(last, end)
+    return last
+
+
+def real_duration(pr: dict, p: str | Path) -> tuple[float, bool]:
+    """``(seconds, cut off)``: how long the file really is. A recorder that crashed or a copy that stopped leaves a
+    file that claims no length, or its old one; then the last packet says it."""
+    fmt = pr.get("format") or {}
+    zero = float(fmt.get("start_time") or 0.0)
+    try:
+        claimed = format_duration(pr, p)
+        end = _last_packet(p, zero + claimed - TAIL_LOOK_S)
+        if end is not None and end - zero >= claimed - CUT_OFF_S:
+            return claimed, False
+    except RushesError:
+        claimed = None
+    end = _last_packet(p)
+    if end is None or end <= zero:
+        return format_duration(pr, p), False
+    if claimed is not None and end - zero >= claimed - CUT_OFF_S:  # a file that cannot be read from the middle
+        return claimed, False
+    return end - zero, True
+
+
 def video_stream(pr: dict) -> dict | None:
     return next(
         (s for s in pr["streams"] if s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic")), None
@@ -58,12 +126,18 @@ def video_stream(pr: dict) -> dict | None:
 def picture_end(pr: dict) -> float | None:
     """Seconds from the file's start (what a decode counts from) to the end of its picture: the video stream's start
     plus its duration. None when the container does not say (the picture is then taken to run as long as the file)."""
-    vs = video_stream(pr)
+    vs = video_stream(pr) or {}
+    zero = float((pr.get("format") or {}).get("start_time") or 0.0)
     try:
-        dur = float((vs or {})["duration"])
+        dur = float(vs["duration"])
     except (KeyError, TypeError, ValueError):
-        return None
-    start = float(vs.get("start_time") or 0.0) - float((pr.get("format") or {}).get("start_time") or 0.0)
+        tagged = str((vs.get("tags") or {}).get("DURATION") or "").split(":")  # Matroska: when the stream ends
+        try:
+            hours, minutes, seconds = map(float, tagged)
+        except ValueError:
+            return None
+        return round(max(0.0, hours * 3600 + minutes * 60 + seconds - zero), 6)
+    start = float(vs.get("start_time") or 0.0) - zero
     return round(max(0.0, start) + dur, 6)
 
 
@@ -188,6 +262,10 @@ _SPACES = {
 }
 
 
+# the kinds of picture that can hold limited range (ffmpeg takes the one nearest to the source)
+LIMITED_FORMATS = "|".join(f"yuv{c}p{depth}" for depth in ("", "10le", "12le") for c in (420, 422, 444))
+
+
 @dataclass(frozen=True)
 class Colour:
     """The master's colour, decided once per render: every picture run is tagged with it, every RGB(A) overlay is
@@ -209,7 +287,8 @@ class Colour:
     def tag(self) -> str:
         """Filter fragment for a picture run: tag the frames, convert full range to limited when needed."""
         f = self.setparams(self.src_range)
-        return f + (",scale=out_range=tv,setparams=range=tv" if self.src_range == "pc" else "")
+        # without the formats ffmpeg may keep the picture in its "J" kind (always full range) and only the label changes
+        return f + (f",scale=out_range=tv,format={LIMITED_FORMATS},setparams=range=tv" if self.src_range == "pc" else "")
 
     def to_rgb_overlay(self) -> str:
         """Options for the ``scale`` that brings an overlay clip into this colour (RGB -> YUV with the right matrix)."""
