@@ -1,1 +1,0 @@
-The light read for storyboards: a folder of recordings is probed, heard, aligned and looked at in seconds, file by file, and a second read of the same files is immediate. A damaged file is named and the rest is used (#849).

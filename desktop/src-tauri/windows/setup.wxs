@@ -5,7 +5,7 @@
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Fragment>
     <!-- As people know the version. Windows Installer knows only numbers: scripts/app_version.py writes both. -->
-    <Property Id="RUSHES_VERSION" Value="0.4.0-beta.1" Secure="yes" />
+    <Property Id="RUSHES_VERSION" Value="0.4.0-beta.2" Secure="yes" />
   </Fragment>
   <Fragment>
     <UI Id="RushesSetup">

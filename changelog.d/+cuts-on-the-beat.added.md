@@ -1,1 +1,0 @@
-Highlights edits with music now cut on its beat: every shot lasts whole beats, bigger changes fall on the bar, the music starts at an energetic part of the track, and qa measures the finished file (`cut.on_beat`, `sound.music_start`).

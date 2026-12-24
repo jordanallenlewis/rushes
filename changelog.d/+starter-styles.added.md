@@ -1,1 +1,0 @@
-Ten starter styles for the first day, from a talk to the camera to action, travel and a fast upright short, each with a page that says what it is for, what it needs and what it cannot do. Download one from `examples/styles` and use it with `--profile`, or add it with `rushes profile import`.

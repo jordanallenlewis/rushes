@@ -1,1 +1,0 @@
-Review on a phone shows the video and the first decision together: arranging, cropping, notes on the picture, comparing and zoom wait behind one button, "Picture tools", which says when one of them is on.

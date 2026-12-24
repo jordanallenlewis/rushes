@@ -1,1 +1,0 @@
-The desktop app for Windows now comes as one MSI, `Rushes-windows-x64.msi`, in place of the setup program. It installs without an administrator, has windows in the look of Rushes to install, update, repair and remove it, replaces a test version from the setup program in its place, and works without a window through `msiexec`.

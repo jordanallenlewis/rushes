@@ -1,1 +1,0 @@
-Rushes can read a hub of shared styles on the internet: it believes only the hub's signed list, keeps a copy for when the hub is down, never contacts it during a run, and one setting (`[hub] enabled = false`) switches it off.

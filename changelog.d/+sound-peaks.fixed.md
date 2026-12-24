@@ -1,1 +1,0 @@
-Drums and room noise in a video no longer come out with loud crackles now and then, or stop the run with "Samples hit full scale": the sound encoder keeps the peaks of the mix, and Rushes checks the finished sound and repairs a raised peak.

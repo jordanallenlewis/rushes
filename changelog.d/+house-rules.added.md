@@ -1,1 +1,0 @@
-House rules in one place (`skills/rushes/HOUSE.md`) go with every AI job and override the bundled editing skills: one caption line, no cards unless asked for, no quota of changes, no text that repeats the voice, an ending on footage.
