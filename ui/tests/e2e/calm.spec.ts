@@ -146,8 +146,8 @@ test.describe('New project, the last step', () => {
 
 test('Escape closes the pairing dialog from every control and gives the focus back', async ({ page }) => {
   await page.goto('#/hardware');
-  const open = page.getByRole('button', { name: 'Add worker' });
-  const dialog = page.getByRole('dialog', { name: 'Add worker' });
+  const open = page.getByRole('button', { name: 'Add device' });
+  const dialog = page.getByRole('dialog', { name: 'Add device' });
   await open.click();
   const count = await dialog.locator('a[href], button:not([disabled]), input:not([disabled])').count();
   await page.keyboard.press('Escape');

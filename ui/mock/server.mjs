@@ -808,10 +808,29 @@ const liveRoute = (method, where, cap, command, answer) => route(method, where, 
 liveRoute('GET', '/api/hardware/live', 'hardware_live', 'serve hardware live', () => liveSample());
 // Like serve's /api/workers (#776): the worker RUSHES_REMOTE_URL names, plus workers paired with a code. A host that
 // ends in .example answers (down.* does not) and is showing the code 246 810 on its own screen (a code opens only on
-// the computer that shares itself); this computer can be shared too, with its own code and pairs.
+// the device that shares itself); this one can be shared too, with its own code and pairs. A pair works both ways; an
+// address that starts with old- is a device with an older Rushes, one with blocked- does not reach this one.
 const PAIR_CODE = '246810';
 const paired = [];
-const sharing = { on: false, address: null, code: null, code_s: null, error: null, restored: false, waiting: false, pairs: [], paired: null, about: "Computers on this network that you pair with can send footage here and run Rushes' models on this computer's GPU and processor." };
+const SHARE_ABOUT = "Devices you pair with can send footage here and run Rushes' models on this device. Your own edits come first. With discovery installed, this network also sees its GPU, memory and Rushes version.";
+const NO_WALL = { state: null, text: '', steps: [], command: '', scope: '', reached: false, permission: false };
+const sharing = { asks: [], declined: false, on: false, address: null, code: null, code_s: null, error: null, restored: false, waiting: false, pairs: [], paired: null, firewall: { ...NO_WALL }, about: SHARE_ABOUT };
+// The firewall of the mock's computer (POST /mock/firewall): null lets others in; "ask" is a new Windows computer whose
+// owner says Yes, "no" one who says No; "public" a network Windows calls public. The words are those of firewall.py.
+let wall = null;
+const ASK = { ...NO_WALL, state: 'ask', text: 'Windows keeps other devices out until you allow Rushes.', steps: ['Press Continue. Windows then asks if an app may make changes to this device.', 'The question names Windows PowerShell, not Rushes: Rushes uses that part of Windows to add its permission.', "Choose Yes. If Windows asks for a password, it is the one of this device's administrator.", 'No question in sight? Look for a shield in the taskbar and press it.'], scope: 'The permission is a firewall rule named Rushes sharing. It lets in only devices on this private network, only to the program that shares, on port 8792 and 5353 (so that Find devices sees this one).' };
+const SAID_NO = { ...ASK, text: 'Windows did not get your permission, so nothing is shared and nothing was changed.', steps: ['To try again, press Continue and choose Yes when Windows asks.', ...ASK.steps.slice(1)] };
+const PUBLIC = { ...NO_WALL, state: 'blocked', text: 'Windows treats this network as public, like one in a café, so it hides this device from the others. If this is your home or office network, tell Windows so.', steps: ['Open Windows Settings, then Network & internet.', 'Choose Properties of the network you are connected to (Ethernet or Wi-Fi).', 'Under Network profile type, choose Private network.'] };
+/** Switch sharing on, unless the firewall has a question first: whether it is on. */
+function shareNow(allow) {
+  if (sharing.on) return true;
+  const stop = wall === 'public' ? PUBLIC : wall && !allow ? ASK : wall === 'no' ? SAID_NO : null;
+  if (stop) { sharing.firewall = stop; return false; }
+  const permission = !!wall || sharing.firewall.permission;
+  Object.assign(sharing, { on: true, declined: false, address: 'https://studio-pc.local:8792', restored: false, firewall: { ...NO_WALL, state: 'open', text: 'Windows Firewall lets devices on this network reach Rushes.', permission } });
+  return true;
+}
+route('POST', '/mock/firewall', async (req, res) => { wall = (await body(req))?.wall ?? null; sharing.firewall = { ...NO_WALL }; send(res, 200, env('mock firewall', { wall })); });
 function hostOf(text) {
   const t = String(text ?? '').trim();
   try { return new URL(/^[a-z]+:\/\//i.test(t) ? t : `https://${t}`).hostname; } catch { return ''; }
@@ -824,19 +843,61 @@ let drew = false;
 liveRoute('GET', '/api/studio/shown', 'setup', 'serve studio shown', () => ({ shown: drew }));
 liveRoute('POST', '/api/studio/shown', 'setup', 'serve studio shown', () => ({ shown: (drew = true) }));
 liveRoute('GET', '/api/workers', 'workers', 'serve workers', () => ({ local: hardware.name, workers: workerRows(), sharing }));
-liveRoute('POST', '/api/workers/search', 'workers', 'serve workers search', () => ({ workers: [], note: 'No computers found.' }));
+liveRoute('POST', '/api/workers/search', 'workers', 'serve workers search', () => ({ workers: [], note: 'No devices found.' }));
 liveRoute('POST', '/api/workers', 'workers', 'serve workers pair', (b) => {
   const host = hostOf(b.address);
+  if (b.share && !shareNow(b.allow === true)) {
+    const asked = { ...sharing };
+    sharing.firewall = { ...NO_WALL };
+    return { worker: null, pair: null, sharing: asked };
+  }
   if (!host) return { refused: "type the other computer's address: the one it shows, or its name such as gpu-box.local" };
-  if (!host.endsWith('.example') || host.startsWith('down.')) return { refused: `the other computer does not answer at https://${host}:8792: is sharing on there?` };
+  if (!host.endsWith('.example') || host.startsWith('down.')) return { refused: `the other device does not answer at https://${host}:8792. Its firewall may be keeping this one out: on that device, open Hardware in Rushes and look under Others may use this device. It says whether its firewall lets others in, and what to press. Check too that both are on the same network.` };
   if (String(b.code).replace(/\D/g, '') !== PAIR_CODE) return { refused: 'wrong code (2 tries left), or that address is not the computer showing it: check the code shown on that computer' };
   const address = `https://${host}:8792`;
   const big = host.startsWith('gpu-box');
-  const w = { id: `w${Date.now().toString(36)}`, address, name: big ? 'Example GPU 24' : 'Example GPU 12', source: 'paired', version: '0.4.0', state: 'ok', why: '', update: null, devices: [{ backend: 'cuda', memory_gb: big ? 24 : 12, on: true }] };
+  const old = host.startsWith('old-');
+  const reached = old || !sharing.on ? null : !host.startsWith('blocked-');
+  if (reached) sharing.firewall = { ...sharing.firewall, reached: true };
+  const w = { id: `w${Date.now().toString(36)}`, reached: reached !== false, both: !old, offer: null, said: '', address, name: big ? 'Example GPU 24' : 'Example GPU 12', source: 'paired', version: '0.4.0', state: 'ok', why: '', update: null, devices: [{ backend: 'cuda', memory_gb: big ? 24 : 12, on: true }] };
   w.devices[0].name = w.machine = w.name;
   paired.splice(0, paired.length, ...paired.filter((x) => x.address !== address), w);
-  return { worker: w, workers: workerRows() };
+  if (!old) sharing.pairs = [...sharing.pairs, { id: `p-${w.id}`, name: w.name, added: Math.round(Date.now() / 1000), used: null, both: true }];
+  return { worker: w, workers: workerRows(), pair: { both: !old, reached }, sharing };
 });
+liveRoute('POST', '/api/workers/{worker}/both', 'workers', 'serve workers both', (b, p) => {
+  const w = paired.find((x) => x.id === p.worker);
+  if (!w) return { refused: 'that device is not paired here', status: 404 };
+  if (!shareNow(false)) return { number: null, state: 'firewall', workers: workerRows(), sharing };
+  w.offer = '482 913';
+  return { number: w.offer, state: 'waiting', workers: workerRows(), sharing };
+});
+liveRoute('POST', '/api/sharing/pairs/{pair}/answer', 'sharing', 'serve sharing pair answer', (b, p) => {
+  const ask = sharing.asks.find((x) => x.id === p.pair);
+  if (!ask) return { refused: 'that question is no longer open: ask again on the other device' };
+  sharing.asks = sharing.asks.filter((x) => x !== ask);
+  if (b.allow) sharing.pairs = sharing.pairs.map((x) => (x.id === p.pair ? { ...x, both: true } : x));
+  return sharing;
+});
+CAPS.readiness = CAPS.workers;
+const prepared = new Set();
+const readiness = (id) => {
+  const ready = id === 'local' || prepared.has(id);
+  const part = { id: 'birefnet-general-lite', name: 'Person separation', size: 224005088, licence: 'MIT', download: true };
+  return { tasks: [{ name: 'Separate a person', state: ready ? 'ready' : 'missing', missing: ready ? [] : [part.id] }], parts: ready ? [] : [part] };
+};
+liveRoute('GET', '/api/workers/{worker}/readiness', 'readiness', 'serve readiness', (_, p) => readiness(p.worker));
+liveRoute('POST', '/api/workers/{worker}/readiness', 'readiness', 'serve readiness', (b, p) => {
+  if (b.ids?.[0] !== 'birefnet-general-lite') return { refused: 'Unknown part' };
+  prepared.add(p.worker);
+  return { ...readiness(p.worker), job: { state: 'downloading', done: 12000000, total: 224005088 } };
+});
+liveRoute('POST', '/api/sharing/preparation', 'readiness', 'serve sharing preparation', b => {
+  if ('automatic' in b) sharing.automatic = b.automatic;
+  else sharing.preparation = null;
+  return sharing;
+});
+
 liveRoute('POST', '/api/workers/{worker}/name', 'workers', 'serve computer name', (b, p) => {
   const target = p.worker === 'local' ? hardware : p.worker === 'env' ? hardware.worker : workerById(p.worker);
   if (!target) return { refused: 'No such computer.' };
@@ -846,40 +907,57 @@ liveRoute('POST', '/api/workers/{worker}/name', 'workers', 'serve computer name'
 });
 liveRoute('POST', '/api/workers/{worker}/test', 'workers', 'serve workers test', (b, p) => {
   const w = workerById(p.worker);
-  if (!w) return { refused: 'no such worker', status: 404 };
+  if (!w) return { refused: 'no such device', status: 404 };
   const ok = w.state === 'ok' || w.state === 'busy';
   return { ok, name: w.name, memory_gb: w.devices[0]?.memory_gb ?? null, message: ok ? 'Answered in 12 ms. No footage was sent.' : `It does not answer (${w.why}).`, worker: w };
 });
 liveRoute('POST', '/api/workers/{worker}/device', 'workers', 'serve workers device', (b, p) => {
   const w = paired.find((x) => x.id === p.worker);
-  if (!w) return { refused: 'that worker is not paired with this computer', status: 404 };
+  if (!w) return { refused: 'that device is not paired with this one', status: 404 };
   for (const d of w.devices) if (d.backend === b.backend) d.on = b.on === true;
   return { workers: workerRows() };
 });
 liveRoute('POST', '/api/workers/{worker}/remove', 'workers', 'serve workers remove', (b, p) => {
   const at = paired.findIndex((x) => x.id === p.worker);
-  if (at < 0) return { refused: 'no such worker', status: 404 };
+  if (at < 0) return { refused: 'no such device', status: 404 };
+  sharing.pairs = sharing.pairs.filter((x) => x.id !== `p-${paired[at].id}`);
   paired.splice(at, 1);
   return { workers: workerRows() };
 });
 CAPS.sharing = CAPS.workers;
 liveRoute('GET', '/api/sharing', 'sharing', 'serve sharing', () => sharing);
-liveRoute('POST', '/api/sharing', 'sharing', 'serve sharing', (b) => Object.assign(sharing, b.on === true
-  ? { on: true, address: 'https://studio-pc.local:8792', restored: false }
-  : { on: false, address: null, code: null, code_s: null, error: null, restored: false, waiting: false }));
+liveRoute('POST', '/api/sharing', 'sharing', 'serve sharing', (b) => {
+  if (b.on === true) shareNow(b.allow === true);
+  else {
+    const permission = b.forget ? false : sharing.firewall.permission;
+    Object.assign(sharing, { on: false, declined: true, asks: [], automatic: false, preparation: null, address: null, code: null, code_s: null, error: null, restored: false, waiting: false, firewall: { ...NO_WALL, permission } });
+  }
+  return sharing;
+});
 // Show a code: the mock's other computer then pairs at once (as if someone typed it there), so the list and the
 // announcement show.
 liveRoute('POST', '/api/sharing/code', 'sharing', 'serve sharing code', () => {
-  if (!sharing.on) return { refused: 'switch on Share this computer first' };
+  if (!sharing.on) return { refused: 'switch on Others may use this device first' };
   const added = Math.round(Date.now() / 1000);
-  const pair = { id: `p${added.toString(36)}`, name: 'Example laptop', added, used: null };
-  return Object.assign(sharing, { code: '135 790', code_s: 120, pairs: [...sharing.pairs, pair], paired: pair });
+  const pair = { id: `p${added.toString(36)}`, name: 'Example laptop', added, used: null, both: true };
+  if (!sharing.automatic) sharing.preparation = { key: 'one', pair: pair.id, state: 'waiting', total: 224005088, parts: readiness('other').parts };
+  return Object.assign(sharing, { code: '135 790', code_s: 120, pairs: [...sharing.pairs, pair], paired: { ...pair, reached: true } });
 });
 liveRoute('POST', '/api/sharing/pairs/{pair}/remove', 'sharing', 'serve sharing pair remove', (b, p) => {
   if (!sharing.pairs.some((x) => x.id === p.pair)) return { refused: 'no such pair', status: 404 };
   sharing.pairs = sharing.pairs.filter((x) => x.id !== p.pair);
   if (sharing.paired?.id === p.pair) sharing.paired = null;
+  const at = paired.findIndex((x) => `p-${x.id}` === p.pair);
+  if (at >= 0) paired.splice(at, 1);
   return sharing;
+});
+// POST /mock/ask {}: a laptop paired in one direction asks for the other one, for tests.
+route('POST', '/mock/ask', async (req, res) => {
+  const id = 'pask';
+  Object.assign(sharing, { on: true, address: 'https://studio-pc.local:8792' });
+  sharing.pairs = [...sharing.pairs.filter((x) => x.id !== id), { id, name: 'Example laptop', added: Math.round(Date.now() / 1000), used: null, both: false }];
+  sharing.asks = [{ id, name: 'Example laptop', address: 'https://laptop.example:8792', number: '482 913', left_s: 290 }];
+  send(res, 200, env('mock ask', {}));
 });
 route('POST', '/mock/hardware', async (req, res) => {
   const b = await body(req);
@@ -892,7 +970,7 @@ setupRoute('POST', '/api/setup/check', 'serve setup check', () => ({
   rows: [
     { what: 'Model calculation', where: hardware.gpu.chosen ? 'Example GPU 16' : 'CPU', state: 'ok', text: 'Ran in 1.9 ms' },
     { what: 'Video export', where: hardware.gpu.chosen ? 'GPU' : 'CPU', state: 'ok', text: '2 s of 1080p video in 0.3 s (h264_nvenc)' },
-    ...(hardware.worker?.chosen ? [{ what: 'Worker', where: hardware.worker.name, state: 'ok', text: 'Answered in 12 ms. No footage was sent.' }] : []),
+    ...(hardware.worker?.chosen ? [{ what: 'Other device', where: hardware.worker.name, state: 'ok', text: 'Answered in 12 ms. No footage was sent.' }] : []),
     aiChoice.service === 'none' ? { what: 'AI', where: 'No AI', state: 'skipped', text: 'Off. Every step uses its own rules.' } : { what: 'AI', where: 'Local model server', state: 'ok', text: 'Answered in 0.4 s' },
   ],
   estimate: { speed: 6.67, encoder: 'h264_nvenc' },

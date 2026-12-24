@@ -484,7 +484,7 @@ def _worker_row(remote: str) -> dict[str, Any] | None:
     if st.state == "none":
         if remote != "on" or _paired():  # paired workers have their own rows (GET /api/workers)
             return None
-        why = "You chose a worker, but RUSHES_REMOTE_URL is not set where Rushes was started."
+        why = "You chose another device, but RUSHES_REMOTE_URL is not set where Rushes was started."
         return {"address": "", "name": "", "memory_gb": None, "state": "missing", "why": why, "chosen": True}
     mem = [v for v in st.device_memory_gb.values() if isinstance(v, (int, float))]
     return {
@@ -578,7 +578,7 @@ def missing(get: Callable[..., Any], *, ask_worker: bool = True) -> tuple[list[s
         if why:
             gone.append(why)
         else:
-            left = left or "the worker"
+            left = left or "the other device"
     return gone, left
 
 
@@ -598,11 +598,13 @@ def _worker_gone(ask: bool) -> str | None:
         cfg = remote.config_from_env()
     except (OSError, ValueError) as e:
         if not paired:
-            return f"the worker you chose cannot be used ({remote.printable(remote.redact_url(str(e)))})"
+            return f"the device you chose cannot be used ({remote.printable(remote.redact_url(str(e)))})"
         cfg = None
     cfgs = ([cfg] if cfg is not None else []) + [c for c in paired if cfg is None or c.url != cfg.url]
+    if not cfgs and remote.paired_configs(quiet=True):
+        return "no paired device is shared now: switch on Others may use this device there"
     if not cfgs:
-        return "the worker you chose has no address here (RUSHES_REMOTE_URL is not set)"
+        return "the device you chose has no address here (RUSHES_REMOTE_URL is not set)"
     if not ask:
         return None
     whys = []
@@ -617,8 +619,8 @@ def _worker_gone(ask: bool) -> str | None:
         else:
             return None
     if len(whys) == 1:
-        return f"the worker you chose, {whys[0]}"
-    return "no worker you chose answers: " + "; ".join(whys)
+        return f"the device you chose, {whys[0]}"
+    return "no device you chose answers: " + "; ".join(whys)
 
 
 # ------------------------------------------------------------------------------------------------- the short test
@@ -642,7 +644,7 @@ def check(ai: Callable[[], dict[str, Any]]) -> dict[str, Any]:
             paired = workers.row(cfg)
             state = {"ok": "ok", "busy": "skipped"}.get(paired["state"], "failed")
             text = {"ok": "Answered. No footage was sent.", "busy": "The GPU is busy."}.get(paired["state"], paired["why"])
-            rows.append(_row(f"Worker {paired['address']}", paired["name"] or "Paired computer", state, text))
+            rows.append(_row(f"Paired device {paired['address']}", paired["name"] or "Paired device", state, text))
     rows.append(ai())
     estimate = next((r.pop("estimate") for r in rows if "estimate" in r), None)
     edit = _check_edit()
@@ -773,10 +775,10 @@ def _check_worker() -> dict[str, Any] | None:
         return None
     where = workers.identity(st, st.worker)["name"]
     if st.state == "ok":
-        return _row("Worker", where, "ok", f"Answered in {ms:.0f} ms. No footage was sent.")
+        return _row("Other device", where, "ok", f"Answered in {ms:.0f} ms. No footage was sent.")
     if st.state == "busy":
-        return _row("Worker", where, "skipped", "It answers, but its GPU is busy now.")
-    return _row("Worker", where, "failed", f"It does not answer ({st.reason}).")
+        return _row("Other device", where, "skipped", "It answers, but its GPU is busy now.")
+    return _row("Other device", where, "failed", f"It does not answer ({st.reason}).")
 
 
 # A tiny ONNX model written by hand (protobuf: a key, then a varint or a length and bytes), so the check needs no

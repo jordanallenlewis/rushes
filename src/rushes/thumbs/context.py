@@ -21,7 +21,7 @@ def _grab_rgb(src: str, at: float, width: int | None) -> np.ndarray | None:
     return np.asarray(Image.open(io.BytesIO(raw)).convert("RGB")) if raw else None
 
 
-def _stats(rgb: np.ndarray) -> dict[str, float]:
+def frame_stats(rgb: np.ndarray) -> dict[str, float]:
     value = np.asarray(rgb, np.uint8)
     luma = cv2.cvtColor(value, cv2.COLOR_RGB2GRAY)
     channels = value.astype(np.float32)
@@ -30,6 +30,11 @@ def _stats(rgb: np.ndarray) -> dict[str, float]:
     detail = float(cv2.Laplacian(luma, cv2.CV_32F).var())
     saturation = float(np.mean(maximum - minimum))
     return {"colourfulness": colourfulness, "detail": detail, "luma": float(luma.mean()), "saturation": saturation}
+
+
+def appeal(stats: dict[str, float]) -> float:
+    """How much a real frame has to look at: clear colour, sharp detail, enough light (``frame_stats``)."""
+    return stats["colourfulness"] * float(np.log1p(stats["detail"])) * min(1.0, stats["luma"] / 60.0)
 
 
 def broll_frames(broll: dict | None, ingest: dict | None = None, samples: int = BROLL_SAMPLES) -> list[dict]:
@@ -51,8 +56,8 @@ def broll_frames(broll: dict | None, ingest: dict | None = None, samples: int = 
             rgb = _grab_rgb(path, at, BROLL_SCORE_W)
             if rgb is None:
                 continue
-            stats = _stats(rgb)
-            score = stats["colourfulness"] * float(np.log1p(stats["detail"])) * min(1.0, stats["luma"] / 60.0)
+            stats = frame_stats(rgb)
+            score = appeal(stats)
             row = {"insert": name, "file": path, "t": round(at, 3), **stats, "score": round(score, 3)}
             if name not in best or row["score"] > best[name]["score"]:
                 best[name] = row

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Client } from '../../src/lib/api';
-import { diskPath, exportChoices, fileUrl, gateLine, grouped, groupOf, itemSize, loadOutputs, outputItems, shareLink, srtCues, type OutputFile } from '../../src/lib/outputs';
+import { diskPath, exportChoices, fileUrl, gateLine, thumbnailSummary, grouped, groupOf, itemSize, loadOutputs, outputItems, shareLink, srtCues, type OutputFile } from '../../src/lib/outputs';
 
 const f = (path: string, size = 1024, kind: OutputFile['kind'] = 'other'): OutputFile => ({ path, size, mtime: null, kind });
 const RUN = [f('out/short_2.mp4', 2e6, 'video'), f('out/master.mp4', 12 * 1024 ** 2, 'video'), f('out/short_1.mp4', 2e6, 'video'), f('out/thumbnail_1.jpg', 9000, 'image'), f('out/thumbnail_2.jpg', 9000, 'image'), f('out/captions.srt', 300, 'text'), f('out/captions.vtt', 300, 'text'), f('out/meta.json', 200, 'json'), f('out/qa.json', 200, 'json'), f('out/contact.jpg', 5000, 'image'), f('out/timeline.edl', 100, 'text')];
@@ -34,6 +34,10 @@ describe('the outputs list', () => {
     expect(exportChoices(items[0], [RUN[1]])[1]).toMatchObject({ detail: 'No Shorts in this run', files: [] });
     expect(exportChoices(items.find((i) => i.label === 'Captions')!, RUN).map((c) => c.label)).toEqual(['Save captions.srt', 'Save captions.vtt']);
     expect(exportChoices(items.find((i) => i.label === 'Short 1')!, RUN).map((c) => c.label)).toEqual(['Shorts / vertical']);
+  });
+  it('says why there are fewer thumbnails, and nothing for older or broken results', () => {
+    expect(thumbnailSummary('{"items":[],"summary":"2 thumbnails: the other picture was too weak"}')).toBe('2 thumbnails: the other picture was too weak');
+    for (const text of [undefined, '', '{', 'null', '{}', '{"summary":""}', '{"summary":3}']) expect(thumbnailSummary(text)).toBe('');
   });
   it('says a thumbnail check in one line', () => {
     expect(gateLine(undefined)).toBeNull();

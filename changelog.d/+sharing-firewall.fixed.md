@@ -1,0 +1,1 @@
+**Others may use this device** explains the permission it needs before Windows or macOS asks, under Hardware and in Add device before anything is paired. It asks Windows only for the private network and the ports it uses, and both devices say in plain words when a firewall keeps the other one out.

@@ -60,7 +60,7 @@ test.describe('hardware', () => {
     await expect(rows).toHaveCount(4);
     expect(await rows.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))).toEqual([56, 56, 56, 56]);
     await expect(device(page, 'nvidia-0')).toContainText('Local GPU');
-    await expect(device(page, 'worker')).toContainText('Remote worker');
+    await expect(device(page, 'worker')).toContainText('Remote GPU');
     await expect(device(page, 'cpu')).toContainText('CPU');
     await expect(state(page, 'intel-0')).toHaveText('Not used');
     await expect(device(page, 'intel-0')).toContainText('Built-in graphics');
@@ -93,7 +93,7 @@ test.describe('hardware', () => {
     await expect(page.getByRole('switch', { name: 'Use Example GPU 24 for Rushes' })).toHaveAttribute('aria-checked', 'true');
     await expect(device(page, 'cpu').getByRole('switch')).toHaveCount(0);
     // adding a worker is a secondary action: this screen has no primary button
-    await expect(page.getByRole('button', { name: 'Add worker' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add device' })).toBeVisible();
     await expect(page.locator('#app .btn.primary:visible')).toHaveCount(0);
   });
 
@@ -204,7 +204,7 @@ test.describe('hardware', () => {
     await expect(keep).toBeVisible(); // "More options" stays open
   });
 
-  test('every control is in the palette: "Use GPU…" from another screen, the switches, "Add worker"', async ({ page }) => {
+  test('every control is in the palette: "Use GPU…" from another screen, the switches, "Add device"', async ({ page }) => {
     await page.goto('');
     await expect(page.locator('article[data-take]').first()).toBeVisible();
     await run(page, 'use gpu', 'Use GPU…');
@@ -216,33 +216,33 @@ test.describe('hardware', () => {
     await expect(state(page, 'nvidia-0')).toHaveText('Off');
     await run(page, 'use the gpu', 'Use the GPU for Rushes: turn on');
     await expect(gpu).toHaveAttribute('aria-checked', 'true');
-    await run(page, 'use the worker', 'Use the worker for Rushes: turn off');
+    await run(page, 'use the remote device', 'Use the remote device for Rushes: turn off');
     await expect(page.getByRole('switch', { name: 'Use Example GPU 24 for Rushes' })).toHaveAttribute('aria-checked', 'false');
-    await run(page, 'use the worker', 'Use the worker for Rushes: turn on');
-    await run(page, 'test the connection', 'Test the connection to the worker');
+    await run(page, 'use the remote device', 'Use the remote device for Rushes: turn on');
+    await run(page, 'test the connection', 'Test the connection to the device');
     await expect(details(page).getByRole('status')).toHaveText('Answered in 12 ms. No footage was sent.');
     await run(page, 'keep the gpu reserved', `${KEEP}: turn on`);
     await expect(details(page).getByRole('heading', { name: 'Example GPU 24' })).toBeVisible();
     await run(page, 'keep the gpu reserved', `${KEEP}: turn off`);
 
     await page.goto('#/settings');
-    await run(page, 'add worker', 'Add worker…');
+    await run(page, 'add device', 'Add device…');
     await expect(page).toHaveURL(/#\/hardware$/);
-    await expect(page.getByRole('dialog', { name: 'Add worker' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Add device' })).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog', { name: 'Add worker' })).toBeHidden();
+    await expect(page.getByRole('dialog', { name: 'Add device' })).toBeHidden();
   });
 
-  test('Add worker is a 480 px dialog: the address, the code read from that screen, Pair; then test, switch and remove it', async ({ page }) => {
+  test('Add device is a 480 px dialog: the address, the code read from that screen, Pair; then test, switch and remove it', async ({ page }) => {
     await hardware(page);
-    const open = page.getByRole('button', { name: 'Add worker' });
+    const open = page.getByRole('button', { name: 'Add device' });
     await open.click();
-    const dialog = page.getByRole('dialog', { name: 'Add worker' });
+    const dialog = page.getByRole('dialog', { name: 'Add device' });
     expect(await dialog.evaluate((e) => (e as HTMLElement).offsetWidth)).toBe(480);
     const address = dialog.getByLabel('Address');
     await expect(address).toBeFocused();
     await expect(page.locator('.btn.primary:visible')).toHaveCount(1);
-    const code = dialog.getByLabel('Code shown on that computer');
+    const code = dialog.getByLabel('Code shown on that device');
     const pair = dialog.getByRole('button', { name: 'Pair', exact: true });
     await expect(pair).toBeDisabled();
     await expect(dialog.getByRole('button', { name: 'Show a code there' })).toHaveCount(0); // a code opens over there only
@@ -261,12 +261,16 @@ test.describe('hardware', () => {
     await expect(dialog.locator('#aw-result')).toContainText('wrong code (2 tries left)');
     await code.fill('246 810');
     await code.press('Enter');
+    await dialog.getByRole('button', { name: /Download what's missing/ }).click();
+    await expect(dialog).toContainText('Downloading');
+    await expect(dialog).toContainText('Ready to help');
+    await dialog.getByRole('button', { name: 'Done' }).click();
     await expect(dialog).toBeHidden();
     await expect(page.getByText('Example GPU 12 was paired. It applies to the next run.')).toBeVisible();
     // the worker of the fixture stays: several workers at once, each device with its own switch
     await expect(device(page, 'worker')).toContainText('Example GPU 24');
     const row = devices(page).locator('[data-device]', { hasText: 'Example GPU 12' });
-    await expect(row).toContainText('Worker · CUDA');
+    await expect(row).toContainText('GPU · CUDA');
     await expect(row.getByTestId('device-state')).toHaveText('Ready');
     await expect(details(page).getByTestId('worker-url')).toHaveText('https://second-box.example:8792');
     await details(page).getByRole('button', { name: 'Test connection' }).click();
@@ -276,7 +280,7 @@ test.describe('hardware', () => {
     await expect(sw).toHaveAttribute('aria-checked', 'false');
     await expect(row.getByTestId('device-state')).toHaveText('Off');
     await details(page).getByTestId('worker-remove').click();
-    await expect(page.getByText('was removed. It no longer takes footage from this computer.')).toBeVisible();
+    await expect(page.getByText('was removed. Neither device can use the other now.')).toBeVisible();
     await expect(devices(page).locator('[data-device]', { hasText: 'Example GPU 12' })).toHaveCount(0);
 
     // Escape closes the dialog and the focus goes back to its button
@@ -286,37 +290,187 @@ test.describe('hardware', () => {
     await expect(open).toBeFocused();
   });
 
-  test('Share this computer: off by default, says what others may do, shows the address, a code on request and the pairs', async ({ page }) => {
+  test('Add device says before Pair that both may use each other, and holds this device’s own switch', async ({ page }) => {
+    await hardware(page);
+    const dialog = page.getByRole('dialog', { name: 'Add device' });
+    const add = async (host: string, share?: boolean) => {
+      await page.getByRole('button', { name: 'Add device' }).click();
+      await expect(dialog).toContainText('Both devices may then use each other');
+      const sw = dialog.getByRole('switch', { name: 'Others may use this device' });
+      if (share !== undefined && (await sw.getAttribute('aria-checked')) !== String(share)) await sw.click();
+      await dialog.getByLabel('Address').fill(host);
+      await dialog.getByLabel('Code shown on that device').fill('246 810');
+      await dialog.getByRole('button', { name: 'Pair', exact: true }).click();
+      const said = await dialog.getByTestId('pair-made').innerText();
+      await dialog.getByRole('button', { name: 'Done' }).click();
+      return said;
+    };
+    const share = page.getByTestId('sharing').getByRole('switch', { name: 'Others may use this device' });
+    if ((await share.getAttribute('aria-checked')) === 'true') await share.click();
+    await expect(share).toHaveAttribute('aria-checked', 'false');
+    expect(await add('second-box.example', false)).toContain('not the other way round until Others may use this device is on');
+    await expect(share).toHaveAttribute('aria-checked', 'false'); // the owner said no: pairing did not do it
+    expect(await add('third-box.example', true)).toBe('You may use each other.');
+    await expect(share).toHaveAttribute('aria-checked', 'true');
+    expect(await add('blocked-box.example')).toContain('gets no answer from this one');
+    await expect(details(page).getByTestId('worker-both')).toContainText('That one gets no answer from this device yet');
+
+    // an older device pairs in one direction, and the other one is a click here and one there
+    expect(await add('old-box.example')).toContain('older Rushes');
+    await expect(details(page).getByTestId('worker-oneway')).toContainText('One way');
+    await details(page).getByTestId('worker-use-both').click();
+    await expect(details(page).getByTestId('worker-offer')).toContainText('482 913');
+    for (let left = 4; left > 0; left--) { // the other tests of this file read the list
+      await devices(page).locator('[data-device^="paired-"] .pick').first().click();
+      await details(page).getByTestId('worker-remove').click();
+      await expect(devices(page).locator('[data-device^="paired-"]')).toHaveCount(left - 1);
+    }
+    await share.click();
+  });
+
+  test('a device paired in one direction asks for the other: its number, Agree or Not now', async ({ page }) => {
+    await hardware(page);
+    await page.request.post(new URL('/mock/ask', page.url()).href, { data: {} });
+    await page.reload();
+    const ask = page.getByTestId('sharing-ask');
+    await expect(ask).toContainText('Example laptop asks that you may use each other');
+    await expect(ask).toContainText('482 913');
+    const pairs = page.getByTestId('sharing-pairs');
+    await expect(pairs).toContainText('one way');
+    await ask.getByRole('button', { name: 'Agree' }).click();
+    await expect(ask).toHaveCount(0);
+    await expect(pairs).not.toContainText('one way');
+    await pairs.getByRole('button', { name: 'Remove' }).click();
+    await expect(pairs).toHaveCount(0);
+    await page.getByTestId('sharing').getByRole('switch', { name: 'Others may use this device' }).click();
+  });
+
+  test('Others may use this device: off by default, says what others may do, shows the address, a code on request and the pairs', async ({ page }) => {
     await hardware(page);
     const share = page.getByTestId('sharing');
-    const sw = share.getByRole('switch', { name: 'Share this computer' });
+    const sw = share.getByRole('switch', { name: 'Others may use this device' });
     await expect(sw).toHaveAttribute('aria-checked', 'false');
-    await expect(share).toContainText('Computers on this network that you pair with can send footage here');
+    await expect(share).toContainText('Devices you pair with can send footage here');
     await sw.click();
     await expect(sw).toHaveAttribute('aria-checked', 'true');
     await expect(share.getByTestId('sharing-address')).toHaveText('https://studio-pc.local:8792');
     await expect(share.getByTestId('sharing-code')).toHaveCount(0); // no code until the person here asks for one
     await share.getByRole('button', { name: 'Show a code' }).click();
     await expect(share.getByTestId('sharing-code')).toContainText('135 790');
+    const permission = share.getByRole('switch', { name: 'Paired devices may add missing Rushes parts' });
+    await expect(permission).toHaveAttribute('aria-checked', 'false');
+    await expect(share.getByRole('button', { name: 'Allow', exact: true })).toBeVisible();
+    await share.getByRole('button', { name: 'Not now' }).click();
+    await expect(share.getByRole('button', { name: 'Not now' })).toBeHidden();
+    await permission.click();
+    await expect(permission).toHaveAttribute('aria-checked', 'true');
     await expect(share.getByRole('button', { name: 'New code' })).toBeVisible();
     // the mock's other computer pairs at once: announced, then listed with when it was added and last used
-    await expect(share.getByTestId('sharing-paired')).toHaveText('Example laptop paired with this computer.');
+    await expect(share.getByTestId('sharing-paired')).toHaveText('Example laptop paired with this device. You may use each other.');
     const pairs = share.getByTestId('sharing-pairs');
     await expect(pairs.locator('li')).toHaveCount(1);
     await expect(pairs).toContainText('last used never');
     await pairs.getByRole('button', { name: 'Remove' }).click();
     await expect(pairs).toHaveCount(0);
-    await expect(page.getByText('Example laptop can no longer use this computer.')).toBeVisible();
+    await expect(page.getByText('Example laptop was removed. Neither device can use the other now.')).toBeVisible();
     await sw.click();
     await expect(sw).toHaveAttribute('aria-checked', 'false');
     await expect(share.getByTestId('sharing-address')).toHaveCount(0);
   });
 
+  const wall = (page: Page, to: string | null) => page.request.post(new URL('/mock/firewall', page.url()).href, { data: { wall: to } });
+
+  test('Others may use this device on a new Windows computer: explained, then No, then Yes', async ({ page }) => {
+    await hardware(page);
+    await wall(page, 'no');
+    const share = page.getByTestId('sharing');
+    const sw = share.getByRole('switch', { name: 'Others may use this device' });
+    const box = share.getByTestId('sharing-firewall');
+    await sw.click();
+    await expect(box).toContainText('Not shared yet');
+    await expect(box).toContainText('Windows PowerShell');
+    await expect(sw).toHaveAttribute('aria-checked', 'false');
+    await expect(share.locator('.btn.primary')).toHaveCount(1);
+    await box.getByRole('button', { name: 'Continue' }).click();
+    await expect(box).toContainText('Windows did not get your permission');
+    await expect(sw).toHaveAttribute('aria-checked', 'false');
+    await wall(page, 'ask');
+    await box.getByRole('button', { name: 'Continue' }).click();
+    await expect(sw).toHaveAttribute('aria-checked', 'true');
+    await expect(box).toContainText('No other device has connected yet');
+    await sw.click();
+    await expect(sw).toHaveAttribute('aria-checked', 'false');
+    await share.getByRole('button', { name: 'Remove the permission' }).click();
+    await expect(share.getByRole('button', { name: 'Remove the permission' })).toHaveCount(0);
+
+    await wall(page, 'public');
+    await sw.click();
+    await expect(box).toContainText('treats this network as public');
+    await expect(box.getByRole('button', { name: 'Continue' })).toHaveCount(0); // no question helps there
+    await wall(page, null);
+    await box.getByRole('button', { name: 'Try again' }).click();
+    await expect(sw).toHaveAttribute('aria-checked', 'true');
+    await sw.click();
+  });
+
+  test('Add device asks about the firewall before it pairs: No pairs nothing, one way is said to be one way, Yes pairs both', async ({ page }) => {
+    await hardware(page);
+    await wall(page, 'no');
+    const dialog = page.getByRole('dialog', { name: 'Add device' });
+    const share = page.getByTestId('sharing').getByRole('switch', { name: 'Others may use this device' });
+    const paired = devices(page).locator('[data-device^="paired-"]');
+    const ask = async (host: string) => {
+      await page.getByRole('button', { name: 'Add device' }).click();
+      const sw = dialog.getByRole('switch', { name: 'Others may use this device' });
+      if ((await sw.getAttribute('aria-checked')) !== 'true') await sw.click();
+      await dialog.getByLabel('Address').fill(host);
+      await dialog.getByLabel('Code shown on that device').fill('246 810');
+      await dialog.getByRole('button', { name: 'Pair', exact: true }).click();
+      await expect(dialog.getByTestId('pair-firewall')).toContainText('Not paired yet');
+    };
+    const step = dialog.getByTestId('pair-firewall');
+    await ask('second-box.example');
+    await expect(step).toContainText('Windows PowerShell');
+    await expect(step).toContainText('this device can use the other one, but not the other way round until it is allowed');
+    await dialog.getByRole('button', { name: 'Continue' }).click();
+    await expect(step).toContainText('Windows did not get your permission');
+    await dialog.getByRole('button', { name: 'Cancel' }).click(); // stop: nothing was paired, and the page asks nothing
+    await expect(dialog).toBeHidden();
+    await expect(paired).toHaveCount(0);
+    await expect(page.getByTestId('sharing-firewall')).toHaveCount(0);
+
+    await ask('second-box.example');
+    await dialog.getByRole('button', { name: 'Pair one way' }).click();
+    const made = dialog.getByTestId('pair-made');
+    await expect(made).toContainText('This device can use that one, but not the other way round until Others may use this device is on here');
+    await expect(made).not.toContainText('each other');
+    const done = (await dialog.getByRole('button', { name: 'Done' }).boundingBox())!;
+    const box = (await dialog.boundingBox())!;
+    expect(box.x + box.width - done.x - done.width).toBeLessThan(28); // bottom right, as Pair before it
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await expect(details(page).getByTestId('worker-both')).toContainText('It cannot use this device');
+    await expect(share).toHaveAttribute('aria-checked', 'false');
+
+    await wall(page, 'ask');
+    await ask('third-box.example');
+    await dialog.getByRole('button', { name: 'Continue' }).click();
+    await expect(made).toHaveText('You may use each other.');
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await expect(share).toHaveAttribute('aria-checked', 'true');
+    for (let left = 1; left >= 0; left--) {
+      await paired.locator('.pick').first().click();
+      await details(page).getByTestId('worker-remove').click();
+      await expect(paired).toHaveCount(left);
+    }
+    await share.click();
+    await wall(page, null);
+  });
+
   test('a serve that takes the address only at its start gets the setting to copy', async ({ page }) => {
     await without(page, 'workers');
     await hardware(page);
-    await page.getByRole('button', { name: 'Add worker' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Add worker' });
+    await page.getByRole('button', { name: 'Add device' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add device' });
     await expect(dialog.locator('pre')).toHaveText('RUSHES_REMOTE_URL=http://computer:8477');
     await dialog.getByLabel('Address').fill('gpu-box.example:8477');
     await expect(dialog.locator('pre')).toHaveText('RUSHES_REMOTE_URL=http://gpu-box.example:8477');
@@ -447,7 +601,7 @@ test.describe('settings', () => {
 
   test('Models: where they run, and the test of the choices', async ({ page }) => {
     await page.goto('#/settings/models');
-    await expect(page.locator('.set-row').first()).toContainText('Example GPU 16 and Example GPU 24 (worker)');
+    await expect(page.locator('.set-row').first()).toContainText('Example GPU 16 and Example GPU 24 (other device)');
     await expect(page.locator('.set-row').nth(1)).toContainText('Local model server');
     await page.getByRole('button', { name: 'Run the test' }).click();
     await expect(page.locator('.check li')).toHaveCount(4);

@@ -118,16 +118,16 @@ def test_remote_on_counts_a_paired_worker(monkeypatch):
     on = {"hardware.remote": "on", "hardware.accel": "cpu"}
     get = lambda k, d=None: on.get(k, d)  # noqa: E731
     assert devices.missing(get, ask_worker=False)[0] == [
-        "the worker you chose has no address here (RUSHES_REMOTE_URL is not set)"
+        "the device you chose has no address here (RUSHES_REMOTE_URL is not set)"
     ]
     _pair()
-    assert devices.missing(get, ask_worker=False) == ([], "the worker")
+    assert devices.missing(get, ask_worker=False) == ([], "the other device")
     _fakes(monkeypatch, {PAIRED: [{"rushes_worker": rm.PROTOCOL, "engines": {}}]})
-    assert devices.missing(get) == ([], "the worker")
+    assert devices.missing(get) == ([], "the other device")
     assert devices._worker_row("on") is None  # noqa: SLF001 - the Hardware screen lists it as a paired row
     _fakes(monkeypatch, {PAIRED: [rm.EngineError("unavailable", "no answer in 2 s")]})
     gone, _ = devices.missing(get)
-    assert gone == ["the worker you chose, https://127.0.0.21:8792, does not answer (no answer in 2 s)"]
+    assert gone == ["the device you chose, https://127.0.0.21:8792, does not answer (no answer in 2 s)"]
 
 
 def test_transcription_without_local_faster_whisper_uses_a_paired_worker(ctx_factory, monkeypatch):
@@ -159,7 +159,7 @@ def test_a_paired_worker_on_another_rushes_version_gets_no_pieces(monkeypatch):
     monkeypatch.setattr(paired, "health_or_known", lambda: other)
     assert rm.all_remote_backends(engine, paired) == ()
     kind, why = rm.why_not_offered(engine, paired)
-    assert kind == "version_mismatch" and "runs Rushes 0.0.1" in why and "update the worker" in why
+    assert kind == "version_mismatch" and "runs Rushes 0.0.1" in why and "update the other device" in why
     monkeypatch.setattr(paired, "health_or_known", lambda: {**other, "version": __version__})
     assert rm.all_remote_backends(engine, paired) == ("remote:cuda",)
     named = rm.Client(rm.RemoteConfig("http://127.0.0.20:8477"))  # RUSHES_REMOTE_URL: engine versions only, as before

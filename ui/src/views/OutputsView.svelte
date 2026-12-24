@@ -10,7 +10,7 @@
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem } from '../lib/outputs';
+  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut, reducedMotion } from '../lib/motion';
@@ -139,6 +139,7 @@
       return {};
     }
   });
+  const fewer = $derived(thumbnailSummary(texts['out/thumbnails.json']));
   const cues = $derived(srtCues(texts['out/captions.srt'] ?? ''));
 
   // ---- what can be done with the selected file
@@ -381,6 +382,7 @@
               </li>
             {/each}
           </ol>
+          {#if fewer}<p class="hint" data-testid="thumbnail-summary">{fewer}</p>{/if}
           <p class="hint dim"><span class="kbd">Space</span> shows the selected picture at full size</p>
         </div>
       {:else if current.kind === 'image' && file}

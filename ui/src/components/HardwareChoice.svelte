@@ -70,7 +70,7 @@
       <p class="about" id="{uid}-keep-about">Other Rushes runs stay off the GPU until the studio closes, not only during a run. Other programs can still use it.</p>
     {/if}
     {#if !hw.worker && !pairs}
-      <p class="about add"><strong>Use a GPU in another computer.</strong> Start a Rushes worker there, set its address here in <span class="mono">RUSHES_REMOTE_URL</span>, then start the studio again. <a href={WORKERS_DOCS_URL} target="_blank" rel="noopener noreferrer">How to add a worker</a></p>
+      <p class="about add"><strong>Use a GPU in another computer.</strong> Start Rushes there as the guide says, set its address here in <span class="mono">RUSHES_REMOTE_URL</span>, then start the studio again. <a href={WORKERS_DOCS_URL} target="_blank" rel="noopener noreferrer">How to add a worker</a></p>
     {/if}
   </details>
 {/if}

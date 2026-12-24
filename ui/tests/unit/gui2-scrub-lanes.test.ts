@@ -56,7 +56,7 @@ describe('SCHED lanes in the run model', () => {
   it('labels lanes for people', () => {
     expect(laneLabel('local-cpu')).toBe('local CPU');
     expect(laneLabel('local-vaapi')).toBe('local VAAPI');
-    expect(laneLabel('worker-5080')).toBe('5080 worker');
+    expect(laneLabel('worker-5080')).toBe('remote 5080');
     expect(laneKind('worker-5080')).toBe('remote');
     expect(laneKind('local-vaapi')).toBe('gpu');
     expect(laneKind('local-cpu')).toBe('cpu');

@@ -152,6 +152,7 @@ def test_the_cut_stage_lays_every_cut_on_the_clicks(tmp_path, fps):
     assert doc["cuts"][-1]["say"].startswith("end on the bar, 0:")
     kinds = [d["kind"] for d in json.loads(ctx.w("decisions.json").read_text())["decisions"]]
     assert "beat" in kinds
+    assert "shots" in kinds and all(p["reason"] for p in edl["pieces"])
 
 
 def test_music_start_is_moved_to_the_nearest_beat(tmp_path):
@@ -243,7 +244,7 @@ def test_the_audio_stages_bed_and_the_gate_on_the_finished_file(tmp_path):
     edl = build_edl(ctx)
     doc = _music(ctx)
     noise = np.random.default_rng(5).standard_normal((round(edl["runtime"] * 48000), 1)) * 0.01
-    beds_fn, sound = soundrun.plan_beds(ctx, {}, [], edl)
+    beds_fn, sound = soundrun.plan_beds(ctx, {"target_lufs": -14.0}, [], edl)
     beds, _ = beds_fn(np.repeat(noise, 2, 1).astype(np.float32), 48000, [])
     bed = beds[0]
     assert sound["decisions"][0]["chosen"] == doc["asset"]["id"]
