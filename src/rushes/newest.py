@@ -112,9 +112,12 @@ def system() -> str:
 
 
 def key(version: str) -> tuple | None:
-    """A version to compare: 0.4.0b2, 0.4.0-beta.2 and 0.4.0rc1 come before 0.4.0. None for anything else."""
+    """A version to compare: 0.4.0b2, 0.4.0-beta.2 and 0.4.0rc1 come before 0.4.0. None for anything else:
+    the version goes into an address and onto the page, so only letters, digits and single ``-``, ``.``, ``+`` pass."""
     m = re.fullmatch(
-        r"v?(\d+)\.(\d+)(?:\.(\d+))?(?:[-.]?(a|b|rc|alpha|beta)[-.]?(\d+))?(?:[-.+].*)?", str(version).strip().lower()
+        r"v?([0-9]{1,9})\.([0-9]{1,9})(?:\.([0-9]{1,9}))?(?:[-.]?(a|b|rc|alpha|beta)[-.]?([0-9]{1,9}))?"
+        r"(?:[-.+][0-9a-z]{1,40}){0,8}",
+        str(version).lower(),
     )
     if not m:
         return None
@@ -203,7 +206,7 @@ def check(auto: bool = False) -> dict[str, Any]:
     """Ask GitHub now, and keep the answer. ``auto``: only when that is switched on and a day has passed."""
     now = state()
     if now["method"] == "menu":
-        return now  # the app looks for itself, by its own signed list
+        return now  # the app looks for itself: latest.json of the newest release, whose files are signed (the list is not)
     if auto and (not now["auto"] or (now["checked"] and 0 <= time.time() - now["checked"] < AUTO_EVERY_S)):
         return now
     try:

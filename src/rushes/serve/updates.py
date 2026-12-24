@@ -1,4 +1,5 @@
-"""The studio's page about versions, and the room left for a project: ``/api/updates`` and ``/api/takes/{take}/room``.
+"""The studio's page about versions, the room left for a project, and what goes on now: ``/api/updates``,
+``/api/takes/{take}/room`` and ``/api/going``.
 
 Nothing here installs anything. The desktop app updates itself and hears only its own window; any other installation is
 updated by hand (``rushes.newest``)."""
@@ -18,6 +19,7 @@ from starlette.routing import Route
 
 from .. import newest
 from ..contract import RushesError
+from .going import Going
 
 LOW_ROOM = 5 << 30  # with less than this free, a project's working files and videos may not fit
 
@@ -43,6 +45,7 @@ def routes(
     refuse: Callable[..., Exception],
     take_dir: Callable[[str], Path],
     ui_dir: Path | None,
+    going: Going,
 ) -> list[Route]:
     def answer(request: Request, state: dict[str, Any]) -> Response:
         return ok("serve updates", state | {"page": page_script(ui_dir), "here": is_here(request)})
@@ -75,7 +78,18 @@ def routes(
         free = (await anyio.to_thread.run_sync(shutil.disk_usage, folder)).free
         return ok("serve room", {"free": free, "low": free < LOW_ROOM})
 
+    @handle("serve going")
+    async def going_ep(request: Request) -> Response:
+        if request.method == "GET":
+            return ok("serve going", await anyio.to_thread.run_sync(going.view))
+        owner(request)
+        sent = await body(request)
+        if set(sent) != {"closed"} or not isinstance(sent["closed"], bool):
+            raise RushesError("usage", "say whether to take new work", fix='send {"closed": true} or {"closed": false}')
+        return ok("serve going", await anyio.to_thread.run_sync(going.close if sent["closed"] else going.open))
+
     return [
+        Route("/api/going", going_ep, methods=["GET", "POST"]),
         Route("/api/updates", updates_ep, methods=["GET", "POST"]),
         Route("/api/updates/check", check_ep, methods=["POST"]),
         Route("/api/takes/{take}/room", room_ep),
