@@ -151,8 +151,12 @@ The app looks for an update soon after the start and every six hours, downloads 
 Then a card in the studio says **Rushes X is ready**, with a line about what is new when the release has one:
 
 - **Update and restart** installs it. If it was not downloaded yet, the card shows how far the download is.
-- While an edit is going the button is **Update when this edit finishes**. The update never interrupts an edit: it waits,
-  then says that it restarts in ten seconds, and you can still say **Not now**.
+- While something is going the button says what it waits for, as in **Update when this edit finishes**. The update never
+  interrupts an edit, a storyboard that is being made, files you are adding, feedback that is being applied, a download or a
+  paired device that uses this one: it waits, then says that it restarts in ten seconds, and you can still say **Not now**.
+  In the last moment before the restart the studio takes no new work, so nothing you start then is lost halfway.
+- Right before it installs, the app looks at the release once more. A release that was called back is not installed, and
+  without an answer from GitHub nothing is.
 - **Later** leaves you alone about this version for three days. A newer version is offered at once.
 - If something goes wrong, the card says what, and Rushes goes on as before.
 
@@ -168,7 +172,7 @@ the check only tells you that there is a newer version: see [What can use the ne
 If paired computers run different versions, **Hardware** says which one to update. A paired computer cannot update this app,
 and neither can a web page: the app hears only its own window.
 
-The check is one request to GitHub for `latest.json`. It says nothing about you, your computer's name or your videos;
+The check is a request to GitHub for `latest.json`, and a newer version is downloaded from there. That says nothing about you, your computer's name or your videos;
 GitHub sees your IP address, as with any download.
 
 - **New versions arrive in stages.** A release is first offered to a share of the installed apps. Your app draws a random

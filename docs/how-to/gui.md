@@ -199,7 +199,8 @@ For the separate feedback workflow see [Give feedback on a draft](feedback.md#ty
 
 ## Notices and updates
 
-Short messages and cards show up at the top right, and at most three at once. A confirmation leaves by itself; a card with a
+Short messages and cards show up at the top right, and at most three at once. Where a page has its main controls there, as
+**Keep** and **Reject** in Review, they stand in the free part below or beside them. A confirmation leaves by itself; a card with a
 question stays until you answer it. Hold the pointer over one to keep it, swipe it to the right or press `Escape` to close it.
 `Ctrl+8` (`Cmd+8` on a Mac) goes to the newest one. The **bell** at the end of the toolbar keeps the last thirty until you
 close the page, with what you can still do about them. What is going on right now is in **Tasks**.
