@@ -52,6 +52,8 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
 - ``caption_band_family``: ``caption_band``, the burned captions keep one baseline for the whole video (within 2 px
   at 1080p, scaled with the height) and no overlay enters the reserved caption band while a caption shows
   (``rushes.caption_band``).
+- ``captions_clear_of_faces_family``: ``captions_clear_of_faces``, the burned captions do not lie over the speaker's
+  face (``rushes.caption_faces``): a warning over 10 % of the time they show, a failure over 60 %.
 - ``caption_legibility_family``: ``caption_legibility``, no burned running caption sits on busy detail (B-roll
   graphics in the band) too close to the text's brightness after the scrim it was given (``rushes.caption_scrim``).
 - ``vmaf_family``: VMAF of the master against the mezzanine, only when ffmpeg has libvmaf and both have the same
@@ -3956,6 +3958,38 @@ def caption_band_family(r: QARun) -> None:
     r.info["caption_band"] = info
 
 
+def captions_clear_of_faces_family(r: QARun) -> None:
+    """``captions_clear_of_faces``: the share of the burned captions' time over a face (`caption_faces.gate`)."""
+    from .. import caption_faces  # noqa: PLC0415
+    from .broll import load_spans  # noqa: PLC0415
+    from .captions import visible_faces  # noqa: PLC0415
+
+    if not r.master_json.get("captions_burned", False):
+        return
+    name = "captions_clear_of_faces"
+    cues = [
+        c for c in ((r.art("work/captions.json", "captions", {}) or {}).get("placement") or {}).get("cues") or [] if c.get("box")
+    ]
+    if not cues:
+        return
+    faces = visible_faces(r.ctx, from_dicts(r.edl["pieces"], r.fps), load_spans(r.ctx), r.fps)
+    if faces is None:
+        r.info[name] = {"note": "not checked: this edit has no face track"}
+        return
+    allowed = bool(r.ctx.p("captions.over_faces", False))
+    ok, warn, info = caption_faces.gate(cues, faces["samples"], allowed=allowed)
+    if ok is None:
+        return
+    r.gates[name], r.info[name] = ok, info
+    if warn:
+        r.warn_only.add(name)
+    if not ok:
+        asked = ", at the place that was asked for" if allowed else ""
+        r.notices.append(
+            f"The captions cover part of a face for {caption_faces.percent(info['share'])} of the time they show{asked}."
+        )
+
+
 def caption_legibility_check(
     cues: list[dict],
     frame_at: Callable[[float], np.ndarray | None],
@@ -4311,6 +4345,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     overlay_text_family,
     broll_overlay_fade_family,
     caption_band_family,
+    captions_clear_of_faces_family,
     caption_legibility_family,
     vmaf_family,
 ]
@@ -4693,7 +4728,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 @stage(
     "qa",
     edits=("overlays", "graphics"),
-    version=15,
+    version=16,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),
         *("captions", "graphics", "brand_values", "cards.enabled", "chapters.strip"),

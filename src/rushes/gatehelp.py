@@ -1043,6 +1043,15 @@ GATE_HELP: dict[str, GateHelp] = {
         "the band; an overlay forced into place by an edit (graphics place) needs another anchor. To give the band "
         'room, lower captions.lines or captions.size; captions.place = "auto" returns to captions that move.',
     ),
+    "captions_clear_of_faces": GateHelp(
+        "The captions cover the speaker’s face.",
+        "captions.position",
+        "The burned captions lie over a face, between forehead and mouth, for much of the time they show; "
+        "info.captions_clear_of_faces gives the share and when. Over 10 % warns, over 60 % fails.",
+        'Say "put the captions at the bottom" (or in the middle): Rushes takes the nearest line there that stays clear of faces, and sets captions.position. '
+        "To keep them where they are, set captions.over_faces = true: the check then only warns.",
+        rerun_from="broll",
+    ),
     "overlay_overlap": GateHelp(
         "Two graphics cover each other.",
         "graphics.min_gap",
