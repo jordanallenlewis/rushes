@@ -515,8 +515,12 @@ test.describe('review', () => {
     await page.keyboard.press('Control+Alt+i');
     await expect(page.getByRole('complementary', { name: 'Run assistant' })).toBeHidden();
     await expect.poll(async () => (await stage.boundingBox())!.width).toBeGreaterThanOrEqual(1240);
-    // the picture has a poster, so the pane is never an empty black box while the video loads
-    await expect(page.locator('.stage video')).toHaveAttribute('poster', /.+/);
+    // the picture has a poster, so the pane is never an empty black box while the video loads: the video's start, not its
+    // end, and only until the video itself is there
+    await expect(page.locator('.stage video')).not.toHaveAttribute('poster');
+    await page.route('**/media/sample-take/talking-head/master*', () => {}); // it never loads
+    await page.reload();
+    await expect(page.locator('.stage video')).toHaveAttribute('poster', /live\/render\/0\.jpg/);
   });
 
   test('few boxes: at most 30 bordered elements, none nested more than two deep, 5 radii, 4 button heights', async ({ page }) => {
@@ -839,12 +843,12 @@ test.describe('background tasks', () => {
     // over, it stays in the list for the day
     await expect(row).toHaveAttribute('data-state', 'cancelled');
     await expect(row).toContainText(/Cancelled just now/);
-    await expect(row.getByRole('button', { name: 'Open video' })).toHaveCount(0);
+    await expect(row.getByRole('button', { name: 'Outputs' })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(pop).toBeHidden();
   });
 
-  test('a run that finished today stays listed with Review and Open video', async ({ page }) => {
+  test('a run that finished today stays listed with Review and Outputs', async ({ page }) => {
     const now = Date.now() / 1000;
     await fakeRuns(page, 'obs-take', () => [going('sample-take', now - 400, { state: 'done', ended: now - 300 }), going('obs-take', now - 2 * 86400, { state: 'done', ended: now - 86400 - 60 })]);
     await home(page);
@@ -853,7 +857,7 @@ test.describe('background tasks', () => {
     await expect(pop.locator('.task')).toHaveCount(1);
     const row = pop.locator('.task[data-run="fake-sample-take"]');
     await expect(row).toContainText('Finished 5 min ago');
-    await expect(row.getByRole('button', { name: 'Open video' })).toBeVisible();
+    await expect(row.getByRole('button', { name: 'Outputs' })).toBeVisible();
     await row.getByRole('button', { name: 'Review' }).click();
     await expect(page).toHaveURL(/\/take\/sample-take\/talking-head\/review$/);
     await expect(pop).toBeHidden();
@@ -912,7 +916,7 @@ test.describe('home', () => {
     await rows.nth(2).hover();
     await expect(actions).toHaveCSS('opacity', '1');
     await page.mouse.move(0, 0);
-    await rows.nth(2).getByRole('button', { name: 'Open video', exact: true }).focus();
+    await rows.nth(2).getByRole('button', { name: 'Open', exact: true }).focus();
     await expect(actions).toHaveCSS('opacity', '1');
   });
 
@@ -1091,7 +1095,7 @@ test.describe('outputs', () => {
     // the inspector's Item tab says what the file is
     const item = page.getByRole('tabpanel');
     await expect(item).toContainText('master.mp4');
-    await expect(item).toContainText(/out\/master\.mp4/);
+    await expect(item).toContainText('talking-head/out'); // the folder's name, not the full path
   });
 
   test('export, reveal and copy the path from the keyboard', async ({ page, context }) => {

@@ -68,6 +68,17 @@ for (const view of ['review', 'outputs']) {
   });
 }
 
+test('the panel beside an output names its folder; only a copy has the whole path', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('#/take/sample-take/talking-head/outputs');
+  const about = page.locator('.about');
+  await expect(about.locator('dd.path')).toHaveText('talking-head/out');
+  await expect(about).not.toContainText('_rushes');
+  await page.keyboard.press('Control+Shift+C');
+  await expect(page.getByRole('status').filter({ hasText: 'Copied the path' })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/_rushes.*talking-head.*master\.mp4$/);
+});
+
 test('a pulled edge shows the recording at its new place, until the playhead moves', async ({ page }) => {
   await measured(page);
   await page.goto('#/take/sample-take/talking-head/review');

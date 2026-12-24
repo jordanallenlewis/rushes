@@ -10,7 +10,7 @@
   import { shell } from '../lib/shell.svelte';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
-  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, fileUrl, gateLine, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem } from '../lib/outputs';
+  import { jobSkills, type JobAttempt, bytes, diskPath, exportChoices, fileName, folderName, fileUrl, gateLine, thumbnailSummary, itemSize, KNOWN_TEXT, loadOutputs, outputItems, shareLink, srtCues, type ExportChoice, type ItemGroup, type Loaded, type OutputFile, type OutputItem } from '../lib/outputs';
   import { fmtTime } from '../lib/runModel';
   import { openRequest, outputTarget } from '../lib/openRequest.svelte';
   import { popIn, popOut, reducedMotion } from '../lib/motion';
@@ -162,7 +162,7 @@
     if (nativeShell?.reveal && file) return nativeShell.reveal(pathOf(file));
     try {
       const r = await app.client.openFolder(take, profile, 'out');
-      app.toast('ok', `Opened ${r.path}`);
+      app.toast('ok', `Opened the folder “${fileName(r.path.replaceAll('\\', '/').replace(/\/+$/, ''))}”`);
     } catch (e) {
       app.error(e, 'Could not open the output folder');
     }
@@ -259,7 +259,7 @@
           {#if current.kind === 'video' && duration}<dt>Length</dt><dd class="num">{fmtTime(duration)}</dd>{/if}
           {#if natural}<dt>Picture</dt><dd class="num">{natural.w} × {natural.h}</dd>{/if}
           {#if file.mtime}<dt>Written</dt><dd class="num">{new Date(file.mtime * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</dd>{/if}
-          <dt>Path</dt><dd class="mono path">{pathOf(file)}</dd>
+          <dt>Folder</dt><dd class="mono path">{folderName(outdir, file.path)}</dd>
         </dl>
         {#if current.kind === 'thumbnails'}
           {@const line = gateLine(thumbInfo[file.path])}
