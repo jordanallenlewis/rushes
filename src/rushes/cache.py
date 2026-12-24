@@ -32,7 +32,7 @@ _SRC: dict[tuple[str, int, int], tuple[str, list[str]]] = {}  # (file, size, mti
 # These modules control runtime resource use and diagnostics only. Their callers are still fingerprinted, but changing
 # pool sizing or sampling must not invalidate cached media whose bytes are independent of those choices.
 # Scheduling only: compute sizing, utilization sampling and the GPU lease (when and where work runs, never its bytes; a
-# busy-GPU fallback keys its result by the engine that ran) re-key no stage.
+# busy-GPU fallback keys its result by the engine that ran) re-key no stage. Neither does when a finished folder is moved.
 # Guidance is fingerprinted by content for each eligible job in pipeline.cache_key. Hashing the whole assignment
 # table here would also invalidate unrelated jobs and stages that use rules alone.
 _CODE_FINGERPRINT_EXCLUDE = frozenset(
@@ -40,6 +40,7 @@ _CODE_FINGERPRINT_EXCLUDE = frozenset(
         "rushes.compute",
         "rushes.utilization",
         "rushes.lease",
+        "rushes.folders",
         "rushes.toolreport",
         "rushes.skill_guides",
         "rushes.engines.lanes",

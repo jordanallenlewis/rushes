@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .cache import atomic_write, hashes_memo, rush_hash
+from .folders import move_folder, replace_folder
 from .util import fhash, log, user_cache_dir
 
 if TYPE_CHECKING:
@@ -101,6 +102,24 @@ def _remove(p: Path) -> None:
         shutil.rmtree(p, ignore_errors=True)
     else:
         p.unlink(missing_ok=True)
+
+
+def _tidy(p: Path) -> bool:
+    """Remove ``p`` while pruning. False when someone has it open (Windows): it goes the next time, and a run that only
+    makes room never stops for it."""
+    try:
+        _remove(p)
+    except PermissionError:
+        return False
+    return True
+
+
+def _place(tmp: Path, dst: Path) -> None:
+    if tmp.is_dir():
+        replace_folder(tmp, dst)
+    else:
+        _remove(dst)
+        os.replace(tmp, dst)
 
 
 class RangeCache:
@@ -170,9 +189,15 @@ class RangeCache:
         dst = d / (digest + "".join(src.suffixes[-1:]))
         tmp = d / f".{dst.name}.{os.getpid()}.tmp"
         _remove(tmp)
-        shutil.move(str(src), tmp)
-        _remove(dst)
-        os.replace(tmp, dst)
+        if src.is_dir():
+            try:
+                move_folder(src, tmp)
+            except OSError:  # another disk, or still in use: a copy does not need the original to be let go
+                shutil.copytree(src, tmp)
+                _remove(src)
+        else:
+            shutil.move(str(src), tmp)
+        _place(tmp, dst)
         t = _now_ns()
         rec = {"key": key, "file": dst.name, "bytes": _size(dst), "created": t, "used": t, "meta": meta or {}}
         with atomic_write(rec_path) as w:
@@ -201,11 +226,11 @@ class RangeCache:
                     used = int(rec.get("used", 0))
                 except (OSError, ValueError, KeyError, TypeError):
                     if prune:
-                        p.unlink(missing_ok=True)
+                        _tidy(p)
                     continue
                 if not data.exists():
                     if prune:
-                        p.unlink(missing_ok=True)  # data pruned or lost: the record alone is useless
+                        _tidy(p)  # data pruned or lost: the record alone is useless
                     continue
                 owned |= {name, data.name}
                 entries.append((used, _size(data), p, data))
@@ -217,8 +242,8 @@ class RangeCache:
                 except OSError:
                     continue
                 if stale:  # a partial store or data whose record never got written
-                    freed += _size(p)
-                    _remove(p)
+                    size = _size(p)
+                    freed += size if _tidy(p) else 0
         return entries, freed
 
     def info(self, prune: bool = False) -> dict[str, Any]:
@@ -245,8 +270,9 @@ class RangeCache:
         for _used, n, rec, data in sorted(entries, key=lambda e: e[0]):
             if total <= cap:
                 break
-            rec.unlink(missing_ok=True)  # record first: a concurrent reader then sees a miss, not a missing file
-            _remove(data)
+            if not _tidy(rec):  # record first: a concurrent reader then sees a miss, not a missing file
+                continue
+            _tidy(data)  # still open somewhere: without its record it is a leftover, removed once it is old
             total -= n
             freed += n
         return freed
@@ -317,8 +343,7 @@ def _hand_out(src: Path, ctx: Ctx, folder: str, name: str) -> Path | None:
     except (OSError, shutil.Error):
         _remove(tmp)
         return None
-    _remove(dst)
-    os.replace(tmp, dst)
+    _place(tmp, dst)
     return dst
 
 
