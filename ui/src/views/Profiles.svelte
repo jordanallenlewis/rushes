@@ -433,9 +433,9 @@
   .plist ul { list-style: none; margin: 0; padding: 0; }
   .prow { position: relative; border-radius: var(--r-sm); }
   .prow:hover, .prow.on { background: var(--c-hover); }
-  .pick { display: flex; align-items: center; gap: var(--s-4); width: 100%; height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: none; color: var(--c-muted); font: inherit; text-align: left; }
+  .pick { display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: none; color: var(--c-muted); font: inherit; text-align: left; }
   .prow.on .pick, .pick:hover { color: var(--c-text); }
-  .pick .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pick .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .mark { flex: none; color: var(--c-warning); font-size: var(--fs-micro); line-height: var(--lh-micro); }
   .none { padding: var(--s-2) var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
 
@@ -444,6 +444,8 @@
   .what { flex: 1; min-width: 0; }
   h1 { overflow: hidden; font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); text-overflow: ellipsis; white-space: nowrap; }
   .about { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
+  .what { container-type: inline-size; }
+  @container (max-width: 16em) { h1, .about { overflow-wrap: anywhere; white-space: normal; } }
   .stage { position: relative; flex: 1; min-height: 0; overflow: auto; }
   .line { position: absolute; z-index: 2; top: 0; right: 0; left: 0; height: 2px; border-radius: 0; background: var(--c-line); }
   .line i { display: block; height: 100%; background: var(--c-text); transition: width var(--m-fast) linear; }
@@ -458,8 +460,8 @@
   .toml { margin: 0 0 var(--s-5); padding: var(--s-5) var(--s-6); border-radius: var(--r-sm); background: var(--c-raised); font-size: var(--fs-sm); line-height: var(--lh-md); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .note { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
   .foot { flex: none; display: flex; align-items: center; gap: var(--s-4); min-height: var(--w-toolbar); padding: var(--s-3) var(--s-6); border-top: 1px solid var(--c-line); }
-  .status { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--s-5); overflow: hidden; white-space: nowrap; }
-  .status .state { flex: none; color: var(--c-muted); }
+  .status { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--s-5); overflow: hidden; }
+  .status .state { flex: 0 1 auto; color: var(--c-muted); }
   .status .state.dirty { color: var(--c-warning); }
   .status .said { min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-overflow: ellipsis; }
   .status .bad { display: flex; align-items: center; gap: var(--s-2); min-width: 0; overflow: hidden; color: var(--c-danger); text-overflow: ellipsis; }
@@ -519,7 +521,7 @@
     .status { flex-basis: 100%; }
   }
   @media (pointer: coarse) {
-    .pick { height: var(--h-touch); }
+    .pick { min-height: var(--h-touch); }
     input[type='range'] { height: var(--h-touch); }
     input[type='range']::-webkit-slider-thumb { width: 24px; height: 24px; margin-top: -11px; }
     .k .input { height: var(--h-touch); }

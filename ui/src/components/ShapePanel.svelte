@@ -20,6 +20,8 @@
     onseek,
     marking = $bindable(false),
     takeMark,
+    folded = false,
+    onunfold,
   }: {
     s: Session;
     /** what is picked in the list (kept for the callers; a note is about the playhead) */
@@ -30,6 +32,9 @@
     /** #601: the note is drawn on the paused frame; `takeMark` gives what was drawn (or the decision picked). */
     marking?: boolean;
     takeMark?: () => NoteMark | null;
+    /** A phone: the bar is put away with the picture's tools (what is pending stays); a note asked for opens them. */
+    folded?: boolean;
+    onunfold?: () => void;
   } = $props();
 
   let text = $state('');
@@ -45,6 +50,7 @@
   export async function focus() {
     if (!editing) noteAt = at;
     editing = true;
+    onunfold?.();
     await tick();
     field?.focus();
   }
@@ -94,8 +100,8 @@
   ]);
 </script>
 
-<section class="shape" aria-label="Shape the video">
-  <form class="bar" onsubmit={(e) => (e.preventDefault(), submit())}>
+<section class="shape" class:bare={folded && !s.changes.length && !s.fb.notes.length} aria-label="Shape the video">
+  <form class="bar" hidden={folded} onsubmit={(e) => (e.preventDefault(), submit())}>
     {#if !editing}
       <button type="button" class="btn sm" data-command="review.note" onclick={focus}><Icon name="note" size={14} />Add note <span class="kbd" aria-hidden="true">N</span></button>
     {:else}
@@ -121,7 +127,7 @@
     <button type="button" class="btn sm ghost" aria-expanded={lookOpen} aria-controls="look-drawer" onclick={() => (lookOpen = !lookOpen)}>Look<Icon name={lookOpen ? 'up' : 'down'} size={12} /></button>
   </form>
 
-  {#if lookOpen}
+  {#if lookOpen && !folded}
     <div class="look enter" id="look-drawer">
       <label class="slider">
         <span>Background blur <b class="num">{blur.toFixed(2)}</b></span>
@@ -165,6 +171,8 @@
 
 <style>
   .shape { flex: none; display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--c-line); }
+  .shape.bare { border-top: 0; }
+  .bar[hidden] { display: none !important; }
   .bar { flex: none; display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; min-height: var(--h-md); padding: 0 var(--s-4); }
   .label-note { display: grid; place-items: center; color: var(--c-faint); }
   .bar input { flex: 1 1 10em; min-width: 0; height: var(--h-sm); padding: 0 var(--s-2); border: 0; background: transparent; color: var(--c-text); }
@@ -190,6 +198,8 @@
     .bar { height: auto; gap: var(--s-4); padding-top: var(--s-2); padding-bottom: var(--s-2); }
     .bar input { height: var(--h-touch); }
     .bar .kbd { display: none; }
+    /* the native track is thin: the whole height takes the finger */
+    .slider input { height: var(--h-touch); margin: 0; }
     .pending { max-height: 160px; }
     .proposed { gap: var(--s-4); }
     .proposed li { gap: var(--s-4); }

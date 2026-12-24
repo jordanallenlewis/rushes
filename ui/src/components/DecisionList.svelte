@@ -106,16 +106,18 @@
 </section>
 
 <style>
-  .dl { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--c-surface); }
-  header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); height: var(--h-md); padding: var(--s-2) var(--s-5) 0; }
-  .tally { color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
+  .dl { container-type: inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--c-surface); }
+  header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: var(--h-md); padding: var(--s-2) var(--s-5) 0; }
+  /* larger text: the counts go under the heading instead of out of the pane */
+  header { flex-wrap: wrap; column-gap: var(--s-4); row-gap: 0; }
+  .tally { color: var(--c-muted); font-size: var(--fs-sm); }
   .filters { flex: none; display: flex; flex-wrap: wrap; padding: var(--s-2) var(--s-2) var(--s-4); border-bottom: 1px solid var(--c-line); }
   .filters button { display: inline-flex; align-items: center; gap: var(--s-1); height: var(--h-xs); padding: 0 var(--s-3); border: 0; border-radius: var(--r-xs); background: transparent; color: var(--c-muted); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; transition: background-color var(--m-fast) var(--ease), color var(--m-fast) var(--ease); }
   .filters button:hover { color: var(--c-text); }
   .filters button[aria-selected='true'] { background: var(--c-hover); color: var(--c-text); }
   .n { color: var(--c-faint); }
   ol { flex: 1; min-height: 0; margin: 0; padding: var(--s-2) 0; overflow: auto; list-style: none; }
-  .dec { position: relative; display: flex; align-items: stretch; height: 52px; transition: background-color var(--m-fast) var(--ease); }
+  .dec { position: relative; display: flex; align-items: stretch; min-height: 52px; transition: background-color var(--m-fast) var(--ease); }
   /* the state bar: open, kept, rejected */
   .dec::before { content: ''; position: absolute; top: var(--s-3); bottom: var(--s-3); left: var(--s-3); width: 2px; background: var(--c-line); }
   .dec[data-state='kept']::before { background: var(--c-text); }
@@ -131,6 +133,8 @@
   .tag { padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-micro); font-weight: 600; }
   .tag.stale { background: var(--c-warning-tint); color: var(--c-warning); }
   .text { overflow: hidden; color: var(--c-text); font-size: var(--fs-md); font-weight: 450; line-height: var(--lh-md); text-overflow: ellipsis; white-space: nowrap; }
+  /* large text: what is decided wraps instead of being cut */
+  @container (max-width: 16em) { .body { padding-block: var(--s-3); } .top { flex-wrap: wrap; white-space: normal; } .text { overflow-wrap: anywhere; white-space: normal; } }
   .dec[data-state='rejected'] .text { color: var(--c-faint); text-decoration: line-through; }
   /* keep and reject: on the row you point at, the row you are on, and a row that has an answer */
   .acts { position: absolute; top: 0; right: var(--s-4); bottom: 0; display: flex; align-items: center; gap: var(--s-2); padding-left: var(--s-6); opacity: 0; background: linear-gradient(to right, transparent, var(--c-raised) var(--s-6)); transition: opacity var(--m-fast) var(--ease); }
@@ -146,11 +150,16 @@
     header { height: auto; padding-top: var(--s-4); }
     .filters { gap: var(--s-4); padding-right: var(--s-4); padding-left: var(--s-4); }
     .filters button { height: var(--h-touch); min-width: var(--h-touch); }
-    .dec { height: auto; gap: var(--s-4); padding: var(--s-2) var(--s-4); }
+    .dec { gap: var(--s-4); padding: var(--s-2) var(--s-4); }
     .dec::before { left: var(--s-2); }
     .body { min-height: var(--h-touch); padding-right: 0; padding-left: var(--s-4); }
     .acts { position: static; opacity: 1; gap: var(--s-4); padding-left: 0; background: none; }
     .dec.current .acts { background: none; }
     .yn { width: var(--h-touch); height: var(--h-touch); }
+  }
+  /* a phone: one row of kinds that slides sideways, so the first decision is in view under the picture */
+  @media (max-width: 600px) {
+    .filters { flex-wrap: nowrap; gap: var(--s-1); padding-block: 0; overflow-x: auto; scrollbar-width: none; }
+    .filters button { flex: none; }
   }
 </style>

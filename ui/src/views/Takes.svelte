@@ -298,6 +298,9 @@
   .body { min-width: 0; }
   .head { display: flex; align-items: center; gap: var(--s-4); min-width: 0; }
   h2 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 550; }
+  /* large text: a card's name and dates wrap instead of being cut */
+  .card .body { container-type: inline-size; }
+  @container (max-width: 14em) { .head { flex-wrap: wrap; } h2, .meta { overflow-wrap: anywhere; white-space: normal; } }
   .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-sm); font-style: italic; }
   .meta { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
   .take-id { font-family: 'JetBrains Mono Variable', monospace; }

@@ -27,7 +27,7 @@ describe('WhereStepsRun (#93)', () => {
   it('names this computer and all candidates for remote work', () => {
     const names = { local: 'Desk', workers: [{ name: 'Blue', address: '' }, { name: 'Green', address: '' }] };
     render(WhereStepsRun, { run: run(), lastSecs: {}, onclose: vi.fn(), live: true, names });
-    const choice = screen.getByRole('combobox', { name: 'Device for Matting' });
+    const choice = screen.getByRole('combobox', { name: 'Device for Person cut-out' });
     expect(choice).toHaveTextContent('Desk · CPU');
     expect(choice).toHaveTextContent('Desk · GPU');
     expect(choice).toHaveTextContent('Blue, Green');
@@ -35,7 +35,7 @@ describe('WhereStepsRun (#93)', () => {
 
   it('chooses a device per step and the next run sends it as a reviewed set key', async () => {
     render(WhereStepsRun, { run: run(), lastSecs: {}, onclose: vi.fn(), live: true });
-    const matte = screen.getByRole('combobox', { name: 'Device for Matting' });
+    const matte = screen.getByRole('combobox', { name: 'Device for Person cut-out' });
     expect(matte).toBeEnabled();
     // render's delivery encode can go to the remote worker's encoder (#702)
     expect(screen.getByRole('combobox', { name: 'Device for Render' })).toBeEnabled();

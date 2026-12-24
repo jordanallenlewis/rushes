@@ -400,8 +400,9 @@ export function failureMeta(f: Failure, tz?: string): string {
 }
 
 const HEAVY = new Set(['transcribe', 'matte', 'skin', 'bokeh', 'render', 'thumbnails']);
+// the names on screen are in docs/design/GLOSSARY.md, "Step names on screen"
 const COMPUTE_NAMES: Record<string, string> = {
-  transcribe: 'Speech-to-text', matte: 'Matting', skin: 'Skin', bokeh: 'Blur', render: 'Render', thumbnails: 'Thumbnails',
+  transcribe: 'Transcript', matte: 'Person cut-out', skin: 'Skin', bokeh: 'Blur', render: 'Render', thumbnails: 'Thumbnails',
 };
 
 export interface ComputeRow {
