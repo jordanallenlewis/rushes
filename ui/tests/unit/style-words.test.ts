@@ -43,7 +43,7 @@ describe('what a style does, in words', () => {
 
 describe('what went wrong, for a person', () => {
   it('names each state and never a command or "hub"', () => {
-    for (const [code, kind] of [['closed', 'closed'], ['off', 'off'], ['unreachable', 'unreachable'], ['signed_out', 'signed_out'], ['not_found', 'gone'], ['blocked', 'blocked'], ['bad_signature', 'old'], ['daily_limit', 'busy'], ['gone', 'gone'], ['not_listed', 'busy'], ['hub_full', 'busy'], ['busy', 'busy'], ['resting', 'busy'], ['new_word', 'other']]) {
+    for (const [code, kind] of [['closed', 'closed'], ['off', 'off'], ['unreachable', 'unreachable'], ['signed_out', 'signed_out'], ['not_found', 'gone'], ['blocked', 'blocked'], ['bad_signature', 'old'], ['daily_limit', 'busy'], ['gone', 'gone'], ['not_listed', 'busy'], ['hub_full', 'busy'], ['busy', 'busy'], ['resting', 'busy'], ['publishing_rests', 'rests'], ['read_only', 'rests'], ['account_again', 'busy'], ['new_word', 'other']]) {
       const t = trouble(error(code));
       expect(t.kind).toBe(kind);
       expect(`${t.title} ${t.text}`).not.toMatch(/\bhub\b|rushes profile|undefined/);
@@ -58,6 +58,9 @@ describe('what went wrong, for a person', () => {
     expect(trouble(error('busy', 503, 'x', { retry_after: 90 })).text).toBe('Try again in 2 minutes.');
     expect(trouble(error('resting', 503, 'x', { retry_after: 20000 })).text).toContain('Try again in 6 hours.');
     expect(trouble(error('hub_full', 503)).text).toContain('Try again later.');
+    expect(trouble(error('publishing_rests', 503, 'x', { retry_after: 3600 })).text).toBe('Nothing was published, and everything else works. Publish again in 60 minutes.');
+    expect(trouble(error('publishing_rests', 503)).text).toContain('Publish again later.');
+    expect(trouble(error('account_again', 429, 'x', { retry_after: 18000 })).text).toContain('Sign in again in 5 hours.');
     expect(sayCopy('2026-12-19T10:00:00Z', 'the hub has answered enough for today')).toBe('The site has answered enough for today. This is the copy of 19 December 2026');
   });
   it('lists what the site found', () => {

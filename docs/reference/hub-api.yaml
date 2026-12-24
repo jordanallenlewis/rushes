@@ -21,10 +21,12 @@ info:
     **Versions** of a style are whole numbers from 1. A published version never changes; the same number never means
     other bytes. Unknown fields in an answer are to be ignored.
 
-    **Limits.** A hub limits what one account and one address can add in a day (429, `daily_limit`) and how fast anyone
-    may ask (429, `rate_limited`, with `Retry-After`). When the hub as a whole can take no more, the answer is 503:
-    `hub_full` (nothing was stored), `busy` (too many apps are being connected, with `Retry-After`), or `resting` (read
-    enough for one day; files of versions still download).
+    **Limits.** A hub limits what one person, one address and everyone together can add in a day (429, `daily_limit`: nothing
+    was stored, `Retry-After` is the time until midnight UTC, and `message` says which it is) and how fast anyone may ask
+    (429, `rate_limited`, with `Retry-After`). Other ends are 503: `hub_full` (no room, nothing was stored), `busy` (too many
+    apps are being connected, or too many people are adding something at this moment, with `Retry-After`; asking again uses up nothing), or `resting` (read enough for one day, with
+    `Retry-After`; the files of versions and the signed index still download, and lists may be up to a day old). Taking
+    something down or leaving is never refused for a limit.
 servers:
   - url: https://rushes.cloud
 security: [{}]
@@ -147,7 +149,7 @@ paths:
         "200": {description: This very version was published before, content: {application/json: {schema: {$ref: "#/components/schemas/Published"}}}}
         "409": {description: "version_conflict (with latest), unchanged, looks_alike, no_handle or too_many", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         "422": {description: "refused (with problems), bad_name or licence", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
-        "503": {description: "read_only, check_unavailable or hub_full: nothing was published", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "503": {description: "read_only, publishing_rests, check_unavailable or hub_full: nothing was published", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         default: {$ref: "#/components/responses/Error"}
   /hub/v1/profiles/{handle}/{name}/versions/{version}:
     parameters: [{$ref: "#/components/parameters/handle"}, {$ref: "#/components/parameters/name"}, {$ref: "#/components/parameters/version"}]
@@ -197,7 +199,7 @@ paths:
     get:
       tags: [read]
       operationId: ratings
-      summary: The newest 100 ratings, and the aspects counted
+      summary: The newest 100 ratings, and the aspects counted over the newest 200
       responses:
         "200":
           description: OK
@@ -499,7 +501,8 @@ components:
         api: {const: 1}
         licence: {const: CC0-1.0}
         writing: {type: boolean, description: Whether anything can be added now}
-        releases: {type: [array, "null"], items: {type: string}, description: "Rushes releases whose styles the hub takes. Null when it can't say right now"}
+        publishing: {type: boolean, description: "False while new versions wait (503, `publishing_rests`), for example because the hub is being prepared for a new Rushes. Comments and ratings follow `writing`. Absent: the same as `writing`"}
+        releases: {type: [array, "null"], items: {type: string}, description: "Rushes releases whose styles the hub takes. Null while it takes none"}
         limits: {type: object, additionalProperties: {type: integer}}
     Card:
       type: object
@@ -557,7 +560,7 @@ components:
             get: {type: string, description: The command that installs it}
             settings: {type: array, description: "[key, value, what it is] of every setting the file changes", items: {type: array, minItems: 3, maxItems: 3}}
             text: {type: string, description: The newest version's file}
-            same_as: {type: [string, "null"], description: An older style with the same settings}
+            same_as: {type: [string, "null"], description: "An older style with the same settings. Null as well while reading rests"}
             preview:
               type: object
               required: [clip, poster, measured]
@@ -566,11 +569,6 @@ components:
                 poster: {type: [string, "null"]}
                 measured: {type: [object, "null"], description: Numbers measured on the preview, additionalProperties: {type: number}}
             versions: {type: array, minItems: 1, items: {$ref: "#/components/schemas/Version"}}
-            videos:
-              type: array
-              maxItems: 6
-              description: "Optional. Public videos the author made with the style. Rushes shows them as links and opens none by itself"
-              items: {type: object, required: [title, url], properties: {title: {type: string, maxLength: 100}, url: {type: string, pattern: "^https://", maxLength: 300}}}
     Published:
       type: object
       required: [created, style, page]

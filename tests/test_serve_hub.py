@@ -345,3 +345,19 @@ def test_a_full_hub_says_when_to_come_back(api, fake_hub):
     fake_hub.answers[f"/hub/v1/profiles/{REF}/comments"] = (503, {"error": "busy", "message": "x"}, {"Retry-After": "90"})
     d = _get(api, f"{ONE}/comments", 503)
     assert (d["code"], d["retry_after"]) == ("busy", 90)
+
+
+def test_waiting_answers_keep_their_word_and_their_time(api, fake_hub, monkeypatch):
+    monkeypatch.setattr(hub.time, "sleep", lambda _s: None)
+    for code, status in (("publishing_rests", 503), ("account_again", 429)):
+        fake_hub.answers[f"/hub/v1/profiles/{REF}/comments"] = (status, {"error": code, "message": "x"}, {"Retry-After": "3600"})
+        d = _get(api, f"{ONE}/comments", status)
+        assert (d["code"], d["retry_after"]) == (code, 3600)
+    fake_hub.answers["/hub/v1/device/token"] = (429, {"error": "account_again", "message": "x"}, {"Retry-After": "18000"})
+    _post(api, "/api/hub/signin")
+    for _ in range(100):
+        s = _get(api, "/api/hub")["signin"]
+        if s["state"] != "waiting":
+            break
+        time.sleep(0.05)
+    assert s["state"] == "failed" and "deleted" in s["message"] and "Sign in again in 5 hours" in s["message"]

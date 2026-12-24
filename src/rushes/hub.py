@@ -53,6 +53,9 @@ from .contract import RushesError
 from .util import user_cache_dir, user_data_dir
 
 URL = "https://rushes.cloud"  # the hub's address; RUSHES_HUB_URL names another one, or "none"
+# Whether that hub is open to people. Until it is, no help text, list of commands or page of the studio mentions what needs
+# it (``offered``). A command that somebody types is still sent, so this Rushes works with it from the day it opens.
+OPEN = False
 NAME = "rushes.cloud"  # what that hub's list says it is the list of
 # The public halves of the keys that may sign that list: the one in use and the next, 32 bytes each in base64. Without a
 # key every list is refused. RUSHES_HUB_KEY gives the key of a hub of your own.
@@ -151,6 +154,12 @@ def address() -> str:
 
 def enabled() -> bool:
     return bool(address()) and settings.hub_on()
+
+
+def offered() -> bool:
+    """Whether to show what needs a hub: when ours is open, or somebody named one of their own. No request."""
+    own = os.environ.get("RUSHES_HUB_URL", "").strip().lower()
+    return own not in ("none", "off") and (OPEN or bool(own))
 
 
 def in_agent_session() -> bool:
@@ -320,6 +329,22 @@ FULL = {
         "try again {again}; a version you can name still comes: rushes profile get handle/name@4",
     ),
 }
+# Other answers that only waiting helps with, in our words too.
+WAIT = {
+    "read_only": (
+        "the hub is open for reading only right now, so nothing was published or written there",
+        "try again {again}; your files here are as they were",
+    ),
+    "publishing_rests": (
+        "the hub takes no new versions for a short while, so nothing was published",
+        "publish again {again}; your profile here is as it was",
+    ),
+    "account_again": (
+        "you deleted your account there today, and the same sign-in cannot open a new one on that day",
+        "sign in again {again}",
+    ),
+}
+PLAIN = {**FULL, **WAIT}
 # A hub in one of these states may be read from the copy on this computer.
 DOWN = ("unreachable", "bad_answer", "rate_limited", "daily_limit", *FULL)
 
@@ -358,8 +383,8 @@ def refusal(a: Answer) -> HubError:
         return _bad(f"status {a.status}")
     said = words(doc.get("message"), 300) or f"the hub said no ({word})"
     again = _when(a.retry_after)
-    if word in FULL and a.status == 503:
-        what, todo = FULL[word]
+    if word in PLAIN and a.status in (429, 503):
+        what, todo = PLAIN[word]
         return HubError(word, what, todo.format(again=again or "later"), retry_after=a.retry_after, status=a.status)
     problems = [
         {"code": p["code"], "key": words(p.get("key"), 80), "text": words(p.get("text"), 200)}
@@ -1222,6 +1247,19 @@ def sign_out() -> dict[str, bool]:
     return {"signed_out": was, "told": told}
 
 
+def takes_versions() -> None:
+    """HubError when the hub says that it takes no new versions now, so that nobody types a name for nothing. A hub that
+    does not say, or cannot answer this, is asked to publish all the same."""
+    try:
+        d = _call("GET", "/hub/v1")
+    except HubError:
+        return
+    word = "read_only" if d.get("writing") is False else "publishing_rests" if d.get("publishing") is False else ""
+    if word:
+        what, todo = WAIT[word]
+        raise HubError(word, what, todo.format(again="later"))
+
+
 def my_styles() -> dict[str, dict[str, Any]]:
     """The person's own styles, withdrawn ones too: name -> ``{status, latest}``. ``latest`` is the ``base`` of the next one."""
     out = {}
@@ -1253,6 +1291,8 @@ class SignIn:
             if e.code != "unreachable":
                 raise
             return False  # the person is in the browser meanwhile: ask again until the code is too old
+        if a.status == 429 and (no := refusal(a)).code == "account_again":
+            raise no  # waiting for the code would not help today
         if a.status == 429 or a.status >= 500:
             self.every = min(60.0, max(self.every + 5, float(a.retry_after)))
             return False

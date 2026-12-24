@@ -310,3 +310,52 @@ def test_withdraw_rate_and_report(fake_hub):
         with pytest.raises(RushesError):
             hub_styles.rate("sam/loud", *bad)
     assert _code(hub_styles.rate, "example/quick-cuts", 5) == "own_style"
+
+
+# ---- while new versions wait, and after an account was deleted
+def _me(fake_hub):
+    signed_in(fake_hub)
+    (user_profiles_dir() / "my-show.toml").write_text('extends = "talking-head"\n[cut]\nmax_pause = 0.4\n')
+
+
+def test_publishing_that_rests_is_said_before_anything_is_typed(fake_hub):
+    _me(fake_hub)
+    for says, code in (
+        ({"writing": True, "publishing": False}, "publishing_rests"),
+        ({"writing": False, "publishing": False}, "read_only"),
+        ({"writing": False}, "read_only"),
+    ):
+        fake_hub.answers["/hub/v1"] = (200, {"hub": "test.hub", "api": 1} | says, None)
+        with pytest.raises(hub.HubError) as e:
+            hub_styles.publish("my-show")
+        assert e.value.code == code and "again later" in e.value.fix
+    for fine in (
+        (200, {"writing": True, "publishing": True}, None),
+        (200, {"writing": True}, None),
+        (200, {}, None),  # a hub that says nothing about it
+        (503, {"error": "resting", "message": "x"}, None),  # not this answer's business: publishing itself says what is wrong
+    ):
+        fake_hub.answers["/hub/v1"] = fine
+        assert hub_styles.publish("my-show").data["version"] == 1
+
+
+def test_publishing_that_rests_in_between_is_said_plainly(fake_hub):
+    _me(fake_hub)
+    plan = hub_styles.publish("my-show")
+    fake_hub.answers["/hub/v1/profiles/example/my-show/versions"] = (
+        503, {"error": "publishing_rests", "message": "x\x1b[2J"}, {"Retry-After": "3600"},
+    )  # fmt: skip
+    with pytest.raises(hub.HubError) as e:
+        plan.do()
+    assert e.value.code == "publishing_rests" and e.value.more["retry_after"] == 3600
+    assert "nothing was published" in e.value.message and "in 60 minutes" in e.value.fix and "\x1b" not in str(e.value)
+
+
+def test_a_new_account_on_the_day_the_old_one_was_deleted(fake_hub):
+    """Asking again would not help before midnight, so the wait for the code ends."""
+    s = hub.sign_in()
+    for path, ask in (("/hub/v1/device/token", s.ask), ("/hub/v1/device", hub.sign_in)):
+        fake_hub.answers[path] = (429, {"error": "account_again", "message": "x"}, {"Retry-After": "18000"})
+        with pytest.raises(hub.HubError) as e:
+            ask()
+        assert e.value.code == "account_again" and "deleted" in e.value.message and "in 5 hours" in e.value.fix

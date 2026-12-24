@@ -6,7 +6,7 @@
   import EmptyState from '../EmptyState.svelte';
   import Icon from '../Icon.svelte';
   let { trouble, onagain }: { trouble: Trouble; onagain: () => void } = $props();
-  const icon = $derived(({ closed: 'clock', off: 'eye-off', unreachable: 'cloud', gone: 'question', blocked: 'octagon', old: 'lock', signed_out: 'person', busy: 'clock', other: 'warn' })[trouble.kind]);
+  const icon = $derived(({ closed: 'clock', off: 'eye-off', unreachable: 'cloud', gone: 'question', blocked: 'octagon', old: 'lock', signed_out: 'person', busy: 'clock', rests: 'clock', other: 'warn' })[trouble.kind]);
 </script>
 
 <div class="trouble" data-trouble={trouble.kind}>

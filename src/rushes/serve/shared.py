@@ -37,7 +37,7 @@ from .media import _LRU
 STATUS = {
     "off": 409, "signed_out": 409, "version_conflict": 409, "changed": 409, "confirm": 403, "closed": 503, "unreachable": 503, "no_key": 503, "no_index": 503,
     "expired": 503, "bad_answer": 502, "bad_signature": 502, "old_index": 502, "not_found": 404, "agent": 403,
-    "rate_limited": 429, "daily_limit": 429, "hub_full": 503, "busy": 503, "resting": 503, "gone": 409, "removed": 409,
+    "rate_limited": 429, "daily_limit": 429, "account_again": 429, "hub_full": 503, "busy": 503, "resting": 503, "publishing_rests": 503, "read_only": 503, "gone": 409, "removed": 409,
 }  # fmt: skip
 AT_ONCE = 4  # requests of the page that wait for the hub at the same time
 MEDIA_AT_ONCE = 4  # and pictures and clips, apart, so that a page of them holds up no search
@@ -78,6 +78,8 @@ class SignIn:
             except HubError as e:
                 if e.code != "unreachable" or time.monotonic() > s.ends:
                     end = {"state": "failed", "code": "", "link": "", "message": e.message}
+                    if e.code == "account_again":  # the page has no other word on when
+                        end["message"] += f". {e.fix.capitalize()}"
             except (RushesError, OSError) as e:
                 end = {"state": "failed", "code": "", "link": "", "message": getattr(e, "message", "it could not be saved here")}
         with self._lock:

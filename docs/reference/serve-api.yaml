@@ -83,7 +83,8 @@ info:
     used only by requests that say so: signing in to and testing AI services, downloads, and /api/hub (shared styles).
     A refusal of a /api/hub route carries data.code, a word that does not change: off, closed, unreachable, signed_out,
     no_key, no_index, expired, blocked, not_listed, not_found, bad_answer, bad_signature, old_index, agent, confirm,
-    changed, gone (withdrawn already), removed (taken down by the hub), hub_full, busy, resting, or the hub's own
+    changed, gone (withdrawn already), removed (taken down by the hub), hub_full, busy, resting,
+    publishing_rests (new versions wait), read_only, account_again (after deleting an account), or the hub's own
     (hub-api.yaml). data.retry_after is there when the hub said when to come back: seconds.
 
     Every JSON answer is the v1 envelope of `rushes ... --json`: {rushes_json: 1, command, ok, data, error, warnings}.

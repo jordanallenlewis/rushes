@@ -320,3 +320,14 @@ test('under the serve CSP: no violation with pictures and a playing sample', asy
   await expect(page.locator('video.running')).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([]);
 });
+
+test('while new styles have to wait, sharing says so before a name is typed, and goes on afterwards', async ({ page }) => {
+  await set(page, { handle: 'morning-light', own: 'my-show', deny: ['publishing_rests', 3600] });
+  await page.goto('#/profiles/my-show/share');
+  await expect(page.getByRole('heading', { name: 'New styles have to wait a little' })).toBeVisible();
+  await expect(page.getByText('Nothing was published, and everything else works. Publish again in 60 minutes.')).toBeVisible();
+  await expect(page.getByTestId('publish-confirm')).toHaveCount(0);
+  await set(page, { deny: null });
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByTestId('publish-confirm')).toBeVisible();
+});

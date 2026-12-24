@@ -54,7 +54,7 @@
     } finally { busy = false; }
   }
   async function again() { try { plan = await app.client.stylePublish(profile, Object.fromEntries(Object.entries(said).filter(([, v]) => v))); wrong = null; } catch (e) { wrong = trouble(e); } }
-  const whole = $derived(!!wrong && ['closed', 'off', 'unreachable', 'old'].includes(wrong.kind));
+  const whole = $derived(!!wrong && ['closed', 'off', 'unreachable', 'old', 'rests'].includes(wrong.kind));
 </script>
 
 <Toolbar crumbs={[{ label: 'Profiles', href: '#/profiles' }, { label: profile, href: `#/profiles/${encodeURIComponent(profile)}` }, { label: 'Share' }]} />

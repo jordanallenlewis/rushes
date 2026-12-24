@@ -94,14 +94,14 @@ export function when(iso: string | null | undefined): string {
   return t && !Number.isNaN(t.getTime()) ? t.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
 }
 
-export type HubTrouble = 'closed' | 'off' | 'unreachable' | 'signed_out' | 'gone' | 'blocked' | 'old' | 'busy' | 'other';
+export type HubTrouble = 'closed' | 'off' | 'unreachable' | 'signed_out' | 'gone' | 'blocked' | 'old' | 'busy' | 'rests' | 'other';
 export interface Trouble { kind: HubTrouble; title: string; text: string }
 /** One sentence for what went wrong and one for the way on. The server's own words name commands; these name the page. */
 export function trouble(e: unknown): Trouble {
   const code = e instanceof ApiError ? String((e.envelope?.data as { code?: unknown } | null)?.code ?? '') : '';
   const said = e instanceof ApiError && e.envelope?.error ? sentence(e.message) : '';
   if (e instanceof ApiError && e.status === 0) return { kind: 'other', title: 'Rushes is not running', text: 'Start it again, then reload this page.' };
-  const again = `Try again ${inTime((e as ApiError | undefined)?.envelope?.data)}.`;
+  const again = `Try again ${inTime(dataOf(e))}.`;
   switch (code) {
     case 'closed': return { kind: 'closed', title: 'Shared styles are not open yet', text: 'The site where people share styles is still being built. Until then you can send a style as a file: export it from one Rushes and import it in another.' };
     case 'off': return { kind: 'off', title: 'Shared styles are switched off', text: 'Rushes does not ask the internet for styles while this is off. Styles you have keep working.' };
@@ -114,11 +114,15 @@ export function trouble(e: unknown): Trouble {
     case 'no_key': case 'no_index': case 'expired': case 'bad_signature': case 'old_index': return { kind: 'old', title: 'This style cannot be checked right now', text: 'Rushes only takes styles whose list it can verify. Try again later, and update Rushes if it stays like this.' };
     case 'rate_limited': case 'daily_limit': return { kind: 'busy', title: 'Too many at once', text: `The site takes only so much from one person. ${again}` };
     case 'hub_full': return { kind: 'busy', title: 'The site is full', text: `Nothing was stored there. ${again}` };
+    case 'publishing_rests': return { kind: 'rests', title: 'New styles have to wait a little', text: `Nothing was published, and everything else works. Publish again ${inTime(dataOf(e))}.` };
+    case 'read_only': return { kind: 'rests', title: 'The site is open for reading only right now', text: `You can still find and get styles. Publish or write again ${inTime(dataOf(e))}.` };
+    case 'account_again': return { kind: 'busy', title: 'You deleted your account there today', text: `The same sign-in cannot open a new one on that day. Sign in again ${inTime(dataOf(e))}.` };
     case 'busy': return { kind: 'busy', title: 'Too many people are signing in', text: again };
     case 'resting': return { kind: 'busy', title: 'The site has answered enough for today', text: `Styles you have keep working. ${again}` };
     default: return { kind: 'other', title: 'That did not work', text: said || 'Try again in a moment.' };
   }
 }
+const dataOf = (e: unknown) => (e as ApiError | undefined)?.envelope?.data;
 /** When the site said to come back, "later" when it did not. */
 function inTime(data: unknown): string {
   const s = num((data as { retry_after?: unknown } | null)?.retry_after);

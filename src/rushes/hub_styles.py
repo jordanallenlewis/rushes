@@ -616,6 +616,7 @@ def publish(
         "good_for": _my_words("--good-for", good_for, hub.MAX_ABOUT),
         "not_for": _my_words("--not-for", not_for, hub.MAX_ABOUT),
     }
+    hub.takes_versions()
     mine_there = hub.my_styles().get(slug, {"status": "", "latest": 0})
     if mine_there["status"] == "removed":
         raise HubError(
