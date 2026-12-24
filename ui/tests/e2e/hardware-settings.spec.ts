@@ -33,6 +33,26 @@ const run = async (page: Page, words: string, title: string | RegExp) => {
 };
 
 test.describe('hardware', () => {
+  // The switch is a 28 x 16 pill (inside a 44 px target on touch); in a narrow row it must not stretch.
+  for (const hasTouch of [false, true]) test(`the sharing switch keeps its shape at every width${hasTouch ? ', on touch' : ''}`, async ({ browser }, info) => {
+    const context = await browser.newContext({ baseURL: info.project.use.baseURL, hasTouch, isMobile: hasTouch });
+    const page = await context.newPage();
+    for (const width of [390, 700, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto('#/hardware');
+      const share = page.locator('[data-command="hardware.share"]');
+      await expect(share).toBeVisible();
+      const size = await share.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const pill = getComputedStyle(el, '::before');
+        return { target: [r.width, r.height], pill: [pill.width, pill.height] };
+      });
+      expect(size.target, `at ${width}`).toEqual(hasTouch ? [44, 44] : [28, 16]);
+      if (hasTouch) expect(size.pill, `at ${width}`).toEqual(['28px', '16px']);
+    }
+    await context.close();
+  });
+
   test('one 56 px row per device: its kind, 2 px meters with mono numbers, its state and a switch', async ({ page }) => {
     await hardware(page);
     await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Hardware' })).toHaveAttribute('aria-current', 'page');

@@ -23,7 +23,7 @@
         const run = leadRun(t.runs as RunRow[]);
         const state = projectState(t.videos.length, run);
         const profile = run?.profile ?? 'talking-head';
-        const dot = run?.running ? 'live' : run?.status === 'failed' ? 'danger' : state.kind === 'done' ? 'success' : state.kind === 'stopped' ? 'warning' : 'none';
+        const dot = run?.running ? 'live' : state.kind === 'done' ? 'success' : state.kind === 'stopped' ? 'warning' : 'none';
         const href = run ? `#/take/${encodeURIComponent(t.take)}/${encodeURIComponent(profile)}/${state.action.id === 'storyboard' ? 'storyboard' : run.running ? 'run' : state.kind === 'done' || state.kind === 'review' ? 'review' : 'run'}` : app.caps.new_take ? `#/new/${encodeURIComponent(t.take)}` : `#/take/${encodeURIComponent(t.take)}/${profile}/run`;
         return { take: t.take, name: projectName(t.take, run).name, state: state.label, dot, href, at: run ? (runTime(run) ?? 0) : 0, live: !!run?.running };
       })
@@ -95,7 +95,6 @@
   .dot { flex: none; box-sizing: content-box; width: 8px; height: 8px; margin: 0 var(--s-2); border-radius: 50%; background: var(--c-faint); }
   .dot.success { background: var(--c-success); }
   .dot.warning { background: var(--c-warning); }
-  .dot.danger { background: var(--c-danger); }
   .dot.live { background: var(--c-text); animation: pulse 1.6s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

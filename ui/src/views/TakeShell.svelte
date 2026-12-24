@@ -11,6 +11,7 @@
   import { interrupted } from '../lib/runs';
   import { offerAnswer, summarize } from '../lib/runState';
   import { withSchedStatus } from '../lib/runModel';
+  import { profileName } from '../lib/home';
   import AgentPanel from '../components/AgentPanel.svelte';
   import ModeChip from '../components/ModeChip.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
@@ -50,7 +51,7 @@
   let count = $state(0);
   let blocking = $state(false);
   let sheet = $state<HTMLDialogElement>();
-  const inspectorOpen = $derived(shell.inspector());
+  const inspectorOpen = $derived(shell.inspector() && !s.loadError);
   const inspectorKeys = $derived(commands.shown('panel.inspector', 'Mod+Alt+I'));
   const undoKeys = $derived(commands.shown('review.undo', 'Mod+Z'));
   const redoKeys = $derived(commands.shown('review.redo', 'Mod+Shift+Z'));
@@ -174,7 +175,7 @@
   }
   async function startFromHeader() {
     if (hasRun) {
-      confirmState = { title: 'Run from the start?', message: `Run ${take} again? A new full run may replace outputs for ${profile}.${copilot === 'off' ? '' : copilot === 'advise' ? ' The co-pilot will suggest changes.' : ' The co-pilot will apply changes automatically.'}`, confirmLabel: 'Run again', cancelLabel: 'Cancel', action: () => void startRun() };
+      confirmState = { title: 'Run from the start?', message: `Run “${named.name}” again? A new full run may replace its videos for the profile ${profileName(profile)}.${copilot === 'off' ? '' : copilot === 'advise' ? ' The co-pilot will suggest changes.' : ' The co-pilot will apply changes automatically.'}`, confirmLabel: 'Run again', cancelLabel: 'Cancel', action: () => void startRun() };
       return;
     }
     await startRun();
@@ -194,7 +195,7 @@
   function confirmKeyControl() {
     if (!s.active) return;
     const action = paused ? 'resume' : 'pause';
-    confirmState = { title: `${paused ? 'Resume' : 'Pause'} this run?`, message: `${paused ? 'Resume' : 'Pause'} this run? Finished stages and their cached work are kept.`, confirmLabel: paused ? 'Resume' : 'Pause', cancelLabel: paused ? 'Cancel' : 'Keep running', action: () => void control(action) };
+    confirmState = { title: `${paused ? 'Resume' : 'Pause'} this run?`, message: `${paused ? 'Resume' : 'Pause'} this run? Finished steps are kept.`, confirmLabel: paused ? 'Resume' : 'Pause', cancelLabel: paused ? 'Cancel' : 'Keep running', action: () => void control(action) };
   }
   function cancelRun() {
     if (!s.active) return;
@@ -213,7 +214,8 @@
       else app.error(error, 'Could not open the output folder');
     }
   }
-  function closeMore(returnFocus = true) { moreOpen = false; if (returnFocus) requestAnimationFrame(() => moreButton?.focus()); }
+  // `later` false: a dialog opens next. It gives the focus back to what had it, so that is the button, not the menu's own item.
+  function closeMore(later = true) { moreOpen = false; if (later) requestAnimationFrame(() => moreButton?.focus()); else moreButton?.focus(); }
   function menuKey(e: KeyboardEvent) {
     const items = [...(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled]), summary') ?? [])];
     const at = items.indexOf(document.activeElement as HTMLElement);
@@ -236,13 +238,14 @@
   const statusIcon = $derived(own ? 'dot-lg' : summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
   $effect(() => {
     const tone = own ? 'running' : summary.pill.tone === 'success' ? 'success' : summary.pill.tone === 'danger' ? 'danger' : summary.pill.tone === 'running' ? 'running' : 'neutral';
+    if (s.loadError) { shell.status = null; return; }
     shell.status = { text: pill.main, detail: pill.detail || undefined, tone, icon: statusIcon, note: s.conn !== 'live' && s.conn !== 'norun' && !s.loadError ? 'Reconnecting' : undefined };
   });
 </script>
 
 <svelte:window onpointerdown={outside} />
 
-<Toolbar label="Take" crumbs={[{ label: 'Projects', href: '#/' }, { label: named.name, title: `${named.name} (take ${take}, profile ${profile})`, testid: 'project-name' }]}>
+<Toolbar label="Project" crumbs={[{ label: 'Projects', href: '#/' }, { label: named.name, title: `${named.name} (take ${take}, profile ${profile})`, testid: 'project-name' }]}>
   {#snippet tail()}{#if named.untitled && row && !onBoard}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} />{/snippet}
   {#snippet centre()}
     <div class="seg tabs" role="tablist" aria-label="Views of this project">
@@ -253,15 +256,15 @@
     </div>
   {/snippet}
   {#snippet trailing()}
-    <span class="status-pill {summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{pill.main}</span>
+    {#if !s.loadError}<span class="status-pill {summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{pill.main}</span>{/if}
     <!-- the open view's own actions (Review: sign-off and Apply) come first; they hold the toolbar's one primary -->
     {#if onRun && live}<!-- controls next to the preview -->{:else if viewHasActions}{#if viewActions}{@render viewActions()}{/if}
     {:else if live && !paused && !s.loadError}<button class="btn bar-action" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
     {:else if live && paused}<button class="btn primary bar-action" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
-    {:else if summary.kind === 'idle' && !s.loadError && !readOnly}{#if !onBoard}<button class="btn primary bar-action" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Run</button>{/if}{/if}
-    <button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{inspectorOpen ? 'Hide' : 'Show'} the inspector" aria-pressed={inspectorOpen} title="{inspectorOpen ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector()}><Icon name="inspector" /></button>
+    {:else if summary.kind === 'idle' && !s.loadError && !readOnly}{#if !onBoard}<button class="btn primary bar-action" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Start</button>{/if}{/if}
+    {#if !s.loadError}<button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{inspectorOpen ? 'Hide' : 'Show'} the inspector" aria-pressed={inspectorOpen} title="{inspectorOpen ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector()}><Icon name="inspector" /></button>{/if}
     <!-- a phone's bottom bar holds the views and one next step (#236): the agent's sheet opens from up here -->
-    {#if shell.phone}<button class="btn ghost agent-link" aria-label={count ? `Agent, ${count} ${count === 1 ? 'question' : 'questions'}` : 'Agent'} title="Agent" aria-haspopup="dialog" onclick={openSheet}><Icon name="bot" />{count || ''}</button>{/if}
+    {#if shell.phone && !s.loadError}<button class="btn ghost agent-link" aria-label={count ? `Agent, ${count} ${count === 1 ? 'question' : 'questions'}` : 'Agent'} title="Agent" aria-haspopup="dialog" onclick={openSheet}><Icon name="bot" />{count || ''}</button>{/if}
     <div class="more-wrap" bind:this={moreWrap}>
       <button class="btn icon ghost" bind:this={moreButton} aria-label="More: cancel run, output folder, shortcuts" aria-haspopup="menu" aria-expanded={moreOpen} onclick={openMore}><Icon name="more" /></button>
       {#if moreOpen}
@@ -279,7 +282,7 @@
           {#if app.caps.open_folder}<button role="menuitem" data-command="run.open-folder" onclick={() => { closeMore(); void openOut(); }}>Open output folder</button>{/if}
           {#if app.caps.projects && row}<button role="menuitem" data-command="project.rename" onclick={() => { closeMore(false); renaming = true; }}>Rename project</button>
           <button class="danger" role="menuitem" data-command="project.delete" onclick={() => { closeMore(false); deleting = true; }}>Delete project…</button>{/if}
-          <button class="phone-profile" role="menuitem" onclick={chooseProfile}>Change profile ({profile})</button>
+          <button class="phone-profile" role="menuitem" onclick={chooseProfile}>Change profile ({profileName(profile)})</button>
           <button role="menuitem" data-command="help.shortcuts" onclick={() => { closeMore(); app.sheet = true; }}>Keyboard shortcuts</button>
           <button class="agent-toggle" role="menuitem" data-command="panel.inspector" onclick={() => { closeMore(); shell.toggleInspector(); }}>{inspectorOpen ? 'Hide' : 'Show'} agent panel</button>
         </div>
@@ -294,7 +297,7 @@
 <div class="body" class:editing={onRun} class:agent={inspectorOpen}>
   <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
     {#if s.loadError}
-      <div class="panel missing"><EmptyState icon="warn" title={s.loadError.status === 404 ? `No take called ${take}` : `No profile called ${profile}`}><p>{s.loadError.message}</p>{#if s.loadError.fix}<p class="fix">{s.loadError.fix}</p>{/if}<button class="btn" onclick={() => app.go({ view: 'takes', take: null })}>Back to all takes</button></EmptyState></div>
+      <div class="panel missing"><EmptyState icon="warn" title={s.loadError === 'project' ? `No project called ${take}` : `No profile called ${profile}`}><p>{s.loadError === 'project' ? 'It may have been renamed, moved or deleted.' : 'It may have been renamed or deleted. Open the project from the list to use the profile it was made with.'}</p><button class="btn primary" onclick={() => app.go({ view: 'takes', take: null })}>Back to projects</button></EmptyState></div>
     {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} />
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} />
@@ -319,7 +322,7 @@
   {/if}
 </div>
 
-<nav class="phone-bar" aria-label="Take controls">
+<nav class="phone-bar" aria-label="Project controls">
   <div class="phone-tabs" role="tablist" aria-label="Take views">
     {#if app.caps.storyboard}<button role="tab" aria-selected={onBoard} aria-current={onBoard ? 'page' : undefined} onclick={() => app.go({ view: 'storyboard' })}><Icon name="grid" />Storyboard</button>{/if}
     <button role="tab" aria-selected={onRun} aria-current={onRun ? 'page' : undefined} onclick={() => app.go({ view: 'run' })}><Icon name="gauge" />Run</button>
@@ -337,7 +340,7 @@
   {:else if summary.kind === 'failed' && app.route.view !== 'run' && !readOnly}<button class="btn primary primary-control" disabled={busy || summary.finishing} onclick={phoneAction}><Icon name="rerun" />Fix</button>
   {:else if summary.kind === 'stopped' && !readOnly}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="play" />Resume</button>
   {:else if summary.kind === 'done' && app.route.view !== 'outputs'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'outputs' })}><Icon name="play" />Watch</button>
-  {:else if summary.kind === 'idle' && !readOnly}<button class="btn primary primary-control" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Start</button>{/if}
+  {:else if summary.kind === 'idle' && !s.loadError && !readOnly}<button class="btn primary primary-control" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Start</button>{/if}
 </nav>
 
 {#if renaming && row}<RenameDialog current={named.name} title={row.title ?? null} manual={named.source === 'manual'} onsave={saveName} oncancel={() => (renaming = false)} />{/if}
@@ -377,7 +380,6 @@
   .agent-panel { flex: 1; min-height: 0; }
   .agent-panel :global(aside) { height: 100%; border: 0; border-radius: 0; }
   .missing { flex: 1; display: grid; place-items: center; padding: var(--s-8); }
-  .fix { color: var(--c-muted); }
   .phone-bar { display: none; }
   .phone-tabs { display: contents; }
   @media (min-width: 1100px) and (max-width: 1399px) { .untitled { display: none; } }

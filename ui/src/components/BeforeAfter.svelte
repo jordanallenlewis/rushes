@@ -1,4 +1,8 @@
 <script lang="ts">
+  import { ApiError } from '../lib/api';
+  import { sentence } from '../lib/conversation';
+  import { plainError } from '../lib/plainError';
+  import type { Envelope } from '../lib/types';
   import { app } from '../lib/app.svelte';
   import { fmtTime } from '../lib/runModel';
 
@@ -27,13 +31,14 @@
   async function pic(url: string): Promise<string> {
     const r = await fetch(url, { credentials: 'same-origin' });
     if (r.ok) return URL.createObjectURL(await r.blob());
-    let env: { error?: { message?: string; fix?: string } } | null = null;
+    let env: Envelope | null = null;
     try {
       env = await r.json();
     } catch {
       /* not an envelope */
     }
-    throw { message: env?.error?.message ?? `No before / after for ${stage} at ${fmtTime(t, true)}.`, fix: env?.error?.fix ?? '' } satisfies Why;
+    const { text, fix } = plainError(new ApiError(r.status, env));
+    throw { message: env?.error ? sentence(text) : `No before / after for ${stage} at ${fmtTime(t, true)}.`, fix: env?.error ? sentence(fix) : '' } satisfies Why;
   }
   $effect(() => {
     const b = before;
@@ -76,7 +81,7 @@
     <div class="stack empty" role="status">
       <div class="why">
         <p class="m">{failed.message}</p>
-        {#if failed.fix}<p class="fix">Fix: <code class="mono">{failed.fix}</code></p>{/if}
+        {#if failed.fix}<p class="fix">{failed.fix}</p>{/if}
         {#if onstage && stage !== 'render'}
           <button class="btn sm" onclick={() => onstage('render')}>Compare with the master instead</button>
         {/if}
@@ -116,5 +121,4 @@
   .why { max-width: 70%; text-align: center; display: grid; gap: 10px; justify-items: center; }
   .why .m { color: var(--c-text); font-size: var(--fs-sm); margin: 0; }
   .why .fix { color: var(--c-muted); font-size: var(--fs-sm); margin: 0; }
-  .why code { overflow-wrap: anywhere; }
 </style>

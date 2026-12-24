@@ -20,7 +20,7 @@
 <svelte:window onclick={(e) => { if (open && root && !root.contains(e.target as Node)) open = false; }} onkeydown={key} />
 
 <details class="mode" class:inline bind:this={root} bind:open>
-  <summary aria-label="Mode: {names[shown]}">Mode <b>{names[shown]}</b><Icon name="chevron-down" size={12} /></summary>
+  <summary aria-label="How often to ask: {names[shown]}">How often to ask <b>{names[shown]}</b><Icon name="chevron-down" size={12} /></summary>
   {#if open}<div class="pop panel">
     {#if liveMode}
       <p><b>{names[liveMode]}</b> was chosen when this run started. Change it for the next run.</p>

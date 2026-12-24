@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { ApiError } from '../lib/api';
+  import { plainError } from '../lib/plainError';
+  import { sentence } from '../lib/conversation';
   import { applies, draftCorrection } from '../lib/changes';
   import { onMount, tick, untrack } from 'svelte';
   import { openRequest } from '../lib/openRequest.svelte';
@@ -52,7 +55,7 @@
   }
   let pack = $state<ReviewPack | null>(null);
 
-  let packError = $state<string | null>(null);
+  let packError = $state<{ title: string; text: string } | null>(null);
   let signoff = $state<SignoffStatus | null>(null);
   let source = $state<'draft' | 'master' | 'ba'>('master');
   let draftOk = $state(false);
@@ -147,7 +150,7 @@
     packError = null;
     app.client.reviewPack(s.take, s.profile).then(
       (value) => { if (current) pack = value; },
-      (error) => { if (current) packError = (error as Error).message; },
+      (error) => { if (current) packError = error instanceof ApiError && (error.status === 404 || /edl\.json/.test(error.message)) ? { title: 'Nothing to review yet', text: 'Start a run first. The video and the choices made in it appear here.' } : { title: 'The review could not be loaded', text: `${sentence(plainError(error).text)} ${sentence(plainError(error).fix || 'Try again later')}` }; },
     );
     return () => { current = false; };
   });
@@ -165,9 +168,10 @@
         .catch(() => (draftOk = false));
     }
   }
+  // before there is a video there is nothing to save, apply or pick: the toolbar keeps its own Start
+  $effect(() => { shell.slots = packError && !pack ? {} : { actions, item }; });
   onMount(() => {
     load();
-    shell.slots = { actions, item };
     // the arrow keys step the playhead unless the focus is in something the arrows already work (tabs, a slider, the picture)
     const arrowsFree = () => !document.activeElement?.closest('[role="tablist"], [role="radiogroup"], [role="slider"], [role="separator"], [role="menu"], [role="dialog"], .stage');
     const off = [
@@ -340,8 +344,8 @@
   const pending = $derived(s.changes.filter(applies).length + rejectCount);
   const applyTitle = $derived(
     !pending ? 'Nothing to apply yet: reject a decision, move something in Arrange, drag a cut, or direct the agent'
-      : rerunFrom ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the take again from ${rerunFrom}`
-      : rejects ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the take again from the stage it touches`
+      : rerunFrom ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from ${rerunFrom}`
+      : rejects ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from the step it touches`
       : `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit`,
   );
   let learnAsk = $state(0); // counts the applies that may make a learn rule fire (StyleOffer asks again on each)
@@ -361,7 +365,7 @@
       // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
       if (r?.edits_changed) {
         await app.client.run(s.take, { profile: s.profile });
-        app.toast('ok', r.rerun_from ? `Feedback applied: re-running the take from ${r.rerun_from}` : 'Feedback applied: running the take again');
+        app.toast('ok', r.rerun_from ? `Feedback applied: running the project again from ${r.rerun_from}` : 'Feedback applied: running the project again');
       } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing re-runs.');
       else app.toast('ok', 'Feedback saved: nothing in the edit changes, so nothing re-runs.');
       await s.refreshRun();
@@ -708,13 +712,10 @@
 {/snippet}
 
 <div class="review">
-  {#if shell.phone}<div class="phone-actions">{@render actions()}</div>{/if}
+  {#if shell.phone && !(packError && !pack)}<div class="phone-actions">{@render actions()}</div>{/if}
   {#if !pack && packError}
     <div class="fill">
-      <EmptyState icon="film" title="Nothing to review yet">
-        <p>{packError}</p>
-        <p class="muted">Run the take at least up to the cut; the decisions and the video show up here.</p>
-      </EmptyState>
+      <EmptyState icon="film" title={packError.title}><p>{packError.text}</p></EmptyState>
     </div>
   {:else}
     {#if learnAsk && s.profile}<StyleOffer profile={s.profile} client={app.client} ask={learnAsk} />{/if}
@@ -857,7 +858,7 @@
     </div>
   {/if}
 
-  <Timeline
+  {#if pack || !packError}<Timeline
     {duration}
     bind:time={() => t, (value) => { t = value; if (!s.point?.id) s.point = { at: value }; }}
     bind:span
@@ -877,7 +878,7 @@
       const d = list.find((x) => x.id === id);
       if (d) pick(d);
     }}
-  />
+  />{/if}
 </div>
 
 <style>
@@ -887,7 +888,6 @@
   .soon { padding: 0 var(--s-3); color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
   .dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--c-text); }
   .fill { flex: 1; display: grid; place-items: center; }
-  .muted { color: var(--c-muted); }
   .top { flex: 1; min-height: 0; display: grid; grid-template-columns: 360px minmax(0, 1fr); }
   .top > :global(.dl) { border-right: 1px solid var(--c-line); }
   .viewer { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--c-bg); }

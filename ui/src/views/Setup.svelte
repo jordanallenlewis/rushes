@@ -56,16 +56,16 @@
   }
   let plan = $state<Awaited<ReturnType<typeof app.client.setupTools>> | null>(null);
   let installing = $state(false);
-  let result = $state('');
+  let result = $state(''); let reason = $state('');
   let closed = false;
   async function loadTools() {
     try { plan = await app.client.setupTools(); }
-    catch { result = 'Could not list tools. Run rushes tools status best to check.'; }
+    catch { result = 'The list of tools could not be loaded. You can go on without it.'; }
   }
   async function install() {
     if (installing) return;
     installing = true;
-    result = '';
+    result = reason = '';
     try {
       let job = await app.client.installBest();
       while (!closed && (job.state === 'running' || job.state === 'paused')) {
@@ -73,7 +73,8 @@
         if (job.state === 'running' || job.state === 'paused') await new Promise(resolve => setTimeout(resolve, 1000));
       }
       if (closed) return;
-      result = job.state === 'done' ? 'Installation complete.' : job.envelope?.error?.message || job.stderr_tail || 'Installation stopped.';
+      result = job.state === 'done' ? 'Installation complete.' : 'The installation did not finish. Check the internet connection and the free space on the disk, then try again.';
+      if (job.state !== 'done') reason = job.envelope?.error?.message || job.stderr_tail?.trim().split('\n').at(-1) || '';
       await loadTools();
     } catch (e) { app.error(e, 'Could not check the installation'); }
     finally { installing = false; }
@@ -185,7 +186,7 @@
           <button class="btn" disabled={installing} onclick={install}>{installing ? 'Installing…' : 'Install first-choice tools'}</button>
         {/if}
         {#each plan?.guides ?? [] as guide}<p class="dim">{guide}</p>{/each}
-        <p role="status">{result}</p>
+        <div role="status"><p>{result}</p>{#if reason}<small class="reason">{reason}</small>{/if}</div>
         {#if app.caps.doctor}<DoctorCheck />{/if}
       {:else if step === 'ai' && !testing}
         <h2 tabindex="-1" bind:this={title}>Choose an AI service, or none</h2>
@@ -228,7 +229,7 @@
           </button>
           <input class="sr-only" type="file" multiple tabindex="-1" aria-hidden="true" accept="video/*,audio/*,.mkv,.mts" bind:this={picker} onchange={(e) => { files = [...(e.currentTarget.files ?? [])]; }} />
         {:else if !app.caps.new_take}
-          <p class="note">This server cannot create projects in Studio. Add a take folder under the served root; it shows up in the project list.</p>
+          <p class="note">New projects cannot be made here. Put a folder with your footage into the projects folder; it then shows up in the list.</p>
         {/if}
         {#if app.caps.example}<p class="or"><button class="btn ghost" disabled={busy} onclick={tryExample}>or try the example project</button></p>{/if}
         <p class="note">You can change your choices any time in <a href="#/settings" onclick={(e) => { e.preventDefault(); void leave(() => app.go({ view: 'settings', take: null })); }}>Settings</a>.</p>
@@ -248,6 +249,7 @@
 {/if}
 
 <style>
+  .reason { color: var(--c-muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
   .pairing { position: relative; z-index: 72; }
   .scrim { z-index: 70; }
   .sheet { position: fixed; z-index: 71; top: 50%; left: 50%; translate: -50% -50%; display: grid; grid-template-columns: 240px minmax(0, 1fr); width: min(720px, calc(100vw - 2 * var(--s-6))); height: min(520px, calc(100dvh - 2 * var(--s-6))); overflow: hidden; border-radius: var(--r-lg); outline: none; }
