@@ -34,6 +34,7 @@
   import type { MoveEntry } from '../lib/types';
   import { alignedCuts, dragEdge } from '../lib/cutEdges';
   import { sourceLayout } from '../lib/sourceTime';
+  import { mainRecording } from '../lib/sources';
   import { finishMark, markFromDecision, marksAt } from '../lib/noteMark';
   import MarkLayer from '../components/MarkLayer.svelte';
 
@@ -104,6 +105,9 @@
   // what the agent said about each decision (how sure, why, what it turned down), and the ones it would have you see
   const joined = $derived(joinAgent(list, s.agent.decisions));
   const worth = $derived(worthIds(joined));
+  // a piece without words is told by its picture
+  const recording = $derived(pack ? mainRecording(s.sources, pack.source_duration) : null);
+  const pictureOf = (d: Decision) => (d.shot && recording && app.caps.source_media ? app.client.poster(s.take, recording.file, (d.shot.t0 + d.shot.t1) / 2) : null);
   const shownList = $derived(filterDecisions(list, filter, joined, worth));
   const curD = $derived.by(() => { const i = currentIndex(shownList, t, undefined, picked); return i >= 0 ? shownList[i] : null; });
   const cur = $derived(curD ? list.indexOf(curD) : -1);
@@ -388,7 +392,7 @@
     if (d.refuse === 'every') return app.toast('info', 'That would leave out every sentence of the piece: reject the piece instead.');
     if (d.refuse === 'nothing') {
       if (prev) s.edit((fb, changes) => ({ fb, changes: changes.filter((c) => c.id !== piece.id) })); // dragged back: no change
-      return app.toast('info', prev ? 'The piece is back where it was: its drag is gone.' : 'That edge stays where it is: the cut keeps or leaves out whole sentences. Drag past the middle of a sentence.');
+      return app.toast('info', prev ? 'The piece is back where it was: its drag is gone.' : !piece.sids.length ? 'That edge stays where it is: the piece is as long as before.' : 'That edge stays where it is: the cut keeps or leaves out whole sentences. Drag past the middle of a sentence.');
     }
     if (d.clamped) app.toast('info', `The ${edge === 'in' ? 'start' : 'end'} ${d.clamped}.`);
     s.edit((fb, changes) => {
@@ -732,7 +736,7 @@
       </details>
     {/if}
     <div class="top">
-      <DecisionList {list} current={cur} fb={s.fb} bind:filter agent={joined} {worth} onseek={pick} {onvote} />
+      <DecisionList {list} current={cur} fb={s.fb} bind:filter agent={joined} {worth} picture={pictureOf} onseek={pick} {onvote} />
 
       <div class="viewer">
         <div class="stagewrap">

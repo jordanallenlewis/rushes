@@ -71,7 +71,7 @@ interface Case {
   piece: number;
   edge: 'in' | 'out';
   t: number;
-  expect: { refuse: null | 'nothing' | 'every'; back: number[]; gone: number[]; trims: string[]; drop_trims: string[]; clamped: boolean };
+  expect: { refuse: null | 'nothing' | 'every'; back: number[]; gone: number[]; trims: string[]; drop_trims: string[]; longer?: [number, number][]; shorter?: [number, number][]; clamped: boolean };
 }
 const shared = JSON.parse(readFileSync(join(process.cwd(), '../tests/fixtures/cut_edges.json'), 'utf8')) as { packs: Record<string, ReviewPack>; cases: Case[] };
 
@@ -88,6 +88,7 @@ describe('the shared cut-edge cases', () => {
         trims: c.expect.trims,
         drop_trims: c.expect.drop_trims,
       });
+      expect([d.longer, d.shorter]).toEqual([c.expect.longer ?? [], c.expect.shorter ?? []]);
     }
   });
 });

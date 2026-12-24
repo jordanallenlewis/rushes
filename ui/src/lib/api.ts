@@ -446,7 +446,7 @@ export class Client {
   /** A light copy, the voice or a still of a recording. */
   light(take: string, key: string, path: string, at?: number): string { return this.url(`media/${enc(take)}/@light/${key}/${path}`, { at }, true); }
   source(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}`, {}, true); }
-  poster(take: string, name: string): string { return this.url(`media/${enc(take)}/source/${enc(name)}/poster.jpg`, {}, true); }
+  poster(take: string, name: string, at?: number): string { return this.url(`media/${enc(take)}/source/${enc(name)}/poster.jpg`, { at }, true); }
   /** A file into the take: one request when small, else chunks that resume where the upload got (`resumeUpload`). */
   async upload(take: string, file: File, onProgress: (sent: number, total: number) => void, signal?: AbortSignal): Promise<{ file: string; size: number }> {
     if (file.size <= CHUNK || !this.resumable) return this.uploadWhole(take, file, onProgress, signal);

@@ -29,6 +29,7 @@ Find what the note points at (a sentence id, a take time, a caption), then pick 
 |---|---|
 | "drop that line" | `edits.json` `"cut": [<sentence id>]` |
 | "keep that line" (it was cut) | `"keep": [<sentence id>]` |
+| "leave that shot out" (an edit without words) | `"cut_spans": ["main:5000-8000"]` (milliseconds of the recording); `"keep_spans"` puts a stretch in |
 | "start with the line about X" | `"cold_open": <sentence id>`, or `"off"` for none |
 | "that caption is wrong" | `"captions": [{"t": <take time of its first word>, "text": "the right words"}]` |
 | "hide that caption" | `"captions": [{"t": <take time>, "hide": true}]` |

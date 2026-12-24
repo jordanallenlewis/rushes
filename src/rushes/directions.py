@@ -120,7 +120,7 @@ def name(sec: str, e: dict) -> str:
     if sec == "cuts":
         return f"piece {e.get('n', '')}".strip()
     if sec == "removed":
-        return f"“{e.get('text', '')}”"
+        return f"“{e['text']}”" if e.get("text") else f"the part from {_fmt(e['src0'])} to {_fmt(e['src1'])} of the recording"
     if sec == "captions":
         return f"the caption “{e.get('text', '')}”"
     if sec == "chapters":
@@ -297,7 +297,9 @@ def _back(m: re.Match, pack: dict, at: float | None, selected: str | None) -> li
             return f"no sentence was left out at the cut nearest {_fmt(at)}"
     else:
         return "select the removed sentence, or move the playhead to the cut where it was"
-    return [_change({"id": r["id"], "rev": r["rev"], "action": "reject"}, "removed", f"Put back “{r['text']}”") for r in found]
+    return [
+        _change({"id": r["id"], "rev": r["rev"], "action": "reject"}, "removed", f"Put back {name('removed', r)}") for r in found
+    ]
 
 
 def _camera(m: re.Match, *_: Any) -> list[dict]:
@@ -382,7 +384,7 @@ def _length(
     ch, no_effect, warn = fb._edges(e, entry, {}, pack)
     if no_effect:
         return f"making {name(sec, e)} {amt} would change nothing: {no_effect}"
-    removed = {int(r["sid"]): r for r in pack.get("removed") or []}
+    removed = {int(r["sid"]): r for r in pack.get("removed") or [] if r.get("sid") is not None}
     back = next((c["value"] for c in ch if c["path"] == "keep" and c["op"] == "add"), [])
     gone = next((c["value"] for c in ch if c["path"] == "cut" and c["op"] == "add"), [])
     what = [
@@ -392,6 +394,7 @@ def _length(
         if back
         else "",
         f"leaves out {len(gone)} sentence{'s' if len(gone) > 1 else ''}" if gone else "",
+        "" if e.get("sids") else f"it lasts {new:g} s",
     ]
     say = _say(f"make {name(sec, e)} {amt}: ", ", ".join(w for w in what if w)) + (f" ({'; '.join(warn)})" if warn else "")
     return [_change(entry, sec, say + note, float(e["out1"]))]

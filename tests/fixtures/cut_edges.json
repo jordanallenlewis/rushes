@@ -344,6 +344,77 @@
      "ref": "trim:main:5200-5400"
     }
    ]
+  },
+  "picture": {
+   "cuts": [
+    {
+     "id": "cut:aaaaaaa",
+     "rev": "00000000",
+     "n": 1,
+     "anchor": "take",
+     "key": [
+      "main",
+      2000,
+      6000
+     ],
+     "stale": false,
+     "rush": "main",
+     "src0": 2.0,
+     "src1": 6.0,
+     "out0": 0.0,
+     "out1": 4.0,
+     "f0": 0,
+     "f1": 0,
+     "frames": 0,
+     "sids": [],
+     "reason": "Chosen for its movement: 80 of 100"
+    },
+    {
+     "id": "cut:bbbbbbb",
+     "rev": "00000000",
+     "n": 1,
+     "anchor": "take",
+     "key": [
+      "main",
+      10000,
+      14000
+     ],
+     "stale": false,
+     "rush": "main",
+     "src0": 10.0,
+     "src1": 14.0,
+     "out0": 4.0,
+     "out1": 8.0,
+     "f0": 0,
+     "f1": 0,
+     "frames": 0,
+     "sids": [],
+     "reason": "Chosen for its movement: 80 of 100"
+    }
+   ],
+   "removed": [
+    {
+     "id": "removed:ccccccc",
+     "rev": "00000000",
+     "n": 1,
+     "anchor": "take",
+     "key": [
+      "main",
+      7000,
+      8000
+     ],
+     "stale": false,
+     "rush": "main",
+     "src0": 7.0,
+     "src1": 8.0,
+     "text": "",
+     "reasons": [
+      "edits.json"
+     ]
+    }
+   ],
+   "trims": [],
+   "source_duration": 20.0
   }
  },
  "cases": [
@@ -693,6 +764,169 @@
       1
      ]
     }
+   }
+  },
+  {
+   "name": "a piece without words starts later: that part goes",
+   "pack": "picture",
+   "piece": 1,
+   "edge": "in",
+   "t": 11.0,
+   "edits": {},
+   "expect": {
+    "refuse": null,
+    "back": [],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "longer": [],
+    "shorter": [
+     [
+      10.0,
+      11.0
+     ]
+    ],
+    "clamped": false,
+    "edits": {
+     "cut_spans": [
+      "main:10000-11000"
+     ]
+    }
+   }
+  },
+  {
+   "name": "a piece without words ends later: that part comes in",
+   "pack": "picture",
+   "piece": 0,
+   "edge": "out",
+   "t": 6.5,
+   "edits": {},
+   "expect": {
+    "refuse": null,
+    "back": [],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "longer": [
+     [
+      6.0,
+      6.5
+     ]
+    ],
+    "shorter": [],
+    "clamped": false,
+    "edits": {
+     "keep_spans": [
+      "main:6000-6500"
+     ]
+    }
+   }
+  },
+  {
+   "name": "dragging it back out undoes the part it left out",
+   "pack": "picture",
+   "piece": 1,
+   "edge": "in",
+   "t": 9.0,
+   "edits": {
+    "cut_spans": [
+     "main:9000-10000"
+    ]
+   },
+   "expect": {
+    "refuse": null,
+    "back": [],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "longer": [
+     [
+      9.0,
+      10.0
+     ]
+    ],
+    "shorter": [],
+    "clamped": false,
+    "edits": {}
+   }
+  },
+  {
+   "name": "dragging back in part of a stretch keeps the rest out",
+   "pack": "picture",
+   "piece": 1,
+   "edge": "in",
+   "t": 9.5,
+   "edits": {
+    "cut_spans": [
+     "main:9000-10000"
+    ]
+   },
+   "expect": {
+    "refuse": null,
+    "back": [],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "longer": [
+     [
+      9.5,
+      10.0
+     ]
+    ],
+    "shorter": [],
+    "clamped": false,
+    "edits": {
+     "cut_spans": [
+      "main:9000-9500"
+     ]
+    }
+   }
+  },
+  {
+   "name": "a piece without words stops at the piece before it",
+   "pack": "picture",
+   "piece": 1,
+   "edge": "in",
+   "t": 3.0,
+   "edits": {},
+   "expect": {
+    "refuse": null,
+    "back": [],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "longer": [
+     [
+      6.0,
+      10.0
+     ]
+    ],
+    "shorter": [],
+    "clamped": true,
+    "edits": {
+     "keep_spans": [
+      "main:6000-10000"
+     ]
+    }
+   }
+  },
+  {
+   "name": "a piece without words that did not move changes nothing",
+   "pack": "picture",
+   "piece": 0,
+   "edge": "in",
+   "t": 2.0,
+   "edits": {},
+   "expect": {
+    "refuse": "nothing",
+    "back": [],
+    "gone": [],
+    "trims": [],
+    "drop_trims": [],
+    "longer": [],
+    "shorter": [],
+    "clamped": false,
+    "edits": {}
    }
   }
  ]

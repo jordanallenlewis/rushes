@@ -216,6 +216,10 @@
               "type": "integer"
             }
           },
+          "reason": {
+            "type": "string",
+            "description": "a piece without words: why it is in the edit, in plain words"
+          },
           "text": {
             "type": "string"
           },
@@ -272,7 +276,6 @@
           "anchor",
           "key",
           "stale",
-          "sid",
           "src0",
           "src1",
           "text",
@@ -312,7 +315,8 @@
             "description": "true when the stage that wrote the entry ran on an earlier work/edl.json (its recorded input fingerprint differs; the file's mtime for runs that recorded none)"
           },
           "sid": {
-            "type": "integer"
+            "type": "integer",
+            "description": "the sentence; absent for a stretch without words that edits.json cut_spans leaves out"
           },
           "src0": {
             "type": "number",
@@ -321,6 +325,10 @@
           "src1": {
             "type": "number",
             "minimum": 0
+          },
+          "rush": {
+            "type": "string",
+            "description": "a stretch without words: the rush it is in"
           },
           "text": {
             "type": "string"

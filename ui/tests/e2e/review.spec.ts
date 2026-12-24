@@ -354,3 +354,30 @@ test('a note draft moves with its original time to the one Agent box without sen
   await expect(page.getByRole('heading', { name: 'Agent' })).toHaveCount(0);
   await expect(note).toHaveCount(0);
 });
+
+// A video without speech: its pieces have no words, only their picture and why they were chosen.
+test('pieces without words are listed with their reason, and can be rejected and dragged', async ({ page }) => {
+  await page.route(/\/review-pack\?/, async (route) => {
+    const r = await route.fetch();
+    const body = await r.json();
+    body.data.cuts = body.data.cuts.map((c: Record<string, unknown>) => ({ ...c, sids: [], text: undefined, sentences: undefined, reason: 'Chosen for its movement: 84 of 100' }));
+    body.data.removed = [];
+    await route.fulfill({ response: r, json: body });
+  });
+  await page.route(/\/edl\?/, async (route) => {
+    const r = await route.fetch();
+    const body = await r.json();
+    const edl = body.data ?? body;
+    edl.pieces = edl.pieces.map((p: Record<string, unknown>) => ({ ...p, sids: [] }));
+    await route.fulfill({ response: r, json: body });
+  });
+  await resetFeedback(page);
+  await page.reload();
+  const row = page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').filter({ hasText: 'Piece 3' });
+  await expect(row).toContainText('Chosen for its movement: 84 of 100');
+  await row.getByRole('button', { name: /^Reject/ }).click();
+  await expect(row).toHaveAttribute('data-state', 'rejected');
+  await page.keyboard.press('Control+z');
+  await dragStart(page, 3, 6.6);
+  await expect(page.getByRole('region', { name: 'Shape the video' })).toContainText(/Piece 3 starts \d\.\d\d s earlier: brings in \d\.\d s/);
+});

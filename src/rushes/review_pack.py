@@ -38,6 +38,7 @@ import re
 from pathlib import Path
 from typing import Callable
 
+from . import cut_spans
 from .artifacts import read_artifact, write_artifact
 from .contract import RushesError
 from .decision_id import HASH_LEN, ID_SCHEME, REV_LEN, _ord_key, assign_ids, canon, decision_key, digest, ms, rev_of  # noqa: F401
@@ -169,6 +170,29 @@ def _r(x: float) -> float:
     return round(float(x), 6)
 
 
+SIGNALS = {"picture": "movement", "loudness": "loud sound", "onsets": "sudden sounds", "speech": "speech"}
+
+
+def picture_reason(p: Piece, edl: dict, shots: dict | None) -> str | None:
+    """Why a piece without words is in the edit, in plain words: from ``highlights.json`` for an edit chosen by picture
+    and sound; None when no record says it."""
+    if edl.get("engine") in ("silence", "auto-editor"):
+        return "There is sound here"
+    lap = lambda s: min(p.src1, float(s["src1"])) - max(p.src0, float(s["src0"]))  # noqa: E731
+    best = max((shots or {}).get("shots") or [], key=lap, default=None)
+    if best is None or lap(best) <= 0:
+        return None
+    if best.get("asked"):
+        return "Your style asks for this moment"
+    if sum(float(s["src1"]) - float(s["src0"]) for s in shots["shots"]) >= float(shots.get("source_s") or 1e9) - 0.05:
+        return "The recording is short enough to keep all of it"
+    seen = [SIGNALS[k] for k in SIGNALS if (shots.get("weights") or {}).get(k)]
+    if not seen:
+        return "Nothing in the recording stands out, so the edit starts at its beginning"
+    what = " and ".join([", ".join(seen[:-1]), seen[-1]] if len(seen) > 1 else seen)
+    return f"Chosen for its {what}: {round(100 * float(best.get('score') or 0))} of 100"
+
+
 def pack(
     edl: dict,
     *,
@@ -181,6 +205,8 @@ def pack(
     plan: list[dict] | None = None,
     flags: dict | None = None,
     edits_cut: set[int] | None = None,
+    cut_out: list[str] | None = None,
+    shots: dict | None = None,
     stale: set[str] | None = None,
     sound: list[dict] | None = None,
     trims: list[dict] | None = None,
@@ -200,7 +226,8 @@ def pack(
     ``overlays``: the registered overlays of other stages (each with ``owner``); ``plan``: ``plan.json`` chapters
     (``plan_source``: its ``source``; ``llm`` marks the chapters ``chosen_by: "model"``);
     ``flags``: ``flags.json`` (sid -> flags; ``model_flags``: its ``model``, the flags a model added, which mark a removed
-    sentence ``chosen_by: "model"`` when one of its reasons is among them); ``trims``: ``trims.json`` items (word-level trims); ``edits_cut``: sentence ids ``edits.json`` cuts; ``stale``: the
+    sentence ``chosen_by: "model"`` when one of its reasons is among them); ``trims``: ``trims.json`` items (word-level trims); ``edits_cut``: sentence ids ``edits.json`` cuts,
+    ``cut_out``: the stretches it leaves out (``cut_spans``); ``shots``: ``highlights.json``, what the choice by picture and sound saw; ``stale``: the
     sections whose source file is older than the EDL (``captions``, ``graphics``, ``overlays:<owner>``)."""
     from .stages.cut import CUT_FLAGS, CUT_REPAIR, plan_sentence  # noqa: PLC0415
 
@@ -237,6 +264,8 @@ def pack(
             stale=False,
             **({"cold_open": True} if p.copy else {}),
         )
+        if not sids and (reason := picture_reason(p, edl, shots)):
+            e["reason"] = reason
         if S and sids:
             e["text"] = " ".join(str(S[s].get("text", "")) for s in sids if s in S)
             # each sentence's take time: where a dragged edge must pass to keep or drop it (feedback ``edges``)
@@ -278,7 +307,25 @@ def pack(
                 **({"chosen_by": "model"} if by_model.get(sid, set()) & set(why) else {}),
             )
         )
-    removed.sort(key=lambda e: (e["src0"], e["sid"]))
+    # and the stretches without words a person left out of an edit that goes by the picture or the sound
+    for rush, a, b in map(cut_spans.parse, cut_out or []) if edl.get("engine") != "words" else []:
+        t0, t1 = a / 1000, b / 1000
+        if any(p.rush == rush and p.src0 <= (t0 + t1) / 2 < p.src1 for p in pieces):
+            continue  # asked for since the cut ran: it is still in this edit
+        removed.append(
+            entry(
+                [rush, a, b],
+                [["edits.json"]],
+                "take",
+                rush=rush,
+                src0=_r(t0),
+                src1=_r(t1),
+                text="",
+                reasons=["edits.json"],
+                stale=False,
+            )
+        )
+    removed.sort(key=lambda e: (e["src0"], e.get("sid", -1)))
 
     # trims: every word-level trim candidate (rushes.trims). The key is the removed words' take-time span, the same
     # anchor trims.json writes (trim:<rush>:<ms0>-<ms1>); the rev changes when it is vetoed or its cut points move.
@@ -830,9 +877,15 @@ def build(
     lay = optional("layout")
     if lay and lay.get("appearances"):
         inputs.append("work/layout.json")
+    shots = None  # what the highlights engine chose and by which signals
+    if edl.get("engine") == "highlights" and (work / "highlights.json").exists():
+        shots = jload(work / "highlights.json")
+        inputs.append("work/highlights.json")
     edits_cut: set[int] = set()
+    cut_out: list[str] = []
     if take is not None and (Path(take) / "edits.json").exists():
-        edits_cut = {int(x) for x in read_artifact(Path(take) / "edits.json", "edits").get("cut") or []}
+        ed = read_artifact(Path(take) / "edits.json", "edits")
+        edits_cut, cut_out = {int(x) for x in ed.get("cut") or []}, list(ed.get("cut_spans") or [])
         inputs.append("<take>/edits.json")
 
     state = _state(run)
@@ -916,6 +969,8 @@ def build(
         flags=flags,
         model_flags=jload(work / "flags.json").get("model") if flags is not None else None,
         edits_cut=edits_cut,
+        cut_out=cut_out,
+        shots=shots,
         stale=stale,
         sound=sound or None,
         trims=(trims or {}).get("items") if trims else None,

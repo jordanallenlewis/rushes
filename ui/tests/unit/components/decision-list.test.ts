@@ -26,6 +26,13 @@ describe('DecisionList', () => {
     expect(document.querySelector('[aria-current="true"]')?.getAttribute('data-id')).toBe('cap:1');
   });
 
+  it('shows the picture of a piece without words, and of no other', () => {
+    const shot = { ...list[0], id: 'cut:9', label: 'Piece 9', text: 'Chosen for its movement', shot: { t0: 10, t1: 14 } } as Decision;
+    render(DecisionList, { list: [list[0], shot], current: -1, fb: emptyFeedback(), picture: (d: Decision) => `/still?at=${d.shot!.t0}`, onseek: () => {}, onvote: () => {} });
+    expect([...document.querySelectorAll<HTMLImageElement>('li.dec img')].map((i) => i.getAttribute('src'))).toEqual(['/still?at=10']);
+    expect(document.querySelector('li.dec img')?.closest('li')?.getAttribute('data-id')).toBe('cut:9');
+  });
+
   it('a row carries its state, and the counts say kept, rejected and open', () => {
     const fb = vote(vote(emptyFeedback(), list[0], 'approve'), list[1], 'reject');
     render(DecisionList, { list, current: -1, fb, onseek: () => {}, onvote: () => {} });

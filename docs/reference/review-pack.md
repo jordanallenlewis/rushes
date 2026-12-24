@@ -48,8 +48,8 @@ Times are seconds. `src*` is take (source) time, `out*` and `t*` are output time
 
 | Key | Entry | Fields |
 |---|---|---|
-| `cuts` | a kept piece of the EDL | `rush`, `src0`, `src1`, `out0`, `out1`, `f0`, `f1`, `frames`, `sids` (its sentences), `text`, `sentences` (each sentence's `sid`, `src0`, `src1`: its whole take time, which a split sentence runs past the piece; a dragged edge must pass the middle of the part inside the piece. `reasons`, when there are any: the cut flags that drop it unless `edits.json` `keep` holds it) |
-| `removed` | a sentence outside the edit | `sid`, `src0`, `src1`, `text`, `reasons` |
+| `cuts` | a kept piece of the EDL | `rush`, `src0`, `src1`, `out0`, `out1`, `f0`, `f1`, `frames`, `sids` (its sentences), `text`, `sentences` (each sentence's `sid`, `src0`, `src1`: its whole take time, which a split sentence runs past the piece; a dragged edge must pass the middle of the part inside the piece. `reasons`, when there are any: the cut flags that drop it unless `edits.json` `keep` holds it); a piece without words has no `text` or `sentences` but a `reason`: why it is in the edit, in plain words |
+| `removed` | a sentence outside the edit, or a stretch without words a person left out | `sid`, `src0`, `src1`, `text`, `reasons` |
 | `trims` | a word-level trim inside a kept sentence (`work/trims.json`: filler, repeat, false start), cut or kept | `rush`, `reason`, `text` (its words), `action` (`cut`/`keep`), `why`, `src0`, `src1` (the words), `cut0`, `cut1` (the span removed, cut only), `ref` (the `trim:<rush>:<ms0>-<ms1>` anchor) |
 | `chapters` | a chapter | `t`, `title`, `plan_sid` (the planned sentence, its anchor), `sid` (the kept sentence it opens on), `src` |
 | `captions` | a caption cue | `t0`, `t1`, `text` (one line per row), `src`, `placement` (`baseline`, `style`, `box`) when placed |
@@ -76,6 +76,9 @@ Where the entries come from:
   template, text and placement reason. The graphics stage records what each card is tied to (`anchor`: a sentence, with the card's
   ordinal there for an `edits.json` card; the take time of a spoken word; or the end). A card with nothing to tie it
   to has no `anchor` and is snapped (below).
+- **Pieces without words** (`cut.engine` `highlights`, `silence` or `auto-editor`): the `reason` comes from
+  `work/highlights.json` (the signals the choice went by and the score), and stays away when no record says it. A
+  stretch `edits.json` `cut_spans` leaves out is listed under `removed` with `rush` and without a `sid`.
 - **Overlays** of a stage that the profile switches off are left out, as the render leaves them out. An overlay
   without a box has no `box`.
 - **Removed** lists every sentence that is not in the EDL's kept list, with `reasons`: its retake flags (`retake`,
@@ -93,7 +96,7 @@ no spaces) of the entry's `key`. Graphics and overlays carry their kind, normali
 | Decision | `key` (the anchor) |
 |---|---|
 | `cut:` | rush, source start and end in milliseconds |
-| `removed:` | the sentence's source start and end |
+| `removed:` | the sentence's source start and end; for a stretch without words its rush too |
 | `trim:` | rush, and the removed words' source start and end (rev: action, why, cut points). `keep_trims` in `edits.json` takes this id or the `ref` anchor |
 | `chapter:` | the plan's sentence: the take-time start of its first word (`["sid", <id>]` without `sentences.json`) |
 | `caption:` | the take-time start of the source word the cue starts on |

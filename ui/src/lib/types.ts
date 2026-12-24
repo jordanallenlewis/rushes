@@ -538,13 +538,17 @@ export interface CutEntry extends EntryBase {
   f1: number;
   frames: number;
   sids: number[];
-  text: string;
+  /** What is said in it; absent for a piece without words. */
+  text?: string;
+  /** A piece without words: why it is in the edit, in plain words. */
+  reason?: string;
   /** Each sentence's whole take time (a split sentence runs past the piece): a dragged edge keeps a sentence when it
    * passes the middle of the part inside the piece. `reasons`: the cut flags that drop it unless edits.json keeps it. */
   sentences?: { sid: number; src0: number; src1: number; reasons?: string[] }[];
 }
 export interface RemovedEntry extends EntryBase {
-  sid: number;
+  /** Absent for a stretch without words that a person left out. */
+  sid?: number;
   src0: number;
   src1: number;
   text: string;

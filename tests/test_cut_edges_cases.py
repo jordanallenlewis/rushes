@@ -21,12 +21,16 @@ def test_cut_edge_case(case):
     edges = {"src0" if case["edge"] == "in" else "src1": case["t"]}
     want = case["expect"]
     fx = fb.edge_effect(pack, piece, edges)
-    if want["refuse"]:
+    silent = not piece["sids"]
+    if want["refuse"] and silent:
+        assert fx["why"] and fx["why"].startswith(fb.STILL)
+    elif want["refuse"]:
         assert fx["why"] and fx["why"].startswith(REFUSE[want["refuse"]])
     else:
         assert fx["why"] is None
         got = {k: fx[k] for k in ("back", "gone", "trims", "drop_trims")}
         assert got == {k: want[k] for k in got}
+        assert (fx["longer"], fx["shorter"]) == (want.get("longer", []), want.get("shorter", []))
     assert any("stops at" in w for w in fx["warnings"]) is want["clamped"]
     doc = {"schema": "rushes.feedback/1", "decisions": [{"id": piece["id"], "action": "change", "edges": edges}]}
     r = fb.apply(pack, doc, case["edits"])

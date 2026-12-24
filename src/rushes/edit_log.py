@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
+from . import cut_spans
 from .artifacts import _validator, read_artifact, schema_id
 from .cache import file_lock
 from .contract import RushesError
@@ -62,6 +63,8 @@ def _check_value(entry: str, value: object) -> None:
         valid = isinstance(row.get("say"), str) and _number(row.get("hold")) and row["hold"] > 0
     elif section in ("cut", "keep"):
         valid = type(value) is int and entry == f"{section}/{value}"
+    elif section in cut_spans.FIELDS:
+        valid = isinstance(value, str) and bool(cut_spans.PATTERN.match(value))
     elif section == "keep_trims":
         valid = isinstance(value, str) and value.startswith("trim:")
     elif section == "cold_open":
@@ -185,7 +188,8 @@ def add_up(start: dict, operations: list[dict]) -> dict:
 _PLAIN = {
     "beats": "a part of the video", "order": "the place of a part", "title": "the title", "brief": "what the video is for",
     "storyboard": "the storyboard you see", "thumbnail": "the thumbnail", "captions": "a caption", "cut": "a cut",
-    "keep": "a sentence that stays", "keep_trims": "a word that stays", "chapters": "a chapter", "joins": "how two parts join",
+    "keep": "a sentence that stays", "keep_trims": "a word that stays", "cut_spans": "a part left out", "keep_spans": "a part put in",
+    "chapters": "a chapter", "joins": "how two parts join",
     "needs": "a missing shot", "files": "what a file is for", "graphics": "a text on the picture", "overlays": "a text on the picture",
     "cards": "a card", "moves": "a camera move", "layout": "the layout", "broll": "a clip over the voice", "profile": "a style setting",
     "redact": "a hidden area", "shorts": "a short", "takes": "the choice of a take", "cold_open": "the opening",

@@ -20,6 +20,7 @@ Invariants:
 - Repair tight releases without silently clipping words. Test: tests/test_dialogue_joins.py::test_tight_cuts_keep_whole_words_or_explain_the_repair
 - List a cut sentence's words that a lead or tail still holds, so no caption writes them. Test: tests/test_tail_fillers.py::test_a_filler_with_no_room_before_it_is_heard_but_not_written
 - A tightened pause keeps no more than its limit, whatever the rolls add up to. Test: tests/test_pause_limit.py::test_no_setting_leaves_a_pause_the_validator_refuses
+- Stretches a person left out or put in change that part of the edit only. Test: tests/test_pieces_without_words.py::test_the_cut_takes_out_and_puts_in_only_what_was_asked
 - Reject a piece that keeps only part of a required sentence. Test: tests/test_cut.py::test_validator_rejects_partial_sentence
 """
 
@@ -35,6 +36,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import cold_open, damage, decisions, highlights, privacy, selector
+from .. import cut_spans as spanlib
 from .. import edges as edgelib
 from .. import holds as holdslib
 from .. import on_beat as onbeat
@@ -259,6 +261,9 @@ def highlight_pieces(ctx: Ctx, choice: HighlightChoice) -> list[dict]:
     """The highlights engine (``rushes.highlights``): ``cut.target_s`` seconds of the best shots, never splitting a
     sentence and never running from one joined recording into the next. Writes work/highlights.json."""
     pieces, target, duration = choice.shots(), choice.target_s, choice.duration
+    for p in pieces:
+        if any(a < p["src1"] and p["src0"] < b for a, b in choice.include):
+            p["asked"] = True  # named in cut.include, not chosen by its score
     jsave(
         ctx.w("highlights.json"),
         {"target_s": target, "shot_s": list(choice.shot_s), "weights": choice.weights, "shots": pieces}
@@ -407,6 +412,18 @@ def beat_cuts(
     ctx.events.decided("cuts on the beat", why, chosen="on the beat", decision_id=did, rejected=["cuts at any time"])
     log(f"cut (highlights): {why}; " + "; ".join(c["say"] for c in cuts))
     return best.pieces, doc.get("notice", "")
+
+
+def off_the_beat(ctx: Ctx) -> str:
+    """After a change by hand to an edit laid on its music: the cuts no longer promise the beat (the ``cuts_on_beat``
+    check and the audio stage read work/music.json). The notice, or "" when the edit was not on the beat."""
+    f = ctx.w(soundrun.MUSIC_FILE)
+    doc = read_artifact(f, "music") if f.exists() else {}
+    if not doc.get("on_beat"):
+        return ""
+    note = NO_BEAT_CUTS + "you left out or put in a part by hand."
+    write_artifact(f, "music", {k: v for k, v in doc.items() if k != "cuts"} | {"on_beat": False, "notice": note})
+    return note
 
 
 def _end(fit: onbeat.Fit, times: np.ndarray) -> float:
@@ -1824,6 +1841,18 @@ def build_edl(
             pieces = [dict(p, sids=[]) for p in laid]
         if note:
             warn_edges.append(note)
+    by_hand = any(ed.get(k) for k in spanlib.FIELDS)
+    if by_hand and eng == "words":
+        warn_edges.append("cut_spans and keep_spans in edits.json are for an edit without words; this one goes by its sentences")
+    elif by_hand:  # what a person left out or put in, last: nothing else in the edit moves
+        changed = spanlib.apply(pieces, ed, float(ing["fps"]), float(ing["duration"]))
+        changed = privacy.without_spans(changed, sorted([*frame_drops, *avoid]))
+        if joins:
+            changed = highlights.split_at_joins(changed, joins, float(ing["fps"]))
+        if [(p["src0"], p["src1"]) for p in changed] != [(p["src0"], p["src1"]) for p in pieces]:
+            pieces = changed
+            if note := off_the_beat(ctx):
+                warn_edges.append(note)
     E["frame"] = 1.0 / max(float(ing["fps"]), out_fps)
     if reorder and pieces:
         pieces = assemble_script(pieces, kept_words, sent_of, order, ing["fps"])
