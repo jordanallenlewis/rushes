@@ -1,11 +1,18 @@
 // Shared styles in the studio: who is signed in, what the list last showed (so that going back finds it as it was),
 // the project somebody came from, and drafts that are being tried. The server talks to the site, never this page.
+import { tick } from 'svelte';
 import { app } from './app.svelte';
 import { comeForward } from './platform';
 import { codeOf, saySignIn, trouble, type Trouble } from './styleWords';
 import type { HubAccount, HubState, Run, StyleCard, StyleHave, StyleSort } from './types';
 
 export interface Tried { style: string; take: string; profile: string; run: Run; had: boolean }
+
+/** What was asked for is there now, in place of the sign-in: the keyboard goes on in it. */
+async function goOn(box: Element | null | undefined): Promise<void> {
+  await tick();
+  if (document.activeElement === document.body) box?.querySelector<HTMLElement>('input, textarea, select, a.btn, button')?.focus();
+}
 
 class Hub {
   state = $state.raw<HubState | null>(null);
@@ -117,11 +124,12 @@ class Hub {
   private wait(): void {
     clearTimeout(this.timer);
     this.timer = setTimeout(async () => {
+      const box = document.activeElement?.closest('[aria-label="Sign in"]')?.parentElement; // where the person signs in
       await this.load();
       const s = this.state?.signin;
       if (s?.state === 'waiting') return this.wait();
       this.signing = false;
-      if (this.handle) { this.about = null; app.toast('ok', `Signed in as ${this.handle}`); comeForward(); return; }
+      if (this.handle) { this.about = null; app.toast('ok', `Signed in as ${this.handle}`); void goOn(box); comeForward(); return; }
       this.signProblem = s === null && this.state ? '' : saySignIn(s?.why, s?.message, this.site); // null: ended in another tab
     }, 2000);
   }

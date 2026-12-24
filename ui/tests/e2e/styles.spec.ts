@@ -10,7 +10,7 @@ test.beforeEach(async ({ page }) => { await set(page, { reset: true }); });
 test('from Profiles to a style that moves, by mouse and by keyboard, and nothing loads before', async ({ page }) => {
   const asked: string[] = []; page.on('request', (r) => asked.push(r.url()));
   await page.goto('#/profiles');
-  await page.getByRole('link', { name: 'Find more styles' }).click();
+  await page.getByRole('link', { name: 'Find more styles' }).press('Enter'); // no pointer, or it may rest on a tile
   await expect(page.getByRole('heading', { level: 1, name: 'Find a style' })).toBeVisible();
   await expect(tile(page, Q)).toContainText('Fast cuts, big captions, lively zooms, no music');
   await expect(tile(page, Q).locator('img')).toBeVisible();
@@ -64,13 +64,80 @@ test('500 styles come a page at a time', async ({ page }) => {
   await expect(list(page).locator('.tile')).toHaveCount(48);
 });
 
-for (const [state, title] of [['closed', 'Shared styles are not open yet'], ['nothing', 'The site cannot be reached'], ['empty', 'No styles here yet'], ['off', 'Shared styles are switched off']] as const)
+for (const [state, title] of [['closed', 'Shared styles are not open yet'], ['nothing', 'The site cannot be reached'], ['empty', 'Share the first style'], ['off', 'Shared styles are switched off']] as const)
   test(`the state "${state}" says what is going on`, async ({ page }) => {
     await set(page, { state });
     await page.goto('#/styles');
     await expect(page.getByRole('heading', { name: title })).toBeVisible();
     if (state === 'off') { await page.getByRole('button', { name: 'Switch on' }).click(); await expect(tile(page, Q)).toBeVisible(); }
   });
+
+test('with nothing shared the page asks for the first style, and has nothing to search', async ({ page }) => {
+  await set(page, { state: 'empty' });
+  await page.goto('#/styles');
+  const first = page.getByTestId('first-style');
+  await expect(first).toContainText('Nobody has shared one here yet');
+  await expect(page.getByRole('searchbox')).toHaveCount(0);
+  await expect(page.getByRole('group', { name: 'Kind of video' })).toHaveCount(0);
+  await first.getByRole('link', { name: 'Open your profiles' }).click();
+  await expect(page).toHaveURL(/#\/profiles$/);
+});
+
+test('with a few styles the last place asks for one more, but not in a search', async ({ page }) => {
+  await set(page, { state: 'one' });
+  await page.goto('#/styles');
+  await expect(list(page).locator('.tile')).toHaveCount(1);
+  const more = list(page).getByRole('link', { name: /Share one of yours/ });
+  await expect(more).toHaveAttribute('href', '#/profiles');
+  await page.getByRole('searchbox').fill('quick');
+  await expect(more).toHaveCount(0);
+  await expect(list(page).locator('.tile')).toHaveCount(1);
+});
+
+test('a person without styles: yours says how, another says so', async ({ page }) => {
+  await set(page, { handle: 'morning-light' });
+  await page.goto('#/styles/@morning-light');
+  await expect(page.getByRole('heading', { name: 'You share no style yet' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open your profiles' })).toBeVisible();
+  await page.goto('#/styles/@nobody-here');
+  await expect(page.getByRole('heading', { name: 'nobody-here shares no style right now' })).toBeVisible();
+});
+
+test('a style that cannot be checked is not taken, and the dialog keeps the keyboard', async ({ page }) => {
+  await page.goto(`#/styles/${Q}`);
+  await page.getByRole('button', { name: 'Get this style' }).click();
+  await set(page, { deny: ['bad_signature', 0] });
+  const box = page.getByRole('dialog');
+  await box.getByRole('button', { name: 'Get this style' }).click();
+  await expect(box).toContainText('Rushes only takes styles whose list it can verify');
+  // The button was disabled while it asked, so the focus is on nothing: Tab and Escape are still the dialog's.
+  await page.keyboard.press('Tab');
+  expect(await box.evaluate((e) => e.contains(document.activeElement))).toBe(true);
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.keyboard.press('Escape');
+  await expect(box).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Get this style' })).toBeVisible();
+});
+
+test('signed out, rating, commenting, reporting and sharing ask to sign in, and go on afterwards', async ({ page }) => {
+  await set(page, { own: 'my-show' });
+  await page.goto(`#/styles/${Q}`);
+  const box = page.getByRole('region', { name: 'Sign in' });
+  for (const name of ['Rate it', 'Write a comment']) {
+    await page.getByRole('button', { name }).click();
+    await expect(box.first()).toBeVisible();
+    await page.getByRole('button', { name: 'Not now' }).click();
+    await expect(box).toHaveCount(0);
+  }
+  await page.getByRole('button', { name: 'Report', exact: true }).first().click();
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.goto('#/profiles/my-show/share');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('link', { name: 'Open styles.example' }).focus();
+  await set(page, { confirm: 'morning-light' });
+  await expect(page.getByRole('textbox', { name: 'Name' })).toBeFocused(); // the keyboard goes on where the sign-in was
+});
 
 test('without the site: the copy with its date, and yours still works', async ({ page }) => {
   await set(page, { state: 'down', have: ['fast', Q, 2] });

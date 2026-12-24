@@ -32,7 +32,7 @@
   {:else}<p class="quiet">This comment was deleted.</p>{/if}
 {/snippet}
 {#snippet box(reply?: StyleThread)}
-  {#if !hub.handle}<SignIn why="Sign in to comment. Comments are public, with your name." />
+  {#if !hub.handle}<SignIn why="Sign in to comment. Comments are public, with your handle." /><button class="btn ghost back" onclick={() => { to = null; writing = false; }}>Not now</button>
   {:else}
     <form onsubmit={(e) => send(e, reply?.id)}>
       <label class="sr-only" for={reply ? `re-${reply.id}` : 'st-say'}>{reply ? `Your answer to ${reply.handle ?? 'this comment'}` : 'Your comment'}</label>
@@ -55,6 +55,7 @@
 </section>
 
 <style>
+  .back { justify-self: start; }
   section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-5); }
   .head { display: flex; align-items: center; gap: var(--s-4); min-height: var(--h-md); }
   .head .btn { margin-left: auto; }

@@ -61,12 +61,12 @@
 <main class="page">
   <div class="wrap">
     {#if done}
-      <EmptyState icon="check" title="{done.style} is public"><p>Anyone can find it now. It can take a few minutes until others can get it. {done.note ?? ''}</p><div class="acts mid"><a class="btn primary" href={styleHref(done.style)}>See its page</a><a class="btn" href="#/profiles/{encodeURIComponent(profile)}">Back to Profiles</a></div></EmptyState>
+      <EmptyState level={2} icon="check" title="{done.style} is public"><p>Anyone can find it now. It can take a few minutes until others can get it. {done.note ?? ''}</p><div class="acts mid"><a class="btn primary" href={styleHref(done.style)}>See its page</a><a class="btn" href="#/profiles/{encodeURIComponent(profile)}">Back to Profiles</a></div></EmptyState>
     {:else}
       <header><h1>Share {profile}</h1><p>Others can find it, use it and change it. Your profile stays yours and does not change.</p></header>
       {#if ready && hub.state && !hub.state.enabled}<HubTrouble trouble={{ kind: 'off', title: 'Shared styles are switched off', text: 'Switch them on to share a style.' }} onagain={() => void again()} />
       {:else if whole && wrong}<HubTrouble trouble={wrong} onagain={() => void again()} />
-      {:else if ready && !hub.handle}<SignIn why="Sign in first: your style is shared under your name on the site." />
+      {:else if ready && !hub.handle}<SignIn plain why="Sign in first: your style is shared under your handle, the name others see." />
       {:else if ready}
         <form onsubmit={publish} novalidate>
           <section>

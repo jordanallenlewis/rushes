@@ -37,7 +37,7 @@
   {#if own}<p class="quiet">This is your style. Others rate it; you can answer them in the comments.</p>{/if}
   {#if open}
     <div bind:this={form}>
-      {#if !hub.handle}<SignIn why="Sign in to rate a style. Your rating is public, with your name." /><button class="btn ghost" onclick={() => (open = false)}>Not now</button>
+      {#if !hub.handle}<SignIn why="Sign in to rate a style. Your rating is public, with your handle." /><button class="btn ghost" onclick={() => (open = false)}>Not now</button>
       {:else}
         <form onsubmit={send} aria-label="Your rating">
           <fieldset class="stars"><legend>How good is it?</legend>

@@ -17,7 +17,7 @@
 <div class="report dialog" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="rp-title" use:focusTrap={onclose}>
   <h2 id="rp-title">Report {what.name}</h2>
   {#if !hub.handle}
-    <SignIn why="Sign in to report something. Your name is seen only by the people who run the site." />
+    <SignIn why="Sign in to report something. Your handle is seen only by the people who run the site." />
     <div class="acts"><button class="btn ghost" onclick={onclose}>Cancel</button></div>
   {:else}
     <form onsubmit={send}>

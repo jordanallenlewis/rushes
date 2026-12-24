@@ -10,7 +10,7 @@
 </script>
 
 <div class="trouble" data-trouble={trouble.kind}>
-  <EmptyState {icon} title={trouble.title}>
+  <EmptyState level={2} {icon} title={trouble.title}>
     <p>{trouble.text}</p>
     <div class="acts">
       {#if trouble.kind === 'off'}<button class="btn primary" onclick={() => hub.turn(true)}>Switch on</button>
