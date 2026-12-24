@@ -239,6 +239,19 @@ def output_colour(stream: dict | None, height: int | None = None) -> Colour:
     return Colour(space, tagged_p if ok(tagged_p) else prim, tagged_t if ok(tagged_t) else trc, rng)
 
 
+NOTHING_DBFS = -60.0  # dBFS sample peak: a track that never gets over it has nothing on it (no microphone, only its hiss)
+
+
+def holds_nothing(path: str | Path) -> bool:
+    """Whether the sound never gets over ``NOTHING_DBFS``: digital silence or faint hiss, nothing to hear, to transcribe
+    or to line up. Read in blocks."""
+    import numpy as np  # noqa: PLC0415
+    import soundfile as sf  # noqa: PLC0415
+
+    most = 10 ** (NOTHING_DBFS / 20)
+    return all(float(np.abs(b).max(initial=0.0)) <= most for b in sf.blocks(str(path), blocksize=1 << 18, dtype="float32"))
+
+
 def r128(path: str | Path) -> dict:
     """EBU R128 integrated loudness, LRA, true peak and momentary/short-term series via ffmpeg ebur128."""
     e = stderr_of(

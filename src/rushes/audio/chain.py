@@ -55,6 +55,7 @@ from ..audiolab import (
     speech_phrases,
     tone_ratios,
 )
+from ..media import NOTHING_DBFS
 from ..util import find_deep_filter, log
 from .dsp import (
     STEP_S,
@@ -1360,8 +1361,9 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
         )
         log("audio: WARNING: " + warn[-1])
 
+    nothing = no_speech and pk <= float(undb(NOTHING_DBFS))  # silence or faint hiss is never raised to the target
     i0 = integrated_loudness(x, sr)
-    g0 = WORK_LUFS - i0 if i0 > -70 else 0.0
+    g0 = WORK_LUFS - i0 if i0 > -70 and not nothing else 0.0
     x = _finite((x * undb(g0)).astype(np.float32), "pre-gain", S)
     S["pregain_db"] = round(g0, 2)
     steps.append(f"pre-gain {g0:+.2f} dB to {WORK_LUFS:.0f} LUFS")
@@ -1376,13 +1378,13 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
     else:
         x, floor0, plan = _process_voice(x, x_in, sr, words, C, work, rep)
 
-    gv = target - integrated_loudness(x, sr)
+    gv = 0.0 if nothing else target - integrated_loudness(x, sr)
     music_only = no_speech and bool(C["music"] or C.get("bed_music"))
     sparse = bool(S.get("sparse_speech"))
     if sparse:  # a word or two in a long film can be too short to reach the target without the limiter
         top = tp - 0.6 + CENTRE_DB  # the peak room every voice is given (``_process_voice``)
         gv = min(gv, top - float(db(peak_blocks(x, sr).max())))
-    if music_only:  # the music carries the film: silence or faint noise on the footage is not brought up like a voice
+    if music_only and not nothing:  # the music carries the film: faint noise on the footage is not brought up like a voice
         gv = min(gv, NO_SPEECH_RAISE - g0) if i0 > -70 else 0.0
     vbus = _finite((x * undb(gv)).astype(np.float32), "voice bus", S)
     sf.write(work / "voice_bus.wav", vbus, sr, subtype="FLOAT")
@@ -1445,6 +1447,9 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
         hi = solve_gain(mix_bus(vbus, [], fx), sr, target, tp) + BED_HEADROOM
     if sparse and not no_speech:  # the voice bus is as loud as its peaks allow already: never chase the target into the limiter
         hi = BED_HEADROOM if hi is None else min(hi, BED_HEADROOM)
+
+    if nothing and not music:  # no voice and no music: there is no loudness to reach
+        hi, rep["nothing_to_level"] = 0.0, True
 
     def master(mix: np.ndarray, hi: float | None) -> tuple[float, np.ndarray, np.ndarray, float]:
         gm = solve_gain(mix, sr, target, tp, hi=hi)

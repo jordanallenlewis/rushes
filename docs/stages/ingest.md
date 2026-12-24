@@ -86,7 +86,9 @@ rushes run <take> --profile talking-head --set ingest.main='*main*' --set ingest
 rushes run <take> --profile talking-head --set ingest.sync=none --only ingest
 ```
 
-The stage fails with a clear message when there is no video file, when only the camera file matched and `ingest.cam_as_main_when_alone` is false, or when no audio stream can be found.
+A main video with no sound track, and no `ingest.audio` file, is edited as a silent video (the stage says so). Sound that never gets over -60 dBFS counts as silent: it is not transcribed, not used to line up a camera, and not raised to the loudness target.
+
+The stage fails with a clear message when there is no video file, when only the camera file matched and `ingest.cam_as_main_when_alone` is false, or when the `ingest.audio` file has no audio stream.
 
 ## How to update the tool
 

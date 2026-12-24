@@ -28,6 +28,7 @@ from .. import signs
 from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
+from ..media import holds_nothing
 from ..pipeline import Ctx, StageFailed, stage
 from ..timeline import video_offset_s
 from ..trims import UNALIGNED_TOLD, is_filler, norm
@@ -503,7 +504,25 @@ def whisper_cpp(
     if preset:  # heuristic ends can run past the next word's DTW start
         for a, b in zip(words, words[1:]):
             a["t1"] = min(a["t1"], b["t0"])
-    return words
+    return without_marks(words)
+
+
+def without_marks(words: list[dict]) -> list[dict]:
+    """``words`` without what whisper.cpp writes for sound that is no speech: ``[BLANK_AUDIO]``, ``[ Silence ]`` (one
+    word or a few, up to the closing bracket) and music notes."""
+    out: list[dict] = []
+    i = 0
+    while i < len(words):
+        text = words[i]["w"]
+        if text.startswith("["):
+            end = next((k for k in range(i, min(i + 6, len(words))) if "]" in words[k]["w"]), None)
+            if end is not None:
+                i = end + 1
+                continue
+        if text.strip("\u266a\u266b "):
+            out.append(words[i])
+        i += 1
+    return out
 
 
 _HUB_NOISE = re.compile(r"HF_TOKEN|unauthenticated requests", re.IGNORECASE)
@@ -796,7 +815,7 @@ def _a_worker() -> bool:
     ],
     inputs=_inputs,
     key_values=_key_values,
-    version=2,  # 2: every window is asked for capitals and punctuation
+    version=3,  # 2: every window is asked for capitals and punctuation
     outputs=["work/words.json", "work/sentences.json"],
     tool="ffmpeg",
     engine="asr",
@@ -811,7 +830,9 @@ def transcribe(ctx: Ctx) -> None:
     side = _sidecar(ctx.take)
     log(f"transcribe: engine {eng}")
     wav16 = ctx.w("voice16.wav")
-    if eng in ("whisper.cpp", "faster-whisper"):
+    # A recogniser given silence makes words up ("you", "[BLANK_AUDIO]"), and the cut then keeps only those.
+    nothing = eng in ("whisper.cpp", "faster-whisper") and holds_nothing(ctx.w("voice.wav"))
+    if eng in ("whisper.cpp", "faster-whisper") and not nothing:
         run(["ffmpeg", "-v", "error", "-y", "-i", ctx.w("voice.wav"), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav16])
     exact = eng == "sidecar" and side is not None and sidecar_timing(side) == "sidecar"
     amode, why = align_mode(ctx, eng, exact)  # before the recogniser: the prompt depends on it
@@ -829,6 +850,11 @@ def transcribe(ctx: Ctx) -> None:
                 detail="Add a transcript to the project folder.",
             )
         words = read_sidecar(side)
+    elif nothing:
+        words = []
+        message = "The recording's sound is silent, so there are no words to read."
+        log(f"transcribe: {message}")
+        ctx.events.notice("notice", message)
     elif eng == "whisper.cpp":
         words = whisper_cpp(ctx, wav16, prompt, language_out=language_record, context=context, dtw=amode != "ctc", ran_out=ran)
         # whisper-cli builds do not all expose a version flag. Identify the binary that actually ran.

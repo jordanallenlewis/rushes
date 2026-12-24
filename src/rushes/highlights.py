@@ -55,6 +55,7 @@ from collections.abc import Iterable, Sequence
 import numpy as np
 from scipy.ndimage import maximum_filter1d, median_filter
 
+from .media import NOTHING_DBFS
 from .thumbs.context import appeal, frame_stats
 
 STEP = 0.25  # seconds per score step
@@ -121,7 +122,7 @@ def signals(
         vs = np.array([float(a["value"]) for a in activity])
         idx = np.clip(np.searchsorted(ts, centres, side="right") - 1, 0, len(ts) - 1)
         out["picture"] = vs[idx]
-    if envelope is not None and len(envelope):
+    if envelope is not None and len(envelope) and np.max(envelope) > NOTHING_DBFS:  # hiss never ranks shots
         env = np.maximum(np.asarray(envelope, dtype=float), -120.0)
         per = max(1, int(round(STEP / hop)))
         m = math.ceil(len(env) / per)

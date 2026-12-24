@@ -252,12 +252,20 @@ def audio_offset_skip(master_json: dict, fps: float) -> float | str:
     return int(master_json["intro_frames"]) / float(fps)
 
 
+def silent_edit(r: QARun) -> bool:
+    """The audio stage found nothing to level: no sound on the recording and no music over it."""
+    return bool((r.art("work/audio.json", "audio", {}) or {}).get("nothing_to_level"))
+
+
 def audio_offset_check(r: QARun, wav: Path) -> None:
     """The ``audio_offset`` gate on the delivered audio ``wav`` against the spliced source voice. With an intro/outro
     joined it is measured after the intro, and ``info`` says the bumpers' own audio is not checked; when it cannot be
     measured with bumpers (a render that did not record ``intro_frames``) qa lists a notice instead of skipping
     silently. Without speech, a music bed is what is heard: the audio stage's mix is then the reference (it is on the
     edit's own time, like the voice), since a silent or faint voice track has nothing to line up."""
+    if silent_edit(r):
+        r.info["audio_offset_ms"] = "not checked (the edit has no sound)"
+        return
     voice = r.ctx.w("voice_edit.wav")
     if soundrun.no_speech(r.transcript, r.speech_words) and r.ctx.w("mix.wav").exists():
         if soundrun.has_music(r.art("work/audio.json", "audio", {}) or {}):
@@ -485,7 +493,8 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
     offset = master_offset_s(r.edl, r.master_json)
     live = np.flatnonzero(env > -75)
     silence = (len(env) - (int(live[-1]) + 1 if live.size else 0)) / 100
-    r.gates["audible_tail"] = silence <= 0.25
+    if not silent_edit(r):
+        r.gates["audible_tail"] = silence <= 0.25
     r.info["end_silence_s"] = silence
     words = r.speech_words
     end_card_music_gate(r, env, offset, words)
@@ -544,7 +553,10 @@ def sound_gates(r: QARun) -> None:
     r.info["loudness"] = {k: m.get(k) for k in ("I", "TP", "LRA", "crest", "crest_med", "floor_pause", "clipped")} | {
         "target": target
     }
-    r.gates["loudness"] = abs(m["I"] - target) <= float(Q["loudness_tolerance"])
+    if silent_edit(r):
+        r.info["loudness"]["note"] = "not checked (the edit has no sound)"
+    else:
+        r.gates["loudness"] = abs(m["I"] - target) <= float(Q["loudness_tolerance"])
     r.gates["true_peak"] = m["TP"] <= float(Q["max_true_peak"])
     r.gates["no_clipping"] = m["clipped"] == 0
     if ctx.p("audio.chain") == "voice":  # the voice dynamics gates, on the delivered AAC
