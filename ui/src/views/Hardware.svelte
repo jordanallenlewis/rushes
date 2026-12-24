@@ -711,7 +711,7 @@
     .pane { padding-inline: var(--s-2); }
     .computer { padding-inline: var(--s-3); }
     .computer input { flex-basis: 100%; }
-    .computer > button { min-height: var(--h-touch); }
+    .computer > button:not(.switch) { min-height: var(--h-touch); }
     .drow { column-gap: var(--s-2); padding-inline: var(--s-3); }
     .mesh, .pad, .pcols, .srow, .share .about { padding-inline: var(--s-3); }
     .firewall { margin-inline: var(--s-3); padding: var(--s-5); }
