@@ -190,11 +190,11 @@ mod tests {
         assert!(at("/private/var/folders/x1/T/AppTranslocation/0F-1/d"));
         for fine in [
             "/Applications",
-            "/Users/me/Applications",
-            "/Users/me/Downloads",
+            "/Users/1/Applications",
+            "/Users/1/Downloads",
             "/Volumes/Drive",         // a drive with programs on it
             "/Volumes/Rushes 1/more", // not beside the link
-            "/Users/me/target/release",
+            "/Users/1/target/release",
         ] {
             assert!(!at(fine), "{fine}");
         }

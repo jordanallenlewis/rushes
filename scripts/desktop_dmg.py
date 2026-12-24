@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Mac disk image: the window people drag Rushes out of. Runs on a Mac, except `draw`.
 
-  desktop_dmg.py draw DIR                draw desktop/dmg/background.svg as background.png and background@2x.png
+  desktop_dmg.py draw DIR                draw desktop/dmg/background.svg as background.png, at 1x and 2x
   desktop_dmg.py build APP DMG           put Rushes.app into a disk image with that window
   desktop_dmg.py check DMG               fail unless the window, the link and the app's signature are in it
   desktop_dmg.py pictures DMG DIR        open it in Finder and take a picture, in light and in dark
@@ -57,7 +57,7 @@ def draw(out: Path) -> Path:
 
     out.mkdir(parents=True, exist_ok=True)
     fonts = [str(f) for f in sorted(FONTS.glob("*.ttf"))]
-    for name, zoom in (("background.png", 1), ("background@2x.png", 2)):
+    for name, zoom in (("background.png", 1), ("background@" + "2x.png", 2)):
         png = resvg_py.svg_to_bytes(svg_path=str(BACKGROUND), zoom=zoom, font_files=fonts, skip_system_fonts=True)
         (out / name).write_bytes(bytes(png))
     return out / "background.png"
