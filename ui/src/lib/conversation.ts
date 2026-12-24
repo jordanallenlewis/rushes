@@ -8,6 +8,10 @@ import type { Decided, Uncertain } from './agentModel';
 export interface Point { at: number; label?: string; id?: string; part?: string }
 export interface Pending {
   text: string; words?: string; point: Point | null; mode: 'ask' | 'change' | 'undo'; undo?: string; cancel?: () => void;
+  /** the question this answers, so it is not asked again while the answer waits */
+  about?: string;
+  /** set when it goes out: how many messages the conversation had then */
+  sent?: number;
 }
 export interface Answering {
   id: string; label: string; options: string[]; send: (choice: string, words: string) => void;
@@ -92,7 +96,7 @@ export function past(verb: string): string {
   if (/^[^aeiou]*[aeiou][bdgmnpt]$/.test(v)) return v + v.at(-1) + 'ed';
   return v + 'ed';
 }
-const sentence = (text: string) => {
+export const sentence = (text: string) => {
   const t = text.trim().replace(/[\s.;,]+$/, '');
   return t ? t[0].toUpperCase() + t.slice(1) + (/[?!]$/.test(t) ? '' : '.') : '';
 };
@@ -294,4 +298,32 @@ export function plain(text: string) {
     .replace(/\b(?:mcp__\S+|rushes_\w+|\d{8}T\d{6}-(?:[a-f\d]{8}|unknown)|\w+:[a-f\d]{7,}|run[-_]\w{5,})\b/gi, 'the selection')
     .replace(/\b[a-z_]+\.[a-z_]+\b/g, key => key.split('.').join(' ').replaceAll('_', ' '))
     .replace(/\{[\s\S]*\}|\[\s*["{][\s\S]*\]/g, 'See details');
+}
+
+// Messages that wait in line are kept in the tab's own storage, so a reload keeps them and a second tab never sends
+// them too. Not in a cookie: other local servers can read those (lib/prefs.ts).
+export interface Waiting { queue: Pending[]; undecided: { text: string; point: Point | null } | null }
+const waitingKey = (take: string, profile: string) => `rushes.waiting.${take}/${profile}`;
+export function readWaiting(take: string, profile: string): Waiting {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(waitingKey(take, profile)) ?? 'null') as Partial<Waiting> | null;
+    const queue = Array.isArray(saved?.queue) ? saved.queue.filter(q => typeof q?.text === 'string' && ['ask', 'change', 'undo'].includes(q.mode)) : [];
+    return { queue, undecided: typeof saved?.undecided?.text === 'string' ? saved.undecided : null };
+  } catch {
+    return { queue: [], undecided: null };
+  }
+}
+export function keepWaiting(take: string, profile: string, { queue, undecided }: Waiting): void {
+  try {
+    if (queue.length || undecided) sessionStorage.setItem(waitingKey(take, profile), JSON.stringify({ queue, undecided }));
+    else sessionStorage.removeItem(waitingKey(take, profile));
+  } catch {
+    /* private mode: they last until the page closes */
+  }
+}
+/** Whether a message that was on its way when the page closed is in the conversation now. */
+export function arrived(turn: Pending, messages: ThreadMessage[]): boolean {
+  if (turn.sent === undefined) return false;
+  if (turn.undo) return messages.some(m => m.id === turn.undo && !m.undoable);
+  return messages.slice(turn.sent).some(m => m.from === 'you' && m.text.trim() === (turn.words ?? turn.text).trim());
 }

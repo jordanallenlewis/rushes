@@ -85,7 +85,7 @@ describe('run summaries', () => {
       summarize({ ...baseInput(finished), videoSecs: 56 }),
     ];
     expect(rows.map((row) => row.kind)).toEqual(['idle', 'starting', 'running', 'paused', 'running', 'failed', 'stopped', 'done']);
-    expect(rows.map((row) => row.pill.label)).toEqual(['Idle', 'Running', 'Running', 'Paused', 'Running', 'Failed', 'Stopped', 'Done · checks passed']);
+    expect(rows.map((row) => row.pill.label)).toEqual(['Not started', 'Running', 'Running', 'Paused', 'Running', 'Failed', 'Stopped', 'Done · checks passed']);
     expect(rows[3].headline).toBe('Paused · Evening the skin, piece 4 of 13');
     expect(rows[6].headline).toBe('Stopped · Separating you from the background');
     expect(rows[7].headline).toBe('Finished in 15:54 · 56 s video · 1 of 1 checks passed');

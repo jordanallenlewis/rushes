@@ -64,7 +64,8 @@
   @container (max-width: 840px) {
     .phases button span { display: none; }
     small { display: inline; }
-    .phases, .phases button { gap: var(--s-1); }
+    .phases { gap: var(--s-1); }
+    .phases button { gap: var(--s-2); }
   }
   @container (max-width: 420px) {
     .phases button { min-height: var(--h-touch); }

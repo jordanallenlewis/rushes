@@ -53,7 +53,7 @@ test('the camera snaps to a top corner when dragged up (four corners)', async ({
   await expect(page.getByRole('button', { name: /^Place camera: top right/ })).toBeFocused();
   const body = await savedBody(page);
   expect(body.decisions.find((d) => d.id === CAM)).toMatchObject({ action: 'change', params: { corner: 'top-right' } });
-  await expect(applyButton(page)).toHaveAttribute('title', /run the take again from camoverlay/);
+  await expect(applyButton(page)).toHaveAttribute('title', /run the project again from camoverlay/);
 });
 
 test('drag the captions band up; arrow keys nudge it; it is saved as captions.position', async ({ page }) => {
@@ -77,7 +77,7 @@ test('drag the captions band up; arrow keys nudge it; it is saved as captions.po
   await expect(page.getByText(/captions baseline to 7\d/)).toBeVisible();
   const body = await savedBody(page);
   expect(body.profile?.['captions.position']).toBeCloseTo(v, 3);
-  await expect(applyButton(page)).toHaveAttribute('title', /run the take again from captions/);
+  await expect(applyButton(page)).toHaveAttribute('title', /run the project again from captions/);
 });
 
 test('the keyboard frames the punch-in and Apply re-runs from moves', async ({ page }) => {
@@ -107,7 +107,7 @@ test('the keyboard frames the punch-in and Apply re-runs from moves', async ({ p
     }, { timeout: 40_000 })
     .toBe(0);
   const applied = page.waitForResponse((r) => r.request().method() === 'POST' && /\/feedback\/apply/.test(r.url()));
-  await expect(applyButton(page)).toHaveAttribute('title', /run the take again from moves/);
+  await expect(applyButton(page)).toHaveAttribute('title', /run the project again from moves/);
   await applyButton(page).click();
   expect((await applied).status()).toBe(200);
   expect((await run).postDataJSON()).toMatchObject({ profile: 'talking-head' });

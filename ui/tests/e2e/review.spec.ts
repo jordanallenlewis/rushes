@@ -201,13 +201,13 @@ test('rejecting a piece and restoring a removed sentence, then Apply, re-runs fr
   await list.locator('li.dec').filter({ hasText: 'Removed' }).first().getByRole('button', { name: /^Reject/ }).click();
   const apply = applyButton(page);
   await expect(apply).toHaveText(/^Apply \d+ changes$/); // these two, and what earlier tests of this file left pending
-  await expect(apply).toHaveAttribute('title', /then run the take again/);
+  await expect(apply).toHaveAttribute('title', /then run the project again/);
   const started = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/takes\/sample-take\/run$/.test(new URL(r.url()).pathname));
   await apply.click();
   const body = (await started).postDataJSON();
   expect(body).toMatchObject({ profile: 'talking-head' });
   expect(body.from).toBeUndefined(); // no --from: the cache re-runs every stage that is out of date, not only the cut on
-  await expect(page.getByRole('status').filter({ hasText: 'Feedback applied: re-running the take from cut' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Feedback applied: running the project again from cut' })).toBeVisible();
 });
 
 // Edit cuts (#602): the fixture's piece 3 starts at take 12.6 s (output 7.63 s); the removed sentence 2 runs 9.42-11.07 s.
@@ -325,9 +325,9 @@ test('after Apply the drag leaves the pending list and the file, and a second Ap
   page.on('request', (r) => {
     if (r.method() === 'POST' && /\/api\/takes\/sample-take\/run$/.test(new URL(r.url()).pathname)) runs.push(r.url());
   });
-  await expect(applyButton(page)).toHaveAttribute('title', /run the take again from cut/);
+  await expect(applyButton(page)).toHaveAttribute('title', /run the project again from cut/);
   await applyButton(page).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Feedback applied: re-running the take from cut' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Feedback applied: running the project again from cut' })).toBeVisible();
   await expect(shape).not.toContainText('Piece 3 starts');
   const fb = await page.evaluate(async () => (await (await fetch('/api/takes/sample-take/feedback?profile=talking-head')).json()).data);
   expect(fb.decisions.find((x: { id: string }) => x.id === 'cut:67c7441daa')).toBeUndefined();

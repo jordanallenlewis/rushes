@@ -209,6 +209,23 @@ export function checkName(name: string): string {
     no_black: 'black picture',
     no_freeze: 'frozen picture',
     frozen_under_speech: 'frozen picture during speech',
+    no_os_chrome: 'window bars in the picture',
+    crest: 'lively sound',
+    limiter: 'sound pressed too hard',
+    boom: 'boomy sound',
+    lowmid: 'muddy sound',
+    harshness: 'harsh sound',
+    av_sync: 'sound out of sync',
+    finite: 'damaged sound',
+    edges_clean: 'clean cuts',
+    edl_valid: 'edit list',
+    scan_clean: 'private details in the picture',
+    privacy_reocr: 'private details in the picture',
+    align_coverage: 'words matched to the sound',
+    master_speech: 'speech in the finished video',
+    master_speech_timing: 'speech timing in the finished video',
+    broll_seams: 'visible edges around a clip',
+    skin_change_mean: 'skin changed too much',
   };
   return Object.hasOwn(known, name) ? known[name] : name.replace(/_/g, ' ');
 }
@@ -302,7 +319,7 @@ function etaView(r: RunView, lastSecs: Record<string, number>, now: number, enab
 }
 
 const PILLS: Record<RunKind, { label: string; tone: Tone }> = {
-  idle: { label: 'Idle', tone: 'neutral' },
+  idle: { label: 'Not started', tone: 'neutral' },
   starting: { label: 'Running', tone: 'running' },
   running: { label: 'Running', tone: 'running' },
   paused: { label: 'Paused', tone: 'neutral' },
@@ -356,7 +373,7 @@ export function summarize(i: {
     const passed = r.gates.filter((gate) => gate.ok).length;
     parts.push(`${passed} of ${r.gates.length} checks passed`);
     text = parts.join(' · ');
-  } else text = 'Idle';
+  } else text = 'Not started';
 
   const pill = { ...PILLS[kind] };
   const failedChecks = failure?.gates.filter((gate) => gate.kind === 'failed').length ?? 0;

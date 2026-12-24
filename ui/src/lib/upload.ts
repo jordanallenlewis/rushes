@@ -6,8 +6,8 @@ import { ApiError } from './api';
 /** Files above this go up in chunks of this size; smaller ones in one request. */
 export const CHUNK = 8 * 1024 * 1024;
 export const RETRIES = 5;
-const OTHER = { kind: 'locked', message: 'a larger file of that name is part sent', fix: 'rename the file, or remove the hidden .<name>.resume in the take folder' };
-const TAKEN = { kind: 'locked', message: 'a file of that name is in the take already', fix: 'rename the file, or remove the one in the take folder' };
+const OTHER = { kind: 'locked', message: 'a larger file of that name is part sent', fix: 'rename the file, then add it again' };
+const TAKEN = { kind: 'locked', message: 'a file of that name is in the project already', fix: 'rename the file, or remove the one in the project folder' };
 
 export interface ChunkPort {
   /** Bytes of the file that have arrived (`done`: the file is in the take already). */
