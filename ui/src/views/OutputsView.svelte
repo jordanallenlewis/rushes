@@ -17,6 +17,7 @@
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
   import ProjectMenu from '../components/ProjectMenu.svelte';
+  import FirstPicture from '../components/FirstPicture.svelte';
   import Transport from '../components/Transport.svelte';
 
   let { s, runs }: { s: Session; runs: TakeRuns } = $props();
@@ -114,7 +115,10 @@
   const videoUrl = $derived(
     current?.kind !== 'video' ? null : current.id === 'out/master.mp4' ? app.client.media(take, profile, 'master') : current.id === 'draft' ? app.client.media(take, profile, 'draft') : fileUrl(app.client, take, profile, current.id),
   );
-  $effect(() => { void videoUrl; playing = false; t = 0; duration = 0; });
+  $effect(() => { void videoUrl; playing = false; t = 0; duration = 0; untouched = true; });
+  // until somebody plays or moves, a video that fades up from black shows its first frame that can be seen
+  let untouched = $state(true);
+  $effect(() => { if (playing || t > 0) untouched = false; });
   function toggle() { if (!video) return; if (video.paused) video.play().catch(() => undefined); else video.pause(); }
   function seek(x: number) { if (video) { video.currentTime = x; t = x; } }
 
@@ -361,6 +365,7 @@
             <video bind:this={video} src={videoUrl} playsinline preload="metadata" aria-label={current.label} {muted}
               onclick={toggle} onplay={() => (playing = true)} onpause={() => (playing = false)} ontimeupdate={() => (t = video?.currentTime ?? 0)}
               onloadedmetadata={() => { duration = video?.duration ?? 0; if (video && current) dims[file?.path ?? current.id] = { w: video.videoWidth, h: video.videoHeight }; }}></video>
+            <FirstPicture src={videoUrl} shown={untouched} />
           {/key}
         </div>
         <Transport {playing} time={t} {duration} command="outputs.play" ontoggle={toggle} onseek={seek}>

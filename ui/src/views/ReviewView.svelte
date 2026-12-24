@@ -38,6 +38,7 @@
   import { sourceLayout } from '../lib/sourceTime';
   import { mainRecording } from '../lib/sources';
   import { finishMark, markFromDecision, marksAt } from '../lib/noteMark';
+  import FirstPicture from '../components/FirstPicture.svelte';
   import MarkLayer from '../components/MarkLayer.svelte';
 
   let { s }: { s: Session } = $props();
@@ -124,7 +125,10 @@
     label: `${d.label} ${fmtTime(d.t0)}`, short: d.kind === 'caption' ? d.text : d.label, lane: d.kind === 'cut' || d.kind === 'removed' || d.kind === 'trim' ? 0 : 1,
   })));
   const flagsNow = $derived(flags(s.edl?.pieces ?? [], s.words?.words));
-  const poster = $derived(app.client.live(s.take, s.profile, 'render', 0));
+  // Until the video has loaded (or where it cannot), the first frame the render kept stands in. Not the newest live
+  // frame: that is the end of the video.
+  let loaded = $state(false);
+  const poster = $derived(!loaded && app.caps.frame_history ? app.client.keptFrame(s.take, s.profile, 'render', 0) : undefined);
   const duration = $derived(pack?.runtime ?? s.duration);
   const fps = $derived(pack?.out_fps ?? 30);
   // The player shows the master, which can start with a held lead-in picture or an intro: every time here is edit time.
@@ -251,6 +255,10 @@
     s.review = { list, seek, saving, src, off };
     return () => { s.review = null; };
   });
+  // Until somebody plays or moves, a video that fades up from black shows its first frame that can be seen.
+  let untouched = $state(true);
+  $effect(() => { void src; untouched = true; loaded = false; });
+  $effect(() => { if (playing || t > 0) untouched = false; });
   function seek(x: number) {
     unskim();
     t = Math.min(Math.max(0, x), duration || 0);
@@ -814,6 +822,7 @@
                 bind:this={video}
                 {src}
                 {poster}
+                onloadeddata={() => (loaded = true)}
                 preload="auto"
                 playsinline
                 ontimeupdate={ontime}
@@ -822,6 +831,7 @@
                 onclick={videoClick}
                 onloadedmetadata={() => (videoAspect = video && video.videoHeight ? video.videoWidth / video.videoHeight : undefined)}
               ></video>
+              <FirstPicture {src} from={off} shown={untouched} />
               <MarkLayer {marking} shape={markShape} aspect={videoAspect} bind:draft={markDraft} shown={playing ? [] : marksAt(s.fb.notes, t)} />
               {#if curMove}
                 {@const f = framingNow(curMove)}
