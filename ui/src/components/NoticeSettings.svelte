@@ -3,8 +3,8 @@
   import { notices } from '../lib/notices.svelte';
 </script>
 
-<p class="lede">Notices show up at the top right for a moment, and the bell keeps them. What goes wrong and the answer to what you just did always show.</p>
-<div class="set-rows">
+<p class="lede">Notices show up for a moment, at the top right where nothing important is covered, and the bell keeps them. What goes wrong and the answer to what you just did always show.</p>
+<div class="set-rows airy">
   {#each TOPICS as t (t.id)}
     <div class="set-row">
       <div class="set-what"><span id="nt-{t.id}">{t.label}</span><small id="nt-{t.id}-what">{t.about}</small></div>

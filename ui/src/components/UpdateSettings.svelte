@@ -37,7 +37,7 @@
 </div>
 
 {#if v}
-  <div class="set-rows">
+  <div class="set-rows airy">
     {#if updates.able}
       <div class="set-row">
         <div class="set-what"><span id="st-auto">Look for updates automatically</span><small id="st-auto-what">{updates.byApp ? 'Rushes asks GitHub every six hours and downloads quietly. It never interrupts an edit.' : 'Rushes asks GitHub once a day while it is open. It only tells you.'}</small></div>

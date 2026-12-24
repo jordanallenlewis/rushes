@@ -34,7 +34,7 @@ let seen: Seen = {};
 async function lookAtDevices(): Promise<void> {
   if (!app.caps.workers) return;
   let rows;
-  try { rows = (await app.client.workers()).workers; } catch { return; }
+  try { rows = (await app.client.pairedWorkers()).workers; } catch { return; }
   const d = devicesSince(seen, rows.filter((w) => w.source === 'paired'));
   seen = d.seen;
   for (const name of d.came) notices.post({ key: `device:${name}`, topic: 'devices', text: `${name} is back and can help.` });

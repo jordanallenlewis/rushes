@@ -6,20 +6,26 @@
   import { notices } from '../lib/notices.svelte';
   import Icon from './Icon.svelte';
 
-  let { n, y, held, onheight, onleft }: { n: Notice; y: number; held: boolean; onheight: (id: number, h: number) => void; onleft: (id: number) => void } = $props();
+  let { n, y, held, most = Infinity, onheight, onleft }: { n: Notice; y: number; held: boolean; most?: number; onheight: (id: number, h: number) => void; onleft: (id: number) => void } = $props();
   let el: HTMLElement;
   let here = $state(false);
   let drag = $state(0);
   let dragging = $state(false);
+  let height = $state(0);
+  const low = $derived(height > most);
   const at = $derived(n.progress ? howFar(n.progress) : null);
   const icon = $derived(n.weight === 'progress' ? 'download' : n.tone === 'ok' ? 'check' : n.tone === 'error' ? 'warn' : null);
 
+  /** The height it wants, also where there is less room and it scrolls. */
+  const tall = () => (low ? el.scrollHeight : el.offsetHeight);
+  const say = () => { height = tall(); onheight(n.id, height); };
   onMount(() => {
-    onheight(n.id, el.offsetHeight); // forces the first layout too, so the arrival below is a transition
+    say(); // forces the first layout too, so the arrival below is a transition
     here = true;
     if (typeof ResizeObserver !== 'function') return;
-    const seen = new ResizeObserver(() => onheight(n.id, el.offsetHeight));
+    const seen = new ResizeObserver(() => say());
     seen.observe(el);
+    seen.observe(el.querySelector('.what')!); // it grows inside a card that is held low
     return () => seen.disconnect();
   });
 
@@ -71,9 +77,9 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
 <!-- the stack says it aloud (NoticeStack), so the card itself is no live region -->
 <div
-  class="notice {n.tone} {n.weight}" class:here class:leaving={n.leaving} class:dragging bind:this={el}
+  class="notice {n.tone} {n.weight}" class:here class:leaving={n.leaving} class:dragging class:low bind:this={el}
   role={n.tone === 'error' ? 'alert' : 'status'} aria-live="off" aria-label={n.title ?? undefined} tabindex="-1"
-  data-notice={n.key ?? n.id} style="--y:{y}px;--drag:{drag}px" inert={n.leaving}
+  data-notice={n.key ?? n.id} style="--y:{y}px;--drag:{drag}px" style:max-height={low ? `${most}px` : undefined} inert={n.leaving}
   onkeydown={keys} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}
 >
   {#if icon}<span class="mark"><Icon name={icon} size={16} /></span>{/if}
@@ -104,6 +110,7 @@
     transform: translate3d(calc(var(--drag) + 24px), var(--y), 0); opacity: 0;
     transition: transform var(--m-panel) var(--ease-panel), opacity var(--m-fast) var(--ease);
   }
+  .notice.low { overflow: hidden auto; overscroll-behavior: contain; }
   .notice.here { transform: translate3d(var(--drag), var(--y), 0); opacity: 1; }
   .notice.leaving { z-index: -1; transform: translate3d(calc(var(--drag) + 24px), var(--y), 0); opacity: 0; transition: transform var(--m-exit) var(--ease-exit), opacity var(--m-exit) var(--ease-exit); }
   .notice.dragging { transition: none; cursor: grabbing; }

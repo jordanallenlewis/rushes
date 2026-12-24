@@ -17,8 +17,8 @@
   .version:hover { background: var(--c-hover); color: var(--c-text); }
   .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .new { color: var(--c-text); font-weight: 600; }
-  .rail { justify-content: center; padding: 0; font-size: var(--fs-micro); }
+  .rail { justify-content: center; margin-inline: -4px; padding: 0; font-size: var(--fs-micro); }
   .rail .num { white-space: normal; overflow-wrap: anywhere; text-align: center; }
-  i { position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--c-text); }
+  i { position: absolute; top: -2px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--c-text); }
   @media (pointer: coarse), (max-width: 600px) { .version { min-height: var(--h-touch); } }
 </style>

@@ -8,6 +8,7 @@ test.beforeEach(async ({ page }) => {
   await set(page, 'updates', FRESH);
   await set(page, 'readiness', { missing: null });
   await set(page, 'room', { free: 90e9, low: false });
+  await set(page, 'going', { work: [] });
 });
 
 const WORDS = { task: 'align/words', parts: [{ id: 'wav2vec2-base-960h-onnx', name: 'Word timing', licence: 'Apache-2.0', size: 378e6, download: true }] };
@@ -59,7 +60,7 @@ test('one press updates: ready, progress, and after the restart it says so once'
 
 test('an edit that is going is never stopped for an update', async ({ page }) => {
   const app = await shellBridge(page);
-  await page.route('**/api/runs', async (route) => route.fulfill({ json: { rushes_json: 1, ok: true, command: 'runs', data: [{ run_id: 'r', take: 'x', profile: 'talking-head', state: 'running', started: 1 }], error: null } }));
+  await set(page, 'going', { work: ['edit'] });
   await page.goto('');
   await expect.poll(() => app.asked).toContain('hello');
   await app.tell(READY);
@@ -68,6 +69,7 @@ test('an edit that is going is never stopped for an update', async ({ page }) =>
   await app.tell({ phase: 'soon', seconds: 8, asked: true });
   await card(page, 'Rushes restarts in 8 s').getByRole('button', { name: 'Not now' }).click();
   await expect.poll(() => app.asked.at(-1)).toBe('stop');
+  await set(page, 'going', { work: [] });
 });
 
 test('a failed update says what to do, and Later is told to the app', async ({ page }) => {
@@ -346,4 +348,101 @@ for (const scheme of ['dark', 'light'] as const) test(`accessible, ${scheme}`, a
   await check('.settings');
   await page.goto('#/settings/notices');
   await check('.settings');
+});
+
+// ---- a card never lies on what a page is used with
+/** The main controls a card covers now: what a person would hit at several points of each one. */
+const covered = (page: Page, scrolled = false) => page.evaluate((scrolled) => {
+  const names = /^(Keep|Kept|Reject|Rejected|Apply|Run|Review|Outputs|Start|Resume|Watch|Play|Pause|Sign off|Continue|Save as|Duplicate|Export|New project|Approve|Make storyboard|Send|Position)\b(?!:)/; // "Start: name" is the picture of a project
+  const out: string[] = [];
+  const parts = [...document.querySelectorAll<HTMLElement>('.ctrl, .tl, .phone-bar')];
+  const controls = [...document.querySelectorAll<HTMLElement>('button, a[href], input, [role="tab"]')].filter((e) => !e.closest('.notices') && names.test(e.getAttribute('aria-label') ?? e.innerText.trim()));
+  for (const e of [...parts, ...controls]) {
+    const r = e.getBoundingClientRect();
+    // in a phone's list that was scrolled there are only rows: the one that is picked stays free
+    if (scrolled && e.closest('.dec:not(.current)')) continue;
+    if (!r.width || !r.height || !e.checkVisibility({ opacityProperty: true })) continue;
+    const at = [0.02, 0.25, 0.5, 0.75, 0.98];
+    if (at.some((x) => at.some((y) => document.elementFromPoint(r.left + r.width * x, r.top + r.height * y)?.closest('.notice')))) out.push(e.getAttribute('aria-label') ?? (e.innerText.trim().slice(0, 30) || e.className));
+  }
+  return out;
+}, scrolled);
+const PAGES = ['#/', '#/new', '#/take/sample-take/talking-head/run', '#/take/sample-take/talking-head/review', '#/take/sample-take/talking-head/outputs', '#/take/sample-take/talking-head/storyboard', '#/hardware', '#/profiles', '#/settings/general'];
+for (const [w, h] of [[1600, 1000], [1440, 900], [1100, 760], [820, 900], [390, 844], [360, 640]] as const) {
+  test(`no card covers a main control, ${w} x ${h}`, async ({ browser }) => {
+    const phone = w < 600;
+    const ctx = await browser.newContext({ baseURL: test.info().project.use.baseURL, viewport: { width: w, height: h }, ...(phone ? { hasTouch: true, isMobile: true } : {}) });
+    const page = await ctx.newPage();
+    const app = await several(page);
+    const go = (hash: string) => page.evaluate((h) => { location.hash = h; }, hash); // the same page, so the cards stay
+    const look = async (where: string, scrolled = false) => {
+      await page.waitForTimeout(450); // it looks for a place four times a second
+      expect.soft(await covered(page, scrolled), where).toEqual([]);
+      const b = (await page.locator('.notice').first().boundingBox())!;
+      expect.soft(b.x >= 0 && b.y >= 0 && b.x + b.width <= w && b.y + b.height <= h && b.height > 60, `${where}: in the window, ${JSON.stringify(b)}`).toBe(true);
+    };
+    for (const where of PAGES) {
+      await go(where);
+      await look(where);
+    }
+    await go(PAGES[3]);
+    // another decision moves the two buttons; what is said about the update changes the height of the card
+    for (const i of [2, 6]) { await page.locator('.dec .body').nth(i).click(); await look(`decision ${i}`, phone); }
+    for (const t of [{ phase: 'downloading', asked: true, done: 120e6, total: 340e6 }, { phase: 'failed', during: 'download', why: 'GitHub could not be reached.' }]) { await app.tell(t); await look(t.phase, phone); }
+    if (w > 1100) { await page.getByRole('tab', { name: 'Agent' }).click(); await look('the agent'); }
+    await ctx.close();
+  });
+}
+
+test('the version is whole at the foot of the phone\'s navigation, however long the list is', async ({ browser }) => {
+  for (const height of [844, 568]) {
+    const ctx = await browser.newContext({ baseURL: test.info().project.use.baseURL, viewport: { width: 390, height }, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    await page.goto('#/');
+    await page.getByRole('button', { name: 'Open navigation' }).click();
+    const v = page.getByRole('dialog', { name: 'Navigation' }).getByTestId('version');
+    await expect(v).toBeInViewport({ ratio: 1 });
+    await page.getByRole('dialog', { name: 'Navigation' }).getByRole('button', { name: 'Help' }).scrollIntoViewIfNeeded();
+    await expect(v).toBeInViewport({ ratio: 1 });
+    await ctx.close();
+  }
+});
+
+test('the page about updates says it itself: no card over it, and the card is back after it', async ({ page }) => {
+  const app = await shellBridge(page);
+  await page.goto('#/');
+  await app.tell(READY);
+  await expect(card(page, 'is ready')).toBeVisible();
+  await page.evaluate(() => { location.hash = '#/settings/updates'; });
+  await expect(page.locator('.notice')).toHaveCount(0);
+  await expect(page.locator('.settings')).toContainText('Rushes 0.5.0 is ready');
+  await page.evaluate(() => { location.hash = '#/'; });
+  await expect(card(page, 'is ready')).toBeVisible();
+});
+
+test('whatever goes on, the button says what the update waits for', async ({ page }) => {
+  const app = await shellBridge(page);
+  await page.goto('');
+  await expect.poll(() => app.asked).toContain('hello');
+  const kinds = { storyboard: 'the storyboard is made', upload: 'the files are here', feedback: 'your feedback is applied', download: 'the download finishes', device: 'the other device is done', other: 'this finishes' };
+  try {
+    for (const [kind, when] of Object.entries(kinds)) {
+      await set(page, 'going', { work: [kind] });
+      await app.tell({ phase: 'idle' });
+      await app.tell(READY);
+      await expect(card(page, 'is ready').getByRole('button', { name: `Update when ${when}` })).toBeVisible();
+    }
+    // it ends by itself: the button follows within seconds
+    await set(page, 'going', { work: [] });
+    await expect(card(page, 'is ready').getByRole('button', { name: 'Update and restart' })).toBeVisible();
+  } finally { await set(page, 'going', { work: [] }); }
+});
+
+test('the presence question goes to the paired devices only', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('request', (r) => { if (r.url().includes('/api/workers')) asked.push(new URL(r.url()).search); });
+  await page.goto('');
+  await expect.poll(() => asked.length).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  expect(asked.every((q) => q.includes('only=paired'))).toBe(true);
 });

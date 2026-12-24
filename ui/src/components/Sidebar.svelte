@@ -75,7 +75,7 @@
 </aside>
 
 <MobileSheet bind:open={shell.navOpen} title="Navigation">
-  <div class="sheet-nav">{@render nav(true)}<VersionSpot onopen={() => (shell.navOpen = false)} /></div>
+  <div class="sheet-nav">{@render nav(true)}<div class="sheet-foot"><VersionSpot onopen={() => (shell.navOpen = false)} /></div></div>
 </MobileSheet>
 
 <style>
@@ -113,6 +113,8 @@
   .rail .row :global(svg) { width: 20px; height: 20px; }
   .rail .count { position: absolute; top: 0; right: 0; }
   .sheet-nav nav { gap: var(--s-4); overflow: visible; }
+  /* the version stays in sight while the list scrolls under it */
+  .sheet-foot { position: sticky; z-index: 1; bottom: calc(-1 * var(--s-6)); margin: var(--s-4) calc(-1 * var(--s-6)) calc(-1 * var(--s-6)); padding: var(--s-2) var(--s-6); border-top: 1px solid var(--c-line); background: var(--c-surface); }
   .sheet-nav .row { height: var(--h-touch); }
   @media (pointer: coarse) {
     nav, .recent { gap: var(--s-4); }

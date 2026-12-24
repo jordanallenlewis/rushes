@@ -12,7 +12,7 @@ const w = window as unknown as { __RUSHES_UPDATES__?: string };
 const card = () => notices.list.find((n) => n.key === 'update');
 
 describe('words', () => {
-  const i = { checking: false, oldPage: false, busy: false, ago: () => '5 min ago' };
+  const i = { checking: false, oldPage: false, work: [], ago: () => '5 min ago' };
   it('one spelling of a version', () => {
     expect(['0.4.0-beta.2', 'v0.4.0', '0.4.0-rc.1', '0.4.0b2'].map(plainVersion)).toEqual(['0.4.0b2', '0.4.0', '0.4.0rc1', '0.4.0b2']);
   });
@@ -29,7 +29,10 @@ describe('words', () => {
   });
   it('an edit that is going changes the main choice', () => {
     expect(standing(here, told, i).act?.label).toBe('Update and restart');
-    expect(standing(here, told, { ...i, busy: true }).act?.label).toBe('Update when this edit finishes');
+    expect(standing(here, told, { ...i, work: ['edit'] }).act?.label).toBe('Update when this edit finishes');
+    expect(standing(here, told, { ...i, work: ['storyboard'] }).act?.label).toBe('Update when the storyboard is made');
+    expect(standing(here, told, { ...i, work: ['edit', 'upload'] }).act?.label).toBe('Update when this finishes');
+    expect(standing(here, { ...told, phase: 'newest', why: 'Rushes 0.5.0 was called back, so it was not installed.' }, i).text).toContain('called back');
   });
   it('a copy the app cannot update says how to do it', () => {
     const s = standing({ ...here, newer: true, newest: '0.5.0', command: '', how: 'Open the .deb.' }, { ...told, phase: 'cannot' }, i);
@@ -70,7 +73,7 @@ describe('with the desktop app', () => {
     expect(asked[1]).toBe('/desktop/updates/auto-off?key=k3y');
   });
   it('waits for an edit, and can be told not to', () => {
-    shell.running = [{ run_id: '1' } as Run];
+    u.work = ['edit'];
     hear({});
     expect(card()!.main!.label).toBe('Update when this edit finishes');
     hear({ phase: 'waiting', asked: true });

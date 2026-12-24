@@ -1,40 +1,79 @@
 <script lang="ts">
-  // The cards on screen: under the toolbar at the right, below the bell they come from, the newest on top. There the
-  // timeline and the transport stay free. A phone shows one at a time. Dialogs and menus are drawn over them.
-  import { onMount, tick } from 'svelte';
+  // The cards on screen, the newest on top: under the toolbar at the right, below the bell they come from. Where a page
+  // has its main controls there (Keep and Reject in Review), they stand in the free part nearest to it (noticePlace.ts).
+  // A phone shows one at a time. Dialogs and menus are drawn over them.
+  import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
+  import { choose, type Box, type Place, type Strip } from '../lib/noticePlace';
   import { fits, MAX_SHOWN, places, spoken, type Notice } from '../lib/noticeModel';
   import { notices, watchPlayback } from '../lib/notices.svelte';
   import { shell } from '../lib/shell.svelte';
   import NoticeCard from './NoticeCard.svelte';
 
   const GAP = 8;
-  /** What a card may never lie on. */
-  const CLEAR = '.tl, .ctrl, .phone-bar, .select-bar';
+  const EDGE = 12;
+  /** What a card never lies on: the main controls of every page. */
+  const HARD = '.tl, .ctrl, .phone-bar, .select-bar, .phone-actions, .inspector .tabs, .pair, .dec.current .acts, .conversation .acts, .conversation form, .btn.primary, [data-command^="run."], [data-command^="review."], [data-command="board.play"], [data-command="board.approve"]';
+  /** Left free as well while there is another place: the answers of the other rows, and what each project offers. */
+  const SOFT = '.dec:not(.current) .acts, article .actions';
   let root = $state<HTMLElement>();
   let heights = $state<Record<number, number>>({});
-  let top = $state(52);
-  let limit = $state(Infinity);
+  let place = $state.raw<Place>({ left: 0, width: 360, top: 52, room: Infinity });
   let over = $state(false);
   let inside = $state(false);
   const cards = $derived(notices.cards);
   const at = $derived(places(cards, heights, GAP));
   const height = $derived(cards.reduce((h, c) => (c.leaving ? h : Math.max(h, at[c.id] + (heights[c.id] ?? 0))), 0));
 
-  function measure() {
-    const bar = document.querySelector('.toolbar')?.getBoundingClientRect();
-    top = bar && bar.height ? Math.round(bar.bottom) + GAP : 52;
-    const mine = root?.getBoundingClientRect();
-    limit = Infinity;
-    if (!mine || !mine.width) return;
-    for (const el of document.querySelectorAll(CLEAR)) {
-      const r = el.getBoundingClientRect();
-      if (r.width && r.height && r.right > mine.left && r.left < mine.right && r.top > top) limit = Math.min(limit, r.top - top - GAP);
+  /** What of an element can be seen: the panes it scrolls in cut it off. */
+  function seen(el: Element): Box | null {
+    const r = el.getBoundingClientRect();
+    const box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    // the decision a person is reading belongs to its two buttons
+    if (el.matches('.pair')) box.top = el.closest('.item')?.getBoundingClientRect().top ?? box.top;
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      if (getComputedStyle(p).overflowY === 'visible') continue;
+      const c = p.getBoundingClientRect();
+      box.top = Math.max(box.top, c.top); box.bottom = Math.min(box.bottom, c.bottom);
+      box.left = Math.max(box.left, c.left); box.right = Math.min(box.right, c.right);
     }
+    return box.right > box.left && box.bottom > box.top ? box : null;
   }
-  // measured when a card comes and when the page under it changes
-  $effect(() => { void app.route; void cards.length; void shell.phone; void tick().then(measure); });
-  $effect(() => { notices.setRoom(shell.phone ? 1 : Math.min(MAX_SHOWN, limit === Infinity ? MAX_SHOWN : fits(cards, heights, GAP, limit) + (cards.length < MAX_SHOWN && height + 96 < limit ? 1 : 0))); });
+  const boxes = (what: string): Box[] => [...document.querySelectorAll(what)].filter((el) => !el.closest('.notices, .toolbar, [role="dialog"], [role="menu"]')).map(seen).filter((b) => b !== null);
+
+  let stands = false;
+  /** Find the place. `afresh`: the page changed, so the cards need not stay where they are. */
+  function measure(afresh = false) {
+    const first = cards.find((c) => !c.leaving);
+    if (!first) { if (!cards.length) stands = false; return; }
+    const need = heights[first.id];
+    if (!need) return;
+    const bar = document.querySelector('.toolbar')?.getBoundingClientRect();
+    const top = bar?.height ? Math.round(bar.bottom) + GAP : 52;
+    const bottom = innerHeight - GAP;
+    const right = document.documentElement.clientWidth - EDGE;
+    const strip = (from: number, to: number): Strip => ({ left: Math.round(from), right: Math.round(to), top, bottom });
+    const wide = shell.phone ? strip(EDGE, right) : strip(Math.max(EDGE, right - 360), right);
+    const strips: Strip[] = [wide];
+    const pane = shell.phone ? undefined : document.querySelector('.inspector')?.getBoundingClientRect();
+    // beside a right-hand pane there are two more: the free part of the pane, and next to it
+    if (pane?.width) strips.splice(0, 1, { ...wide, corner: true }, strip(pane.left + GAP, right), strip(Math.max(EDGE, pane.left - EDGE - 360), pane.left - EDGE), wide);
+    const next = choose(strips, boxes(HARD), boxes(SOFT), need, GAP, stands && !afresh ? place : null);
+    stands = true;
+    if (next && (next.left !== place.left || next.top !== place.top || next.width !== place.width || next.room !== place.room)) place = next;
+  }
+  // when a card comes or grows
+  $effect(() => { void cards; void heights; untrack(() => measure()); });
+  // when the page under it is another one
+  $effect(() => { void app.route; void shell.phone; void tick().then(() => measure(true)); });
+  // and while cards are up, what a page moves under them: a button that comes there sends them away, but not from under the pointer
+  const up = $derived(cards.length > 0);
+  $effect(() => {
+    if (!up) return;
+    const look = setInterval(() => { if (!over && !inside && !document.hidden) measure(); }, 250);
+    return () => clearInterval(look);
+  });
+  $effect(() => { notices.setRoom(shell.phone ? 1 : Math.min(MAX_SHOWN, fits(cards, heights, GAP, place.room) + (cards.length < MAX_SHOWN && height + 96 < place.room ? 1 : 0))); });
 
   // said once per notice and state, errors at once
   let polite = $state('');
@@ -82,26 +121,23 @@
   }
 
   onMount(() => {
-    const stop = watchPlayback();
-    measure();
-    return stop;
+    return watchPlayback();
   });
 </script>
 
-<svelte:window onresize={measure} />
+<svelte:window onresize={() => measure(true)} />
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
-  class="notices" aria-label="Notices" bind:this={root} style="top:{top}px;height:{height}px"
+  class="notices" aria-label="Notices" bind:this={root} style="left:{place.left}px;top:{place.top}px;width:{place.width}px;height:{height}px"
   onpointerenter={() => (over = true)} onpointerleave={() => (over = false)}
   onfocusin={() => (inside = true)} onfocusout={(e) => (inside = !!root?.contains(e.relatedTarget as Node | null))} onkeydown={arrows}
 >
-  {#each cards as n (n.id)}<NoticeCard {n} y={at[n.id] ?? 0} held={over || inside} onheight={setHeight} onleft={left} />{/each}
+  {#each cards as n (n.id)}<NoticeCard {n} y={at[n.id] ?? 0} held={over || inside} most={place.room} onheight={setHeight} onleft={left} />{/each}
 </section>
 <div class="sr-only" aria-live="polite" data-testid="notices-said">{polite}</div>
 <div class="sr-only" aria-live="assertive" data-testid="notices-said-now">{now}</div>
 
 <style>
-  .notices { position: fixed; z-index: 39; right: var(--s-5); width: min(360px, calc(100vw - 2 * var(--s-5))); pointer-events: none; }
-  @media (max-width: 600px) { .notices { right: max(var(--s-4), env(safe-area-inset-right)); left: max(var(--s-4), env(safe-area-inset-left)); width: auto; } }
+  .notices { position: fixed; z-index: 39; pointer-events: none; }
 </style>

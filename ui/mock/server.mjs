@@ -857,6 +857,14 @@ let finds = {}; let room = { free: 90e9, low: false };
 const versionsNow = () => ({ ...versions, page: versions.page ?? pageScript() });
 route('POST', '/mock/updates', async (req, res) => { const b = await body(req); finds = b.finds ?? finds; delete b.finds; Object.assign(versions, b); send(res, 200, env('mock updates', versionsNow())); });
 route('POST', '/mock/room', async (req, res) => { room = await body(req); send(res, 200, env('mock room', room)); });
+CAPS.going = true;
+let doing = []; // POST /mock/going: what else goes on beside the runs
+route('POST', '/mock/going', async (req, res) => { doing = (await body(req)).work; send(res, 200, env('mock going', { work: doing })); });
+liveRoute('GET', '/api/going', 'going', 'serve going', () => {
+  const edits = [...runs.values()].filter((r) => ['running', 'paused'].includes(view(r).state)).length;
+  const work = [...(edits ? [{ kind: 'edit', count: edits }] : []), ...doing.map((kind) => ({ kind, count: 1 }))];
+  return { busy: work.length > 0, closed: false, work };
+});
 liveRoute('GET', '/api/updates', 'updates', 'serve updates', versionsNow);
 liveRoute('POST', '/api/updates', 'updates', 'serve updates', (b) => { versions.auto = b.auto; return versionsNow(); });
 liveRoute('POST', '/api/updates/check', 'updates', 'serve updates check', (b) => {
