@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { ApiError } from '../lib/api';
+  import { plainError } from '../lib/plainError';
+  import { sentence } from '../lib/conversation';
   import { applies, draftCorrection } from '../lib/changes';
   import { onMount, tick, untrack } from 'svelte';
   import { openRequest } from '../lib/openRequest.svelte';
@@ -53,7 +56,7 @@
   }
   let pack = $state<ReviewPack | null>(null);
 
-  let packError = $state<string | null>(null);
+  let packError = $state<{ title: string; text: string } | null>(null);
   let signoff = $state<SignoffStatus | null>(null);
   let source = $state<'draft' | 'master' | 'ba'>('master');
   let draftOk = $state(false);
@@ -94,6 +97,11 @@
   let bar = $state<ReturnType<typeof ShapePanel> | null>(null);
   let arrange = $state(false);
   let editCuts = $state(false);
+  // a phone keeps the picture and the first decision in view: the tools, the zoom, the versions of the picture, the
+  // note and the look are behind one button. A tool that is switched on (by a key, the palette) opens them.
+  let toolsOpen = $state(false);
+  const toolOn = $derived(arrange || editCuts || source === 'ba');
+  $effect(() => { if (toolOn) toolsOpen = true; });
   let saving = $state(false);
   let skimming = $state(false);
   let span = $state(0); // seconds the detail timeline shows; 0: picked from the video's length
@@ -148,7 +156,7 @@
     packError = null;
     app.client.reviewPack(s.take, s.profile).then(
       (value) => { if (current) pack = value; },
-      (error) => { if (current) packError = (error as Error).message; },
+      (error) => { if (current) packError = error instanceof ApiError && (error.status === 404 || /edl\.json/.test(error.message)) ? { title: 'Nothing to review yet', text: 'Start a run first. The video and the choices made in it appear here.' } : { title: 'The review could not be loaded', text: `${sentence(plainError(error).text)} ${sentence(plainError(error).fix || 'Try again later')}` }; },
     );
     return () => { current = false; };
   });
@@ -166,9 +174,10 @@
         .catch(() => (draftOk = false));
     }
   }
+  // before there is a video there is nothing to save, apply or pick: the toolbar keeps its own Start
+  $effect(() => { shell.slots = packError && !pack ? {} : { actions, item }; });
   onMount(() => {
     load();
-    shell.slots = { actions, item };
     // the arrow keys step the playhead unless the focus is in something the arrows already work (tabs, a slider, the picture)
     const arrowsFree = () => !document.activeElement?.closest('[role="tablist"], [role="radiogroup"], [role="slider"], [role="separator"], [role="menu"], [role="dialog"], .stage');
     const off = [
@@ -341,8 +350,8 @@
   const pending = $derived(s.changes.filter(applies).length + rejectCount);
   const applyTitle = $derived(
     !pending ? 'Nothing to apply yet: reject a decision, move something in Arrange, drag a cut, or direct the agent'
-      : rerunFrom ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the take again from ${rerunFrom}`
-      : rejects ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the take again from the stage it touches`
+      : rerunFrom ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from ${rerunFrom}`
+      : rejects ? `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit, then run the project again from the step it touches`
       : `Write ${pending === 1 ? 'the change' : `the ${pending} changes`} to the edit`,
   );
   let learnAsk = $state(0); // counts the applies that may make a learn rule fire (StyleOffer asks again on each)
@@ -362,7 +371,7 @@
       // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts
       if (r?.edits_changed) {
         await app.client.run(s.take, { profile: s.profile });
-        app.toast('ok', r.rerun_from ? `Feedback applied: re-running the take from ${r.rerun_from}` : 'Feedback applied: running the take again');
+        app.toast('ok', r.rerun_from ? `Feedback applied: running the project again from ${r.rerun_from}` : 'Feedback applied: running the project again');
       } else if (r?.conflicts?.length || unmapped.length) app.toast('info', 'Nothing was applied, so nothing re-runs.');
       else app.toast('ok', 'Feedback saved: nothing in the edit changes, so nothing re-runs.');
       await s.refreshRun();
@@ -708,14 +717,33 @@
   <DecisionItem {s} d={curD} a={curD ? joined.get(curD.id) ?? null : null} {fps} open={openCount} {onvote} />
 {/snippet}
 
+{#snippet tools()}
+  <div class="seg tools" role="group" aria-label="Tools">
+    <button aria-pressed={arrange} data-command="review.arrange" onclick={() => (arrange = !arrange)} disabled={!(boxes.some((b) => b.ar) || pack?.captions.length || pack?.moves?.length) || source === 'ba'} title="Drag graphics, the camera, the captions band and a camera move's crop">Arrange</button>
+    <button aria-pressed={editCuts} disabled={!cuts} data-command="review.edit-cuts" onclick={() => (editCuts = !editCuts)} title="Drag the edges of the pieces on the timeline">Edit cuts</button>
+    <button class="skim" aria-pressed={skimming} data-command="review.skim" onclick={() => (skimming = !skimming)} title="Point at the timeline to look ahead; the playhead stays (S)">Skim</button>
+  </div>
+  <div class="sp"></div>
+  <div class="zoom" role="group" aria-label="Picture zoom">
+    <button class="btn sm ghost icon" onclick={() => zoomBy(0.8)} disabled={view.z <= 1 || source === 'ba'} aria-label="Zoom out (-)" title="Zoom out (-)">−</button>
+    <button class="btn sm ghost zlabel mono num" onclick={() => (view = FIT)} disabled={source === 'ba'} aria-label="Fit the picture (0); zoom {Math.round(view.z * 100)}%" title="Fit (0); pinch or Ctrl + wheel to zoom">{Math.round(view.z * 100)}%</button>
+    <button class="btn sm ghost icon" onclick={() => zoomBy(1.25)} disabled={view.z >= 4 || source === 'ba'} aria-label="Zoom in (+)" title="Zoom in (+)">+</button>
+  </div>
+  {#if source === 'ba'}
+    <StagePick stages={baStages} stage={baStage} onstage={(n) => (baStage = n)} onrerun={keepStages} busy={keeping || !!s.active} />
+  {/if}
+  <div class="seg" role="tablist" aria-label="Picture">
+    <button role="tab" aria-selected={source === 'draft'} disabled={!draftOk} title={app.caps.draft ? (draftOk ? 'The draft render' : 'No draft yet') : 'Draft renders: coming soon (R1)'} onclick={() => (source = 'draft')}>Draft{#if !app.caps.draft}<small>soon</small>{/if}</button>
+    <button role="tab" aria-selected={source === 'master'} onclick={() => (source = 'master')}>Master</button>
+    <button role="tab" aria-selected={source === 'ba'} onclick={() => (source = 'ba')}>Before / after</button>
+  </div>
+{/snippet}
+
 <div class="review">
-  {#if shell.phone}<div class="phone-actions">{@render actions()}</div>{/if}
+  {#if shell.phone && !(packError && !pack)}<div class="phone-actions">{@render actions()}</div>{/if}
   {#if !pack && packError}
     <div class="fill">
-      <EmptyState icon="film" title="Nothing to review yet">
-        <p>{packError}</p>
-        <p class="muted">Run the take at least up to the cut; the decisions and the video show up here.</p>
-      </EmptyState>
+      <EmptyState icon="film" title={packError.title}><p>{packError.text}</p></EmptyState>
     </div>
   {:else}
     <StoryboardMatch load={() => app.client.qa(s.take, s.profile)} run="{runId}:{ended}" onboard={() => app.go({ view: 'storyboard' })} />
@@ -833,33 +861,18 @@
         </div>
 
         <Transport {playing} time={t + off} duration={duration + off} disabled={source === 'ba'} command="review.play" ontoggle={toggle}>
-          <div class="seg tools" role="group" aria-label="Tools">
-            <button aria-pressed={arrange} data-command="review.arrange" onclick={() => (arrange = !arrange)} disabled={!(boxes.some((b) => b.ar) || pack?.captions.length || pack?.moves?.length) || source === 'ba'} title="Drag graphics, the camera, the captions band and a camera move's crop">Arrange</button>
-            <button aria-pressed={editCuts} disabled={!cuts} data-command="review.edit-cuts" onclick={() => (editCuts = !editCuts)} title="Drag the edges of the pieces on the timeline">Edit cuts</button>
-            <button class="skim" aria-pressed={skimming} data-command="review.skim" onclick={() => (skimming = !skimming)} title="Point at the timeline to look ahead; the playhead stays (S)">Skim</button>
-          </div>
-          <div class="sp"></div>
-          <div class="zoom" role="group" aria-label="Picture zoom">
-            <button class="btn sm ghost icon" onclick={() => zoomBy(0.8)} disabled={view.z <= 1 || source === 'ba'} aria-label="Zoom out (-)" title="Zoom out (-)">−</button>
-            <button class="btn sm ghost zlabel mono num" onclick={() => (view = FIT)} disabled={source === 'ba'} aria-label="Fit the picture (0); zoom {Math.round(view.z * 100)}%" title="Fit (0); pinch or Ctrl + wheel to zoom">{Math.round(view.z * 100)}%</button>
-            <button class="btn sm ghost icon" onclick={() => zoomBy(1.25)} disabled={view.z >= 4 || source === 'ba'} aria-label="Zoom in (+)" title="Zoom in (+)">+</button>
-          </div>
-          {#if source === 'ba'}
-            <StagePick stages={baStages} stage={baStage} onstage={(n) => (baStage = n)} onrerun={keepStages} busy={keeping || !!s.active} />
-          {/if}
-          <div class="seg" role="tablist" aria-label="Picture">
-            <button role="tab" aria-selected={source === 'draft'} disabled={!draftOk} title={app.caps.draft ? (draftOk ? 'The draft render' : 'No draft yet') : 'Draft renders: coming soon (R1)'} onclick={() => (source = 'draft')}>Draft{#if !app.caps.draft}<small>soon</small>{/if}</button>
-            <button role="tab" aria-selected={source === 'master'} onclick={() => (source = 'master')}>Master</button>
-            <button role="tab" aria-selected={source === 'ba'} onclick={() => (source = 'ba')}>Before / after</button>
-          </div>
+          {#if shell.phone}
+            <button class="btn ghost open-tools" aria-expanded={toolsOpen} aria-controls="picture-tools" aria-label={toolOn && !toolsOpen ? 'Picture tools, one is on' : undefined} onclick={() => (toolsOpen = !toolsOpen)}>Picture tools{#if toolOn && !toolsOpen}<i class="dirty" aria-hidden="true"></i>{/if}<Icon name={toolsOpen ? 'up' : 'down'} size={12} /></button>
+            <div class="toolbox" id="picture-tools" hidden={!toolsOpen}>{@render tools()}</div>
+          {:else}{@render tools()}{/if}
         </Transport>
 
-        <ShapePanel bind:this={bar} {s} {selected} at={t} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
+        <ShapePanel bind:this={bar} folded={shell.phone && !toolsOpen} onunfold={() => (toolsOpen = true)} {s} {selected} at={t} bind:marking {takeMark} ondraft={() => { draftOk = true; draftN++; source = 'draft'; }} onseek={seek} />
       </div>
     </div>
   {/if}
 
-  <Timeline
+  {#if pack || !packError}<Timeline
     {duration}
     bind:time={() => t, (value) => { t = value; if (!s.point?.id) s.point = { at: value }; }}
     bind:span
@@ -879,7 +892,7 @@
       const d = list.find((x) => x.id === id);
       if (d) pick(d);
     }}
-  />
+  />{/if}
 </div>
 
 <style>
@@ -889,7 +902,6 @@
   .soon { padding: 0 var(--s-3); color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
   .dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--c-text); }
   .fill { flex: 1; display: grid; place-items: center; }
-  .muted { color: var(--c-muted); }
   .top { flex: 1; min-height: 0; display: grid; grid-template-columns: 360px minmax(0, 1fr); }
   .top > :global(.dl) { border-right: 1px solid var(--c-line); }
   .viewer { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--c-bg); }
@@ -973,7 +985,9 @@
   }
   @media (max-width: 600px) {
     .sp { display: none; }
-    .zoom { margin-left: auto; }
     .skim { display: none; }
+    .open-tools { margin-left: auto; }
+    .toolbox { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-4); flex: 1 0 100%; padding: 0 var(--s-2) var(--s-2); }
+    .toolbox[hidden] { display: none; }
   }
 </style>

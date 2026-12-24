@@ -74,7 +74,7 @@
     if (!t) return;
     let dead = false;
     matching = true;
-    client.styleMatch(t, p).then((m) => { if (!dead) match = m; }).catch((e: unknown) => { if (!dead) matchProblem = why(e, 'Could not score the take.'); })
+    client.styleMatch(t, p).then((m) => { if (!dead) match = m; }).catch((e: unknown) => { if (!dead) matchProblem = why(e, 'Could not compare the project with the style.'); })
       .finally(() => { if (!dead) matching = false; });
     return () => { dead = true; };
   });

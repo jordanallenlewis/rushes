@@ -1,0 +1,1 @@
+Studio uses one word for one thing: a project is always a project, a project without a run is Not started, profiles go by their names, and the choice of when Rushes asks you is called How often to ask everywhere.

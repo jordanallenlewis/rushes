@@ -16,6 +16,7 @@
     pinned = $bindable(null),
     peaks = null,
     decisions = [],
+    live = true,
   }: {
     frames: KeptFrame[];
     stage: string;
@@ -25,6 +26,8 @@
     pinned?: KeptFrame | null;
     peaks?: Peaks | null;
     decisions?: Decided[];
+    /** a run is going; else the newest picture is the last one it made */
+    live?: boolean;
   } = $props();
 
   const newest = $derived(newestFrame(frames));
@@ -133,7 +136,7 @@
   </div>
   <!-- only once you have scrubbed away from the newest frame -->
   {#if !following && frames.length}
-    <button class="live btn sm" data-command="run.live" onclick={goLive} title="Follow the newest rendered frame (L)" in:popIn out:popOut>Jump to live <kbd class="kbd">L</kbd></button>
+    <button class="live btn sm" data-command="run.live" onclick={goLive} title={live ? 'Follow the newest picture (L)' : 'Show the last picture this run made (L)'} in:popIn out:popOut>{live ? 'Jump to live' : 'Newest picture'} <kbd class="kbd">L</kbd></button>
   {/if}
   </div>
 </div>
@@ -156,6 +159,6 @@
   .head { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--c-danger); transition: left var(--m-fast) var(--ease); }
   .head::before { content: ''; position: absolute; top: 0; left: -3px; width: 7px; height: 5px; background: var(--c-danger); clip-path: polygon(0 0, 100% 0, 50% 100%); }
   .track:active .head { transition: none; }
-  .live { position: absolute; top: 50%; right: var(--s-4); gap: var(--s-3); translate: 0 -50%; background: var(--c-surface); box-shadow: var(--e-pop); }
+  .live { position: absolute; z-index: 3; top: 50%; right: var(--s-4); gap: var(--s-3); translate: 0 -50%; background: var(--c-surface); box-shadow: var(--e-pop); }
   @media (prefers-reduced-motion: reduce) { .head { transition: none; } }
 </style>

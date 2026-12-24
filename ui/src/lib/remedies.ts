@@ -166,8 +166,8 @@ export function checkRemedy(checks: FailedCheck[], gates: string[], r: RunView, 
   return { remedy: null, repair: checks.slice(0, 3).find((c) => c.profile_key || c.rerun_from || c.command), groups };
 }
 
+/** Said beside a fix that has not started, so it claims no time: the run's own line counts down once it goes. */
 export function costLine(action: RemedyAction): string {
   const secs = action.costSecs;
-  if (secs == null || !Number.isFinite(secs)) return '';
-  return `About ${Math.max(1, Math.round(secs / 60))} min left`;
+  return secs == null || !Number.isFinite(secs) ? '' : 'The time left shows once it has started.';
 }

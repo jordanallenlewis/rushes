@@ -41,9 +41,12 @@ export class Session {
   edl = $state<Edl | null>(null);
   peaks = $state<Peaks | null>(null);
   active = $state<Run | null>(null);
+  /** the server has said whether a run is going */
+  runKnown = $state(false);
   signoff = $state<SignoffStatus | null>(null);
   lastSecs = $state<Record<string, number>>({});
-  loadError = $state<{ status: number; message: string; fix: string } | null>(null);
+  /** the address names a project or a profile that is not there */
+  loadError = $state<'project' | 'profile' | null>(null);
   /** #22 live scrub: frames each stage rendered so far in this run. */
   readonly frames: FrameHistory;
 
@@ -178,7 +181,7 @@ export class Session {
     ]);
     const knownTake = takes.status === 'fulfilled' ? takes.value.find((x) => x.take === this.take) : undefined;
     if (knownTake) this.sources = takeSources(knownTake);
-    else if (takes.status === 'fulfilled') this.failLoad(new ApiError(404, null), `No take called ${this.take}`);
+    else if (takes.status === 'fulfilled') this.failLoad('project');
     if (status.status === 'fulfilled') {
       this.status = status.value;
       if (this.run.run && !this.run.unneeded && this.status.unneeded) {
@@ -189,9 +192,9 @@ export class Session {
       this.lastSecs = secs;
       this.loadError = null;
     } else if (status.reason instanceof ApiError && status.reason.status === 400) {
-      this.failLoad(status.reason, `No profile called ${this.profile}`);
+      this.failLoad('profile');
     } else if (status.reason instanceof ApiError && status.reason.status === 404 && takes.status === 'fulfilled' && !knownTake) {
-      this.failLoad(status.reason, `No take called ${this.take}`);
+      this.failLoad('project');
     }
     if (words.status === 'fulfilled') this.words = words.value;
     if (edl.status === 'fulfilled') this.edl = edl.value;
@@ -200,8 +203,8 @@ export class Session {
     await this.refreshRun();
   }
 
-  private failLoad(e: ApiError, fallback: string): void {
-    this.loadError = { status: e.status, message: e.envelope?.error?.message || fallback, fix: e.fix };
+  private failLoad(missing: 'project' | 'profile'): void {
+    this.loadError = missing;
     this.conn = 'closed';
     this.ws?.close();
   }
@@ -210,6 +213,7 @@ export class Session {
     try {
       const runs = await app.client.runs();
       this.active = runs.find((r) => r.take === this.take && r.profile === this.profile && (r.state === 'running' || r.state === 'paused')) ?? null;
+      this.runKnown = true;
       // The stream was refused because nothing had run yet: open it now that a run exists.
       if (this.active && this.conn === 'norun') this.connect();
       // SCHED: run state carries each stage's lane and what it waits on; re-read it now and then while a run goes.

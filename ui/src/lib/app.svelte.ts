@@ -1,5 +1,6 @@
 // App-wide state: the API client, capabilities, the route (hash based, so serve only needs to serve "/"), toasts.
-import { ApiError, Client } from './api';
+import { Client } from './api';
+import { plainError } from './plainError';
 import type { Capabilities } from './types';
 
 export type View = 'takes' | 'new' | 'setup' | 'settings' | 'hardware' | 'profiles' | 'storyboard' | 'run' | 'review' | 'outputs';
@@ -93,8 +94,8 @@ class AppState {
     this.toasts = this.toasts.filter((t) => t.id !== id);
   }
   error(e: unknown, what: string): void {
-    if (e instanceof ApiError) this.toast('error', `${what}: ${e.status === 0 ? 'Rushes is not reachable' : e.message}`, e.fix);
-    else this.toast('error', `${what}: ${String(e)}`);
+    const { text, fix } = plainError(e);
+    this.toast('error', `${what}: ${text}`, fix);
   }
 }
 

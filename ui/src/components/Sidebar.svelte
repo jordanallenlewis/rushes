@@ -23,7 +23,7 @@
         const run = leadRun(t.runs as RunRow[]);
         const state = projectState(t.videos.length, run);
         const profile = run?.profile ?? 'talking-head';
-        const dot = run?.running ? 'live' : run?.status === 'failed' ? 'danger' : state.kind === 'done' ? 'success' : state.kind === 'stopped' ? 'warning' : 'none';
+        const dot = run?.running ? 'live' : state.kind === 'done' ? 'success' : state.kind === 'stopped' ? 'warning' : 'none';
         const href = run ? `#/take/${encodeURIComponent(t.take)}/${encodeURIComponent(profile)}/${state.action.id === 'storyboard' ? 'storyboard' : run.running ? 'run' : state.kind === 'done' || state.kind === 'review' ? 'review' : 'run'}` : app.caps.new_take ? `#/new/${encodeURIComponent(t.take)}` : `#/take/${encodeURIComponent(t.take)}/${profile}/run`;
         return { take: t.take, name: projectName(t.take, run).name, state: state.label, dot, href, at: run ? (runTime(run) ?? 0) : 0, live: !!run?.running };
       })
@@ -83,19 +83,21 @@
   .brand { display: inline-flex; align-items: center; gap: var(--s-4); color: var(--c-text); font-weight: 600; text-decoration: none; }
   nav { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--s-1); overflow-y: auto; overflow-x: hidden; }
   .grow { flex: 1; min-height: var(--s-5); }
-  .row { position: relative; flex: none; display: flex; align-items: center; gap: var(--s-4); width: 100%; height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); font: inherit; text-align: left; text-decoration: none; white-space: nowrap; }
+  .row { position: relative; flex: none; display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); font: inherit; text-align: left; text-decoration: none; }
   .row:hover { background: var(--c-hover); color: var(--c-text); }
   .row[aria-current='page'], .row[aria-expanded='true'] { background: var(--c-hover); color: var(--c-text); }
-  .row .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* words wrap when the text is large; a project's name stays on one line until less than 12 letters fit */
+  .row .txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .recent .row .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .kbd { flex: none; }
   .find { margin-bottom: var(--s-4); color: var(--c-faint); }
   .label { flex: none; margin: var(--s-6) 0 var(--s-2); padding: 0 var(--s-4); }
-  .recent { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }
+  @container (max-width: 12em) { .recent .row .txt { white-space: normal; } }
+  .recent { container-type: inline-size; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }
   /* a dot sits where an icon would: the same 16 px column */
   .dot { flex: none; box-sizing: content-box; width: 8px; height: 8px; margin: 0 var(--s-2); border-radius: 50%; background: var(--c-faint); }
   .dot.success { background: var(--c-success); }
   .dot.warning { background: var(--c-warning); }
-  .dot.danger { background: var(--c-danger); }
   .dot.live { background: var(--c-text); animation: pulse 1.6s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

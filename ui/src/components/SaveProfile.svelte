@@ -1,6 +1,8 @@
 <script lang="ts">
   // "Save as…": a profile is saved under a name of its own. A name that exists is replaced only when the button says
   // so, and a built-in profile's name is never taken.
+  import { sentence } from '../lib/conversation';
+  import { plainError } from '../lib/plainError';
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { ApiError } from '../lib/api';
@@ -32,7 +34,7 @@
       onsaved(r.name, next);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && !replaces) clash = true;
-      else said = err instanceof ApiError ? (err.status === 0 ? 'Rushes is not reachable.' : `${err.message}.${err.fix ? ` Fix: ${err.fix}.` : ''}`) : 'The profile could not be saved.';
+      else { const { text, fix } = plainError(err); said = err instanceof ApiError ? `${sentence(text)} ${sentence(fix)}`.trim() : 'The profile could not be saved.'; }
     } finally { saving = false; }
   }
   function keys(e: KeyboardEvent) {

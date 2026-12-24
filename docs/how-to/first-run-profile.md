@@ -15,7 +15,8 @@ studio, to change them.
 
 To use another computer, [switch on sharing there](two-computers.md). In Hardware, choose **Add device** and
 **Find devices**, or enter `find` at the terminal prompt. Choose a result or type an address and enter the code
-shown there. You can also [set its address in the environment](../remote-workers.md).
+shown there. On the first run, **Use another computer too** in the hardware step opens the same choice. You can also
+[set its address in the environment](../remote-workers.md).
 
 **Test these choices** runs the bundled sample through the first cut on the CPU, using its timed transcript and
 built-in rules. The estimate for ten minutes of similar footage covers ingest through cutting. Speech recognition,
@@ -25,8 +26,8 @@ The sample stays on this computer. The check also asks paired devices whether th
 ## Install first-choice tools
 
 On the studio’s Hardware screen, review the download sizes and licences and choose **Install first-choice tools**.
-The desktop app uses the same screen. In the terminal, `rushes setup` offers the same downloads during the check
-step. Press Enter to skip installation.
+On the first run they are under **Tools on this computer** in the hardware step. The desktop app uses the same screen.
+In the terminal, `rushes setup` offers the same downloads during the check step. Press Enter to skip installation.
 
 Run `rushes tools status best` for the offline list. Run `rushes tools install best` to see it and confirm once,
 or add `--yes` for an unattended install. Rushes skips ready tools, tries the remaining downloads even if one

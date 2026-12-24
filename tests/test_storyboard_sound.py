@@ -55,9 +55,9 @@ def test_no_music_is_the_same_mix_as_a_profile_without_it(ctx_factory, take):
 def test_a_named_mood_plays_whatever_the_profile_says(ctx_factory, take):
     rep, row, _ = mixed(ctx_factory, take, {"music": "warm"}, **QUIET)
     assert row["state"] == "followed" and played(rep) == ["warm-keys"]
-    # whichever track the mood's own rule picks, the row says the truth about it
+    # a mood brings its own tempo, so the livelier track is found
     rep, row, _ = mixed(ctx_factory, take, {"music": "upbeat"}, **QUIET)
-    assert (row["state"] == "followed") == (played(rep) == ["upbeat-pulse"]) and rep["sound"]["decisions"][0]["mood"] == "upbeat"
+    assert row["state"] == "followed" and played(rep) == ["upbeat-pulse"] and rep["sound"]["decisions"][0]["mood"] == "upbeat"
 
 
 @needs_ffmpeg

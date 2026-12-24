@@ -211,4 +211,5 @@
   .actions a { margin-right: auto; color: var(--c-muted); font-size: var(--fs-sm); }
   .actions a:hover { color: var(--c-text); }
   @media (max-width: 600px) { .actions { flex-wrap: wrap; } .actions a { flex-basis: 100%; } }
+  @media (pointer: coarse) { .actions a { display: flex; align-items: center; min-height: var(--h-touch); } }
 </style>

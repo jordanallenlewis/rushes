@@ -78,7 +78,7 @@
     {#if going}
       {#if cur}<span class="step num">Step {cur.index + 1} of {run.order.length}</span>{/if}
       {#if eta?.known}<span class="eta num">{eta.text}</span>{/if}
-      {#if oncontrol}<button class="btn" class:primary={summary.kind === 'paused'} disabled={busy} onclick={oncontrol}><Icon name={summary.kind === 'paused' ? 'play' : 'pause'} />{summary.kind === 'paused' ? 'Resume' : 'Pause'}</button>{/if}
+      {#if oncontrol}<button class="btn going" class:primary={summary.kind === 'paused'} disabled={busy} onclick={oncontrol}><Icon name={summary.kind === 'paused' ? 'play' : 'pause'} />{summary.kind === 'paused' ? 'Resume' : 'Pause'}</button>{/if}
     {:else if summary.kind === 'done'}
       <button class="btn primary" onclick={allSigned ? onoutputs : onreview}>{allSigned ? 'Publish' : 'Review'}</button>
     {:else if summary.kind === 'stopped' && !readOnly}
@@ -177,9 +177,11 @@
     .step { display: none; }
     .top { gap: var(--s-3); }
     h1 { font-size: var(--fs-lg); min-width: 0; }
-    .eta { text-align: right; }
-    .failed .top { flex-wrap: wrap; }
-    .failed h1 { flex-basis: 100%; }
+    /* what goes on has a line of its own, so a longer sentence never moves the picture under it */
+    .failed .top, .top:has(.eta, .going) { flex-wrap: wrap; }
+    .failed h1, .top:has(.eta, .going) h1 { flex-basis: 100%; }
+    .top .eta { flex: 1; text-align: left; }
+    .top .going { margin-left: auto; }
   }
   .meta, .cost, .finishing { color: var(--c-faint); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .why, .meta { margin-top: var(--s-4); }

@@ -15,4 +15,5 @@
   .ic { width: 48px; height: 48px; border-radius: var(--r-lg); display: grid; place-items: center; background: var(--c-raised); border: 1px solid var(--c-line); color: var(--c-muted); }
   h3 { color: var(--c-text); font-size: var(--fs-lg); }
   .body { max-width: 420px; }
+  .body > :global(.btn) { margin-top: var(--s-6); }
 </style>

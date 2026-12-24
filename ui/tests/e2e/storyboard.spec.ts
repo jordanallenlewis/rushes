@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { addUp, type Operation } from '../../src/lib/editLog';
+import { faint } from './util';
 
 const data = JSON.parse(readFileSync(new URL('../../../tests/data/storyboard-edits.json', import.meta.url), 'utf8'));
 /** One conversation about the whole video, with what the real server answers after each step (tests/test_storyboard_strategy.py). */
@@ -281,6 +282,7 @@ test('on a phone the picture stays in view while a part is changed', async ({ br
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const small = await page.locator('.board button:visible').evaluateAll((all) => all.filter((b) => b.getBoundingClientRect().height < 40 && !b.classList.contains('link')).map((b) => b.textContent));
   expect(small).toEqual([]);
+  expect((await page.getByLabel('Title of the video').boundingBox())!.height).toBeGreaterThanOrEqual(44);
   s.refuse = 'This part is not in the storyboard any more.';
   await page.getByRole('button', { name: 'Remove', exact: true }).tap();
   const line = page.locator('.last').getByText(s.refuse);
@@ -533,5 +535,24 @@ test('sound, offer and level on a phone', async ({ browser }) => {
   await shot(page, 'phone-sound');
   expect((await ask(page).getByRole('button', { name: /^Listen: Calm music/ }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await context.close();
+});
+
+for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) test(`every level fits and can be read at ${width} x ${height}`, async ({ browser }) => {
+  const phone = width === 390;
+  const context = await browser.newContext({ viewport: { width, height }, hasTouch: phone, isMobile: phone, colorScheme: 'dark', baseURL: test.info().project.use.baseURL });
+  const page = await context.newPage();
+  await talk(page);
+  await expect(page.getByLabel('Title of the video')).toBeVisible();
+  if (phone) await page.getByRole('button', { name: /^Agent/ }).click();
+  else if (await page.getByRole('button', { name: 'Show the inspector' }).isVisible()) await page.getByRole('button', { name: 'Show the inspector' }).click();
+  for (const name of ['Hands-off', 'Guided', 'Hands-on'] as const) {
+    await level(page, name);
+    await expect(ask(page)).toHaveCount(name === 'Hands-off' ? 0 : 1);
+    await shot(page, `${name.toLowerCase()}-${width}`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await faint(page.locator('aside.agent'))).toEqual([]);
+    if (phone && name !== 'Hands-off') for (const b of await ask(page).getByRole('button').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  }
   await context.close();
 });

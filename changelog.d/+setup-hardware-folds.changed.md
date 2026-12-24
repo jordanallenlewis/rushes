@@ -1,0 +1,1 @@
+The hardware step of the setup shows the devices found and Continue. "Use another computer too" and "Tools on this computer" open the rest, and a missing part that blocks work is always named at the top with its fix and "Check again".

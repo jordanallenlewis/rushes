@@ -37,9 +37,9 @@ test('the tokenised URL redirects to drop ?t= and the page runs on the per-port 
 
 test('a take that never ran: the event stream is refused (4404) and the run view says so calmly', async ({ page }) => {
   await page.goto('#/take/obs-take/screen-tutorial/run');
-  await expect(page.getByRole('status').filter({ hasText: 'Idle' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'This take has not run yet' })).toBeVisible();
-  const src = page.getByLabel('Sources of this take');
+  await expect(page.getByRole('status').filter({ hasText: 'Not started' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'This project has not run yet' })).toBeVisible();
+  const src = page.getByLabel('Footage of this project');
   await expect(src).toContainText('Camera');
   await expect(src).toContainText('Screen');
   await expect(src).toContainText('Program');
@@ -47,9 +47,9 @@ test('a take that never ran: the event stream is refused (4404) and the run view
 
 test('bad deep links show an error instead of a fake run', async ({ page }) => {
   await page.goto('#/take/no-such-take/talking-head/run');
-  await expect(page.getByRole('heading', { name: 'No take called no-such-take' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Back to all takes' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Run', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'No project called no-such-take' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Back to projects' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0);
   await expect(page.getByText('Reconnecting', { exact: true })).toHaveCount(0);
 });
 
@@ -77,6 +77,6 @@ test('completed take detail asks before starting another run', async ({ page }) 
   await page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' }).click();
   await page.getByRole('menuitem', { name: /Run again|Run from the start/ }).click();
   const dialog = page.getByRole('alertdialog');
-  await expect(dialog).toContainText('Run sample-take again? A new full run may replace outputs for talking-head.');
+  await expect(dialog).toContainText('Run “Welcome to the sample take” again? A new full run may replace its videos for the profile Talking head.');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
 });

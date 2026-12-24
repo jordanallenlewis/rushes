@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Request } from '@playwright/test';
+import { faint } from './util';
 
 // The profile editor, against a mock of its own: these tests save profiles, and every profile picker lists them.
 
@@ -405,7 +406,18 @@ test('what a profile asks is seen and changed where the profile is edited', asyn
   await page.getByRole('tab', { name: 'Style' }).click();
   const box = page.getByRole('region', { name: 'What it asks you' });
   await expect(box).toContainText('Your answers, not asked any more');
-  if (process.env.SHOTS) { await box.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOTS}/strategy-profile.png` }); }
+  const cdp = await page.context().newCDPSession(page);
+  for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]]) {
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: width === 390 });
+    await page.setViewportSize({ width, height });
+    await box.scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await faint(box)).toEqual([]);
+    if (width === 390) for (const el of [box.getByRole('button'), box.getByRole('combobox')]) expect((await el.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/profile-${width}.png` });
+  }
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await page.setViewportSize({ width: 1600, height: 900 });
   await box.getByLabel('How much it asks at first').selectOption('Hands-on');
   await expect(page.getByText('Videos of this profile start hands-on. What you choose in a project wins.')).toBeVisible();
   await box.getByRole('button', { name: 'Ask me again: Sound' }).click();

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ThreadPanel from '../../../src/components/ThreadPanel.svelte';
 import { app } from '../../../src/lib/app.svelte';
@@ -11,7 +11,7 @@ const saved: ThreadMessage[] = [
 ];
 
 describe('ThreadPanel', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
   it('shows the saved thread, sends a message and asks for the run it started', async () => {
     vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: saved });
@@ -41,5 +41,72 @@ describe('ThreadPanel', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText(/Say what to change/)).toBeInTheDocument();
     expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  describe('messages that wait in line', () => {
+    const write = async (value: string, button = 'Queue') => {
+      await fireEvent.input(screen.getByLabelText('Message to Rushes'), { target: { value } });
+      await fireEvent.click(screen.getByRole('button', { name: button }));
+    };
+    const said = (text: string) => ({
+      message: { id: 'm3', from: 'you' as const, text, at }, reply: { id: 'm4', from: 'rushes' as const, text: 'Done.', at },
+      rerun_from: null, next: null, run: null,
+    });
+
+    it('survive a reload in their order, and go out when the run has ended', async () => {
+      vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
+      const say = vi.spyOn(app.client, 'say').mockImplementation(async (_, body) => said(body.text) as never);
+      const first = render(ThreadPanel, { take: 't', profile: 'p', active: true });
+      await screen.findByText(/Say what to change/);
+      await write('No music');
+      await write('Bigger captions');
+      await write('Could you cut the intro?', 'Queue');
+      first.unmount();
+
+      const { rerender } = render(ThreadPanel, { take: 't', profile: 'p', active: true });
+      expect(screen.getAllByText('Queued')).toHaveLength(2);
+      expect(screen.getByText('Do it or explain it?')).toBeInTheDocument();
+      expect(say).not.toHaveBeenCalled();
+      await rerender({ active: false });
+      await vi.waitFor(() => expect(say.mock.calls.map(c => c[1].text)).toEqual(['No music', 'Bigger captions']));
+      await vi.waitFor(() => expect(sessionStorage.getItem('rushes.waiting.t/p')).not.toContain('music'));
+    });
+
+    it('stay with their own project and profile, and a cancelled one does not come back', async () => {
+      vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
+      const first = render(ThreadPanel, { take: 't', profile: 'p', active: true });
+      await screen.findByText(/Say what to change/);
+      await write('No music');
+      const other = render(ThreadPanel, { take: 'other', profile: 'p', active: true });
+      expect(other.container).not.toHaveTextContent('No music');
+      other.unmount();
+      await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      first.unmount();
+      render(ThreadPanel, { take: 't', profile: 'p', active: true });
+      expect(screen.queryByText('No music')).toBeNull();
+    });
+
+    it('never go out twice when the page closed while one was being sent', async () => {
+      const load = vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
+      const say = vi.spyOn(app.client, 'say').mockReturnValue(new Promise(() => {}));
+      const first = render(ThreadPanel, { take: 't', profile: 'p' });
+      await screen.findByText(/Say what to change/);
+      await write('No music', 'Send');
+      await vi.waitFor(() => expect(say).toHaveBeenCalledOnce());
+      first.unmount();
+
+      // It did not arrive, as far as the conversation shows: the person decides.
+      const second = render(ThreadPanel, { take: 't', profile: 'p' });
+      expect(await screen.findByRole('button', { name: 'Send again' })).toBeInTheDocument();
+      expect(say).toHaveBeenCalledOnce();
+      second.unmount();
+
+      // It arrived: it is shown once, as a message.
+      load.mockResolvedValue({ messages: [{ id: 'm1', from: 'you', text: 'No music', at }] });
+      render(ThreadPanel, { take: 't', profile: 'p' });
+      expect(await screen.findByTestId('thread-message')).toHaveTextContent('No music');
+      expect(screen.getAllByText('No music')).toHaveLength(1);
+      expect(say).toHaveBeenCalledOnce();
+    });
   });
 });

@@ -157,6 +157,22 @@
     const slop = e.pointerType === 'mouse' ? SLOP.mouse : SLOP.other; // a finger or a pen wobbles more than a mouse
     dragging = { kind: 'cut', i, edge, t, x: e.clientX, off: tAt(e.clientX) - t, moved: false, slop, at: tAt(e.clientX) };
   }
+  // Touch: a mark is drawn too thin for a finger, so the row takes the tap and picks the mark whose target (at least
+  // 44 px wide, the height of its row) holds it; where targets meet, the nearest middle wins.
+  const REACH = 22;
+  function tapMark(e: MouseEvent) {
+    if (!coarse || (e.target as HTMLElement).closest('.mark, .pin')) return;
+    const lane = e.currentTarget as HTMLElement;
+    const r = lane.getBoundingClientRect();
+    const pins = lane.classList.contains('pins');
+    const low = e.clientY > r.top + r.height / 2;
+    const tapped = [...lane.querySelectorAll<HTMLElement>('.mark, .pin')]
+      .filter((m) => pins || !twoRows || m.classList.contains('low') === low)
+      .map((m) => { const b = m.getBoundingClientRect(); const mid = (b.left + b.right) / 2; return { m, far: Math.abs(e.clientX - mid), reach: Math.max(REACH, b.width / 2) }; })
+      .filter((x) => x.far <= x.reach)
+      .sort((a, b) => a.far - b.far)[0];
+    tapped?.m.click();
+  }
   function key(e: KeyboardEvent) {
     const step = e.shiftKey ? 5 : 1;
     if (e.key === 'ArrowLeft') time = Math.max(0, time - step);
@@ -314,7 +330,9 @@
       </div>
 
       <span class="lab">Decisions</span>
-      <div class="lane marks" class:two={twoRows}>
+      <!-- the marks themselves are buttons; a tap beside one is the row's -->
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div class="lane marks" class:two={twoRows} onclick={tapMark}>
         <div class="strip" style={strip}>
           {#each stacked as m (m.id)}
             {@const wide = (m.t1 - m.t0) * pxPerS}
@@ -336,7 +354,8 @@
       </div>
 
       <span class="lab">Notes</span>
-      <div class="lane pins">
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div class="lane pins" class:some={notes.length > 0} onclick={tapMark}>
         <div class="strip" style={strip}>
           {#each notes as n, i (i)}
             <button class="pin" style="left:{pct(n.t)}" title={n.text} aria-label="Note at {fmtTime(n.t, true)}: {n.text}" tabindex="-1" onclick={() => (time = n.t)}></button>
@@ -425,8 +444,8 @@
   .playhead.below i { display: none; }
   .playhead i { position: absolute; top: calc(var(--over) + var(--gap)); left: -4px; width: 9px; height: 8px; background: var(--c-playhead); clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 100%, 0 50%); }
   .skim { position: absolute; z-index: 2; top: calc(var(--over) + var(--gap)); bottom: 0; width: 1px; background: var(--c-muted); }
-  /* Touch: the marks are too thin to tap; a tap on the timeline seeks there, and the decision list is the way to
-     pick one. Cut handles grow to a 44 px grip. */
+  /* Touch: the marks stay as thin as they are drawn; their row takes the tap for them (tapMark). Cut handles grow to a
+     44 px grip. */
   @media (pointer: coarse) {
     .grip { display: none; }
     .mark, .pin { pointer-events: none; min-height: 0; min-width: 0; }
@@ -439,8 +458,22 @@
     .tl:has(.srct) { --over: 44px; }
     .srct { height: 44px; min-width: 44px; right: 0; }
   }
+  /* one column, so the page scrolls: a row of marks is as high as a finger needs, and the timeline grows with it */
+  @media (pointer: coarse) and (max-width: 1099px) {
+    .tl { height: auto; }
+    .rows { grid-template-rows: var(--over) auto; height: auto; }
+    .detail { grid-template-rows: 20px 64px 24px auto auto; }
+    .marks { height: var(--h-touch); }
+    .marks .mark { top: 12px; }
+    .marks.two { height: calc(2 * var(--h-touch)); }
+    .marks.two .mark { top: 12px; height: 20px; line-height: 20px; }
+    .marks.two .mark.low { top: calc(var(--h-touch) + 12px); }
+    .pins { height: 16px; }
+    .pins.some { height: var(--h-touch); }
+    .pins.some .pin { top: 17px; }
+  }
   @media (max-width: 600px) {
-    .tl { --lab: 64px; padding-right: var(--s-4); }
+    .tl { --lab: 78px; padding-right: var(--s-4); }
     .lab { padding-left: var(--s-4); }
   }
 </style>

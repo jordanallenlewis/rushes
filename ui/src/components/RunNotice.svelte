@@ -2,6 +2,7 @@
   // One line under the header when another profile's run is live on this take, or when this run's profile is not
   // installed here (#352: the run shows read-only; re-running needs the profile).
   import { app } from '../lib/app.svelte';
+  import { profileName } from '../lib/home';
   import type { Session } from '../lib/session.svelte';
   import type { TakeRuns } from '../lib/takeRuns.svelte';
 
@@ -18,7 +19,7 @@
 {#if other && !s.active}
   <div class="notice live" role="status">
     <i class="dot"></i>
-    <p>A run is going on this take with <b>{other.profile}</b>. This page shows <b>{profile}</b>.</p>
+    <p>A run of this project is going with the profile <b>{profileName(other.profile)}</b>. This page shows <b>{profileName(profile)}</b>.</p>
     <button class="btn" onclick={() => app.go({ profile: other.profile, view: 'run' })}>Show the live run</button>
   </div>
 {/if}

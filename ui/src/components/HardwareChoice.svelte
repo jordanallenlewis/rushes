@@ -6,8 +6,9 @@
   import { WORKERS_DOCS_URL } from '../lib/home';
   import Icon from './Icon.svelte';
 
-  // `more`: "More options" starts open (the settings page).
-  let { hw, choice = $bindable(), onchange = () => {}, more = false }: { hw: Hardware; choice: HardwareChoice; onchange?: () => void; more?: boolean } = $props();
+  // `more`: "More options" starts open (the settings page). `pairs`: the page around it can add a computer by itself, so
+  // the way through a setting is not told a second time here.
+  let { hw, choice = $bindable(), onchange = () => {}, more = false, pairs = false }: { hw: Hardware; choice: HardwareChoice; onchange?: () => void; more?: boolean; pairs?: boolean } = $props();
   const uid = $props.id();
   const used = $derived(hw.gpus.find((g) => g.usable));
   const others = $derived(hw.gpus.filter((g) => !g.usable));
@@ -58,7 +59,7 @@
     </li>
   {/each}
 </ul>
-{#if canReserve || !hw.worker}
+{#if canReserve || (!hw.worker && !pairs)}
   <details class="more" open={startOpen}>
     <summary>More options</summary>
     {#if canReserve}
@@ -68,7 +69,7 @@
       </div>
       <p class="about" id="{uid}-keep-about">Other Rushes runs stay off the GPU until the studio closes, not only during a run. Other programs can still use it.</p>
     {/if}
-    {#if !hw.worker}
+    {#if !hw.worker && !pairs}
       <p class="about add"><strong>Use a GPU in another computer.</strong> Start Rushes there as the guide says, set its address here in <span class="mono">RUSHES_REMOTE_URL</span>, then start the studio again. <a href={WORKERS_DOCS_URL} target="_blank" rel="noopener noreferrer">How to add a device</a></p>
     {/if}
   </details>
@@ -77,8 +78,8 @@
 <style>
   .devices { list-style: none; margin: 0; padding: 0; }
   .device + .device { border-top: 1px solid var(--c-line); }
-  .row { display: flex; align-items: center; gap: var(--s-4); min-height: 40px; }
-  .name { min-width: 0; overflow: hidden; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+  .row { display: flex; align-items: center; flex-wrap: wrap; column-gap: var(--s-4); min-height: 40px; }
+  .name { min-width: 0; font-weight: 550; overflow-wrap: anywhere; }
   .dim { flex: none; color: var(--c-muted); }
   .live { flex: none; margin-left: auto; color: var(--c-muted); font-size: var(--fs-sm); }
   .live.warn { color: var(--c-warning); }
@@ -96,6 +97,8 @@
   .add { margin-top: var(--s-2); margin-right: 0; }
   .add strong { color: var(--c-text); font-weight: 550; }
   .add a { color: var(--c-text); }
+  /* a narrow screen: the whole name first, then what it has and its state */
+  @media (max-width: 600px) { .row > .name { flex-basis: 100%; padding-top: var(--s-4); } .noswitch { display: none; } }
   @media (pointer: coarse) {
     .row { min-height: var(--h-touch); }
     .more summary { min-height: var(--h-touch); }

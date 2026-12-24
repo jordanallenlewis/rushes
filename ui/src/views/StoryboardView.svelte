@@ -382,7 +382,7 @@
   .read ul { display: flex; flex-direction: column; width: 100%; margin: var(--s-4) 0; padding: 0; list-style: none; }
   .read li { display: flex; align-items: center; gap: var(--s-5); min-height: var(--h-touch); border-top: 1px solid var(--c-line); }
   .read .file { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ghosts { display: flex; gap: var(--s-2); width: 100%; }
+  .ghosts { display: flex; gap: var(--s-2); width: 100%; margin-top: var(--s-6); }
   .ghosts span { height: 92px; border-radius: var(--r-md); }
 
   .board { flex: 1; display: flex; flex-direction: column; gap: var(--s-6); min-height: 0; padding: var(--s-7) var(--s-8) var(--s-5); }
@@ -457,7 +457,7 @@
     .side-top:not(:has(*)) { display: none; }
     .side-top { flex: 1; align-items: stretch; }
     .decide { max-width: none; align-items: stretch; text-align: left; }
-    .title { min-height: 0 !important; margin: 0; padding: 0; font-size: var(--fs-2xl); line-height: var(--lh-2xl); }
+    .title { min-height: var(--h-touch); margin: 0; padding: var(--s-3) 0; font-size: var(--fs-2xl); line-height: var(--lh-2xl); }
     .fit { gap: var(--s-6); }
     /* the picture stays in view while a part below it is changed */
     .watch { position: sticky; z-index: 5; top: 0; gap: var(--s-2); margin: 0 calc(-1 * var(--s-6)); padding: 0 0 var(--s-3); background: var(--c-bg); }
