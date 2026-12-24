@@ -37,8 +37,8 @@ def test_the_address_is_one_constant_and_only_a_safe_one_replaces_it(monkeypatch
     for good in ("https://mirror.example/styles", "http://127.0.0.1:8080", "http://localhost:1"):
         monkeypatch.setenv("RUSHES_HUB_URL", good)
         assert hub.address() == good
-    for bad in ("http://mirror.example", "file:///etc/passwd", "https://a:b@mirror.example", "https://x.example/?q=1", "ftp://x",
-                "https://", "https://x.example/\x1b[2J", "http://127.0.0.1@evil.example"):  # fmt: skip
+    for bad in ("http://mirror.example", "file:///etc/passwd", "https://a:b@example.com", "https://x.example/?q=1", "ftp://x",
+                "https://", "https://x.example/\x1b[2J", "http://127.0.0.1@example.org"):  # fmt: skip
         monkeypatch.setenv("RUSHES_HUB_URL", bad)
         with pytest.raises(RushesError) as e:
             hub.address()
