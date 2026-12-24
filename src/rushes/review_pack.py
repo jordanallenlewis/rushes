@@ -170,6 +170,74 @@ def _r(x: float) -> float:
     return round(float(x), 6)
 
 
+# Why a sentence is not in the edit: the pack's ``reasons`` codes in the words a person reads. The studio says the same
+# (ui/src/lib/decisionText.ts).
+WHY_REMOVED = {
+    "retake": "you said it again later",
+    "other_take": "another take was chosen",
+    "filler": "only filler words",
+    "editor": "said to the editor, not the viewer",
+    "aside_to_editor": "said to the editor, not the viewer",
+    "fragment": "an unfinished sentence",
+    "false_start": "a false start",
+    "tangent": "off the topic",
+    "scan": "the privacy scan left it out",
+    "edits.json": "you cut it",
+    "length": "left out to keep the video short",
+    "not_chosen": "other moments were chosen",
+    "quiet": "too quiet to count as sound",
+    "partly": "only a part of it is in the video",
+    "cut_off": "the recording cuts it off",
+    "damaged": "the picture is damaged here",
+    "no_voice": "no voice can be heard here",
+    "no_clean_cut": "it could not be cut without clipping a word",
+    "unknown": "no reason was written down",
+}
+PART_S = 0.25  # a piece that reaches this far into a sentence keeps a part of it; less is only the room around a cut
+FILLER_ONLY = {"uh", "um", "er", "and", "so"}  # a sentence of these alone goes with a cut neighbour (stages/cut.py)
+_DROPPED = re.compile(r"dropped sentence (\d+)\b(.*)", re.S)
+_SILENT = re.compile(r"dropped sentences \[([\d, ]+)\]: no sound")
+_ENDING = re.compile(r"\(dropped sentences? ([\d, ]+), ending")
+
+
+def noted_reasons(warnings: list[str]) -> dict[int, str]:
+    """Sentence id -> reason code, for the sentences the cut dropped with a note in ``edl.json`` ``warnings``."""
+    out: dict[int, str] = {}
+    for w in warnings:
+        if m := _ENDING.search(w):
+            out |= {int(x): "fragment" for x in m[1].split(",")}
+        elif m := _SILENT.search(w):
+            out |= {int(x): "no_voice" for x in m[1].split(",")}
+        elif m := _DROPPED.search(w):
+            rest = m[2]
+            known = (
+                (" (no_voice):", "no_voice"),
+                ("): the recording cuts it off", "cut_off"),
+                ("): the source picture", "damaged"),
+            )
+            if code := next((c for part, c in known if part in rest), "no_clean_cut" if rest.startswith(":") else None):
+                out[int(m[1])] = code
+    return out
+
+
+def why_removed(s: dict, edl: dict, pieces: list[Piece], noted: dict[int, str], shortened: set[int], scanned: set[int]) -> str:
+    """Why sentence ``s`` is out when no flag and no edit says so, from the record that knows it; else ``unknown``."""
+    sid = int(s["id"])
+    if sid in scanned:
+        return "scan"
+    if sid in shortened:
+        return "length"
+    if sid in noted:
+        return noted[sid]
+    engine = edl.get("engine", "words")
+    if engine != "words" and any(min(p.src1, float(s["t1"])) - max(p.src0, float(s["t0"])) > PART_S for p in pieces):
+        return "partly"
+    if engine in ("silence", "auto-editor", "highlights"):
+        return "not_chosen" if engine == "highlights" else "quiet"
+    said = {re.sub(r"[^a-z']", "", w) for w in str(s.get("text", "")).lower().split()} - {""}
+    return "filler" if said and said <= FILLER_ONLY and said != {"and"} else "unknown"
+
+
 SIGNALS = {"picture": "movement", "loudness": "loud sound", "onsets": "sudden sounds", "speech": "speech"}
 
 
@@ -207,6 +275,8 @@ def pack(
     edits_cut: set[int] | None = None,
     cut_out: list[str] | None = None,
     shots: dict | None = None,
+    shortened: set[int] | None = None,
+    scanned: set[int] | None = None,
     stale: set[str] | None = None,
     sound: list[dict] | None = None,
     trims: list[dict] | None = None,
@@ -227,8 +297,9 @@ def pack(
     (``plan_source``: its ``source``; ``llm`` marks the chapters ``chosen_by: "model"``);
     ``flags``: ``flags.json`` (sid -> flags; ``model_flags``: its ``model``, the flags a model added, which mark a removed
     sentence ``chosen_by: "model"`` when one of its reasons is among them); ``trims``: ``trims.json`` items (word-level trims); ``edits_cut``: sentence ids ``edits.json`` cuts,
-    ``cut_out``: the stretches it leaves out (``cut_spans``); ``shots``: ``highlights.json``, what the choice by picture and sound saw; ``stale``: the
-    sections whose source file is older than the EDL (``captions``, ``graphics``, ``overlays:<owner>``)."""
+    ``cut_out``: the stretches it leaves out (``cut_spans``); ``shots``: ``highlights.json``, what the choice by picture and sound saw;
+    ``shortened``: the sentences ``selection.json`` left out to keep the video short; ``scanned``: the ones the
+    privacy scan dropped; ``stale``: the sections whose source file is older than the EDL (``captions``, ``graphics``, ``overlays:<owner>``)."""
     from .stages.cut import CUT_FLAGS, CUT_REPAIR, plan_sentence  # noqa: PLC0415
 
     fps = output_fps(edl)
@@ -284,6 +355,7 @@ def pack(
     kept = {int(x) for x in edl.get("kept_sentences") or []}
     out_sids = sorted(set(S) - kept) if "kept_sentences" in edl else sorted(int(x) for x in edl.get("cut_sentences") or [])
     removed = []
+    noted = noted_reasons(edl.get("warnings") or [])
     for sid in out_sids:
         s = S.get(sid)
         if s is None:
@@ -292,7 +364,7 @@ def pack(
         if sid in (edits_cut or set()):
             why.append("edits.json")
         if not why:
-            why = [f"not wholly inside a kept piece ({edl.get('engine', 'cut')} engine)"]
+            why = [why_removed(s, edl, pieces, noted, shortened or set(), scanned or set())]
         removed.append(
             entry(
                 [ms(float(s["t0"])), ms(float(s["t1"]))],
@@ -881,6 +953,11 @@ def build(
     if edl.get("engine") == "highlights" and (work / "highlights.json").exists():
         shots = jload(work / "highlights.json")
         inputs.append("work/highlights.json")
+    shortened, scanned = set(), set()  # sentences the cut left out for the length, and the ones the scan dropped
+    for name, field, into in (("selection", "drop_sentences", shortened), ("scan", "dropped_sentences", scanned)):
+        if (work / f"{name}.json").exists():
+            into.update(int(x) for x in read_artifact(work / f"{name}.json", name).get(field) or [])
+            inputs.append(f"work/{name}.json")
     edits_cut: set[int] = set()
     cut_out: list[str] = []
     if take is not None and (Path(take) / "edits.json").exists():
@@ -971,6 +1048,8 @@ def build(
         edits_cut=edits_cut,
         cut_out=cut_out,
         shots=shots,
+        shortened=shortened,
+        scanned=scanned,
         stale=stale,
         sound=sound or None,
         trims=(trims or {}).get("items") if trims else None,
@@ -1120,7 +1199,16 @@ def markdown(p: dict) -> str:
     table(
         "Removed sentences",
         ["n", "id", "source", "why", "text"],
-        [[e["n"], _idc(e), f"{_tc(e['src0'])}-{_tc(e['src1'])}", ", ".join(e["reasons"]), e["text"]] for e in p["removed"]],
+        [
+            [
+                e["n"],
+                _idc(e),
+                f"{_tc(e['src0'])}-{_tc(e['src1'])}",
+                ", ".join(WHY_REMOVED.get(r, r) for r in e["reasons"]),
+                e["text"],
+            ]
+            for e in p["removed"]
+        ],
     )
     table(
         "Word-level trims (fillers, repeats, false starts)",

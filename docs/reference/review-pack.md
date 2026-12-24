@@ -82,10 +82,12 @@ Where the entries come from:
 - **Overlays** of a stage that the profile switches off are left out, as the render leaves them out. An overlay
   without a box has no `box`.
 - **Removed** lists every sentence that is not in the EDL's kept list, with `reasons`: its retake flags (`retake`,
-  `filler` ...), `edits.json` when the take's edits file cuts it, or `not wholly inside a kept piece (<engine>
-  engine)`. The words engine keeps every sentence that is not cut. The silence and auto-editor engines keep a sentence
-  only when it lies wholly inside a piece: a flagged sentence they still keep is not listed, and one they cut through
-  is listed with the engine as its reason.
+  `filler` ...), `edits.json` when the take's edits file cuts it, or else the code of the record that knows it:
+  `length` (`work/selection.json`: left out to keep the video short), `scan` (`work/scan.json`), `cut_off`, `damaged`,
+  `no_voice`, `no_clean_cut` or `fragment` (the cut's own notes in `edl.json` `warnings`), `not_chosen` (the highlights
+  engine took other moments), `quiet` (the silence and auto-editor engines heard no sound) and `partly` (they kept only a
+  part of it). `unknown` says that no record has a reason. The studio and `review.md` say each in plain words. A flagged
+  sentence the silence and auto-editor engines still keep is not listed.
 
 ## Decision ids
 

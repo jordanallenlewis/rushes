@@ -30,6 +30,8 @@ const REASONS: [string, string[]][] = [
   ['tangent', ['tangent']],
   ['scan', ['scan']],
   ['filler', ['filler', 'repeat']],
+  ['for length', ['length', 'not_chosen']],
+  ['too quiet', ['quiet', 'no_voice']],
 ];
 const RANK = [...REASONS.map(([r]) => r), 'cut', 'pause'];
 const plain = (flag: string) => REASONS.find(([, fs]) => fs.includes(flag))?.[0] ?? 'cut';

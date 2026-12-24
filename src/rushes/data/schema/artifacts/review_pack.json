@@ -339,7 +339,7 @@
             "items": {
               "type": "string"
             },
-            "description": "retake flags (retake, filler ...), edits.json, or that the cut engine left it outside every kept piece"
+            "description": "why it is out: retake flags (retake, filler ...), edits.json, or length, not_chosen, quiet, partly, cut_off, damaged, no_voice, no_clean_cut; unknown when no record says it"
           },
           "chosen_by": {
             "const": "model",

@@ -41,8 +41,10 @@ export function plainTrim(t: { reason?: string; text: string; action: string; wh
 const REMOVED_WHY: Record<string, string> = {
   retake: 'you said it again later', other_take: 'another take was chosen', filler: 'only filler words', editor: 'said to the editor, not the viewer',
   aside_to_editor: 'said to the editor, not the viewer', fragment: 'an unfinished sentence', false_start: 'a false start', tangent: 'off the topic', scan: 'the privacy scan left it out', 'edits.json': 'you cut it',
+  length: 'left out to keep the video short', not_chosen: 'other moments were chosen', quiet: 'too quiet to count as sound', partly: 'only a part of it is in the video',
+  cut_off: 'the recording cuts it off', damaged: 'the picture is damaged here', no_voice: 'no voice can be heard here', no_clean_cut: 'it could not be cut without clipping a word', unknown: 'no reason was written down',
 };
-export const plainReasons = (reasons: string[]): string => [...new Set(reasons.map((r) => REMOVED_WHY[r] ?? r.replace(/_/g, ' ')))].join(', ');
+export const plainReasons = (reasons: string[]): string => [...new Set(reasons.map((r) => REMOVED_WHY[r] ?? (/^not wholly inside/.test(r) ? REMOVED_WHY.unknown : r.replace(/_/g, ' '))))].join(', ');
 
 const OVERLAY: Record<string, string> = { chapterstrip: 'The name of the chapter, for a few seconds', camoverlay: 'Your camera in a corner', graphics: 'A graphics card', captions: 'Words on the picture', broll: 'Extra picture over the speech' };
 export const plainOverlay = (owner: string): string => OVERLAY[owner] ?? `Added by the ${owner.replace(/_/g, ' ')} step`;

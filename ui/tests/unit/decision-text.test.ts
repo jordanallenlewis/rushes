@@ -27,6 +27,8 @@ describe('reasons a creator understands', () => {
     expect(plainTrim({ reason: 'false_start', text: 'if you', action: 'cut', why: null })).toBe('Cut false start “if you”');
   });
   it('says why a sentence went and what an overlay is', () => {
+    expect(plainReasons(['length'])).toBe('left out to keep the video short');
+    expect(plainReasons(['not wholly inside a kept piece (words engine)'])).toBe('no reason was written down');
     expect(plainReasons(['other_take', 'editor', 'aside_to_editor'])).toBe('another take was chosen, said to the editor, not the viewer');
     expect(['camoverlay', 'chapterstrip', 'b_roll'].map(overlayName)).toEqual(['Camera picture', 'Chapter name', 'B roll overlay']);
     expect(plainOverlay('chapterstrip')).toBe('The name of the chapter, for a few seconds');
