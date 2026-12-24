@@ -327,6 +327,7 @@ def test_a_fault_fails_the_check_in_plain_words_and_asks_for_the_repair(ctx_fact
     assert r.info["speech_heal"] == [FIX]
     (check,) = failed_checks(["master_speech"], r.info)
     assert check["sentence"] == 'At 0:01 the end of "sentence" is cut off.' and check["time"] == 1.7
+    assert "seconds" not in r.info["master_speech"]  # two runs of one edit write the same qa.json
     assert check["sentence"] in explain("master_speech", qa.speech_facts(r.info))[0]
 
 

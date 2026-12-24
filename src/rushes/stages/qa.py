@@ -2495,6 +2495,8 @@ def master_speech_family(r: QARun) -> None:
         return
     planned, heard = got.pop("planned"), got.pop("heard", None)
     slipped, rows = got.pop("slipped"), got.pop("findings")
+    # the time goes to the log only: the same edit must give the same qa.json
+    log(f"qa: heard again in {got.pop('seconds'):.1f} s ({got['places']} places to look at, {got['read_s']:g} s of sound read)")
     r.gates["sound_in_place"] = not slipped
     fixes = _speech_fixes(r, got.pop("repairs"), rows)
     info = {**got, "slipped": [x | {"line": listen.line(x, offset)} for x in slipped]}
