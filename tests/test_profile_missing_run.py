@@ -66,3 +66,32 @@ def test_a_broken_installed_profile_is_not_hidden(take, tmp_path):
     (prof / "gone-profile.toml").write_text('extends = "no-such-parent"\n')
     env, rc = call(["status", str(take), "--profile", "gone-profile", "--profile-path", str(prof)])
     assert rc != 0 and env["error"]["kind"] == "profile_invalid"
+
+
+@pytest.mark.parametrize("asked", ["show", "child"])
+def test_a_missing_brand_file_is_named_with_what_to_do(tmp_path, asked):
+    prof, t = tmp_path / "profiles", tmp_path / "fresh"
+    prof.mkdir()
+    t.mkdir()
+    (prof / "show.toml").write_text('extends = "talking-head"\nbrand = "studio-brand.toml"\n')
+    (prof / "child.toml").write_text('extends = "show"\n')
+    env, rc = call(["status", str(t), "--profile", asked, "--profile-path", str(prof)])
+    err = env["error"]
+    assert rc != 0 and err["kind"] == "profile_invalid" and err["file"] == str(prof / "studio-brand.toml")
+    assert (
+        err["message"].startswith("the brand file studio-brand.toml is missing from ") and "show.toml uses it" in err["message"]
+    )
+    assert err["fix"] == f"Put studio-brand.toml back in {prof}, or change the brand line in {prof / 'show.toml'}."
+
+
+def test_the_studio_answers_with_the_missing_brand_file(tmp_path):
+    from .test_serve_api import AUTH, make_client
+
+    prof, root = tmp_path / "profiles", tmp_path / "takes"
+    (root / "fresh").mkdir(parents=True)
+    (root / "fresh" / "take.mp4").write_bytes(b"")
+    prof.mkdir()
+    (prof / "show.toml").write_text('extends = "talking-head"\nbrand = "studio-brand.toml"\n')
+    r = make_client(root, profile_paths=[str(prof)]).get("/api/takes/fresh/status?profile=show", headers=AUTH)
+    assert r.status_code == 400, r.text
+    assert r.json()["error"]["file"] == str(prof / "studio-brand.toml") and r.json()["error"]["fix"].startswith("Put ")

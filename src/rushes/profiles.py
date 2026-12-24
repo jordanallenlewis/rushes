@@ -36,11 +36,23 @@ SHARED_SUFFIX = ".rushes-profile.toml"  # a file made to be given to others: hel
 
 
 class ProfileError(Exception):
-    pass
+    """A profile that cannot be used; ``fix`` and ``file`` go into the error every command and the studio report."""
+
+    fix = "run `rushes profile validate <name>` or `rushes profile explain <name>`"
+    file: str | None = None
 
 
 class ProfileNotFound(ProfileError):
     """No profile of that name on the search path (a profile that exists but does not load is a plain ProfileError)."""
+
+
+class BrandFileMissing(ProfileError):
+    """A profile that is there but whose ``brand`` line names a file that is not."""
+
+    def __init__(self, brand: Path, profile: Path):
+        super().__init__(f"the brand file {brand.name} is missing from {brand.parent}; the profile {profile.name} uses it")
+        self.fix = f"Put {brand.name} back in {brand.parent}, or change the brand line in {profile}."
+        self.file = str(brand)
 
 
 SEARCH_KINDS = ("extra", "env", "cwd", "user", "builtin")
@@ -422,6 +434,7 @@ def load(
     entries: dict[str, dict[str, str]] = {}
     provenance: dict[str, tuple[str, str]] = {}  # `rushes style import`'s [provenance]: key -> (layer, where from)
     brand_file: Path | None = None
+    branded = path  # the profile that names the brand file
     for f in reversed(chain):
         data = _read(f)
         provenance.update({str(k): (str(f), str(v)) for k, v in (data.get("provenance") or {}).items()})
@@ -432,6 +445,7 @@ def load(
                     f'brand = "{f.name}" and validate that profile (rushes profile validate <profile>)'
                 )
             brand_file = (_home(f)[0] / data["brand"]).expanduser().resolve()
+            branded = f
         _layer(flat, source, data, str(f), entries)
         if shared_file(f):  # the checks that follow from a shared style's own settings (share.COUPLED)
             _merge_values(flat, source, _share().derived({"extends": data["extends"], **flatten(data)}), str(f))
@@ -439,7 +453,7 @@ def load(
             _layer(flat, source, *_settings_layer())
     if brand_file is not None:
         if not brand_file.exists():
-            raise ProfileError(f"brand file not found: {brand_file}")
+            raise BrandFileMissing(brand_file, branded)
         bdata = _read(brand_file)
         b = bdata.get("brand", {})
         provenance.update({f"brand_values.{k}": (str(brand_file), str(v)) for k, v in (bdata.get("provenance") or {}).items()})

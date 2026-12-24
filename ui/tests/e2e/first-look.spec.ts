@@ -104,3 +104,15 @@ test('closing a dialog that the More menu opened puts the focus back on More', a
     await expect(more).toBeFocused();
   }
 });
+
+test('a missing brand file is named, with what to do, and the profile is not called missing', async ({ page }) => {
+  const fix = 'Put studio-brand.toml back in /profiles, or change the brand line in /profiles/talking-head.toml.';
+  await page.route(/\/api\/takes\/sample-take\/status\?/, (route) =>
+    route.fulfill({ status: 400, json: { rushes_json: 1, command: 'status', ok: false, data: {}, warnings: [], error: { kind: 'profile_invalid', message: 'the brand file studio-brand.toml is missing from /profiles', stage: null, file: '/profiles/studio-brand.toml', fix } } }),
+  );
+  await page.goto('#/take/sample-take/talking-head/review');
+  await expect(page.getByRole('heading', { name: 'The brand file studio-brand.toml is missing' })).toBeVisible();
+  await expect(page.getByText(fix)).toBeVisible();
+  await expect(page.getByText(/No profile called/)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Back to projects' })).toBeVisible();
+});

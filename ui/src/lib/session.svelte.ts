@@ -24,6 +24,24 @@ export function usable(ev: unknown): ev is RushesEvent {
   return true;
 }
 
+/** Why a project cannot be shown: what is wrong, in the words of the page, and what to do about it. */
+export interface LoadError {
+  title: string;
+  text: string;
+}
+const noProject = (take: string): LoadError => ({ title: `No project called ${take}`, text: 'It may have been renamed, moved or deleted.' });
+
+/** Why the profile cannot be used. Only a profile that is not there is called missing: one that is there but points
+ * at a missing file names that file, and any other fault shows the reason the server gives. */
+export function profileProblem(profile: string, e: ApiError): LoadError {
+  const file = e.envelope?.error?.file?.split(/[\\/]/).pop();
+  if (file) return { title: `The brand file ${file} is missing`, text: `The profile ${profile} uses it. ${e.fix}` };
+  const gone = /^no (?:built-in )?profile named '([^']+)'|^the shared style (\S+) is not on this computer/.exec(e.message);
+  const name = gone?.[1] ?? gone?.[2]; // another name: a profile this one builds on
+  if (name && (profile === name || profile.endsWith(`:${name}`))) return { title: `No profile called ${profile}`, text: 'It may have been renamed or deleted. Open the project from the list to use the profile it was made with.' };
+  return { title: `The profile ${profile} cannot be used`, text: e.message };
+}
+
 export class Session {
   draft = $state('');
   // Keep dismissals across desktop and phone layouts for this run only.
@@ -46,7 +64,7 @@ export class Session {
   signoff = $state<SignoffStatus | null>(null);
   lastSecs = $state<Record<string, number>>({});
   /** the address names a project or a profile that is not there */
-  loadError = $state<'project' | 'profile' | null>(null);
+  loadError = $state<LoadError | null>(null);
   /** #22 live scrub: frames each stage rendered so far in this run. */
   readonly frames: FrameHistory;
 
@@ -181,7 +199,7 @@ export class Session {
     ]);
     const knownTake = takes.status === 'fulfilled' ? takes.value.find((x) => x.take === this.take) : undefined;
     if (knownTake) this.sources = takeSources(knownTake);
-    else if (takes.status === 'fulfilled') this.failLoad('project');
+    else if (takes.status === 'fulfilled') this.failLoad(noProject(this.take));
     if (status.status === 'fulfilled') {
       this.status = status.value;
       if (this.run.run && !this.run.unneeded && this.status.unneeded) {
@@ -192,9 +210,9 @@ export class Session {
       this.lastSecs = secs;
       this.loadError = null;
     } else if (status.reason instanceof ApiError && status.reason.status === 400) {
-      this.failLoad('profile');
+      this.failLoad(profileProblem(this.profile, status.reason));
     } else if (status.reason instanceof ApiError && status.reason.status === 404 && takes.status === 'fulfilled' && !knownTake) {
-      this.failLoad('project');
+      this.failLoad(noProject(this.take));
     }
     if (words.status === 'fulfilled') this.words = words.value;
     if (edl.status === 'fulfilled') this.edl = edl.value;
@@ -203,7 +221,7 @@ export class Session {
     await this.refreshRun();
   }
 
-  private failLoad(missing: 'project' | 'profile'): void {
+  private failLoad(missing: LoadError): void {
     this.loadError = missing;
     this.conn = 'closed';
     this.ws?.close();

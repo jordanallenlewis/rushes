@@ -3280,9 +3280,7 @@ def _read_bounded(name: str, limit: int) -> bytes:
 
 def _as_error(e: BaseException) -> RushesError:
     if isinstance(e, ProfileError):
-        return RushesError(
-            "profile_invalid", str(e), fix="run `rushes profile validate <name>` or `rushes profile explain <name>`"
-        )
+        return RushesError("profile_invalid", str(e), fix=e.fix, file=e.file)
     if isinstance(e, RushesError):
         return e
     if isinstance(e, KeyboardInterrupt):

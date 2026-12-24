@@ -384,8 +384,7 @@ def build_app(cfg: Config) -> Starlette:
                 except RushesError as e:
                     return _json(envelope(command, False, {}, e))
                 except ProfileError as e:  # as `rushes` reports it (cli._as_error)
-                    fix = "run `rushes profile validate <name>` or `rushes profile explain <name>`"
-                    return _json(envelope(command, False, {}, RushesError("profile_invalid", str(e), fix=fix)))
+                    return _json(envelope(command, False, {}, RushesError("profile_invalid", str(e), fix=e.fix, file=e.file)))
                 except NotImplementedError as e:
                     return _err(command, "usage", str(e), "not available on this platform", 501)
 
