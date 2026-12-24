@@ -455,6 +455,11 @@ pub(crate) fn cannot(app: &AppHandle) -> Option<&'static str> {
     if key.is_empty() {
         return Some("This build has no update key, so it cannot check what it downloads.");
     }
+    if app.state::<Shared>().not_installed {
+        return Some(
+            "Rushes is running from the download. Move it to Applications, then it can update itself.",
+        );
+    }
     if cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_none() {
         return Some(
             "This copy was installed as a package, which only your package manager can replace.",

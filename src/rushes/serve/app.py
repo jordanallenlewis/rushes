@@ -690,15 +690,22 @@ def build_app(cfg: Config) -> Starlette:
 
     @handle("feedback show")
     async def feedback_get_ep(request: Request) -> Response:
+        from .. import feedback  # noqa: PLC0415
+        from ..cli import call  # noqa: PLC0415
+
         t = take_dir(request.path_params["take"])
-        return await cli(
-            ["feedback", "show", str(t), "--profile", profile_of(request.query_params.get("profile")), *profile_flags()]
-        )
+        argv = ["feedback", "show", str(t), "--profile", profile_of(request.query_params.get("profile")), *profile_flags()]
+        rev = await anyio.to_thread.run_sync(feedback.rev, t)  # first: a save in between is refused, never overwritten
+        env, _rc = await anyio.to_thread.run_sync(call, argv)
+        if env["ok"]:
+            env["data"]["rev"] = rev
+        return _json(env)
 
     @handle("feedback save")
     async def feedback_post_ep(request: Request) -> Response:
         """The studio's feedback, checked and written as <take>/feedback.json: the code of `rushes feedback save`
-        (the body is the file; nothing is applied)."""
+        (the body is the file; nothing is applied). ``rev``: the version the page read; 409 with ``data.code``
+        ``changed`` when another one was saved since."""
         from .. import feedback  # noqa: PLC0415
         from ..profiles import load  # noqa: PLC0415
 
@@ -707,11 +714,16 @@ def build_app(cfg: Config) -> Starlette:
         prof = profile_of(request.query_params.get("profile"))
         _, run = run_dir(take, prof)
         doc = _parse(await _bounded_body(request, feedback.MAX_BYTES, "the feedback body"))
+        seen = request.query_params.get("rev")
 
         def save() -> dict:
-            return feedback.save(t, run, doc, load(prof, profile_dirs(), None, None))
+            done = feedback.save(t, run, doc, load(prof, profile_dirs(), None, None), seen)
+            return done | {"rev": feedback.rev(t)}
 
-        return _ok("feedback save", await anyio.to_thread.run_sync(save))
+        try:
+            return _ok("feedback save", await anyio.to_thread.run_sync(save))
+        except feedback.Changed as e:
+            return _json(envelope("feedback save", False, {"code": "changed"}, e))
 
     @handle("feedback apply")
     async def feedback_apply_ep(request: Request) -> Response:
