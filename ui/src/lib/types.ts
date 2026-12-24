@@ -865,6 +865,8 @@ export interface Edl {
 export interface Peaks {
   schema: string;
   source: string;
+  /** What `source` is: the finished video, its draft, or the recording itself. */
+  from?: 'master' | 'draft' | 'source';
   duration: number;
   rate: number;
   peaks: [number, number][];

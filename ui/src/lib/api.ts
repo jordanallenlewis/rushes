@@ -313,6 +313,10 @@ export class Client {
   peaks(take: string, profile: string, n = 1200): Promise<Peaks> {
     return this.get<Peaks>(`api/takes/${enc(take)}/data/peaks`, { profile, n });
   }
+  /** The waveform of the recording itself, in take time (`peaks` is the finished video's). */
+  sourcePeaks(take: string, profile: string, n: number): Promise<Peaks> {
+    return this.get<Peaks>(`api/takes/${enc(take)}/data/peaks`, { profile, n, of: 'source' });
+  }
   copilotAvailable(profile: string) {
     return this.get<{ copilot: boolean }>('api/ai', { profile, job: 'copilot' });
   }
