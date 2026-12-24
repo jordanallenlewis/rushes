@@ -6,8 +6,8 @@ page describes the file, what may be in it, its lock, and the commands. Why it i
 [design](../design/plans/profile-sharing.md).
 
 You can send the files any way you like. A **hub** is a site where people publish, find and rate styles. The commands for
-it are [below](#on-the-internet); the hub they ask, `rushes.cloud`, is not open yet. Until it is, `--help` and the studio do not mention
-them, and a command that you type says so without asking the site. With a hub of your own (`RUSHES_HUB_URL`) they are all there.
+it are [below](#on-the-internet); they ask the hub at `rushes.cloud`. `RUSHES_HUB_URL` names a hub of your own, or `none`: then `--help` and
+the studio do not mention them, and Rushes asks no site.
 
 ## Files
 
