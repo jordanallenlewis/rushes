@@ -513,7 +513,9 @@ def _mid(x: dict, a: str = "src0", b: str = "src1") -> float:
     return (float(x[a]) + float(x[b])) / 2
 
 
-NO_MOVE = "the edge passes the middle of no sentence: the cut keeps or drops whole sentences, so it stays where it is"
+NO_MOVE = (
+    "the edge passes the middle of no sentence and brings in no wait: speech goes by whole sentences, so it stays where it is"
+)
 STILL = "the piece is as long as before"
 ALL_GONE = "the drag leaves out every sentence of the piece: reject the piece instead"
 
@@ -527,7 +529,8 @@ def edge_effect(pack: dict, e: dict, edges: dict) -> dict:
     filler kept by a veto inside the piece that the new edges leave out loses its veto (``drop_trims``). An edge that
     did not move changes nothing, and neither does a drag that would leave out every sentence (reject the piece).
     A piece without words has no sentences to go by: its edges go where they are dragged, and ``longer`` / ``shorter``
-    are the stretches of the recording that come in and go out.
+    are the stretches of the recording that come in and go out. An edge of a piece with words that is dragged out into a
+    wait, past no removed sentence or filler, brings that wait in (``longer``), up to the sentence or filler it reaches.
     Returns those lists, the clamped ``src0`` / ``src1``, ``warnings`` and ``why`` (why nothing is done, in plain
     words; None when something is)."""
     lo, hi = piece_room(pack, e)
@@ -576,10 +579,24 @@ def edge_effect(pack: dict, e: dict, edges: dict) -> dict:
             trims.add(str(t["ref"]))
         elif t.get("action") == "keep" and t.get("why") == "veto" and left_out(_mid(t)):
             drop_trims.add(str(t["ref"]))
+    for a, b in ((n0, a0), (a1, n1)):  # the wait an edge is dragged out into
+        said = [_mid(r) for r in pack.get("removed") or [] if r.get("sid") in back]
+        said += [_mid(t, "cut0", "cut1") for t in pack.get("trims") or [] if str(t.get("ref")) in trims]
+        if b <= a or any(a <= m <= b for m in said):
+            continue
+        shut = [(float(r["src0"]), float(r["src1"])) for r in pack.get("removed") or [] if r.get("sid") is not None]
+        shut += [(float(t["cut0"]), float(t["cut1"])) for t in pack.get("trims") or [] if t.get("cut0") is not None]
+        for s0, s1 in shut:
+            if a < a0 and s1 > a and s0 < b:
+                a = min(b, max(a, s1))
+            elif a >= a0 and s0 < b and s1 > a:
+                b = max(a, min(b, s0))
+        if b - a >= cut_spans.SHORTEST_S - 1e-6:
+            out["longer"].append([a, b])
     out |= {"back": sorted(back), "gone": sorted(gone), "trims": sorted(trims), "drop_trims": sorted(drop_trims)}
     if parts and gone == {sid for sid, _ in parts}:
-        out["why"] = ALL_GONE
-    elif not (back or gone or trims or drop_trims):
+        out["why"], out["longer"] = ALL_GONE, []
+    elif not (back or gone or trims or drop_trims or out["longer"]):
         out["why"] = NO_MOVE + " (drag past the middle of a sentence)"
     return out
 
@@ -608,10 +625,11 @@ def _edges(e: dict, entry: dict, ed: dict, pack: dict) -> tuple[list[dict], str 
     if fx["why"]:
         return [], fx["why"], fx["warnings"]
     warn = list(fx["warnings"])
-    if fx["longer"] or fx["shorter"]:
-        rush = str(e.get("rush", "main"))
-        spans = [("keep_spans", s) for s in fx["longer"]] + [("cut_spans", s) for s in fx["shorter"]]
-        return [c for field, (a, b) in spans for c in cut_spans.edit(ed, field, rush, a, b)], None, warn
+    rush = str(e.get("rush", "main"))
+    spans = [("keep_spans", s) for s in fx["longer"]] + [("cut_spans", s) for s in fx["shorter"]]
+    changes: list[dict] = [c for field, (a, b) in spans for c in cut_spans.edit(ed, field, rush, a, b)]
+    if not any(fx[k] for k in ("back", "gone", "trims", "drop_trims")):
+        return changes, None, warn
     body = [c for c in pack.get("cuts") or [] if not c.get("cold_open")]
     others = {int(s) for c in body if c["id"] != e["id"] for s in c.get("sids") or []}
     split = sorted(set(fx["gone"]) & others)
@@ -619,7 +637,6 @@ def _edges(e: dict, entry: dict, ed: dict, pack: dict) -> tuple[list[dict], str 
         warn.append(f"sentence {', '.join(map(str, split))} also runs in another piece: it leaves that piece too")
     why_out = {int(r["sid"]): list(r.get("reasons") or []) for r in pack.get("removed") or [] if r.get("sid") is not None}
     flagged = {int(x["sid"]) for x in e.get("sentences") or [] if x.get("reasons")}
-    changes: list[dict] = []
     if fx["back"]:
         held = {s for s in fx["back"] if why_out.get(s) != ["edits.json"]}
         if held:

@@ -36,7 +36,7 @@ from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import explain, failure, plain_detail, track_hint
 from ..pipeline import Ctx, StageFailed, stage
 from ..storyboard import follow, pins
-from ..timeline import from_dicts, intro_frame_range, output_fps, words_in_pieces
+from ..timeline import from_dicts, intro_frame_range, loud_spans, output_fps, words_in_pieces
 from ..util import filter_script_flag, find_deep_filter, log, put_in_place, run, stderr_of, which
 
 
@@ -56,6 +56,7 @@ def splice_graph(pieces: list[dict], fade_ms: int) -> str:
 
 
 JOINS = ("crossfade", "roomtone", "fade")
+LOUD_FADE_S = 0.4
 
 
 def _bounds(pieces: list[dict], sr: int) -> list[tuple[int, int]]:
@@ -104,7 +105,8 @@ def splice_pcm(
     sample comes from it (INV-44).
     ``roomtone``: the v0.1 fades (``fade_ms``) with the take's own room tone (``chain.room_tone``) under each fade at the
     complementary power. ``fade``: the v0.1 fades to and from silence. The opening fade stops by the measured onset
-    or the first timed word, whichever comes first. The closing fade is limited to the available
+    or the first timed word, whichever comes first. A piece kept for a loud moment (``loud``) may stop while its sound goes
+    on: it fades out over ``LOUD_FADE_S`` where the edit then jumps or ends. The closing fade is limited to the available
     pause after the last timed word."""
     x = np.asarray(x, np.float32)
     x = x.mean(1) if x.ndim > 1 else x
@@ -133,6 +135,7 @@ def splice_pcm(
             if i + 1 < len(bd) and b < bd[i + 1][0]:
                 start = max(end + round(0.08 * sr), b - round(0.35 * sr))
                 cover_clicks(y[offs[i] + start - a : offs[i + 1]], sr)
+    calm = [min(round(LOUD_FADE_S * sr), n // 3) if p.get("loud") else 0 for p, n in zip(pieces, lens, strict=True)]
     if mode in ("fade", "roomtone"):
         rt = room_tone(x, sr, words, seconds=2.0, exclude=prohibited) if mode == "roomtone" else None
         rp = 0
@@ -141,7 +144,7 @@ def splice_pcm(
             if duration <= 0:
                 continue
             first = min(duration, head_room) if i == 0 else duration
-            for up, fd in ((True, first), (False, min(duration, tail_room[i]))):
+            for up, fd in ((True, first), (False, min(max(duration, calm[i]), tail_room[i]))):
                 s0 = o if up else o + L - fd
                 g = _ramp(fd, up)
                 y[s0 : s0 + fd] *= g
@@ -163,8 +166,10 @@ def splice_pcm(
         j = int(offs[i + 1])
         if any(a < b0 + hj and b > b0 or a < a1 and b > a1 - hj for a, b in banned):
             hj = 0  # a handle would read a prohibited interval: fade inside the pieces instead
+        if calm[i]:
+            hj = 0
         if hj <= 0:  # no handle on one side (the source's edge): short in-piece fades rather than a butt splice
-            fo, fi = min(2 * h, tail_room[i], lens[i] // 3), min(2 * h, lens[i + 1] // 3)
+            fo, fi = min(max(2 * h, calm[i]), tail_room[i], lens[i] // 3), min(2 * h, lens[i + 1] // 3)
             if fo > 0:
                 y[j - fo : j] *= _ramp(fo, False)
             if fi > 0:
@@ -175,7 +180,7 @@ def splice_pcm(
     head = min(2 * h, lens[0] // 3, head_room)
     if head > 0:
         y[:head] *= np.sin((np.arange(head) + 0.5) / head * np.pi / 2) ** 2
-    tail = min(2 * h, lens[-1] // 3, tail_room[-1])
+    tail = min(max(2 * h, calm[-1]), lens[-1] // 3, tail_room[-1])
     if tail > 0:
         y[len(y) - tail :] *= np.cos((np.arange(tail) + 0.5) / tail * np.pi / 2) ** 2
     return y
@@ -454,6 +459,7 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         "max_boom": max_boom,
         "tail_s": held_tail_s(edl),
         "bed_music": soundrun.has_music({"sound": sound}),
+        "loud": loud_spans(edl),
         "loudness_tolerance": tol,
         "max_limiter_share": lim["max_limiter"],
     }
@@ -689,7 +695,7 @@ def _audio(ctx: Ctx) -> None:
     no_speech = soundrun.no_speech(source, words)
     if no_speech or A.get("chain", "simple") == "voice":
         return _voice(ctx, A, edit, words, edl, no_speech=no_speech)
-    before = measure(edit, words)
+    before = measure(edit, words, loud_spans(edl))
     rep: dict = {"in": before, "steps": []}
     requested = [f"sound.{k}" for k in ("music", "ambience") if S.get(k, "none") != "none"]
     if requested:

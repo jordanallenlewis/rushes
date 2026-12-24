@@ -344,13 +344,14 @@ _never("brand_values", "says who you are", "name credits links")
 _shared(
     "cut",
     "how tightly the talk is cut",
-    "lead_pad fillers repeats false_starts",
+    "lead_pad loud_moments fillers repeats false_starts",
     engine=_program("auto-editor"),
     cold_open=_cold_open,
     cold_open_max_s=(2, 30),
     voice_lead_frames=(-12, 12),
     max_pause=(0.1, 1.9),  # 1.9 + 0.1 is the most qa.max_pause is derived to (COUPLED)
     key_pause=(0, 1.9),
+    loud_max_s=(1, 60),
     pre_roll=(0, 1.5),
     post_roll=(0, 1.5),
     lead_in=(0.1, 3),  # not under the edges_clean gate (qa.min_lead_s, qa.min_tail_s)

@@ -134,13 +134,14 @@ def mark_holds(
     """Set ``hold`` on each placed EDL piece (``f0``/``f1`` at ``fps``) that crosses into a foreign stretch, and return
     one decision per held piece (for ``work/decisions.json``): its index, source stretches, frames and reasons.
 
+    A piece kept for a loud moment (``loud``) has no speech to hold a picture under: every shot in it is the moment's.
     ``damaged``: frame ranges of the rush at ``fps`` that no picture may show; ``offset``: rush time minus Take time."""
     scenes = sorted(float(s) for s in scenes)
     decisions: list[dict] = []
     for i, p in enumerate(pieces):
         p.pop("hold", None)
         frames = int(p["f1"]) - int(p["f0"])
-        spans = foreign_spans(float(p["src0"]), float(p["src1"]), scenes, faces, activity)
+        spans = [] if p.get("loud") else foreign_spans(float(p["src0"]), float(p["src1"]), scenes, faces, activity)
         bad = _damaged_offsets(p, fps, damaged, offset)
         hold = _merged([*piece_holds(float(p["src0"]), frames, fps, spans), *bad], frames)
         if not hold:
@@ -179,9 +180,8 @@ def unheld_crossings(
     out: list[dict] = []
     for i, p in enumerate(pieces):
         frames = int(p["f1"]) - int(p["f0"])
-        want = piece_holds(
-            float(p["src0"]), frames, fps, foreign_spans(float(p["src0"]), float(p["src1"]), scenes, faces, activity)
-        )
+        shown = [] if p.get("loud") else foreign_spans(float(p["src0"]), float(p["src1"]), scenes, faces, activity)
+        want = piece_holds(float(p["src0"]), frames, fps, shown)
         want += _damaged_offsets(p, fps, damaged, offset)
         have = [(int(a), int(b)) for a, b in p.get("hold") or ()]
         loose = {k for k0, k1 in want for k in range(k0, k1) if not any(a <= k < b for a, b in have)}

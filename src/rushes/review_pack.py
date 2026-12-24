@@ -392,21 +392,23 @@ def pack(
                 **({"chosen_by": "model"} if by_model.get(sid, set()) & set(why) else {}),
             )
         )
-    # and the stretches without words a person left out of an edit that goes by the picture or the sound
-    for rush, a, b in map(cut_spans.parse, cut_out or []) if edl.get("engine") != "words" or board is not None else []:
+    # and the stretches without words a person left out, or the cut itself although something loud happens there
+    silent = [(*cut_spans.parse(x), "edits.json") for x in cut_out or []]
+    silent += [("main", ms(x["src0"]), ms(x["src1"]), str(x["why"])) for x in edl.get("left_out") or []]
+    for rush, a, b, reason in silent:
         t0, t1 = a / 1000, b / 1000
         if any(p.rush == rush and p.src0 <= (t0 + t1) / 2 < p.src1 for p in pieces):
             continue  # asked for since the cut ran: it is still in this edit
         removed.append(
             entry(
                 [rush, a, b],
-                [["edits.json"]],
+                [[reason]],
                 "take",
                 rush=rush,
                 src0=_r(t0),
                 src1=_r(t1),
                 text="",
-                reasons=["edits.json"],
+                reasons=[reason],
                 stale=False,
             )
         )
