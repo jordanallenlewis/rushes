@@ -146,10 +146,12 @@ img, video { outline: 1px solid var(--c-line); outline-offset: -1px; }
   background-size: 200% 100%; animation: shimmer 1.6s linear infinite; border-radius: var(--r-sm);
 }
 /* Less motion: the OS setting, or the switch in Settings. */
+/* 0s, not a very short time: every property transitions by default, so any time above 0 holds each change back for one
+   frame, also those of an element that has no transition of its own (a dragged edge would trail the hand). */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
 }
-:root[data-motion='reduce'] *, :root[data-motion='reduce'] *::before, :root[data-motion='reduce'] *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+:root[data-motion='reduce'] *, :root[data-motion='reduce'] *::before, :root[data-motion='reduce'] *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
 
 /* Touch (iPad and other coarse pointers): every tap target at least 44 x 44 px and 8 px from the next. */
 @media (pointer: coarse) {
