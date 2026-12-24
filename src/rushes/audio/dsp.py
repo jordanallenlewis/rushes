@@ -231,6 +231,12 @@ def limit(
 TAIL_FADE_S = 3.0  # s: the longest closing fade of a bed
 
 
+def close_start(runtime: float, words: list[tuple[float, float]]) -> float:
+    """When a bed's closing fade starts (``close_out``)."""
+    last = max((float(b) for _, b in words), default=runtime - 1.5)
+    return min(max(last, runtime - TAIL_FADE_S), runtime - 0.2)
+
+
 def close_out(bed: np.ndarray, sr: int, words: list[tuple[float, float]]) -> tuple[float, float]:
     """Fade ``bed`` (``(n, ch)``, in place) to silence at its end: over its last ``TAIL_FADE_S`` seconds, starting no
     earlier than the last word ends (an edit that closes on a word fades from the word's end; at least 0.2 s). The bed
@@ -238,8 +244,7 @@ def close_out(bed: np.ndarray, sr: int, words: list[tuple[float, float]]) -> tup
     resolves there instead of stopping with the speech. Returns the fade's ``(t0, t1)``."""
     n = len(bed)
     runtime = n / sr
-    last = max((float(b) for _, b in words), default=runtime - 1.5)
-    t0 = min(max(last, runtime - TAIL_FADE_S), runtime - 0.2)
+    t0 = close_start(runtime, words)
     k = min(n, round((runtime - t0) * sr))
     bed[n - k :] *= (
         (np.cos((np.arange(k) + 0.5) / max(k, 1) * (np.pi / 2)) ** 2).reshape(-1, *([1] * (bed.ndim - 1))).astype(bed.dtype)
