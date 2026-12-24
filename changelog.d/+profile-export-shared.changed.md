@@ -1,1 +1,0 @@
-`rushes profile export` now writes only settings that shape the look, each inside its own limits, and lists what it left out and why. `rushes profile import` takes only such files: export older ones again, or copy the `.toml` file to move your own profile.

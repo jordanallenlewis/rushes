@@ -1,1 +1,0 @@
-When the finished video does not show clearly enough whether a part is as you approved it (a very short or silent part, a plain picture, two views that look alike), Review says "could not tell" instead of stopping the video.

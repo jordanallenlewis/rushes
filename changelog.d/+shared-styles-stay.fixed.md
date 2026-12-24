@@ -1,1 +1,0 @@
-An imported shared style keeps its look when you update Rushes later: every setting is written out as it was made. `rushes profile import` also lists settings that are gone or new since then, and a style kept by version (`hub:`) always loads with the values of its lock.

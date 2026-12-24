@@ -1,1 +1,0 @@
-Checking whether lips and voice are in sync no longer keeps whole windows of raw pictures in memory: up to 1.6 GB at a time for a tall video, and more for every video made in one go. The pictures are now read one by one, with the same result.

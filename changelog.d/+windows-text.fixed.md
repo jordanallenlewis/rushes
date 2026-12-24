@@ -1,1 +1,0 @@
-On Windows, captions, titles, notes and file names in every language work, with emoji and accents too. They could end a run or come out as wrong letters. Projects an earlier version wrote there still open.

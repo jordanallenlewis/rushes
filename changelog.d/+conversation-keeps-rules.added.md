@@ -1,1 +1,0 @@
-A long conversation about a take never loses your rules, what you decided or the editing skills: they go with every message, and only old messages are shortened. Agent programs get them again with every tool result.

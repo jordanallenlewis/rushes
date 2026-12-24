@@ -1,1 +1,0 @@
-A shared style that was imported with its lock file no longer squeezes the captions of its Shorts: only what the style's author chose counts as chosen. This also repairs styles you imported before, and exporting an imported style gives the same style again.

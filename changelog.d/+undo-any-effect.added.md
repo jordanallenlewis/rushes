@@ -1,1 +1,0 @@
-Before Apply, Review says how many steps will be made again and about how long that takes, from times measured in this project. The new `rushes edits` command shows the history, takes the same steps, and prints the table of what each kind of edit makes again.

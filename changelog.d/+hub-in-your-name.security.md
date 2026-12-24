@@ -1,1 +1,0 @@
-Rating, reporting and withdrawing a shared style and signing out ask first at a terminal, are refused without a terminal unless you add `--yes`, and are always refused in an agent session. In the studio they only work from its own page, and a page elsewhere cannot make the studio ask the site.

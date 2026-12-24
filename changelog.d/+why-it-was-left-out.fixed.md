@@ -1,1 +1,0 @@
-Review says in plain words why a sentence was left out, for example to keep the video short, because the recording cuts it off, or because other moments were chosen. When no reason was written down, it says that.

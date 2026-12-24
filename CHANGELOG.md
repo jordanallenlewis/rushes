@@ -7,6 +7,184 @@ writes them in below.
 
 <!-- changelog fragments go below this line at release -->
 
+## [0.4.0b2] - 2026-12-24
+
+Rushes 0.4 beta 2 lets you decide on a storyboard and approve it before the heavy work starts, undo any change in any order, and share the work across your device mesh.
+
+### Highlights
+
+- **Decide the storyboard first.** See and hear the proposed video, settle the big choices together, then press "Approve and build". The full edit follows what you approved, and the finished file is checked against it.
+- **Undo anything, in any order.** History lists every change, by you or the agent. Take back an older one and keep the later ones, and Review says what will be made again before you apply.
+- **Shorts and pauses.** Captions in a Short now fit the upright picture, one line at a time. The last check no longer refuses a pause the edit keeps on purpose.
+- **Shared styles.** A shared style now keeps its look and is checked more strictly. Once the site for shared styles is open, you can also find, try and publish styles from Rushes.
+- **One device mesh.** One pairing code lets both devices use each other. A run plans who does what and says what each device did.
+- **A calmer studio.** Questions, decisions and messages read as one conversation. Phones and small windows show the video and the next decision together.
+
+### Install
+
+This is a pre-release, so name the version:
+
+    pip install -U "rushes==0.4.0b2"
+
+Upgrading from 0.4.0b1:
+
+- The first run of a project after the update makes every step once more, Shorts included.
+- Pairs made before keep working. To use a pair in both directions, click once on each device.
+- `rushes profile import` now takes only files of shared-style settings. Export older ones again, or copy the `.toml` file to move your own profile.
+- The desktop app for Windows now comes as one MSI. It replaces a test version installed by the setup program.
+- Screen recordings now stay still at cuts. For closer framing, ask in Review or set `screen.reframe = "follow"`.
+- Copies of footage sent by paired devices now go by themselves when no edit has used them for 3 days. Originals are not touched.
+
+### Added
+
+#### Storyboard
+- `rushes storyboard make <folder>` proposes the video before anything is rendered: what is heard and seen in each beat, why it is there, how it leads on, what is left out, at most three shots worth filming and at most two questions. Rules make the first sketch in seconds. A language model you allow (local by default) then improves it, and sees stills only with `llm.frames = true`. `rushes storyboard show` prints it again.
+- A light first read probes, hears, aligns and looks at a folder of recordings in seconds, and reads the same files again at once. A damaged file is named and the rest is used.
+- A Storyboard tab shows every part. You can remove, restore, shorten and move parts, and undo each change.
+- The storyboard looks for the strongest true thing in the whole recording, compares the possible openings and picks a title that fits both. A later line may play first and again in its place. A title is never raw speech, and no cards or text over the picture are planned unless you ask.
+- For footage without speech, it says only what can be seen, orders the views and asks one question with its guess.
+- **Decide together.** The agent can settle purpose, title, opening, what to leave out, order, length and camera with you. Hands-on asks one question at a time, with two or three options from your footage that you can play. Guided asks at most two. Hands-off asks none and writes down its reasons. You can hand one or all questions back, take one again, and undo any answer. What you changed by hand stays.
+- The storyboard can ask about the sound: no music, a mood you can listen to first, or more of the place's own sound.
+- When you answer the same way about the camera or sound three times, Rushes offers once to save it in your own profile and stop asking. You can say no, undo a yes or choose "Ask me again" (also `rushes profile learn --as NAME` and `--ask-again WHAT`).
+- Your own profile can start videos hands-off, guided or hands-on (`review.level`). Your choice in the studio wins and is remembered. A shared profile never sets this, and you are told when a profile asks less than you usually want.
+
+#### Approve, build and check
+- **Approve and build.** Until you press it, Rushes only looks at and listens to your recordings, and renders nothing. A later change shows what differs and asks again. Hands-off lets the profile approve. On the command line `review.storyboard` is `off` unless you set `ask` or `auto`; `rushes storyboard approve` and `withdraw` do what the button does.
+- The cut follows the approved storyboard: your lines in your order, without the words you took out, with your opening and chapters. It is first compared with the full transcript, and a part the recording does not support is named before anything changes. Private words and damaged pictures are still left out, and later changes in Review come first.
+- Clips, stills, screen recordings, joins, cards, name spellings, camera moves, title and thumbnail idea follow it too. Rushes says why when something was not possible.
+- Highlights edits from a storyboard can cut on the beat (`cut.on_beat`). Your moments and order stay, edges move by a quarter of a second at most, and Review counts the cuts that stayed put.
+- The last check compares each approved part with the finished file, and Review says how many parts are as approved and why others differ. An ignored part, wrong clip, missing card or unexplained change of order stops publishing.
+- Review says what was checked in the video itself and what only in the edit plan. The comparison no longer minds loud music, noise removal, strong colours, a new format or captions over a picture.
+
+#### Undo and versions
+- **History** lists every change, including storyboard answers and edits, with who made it. Undo one and keep the later ones, go back to any point or use the usual keys, with no limit on steps. When a later change depends on an older one, Rushes offers to undo both.
+- Before Apply, Review says how many steps will run again and about how long they take, from times measured in the project. `rushes edits` shows the history, takes the same steps and lists what each kind of edit makes again.
+- Name a version, compare it and go back to it. A name keeps the decisions, not a copy of the video.
+
+#### Studio
+- **Agent** brings questions, decisions, messages and Review suggestions together on Storyboard, Run and Review. Point at a selection, ask during a run, compare scripted takes, queue or cancel a change, set how often the editor asks and undo after reopening the project.
+- At sign-off Rushes asks once which choices to keep: always, only this video, or ask me again (also `rushes keep`). ([#906](https://github.com/jordanallenlewis/rushes/pull/906))
+- The desktop app can keep running with its window closed, with a tray or menu bar icon that shows the time left. It can start with the computer, and Quit asks before stopping work. ([#896](https://github.com/jordanallenlewis/rushes/pull/896))
+
+#### Cutting, checks and guidance
+- Long conversations keep your rules, decisions and editing skills; only old messages are shortened. Agent programs get them with every tool result.
+- Highlights edits with music cut on its beat: shots last whole beats, bigger changes fall on the bar, the music starts at an energetic part and the finished file is checked.
+- The last check warns, without failing, about an opening of silence on a still picture, a number shown before it is said, a caption under end screen buttons and, with `qa.retranscribe`, words hidden by music or effects.
+- House rules (`skills/rushes/HOUSE.md`) go with every AI job and override the bundled editing skills.
+- New editing guidance from the MIT-licensed agent-video-editor project covers pacing, hooks, graphics, audio, a critic's checklist and recipes for a vlog and a talking head.
+- `work/ai_jobs.json` and the QA report list the model and editing skills of every AI call.
+
+#### Shared styles
+- Ten starter styles in `examples/styles`, each with a page on its use, needs and limits.
+- `rushes profile export` writes a lock file with every value. `rushes profile import` lists what changed since the style was made and keeps its look (`--keep today` uses today's values). A calm style brings its pause check.
+- Once the site for shared styles is open: `rushes profile search`, `look`, `try`, `get`, `update`, `fork`, `remove`, `publish`, `withdraw`, `rate`, `report`, `sign-in` and `sign-out`. Updates keep your changes, and publishing shows everything first. Until then these are not listed in `--help`, and a typed one says the site is not open.
+- Studio pages for that time: find styles, preview, compare, try on your video, get, update, go one step back, share, rate, comment and report. Profiles shows which of your styles are public without asking the site. The pages stay hidden until the site is open.
+- The studio's local server does this work for the pages, including preview clips, replies, taking back a rating or comment, one person's styles and comparison with your own profile. The page never contacts the site or sees your sign-in.
+- Rushes reads only the site's signed list, keeps a copy for outages and never contacts the site during a run. `[hub] enabled = false` switches it off.
+- `docs/reference/hub-api.yaml` describes the site's API, with tests for any such site.
+
+#### Device mesh
+- A run plans the whole video before the heavy work: it asks each device what it has, shows what runs where and for how long, and plans again when one joins or leaves. Work goes where it finishes first, slow devices do not hold others up, and each device is listed with what it did or why not. The strongest device now picks the matte model, so pictures can improve. A model too big for a card's free memory goes elsewhere or gives way to a smaller one. Paired processors also help check mattes for holes. ([#903](https://github.com/jordanallenlewis/rushes/pull/903))
+- One pairing code lets both devices use each other. Each keeps its own **Others may use this device** switch, puts its own edits first, and removing the pair ends it on both.
+- **Others may use this device** stays as you left it after a restart.
+- Hardware and `rushes worker check` show what each computer can do. After pairing, you can download missing models with the shared computer's permission.
+- **Clear copies** under Hardware (`rushes worker copies --clear`) removes copies of footage that paired devices sent here and says how much it freed. Unused copies go after 3 days, and together they take at most a quarter of free disk space and never more than 20 GB. ([#921](https://github.com/jordanallenlewis/rushes/pull/921))
+
+#### Thumbnails and reports
+- `band` and `poster` thumbnails of a screen recording show one large, readable part of the screen (needs the `ocr` extra). A part with an email, phone number, address or password is never enlarged. ([#922](https://github.com/jordanallenlewis/rushes/pull/922))
+- Anonymous usage and speed reports are prepared but not switched on: nothing is collected or sent. `rushes telemetry show` prints what a report would hold; `rushes telemetry off`, Settings or `rushes run --no-report` opt out. See `docs/reference/telemetry.md`. ([#905](https://github.com/jordanallenlewis/rushes/pull/905))
+
+### Changed
+
+#### Editing and redoing
+- A small change now redoes only what depends on it: a new caption makes 4 steps instead of 21, a new thumbnail text 1. Undo brings earlier results back and runs nothing; at most 20 GB of them are kept per run folder (`RUSHES_UNDO_CACHE_GB`).
+- The storyboard sketch shows captions like the finished video.
+- When a part cannot be judged clearly in the finished video, Review says "could not tell" and does not stop it.
+- Rushes offers fewer thumbnails rather than a weak one and says so. A clearly different view of the best picture may take its place, and the frame you chose stays first. ([#922](https://github.com/jordanallenlewis/rushes/pull/922))
+- Thumbnails that use a writing model or image generator are made faster.
+
+#### AI help and recorded choices
+- AI steps keep their editing skills for the whole run. When they do not fit, Rushes asks the next service you allowed, reads in smaller parts, or stops and says what context it needs.
+- The MCP server asks for a successful read of the guide and house rules before editing.
+- Each edit records who made it (you, an agent or a language model), and keys in a locked section are no longer proposed as profile changes. ([#906](https://github.com/jordanallenlewis/rushes/pull/906))
+
+#### Studio
+- Agent reads as one conversation with a short reason for each decision. Routine choices fold into one line, unsure ones ask with a picture, and one box takes questions, changes and answers.
+- The Run page keeps the video above the timeline, shows a source frame while the first preview is made and groups work into phases. Estimates leave out work the edit does not need. ([#893](https://github.com/jordanallenlewis/rushes/pull/893))
+- A new project ends with a short list of your choices and Start on screen. Profiles are grouped by what you filmed, with yours first.
+- Review on a phone shows the video with the first decision, with other tools under "Picture tools". A small window shows decisions beside the picture.
+- Outputs on a phone or small window shows the video first.
+- The hardware step of setup shows found devices first and names anything missing that blocks work.
+- Words and step names are plain and the same on every page, such as "Person cut-out", "Transcript" and "How often to ask".
+
+#### Shared styles
+- Export writes only settings that shape the look, within limits, and lists what it left out. Import takes only such files.
+- A shared style now carries its shot lengths.
+- Once the site is open, Rushes says in plain words why a style was blocked, or that the site is full, busy, resting or not taking new versions, and when to return. Your text stays in the form, and `sign-out` ends the sign-in there too.
+- While the site is not open, Rushes does not contact it.
+
+#### Graphics and desktop
+- Cards and backdrops are drawn without a network, and the renderer gets only the environment variables it needs. `rushes tools install` passes each installer only its own sign-in, and a plugin gets one only by name. See `docs/how-to/graphics.md`.
+- The desktop app for Windows comes as one MSI, `Rushes-windows-x64.msi`. It installs without an administrator, can update, repair and remove itself, and works silently with `msiexec`.
+
+### Fixed
+
+#### Cuts, pauses and sound
+- Videos without speech can be reviewed: each piece has a picture and a reason, and can be dragged, rejected, restored and undone. Your change wins over the approved storyboard.
+- A dragged cut stays put until you apply, drop or undo it, and unsaved Review changes survive a reload.
+- Review says in plain words why a sentence was left out, or that no reason was written down.
+- Pauses kept on purpose no longer fail the last check; unplanned ones show their time and words. A pause slightly over `cut.max_pause` no longer stops the edit, and faint room sound before the first word no longer fails it. ([#901](https://github.com/jordanallenlewis/rushes/pull/901), [#902](https://github.com/jordanallenlewis/rushes/pull/902), [#940](https://github.com/jordanallenlewis/rushes/pull/940))
+- A single word left from a removed sentence no longer plays alone, and you can put it back. Captions no longer show words of a dropped sentence. ([#894](https://github.com/jordanallenlewis/rushes/pull/894), [#939](https://github.com/jordanallenlewis/rushes/pull/939))
+- Highlights of long recordings cover their whole length, avoid weak or repeated views and say why each shot was chosen. Shots no longer run across joined recordings or leave flashes. ([#898](https://github.com/jordanallenlewis/rushes/pull/898))
+- `sound.music_mood = "upbeat"` now picks an upbeat track.
+- Videos without a transcript can mix requested music and ambience without voice processing or false voice failures.
+- Films with silent or sparse voice now reach the loudness target.
+- Loud crackles and "Samples hit full scale" stops from drums or room noise are fixed.
+
+#### Captions, pictures and renders
+- Screen recordings stay whole and still. The picture goes closer only when the text in use is too small to read, or when you ask, and the decisions say why.
+- Captions in a Short stay inside the picture.
+- A shared style imported with its lock file no longer squeezes Short captions, including styles imported earlier.
+- A video without a title no longer says "Untitled video" on its cover.
+- Covers without a presenter use the best real pictures and keep the headline off the subject. ([#900](https://github.com/jordanallenlewis/rushes/pull/900))
+- Lip-sync checks use much less memory.
+- Long videos no longer fail from too many thumbnail frames, watermark gaps, camera moves or exposure stretches.
+
+#### Studio and shared styles
+- Setup opens at once on first start, and a new project's step numbers can be read.
+- The Storyboard shows the right title, wraps long names and shows move buttons only where you are.
+- Phone layouts, large text and touch targets are fixed, including Profiles, Run and Settings. Review's view switches stay on screen.
+- Error messages say what to do. A project that has not run, or is missing, now says so clearly.
+- Queued messages survive a reload and are not sent twice. Keyboard focus returns after a dialog closes.
+- After a run, the plan names the steps that really decided its end.
+- A missing brand file is named instead of reported as a missing profile.
+- Profiles with emoji load again. Imported shared styles keep their look after updates, and `style import --force` saves the replaced profile in history.
+- A crafted file can no longer slow the text check of a shared style. ([#824](https://github.com/jordanallenlewis/rushes/pull/824))
+- The local server no longer delays small answers by about 40 ms.
+- The desktop app notices an empty window and offers to try again or open the log.
+- A failed LUMEN update keeps the installed version.
+- Sharing explains the firewall permission before the system asks, and both devices say when a firewall blocks them.
+
+#### Windows
+- Cancel and quit, stopped or timed-out AI work, and storyboards end every program they started. Tidying up no longer ends another run.
+- Files in use no longer lead to "Access is denied" or a lost video: Rushes waits, keeps the old video until the new one is ready, and retries updates.
+- Accented and non-English names work in folders, user names, captions, notes and templates, and bold non-Latin scripts use the right font. Projects written by earlier versions still open.
+- Long videos and complex edits no longer fail with "The filename or extension is too long".
+- AI jobs work from a Git checkout, and `doctor` and `setup` handle linked skills and missing terminals.
+- Run progress, source pictures, before-and-after views and project sizes are correct. Sound effects, tools and samples no longer fail now and then during virus scans.
+- Text-to-speech and image programs from a profile start correctly, and worker wake commands may contain backslashes.
+- Thumbnail cut-outs work on a worker's GPU again.
+
+### Security
+
+- Once the site for shared styles is open, sample clips and preview pictures are shown only when they match the signed list. A list past its date is refused, and one more than three days old is flagged. Report notes are checked for private text.
+- Rating, reporting, withdrawing and signing out ask first, need `--yes` without a terminal and are refused in agent sessions. The studio accepts them only from its own page.
+- Shared styles cannot choose another program, open web pages, take a built-in profile's name or hide text. The same rules apply to a `.rushes-profile.toml` file used without import, and lock files no longer hold numbers from your setup.
+
+[Quick start](https://github.com/jordanallenlewis/rushes#quick-start-60-seconds) ·
+[Docs](https://github.com/jordanallenlewis/rushes/tree/main/docs) · [rushes.cloud](https://rushes.cloud)
+
+
 ## [0.4.0b1] - 2026-12-23
 
 Rushes 0.4 beta 1 brings a new studio where you watch the cut, say what to change in plain words, and Rushes redoes only what that change touches. It also comes as a desktop app, can share the work between computers on your network, and learns your house style from your notes. This is a beta. Try it on a copy of a project you care about, and tell us what breaks.

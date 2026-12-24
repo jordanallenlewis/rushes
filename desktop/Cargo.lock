@@ -2954,7 +2954,7 @@ dependencies = [
 
 [[package]]
 name = "rushes-desktop"
-version = "0.4.0-beta.1"
+version = "0.4.0-beta.2"
 dependencies = [
  "rushes-desktop-core",
  "serde",
@@ -2973,7 +2973,7 @@ dependencies = [
 
 [[package]]
 name = "rushes-desktop-core"
-version = "0.4.0-beta.1"
+version = "0.4.0-beta.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -2981,7 +2981,7 @@ dependencies = [
 
 [[package]]
 name = "rushes-setup"
-version = "0.4.0-beta.1"
+version = "0.4.0-beta.2"
 dependencies = [
  "serde_json",
  "windows",

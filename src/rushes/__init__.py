@@ -3,7 +3,7 @@
 import os
 import sys
 
-__version__ = "0.4.0b1"
+__version__ = "0.4.0b2"
 
 # Libraries Rushes loads that report usage to their maker unless told not to. Set here, before any of them is imported
 # and inherited by every child process: ONNX Runtime sends events to Microsoft by default in its official builds, and

@@ -1,1 +1,0 @@
-One pairing code now lets both devices use each other: together, your paired devices are your **device mesh**. Each device keeps its own switch, **Others may use this device**, its own edits come first, and removing the pair on one device ends it on both. Pairs made before keep working and get the other direction with a click on each device.
