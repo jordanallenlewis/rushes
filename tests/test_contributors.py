@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import re
+import sys
 import urllib.error
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from .clock import sleep_here
 ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("contributors", ROOT / "scripts" / "contributors.py")
 contributors = importlib.util.module_from_spec(_spec)
+sys.modules["contributors"] = contributors  # dataclasses look the module up while the class is built
 _spec.loader.exec_module(contributors)
 
 START = "<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->\n<!-- prettier-ignore-start -->\n"
