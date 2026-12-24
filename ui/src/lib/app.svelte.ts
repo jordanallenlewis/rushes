@@ -3,13 +3,19 @@ import { Client } from './api';
 import { plainError } from './plainError';
 import type { Capabilities } from './types';
 
-export type View = 'takes' | 'new' | 'setup' | 'settings' | 'hardware' | 'profiles' | 'storyboard' | 'run' | 'review' | 'outputs';
+export type View = 'takes' | 'new' | 'setup' | 'settings' | 'hardware' | 'profiles' | 'styles' | 'storyboard' | 'run' | 'review' | 'outputs';
 export interface Route {
   view: View;
   take: string | null;
   profile: string;
   /** new: `footage` adds files to a project whose storyboard asked for a shot, and goes back to it. The part of the settings that is open (#/settings/appearance), or the profile that is (#/profiles/vlog). */
+  /** styles: nothing for the list, `handle/name` for one style, `@handle` for a person's, `share:profile` for sharing one of yours. */
   section?: string;
+}
+
+/** The address of the list, of one style (`handle/name`) or of a person (`@handle`). */
+export function styleHref(section?: string): string {
+  return section ? `#/styles/${section.split('/').map(encodeURIComponent).join('/')}` : '#/styles';
 }
 
 export function parseHash(hash: string): Route {
@@ -23,6 +29,8 @@ export function parseHash(hash: string): Route {
   // #/setup/reports is the one step about usage reports, for an update of a Rushes that was set up before
   if (parts[0] === 'setup') return { view: 'setup', take: null, profile: 'talking-head', ...(parts[1] === 'reports' ? { section: 'reports' } : {}) };
   if (parts[0] === 'hardware') return { view: 'hardware', take: null, profile: 'talking-head' };
+  if (parts[0] === 'profiles' && parts[1] && parts[2] === 'share') return { view: 'styles', take: null, profile: 'talking-head', section: `share:${parts[1]}` };
+  if (parts[0] === 'styles') return { view: 'styles', take: null, profile: 'talking-head', section: parts.slice(1, 3).join('/') || undefined };
   if (parts[0] === 'profiles') return { view: 'profiles', take: null, profile: 'talking-head', section: parts[1] || undefined };
   // #/ai is the AI part of the settings (and all of them on a serve without the setup)
   if (parts[0] === 'ai') return { view: 'settings', take: null, profile: 'talking-head', section: 'ai' };
@@ -37,6 +45,7 @@ export function parseHash(hash: string): Route {
 export function hashFor(r: Partial<Route>): string {
   if (r.view === 'new') return !r.take ? '#/new' : `#/new/${encodeURIComponent(r.take)}${r.section === 'footage' ? `/footage/${encodeURIComponent(r.profile ?? 'talking-head')}` : ''}`;
   if (r.view === 'settings' || r.view === 'profiles') return r.section ? `#/${r.view}/${encodeURIComponent(r.section)}` : `#/${r.view}`;
+  if (r.view === 'styles') return r.section?.startsWith('share:') ? `#/profiles/${encodeURIComponent(r.section.slice(6))}/share` : styleHref(r.section);
   if (r.view === 'setup') return r.section === 'reports' ? '#/setup/reports' : '#/setup';
   if (r.view === 'hardware') return '#/hardware';
   if (!r.take || r.view === 'takes') return '#/';

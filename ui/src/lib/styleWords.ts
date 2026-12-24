@@ -1,0 +1,150 @@
+// What a shared style does, in the words people use for videos. Setting names are for people who ask for them.
+import { ApiError } from './api';
+import type { StyleChange, StyleFacts, StyleKind, StylePace } from './types';
+
+export const KINDS: { id: StyleKind | ''; label: string }[] = [
+  { id: '', label: 'Any video' }, { id: 'camera', label: 'You on camera' }, { id: 'screen', label: 'Screen recording' }, { id: 'narrated', label: 'Voice over pictures' }, { id: 'vertical', label: 'Upright for phones' },
+];
+export const PACES: { id: StylePace | ''; label: string }[] = [{ id: '', label: 'Any pace' }, { id: 'tight', label: 'Fast' }, { id: 'natural', label: 'Natural' }, { id: 'loose', label: 'Slow' }];
+export const SORTS = [{ id: 'best', label: 'Best rated' }, { id: 'new', label: 'Newest' }, { id: 'name', label: 'By name' }] as const;
+export const ASPECTS: Record<string, string> = { pacing: 'Pace', captions: 'Captions', picture: 'Picture', movement: 'Camera moves', graphics: 'Graphics', sound: 'Sound', shorts: 'Shorts', easy: 'Easy to use' };
+export const REASONS: Record<string, string> = { harmful: 'It is harmful', harassment: 'It attacks someone', impersonation: 'It pretends to be someone else', private: 'It gives away something private', spam: 'It is advertising or spam', broken: 'It does not work', other: 'Something else' };
+
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+export const isTall = (f: StyleFacts) => (num(f['render.height']) ?? 0) > (num(f['render.width']) ?? 1);
+/** Small, medium or big: an upright picture is taller, so the same letters are a smaller share of it. */
+export function sayCaptionSize(size: unknown, tall = false): string {
+  const s = num(size);
+  return s === null ? sayValue('', size) : s >= (tall ? 0.065 : 0.095) ? 'big' : s <= (tall ? 0.045 : 0.066) ? 'small' : 'medium';
+}
+const pause = (s: number) => (s <= 0.5 ? 'fast cuts' : s < 1 ? 'natural pauses' : 'long pauses');
+
+/** "Fast cuts, big captions, no music": at most four things, the shape first when it is unusual. */
+export function sayFacts(f: StyleFacts): string {
+  const out: string[] = []; const w = num(f['render.width']), h = num(f['render.height']);
+  if (w && h && h > w) out.push('upright'); else if (w && h && w / h > 2) out.push('very wide');
+  const p = num(f['cut.max_pause']); if (p !== null) out.push(pause(p));
+  if (f['captions.burn'] === false) out.push('no captions');
+  else if ('captions.burn' in f || 'captions.size' in f) { const size = sayCaptionSize(f['captions.size'], isTall(f)); out.push(size === 'big' || size === 'small' ? `${size} captions` : 'captions'); }
+  if (f['moves.style'] === 'energetic') out.push('lively zooms'); else if (f['moves.style'] === 'off') out.push('still picture');
+  if ('sound.music' in f) out.push(f['sound.music'] === 'none' || f['sound.music'] === '' ? 'no music' : 'music');
+  const said = out.slice(0, 5).join(', ');
+  return said && said[0].toUpperCase() + said.slice(1);
+}
+
+const seconds = (v: unknown) => (num(v) === null ? null : `up to ${String(v)} s`);
+const percent = (v: unknown) => (num(v) === null ? null : `${Math.round((v as number) * 1000) / 10}% of the height`);
+const yes = (on: string, off: string) => (v: unknown) => (v === true ? on : v === false ? off : null);
+const word = (map: Record<string, string>) => (v: unknown) => map[String(v)] ?? null;
+const SAY: Record<string, [string, (v: unknown) => string | null]> = {
+  'cut.max_pause': ['Pauses', seconds],
+  'cut.key_pause': ['Pauses after a key point', seconds],
+  'cut.fillers': ['Filler words', word({ remove: 'cut out', keep: 'stay in' })],
+  'cut.repeats': ['Repeated words', word({ remove: 'cut out', keep: 'stay in', true: 'cut out', false: 'stay in' })],
+  'retakes.enabled': ['Repeated takes', yes('only the best one', 'all stay in')],
+  'captions.burn': ['Captions', yes('in the picture', 'none')],
+  'captions.style': ['Caption look', word({ clean: 'plain', highlight: 'the spoken word stands out' })],
+  'captions.max_chars': ['Letters in a caption line', (v) => (num(v) === null ? null : `at most ${String(v)}`)],
+  'captions.lines': ['Caption lines', (v) => (num(v) === null ? null : String(v))],
+  'captions.size': ['Caption size', percent],
+  'captions.position': ['Caption place', (v) => (num(v) === null ? null : (v as number) > 0.82 ? 'at the bottom' : (v as number) > 0.6 ? 'in the lower part' : (v as number) > 0.4 ? 'in the middle' : 'at the top')],
+  'captions.animate': ['Caption movement', word({ none: 'none' })],
+  'moves.style': ['Camera moves', word({ off: 'none', subtle: 'gentle', energetic: 'lively' })],
+  'sound.music': ['Music', word({ none: 'none', '': 'none', auto: 'Rushes picks some' })],
+  'shorts.enabled': ['Shorts', yes('made too', 'none')],
+  'shorts.count': ['Number of shorts', (v) => (num(v) === null ? null : String(v))],
+};
+export function sayValue(key: string, v: unknown): string {
+  const said = SAY[key]?.[1](v);
+  if (said) return said;
+  if (v === true) return 'on';
+  if (v === false) return 'off';
+  if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) return 'nothing';
+  const text = typeof v === 'object' ? JSON.stringify(v) : String(v).replaceAll('_', ' ');
+  return text.length > 60 ? `${text.slice(0, 57)}…` : text;
+}
+export const sayLabel = (key: string, label: string) => SAY[key]?.[0] ?? label;
+
+export interface SaidChange { key: string; what: string; from: string; to: string; yours: string | null }
+const ORDER = ['shape', 'cut.max_pause', 'cut.fillers', 'retakes.enabled', 'captions.burn', 'captions.size', 'captions.style', 'captions.position', 'captions.max_chars', 'moves.style', 'sound.music'];
+const shape = (w: unknown, h: unknown) => { const a = num(w), b = num(h); return !a || !b ? '' : b > a ? 'upright' : a === b ? 'square' : a / b > 2 ? 'very wide' : 'wide'; };
+/** The changes for reading: what people notice first, width and height as one shape, nothing that says the same twice. */
+export function sayChanges(rows: StyleChange[], facts: StyleFacts = {}): SaidChange[] {
+  const w = rows.find((r) => r.key === 'render.width'), h = rows.find((r) => r.key === 'render.height');
+  const from = shape(w?.from, h?.from), to = shape(w?.to, h?.to);
+  const out: SaidChange[] = from && to && from !== to ? [{ key: 'shape', what: 'Shape of the picture', from, to, yours: null }] : [];
+  for (const r of rows) {
+    if (out[0]?.key === 'shape' && (r.key === 'render.width' || r.key === 'render.height')) continue;
+    let a = sayValue(r.key, r.from), b = sayValue(r.key, r.to);
+    if (r.key === 'captions.size') {
+      a = sayCaptionSize(r.from, h ? from === 'upright' : isTall(facts)); b = sayCaptionSize(r.to, h ? to === 'upright' : isTall(facts));
+      if (a === b && r.from !== r.to) b = Number(r.to) > Number(r.from) ? 'a little bigger' : 'a little smaller';
+    }
+    if (a === b) { const more = percent(r.from), then = percent(r.to); if (r.key !== 'captions.position' || !more || !then || more === then) { a = String(r.from); b = String(r.to); } else { a = more; b = then; } }
+    out.push({ key: r.key, what: sayLabel(r.key, r.label), from: a, to: b, yours: r.yours_wins ? (r.key === 'captions.size' ? sayCaptionSize(r.yours, isTall(facts)) : sayValue(r.key, r.yours)) : null });
+  }
+  const at = (k: string) => { const i = ORDER.indexOf(k); return i < 0 ? ORDER.length : i; };
+  return out.sort((x, y) => at(x.key) - at(y.key));
+}
+
+/** "quick-cuts" as people write it. */
+export const styleName = (name: string) => { const s = name.replaceAll('-', ' '); return s[0].toUpperCase() + s.slice(1); };
+export function when(iso: string | null | undefined): string {
+  const t = iso ? new Date(iso) : null;
+  return t && !Number.isNaN(t.getTime()) ? t.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
+}
+
+export type HubTrouble = 'closed' | 'off' | 'unreachable' | 'signed_out' | 'gone' | 'blocked' | 'old' | 'busy' | 'rests' | 'other';
+export interface Trouble { kind: HubTrouble; title: string; text: string }
+/** One sentence for what went wrong and one for the way on. The server's own words name commands; these name the page. */
+export function trouble(e: unknown): Trouble {
+  const code = e instanceof ApiError ? String((e.envelope?.data as { code?: unknown } | null)?.code ?? '') : '';
+  const said = e instanceof ApiError && e.envelope?.error ? sentence(e.message) : '';
+  if (e instanceof ApiError && e.status === 0) return { kind: 'other', title: 'Rushes is not running', text: 'Start it again, then reload this page.' };
+  const again = `Try again ${inTime(dataOf(e))}.`;
+  const wait = num((dataOf(e) as { retry_after?: unknown } | null)?.retry_after) ?? 0;
+  if ((code === 'busy' || code === 'daily_limit') && wait >= 3600) return { kind: 'busy', title: 'The site takes in no more today', text: 'Nothing was stored there. Finding and getting styles still works. Try again tomorrow.' };
+  switch (code) {
+    case 'closed': return { kind: 'closed', title: 'Shared styles are not open yet', text: 'The site where people share styles is still being built. Until then you can send a style as a file: export it from one Rushes and import it in another.' };
+    case 'off': return { kind: 'off', title: 'Shared styles are switched off', text: 'Rushes does not ask the internet for styles while this is off. Styles you have keep working.' };
+    case 'unreachable': case 'bad_answer': return { kind: 'unreachable', title: 'The site cannot be reached', text: 'Styles you have keep working. Try again when you are online.' };
+    case 'signed_out': return { kind: 'signed_out', title: 'You are signed out', text: 'Sign in, then do it again. Nothing you wrote is lost.' };
+    case 'not_listed': return { kind: 'busy', title: 'This style is not ready yet', text: 'After a style is published it takes a few minutes until people can get it. Try again soon.' };
+    case 'not_found': case 'gone': return { kind: 'gone', title: 'This style is not shared any more', text: 'Its author may have withdrawn it. If you have it, it keeps working.' };
+    // only whether it is one version or all of it: what the people who run the site wrote about it stays with them
+    case 'blocked': case 'removed': return { kind: 'blocked', title: 'This style was taken down', text: /stopped this version/.test(said) ? 'The people who run the site stopped this version of it.' : 'The people who run the site took it down.' };
+    case 'no_key': case 'no_index': case 'expired': case 'bad_signature': case 'old_index': return { kind: 'old', title: 'This style cannot be checked right now', text: 'Rushes only takes styles whose list it can verify. Try again later, and update Rushes if it stays like this.' };
+    case 'rate_limited': case 'daily_limit': return { kind: 'busy', title: 'Too many at once', text: `The site takes only so much from one person. ${again}` };
+    case 'hub_full': return { kind: 'busy', title: 'The site is full', text: `Nothing was stored there. ${again}` };
+    case 'publishing_rests': return { kind: 'rests', title: 'New styles have to wait a little', text: `Nothing was published, and everything else works. Publish again ${inTime(dataOf(e))}.` };
+    case 'read_only': return { kind: 'rests', title: 'The site is open for reading only right now', text: `You can still find and get styles. Publish or write again ${inTime(dataOf(e))}.` };
+    case 'account_again': return { kind: 'busy', title: 'You deleted your account there today', text: `The same sign-in cannot open a new one on that day. Sign in again ${inTime(dataOf(e))}.` };
+    case 'busy': return { kind: 'busy', title: 'Too many people are signing in or writing right now', text: again };
+    case 'resting': return { kind: 'busy', title: 'The site has answered enough for today', text: `Styles you have keep working. ${again}` };
+    default: return { kind: 'other', title: 'That did not work', text: said || 'Try again in a moment.' };
+  }
+}
+const dataOf = (e: unknown) => (e as ApiError | undefined)?.envelope?.data;
+/** When the site said to come back, "later" when it did not. */
+function inTime(data: unknown): string {
+  const s = num((data as { retry_after?: unknown } | null)?.retry_after);
+  if (!s || s < 0) return 'later';
+  const [n, unit] = s < 60 ? [Math.ceil(s), 'second'] : s < 5400 ? [Math.ceil(s / 60), 'minute'] : [Math.ceil(s / 3600), 'hour'];
+  return `in ${n} ${unit}${n === 1 ? '' : 's'}`;
+}
+/** Above a copy of the list or of a style: why it is one, and from when. */
+export function sayCopy(of: string | null | undefined, because = ''): string {
+  const why = /enough for today/.test(because) ? 'The site has answered enough for today.' : /cannot be reached|^$/.test(because) ? 'The site cannot be reached.' : 'The site cannot be asked right now.';
+  return `${why} This is the copy of ${when(of)}`;
+}
+/** Rushes checks each style against a signed list; an old one may lack what was blocked since. */
+export const sayOldList = (of: string) => `The list of blocked styles is from ${when(of)}, and no newer one came. A style that was blocked since then may still be shown here.`;
+function sentence(s: string): string {
+  const t = s.replaceAll('the hub', 'the site').trim();
+  return t && (/^\S+\.\S/.test(t) ? t : t[0].toUpperCase() + t.slice(1)) + (/[.!?]$/.test(t) ? '' : '.');
+}
+/** What the site found wrong with a text, one line each. */
+export function problemsOf(e: unknown): string[] {
+  const p = e instanceof ApiError ? (e.envelope?.data as { problems?: { text?: string; key?: string }[] } | null)?.problems : null;
+  return (p ?? []).filter((x) => x.text).map((x) => (x.key?.includes('.') ? `${sayLabel(x.key, x.key)}: ${x.text}` : x.text!)).slice(0, 6);
+}

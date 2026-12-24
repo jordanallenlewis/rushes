@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { PROFILE_QUESTIONS, profileDraft, profileExplain, profileSlug, validateDraftBody, validateSaveBody } from './profile-builder.mjs';
 import { statusProfile } from './status-profile.mjs';
+import { hub } from './hub.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..', '..');
@@ -437,6 +438,8 @@ route('GET', '/media/{take}/{profile}/live/{stage}/{file}', (req, res, p) => {
 
 // First-run profile builder. The mock keeps saves in memory, but uses the real API's question and response shapes.
 const mockProfiles = new Map();
+const abouts = new Map(); // what the list says about a profile that came from somewhere else
+const tried = new Map(); // take/profile -> the clip that stands for the draft of a shared style
 route('GET', '/api/profiles/{profile}/explain', (req, res, p) => send(res, 200, env('profile explain', profileExplain(p.profile))));
 route('GET', '/api/profile/questions', (req, res) => send(res, 200, env('profile questions', PROFILE_QUESTIONS)));
 // Like a newer serve (capabilities.profile_keys and .profile_preview): a draft or a save may carry "set", reviewed
@@ -565,7 +568,7 @@ route('GET', '/api/profiles', (req, res) => {
     gameplay: 'Edits gameplay around the action (on the roadmap).',
     'short-vertical': 'Creates a vertical edit for short-form video.',
   };
-  send(res, 200, env('profile list', [...base.map((name) => ({ name, description: descriptions[name] ?? '' })), ...[...mockProfiles.keys()].map((name) => ({ name, description: 'Saved profile' }))]));
+  send(res, 200, env('profile list', [...base.map((name) => ({ name, description: descriptions[name] ?? '' })), ...[...mockProfiles.keys()].map((name) => ({ name, description: abouts.get(name) ?? 'Saved profile' }))]));
 });
 route('POST', '/api/takes', async (req, res) => {
   if (NO_NEW) return fail(res, 405, 'serve', 'usage', 'not found', 'update the server to create projects in Studio');
@@ -998,6 +1001,10 @@ route('POST', '/api/takes/{take}/delete', async (req, res, p) => {
   const b = (await body(req)) ?? {};
   const profiles = b.profiles ?? (b.profile ? [b.profile] : []);
   if (!Array.isArray(profiles) || !profiles.length) return fail(res, 400, 'project delete', 'usage', 'name the projects to delete', 'send {"profiles": [...]}');
+  if (profiles.length === 1 && tried.has(`${p.take}/${profiles[0]}`)) { // the draft of a shared style
+    if (b.dry_run !== true) tried.delete(`${p.take}/${profiles[0]}`);
+    return send(res, 200, env('project delete', { take: p.take, dry_run: b.dry_run === true, permanent: false, bytes: 0, projects: [{ profile: profiles[0], name: profiles[0], bytes: 0 }] }));
+  }
   for (const prof of profiles) {
     if (!hasProject(p.take, prof)) return fail(res, 400, 'project delete', 'usage', `no project ${JSON.stringify(prof)} in ${p.take}`, 'list them with rushes project list <take>');
     const live = [...runs.values()].find((x) => x.take === p.take && x.profile === prof && ['running', 'paused'].includes(x.state));
@@ -1224,6 +1231,21 @@ async function startFrom(req, res, p, filterFn) {
   r._copilot = copilotReport(level);
   send(res, 202, env('serve run', view(r)));
 }
+// Shared styles (#826, #827): `--hub <state>`, see hub.mjs; `--no-hub`: a serve without them.
+CAPS.hub = !argv.includes('--no-hub');
+if (CAPS.hub) hub({
+  route, send, env, fail, body, sendFile, argv, takeExists,
+  builtIn: () => BUILT_IN,
+  profiles: { has: (n) => mockProfiles.has(n), set: (n, { about }) => { mockProfiles.set(n, mockProfiles.get(n) ?? ''); abouts.set(n, about); }, delete: (n) => { mockProfiles.delete(n); abouts.delete(n); } },
+  startTry(take, profile, clip) {
+    const id = `${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}-${crypto.randomBytes(4).toString('hex')}`;
+    const d = { run_id: id, state: 'running', take, profile, argv: ['run', take, '--tier', 'draft'], pid: 40000 + runs.size, started: Date.now() / 1000, ended: null, exit_code: null, events_run: null, last_event: null, envelope: null, stderr_tail: '' };
+    runs.set(id, d);
+    if (clip) tried.set(`${take}/${profile}`, clip);
+    setTimeout(() => { if (d.state === 'running') finish(d, 'done', true); }, 12000 / SPEED);
+    return view(d);
+  },
+});
 route('POST', '/api/takes/{take}/run', (req, res, p) => startFrom(req, res, p, (b) => b.only ?? null));
 route('POST', '/api/takes/{take}/rerun', (req, res, p) => startFrom(req, res, p, Object.assign((b) => [b.stage], { rerun: true })));
 
@@ -1491,6 +1513,7 @@ route('GET', '/media/{take}/{profile}/{what}', (req, res, p) => {
   const rd = runDir(p.take, p.profile);
   let f = null;
   if (p.what === 'master') f = exists(path.join(rd, 'out', 'master.mp4')) ? path.join(rd, 'out', 'master.mp4') : mock.master && !mock.replay?.[p.profile] && path.resolve(REPO, mock.master);
+  if (p.what === 'draft' && tried.has(`${p.take}/${p.profile}`)) return sendFile(req, res, tried.get(`${p.take}/${p.profile}`));
   if (p.what === 'draft') {
     if (!CAPS.draft) return fail(res, 404, 'serve media', 'usage', 'no draft (R1 is not merged yet)', 'play the master');
     f = exists(path.join(rd, 'work', 'draft', 'draft.mp4')) ? path.join(rd, 'work', 'draft', 'draft.mp4') : mock.draft && path.resolve(REPO, mock.draft);

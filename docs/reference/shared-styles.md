@@ -5,9 +5,11 @@ paths, no media, no web or e-mail addresses, no programs, no account keys and no
 page describes the file, what may be in it, its lock, and the commands. Why it is built this way is in the
 [design](../design/plans/profile-sharing.md).
 
-There is no online place to publish or fetch styles yet. Send the files any way you like.
+You can send the files any way you like. A **hub** is a site where people publish, find and rate styles. The commands for
+it are [below](#on-the-internet); the hub they ask, `rushes.cloud`, is not open yet. Until it is, `--help` and the studio do not mention
+them, and a command that you type says so without asking the site. With a hub of your own (`RUSHES_HUB_URL`) they are all there.
 
-## Commands
+## Files
 
 ```bash
 rushes profile export my-show                     # writes my-show.rushes-profile.toml and my-show@1.lock.json
@@ -171,4 +173,83 @@ one version looks the same with every Rushes; your own file wins over it. Rushes
 there. A run never downloads a style. The run folder of a style used directly is `_rushes/example--quick-cuts`, and
 `state.json` records the version in `shared_styles`.
 
-The commands that fetch styles into this folder come with the hub ([plan](../design/plans/profile-sharing.md)).
+`rushes profile get` and `try` put styles into this folder.
+
+## On the internet
+
+Looking around and getting a style need no account. Every command takes `--json`. A run never uses the network for a
+style, and Rushes never contacts the hub by itself.
+
+```bash
+rushes profile search quick cuts --kind camera      # find styles
+rushes profile look example/quick-cuts              # one style: versions, ratings
+rushes profile try example/quick-cuts my-take       # a quick draft with it; installs nothing
+rushes profile get example/quick-cuts               # shows what it changes, asks, then writes a profile of yours
+rushes profile update                               # what is new
+rushes profile update quick-cuts                    # shows the difference, asks, then takes the new version
+```
+
+| Command | What it does |
+|---|---|
+| `search [words]` | `--kind`, `--pace`, `--sort best\|new\|name`, `--page` |
+| `look handle/name` | Description, versions, ratings |
+| `get handle/name[@version] [my-name]` | A thin profile of yours: `extends = "hub:handle/name@4"`. Your changes go into that file and win over the style. It never replaces a profile you have |
+| `try handle/name <take>` | A [quick draft](../how-to/draft.md) of one take |
+| `update [my-profile]` | A new version is only taken when you say so. Your own settings stay; the old file is in its [history](../profiles.md#history-export-and-import) |
+| `fork handle/name my-name` | Copies every setting into a profile of yours that follows nobody |
+| `remove my-profile` | Deletes a profile you got; a copy stays in the history. `remove handle/name@4` deletes a stored version nothing here uses |
+| `sign-in`, `sign-out` | A code that you confirm in the browser. Rushes never sees a password. The sign-in is kept in `hub.json` beside your settings, readable only by you. `sign-out` ends it here and on the hub; when the hub cannot be asked, it says so, and you can remove the app on your page there |
+| `publish my-profile` | Shows the whole file and everything that was left out, then asks you to type the style's name. `--as`, `--changes`, `--good-for`, `--not-for` |
+| `withdraw name[@version]` | Takes a style of yours out of the hub. Copies people have stay. Publishing it again makes it public again, with the next number |
+| `rate handle/name --stars 4` | `--aspect pacing=well` (`well`, `so-so`, `badly`), `--good`, `--better`. Public, with your handle |
+| `report handle/name --reason spam` | `--note`. Read by the people who run the hub |
+| `hub`, `hub off`, `hub on` | The state, and the one switch for all of this (`[hub] enabled = false` in `settings.toml`) |
+
+`get`, `update`, `fork`, `remove` and `withdraw` ask before they do anything; `--yes` answers in advance. Without a
+terminal and without `--yes` they only show. `rate`, `report`, `withdraw` and `sign-out` act in your name: without a
+terminal and without `--yes` they are refused. **Nothing but a person at a terminal, or in the studio, can publish**:
+`--yes` does not count there, and an [agent session](../agents.md) can only search and look, without the texts other
+people wrote.
+
+### What makes it safe
+
+- The hub signs a list of all versions with their SHA-256. Rushes has the public key built in and refuses a list that is
+  not signed by it, a list with a lower number than one the same key signed before, and a first list that is more than
+  three days old. A list past its date is refused, and nothing new is installed until there is a newer one. A list older than three days still counts, but Rushes says how
+  old it is: a site without the key could hold back a newer one that blocks a style. **Until the key
+  exists, Rushes refuses every list and installs nothing.**
+- A file is installed only when it is byte for byte the one in the list, and passes every rule on this page again.
+- The list also names blocked versions, with a reason. `get`, `try` and `update` say it and stop. A version whose author
+  has left is known by its SHA-256. One you have keeps working, offline too, and
+  `rushes run` warns until you update or remove it.
+- The list and one file with all styles are kept in your cache folder. `search`, `look` and `get` use them when the hub
+  cannot be reached, is busy or has answered enough for one day. Any copy of these two files, on any site, serves as well as the original.
+- A preview picture or clip is shown only when it is byte for byte the one in the list. A picture is then painted again on your computer.
+- Every answer is limited in size and time, redirects are refused, and texts lose control and invisible characters.
+
+| Variable | Meaning |
+|---|---|
+| `RUSHES_HUB_URL` | Another hub, or a mirror (`https://…`). `none` switches everything off |
+| `RUSHES_HUB_KEY` | The public key of that hub: 32 bytes in base64 |
+
+What a hub answers is described in [hub-api.yaml](hub-api.yaml). Checking the list needs the `hub`
+[extra](../how-to/install.md).
+
+## In the studio
+
+**Find more styles**, under the list in Profiles and under the profiles of a new project, opens the list of shared
+styles. Looking needs no account. The studio's own server talks to the site; your browser loads nothing from elsewhere.
+
+| You want to | Do this |
+|---|---|
+| Find one | Choose a kind of video and a pace, or search. Point at a style, focus it or tap its play button to see the sample move |
+| See what is different | A style's page lists what it changes compared with the profile of your newest project. Choose another profile there |
+| Try it on a video | **Try it on my video** makes a draft of a project you choose, on your own computers. Nothing is uploaded. **Not for me** moves that draft to the trash |
+| Have it | **Get this style** adds it to Profiles. It never changes by itself |
+| Update it | **Check for updates** in Profiles marks a style that has a newer version. Rushes never checks by itself. Its page shows what the update changes and which changes of yours stay. **Back to version …** undoes it |
+| Rate, comment, report | Sign in with the code the studio shows. Nobody rates their own style |
+| Share yours | **Share this style** on a profile of yours shows what becomes public and what stays with you. Type the style's full name to publish it |
+| Share a new version, or withdraw it | On the style's page; Profiles marks it **Public** and leads there. People who have it keep it |
+
+When the site cannot be reached, the studio shows its last copy with the date. Styles you have keep working. The menu
+of the list switches shared styles off: Rushes then never contacts the site for them.

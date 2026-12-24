@@ -82,12 +82,13 @@ gpu = ["torch>=2.2"]                                # BSD-3-Clause; skin and bok
 agent = ["mcp>=2.3,<3"]                             # MIT (tree: MIT/BSD/Apache-2.0); `rushes mcp`, agent adapters (spike)
 discovery = ["zeroconf>=0.154.1"]  # LGPL-2.1-or-later, optional local mDNS announcements and search
 lan = ["cryptography>=42", "spake2>=0.9"]           # Apache-2.0 OR BSD-3-Clause, MIT; share and pair: the TLS certificate, the code exchange
+hub = ["cryptography>=42"]                           # Apache-2.0 OR BSD-3-Clause; checks the signature on the list of shared styles
 cuda = ["faster-whisper>=1.2", "requests>=2.32", "onnxruntime-gpu>=1.18"]   # NVIDIA: CTranslate2 CUDA + ONNX Runtime CUDA EP
 rocm = ["onnxruntime-rocm>=1.18; platform_system == 'Linux'"]  # AMD ROCm EP (wheels from AMD's index; see docs/hardware.md)
 directml = ["onnxruntime-directml>=1.18; platform_system == 'Windows'"]
 apple = ["onnxruntime>=1.18"]                        # CoreML EP ships in the default macOS wheel
-all = ["rushes[asr,align,cut,audio,ocr,matte,face,thumbs,graphics,cards,publish]"]
-serve = ["starlette>=0.46", "uvicorn>=0.34", "websockets>=14", "segno>=1.6"]  # BSD-3 x3, BSD-3 (QR); scripts/licence_check.py
+all = ["rushes[asr,align,cut,audio,ocr,matte,face,thumbs,graphics,cards,publish,hub]"]
+serve = ["starlette>=0.46", "uvicorn>=0.34", "websockets>=14", "segno>=1.6", "cryptography>=42"]  # BSD-3 x3, BSD-3 (QR), Apache-2.0 OR BSD-3 (the signed list of shared styles); scripts/licence_check.py
 
 [project.urls]
 Homepage = "https://rushes.cloud/"

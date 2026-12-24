@@ -68,6 +68,31 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/profiles/{profile}/learn", "profile learn"),
     ("POST", "/api/profiles/{profile}/learn", "profile learn"),
     ("POST", "/api/profiles/{profile}/notes", "profile notes"),
+    ("POST", "/api/profiles/{profile}/update", "profile update"),
+    ("POST", "/api/profiles/{profile}/back", "profile restore"),
+    ("POST", "/api/profiles/{profile}/remove", "profile remove"),
+    ("POST", "/api/profiles/{profile}/publish", "profile publish"),
+    ("GET", "/api/hub", "profile hub"),
+    ("POST", "/api/hub", "profile hub"),
+    ("GET", "/api/hub/styles", "profile search"),
+    ("GET", "/api/hub/styles/{handle}/{name}", "profile look"),
+    ("GET", "/api/hub/styles/{handle}/{name}/poster.jpg", None),
+    ("GET", "/api/hub/styles/{handle}/{name}/clip.mp4", None),
+    ("POST", "/api/hub/styles/{handle}/{name}/compare", "profile diff"),
+    ("GET", "/api/hub/styles/{handle}/{name}/comments", None),
+    ("POST", "/api/hub/styles/{handle}/{name}/comments", None),
+    ("POST", "/api/hub/comments/{id}/remove", None),
+    ("GET", "/api/hub/people/{handle}", None),
+    ("POST", "/api/hub/styles/{handle}/{name}/get", "profile get"),
+    ("POST", "/api/hub/styles/{handle}/{name}/fork", "profile fork"),
+    ("POST", "/api/hub/styles/{handle}/{name}/try", "profile try"),
+    ("POST", "/api/hub/styles/{handle}/{name}/rating", "profile rate"),
+    ("POST", "/api/hub/styles/{handle}/{name}/rating/remove", None),
+    ("POST", "/api/hub/styles/{handle}/{name}/report", "profile report"),
+    ("POST", "/api/hub/styles/{handle}/{name}/withdraw", "profile withdraw"),
+    ("GET", "/api/hub/updates", "profile update"),
+    ("POST", "/api/hub/signin", "profile sign-in"),
+    ("POST", "/api/hub/signout", "profile sign-out"),
     ("GET", "/api/takes/{take}/files", None),
     ("POST", "/api/takes/{take}/name", "project rename"),
     ("POST", "/api/takes/{take}/delete", "project delete"),
@@ -130,6 +155,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
     ``parser`` is ``rushes.cli.build_parser()``, passed in: the CLI must stay out of every stage fingerprint."""
     sub = next(a for a in parser._actions if getattr(a, "choices", None) and hasattr(a, "_name_parser_map"))  # noqa: SLF001
     run_flags = {s for a in sub.choices["run"]._actions for s in a.option_strings}  # noqa: SLF001
+    profile_actions = next(a for a in sub.choices["profile"]._actions if a.dest == "action").choices  # noqa: SLF001
     from ..setkeys import is_safe_set_key  # noqa: PLC0415
 
     return {
@@ -168,6 +194,8 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "readiness": True,
         "sharing": True,
         "storyboard": "storyboard" in sub.choices,  # GET /storyboard, POST .../edits and .../make, /media/{take}/@light (#849)
+        # /api/hub and below: shared styles from the internet, once there is a site to ask; whether it is on is in GET /api/hub
+        "hub": "search" in list(profile_actions),  # as the help lists it (hub.offered): no stage may import the hub
         "example": _example_bundled(),  # POST /api/takes/example: false in an install without the sample take
     }
 
