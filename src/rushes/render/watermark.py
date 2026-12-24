@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..pipeline import StageFailed
+from ..util import any_of
 from .compose import _esc
 
 if TYPE_CHECKING:
@@ -86,7 +87,8 @@ def chain(mark: Mark, W: int, H: int, skip: list[tuple[float, float]] | None = N
     x = f"W-w-{m}" if mark.corner.endswith("right") else str(m)
     y = f"H-h-{m}" if mark.corner.startswith("bottom") else str(m)
     on = [f"gte(t,{mark.start:.6f})"] + ([f"lt(t,{mark.end:.6f})"] if mark.end > 0 else [])
-    on += [f"not(between(t,{a:.6f},{b - 1e-6:.6f}))" for a, b in skip or []]
+    if skip:
+        on.append(f"not({any_of([f'between(t,{a:.6f},{b - 1e-6:.6f})' for a, b in skip])})")
     alpha = f",colorchannelmixer=aa={mark.opacity:.4f}" if mark.opacity < 1 else ""
     return (
         f"movie='{_esc(mark.image)}',format=rgba,scale={w}:-1:flags=lanczos{alpha}[wm_img];"

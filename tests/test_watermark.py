@@ -110,3 +110,14 @@ def test_the_fast_path_draws_the_mark_at_its_opacity(tmp_path):
     box = y[:, H - 15 : H - 10, 10:40].mean(axis=(1, 2))
     assert ((box > 100) & (box < 160)).all(), box  # white at half opacity over black, on every frame
     assert y[:, 10:20, W - 40 : W - 15].max() < 30
+
+
+@ffmpeg_only
+def test_a_mark_is_kept_off_more_parts_than_ffmpeg_multiplies_at_once(tmp_path):
+    """ffmpeg refuses an expression of more than 100 terms: 150 parts of a tenth of a second without the mark."""
+    mark = Mark(_logo(tmp_path), "top-right", size=0.25, opacity=1.0)
+    graph = f"[0:v]null[wm_in];{chain(mark, W, H, [(k / 5, k / 5 + 0.1) for k in range(150)])};[wm_out]format=gray"
+    src = ["-f", "lavfi", "-i", f"color=c=black:s={W}x{H}:r=10:d=30"]
+    raw = subprocess.check_output(["ffmpeg", "-v", "error", *src, "-filter_complex", graph, "-f", "rawvideo", "-"])
+    corner = np.frombuffer(raw, np.uint8).reshape(-1, H, W)[:, 10:20, W - 40 : W - 15].mean(axis=(1, 2))
+    assert (corner > 200).tolist() == [k % 2 == 1 for k in range(300)]
