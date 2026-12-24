@@ -1,0 +1,1 @@
+Studio: one gold (#e3b341) is the only colour beside the greys, green for passed and red for failed. A cut you dragged and have not applied yet is shown in it; the mint is gone. A time at the start of an agent's sentence is the same underlined link as a time inside one.

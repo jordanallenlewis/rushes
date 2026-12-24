@@ -24,8 +24,10 @@
   const LAYOUT = 'rushes.home.layout';
   const LAYOUTS = [{ id: '', label: 'Automatic' }, { id: 'grid', label: 'Grid' }, { id: 'list', label: 'List' }];
   const STATE = { ok: { icon: 'check', text: 'Worked' }, failed: { icon: 'warn', text: 'Did not work' }, skipped: { icon: 'dot-lg', text: 'Not tested' } } as const;
-  const section = $derived(sectionOf(app.route.section, app.caps));
-  const listed = $derived(SETTINGS_SECTIONS.filter((x) => sectionShown(x.id, app.caps)));
+  // before the server has said what it can do, the parts are listed as it said last time: the list does not grow under the pointer
+  const parts = $derived({ ai_services: app.has('ai_services'), setup: app.has('setup') });
+  const section = $derived(sectionOf(app.route.section, parts));
+  const listed = $derived(SETTINGS_SECTIONS.filter((x) => sectionShown(x.id, parts)));
   const here = $derived(SETTINGS_SECTIONS.find((x) => x.id === section) ?? SETTINGS_SECTIONS[0]);
   $effect(() => { document.title = `${here.label} · Settings · Rushes`; });
 
@@ -100,7 +102,7 @@
             <div class="set-what"><span id="st-rail">Sidebar as icons</span><small>The names come back with {commands.shown('view.sidebar', 'Mod+\\')}.</small></div>
             <button class="switch" role="switch" aria-labelledby="st-rail" aria-checked={shell.rail} onclick={() => shell.toggleSidebar()}></button>
           </div>
-          {#if app.caps.setup}
+          {#if app.has('setup')}
             <div class="set-row">
               <div class="set-what"><span>Hardware</span><small>This device, the others of your device mesh and the GPU's reservation.</small></div>
               <a class="btn" href="#/hardware">Open Hardware</a>
@@ -111,7 +113,7 @@
             <a class="btn" href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the docs<Icon name="external" size={14} /></a>
           </div>
         </div>
-        {#if app.caps.telemetry}
+        {#if app.has('telemetry')}
           <section aria-labelledby="st-reports">
             <h3 id="st-reports">Usage reports</h3>
             <UsageReports />

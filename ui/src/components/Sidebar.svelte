@@ -42,7 +42,7 @@
 {#snippet nav(sheet: boolean)}
   <nav aria-label={sheet ? 'Mobile' : 'Main'}>
     <a class="row" href="#/" aria-current={onProjects ? 'page' : undefined} title={shell.rail && !sheet ? 'Projects' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="home" /><span class="txt">Projects</span></a>
-    {#if app.caps.new_take}<a class="row" href="#/new" aria-current={app.route.view === 'new' ? 'page' : undefined} title={shell.rail && !sheet ? 'New project' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="plus" /><span class="txt">New project</span></a>{/if}
+    {#if app.has('new_take')}<a class="row" href="#/new" aria-current={app.route.view === 'new' ? 'page' : undefined} title={shell.rail && !sheet ? 'New project' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="plus" /><span class="txt">New project</span></a>{/if}
     {#if recent.length}
       <h2 class="label">Recent</h2>
       <ul class="recent" aria-label="Recent projects">
@@ -53,7 +53,7 @@
     {/if}
     <span class="grow"></span>
     <a class="row" href="#/profiles" aria-current={app.route.view === 'profiles' || app.route.view === 'styles' ? 'page' : undefined} title={shell.rail && !sheet ? 'Profiles' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="profile" /><span class="txt">Profiles</span></a>
-    {#if app.caps.setup}<a class="row" href="#/hardware" aria-current={app.route.view === 'hardware' ? 'page' : undefined} title={shell.rail && !sheet ? 'Hardware' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="chip" /><span class="txt">Hardware</span></a>{/if}
+    {#if app.has('setup')}<a class="row" href="#/hardware" aria-current={app.route.view === 'hardware' ? 'page' : undefined} title={shell.rail && !sheet ? 'Hardware' : undefined} onclick={() => (shell.navOpen = false)}><Icon name="chip" /><span class="txt">Hardware</span></a>{/if}
     {#if settings}<a class="row" href={settings.href} aria-current={app.route.view === 'settings' ? 'page' : undefined} title={shell.rail && !sheet ? settings.label : undefined} onclick={() => (shell.navOpen = false)}><Icon name="settings" /><span class="txt">{settings.label}</span></a>{/if}
     <button class="row" data-command="help.shortcuts" title={shell.rail && !sheet ? 'Keyboard shortcuts' : undefined} onclick={() => { shell.navOpen = false; app.sheet = true; }}><Icon name="keyboard" /><span class="txt">Keyboard shortcuts</span></button>
     <button class="row" data-command="help.open" title={shell.rail && !sheet ? 'Help' : undefined} onclick={() => { shell.navOpen = false; commands.toggle('?'); }}><Icon name="question" /><span class="txt">Help</span></button>
@@ -85,8 +85,11 @@
   .brand { display: inline-flex; align-items: center; gap: var(--s-4); color: var(--c-text); font-weight: 600; text-decoration: none; }
   nav { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--s-1); overflow-y: auto; overflow-x: hidden; }
   .grow { flex: 1; min-height: var(--s-5); }
-  .row { position: relative; flex: none; display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); font: inherit; text-align: left; text-decoration: none; }
+  .row { position: relative; flex: none; display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-sm); padding: 0 var(--s-4); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
   .row:hover { background: var(--c-hover); color: var(--c-text); }
+  .row:active { background: color-mix(in oklch, var(--c-text) 10%, var(--c-hover)); }
+  /* the list scrolls and so clips what is outside a row: the ring is drawn inside it */
+  .row:focus-visible { outline-offset: -2px; }
   .row[aria-current='page'], .row[aria-expanded='true'] { background: var(--c-hover); color: var(--c-text); }
   /* words wrap when the text is large; a project's name stays on one line until less than 12 letters fit */
   .row .txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }

@@ -4,7 +4,7 @@ import { CONTRAST_PAIRS, CONTRASTS, MODES, THEMES, TYPE, contrast, cssVars, mix,
 // The one Rushes palette (studio, desktop app, website, marketing). tokens.ts computes it; these are the published
 // values it must come out as, so a change to the generator that moves a colour fails here.
 const PUBLISHED = {
-  dark: { bg: '#0b0c0f', surface: '#121315', raised: '#18191c', hover: '#202225', line: '#26282b', lineStrong: '#67696c', faint: '#919296', muted: '#afb1b5', text: '#ecedef', success: '#6dc88f', warning: '#f0ba59', danger: '#f2716a' },
+  dark: { bg: '#0b0c0f', surface: '#121315', raised: '#18191c', hover: '#202225', line: '#26282b', lineStrong: '#67696c', faint: '#919296', muted: '#afb1b5', text: '#ecedef', success: '#6dc88f', warning: '#e3b341', danger: '#f2716a' },
   light: { bg: '#f9fafb', surface: '#ffffff', raised: '#f4f5f7', hover: '#e8e9ee', line: '#dedfe4', lineStrong: '#85868a', faint: '#626367', muted: '#515256', text: '#151619', success: '#1e7546', warning: '#955e00', danger: '#b63132' },
 } as const;
 
@@ -61,6 +61,11 @@ describe('design tokens', () => {
     const names = Object.keys(cssVars('dark'));
     expect(names.filter((n) => /running|info/.test(n))).toEqual([]);
     expect(cssVars('dark')['--c-playhead']).toBe('var(--c-danger)');
+  });
+
+  it('what waits to be applied is the gold, never a colour of its own', () => {
+    expect(THEMES.dark.warning).toBe('#e3b341');
+    for (const mode of MODES) expect(cssVars(mode)['--c-changed']).toBe('var(--c-warning)');
   });
 
   it('exports the type ramp, one spacing scale, four heights and four radii', () => {

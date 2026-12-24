@@ -228,3 +228,132 @@ test.describe('New project, a profile that asks less than usual', () => {
     });
   }
 });
+
+// Studio polish: nothing arrives late and pushes the page, the focus ring is whole, and a small control is pressed
+// on 40 px.
+test.describe('nothing jumps, and what is small is easy to hit', () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+  const run = '#/take/sample-take/talking-head/run';
+
+  /** What moved while the page loaded, as "what: from -> to", for the parts of the page named by `within`. */
+  async function jumps(page: Page, hash: string, within: string): Promise<string[]> {
+    await page.addInitScript(() => {
+      const w = window as unknown as { __moved: { node: Node | null; from: number; to: number }[] };
+      w.__moved = [];
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries() as unknown as { hadRecentInput: boolean; sources: { node: Node | null; previousRect: DOMRect; currentRect: DOMRect }[] }[]) {
+          if (!e.hadRecentInput) for (const s of e.sources) w.__moved.push({ node: s.node, from: Math.round(s.previousRect.y), to: Math.round(s.currentRect.y) });
+        }
+      }).observe({ type: 'layout-shift', buffered: true });
+    });
+    await page.goto(hash); // the first visit notes what this server can do
+    await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Hardware' })).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId('version')).toBeVisible();
+    await page.waitForTimeout(600);
+    return page.evaluate((sel) => (window as unknown as { __moved: { node: Node | null; from: number; to: number }[] }).__moved.flatMap((m) => {
+      const el = m.node instanceof Element ? m.node : m.node?.parentElement;
+      return el?.closest(sel) && m.from !== m.to ? [`${el.className}: ${m.from} -> ${m.to}`] : [];
+    }), within);
+  }
+
+  test('the sidebar and the project list are in their place from the first picture', async ({ page }) => {
+    expect(await jumps(page, '#/', '.sidebar, main.home, .display')).toEqual([]);
+  });
+
+  test('the parts and rows of the settings do not move when the server has answered', async ({ page }) => {
+    expect(await jumps(page, '#/settings', '.sidebar, .set-row, .part, .rows')).toEqual([]);
+  });
+
+  /** The part of the focus ring of `el` that a scrolling or clipping parent cuts off, in px (0: the ring is whole). */
+  const ringCut = (el: Locator) => el.evaluate((node) => {
+    const cs = getComputedStyle(node);
+    const out = parseFloat(cs.outlineWidth) + parseFloat(cs.outlineOffset);
+    if (cs.outlineStyle === 'none' || parseFloat(cs.outlineWidth) < 2) return 99;
+    const r = node.getBoundingClientRect();
+    let cut = 0;
+    for (let p = node.parentElement; p; p = p.parentElement) {
+      const pc = getComputedStyle(p);
+      const b = p.getBoundingClientRect();
+      if (pc.overflowX !== 'visible') cut = Math.max(cut, b.left - (r.left - out), r.right + out - b.right);
+      if (pc.overflowY !== 'visible') cut = Math.max(cut, b.top - (r.top - out), r.bottom + out - b.bottom);
+    }
+    return Math.max(0, Math.round(cut * 10) / 10);
+  });
+  async function tabTo(page: Page, el: Locator): Promise<void> {
+    for (let i = 0; i < 60 && !(await el.evaluate((n) => n === document.activeElement)); i++) await page.keyboard.press('Tab');
+    await expect(el).toBeFocused();
+    expect(await el.evaluate((n) => n.matches(':focus-visible'))).toBe(true);
+  }
+
+  test('the focus ring is whole in the sidebar and on the filters of the project list', async ({ page }) => {
+    await page.goto('#/');
+    for (const el of [page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Projects' }), page.getByRole('button', { name: 'Help', exact: true }), page.getByTestId('version'), page.locator('button.chip').first(), page.locator('button.chip').nth(3)]) {
+      await tabTo(page, el);
+      expect(await ringCut(el), await el.innerText()).toBe(0);
+    }
+  });
+
+  test('the focus ring is whole on the steps and the main action over the picture', async ({ page }) => {
+    await page.goto(run);
+    for (const el of [page.locator('.run-view .top .btn.primary'), page.locator('.phases button').first(), page.locator('.phases button').last()]) {
+      await tabTo(page, el);
+      expect(await ringCut(el), await el.innerText()).toBe(0);
+    }
+  });
+
+  /** Is `el` what a press lands on, `dx` and `dy` px from its middle? */
+  const hit = (el: Locator, dx: number, dy: number) => el.evaluate((node, [x, y]) => {
+    const r = node.getBoundingClientRect();
+    const at = document.elementFromPoint(r.left + r.width / 2 + x, r.top + r.height / 2 + y);
+    return at === node || node.contains(at);
+  }, [dx, dy]);
+
+  test('a toolbar button, a tab and a switch are pressed on 40 px, and never on their neighbour', async ({ page }) => {
+    await page.goto(run);
+    const side = page.getByRole('button', { name: 'Hide the sidebar' });
+    const bell = page.getByRole('button', { name: 'Notices' });
+    for (const el of [side, bell]) for (const [dx, dy] of [[0, -19], [0, 19], [-19, 0], [19, 0]]) expect(await hit(el, dx, dy), `${dx},${dy}`).toBe(true);
+    // the button beside the bell keeps all of its own 28 px
+    const more = page.getByRole('button', { name: 'More: cancel run, output folder, shortcuts' });
+    for (const dx of [-13, 13]) expect(await hit(more, dx, 0)).toBe(true);
+    const tab = page.getByRole('tablist', { name: 'Views of this project' }).getByRole('tab', { name: 'Review' });
+    for (const dy of [-19, 19]) expect(await hit(tab, 0, dy)).toBe(true);
+    await page.goto('#/settings');
+    const sw = page.getByRole('switch', { name: 'Sidebar as icons' });
+    for (const [dx, dy] of [[0, -19], [0, 19], [-19, 0], [19, 0]]) expect(await hit(sw, dx, dy), `${dx},${dy}`).toBe(true);
+    await page.mouse.click(...(await sw.boundingBox().then((b) => [b!.x + b!.width / 2, b!.y - 10] as const)));
+    await expect(sw).toHaveAttribute('aria-checked', 'true');
+  });
+
+  test('keep and reject are pressed on 40 px of their row, each on its own half', async ({ page }) => {
+    await page.goto('#/');
+    await resetFeedback(page);
+    await page.goto(review);
+    const row = page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').nth(1);
+    await row.hover();
+    const keep = row.getByRole('button', { name: /^Keep / });
+    const reject = row.getByRole('button', { name: /^Reject / });
+    for (const dy of [-19, 19]) { expect(await hit(keep, 0, dy)).toBe(true); expect(await hit(reject, 0, dy)).toBe(true); }
+    expect(await hit(keep, 11, 0)).toBe(true); // its own edge beside Reject stays its own
+    expect(await hit(reject, -11, 0)).toBe(true);
+  });
+
+  test('a time in a sentence of the agent is one kind of link, and the numbers of a headline keep their width', async ({ page }) => {
+    await page.goto(run);
+    const time = page.locator('.msg p > button.time').first();
+    await expect(time).toBeVisible();
+    // it stands in the line of text: no padding of its own, no taller than the line
+    expect(await time.evaluate((n) => { const p = n.parentElement!; return [getComputedStyle(n).paddingLeft, Math.round(n.getBoundingClientRect().left - p.getBoundingClientRect().left), n.getBoundingClientRect().height <= parseFloat(getComputedStyle(p).lineHeight)]; })).toEqual(['0px', 0, true]);
+    expect(await page.locator('.run-view h1').first().evaluate((n) => getComputedStyle(n).fontVariantNumeric)).toBe('tabular-nums');
+  });
+
+  test('a link that looks like a button has a button’s pointer', async ({ page }) => {
+    await page.goto('#/settings');
+    const link = page.getByRole('link', { name: 'Read the docs' });
+    const button = page.getByRole('button', { name: 'Show exactly what' });
+    expect(await link.evaluate((n) => getComputedStyle(n).cursor)).toBe(await button.evaluate((n) => getComputedStyle(n).cursor));
+    const rows = await page.locator('.sidebar .row').evaluateAll((all) => [...new Set(all.map((n) => getComputedStyle(n).cursor))]);
+    expect(rows).toEqual(['pointer']);
+  });
+});

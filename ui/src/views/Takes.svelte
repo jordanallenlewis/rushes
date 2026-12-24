@@ -176,7 +176,8 @@
 {/snippet}
 
 <Toolbar crumbs={[{ label: 'Projects' }]} {trailing} />
-{#if takes?.length}
+<!-- the row is there while the list loads: the cards do not move down when it has come -->
+{#if takes?.length || (takes === null && !failed)}
   <div class="display">
     <div class="filters" role="group" aria-label="Show">
       {#each HOME_FILTERS as f (f.id)}
@@ -184,7 +185,7 @@
       {/each}
       {#if app.caps.projects && hiddenCount}<button class="chip" aria-pressed={showHidden} onclick={() => (showHidden = !showHidden)}><Icon name="eye-off" size={12} />Hidden<span class="num n">{hiddenCount}</span></button>{/if}
     </div>
-    <span class="count num" aria-live="polite">{shown.length} {shown.length === 1 ? 'project' : 'projects'}</span>
+    <span class="count num" aria-live="polite">{#if takes}{shown.length} {shown.length === 1 ? 'project' : 'projects'}{/if}</span>
     <label class="sort"><span class="sr-only">Sort by</span>
       <select class="input" value={sort} onchange={(e) => setSort(e.currentTarget.value)}><option value="recent">Last run</option><option value="name">Name</option></select>
     </label>
@@ -277,6 +278,7 @@
   .filters { display: flex; align-items: center; gap: var(--s-2); margin-right: auto; min-width: 0; overflow: auto hidden; scrollbar-width: none; }
   .chip { flex: none; border: 0; background: transparent; }
   .chip:hover { color: var(--c-text); }
+  .chip:focus-visible { outline-offset: -2px; }
   .chip[aria-pressed='true'] { background: var(--c-hover); color: var(--c-text); }
   .chip .n { color: var(--c-faint); }
   .count { flex: none; color: var(--c-faint); font-size: var(--fs-sm); }

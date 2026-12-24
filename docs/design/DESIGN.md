@@ -543,8 +543,8 @@ components use token variables only. The theme is System, Dark or Light; System 
 | `text` / `muted` / `faint` | `#ecedef` / `#afb1b5` / `#919296` | `#151619` / `#515256` / `#626367` | text by importance |
 | `accent` / `accentText` | `#ecedef` / `#0b0c0f` | `#151619` / `#ffffff` | the primary action, the focus ring |
 | `success` | `#6dc88f` | `#1e7546` | done (with an icon and a word, never colour alone) |
-| `warning` | `#f0ba59` | `#955e00` | needs attention |
-| `changed` | `#2ee6b6` | `#0b8465` | a dragged cut that waits to be applied, on the timeline |
+| `warning` | `#e3b341` | `#955e00` | needs attention; the one colour beside the greys that is not a state of done or failed |
+| `changed` | the warning colour | the warning colour | a dragged cut that waits to be applied, on the timeline |
 | `danger` / `dangerFill` | `#f2716a` / `#b63132` | `#b63132` / `#b63132` | errors, the playhead, destructive buttons |
 
 Scales, also from `tokens.ts`: text 11, 12, 13 (body), 15, 18, 22 and 28 px; spacing 2 to 64 px in twelve steps; four

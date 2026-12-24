@@ -22,7 +22,7 @@ body {
   overflow: hidden;
 }
 #app { height: 100%; }
-h1, h2, h3, h4 { margin: 0; text-wrap: balance; font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
+h1, h2, h3, h4 { margin: 0; text-wrap: balance; font-variant-numeric: tabular-nums; font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
 p { margin: 0; text-wrap: pretty; }
 button, input, select, textarea { font: inherit; color: inherit; }
 a { color: inherit; cursor: pointer; }
@@ -55,6 +55,8 @@ img, video { outline: 1px solid var(--c-line); outline-offset: -1px; }
   transition-property: background-color, color, transform, opacity;
   transition-duration: var(--m-fast); transition-timing-function: var(--ease);
 }
+/* what looks like a button has a button's pointer, whether it is a button or a link */
+a.btn, .seg > a { cursor: default; }
 .btn:hover { background: color-mix(in oklch, var(--c-text) 10%, var(--c-hover)); }
 .btn:active { transform: scale(0.98); }
 .btn:disabled, .btn[aria-disabled='true'] { opacity: 0.45; transform: none; }
@@ -88,6 +90,7 @@ img, video { outline: 1px solid var(--c-line); outline-offset: -1px; }
 }
 .seg > button:hover:not(:disabled), .seg > a:hover { color: var(--c-text); }
 .seg > [aria-selected='true'], .seg > [aria-checked='true'], .seg > [aria-pressed='true'], .seg > [aria-current='page'], .seg > .on { background: var(--c-hover); color: var(--c-text); }
+.seg > button:active:not(:disabled), .seg > a:active { background: color-mix(in oklch, var(--c-text) 6%, transparent); }
 .seg > button:disabled { opacity: 0.5; }
 
 /* a switch: role="switch" on a button; the track is 28 x 16 */
@@ -96,6 +99,10 @@ img, video { outline: 1px solid var(--c-line); outline-offset: -1px; }
 .switch[aria-checked='true'] { background: var(--c-text); }
 .switch[aria-checked='true']::after { transform: translateX(12px); }
 .switch:disabled, .switch[aria-disabled='true'] { opacity: 0.45; }
+.switch:active:not(:disabled)::after { transform: scale(0.9); }
+.switch[aria-checked='true']:active:not(:disabled)::after { transform: translateX(12px) scale(0.9); }
+/* the track is small, the place to press is not: 40 x 40 around it (a coarse pointer gets 44, below) */
+@media (pointer: fine) { .switch::before { content: ''; position: absolute; inset: -12px -6px; } }
 
 /* a row of the settings: 44 px, the label on the left with its help under it, the control on the right */
 .set-rows { display: flex; flex-direction: column; }
@@ -118,6 +125,7 @@ img, video { outline: 1px solid var(--c-line); outline-offset: -1px; }
   display: inline-flex; align-items: center; gap: var(--s-2); height: var(--h-xs); padding: 0 var(--s-4); border-radius: var(--r-xs);
   background: var(--c-raised); font-size: var(--fs-sm); color: var(--c-muted); white-space: nowrap;
 }
+button.chip:active:not(:disabled) { background: var(--c-hover); }
 .kbd { font: 500 var(--fs-sm) / var(--lh-sm) 'JetBrains Mono Variable', monospace; color: var(--c-muted); border-radius: var(--r-xs); padding: 0 var(--s-2); background: var(--c-hover); }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c-faint); }
 
@@ -128,6 +136,7 @@ img, video { outline: 1px solid var(--c-line); outline-offset: -1px; }
   border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-text); text-align: left; text-decoration: none;
 }
 .menu-list [role='menuitem']:hover, .menu-list [role='menuitem']:focus-visible, .menu-list [role='option']:hover { background: var(--c-hover); outline: none; }
+.menu-list [role='menuitem']:active:not(:disabled), .menu-list [role='option']:active { background: color-mix(in oklch, var(--c-text) 10%, var(--c-hover)); }
 .menu-list [role='menuitem'].danger { color: var(--c-danger); }
 .menu-list [role='menuitem']:disabled { opacity: 0.45; }
 .menu-list hr { width: 100%; height: 1px; margin: var(--s-2) 0; border: 0; background: var(--c-line); }

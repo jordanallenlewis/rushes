@@ -39,8 +39,10 @@ const NEUTRAL: Record<Mode, Record<'bg' | 'surface' | 'raised' | 'hover' | 'line
   dark: { bg: [0.155, C], surface: [0.185, C], raised: [0.215, C], hover: [0.25, C], line: [0.275, C], lineStrong: [0.52, C], faint: [0.66, C], muted: [0.76, C], text: [0.945, 0.003] },
   light: { bg: [0.985, 0.002], surface: [1, 0], raised: [0.97, 0.003], hover: [0.935, C], line: [0.905, C], lineStrong: [0.62, C], faint: [0.5, C], muted: [0.44, C], text: [0.2, C] },
 };
+/** The one accent colour beside the greys: gold, #e3b341, for what needs attention and what waits to be applied. */
+const GOLD: Lch = [0.7905, 0.1385, 85];
 const STATUS: Record<Mode, Record<'success' | 'warning' | 'danger', Lch>> = {
-  dark: { success: [0.76, 0.12, 155], warning: [0.82, 0.13, 80], danger: [0.7, 0.16, 25] },
+  dark: { success: [0.76, 0.12, 155], warning: GOLD, danger: [0.7, 0.16, 25] },
   light: { success: [0.5, 0.11, 155], warning: [0.53, 0.115, 70], danger: [0.52, 0.17, 25] },
 };
 /** The filled destructive button carries white text in both themes. */
@@ -137,8 +139,8 @@ export function colourVars(mode: Mode, contrast: Contrast = 'normal'): Record<st
   const v: Record<string, string> = {};
   for (const [k, val] of Object.entries(palette(mode, contrast))) v[`--c-${kebab(k)}`] = val;
   v['--c-playhead'] = 'var(--c-danger)';
-  // what a person changed and has not applied yet, on the timeline; darker on white, where the mint is hard to see
-  v['--c-changed'] = mode === 'dark' ? '#2ee6b6' : '#0b8465';
+  // what a person changed and has not applied yet, on the timeline: the gold (darker on white, as the warning is)
+  v['--c-changed'] = 'var(--c-warning)';
   v['--c-smoke'] = `rgb(0 0 0 / ${SHADOW[mode].smoke})`;
   // labels drawn over the picture: the picture does not change with the theme, so neither do these
   v['--c-media-scrim'] = 'rgb(0 0 0 / 0.72)';

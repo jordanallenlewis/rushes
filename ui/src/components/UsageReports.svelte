@@ -38,7 +38,8 @@
   const KIND = { waiting: 'Waiting to be sent, exactly like this:', last: 'The last report, exactly like this:', example: 'An example from this computer, exactly as it would be sent:' } as const;
 </script>
 
-{#if line}<p class="line">{line}</p>{/if}
+<!-- the line keeps its place while the answer is on its way: the rows under it do not move -->
+{#if line || (!setup && !now)}<p class="line">{line}</p>{/if}
 <div class="rows">
   <div class="row">
     <div class="what">
@@ -73,7 +74,7 @@
   .row > button { flex: none; }
   .what { display: flex; flex-direction: column; min-width: 0; }
   .what small { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-  .line { margin-bottom: var(--s-3); color: var(--c-muted); }
+  .line { min-height: 1lh; margin-bottom: var(--s-3); color: var(--c-muted); }
   .dim { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .text { padding: var(--s-2) 0 var(--s-5); }
   .text[hidden] { display: none; }

@@ -66,7 +66,9 @@
   .edge:focus-visible::after { background: var(--c-accent); }
   .tabs { flex: none; display: flex; align-items: center; height: var(--w-toolbar); padding: 0 var(--s-5); border-bottom: 1px solid var(--c-line); }
   .tabs .seg { width: 100%; }
-  .tabs .seg button { flex: 1; }
+  .tabs .seg button { position: relative; flex: 1; }
+  /* a 24 px tab in a 44 px row is pressed on 40 px */
+  .tabs .seg button::before { content: ''; position: absolute; inset: -8px 0; }
   .pane { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
   @media (pointer: coarse) { .edge { display: none; } .tabs { height: auto; padding-top: var(--s-4); padding-bottom: var(--s-4); } }
 </style>
