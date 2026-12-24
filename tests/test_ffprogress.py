@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 
 import pytest
@@ -10,6 +11,7 @@ from rushes import ffprogress
 from rushes.events import relay
 
 from .conftest import has_ffmpeg
+from .programs import fake_program, gone
 
 pytestmark = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 
@@ -43,3 +45,16 @@ def test_ffprogress_still_returns_nonzero_process(monkeypatch, tmp_path):
     with relay(lambda message: None):
         result = ffprogress.run(["ffmpeg", "-v", "error", "-i", str(tmp_path / "missing.mp4")], scratch=tmp_path)
     assert isinstance(result, subprocess.CompletedProcess) and result.returncode != 0
+
+
+@pytest.mark.skipif(os.name != "nt", reason="programs behind a starter are how Windows installs them")
+def test_a_stuck_program_behind_a_starter_is_ended_too(monkeypatch, tmp_path):
+    """Chocolatey's ffmpeg.exe starts the real one: stopping only the first left the stuck encoder running."""
+    monkeypatch.setattr(ffprogress, "POLL_S", 0.05)
+    pid = tmp_path / "pid"
+    stuck = f"import os, time\nopen({str(pid)!r}, 'w').write(str(os.getpid()))\ntime.sleep(60)\n"
+    starter = fake_program(tmp_path / "bin", "ffmpeg", stuck)
+    result = ffprogress.run([str(starter)], scratch=tmp_path / "scratch", stall_s=5.0)
+    assert isinstance(result, ffprogress.Stalled)
+    assert gone(int(pid.read_text()))
+    assert list((tmp_path / "scratch").iterdir()) == []

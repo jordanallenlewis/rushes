@@ -15,6 +15,7 @@ import pytest
 
 from rushes import broll_focus as F
 from rushes.render.camera import rect, sample
+from rushes.util import filter_script_flag
 
 ffmpeg_only = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 SRC = (1920, 1080)
@@ -181,7 +182,7 @@ def _frames(graph: str, n: int, w: int, h: int, tmp: Path) -> np.ndarray:
     gf.write_text(graph)
     src = f"testsrc2=s={w}x{h}:r=30:d={n / 30 + 0.2},format=yuv420p"
     raw = subprocess.run(
-        ["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", src, "-filter_complex_script", str(gf), "-map", "[v]"]
+        ["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", src, filter_script_flag(), str(gf), "-map", "[v]"]
         + ["-frames:v", str(n), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
         capture_output=True,
         check=True,
@@ -225,7 +226,7 @@ def test_the_rendered_focus_push_fills_the_frame_with_the_box(tmp_path: Path):
     gf.write_text(g)
     cmd = ["ffmpeg", "-v", "error", "-nostdin"] + [a for i in inputs for a in i]
     raw = subprocess.run(
-        cmd + ["-filter_complex_script", str(gf), "-map", "[v]", "-frames:v", "90", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+        cmd + [filter_script_flag(), str(gf), "-map", "[v]", "-frames:v", "90", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
         capture_output=True,
         check=True,
     ).stdout

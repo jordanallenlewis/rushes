@@ -1,0 +1,1 @@
+On Windows, an FFmpeg that is started through a small starter program (as Chocolatey installs it) is now really stopped when it hangs or takes too long. Before, the studio could wait for it without end, and a stuck encode went on in the background.
