@@ -460,8 +460,8 @@ Questions and ideas: [Start here](https://github.com/jordanallenlewis/rushes/dis
 
 ## Contributors
 
-Thanks to everyone who has made Rushes better. Your first merged pull request adds you here (in the
-[all-contributors](https://allcontributors.org) style; add your own cell in the PR, or a maintainer will):
+Thanks to everyone who has made Rushes better. You do not need to add yourself: once your first pull request is merged,
+a check makes sure you are listed here (in the [all-contributors](https://allcontributors.org) style) before the next release.
 
 <!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
 <!-- prettier-ignore-start -->
@@ -469,11 +469,18 @@ Thanks to everyone who has made Rushes better. Your first merged pull request ad
 <table>
   <tbody>
     <tr>
-      <td align="center" valign="top" width="20%"><a href="https://github.com/chenxiaokeng666-prog"><img src="https://github.com/chenxiaokeng666-prog.png?size=100" width="100px;" alt="chenxiaokeng666-prog"/><br /><sub><b>chenxiaokeng666-prog</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+author%3Achenxiaokeng666-prog" title="Code">code</a></td>
-      <td align="center" valign="top" width="20%"><a href="https://github.com/Iamgs05"><img src="https://github.com/Iamgs05.png?size=100" width="100px;" alt="Iamgs05"/><br /><sub><b>Iamgs05</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+author%3AIamgs05" title="Code">code</a> · <a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+author%3AIamgs05" title="Tests">tests</a></td>
-      <td align="center" valign="top" width="20%"><a href="https://github.com/mehmetalikaner"><img src="https://github.com/mehmetalikaner.png?size=100" width="100px;" alt="mehmetalikaner"/><br /><sub><b>Mehmet Ali Kaner</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+author%3Amehmetalikaner" title="Tests">tests</a></td>
-      <td align="center" valign="top" width="20%"><a href="https://github.com/MRVirus007"><img src="https://github.com/MRVirus007.png?size=100" width="100px;" alt="MRVirus007"/><br /><sub><b>Mohammed Rokerya</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+author%3AMRVirus007" title="Documentation">docs</a></td>
-      <td align="center" valign="top" width="20%"><a href="https://github.com/Numxhaux"><img src="https://github.com/Numxhaux.png?size=100" width="100px;" alt="Numxhaux"/><br /><sub><b>zkin</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+author%3ANumxhaux" title="Documentation">docs</a></td>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/chenxiaokeng666-prog"><img src="https://github.com/chenxiaokeng666-prog.png?size=100" width="100px;" alt="chenxiaokeng666-prog"/><br /><sub><b>chenxiaokeng666-prog</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3Achenxiaokeng666-prog" title="Code">code</a></td>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/Numxhaux"><img src="https://github.com/Numxhaux.png?size=100" width="100px;" alt="Numxhaux"/><br /><sub><b>zkin</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3ANumxhaux" title="Documentation">docs</a></td>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/Iamgs05"><img src="https://github.com/Iamgs05.png?size=100" width="100px;" alt="Iamgs05"/><br /><sub><b>Iamgs05</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3AIamgs05" title="Code">code</a> · <a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3AIamgs05" title="Tests">tests</a></td>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/MRVirus007"><img src="https://github.com/MRVirus007.png?size=100" width="100px;" alt="MRVirus007"/><br /><sub><b>Mohammed Rokerya</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3AMRVirus007" title="Documentation">docs</a></td>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/mehmetalikaner"><img src="https://github.com/mehmetalikaner.png?size=100" width="100px;" alt="mehmetalikaner"/><br /><sub><b>Mehmet Ali Kaner</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3Amehmetalikaner" title="Tests">tests</a></td>
+    </tr>
+    <tr>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/kanalia7355"><img src="https://github.com/kanalia7355.png?size=100" width="100px;" alt="kanalia7355"/><br /><sub><b>kanalia7355</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3Akanalia7355" title="Tests">tests</a></td>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/Dani-Google"><img src="https://github.com/Dani-Google.png?size=100" width="100px;" alt="Dani-Google"/><br /><sub><b>Dani-Google</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3ADani-Google" title="Code">code</a></td>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/NANA-YMS"><img src="https://github.com/NANA-YMS.png?size=100" width="100px;" alt="NANA-YMS"/><br /><sub><b>NANA-YMS</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3ANANA-YMS" title="Tests">tests</a></td>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/2572604069-wq"><img src="https://github.com/2572604069-wq.png?size=100" width="100px;" alt="2572604069-wq"/><br /><sub><b>2572604069-wq</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3A2572604069-wq" title="Tests">tests</a></td>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/vidde7"><img src="https://github.com/vidde7.png?size=100" width="100px;" alt="vidde7"/><br /><sub><b>vidde7</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3Avidde7" title="Code">code</a></td>
     </tr>
   </tbody>
 </table>
