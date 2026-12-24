@@ -342,7 +342,7 @@ def test_the_strategy_is_decided_by_edits_and_kept_with_the_approval(client, tak
     assert send(client, {"op": "b", "say": "Left the rest to Rushes", "set": after["rest"]}).status_code == 200
     assert show(client)["strategy"]["ask"]["hands-on"] == []
     assert decide(client, seen=show(client)["approval"]["seen"]).status_code == 200
-    kept = json.loads((take / "_rushes/talking-head/storyboard.json").read_text())
+    kept = json.loads((take / "_rushes/talking-head/storyboard.json").read_text(encoding="utf-8"))
     said = {d["id"]: d["by"] for d in kept["strategy"]}
     assert said["out"] == "person" and said["look"] == "rushes" and all(d["why"] for d in kept["strategy"])
     assert send(client, {"op": "c", "undo": "a"}).status_code == 200  # one undo takes the answer back

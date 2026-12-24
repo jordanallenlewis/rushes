@@ -53,9 +53,9 @@ from .contract import RushesError
 from .util import user_cache_dir, user_data_dir
 
 URL = "https://rushes.cloud"  # the hub's address; RUSHES_HUB_URL names another one, or "none"
-# Whether that hub is open to people. Until it is, no help text, list of commands or page of the studio mentions what needs
-# it (``offered``), and nothing is asked there: a command that somebody types says that shared styles are not open yet.
-OPEN = False
+# Whether that hub is open to people. Where it is not, no help text, list of commands or page of the studio mentions what
+# needs it (``offered``), and nothing is asked there: a command that somebody types says that shared styles are not open.
+OPEN = True
 NAME = "rushes.cloud"  # what that hub's list says it is the list of
 # The public halves of the keys that may sign that list: the one in use and the next, 32 bytes each in base64. Without a
 # key every list is refused. RUSHES_HUB_KEY gives the key of a hub of your own.
