@@ -128,7 +128,7 @@ class Model:
             "temperature": 0,
             "chat_template_kwargs": {"enable_thinking": False},
         }
-        key = llm.Provider(self.cfg)._key()
+        key = llm.api_key(self.cfg)
         headers = {"content-type": "application/json", **({"authorization": f"Bearer {key}"} if key else {})}
         while True:
             try:

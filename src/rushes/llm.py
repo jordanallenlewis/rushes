@@ -108,6 +108,12 @@ def _strict_ok(schema: Any) -> bool:
     return True
 
 
+def api_key(cfg: dict[str, Any]) -> str | None:
+    """The key of the server ``cfg`` names, from the environment variable it points to."""
+    env = cfg.get("api_key_env") or ""
+    return os.environ.get(env) if env else None
+
+
 class Provider:
     def __init__(self, cfg: dict[str, Any]):
         self.cfg = cfg
@@ -238,8 +244,7 @@ class Provider:
         return parts
 
     def _key(self) -> str | None:
-        env = self.cfg.get("api_key_env") or ""
-        return os.environ.get(env) if env else None
+        return api_key(self.cfg)
 
     def _openai(self, system: str, user: str, p: str, schema: dict | None = None, mode: str = "none") -> str:
         base = (self.cfg.get("base_url") or "").rstrip("/") if p == "openai-compatible" else "https://api.openai.com/v1"
