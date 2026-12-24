@@ -32,7 +32,7 @@ small { font-size: var(--fs-sm); line-height: var(--lh-sm); }
 .num, time, .tc { font-variant-numeric: tabular-nums; }
 .mono { font-family: 'JetBrains Mono Variable', ui-monospace, monospace; }
 img, video { outline: 1px solid var(--c-line); outline-offset: -1px; }
-:focus-visible { outline: 2px solid var(--c-text); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* type: one ramp. 11 px exists only as the uppercase micro label; the three Display sizes use Inter's optical size. */

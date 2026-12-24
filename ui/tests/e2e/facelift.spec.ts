@@ -740,7 +740,7 @@ test.describe('run', () => {
     await expect(steps).toBeHidden();
   });
 
-  test('dark mode: nothing on the run screen is blue or purple; colour is only success, warning, danger', async ({ page }) => {
+  test('dark mode: nothing on the run screen is blue or purple; colour is only gold and danger', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'dark' });
     await open(page);
     await page.locator('.phases button').first().click(); // the steps and the lanes too
@@ -765,7 +765,7 @@ test.describe('run', () => {
       };
       // the hues that are allowed to carry colour, read from the tokens themselves
       const probe = new OffscreenCanvas(1, 1).getContext('2d')!;
-      const allowed = ['--c-success', '--c-warning', '--c-danger', '--c-playhead'].map((name) => {
+      const allowed = ['--c-you', '--c-danger'].map((name) => {
         probe.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
         probe.fillRect(0, 0, 1, 1);
         const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;

@@ -524,7 +524,7 @@
   .grip::after { content: ''; position: absolute; top: 3px; right: 0; left: 0; height: 2px; background: transparent; transition: background-color var(--m-fast) var(--ease); }
   .grip:hover::after, .sizing .grip::after { background: var(--c-line-strong); }
   .grip:focus-visible { outline: none; }
-  .grip:focus-visible::after { background: var(--c-accent); }
+  .grip:focus-visible::after { background: var(--c-focus); }
   .rows { display: grid; grid-template-columns: var(--lab) minmax(0, 1fr); grid-template-rows: var(--over) minmax(0, 1fr); row-gap: var(--gap); height: 100%; }
   .detail { grid-column: 1 / -1; display: grid; grid-template-columns: var(--lab) minmax(0, 1fr); grid-template-rows: 20px minmax(20px, 1fr) 24px 28px 16px; row-gap: var(--gap); min-height: 0; }
   .lab { align-self: center; padding-left: var(--s-5); color: var(--c-faint); font-size: var(--fs-micro); font-weight: 600; letter-spacing: 0.06em; line-height: var(--lh-micro); text-transform: uppercase; white-space: nowrap; }
@@ -547,10 +547,10 @@
   .src svg, .src .tick, .src .viewport { opacity: 0; }
   .overview svg, .tick, .viewport { transition: opacity var(--m-panel) var(--ease); }
   @media (prefers-reduced-motion: reduce) { .blk, .blk span, .overview svg, .tick, .viewport { transition: none; } }
-  /* decision ticks, coloured by state only */
+  /* decision ticks: kept is solid, unsure is broken, rejected is hollow */
   .tick { position: absolute; top: 12px; bottom: 12px; width: 2px; margin-left: -1px; background: var(--c-faint); }
   .tick.kept { background: var(--c-text); }
-  .tick.unsure { background: var(--c-warning); }
+  .tick.unsure { background: repeating-linear-gradient(var(--c-warning) 0 3px, transparent 3px 5px); }
   .tick.rejected { background: transparent; box-shadow: inset 0 0 0 1px var(--c-faint); width: 4px; margin-left: -2px; }
   .viewport { position: absolute; top: 0; bottom: 0; border-radius: var(--r-xs); background: color-mix(in oklch, var(--c-text) 8%, transparent); box-shadow: inset 0 0 0 1px var(--c-line-strong); pointer-events: none; }
   .strip { position: absolute; top: 0; bottom: 0; left: 0; transform-origin: 0 0; }
@@ -565,42 +565,42 @@
   .wave svg { position: absolute; inset: 0; width: 100%; height: 100%; }
   .wave path { stroke: var(--c-muted); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
   .nowave { position: absolute; inset: 0; display: grid; place-items: center; color: var(--c-faint); font-size: var(--fs-sm); pointer-events: none; }
-  /* flags: a pause that runs long is hatched; a join that will read as a jump gets a red tick */
+  /* flags: a pause that runs long is hatched; a join that will read as a jump gets a heavier tick */
   .pause { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, color-mix(in oklch, var(--c-faint) 45%, transparent) 0 2px, transparent 2px 6px); }
   .cut { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--c-line-strong); }
-  .cut.jump { width: 2px; margin-left: -1px; background: var(--c-danger); }
+  .cut.jump { width: 2px; margin-left: -1px; background: var(--c-text); }
   .handle { position: absolute; left: 0; top: 4px; bottom: 4px; width: 8px; margin-left: 2px; padding: 0; border: 0; border-radius: var(--r-xs); background: var(--c-text); box-shadow: var(--e-pop); cursor: ew-resize; touch-action: none; }
   /* At a join the end of one piece and the start of the next share a time: each handle sits on its own piece's side. */
   .handle.out { margin-left: -10px; }
-  .handle.moved { z-index: 1; background: var(--c-changed); }
+  .handle.moved { z-index: 1; background: var(--c-you); }
   /* what a drag brings in is filled, what it leaves out is hatched, until it is applied or dropped */
-  .changed { position: absolute; top: 0; bottom: 0; min-width: 2px; background: color-mix(in srgb, var(--c-changed) 45%, transparent); }
-  .changed.less { background: repeating-linear-gradient(135deg, var(--c-changed) 0 2px, transparent 2px 6px); }
-  .wave .changed.in { border-left: 2px solid var(--c-changed); }
-  .wave .changed.out { border-right: 2px solid var(--c-changed); }
-  .wave .changed.less.in { border-left: 0; border-right: 2px solid var(--c-changed); }
-  .wave .changed.less.out { border-right: 0; border-left: 2px solid var(--c-changed); }
+  .changed { position: absolute; top: 0; bottom: 0; min-width: 2px; background: color-mix(in srgb, var(--c-you) 45%, transparent); }
+  .changed.less { background: repeating-linear-gradient(135deg, var(--c-you) 0 2px, transparent 2px 6px); }
+  .wave .changed.in { border-left: 2px solid var(--c-you); }
+  .wave .changed.out { border-right: 2px solid var(--c-you); }
+  .wave .changed.less.in { border-left: 0; border-right: 2px solid var(--c-you); }
+  .wave .changed.less.out { border-right: 0; border-left: 2px solid var(--c-you); }
   /* what comes back shows its own sound, held at the side of the piece it belongs to */
   .wave .changed { overflow: hidden; contain: strict; }
   .wave .changed svg { right: auto; }
   .wave .changed.in svg { right: 0; left: auto; }
   .wave .changed path { stroke: var(--c-text); }
-  .words b { position: absolute; top: 0; bottom: 0; overflow: hidden; contain: strict; color: var(--c-changed); font-size: var(--fs-micro); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 24px; text-align: center; white-space: nowrap; }
+  .words b { position: absolute; top: 0; bottom: 0; overflow: hidden; contain: strict; color: var(--c-you-text); font-size: var(--fs-micro); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 24px; text-align: center; white-space: nowrap; }
   .handle::after { content: ''; position: absolute; inset: -8px -12px -8px -2px; }
   .handle.out::after { inset: -8px -2px -8px -12px; }
   .words i { position: absolute; top: 3px; bottom: 3px; overflow: hidden; padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-hover); color: var(--c-muted); font-size: var(--fs-micro); font-style: normal; line-height: 18px; white-space: nowrap; }
-  /* one span per decision; its fill says its state */
+  /* one span per decision; its fill says its state: kept is solid, unsure has a broken edge, rejected is hollow and struck through; the one you picked has the gold ring */
   .mark { position: absolute; top: 4px; height: 20px; min-width: 4px; overflow: hidden; padding: 0 var(--s-2); border: 0; border-radius: var(--r-xs); background: color-mix(in srgb, var(--c-faint) 40%, var(--c-raised)); color: var(--c-text); font-size: var(--fs-micro); line-height: 20px; text-align: left; text-overflow: ellipsis; white-space: nowrap; box-shadow: inset 1px 0 0 var(--c-raised); transition: background-color var(--m-fast) var(--ease); }
   .two .mark { top: 1px; height: 12px; line-height: 12px; }
   .two .mark.low { top: 15px; }
   .mark.point { width: 4px; margin-left: -2px; padding: 0; background: var(--c-faint); }
   .mark.kept { background: color-mix(in srgb, var(--c-text) 38%, var(--c-raised)); }
   .mark.kept.point { background: var(--c-text); }
-  .mark.unsure { background: color-mix(in srgb, var(--c-warning) 28%, var(--c-raised)); box-shadow: inset 2px 0 0 var(--c-warning); }
-  .mark.unsure.point { background: var(--c-warning); }
+  .mark.unsure { background: var(--c-raised); outline: 1px dashed var(--c-warning); outline-offset: -1px; }
+  .mark.unsure.point { background: repeating-linear-gradient(var(--c-warning) 0 3px, transparent 3px 5px); outline: 0; }
   .mark.rejected { background: var(--c-raised); box-shadow: inset 0 0 0 1px var(--c-line-strong); color: var(--c-faint); text-decoration: line-through; }
   .mark:hover { background: color-mix(in srgb, var(--c-text) 24%, var(--c-raised)); }
-  .mark.current { box-shadow: inset 0 0 0 1px var(--c-text); }
+  .mark.current { box-shadow: inset 0 0 0 2px var(--c-you); }
   .pins { background: transparent; }
   .pin { position: absolute; top: 3px; width: 10px; height: 10px; margin-left: -5px; padding: 0; border: 0; border-radius: 50% 50% 50% 0; background: var(--c-warning); transform: rotate(-45deg); }
   .headwrap { position: absolute; top: var(--s-2); right: var(--s-5); bottom: var(--s-2); left: var(--lab); pointer-events: none; }
@@ -624,7 +624,7 @@
     .handle.out::before { left: auto; right: 2px; }
     .handle::before { content: ''; position: absolute; left: 2px; width: 10px; top: 0; bottom: 0; border-radius: var(--r-xs); background: var(--c-text); box-shadow: var(--e-pop); }
     .handle.moved { background: transparent; }
-    .handle.moved::before { background: var(--c-changed); }
+    .handle.moved::before { background: var(--c-you); }
     .detail { grid-template-rows: 20px minmax(44px, 1fr) 24px 28px 16px; }
     .tl:has(.srct) { --over: 44px; }
     .srct { height: 44px; min-width: 44px; right: 0; }

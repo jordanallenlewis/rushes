@@ -311,7 +311,7 @@
   .state.run { color: var(--c-text); }
   .state.run .dot { background: var(--c-text); animation: pulse 1.6s var(--ease) infinite; }
   .state.ok .dot { background: var(--c-success); }
-  .state.warn .dot { background: var(--c-warning); }
+  .state.warn .dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--c-warning); }
   .state.ask .dot { background: var(--c-text); }
   .bar { height: 2px; margin-top: var(--s-3); border-radius: var(--r-xs); background: var(--c-line); overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--c-text); transition: width var(--m-base) var(--ease); }

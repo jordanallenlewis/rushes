@@ -523,8 +523,8 @@
   input[type='range']:disabled { opacity: 0.45; }
   /* the focus ring is on the knob: a ring around the whole track would cover the words under it */
   input[type='range']:focus-visible { outline: none; }
-  input[type='range']:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--c-accent); outline-offset: 2px; }
-  input[type='range']:focus-visible::-moz-range-thumb { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+  input[type='range']:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--c-focus); outline-offset: 2px; }
+  input[type='range']:focus-visible::-moz-range-thumb { outline: 2px solid var(--c-focus); outline-offset: 2px; }
   .ends { display: flex; justify-content: space-between; color: var(--c-faint); font-size: var(--fs-micro); line-height: var(--lh-micro); }
   .keys { display: grid; gap: var(--s-1); margin-top: var(--s-4); }
   .keys.bare { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-2); }
