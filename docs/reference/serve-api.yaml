@@ -1235,6 +1235,17 @@ paths:
         "409": {$ref: "#/components/responses/Error"}
         "502": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
+  /api/hub/account:
+    get:
+      tags: [serve]
+      summary: "Ask the site whether it still knows the sign-in: {handle, may_write, since}. signed_out when it does not. Only from the computer the server runs on (403 not_here)"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "502": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
   /api/hub/signin:
     post:
       tags: [cli]
@@ -1265,6 +1276,7 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/files:
     get:
       tags: [serve]
