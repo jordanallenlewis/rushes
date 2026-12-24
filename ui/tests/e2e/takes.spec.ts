@@ -53,7 +53,7 @@ test('bad deep links show an error instead of a fake run', async ({ page }) => {
   await expect(page.getByText('Reconnecting', { exact: true })).toHaveCount(0);
 });
 
-test('completed projects lead to their output', async ({ page }) => {
+test('a finished project opens where its video can be watched and changed', async ({ page }) => {
   await page.route('**/api/takes', (route) =>
     route.fulfill({
       contentType: 'application/json',
@@ -65,7 +65,10 @@ test('completed projects lead to their output', async ({ page }) => {
     }),
   );
   await page.goto('');
-  await page.getByRole('button', { name: 'Open video', exact: true }).click();
+  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(page).toHaveURL(/#\/take\/finished-take\/talking-head\/review$/);
+  await page.goBack();
+  await page.getByRole('button', { name: 'Outputs', exact: true }).click(); // the files it made are one press away too
   await expect(page).toHaveURL(/#\/take\/finished-take\/talking-head\/outputs$/);
 });
 
