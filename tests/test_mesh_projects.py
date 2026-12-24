@@ -831,3 +831,31 @@ def test_an_older_rushes_says_so(hostile):
     while (d := c.get("/api/mesh").json()["data"]["devices"][0])["state"] == "checking" and time.monotonic() < end:
         time.sleep(0.05)
     assert d["state"] == "update" and d["level"] == "none"
+
+
+def test_the_command_line_says_the_same(tmp_path, monkeypatch, capsys):
+    """`rushes worker projects`, for a device without a screen."""
+    from rushes import mesh, worker
+    from rushes.cli import main
+    from rushes.serve.mesh_holder import Kept
+
+    home, take = tmp_path / "share", tmp_path / "root" / "trip"
+    take.mkdir(parents=True)
+    home.mkdir()
+    monkeypatch.setattr(worker, "share_folder", lambda: home)
+    files = mesh.Files(home / "pairs.json", tmp_path / "workers.json")
+    monkeypatch.setattr(mesh.Files, "at", staticmethod(lambda *a: files))
+    with files.change() as d:
+        d.grants.append({"id": "p1", "name": "Notebook", "sha256": "0" * 64, "added": 1.0, "used": None})
+
+    def said(*argv: str) -> dict:
+        assert main(["worker", "projects", *argv, "--json"]) == 0
+        return json.loads(capsys.readouterr().out)["data"]
+
+    assert said()["pairs"] == [{"id": "p1", "name": "Notebook", "own": None, "projects": None}]
+    assert said("p1", "--allow", "--mine")["pairs"][0] == {"id": "p1", "name": "Notebook", "own": True, "projects": True}
+    assert said("p1", "--refuse")["pairs"][0]["projects"] is False
+    assert said("--keep", str(take))["kept"] == [str(take.resolve())] and Kept(home).all()
+    assert said("--show", str(take))["kept"] == []
+    assert main(["worker", "projects", "nobody", "--allow"]) != 0
+    assert main(["worker", "projects", "--allow"]) != 0

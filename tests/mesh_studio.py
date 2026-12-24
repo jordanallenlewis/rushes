@@ -37,6 +37,7 @@ def main() -> None:
         share_host=given["share_host"],
         share_port=given.get("share_port", 0),
         share_again=given.get("share_again", False),
+        ui_dir=Path(given["ui"]) if given.get("ui") else None,
     )
     app = build_app(cfg)
     if say := given.get("say"):

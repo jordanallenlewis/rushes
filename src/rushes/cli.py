@@ -1286,6 +1286,39 @@ def _worker_both(args: argparse.Namespace) -> int:
     return 0
 
 
+def _worker_projects(args: argparse.Namespace) -> int:
+    """`rushes worker projects`: which paired devices may open the projects here, and what is kept from them."""
+    from . import mesh  # noqa: PLC0415
+    from .serve.mesh_holder import Kept  # noqa: PLC0415
+    from .worker import share_folder, share_pairs  # noqa: PLC0415
+
+    kept = Kept(share_folder())
+    said = {"own": args.own, "projects": args.allow}
+    if args.id is None and any(v is not None for v in said.values()):
+        raise RushesError("usage", "say which device", fix="rushes worker projects ID --allow")
+    if args.id is not None:
+        if all(v is None for v in said.values()):
+            raise RushesError("usage", "say --allow, --refuse, --mine or --not-mine", fix="rushes worker projects ID --allow")
+        if mesh.Files.at().say(args.id, **said) is None:
+            raise RushesError("usage", f"no pair {args.id!r} on this device", fix="rushes worker pairs lists them")
+    for folder, keep in ((args.keep, True), (args.show, False)):
+        if folder is not None:
+            take = Path(folder).expanduser()
+            if keep and not take.is_dir():
+                raise RushesError("usage", f"no project folder {folder}", fix="name the folder of the project")
+            kept.set(take, keep)
+    rows = [{k: p[k] for k in ("id", "name", "own", "projects")} for p in share_pairs().pairs()]
+    words = {
+        True: "may open the projects here",
+        False: "cannot open the projects here",
+        None: "cannot open the projects here (not asked yet)",
+    }
+    lines = [f"{r['id']}  {r['name'] or '-'}  {words[r['projects']]}{'  your own device' if r['own'] else ''}" for r in rows]
+    lines += [f"kept on this device: {p}" for p in sorted(kept.all())]
+    _out(args, {"pairs": rows, "kept": sorted(kept.all())}, "\n".join(lines) or "no device is paired with this one")
+    return 0
+
+
 def cmd_worker(args: argparse.Namespace) -> int:
     from . import workers  # noqa: PLC0415
 
@@ -1334,6 +1367,8 @@ def cmd_worker(args: argparse.Namespace) -> int:
             _out(args, {"workers": rows}, "\n".join(lines) or "no other device: rushes worker pair ADDRESS")
         elif args.worker_cmd == "both":
             return _worker_both(args)
+        elif args.worker_cmd == "projects":
+            return _worker_projects(args)
         elif args.worker_cmd == "remove":
             if not workers.remove(args.id):
                 raise RushesError("usage", f"no paired worker {args.id!r}", fix="rushes worker list shows them")
@@ -3066,6 +3101,19 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--json", action="store_true")
     w = wsub.add_parser("pairs", help="the devices paired with this one, which may use it while it is shared")
     w.add_argument("--remove", metavar="ID", help="remove this pair on both devices")
+    w.add_argument("--json", action="store_true")
+    w = wsub.add_parser("projects", help="which paired devices may open the projects on this one, and which projects stay here")
+    w.add_argument("id", nargs="?", help="a pair (rushes worker pairs); without it: list them")
+    g = w.add_mutually_exclusive_group()
+    g.add_argument("--allow", action="store_true", default=None, help="it may see, play, change and run the projects here")
+    g.add_argument("--refuse", dest="allow", action="store_false", default=None, help="it may not (what every pair starts with)")
+    g = w.add_mutually_exclusive_group()
+    g.add_argument(
+        "--mine", dest="own", action="store_true", default=None, help="it is your own device: your AI services work for it"
+    )
+    g.add_argument("--not-mine", dest="own", action="store_false", default=None, help="it is somebody else's")
+    w.add_argument("--keep", metavar="FOLDER", help="keep this project on this device: paired devices do not see it")
+    w.add_argument("--show", metavar="FOLDER", help="show it to them again")
     w.add_argument("--json", action="store_true")
     w = wsub.add_parser("copies", help="how much disk space the copies of footage from paired devices take; remove them")
     w.add_argument("--clear", action="store_true", help="remove every copy that is not in use (never an original)")
