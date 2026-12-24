@@ -54,7 +54,7 @@ export function taskRows(
     const view = seen && !seen.ended && (!r.events_run || !seen.run || seen.run === r.events_run) ? seen : undefined;
     const lastSecs = secs[taskKey(r)] ?? {};
     return {
-      id: r.run_id, take: r.take, profile: r.profile, name: name(r), state: r.state, phase: phaseText(r, view, lastSecs),
+      id: r.run_id, take: r.take, profile: r.profile, name: name(r), state: r.state, phase: phaseText(r, view, lastSecs) + (r.started_by ? ` · started by ${r.started_by}` : ''),
       progress: view?.order.length ? overallProgress(view, lastSecs) : null,
       elapsed: typeof r.started === 'number' ? Math.max(0, now - r.started) : null,
       left: view && r.state === 'running' ? runEta({ ...view, lastT: now }, lastSecs) : null,

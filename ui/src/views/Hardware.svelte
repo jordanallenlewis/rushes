@@ -603,8 +603,9 @@
                   <button class="btn sm danger" aria-label="Remove {p.name || 'this device'}" onclick={() => removePair(p)}>Remove</button>
                   {#if app.hereCaps.mesh_projects}
                     <div class="rights">
-                      <label><span>May open the projects here</span><button class="switch" role="switch" aria-checked={p.projects === true} aria-label="{p.name || 'This device'} may open the projects here" disabled={sharingBusy} onclick={() => sayPair(p, { allow: p.projects !== true })}></button></label>
-                      <label title="AI services work on projects only between your own devices"><span>My own device</span><button class="switch" role="switch" aria-checked={p.own === true} aria-label="{p.name || 'This device'} is my own device" disabled={sharingBusy} onclick={() => sayPair(p, { own: p.own !== true })}></button></label>
+                      <label><span>May open the projects here</span><button class="switch" role="switch" aria-checked={p.projects === true} aria-label="{p.name || 'This device'} may open the projects here" disabled={sharingBusy || !app.mesh.atHome} onclick={() => sayPair(p, { allow: p.projects !== true })}></button></label>
+                      <label title="AI services work on projects only between your own devices"><span>My own device</span><button class="switch" role="switch" aria-checked={p.own === true} aria-label="{p.name || 'This device'} is my own device" disabled={sharingBusy || !app.mesh.atHome} onclick={() => sayPair(p, { own: p.own !== true })}></button></label>
+                      {#if !app.mesh.atHome}<small class="rights-note">Only the person at the device itself can change this.</small>{/if}
                     </div>
                   {/if}
                 </li>
@@ -628,6 +629,7 @@
 {#if adding}<AddWorker ownAddress={sharing?.address ?? hw?.address} onclose={() => (adding = false)} onadded={added} />{/if}
 
 <style>
+  .rights-note { flex-basis: 100%; color: var(--c-muted); }
   .hardware { flex: 1; min-height: 0; display: flex; }
   .pane { flex: 1; min-width: 0; overflow: auto; padding: var(--s-4) var(--s-6) var(--s-8); }
   .side { flex: none; display: flex; min-height: 0; }

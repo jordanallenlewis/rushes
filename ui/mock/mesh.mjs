@@ -30,7 +30,7 @@ export function mesh({ port, token, sharing, paired, kept, route, send, env, fai
       last = { capabilities: { ...caps, ...Object.fromEntries(ONLY_HERE.map((k) => [k, false])) }, takes: (await read('/api/takes')).map((t) => ({ ...t, path: t.take })), seen: Date.now() / 1000 - 1 };
     }
     const row = { device: DEVICE, worker: 'w-edit', name: 'Edit suite', ...last, ...there };
-    send(res, 200, env('serve mesh', { devices: paired.some((w) => w.id === 'w-edit') ? [there.level === 'none' ? { ...row, takes: [] } : row] : [], ask: sharing.pairs.filter((p) => p.projects === null).map(({ id, name }) => ({ id, name })), opened: sharing.pairs.some((p) => p.projects) }));
+    send(res, 200, env('serve mesh', { devices: paired.some((w) => w.id === 'w-edit') ? [there.level === 'none' ? { ...row, takes: [] } : row] : [], ask: sharing.pairs.filter((p) => there.here !== false && p.projects === null).map(({ id, name }) => ({ id, name })), opened: sharing.pairs.some((p) => p.projects), here: there.here !== false }));
   });
   route('POST', '/api/sharing/pairs/{pair}/projects', async (req, res, p) => {
     const b = await body(req); const pair = sharing.pairs.find((x) => x.id === p.pair);

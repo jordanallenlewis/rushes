@@ -141,6 +141,7 @@
         ontoggle={() => (failureOpen = !failureOpen)} onremedy={remedy} onsign={signOff} onboard={() => app.go({ view: 'storyboard' })}
         onreview={() => app.go({ view: 'review' })} onoutputs={() => app.go({ view: 'outputs' })} onresume={() => startRun({ from: summary.stoppedStage ?? undefined })}
       />
+      {#if s.active?.started_by}<p class="by" data-testid="started-by">Started by {s.active.started_by}</p>{/if}
     {/if}
     {#if !neverRan}<RunPhases {names} run={r} lastSecs={s.lastSecs} bind:detailsOpen bind:selected {readOnly} onrerun={rerun} />{/if}
     {#if detailsOpen && !s.active && (lastTurn || (!readOnly && app.caps.versions && s.status?.versions?.length))}
@@ -157,6 +158,7 @@
 </div>
 
 <style>
+  .by { margin: var(--s-2) 0 0; color: var(--c-muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
   h1 { font-size: var(--fs-xl); }
   .next { margin: var(--s-2) 0 var(--s-5); color: var(--c-muted); }
   .sources { max-width: 44rem; }

@@ -55,6 +55,7 @@ describe('what can be changed', () => {
   it.each([
     [{ state: 'offline' }, 'Offline', undefined], [{ state: 'closed', level: 'full' }, 'Closed there', undefined],
     [{ state: 'not_allowed', level: 'none' }, 'Not allowed', undefined], [{ state: 'not_shared' }, 'Not shared', undefined],
+    [{ state: 'bad_answer' }, 'No clear answer', undefined],
     [{ level: 'look', version: '0.5.0', update: 'this computer' }, 'Look only', true],
   ] as const)('%o says why', (o, short, look) => {
     const s = stop(o as Partial<MeshDevice>)!;

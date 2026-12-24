@@ -16,6 +16,8 @@ export class Mesh {
   ask = $state.raw<MeshPair[]>([]);
   /** A paired device may open the projects of this one. */
   opened = $state(false);
+  /** This page is open on the device itself, where its owner decides who may do what. */
+  atHome = $state(true);
   /** The devices were read at least once. */
   known = $state(false);
   /** "Later" on the question: until this window is opened again. */
@@ -35,6 +37,7 @@ export class Mesh {
         this.devices = got.devices;
         this.ask = got.ask;
         this.opened = got.opened === true;
+        this.atHome = got.here !== false;
       }
       this.known = true;
     } catch { /* the devices stay as they were; the page itself says when Rushes is away */ }
@@ -56,6 +59,7 @@ export class Mesh {
     const d = this.find(id);
     if (!d) return this.known ? { short: 'Not paired', text: 'That device is not in your device mesh any more. Pair with it again in Hardware.' } : null;
     if (d.state === 'offline') return { short: 'Offline', text: `${d.name} does not answer. Nothing can be changed here until it is back.` };
+    if (d.state === 'bad_answer') return { short: 'No clear answer', text: `${d.name} gives an answer this Rushes does not understand. Restart Rushes there, then look again.` };
     if (d.state === 'closed') return { short: 'Closed there', text: `Rushes is not open on ${d.name}. Open it there to work on this project.` };
     if (d.state === 'not_shared') return { short: 'Not shared', text: `${d.name} is not shared now. Switch on “Others may use this device” there, in Hardware.` };
     if (d.state === 'not_allowed') return { short: 'Not allowed', text: `${d.name} does not let this device open its projects. Its owner can allow it there, in Hardware.` };

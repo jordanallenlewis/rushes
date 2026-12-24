@@ -163,3 +163,13 @@ for (const theme of ['dark', 'light'] as const) for (const width of [390, 1440])
     }
   });
 }
+
+test('opened on another computer, the studio asks nothing and changes no permission', async ({ page }) => {
+  await say(page, { here: false });
+  await page.goto('#/'); await page.reload();
+  await expect(card(page, 'sample-take')).toBeVisible();
+  await expect(page.getByTestId('mesh-ask')).toHaveCount(0);
+  await page.goto('#/hardware');
+  await expect(page.getByRole('switch', { name: 'Edit suite may open the projects here' })).toBeDisabled();
+  await expect(page.getByText('Only the person at the device itself can change this.').first()).toBeVisible();
+});
