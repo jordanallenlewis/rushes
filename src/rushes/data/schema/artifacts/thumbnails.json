@@ -151,6 +151,10 @@
         "additionalProperties": false
       }
     },
+    "summary": {
+      "description": "The result in plain words when fewer thumbnails were made than asked for, else empty.",
+      "type": "string"
+    },
     "steps": {
       "type": "object",
       "additionalProperties": {"type": "number", "minimum": 0}
