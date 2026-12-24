@@ -17,7 +17,7 @@ from rushes.cli import build_parser, main
 from rushes.contract import RushesError, contract
 
 from .conftest import SAMPLE_ARGS, has_ffmpeg
-from .programs import STUBBORN, fake_program, set_home
+from .programs import STUBBORN, fake_program, set_home, without_agent_programs
 from .programs import gone as _gone
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "agent" / "claude-stream.ndjson"
@@ -1424,3 +1424,19 @@ def test_read_only_profile_tools_expose_only_name_hardware_set():
 
     for tool in ("rushes_profile_show", "rushes_profile_validate"):
         assert set(TOOLS[tool].schema["properties"]) == {"name", "hardware", "set"}, tool
+
+
+def test_no_test_can_start_a_real_agent_program(tmp_path):
+    """tests/conftest.py takes them off PATH, for the tests and for every program they start."""
+
+    from rushes.agent.detect import KNOWN
+
+    assert not [cli.exe for cli in KNOWN if shutil.which(cli.exe)]
+    here, other = tmp_path / "mixed", tmp_path / "plain"
+    fake_program(here, "claude", "raise SystemExit(3)")
+    fake_program(here, "useful", "print('useful')")
+    fake_program(other, "tool", "print('tool')")
+    path = without_agent_programs(os.pathsep.join([str(here), str(other)]))
+    assert shutil.which("claude", path=path) is None and shutil.which("tool", path=path)
+    if os.name != "nt":  # there the whole folder is left out
+        assert shutil.which("useful", path=path)

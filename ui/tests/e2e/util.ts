@@ -31,7 +31,10 @@ export const applyButton = (page: Page) => page.getByRole('button', { name: /^Ap
 // Review's detail timeline shows a part of the video around the playhead: put the playhead at `t` (a click on the
 // overview, which is the whole video), then say where an output time is on the detail tracks.
 export async function seekOverview(page: Page, t: number): Promise<void> {
-  const dur = Number(await page.getByRole('slider', { name: 'Playhead' }).getAttribute('aria-valuemax'));
+  // Right after a load the length is still 0.001 s: a click worked out from that lands at the far end of the timeline.
+  const length = async () => Number(await page.getByRole('slider', { name: 'Playhead' }).getAttribute('aria-valuemax'));
+  await expect.poll(length).toBeGreaterThan(t);
+  const dur = await length();
   const o = (await page.getByTestId('overview').boundingBox())!;
   await page.mouse.click(o.x + Math.min(0.999, t / dur) * o.width, o.y + o.height / 2);
 }

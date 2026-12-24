@@ -288,4 +288,5 @@ On this repository, CI runs on the maintainer's self-hosted Linux runners: every
 that is destroyed afterwards, with no secrets and an internet-only network. Release and publishing jobs run on a
 separate trusted pool that never takes a pull-request job. On your fork, the same workflows run on GitHub-hosted
 runners, so you can see CI results before opening the PR. macOS and Windows install checks run on GitHub-hosted
-runners. Workflow changes in a pull request are reviewed with extra care, and every action is pinned by commit SHA.
+runners, and so do the Windows tests (`windows.yml`): a short set on every pull request, the whole suite after a merge.
+Workflow changes in a pull request are reviewed with extra care, and every action is pinned by commit SHA.

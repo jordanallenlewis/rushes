@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from .programs import without_agent_programs
+
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "examples" / "sample-take"
 os.environ.setdefault("RUSHES_QUIET", "1")
@@ -28,6 +30,10 @@ os.environ["RUSHES_SETTINGS"] = str(ROOT / "tests" / "no-settings.toml")
 # and no test ever asks the real site for shared styles (tests that want a hub start their own, the ``fake_hub`` fixture)
 os.environ["RUSHES_HUB_URL"] = "none"
 os.environ.pop("RUSHES_HUB_KEY", None)
+
+
+# the controller of a parallel run does this once; its workers inherit the result
+os.environ["PATH"] = without_agent_programs(os.environ.get("PATH", ""))
 
 
 def _import_every_stage() -> None:
