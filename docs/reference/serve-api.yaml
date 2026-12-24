@@ -1576,7 +1576,7 @@ paths:
   /api/takes/{take}/feedback:
     get:
       tags: [cli]
-      summary: rushes feedback show <take> (the take's feedback.json; an empty document when there is none)
+      summary: "rushes feedback show <take> (the take's feedback.json; an empty document when there is none), and rev: which version of the file that is"
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -1589,7 +1589,9 @@ paths:
         each id once, each decision against the run's current review pack (work/draft/review.json, when there is one:
         the id exists, the action and fields suit its section, overlay params are reviewed keys of their owner),
         move framing params, and the top-level `profile`: SAFE_SET_KEYS only, values valid for the profile schema.
-      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+        With `rev` (from GET) nothing is written when another version was saved since: 409, `data.code` is `changed`.
+        The answer has the new `rev`.
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}, {name: rev, in: query, schema: {type: string}}]
       requestBody:
         content:
           application/json:
@@ -1597,6 +1599,7 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/feedback/apply:
     post:
       tags: [cli]

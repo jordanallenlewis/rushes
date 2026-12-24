@@ -112,4 +112,28 @@ describe('Save feedback is unsaved only while something differs from the file', 
     expect(s.feedbackFile().decisions).toEqual([]);
     expect(s.feedbackFile().text).toContain('Key lines only');
   });
+
+  it('a save that somebody else was ahead of writes nothing, keeps yours, and Load theirs is one step', async () => {
+    const { app, s } = await session();
+    const { ApiError } = await import('../../src/lib/api');
+    const theirs = { schema: 'rushes.feedback/1' as const, decisions: [], notes: [{ t: 1, text: 'theirs' }], rev: 'b' };
+    const read = vi.spyOn(app.client, 'feedback').mockResolvedValue({ schema: 'rushes.feedback/1', decisions: [], notes: [], rev: 'a' });
+    const save = vi.spyOn(app.client, 'saveFeedback').mockImplementation(async (_t, _p, _f, rev) => {
+      if (rev === 'b') return { rev: 'c' };
+      throw new ApiError(409, { ok: false, data: { code: 'changed' }, error: { kind: 'locked', message: 'x', fix: 'y' } } as never);
+    });
+    const toast = vi.spyOn(app, 'toast').mockImplementation(() => undefined);
+    await s.loadFeedback();
+    s.edit((fb, changes) => ({ fb: addNote(fb, 2, 'mine'), changes }));
+    expect(await s.saveFeedback()).toBe(false);
+    expect(save.mock.calls[0][3]).toBe('a');
+    expect(s.feedbackFile().notes?.[0].text).toBe('mine');
+    read.mockResolvedValue(theirs);
+    toast.mock.calls[0][3]!.run();
+    await vi.waitFor(() => expect(s.feedbackFile().notes?.[0].text).toBe('theirs'));
+    expect(s.fb.dirty).toBe(false);
+    s.undo();
+    expect(s.feedbackFile().notes?.[0].text).toBe('mine');
+    expect(await s.saveFeedback()).toBe(true);
+  });
 });

@@ -58,9 +58,11 @@ known author (a file written by hand) has no ``by``.
 from __future__ import annotations
 
 import copy
+import hashlib
 import math
 import os
 import re
+import threading
 import time
 from contextlib import nullcontext
 from pathlib import Path
@@ -1622,6 +1624,17 @@ def write_always(base_profile: Any, always: list[dict], take: Path) -> list[dict
 MAX_BYTES = 1 << 20  # a feedback file written over the API stays small (it holds ids, votes and short notes)
 
 
+def rev(take: Path) -> str:
+    """Which version of ``<take>/feedback.json`` is saved now: a page says which one it changed (`save`)."""
+    try:
+        return hashlib.sha256(path(take).read_bytes()).hexdigest()[:16]
+    except FileNotFoundError:
+        return "none"
+
+
+_SAVING = threading.Lock()  # two pages of one studio, or a paired device: look and write are one step
+
+
 def read_doc(take: Path) -> dict:
     """``<take>/feedback.json`` as it is, or an empty file's content when there is none yet (``rushes feedback show``)."""
     p = path(take)
@@ -1630,13 +1643,26 @@ def read_doc(take: Path) -> dict:
     return read_artifact(p, "feedback")
 
 
-def save(take: Path, run: Path, doc: object, base_profile: Any) -> dict:
+class Changed(RushesError):
+    """The file was saved by somebody else since the page read it; nothing was written."""
+
+    def __init__(self, where: str):
+        super().__init__(
+            "locked",
+            "Somebody else saved choices for this video since you opened it.",
+            fix="Load theirs, then add yours.",
+            file=where,
+        )
+
+
+def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | None = None) -> dict:
     """Check a whole feedback file and write it to ``<take>/feedback.json`` (``rushes feedback save``; the studio's
     POST /feedback). Checked like ``apply`` checks it, before anything is written: the schema, one entry per decision
     id, each entry against the review pack the reviewer saw (``<run>/work/draft/review.json``, when there is one: an
     unknown id, a change the decision does not take, an overlay or move value that is not allowed; an entry the
     applied-log already holds is skipped, as apply skips it: a re-run gives the pieces it touched new ids), and ``profile``
-    keys against ``SAFE_SET_KEYS`` and their values against the profile schema. Nothing is applied here."""
+    keys against ``SAFE_SET_KEYS`` and their values against the profile schema. Nothing is applied here. ``since`` is the
+    `rev` the page read: when another one was saved since, `Changed` and nothing is written."""
     import json  # noqa: PLC0415
 
     from .artifacts import _check, write_artifact  # noqa: PLC0415
@@ -1683,6 +1709,9 @@ def save(take: Path, run: Path, doc: object, base_profile: Any) -> dict:
         if bad:
             raise _usage(f"{where}: " + "; ".join(bad), fix="drop the key; a take may set only SAFE_SET_KEYS", where=where)
         with_take_values(base_profile, doc["profile"], where)  # a value the schema refuses is a usage error now
-    write_artifact(Path(take) / BY_FILE, "feedback_by", {"entries": _authors(doc, read_doc(take), authors(take))})
-    write_artifact(path(take), "feedback", doc)
+    with _SAVING:
+        if since is not None and since != rev(take):
+            raise Changed(where)
+        write_artifact(Path(take) / BY_FILE, "feedback_by", {"entries": _authors(doc, read_doc(take), authors(take))})
+        write_artifact(path(take), "feedback", doc)
     return {"path": where, **doc}
