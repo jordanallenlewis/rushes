@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import ipaddress
+import itertools
 import json
 import os
 import re
@@ -11,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -307,27 +310,102 @@ def open_shared(path: Path) -> int:
     return msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
 
 
-def put_in_place(tmp: Path, dst: Path, *, attempts: int = 12) -> None:
-    """``os.replace`` for a finished file somebody may be watching: ``dst`` is swapped for ``tmp`` in one step.
+_OLD_FILE = re.compile(r"^\.(.+)\.(\d+)-\d+\.old$")  # the file a new one is taking the place of, while that happens
+_SWAPS = itertools.count(1)
+_swapping = threading.Lock()  # one swap at a time in this program: `restore_replaced` never meets one half done
+SWAP_S = 5.0  # longer than any swap takes, with all its waiting
 
-    Windows refuses that step while any program has ``dst`` open. A reader that used ``open_shared`` (the studio)
-    lets the old file be removed first; any other reader is waited for, about 2 seconds in all."""
+
+def _swap_held(tmp: Path, dst: Path) -> None:
+    """``dst`` moves to a second name beside it, ``tmp`` takes its place, and only then the old file is removed. If the
+    second step fails, the old file goes back; if the program dies in between, `restore_replaced` puts it back."""
+    old = dst.with_name(f".{dst.name}.{os.getpid()}-{next(_SWAPS)}.old")
+    with _swapping:
+        os.rename(dst, old)
+        try:
+            os.rename(tmp, dst)
+        except BaseException:
+            _put_back(old, dst)
+            raise
+        _remove(old)
+
+
+def _put_back(old: Path, dst: Path, tries: int = 12) -> bool:
+    """The old file under its own name again; a virus scanner that just opened it is waited for."""
+    for i in range(tries):
+        if os.path.lexists(dst):  # a newer file stands there
+            return _remove(old)
+        try:
+            os.rename(old, dst)
+            return True
+        except OSError:
+            if i < tries - 1:
+                time.sleep(min(0.005 * 2**i, 0.4))
+    log(f"WARNING: {dst.name} could not get its name back; it is kept as {old} and put back when the next run starts")
+    return False
+
+
+def _remove(p: Path) -> bool:
+    """Whether ``p`` is gone. A program that still has it open can refuse that: the next run removes it."""
+    try:
+        os.chmod(p, 0o600)  # Windows does not remove a read-only file
+        os.unlink(p)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def restore_replaced(folder: Path, *, below: bool = True) -> int:
+    """What a program that ended in the middle of `put_in_place` left in ``folder`` (and ``below`` it): a file whose
+    place is empty goes back there, one whose successor stands is removed. How many. Only Windows leaves any."""
+    if sys.platform != "win32":
+        return 0
+    found = []
+    for at, inside, names in os.walk(folder):
+        found += [(Path(at) / n, Path(at) / m[1], int(m[2])) for n in names if (m := _OLD_FILE.match(n))]
+        if not below:
+            inside.clear()
+    if any(pid != os.getpid() and _pid_alive(pid) for _, _, pid in found):
+        time.sleep(SWAP_S)  # that program is in the middle of it, or only has the number of one that is gone
+    settled = 0
+    for old, dst, _ in sorted((f for f in found if f[0].exists()), key=lambda f: -f[0].stat().st_mtime_ns):
+        with _swapping:
+            empty = not os.path.lexists(dst)
+            if _put_back(old, dst):
+                settled += 1
+                if empty:
+                    log(f"{dst.name}: a run ended while it was being replaced; the earlier file is back")
+    return settled
+
+
+def put_in_place(tmp: Path, dst: Path, *, attempts: int = 12) -> None:
+    """``os.replace`` for a finished file somebody may be watching: ``dst`` is ``tmp`` afterwards, or what it was.
+
+    Windows refuses to replace a file that any program has open, but lets it be renamed when that program shares it
+    (``open_shared``, the studio): see `_swap_held`. A reader that does not share it is waited for, about 2 seconds in
+    all; then the error names the file. The old file is never removed before the new one stands."""
     delay = 0.005
     for i in range(attempts):
         try:
             os.replace(tmp, dst)
             return
-        except PermissionError:
-            if sys.platform != "win32" or i == attempts - 1 or not os.path.isfile(tmp):
+        except PermissionError as e:
+            if sys.platform != "win32" or not os.path.isfile(tmp):
                 raise
-        try:
-            os.unlink(dst)
-            if i == 0:
-                continue
-        except OSError:  # held by a reader that does not share it
-            pass
-        time.sleep(delay)
-        delay = min(delay * 2, 0.4)
+            refused = e
+        if os.path.isfile(dst):
+            try:
+                _swap_held(tmp, dst)
+                return
+            except OSError:  # held by a reader that does not share it, or something still looks at the new file
+                pass
+        if i < attempts - 1:
+            time.sleep(delay)
+            delay = min(delay * 2, 0.4)
+    said = "this file or its new version is open in another program; close it and try again (the file stays as it was)"
+    raise PermissionError(errno.EACCES, said, str(dst)) from refused
 
 
 def link_into_place(src: Path, dst: Path) -> None:

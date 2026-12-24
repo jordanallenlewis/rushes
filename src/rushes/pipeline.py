@@ -47,7 +47,7 @@ from .cache import RunLock, hashes_memo, read_text_shared, rush_hashes, stage_ke
 from .contract import RushesError
 from .events import Events
 from .profiles import Profile
-from .util import fhash, jload, jsave, log, now, stderr_of
+from .util import fhash, jload, jsave, log, now, restore_replaced, stderr_of
 
 if TYPE_CHECKING:
     from .engines import Engines
@@ -1159,6 +1159,7 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
         with _edits_lock(ctx):
             from .draft_held import promote_held  # noqa: PLC0415 - out/ files a draft held back (v0.3 R1)
 
+            restore_replaced(ctx.outdir)
             promote_held(ctx)
             ctx._shared.pop("ai_jobs", None)
             ctx._shared.pop("qa_heal", None)

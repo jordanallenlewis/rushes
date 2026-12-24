@@ -13,7 +13,7 @@ from .contract import RushesError
 from .fonts import INTER_DIR
 from .range_cache import DEFAULT_MAX_GB, RangeCache, default_root
 from .timeline import intro_frame_range, output_fps
-from .util import fhash, jload, jsave, put_in_place
+from .util import fhash, jload, jsave, put_in_place, restore_replaced
 
 LABEL_HOLD = 0.8
 TRANSITION = 0.25
@@ -522,6 +522,7 @@ def assemble(clips: list[Path], labels: list[str], out: Path) -> Path:
 
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
+    restore_replaced(out.parent, below=False)
     durations: list[float] = []
     filters: list[str] = []
     cmd = ["ffmpeg", "-v", "error", "-y"]

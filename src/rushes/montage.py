@@ -51,7 +51,7 @@ from PIL import Image
 
 from .contract import RushesError
 from .ffpipe import Pipe
-from .util import put_in_place
+from .util import put_in_place, restore_replaced
 
 STILLS = {".png", ".jpg", ".jpeg", ".webp"}
 CLIPS = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
@@ -666,6 +666,7 @@ def render(plan: Plan, out: Path) -> dict:
     n, h, fps = plan.frames, plan.hold_start, plan.fps
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
+    restore_replaced(out.parent, below=False)
     tmp = out.with_name(out.stem + ".part" + out.suffix)
     with tempfile.TemporaryDirectory(dir=out.parent) as d:
         head = Path(d) / "head.mp4"

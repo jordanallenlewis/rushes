@@ -1,9 +1,11 @@
 """What differs between Windows and the other systems: the encoding of text files and of programs' output, the longest
-command line, and asking whether a process still runs. Every test here runs on every system."""
+command line, files that are open, and asking whether a process still runs. Windows is simulated where the test is not
+running there."""
 
 from __future__ import annotations
 
 import ast
+import contextlib
 import io
 import json
 import os
@@ -12,6 +14,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pysubs2
 import pytest
@@ -356,20 +359,185 @@ def test_a_new_render_takes_the_place_of_a_video_that_is_being_watched(tmp_path)
         os.close(watching)
 
 
-def test_a_file_that_stays_open_is_waited_for_and_then_said(tmp_path, monkeypatch):
-    monkeypatch.setattr(util.time, "sleep", lambda _s: None)
-    monkeypatch.setattr(util.sys, "platform", "win32")
+class Windows:
+    """What Windows refuses, on any system. ``held``: open without sharing, so neither replaced, renamed nor removed;
+    ``shared``: open the way ``open_shared`` does it, so renamed and removed but never replaced in one step."""
 
-    def refused(*_a, **_k):
-        raise PermissionError(13, "in use")
+    def __init__(self, monkeypatch, *held: Path, shared: tuple[Path, ...] = ()):
+        self.held, self.shared, self.slept = set(held), set(shared), 0.0
+        self.replace, self.rename, self.unlink = os.replace, os.rename, os.unlink
+        self.before_rename = lambda a, b: None
+        fake = SimpleNamespace(**{k: getattr(os, k) for k in dir(os) if not k.startswith("__")})
+        fake.replace, fake.rename, fake.unlink = self._replace, self._rename, self._unlink
+        monkeypatch.setattr(util, "os", fake)
+        monkeypatch.setattr(util, "sys", SimpleNamespace(platform="win32"))
+        monkeypatch.setattr(util, "time", SimpleNamespace(sleep=self._sleep))
+        monkeypatch.setattr(util, "_pid_alive", lambda pid: pid == 1)
 
-    monkeypatch.setattr(util.os, "replace", refused)
-    monkeypatch.setattr(util.os, "unlink", refused)
-    new = tmp_path / "new"
-    new.write_bytes(b"x")
-    with pytest.raises(PermissionError):
-        util.put_in_place(new, tmp_path / "old")
-    assert new.exists()
+    def _sleep(self, s):
+        self.slept += s
+
+    def _refuse(self, *paths):
+        if any(Path(p) in self.held for p in paths):
+            raise PermissionError(13, "in use")
+
+    def _replace(self, a, b):
+        self._refuse(a, b, *(p for p in [Path(b)] if p in self.shared))
+        if Path(b) in self.shared:
+            raise PermissionError(13, "in use")
+        self.replace(a, b)
+
+    def _rename(self, a, b):
+        self.before_rename(Path(a), Path(b))
+        self._refuse(a)
+        if os.path.lexists(b):
+            raise FileExistsError(17, "exists")
+        self.rename(a, b)
+
+    def _unlink(self, p):
+        self._refuse(p)
+        self.unlink(p)
+
+
+@pytest.fixture
+def two(tmp_path):
+    old, new = tmp_path / "master.mp4", tmp_path / "master.tmp.mp4"
+    old.write_bytes(b"old")
+    new.write_bytes(b"new")
+    return old, new
+
+
+def _leftovers(folder: Path) -> list[Path]:
+    return sorted(folder.rglob(".*.old"))
+
+
+def test_a_shared_file_is_kept_until_the_new_one_stands(two, monkeypatch):
+    old, new = two
+    win, there = Windows(monkeypatch, shared=(old,)), []
+    win.before_rename = lambda a, b: there.append(sorted(p.read_bytes() for p in old.parent.iterdir()))
+    util.put_in_place(new, old)
+    assert old.read_bytes() == b"new" and not new.exists() and not _leftovers(old.parent)
+    assert there == [[b"new", b"old"]] * 2 and win.slept == 0  # both films exist at every step
+
+
+@pytest.mark.parametrize("held", ["old", "new"])
+def test_a_file_that_stays_open_is_waited_for_and_then_said(two, monkeypatch, held):
+    """Open without sharing: a player that has the old film, a virus scanner on the new one."""
+    old, new = two
+    win = Windows(monkeypatch, old if held == "old" else new, shared=(old,))
+    with pytest.raises(PermissionError, match="open in another program.*master.mp4"):
+        util.put_in_place(new, old)
+    assert (old.read_bytes(), new.read_bytes()) == (b"old", b"new") and not _leftovers(old.parent)
+    assert 1 < win.slept < 40  # waits have an end
+
+
+def test_a_file_that_is_let_go_in_time_is_replaced(two, monkeypatch):
+    old, new = two
+    win = Windows(monkeypatch, old)
+    monkeypatch.setattr(util.time, "sleep", lambda s: win.held.clear())
+    util.put_in_place(new, old)
+    assert old.read_bytes() == b"new" and not _leftovers(old.parent)
+
+
+@pytest.mark.parametrize("error", [OSError(5, "disk"), KeyboardInterrupt()])
+def test_a_failure_between_the_two_steps_puts_the_old_film_back(two, monkeypatch, error):
+    old, new = two
+    win = Windows(monkeypatch, shared=(old,))
+
+    def fail(a, b):
+        if a == new:
+            raise error
+
+    win.before_rename = fail
+    with pytest.raises(type(error) if isinstance(error, KeyboardInterrupt) else PermissionError):
+        util.put_in_place(new, old)
+    assert old.read_bytes() == b"old" and new.exists() and not _leftovers(old.parent)
+
+
+CRASH = """
+import os, sys
+from pathlib import Path
+from types import SimpleNamespace
+from rushes import util
+old, new = Path(sys.argv[1]), Path(sys.argv[2])
+rename = os.rename
+os.rename = lambda a, b: rename(a, b) if Path(a) == old else os._exit(9)  # as if the power went
+util._swap_held(new, old)
+"""
+
+
+def test_a_crash_between_the_two_steps_loses_nothing(two, monkeypatch):
+    """The film is missing under its name; the next run puts it back before it does anything else."""
+    old, new = two
+    assert subprocess.run([sys.executable, "-c", CRASH, str(old), str(new)]).returncode == 9
+    assert not old.exists() and [p.read_bytes() for p in _leftovers(old.parent)] == [b"old"] and new.exists()
+    Windows(monkeypatch)
+    assert util.restore_replaced(old.parent) == 1
+    assert old.read_bytes() == b"old" and not _leftovers(old.parent)
+    assert util.restore_replaced(old.parent) == 0
+
+
+def test_leftovers_are_settled_when_a_run_starts(two, tmp_path, monkeypatch):
+    old, new = two
+    win = Windows(monkeypatch)
+    sub = tmp_path / "out"
+    sub.mkdir()
+    for name, text, at in ((".a.mp4.7-1.old", b"older", 1), (".a.mp4.9-1.old", b"newer", 2), (".b.mp4.1-1.old", b"b", 1)):
+        (sub / name).write_bytes(text)
+        os.utime(sub / name, (at, at))
+    (tmp_path / ".master.mp4.7-2.old").write_bytes(b"before")  # its successor stands: not needed any more
+    (tmp_path / ".notes.old").write_bytes(b"a person's own file")
+    held = sub / ".c.mp4.7-3.old"
+    held.write_bytes(b"c")
+    (sub / "c.mp4").write_bytes(b"new c")
+    win.held.add(held)  # still being watched: next time
+    assert util.restore_replaced(tmp_path, below=False) == 1 and not (sub / "a.mp4").exists()
+    assert util.restore_replaced(tmp_path) == 3
+    assert (sub / "a.mp4").read_bytes() == b"newer" and (sub / "b.mp4").read_bytes() == b"b" and old.read_bytes() == b"old"
+    assert _leftovers(tmp_path) == [tmp_path / ".notes.old", held] and win.slept >= util.SWAP_S  # process 1 still runs
+
+
+def test_every_run_settles_what_the_last_one_left(tmp_path, monkeypatch):
+    from rushes import pipeline
+
+    class Settled(Exception):
+        pass
+
+    def seen(folder):
+        assert folder == ctx.outdir
+        raise Settled
+
+    ctx = SimpleNamespace(outdir=tmp_path / "run", take=tmp_path, _shared={})
+    monkeypatch.setattr(pipeline, "restore_replaced", seen)
+    monkeypatch.setattr(pipeline, "_edits_lock", lambda _ctx: contextlib.nullcontext())
+    with pytest.raises(Settled):
+        pipeline.run(ctx)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="how Windows itself treats an open file")
+@pytest.mark.parametrize("share", range(8))
+def test_a_film_open_in_every_way_windows_knows(two, share):
+    """Share bits: 1 read, 2 write, 4 delete. Renaming needs the last one; without it the old film stays as it was."""
+    import ctypes
+    from ctypes import wintypes
+
+    old, new = two
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.restype = wintypes.HANDLE
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = k.CreateFileW(str(old), 0x80000000, share, None, 3, 0x80, None)
+    assert handle != wintypes.HANDLE(-1).value
+    try:
+        if share & 4:
+            util.put_in_place(new, old)
+        else:
+            with pytest.raises(PermissionError, match="open in another program"):
+                util.put_in_place(new, old, attempts=3)
+    finally:
+        k.CloseHandle(handle)
+    assert old.read_bytes() == (b"new" if share & 4 else b"old") and new.exists() is not bool(share & 4)
+    util.restore_replaced(old.parent)
+    assert not _leftovers(old.parent)
 
 
 def test_a_missing_file_is_missing_for_the_shared_open_too(tmp_path):
