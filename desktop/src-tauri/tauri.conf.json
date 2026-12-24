@@ -14,7 +14,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg", "msi", "appimage", "deb"],
+    "targets": ["app", "msi", "appimage", "deb"],
     "publisher": "Rushes",
     "homepage": "https://github.com/jordanallenlewis/rushes",
     "license": "Apache-2.0",

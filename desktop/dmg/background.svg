@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="460" viewBox="0 0 660 460" font-family="Inter">
+  <!-- The picture behind the icons of Rushes-macos-arm64.dmg. scripts/desktop_dmg.py draws it at 1x and 2x and says where
+       the icons go. Finder writes their names itself: macOS 26 writes them in black in both its light and its dark
+       appearance, so both cards are light. Only neutrals, and gold for the last arrow. The bottom 60 points are only seen
+       when Finder's title bar is thinner than planned. -->
+  <rect width="660" height="460" fill="#0b0b0c"/>
+  <text x="330" y="59" text-anchor="middle" font-size="24" font-weight="700" letter-spacing="-.4" fill="#ededef">Drag Rushes to Applications</text>
+
+  <rect x="60" y="92" width="208" height="208" rx="30" fill="#ededef"/>
+
+  <!-- where it goes: an empty place of the same shape -->
+  <rect x="392" y="92" width="208" height="208" rx="30" fill="#c8c8ca"/>
+  <rect x="399" y="99" width="194" height="194" rx="23" fill="none" stroke="#0b0b0c" stroke-opacity=".5" stroke-width="2" stroke-linecap="round" stroke-dasharray="7.3 7.3"/>
+
+  <g fill="none" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M293 166l18 18-18 18" stroke="#ededef" stroke-opacity=".45"/>
+    <path d="M319 166l18 18-18 18" stroke="#ededef"/>
+    <path d="M345 166l18 18-18 18" stroke="#e3b341"/>
+  </g>
+
+  <text x="330" y="341" text-anchor="middle" font-size="13" font-weight="500" fill="#ededef">Did your Mac refuse to open it?</text>
+  <text x="330" y="361" text-anchor="middle" font-size="13" font-weight="400" fill="#a9a9b2">See the steps at rushes.cloud/install/mac</text>
+</svg>
