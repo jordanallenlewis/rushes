@@ -196,6 +196,16 @@ def ctx_factory(tmp_path: Path):
     return make
 
 
+def heard_voice(path: Path, seconds: float = 1.0) -> None:
+    """A stand-in ``voice.wav`` with something on it, for a test that fakes the recogniser: transcribe never gives a
+    silent track to one."""
+    import numpy as np
+    import soundfile as sf
+
+    t = np.arange(int(16000 * seconds)) / 16000
+    sf.write(path, (0.1 * np.sin(2 * np.pi * 220 * t)).astype(np.float32), 16000)
+
+
 # ------------------------------------------------------------------------------------------------ one sample-take run
 # The CC0 sample take goes through every stage once per test session (once per xdist worker group: the first worker
 # builds it under a file lock, the others reuse it). Tests get a private copy of the take and its run folder, so they

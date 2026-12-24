@@ -229,6 +229,13 @@ export function diskPath(outdir: string | null | undefined, path: string): strin
   return `${outdir.replace(/[\\/]+$/, '')}${sep}${path.split('/').join(sep)}`;
 }
 
+/** The folder an output lies in, by name: the project's run and the folder inside it. The full path has the names of a
+ * person's own folders in it, so it is only given when somebody copies it or opens the folder. */
+export function folderName(outdir: string | null | undefined, path: string): string {
+  const parts = [outdir?.split(/[\\/]+/).filter(Boolean).pop() ?? '', ...path.split('/').slice(0, -1)];
+  return parts.filter(Boolean).join('/');
+}
+
 /** The cues of an SRT file as lines with their start time. */
 export function srtCues(text: string, max = 400): { at: string; text: string }[] {
   return text

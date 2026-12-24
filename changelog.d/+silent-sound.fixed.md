@@ -1,0 +1,1 @@
+A recording with a silent or nearly silent sound track, or none at all, is now edited as a silent video (kept by what is seen, with the profile's music under all of it) and the run finishes. It used to be cut down to half a second and stop, because the speech recogniser made words up from the silence.

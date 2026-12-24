@@ -1,0 +1,31 @@
+name: Contributors
+# Everyone whose change is merged is in the README's Contributors table. After every push to main, daily and by hand this
+# compares the table with GitHub's list (scripts/contributors.py). While somebody is missing, one issue, "Credit these
+# contributors in the README", names them; it closes by itself once the table is complete. release.yml runs the same
+# check and stops the release while somebody is missing.
+# It proposes no change itself: a pull request opened with this token starts no checks, so it could never be merged. A
+# maintainer runs `python3 scripts/contributors.py --write` and opens the pull request.
+# Runs main's code only. Logins reach the script as data, never a shell command or an expression.
+on:
+  push:
+    branches: [main]
+  schedule: [{cron: "41 6 * * *"}]
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: contributors
+  cancel-in-progress: false
+jobs:
+  check:
+    if: github.repository_id == '1489458432'  # a fork has no merged pull requests of its own to compare with
+    runs-on: ubuntu-latest
+    permissions: {contents: read, pull-requests: read, issues: write}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Compare the table with the merged pull requests and refresh the issue
+        env: {GITHUB_TOKEN: "${{ github.token }}"}
+        run: python3 scripts/contributors.py --check --update-issue

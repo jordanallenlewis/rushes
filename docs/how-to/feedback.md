@@ -104,7 +104,8 @@ these without a language model:
 | "remove this", "delete it", "cut the lower third", "take this out" | `reject` |
 | "put this back", "bring it back" | `reject` of the sentence left out there (`removed:`), which keeps it |
 | "move the camera to the top left" (`top right`, `bottom left`, `bottom right`) | `profile` `camoverlay.corner` |
-| "put the captions at the top" (`middle`, `bottom`) | `profile` `captions.position` |
+| "put the captions at the top" (`middle`, `bottom`) | `profile` `captions.position`: the nearest line there that stays clear of faces |
+| "put the captions exactly at the top" | the usual height there, whatever it covers (`captions.over_faces`) |
 
 The whole direction must be one of these forms; only "please" or "thanks" and end punctuation may be added. One word
 more means it is not understood: "do not remove this", "why did you remove this?", "remove the background noise",
@@ -113,6 +114,12 @@ nothing. A name ("the map", "the lower third", "piece 2") must be a decision of 
 intro" when there is none) is not understood, and the selected decision is never changed instead. When several share a
 name, the selected one or the one at the playhead is meant; otherwise Rushes asks which. Two directions joined by
 "and" or "then" are both proposed, or neither is when Rushes does not understand one of them.
+
+A place for the captions is checked against the whole video first: Rushes takes the nearest line in that part of the
+picture that stays clear of faces and of the camera picture, one line for all captions. When there is none, nothing
+changes, `refused` is true and `message` says how long a face would be covered and which place works ("The nearest
+place that stays clear is the middle"). With "exactly" you get the place anyway. How a line is chosen:
+[Captions](../stages/captions.md#placement).
 
 A length is kept to what is possible: half a second at least, an insert up to the next insert, a graphic up to the end
 of the video, a piece up to the end of the take or the next piece. When that is less than you asked for, the proposal

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { candidateLabel, consideringLine, used, decisionRows, intent, merge, nextTurn, past, plain, question, routineLine, shouldAsk, spoken, option, wording, decisionQuestion, type Pending } from '../../src/lib/conversation';
+import { candidateLabel, consideringLine, used, decisionRows, intent, merge, nextTurn, past, plain, question, routineLine, shouldAsk, spoken, option, understoodLine, wording, decisionQuestion, type Pending } from '../../src/lib/conversation';
+import type { DirectionAnswer, ReviewPack } from '../../src/lib/types';
 
 describe('Agent conversation', () => {
   it('removes the technical rerun suffix', () => {
@@ -127,4 +128,36 @@ it.each([
 ])('asks about %s', (choice, ask, remove) => {
   expect(decisionQuestion({ id: 'd', choice, why: '', decision: null, stage: choice.includes(' at ') ? 'moves' : 'audio',
     confidence: 0.5, rejected: [], t: 1 })).toMatchObject({ ask, remove });
+});
+
+describe('what was understood, before a change that takes minutes', () => {
+  const pack = {
+    source_duration: 60, runtime: 30,
+    cuts: [
+      { id: 'cut:aaaaaaa', rev: '1', n: 1, rush: 'main', src0: 2, src1: 10, out0: 0, out1: 8, sids: [1], sentences: [{ sid: 1, src0: 2.1, src1: 9.8 }] },
+      { id: 'cut:bbbbbbb', rev: '1', n: 2, rush: 'main', src0: 20, src1: 30, out0: 8, out1: 18, sids: [], sentences: [] },
+    ],
+    removed: [{ id: 'removed:ccccccc', rev: '1', n: 1, src0: 12, src1: 16, text: 'Again', reasons: ['retake'], sid: 2, rush: 'main' }], trims: [],
+  } as unknown as ReviewPack;
+  const read = (...changes: Partial<DirectionAnswer['changes'][number]>[]): DirectionAnswer =>
+    ({ understood: true, via: 'rules', message: '', changes: changes.map((c) => ({ stage: 'cut', t: null, say: '', ...c })) });
+  it('names the change, the time and the new length', () => {
+    expect(understoodLine(read({ say: 'Remove piece 2', t: 8, decision: { id: 'cut:bbbbbbb', action: 'reject' } }), pack)).toBe('At 0:08: remove piece 2. The video gets about 10.0 s shorter.');
+    expect(understoodLine(read({ say: 'Remove piece 2 at 0:08', t: 8, decision: { id: 'cut:bbbbbbb', action: 'reject' } }), pack)).toBe('Remove piece 2 at 0:08. The video gets about 10.0 s shorter.');
+    expect(understoodLine(read({ say: 'Put back “Again”', decision: { id: 'removed:ccccccc', action: 'reject' } }), pack)).toBe('Put back “Again”. The video gets about 4.0 s longer.');
+    expect(understoodLine(read({ say: 'Make piece 2 3 s longer: it lasts 13 s', t: 18, decision: { id: 'cut:bbbbbbb', action: 'change', edges: { src1: 33 } } }), pack)).toBe('At 0:18: make piece 2 3 s longer: it lasts 13 s. The video gets about 3.0 s longer.');
+    // a time after the semicolon is a place in the recording, not where the change is
+    expect(understoodLine(read({ say: 'Make piece 2 1 s longer; you asked for 2 s longer, but the take ends at 0:31', t: 18, decision: { id: 'cut:bbbbbbb', action: 'change', edges: { src1: 31 } } }), pack)).toMatch(/^At 0:18: make piece 2 1 s longer; .* The video gets about 1\.0 s longer\.$/);
+    // whole sentences: what comes back counts, not how far the edge went
+    expect(understoodLine(read({ say: 'Make piece 1 5 s longer', t: 8, decision: { id: 'cut:aaaaaaa', action: 'change', edges: { src1: 15 } } }), pack)).toBe('At 0:08: make piece 1 5 s longer. The video gets about 4.0 s longer.');
+  });
+  it('says when the length stays, and nothing about it when only the run can tell', () => {
+    expect(understoodLine(read({ say: 'Put the captions at the top', profile: { 'captions.position': 0.2 } }), pack)).toBe('Put the captions at the top. The video stays as long as it is.');
+    expect(understoodLine(read({ say: 'Remove the opening', decision: { id: 'cold_open:ddddddd', action: 'reject' } }), pack)).toBe('Remove the opening.');
+    expect(understoodLine(read({ say: 'Remove piece 2', t: 8, decision: { id: 'cut:bbbbbbb', action: 'reject' } }), null)).toBe('At 0:08: remove piece 2.');
+  });
+  it('claims nothing when nothing was understood', () => {
+    expect(understoodLine(null, pack)).toBe('');
+    expect(understoodLine({ understood: false, via: null, changes: [], message: 'NOT applied' }, pack)).toBe('');
+  });
 });

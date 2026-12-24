@@ -1744,6 +1744,8 @@ paths:
       description: >-
         A small deterministic parser understands longer or shorter by N seconds, remove this, put this back and moving
         the camera or the captions to a place, about the selected decision (id) or the playhead (at, output seconds).
+        A named place for the captions becomes the nearest line there that stays clear of faces; one that would cover
+        a face comes back with understood false and refused true, and message names the places that work.
         With propose, what it does not understand goes to the profile's language model ([llm]); without one, message
         says it was NOT applied.
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]

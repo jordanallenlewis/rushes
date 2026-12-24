@@ -1928,6 +1928,12 @@ SPEC: dict[str, dict[str, tuple]] = {
             "UI (position, then candidates), nothing reserved; off = every cue at position, nothing reserved.",
             {"enum": ["band", "auto", "off"]},
         ),
+        "over_faces": (
+            B,
+            "Captions may cover a face at the chosen position: qa gate captions_clear_of_faces then only warns. Set by "
+            "“put the captions exactly at the top”.",
+            {},
+        ),
         "candidates": (
             L,
             "Alternative baselines (shares of the frame height) tried after position, in order (place = auto only).",

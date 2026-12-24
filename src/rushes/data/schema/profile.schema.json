@@ -3087,6 +3087,10 @@
       "off"
      ]
     },
+    "over_faces": {
+     "type": "boolean",
+     "description": "Captions may cover a face at the chosen position: qa gate captions_clear_of_faces then only warns. Set by \u201cput the captions exactly at the top\u201d."
+    },
     "candidates": {
      "type": "array",
      "description": "Alternative baselines (shares of the frame height) tried after position, in order (place = auto only).",

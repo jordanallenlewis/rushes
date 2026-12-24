@@ -17,6 +17,8 @@ from rushes.engines.ports import EngineCtx
 from rushes.engines.remote import encode_value
 from rushes.stages import transcribe as tr
 
+from .conftest import heard_voice
+
 PRIMER = tr.VERBATIM_PROMPTS["en"]
 
 
@@ -91,7 +93,7 @@ def test_context_text():
 
 def _stage_context(ctx, monkeypatch, tmp_path):
     """The text every recogniser window of the transcribe stage is given: the first pass, then a second look."""
-    sf.write(ctx.w("voice.wav"), np.zeros(16000, np.float32), 16000)
+    heard_voice(ctx.w("voice.wav"))
     sf.write(ctx.w("voice16.wav"), np.zeros(16000, np.float32), 16000)
     seen = []
 
@@ -259,6 +261,7 @@ def test_token_boundaries_reach_alignment_and_transcript(monkeypatch, tmp_path, 
         return [dict(w, aligned=True, asr_t0=w["t0"], asr_t1=w["t1"]) for w in words]
 
     monkeypatch.setattr(tr, "align_ctc", align)
+    heard_voice(ctx.w("voice.wav"))
     tr.transcribe(ctx)
     record = read_artifact(ctx.w("transcribe.json"), "transcribe")
     assert record["version"] == "1.2" and record["alignment"]["version"].startswith("wav2vec2-base-960h-onnx@")

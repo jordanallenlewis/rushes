@@ -61,6 +61,7 @@
  "captions.max_cps",
  "captions.mode",
  "captions.outline",
+ "captions.over_faces",
  "captions.place",
  "captions.position",
  "captions.scrim",

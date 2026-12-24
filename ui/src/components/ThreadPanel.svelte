@@ -7,7 +7,7 @@
   import { app } from '../lib/app.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import { appendPair, sayBody } from '../lib/thread';
-  import { estimate, intent, option, merge, nextTurn, plain, arrived, keepWaiting, readWaiting, type Answering, type Pending, type Point } from '../lib/conversation';
+  import { estimate, intent, option, merge, nextTurn, plain, arrived, keepWaiting, readWaiting, type Answering, type Pending, type Point, understoodLine } from '../lib/conversation';
   import { reducedMotion } from '../lib/motion';
   import { cost } from '../lib/remedies';
   import { fmtTime } from '../lib/runModel';
@@ -45,6 +45,7 @@
   let interrupted = $state(false);
   let minutes = $state(0);
   let unsure = $state(false);
+  let understood = $state(''); // one line: what was read in the request, where, and what it does to the length
   let scroll = $state<HTMLElement>();
   let content = $state<HTMLElement>();
   let box = $state<HTMLTextAreaElement>();
@@ -233,8 +234,10 @@
           // use the last whole run as an upper estimate, before any write.
           const parsed = await app.client.parseDirection(take, profile, { text: body.text, at: body.at, id: body.id }).catch(() => null);
           const stages = parsed?.changes.map(c => c.stage) ?? [];
-          const duration = stages.length === 1 && stages[0] ? cost(stages[0], s.run, s.lastSecs) ?? seconds : seconds;
+          const duration = parsed?.refused ? 0 : stages.length === 1 && stages[0] ? cost(stages[0], s.run, s.lastSecs) ?? seconds : seconds;
           if (duration >= 60) {
+            const pack = parsed?.understood ? await app.client.reviewPack(take, profile).catch(() => null) : null;
+            understood = understoodLine(parsed, pack);
             minutes = Math.ceil(duration / 60);
             unsure = parsed?.understood === false; // the server reads it again and may find a change
             return;
@@ -320,6 +323,7 @@
       {/if}
       {#if !undecided && (failed || minutes)}
         <div class="msg enter" tabindex="-1" data-question data-testid="agent-question">
+          {#if !failed && (understood || unsure)}<p data-testid="understood">{understood || 'I could not tell yet what to change. I will read it again when you go ahead.'}</p>{/if}
           <p>{failed ? interrupted ? 'The page closed while this message was being sent. Send it again?' : 'Could not send. Try again when the project is free.' : unsure ? `If this changes the edit, updating the video could take about ${minutes} min. Go ahead?` : `Updating the video could take about ${minutes} min. Make this change?`}</p>
           <div class="acts">
             <button class="btn sm" onclick={() => { if (failed) failed = null; else if (pending) { minutes = 0; void deliver(pending, true); } }}>{failed ? interrupted ? 'Send again' : 'Try again' : unsure ? 'Go ahead' : 'Make change'}</button>

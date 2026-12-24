@@ -74,6 +74,15 @@ it('confirms expensive changes before writing and undoes a saved turn after remo
   expect(app.client.say).toHaveBeenLastCalledWith('take', expect.objectContaining({ mode: 'undo', undo: 'm2' }));
 });
 
+it('answers a place that would cover a face at once, without asking for minutes', async () => {
+  const { s } = open();
+  s.lastSecs = { render: 100 };
+  vi.spyOn(app.client, 'parseDirection').mockResolvedValue({ changes: [], understood: false, refused: true, message: 'NOT applied: at the top', via: 'rules' });
+  await send('Move the captions to the top');
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledTimes(1));
+  expect(screen.queryByText(/about 2 min/)).toBeNull();
+});
+
 it('switches question frequency immediately and takes a free answer through the one box', async () => {
   const { s } = open();
   s.agent.uncertain = [{ id: 'intro', question: 'Which opening?', options: ['Short', 'Full'], default: 'Short', assumption: true, stage: null, t: 1 }];
@@ -487,4 +496,19 @@ it('says when a profile asks less than its person usually wants', async () => {
     expect(await screen.findByText('What should somebody remember from this video?')).toBeVisible();
     expect(screen.queryByTestId('agent-level')).toBeNull();
   } finally { autonomy.know([]); autonomy.profile = ''; }
+});
+
+it('says what it understood before it asks to spend minutes on it', async () => {
+  const { s } = open();
+  s.lastSecs = { render: 290 };
+  vi.spyOn(app.client, 'parseDirection').mockResolvedValue({ understood: true, via: 'rules', message: '', changes: [{ decision: { id: 'cut:aaaaaaa', rev: '1', action: 'reject' }, say: 'Remove piece 2', stage: 'cut', t: 8 }] });
+  vi.spyOn(app.client, 'reviewPack').mockResolvedValue({ cuts: [{ id: 'cut:aaaaaaa', src0: 0, src1: 4, out0: 8, out1: 12 }], removed: [] } as never);
+  await send('Remove this');
+  expect(await screen.findByTestId('understood')).toHaveTextContent('At 0:08: remove piece 2. The video gets about 4.0 s shorter.');
+  expect(screen.getByText(/about 5 min\. Make this change\?/)).toBeVisible();
+  await fireEvent.click(screen.getByText('Cancel'));
+  vi.mocked(app.client.parseDirection).mockResolvedValue({ understood: false, via: null, message: '', changes: [] });
+  await send('Make it feel warmer');
+  expect(await screen.findByTestId('understood')).toHaveTextContent('I could not tell yet what to change.');
+  expect(app.client.say).not.toHaveBeenCalled();
 });
