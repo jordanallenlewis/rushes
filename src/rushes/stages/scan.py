@@ -482,13 +482,16 @@ def transcript_hits(ctx: Ctx, sentences: list[dict]) -> dict[int, list[dict]]:
 
 @stage(
     "scan",
+    edits=["cut", "keep", "keep_trims", "cut_spans", "keep_spans", "cold_open", "redact"],
     reads=["scan"],
     # ingest.json: OCR samples the main rush at its picture offset, so a changed video delay re-runs the scan
     inputs=["work/edl.json", "work/sentences.json", "work/ingest.json", TAKE_EDITS],
     outputs=["work/scan.json", "work/redact.json"],
     tool="ffmpeg",
+    pins=["cut"],
     writes=[
         "work/edl.json",
+        "work/followed/cut.json",
         "work/music.json",  # the beats the rebuilt cut is laid on (cut.on_beat)
         "work/scan_frames/**",
         "work/patches/**",  # the clean-frame stills of patch boxes (#483)

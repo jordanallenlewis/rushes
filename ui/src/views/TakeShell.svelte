@@ -39,6 +39,10 @@
   // svelte-ignore state_referenced_locally
   const runs = new TakeRuns(take);
   let busy = $state(false);
+  // the level is the one of this profile: what it starts with, or what was chosen with it
+  // svelte-ignore state_referenced_locally
+  autonomy.profile = profile;
+  void autonomy.ready(app.client);
   let startedMode = $state(autonomy.level);
   let now = $state(Date.now() / 1000);
   let moreOpen = $state(false);
@@ -136,7 +140,7 @@
   const readOnly = $derived(!!s.profileMissing);
   const answerFirst = $derived(shell.phone && offerAnswer(summary, blocking, readOnly));
   // Unsigned groups alone never mean the render is waiting.
-  const awaitsReview = $derived(!!summary.needsYou);
+  const awaitsReview = $derived(!!summary.needsYou?.group);
   const accepted = $derived(summary.kind === 'done' && !!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed'));
   const modeLive = $derived(!!s.active || summary.kind === 'needs-you');
 
@@ -166,9 +170,10 @@
   async function startRun(opts?: { from?: string; set?: string[] }) {
     busy = true;
     try {
+      await autonomy.ready(app.client);
       startedMode = autonomy.level;
       const set = [...(app.caps.stage_devices ? deviceSet(take) : []), ...(opts?.set ?? [])];  // the devices chosen per step (#93)
-      await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff, opts?.from ? 'off' : copilot), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(set.length ? { set } : {}) });
+      await app.client.run(take, { ...runRequestFor(profile, autonomy.level, app.caps.signoff, opts?.from ? 'off' : copilot, app.caps.storyboard_approval), ...(opts && typeof opts.from === 'string' ? { from: opts.from } : {}), ...(set.length ? { set } : {}) });
       await s.refreshRun(); void runs.refresh(); void shell.refresh(); app.go({ view: 'run' });
     } catch (error) { app.error(error, 'Could not start the run'); }
     finally { busy = false; }
@@ -298,7 +303,7 @@
   <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.title}><p class="why">{s.loadError.text}</p><button class="btn primary" onclick={() => app.go({ view: 'takes', take: null })}>Back to projects</button></EmptyState></div>
-    {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} />
+    {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} onbuild={() => startRun()} />
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} />
     {:else}
@@ -329,11 +334,13 @@
     <button role="tab" aria-selected={app.route.view === 'review'} aria-current={app.route.view === 'review' ? 'page' : undefined} class:attention={awaitsReview} aria-label={awaitsReview ? 'Review, waiting for your sign-off' : undefined} onclick={() => app.go({ view: 'review' })}><Icon name="eye" />Review</button>
     <button role="tab" aria-selected={app.route.view === 'outputs'} aria-current={app.route.view === 'outputs' ? 'page' : undefined} onclick={() => app.go({ view: 'outputs' })}><Icon name="film" />Outputs</button>
   </div>
-  {#if onRun && !answerFirst && summary.kind !== 'idle'}<!-- action in the run heading -->{:else if answerFirst}
+  {#if onRun && !answerFirst && summary.kind !== 'idle'}<!-- action in the run heading -->
+  {:else if onBoard}<!-- the storyboard is about what comes before a run: no run control beside its own -->
+  {:else if answerFirst}
     <button class="btn primary primary-control" aria-haspopup="dialog" onclick={openSheet}>Answer</button>
   {:else if summary.needsYou && !readOnly}
-    <button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="check" />Sign off</button>
-  {:else if onBoard}<!-- the storyboard is about what comes before a run: no run control beside its own -->
+    {#if summary.needsYou.group}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="check" />Sign off</button>
+    {:else}<button class="btn primary primary-control" onclick={() => app.go({ view: 'storyboard' })}><Icon name="grid" />Storyboard</button>{/if}
   {:else if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
   {:else if summary.kind === 'paused'}<button class="btn primary primary-control" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
   {:else if summary.failure?.checks && app.route.view !== 'run'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'run' })}><Icon name="octagon" />Checks</button>
@@ -411,7 +418,7 @@
     .view { min-height: 0; }
 
     .side, .side.open { display: flex; position: static; max-height: none; border-top: 1px solid var(--c-line); box-shadow: none; }
-    .phone-bar { position: fixed; z-index: 60; right: 0; bottom: 0; left: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-height: calc(72px + env(safe-area-inset-bottom)); padding: var(--s-4) var(--s-4) env(safe-area-inset-bottom); border-top: 1px solid var(--c-line); background: var(--c-surface); }
+    .phone-bar { position: fixed; z-index: 60; right: 0; bottom: 0; left: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min-content, 1fr); min-height: calc(72px + env(safe-area-inset-bottom)); padding: var(--s-4) var(--s-4) env(safe-area-inset-bottom); border-top: 1px solid var(--c-line); background: var(--c-surface); }
     .phone-bar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); min-height: 56px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); font-size: var(--fs-sm); }
     .phone-bar button[aria-current='page'] { color: var(--c-text); }
     .phone-bar button.attention { position: relative; color: var(--c-text); font-weight: 600; }

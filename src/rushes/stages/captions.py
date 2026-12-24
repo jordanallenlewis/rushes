@@ -51,6 +51,7 @@ from ..phrases import is_function
 from ..pipeline import Ctx, stage
 from ..render.camera import moved_box
 from ..render.moves_io import load_segments, moves_input
+from ..storyboard import follow, pins
 from ..timeline import (
     Piece,
     from_dicts,
@@ -2654,6 +2655,8 @@ def _emphasis_captions(
 
 @stage(
     "captions",
+    pins=["captions"],
+    edits=["captions", "keep"],
     version=7,
     key_values=lambda ctx, values: {**names_key(ctx, values), "keep": ctx.edits().get("keep", [])},
     reads=[
@@ -2668,9 +2671,15 @@ def _emphasis_captions(
         "work/voice.wav",
         "work/analysis.json",
         *("work/plan.json", "work/salience.json", "work/moves.json", "work/screen.json", "work/broll.json"),
-        *("work/layout.json", "work/overlays/*.json"),
+        *("work/layout.json", "work/overlays/*.json", "work/pins/*.json"),
     ],
-    writes=["work/captions.json", "work/edits_captions.json", "out/captions.srt", "out/captions.vtt"],
+    writes=[
+        "work/followed/captions.json",
+        "work/captions.json",
+        "work/edits_captions.json",
+        "out/captions.srt",
+        "out/captions.vtt",
+    ],
     mem_gb=0.5,
 )
 def captions(ctx: Ctx) -> None:
@@ -2701,6 +2710,10 @@ def captions(ctx: Ctx) -> None:
     broll_text, read_names = _read_broll_text(bspans) if reads_broll else (None, [])
     listed, seen = listed_names(ctx), [*run_names(ctx), *names_in(str(edl.get("topic") or "")), *read_names]
     joined = correct(ow, src_idx, listed, seen)
+    asked = pins.asks(ctx, "captions")
+    for a in asked:
+        joined |= follow.spelled(ow, src_idx, a["spelling"], correct)
+    pins.record(ctx, "captions", follow.answers(asked, {}, pins.row))
     if lang == "en":
         settle_capitals(ow, sentence_starts(src_idx, sents), [*listed, *seen])
         remove_pause_commas(ow)

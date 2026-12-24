@@ -806,6 +806,9 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.trims",
         "rushes.cut_spans",  # the stretches a person left out of an edit without words, or put in
         "rushes.edges",
+        "rushes.storyboard",  # the approved storyboard decides which words play
+        "rushes.storyboard.follow_cut",
+        "rushes.storyboard.pins",
         "rushes.voice_activity",  # which sound counts as voice at the edges (a loud, steady background does not)
         "rushes.decision_id",
         "rushes.intro",

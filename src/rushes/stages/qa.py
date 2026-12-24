@@ -1705,6 +1705,7 @@ def caption_policy_gate(r: QARun, cj: dict) -> None:
                 allowed.add((spec.get("template") or default).split("/")[0])
         allowed.update(o.get("kind") or "lower-third" for o in ctx.edits().get("overlays") or [])
     actual = (r.art("work/graphics.json", "graphics", {}) or {}).get("cues") or []
+    allowed.update(c.get("kind") for c in actual if c.get("ask"))  # on the approved storyboard
     shown = r.master_json.get("overlay_ids")
     if shown is None:  # Older masters only have the stage records.
         kinds = {c.get("kind") for c in actual}
@@ -2295,18 +2296,24 @@ def cuts_on_beat_gate(r: QARun, wav: Path) -> None:
     change = np.concatenate([[0.0], np.abs(np.diff(pictures, axis=0)).mean((1, 2))]) if len(pictures) else np.zeros(0)
     first = round(head * fps)
     off, seen = [], 0
-    for planned in ends:
+    kept = set(doc.get("as_approved") or [])  # cuts of an approved storyboard with no beat near enough: they are not on one
+    if kept:
+        info["as_approved"] = len(kept & set(int(e) for e in ends))
+    for planned in (e for e in ends if int(e) not in kept):
         at = seen_cut(change, first + int(planned)) if planned != total else None
         seen += at is not None
         t = ((at - first) if at is not None else int(planned)) / fps
         off.append((t, (t - beatlib.nearest(beats, t)) * 1000))
+    if not off:
+        info["problem"] = "no cut was laid on a beat"
+        return
     worst = max(off, key=lambda x: abs(x[1]))
     info |= {
         "worst_ms": round(abs(worst[1]), 1),
         "worst_at_s": round(worst[0], 3),
         "share": round(sum(abs(d) <= limit for _, d in off) / len(off), 4),
         "median_ms": round(float(np.median([abs(d) for _, d in off])), 1),
-        "cuts": len(off) - 1,
+        "cuts": sum(int(e) != total and int(e) not in kept for e in ends),
         "seen_in_picture": seen,
         "music_lag_ms": [min(x["lag_ms"] for x in heard), max(x["lag_ms"] for x in heard)],
         "off_ms": [round(d, 1) for _, d in off],
@@ -4212,8 +4219,49 @@ def features_family(r: QARun) -> None:
         log(f"qa: notice: features: {msg}")
 
 
+def storyboard_family(r: QARun) -> None:
+    """``storyboard_match``: the finished video is the storyboard that was approved, part by part, and every difference
+    has a reason (``rushes.storyboard.check``). Without an approved storyboard there is nothing to check."""
+    from ..storyboard import approve, check, pins  # noqa: PLC0415
+    from .broll import board_files  # noqa: PLC0415
+
+    if not (r.ctx.outdir / approve.FILE).is_file():
+        return
+    approved = approve.load(r.ctx.outdir)
+    names = ("words", "ingest", "edl", "broll", "graphics", "moves", "audio", "words_out", "captions")
+    docs = {n: r.art(f"work/{n}.json", n) for n in names}
+    said = {}
+    for owner in check.OWNERS:
+        f = r.ctx.work / pins.DONE / f"{owner}.json"
+        said[owner] = read_artifact(f, "followed")["rows"] if f.is_file() else None
+    lead = round(master_offset_s(r.edl, r.master_json) * r.fps)
+    film = check.Film(r.master, r.fps, lead, r.size, voice=r.ctx.w("voice.wav"))
+    res = check.match(
+        approved, docs, said, film, board_files(r.ctx), skipped=set(r.ctx.p("stages.skip") or []),
+        own_music=Path(str(r.ctx.p("audio.music") or "")).name, inks=_caption_inks(r),
+    )  # fmt: skip
+    r.gates["storyboard_match"] = not res["faults"]
+    r.info["storyboard_match"] = res
+    if (res["differences"] or res["unsure"]) and not res["faults"]:
+        r.notices.append(res["text"])
+        r.ctx.events.notice("warning", res["text"])
+    log("qa: " + res["text"])
+
+
+def _caption_inks(r: QARun) -> list[tuple[int, int, int]]:
+    """The colours the burned running captions are written in, or [] when the picture has none."""
+    from .captions import active_colour  # noqa: PLC0415
+
+    C, brand = r.ctx.profile.section("captions"), r.ctx.profile.section("brand_values")
+    if not r.master_json.get("captions_burned") or C.get("mode", "running") != "running":
+        return []
+    text = str(brand.get("text_color") or "#FFFFFF")
+    return [tuple(bytes.fromhex(c.lstrip("#")[:6])) for c in (text, active_colour(brand))]
+
+
 GATE_FAMILIES: list[Callable[[QARun], None]] = [
     master_gates,
+    storyboard_family,
     sound_gates,
     sound_licence_gates,
     picture_detector_gates,
@@ -4430,6 +4478,10 @@ def _needs(profile: object) -> list[str]:
     fixed += ["work/sfx.json", "work/mix.wav", "work/mix_sfx.wav", "work/voice_bus.wav", "work/voice.wav"]
     if profile.get("qa.expect_features"):  # type: ignore[attr-defined]
         fixed += [f for f in FEATURE_INPUTS if f not in fixed]
+    from ..storyboard.check import OWNERS  # noqa: PLC0415
+
+    # only the steps before this check say here what they made of the storyboard: the title and the thumbnail come after it
+    fixed += [f"work/followed/{owner}.json" for owner in OWNERS]
     fixed += ["work/words.json", "work/trims.json", "work/sentences.json"]  # disfluency veto positions; caption cue sentences
     return [
         *fixed,
@@ -4439,6 +4491,8 @@ def _needs(profile: object) -> list[str]:
         "work/mezz/**",
         "work/matte/**",
         "work/camoverlay/**",
+        "storyboard.json",
+        "work/pins/*.json",
     ]
 
 
@@ -4511,6 +4565,7 @@ def _facts(r: QARun) -> dict:
         "repeat_fix": r.info.get("disfluency", {}).get("fix"),
         "tool_jobs": r.info.get("first_choice", {}).get("jobs"),
         "tool_fix": r.info.get("first_choice", {}).get("fix"),
+        "storyboard_problem": (r.info.get("storyboard_match") or {}).get("text"),
         "min_crest": r.Q.get("min_crest"),
         "edges_problem": edges_problem(r.info.get("edges")),
         "delta_db": h.get("delta_db"),
@@ -4565,7 +4620,16 @@ def _inputs(ctx: Ctx) -> list[Path]:
     )
     present = [p for f in optional if (p := ctx.outdir / f).exists()]
     alpha_files = [*ctx.w("matte").glob("*.mkv"), *ctx.w("camoverlay").glob("*.mov")]
-    inputs = [ctx.outdir / f for f in fixed] + present + overlays_mod.files(ctx) + alpha_files
+    if (ctx.outdir / "storyboard.json").is_file():  # an approved storyboard, what was made of it and the files it shows
+        from ..storyboard.check import OWNERS  # noqa: PLC0415
+        from .broll import board_files  # noqa: PLC0415
+
+        present += [
+            ctx.outdir / "storyboard.json",
+            *(f for o in sorted(OWNERS) if (f := ctx.w("followed") / f"{o}.json").is_file()),
+        ]
+        present += [p for p in board_files(ctx).values() if p is not None]
+    inputs = [ctx.outdir / f for f in fixed] + present + overlays_mod.files(ctx) + alpha_files + [ctx.take / "edits.json"]
     strip = ctx.w("overlays") / "chapterstrip.json"
     if strip.exists() and strip not in inputs:
         inputs.append(strip)  # older masters without overlay_ids
@@ -4589,7 +4653,7 @@ def cleanup_after_pass(ctx: Ctx) -> None:
 
 def _qa_key_values(ctx: Ctx, values: dict) -> dict:
     """Recheck the master when tool readiness changes or a recogniser becomes available."""
-    values = {**values, "tool_ready": ctx._shared.get("tool_ready"), "overlays": ctx.edits().get("overlays", [])}
+    values = {**values, "tool_ready": ctx._shared.get("tool_ready")}
     if soundrun.on_beat_music(ctx) is None:
         values = {k: v for k, v in values.items() if k not in ("audio.music", "sound.library", "sound.music")}
     if not ctx.p("qa.retranscribe"):
@@ -4610,6 +4674,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 
 @stage(
     "qa",
+    edits=["graphics", "overlays"],
     version=13,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),

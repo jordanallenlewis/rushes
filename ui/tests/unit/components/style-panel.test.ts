@@ -144,4 +144,20 @@ describe('StylePanel', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
     await waitFor(() => expect(c.profileLearnAnswer).toHaveBeenCalledWith('mine', { accept: ['captions.position'] }));
   });
+
+  it('shows how much it asks and what is no longer asked, and asks again', async () => {
+    const learned = { rows: [], blocked_by_lock: [], rejected: [], takes: [], settled: [{ what: 'sound', about: 'Sound', values: { 'sound.music': 'none' } }] };
+    const c = client({
+      profileLearn: vi.fn(async () => learned),
+      profileExplain: vi.fn(async () => [{ key: 'review.level', value: '', from: 'defaults' }]),
+      profileNotes: vi.fn(async () => ({ ...notes, saved: { 'review.level': 'hands-off' } })),
+    });
+    render(StylePanel, { profile: 'mine', own: true, client: c });
+    const level = await screen.findByLabelText('How much it asks at first');
+    await fireEvent.change(level, { target: { value: 'hands-off' } });
+    await waitFor(() => expect(c.profileNotes).toHaveBeenCalledWith('mine', { write: true, rows: [{ key: 'review.level', value: 'hands-off', phrase: 'chosen in the studio' }] }));
+    expect(await screen.findByText(/What you choose in a project wins/)).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'Ask me again: Sound' }));
+    await waitFor(() => expect(c.profileLearnAnswer).toHaveBeenCalledWith('mine', { ask_again: ['sound'] }));
+  });
 });

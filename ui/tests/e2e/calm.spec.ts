@@ -1,0 +1,230 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { faint, resetFeedback } from './util';
+
+// Calm pages: what matters first is on the screen without scrolling, the rest is one clearly named press away, and
+// everything a person could do before is still there.
+
+const SIZES = [[1440, 900], [1024, 768], [390, 844]] as const;
+const review = '#/take/sample-take/talking-head/review';
+
+/** All of it is on the screen, and nothing (the phone's bottom bar, a footer) lies over its middle. */
+async function onScreen(el: Locator): Promise<void> {
+  await expect(el).toBeInViewport({ ratio: 1 });
+  expect(await el.evaluate((node) => {
+    const r = node.getBoundingClientRect();
+    const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !!at && (node.contains(at) || at.contains(node));
+  })).toBe(true);
+}
+const touchable = (el: Locator) => el.evaluate((node) => { const r = node.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height) }; });
+
+test.describe('Review on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  test.beforeEach(async ({ page }) => { await page.goto('#/'); await resetFeedback(page); await page.goto(review); });
+  const button = (page: Page) => page.getByRole('button', { name: /^Picture tools/ });
+
+  test('the video and the first decision with its answers are visible without scrolling', async ({ page }) => {
+    const first = page.getByRole('region', { name: 'Decisions', exact: true }).locator('li.dec').first();
+    await expect(first).toBeVisible();
+    await onScreen(page.locator('.stage'));
+    await onScreen(first);
+    await onScreen(first.getByRole('button', { name: /^Keep/ }));
+    await onScreen(first.getByRole('button', { name: /^Reject/ }));
+    await onScreen(button(page));
+    await expect(button(page)).toHaveAttribute('aria-expanded', 'false');
+    for (const name of ['Arrange', 'Edit cuts', 'Add note', 'Look']) await expect(page.getByRole('button', { name, exact: true })).toBeHidden();
+    await expect(page.getByRole('tablist', { name: 'Picture' })).toBeHidden();
+  });
+
+  test('one button opens every tool, the zoom, the versions, the note and the look', async ({ page }) => {
+    await button(page).tap();
+    await expect(button(page)).toHaveAttribute('aria-expanded', 'true');
+    for (const name of ['Arrange', 'Edit cuts', 'Add note', 'Look']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
+    for (const name of ['Zoom out (-)', 'Zoom in (+)', /^Fit the picture/]) await expect(page.getByRole('button', { name })).toBeVisible();
+    for (const name of ['Draft', 'Master', 'Before / after']) await expect(page.getByRole('tab', { name })).toBeVisible();
+    await page.getByRole('button', { name: 'Look', exact: true }).tap();
+    for (const name of [/Background blur/, /Skin evening/]) expect((await touchable(page.getByRole('slider', { name }))).h).toBeGreaterThanOrEqual(44);
+    await page.getByRole('button', { name: 'Arrange', exact: true }).tap();
+    // closed again, the button says that a tool is still on
+    await button(page).tap();
+    await expect(button(page)).toHaveAccessibleName('Picture tools, one is on');
+    await expect(page.getByRole('button', { name: 'Arrange', exact: true })).toBeHidden();
+  });
+
+  test('a note started with the key or the palette opens the tools it is in', async ({ page }) => {
+    await expect(page.locator('li.dec').first()).toBeVisible();
+    await page.keyboard.press('n');
+    await expect(page.getByLabel('Note at the playhead')).toBeFocused();
+    await expect(button(page)).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  test('a finger picks a timeline mark within 44 px of it, however thin it is drawn', async ({ page }) => {
+    await expect(page.locator('.mark').first()).toBeAttached();
+    const lane = page.locator('.lane.marks');
+    await lane.scrollIntoViewIfNeeded();
+    const box = (await lane.boundingBox())!;
+    const rows = (await lane.getAttribute('class'))!.includes('two') ? 2 : 1;
+    expect(box.height).toBeGreaterThanOrEqual(44 * rows);
+    // a thin mark with nothing else of its row within reach
+    const spot = await lane.evaluate((el) => {
+      const l = el.getBoundingClientRect();
+      const all = [...el.querySelectorAll<HTMLElement>('.mark')].map((m) => ({ id: m.dataset.mark!, r: m.getBoundingClientRect(), low: m.classList.contains('low') }));
+      const m = all.find((a) => a.r.left > l.left + 24 && a.r.right < l.right - 24 && a.r.width <= 100)!;
+      return { id: m.id, x: (m.r.left + m.r.right) / 2, y: m.low ? l.bottom - 3 : l.top + 3, drawn: m.r.height };
+    });
+    expect(spot.drawn).toBeLessThan(44);
+    await page.touchscreen.tap(spot.x, spot.y);
+    await expect(page.locator(`li.dec[data-id="${spot.id}"]`)).toHaveAttribute('aria-current', 'true');
+  });
+});
+
+test.describe('New project, the last step', () => {
+  for (const [width, height] of SIZES) {
+    test(`the choices and Start are visible without scrolling at ${width} x ${height}`, async ({ browser }, info) => {
+      const phone = width === 390;
+      const context = await browser.newContext({ baseURL: info.project.use.baseURL, viewport: { width, height }, hasTouch: phone, isMobile: phone });
+      const page = await context.newPage();
+      await page.goto('#/new/sample-take');
+      await page.getByRole('button', { name: 'Continue' }).click();
+      await expect(page.getByRole('heading', { name: 'Ready to start' })).toBeVisible();
+      const rows = page.locator('.summary > div');
+      await expect(rows.locator('dt')).toHaveText(['Project', 'Footage', 'Profile', 'How often to ask', 'Co-pilot']);
+      for (const row of await rows.all()) await onScreen(row);
+      await onScreen(page.getByRole('button', { name: 'Start run' }));
+      if (phone) for (const b of await page.locator('.summary button, .summary select').all()) expect((await touchable(b)).h).toBeGreaterThanOrEqual(44);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await context.close();
+    });
+  }
+
+  test('with a storyboard to make, both ways to start are on the phone screen', async ({ page }) => {
+    await page.route('**/api/contract', async (r) => {
+      const got = await (await r.fetch()).json();
+      got.data.serve.capabilities.storyboard = true;
+      await r.fulfill({ json: got });
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('#/new/sample-take');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await onScreen(page.getByRole('button', { name: 'Start run' }));
+    await onScreen(page.getByRole('button', { name: 'Make storyboard' }));
+  });
+
+  test('every choice can be changed from the list, and Continue comes straight back to it', async ({ page }) => {
+    await page.goto('#/new/sample-take');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    const ready = page.getByRole('heading', { name: 'Ready to start' });
+    await expect(ready).toBeVisible();
+
+    await page.getByRole('button', { name: 'Change the profile' }).click();
+    await page.getByRole('radio', { name: /Screen tutorial/ }).check();
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(ready).toBeFocused();
+    await expect(page.locator('.summary')).toContainText('Screen tutorial');
+
+    await page.getByRole('button', { name: 'Change the footage' }).click();
+    await expect(page.getByRole('heading', { name: 'Add footage' })).toBeFocused();
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(ready).toBeFocused();
+
+    await page.getByRole('button', { name: 'Change how often to ask' }).click();
+    await page.locator('summary', { hasText: 'How often to ask Guided' }).click();
+    await page.getByRole('radio', { name: 'Hands-off' }).click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.locator('.summary')).toContainText(/How often to ask\s*Hands-off/);
+
+    await page.getByRole('button', { name: 'Change the project name' }).click();
+    await expect(page.getByRole('heading', { name: 'Name your project' })).toBeFocused();
+    await expect(page.getByLabel('Project name')).toHaveValue('sample-take');
+    await expect(page.getByText('Another name makes a new, empty folder. The footage stays in sample-take.')).toBeVisible();
+    await page.getByRole('button', { name: 'Keep this name' }).click();
+    await expect(ready).toBeFocused();
+    await expect(page.getByRole('combobox', { name: /Co-pilot/ })).toBeVisible();
+  });
+});
+
+test('Escape closes the pairing dialog from every control and gives the focus back', async ({ page }) => {
+  await page.goto('#/hardware');
+  const open = page.getByRole('button', { name: 'Add device' });
+  const dialog = page.getByRole('dialog', { name: 'Add device' });
+  await open.click();
+  const count = await dialog.locator('a[href], button:not([disabled]), input:not([disabled])').count();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(open).toBeFocused();
+  expect(count).toBeGreaterThan(3);
+  for (let i = 0; i < count; i++) {
+    await open.click();
+    await dialog.locator('a[href], button:not([disabled]), input:not([disabled])').nth(i).focus();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+  }
+  // also after a press on its plain text, when no control has the focus
+  await open.click();
+  await dialog.locator('p').first().click();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
+
+// Text only, twice as large: a name of ours (a button, a device, a page) wraps instead of being cut.
+const LABELS: [string, string, string[]][] = [
+  ['the sidebar', '#/settings', ['.sidebar nav > .row .txt']],
+  ['the devices', '#/hardware', ['.drow .name', '.drow .kind', '.drow .meter .num', '.drow .temp', '.drow .warn', '.toolbar .c']],
+  ['the outputs', '#/take/sample-take/talking-head/outputs', ['.olist .name']],
+  ['the profiles', '#/profiles', ['.pick .name', '.status .state']],
+  ['the decision counts', review, ['.dl .tally', '.dl .filters button']],
+  ['the shortcuts', '#/settings/shortcuts', ['.srow .title']],
+];
+for (const [what, path, selectors] of LABELS) {
+  test(`text at 200 % does not cut ${what}`, async ({ page }) => {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('#/');
+      await page.goto(path);
+      await expect(page.locator(selectors[0]).first()).toBeAttached();
+      await page.waitForTimeout(600);
+      const cut = await page.evaluate((list) => {
+        const all = [...document.querySelectorAll<HTMLElement>('body, body *')].filter((e) => !(e instanceof SVGElement));
+        const was = all.map((e) => [parseFloat(getComputedStyle(e).fontSize), parseFloat(getComputedStyle(e).lineHeight)]);
+        all.forEach((e, i) => { e.style.setProperty('font-size', `${was[i][0] * 2}px`, 'important'); if (was[i][1]) e.style.setProperty('line-height', `${was[i][1] * 2}px`, 'important'); });
+        return [...document.querySelectorAll<HTMLElement>(list.join(','))].filter((e) => e.checkVisibility() && e.clientWidth > 1)
+          .filter((e) => e.scrollWidth > e.clientWidth + 1 || (getComputedStyle(e).overflowY !== 'visible' && e.scrollHeight > e.clientHeight + 4))
+          .map((e) => e.textContent!.trim());
+      }, selectors);
+      expect(cut, `${what} at ${width}`).toEqual([]);
+    }
+  });
+}
+
+test.describe('New project, a profile that asks less than usual', () => {
+  for (const [width, height] of SIZES) {
+    test(`says so in the list, and one press takes the usual level, at ${width} x ${height}`, async ({ browser }, info) => {
+      const phone = width === 390;
+      const context = await browser.newContext({ baseURL: info.project.use.baseURL, viewport: { width, height }, hasTouch: phone, isMobile: phone, colorScheme: 'dark' });
+      const page = await context.newPage();
+      await page.route('**/api/profiles', async (r) => {
+        const got = await (await r.fetch()).json();
+        got.data = got.data.map((p: { name: string }) => ({ ...p, level: 'hands-off' }));
+        await r.fulfill({ json: got });
+      });
+      await page.goto('#/new/sample-take');
+      await page.getByRole('button', { name: 'Continue' }).click();
+      const row = page.locator('.summary > div').filter({ hasText: 'How often to ask' });
+      await expect(row).toContainText('Hands-off');
+      await expect(row).toContainText('This profile starts hands-off. You usually work guided.');
+      await expect(row.getByRole('button', { name: 'Change how often to ask' })).toBeVisible();
+      for (const each of await page.locator('.summary > div').all()) await onScreen(each);
+      await onScreen(page.getByRole('button', { name: 'Start run' }));
+      if (phone) for (const b of await row.getByRole('button').all()) expect((await touchable(b)).h).toBeGreaterThanOrEqual(44);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect(await faint(page.locator('main'))).toEqual([]);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/new-lowered-${width}.png` });
+      await row.getByRole('button', { name: 'Work guided' }).click();
+      await expect(row).toContainText('Guided');
+      await expect(row).not.toContainText('This profile starts');
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/new-${width}.png` });
+      await context.close();
+    });
+  }
+});

@@ -743,7 +743,7 @@ def _profile_notes(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
     if args.file:
         given = _read_bounded(args.file, style_notes.MAX_NOTES_CHARS * 4).decode("utf-8", "replace")
     text = given if given is not None else str(prof.get("style.notes") or "")
-    if not text.strip():
+    if not text.strip() and args.rows is None:  # rows are the whole choice: they need no words
         raise RushesError(
             "usage",
             f"no style notes for {prof.name}",
@@ -969,7 +969,16 @@ def _profile_import(args: argparse.Namespace) -> int:
 
 def _profile_learn(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rushes.profiles.Profile
     """``rushes profile learn``: a profile diff from corrections repeated across takes; written only with --write."""
-    from . import profile_proposal, style_learn  # noqa: PLC0415
+    from . import keep_style, profile_history, profile_proposal, style_learn  # noqa: PLC0415
+    from . import profiles as P  # noqa: PLC0415
+
+    if args.as_name and not args.write:
+        raise RushesError("usage", "--as names the profile --write writes", fix="add --write")
+    asked_again: list[str] = []
+    if args.ask_again:
+        profile_proposal.not_an_agent()
+        asked_again = style_learn.ask_again(prof, [w.strip() for w in args.ask_again.split(",") if w.strip()])
+        prof = P.load(args.name, args.profile_path, args.hardware, args.set)
 
     if args.accept and not args.write:
         raise RushesError("usage", "--accept picks the rows --write writes", fix="add --write")
@@ -989,10 +998,25 @@ def _profile_learn(args: argparse.Namespace, prof) -> int:  # noqa: ANN001 - rus
         d["rows"] = [r for r in d["rows"] if r not in drop]
     if args.write:
         rows = profile_proposal.select(d["rows"], args.accept)
-        path = profile_proposal.write(
-            prof, rows, provenance="learned from corrections: {why}", reason="rushes profile learn --write"
-        )
-        d["written"], d["file"] = [r["key"] for r in rows], str(path)
+        if any(r["rule"] == "answer" for r in rows):
+            profile_proposal.not_an_agent()  # it would lower what the person is asked
+        told = [
+            {**r, "source": style_learn.ANSWERED if r["rule"] == "answer" else f"learned from corrections: {r['why']}"}
+            for r in rows
+        ]
+        to = keep_style.new_profile(prof, args.as_name) if args.as_name and rows else prof
+        try:
+            path = profile_proposal.write(to, told, provenance="{source}", reason="rushes profile learn --write")
+        except BaseException:
+            if to is not prof:
+                Path(to.path).unlink(missing_ok=True)
+            raise
+        if to is not prof:  # answered here, also when the next video uses this profile again
+            style_learn.remember_rejected(prof.name, [r for r in rows if r["rule"] == "answer"])
+        d |= {"written": [r["key"] for r in rows], "file": str(path), "profile": to.name}
+        d["undo"] = len(profile_history.versions(path)) if rows else None
+    if asked_again:
+        d["asked_again"] = asked_again
     _out(args, d, style_learn.text_report(d))
     return 0
 
@@ -2156,6 +2180,18 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
         raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the recordings")
     prof = _load(args)
     outdir = _outdir(take, prof.name, args.out)
+    if args.action in ("approve", "withdraw"):
+        from .storyboard import approve  # noqa: PLC0415
+
+        if args.action == "withdraw":
+            there = approve.withdraw(outdir)
+            _out(args, {"withdrawn": there}, "The approval was taken back." if there else "Nothing was approved.")
+            return 0
+        doc = approve.approve(take, outdir, prof.name)
+        n = len(doc["parts"])
+        text = f"Approved: {n} part{'' if n == 1 else 's'}, {sum(p['seconds'] for p in doc['parts']):.0f} s. The next run follows it."
+        _out(args, doc, text)
+        return 0
     if args.action == "show":
         path = outdir / "work" / "storyboard" / "proposal.json"
         if not path.exists():
@@ -2900,6 +2936,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--rows", help="notes --write: exactly these rows, as shown (JSON list of {key, value, phrase}); asks no model"
     )
     p.add_argument("--reject", help="learn: drop these rows and do not offer them again for the same evidence")
+    p.add_argument(
+        "--as", dest="as_name", metavar="NAME", help="learn --write: into a new profile of this name, built on this one"
+    )
+    p.add_argument("--ask-again", metavar="WHAT", help="learn: ask about this again in the storyboard (look, sound)")
     p.add_argument("--takes", nargs="+", help="learn: take folders to read (default: ./ and its folders with a run)")
     p.add_argument("--min-takes", type=int, default=3, help="learn: a rule fires on at least this many takes")
     p.add_argument("--min-share", type=float, default=0.6, help="learn: ... and at least this share of the takes read")
@@ -3267,9 +3307,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "storyboard",
         help="the video as a storyboard before anything is rendered: what is heard, seen and why, beat by beat "
-        "(make: read the recordings and propose one; show: print the last one)",
+        "(make: read the recordings and propose one; show: print the last one; approve: the edit follows it from now on; "
+        "withdraw: take the approval back)",
     )
-    p.add_argument("action", choices=["make", "show"])
+    p.add_argument("action", choices=["make", "show", "approve", "withdraw"])
     p.add_argument("take", help="folder with the recordings: videos, sounds and pictures")
     common(p)
     p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")

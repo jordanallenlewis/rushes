@@ -5,7 +5,8 @@ A piece with words is cut and kept by its sentences (``cut``, ``keep``). A piece
 ``silence`` and ``auto-editor`` engines) has only its place in the recording, so a rejected piece, or the part a dragged
 edge leaves behind, is written down as that stretch: ``main:5000-8000`` (the rush, start and end in whole milliseconds).
 The engine chooses as it would without them; the cut then takes the stretches out of its pieces, or puts them in, so
-nothing else in the edit moves.
+nothing else in the edit moves. An approved storyboard chooses instead of an engine; these changes come after it and
+before it in rank (``storyboard.follow_cut.Board.by_hand``).
 
 Invariants:
 - A stretch is in one of the two lists, never in both, so a drag and its drag back leave the file as it was.
@@ -38,7 +39,7 @@ def parse(text: str) -> tuple[str, int, int]:
     return m[1], int(m[2]), int(m[3])
 
 
-def _minus(spans: Iterable[Span], cut: Iterable[Span]) -> list[Span]:
+def minus(spans: Iterable[Span], cut: Iterable[Span]) -> list[Span]:
     out = list(spans)
     for a, b in cut:
         out = [q for s0, s1 in out for q in ((s0, min(s1, a)), (max(s0, b), s1)) if q[1] > q[0]]
@@ -56,8 +57,8 @@ def edit(edits: dict, field: str, rush: str, a: float, b: float) -> list[dict]:
     other = FIELDS[1 - FIELDS.index(field)]
     want = [(round(a * 1000), round(b * 1000))]
     held = _of(edits, other, rush)
-    rest = _minus(held, want)
-    new = _minus(_minus(want, held), _of(edits, field, rush))
+    rest = minus(held, want)
+    new = minus(minus(want, held), _of(edits, field, rush))
     changes = []
     for path, before, after in (
         (field, _of(edits, field, rush), [*_of(edits, field, rush), *new]),
@@ -80,15 +81,17 @@ def seconds(edits: dict, field: str, rush: str = "main") -> list[list[float]]:
     return [[a / 1000, b / 1000] for a, b in _of(edits, field, rush)]
 
 
+def frames(edits: dict, field: str, fps: float, rush: str = "main") -> list[Span]:
+    """The stretches of ``field`` in whole frames, in the order of the recording."""
+    spans = [(round(a / 1000 * fps), round(b / 1000 * fps)) for a, b in _of(edits, field, rush)]
+    return sorted((a, b) for a, b in spans if b > a)
+
+
 def apply(pieces: Sequence[dict], edits: dict, fps: float, duration: float, rush: str = "main") -> list[dict]:
     """``pieces`` (``src0`` / ``src1`` seconds) with the kept stretches in and the cut ones out, on whole frames.
     A stretch that touches a piece makes it longer; one on its own is a piece. A cut stretch wins over a kept one."""
 
-    def frames(field: str) -> list[Span]:
-        spans = [(round(a / 1000 * fps), round(b / 1000 * fps)) for a, b in _of(edits, field, rush)]
-        return sorted((a, b) for a, b in spans if b > a)
-
-    keep, cut = frames("keep_spans"), frames("cut_spans")
+    keep, cut = frames(edits, "keep_spans", fps, rush), frames(edits, "cut_spans", fps, rush)
     if not keep and not cut:
         return list(pieces)
     out: list[dict] = []
@@ -102,7 +105,7 @@ def apply(pieces: Sequence[dict], edits: dict, fps: float, duration: float, rush
         whole = {"src0": round(first / fps, 4), "src1": min(duration, round(last / fps, 4)), "sids": sids}
         pieces = sorted([*pieces, whole], key=lambda p: p["src0"])
     for p in pieces:
-        parts = _minus([(f(p["src0"]), f(p["src1"]))], cut)
+        parts = minus([(f(p["src0"]), f(p["src1"]))], cut)
         if parts == [(f(p["src0"]), f(p["src1"]))]:
             out.append(p)
             continue

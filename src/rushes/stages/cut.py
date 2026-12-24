@@ -33,6 +33,7 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -54,6 +55,8 @@ from ..intro import after_cold_open, place_intro
 from ..lint import chapters as lint_chapters
 from ..media import conformed_frame_count, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
+from ..storyboard import pins
+from ..storyboard.follow_cut import NEAR_S, Board
 from ..templates import load_spec
 from ..templates import resolve as resolve_template
 from ..timeline import (
@@ -302,7 +305,7 @@ def highlight_pieces(ctx: Ctx, choice: HighlightChoice) -> list[dict]:
     return [{k: p[k] for k in ("src0", "src1", "sids")} for p in pieces]
 
 
-BY_HAND = "you put it in, or made it longer"
+BY_HAND = "you put it in or changed its length"
 
 
 def say_why(
@@ -328,6 +331,63 @@ NO_BEAT_CUTS = "The cuts are not on the beat of the music: "
 MAX_BEAT_TRIES = 6  # times the engine is asked for more seconds when shots that fit no whole beats leave the edit short
 
 
+def _no_beat_cuts(ctx: Ctx):  # noqa: ANN202
+    """Records why the cuts are not on the beat, and says so."""
+
+    def no(doc: dict, reason: str) -> tuple[None, str]:
+        note = NO_BEAT_CUTS + reason
+        write_artifact(ctx.w(soundrun.MUSIC_FILE), "music", {"on_beat": False} | doc | {"notice": note})
+        return None, note
+
+    return no
+
+
+@dataclass
+class BeatGrid:
+    """The beats of the music an edit gets, counted from its first frame."""
+
+    doc: dict  # work/music.json so far
+    times: np.ndarray
+    down: np.ndarray
+    period: float
+    asset: str
+    say: tuple[str, str]  # which track and how fast; where it starts
+
+
+def beat_grid(ctx: Ctx, target_s: float, out_words: list, fits) -> tuple[BeatGrid | None, dict, str]:  # noqa: ANN001
+    """``(grid, {}, "")``, or ``(None, what is known, why there is none)``. ``fits(beats)``: why these beats are no use."""
+    music, why = soundrun.edit_music(ctx, target_s, out_words)
+    if music is None:
+        return None, {}, why and why + "."
+    meta, name = music.asset.meta, music.asset.path.name
+    beats = beatlib.track(music.y, soundrun.SR, music.asset.bpm, float(meta["beat0"]) if "beat0" in meta else None)
+    doc: dict = {
+        "on_beat": False,
+        "asset": music.asset.record(),
+        "bed": "sound.music" if music.pick else "audio.music",
+        "cycle_s": round(music.cycle_s, 6),
+    }
+    if music.pick:
+        doc["pick"] = music.pick
+    if beats is not None:
+        doc["beat"] = {"bpm": beats.bpm, "confidence": beats.confidence, "from": beats.source} | beats.facts
+
+    if beats is None or not beats.reliable:
+        return None, doc, f"{name} has no steady beat to cut on. Choose a track with a clear beat, or set cut.on_beat = off."
+    doc["beat"]["drift"] = beats.drift()
+    if why := fits(beats):
+        return None, doc, why
+    asked = float(soundrun.settings(ctx, "cut")[1].get("music_start", -1.0))
+    if asked >= 0:
+        start, start_why = beatlib.nearest(beats.times, asked % music.cycle_s), "the beat nearest to sound.music_start"
+    else:
+        start, start_why = beatlib.energetic_start(music.y, soundrun.SR, beats, target_s)
+    times, down = beatlib.on_lane(beats, music.cycle_s, start, target_s + 4 * onbeat.BAR * beats.period)
+    doc |= {"start_s": round(start, 6), "start_reason": start_why}
+    say = f"{name} ({beats.bpm:g} bpm)", f"the music starts at {mmss(start)}, {start_why}"
+    return BeatGrid(doc, times, down, beats.period, music.asset.id, say), {}, ""
+
+
 def beat_cuts(
     ctx: Ctx, choice: HighlightChoice, pieces: list[dict], words: list[dict], keep: list[list[float]], out_fps: float
 ) -> tuple[list[dict] | None, str]:
@@ -344,11 +404,7 @@ def beat_cuts(
     def inside(w: dict) -> bool:
         return any(p["src0"] < float(w["t1"]) and float(w["t0"]) < p["src1"] for p in pieces)
 
-    def no(doc: dict, reason: str) -> tuple[None, str]:
-        note = NO_BEAT_CUTS + reason
-        write_artifact(f, "music", {"on_beat": False} | doc | {"notice": note})
-        return None, note
-
+    no = _no_beat_cuts(ctx)
     heard = [w for w in words if inside(w)]
     if heard and mode == "auto":  # the words set the rhythm of an edit with speech
         return None, ""
@@ -357,47 +413,28 @@ def beat_cuts(
     out_words = [
         (t0, t1) for t0, t1, _ in words_in_pieces(words, frame_pieces([(p["src0"], p["src1"]) for p in pieces], out_fps))
     ]
-    music, why = soundrun.edit_music(ctx, choice.target_s, out_words)
-    if music is None:
-        return (None, "") if not why else no({}, why + ".")
-    meta, name = music.asset.meta, music.asset.path.name
-    beats = beatlib.track(music.y, soundrun.SR, music.asset.bpm, float(meta["beat0"]) if "beat0" in meta else None)
-    doc: dict = {
-        "on_beat": False,
-        "asset": music.asset.record(),
-        "bed": "sound.music" if music.pick else "audio.music",
-        "cycle_s": round(music.cycle_s, 6),
-    }
-    if music.pick:
-        doc["pick"] = music.pick
-    if beats is not None:
-        doc["beat"] = {"bpm": beats.bpm, "confidence": beats.confidence, "from": beats.source} | beats.facts
-
-    if beats is None or not beats.reliable:
-        return no(doc, f"{name} has no steady beat to cut on. Choose a track with a clear beat, or set cut.on_beat = off.")
-    doc["beat"]["drift"] = beats.drift()
     lo, hi = choice.shot_s
-    limits = onbeat.whole_beats(beats.period, lo, hi, out_fps)
-    if limits is None:
-        return no(
-            doc,
+
+    def fits(beats) -> str:  # noqa: ANN001
+        if onbeat.whole_beats(beats.period, lo, hi, out_fps):
+            return ""
+        return (
             f"no whole number of beats at {beats.bpm:g} bpm lasts between cut.shot_min_s ({lo:g} s) and cut.shot_max_s "
-            f"({hi:g} s). Allow a wider range.",
+            f"({hi:g} s). Allow a wider range."
         )
-    room_s = choice.target_s + 4 * onbeat.BAR * beats.period
-    asked = float(ctx.p("sound.music_start", -1.0))
-    if asked >= 0:
-        start, start_why = beatlib.nearest(beats.times, asked % music.cycle_s), "the beat nearest to sound.music_start"
-    else:
-        start, start_why = beatlib.energetic_start(music.y, soundrun.SR, beats, choice.target_s)
-    times, down = beatlib.on_lane(beats, music.cycle_s, start, room_s)
+
+    grid, doc, why = beat_grid(ctx, choice.target_s, out_words, fits)
+    if grid is None:
+        return no(doc, why) if why else (None, "")
+    doc, times, down = grid.doc, grid.times, grid.down
+    limits = onbeat.whole_beats(grid.period, lo, hi, out_fps)
     blocked = [] if heard else [(float(w["t0"]), float(w["t1"])) for w in words]  # an edit without speech stays one
     if choice.picture is not None:
         blocked += highlights.steps_between(choice.picture["fade"])
     named = [*choice.include, *keep]
     spans = highlights.scene_spans(choice.duration, choice.scenes, choice.joins, out_fps)
     best: onbeat.Fit | None = None
-    ask, bar = choice.target_s, onbeat.BAR * beats.period
+    ask, bar = choice.target_s, onbeat.BAR * grid.period
     worth = highlights.worth_showing(choice.score, choice.picture)  # a longer shot does not grow into a spoiled picture
     for _ in range(MAX_BEAT_TRIES):
         shots = choice.shots(ask, limits, include=keep, blocked=blocked)
@@ -437,8 +474,6 @@ def beat_cuts(
     n = best.at[-1] + 1
     doc |= {
         "on_beat": True,
-        "start_s": round(start, 6),
-        "start_reason": start_why,
         "fps": out_fps,
         "beats": [round(float(t), 5) for t in times[:n]],
         "bars": [i for i in range(n) if down[i]],
@@ -452,11 +487,8 @@ def beat_cuts(
     write_artifact(f, "music", doc)
     inner = cuts[:-1]
     bars = sum(c["bar"] for c in inner)
-    why = (
-        f"{len(inner)} cuts on the beat of {name} ({beats.bpm:g} bpm), {bars} of them on a bar; the music starts at "
-        f"{mmss(start)}, {start_why}"
-    )
-    did = decision_key("beat", ["cuts", music.asset.id])
+    why = f"{len(inner)} cuts on the beat of {grid.say[0]}, {bars} of them on a bar; {grid.say[1]}"
+    did = decision_key("beat", ["cuts", grid.asset])
     decisions.record(ctx.work, {"id": did, "stage": "cut", "kind": "beat", "reason": why, "cuts": cuts})
     ctx.events.decided("cuts on the beat", why, chosen="on the beat", decision_id=did, rejected=["cuts at any time"])
     log(f"cut (highlights): {why}; " + "; ".join(c["say"] for c in cuts))
@@ -473,6 +505,60 @@ def off_the_beat(ctx: Ctx) -> str:
     note = NO_BEAT_CUTS + "you left out or put in a part by hand."
     write_artifact(f, "music", {k: v for k, v in doc.items() if k != "cuts"} | {"on_beat": False, "notice": note})
     return note
+
+
+def board_beats(
+    ctx: Ctx, board: Board, pieces: list[dict], words: list[dict], avoid: list[tuple[float, float]], ends: list[float],
+    fps: float, duration: float,
+) -> str:  # fmt: skip
+    """The approved storyboard and the beat together (``on_beat.nudge``): moments and order stay, only the edges of the
+    stretches without words move to a beat, by no more than ``storyboard_match`` allows. Edits ``pieces``; returns a notice."""
+    ctx.w(soundrun.MUSIC_FILE).unlink(missing_ok=True)
+    if not _beat_wanted(ctx):
+        return ""
+    spoken = [any(p["src0"] < w["t1"] and w["t0"] < p["src1"] for w in words if w["i"] in board.kept_words) for p in pieces]
+    if all(spoken) or (any(spoken) and str(ctx.p("cut.on_beat")) == "auto"):  # the words set the rhythm
+        return ""
+    no = _no_beat_cuts(ctx)
+    if any(spoken) and ctx.p("render.intro") and ctx.p("intro.place", "after_hook") == "after_hook":
+        return no({}, "an intro clip is placed after the opening words and moves them (intro.place).")[1]
+    total = sum(p["src1"] - p["src0"] for p in pieces)
+    said = [w for w in words if w["i"] in board.kept_words]
+    placed = [(t0, t1) for t0, t1, _ in words_in_pieces(said, frame_pieces([(p["src0"], p["src1"]) for p in pieces], fps))]
+    grid, doc, why = beat_grid(ctx, total, placed, lambda _beats: "")
+    if grid is None:
+        return no(doc, why)[1] if why else ""
+    of = board.silent_part(pieces)
+    shut = sorted([*avoid, *((float(w["t0"]), float(w["t1"])) for w in words)])
+    laid = onbeat.nudge(
+        [(p["src0"], p["src1"]) for p in pieces], [None if s or p.get("reason") == BY_HAND else k for p, s, k in zip(pieces, spoken, of)], grid.times, grid.down,
+        fps=fps, reach_s=NEAR_S, blocked=shut, ends=[0.0, *ends, duration],
+    )  # fmt: skip
+    for p, (a, b) in zip(pieces, laid.spans):
+        p["src0"], p["src1"] = a, b
+    fit = onbeat.Fit([], laid.at, laid.frames, 0)
+    cuts = onbeat.say(fit, grid.times, grid.down, fps)
+    if not cuts:
+        return no(grid.doc, "the approved parts are not near enough to a beat.")[1]
+    if laid.kept:  # words, or a beat further away than an approved edge may move
+        n = len(laid.kept)
+        note = f"{n} of {len(pieces)} cuts stay where you approved them, off the beat of the music: the beat was too far away."
+        grid.doc |= {"as_approved": laid.kept, "notice": note}
+    at = range(laid.last + 1)
+    grid.doc |= {
+        "on_beat": True,
+        "fps": fps,
+        "beats": [round(float(grid.times[i]), 5) for i in at],
+        "bars": [i for i in at if grid.down[i]],
+        "cuts": cuts,
+    }
+    write_artifact(ctx.w(soundrun.MUSIC_FILE), "music", grid.doc)
+    why = f"{len(cuts)} cuts of the approved storyboard moved to the beat of {grid.say[0]}; {grid.say[1]}"
+    did = decision_key("beat", ["cuts", grid.asset])
+    decisions.record(ctx.work, {"id": did, "stage": "cut", "kind": "beat", "reason": why, "cuts": cuts})
+    ctx.events.decided("cuts on the beat", why, chosen="on the beat", decision_id=did, rejected=["cuts at any time"])
+    log(f"cut (storyboard): {why}; " + "; ".join(c["say"] for c in cuts))
+    return grid.doc.get("notice", "")
 
 
 def _end(fit: onbeat.Fit, times: np.ndarray) -> float:
@@ -1045,7 +1131,7 @@ def chapters_out(
             sid += 1
         if sid not in S:
             continue
-        t = out_time(pieces, S[sid]["t0"])
+        t = out_time(pieces, c.get("at", S[sid]["t0"]))
         if t is not None:
             t = max(0.0, t - pre)
         else:  # a word trim removed the chapter opener, but its sentence continues
@@ -1228,11 +1314,12 @@ def unaligned_notice(ctx: Ctx, tr: dict) -> None:
 
 
 def word_trims(
-    ctx: Ctx, words: list[dict], sent_of: dict[int, int], kept: set[int], ed: dict, E: dict
+    ctx: Ctx, words: list[dict], sent_of: dict[int, int], kept: set[int], ed: dict, E: dict, approved: set[int] | None = None
 ) -> tuple[list[dict], set[int], str, list[str]]:
     """Fillers, repeats and false starts inside kept sentences (``rushes.trims``) -> (candidates, indices of the words
     the active ones remove, word timing, edits.json ``keep_trims`` entries that name no trim). Every candidate is listed; only the kinds the profile removes, not vetoed in
-    edits.json ``keep_trims``, on aligned (or sidecar) word times, are cut."""
+    edits.json ``keep_trims``, on aligned (or sidecar) word times, are cut. ``approved``: words the approved storyboard
+    plays; none of them is removed."""
     kinds = {k for k, key in TRIM_KEYS if ctx.p(f"cut.{key}", "keep") == "remove"}
     pf5_notice(ctx.profile)
     tr = read_artifact(ctx.w("transcribe.json"), "transcribe") if ctx.w("transcribe.json").exists() else {}
@@ -1257,6 +1344,9 @@ def word_trims(
             previous = []
     refs = [str(x) for x in ed.get("keep_trims", [])]
     unmatched = trimlib.annotate(found, "main", keep=refs, kinds=kinds, previous=previous)
+    for t in found if approved else []:
+        if t["action"] == "cut" and not approved.isdisjoint(range(t["w0"], t["w1"] + 1)):
+            t["action"], t["why"] = "keep", "approved"
     if kinds and timing not in ("aligned", "sidecar"):
         # also when nothing was found: an unaligned recogniser gets no verbatim prompt and drops most fillers, so "no
         # trims" there means "not looked for", never "none in the take" (#75)
@@ -1442,11 +1532,17 @@ def lift_cold_open(
     fps: float,
     out_fps: float,
     scenes: list[float],
+    board: Board | None = None,
 ) -> tuple[list[dict], dict | None, dict, str | None]:
     """``(pieces, EDL cold_open, edge facts of the new head, warning)``: the chosen line (``rushes.cold_open``) copied in
     front of the edit. The copies are the body's own pieces, clipped to the line, with fresh outer edges
     (``edges.fit_edges``) that stay out of the speech around it. Anything the validator refuses leaves the edit as it
-    was and says so."""
+    was and says so. ``board``: the approved storyboard says which line opens the video, or that none does."""
+    if board is not None:
+        return _open_with_board(
+            ctx, pieces, words, removed, spans, E, by_id, board,
+            env=env, floor=floor, duration=duration, fps=fps, out_fps=out_fps, scenes=scenes,
+        )  # fmt: skip
     heard = {
         int(s["id"]): ws
         for s in sents
@@ -1465,9 +1561,57 @@ def lift_cold_open(
             ctx.events.decided("cold open", why, chosen="off", rejected=["auto"], confidence=1.0)
         return pieces, None, {}, f"no cold open: {why}" if why else None
     own = {w["i"] for i in ids for w in heard[i]}
-    first, last = heard[ids[0]][0], heard[ids[-1]][-1]
+    return _copy_in_front(
+        ctx, pieces, words, sents, ids, own, removed, spans, E, why, source,
+        env=env, floor=floor, duration=duration, fps=fps, out_fps=out_fps, scenes=scenes,
+    )  # fmt: skip
+
+
+def _open_with_board(
+    ctx: Ctx,
+    pieces: list[dict],
+    words: list[dict],
+    removed: set[int],
+    spans: list,
+    E: dict,
+    by_id: object,
+    board: Board,
+    **k: Any,
+) -> tuple[list[dict], dict | None, dict, str | None]:
+    """The approved opening line, or the one chosen in Review since; the profile's own choice is not asked."""
+    own, why, source = set(board.front["words"]) if board.front else set(), "the approved storyboard opens with it", "storyboard"
+    if by_id == "off":
+        return pieces, None, {}, "you turned the opening line off in Review" if own else None
+    if by_id is not None:
+        own, why, source = {i for i, s in board.of_word.items() if str(s) == str(by_id)}, "chosen in Review", "edits"
+    own = (own & board.kept_words) - removed
+    if not own:
+        return pieces, None, {}, "no cold open: its words are not in the edit" if board.front or by_id is not None else None
+    rows = []
+    for r in board.rows:
+        for a, b in board.runs(own & set(range(r["w0"], r["w1"] + 1))):
+            text = " ".join(w["w"] for w in words[a : b + 1])
+            rows.append(r | {"w0": a, "w1": b, "t0": words[a]["t0"], "t1": words[b]["t1"], "text": text, "id": len(rows)})
+    out, cold, head, note = _copy_in_front(
+        ctx, pieces, words, rows, [r["id"] for r in rows], own, removed, spans, E, why, source, board=board, **k
+    )
+    if cold is not None:
+        cold["words"] = [[r["w0"], r["w1"]] for r in rows]
+        cold["sids"] = list(dict.fromkeys(board.of_word[r["w0"]] for r in rows))
+    return out, cold, head, note
+
+
+def _copy_in_front(
+    ctx: Ctx, pieces: list[dict], words: list[dict], sents: list[dict], ids: list[int], own: set[int], removed: set[int],
+    spans: list[tuple[float, float]], E: dict, why: str, source: str, *, env: np.ndarray, floor: float, duration: float,
+    fps: float, out_fps: float, scenes: list[float], board: Board | None = None,
+) -> tuple[list[dict], dict | None, dict, str | None]:  # fmt: skip
+    """``lift_cold_open`` for the chosen words ``own``, the sentences (or rows) ``ids``."""
+    first, last = words[min(own)], words[max(own)]
     copies = [
-        dict(p, src0=max(p["src0"], first["t0"]), src1=min(p["src1"], last["t1"]), sids=[s for s in p["sids"] if s in ids])
+        dict(
+            p, src0=max(p["src0"], first["t0"]), src1=min(p["src1"], last["t1"]), sids=[s for s in p["sids"] if s in ids or board]
+        )
         for p in pieces
         if p["src0"] < last["t1"] and p["src1"] > first["t0"]
     ]
@@ -1481,6 +1625,8 @@ def lift_cold_open(
     snap(copies, fps, duration)
     for c in copies:
         c["cold_open"] = True
+        if board is not None:
+            c["sids"] = list(ids)
     rej, _ = validate(copies, words, set(ids), sents, E, removed, spans)
     if rej:
         return pieces, None, {}, f"no cold open: sentence {ids[0]} has no clean cut around it ({rej[0]})"
@@ -1608,8 +1754,10 @@ def build_edl(
     _degraded: tuple[str, ...] = (),
     _selector: bool = True,
     prohibit: set[int] | None = None,
+    extra_why: dict[str, set[int]] | None = None,
 ) -> dict:
-    """The EDL. ``prohibit``: the scan's dropped sentences (default: the ones persisted in work/scan.json); they are
+    """The EDL. An approved storyboard (``work/pins/cut.json``) decides what plays and in which order; without one the
+    flags, the edits, the selection and the script do. ``prohibit``: the scan's dropped sentences (default: the ones persisted in work/scan.json); they are
     applied after every keep and after the selector, so neither edits.json nor a selection can bring them back
     (``rushes.privacy``)."""
     privacy.remove_exports(ctx)  # invalidate the previous timeline even if the rebuild fails
@@ -1734,19 +1882,31 @@ def build_edl(
         cut |= prohibit & sids  # privacy drops after every keep, so the selector already sees them gone (INV-49)
         return cut, warn_edges
 
-    cut, warn_edges = decide(set())
-    use_selector = _selector and selector.enabled(ctx, eng)
+    board = None
+    if asked := pins.asks(ctx, "cut"):
+        on = lambda ws: bool(speech_on(avoid, ws, float(ing["fps"])))  # noqa: E731
+        taken_out = {int(x) for x in ed.get("cut", [])} - keep_ids
+        board = Board(asked, words, sents, keep=keep_ids, cut=taken_out, private=prohibit, damaged=on)
+        eng = "words" if board.rows else "none"
+        for why, rows in (extra_why or {}).items():
+            board.drop(rows, why)
+        E["key_sids"] = key_sids = board.rows_of(key_sids)
+    cut, warn_edges = decide(set()) if board is None else (set(extra_cut or ()), [])
+    use_selector = _selector and board is None and selector.enabled(ctx, eng)
     if use_selector:
         cut, warn_edges = selector.apply(ctx, sents, cut, warn_edges, decide, keep_ids)
     else:
         ctx.w("selection.json").unlink(missing_ok=True)  # only a selection the cut applied is on disk
     cut |= prohibit & sids  # and after the selector: a selection never brings one back
+    every = sents
+    if board is not None:  # from here on a row is what a sentence is without a storyboard
+        sents, keep_ids = board.rows, {r["id"] for r in board.rows if board.real[r["id"]] in keep_ids}
     kept = {s["id"] for s in sents if s["id"] not in cut}
-    order = {}
-    if script and eng == "words":
+    order = {} if board is None else board.order
+    if board is None and script and eng == "words":
         sents, order = script_selection(script, sents, words, keep_ids | cut)
     excluded = prohibit if eng == "words" else prohibit | ({int(x) for x in ed.get("cut", [])} - keep_ids)
-    drops = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in excluded]
+    drops = [(float(s["t0"]), float(s["t1"])) for s in every if s["id"] in excluded]
     frame_drops = [(math.floor(a * ing["fps"]) / ing["fps"], math.ceil(b * ing["fps"]) / ing["fps"]) for a, b in drops]
     joins = clip_joins(ing) if eng == "highlights" else []
     db = float(ctx.p("cut.silence_db", -35))
@@ -1763,7 +1923,7 @@ def build_edl(
                     f"{CUT_REPAIR}limited '{w['w']}' from {w['t1']:.2f}s to the recording end at {ing['duration']:.2f}s"
                 )
     found, removed, timing, unmatched = (
-        word_trims(ctx, words, sent_of, kept, ed, E) if eng == "words" else ([], set(), "none", [])
+        word_trims(ctx, words, sent_of, kept, ed, E, board and board.sure) if eng == "words" else ([], set(), "none", [])
     )
     if eng == "words" and removed:
         pieces, removed = trimlib.apply(
@@ -1771,6 +1931,8 @@ def build_edl(
         )
     elif eng == "words":
         pieces = build_pieces(words, kept, sents, E)
+    elif board is not None:  # nobody speaks in it: the approved stretches are placed below
+        pieces = []
     elif eng == "silence":
         pieces = silence_pieces(ctx.w("voice.wav"), ing["duration"], E, db)
         if not pieces:  # a quiet take with no words: everything reads as silence; keep it rather than end empty
@@ -1820,7 +1982,7 @@ def build_edl(
     tail_beat = max(float(ctx.p("cut.tail", 0.0)), min_tail)
     scenes = scene_starts(ctx) if eng == "words" and env is not None else []
     scenes = sorted(scenes + [t for a in avoid for t in a])  # no piece grows over damage, as over a picture cut
-    reorder = bool(script and order and not script["in_order"])
+    reorder = board.moved if board is not None else bool(script and order and not script["in_order"])
 
     def fit_edges(blocked: list[tuple[float, float]]) -> dict:
         return edgelib.fit_edges(
@@ -1891,7 +2053,9 @@ def build_edl(
         if note:
             warn_edges.append(note)
     by_hand = any(ed.get(k) for k in spanlib.FIELDS)
-    if by_hand and eng == "words":
+    if board is not None:
+        pass  # below, once every approved part is in its place
+    elif by_hand and eng == "words":
         warn_edges.append("cut_spans and keep_spans in edits.json are for an edit without words; this one goes by its sentences")
     elif by_hand:  # what a person left out or put in, last: nothing else in the edit moves
         changed = spanlib.apply(pieces, ed, float(ing["fps"]), float(ing["duration"]))
@@ -1911,6 +2075,26 @@ def build_edl(
             edge_info = fit_edges(forbidden + bounds)
             snap(sorted(pieces, key=lambda p: p["src0"]), ing["fps"], ing["duration"])
             pieces = privacy.without_spans(pieces, frame_drops)
+    if board is not None and board.silent:
+        ends = [p["src0"] for p in pieces[:1] + pieces[-1:]]
+        pieces = board.with_silent(pieces, words, [*frame_drops, *avoid], privacy.without_spans)
+        snap(sorted(pieces, key=lambda p: p["src0"]), ing["fps"], ing["duration"])
+        if ends != [p["src0"] for p in pieces[:1] + pieces[-1:]]:
+            edge_info = {}  # the video starts or ends on a picture without a voice: there is no first or last word to frame
+    if board is not None and by_hand:  # what a person did in Review comes before the storyboard
+        ends = [p["src0"] for p in pieces[:1] + pieces[-1:]]
+        pieces, note = board.by_hand(pieces, words, ed, float(ing["fps"]), [*frame_drops, *avoid], BY_HAND)
+        for p in pieces:
+            p["src1"] = min(p["src1"], float(ing["duration"]))
+        if note:
+            warn_edges.append(note)
+        if ends != [p["src0"] for p in pieces[:1] + pieces[-1:]]:
+            edge_info = {}
+    if board is not None:
+        pieces = place(pieces, out_fps)
+        shots = [*scene_starts(ctx), *clip_joins(ing)]
+        if note := board_beats(ctx, board, pieces, words, [*frame_drops, *avoid], shots, out_fps, float(ing["duration"])):
+            warn_edges.append(note)
     pieces = place(pieces, out_fps)  # no piece with zero output frames
     if not pieces:
         if persisted and prohibit:
@@ -1920,7 +2104,7 @@ def build_edl(
             cutting = ctx.p("scan.enabled", True) and ctx.p("scan.on_hit", "fail") == "cut"
             current = set(transcript_hits(ctx, sents)) if cutting else set()
             if current != prohibit:
-                return build_edl(ctx, extra_cut, _degraded, _selector, current)
+                return build_edl(ctx, extra_cut, _degraded, _selector, current, extra_why)
         raise StageFailed(
             "the edit is empty (everything was cut or shorter than one frame); check edits.json, [retakes] and the transcript",
             detail="The current cuts leave no video to play. Keep a longer section.",
@@ -1949,24 +2133,29 @@ def build_edl(
             # Each retry removes at least one whole sentence and preserves explicit keeps and scan drops.
             gone = {sid: f"{CUT_REPAIR}dropped sentence {sid}: {reason}" for sid, reason in conflicts if sid not in keep_ids}
             if gone and kept - gone.keys():
-                return build_edl(ctx, (extra_cut or set()) | gone.keys(), (*_degraded, *gone.values()), _selector, prohibit)
+                said = "there is no clean cut around the words"
+                extra_why = {**(extra_why or {}), said: (extra_why or {}).get(said, set()) | gone.keys()}
+                return build_edl(
+                    ctx, (extra_cut or set()) | gone.keys(), (*_degraded, *gone.values()), _selector, prohibit, extra_why
+                )
         if ctx.w("transcribe.json").exists():
             record = read_artifact(ctx.w("transcribe.json"), "transcribe")
             check_missing_speech(record.get("speech_gaps", []), pieces, words)
     else:
         rej, warn = [], []
         for p in pieces:
-            p["sids"] = [s["id"] for s in sents if s["t0"] < p["src1"] and s["t1"] > p["src0"]]
+            p["sids"] = [s["id"] for s in every if s["t0"] < p["src1"] and s["t1"] > p["src0"]]
         kept = {sid for p in pieces for sid in p["sids"]}
         cut = sids - kept
     cold = None
+    note = None
     if eng == "words" and env is not None and not rej:
         cut_spans = [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"]
         pieces, cold, head, note = lift_cold_open(
             ctx, pieces, words, sents, kept, removed, cut_spans, E, ed.get("cold_open"),
-            env=env, floor=floor, duration=ing["duration"], fps=ing["fps"], out_fps=out_fps, scenes=scenes,
+            env=env, floor=floor, duration=ing["duration"], fps=ing["fps"], out_fps=out_fps, scenes=scenes, board=board,
         )  # fmt: skip
-        edge_info.update(head)
+        edge_info.update(head if edge_info else {})
         total = pieces[-1]["out1"]
         if note:
             warn_edges.append(note)
@@ -1977,7 +2166,14 @@ def build_edl(
             edge_info["override"] = True  # the user confirmed the ending (edits.json keep, or feedback restoring a trimmed one)
         edge_info["start_open"] = frag["start"] is not None and cold is None  # a cold open starts later in the take
         edge_info["start_keep"] = edge_info["start_open"] and frag["start"] in keep_ids
+        if board is not None:  # the first and the last word were approved
+            edge_info |= {"override": True, "start_keep": edge_info["start_open"]}
     warn += warn_edges + list(_degraded)
+    if board is not None and eng == "words":  # back from rows to the sentences they are of
+        for p in pieces:
+            p["sids"] = list(dict.fromkeys(board.real.get(x, x) for x in p["sids"]))
+        kept = {board.real[x] for x in kept}
+        cut = sids - kept
     restricted = privacy.restricted(ctx, prohibit) if ctx.p("render.export_timeline", True) else None
     if restricted:
         warn.append(f"no editable-timeline export: the project is restricted ({restricted}); {privacy.EXPORT_FIX}")
@@ -2022,7 +2218,9 @@ def build_edl(
             rejected=["start"] if intro["place"] == "after_hook" else ["after_hook"],
             confidence=1.0,
         )
-    chs, ch_probs = chapters_out(plan, pieces, sents, kept, total, ctx) if plan.get("chapters") else ([], [])
+    if board is not None and board.chapters:
+        plan = {**plan, "chapters": board.chapter_rows(words)}
+    chs, ch_probs = chapters_out(plan, pieces, every, kept, total, ctx) if plan.get("chapters") else ([], [])
     if ch_probs:
         warn.append("chapters dropped: " + "; ".join(ch_probs))
     hold_foreign_shots(ctx, pieces, out_fps, video_offset_s(ing, "main"))
@@ -2086,7 +2284,7 @@ def build_edl(
             )
             else 0.0
         )
-        card_s = end_card_hold(ctx)
+        card_s = end_card_hold(ctx, None if board is None else board.end_card)
         if card_s:
             # the end card starts after the last word's tail beat and holds at least hold.min. Its hold is reserved
             # even when cut.lead_pad is off on a signed-off edit: that turns off holding the picture to stretch the
@@ -2116,8 +2314,11 @@ def build_edl(
         edl["scan_dropped"] = scan_dropped  # the scan rebuilds when its drops differ from these
     left_out = set(removed)  # word-level trims (work/trims.json) ...
     if edge_info and pieces:
-        after = [w for w in words if sent_of.get(w["i"]) not in kept]  # ... and cut words timed inside the silent tail
+        out = kept if board is None else {r["id"] for r in sents if r["id"] not in (extra_cut or ())}
+        after = [w for w in words if sent_of.get(w["i"]) not in out]  # ... and cut words timed inside the silent tail
         left_out |= edgelib.silent_words(pieces[-1], edge_info, after, env, floor)
+    if board is not None:  # words of a kept sentence the storyboard leaves out
+        left_out |= {i for i, sid in board.of_word.items() if sid in kept and i not in board.kept_words}
     if left_out:
         edl["trimmed_words"] = sorted(left_out)  # captions leave these words out
     clean = ctx.p("captions.clean_repeats", False)
@@ -2131,9 +2332,14 @@ def build_edl(
     dropped.difference_update(removed)
     if dropped:
         edl["caption_dropped_words"] = sorted(dropped)
-    if eng == "words" and (stray := stray_words(pieces, words, kept, sent_of) - left_out):
+    whole = sent_of if board is None else board.of_word  # ``kept`` names sentences again, not the storyboard's rows
+    if eng == "words" and (stray := stray_words(pieces, words, kept, whole) - left_out):
         edl["stray_words"] = sorted(stray)  # heard at the edge of a piece, never written
     write_artifact(ctx.w("edl.json"), "edl", edl)
+    if board is not None:
+        board.record(ctx, words, edl, removed, note)
+    else:
+        pins.record(ctx, "cut", [])
     joins = trim_joins(pieces, [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"])
     share = aligned_share(words)
     write_trims(ctx, found, timing, joins, unmatched, share)
@@ -2160,6 +2366,7 @@ def build_edl(
                 (*_degraded, f"dropped sentences {sorted(gone)}: no sound under them (only partly kept)"),
                 _selector,
                 prohibit,
+                {**(extra_why or {}), "there is no sound under the words": gone},
             )
     if rej and use_selector:  # INV-49: the selector never fails a cut; the baseline is restored and the reason kept
         log("cut: the earned-value selection does not validate; restoring the baseline cut: " + "; ".join(rej[:3]))
@@ -2218,7 +2425,7 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
     ]
     files += [ctx.w("salience.json"), ctx.take / "edits.json"]
     if _beat_wanted(ctx):
-        files += soundrun.library_files(ctx, ("music",))
+        files += soundrun.library_files(ctx, ("music",), "cut")
     if ctx.p("intro.place", "after_hook") == "after_hook" and ctx.p("render.intro"):
         files.append(Path(str(ctx.p("render.intro"))).expanduser())
     elif ctx.p("render.intro"):  # joined in front: its length is the master offset
@@ -2228,19 +2435,20 @@ def _cut_inputs(ctx: Ctx) -> list[Path]:
     return files
 
 
-def end_card_hold(ctx: Ctx) -> float:
+def end_card_hold(ctx: Ctx, approved: bool | None = None) -> float:
     """Seconds a configured end card (``graphics.end_card``) needs after the speech: its template's ``hold.min``, or a
-    YouTube end screen's ``hold`` (5-20 s, ``graphics.end_screen``); 0 when graphics are off or neither is configured. The cut keeps that much master after the last word's tail beat."""
-    if not ctx.p("graphics.enabled", False):
+    YouTube end screen's ``hold`` (5-20 s, ``graphics.end_screen``); 0 when graphics are off or neither is configured. The cut keeps that much master after the last word's tail beat.
+    ``approved``: whether the approved storyboard ends on a card (None: there is none, the profile decides)."""
+    if not ctx.p("graphics.enabled", False) and not approved:
         return 0.0
     es = ctx.p("graphics.end_screen") or {}
     if str(es.get("layout") or "none") != "none":  # a YouTube end screen (#273) takes the end card's place: its hold
         return min(END_SCREEN_MAX_S, max(END_SCREEN_MIN_S, float(es.get("hold") or 12.0)))
     ec = ctx.p("graphics.end_card") or {}
-    if not (ec.get("template") and ec.get("title")):
+    if not (ec.get("template") and ec.get("title")) and not approved or approved is False:
         return 0.0
     try:
-        spec = load_spec(resolve_template(str(ec["template"])))
+        spec = load_spec(resolve_template(str(ec.get("template") or f"end-card/{ctx.p('graphics.style', 'clean') or 'clean'}")))
     except RushesError:
         return 0.0  # the graphics stage reports the bad template
     return max(0.0, float((spec.get("hold") or {}).get("min", 1.0)))
@@ -2248,7 +2456,8 @@ def end_card_hold(ctx: Ctx) -> float:
 
 @stage(
     "cut",
-    version=7,
+    edits=["cut", "keep", "keep_trims", "cut_spans", "keep_spans", "cold_open", "redact"],
+    version=9,
     reads=[
         "cut",
         "scan.enabled",
@@ -2283,8 +2492,16 @@ def end_card_hold(ctx: Ctx) -> float:
         "work/qa-heal.json",
     ],
     tool="ffmpeg",
-    writes=["work/auto-editor.v3", "work/selection.json", "work/highlights.json", "work/music.json", "work/decisions.json"]
-    + ["out/timeline.edl", "out/timeline.otio"],
+    writes=[
+        "work/followed/cut.json",
+        "work/auto-editor.v3",
+        "work/selection.json",
+        "work/highlights.json",
+        "work/music.json",
+        "work/decisions.json",
+        "out/timeline.edl",
+        "out/timeline.otio",
+    ],
     key_values=_cut_key_values,
 )
 def cut(ctx: Ctx) -> None:

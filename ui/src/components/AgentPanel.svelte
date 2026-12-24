@@ -13,7 +13,7 @@
   import type { Candidate, Considering, Decided, Uncertain } from '../lib/agentModel';
   import { confidenceWord } from '../lib/decisionGroups';
   import { seek } from '../lib/seek.svelte';
-  import type { Operation } from '../lib/editLog';
+  import type { Change, Operation } from '../lib/editLog';
   import Icon from './Icon.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import ThreadPanel from './ThreadPanel.svelte';
@@ -21,8 +21,10 @@
   import CopilotPanel from './CopilotPanel.svelte';
   import HealthLine from './HealthLine.svelte';
   import { DECISION_ID } from '../lib/changes';
-  import { boardQuestions } from '../lib/boardQuestions';
+  import StrategyQuestion from './StrategyQuestion.svelte';
+  import { TITLE_MOST, type Decision } from '../lib/storyboard';
   import { autonomy } from '../lib/autonomy.svelte';
+  import { startsLower } from '../lib/autonomy-text';
   import { candidateLabel, consideringLine, decisionQuestion, questionLabel, used, decisionRows, plain, routineLine, shouldAsk, spoken, unsure, type Answering, option, wording, type Point, type DecisionRow } from '../lib/conversation';
 
   let { s, summary, readOnly = false, onclose, tabbed = false, copilot = $bindable('off'), count = $bindable(0), blocking = $bindable(false) }: {
@@ -38,6 +40,7 @@
   let expanded = $state('');
   let unavailable = $state(false);
   let open = $state<string[]>([]);
+  let decided = $state<HTMLButtonElement>();
   let thread = $state<ReturnType<typeof ThreadPanel>>();
   /** questions whose answers wait in line (also after a reload) */
   let waiting = $state<string[]>([]);
@@ -65,18 +68,35 @@
   const live = $derived(summary.kind === 'running' || summary.kind === 'starting' || summary.kind === 'paused');
   const canWrite = $derived(!readOnly && (!!app.caps.thread || (!!app.caps.feedback && s.fbAvailable !== false)));
   const asking = $derived(!summary.needsYou && canWrite && autonomy.level !== 'hands-off');
-  const plans = $derived(s.board ? boardQuestions(s.board) : []);
-  const boardAsks = $derived(plans.filter(q => asking && shouldAsk(autonomy.level, q.important) && !s.board?.replies[q.id] && !closed[q.id] && !waiting.includes(q.id) && !given(q.id)));
+  // What the whole video should be (storyboard/strategy.py). The level says which open decisions are asked; one that the
+  // person takes back into their own hands is asked at any level.
+  const strategy = $derived(s.board?.strategy ?? null);
+  const boardAsks = $derived.by((): Decision[] => {
+    if (!strategy || summary.needsYou?.group || !canWrite || s.board?.busy) return [];
+    const by = new Map(strategy.decisions.map(d => [d.id, d]));
+    const mine = s.board?.reopened;
+    const ids = [...(mine ? [mine] : []), ...(strategy.ask[autonomy.level] ?? []).filter(id => id !== mine && !closed[id] && !waiting.includes(id))];
+    return ids.flatMap(id => by.get(id) ?? []);
+  });
+  /** The same answer for the third time: asked once, before the next question. */
+  const offer = $derived.by(() => {
+    const o = strategy?.offer;
+    const d = o && strategy.decisions.find(x => x.id === o.what);
+    if (!o || !d || kept || !canWrite || s.board?.busy || s.board?.reopened || autonomy.level === 'hands-off') return null;
+    return { ...o, about: d.about, chosen: d.chosen, id: 'offer-' + o.what };
+  });
+  const settledOn = $derived(strategy?.decisions.filter(d => d.chosen && !boardAsks.includes(d)) ?? []);
   const questions = $derived(a.uncertain.filter(q => !s.board && asking && canWrite && shouldAsk(autonomy.level, !q.assumption) && !closed[q.id] && !waiting.includes(q.id) && !given(q.id)));
   const decisions = $derived(a.decisions.filter(d => !s.board && unsure(d) && asking).reverse());
   const doubts = $derived(decisions.filter(d => !closed[key(d)] && !waiting.includes(key(d)) && !given(key(d)) && !(d.decision && s.fb.votes[d.decision])));
-  const remaining = $derived(boardAsks.length + questions.length + doubts.length);
+  const remaining = $derived(Number(!!offer) + boardAsks.length + questions.length + doubts.length);
   $effect(() => { count = remaining + Number(blocking); });
   const plan = $derived(boardAsks[0]);
   const ask = $derived(questions[0]);
   const doubt = $derived(doubts[0]);
   const target = $derived.by((): Answering | null => {
-    if (plan) return { id: plan.id, label: plan.label, options: [...plan.options, 'Keep it'], send: reply };
+    if (offer) return { id: offer.id, label: 'Stop asking', options: [YES, NO], send: value => option(value, [YES]) ? void keep(true) : option(value, [NO]) ? void keep(false) : app.toast('info', 'Choose one of the two answers.') };
+    if (plan) return { id: plan.id, label: plan.about, options: [...plan.options.map(o => o.label), 'You decide'], send: reply };
     if (ask) return { id: ask.id, label: questionLabel(ask), options: ask.default ? [...choices(ask), 'Keep it'] : choices(ask), send: answer };
     if (doubt) {
       const q = decisionQuestion(doubt);
@@ -88,9 +108,10 @@
   const notices = $derived(s.board ? [] : r.notices);
   function activity(name: string) { return headline(name, r.cutMode); }
 
+  const sentenceOf = (t: string) => t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.');
   const lower = (t: string) => (/^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t);
   const nowLine = $derived.by((): { text: string; detail: string; waiting: boolean } | null => {
-    if (summary.needsYou) return { text: 'Waiting for you', detail: `Sign off the ${summary.needsYou.group} to continue.`, waiting: true };
+    if (summary.needsYou) return { text: 'Waiting for you', detail: summary.needsYou.group ? `Sign off the ${summary.needsYou.group} to continue.` : 'Approve the storyboard to continue.', waiting: true };
     if (s.board?.busy) return { text: 'Making the storyboard', detail: '', waiting: false };
     if (summary.kind === 'paused') return { text: 'Paused', detail: 'Your work is saved.', waiting: true };
     if (!live) return null;
@@ -106,7 +127,7 @@
     | { key: string; time: number; kind: 'note'; notice: RunView['notices'][number] }
     | { key: string; time: number; kind: 'op'; op: Operation & { set: unknown[]; say: string } };
   const ops = $derived((s.board?.operations ?? []).filter((op): op is Operation & { set: { entry: string }[]; say: string } =>
-    'set' in op && !!op.say && op.set.some(c => /^(beats\/|order\/|title$)/.test(c.entry))));
+    'set' in op && !!op.say && op.set.some(c => /^(beats\/|order\/|strategy\/|title$|brief$)/.test(c.entry))));
   const savedNote = 'Saved as a note. The video has not changed.';
   const rows = $derived<Row[]>([
     ...(finished.length ? [{ key: 'steps', time: r.started ?? 0, kind: 'steps' as const }] : []),
@@ -194,16 +215,77 @@
   export function reveal(focus = false) { thread?.reveal(focus); }
   export function hide() { playing = expanded = ''; menu = false; }
   function given(id: string) { return s.changes.find(c => c.id === id && c.answer); }
+  const titled = (d: Decision, said: string) => d.about + (d.about.endsWith('?') ? ' ' : ': ') + said;
   function reply(value: string, words = value) {
     if (!s.board || !plan) return;
-    const { id } = plan;
-    if (plan.current && option(value, [plan.current, 'Keep it'])) return close(id, 'Kept: ' + plan.current);
-    if (plan.choose && (plan.options.includes(value) || id === 'title')) {
-      plan.choose(value);
-      s.board.replies[id] = value;
+    const d = plan;
+    if (value === 'You decide') return void settle(titled(d, 'left to Rushes'), d.handed);
+    const pick = d.options.find(o => o.label === value);
+    if (pick) return void settle(pick.say, pick.set);
+    const text = value.replace(/\s+/g, ' ').trim();
+    const own = 'strategy/' + d.id;
+    /** The person's own words: the earlier answer goes, and the edit names its entries like every other answer. */
+    const answer = (entry: string, to: string): Change[] => {
+      const rest = d.clear.filter(c => c.entry !== entry && c.entry !== own);
+      return [...rest, { entry, to }, { entry: own, to: { choice: 'own', by: 'person', words: text, entries: [entry] } }];
+    };
+    const say = titled(d, text).slice(0, 180);
+    if (d.free === 'title') void settle(say, answer('title', text.slice(0, TITLE_MOST)));
+    else if (d.free === 'brief') {
+      const brief = d.id === 'point' ? text : [d.brief, d.ask + ' ' + text].filter(Boolean).join('\n');
+      void settle(say, answer('brief', brief));
+      if (!strategy?.again) app.toast('info', 'Noted. An AI service is needed to rewrite the storyboard from your own words.');
+    } else {
+      s.board.reopened = null;
+      request(d.id, d.ask + ' ' + value, words, { at: 0, id: 'board:' });
+    }
+  }
+  const YES = 'Put it in my profile', NO = 'No, keep asking';
+  let kept = $state<{ about: string; chosen: string; profile: string; undo: number | null; keys: string[]; own: boolean; undone: boolean } | null>(null);
+  let keeping = $state(false);
+  /** The answer goes into the person's own profile, or is never offered again. Nothing about this video changes. */
+  async function keep(yes: boolean) {
+    const o = offer;
+    if (!o || keeping) return;
+    keeping = true;
+    try {
+      const got = await app.client.profileLearnAnswer(s.profile, yes ? { accept: o.keys, ...(o.own ? {} : { name: o.name }) } : { reject: o.keys });
       s.answers.count++;
-      void advance();
-    } else request(id, plan.ask + ' ' + value, words, { at: 0, id: 'board:' });
+      if (yes) kept = { about: o.about, chosen: o.chosen, profile: got.profile ?? o.name, undo: got.undo ?? null, keys: o.keys, own: o.own, undone: false };
+      await s.board!.again();
+    } catch (e) { app.error(e, 'Could not save your answer'); } finally { keeping = false; }
+    await tick();
+    if (yes) keptLine?.focus({ preventScroll: true });
+    else thread?.reveal(boardAsks.length > 0);
+  }
+  async function takeBack() {
+    if (!kept?.undo || keeping) return;
+    keeping = true;
+    try {
+      await app.client.restoreProfile(kept.profile, kept.undo);
+      await app.client.profileLearnAnswer(s.profile, { reject: kept.keys }); // taking it back is a no: it is not offered again
+      kept.undone = true;
+      await s.board!.again();
+    } catch (e) { app.error(e, 'Could not take it back'); } finally { keeping = false; }
+    await tick();
+    keptLine?.focus({ preventScroll: true });
+  }
+  let keptLine = $state<HTMLElement>();
+  /** One answer, then the next question once the server has weighed it. */
+  async function settle(say: string, set: Change[]) {
+    const here = document.activeElement;
+    s.answers.count++;
+    try { await s.board!.decide(say, set); } catch (e) { app.error(e, 'Could not make the storyboard again'); }
+    await tick();
+    if (!here || here.isConnected) return;
+    thread?.reveal(boardAsks.length > 0);
+    if (!boardAsks.length) decided?.focus({ preventScroll: true }); // not the message box: there, Undo would mean the text
+  }
+  function reopen(d: Decision) {
+    if (!s.board) return;
+    delete closed[d.id];
+    s.board.reopened = d.id;
+    void tick().then(() => thread?.reveal(true));
   }
   function key(d: Decided) { return `${a.run ?? ''}/${d.id}`; }
   function decide(d: Decided, value: string, words = value) {
@@ -242,9 +324,9 @@
     return best?.src ?? null;
   }
   const modes = [
-    ['hands-off', 'Hands-off', 'Use my choices and skip sign-off.'],
-    ['guided', 'Guided', 'Ask about important choices while I keep working.'],
-    ['hands-on', 'Hands-on', 'Ask about every choice and wait for sign-off before making the final video.'],
+    ['hands-off', 'Hands-off', 'I decide everything, write down why, and skip sign-off.'],
+    ['guided', 'Guided', 'I decide, and ask only what I cannot know.'],
+    ['hands-on', 'Hands-on', 'We decide together, one thing at a time. The final video waits for your sign-off.'],
   ] as const;
 </script>
 
@@ -414,10 +496,33 @@
       readOnly={readOnly || !app.caps.feedback || s.fb.dirty || s.review.saving} />
   {/if}
   {#if a.considering && !closed[a.considering.id]}{@render comparison(a.considering)}{/if}
-  {#each plans as p}
-    {#if s.board?.replies[p.id]}<div class="msg"><p>You chose “{s.board.replies[p.id]}”.</p></div>
-    {:else if !closed[p.id] && !boardAsks.includes(p) && p.fallback}<div class="msg"><p>{p.fallback}</p></div>{/if}
-  {/each}
+  {#if settledOn.length}
+    <!-- everything that is decided, by whom and why: one quiet line until somebody wants to know, or to decide it -->
+    <div class="msg fold" data-testid="agent-decided">
+      <button class="foldline" bind:this={decided} aria-expanded={open.includes('decided')} onclick={() => toggle('decided')}><Icon name="check" size={14} />{settledOn.length} {settledOn.length === 1 ? 'thing' : 'things'} decided about the video<Icon name={open.includes('decided') ? 'chevron-down' : 'chevron-right'} size={12} /></button>
+      {#if open.includes('decided')}
+        <dl class="folded">
+          {#each settledOn as d (d.id)}
+            <div>
+              <dt>{d.about}<small>{d.by === 'person' ? 'You decided' : d.state === 'known' ? 'Already known' : 'I decided'}</small></dt>
+              <dd>{d.chosen}{#if d.why && d.by === 'rushes'}<small class="why">{sentenceOf(d.why)}</small>{/if}</dd>
+              {#if canWrite && (d.options.length > 1 || d.unknown)}<dd><button class="btn sm ghost" disabled={!s.board?.settled} aria-label="Let me decide this: {d.about}" onclick={() => reopen(d)}>{d.by === 'person' ? 'Change it' : 'Let me decide this'}</button></dd>{/if}
+            </div>
+          {/each}
+        </dl>
+      {/if}
+    </div>
+  {/if}
+  {#if kept}
+    <div class="msg" data-testid="agent-kept" tabindex="-1" bind:this={keptLine}>
+      {#if kept.undone}<p>Taken back. I keep asking about {lower(kept.about)}.</p>
+      {:else}
+        <p>{kept.about}: “{kept.chosen}” is now part of <b>{kept.profile}</b>, so I stop asking. {#if !kept.own}<span class="why">It is a new profile of your own. Choose it for your next video.</span>{/if}</p>
+        {#if kept.undo}<div class="acts"><button class="btn sm" disabled={keeping} onclick={takeBack}>Undo</button></div>{/if}
+      {/if}
+    </div>
+  {/if}
+  {#if strategy?.unfit.length}<div class="msg"><p>Not in the storyboard you see now: {strategy.unfit.join('; ')}.</p></div>{/if}
   {#if s.board?.refused}<div role="alert">{s.board.refused}</div>{/if}
 {/snippet}
 
@@ -426,9 +531,16 @@
     {#key target.id}
       <div class="msg enter" role="group" aria-label={target.label} data-question data-testid="agent-question" tabindex="-1">
         <small>Optional, {answered + 1} of {answered + remaining}. {live || s.active ? "I'll keep working." : s.board ? '' : 'A change makes a new version.'}</small>
-        {#if plan}
-          <p>{plan.ask}</p>
-          <div class="choices">{#each plan.options as value}<button class="btn sm" onclick={() => reply(value)}>{#if value === plan.current}<Icon name="check" size={14} /><span class="sr-only">Current:</span> {/if}{value}</button>{/each}</div>
+        {#if offer}
+          <p>{offer.about}: “{offer.chosen}”, the same answer in your last {offer.times} videos. Should I always do it like this and stop asking?
+            <span class="why">{offer.own ? `It goes into your profile ${offer.name}. You can change it there.` : `The profile you use stays as it is. I make your own from it: ${offer.name}.`}</span></p>
+          <div class="acts">
+            <button class="btn sm" disabled={keeping} onclick={() => keep(true)}>{YES}</button>
+            <button class="btn sm ghost" disabled={keeping} onclick={() => keep(false)}>{NO}</button>
+          </div>
+        {:else if plan}
+          <p>{plan.ask} <span class="why">This changes {plan.depends}.</span></p>
+          {#if plan.options.length > 1}<StrategyQuestion b={s.board!} d={plan} disabled={!s.board?.settled} onpick={o => reply(o.label)} />{/if}
         {:else if ask}
           <p>{@render timed(wording(ask))}</p>
           <div class="choices">
@@ -437,7 +549,13 @@
             {/each}
           </div>
         {:else if doubt}{@render uncertain(doubt)}{/if}
-        <div class="acts"><button class="btn sm ghost" onclick={() => thread?.writeAnswer(target!.id)}>Write another answer</button></div>
+        {#if !offer}<div class="acts">
+          {#if plan && plan.options.length < 2}<button class="btn sm" onclick={() => thread?.writeAnswer(target!.id)}>Write an answer</button>{/if}
+          {#if plan}<button class="btn sm" disabled={!s.board?.settled} onclick={() => reply('You decide')}>You decide</button>{/if}
+          {#if !plan || plan.options.length > 1}<button class="btn sm ghost" onclick={() => thread?.writeAnswer(target!.id)}>Write another answer</button>{/if}
+          {#if plan && s.board?.reopened === plan.id}<button class="btn sm ghost" onclick={() => (s.board!.reopened = null)}>Not now</button>
+          {:else if plan && boardAsks.length > 1}<button class="btn sm ghost" disabled={!s.board?.settled} onclick={() => settle('Left the rest to Rushes', strategy!.rest)}>Decide the rest for me</button>{/if}
+        </div>{/if}
       </div>
     {/key}
   {/if}
@@ -478,6 +596,11 @@
     </div>
   </header>
 
+  {#if autonomy.lowered && !readOnly}
+    {@const mine = autonomy.lowered}
+    <!-- a profile that asks less than its person usually wants never does so quietly -->
+    <div class="starts" data-testid="agent-level"><p>{startsLower(autonomy.level, mine)}</p><button class="btn sm" onclick={() => autonomy.set(mine)}>Work {mine}</button><button class="btn sm ghost" onclick={() => autonomy.set(autonomy.level)}>Fine</button></div>
+  {/if}
   {#if app.route.view !== 'run'}{@render current()}{/if}
   <ThreadPanel bind:this={thread} {s} {readOnly} take={s.take} profile={s.profile} active={live || !!s.active} onrun={() => s.refresh()}
     items={rows} item={row} {timed} {tail} {filled} {matchTake} {examples} answering={target} {question} bind:text={s.draft} bind:blocking bind:waiting onsent={id => { closed[id] ??= { time: Date.now() / 1000, line: '' }; }} />
@@ -491,6 +614,8 @@
   header { flex: none; display: flex; align-items: center; gap: var(--s-4); min-height: var(--w-toolbar); padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--c-line); }
   header h2 { font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 600; }
   .controls { display: flex; align-items: center; gap: var(--s-3); min-width: 0; margin-left: auto; }
+  .starts { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--c-line); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .starts p { flex: 1 1 100%; margin: 0; }
   .close { margin-right: calc(-1 * var(--s-2)); }
 
   /* a decision: what it did, then why, in one breath; the why is quieter */
@@ -524,6 +649,12 @@
   .fold .foldline :global(svg:first-child) { color: var(--c-success); }
   .foldline:hover, .foldline[aria-expanded='true'] { color: var(--c-text); }
   .folded { display: flex; flex-direction: column; gap: var(--s-5); margin: var(--s-2) 0 0 7px; padding: var(--s-2) 0 var(--s-2) var(--s-5); border-left: 1px solid var(--c-line); }
+  dl.folded { gap: var(--s-4); }
+  dt { display: flex; justify-content: space-between; gap: var(--s-4); font-weight: 500; }
+  dt small { flex: none; color: var(--c-muted); font-weight: 400; }
+  dd small { display: block; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  dd .btn { margin-left: calc(-1 * var(--s-4)); }
   .steps { margin-top: var(--s-2); gap: var(--s-2); list-style: none; color: var(--c-muted); font-size: var(--fs-sm); }
   .steps li { display: flex; justify-content: space-between; gap: var(--s-4); }
   .steps .num { color: var(--c-faint); }

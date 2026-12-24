@@ -198,7 +198,7 @@ def place_placeholders(dctx: Ctx, full_size: tuple[int, int]) -> list[dict]:
     pdir = dctx.w(PLACEHOLDER_DIR)
     overlays.clear(dctx, "graphics")
     shutil.rmtree(pdir, ignore_errors=True)
-    if not dctx.p("graphics.enabled", False) or "graphics" in (dctx.p("stages.skip") or []):
+    if not overlays.live(dctx, "graphics") or not (dctx.p("graphics.enabled", False) or overlays.asked(dctx, "graphics")):
         return []
     edl = read_artifact(dctx.w("edl.json"), "edl")
     pieces = from_dicts(edl["pieces"], output_fps(edl))

@@ -86,7 +86,8 @@ Where the entries come from:
   `length` (`work/selection.json`: left out to keep the video short), `scan` (`work/scan.json`), `cut_off`, `damaged`,
   `no_voice`, `no_clean_cut` or `fragment` (the cut's own notes in `edl.json` `warnings`), `not_chosen` (the highlights
   engine took other moments), `quiet` (the silence and auto-editor engines heard no sound) and `partly` (they kept only a
-  part of it). `unknown` says that no record has a reason. The studio and `review.md` say each in plain words. A flagged
+  part of it). With an approved storyboard `storyboard` says that it is on
+  no part of it. `unknown` says that no record has a reason. The studio and `review.md` say each in plain words. A flagged
   sentence the silence and auto-editor engines still keep is not listed.
 
 ## Decision ids

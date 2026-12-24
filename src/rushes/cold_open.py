@@ -187,6 +187,8 @@ def gate(edl: dict, words: list[dict], sents: list[dict], frame: float) -> tuple
         return False, ["the copied line is not at the head of the edit"]
     ids = {int(i) for i in co["sids"]}
     own = {i for s in sents if int(s["id"]) in ids for i in range(int(s["w0"]), int(s["w1"]) + 1)}
+    if co.get("words"):  # the approved storyboard may open with a part of a sentence
+        own = {i for a, b in co["words"] for i in range(a, b + 1)}
     trimmed = {int(i) for i in edl.get("trimmed_words") or []}
     errs = []
     for k, w in enumerate(words):

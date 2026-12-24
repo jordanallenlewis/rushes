@@ -693,7 +693,7 @@ _never(
     "target privacy made_for_kids synthetic_media paid_placement publish_at playlist",
 )
 _never("lint", "your own list of words", "banned soft proper")
-_never("review", "your own way of approving", "signoff")
+_never("review", "your own way of approving, and how much you are asked", "signoff storyboard level")
 _never(
     "llm",
     "which AI service is used, and with which key",

@@ -54,6 +54,14 @@ def target(prof: Any) -> Path:
     return path
 
 
+def not_an_agent() -> None:
+    """Only a person says what is not asked any more."""
+    from . import origin  # noqa: PLC0415
+
+    if origin.guarded():
+        raise RushesError("usage", "an agent session cannot decide what you are asked", fix="answer it yourself")
+
+
 def write(
     prof: Any, rows: list[dict], *, provenance: str, extra: list[tuple[str, Any, str]] | None = None, reason: str = ""
 ) -> Path:

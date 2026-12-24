@@ -49,6 +49,7 @@
         "required": ["id", "kind", "template", "f0", "f1", "out0", "out1", "frames", "box", "clip"],
         "properties": {
           "id": {"type": "string", "minLength": 1},
+          "ask": {"type": "string", "description": "the approved storyboard card this cue is (work/pins/graphics.json)"},
           "kind": {"type": "string"},
           "template": {"type": "string"},
           "params": {"type": "object"},
@@ -190,7 +191,7 @@
       "items": {
         "type": "object",
         "required": ["kind", "reason"],
-        "properties": {"cinetic_status": {"type": "string"}, "kind": {"type": "string"}, "reason": {"type": "string"}, "t": {"type": "number"}},
+        "properties": {"ask": {"type": "string", "description": "the approved storyboard card this was"}, "cinetic_status": {"type": "string"}, "kind": {"type": "string"}, "reason": {"type": "string"}, "t": {"type": "number"}},
         "additionalProperties": false
       }
     }

@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rushes.storyboard_approved/1",
+  "title": "Approved storyboard (<run>/storyboard.json)",
+  "description": "The storyboard as it was when it was approved: the parts in playing order, each with a hash of what was seen. Times t0, t1 and trims are seconds of the named recording.",
+  "type": "object",
+  "required": ["schema", "at", "by", "profile", "proposal", "title", "parts", "music", "spelling", "chapters", "heard", "unsupported"],
+  "properties": {
+    "schema": { "const": "rushes.storyboard_approved/1" },
+    "at": { "type": "string" },
+    "by": { "enum": ["person", "profile"] },
+    "profile": { "type": "string" },
+    "proposal": { "type": "string", "description": "The version of the proposal the storyboard was on." },
+    "title": { "type": "string" },
+    "thumbnail": {
+      "type": ["object", "null"],
+      "description": "The idea for the thumbnail: a moment of a recording (seconds of that file) and what it shows.",
+      "required": ["file", "time", "idea"]
+    },
+    "strategy": {
+      "type": "array",
+      "description": "What was decided for the whole video before the parts, by whom and why.",
+      "items": {
+        "type": "object",
+        "required": ["id", "about", "choice", "why", "by"],
+        "properties": {
+          "id": {"type": "string"},
+          "about": {"type": "string"},
+          "choice": {"type": "string"},
+          "why": {"type": "string"},
+          "by": {"enum": ["person", "rushes"]}
+        },
+        "additionalProperties": false
+      }
+    },
+    "music": { "type": ["object", "null"] },
+    "sound": {
+      "type": "object",
+      "description": "What was decided about the sound of this video, in place of the profile's: no music or its mood, and the place's own sound louder or quieter.",
+      "properties": { "music": { "enum": ["none", "calm", "warm", "upbeat", "focus"] }, "place": { "enum": ["up", "down"] } },
+      "additionalProperties": false
+    },
+    "spelling": { "type": "array", "items": { "type": "object", "required": ["heard", "write"] } },
+    "chapters": { "type": "array", "items": { "type": "object", "required": ["beat", "title"] } },
+    "heard": { "type": "object", "description": "Recording -> every word as first heard, [text, t0, t1]: the full words are matched with these.", "additionalProperties": { "type": "array" } },
+    "unsupported": {
+      "type": "array",
+      "description": "Parts the full words do not support, with the reason; accepted: a person approved the part knowing it.",
+      "items": {
+        "type": "object",
+        "required": ["id", "rev", "why", "accepted"],
+        "properties": { "id": { "type": "string" }, "rev": { "type": "string" }, "why": { "type": "string" }, "accepted": { "type": "boolean" } },
+        "additionalProperties": false
+      }
+    },
+    "parts": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/part" } }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "part": {
+      "type": "object",
+      "required": ["id", "n", "title", "file", "t0", "t1", "trims", "rank", "again", "seen", "cards", "camera", "next", "join", "text", "words", "seconds", "rev", "approved"],
+      "properties": {
+        "id": { "type": "string" },
+        "n": { "type": "integer", "minimum": 1, "description": "Its number in the video." },
+        "title": { "type": "string" },
+        "file": { "type": "string" },
+        "t0": { "type": "number", "minimum": 0 },
+        "t1": { "type": "number", "minimum": 0 },
+        "trims": { "type": "array", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } },
+        "rank": { "type": "number" },
+        "again": { "type": "boolean", "description": "This line opens the video and plays once more in its own place." },
+        "seen": { "type": "object", "required": ["kind"] },
+        "cards": { "type": "array", "items": { "type": "object", "required": ["kind", "text"] } },
+        "camera": { "type": ["object", "null"] },
+        "next": { "type": "string", "description": "The join after it, as the storyboard chose it." },
+        "join": { "type": "string", "description": "The join after it where it stands now." },
+        "text": { "type": "string" },
+        "words": { "type": "array", "description": "The words that play, as first heard: [text, t0, t1]." },
+        "seconds": { "type": "number" },
+        "rev": { "type": "string", "description": "Hash of what was approved about this part." },
+        "approved": { "type": "object", "required": ["at", "by"], "properties": { "at": { "type": "string" }, "by": { "enum": ["person", "profile"] } }, "additionalProperties": false }
+      },
+      "additionalProperties": false
+    }
+  }
+}

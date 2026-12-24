@@ -7,10 +7,10 @@
 
   let {
     oncontrol, summary, run, lastSecs, detailsOpen = false, allSigned = false, busy = false,
-    ontoggle, onremedy, onsign, onreview, onoutputs, onresume, master = false, changed = false, onretry, readOnly = false,
+    ontoggle, onremedy, onsign, onboard, onreview, onoutputs, onresume, master = false, changed = false, onretry, readOnly = false,
   }: {
     oncontrol?: () => void; summary: RunSummary; run: RunView; lastSecs: Record<string, number>; detailsOpen?: boolean; allSigned?: boolean; busy?: boolean;
-    ontoggle: () => void; onremedy: (action: RemedyAction) => void; onsign: () => void; onreview: () => void;
+    ontoggle: () => void; onremedy: (action: RemedyAction) => void; onsign: () => void; onboard?: () => void; onreview: () => void;
     onoutputs: () => void; onresume: () => void;
     master?: boolean; changed?: boolean; onretry?: () => void;
     /** #352: the run's profile is not installed here: nothing here re-runs or signs it */
@@ -84,7 +84,8 @@
     {:else if summary.kind === 'stopped' && !readOnly}
       <button class="btn primary" disabled={busy} onclick={onresume}>Resume</button>
     {:else if summary.kind === 'needs-you' && summary.needsYou && !readOnly}
-      <button class="btn primary" disabled={busy} onclick={onsign}>Sign off the {summary.needsYou.group}</button>
+      {#if summary.needsYou.group}<button class="btn primary" disabled={busy} onclick={onsign}>Sign off the {summary.needsYou.group}</button>
+      {:else}<button class="btn primary" onclick={onboard}>Open the storyboard</button>{/if}
     {:else if summary.failure}
       <button class="btn ghost" aria-expanded={detailsOpen} onclick={ontoggle}>Details</button>
       {#if detailsOpen && (summary.failure.remedy || finalCheck)}<!-- repair actions below -->
@@ -101,7 +102,7 @@
     <div class="meter" role="progressbar" aria-label="Edit progress" aria-valuenow={progress == null ? undefined : Math.round(progress * 100)}><i style:width={(progress ?? 0) * 100 + '%'}></i></div>
   {/if}
   {#if summary.failure && !detailsOpen}<p class="why">{summary.failure.why}</p>{/if}
-  {#if summary.kind === 'needs-you' && summary.needsYou}<p class="why">This covers {summary.needsYou.covers}.</p>{/if}
+  {#if summary.kind === 'needs-you' && summary.needsYou}<p class="why">{summary.needsYou.group ? `This covers ${summary.needsYou.covers}.` : summary.needsYou.covers}</p>{/if}
   {#if detailsOpen && summary.kind === 'failed' && summary.failure}
     <div class="block">
     {#if summary.failure.groups?.length}

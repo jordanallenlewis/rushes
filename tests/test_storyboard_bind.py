@@ -1,0 +1,392 @@
+"""The approved storyboard on the full words, and the cut that follows it (#849)."""
+
+import random
+
+import pytest
+
+from rushes import review_pack
+from rushes.artifacts import read_artifact, write_artifact
+from rushes.pipeline import cache_key, load_stages
+from rushes.stages.captions import caption_stream
+from rushes.stages.cut import build_edl
+from rushes.storyboard import approve, bind, check, pins
+from rushes.storyboard.follow_cut import PLANNED
+
+from .test_edges import _cut_ctx
+from .test_storyboard_approve import approve_cli, board, ctx_of, go, started  # noqa: F401 - a fixture
+
+SAID = [
+    "Hello there everyone.",
+    "Here is the second point.",
+    "We um measured it twice.",
+    "And then it worked.",
+    "Thank you for watching.",
+]
+
+
+def script(lines=SAID, start=1.0, word=0.3, gap=0.1, pause=1.0):
+    """``[(word, t0, t1)]`` of the lines and the time each line starts and ends."""
+    out, at, t = [], [], start
+    for line in lines:
+        a = t
+        for w in line.split():
+            out.append((w, round(t, 3), round(t + word, 3)))
+            t += word + gap
+        at.append((a, round(t - gap, 3)))
+        t += pause
+    return out, at
+
+
+def part(n, t0, t1, *, file="take.mp4", trims=(), again=False, words=None, **more):
+    row = {
+        "id": f"beat:{n:010x}",
+        "n": n,
+        "title": f"Part {n}",
+        "file": file,
+        "t0": t0,
+        "t1": t1,
+        "trims": [list(t) for t in trims],
+    }
+    row |= {"rank": float(n), "again": again, "seen": {"kind": "speaker"}, "cards": [], "camera": None, "next": "cut"}
+    row |= {"join": "cut", "text": "", "words": [], "seconds": t1 - t0, "rev": f"r{n}", "approved": {"at": "now", "by": "person"}}
+    return row | more
+
+
+def approved(parts, heard, chapters=(), file="take.mp4"):
+    doc = {
+        "at": "now",
+        "by": "person",
+        "profile": "talking-head",
+        "proposal": "0" * 16,
+        "title": "A film",
+        "music": None,
+        "spelling": [],
+    }
+    return doc | {"parts": parts, "chapters": list(chapters), "heard": {file: [list(w) for w in heard]}, "unsupported": []}
+
+
+def full(spec, move=lambda t: t):
+    return [{"i": i, "w": w, "t0": move(a), "t1": move(b)} for i, (w, a, b) in enumerate(spec)]
+
+
+ING = {"main": "/x/take.mp4", "duration": 40.0, "offsets": {}}
+
+
+def text(rows, words, k):
+    return " ".join(words[i]["w"] for i in rows[k]["words"])
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_words_are_found_when_their_times_move(seed):
+    spec, at = script()
+    rnd = random.Random(seed)
+    base = rnd.uniform(-0.3, 0.3)
+    words = [{"i": i, "w": w, "t0": max(0, a + (d := base if seed % 2 else rnd.uniform(-0.3, 0.3))), "t1": b + d}
+             for i, (w, a, b) in enumerate(spec)]  # fmt: skip
+    um = spec[9]
+    assert um[0] == "um"
+    doc = approved([part(1, *at[1]), part(2, *at[2], trims=[(um[1] - 0.05, um[2] + 0.05)]), part(3, *at[0])], spec)
+    rows = bind.fit(doc, words, ING)
+    assert [text(rows, words, k) for k in range(3)] == [SAID[1], "We measured it twice.", SAID[0]]
+    assert not any(r["why"] for r in rows)
+
+
+def test_a_word_only_the_full_read_heard_goes_with_its_neighbours():
+    spec, at = script()
+    more = sorted(
+        [*spec, ("really", at[1][0] + 0.71, at[1][0] + 0.79), ("so", at[2][0] - 0.12, at[2][0] - 0.02)], key=lambda w: w[1]
+    )
+    words = full(more)
+    rows = bind.fit(approved([part(1, *at[1]), part(2, *at[2])], spec), words, ING)
+    assert text(rows, words, 0) == "Here is really the second point." and text(rows, words, 1).startswith("so We um")
+    assert {words[i]["w"] for r in rows for i in r["words"] if i not in r["sure"]} == {"really", "so"}
+
+
+def test_a_part_the_full_words_do_not_support_is_named():
+    spec, at = script()
+    other = [
+        ("Nobody", *spec[3][1:]),
+        ("bought", *spec[4][1:]),
+        ("a", *spec[5][1:]),
+        ("yellow", *spec[6][1:]),
+        ("lamp.", *spec[7][1:]),
+    ]
+    words = full([*spec[:3], *other, *spec[8:]])
+    p = [part(1, *at[0]), part(2, *at[1], text=SAID[1])]
+    rows = bind.fit(approved(p, spec), words, ING)
+    assert [x["n"] for x in bind.problems(approved(p, spec), rows)] == [2]
+    assert rows[1]["why"] == f'the full transcript hears "Nobody bought a yellow lamp." there, not "{SAID[1]}"'
+    assert text(rows, words, 1) == "Nobody bought a yellow lamp."  # approved again as it is, that is what plays
+    silent = bind.fit(approved(p, spec), full([*spec[:3], *spec[8:]]), ING)
+    assert "hears no words there" in silent[1]["why"] and silent[1]["spans"]
+    elsewhere = bind.fit(approved([part(1, 0, 2, file="street.mp4")], []), words, ING)
+    assert "street.mp4 is not one of the recordings" in elsewhere[0]["why"] and not elsewhere[0]["spans"]
+
+
+def test_a_word_spelled_differently_is_the_same_word():
+    spec, at = script(["We asked Katherine about colour."])
+    words = full([(w.replace("Katherine", "Kathryn").replace("colour", "color"), a, b) for w, a, b in spec])
+    rows = bind.fit(approved([part(1, *at[0])], spec), words, ING)
+    assert len(rows[0]["words"]) == 5 and not rows[0]["why"]
+
+
+def test_several_recordings_joined_and_a_second_camera():
+    spec, at = script(SAID[:1])
+    words = full(spec, lambda t: t + 12.0)
+    ing = ING | {"clips": [{"file": "one.mp4", "t0": 0.0, "t1": 12.0}, {"file": "two.mp4", "t0": 12.0, "t1": 30.0}]}
+    rows = bind.fit(approved([part(1, *at[0], file="two.mp4")], spec, file="two.mp4"), words, ing)
+    assert text(rows, words, 0) == SAID[0] and rows[0]["spans"] == [[at[0][0] + 12.0, at[0][1] + 12.0]]
+    ing = ING | {"cam": "/x/face.mp4", "offsets": {"cam": 2.0}}
+    words = full(spec, lambda t: t - 0.5)
+    rows = bind.fit(
+        approved([part(1, *at[0], file="face.mp4")], [(w, a + 1.5, b + 1.5) for w, a, b in spec], file="face.mp4"), words, ing
+    )
+    assert rows[0]["spans"][0][0] == pytest.approx(0.0)
+
+
+# ------------------------------------------------------------------------------------------------------------- the cut
+def cut_of(tmp_path, parts, *, chapters=(), edits=None, duration=None, prohibit=None, lines=SAID, **values):
+    spec, at = script(lines)
+    ctx = _cut_ctx(tmp_path, spec, at, duration or at[-1][1] + 1.0, edits=edits)
+    ctx.profile.values.update(values)
+    got = [part(k + 1, *(at[p["line"]] if "line" in p else p["span"]), **{a: b for a, b in p.items() if a not in ("line", "span")})
+           for k, p in enumerate(parts)]  # fmt: skip
+    doc = ctx.approved = approved(got, spec, chapters)
+    words = read_artifact(ctx.w("words.json"), "words")
+    pins.write(ctx.work, bind.pins_of(doc, bind.fit(doc, words, read_artifact(ctx.w("ingest.json"), "ingest"))))
+    edl = build_edl(ctx, prohibit=prohibit)
+    return ctx, edl, heard(edl, words)
+
+
+def heard(edl, words):
+    """The words of the edit in playing order, read from its pieces."""
+    out = []
+    for p in edl["pieces"]:
+        out += [w["w"] for w in words if p["src0"] <= (w["t0"] + w["t1"]) / 2 < p["src1"]]
+    return " ".join(out)
+
+
+def rows_of(ctx, step="cut"):
+    return read_artifact(ctx.work / "followed" / f"{step}.json", "followed")["rows"]
+
+
+def test_the_cut_plays_the_approved_words_in_the_approved_order(tmp_path):
+    ctx, edl, said = cut_of(tmp_path, [{"line": 3}, {"line": 0}, {"line": 2}])
+    assert said == f"{SAID[3]} {SAID[0]} {SAID[2]}"
+    words = read_artifact(ctx.w("words.json"), "words")
+    assert " ".join(w[2] for w in caption_stream(words, edl, [])[0]) == said, "the captions write what is said"
+    assert [r["state"] for r in rows_of(ctx)] == ["followed"] * 3
+    assert edl["kept_sentences"] == [0, 2, 3] and edl["cut_sentences"] == [1, 4]
+
+
+def test_part_of_a_sentence_and_a_word_taken_out(tmp_path):
+    spec, at = script()
+    half = (spec[4][1], at[1][1])  # "is the second point."
+    um = spec[9]
+    ctx, edl, said = cut_of(tmp_path, [{"span": half}, {"line": 2, "trims": [(um[1] - 0.02, um[2] + 0.02)]}])
+    assert said == "is the second point. We measured it twice."
+    left = {read_artifact(ctx.w("words.json"), "words")[i]["w"] for i in edl["trimmed_words"]}
+    assert left == {"Here", "um"}
+    assert all(r["state"] == "followed" for r in rows_of(ctx))
+
+
+def test_the_two_halves_of_one_sentence_can_change_places(tmp_path):
+    spec, at = script()
+    ctx, edl, said = cut_of(tmp_path, [{"span": (spec[5][1], at[1][1])}, {"span": (at[1][0], spec[4][2])}, {"line": 3}])
+    assert said == f"the second point. Here is {SAID[3]}"
+
+
+def test_the_profile_never_trims_an_approved_word(tmp_path):
+    ctx, _, said = cut_of(tmp_path, [{"line": 2}, {"line": 3}], **{"cut.fillers": "remove"})
+    assert said == f"{SAID[2]} {SAID[3]}"
+
+
+def test_the_opening_line_plays_again_in_its_place(tmp_path):
+    ctx, edl, said = cut_of(tmp_path, [{"line": 3, "again": True}, {"line": 0}, {"line": 1}, {"line": 3}])
+    assert said == f"{SAID[3]} {SAID[0]} {SAID[1]} {SAID[3]}"
+    assert edl["cold_open"]["source"] == "storyboard" and edl["pieces"][0]["cold_open"]
+    from rushes import cold_open
+
+    words, sents = (read_artifact(ctx.w(f"{n}.json"), n) for n in ("words", "sentences"))
+    assert cold_open.gate(edl, words, sents, 1 / 30) == (True, [])
+
+
+def test_private_words_are_left_out_and_the_part_says_so(tmp_path):
+    ctx, edl, said = cut_of(tmp_path, [{"line": 0}, {"line": 1}, {"line": 3}], prohibit={1})
+    assert said == f"{SAID[0]} {SAID[3]}"
+    row = rows_of(ctx)[1]
+    assert row["state"] == "not_possible" and "private" in row["why"]
+
+
+def test_a_later_change_in_review_comes_before_the_storyboard(tmp_path):
+    ctx, _, said = cut_of(tmp_path, [{"line": 0}, {"line": 1}, {"line": 3}], edits={"cut": [3], "keep": [2]})
+    assert said == f"{SAID[0]} {SAID[1]} {SAID[2]}"
+    rows = rows_of(ctx)
+    assert [r["state"] for r in rows] == ["followed", "adjusted", "not_possible"]
+    assert all("changed by you in Review" in r["why"] for r in rows[1:])
+
+
+def test_a_stretch_without_words_plays_in_its_place(tmp_path):
+    lines = [*SAID[:3]]
+    ctx, edl, said = cut_of(tmp_path, [{"line": 1}, {"span": (12.0, 14.5)}, {"line": 0}], lines=lines, duration=16.0)
+    assert said == f"{SAID[1]} {SAID[0]}"
+    silent = [p for p in edl["pieces"] if p["src0"] >= 11.9]
+    assert len(silent) == 1 and silent[0]["src1"] - silent[0]["src0"] == pytest.approx(2.5, abs=0.07)
+    assert edl["pieces"].index(silent[0]) not in (0, len(edl["pieces"]) - 1)
+    assert all(r["state"] == "followed" for r in rows_of(ctx))
+
+
+def test_a_recording_without_speech_follows_the_storyboard(tmp_path):
+    ctx, edl, _ = cut_of(tmp_path, [{"span": (6.0, 8.0)}, {"span": (3.0, 5.0)}], lines=["mm"], duration=10.0)
+    assert [(p["src0"], p["src1"]) for p in edl["pieces"]] == [(6.0, 8.0), (3.0, 5.0)]
+    assert all(r["state"] == "followed" for r in rows_of(ctx))
+
+
+SILENT = [{"span": (6.0, 8.0)}, {"span": (3.0, 5.0)}]
+
+
+def spans(edl):
+    return [(round(p["src0"], 2), round(p["src1"], 2)) for p in edl["pieces"]]
+
+
+@pytest.mark.parametrize(
+    ("edits", "plays", "why"),
+    [
+        ({"cut_spans": ["main:6000-7000"]}, [(7.0, 8.0), (3.0, 5.0)], "1.0 s are left out"),
+        ({"cut_spans": ["main:6000-8000"]}, [(3.0, 5.0)], "this part is left out"),
+        ({"cut_spans": ["main:6500-7000"]}, [(6.0, 6.5), (7.0, 8.0), (3.0, 5.0)], "0.5 s are left out"),
+        ({"keep_spans": ["main:8000-9000"]}, [(6.0, 9.0), (3.0, 5.0)], "1.0 s are put in"),
+        ({"keep_spans": ["main:5500-6000"], "cut_spans": ["main:7000-8000"]}, [(5.5, 7.0), (3.0, 5.0)], "left out and 0.5 s are put in"),
+    ],
+)  # fmt: skip
+def test_a_change_by_hand_wins_over_the_storyboard(tmp_path, edits, plays, why):
+    say = lambda n, e: cut_of(tmp_path / n, SILENT, lines=["mm"], duration=10.0, edits=e)  # noqa: E731
+    ctx, edl, _ = say("changed", {"schema": "rushes.edits/2"} | edits)
+    assert spans(edl) == plays, "the other part and the order stay as approved"
+    first, second = rows_of(ctx)
+    assert first["state"] == "adjusted" and first["why"].startswith("changed by you in Review: ") and why in first["why"]
+    assert second["state"] == "followed"
+    _, back, _ = say("withdrawn", {"schema": "rushes.edits/2"})
+    assert spans(back) == [(6.0, 8.0), (3.0, 5.0)] and all(p["reason"] == PLANNED for p in back["pieces"])
+
+
+def test_the_final_check_accepts_what_the_person_changed(tmp_path):
+    """``storyboard_match`` notes a change made in Review and does not stop the video, also when it has words in it; the
+    same cut without the change in Review is a fault."""
+
+    def judge(name, edits, forget=False):
+        ctx, edl, _ = cut_of(tmp_path / name, SILENT, lines=["mm"], duration=10.0, edits={"schema": "rushes.edits/2"} | edits)
+        words = read_artifact(ctx.w("words.json"), "words")
+        rows = rows_of(ctx)
+        docs = {"words": words, "edl": edl, "ingest": read_artifact(ctx.w("ingest.json"), "ingest")}
+        if forget:
+            rows = [pins.row({"key": r["key"], "id": r["id"]}) for r in rows]
+        return check.match(ctx.approved, docs, {"cut": rows}, None, {}, skipped=set(check.OWNERS) - {"cut"}), edl
+
+    res, _ = judge("as approved", {})
+    assert not res["faults"] and res["as_approved"] == 2
+    res, _ = judge("out", {"cut_spans": ["main:6000-8000"]})
+    assert not res["faults"] and "Part 1: changed by you in Review: this part is left out." in res["text"]
+    res, _ = judge("longer", {"keep_spans": ["main:8000-9000"]})
+    assert not res["faults"] and res["as_approved"] == 1 and "1.0 s are put in" in res["text"], res["text"]
+    res, edl = judge("with speech", {"keep_spans": ["main:500-2000"]})  # its one word is on no part of the storyboard
+    assert not res["faults"] and spans(edl)[0] == (0.5, 2.0), res["text"]
+    res, _ = judge("forgotten", {"cut_spans": ["main:6000-8000"]}, forget=True)
+    assert res["faults"] == 1
+
+
+def test_a_part_put_in_by_hand_plays_after_the_part_before_it(tmp_path):
+    ctx, edl, _ = cut_of(tmp_path, SILENT, lines=["mm"], duration=12.0, edits={"schema": "rushes.edits/2", "keep_spans": ["main:9500-10500"]})  # fmt: skip
+    assert spans(edl) == [(6.0, 8.0), (9.5, 10.5), (3.0, 5.0)]
+    assert [r["state"] for r in rows_of(ctx)] == ["adjusted", "followed"]
+
+
+def test_a_change_by_hand_beside_spoken_parts(tmp_path):
+    parts = [{"line": 1}, {"span": (12.0, 14.5)}, {"line": 0}]
+    edits = {"schema": "rushes.edits/2", "cut_spans": ["main:12000-13000"]}
+    ctx, edl, said = cut_of(tmp_path, parts, lines=[*SAID[:3]], duration=16.0, edits=edits)
+    assert said == f"{SAID[1]} {SAID[0]}"
+    assert [r["state"] for r in rows_of(ctx)] == ["followed", "adjusted", "followed"]
+    assert not any("cut_spans" in w for w in edl["warnings"])
+    # speech goes by its sentences: a stretch over it changes no word and says so
+    spec, at = script([*SAID[:3]])
+    over = {"schema": "rushes.edits/2", "cut_spans": [f"main:{round(at[1][0] * 1000)}-{round(at[1][1] * 1000)}"]}
+    _, edl, said = cut_of(tmp_path / "speech", parts, lines=[*SAID[:3]], duration=16.0, edits=over)
+    assert said == f"{SAID[1]} {SAID[0]}" and any("leave that out by its sentence" in w for w in edl["warnings"])
+
+
+def test_review_says_what_the_storyboard_left_out(tmp_path):
+    ctx, edl, _ = cut_of(tmp_path, [{"line": 0}, {"line": 3}], edits={"schema": "rushes.edits/2", "cut": [3], "keep": [2]})
+    sents = read_artifact(ctx.w("sentences.json"), "sentences")
+    board = review_pack.board_reasons(ctx.work, sents)
+    p = review_pack.pack(edl, sentences=sents, flags={"1": ["retake"], "2": ["retake"]}, edits_cut={3}, board=board)
+    assert {r["sid"]: r["reasons"] for r in p["removed"]} == {1: ["storyboard"], 3: ["edits.json"], 4: ["storyboard"]}
+    by = {s["sid"]: s.get("reasons") for c in p["cuts"] for s in c["sentences"]}
+    assert by == {0: None, 2: ["storyboard"]}, "letting go of the keep is enough to leave it out again"
+
+
+def test_chapters_are_where_the_storyboard_has_them(tmp_path):
+    lines = [f"{s} And this goes on for quite a while with many more words here." for s in SAID]
+    ids = [f"beat:{n:010x}" for n in (1, 2, 3)]
+    chapters = [{"beat": i, "title": t} for i, t in zip(ids, ("Third", "First", "Second"))]
+    ctx, edl, _ = cut_of(tmp_path, [{"line": 2}, {"line": 0}, {"line": 1}], lines=lines, chapters=chapters,
+                         **{"plan.chapter_min_gap": 2})  # fmt: skip
+    assert [c["title"] for c in edl["chapters"]] == ["Third", "First", "Second"], edl["warnings"]
+    assert rows_of(ctx)[-1]["key"] == "chapters" and rows_of(ctx)[-1]["state"] == "followed"
+    ctx, edl, _ = cut_of(tmp_path / "short", [{"line": 0}, {"line": 1}], chapters=chapters[:2])
+    assert rows_of(ctx)[-1]["state"] == "not_possible" and "chapters" in rows_of(ctx)[-1]["why"]
+
+
+# ------------------------------------------------------------------------------------------------------- the whole way
+def test_pins_change_only_the_steps_they_are_for(sample_run):
+    ctx = ctx_of(sample_run)
+    was = {n: cache_key(ctx, st) for n, st in load_stages().items()}
+    pins.write(ctx.work, {"cut": [{"key": "a/words", "id": "a"}]})
+    now = {n: cache_key(ctx, st) for n, st in load_stages().items()}
+    assert {n for n in was if was[n] != now[n]} == {"cut", "scan"}
+    pins.write(ctx.work, {})
+    assert {n: cache_key(ctx, st) for n, st in load_stages().items()} == was and not (ctx.work / "pins").exists()
+
+
+def test_an_approved_storyboard_is_cut_as_approved(sample_run, capsys):
+    board(sample_run, capsys)
+    assert approve_cli(sample_run) == 0
+    capsys.readouterr()
+    rc, doc = go(sample_run, capsys, "--only", "cut")
+    assert rc == 0, doc
+    ctx = ctx_of(sample_run)
+    words = read_artifact(ctx.w("words.json"), "words")
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    doc = approve.load(sample_run.out)
+    want = " ".join(w[0] for p in doc["parts"] for w in p["words"])
+    assert heard(edl, words) == want
+    assert all(r["state"] == "followed" for r in rows_of(ctx))
+
+
+def test_a_part_the_recording_does_not_say_holds_the_run(sample_run, capsys, started):  # noqa: F811
+    board(sample_run, capsys)
+    assert approve_cli(sample_run) == 0
+    doc = approve.load(sample_run.out)
+    first = doc["parts"][1]
+    for w in doc["heard"][first["file"]]:
+        if first["t0"] <= w[1] <= first["t1"]:
+            w[0] = "xyzzy"
+    write_artifact(sample_run.out / approve.FILE, "storyboard_approved", doc)
+    rc, out = go(sample_run, capsys)
+    assert rc != 0 and not set(started) - set(approve.LIGHT)
+    assert f'Part 2 ("{first["title"]}") does not fit the recording' in out["error"]["message"]
+    assert not (sample_run.out / "work/pins").exists()
+    assert approve_cli(sample_run) == 0  # looked at, and approved as it is
+    doc = approve.load(sample_run.out)
+    assert [u["accepted"] for u in doc["unsupported"]] == [True]
+
+
+def test_withdrawing_takes_the_pins_away(sample_run, capsys):
+    board(sample_run, capsys)
+    assert approve_cli(sample_run) == 0
+    capsys.readouterr()
+    assert go(sample_run, capsys, "--only", "cut", ask=None)[0] == 0
+    assert (sample_run.out / "work/pins/cut.json").is_file()
+    assert approve_cli(sample_run, "withdraw") == 0
+    assert go(sample_run, capsys, "--only", "cut", ask="off")[0] == 0
+    assert not (sample_run.out / "work/pins").exists() and not (sample_run.out / "work/followed/cut.json").exists()

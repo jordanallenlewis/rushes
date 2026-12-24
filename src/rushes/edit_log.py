@@ -47,14 +47,21 @@ def _check_value(entry: str, value: object) -> None:
     if section == "order":
         valid = _number(row.get("rank"))
     elif section == "beats":
-        valid = bool(row.keys() & {"keep", "t0", "t1"}) and isinstance(row.get("keep", True), bool)
+        valid = bool(row.keys() & {"keep", "t0", "t1", "camera"}) and isinstance(row.get("keep", True), bool)
+        valid &= row.get("camera", "still") in ("still", "push-in")
         valid &= all(_number(row[k]) and row[k] >= 0 for k in ("t0", "t1") if k in row)
+    elif section == "sound":
+        valid = bool(row) and row.keys() <= {"music", "place"} and row.get("place", "up") in ("up", "down")
+        valid &= row.get("music", "none") in ("none", "calm", "warm", "upbeat", "focus")
     elif section == "brief":
         valid = isinstance(value, str)
     elif section == "title":
         valid = isinstance(value, str) and bool(value.strip())
     elif section == "storyboard":
         valid = isinstance(row.get("rev"), str) and bool(row["rev"])
+    elif section == "strategy":
+        valid = isinstance(row.get("choice"), str) and bool(row["choice"]) and row.get("by") in ("person", "rushes")
+        valid &= all(isinstance(e, str) for e in row.get("entries") or [])
     elif section == "files":
         valid = row.get("role") in ("talk", "camera", "screen", "footage", "music", "ignore")
     elif section == "joins":
@@ -193,6 +200,7 @@ _PLAIN = {
     "needs": "a missing shot", "files": "what a file is for", "graphics": "a text on the picture", "overlays": "a text on the picture",
     "cards": "a card", "moves": "a camera move", "layout": "the layout", "broll": "a clip over the voice", "profile": "a style setting",
     "redact": "a hidden area", "shorts": "a short", "takes": "the choice of a take", "cold_open": "the opening",
+    "strategy": "a decision about the whole video", "sound": "the music and the sound of the place",
 }  # fmt: skip
 
 
@@ -201,7 +209,7 @@ def plain(entry: str, names: dict[str, str] | None = None) -> str:
     section, _, rest = entry.partition("/")
     name = (names or {}).get(rest.partition("/")[0])
     if name and section in ("beats", "order"):
-        what = {"start": "the start of ", "end": "the end of "}.get(rest.rpartition("/")[2], "")
+        what = {"start": "the start of ", "end": "the end of ", "camera": "the camera in "}.get(rest.rpartition("/")[2], "")
         return f"{'the place of ' if section == 'order' else what}\u201c{name}\u201d"
     return _PLAIN.get(section, "something else")
 

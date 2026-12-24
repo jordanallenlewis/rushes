@@ -31,6 +31,7 @@ const REASONS: [string, string[]][] = [
   ['scan', ['scan']],
   ['filler', ['filler', 'repeat']],
   ['for length', ['length', 'not_chosen']],
+  ['storyboard', ['storyboard']],
   ['too quiet', ['quiet', 'no_voice']],
 ];
 const RANK = [...REASONS.map(([r]) => r), 'cut', 'pause'];

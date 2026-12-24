@@ -66,6 +66,7 @@ from ..screen import (
     working_text,
 )
 from ..screen_samples import PROXY_FILTER, SCREEN_SAMPLE_W, clock, decode_frames, seek_time
+from ..storyboard import follow, pins
 from ..timeline import output_fps, video_offset_s
 from ..util import fhash, jload, jsonable, log, run
 
@@ -790,9 +791,11 @@ def screen_plan(
     fps: float,
     *,
     edits: list[dict] | None = None,
+    asked: set[int] = frozenset(),
 ) -> tuple[dict, list[dict], set[int]]:
     """Analyze the screen rush once and return its artifact body, absolute moves, and screen piece indices. ``edits``:
-    the edits.json ``moves`` review decisions; those on ``screen-reframe`` moves veto or re-frame them (#469)."""
+    the edits.json ``moves`` review decisions; those on ``screen-reframe`` moves veto or re-frame them (#469). ``asked``: pieces the approved
+    storyboard moves in on, which get no close-up of their own."""
     mode = str(ctx.p("screen.reframe", "auto"))
     base = {
         "enabled": mode != "off",
@@ -937,7 +940,9 @@ def screen_plan(
             row["why"] = "no small text was found on it"
         else:
             row["why"] = f"its text is large enough to read (small letters {px:.0f} px high on a 1080p picture)"
-        if room and (small or follow):
+        if q["piece"] in asked:
+            row["why"] = "the approved storyboard moves in here"
+        elif room and (small or follow):
             least = rest["zoom"] * MIN_CLOSE
             wish = rest["zoom"] * CLEAR_LETTERS * 1080 / px if small and px else least
             view = _close_view(ctx, frame, proxy_rect, min(max_zoom, max(least, wish)), max_zoom, b, terms, changed, src, head)
@@ -1041,6 +1046,8 @@ def _framing_decision(view: dict, moves: list[dict], pieces: list[dict]) -> dict
 
 @stage(
     "moves",
+    pins=["moves"],
+    edits=["moves"],
     reads=[
         "moves",
         "screen",
@@ -1057,7 +1064,7 @@ def _framing_decision(view: dict, moves: list[dict], pieces: list[dict]) -> dict
     inputs=_inputs,
     outputs=["work/moves.json", "work/screen.json"],
     needs=["work/scan_frames/**", *(f"work/{n}.json" for n in (*INPUTS, "broll", "cards", "layout")), "work/voice.wav"],
-    writes=["work/edits_moves.json", "work/moves_frames/**"],
+    writes=["work/followed/moves.json", "work/edits_moves.json", "work/moves_frames/**"],
     version=8,
     tool="ffmpeg",
 )
@@ -1091,7 +1098,18 @@ def moves(ctx: Ctx) -> None:
     cfg["cover_screen_cuts"] = bool(ctx.p("moves.cover_screen_cuts", True))
     cfg["transition_s"] = J.join_s(ctx.p, "layout")
     words, sentences = _read(ctx, "words") or [], _read(ctx, "sentences") or []
-    screen_doc, screen_moves, screen_pieces = screen_plan(ctx, ing, edl, an, words, head, src, fps, edits=cfg["vetoes"])
+    asked = pins.asks(ctx, "moves")
+    clock = follow.Clock(edl["pieces"], words, fps)
+    if asked:
+        cfg["asked_push"] = follow.pushes([a for a in asked if a["key"].endswith("/camera")], clock)
+        cfg["asked_still"] = follow.stills([a for a in asked if a["key"].endswith("/still")], clock)
+        cfg["asked_dissolve"] = follow.dissolves([a for a in asked if a["key"].endswith("/join")], clock)
+        cfg["asked_frames"] = max(M.DISSOLVE_FRAMES, round((J.join_s(ctx.p, "layout") or 0.25) * fps))
+    screen_doc, screen_moves, screen_pieces = screen_plan(ctx, ing, edl, an, words, head, src, fps, edits=cfg["vetoes"],
+                                                         asked=set((cfg.get("asked_push") or {}).values()) if style != "off" else set())  # fmt: skip
+    for k in sorted(set((cfg.get("asked_push") or {}).values()) & screen_pieces) if style != "off" else []:
+        held = [m for m in screen_moves if m["piece"] == k]  # the screen without its browser bars, where they are cut off
+        cfg.setdefault("asked_view", {})[k] = (float(held[-1]["scale1"]), held[-1]["centre"][-1]) if held else (1.0, (0.5, 0.5))
     cfg["screen_main"] = bool(screen_pieces)
     cfg["screen_pieces"] = sorted(screen_pieces)
     if style != "off" and M.STYLES[style].region > 1.0:  # region punch-ins on what happens on screen (#412)
@@ -1119,6 +1137,9 @@ def moves(ctx: Ctx) -> None:
         salience=(sal or {}).get("sentences") if sal is not None else None,
         prosody=pro,
     )
+    pushed = {m["piece"] for m in plan.moves if m["piece"] in (cfg.get("asked_view") or {})}
+    screen_moves = [m for m in screen_moves if m["piece"] not in pushed]
+    screen_doc["segments"] = [g for g in screen_doc["segments"] if g["piece"] not in pushed]
     if screen_moves:
         plan.moves += screen_moves
         plan.moves.sort(key=lambda m: (int(m["f0"]), int(m["f1"]), str(m["kind"])))
@@ -1156,6 +1177,7 @@ def moves(ctx: Ctx) -> None:
     doc["screen_max_zoom"] = float(screen_doc["max_zoom"])
     write_artifact(ctx.w("screen.json"), "screen", screen_doc)
     write_artifact(ctx.w("moves.json"), "moves", doc)
+    pins.record(ctx, "moves", follow.answers(asked, plan.odd, pins.row))
     kinds = {}
     for m in plan.moves:
         kinds[m["kind"]] = kinds.get(m["kind"], 0) + 1

@@ -186,6 +186,7 @@ WHY_REMOVED = {
     "length": "left out to keep the video short",
     "not_chosen": "other moments were chosen",
     "quiet": "too quiet to count as sound",
+    "storyboard": "the approved storyboard leaves it out",
     "partly": "only a part of it is in the video",
     "cut_off": "the recording cuts it off",
     "damaged": "the picture is damaged here",
@@ -217,6 +218,23 @@ def noted_reasons(warnings: list[str]) -> dict[int, str]:
             )
             if code := next((c for part, c in known if part in rest), "no_clean_cut" if rest.startswith(":") else None):
                 out[int(m[1])] = code
+    return out
+
+
+def board_reasons(work: Path, sentences: list[dict]) -> dict[int, str] | None:
+    """Sentence id -> why an approved storyboard's cut (``work/pins/cut.json``) does not play it: ``storyboard`` when it is
+    on no part, else what the cut said about its words. None without an approved storyboard."""
+    if not (work / "pins/cut.json").exists():
+        return None
+    asks = {a["key"]: set(a["words"]) for a in read_artifact(work / "pins/cut.json", "pins")["asks"] if a.get("words")}
+    done = work / "followed/cut.json"
+    said = {r["key"]: r["why"] for r in read_artifact(done, "followed")["rows"]} if done.exists() else {}
+    known = (("damaged", "damaged"), ("no clean cut", "no_clean_cut"), ("no sound", "no_voice"), ("private", "scan"))
+    out = {}
+    for s in sentences:
+        own = set(range(int(s["w0"]), int(s["w1"]) + 1))
+        whys = [said.get(k, "") for k, words in asks.items() if words & own]
+        out[int(s["id"])] = next((c for part, c in known if any(part in w for w in whys)), "unknown") if whys else "storyboard"
     return out
 
 
@@ -260,6 +278,7 @@ def pack(
     cut_out: list[str] | None = None,
     shortened: set[int] | None = None,
     scanned: set[int] | None = None,
+    board: dict[int, str] | None = None,
     stale: set[str] | None = None,
     sound: list[dict] | None = None,
     trims: list[dict] | None = None,
@@ -282,7 +301,7 @@ def pack(
     sentence ``chosen_by: "model"`` when one of its reasons is among them); ``trims``: ``trims.json`` items (word-level trims); ``edits_cut``: sentence ids ``edits.json`` cuts,
     ``cut_out``: the stretches it leaves out (``cut_spans``);
     ``shortened``: the sentences ``selection.json`` left out to keep the video short; ``scanned``: the ones the
-    privacy scan dropped; ``stale``: the sections whose source file is older than the EDL (``captions``, ``graphics``, ``overlays:<owner>``)."""
+    privacy scan dropped; ``board``: ``board_reasons`` of an approved storyboard, which decided instead of the flags; ``stale``: the sections whose source file is older than the EDL (``captions``, ``graphics``, ``overlays:<owner>``)."""
     from .stages.cut import CUT_FLAGS, CUT_REPAIR, plan_sentence  # noqa: PLC0415
 
     fps = output_fps(edl)
@@ -298,6 +317,12 @@ def pack(
 
     def entry(key: list, rev_props: object, anchor: str, **fields: object) -> dict:
         return {"key": key, "rev": rev_of(rev_props), "anchor": anchor, **fields}
+
+    def off_unless_kept(sid: int) -> list[str]:
+        """Why a sentence of the edit would go once ``edits.json`` ``keep`` lets go of it."""
+        if board is not None:
+            return ["storyboard"] if board.get(sid) == "storyboard" else []
+        return sorted(set(flags.get(sid, [])) & CUT_FLAGS)
 
     cuts = []
     for p, raw in zip(pieces, edl["pieces"]):
@@ -327,7 +352,7 @@ def pack(
             # drop it when edits.json keep does not hold it (a drag back then only lets go of the keep)
             e["sentences"] = [
                 {"sid": s, "src0": _r(S[s]["t0"]), "src1": _r(S[s]["t1"])}
-                | ({"reasons": why} if (why := sorted(set(flags.get(s, [])) & CUT_FLAGS)) else {})
+                | ({"reasons": why} if (why := off_unless_kept(s)) else {})
                 for s in sids
                 if s in S
             ]
@@ -343,11 +368,14 @@ def pack(
         s = S.get(sid)
         if s is None:
             continue
-        why = sorted(set(flags.get(sid, [])) & CUT_FLAGS)
+        why = sorted(set(flags.get(sid, [])) & CUT_FLAGS) if board is None else []
         if sid in (edits_cut or set()):
             why.append("edits.json")
         if not why:
-            why = [why_removed(s, edl, pieces, noted, shortened or set(), scanned or set())]
+            if board is not None and sid not in (scanned or set()):
+                why = [board.get(sid, "unknown")]
+            else:
+                why = [why_removed(s, edl, pieces, noted, shortened or set(), scanned or set())]
         removed.append(
             entry(
                 [ms(float(s["t0"])), ms(float(s["t1"]))],
@@ -363,7 +391,7 @@ def pack(
             )
         )
     # and the stretches without words a person left out of an edit that goes by the picture or the sound
-    for rush, a, b in map(cut_spans.parse, cut_out or []) if edl.get("engine") != "words" else []:
+    for rush, a, b in map(cut_spans.parse, cut_out or []) if edl.get("engine") != "words" or board is not None else []:
         t0, t1 = a / 1000, b / 1000
         if any(p.rush == rush and p.src0 <= (t0 + t1) / 2 < p.src1 for p in pieces):
             continue  # asked for since the cut ran: it is still in this edit
@@ -937,6 +965,9 @@ def build(
         if (work / f"{name}.json").exists():
             into.update(int(x) for x in read_artifact(work / f"{name}.json", name).get(field) or [])
             inputs.append(f"work/{name}.json")
+    board = board_reasons(work, sentences or [])
+    if board is not None:
+        inputs += [f"work/{n}/cut.json" for n in ("pins", "followed") if (work / n / "cut.json").exists()]
     edits_cut: set[int] = set()
     cut_out: list[str] = []
     if take is not None and (Path(take) / "edits.json").exists():
@@ -1028,6 +1059,7 @@ def build(
         cut_out=cut_out,
         shortened=shortened,
         scanned=scanned,
+        board=board,
         stale=stale,
         sound=sound or None,
         trims=(trims or {}).get("items") if trims else None,

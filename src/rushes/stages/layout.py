@@ -323,6 +323,7 @@ def refresh_face_clips(ctx: Ctx, prefer: str) -> None:
 
 @stage(
     "layout",
+    edits=["layout"],
     reads=[
         *("layout", "render.width", "render.height", "camoverlay.enabled", "stages.skip", "cut.voice_lead_frames"),
         *J.reads("layout"),

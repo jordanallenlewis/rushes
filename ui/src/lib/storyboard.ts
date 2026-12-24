@@ -2,7 +2,7 @@
 // src/rushes/storyboard/edits.py; tests/data/storyboard-edits.json holds the examples both must agree on.
 // Nothing here fetches or stores anything.
 import type { Card, Join, PlayBoard, Shot, Source } from './boardPlayer';
-import type { Entries, Operation } from './editLog';
+import type { Change, Entries, Operation } from './editLog';
 
 export interface At { file: string; t0: number; t1: number; words?: string[]; end?: string[] }
 export interface Seen {
@@ -44,6 +44,83 @@ export interface BoardAnswer {
   state: 'none' | 'ready'; problem?: string; stamp: string; making: Making | null;
   rev: string; newest: string; board: BoardDoc; words: Words; captions: Record<string, [number, number, string, number[]?][]>;
   files: Record<string, FileInfo>; log: { start: Entries; operations: Operation[] };
+  approval?: Approval;
+  strategy?: Strategy;
+}
+/** What is decided before the parts (src/rushes/storyboard/strategy.py): the page shows it and sends an option's `set`. */
+export interface Strategy {
+  decisions: Decision[];
+  /** Per level, the open decisions to ask about, in order. */
+  ask: Record<'hands-off' | 'guided' | 'hands-on', string[]>;
+  /** "Decide the rest for me". */
+  rest: Change[];
+  /** A new purpose is worth making the storyboard again for. */
+  again: boolean;
+  /** Changes made before that do not fit the storyboard shown now. */
+  unfit: string[];
+  /** The same answer for the third time: ask once whether it goes into the profile (`own`), or a new one called `name`. */
+  offer?: { what: string; times: number; keys: string[]; own: boolean; name: string } | null;
+}
+export interface Decision {
+  id: string; about: string; ask: string; depends: string; free: 'brief' | 'title' | 'note'; unknown: boolean;
+  state: 'open' | 'decided' | 'handed' | 'known'; by: 'person' | 'rushes'; chosen: string; why: string;
+  options: Option[]; brief: string;
+  /** The changes that take back the answer it has; `handed`: those of "You decide". */
+  clear: Change[]; handed: Change[]; op: string | null;
+}
+export interface Option {
+  id: string; label: string; short: string; why: string; say: string; recommended: boolean; now: boolean; set: Change[];
+  touches: { id: string; title: string }[]; seconds: number;
+  /** Changes made by hand that stay instead, and parts changed by hand that go. */
+  keeps: string[]; loses: string[];
+  show: { part: string } | null;
+  /** The start of the video with this music: 'none', a mood, or 'profile' for what the profile plays. */
+  hear?: Heard | null;
+}
+export interface Heard { music: string; level: number }
+/** The music somebody decided on, to hear in the storyboard; null: nobody has, and the storyboard plays none. */
+export function heard(entries: Entries): Heard | null {
+  const own = entries.sound as { music?: string; place?: 'up' | 'down' } | undefined;
+  if (own?.music) return { music: own.music, level: 1 };
+  return own?.place === 'up' ? { music: 'profile', level: 0.5 } : null;
+}
+/** What the person approved, against what the page shows. */
+export interface Approval {
+  state: 'none' | 'approved' | 'changed';
+  /** The version of what is shown: approving sends it back, so nothing unseen is ever approved. */
+  seen: string; at: string | null; by: 'person' | 'profile' | null;
+  changes: { id: string; n: number; title: string; what: 'changed' | 'added' | 'removed' | 'unsupported'; why?: string }[];
+}
+/** The finished video against the approved storyboard (qa.json `info.storyboard_match`). */
+export interface StoryboardMatch {
+  parts: number; as_approved: number; faults: number;
+  differences: { part: number | null; id: string; title: string; what: string; state: 'adjusted' | 'not_possible' | 'fault'; why: string }[];
+  /** Parts the finished video does not show clearly enough to tell. Never a reason to stop. */
+  unsure?: { part: number; id: string; title: string; what: string; why: string }[];
+  /** What was compared, and whether in the finished video itself or only in the plan of the edit. */
+  how?: { what: string; how: string; seen: boolean }[];
+}
+export function matchLine(m: StoryboardMatch): string {
+  if (m.as_approved === m.parts) return m.parts === 1 ? 'The part is as you approved it' : `All ${m.parts} parts as approved`;
+  return `${m.as_approved} of ${m.parts} parts as approved`;
+}
+/** The changes since the approval, in a few words. */
+export function changedParts(rows: Approval['changes'], most = 3): string {
+  const said = { changed: '', added: ' (new)', removed: ' (removed)', unsupported: '' };
+  const names = rows.map((r) => (r.id ? `${r.title ? `“${r.title}”` : `part ${r.n}`}${said[r.what]}` : r.title));
+  const head = names.slice(0, most), more = names.length - head.length;
+  if (more > 0) return `${head.join(', ')} and ${more} more`;
+  return head.length > 1 ? `${head.slice(0, -1).join(', ')} and ${head.at(-1)}` : (head[0] ?? '');
+}
+
+/** Why the approval waits, in one or two sentences. */
+export function whyAgain(rows: Approval['changes']): string {
+  const odd = rows.filter((r) => r.what === 'unsupported'), changed = rows.filter((r) => r.what !== 'unsupported');
+  const first = odd[0];
+  if (!first) return `Changed since you approved it: ${changedParts(changed)}. Only what depends on that is made again.`;
+  const more = odd.length > 1 ? ` ${odd.length - 1} more ${odd.length > 2 ? 'parts have' : 'part has'} the same problem.` : '';
+  const also = changed.length ? ` Also changed: ${changedParts(changed)}.` : ' Change it, or approve it as it is.';
+  return `Part ${first.n}${first.title ? ` (“${first.title}”)` : ''} does not fit the recording: ${first.why}.${more}${also}`;
 }
 
 export const LEAD_S = 0.08;
@@ -63,6 +140,8 @@ export interface Part {
   /** Its number in the video; null while it is out. */
   n: number | null;
   join?: string;
+  /** Only when somebody decided it: the camera of the proposal holds otherwise. */
+  camera?: 'push-in' | 'still';
 }
 export interface Resolved { title: string; seconds: number; parts: Part[]; lost: string[] }
 
@@ -87,7 +166,7 @@ export function resolve(doc: BoardDoc, words: Words, entries: Entries): Resolved
       id: b.id, keep: of(entries, `beats/${b.id}/keep`, 'keep', b.keep), t0: r3(t0), t1: r3(t1), spans,
       s: r3(spans.reduce((sum, [a, c]) => sum + (c - a), 0)), rank: of(entries, `order/${b.id}`, 'rank', b.rank),
       moved: Object.hasOwn(entries, `order/${b.id}`), cut: Math.abs(t0 - b.at.t0) > EPS || Math.abs(t1 - b.at.t1) > EPS,
-      from: 0, n: null,
+      from: 0, n: null, ...((entries[`beats/${b.id}/camera`] ?? {}) as Pick<Part, 'camera'>),
     };
   });
   parts.sort((a, b) => a.rank - b.rank || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -252,7 +331,8 @@ export function promiseOf(doc: BoardDoc, title: string): { titles: string[]; thu
 
 // ---- playing ----
 
-export interface Media { light(key: string, piece: number): string; voice(key: string): string; still(key: string, at: number): string }
+export interface Media { light(key: string, piece: number): string; voice(key: string): string; still(key: string, at: number): string; music?(mood: string): string }
+const MUSIC_GAIN = 0.5; // a first impression of the music, not the mix: that is made by the full edit
 const JOINS: Record<string, Join> = {
   dissolve: { style: 'dissolve', s: 0.4 }, dip: { style: 'dip', s: 0.6 }, whip: { style: 'whip', s: 0.3 },
   zoom: { style: 'zoom', s: 0.4 }, slide: { style: 'slide', s: 0.4 },
@@ -280,7 +360,7 @@ export function posterOf(b: Beat, p: Part): { file: string; at: number } {
 }
 
 /** The board as the player draws it: every part cut from the light copies, in output time. */
-export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer, 'files' | 'captions'>, media: Media): PlayBoard {
+export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer, 'files' | 'captions'>, media: Media, sound: Heard | null = null): PlayBoard {
   const byId = new Map(beatsOf(doc).map((b) => [b.id, b]));
   const { files } = answer;
   const kept = now.parts.filter((p) => p.keep);
@@ -315,7 +395,7 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
     });
     const row = [...cuts].filter((c) => c >= 0 && c <= p.s).sort((x, y) => x - y);
     let last: Shown | null | undefined;
-    const push = b.camera?.kind === 'push-in';
+    const push = (p.camera ?? b.camera?.kind) === 'push-in';
     row.forEach((at, k) => {
       const end = row[k + 1];
       if (end === undefined || end - at < 0.02) return;
@@ -352,7 +432,8 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
       });
     }
   });
-  return { width: first?.width || 1920, height: first?.height || 1080, fps: first?.fps || 30, sources, shots, inserts, cards, captions };
+  const music = sound && sound.music !== 'none' && media.music ? { url: media.music(sound.music), gain: MUSIC_GAIN * sound.level, under: 0.3 } : undefined;
+  return { music, width: first?.width || 1920, height: first?.height || 1080, fps: first?.fps || 30, sources, shots, inserts, cards, captions };
 }
 
 // ---- history ----
@@ -364,7 +445,7 @@ export function partOf(row: Operation): string | null {
   return null;
 }
 /** An edit made here: not the note of which version the first edit was made on, and nothing another part of Rushes wrote. */
-export const listed = (row: Operation): boolean => 'set' in row && !!row.say && row.set.some((c) => c.entry === 'title' || /^storyboard\/|^order\/|^beats\/[^/]+\/(keep|start|end)$/.test(c.entry));
+export const listed = (row: Operation): boolean => 'set' in row && !!row.say && row.set.some((c) => c.entry === 'title' || /^storyboard\/|^order\/|^beats\/[^/]+\/(keep|start|end|camera)$|^strategy\//.test(c.entry));
 
 /** What the next Undo takes back and the next Redo brings back, as operation ids to undo. */
 export function nextSteps(rows: Operation[], undone: string[]): { undo: string | null; redo: string | null } {

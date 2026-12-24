@@ -136,3 +136,11 @@ it('undo and redo walk through the edits in any mix', () => {
   edit('three');
   expect(next()).toEqual({ undo: 'three', redo: null });
 });
+
+it('why the approval waits is said in a sentence', () => {
+  const odd = { id: 'a', n: 4, title: 'We measured it', what: 'unsupported' as const, why: 'no words are heard there' };
+  const other = { id: 'b', n: 5, title: 'The end', what: 'changed' as const };
+  expect(sb.whyAgain([other])).toBe('Changed since you approved it: “The end”. Only what depends on that is made again.');
+  expect(sb.whyAgain([odd])).toBe('Part 4 (“We measured it”) does not fit the recording: no words are heard there. Change it, or approve it as it is.');
+  expect(sb.whyAgain([odd, { ...odd, id: 'c' }, other])).toContain('1 more part has the same problem. Also changed: “The end”.');
+});

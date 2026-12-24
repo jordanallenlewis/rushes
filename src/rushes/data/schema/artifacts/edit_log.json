@@ -40,6 +40,6 @@
   },
   "$defs": {
     "name": {"type": "string", "pattern": "\\S"},
-    "entry": {"type": "string", "pattern": "^(brief|title|cold_open|thumbnail|(storyboard|beats|order|joins|needs|files|cut|keep|keep_trims|cut_spans|keep_spans|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)/\\S.*)$"}
+    "entry": {"type": "string", "pattern": "^(brief|sound|title|cold_open|thumbnail|(storyboard|strategy|beats|order|joins|needs|files|cut|keep|keep_trims|cut_spans|keep_spans|chapters|redact|overlays|shorts|captions|moves|graphics|profile|broll|cards|layout|takes)/\\S.*)$"}
   }
 }

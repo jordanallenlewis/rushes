@@ -275,6 +275,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
 
 @stage(
     "shorts",
+    edits=["shorts"],
     version=8,
     key_values=lambda ctx, values: {**values, "vertical_captions": vertical_captions(ctx)},
     reads=[
@@ -302,7 +303,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
             f"work/{f}"
             for f in ("edl.json", "ingest.json", "words_out.json", "captions.json", "mix.wav", "picture.json", "sentences.json")
         ),
-        *("work/redact.json", "work/analysis.json", "work/mezz.json", "work/mezz/**", "work/overlays/*.json"),
+        *("work/redact.json", "work/analysis.json", "work/mezz.json", "work/mezz/**", "work/overlays/*.json", "work/pins/*.json"),
         *("work/camoverlay/**", "work/graphics/**", "work/broll/**", "work/layout/**"),
         *("work/skin.json", "work/skin/**"),  # skin's camera pieces: the base of a screen + camera take's Short
     ],

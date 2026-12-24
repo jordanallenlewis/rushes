@@ -1837,6 +1837,124 @@
     ],
     "lost": []
    }
+  },
+  {
+   "name": "the camera held still",
+   "entries": {
+    "beats/beat:dddddddddd/camera": {
+     "camera": "still"
+    },
+    "strategy/look": {
+     "choice": "still",
+     "by": "person"
+    }
+   },
+   "expected": {
+    "title": "The boat under the harbour",
+    "seconds": 14.18,
+    "parts": [
+     {
+      "id": "beat:eeeeeeeeee",
+      "keep": false,
+      "t0": 0.2,
+      "t1": 1.7,
+      "spans": [
+       [
+        0.12,
+        1.85
+       ]
+      ],
+      "s": 1.73,
+      "rank": 0.2,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": null
+     },
+     {
+      "id": "beat:aaaaaaaaaa",
+      "keep": true,
+      "t0": 2.0,
+      "t1": 5.5,
+      "spans": [
+       [
+        1.92,
+        5.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 2.0,
+      "moved": false,
+      "cut": false,
+      "from": 0.0,
+      "n": 1,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:bbbbbbbbbb",
+      "keep": true,
+      "t0": 7.0,
+      "t1": 10.5,
+      "spans": [
+       [
+        6.92,
+        10.68
+       ]
+      ],
+      "s": 3.76,
+      "rank": 7.0,
+      "moved": false,
+      "cut": false,
+      "from": 3.76,
+      "n": 2,
+      "join": "none"
+     },
+     {
+      "id": "beat:cccccccccc",
+      "keep": true,
+      "t0": 12.0,
+      "t1": 15.1,
+      "spans": [
+       [
+        11.92,
+        13.52
+       ],
+       [
+        13.58,
+        15.28
+       ]
+      ],
+      "s": 3.3,
+      "rank": 12.0,
+      "moved": false,
+      "cut": false,
+      "from": 7.52,
+      "n": 3,
+      "join": "dissolve"
+     },
+     {
+      "id": "beat:dddddddddd",
+      "keep": true,
+      "t0": 17.0,
+      "t1": 20.1,
+      "spans": [
+       [
+        16.92,
+        20.28
+       ]
+      ],
+      "s": 3.36,
+      "rank": 17.0,
+      "moved": false,
+      "cut": false,
+      "camera": "still",
+      "from": 10.82,
+      "n": 4,
+      "join": "end"
+     }
+    ],
+    "lost": []
+   }
   }
  ]
 }

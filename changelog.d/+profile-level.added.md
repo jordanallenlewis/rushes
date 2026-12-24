@@ -1,0 +1,1 @@
+**A profile can say how much it asks.** Your own profile can start its videos hands-off, guided or hands-on (`review.level`); what you choose in the studio wins and is remembered. A shared profile never brings a level, and you are told when a profile asks less than you usually want.

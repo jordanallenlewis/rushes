@@ -39,6 +39,7 @@ from ..contract import RushesError, envelope
 from ..profiles import ProfileError, ProfileNotFound
 from ..setkeys import is_safe_set_key
 from ..util import jload, log
+from . import asked as asked_mod
 from . import guard, home, spec
 from . import media as media_mod
 from . import storyboard as story_mod
@@ -561,15 +562,19 @@ def build_app(cfg: Config) -> Starlette:
         argv = ["profile", "learn", prof, "--json", "--takes", *[str(t) for t in takes or [root]], *profile_flags()]
         if request.method == "POST":  # accept rows (written into your own profile) or reject them (not offered again)
             body = await _small_body(request)
-            if unknown := sorted(set(body) - {"accept", "reject"}):
+            if unknown := sorted(set(body) - {"accept", "reject", "ask_again", "name"}):
                 raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"accept": [...]} or {"reject": [...]}')
-            keys = {k: body.get(k) or [] for k in ("accept", "reject")}
+            keys = {k: body.get(k) or [] for k in ("accept", "reject", "ask_again")}
             if not all(isinstance(v, list) and all(isinstance(x, str) and x for x in v) for v in keys.values()):
-                raise RushesError("usage", "accept and reject are lists of keys", fix='send {"accept": ["captions.position"]}')
-            if not (keys["accept"] or keys["reject"]):
+                raise RushesError(
+                    "usage", "accept, reject and ask_again are lists of names", fix='send {"accept": ["captions.position"]}'
+                )
+            if not any(keys.values()):
                 raise RushesError("usage", "nothing to accept or reject", fix='send {"accept": [...]} or {"reject": [...]}')
             argv += [f"--reject={','.join(keys['reject'])}"] if keys["reject"] else []
             argv += ["--write", f"--accept={','.join(keys['accept'])}"] if keys["accept"] else []
+            argv += [f"--ask-again={','.join(keys['ask_again'])}"] if keys["ask_again"] else []
+            argv += [f"--as={_text(body['name'], 'name')}"] if keys["accept"] and body.get("name") is not None else []
         return await cli(argv)
 
     @handle("profile notes")
@@ -952,6 +957,10 @@ def build_app(cfg: Config) -> Starlette:
             argv.append("--set=review.signoff=true")  # a fixed value, not through the set allowlist
         if body.get("no_signoff"):
             argv.append("--no-signoff")
+        if "storyboard" in body:  # who approves the storyboard. "off" is no answer here: that is for a person's command line
+            if body["storyboard"] not in ("ask", "auto"):
+                raise RushesError("usage", f"storyboard {body['storyboard']!r}", fix='"storyboard": "ask" or "auto"')
+            argv.append(f"--set=review.storyboard={body['storyboard']}")  # a fixed value, not through the set allowlist
         tier = body.get("tier") or "full"
         if tier not in ("full", "draft"):
             raise RushesError("usage", f"tier {tier!r}", fix='"tier": "full" or "draft"')
@@ -1111,6 +1120,10 @@ def build_app(cfg: Config) -> Starlette:
             applied = {row["entry"] for row in jload(log)["applied"] if "previous" in row} if log.is_file() else set()
             for decision in feedback.copilot_items(report):
                 decision["active"] = feedback.entry_fp(decision["decision"]) in applied
+        if match := (qa.get("info") or {}).get("storyboard_match"):  # the title and the thumbnail are made after the check
+            from ..storyboard import check  # noqa: PLC0415
+
+            check.add_named(match, run)
         return _ok("serve qa", qa)
 
     def ingest_settings(prof: str) -> dict:
@@ -1280,6 +1293,8 @@ def build_app(cfg: Config) -> Starlette:
             raise RushesError("usage", "rev is not a version of the storyboard", fix="take it from GET /storyboard")
         making = makers.view(take, prof)
         got = await anyio.to_thread.run_sync(story_mod.view, boards, t, run, prof, profile_dirs(), making, rev, stamp)
+        if "strategy" in got:
+            got["strategy"]["offer"] = await anyio.to_thread.run_sync(asked_mod.offer, prof, profile_dirs(), t)
         return _ok("storyboard show", got)
 
     @handle("storyboard edit")
@@ -1299,6 +1314,14 @@ def build_app(cfg: Config) -> Starlette:
             return _ok("storyboard make", {"making": makers.stop(take, prof)})
         return _ok("storyboard make", {"making": await anyio.to_thread.run_sync(makers.start, take, prof, profile_flags())}, 202)
 
+    @handle("storyboard approve")
+    async def storyboard_approve_ep(request: Request) -> Response:
+        take = request.path_params["take"]
+        body = await _small_body(request)
+        prof = profile_of(body.get("profile"))
+        t, run = run_dir(take, prof)
+        return _ok("storyboard approve", await anyio.to_thread.run_sync(story_mod.decide, t, run, prof, body))
+
     LIGHT = {"Cache-Control": "private, max-age=3600"}  # the folder's name is the hash of what is in it
 
     def light_key(request: Request) -> tuple[Path, str]:
@@ -1316,6 +1339,21 @@ def build_app(cfg: Config) -> Starlette:
             raise _NotFound(*missing, plain=True)
         kind = "audio/wav" if part.endswith(".wav") else "video/mp4"
         return _send_beneath(t, f"_rushes/{story_mod.read.LOOK_DIR}/{key}/{part}", missing, LIGHT, kind)
+
+    @handle("serve media")
+    async def music_ep(request: Request) -> Response:
+        """A track to hear before the music is decided: found by the profile, never by a path in the address."""
+        take_dir(request.path_params["take"])
+        prof, mood = profile_of(request.query_params.get("profile")), request.path_params["mood"]
+        missing = ("no music for this", "choose another mood")
+        if not asked_mod.MOOD.fullmatch(mood):
+            raise _NotFound(*missing, plain=True)
+        async with heavy:
+            file = await anyio.to_thread.run_sync(asked_mod.track, prof, profile_dirs(), mood)
+        if file is None:
+            raise _NotFound(*missing, plain=True)
+        kind = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
+        return _send_beneath(file.resolve().parent, file.resolve().name, missing, {"Cache-Control": "private, no-store"}, kind)
 
     @handle("serve media")
     async def light_still_ep(request: Request) -> Response:
@@ -1379,7 +1417,9 @@ def build_app(cfg: Config) -> Starlette:
         from ..profiles import list_profiles  # noqa: PLC0415
 
         rows = await anyio.to_thread.run_sync(list_profiles, profile_dirs())  # the dirs a run of this server searches
-        return _ok("profile list", [{"name": n, "description": str(d or "")} for n, _p, d in rows if n != "base"])
+        level = await anyio.to_thread.run_sync(asked_mod.levels, {n: p for n, p, _d in rows}, profile_dirs())
+        rows = [{"name": n, "description": str(d or ""), "level": level.get(n, "")} for n, _p, d in rows if n != "base"]
+        return _ok("profile list", rows)
 
     def new_take_name(name: object) -> str:
         if not home.new_name_ok(name):
@@ -2501,11 +2541,13 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/storyboard", storyboard_ep, methods=["GET"]),
         Route("/api/takes/{take}/storyboard/edits", storyboard_edits_ep, methods=["POST"]),
         Route("/api/takes/{take}/storyboard/make", storyboard_make_ep, methods=["POST"]),
+        Route("/api/takes/{take}/storyboard/approve", storyboard_approve_ep, methods=["POST"]),
         Route("/api/takes/{take}/data/{name}", data_ep),
         # before /media/{take}/{profile}/...: "source" in the profile place is the take's own files
         Route("/media/{take}/source/{name}", source_ep, methods=["GET", "HEAD"]),
         Route("/media/{take}/source/{name}/poster.jpg", source_poster_ep, methods=["GET", "HEAD"]),
         # "@" starts no profile name, so this never hides one
+        Route("/media/{take}/@music/{mood}", music_ep, methods=["GET", "HEAD"]),
         Route("/media/{take}/@light/{key}/still.jpg", light_still_ep),
         Route("/media/{take}/@light/{key}/{path:path}", light_ep, methods=["GET", "HEAD"]),
         Route("/media/{take}/{profile}/master", master_ep),

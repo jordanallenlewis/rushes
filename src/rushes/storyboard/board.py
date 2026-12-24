@@ -605,7 +605,7 @@ def _left_out(units: list[dict], plan: Plan, by_n: dict[int, dict]) -> list[dict
 
 def music(prof: Any) -> dict | None:
     kind = str(prof.get("sound.music", "none") or "none")
-    if kind == "none":
+    if kind == "none" and not prof.get("audio.music"):
         return None
     own = prof.get("audio.music") or (kind if kind not in ("auto", "generate") else "")
     mood = str(prof.get("sound.music_mood", "auto"))
@@ -734,7 +734,13 @@ def show(doc: dict, width: int = 92) -> str:
             "",
         ]
     asks = [] if doc.get("waiting") else [q["ask"] for q in doc["questions"]]
-    for head, rows in (("QUESTIONS FOR YOU", asks), ("GOOD TO KNOW", [*doc["problems"], *_spelled(doc)])):
+    from .strategy import told  # noqa: PLC0415 - it is made of storyboards itself
+
+    for head, rows in (
+        ("DECIDED FOR YOU", told(doc)),
+        ("QUESTIONS FOR YOU", asks),
+        ("GOOD TO KNOW", [*doc["problems"], *_spelled(doc)]),
+    ):
         if rows:
             lines.append(head)
             for r in rows:

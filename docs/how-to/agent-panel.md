@@ -42,8 +42,8 @@ for the item and time. Remove the reference to stop pointing at that item.
 
 Select a storyboard part, a sentence or decision in Review, or a moment on the timeline or Run preview.
 The chip says what “this” refers to. Try “Why this opening?”, “Remove this” or “Captions at the top”.
-On a storyboard, try “Move this earlier” or “Change the title to My first garden”. The storyboard remains a sketch.
-A full run still makes its own edit.
+On a storyboard, try “Move this earlier” or “Change the title to My first garden”. The storyboard itself is a sketch.
+Once you approve it, the full edit follows it.
 
 In Review, press **D** to focus the agent box. Choose **Add note** or press **N** to write a note at the current
 moment. **Send to agent** moves the draft and its timestamp into the box. Check the message and press **Send**.
@@ -57,12 +57,54 @@ shows decisions, for example if the agent didn’t give those decisions a confid
 Open **How often to ask** to choose a level. The conversation changes immediately. The next run uses the new
 sign-off setting. The current run keeps the rules it started with.
 
-- **Hands-off** uses the agent’s choices and skips sign-off.
-- **Guided** asks about important choices. The profile determines whether sign-off is required.
-- **Hands-on** also asks about the title, assumptions and other storyboard choices, and requires sign-off before the final video.
+- **Hands-off** decides everything, writes down why, and skips sign-off.
+- **Guided** decides too, and asks only what it cannot know: on a storyboard at most two questions. The profile determines whether sign-off is required.
+- **Hands-on** decides with you, one thing at a time, and requires sign-off before the final video.
+
+You can change the level at any moment. Nothing you decided is lost.
+
+The studio remembers the last level you chose. A profile of your own can name the level its videos start with: **Profiles →
+Style → How much it asks at first** (`review.level`). What you choose in the studio wins over it, and is remembered for that
+profile. When a profile asks less than you usually want, the panel and the start of a new project say so and offer your own
+level.
+
+A starting level never travels in a shared profile, just as sign-off does not. How much you are asked is your say, not a
+matter of taste: somebody else's style must not make your videos without you. A shared profile starts with the level you
+chose last. The command line does not read the level; it asks nothing unless you tell it to.
 
 The **Co-pilot** setting is below those choices when available. Expand its report in Review for suggestions,
 earlier decisions and notes. Check for conflicts before applying a suggestion.
+
+## Decide together what the video should be
+
+On the Storyboard tab the agent can settle the big choices with you before you look at single parts: what the video is
+for, its title, how it opens, what to leave out, the order, the length, the camera and the sound. Only choices your footage really
+offers are asked, and nothing that you or your profile already said.
+
+- Each question says what it changes and shows two or three options from your recordings. **My pick** marks the one
+  Rushes suggests. Select a picture to play those seconds.
+- The sound is one question: music or none, its mood, or more of the place's own sound between the words. **Listen** plays
+  the start of your video with that music, and the storyboard plays what you chose. The mix itself comes with the full edit;
+  if your recording has too little sound of the place, or no track fits the mood, the comparison with the storyboard says so.
+- **You decide** hands one question back. **Decide the rest for me** hands over all that are left.
+- **Things decided about the video** lists every choice, who made it and why. **Let me decide this** opens any of them
+  again, at every level.
+- An answer is an edit like any other: it is in the history, one Undo takes it back, and it touches only the parts it is
+  about. What you changed by hand stays where it still fits; an option names what would go.
+- An answer in your own words about what the video is for makes the storyboard again. That needs an AI service; the
+  options work without one.
+
+### Stop being asked the same thing
+
+When you answer the camera or the sound question the same way in three videos in a row, the agent offers once to put the
+answer into your profile and stop asking. **No, keep asking** is remembered. **Undo** takes a yes back. If the profile you
+use is not your own, a new one is made from it; choose that one for your next video. This video does not change.
+
+Answers that belong to one video, such as its title, order or what to leave out, are never offered. To be asked again
+later, open the profile and use **Ask me again** under **Style → What it asks you**, or run
+`rushes profile learn my-style --ask-again sound`.
+
+`rushes storyboard show` prints the same decisions with their reasons. The approved storyboard keeps them.
 
 ## Delivery and undo
 

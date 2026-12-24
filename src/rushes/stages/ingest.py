@@ -218,6 +218,12 @@ def _wants_generation(values: dict) -> bool:
     return bool(values.get("broll.enabled", True)) and any(str((i or {}).get("generate") or "").strip() for i in inserts.values())
 
 
+def _storyboard_waits(ctx: Ctx | None) -> bool:
+    """No clip is generated before the storyboard is approved; the next run after that makes it."""
+    gate = ctx._shared.get("storyboard") if ctx is not None else None  # None: only the profile is looked at
+    return gate is not None and gate.closed
+
+
 def _key_values(ctx: Ctx, values: dict) -> dict:
     """broll keys enter ingest's key only when broll places something: off, or no inserts, keeps the old key. The
     generate keys enter it only when an insert asks for a generated clip (rushes#259)."""
@@ -225,6 +231,8 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
         values = {k: v for k, v in values.items() if k != "ingest.clips"}
     if not _wants_generation(values):
         values = {k: v for k, v in values.items() if not k.startswith("generate.")}
+    elif _storyboard_waits(ctx):
+        values = {**values, "generate.waits": True}
     if not values.get("broll.enabled", True) or not values.get("broll.inserts"):
         return {k: v for k, v in values.items() if not k.startswith("broll.")}
     if not values.get("broll.library"):  # no library: the key a take had before broll.library existed
@@ -685,7 +693,7 @@ def ingest(ctx: Ctx) -> None:
         inserts_cfg = ctx.p("broll.inserts") or {}
         for name, f in brolls.items():
             made = None
-            if f is None:
+            if f is None and not _storyboard_waits(ctx):
                 f, made = generate_insert(ctx, name, inserts_cfg.get(name) or {}, (int(info["width"]), int(info["height"])))
             if f is None:
                 wanted = str((inserts_cfg.get(name) or {}).get("generate") or "").strip()

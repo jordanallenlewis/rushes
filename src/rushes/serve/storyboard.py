@@ -28,7 +28,7 @@ from .. import edit_log
 from ..cache import atomic_write, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
-from ..storyboard import edits, read
+from ..storyboard import approve, edits, read, strategy
 from ..util import log, now
 from . import guard
 
@@ -192,11 +192,11 @@ def _shown(seen: dict) -> list[dict]:
     return [seen, *seen.get("more", []), *(seen[k] for k in ("otherwise", "until_then") if k in seen)]
 
 
-def _log_stamp(take: Path) -> list:
+def _log_stamp(take: Path, run: Path) -> list:
     out = []
-    for name in (edit_log.LOG, "edits.json"):
+    for path in (take / edit_log.LOG, take / "edits.json", run / approve.FILE):
         try:
-            st = (take / name).stat()
+            st = path.stat()
             out.append([st.st_mtime_ns, st.st_size])
         except OSError:
             out.append(None)
@@ -214,18 +214,19 @@ def view(
         problem = "This storyboard was made by another version of Rushes and cannot be opened here." if there else ""
         return {"state": "none", "stamp": "", "making": making, "problem": problem}
     files = boards.files(take, prof)
-    now_ = rev_of([new[1], rev, _log_stamp(take), files])
+    now_ = rev_of([new[1], rev, _log_stamp(take, run), files])
     if stamp == now_:
         return {"same": True, "stamp": now_, "making": making}
     history = edit_log.load(take) if (take / edit_log.LOG).exists() or (take / "edits.json").exists() else {}
     history = history or {"start": {}, "operations": []}
     entries = edit_log.add_up(**history)["entries"]
     doc, shown, newest = boards.board(run, prof, entries, rev)  # type: ignore[misc]
+    p = _profile(prof, dirs)
     boards.prepare(take, run, prof, dirs, doc, files)
     said = boards.said(take, doc, shown, files)
     return {
         "state": "ready",
-        "stamp": rev_of([new[1], rev, _log_stamp(take), files]),  # the first look at edits.json may have made the log
+        "stamp": rev_of([new[1], rev, _log_stamp(take, run), files]),  # the first look at edits.json may have made the log
         "making": making,
         "rev": shown,
         "newest": newest,
@@ -234,6 +235,8 @@ def view(
         "captions": edits.captions_of(doc, said, tall=_tall(doc, files)) if _captions_on(prof, dirs) else {},
         "files": files,
         "log": history,
+        "approval": approve.state(run, doc, entries, said),
+        "strategy": strategy.view(doc, said, history, p),
     }
 
 
@@ -243,14 +246,32 @@ def _tall(doc: dict, files: dict[str, dict]) -> bool:
     return bool(first) and (first.get("height") or 0) > (first.get("width") or 0)
 
 
-def _captions_on(prof: str, dirs: list[str]) -> bool:
+def _profile(prof: str, dirs: list[str]) -> Any:
     from ..profiles import ProfileError, load  # noqa: PLC0415
 
     try:
-        p = load(prof, dirs)
+        return load(prof, dirs)
     except ProfileError:
+        return None
+
+
+def _captions_on(prof: str, dirs: list[str]) -> bool:
+    p = _profile(prof, dirs)
+    if p is None:
         return True
     return bool(p.get("captions.burn", True)) and str(p.get("captions.mode", "running")) != "off"
+
+
+def decide(take: Path, run: Path, prof: str, body: dict) -> dict:
+    """The person approves exactly what the page shows (``seen``), or takes the approval back."""
+    if body.get("withdraw") is True and set(body) <= {"withdraw", "profile"}:
+        approve.withdraw(run)
+        return {"approved": False}
+    seen = body.get("seen")
+    if not isinstance(seen, str) or not REV.fullmatch(seen) or set(body) - {"seen", "profile"}:
+        raise RushesError("usage", "This is not a version of the storyboard.", fix="Reload the page and look at it again.")
+    got = approve.approve(take, run, prof, seen=seen)
+    return {"approved": True, "at": got["at"], "parts": len(got["parts"])}
 
 
 # ------------------------------------------------------------------------------------------------------------- an edit

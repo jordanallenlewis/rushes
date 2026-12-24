@@ -8,8 +8,9 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { ApiError } from '../lib/api';
-  import { aiNote, checkedAtFirst, lookGroups, notSetTitle, plainValue, searchSettings, settingRows, shown, STATUS_WORDS, targetStatus } from '../lib/styleModel';
-  import type { ExplainRow, LearnRow, NoteRow, NotesBody, ProfileHistory, StyleLearn, StyleMatch, StyleNotes, Take } from '../lib/types';
+  import { aiNote, checkedAtFirst, LOOK_GROUPS, lookGroups, notSetTitle, plainValue, searchSettings, settingRows, shown, STATUS_WORDS, targetStatus } from '../lib/styleModel';
+  import { autonomy } from '../lib/autonomy.svelte';
+  import type { ExplainRow, LearnRow, NoteRow, NotesBody, ProfileHistory, Settled, StyleLearn, StyleMatch, StyleNotes, Take } from '../lib/types';
   import Icon from './Icon.svelte';
 
   interface StyleClient {
@@ -18,7 +19,7 @@
     profileExplain(profile: string): Promise<ExplainRow[]>;
     profileHistory(profile: string): Promise<ProfileHistory>;
     profileLearn(profile: string): Promise<StyleLearn>;
-    profileLearnAnswer(profile: string, body: { accept?: string[]; reject?: string[] }): Promise<StyleLearn & { written?: string[] }>;
+    profileLearnAnswer(profile: string, body: { accept?: string[]; reject?: string[]; ask_again?: string[] }): Promise<StyleLearn & { written?: string[] }>;
     profileNotes(profile: string, body: NotesBody, signal?: AbortSignal): Promise<StyleNotes>;
   }
   interface Props { profile: string; own: boolean; client: StyleClient; onwrote?: (saved: Record<string, unknown>) => void }
@@ -154,6 +155,26 @@
       if (yes) wrote(`${nameOf(r.key)} is now ${plainValue(r.proposed)} in ${profile}.`, { [r.key]: r.proposed }); else { said = `Not offered again until the evidence changes.`; fresh++; }
     } catch (e) { problem = why(e, 'Could not answer the suggestion.'); }
   }
+  /** A question the person's answers settled: ask it again from the next video on. */
+  async function askAgain(r: Settled) {
+    said = ''; problem = '';
+    try {
+      await client.profileLearnAnswer(profile, { ask_again: [r.what] });
+      const now = await client.profileExplain(profile); // what stands there instead: a later save must not bring the answer back
+      wrote(`${r.about}: you are asked again.`, Object.fromEntries(now.filter((x) => x.key in r.values).map((x) => [x.key, x.value])));
+    } catch (e) { problem = why(e, 'Could not change the profile.'); }
+  }
+  // ---- how much it asks when a video of this profile is started
+  const LEVELS = [['', 'As I chose last'], ['hands-off', 'Hands-off'], ['guided', 'Guided'], ['hands-on', 'Hands-on']];
+  const level = $derived(String(settings?.find((r) => r.key === 'review.level')?.value ?? ''));
+  async function setLevel(value: string) {
+    said = ''; problem = '';
+    try {
+      await client.profileNotes(profile, { write: true, rows: [{ key: 'review.level', value, phrase: 'chosen in the studio' }] });
+      autonomy.startsWith(profile, value);
+      wrote(value ? `Videos of this profile start ${value}. What you choose in a project wins.` : 'Videos of this profile start with the level you chose last.', { 'review.level': value });
+    } catch (e) { problem = why(e, 'Could not change the profile.'); }
+  }
   const evidence = (r: LearnRow) => `Seen in ${r.evidence.takes.length} of ${r.evidence.of} takes: ${r.evidence.takes.join(', ')}`;
 </script>
 
@@ -259,6 +280,26 @@
     </section>
   {/if}
 
+  {#if settings?.some((r) => r.key === 'review.level') && (own || level || learned?.settled?.length)}
+    <section aria-labelledby="sp-asks">
+      <header class="sh"><h2 id="sp-asks">What it asks you</h2></header>
+      <label class="level">How much it asks at first
+        <select class="input" disabled={!own} value={level} onchange={(e) => setLevel(e.currentTarget.value)}>{#each LEVELS as [v, name] (v)}<option value={v}>{name}</option>{/each}</select>
+      </label>
+      {#if learned?.settled?.length}
+        <h3>Your answers, not asked any more</h3>
+        <ul class="diff">
+          {#each learned.settled as r (r.what)}
+            <li data-settled={r.what}>
+              <span>{r.about} <small>{Object.entries(r.values).map(([k, v]) => `${LOOK_GROUPS.flatMap((g) => g.keys).find((x) => x.key === k)?.label ?? nameOf(k)}: ${plainValue(v)}`).join(' · ')}</small></span>
+              {#if own}<span class="acts"><button class="btn sm" aria-label="Ask me again: {r.about}" onclick={() => askAgain(r)}>Ask me again</button></span>{/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+  {/if}
+
   <section aria-labelledby="sp-look">
     <header class="sh">
       <h2 id="sp-look">The look</h2>
@@ -306,6 +347,7 @@
   small, .note, .keys { color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .note, .bad { display: flex; align-items: center; gap: var(--s-2); }
   .bad { color: var(--c-danger); }
+  .level { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); }
   .score { display: flex; align-items: baseline; gap: var(--s-4); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
   .targets li { border-bottom: 1px solid var(--c-line); }
   .trow { display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: var(--h-sm); padding: var(--s-2) 0; border: 0; background: none; color: var(--c-text); font: inherit; text-align: left; }

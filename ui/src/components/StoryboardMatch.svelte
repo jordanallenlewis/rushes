@@ -1,0 +1,93 @@
+<!--
+  "11 of 12 parts as approved" (#849): what the finished video did with the storyboard the person approved, each
+  difference with its reason. Nothing shows for a video that was not made from an approved storyboard.
+-->
+<script lang="ts">
+  import { matchLine, type StoryboardMatch } from '../lib/storyboard';
+  import Icon from './Icon.svelte';
+
+  interface Props { load: () => Promise<Record<string, unknown>>; run: string; onboard?: () => void }
+  let { load, run, onboard }: Props = $props();
+
+  let match = $state<StoryboardMatch | null>(null);
+  $effect(() => {
+    void run;
+    let dead = false;
+    load().then(
+      (qa) => { if (!dead) match = ((qa.info as { storyboard_match?: StoryboardMatch } | undefined)?.storyboard_match) ?? null; },
+      () => { if (!dead) match = null; }, // no check yet: the video is not finished
+    );
+    return () => { dead = true; };
+  });
+  const line = $derived(match ? matchLine(match) : '');
+  const wrong = $derived(!!match?.faults);
+</script>
+
+{#snippet head()}<span class="mark" class:wrong class:some={!wrong && !!match?.differences.length}><Icon name={match?.differences.length ? 'flag' : 'check'} size={14} /></span><span class="line">{line}</span>{/snippet}
+
+{#snippet checked(title = true)}
+  {#if match?.how?.length}
+    {#if title}<h4>How this was checked</h4>{/if}
+    <dl>
+      {#each match.how as h (h.what)}
+        <div><dt>{h.what}</dt><dd>{h.how[0].toUpperCase() + h.how.slice(1)}</dd></div>
+      {/each}
+    </dl>
+  {/if}
+{/snippet}
+
+{#snippet unsure()}
+  {#if match?.unsure?.length}
+    <h4>Could not tell</h4>
+    <ul>
+      {#each match.unsure as u, i (i)}
+        <li><b>Part {u.part}{u.title ? `, “${u.title}”` : ''}</b><span>{u.why[0].toUpperCase() + u.why.slice(1)}.</span></li>
+      {/each}
+    </ul>
+  {/if}
+{/snippet}
+
+{#if match}
+  <section class="match" aria-label="Storyboard" data-testid="storyboard-match">
+    {#if match.differences.length}
+      <details open={wrong}>
+        <summary>{@render head()}<span class="more">{match.differences.length === 1 ? 'See the difference' : `See ${match.differences.length} differences`}</span></summary>
+        <ul>
+          {#each match.differences as d, i (i)}
+            <li><b>{d.part ? `Part ${d.part}${d.title ? `, “${d.title}”` : ''}` : d.what}</b><span>{d.why[0].toUpperCase() + d.why.slice(1)}.{#if d.state === 'fault'}{' '}No reason was given.{/if}</span></li>
+          {/each}
+        </ul>
+        {@render unsure()}
+        {#if onboard}<button class="btn sm" onclick={onboard}>Open the storyboard</button>{/if}
+        {@render checked()}
+      </details>
+    {:else if match.how?.length || match.unsure?.length}
+      <details>
+        <summary>{@render head()}{#if match.unsure?.length}<span class="muted">{match.unsure.length} could not be told</span>{/if}<span class="more">How this was checked</span></summary>
+        {@render unsure()}
+        {@render checked(!!match.unsure?.length)}
+      </details>
+    {:else}<p>{@render head()}</p>{/if}
+  </section>
+{/if}
+
+<style>
+  .match { flex: none; margin: var(--s-3) var(--s-4) 0; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  summary, p { display: flex; align-items: center; gap: var(--s-2); margin: 0; min-height: 28px; }
+  summary { cursor: pointer; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  .mark { display: inline-flex; color: var(--c-success); }
+  .some { color: var(--c-muted); }
+  .wrong { color: var(--c-danger); }
+  .line { color: var(--c-text); }
+  .more { text-decoration: underline; text-underline-offset: 2px; }
+  ul { list-style: none; display: grid; gap: var(--s-2); max-width: 80ch; margin: var(--s-2) 0 var(--s-3); padding: 0; }
+  h4 { margin: var(--s-4) 0 var(--s-1); color: var(--c-text); font-size: inherit; font-weight: var(--fw-md); }
+  dl { display: grid; gap: var(--s-1); margin: var(--s-1) 0 var(--s-3); }
+  dl div { display: grid; grid-template-columns: 20ch 1fr; gap: var(--s-3); }
+  dt { color: var(--c-text); }
+  dd { margin: 0; }
+  @media (max-width: 640px) { dl div { grid-template-columns: 1fr; gap: 0; } dl { gap: var(--s-2); } }
+  li { display: grid; gap: 2px; }
+  li b { color: var(--c-text); font-weight: var(--fw-md); }
+</style>

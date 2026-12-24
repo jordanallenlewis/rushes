@@ -15,6 +15,7 @@ Invariants:
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import threading
 import time
@@ -231,13 +232,16 @@ def hear_words(row: dict, ctx: Ctx, threads: int, cores: int = 0) -> dict:
     lang = str(ctx.p("transcribe.language", "en"))
     if side is not None:
         words = join_words(sorted(read_sidecar(Path(side)), key=lambda w: w["t0"]))
-        return {"words": words, "timing": "sidecar", "engine": "sidecar", "language": lang}
+        got = {"words": words, "timing": "sidecar", "engine": "sidecar", "language": lang}
+        # kept like heard words are: the page and the approval read a part's words from there, the newest file counts
+        return _store(Path(row["dir"]) / "words-sidecar.json", got) if row.get("dir") else got
     folder = Path(row["dir"])
     model = model_name(ctx.profile, cores or threads, row["duration"])
     vocabulary, _ = asr_vocabulary(ctx)
     context = asr_context(verbatim_prompt(ctx, "ctc"), vocabulary)
     kept = folder / f"words-{vhash([model, lang, context, RECIPE])[:12]}.json"
     if (old := _load(kept)) is not None:
+        os.utime(kept)
         return old
     _, hear = voice_files(row)
     from ..voice_activity import speech_spans  # noqa: PLC0415

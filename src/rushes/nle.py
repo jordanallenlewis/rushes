@@ -225,7 +225,8 @@ def _looped(name: str, path: Path, start: int, frames: int, fps: float, meta: di
 def _music(ctx: Ctx, edl: dict, fps: float, off: int, assets: dict) -> list[Clip]:
     aj = _read(ctx, "audio.json")
     runtime = round(float(edl.get("runtime") or 0) * fps)
-    if ctx.p("audio.music"):
+    decided = ((aj.get("sound") or {}).get("asked") or {}).get("music")  # for this one video, instead of the profile's
+    if ctx.p("audio.music") and not decided:
         p = Path(str(ctx.p("audio.music"))).expanduser()
         return _looped(p.name, p, off, runtime, fps, {"bed": "audio.music"})
     levels = ((aj.get("sound") or {}).get("levels") or {}).get("music") or {}

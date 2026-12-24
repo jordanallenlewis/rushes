@@ -90,7 +90,7 @@
   ul { list-style: none; margin: 0; padding: 0; }
   .srow { display: flex; align-items: center; gap: var(--s-4); min-height: var(--h-touch); }
   .srow + .srow { border-top: 1px solid var(--c-line); }
-  .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .keys { display: inline-flex; flex: none; align-items: center; gap: var(--s-2); }
   .or, .none { color: var(--c-faint); font-size: var(--fs-sm); }
   .changed .kbd { color: var(--c-text); }
@@ -99,5 +99,5 @@
   .rec { flex: none; border-color: var(--c-accent); }
   .clash { flex: none; color: var(--c-warning); font-size: var(--fs-sm); }
   .none { padding: var(--s-6) 0; }
-  @media (max-width: 600px) { .srow { flex-wrap: wrap; padding: var(--s-3) 0; } .title { flex-basis: 100%; white-space: normal; } }
+  @media (max-width: 600px) { .srow { flex-wrap: wrap; padding: var(--s-3) 0; } .title { flex-basis: 100%; } }
 </style>

@@ -44,6 +44,7 @@ from ..models import degraded
 from ..phrases import NEUTRAL_TITLE
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..screen import main_role
+from ..storyboard import pins
 from ..thumbs import assemble as assemble_module
 from ..thumbs import offer
 from ..thumbs import staged as staged_module
@@ -1658,7 +1659,8 @@ def _elapsed(intervals: list[tuple[float, float]]) -> float:
 
 @stage(
     "thumbnails",
-    version=17,
+    edits=["thumbnail"],
+    version=18,
     mem_gb=4.0,
     reads=[
         "thumbnails",
@@ -1696,7 +1698,7 @@ def _elapsed(intervals: list[tuple[float, float]]) -> float:
         "work/broll.json",
         "out/meta.json",
     ],
-    writes=["work/thumbs/**", f"work/{MATTE_FP}", "out/thumbnail_*.jpg"],
+    writes=["work/followed/thumbnails.json", "work/thumbs/**", f"work/{MATTE_FP}", "out/thumbnail_*.jpg"],
 )
 def thumbnails(ctx: Ctx) -> None:
     """Write distinct compositor-directed candidates and their complete briefs."""
@@ -1712,7 +1714,14 @@ def thumbnails(ctx: Ctx) -> None:
     ctx.o("thumbnails.json").unlink(missing_ok=True)
     for old in ctx.o("thumbnails.json").parent.glob("thumbnail_*.jpg"):
         old.unlink()
+    asked = next(iter(pins.asks(ctx, "thumbnails")), None)
+
+    def follow(why_not: str, **more) -> None:  # noqa: ANN003
+        rows = [pins.row(asked, "not_possible" if why_not else "followed", why_not, **more)] if asked else []
+        pins.record(ctx, "thumbnails", rows)
+
     if count <= 0:
+        follow("this profile makes no thumbnails (thumbnails.count)")
         write_artifact(
             ctx.o("thumbnails.json"),
             "thumbnails",
@@ -1836,6 +1845,20 @@ def thumbnails(ctx: Ctx) -> None:
         )
     )
     manual = edit.get("frame")
+    if asked:
+        idea = asked["at"]
+        own = {rush.name, *(c["file"] for c in (ingest.get("clips") or []) if role == "main")}  # joined from clips
+        if manual is not None:
+            why_not = "you chose another moment in Review"
+        elif idea is None or asked["file"] not in own:
+            why_not = f"thumbnails are made from {rush.name}, and the idea is a moment of {asked['file']}"
+        elif any(start <= float(idea) <= end for start, end in redacted):
+            why_not = "something private is said or shown at that moment"
+        elif still_candidates:
+            why_not = "the profile gives its own picture (thumbnails.subject_still)"
+        else:
+            why_not, manual = "", float(idea)
+        follow(why_not, **({} if why_not else {"source_t": round(float(idea) + offset, 3)}))
     if manual is not None and frames_wanted > 0 and not any(start <= float(manual) <= end for start, end in redacted):
         rows.insert(0, {"t": float(manual) + offset, "manual": True, "limits": limits})
     # A supplied still that passed is a flattering face, so auto keeps the face-led design.

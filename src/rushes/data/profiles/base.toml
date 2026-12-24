@@ -594,6 +594,8 @@ proper = {}
 
 [review]
 signoff = false  # opt-in: hold the render until cut, look and package are signed off (rushes signoff)
+storyboard = "off"  # ask | auto | off: approve the storyboard before anything heavy starts (rushes storyboard)
+level = ""  # how much the studio asks at first: hands-off | guided | hands-on; empty = as you chose last. Never shared.
 
 [generate]
 enabled = false

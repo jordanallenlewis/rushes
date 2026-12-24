@@ -128,6 +128,13 @@ describe('run summaries', () => {
     }
   });
 
+  it('a run that waits for the storyboard is no failure', () => {
+    seq = 0;
+    const error = { kind: 'gate_failed', title: 'The storyboard comes first', message: 'The storyboard is waiting for your approval. Nothing heavy starts before that.', fix: 'look at it' };
+    const got = summarize(baseInput(fold([start(['plan', 'cut']), begin('plan'), event('error', 'plan', error), end(false, 'plan')])));
+    expect(got).toMatchObject({ kind: 'needs-you', failure: null, headline: 'Waiting for you to approve the storyboard', needsYou: { group: null, covers: error.message } });
+  });
+
   it('recognises a sign-off hold, including signed/current/next and stale steps', () => {
     seq = 0;
     const held = fold([start(['render']), begin('render'), event('error', 'render', { kind: 'signoff', message: 'Sign-off required', fix: 'sign' }), end(false, 'render')]);
@@ -194,7 +201,7 @@ describe('failures and remedies', () => {
     const r = fold([start(Object.keys(deps), deps)]);
     const remedy = remedyFor(['bokeh_band_range'], 'qa', r, { bokeh: 120, captions: 20, render: 240, qa: 60 });
     expect(remedy.primary).toMatchObject({ label: 'Re-run with softer blur', from: 'bokeh', set: ['bokeh.strength=0.3'], costSecs: 420 });
-    expect(costLine(remedy.primary)).toBe('About 7 min left');
+    expect(costLine(remedy.primary)).toBe('The time left shows once it has started.');
     const skin = remedyFor(['skin_tone'], 'qa', r, {});
     const actions = [remedy.primary, remedy.fallback!, skin.primary, skin.fallback!];
     for (const action of actions) {
@@ -246,7 +253,7 @@ describe('compute line', () => {
       begin('bokeh'), event('device', 'bokeh', { backend: 'remote:pc' }), done('bokeh', 194),
     ]);
     expect(computeRows(r, { render: 80 })).toEqual([
-      { stage: 'transcribe', name: 'Speech-to-text', device: 'CPU', timing: 'done 14s' },
+      { stage: 'transcribe', name: 'Transcript', device: 'CPU', timing: 'done 14s' },
       { stage: 'bokeh', name: 'Blur', device: 'PC GPU', timing: 'done 3:14' },
       { stage: 'render', name: 'Render', device: 'Not run yet', timing: 'not started 1:20' },
     ]);

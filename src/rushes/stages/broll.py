@@ -35,17 +35,19 @@ from ..artifacts import read_artifact, schema_id, write_artifact
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import reserved
 from ..hardware import mezzanine_encoder
-from ..media import cfr_filter, count_frames, fps_rational, output_colour, probe, video_stream
+from ..media import cfr_filter, count_frames, format_duration, fps_rational, output_colour, probe, video_stream
 from ..picture import transitions as T
 from ..pipeline import Ctx, StageFailed, stage
 from ..render import ff
 from ..render.camera import Seg, move_filter, sample, zoom_box
+from ..storyboard import follow, pins
 from ..timeline import from_dicts, output_fps
 from ..util import filter_script_flag, log, run
 from .picture import fit_chain
 
 DIR = "broll"
 Z = 5  # the base layer's top: under the camera card (10), graphics and captions
+JOIN_S = 0.2  # an approved join where the profile itself cuts
 FILL_TOLERANCE = 0.002  # a clip's shape this close to the frame's fills it
 MEASURE_W = 320  # an insert's window is measured (black bars, motion) at this width
 
@@ -100,7 +102,44 @@ def _inputs(ctx: Ctx) -> list[Path]:
         recs = {}
     files = [Path(b["file"]) for b in recs.values() if Path(b.get("file", "")).is_file()]
     sidecars = [f for f in (F.sidecar(c) for c in files) if f is not None]  # focus tracks (rushes.broll_focus)
+    files += [p for p in board_files(ctx).values() if p is not None]
     return paths + files + sidecars + broll_edits(ctx)
+
+
+def board_files(ctx: Ctx) -> dict[str, Path | None]:
+    """The files the approved storyboard shows, from the take's own folder or the profile's shared one; None: not there."""
+    from .ingest import library_videos  # noqa: PLC0415
+
+    names = {s["file"] for a in pins.asks(ctx, "broll") for s in a.get("shows", [])}
+    if not names:
+        return {}
+    shared = {p.name: p for p in library_videos(ctx)}
+    return {n: own if (own := ctx.take / n).is_file() else shared.get(n) for n in sorted(names)}
+
+
+def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
+    """``insert_files`` for the approved storyboard's files; a still becomes a clip of a second that holds."""
+    out = {}
+    stills = {s["file"] for a in pins.asks(ctx, "broll") for s in a.get("shows", []) if s["still"]}
+    for name, path in board_files(ctx).items():
+        if path is None:
+            continue
+        if name in stills:
+            clip = ctx.w(f"broll/still-{len(out):02d}.mkv")
+            clip.parent.mkdir(parents=True, exist_ok=True)
+            r = ff.ffmpeg(
+                ["ffmpeg", "-v", "error", "-y", "-nostdin", "-loop", "1", "-framerate", f"{fps_rational(fps)}", "-t", "1", "-i", str(path)]
+                + ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "ffv1", "-pix_fmt", "yuv420p", str(clip)]
+            )  # fmt: skip
+            if r.returncode != 0:
+                log(f"broll: the picture {name} does not open: {r.stderr[-300:]}")
+                continue
+            path = clip
+        pr = probe(path)
+        if video_stream(pr) is None:
+            continue
+        out[name] = {"file": str(path), "duration": format_duration(pr, path)}
+    return out
 
 
 def load_spans(ctx) -> list[dict]:  # noqa: ANN001
@@ -498,33 +537,52 @@ def matched_seams(
 
 @stage(
     "broll",
+    pins=["broll"],
+    edits=["broll"],
     version=5,
     reads=["broll", "transitions", "render.width", "render.height", "picture.fit", "cut.voice_lead_frames", *BAND_KEYS],
     inputs=_inputs,
     outputs=["work/broll.json"],
     tool="ffmpeg",
     needs=["work/ingest.json", "work/edl.json", "work/words.json", "work/sentences.json"],
-    writes=["work/broll/**", "work/overlays/broll.json", "work/edits_broll.json"],
+    writes=["work/followed/broll.json", "work/broll/**", "work/overlays/broll.json", "work/edits_broll.json"],
 )
 def broll(ctx: Ctx) -> None:
     """B-roll inserts: spans where their phrases are spoken, a fitted clip per span, laid over the A-roll picture."""
-    if not ctx.p("broll.enabled", True):
+    asked = pins.asks(ctx, "broll")
+    wanted = [a for a in asked if a["key"] != "only"]
+    odd = _broll(ctx, wanted, bool(asked))
+    pins.record(ctx, "broll", follow.answers(asked, odd, pins.row))
+
+
+def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, str]]:
+    """The spans of the approved storyboard (``wanted``, when there is a ``board``) or of the profile's phrases, drawn and
+    registered. Returns what is not as approved, per ask."""
+    if not board and not ctx.p("broll.enabled", True):
         _empty(ctx, "broll.enabled = false")
-        return
+        return {}
     inserts = ctx.p("broll.inserts") or {}
-    if not inserts:
+    if board and not wanted:
+        _empty(ctx, "the approved storyboard shows no extra picture")
+        return {}
+    if not board and not inserts:
         _empty(ctx, "no inserts in broll.inserts")
-        return
+        return {}
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
     edl = read_artifact(ctx.w("edl.json"), "edl")
     fps = output_fps(edl, ing)
-    found = insert_files(ctx, ing)
+    shutil.rmtree(ctx.w(DIR), ignore_errors=True)
+    if board:
+        found = _board_found(ctx, fps)
+        inserts = {n: {"kind": "footage", "min_read_s": 0.0, "repeat": True} for n in found}
+    else:
+        found = insert_files(ctx, ing)
     usable = {k: (B.generated_insert(v) if found[k].get("generated") else v) for k, v in inserts.items() if k in found}
     for k in sorted(set(inserts) - set(usable)):
         log(f"broll: insert {k!r} has no file in the take (ingest found none); left out")
-    if not usable:
+    if not usable and not board:
         _empty(ctx, "no insert has a file in the take (see ingest.json warnings)")
-        return
+        return {}
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     sents = read_artifact(ctx.w("sentences.json"), "sentences") if ctx.w("sentences.json").exists() else []
     vetoes = (read_artifact(ctx.w("edits_broll.json"), "edits_broll") if ctx.w("edits_broll.json").exists() else {}).get("broll")
@@ -543,23 +601,39 @@ def broll(ctx: Ctx) -> None:
             f"broll: insert {k!r} picture detail {dense[k]:.3f}"
             + (f": a data visual, read time {reads[k]:g} s" if reads[k] else "")
         )
-    p = B.plan(
-        words,
-        sents,
-        pieces,
-        edl.get("chapters") or [],
-        float(edl["runtime"]),
-        fps,
-        usable,
-        cfg,
-        vetoes,
-        clip_frames,
-        reads,
-        x_in,
-        details=dense,
-        clip_ids={k: str(Path(found[k]["file"]).resolve()) for k in usable},  # two inserts of one file are one clip
-        voice_lead=int(ctx.p("cut.voice_lead_frames", 0)),
-        xfade_out=x_out,
+    odd: dict[str, tuple[str, str]] = {}
+    if board:
+        p = B.Plan()
+        gaps = [(a.f1, b.f0) for a, b in zip(pieces, pieces[1:]) if b.f0 > a.f1]
+        p.spans, odd = follow.pictures(
+            wanted, follow.Clock(edl["pieces"], words, fps), clip_frames, vetoes or [], gaps,
+            layout=B.INSERT_DEFAULTS["layout"], floor_s=float(cfg["min_on_screen_s"] or B.DEFAULTS["min_on_screen_s"]),
+        )  # fmt: skip
+        p.considered = [
+            B._record(f"B-roll {x['insert']} at {x['out0']:.2f} s", {"insert": x["insert"]}, x["reason"], x["id"], x)
+            for x in p.spans
+        ]
+    p = (
+        p
+        if board
+        else B.plan(
+            words,
+            sents,
+            pieces,
+            edl.get("chapters") or [],
+            float(edl["runtime"]),
+            fps,
+            usable,
+            cfg,
+            vetoes,
+            clip_frames,
+            reads,
+            x_in,
+            details=dense,
+            clip_ids={k: str(Path(found[k]["file"]).resolve()) for k in usable},  # two inserts of one file are one clip
+            voice_lead=int(ctx.p("cut.voice_lead_frames", 0)),
+            xfade_out=x_out,
+        )
     )
     for k, c in enumerate(p.considered):  # agent mind: one considering + decided pair per span (placed or not)
         ctx.events.considering(c["subject"], c["candidates"], c["criteria"], c["scores"])
@@ -576,10 +650,9 @@ def broll(ctx: Ctx) -> None:
     fit = str(ctx.p("picture.fit") or "pad")
     colour = output_colour(video_stream(probe(ing["main"])))
     out_dir = ctx.w(DIR)
-    shutil.rmtree(out_dir, ignore_errors=True)
-    out_dir.mkdir(parents=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
     style = str(ctx.p("transitions.style", "dissolve") or "dissolve")
-    styles = {side: (ctx.p(f"transitions.broll_{side}") or {}).get("style", style) for side in ("in", "out")}
+    house = {side: (ctx.p(f"transitions.broll_{side}") or {}).get("style", style) for side in ("in", "out")}
     look = {
         "fit": str(ctx.p("broll.fit", "auto") or "auto"),
         "push_in": float(ctx.p("broll.push_in", B.PUSH_IN)),
@@ -653,8 +726,10 @@ def broll(ctx: Ctx) -> None:
         dst = out_dir / f"span-{n:04d}.mkv"
         render_clip(sp, clip_frames[sp["insert"]], fps, fit, (W, H), colour, xfade, dst)
         dur = (int(sp["f1"]) - int(sp["f0"])) / fps
-        own = sp.get("transition_s")
+        own, styles = sp.get("transition_s"), follow.styles(sp, house)
         want_in, want_out = (x_in, x_out) if own is None else (float(own), float(own))
+        if sp.get("joins"):  # approved: it has a length whatever the profile joins with
+            want_in, want_out = want_in or JOIN_S, want_out or JOIN_S
         fade_in = 0.0 if styles["in"] in ("none", "cut") else min(want_in, dur / 3)
         fade_out = 0.0 if styles["out"] in ("none", "cut") else min(want_out, dur / 3)
         fade = max(fade_in, fade_out)
@@ -714,6 +789,11 @@ def broll(ctx: Ctx) -> None:
             "fade_in": round(fin, 6),
             "fade_out": round(fout, 6),
         }
+        if sp.get("joins"):
+            sp["joins"] = {
+                "in": "cut" if sp.get("join_in") or not fin else styles["in"],
+                "out": "cut" if sp.get("join_out") or not fout else styles["out"],
+            }
         if seams:
             sp["seams"] = seams
         if sp.get("read_s"):
@@ -744,6 +824,7 @@ def broll(ctx: Ctx) -> None:
     log(f"broll: {len(p.spans)} span(s), {len(p.dropped)} candidate(s) dropped")
     for w in p.warnings:
         log(f"broll: WARNING: {w}")
+    return odd
 
 
 def opaque_s(sp: dict, fps: float) -> float:

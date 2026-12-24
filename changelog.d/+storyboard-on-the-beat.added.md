@@ -1,0 +1,1 @@
+A highlights edit from an approved storyboard cuts on the beat too (`cut.on_beat`): your moments and their order stay, and only their edges move, by a quarter of a second at most. Cuts with no beat that near stay where you approved them, and Review says how many.

@@ -101,3 +101,49 @@ def test_style_match_scores_a_run(root):
 def test_contract_says_the_style_panel_is_there(root):
     caps = make_client(root).get("/api/contract", headers=AUTH).json()["data"]["serve"]["capabilities"]
     assert caps["style"] is True
+
+
+def test_a_level_is_chosen_beside_the_notes_and_listed(root):
+    c = make_client(root)
+    level = lambda: {r["name"]: r["level"] for r in c.get("/api/profiles", headers=AUTH).json()["data"]}  # noqa: E731
+    write = lambda v: c.post(  # noqa: E731
+        "/api/profiles/mine/notes",
+        headers=POST,
+        content=json.dumps({"write": True, "rows": [{"key": "review.level", "value": v, "phrase": "chosen in the studio"}]}),
+    ).json()
+    assert level()["mine"] == "" and level()["talking-head"] == ""
+    assert write("hands-on")["ok"] and level()["mine"] == "hands-on"
+    assert not write("never-ask")["ok"] and level()["mine"] == "hands-on"
+    assert write("")["ok"] and level()["mine"] == ""
+
+
+def test_the_same_answer_goes_into_a_profile_and_out_again(root):
+    from rushes import edit_log
+
+    for n in (1, 2, 3):
+        (folder := root / f"video-{n}").mkdir()
+        (folder / "_rushes" / "mine").mkdir(parents=True)
+        (folder / "take.mp4").write_bytes(b"\x00" * 10)
+        rows = [
+            {"schema": edit_log.SCHEMA, "start": {}},
+            {
+                "schema": edit_log.SCHEMA,
+                "op": "a",
+                "by": "person",
+                "at": f"2026-01-0{n}T10:00:00Z",
+                "set": [{"entry": "strategy/sound", "to": {"choice": "none", "by": "person", "entries": []}}],
+            },
+        ]
+        (folder / edit_log.LOG).write_text("".join(json.dumps(r) + "\n" for r in rows))
+    c = make_client(root)
+    answer = lambda body, prof="mine": c.post(  # noqa: E731
+        f"/api/profiles/{prof}/learn", headers=POST, content=json.dumps(body)
+    ).json()
+    done = answer({"accept": ["sound.music"]})
+    assert done["ok"] and done["data"]["profile"] == "mine" and done["data"]["undo"] == 1
+    settled = c.get("/api/profiles/mine/learn", headers=AUTH).json()["data"]["settled"]
+    assert [r["what"] for r in settled] == ["sound"]
+    assert answer({"ask_again": ["sound"]})["ok"]
+    assert c.get("/api/profiles/mine/learn", headers=AUTH).json()["data"]["settled"] == []
+    assert not answer({"ask_again": ["title"]})["ok"]
+    assert not answer({"accept": ["sound.music"], "name": 5})["ok"]
