@@ -259,7 +259,7 @@ def test_the_style_it_came_from_may_have_left(fake_hub, capsys):
 def test_line_ends_and_a_console_without_every_letter(fake_hub, tmp_path):
     """Windows: an editor's line ends stay as they are, and a console that lacks a letter shows a question mark."""
     f = _got_and_changed(fake_hub)
-    f.write_bytes(f.read_bytes().replace(b"\n", b"\r\n"))
+    f.write_bytes(f.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))  # on Windows it has them already
     fake_hub.add(f"{REF}@2", SLOWER)
     hub_styles.update("mine").do()
     raw = f.read_bytes()
