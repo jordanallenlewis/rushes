@@ -210,7 +210,9 @@ def _alignment(outdir: Path, cfg: Cfg, ready: Ready) -> dict:
     if doc.get("timing") == "aligned":
         quality = doc.get("alignment") or {}
         if quality.get("aligned") == 0:
-            return _row(job, best, None, "fallback", "CTC aligned no words", "check the transcript and audio")
+            # it ran on every word and trusts none of them: that is the sound (a loudspeaker, an echo), not the tool
+            why = "CTC ran, but the speech is too unclear for exact word times; the recogniser's times are used"
+            return _row(job, best, None, "idle", why, "check the transcript, and cuts close to a word")
         return _row(job, best, best, "best") | {"version": quality.get("version")}
     issue = doc.get("align") or {}
     if issue:

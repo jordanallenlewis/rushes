@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from .clock import sleep_here
+
 _spec = importlib.util.spec_from_file_location("gen_todo", Path(__file__).resolve().parent.parent / "scripts" / "gen_todo.py")
 gen_todo = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gen_todo)
@@ -68,7 +70,7 @@ def test_a_busy_github_is_asked_again_but_a_write_is_not_repeated(monkeypatch):
         return io.BytesIO(b"[1]")
 
     monkeypatch.setattr(gen_todo.urllib.request, "urlopen", answer)
-    monkeypatch.setattr(gen_todo.time, "sleep", waits.append)
+    sleep_here(monkeypatch, waits.append)
     assert gen_todo.api("/x", None) == [1]
     assert (len(calls), waits) == (3, [2, 5])
     calls.clear()

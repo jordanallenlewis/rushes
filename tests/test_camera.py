@@ -187,14 +187,13 @@ def test_more_moves_than_ffmpeg_adds_up_at_once(tmp_path):
     """ffmpeg refuses a sum of more than 100 terms: 150 separate moves, then 150 stretches of a matched exposure.
     Each touches the first two frames of every four, and the others stay as they are."""
     from rushes import exposure_match
+    from rushes.util import run  # as the renders do: Windows starts no command as long as this filter
 
     n = 600
     src = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=gray:s=64x36:r=30:d={n / 30},drawgrid=w=9:h=7:c=white"]
 
     def frames(vf: str) -> np.ndarray:
-        r = subprocess.run(
-            [*src, "-vf", f"{vf},format=gray", "-frames:v", str(n), "-f", "rawvideo", "-"], capture_output=True, check=True
-        )
+        r = run([*src, "-vf", f"{vf},format=gray", "-frames:v", str(n), "-f", "rawvideo", "-"], capture_output=True)
         return np.frombuffer(r.stdout, np.uint8).reshape(n, 36, 64)
 
     plain = frames("format=yuv420p")

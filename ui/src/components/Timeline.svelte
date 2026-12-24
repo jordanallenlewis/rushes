@@ -20,12 +20,16 @@
 <script lang="ts">
   // Two timelines, one playhead. The overview strip is the whole video; the detail tracks below show a part of it
   // around the playhead (the rectangle on the overview). The detail slides under the playhead so that one line
-  // crosses both.
+  // crosses both. A dragged cut edge opens both at its cut: positions inside a strip are edit time, and the strip is
+  // drawn in the segments between the openings (lib/openCuts.ts), so a drag only moves whole segments.
+  import { untrack } from 'svelte';
   import type { Peaks, WordsOut, EdlPiece } from '../lib/types';
   import { readPref, writePref } from '../lib/prefs';
   import { fmtTime } from '../lib/runModel';
   import { defaultSpan, windowAt, type Flags } from '../lib/timelineFlags';
   import type { ProposedEdge } from '../lib/cutEdges';
+  import { bars, between, edgeAt, loudest, movesOf, openings, sourceTop, toEdit, toView, type Move, type Opening } from '../lib/openCuts';
+  import { cubicBezier, reducedMotion } from '../lib/motion';
   import { editToSource, sourceToEdit, type SourceLayout } from '../lib/sourceTime';
 
   let {
@@ -40,6 +44,8 @@
     flags = { pauses: [], jumps: [] },
     editCuts = false,
     proposed = [],
+    room = [],
+    recording = null,
     source = null,
     sourceView = $bindable(false),
     skimming = false,
@@ -60,6 +66,10 @@
     editCuts?: boolean;
     /** Dragged edges that wait to be applied: they stay where they were dragged, in the colour of a person's change. */
     proposed?: ProposedEdge[];
+    /** Per piece: the seconds of the recording its start and its end can still take in. */
+    room?: { in: number; out: number }[];
+    /** The waveform of the recording itself: what a dragged edge brings back is drawn from it. */
+    recording?: Peaks | null;
     /** The take in source time (#459): offered as a toggle on the overview when given. */
     source?: SourceLayout | null;
     /** The overview shows the take in source time (the toggle lives in the review tools). */
@@ -71,10 +81,12 @@
     onskim?: (t: number | null) => void;
   } = $props();
 
+  /** `t` is the edge in edit time and `t0` where it was; `win0` / `len0` are the view and the opening the drag began with. */
+  interface CutDrag { kind: 'cut'; i: number; edge: 'in' | 'out'; t: number; t0: number; x: number; perPx: number; off: number; moved: boolean; slop: number; at: number; win0: number; len0: number; near: { t0: number; t1: number } }
   let track = $state<HTMLDivElement | null>(null);
   let over = $state<HTMLDivElement | null>(null);
   let laneW = $state(0);
-  let dragging = $state<null | { kind: 'head'; x: number; t: number } | { kind: 'over' } | { kind: 'cut'; i: number; edge: 'in' | 'out'; t: number; x: number; off: number; moved: boolean; slop: number; at: number }>(null);
+  let dragging = $state<null | { kind: 'head'; x: number; t: number } | { kind: 'over' } | CutDrag>(null);
   let skimT = $state<number | null>(null);
   // the overview in source time: the whole take, the removed spans open with their reason (#459)
   const inSrc = $derived(sourceView && !!source);
@@ -86,35 +98,116 @@
 
   const dur = $derived(Math.max(duration, 0.001));
   const shown = $derived(Math.min(dur, span > 0 ? span : defaultSpan(dur)));
-  const win = $derived(windowAt(time, dur, shown));
   const pct = (t: number) => `${Math.min(100, Math.max(0, (t / dur) * 100))}%`;
-  const strip = $derived(`width:${(dur / shown) * 100}%;transform:translateX(${-(win.t0 / dur) * 100}%)`);
   const pxPerS = $derived(laneW / shown);
-  const near = (t0: number, t1: number) => t1 >= win.t0 - shown && t0 <= win.t1 + shown;
+
+  // The lane opens where a dragged edge brings something back. While the hand pulls, the piece's own side of the cut
+  // stays and the other side slides away, so the edge is under the hand; on release the view settles.
+  const cutDrag = $derived(dragging?.kind === 'cut' && dragging.moved ? dragging : null);
+  const target = $derived(movesOf(proposed));
+  let settling = $state.raw<{ from: Move[]; slide: number; k: number } | null>(null);
+  const liveMove = $derived.by((): Move | null => {
+    if (!cutDrag) return null;
+    const { i, edge, t } = cutDrag;
+    const p = pieces[i];
+    const other = target.find((m) => m.i === i && m.edge !== edge)?.by ?? 0;
+    const by = edge === 'in' ? p.out0 - t : t - p.out1;
+    return { i, edge, by: Math.min(room[i]?.[edge] ?? Infinity, Math.max(0.04 - (p.out1 - p.out0) - other, by)) };
+  });
+  const moves = $derived(liveMove ? [...target.filter((m) => m.i !== liveMove.i || m.edge !== liveMove.edge), liveMove] : settling ? between(settling.from, target, settling.k) : target);
+  const open = $derived(openings(moves, pieces));
+  const viewDur = $derived(dur + open.reduce((n, o) => n + o.len, 0));
+  const rest = (list: Opening[]) => windowAt(toView(list, time, dur), dur + list.reduce((n, o) => n + o.len, 0), shown).t0;
+  const slide = $derived.by(() => {
+    if (cutDrag && liveMove) return cutDrag.win0 + (cutDrag.edge === 'in' ? Math.max(0, liveMove.by) - cutDrag.len0 : 0) - rest(open);
+    return settling ? settling.slide * (1 - settling.k) : 0;
+  });
+  const win = $derived.by(() => { const t0 = rest(open) + slide; return { t0, t1: t0 + shown }; });
+  const headAt = $derived(toView(open, time, dur));
+  /** The two playheads are one line except while the detail is held by a drag or settles after it. */
+  const split = $derived(Math.abs(slide) > 1e-6);
+  const strip = $derived(`width:${(dur / shown) * 100}%;transform:translateX(${-(win.t0 / dur) * 100}%)`);
+  // what is drawn around the window, in edit time; it stays as it is during a drag of an edge
+  const around = $derived(cutDrag ? cutDrag.near : { t0: toEdit(open, win.t0 - shown), t1: toEdit(open, win.t1 + shown) });
+  const near = (t0: number, t1: number) => t1 >= around.t0 && t0 <= around.t1;
+
+  const ease = cubicBezier(0.2, 0, 0, 1);
+  const SETTLE_MS = 240;
+  let was: { moves: Move[]; slide: number; key: string; pieces: EdlPiece[] } | null = null;
+  $effect.pre(() => {
+    const now = { moves, slide, key: JSON.stringify(target), pieces };
+    const held = !!cutDrag;
+    untrack(() => {
+      const last = was;
+      was = held ? { ...now, key: 'held' } : now;
+      if (held || !last || last.key === now.key) return;
+      if (last.pieces !== pieces || reducedMotion()) return void (settling = null);
+      settling = { from: last.moves, slide: last.slide, k: 0 };
+    });
+  });
+  const running = $derived(!!settling);
+  $effect(() => {
+    if (!running) return;
+    let began = 0; // the first frame drawn, however long the release took to work out
+    let id = requestAnimationFrame(function step(now) {
+      began ||= now;
+      const f = (now - began) / SETTLE_MS;
+      if (!settling || f >= 1) return void (settling = null);
+      settling = { ...settling, k: ease(f) };
+      id = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(id);
+  });
+
+  // The strips are drawn in segments between the cuts that open. The list of cuts is a string, so that a drag, which
+  // changes only how far they open, redraws nothing inside a segment.
+  const joins = $derived([...new Set(open.map((o) => o.at))].join(' '));
+  const segments = $derived.by(() => {
+    const at = joins ? joins.split(' ').map(Number) : [];
+    return [0, ...at].map((t0, k) => ({ t0, t1: at[k] ?? dur }));
+  });
+  const segOf = (t: number) => segments.reduce((n, s, k) => (k && t >= s.t0 - 1e-6 && s.t0 < dur - 1e-6 ? k : n), 0);
+  const shiftOf = (k: number) => (k ? open.reduce((n, o) => (o.at <= segments[k].t0 + 1e-6 ? n + o.len : n), 0) : 0);
+  const segStyle = (k: number) => (k ? `transform:translateX(${(shiftOf(k) / dur) * 100}%)` : '');
+  const overSeg = (k: number) => (open.length ? `transform:translateX(${(shiftOf(k) / viewDur) * 100}%) scaleX(${dur / viewDur})` : '');
+  /** Where the band of a dragged edge begins: its opening, or the part of its own piece that goes. */
+  const leftOf = (o: Opening) => o.at + o.before + (o.edge === 'out' ? Math.min(0, o.by) : 0);
+  const vpct = (v: number) => `${(v / viewDur) * 100}%`;
   const ticks = $derived.by(() => {
     const step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((s) => shown / s <= 10) ?? 600;
-    const from = Math.floor(Math.max(0, win.t0 - shown) / step);
-    const to = Math.ceil(Math.min(dur, win.t1 + shown) / step);
+    const from = Math.floor(Math.max(0, around.t0) / step);
+    const to = Math.ceil(Math.min(dur, around.t1) / step);
     return { step, list: Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => (from + i) * step).filter((t) => t <= dur + 1e-6) };
   });
 
-  // The waveform as one SVG path of min/max bars (scaled to a 1000-unit wide box).
-  const wavePath = $derived.by(() => {
-    if (!peaks?.peaks?.length) return '';
-    const n = peaks.peaks.length;
-    const part = peaks.duration > 0 ? Math.min(1, peaks.duration / dur) : 1;
-    let d = '';
-    let mx = 0;
-    for (const [lo, hi] of peaks.peaks) mx = Math.max(mx, Math.abs(lo), Math.abs(hi));
-    mx = mx || 1;
-    for (let i = 0; i < n; i++) {
-      const [lo, hi] = peaks.peaks[i];
-      const x = ((i + 0.5) / n) * 1000 * part;
-      const y0 = 50 - (hi / mx) * 46;
-      const y1 = 50 - (lo / mx) * 46;
-      d += `M${x.toFixed(1)} ${y0.toFixed(1)}V${Math.max(y1, y0 + 0.6).toFixed(1)}`;
+  // The waveform as SVG paths of min/max bars, one per segment (in a box 1000 units wide for the whole video).
+  const top = $derived(peaks?.peaks?.length ? loudest(peaks.peaks) : 1);
+  const waves = $derived.by(() => {
+    const p = peaks;
+    if (!p?.peaks?.length) return null;
+    const secs = p.duration > 0 ? Math.min(dur, p.duration) : dur;
+    return segments.map((s, k) => bars(p.peaks, secs, k ? s.t0 : -1, k < segments.length - 1 ? s.t1 : Infinity, 0, dur, top));
+  });
+  const wavePath = $derived(!!waves);
+  // What a dragged edge can bring back, drawn once from the recording: the opening shows as much of it as is pulled in.
+  const recTop = $derived(recording && peaks ? sourceTop(peaks, recording, pieces, top) : 1);
+  const reach = (o: { i: number; edge: 'in' | 'out' }, by: number) => {
+    const p = pieces[o.i];
+    return Math.max(by, Math.min(room[o.i]?.[o.edge] ?? by, o.edge === 'in' ? p.out0 : dur - p.out1));
+  };
+  const opened = $derived(moves.map((m) => `${m.i} ${m.edge} ${reach(m, target.find((x) => x.i === m.i && x.edge === m.edge)?.by ?? 0)}`).join(','));
+  const backWaves = $derived.by(() => {
+    const out: Record<string, { secs: number; d: string }> = {};
+    if (!recording || !opened) return out;
+    for (const key of opened.split(',')) {
+      const [i, edge, far] = key.split(' ');
+      const p = pieces[+i];
+      const secs = Number(far);
+      if (!p || secs <= 0) continue;
+      const from = edge === 'in' ? p.src0 - secs : p.src1;
+      out[`${i}${edge}`] = { secs, d: bars(recording.peaks, recording.duration, from, from + secs, from, secs, recTop) };
     }
-    return d;
+    return out;
   });
 
   const cutPoints = $derived(pieces.slice(1).map((p) => p.out0));
@@ -123,32 +216,35 @@
   const twoRows = $derived(markers.some((m) => (m.lane ?? 0) === 0) && markers.some((m) => m.lane === 1));
   // a long span (the camera over the whole video) lies under the short ones it shares a row with
   const stacked = $derived(markers.filter((m) => near(m.t0, m.t1)).sort((a, b) => b.t1 - b.t0 - (a.t1 - a.t0)));
+  const crosses = (m: Marker) => m.t1 - m.t0 > 1e-3 && segOf(m.t1 - 1e-3) !== segOf(m.t0);
   /** A cut handle's width, in seconds of the detail: a handle is drawn while all of it is inside the window. */
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   const grip = $derived((coarse ? 48 : 12) / Math.max(1, pxPerS));
 
-  const moved = (i: number, edge: string) => proposed.find((p) => p.i === i && p.edge === edge);
+  const moved = (i: number, edge: string) => moves.find((m) => m.i === i && m.edge === edge);
   /** A dragged edge in words: "Piece 2 starts 1.20 s earlier, not applied yet". */
-  const saysMoved = (p: ProposedEdge) => `Piece ${p.i + 1} ${p.edge === 'in' ? 'starts' : 'ends'} ${Math.abs(p.to - p.from).toFixed(2)} s ${p.to < p.from ? 'earlier' : 'later'}, not applied yet`;
+  const saysMoved = (m: Move) => `Piece ${m.i + 1} ${m.edge === 'in' ? 'starts' : 'ends'} ${Math.abs(m.by).toFixed(2)} s ${(m.edge === 'in') === m.by > 0 ? 'earlier' : 'later'}, not applied yet`;
 
-  function tAt(clientX: number): number {
+  function viewAt(clientX: number): number {
     if (!track) return 0;
     const r = track.getBoundingClientRect();
-    return Math.min(dur, Math.max(0, win.t0 + ((clientX - r.left) / r.width) * shown));
+    return win.t0 + ((clientX - r.left) / r.width) * shown;
   }
+  const clampT = (t: number) => Math.min(dur, Math.max(0, t));
+  const tAt = (clientX: number) => clampT(toEdit(open, viewAt(clientX)));
   function down(e: PointerEvent) {
     if ((e.target as HTMLElement).closest('[data-cut], .mark, .pin')) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     const t = tAt(e.clientX);
-    dragging = { kind: 'head', x: e.clientX, t };
+    dragging = { kind: 'head', x: e.clientX, t: toView(open, t, dur) };
     time = t;
     unskim();
   }
   function move(e: PointerEvent) {
     if (!dragging) return skim(e);
     // the detail slides as the playhead moves: a drag is measured from where it began, at the detail's own scale
-    if (dragging.kind === 'head') time = Math.min(dur, Math.max(0, dragging.t + ((e.clientX - dragging.x) / Math.max(1, laneW)) * shown));
-    else if (dragging.kind === 'cut' && (dragging.moved || Math.abs(e.clientX - dragging.x) > dragging.slop)) dragging = { ...dragging, moved: true, t: Math.min(dur, Math.max(0, tAt(e.clientX) - dragging.off)) };
+    if (dragging.kind === 'head') time = clampT(toEdit(open, dragging.t + ((e.clientX - dragging.x) / Math.max(1, laneW)) * shown));
+    else if (dragging.kind === 'cut' && (dragging.moved || Math.abs(e.clientX - dragging.x) > dragging.slop)) dragging = { ...dragging, moved: true, t: clampT(clampT(dragging.t0 + dragging.off + (e.clientX - dragging.x) * dragging.perPx) - dragging.off) };
   }
   function up(e?: PointerEvent) {
     if (dragging?.kind === 'cut') {
@@ -163,7 +259,9 @@
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     const slop = e.pointerType === 'mouse' ? SLOP.mouse : SLOP.other; // a finger or a pen wobbles more than a mouse
-    dragging = { kind: 'cut', i, edge, t, x: e.clientX, off: tAt(e.clientX) - t, moved: false, slop, at: tAt(e.clientX) };
+    settling = null;
+    const perPx = shown / Math.max(1, track?.getBoundingClientRect().width ?? 1);
+    dragging = { kind: 'cut', i, edge, t, t0: t, x: e.clientX, perPx, off: viewAt(e.clientX) - edgeAt(open, pieces, i, edge), moved: false, slop, at: tAt(e.clientX), win0: win.t0, len0: Math.max(0, moved(i, edge)?.by ?? 0), near: around };
   }
   // Touch: a mark is drawn too thin for a finger, so the row takes the tap and picks the mark whose target (at least
   // 44 px wide, the height of its row) holds it; where targets meet, the nearest middle wins.
@@ -194,7 +292,7 @@
     if (!over) return;
     const r = over.getBoundingClientRect();
     const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-    time = inSrc && source ? Math.min(dur, sourceToEdit(source, f * source.duration)) : f * dur;
+    time = inSrc && source ? Math.min(dur, sourceToEdit(source, f * source.duration)) : clampT(toEdit(open, f * viewDur));
   }
   function overDown(e: PointerEvent) {
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -207,6 +305,7 @@
   function wheel(e: WheelEvent) {
     if (!e.ctrlKey && !e.metaKey) return; // a trackpad pinch arrives as Ctrl + wheel
     e.preventDefault();
+    if (cutDrag) return; // the scale stays while an edge is in the hand
     span = Math.min(dur, Math.max(Math.min(2, dur), shown * Math.exp(e.deltaY * 0.004)));
   }
   function skim(e: PointerEvent) {
@@ -244,6 +343,22 @@
   }
 </script>
 
+{#snippet mark(m: Marker, place: string)}
+  <button
+    class="mark {m.state}"
+    class:current={m.current}
+    class:unsure={m.unsure && m.state === 'open'}
+    class:point={m.t1 <= m.t0}
+    class:low={twoRows && m.lane === 1}
+    data-mark={m.id}
+    style={place}
+    title={m.label}
+    aria-label={m.label}
+    tabindex="-1"
+    onclick={() => onmarker?.(m.id)}
+  >{#if (m.t1 - m.t0) * pxPerS >= 48}{m.short ?? m.label}{/if}</button>
+{/snippet}
+
 <section class="tl" class:sizing={!!sizing} aria-label="Timeline" style:--tl-h="{height}px">
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div class="grip" role="separator" aria-orientation="horizontal" aria-label="Height of the timelines" aria-valuemin={TIMELINE.min} aria-valuemax={TIMELINE.max} aria-valuenow={height} tabindex="0" onpointerdown={sizeDown} onpointermove={sizeMove} onpointerup={() => (sizing = null)} onpointercancel={() => (sizing = null)} ondblclick={() => setHeight(TIMELINE.base)} onkeydown={sizeKey}></div>
@@ -251,7 +366,12 @@
     <span class="lab">{inSrc ? 'Take' : 'Overview'}</span>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="overview" class:src={inSrc} bind:this={over} data-testid="overview" data-view={inSrc ? 'source' : 'edit'} onpointerdown={overDown} onpointermove={overMove} onpointerup={up} onpointercancel={up}>
-      {#if wavePath}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d={wavePath} /></svg>{/if}
+      {#each segments as seg, k (k)}
+        <div class="stretch" class:live={!!cutDrag || running} style={overSeg(k)}>
+          {#if waves}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d={waves[k]} /></svg>{/if}
+          {#each markers as m (m.id)}{#if segOf(m.t0) === k}<i class="tick {m.state}" class:unsure={m.unsure && m.state === 'open'} style="left:{pct(m.t0)}"></i>{/if}{/each}
+        </div>
+      {/each}
       {#if source}
         <!-- the same blocks in both views: in edit time a removed span has no width, so toggling animates it open or shut -->
         <div class="blocks" aria-hidden={!inSrc}>
@@ -261,9 +381,14 @@
           <i class="srchead" style="left:{srcPct(editToSource(source, time))}"></i>
         </div>
       {/if}
-      {#each markers as m (m.id)}<i class="tick {m.state}" class:unsure={m.unsure && m.state === 'open'} style="left:{pct(m.t0)}"></i>{/each}
-      {#if !inSrc}{#each proposed as p (`${p.i}${p.edge}`)}<i class="changed" style="left:{pct(Math.min(p.from, p.to))};width:{pct(Math.abs(p.to - p.from))}"></i>{/each}{/if}
-      <div class="viewport" data-testid="viewport" style="left:{pct(win.t0)};width:{(shown / dur) * 100}%"></div>
+      {#each open as o (`${o.i}${o.edge}`)}
+        {@const p = pieces[o.i]}
+        {@const secs = Math.abs(o.by)}
+        {@const src0 = o.edge === 'in' ? p.src0 - Math.max(0, o.by) : p.src1 + Math.min(0, o.by)}
+        <i class="changed" class:less={o.by < 0} style={inSrc ? `left:${srcPct(src0)};width:${srcPct(secs)}` : `left:${vpct(leftOf(o))};width:${vpct(secs)}`}></i>
+      {/each}
+      <div class="viewport" data-testid="viewport" style="left:{vpct(win.t0)};width:{vpct(shown)}"></div>
+      {#if split && !inSrc}<i class="ohead" style="left:{vpct(headAt)}"></i>{/if}
       {#if source}
         <button class="srct" aria-pressed={inSrc} data-command="review.source-time" title={inSrc ? 'Back to edit time: the removed spans close at their joins' : 'Show the whole take: what the cut removed, and why'} onpointerdown={(e) => e.stopPropagation()} onclick={() => (sourceView = !sourceView)}>Source time</button>
       {/if}
@@ -274,7 +399,9 @@
       <span class="lab"></span>
       <div class="ruler num" onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
         <div class="strip" style={strip}>
-          {#each ticks.list as t (t)}<span style="left:{pct(t)}">{fmtTime(t, ticks.step < 1)}</span>{/each}
+          {#each segments as seg, k (k)}
+            <div class="stretch" class:live={!!cutDrag || running} style={segStyle(k)}>{#each ticks.list as t (t)}{#if segOf(t) === k}<span style="left:{pct(t)}">{fmtTime(t, ticks.step < 1)}</span>{/if}{/each}</div>
+          {/each}
         </div>
       </div>
 
@@ -297,34 +424,41 @@
         onkeydown={key}
       >
         <div class="strip" style={strip}>
-          {#if wavePath}
-            <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d={wavePath} /></svg>
-          {/if}
-          {#each flags.pauses as p (p.t0)}
-            <i class="pause" style="left:{pct(p.t0)};width:{pct(p.t1 - p.t0)}" title="A pause of {(p.t1 - p.t0).toFixed(1)} s"></i>
+          {#each segments as seg, k (k)}
+            <div class="stretch" class:live={!!cutDrag || running} style={segStyle(k)}>
+              {#if waves}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d={waves[k]} /></svg>{/if}
+              {#each flags.pauses as p (p.t0)}
+                {@const [a, b] = [k ? Math.max(p.t0, seg.t0) : p.t0, k < segments.length - 1 ? Math.min(p.t1, seg.t1) : p.t1]}
+                {#if b > a}<i class="pause" style="left:{pct(a)};width:{pct(b - a)}" title="A pause of {(p.t1 - p.t0).toFixed(1)} s"></i>{/if}
+              {/each}
+              {#each cutPoints as t, i (i)}
+                {#if segOf(t) === k}<i class="cut" class:jump={jumpAt(t)} style="left:{pct(t)}" title="{jumpAt(t) ? 'Jump cut' : 'Cut'} at {fmtTime(t, true)}"></i>{/if}
+              {/each}
+            </div>
           {/each}
-          {#each cutPoints as t, i (i)}
-            <i class="cut" class:jump={jumpAt(t)} style="left:{pct(t)}" title="{jumpAt(t) ? 'Jump cut' : 'Cut'} at {fmtTime(t, true)}"></i>
-          {/each}
-          {#each proposed as p (`${p.i}${p.edge}`)}
-            {#if !(dragging?.kind === 'cut' && dragging.i === p.i && dragging.edge === p.edge)}
-              <i class="changed {p.edge}" class:less={(p.edge === 'in') === p.to > p.from} data-changed="{p.i}-{p.edge}" style="left:{pct(Math.min(p.from, p.to))};width:{pct(Math.abs(p.to - p.from))}" title={saysMoved(p)}></i>
-            {/if}
+          {#each open as o (`${o.i}${o.edge}`)}
+            {@const wave = o.by > 0 ? backWaves[`${o.i}${o.edge}`] : null}
+            <i class="changed {o.edge}" class:less={o.by < 0} data-changed="{o.i}-{o.edge}" style="left:{(leftOf(o) / dur) * 100}%;width:{(Math.abs(o.by) / dur) * 100}%" title={saysMoved(o)}>
+              {#if wave}<svg style="width:{wave.secs * pxPerS}px" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d={wave.d} /></svg>{/if}
+            </i>
           {/each}
           {#if editCuts}
             {#each pieces as p, i (i)}
-              {#each [['in', moved(i, 'in')?.to ?? p.out0], ['out', moved(i, 'out')?.to ?? p.out1]] as [edge, t] (edge)}
+              {#each ['in', 'out'] as const as edge (edge)}
+                {@const by = target.find((m) => m.i === i && m.edge === edge)?.by ?? 0}
+                {@const t = edge === 'in' ? p.out0 - by : p.out1 + by}
+                {@const v = edgeAt(open, pieces, i, edge)}
                 {@const live = dragging?.kind === 'cut' && dragging.i === i && dragging.edge === edge}
                 <!-- only the handles the detail shows (a handle sits on its own piece's side of the join) -->
-                {#if live || (edge === 'in' ? (t as number) >= win.t0 - 1e-6 && (t as number) <= win.t1 - grip : (t as number) >= win.t0 + grip && (t as number) <= win.t1 + 1e-6)}
+                {#if live || (edge === 'in' ? v >= win.t0 - 1e-6 && v <= win.t1 - grip : v >= win.t0 + grip && v <= win.t1 + 1e-6)}
                 <button
                   class="handle {edge}"
-                  class:moved={live || !!moved(i, edge as string)}
+                  class:moved={live || !!moved(i, edge)}
                   data-cut
-                  style="left:{pct(live && dragging?.kind === 'cut' ? dragging.t : (t as number))}"
+                  style="transform:translateX({v * pxPerS}px)"
                   aria-label="Drag the {edge === 'in' ? 'start' : 'end'} of piece {i + 1}"
-                  title={moved(i, edge as string) ? saysMoved(moved(i, edge as string)!) : undefined}
-                  onpointerdown={(e) => cutDown(e, i, edge as 'in' | 'out', t as number)}
+                  title={moved(i, edge) ? saysMoved(moved(i, edge)!) : undefined}
+                  onpointerdown={(e) => cutDown(e, i, edge, t)}
                   onpointermove={move}
                   onpointerup={up}
                 ></button>
@@ -339,8 +473,15 @@
       <span class="lab">Words</span>
       <div class="lane words" aria-hidden="true">
         <div class="strip" style={strip}>
-          {#each wordsNear as { w, i } (i)}
-            <i style="left:{pct(w[0])};width:calc({pct(Math.max(w[1] - w[0], 0.04))} - 1px)">{#if (w[1] - w[0]) * pxPerS >= 30}{w[2]}{/if}</i>
+          {#each segments as seg, k (k)}
+            <div class="stretch" class:live={!!cutDrag || running} style={segStyle(k)}>
+              {#each wordsNear as { w, i } (i)}
+                {#if segOf((w[0] + w[1]) / 2) === k}<i style="left:{pct(w[0])};width:calc({pct(Math.max(w[1] - w[0], 0.04))} - 1px)">{#if (w[1] - w[0]) * pxPerS >= 30}{w[2]}{/if}</i>{/if}
+              {/each}
+            </div>
+          {/each}
+          {#each open as o (`${o.i}${o.edge}`)}
+            {#if o.len > 0}<b style="left:{(leftOf(o) / dur) * 100}%;width:{(o.len / dur) * 100}%">{#if o.len * pxPerS >= 44}+{o.len.toFixed(1)} s{/if}</b>{/if}
           {/each}
         </div>
       </div>
@@ -350,21 +491,12 @@
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="lane marks" class:two={twoRows} onclick={tapMark}>
         <div class="strip" style={strip}>
-          {#each stacked as m (m.id)}
-            {@const wide = (m.t1 - m.t0) * pxPerS}
-            <button
-              class="mark {m.state}"
-              class:current={m.current}
-              class:unsure={m.unsure && m.state === 'open'}
-              class:point={m.t1 <= m.t0}
-              class:low={twoRows && m.lane === 1}
-              data-mark={m.id}
-              style="left:{pct(m.t0)};{m.t1 > m.t0 ? `width:${pct(m.t1 - m.t0)}` : ''}"
-              title={m.label}
-              aria-label={m.label}
-              tabindex="-1"
-              onclick={() => onmarker?.(m.id)}
-            >{#if wide >= 48}{m.short ?? m.label}{/if}</button>
+          <!-- a decision on both sides of an opening reaches over it; it is long, so it lies under the others -->
+          {#each stacked as m (m.id)}{#if crosses(m)}{@render mark(m, `left:${(toView(open, m.t0, dur) / dur) * 100}%;width:${((toView(open, m.t1 - 1e-3, dur) + 1e-3 - toView(open, m.t0, dur)) / dur) * 100}%`)}{/if}{/each}
+          {#each segments as seg, k (k)}
+            <div class="stretch" class:live={!!cutDrag || running} style={segStyle(k)}>
+              {#each stacked as m (m.id)}{#if !crosses(m) && segOf(m.t0) === k}{@render mark(m, `left:${pct(m.t0)};${m.t1 > m.t0 ? `width:${pct(m.t1 - m.t0)}` : ''}`)}{/if}{/each}
+            </div>
           {/each}
         </div>
       </div>
@@ -374,15 +506,15 @@
       <div class="lane pins" class:some={notes.length > 0} onclick={tapMark}>
         <div class="strip" style={strip}>
           {#each notes as n, i (i)}
-            <button class="pin" style="left:{pct(n.t)}" title={n.text} aria-label="Note at {fmtTime(n.t, true)}: {n.text}" tabindex="-1" onclick={() => (time = n.t)}></button>
+            <button class="pin" style="left:{(toView(open, n.t, dur) / dur) * 100}%" title={n.text} aria-label="Note at {fmtTime(n.t, true)}: {n.text}" tabindex="-1" onclick={() => (time = n.t)}></button>
           {/each}
         </div>
       </div>
     </div>
   </div>
   <div class="headwrap" aria-hidden="true">
-    <div class="playhead" class:below={inSrc} data-testid="playhead" style="left:{pct(time)}"><i></i></div>
-    {#if skimT !== null}<div class="skim" style="left:{((skimT - win.t0) / shown) * 100}%"></div>{/if}
+    {#if !split || (headAt >= win.t0 && headAt <= win.t1)}<div class="playhead" class:below={inSrc} class:split data-testid="playhead" style="left:{split ? ((headAt - win.t0) / shown) * 100 : (headAt / viewDur) * 100}%"><i></i></div>{/if}
+    {#if skimT !== null}<div class="skim" style="left:{((toView(open, skimT, dur) - win.t0) / shown) * 100}%"></div>{/if}
   </div>
 </section>
 
@@ -422,6 +554,10 @@
   .tick.rejected { background: transparent; box-shadow: inset 0 0 0 1px var(--c-faint); width: 4px; margin-left: -2px; }
   .viewport { position: absolute; top: 0; bottom: 0; border-radius: var(--r-xs); background: color-mix(in oklch, var(--c-text) 8%, transparent); box-shadow: inset 0 0 0 1px var(--c-line-strong); pointer-events: none; }
   .strip { position: absolute; top: 0; bottom: 0; left: 0; transform-origin: 0 0; }
+  /* between the cuts that open; what lies in one moves with it, and a press between its marks is the lane's */
+  .stretch { position: absolute; inset: 0; transform-origin: 0 0; pointer-events: none; }
+  .stretch > :global(*) { pointer-events: auto; }
+  .stretch.live { will-change: transform; }
   .ruler { position: relative; overflow: hidden; color: var(--c-faint); font: 500 var(--fs-micro) / 20px 'JetBrains Mono Variable', monospace; cursor: ew-resize; touch-action: none; }
   .ruler span { position: absolute; padding-left: var(--s-2); border-left: 1px solid var(--c-line); white-space: nowrap; }
   .lane { position: relative; min-width: 0; overflow: hidden; border-radius: var(--r-xs); background: var(--c-raised); }
@@ -433,17 +569,23 @@
   .pause { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, color-mix(in oklch, var(--c-faint) 45%, transparent) 0 2px, transparent 2px 6px); }
   .cut { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--c-line-strong); }
   .cut.jump { width: 2px; margin-left: -1px; background: var(--c-danger); }
-  .handle { position: absolute; top: 4px; bottom: 4px; width: 8px; margin-left: 2px; padding: 0; border: 0; border-radius: var(--r-xs); background: var(--c-text); box-shadow: var(--e-pop); cursor: ew-resize; touch-action: none; }
+  .handle { position: absolute; left: 0; top: 4px; bottom: 4px; width: 8px; margin-left: 2px; padding: 0; border: 0; border-radius: var(--r-xs); background: var(--c-text); box-shadow: var(--e-pop); cursor: ew-resize; touch-action: none; }
   /* At a join the end of one piece and the start of the next share a time: each handle sits on its own piece's side. */
   .handle.out { margin-left: -10px; }
   .handle.moved { z-index: 1; background: var(--c-changed); }
   /* what a drag brings in is filled, what it leaves out is hatched, until it is applied or dropped */
   .changed { position: absolute; top: 0; bottom: 0; min-width: 2px; background: color-mix(in srgb, var(--c-changed) 45%, transparent); }
-  .wave .changed.less { background: repeating-linear-gradient(135deg, var(--c-changed) 0 2px, transparent 2px 6px); }
+  .changed.less { background: repeating-linear-gradient(135deg, var(--c-changed) 0 2px, transparent 2px 6px); }
   .wave .changed.in { border-left: 2px solid var(--c-changed); }
   .wave .changed.out { border-right: 2px solid var(--c-changed); }
   .wave .changed.less.in { border-left: 0; border-right: 2px solid var(--c-changed); }
   .wave .changed.less.out { border-right: 0; border-left: 2px solid var(--c-changed); }
+  /* what comes back shows its own sound, held at the side of the piece it belongs to */
+  .wave .changed { overflow: hidden; contain: strict; }
+  .wave .changed svg { right: auto; }
+  .wave .changed.in svg { right: 0; left: auto; }
+  .wave .changed path { stroke: var(--c-text); }
+  .words b { position: absolute; top: 0; bottom: 0; overflow: hidden; contain: strict; color: var(--c-changed); font-size: var(--fs-micro); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 24px; text-align: center; white-space: nowrap; }
   .handle::after { content: ''; position: absolute; inset: -8px -12px -8px -2px; }
   .handle.out::after { inset: -8px -2px -8px -12px; }
   .words i { position: absolute; top: 3px; bottom: 3px; overflow: hidden; padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-hover); color: var(--c-muted); font-size: var(--fs-micro); font-style: normal; line-height: 18px; white-space: nowrap; }
@@ -463,6 +605,9 @@
   .pin { position: absolute; top: 3px; width: 10px; height: 10px; margin-left: -5px; padding: 0; border: 0; border-radius: 50% 50% 50% 0; background: var(--c-warning); transform: rotate(-45deg); }
   .headwrap { position: absolute; top: var(--s-2); right: var(--s-5); bottom: var(--s-2); left: var(--lab); pointer-events: none; }
   .playhead { position: absolute; z-index: 3; top: 0; bottom: 0; width: 1px; background: var(--c-playhead); }
+  .ohead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--c-playhead); }
+  .playhead.split { top: calc(var(--over) + var(--gap)); }
+  .playhead.split i { top: 0; }
   /* in source time the overview has its own playhead: the shared line starts below it */
   .playhead.below { top: calc(var(--over) + var(--gap)); }
   .playhead.below i { display: none; }

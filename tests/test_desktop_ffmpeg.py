@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from .clock import sleep_here
+
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT / "desktop" / "engine"
 spec = importlib.util.spec_from_file_location("get_ffmpeg", ENGINE / "get_ffmpeg.py")
@@ -59,7 +61,7 @@ def test_only_the_named_programs_are_installed_and_they_run(tmp_path, kind):
     ],
 )
 def test_a_wrong_download_leaves_what_was_there(tmp_path, monkeypatch, change, says):
-    monkeypatch.setattr(gf.time, "sleep", lambda s: None)
+    sleep_here(monkeypatch, lambda s: None)
     build = _archive(tmp_path, "zip", {"ffmpeg": WORKS, "ffprobe": WORKS})
     to = tmp_path / "app" / "ffmpeg"
     gf.install([build], to)

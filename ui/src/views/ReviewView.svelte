@@ -13,7 +13,7 @@
   import { filterDecisions, isUnsure, joinAgent, nextOpen, rowState, worthIds, type FilterId } from '../lib/reviewFilters';
   import { flags } from '../lib/timelineFlags';
   import { fmtTime, headline } from '../lib/runModel';
-  import type { DraftFinding, Box, ChangeFields, EditEffect, CompareStage, NoteMark, NoteShape, ReviewPack, RunRequest, SignoffStatus } from '../lib/types';
+  import type { DraftFinding, Box, ChangeFields, EditEffect, CompareStage, NoteMark, NoteShape, Peaks, ReviewPack, RunRequest, SignoffStatus } from '../lib/types';
   import Timeline, { type Marker } from '../components/Timeline.svelte';
   import DecisionList from '../components/DecisionList.svelte';
   import DecisionItem from '../components/DecisionItem.svelte';
@@ -34,7 +34,7 @@
     gripX,
   } from '../lib/arrange';
   import type { MoveEntry } from '../lib/types';
-  import { alignedCuts, dragEdge, proposedEdges } from '../lib/cutEdges';
+  import { alignedCuts, dragEdge, pieceRoom, proposedEdges } from '../lib/cutEdges';
   import { sourceLayout } from '../lib/sourceTime';
   import { mainRecording } from '../lib/sources';
   import { finishMark, markFromDecision, marksAt } from '../lib/noteMark';
@@ -149,6 +149,19 @@
   const cuts = $derived(!saving && !activeId && (!runId || ended) ? alignedCuts(pack, s.edl?.pieces ?? []) : null);
   // a dragged edge stays where it was dragged, until it is applied, dropped or undone
   const edgesNow = $derived(proposedEdges(cuts, s.changes));
+  // how far each edge can go, and the recording's own waveform: what a dragged edge brings back is drawn from it
+  const room = $derived(pack && cuts && (editCuts || edgesNow.length) ? cuts.map((c) => { const { lo, hi } = pieceRoom(pack!, c); return { in: c.src0 - lo, out: hi - c.src1 }; }) : []);
+  let recWave = $state.raw<Peaks | null>(null);
+  const recordingOf = $derived(room.length && s.peaks?.from !== 'source' ? s.peaks : null);
+  $effect(() => {
+    const edit = recordingOf;
+    if (!edit || !pack) return;
+    let current = true;
+    // as fine as the waveform of the edit; without it the opened part is drawn plain
+    const n = Math.min(20000, Math.max(100, Math.round((edit.peaks.length * pack.source_duration) / Math.max(1, edit.duration))));
+    app.client.sourcePeaks(s.take, s.profile, n).then((p) => { if (current) recWave = p.from === 'source' ? p : null; }, () => {});
+    return () => { current = false; };
+  });
   const saveKeys = $derived(commands.shown('review.save', 'Mod+S'));
   $effect(() => {
     // Refresh only the pack. Reloading feedback here would overwrite pending edits.
@@ -910,6 +923,8 @@
     flags={flagsNow}
     editCuts={editCuts && !!cuts}
     proposed={edgesNow}
+    {room}
+    recording={recWave}
     {skimming}
     {oncutdrag}
     {onskim}

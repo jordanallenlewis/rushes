@@ -510,6 +510,18 @@ def repeated_ngrams(texts: list[str], lang: str = "en", n_min: int = 3) -> list[
     return out
 
 
+def kept_words(items: list[dict], words: list[dict]) -> set[int]:
+    """The word indices the trims ``items`` speak about. A doubled word is one finding whichever copy its trim names:
+    ``_narrow_repeat`` tries the first copy, then the second, and leaves the last one it tried on record, while a
+    fresh ``detect`` names the first."""
+    out = {k for t in items for k in range(t["w0"], t["w1"] + 1)}
+    for t in items:
+        k = t["w0"]
+        if t["reason"] == "repeat" and 0 < k == t["w1"] < len(words) and norm(words[k - 1]["w"]) == norm(words[k]["w"]):
+            out.add(k - 1)
+    return out
+
+
 def leftovers(
     words: list[dict],
     lang: str = "en",
