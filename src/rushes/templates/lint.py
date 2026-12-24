@@ -63,7 +63,7 @@ def lint_template(d: Path) -> list[str]:
     if errs:
         return errs
     files = sorted(p for p in d.rglob("*") if p.is_file() and p.suffix.lower() in TEXT_SUFFIXES)
-    texts = {p: p.read_text(errors="replace") for p in files}
+    texts = {p: p.read_text(encoding="utf-8", errors="replace") for p in files}
     for p, txt in texts.items():
         errs += _remote(p.relative_to(d).as_posix(), txt)
     html = texts[html_p]

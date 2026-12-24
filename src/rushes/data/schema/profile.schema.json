@@ -891,6 +891,15 @@
      "minimum": 0.25,
      "maximum": 120
     },
+    "on_beat": {
+     "type": "string",
+     "description": "highlights engine: put every cut, and the end, on a beat of the music (sound.music or audio.music), bigger changes on the first beat of a bar. Shots last whole beats between cut.shot_min_s and cut.shot_max_s, and the music starts at an energetic part of the track (sound.music_start). auto = when the music has a clear beat and the edit has no speech; always = with speech too; off = the cuts ignore the music. Without music, or without a clear beat, the edit is cut as with off, with a notice when a track has no beat to use. work/music.json lists the track, its beats and each cut.",
+     "enum": [
+      "auto",
+      "always",
+      "off"
+     ]
+    },
     "include": {
      "type": "array",
      "description": "highlights engine: moments of the recording that are always in the edit, as [start, end] in seconds, e.g. [[8, 15], [505, 515]]. They count towards target_s and the other shots are chosen around them; a spoken sentence at their edges is finished.",
@@ -1484,6 +1493,12 @@
      "description": "How far the music sits under the voice's loudness in the gaps between phrases (dB); the duck is music_under_db - music_gap_db (attack, release and hold: audio.duck_*). At least 10 keeps the gaps under the loudness gate's relative threshold; more than music_under_db is clamped to it, with a notice.",
      "minimum": 0,
      "maximum": 30
+    },
+    "music_start": {
+     "type": "number",
+     "description": "Where in its track the music starts (s). -1 = automatic: an edit cut on the beat (cut.on_beat) starts at the first bar of an energetic section, any other at the start of the track. With cuts on the beat, a time you give is moved to the nearest beat.",
+     "minimum": -1,
+     "maximum": 36000
     },
     "beat_align": {
      "type": "boolean",

@@ -63,7 +63,7 @@ profile can change.
 Targets never change an edit. No stage reads them, so setting one re-runs nothing. They are the yardstick the other
 parts aim at.
 
-## Three ways the profile learns
+## Four ways the profile learns
 
 Every proposal, whatever its source, takes the same form: a diff of profile keys (current value, proposed value,
 evidence), checked against the schema, which you accept or reject row by row. Nothing is written without your
@@ -76,6 +76,11 @@ deterministically, and the LLM port (any provider, local first) handles the rest
 **From your corrections** ([#392](https://github.com/jordanallenlewis/rushes/issues/392)). When you make the same fix
 take after take (reject every punch-in, drag the captions up, shorten every lower third), the feedback logs show it. A
 deterministic rule per kind of correction proposes the profile change once the pattern holds across enough takes.
+
+**From one video you just finished** ([#906](https://github.com/jordanallenlewis/rushes/issues/906)). When you sign a
+finished video off, Rushes asks once what you want to keep of the choices you made in it. The same rules read that one
+video; your answer takes the place of the pattern. Only your own choices are listed, and nothing about the video's
+subject.
 
 **From your own finished videos** ([#393](https://github.com/jordanallenlewis/rushes/issues/393)). Rushes measures a
 video you made in your style (shot rhythm, zoom frequency, caption density, music share) and proposes targets and

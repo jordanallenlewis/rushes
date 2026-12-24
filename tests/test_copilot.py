@@ -174,7 +174,7 @@ def test_local_draft_and_gated_run(sample_take, monkeypatch):
 
     def answer(self, system, user, schema):
         assert self.cfg["provider"] == "openai-compatible"
-        self.sent = True
+        self.sent, self.skills = True, guidance(self.cfg["job"])[1]
         if self.cfg.get("job") not in ("copilot", "critic"):
             return "{}"
         data = json.loads(user)
@@ -194,6 +194,8 @@ def test_local_draft_and_gated_run(sample_take, monkeypatch):
                 {"findings": [{"kind": "caption", "time": cue["t0"], "reason": "Case", "replacement": cue["text"].swapcase()}]}
             )
         return '{"findings":[]}'
+
+    from rushes.skill_guides import guidance
 
     monkeypatch.setattr(llm.Provider, "complete", answer)
     monkeypatch.setattr(llm, "probe", lambda *a, **kw: (True, "test"))

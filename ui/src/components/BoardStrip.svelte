@@ -151,7 +151,7 @@
               {#if url}<img src={url} alt="" draggable="false" />{:else}<span class="skeleton"></span>{/if}
               {#if beat.seen?.kind === 'missing'}<span class="need" title="A shot is missing here"><Icon name="flag" size={12} /></span>{/if}
             </span>
-            <span class="name">{nameOf(beat)}</span>
+            <span class="name" title={nameOf(beat)}>{nameOf(beat)}</span>
             <span class="len num">{seconds(p.s)}</span>
           </button>
           {#if p.id === selected}
@@ -173,7 +173,8 @@
   .part { display: flex; flex-direction: column; width: 100%; padding: 0; border: 0; border-radius: var(--r-md); background: transparent; color: var(--c-muted); text-align: left; cursor: pointer; }
   .pic { position: relative; display: block; width: 100%; height: 92px; border-radius: var(--r-md); overflow: hidden; background: var(--c-raised); }
   .pic img, .pic .skeleton { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: var(--r-md); }
-  .name { margin-top: var(--s-3); padding: 0 var(--s-1); overflow: hidden; color: var(--c-text); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+  /* a name wraps to two lines before it is cut: most part names are short sentences */
+  .name { display: -webkit-box; margin-top: var(--s-3); padding: 0 var(--s-1); overflow: hidden; color: var(--c-text); font-weight: 500; line-height: var(--lh-sm); overflow-wrap: anywhere; text-wrap: pretty; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .len { padding: 0 var(--s-1); font-size: var(--fs-sm); line-height: var(--lh-sm); }
   .part:hover .pic::after { content: ''; position: absolute; inset: 0; background: color-mix(in oklch, var(--c-text) 7%, transparent); }
   .on .pic { outline: 2px solid var(--c-text); outline-offset: -2px; }

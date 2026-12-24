@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from rushes import __version__, devices, workers
+from rushes import __version__, devices, runplan, workers
 from rushes.engines import PORTS, builtin_ports
 from rushes.engines import remote as rm
 from rushes.pipeline import preflight_plan
@@ -89,6 +89,28 @@ def test_every_member_of_a_pool_is_checked_for_the_model(ctx_factory, monkeypatc
     assert clients[env].blocked_engines == {}
     assert plan["backend"] == "remote:cuda" and plan["decision"] == "remote"  # the first worker keeps the pieces
     assert [c["available"] for c in plan["candidates"]][0] is False  # the member left out is listed with its fix
+    assert plan["candidates"][0]["computer"] == "w1"  # ... under its own name, not the other worker's
+    # the run's record and its plan say it in the same words, with a code the studio can offer the fix for
+    (why,) = ctx.state["stages"]["matte"]["mesh"]["w1"]["left_out"].values()
+    assert (why["code"], why["models"]) == ("model_missing", ["birefnet-general-lite"]) and "models fetch" in why["fix"]
+    devices_, left = runplan._helpers(ctx, "matte", "matte", plan)
+    assert devices_ == {"env": "remote:cuda"} and left == [{"id": "w1", **why}]
+
+
+def test_a_paired_computer_on_which_nothing_can_run_is_said_during_the_step(ctx_factory, monkeypatch):
+    engine = _matte_engine(monkeypatch)
+    env = "http://127.0.0.20:8477"
+    monkeypatch.setenv("RUSHES_REMOTE_URL", env)
+    _pair()
+    has = _health(engine, models=["birefnet-general-lite"])
+    _fakes(monkeypatch, {env: [has], PAIRED: [_ours({**has, "engines": {}})]})
+    ctx = _matte_ctx(ctx_factory, **{"hardware.accel": "auto"}).for_stage("matte")
+    said = []
+    monkeypatch.setattr(type(ctx.events), "open_stages", property(lambda _s: ["matte"]))
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **kw: said.append((kind, message, kw["fix"])))
+    for _ in range(2):
+        ctx.engines.select("matte")
+    assert len(said) == 1 and said[0][0] == "notice" and "cannot run matte/birefnet" in said[0][1]
 
 
 def test_remote_on_counts_a_paired_worker(monkeypatch):
@@ -96,16 +118,16 @@ def test_remote_on_counts_a_paired_worker(monkeypatch):
     on = {"hardware.remote": "on", "hardware.accel": "cpu"}
     get = lambda k, d=None: on.get(k, d)  # noqa: E731
     assert devices.missing(get, ask_worker=False)[0] == [
-        "the worker you chose has no address here (RUSHES_REMOTE_URL is not set)"
+        "the device you chose has no address here (RUSHES_REMOTE_URL is not set)"
     ]
     _pair()
-    assert devices.missing(get, ask_worker=False) == ([], "the worker")
+    assert devices.missing(get, ask_worker=False) == ([], "the other device")
     _fakes(monkeypatch, {PAIRED: [{"rushes_worker": rm.PROTOCOL, "engines": {}}]})
-    assert devices.missing(get) == ([], "the worker")
+    assert devices.missing(get) == ([], "the other device")
     assert devices._worker_row("on") is None  # noqa: SLF001 - the Hardware screen lists it as a paired row
     _fakes(monkeypatch, {PAIRED: [rm.EngineError("unavailable", "no answer in 2 s")]})
     gone, _ = devices.missing(get)
-    assert gone == ["the worker you chose, https://127.0.0.21:8792, does not answer (no answer in 2 s)"]
+    assert gone == ["the device you chose, https://127.0.0.21:8792, does not answer (no answer in 2 s)"]
 
 
 def test_transcription_without_local_faster_whisper_uses_a_paired_worker(ctx_factory, monkeypatch):
@@ -137,7 +159,7 @@ def test_a_paired_worker_on_another_rushes_version_gets_no_pieces(monkeypatch):
     monkeypatch.setattr(paired, "health_or_known", lambda: other)
     assert rm.all_remote_backends(engine, paired) == ()
     kind, why = rm.why_not_offered(engine, paired)
-    assert kind == "version_mismatch" and "runs Rushes 0.0.1" in why and "update the worker" in why
+    assert kind == "version_mismatch" and "runs Rushes 0.0.1" in why and "update the other device" in why
     monkeypatch.setattr(paired, "health_or_known", lambda: {**other, "version": __version__})
     assert rm.all_remote_backends(engine, paired) == ("remote:cuda",)
     named = rm.Client(rm.RemoteConfig("http://127.0.0.20:8477"))  # RUSHES_REMOTE_URL: engine versions only, as before
@@ -196,6 +218,7 @@ class _Ctx:
     utilization = None
     backend = "remote:cuda"
     params: dict = {}  # noqa: RUF012
+    must_fit = False
 
     def cancelled(self) -> bool:
         return False

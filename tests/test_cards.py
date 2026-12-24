@@ -24,6 +24,8 @@ from PIL import Image
 from rushes.captions_place import place_cues
 from rushes.timeline import frame_pieces
 
+from .conftest import pid_alive
+
 FPS = 30.0
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "source_cards"
 
@@ -33,6 +35,17 @@ FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "source_cards"
 WEDGE_S = 3.0
 # Budget for the detached-child tests: the browser worker starting Playwright cold on a busy machine.
 DETACHED_MS = 15_000
+
+
+def _group_gone(group: int) -> bool:
+    """Whether the worker's process group is gone (on Windows, which has none, the worker itself)."""
+    if os.name == "nt":
+        return not pid_alive(group)
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return True
+    return False
 
 
 def _public_resolver(host, port, **_kwargs):  # noqa: ANN001
@@ -397,6 +410,7 @@ def test_js_off_page_fixtures_are_server_rendered_and_capture_ready(fixture_name
     assert len(visible) > 180
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="network capture is Linux-only")
 @pytest.mark.parametrize(
     ("fixture_name", "phrase"),
     [
@@ -434,6 +448,7 @@ def test_js_off_page_fixtures_render_offline_in_chromium(tmp_path, monkeypatch, 
         assert image.width >= 1000 and image.height >= 700
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="network capture is Linux-only")
 def test_capture_uses_a_fresh_4k_dark_context_and_daily_cache(tmp_path, monkeypatch):
     from rushes import cards
     from rushes.cards import capture_page
@@ -547,6 +562,7 @@ def test_wedged_dns_worker_is_killed_by_deadline_without_leaking_a_thread_or_pro
     assert [thread for thread in threading.enumerate() if thread not in threads_before] == []
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="network capture is Linux-only")
 def test_capture_deadline_kills_a_wedged_browser_start_process_group(tmp_path, monkeypatch):
     from rushes.cards import capture_page
 
@@ -566,8 +582,7 @@ def test_capture_deadline_kills_a_wedged_browser_start_process_group(tmp_path, m
 
     assert time.monotonic() - started < WEDGE_S + 1.0
     group = int(group_file.read_text())
-    with pytest.raises(ProcessLookupError):
-        os.killpg(group, 0)
+    assert _group_gone(group)
     assert "playwright.sync_api" not in sys.modules
 
 
@@ -1931,8 +1946,7 @@ def test_capture_deadline_kills_a_wedged_start_process_group(tmp_path, monkeypat
 
     assert time.monotonic() - started < WEDGE_S + 1.0
     group = int(group_file.read_text())
-    with pytest.raises(ProcessLookupError):
-        os.killpg(group, 0)
+    assert _group_gone(group)
     assert not output.exists() and not output.with_suffix(".part.png").exists()
 
 
@@ -1948,8 +1962,7 @@ def test_browser_info_deadline_kills_a_wedged_start_process_group(tmp_path, monk
     assert time.monotonic() - started < WEDGE_S + 1.0
     assert got["chromium_error"] == "browser inspection timed out"
     group = int(group_file.read_text())
-    with pytest.raises(ProcessLookupError):
-        os.killpg(group, 0)
+    assert _group_gone(group)
 
 
 def test_worker_exit_kills_a_detached_child(tmp_path, monkeypatch):

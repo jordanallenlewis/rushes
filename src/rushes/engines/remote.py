@@ -70,6 +70,7 @@ record, which qa lists. The policy is never part of a stage key: it changes when
 Invariants:
 - The fail policy reports a busy worker as unavailable without waiting or falling back. Test: tests/test_remote_busy.py::test_fail_policy_is_unavailable_without_fallback
 - A worker whose model did not start is asked again for the same piece before the run leaves it. Test: tests/test_remote_start_retry.py::test_pieces_go_back_to_the_worker_after_a_failed_start
+- Several workers get their pieces by earliest finish, and one without the model of a request gets none of it. Test: tests/test_lanes.py::test_a_worker_without_the_model_gets_no_piece_of_it
 - Immediate fallback records the backend change and estimated CPU time when a budget is known. Test: tests/test_remote_busy.py::test_fallback_policy_records_notice_and_estimate
 """
 
@@ -77,8 +78,10 @@ from __future__ import annotations
 
 import collections.abc
 import contextlib
+import contextvars
 import copy
 import dataclasses
+import functools
 import hashlib
 import http.client
 import importlib
@@ -107,6 +110,7 @@ from ..contract import RushesError
 from ..events import model_ready, tick
 from ..secrets import SECRETS
 from ..util import log, user_cache_dir
+from . import lanes
 from .ports import (
     ENGINE_BACKENDS,
     ENGINE_ERROR_KINDS,
@@ -146,6 +150,10 @@ _wall = time.time  # the kept health answer's ``saved_at`` and its age (tests re
 BUSY_MARK_DEFAULT_S = 300.0  # how long a refused job marks the worker busy when the refusal gave no retry_after
 BUSY_MARK_MAX_S = 3600.0  # the longest a refusal marks it busy, whatever retry_after said
 KNOWN_MAX_AGE_S = 30 * 86400.0  # a kept health answer older than this is ignored (the worker's GPU may have changed)
+# Set while a worker does a job for another device, in its thread and in its child processes: work that came from one
+# device never goes on to a third, or back to the first.
+SERVING: contextvars.ContextVar[bool] = contextvars.ContextVar("rushes_serving", default=False)
+SERVING_ENV = "RUSHES_SERVING"
 _USERINFO = re.compile(r"(?i)\b(https?://)[^/@\s]*@")
 _BEARER = re.compile(r"(?i)(?<![A-Za-z0-9])Bearer\s+[A-Za-z0-9._~+/-]+=*(?![A-Za-z0-9._~+/=-])")
 _TOKEN_QUERY = re.compile(
@@ -173,7 +181,7 @@ class WorkerBusy(EngineError):
     """The worker is there but busy (its owner is using the GPU): ``unavailable``, with the worker's ``reason`` and
     ``retry_after`` (seconds, None when it did not say). `BusyPolicy` decides what a run does about it."""
 
-    def __init__(self, reason: str, retry_after: float | None = None):
+    def __init__(self, reason: str, retry_after: float | None = None, *, own_work: bool = False):
         reason = redact_url(reason)
         super().__init__(
             "unavailable",
@@ -182,6 +190,9 @@ class WorkerBusy(EngineError):
         )
         self.reason = reason
         self.retry_after = retry_after
+        # That device's own edit comes first there. Nobody waits for it: two devices that use each other would each wait
+        # for the other's edit to end.
+        self.own_work = own_work
 
 
 @dataclass(frozen=True)
@@ -252,6 +263,8 @@ def busy_notice(engine_id: str, req: Any, from_b: str, to_b: str, e: WorkerBusy,
     frames, secs = _span(req)
     est = cpu_estimate_s(engine_id, to_b, secs)
     how = f"waited {waited:.0f} s (hardware.remote_wait_max)" if policy.mode == "wait" else "hardware.remote_busy = fallback"
+    if e.own_work:
+        how = "a device's own edit comes first there, so nobody waits for it"
     msg = f"remote worker busy ({e.reason}); {how}; running {engine_id} on {to_b} instead"
     if frames is not None:
         msg += f", {frames} frames"
@@ -303,10 +316,11 @@ class RemoteConfig:
     worker_id: str = ""  # its entry in `rushes.workers`
 
 
-def configs_from_env(env: Mapping[str, str] = os.environ) -> list[RemoteConfig]:
+def configs_from_env(env: Mapping[str, str] = os.environ, *, quiet: bool = False) -> list[RemoteConfig]:
     """Every worker this computer may use: the one ``RUSHES_REMOTE_URL`` names first (skipped when its URL is not
     http(s); `doctor_probe` says why), then each paired one (`rushes.workers`). ``RUSHES_REMOTE_FAMILIES`` and the
-    probe timeout apply to all of them."""
+    probe timeout apply to all of them. ``quiet``: also the paired devices whose owner does not share them now, which no
+    run asks (for a list)."""
     out: list[RemoteConfig] = []
     try:
         first = config_from_env(env)
@@ -314,15 +328,15 @@ def configs_from_env(env: Mapping[str, str] = os.environ) -> list[RemoteConfig]:
         first = None
     if first is not None:
         out.append(first)
-    return out + [c for c in paired_configs(env) if first is None or c.url != first.url]
+    return out + [c for c in paired_configs(env, quiet=quiet) if first is None or c.url != first.url]
 
 
-def paired_configs(env: Mapping[str, str] = os.environ) -> list[RemoteConfig]:
+def paired_configs(env: Mapping[str, str] = os.environ, *, quiet: bool = False) -> list[RemoteConfig]:
     """The paired workers only (`rushes.workers`), with the families and probe timeout of ``env``; never raises for the
     ``RUSHES_REMOTE_URL`` worker's own settings (its URL, its token file)."""
     from .. import workers  # noqa: PLC0415
 
-    rows = workers.entries()
+    rows = [w for w in workers.entries() if quiet or w.get("sharing") is not False]
     if not rows:
         return []
     out: list[RemoteConfig] = []
@@ -627,6 +641,7 @@ class Client:
         self.said_local = False  # a worker that is not used (unreachable, refused) was already logged
         self.said_mismatches: set[str] = set()
         self.blocked_engines: dict[str, str] = {}  # preflight: worker lacks the concrete model this run selected
+        self.missing_models: dict[str, list[str]] = {}  # ... and which ones
         self.cold_start: dict[str, Any] = {"attempts": 0, "waited_s": 0.0, "decision": "not_checked"}
 
     def __getstate__(self) -> dict[str, Any]:
@@ -745,7 +760,7 @@ class Client:
                 return fn(int(left))
             except WorkerBusy as e:
                 left = self.left(policy)  # the try itself may have waited in a gate's queue
-                if left <= 0:
+                if left <= 0 or e.own_work:
                     raise
                 pause = min(max(1.0, e.retry_after) if e.retry_after is not None else POLL_S, left)
                 on_wait(e, pause, left)
@@ -989,9 +1004,9 @@ class Client:
         """Stop trusting that the worker has ``sha`` (the next `has_blob` asks it again)."""
         self._have.discard(sha)
 
-    def put_blob(self, sha: str, path: Path, *, silence_s: float = 300.0) -> None:
+    def put_blob(self, sha: str, path: Path, *, silence_s: float = 300.0, check: Callable[[], None] | None = None) -> None:
         """Upload one file in chunks; the worker counts as gone after ``silence_s`` without an answer (longer for the
-        last chunk, after which it checks the whole file)."""
+        last chunk, after which it checks the whole file). ``check`` is called before each chunk and may raise."""
         with self._upload_lock:
             lock = self._upload_locks.setdefault(sha, threading.Lock())
         with lock:  # two pipelined pieces can have the same proxy; only one may advance its chunk offsets
@@ -1001,6 +1016,8 @@ class Client:
             off = 0
             with open(path, "rb") as f:
                 while True:
+                    if check is not None:
+                        check()
                     chunk = f.read(self.cfg.chunk_bytes)
                     final = off + len(chunk) >= size
                     limit = max(silence_s, 300.0) if final and size > HASH_AT_ONCE else silence_s
@@ -1107,7 +1124,8 @@ class Client:
                     text = str(e.get("message") or "")
                     if kind == "unavailable" and (e.get("busy") or text.startswith("worker busy: ")):
                         ra = e.get("retry_after")
-                        raise WorkerBusy(text.removeprefix("worker busy: "), float(ra) if _number(ra, zero=True) else None)
+                        pause = float(ra) if _number(ra, zero=True) else None
+                        raise WorkerBusy(text.removeprefix("worker busy: "), pause, own_work=e.get("own_work") is True)
                     if cancelled is not None and cancelled.is_set():  # this side asked: not the worker's failure
                         raise self._cancelled_here(cancelled, f"the worker stopped: {text}")
                     if e.get("lease_expired") is True:
@@ -1314,6 +1332,8 @@ def _gate(
         return None
     if not any(b != "cpu" for b in m.backends):
         return None  # a CPU-only engine gains nothing remotely
+    if SERVING.get() or os.environ.get(SERVING_ENV):
+        return None  # this is another device's work: it is done here and never sent on
     cfgs = [c for c in configs_from_env(env) if c.families is None or m.family in c.families]
     if not cfgs:
         return None
@@ -1388,7 +1408,9 @@ def _rushes_mismatch(client: Client, health: Mapping[str, Any]) -> str | None:
     if side is None and theirs:
         return None
     shown = printable(redact_url(theirs or "unknown"), 80)
-    return f"worker {display_url(client.cfg.url)} runs Rushes {shown} and this computer {__version__}: update {side or 'both'}"
+    return (
+        f"the device {display_url(client.cfg.url)} runs Rushes {shown} and this computer {__version__}: update {side or 'both'}"
+    )
 
 
 def _version_mismatch(manifest: Manifest, worker_info: Mapping[str, Any]) -> str:
@@ -1410,6 +1432,73 @@ def machine_label(client: Client) -> str:
     except EngineError:
         return "remote worker"
     return redact_url(m.strip())[:80] if isinstance(m, str) and m.strip() else "remote worker"
+
+
+def computer_id(client: Client) -> str:
+    """The worker's id in `rushes.workers`; ``env`` for the one ``RUSHES_REMOTE_URL`` names."""
+    return str(getattr(client.cfg, "worker_id", "") or "env")
+
+
+def computer_name(client: Client) -> str:
+    """What the user calls the worker: the name given here, else the one it reports, else its graphics card or address."""
+    from .. import settings, workers  # noqa: PLC0415
+
+    wid = computer_id(client)
+    chosen = settings.computer_names().get("env") if wid == "env" else (workers.find(wid) or {}).get("name")
+    health = getattr(client, "_known", None) or (client._health[1] if getattr(client, "_health", None) else {})
+    try:
+        health = health or client.health_or_known()
+    except EngineError:
+        health = {}
+    reported = [health.get(k) for k in ("computer", "machine")]
+    found = next((x for x in (chosen, *reported) if isinstance(x, str) and x.strip()), "") or display_url(client.cfg.url)
+    return printable(redact_url(found), 60)
+
+
+class Ledger:
+    """What each worker did in one stage, and why one did nothing: ``mesh`` of the stage record, by worker id."""
+
+    def __init__(self, record: Callable[[], dict] | None = None, notice: Callable[..., None] | None = None):
+        self._record, self._notice = record, notice
+        self._lock = threading.Lock()
+
+    def _row(self, client: Client) -> dict[str, Any] | None:
+        if self._record is None:
+            return None
+        return self._record().setdefault("mesh", {}).setdefault(computer_id(client), {"name": computer_name(client)})
+
+    def joined(self, client: Client, engine: str) -> None:
+        with self._lock:
+            row = self._row(client)
+            if row is not None:
+                row.setdefault("engines", {}).setdefault(engine, {"pieces": 0, "frames": 0, "seconds": 0.0})
+                row.get("left_out", {}).pop(engine, None)
+
+    def did(self, client: Client, engine: str, frames: float, seconds: float) -> None:
+        self.joined(client, engine)
+        with self._lock:
+            row = self._row(client)
+            if row is not None:
+                got = row["engines"][engine]
+                got["pieces"] += 1
+                got["frames"] += int(frames)
+                got["seconds"] = round(got["seconds"] + seconds, 1)
+
+    def could(self, client: Client, models: Sequence[str]) -> None:
+        """The worker works with a smaller model than its GPU would take, because it lacks ``models``."""
+        if self._notice is not None:
+            row = model_missing(client, models)
+            self._notice(f"{row['why']}, which its graphics card can run. A smaller one is used.", row["fix"], row["models"])
+
+    def idle(self, client: Client, engine: str, why: dict[str, Any], *, say: bool = True) -> None:
+        """The worker makes no piece of ``engine`` in this stage. ``why``: `left_out`'s ``code``, ``why`` and ``fix``."""
+        with self._lock:
+            row = self._row(client)
+            if row is None or row.setdefault("left_out", {}).get(engine) == why:
+                return
+            row["left_out"][engine] = dict(why)
+        if say and self._notice is not None:
+            self._notice(f"{why['why']}. This step runs without it.", why.get("fix") or "", why.get("models"))
 
 
 def device_memory_gb(client: Client, backend: str) -> float | None:
@@ -1488,9 +1577,12 @@ class RemoteEngine:
         warn: Callable[[str], None] | None = None,
         members: Sequence[Client] = (),
         resume: Callable[[], None] | None = None,
+        ledger: Ledger | None = None,
     ):
         self.inner = inner
-        self.client = client  # the first worker: its health answers for keys, model choice and labels
+        self.ledger = ledger or Ledger()
+        self.outside: tuple[tuple[Client, dict[str, Any]], ...] = ()  # the workers that take no piece of it, and why
+        self.client = client  # the leading worker (`_lead`): its health answers for keys, model choice and labels
         # Every worker that runs this engine's pieces: ``client`` and the ``members`` that offer the same engine with
         # the same output choices (`wrap`), so a piece's key and pixels never depend on which one ran it.
         self.members: list[Client] = [client, *(c for c in members if c is not client)]
@@ -1507,7 +1599,10 @@ class RemoteEngine:
         self._slots = {id(c): threading.BoundedSemaphore(IN_FLIGHT) for c in self.members}
         self._freed = threading.Condition()
         self._out: set[int] = set()  # workers that stopped answering in this run: their pieces went to the others
-        self._took: dict[int, float] = {}  # seconds per frame (or per piece) each worker took, smoothed: faster first
+        self._boards: dict[str, lanes.Board] = {}  # several workers: who makes the next piece, per model
+        self._attempts: dict[threading.Event, Client] = {}  # pieces at a pool's workers, each with its own way to stop
+        self._ahead: Callable[[], float] = lambda: 0.0
+        self.uploaded: Callable[[], None] = lambda: None  # a single worker's inputs are there (`Processors`)
         self._pieces: dict[str, int] = {}
         self._busy_lock = threading.Lock()
 
@@ -1516,49 +1611,222 @@ class RemoteEngine:
         """How many workers share this engine's pieces: a stage keeps that many more pieces in flight."""
         return len(self.members)
 
-    def _limited(self) -> bool:
-        return self.manifest.family == "matte" or len(self.members) > 1
+    def expect(self, ahead: Callable[[], float]) -> None:
+        """``ahead()``: frames of this stage that have not come here yet. A slower worker gets a piece only while there is
+        enough left for the others (`rushes.engines.lanes`)."""
+        self._ahead = ahead
+        for board in list(self._boards.values()):
+            board.ahead = ahead
 
-    def _live(self) -> list[Client]:
+    def _work(self, ctx: EngineCtx) -> str:
+        """What a learned speed belongs to: the engine and, when it has several, the model."""
+        model = ctx.params.get("model") if isinstance(ctx.params, dict) else None
+        return f"{self.manifest.id}:{model}" if model else self.manifest.id
+
+    def _board(self, ctx: EngineCtx) -> lanes.Board:
+        what, backend = self._work(ctx), ctx.backend[len(PREFIX) :]
         with self._busy_lock:
-            live = [c for c in self.members if id(c) not in self._out]
-            return live or list(self.members)  # every one stopped: try them all again
+            board = self._boards.get(what)
+            if board is None:
+                rows = []
+                for c in self.members:
+                    cid = computer_id(c)
+                    per = lanes.known(cid, what)
+                    rows.append(
+                        lanes.Lane(
+                            str(id(c)),
+                            per or lanes.budget(self.manifest.id),
+                            places=IN_FLIGHT,
+                            measured=per is not None,
+                            upload=lanes.known(cid, "upload") or lanes.UPLOAD_BYTES_S,
+                            memory=device_memory_gb(c, backend) or 0.0,
+                            gone=id(c) in self._out,
+                        )
+                    )
+                board = self._boards[what] = lanes.Board(rows)
+                board.ahead = self._ahead
+            return board
+
+    def _able(self, ctx: EngineCtx) -> list[Client]:
+        """The members that say they have the models of this request (or say nothing of models)."""
+        from .ports import required_models  # noqa: PLC0415
+
+        needed = required_models(self.inner, ctx.params, ctx.backend[len(PREFIX) :])
+        out = []
+        for c in self.members:
+            missing = missing_models(self.manifest.id, needed, c)
+            if missing:
+                self.ledger.idle(c, self.manifest.id, model_missing(c, missing))
+            else:
+                out.append(c)
+        return out or list(self.members)  # none has it: the worker's own error says so
 
     @contextlib.contextmanager
     def _in_flight(self, ctx: EngineCtx) -> Iterator[Client]:
-        """One of the `IN_FLIGHT` places a piece has on a worker (upload, inference and download), on the free worker
-        that was fastest so far; one not measured yet goes first, so each is measured. A matte with one worker waits
-        for its place as before; other families with one worker take no place."""
-        if not self._limited():
+        """The one worker; a matte waits for one of its `IN_FLIGHT` places, other families take none."""
+        if self.manifest.family != "matte":
             yield self.client
             return
-        got: Client | None = None
-        while got is None:
+        while not self._slots[id(self.client)].acquire(blocking=False):
             self._check_cancelled(ctx)
-            for c in sorted(self._live(), key=lambda c: (self._took.get(id(c), 0.0), self.members.index(c))):
-                if self._slots[id(c)].acquire(blocking=False):
-                    got = c
-                    break
-            else:
-                with self._freed:
-                    self._freed.wait(0.2)
+            with self._freed:
+                self._freed.wait(0.2)
         t0 = time.monotonic()
         try:
-            yield got
+            self._check_cancelled(ctx)
+            yield self.client
         finally:
-            with self._busy_lock:
-                self._span = (min(t0, self._span[0]) if self._span else t0, time.monotonic())
-            self._slots[id(got)].release()
+            self._spanned(t0)
+            self._slots[id(self.client)].release()
             with self._freed:
                 self._freed.notify_all()
 
-    def _measured(self, client: Client, seconds: float, frames: int | None) -> None:
-        per = seconds / frames if frames else seconds
+    def _spanned(self, t0: float) -> None:
         with self._busy_lock:
-            before = self._took.get(id(client))
-            self._took[id(client)] = per if before is None else 0.5 * before + 0.5 * per
+            self._span = (min(t0, self._span[0]) if self._span else t0, time.monotonic())
+
+    def _measured(self, client: Client, seconds: float, frames: int | None) -> None:
+        with self._busy_lock:
             label = display_url(client.cfg.url)
             self._pieces[label] = self._pieces.get(label, 0) + 1
+        self.ledger.did(client, self.manifest.id, frames or 1, seconds)
+
+    # ---- several workers
+    def _pooled(self, req: Any, ctx: EngineCtx, wait_s: int, timings: Any, frames: int | None, recheck: bool) -> Any:
+        """One try of a piece on the worker that finishes it earliest (`rushes.engines.lanes`). When it is late there and
+        a faster worker has nothing left to do, that one starts it over and the first copy done is kept."""
+        blobs: dict[str, Path] = {}
+        encode_value(req, blobs)
+        able = self._able(ctx)
+        send = {str(id(c)): self._bytes_to_send(c, blobs) for c in able}
+        board = self._board(ctx)
+        piece = board.arrive(frames or 1, send, [str(id(c)) for c in able])
+        if (arrived := lanes.ARRIVED.get()) is not None:
+            arrived(float(frames or 1))
+        try:
+            while board.placed(piece) is None:
+                self._check_cancelled(ctx)
+                with board.changed:
+                    board.changed.wait(0.2)
+            self._check_cancelled(ctx)
+        except BaseException:
+            board.leave(piece)
+            raise
+        t0, over, lock, first = time.monotonic(), threading.Event(), threading.Lock(), threading.Event()
+        won: list[Any] = []
+
+        def second() -> None:
+            while not over.wait(1.0):
+                copy = board.second(piece)
+                if copy is None:
+                    if piece.copied:
+                        return
+                    continue
+                scratch = ctx.scratch / f"copy-{uuid.uuid4().hex}"
+                scratch.mkdir()
+                there = self._member(copy)
+                ctx.log(f"{computer_name(there)} also makes a piece that is late on {computer_name(client)}")
+                try:
+                    got = self._attempt(board, copy, req, dataclasses.replace(ctx, scratch=scratch), wait_s, None, False, over)
+                except BaseException as e:  # noqa: BLE001 - the first copy is still being made
+                    if not over.is_set():
+                        ctx.log(f"the second copy of a piece failed ({e})")
+                    return
+                with lock:
+                    if over.is_set():
+                        return
+                    won.append(got)
+                    over.set()
+                client.cancel_all(first, "another device finished this piece first")
+                return
+
+        client = self._member(piece)
+        racer = threading.Thread(target=contextvars.copy_context().run, args=(second,), daemon=True, name="rushes-second-copy")
+        racer.start()
+        try:
+            res = self._attempt(board, piece, req, ctx, wait_s, timings, recheck, first)
+            with lock:
+                if not won:
+                    over.set()
+                    return res
+        except EngineError as e:
+            with lock:
+                running = not over.is_set() and piece.copied
+            if running:
+                racer.join()  # the other copy is all that is left of this piece
+                if won and e.kind in ("unavailable", "oom"):
+                    (self._full(client, e, ctx) if e.kind == "oom" else self._lose(client, e))
+            if not won:
+                raise
+        finally:
+            over.set()
+            self._stop_attempts(over, "another device finished this piece first")
+            racer.join(timeout=10)
+            self._spanned(t0)
+        return won[0]
+
+    def _member(self, piece: lanes.Piece) -> Client:
+        assert piece.lane is not None
+        return next(c for c in self.members if str(id(c)) == piece.lane.key)
+
+    def _attempt(
+        self,
+        board: lanes.Board,
+        piece: lanes.Piece,
+        req: Any,
+        ctx: EngineCtx,
+        wait_s: int,
+        timings: Any,
+        recheck: bool,
+        stop: threading.Event,
+    ) -> Any:
+        """The piece on the worker of its lane; ``stop`` ends this copy alone."""
+        client, t0, done = self._member(piece), time.monotonic(), False
+        cold = not piece.lane.measured if piece.lane is not None else False
+        if board.elsewhere(piece):
+            ctx = dataclasses.replace(ctx, must_fit=True)
+        with self._busy_lock:
+            self._attempts[stop] = client
+        try:
+            if recheck:
+                client.ping()
+            ready = functools.partial(board.ready, piece)
+            res = self._transfer(
+                client, req, ctx, wait_s, timings, recheck=recheck, stop=stop, sent=ready, loaded=ready if cold else None
+            )
+            done = True
+        except EngineError as e:
+            e.at = client  # type: ignore[attr-defined]  # which worker it was: another may have made the piece before
+            if e.kind in ("unavailable", "oom") and not stop.is_set() and not self._cancelled.is_set():
+                board.lose(str(id(client)))  # before its place is free, so no waiting piece goes there (`_lose` says it)
+            raise
+        finally:
+            with self._busy_lock:
+                self._attempts.pop(stop, None)
+            learned = board.leave(piece, done=done)
+        if learned is not None:
+            lanes.learn(computer_id(client), self._work(ctx), learned)
+        self._measured(client, time.monotonic() - t0, int(piece.frames))
+        return res
+
+    def _stop_attempts(self, stop: threading.Event | None, reason: str) -> None:
+        with self._busy_lock:
+            found = [(ev, c) for ev, c in self._attempts.items() if stop is None or ev is stop]
+        for ev, c in found:
+            c.cancel_all(ev, reason)
+
+    @staticmethod
+    def _bytes_to_send(client: Client, blobs: Mapping[str, Path]) -> float:
+        """Bytes this worker does not hold. A small file is only looked up in what this run sent."""
+        total = 0.0
+        for sha, path in blobs.items():
+            size = path.stat().st_size
+            try:
+                held = sha in client._have or (size > 2 * CHUNK_BYTES and client.has_blob(sha))
+            except EngineError:
+                held = False
+            total += 0 if held else size
+        return total
 
     def _lose(self, client: Client, e: EngineError) -> bool:
         """``client`` stopped answering (or refuses now): True when another worker is still there to take its pieces,
@@ -1568,14 +1836,39 @@ class RemoteEngine:
                 return False
             first = id(client) not in self._out
             self._out.add(id(client))
-            if len(self._out) >= len(self.members):
+            last = len(self._out) >= len(self.members)
+            if last:
                 self._out.clear()
-                return False
+            boards = list(self._boards.values())
+        for board in boards:
+            for c in self.members if last else (client,):
+                board.lanes[str(id(c))].gone = not last
+        if last:
+            return False
         if first:
-            msg = f"{display_url(client.cfg.url)} stopped answering ({printable(e.message, 200)}); its pieces go to the other workers"
+            msg = f"{computer_name(client)} stopped answering ({printable(e.message, 200)}); its pieces go to the other devices"
             log(f"WARNING: {self.manifest.id}: {msg}")
             self.warn(msg)
         return True
+
+    def _full(self, client: Client, e: EngineError, ctx: EngineCtx) -> bool:
+        """``client`` has too little GPU memory for this model: it gets no more pieces of it in this step, and keeps its
+        other work. True when another device can still make them."""
+        board = self._board(ctx)
+        with board.changed:
+            able = [board.lanes[str(id(c))] for c in self._able(ctx)]
+            left = any(not lane.gone for lane in able)
+            if not left:
+                for lane in able:  # the next model, or the next step of this one, may ask again
+                    lane.gone = lane.key in {str(i) for i in self._out}
+        name, what = computer_name(client), str(ctx.params.get("model") or self.manifest.id)
+        why = f"{name} has too little free graphics memory for {what}"
+        row = {"code": "no_memory", "why": why, "fix": f"Close programs that use the graphics card of {name}"}
+        self.ledger.idle(client, self.manifest.id, row, say=False)
+        if left:
+            log(f"{self.manifest.id}: {why} ({printable(e.message, 200)}); its pieces go to the other devices")
+            self.warn(f"{why}; its pieces go to the other devices")
+        return left
 
     def _on_diagnostics(self, found: dict) -> None:
         if isinstance(found.get("ran"), dict):
@@ -1606,12 +1899,14 @@ class RemoteEngine:
         """Share worker availability and measurements, with a separate cancellation owner for each batch."""
         batch = copy.copy(self)
         batch._cancelled = threading.Event()
+        batch._attempts = {}
         return batch
 
     def cancel_all(self, reason: str = "the run was cancelled") -> None:
         """Stop this wrapper's current and not-yet-posted jobs, including a call still uploading its blobs."""
         for c in self.members:
             c.cancel_all(self._cancelled, reason)
+        self._stop_attempts(None, reason)
 
     @contextlib.contextmanager
     def keep_alive(self) -> Iterator[None]:
@@ -1632,7 +1927,9 @@ class RemoteEngine:
             stop.set()
             thread.join(timeout=4)
 
-    def _check_cancelled(self, ctx: EngineCtx) -> None:
+    def _check_cancelled(self, ctx: EngineCtx, stop: threading.Event | None = None) -> None:
+        if stop is not None and stop.is_set():
+            raise self.client._cancelled_here(stop, "another device finished this piece first")
         if self._cancelled.is_set() or ctx.cancelled():
             raise self.client._cancelled_here(self._cancelled, "the remote job was cancelled before it started")
 
@@ -1777,7 +2074,8 @@ class RemoteEngine:
                 if len(group) == 1:
                     results = [self._send_one(req, ctx, wait_s, timings)]
                 else:
-                    got = self._send_one(matte_types.MatteLowBatchReq([x.req for x in group]), ctx, wait_s, None)
+                    count = sum(getattr(x.timings, "frames", 0) or 0 for x in group)
+                    got = self._send_one(matte_types.MatteLowBatchReq([x.req for x in group]), ctx, wait_s, None, count)
                     if not isinstance(got, matte_types.MatteLowBatchRes) or len(got.results) != len(group):
                         raise EngineError("protocol", "remote worker returned the wrong number of tiny matte results")
                     results = got.results
@@ -1801,16 +2099,18 @@ class RemoteEngine:
             raise call.error
         return call.result
 
-    def _send_one(self, req: Any, ctx: EngineCtx, wait_s: int, timings: Any) -> Any:
+    def _send_one(self, req: Any, ctx: EngineCtx, wait_s: int, timings: Any, count: int = 0) -> Any:
         """Retry only the interrupted matte transfer, keeping its prepared proxy and any finished peers."""
         deadline = None
         delay = 1.0
         frames = getattr(timings, "frames", None)
-        frames = frames if isinstance(frames, int) and frames > 0 else _span(req)[0]
+        frames = frames if isinstance(frames, int) and frames > 0 else count or _span(req)[0]
         client = self.client
         starts = 0
         while True:
             try:
+                if len(self.members) > 1:
+                    return self._pooled(req, ctx, wait_s, timings, frames, deadline is not None)
                 with self._in_flight(ctx) as client:
                     if deadline is not None:
                         client.ping()  # short timeout while offline, before attempting another large upload
@@ -1820,8 +2120,10 @@ class RemoteEngine:
                     return res
             except EngineError as e:
                 # Several workers: one that stops answering, is busy or refuses gives its piece to the others at once.
+                client = getattr(e, "at", client)
                 lost = e.kind in ("unavailable", "oom") and not self._cancelled.is_set() and not ctx.cancelled()
-                if lost and self._lose(client, e):
+                pooled = len(self.members) > 1
+                if lost and (self._full(client, e, ctx) if pooled and e.kind == "oom" else self._lose(client, e)):
                     continue
                 if lost and isinstance(e, ProviderCreationError) and starts < len(START_PAUSES_S):
                     self._pause_for_start(ctx, e, START_PAUSES_S[starts], starts + 1)
@@ -1852,9 +2154,23 @@ class RemoteEngine:
         self._check_cancelled(ctx)
         self.resume()
 
-    def _transfer(self, client: Client, req: Any, ctx: EngineCtx, wait_s: int, timings: Any, *, recheck: bool) -> Any:
-        """Upload, run and download exactly one wire request (which may itself contain a tiny-piece batch) on ``client``."""
-        self._check_cancelled(ctx)
+    def _transfer(
+        self,
+        client: Client,
+        req: Any,
+        ctx: EngineCtx,
+        wait_s: int,
+        timings: Any,
+        *,
+        recheck: bool,
+        stop: threading.Event | None = None,
+        sent: Callable[[], None] | None = None,
+        loaded: Callable[[], None] | None = None,
+    ) -> Any:
+        """Upload, run and download exactly one wire request (which may itself contain a tiny-piece batch) on ``client``.
+        ``stop`` ends this request alone; ``sent`` hears that its inputs are there, ``loaded`` that the model is."""
+        owner = stop or self._cancelled
+        self._check_cancelled(ctx, stop)
         m = self.manifest
         silence_s = POOL_SILENCE_S if len(self.members) > 1 else 300.0  # another worker can take the piece
         blobs: dict[str, Path] = {}
@@ -1863,16 +2179,21 @@ class RemoteEngine:
         def upload(recheck: bool) -> None:
             """Every input on the worker. ``recheck`` (a re-lease): ask the worker again instead of trusting the memo,
             because it may have evicted a blob once the expired job's links were removed."""
-            t0 = time.perf_counter()
+            t0, amount = time.perf_counter(), 0
             for sha, path in blobs.items():
                 if recheck:
                     client.forget_blob(sha)
                 if not client.has_blob(sha):
                     ctx.log(redact_url(f"uploading {path.name} ({path.stat().st_size / 1e6:.1f} MB) to the remote worker"))
-                    client.put_blob(sha, path, silence_s=silence_s)
-                self._check_cancelled(ctx)
+                    client.put_blob(sha, path, silence_s=silence_s, check=functools.partial(self._check_cancelled, ctx, stop))
+                    amount += path.stat().st_size
+                self._check_cancelled(ctx, stop)
+            took = time.perf_counter() - t0
             if timings is not None:
-                timings.add("upload", time.perf_counter() - t0)
+                timings.add("upload", took)
+            if amount >= lanes.TIMED_UPLOAD_BYTES and took > 0:
+                self._timed_upload(client, amount / took)
+            (sent or self.uploaded)()
 
         upload(recheck)  # a restarted worker may no longer have our inputs
         msg = {
@@ -1884,9 +2205,11 @@ class RemoteEngine:
             "params": ctx.params,
             "req": wire,
         }
-        self._check_cancelled(ctx)
+        if ctx.must_fit:
+            msg["must_fit"] = True  # an older worker ignores it and starts the job
+        self._check_cancelled(ctx, stop)
         run_kw: dict[str, Any] = {"wait_s": wait_s}
-        run_kw["cancelled"] = self._cancelled
+        run_kw["cancelled"] = owner
         if ctx.utilization is not None:
             run_kw["on_utilization"] = ctx.utilization
 
@@ -1906,16 +2229,22 @@ class RemoteEngine:
         run_kw["on_diagnostics"] = self._on_diagnostics
         if len(self.members) > 1:  # another worker can take the piece: a silent one is gone sooner
             run_kw["idle_timeout"] = min(POOL_SILENCE_S, client.cfg.run_idle_timeout)
+
+        def on_log(s: str) -> None:
+            if loaded is not None and s == "model ready":
+                loaded()
+            ctx.log(f"remote: {s}")
+
         for attempt in range(LEASE_RETRIES + 1):
             requested_job = uuid.uuid4().hex
             msg |= {"job": requested_job, "lease_s": client.cfg.lease_s}
             try:
-                r = client.run(msg, lambda s: ctx.log(f"remote: {s}"), **run_kw)
+                r = client.run(msg, on_log, **run_kw)
                 break
             except LeaseExpired as e:
                 # Both sides are alive (the worker answered, this client still wants the job), but heartbeats were
                 # late: lease the same request again under a new job id. Never a fallback to local backends.
-                if attempt == LEASE_RETRIES or self._cancelled.is_set() or ctx.cancelled():
+                if attempt == LEASE_RETRIES or owner.is_set() or self._cancelled.is_set() or ctx.cancelled():
                     raise
                 on_warning(
                     f"{e.message.removeprefix('remote worker: ')}; leasing it again (retry {attempt + 1} of {LEASE_RETRIES})"
@@ -1952,6 +2281,14 @@ class RemoteEngine:
         finally:
             client.delete_job(job)
 
+    def _timed_upload(self, client: Client, rate: float) -> None:
+        cid = computer_id(client)
+        before = lanes.known(cid, "upload")
+        rate = rate if before is None else 0.5 * before + 0.5 * rate
+        lanes.learn(cid, "upload", rate)
+        for board in list(self._boards.values()):
+            board.lanes[str(id(client))].upload = rate
+
     @property
     def trusted(self) -> tuple[str, ...]:
         """Modules a result type may come from: Rushes itself and the module that defines the wrapped engine."""
@@ -1974,6 +2311,7 @@ def wrap(
     probe: bool = False,
     warn: Callable[[str], None] | None = None,
     resume: Callable[[], None] | None = None,
+    ledger: Ledger | None = None,
 ) -> tuple[Engine, tuple[str, ...]]:
     """``(engine, backends)`` with the configured worker's backend first, or unchanged when no worker applies.
 
@@ -1994,11 +2332,30 @@ def wrap(
     m = engine.manifest
     pol = policy or BusyPolicy(mode="fallback")
     say = notify or (lambda s: None)
+    book = ledger or Ledger()
     if len(cfgs) > 1 and (pooled := _pool(engine, [shared_client(c) for c in cfgs], backends, acc, probe=probe)):
-        primary, rb, others = pooled
-        rem = RemoteEngine(engine, primary, policy=pol, notify=say, local=backends, warn=warn, members=others, resume=resume)
+        primary, rb, others, out = pooled
+        if not probe:
+            for c, why in out:
+                book.idle(c, m.id, why, say=why["code"] != "switched_off")
+            for c in (primary, *others):
+                book.joined(c, m.id)
+            most = _own_model(engine, primary, rb[0])[0] if getattr(engine, "_resolve", None) else math.inf
+            for c in others:
+                memory, lacks = _own_model(engine, c, rb[0]) if most < math.inf else (0.0, [])
+                if lacks and memory > most:
+                    book.could(c, lacks)
+        rem = RemoteEngine(
+            engine, primary, policy=pol, notify=say, local=backends, warn=warn, members=others, resume=resume, ledger=book
+        )
+        rem.outside = tuple(out)
         return _front(engine, rem, rb, backends, acc)
-    rem = RemoteEngine(engine, shared_client(cfgs[0]), policy=pol, notify=say, local=backends, warn=warn, resume=resume)
+    if not probe and len(cfgs) > 1:  # none can: `_unused` below warns about the first one, the record names them all
+        for c in cfgs:
+            book.idle(shared_client(c), m.id, left_out(engine, shared_client(c)), say=False)
+    rem = RemoteEngine(
+        engine, shared_client(cfgs[0]), policy=pol, notify=say, local=backends, warn=warn, resume=resume, ledger=book
+    )
     if probe:
         try:
             rem.client.health()
@@ -2024,40 +2381,77 @@ def wrap(
             say(n["message"])
         return engine, backends
     except EngineError as e:
+        book.idle(rem.client, m.id, left_out(engine, rem.client), say=False)
         _say_local(rem.client, m.id, e, backends)  # unreachable or refused: local backends, said once
         _unused(m.id, acc, backends, e.kind, e.message, notices, warn)
         return engine, backends
     rb = remote_backends(engine, rem.client)
     if not rb:
         kind, why = why_not_offered(engine, rem.client)
+        book.idle(rem.client, m.id, left_out(engine, rem.client), say=False)
         _unused(m.id, _worker_gpu(engine, rem.client, acc), backends, kind, why, notices, warn)
+    else:
+        book.joined(rem.client, m.id)
     return _front(engine, rem, rb, backends, acc)
+
+
+def _own_model(engine: Engine, client: Client, backend: str) -> tuple[float, list[str]]:
+    """The worker's GPU memory, and which files it lacks of the model ``"auto"`` means on that GPU."""
+    from .ports import required_models  # noqa: PLC0415
+
+    gpu = backend[len(PREFIX) :]
+    try:
+        params, _ = RemoteEngine(engine, client).resolve_params(engine.manifest.param_defaults(), backend)
+        lacks = missing_models(engine.manifest.id, required_models(engine, params, gpu), client)
+    except EngineError:
+        lacks = []
+    return device_memory_gb(client, gpu) or 0.0, lacks
+
+
+def _lead(engine: Engine, found: list[tuple[Client, tuple[str, ...]]]) -> list[tuple[Client, tuple[str, ...]]]:
+    """``found`` with the worker in front whose GPU decides an engine's ``"auto"`` choices (the model) for the step: the
+    one with the most memory that has the model its own GPU would take. The order they were paired in breaks ties only.
+    Total memory, never a measured speed: the choice is part of the key and stays the same from run to run."""
+    if len(found) < 2 or getattr(engine, "_resolve", None) is None:
+        return found
+
+    def rank(row: tuple[Client, tuple[str, ...]]) -> tuple[bool, float]:
+        memory, lacks = _own_model(engine, row[0], row[1][0])
+        return bool(lacks), -memory
+
+    best = min(found, key=rank)
+    return [best, *(row for row in found if row is not best)]
 
 
 def _pool(
     engine: Engine, clients: Sequence[Client], backends: tuple[str, ...], acc: str, *, probe: bool
-) -> tuple[Client, tuple[str, ...], list[Client]] | None:
-    """Several workers: ``(first, its remote backends, the others)`` of those that can run ``engine`` now, or None
-    when none can (then `wrap` asks the first configured one as it always did: its busy policy, its notices).
+) -> tuple[Client, tuple[str, ...], list[Client], list[tuple[Client, dict[str, Any]]]] | None:
+    """Several workers: ``(first, its remote backends, the others, those left out and why)`` of those that can run
+    ``engine`` now, or None when none can (then `wrap` asks the first configured one as it always did: its busy policy, its notices).
 
     A busy worker is not waited for while another one answers; for a key (``probe``) one with a kept health answer
     counts, as with one worker. Another worker joins only with the same best GPU backend and the same output choices
-    (`cache_material` without the `PERFORMANCE_MATERIAL` keys): a piece's key and pixels are the same whichever worker
+    (`cache_material` without the `PERFORMANCE_MATERIAL` keys) as the leading one (`_lead`): a piece's key and pixels are the same whichever worker
     ran it."""
     from .ports import PERFORMANCE_MATERIAL  # noqa: PLC0415
 
     found: list[tuple[Client, tuple[str, ...]]] = []
+    out: list[tuple[Client, dict[str, Any]]] = []
     for c in clients:
         try:
             c.health()
-        except WorkerBusy:
+        except WorkerBusy as e:
             if not probe or c.known() is None:
+                out.append((c, left_out(engine, c, e)))
                 continue
-        except EngineError:
+        except EngineError as e:
+            out.append((c, left_out(engine, c, e)))
             continue
         rb = remote_backends(engine, c)
         if rb and _order(rb, backends, acc) is not None:
             found.append((c, rb))
+        else:
+            out.append((c, left_out(engine, c)))
     if not found:
         return None
 
@@ -2065,20 +2459,77 @@ def _pool(
         got = RemoteEngine(engine, c).cache_material(b)
         return {k: v for k, v in got.items() if k not in PERFORMANCE_MATERIAL}
 
+    found = _lead(engine, found)
     (first, rb), others = found[0], []
     want = material(first, rb[0])
     for c, crb in found[1:]:
         if crb[0] == rb[0] and material(c, rb[0]) == want:
             others.append(c)
-        elif c not in _SAID_APART:
+            continue
+        name, lead = computer_name(c), computer_name(first)
+        why = f"{name} would make other pictures than {lead} ({crb[0][len(PREFIX) :]} beside {rb[0][len(PREFIX) :]})"
+        fix = f"One step never mixes them. To let {name} do it, switch {lead} off for a run"
+        out.append((c, {"code": "other_pictures", "why": why, "fix": fix}))
+        if c not in _SAID_APART:
             _SAID_APART.add(c)
             log(f"remote: {display_url(c.cfg.url)} is not used for {engine.manifest.id}: it would make other pixels "
                 f"({crb[0]} and {printable(json.dumps(material(c, crb[0]), sort_keys=True), 120)}) than "
                 f"{display_url(first.cfg.url)}")  # fmt: skip
-    return first, rb, others
+    return first, rb, others, out
 
 
 _SAID_APART: weakref.WeakSet[Client] = weakref.WeakSet()
+
+
+def missing_models(engine_id: str, needed: Sequence[str], client: Client) -> list[str]:
+    """The registry models of ``needed`` that the worker says it lacks; [] when it does not say what it has."""
+    try:
+        has = ((client.health_or_known().get("engines") or {}).get(engine_id) or {}).get("models")
+    except (AttributeError, EngineError):
+        return []
+    return [m for m in needed if m not in has] if isinstance(has, list) else []
+
+
+def model_missing(client: Client, models: Sequence[str]) -> dict[str, Any]:
+    """Why a worker without ``models`` is left out, as `left_out` says it."""
+    name, what = computer_name(client), ("the model " if len(models) == 1 else "the models ") + ", ".join(models)
+    run = "; ".join(f"rushes models fetch {m}" for m in models)
+    return {
+        "code": "model_missing",
+        "why": f"{name} does not have {what}",
+        "fix": f"On {name}, run: {run}",
+        "models": list(models),
+    }
+
+
+def left_out(engine: Engine, client: Client, error: EngineError | None = None) -> dict[str, Any]:
+    """Why ``client`` makes no piece of ``engine``, for people and for the studio: ``code`` (``model_missing``,
+    ``switched_off``, ``no_answer``, ``busy``, ``version_mismatch``, ``not_offered``, ``other_pictures``), ``why`` and
+    ``fix`` as sentences, and ``models`` when some are missing."""
+    name, eid = computer_name(client), engine.manifest.id
+    if models := getattr(client, "missing_models", {}).get(eid):
+        return model_missing(client, models)
+    try:
+        health = client.health_or_known()
+    except EngineError as e:
+        error = error or e
+        health = {}
+    if isinstance(error, WorkerBusy):
+        return {"code": "busy", "why": f"{name} is busy ({printable(error.message, 200)})", "fix": ""}
+    if error is not None:
+        why = f"{name} does not answer ({printable(redact_url(error.message), 200)})"
+        return {"code": "no_answer", "why": why, "fix": f"Wake {name} and check that Rushes shares it"}
+    if (why := _rushes_mismatch(client, health)) is not None:
+        return {"code": "version_mismatch", "why": f"{name} runs another Rushes version", "fix": why}
+    info = (health.get("engines") or {}).get(eid) or {}
+    if info and info.get("version") != engine.manifest.version:
+        why = _version_mismatch(engine.manifest, info)
+        return {"code": "version_mismatch", "why": f"{name} runs another version of {eid}", "fix": why}
+    gpus = [b for b in info.get("backends") or () if b != "cpu"]
+    if gpus and all(b in client.cfg.off for b in gpus):
+        return {"code": "switched_off", "why": f"The graphics card of {name} is switched off", "fix": "Switch it on in Hardware"}
+    why = f"{name} cannot run {eid} on a graphics card"
+    return {"code": "not_offered", "why": why, "fix": f"On {name}, run: rushes doctor"}
 
 
 def why_not_offered(engine: Engine, client: Client) -> tuple[str, str]:

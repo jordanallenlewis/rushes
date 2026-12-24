@@ -68,7 +68,7 @@ the AI and stay in control: every decision is yours to change, or you let it run
 | **Rushes Cloud** ([rushes.cloud](https://rushes.cloud)) | Hosted, opening soon | People without a GPU, or who want to try it first |
 | **Desktop app** (Windows, macOS, Linux) | Comes with Rushes 0.4 | The studio without a terminal, with optional NVIDIA support on Windows and Linux; see [the desktop app](docs/desktop.md) and [which one to use](docs/explanation/surfaces.md) |
 
-The desktop installers carry no paid certificate, so Windows and macOS warn at first start. Windows shows "Windows
+On Windows the app comes as an ordinary MSI. The desktop installers carry no paid certificate, so Windows and macOS warn at first start. Windows shows "Windows
 protected your PC": press More info, then Run anyway. macOS says Apple could not check Rushes: open System Settings,
 Privacy & Security, and press Open Anyway ([the steps](docs/desktop.md#the-first-time-you-open-it)).
 
@@ -76,7 +76,8 @@ Privacy & Security, and press Open Anyway ([the steps](docs/desktop.md#the-first
 
 1. **You're in the pilot seat, or hands-off.** Watch the run in the studio, change any decision (a cut, a
    caption, a card) by clicking, by a note, from the command line or through your own AI agent, and only what changed
-   re-renders. The optional [co-pilot](docs/models.md#co-pilot) can write an edit brief, suggest changes or apply
+   re-renders. In [Agent](docs/how-to/agent-panel.md), ask questions during a run, compare takes, queue a change
+   and undo it after reopening the project. The optional [co-pilot](docs/models.md#co-pilot) can write an edit brief, suggest changes or apply
    them and have a fresh critic check the draft before the final quality checks. In Studio, choose the level
    for each project, then open Review to apply or undo individual changes and jump to the critic’s findings.
 2. **Local-first and vendor-neutral.** It runs on your CPU or your own GPU (NVIDIA, AMD, Intel, Apple), with open
@@ -116,8 +117,8 @@ rushes doctor                       # FFmpeg, encoders that actually work, GPUs,
 rushes run ./my-footage --profile talking-head      # or screen-tutorial, vlog, podcast-2cam, ...
 ```
 
-Prefer a window? `pip install "rushes[serve]"`, then `rushes serve --open` opens the studio in your browser: follow
-the run, steer every decision with the agent, and sign off ([docs/how-to/gui.md](docs/how-to/gui.md)).
+Prefer a window? `pip install "rushes[serve]"`, then `rushes serve --open` opens the studio in your browser. Watch
+the preview, open a phase to see which steps your edit needs, and review choices at the moment they happen ([docs/how-to/gui.md](docs/how-to/gui.md)).
 
 If Rushes saved you an edit, a star helps others find it.
 
@@ -133,7 +134,7 @@ If Rushes saved you an edit, a star helps others find it.
 | **B-roll and graphics** | Inserts cut in on spoken cues. Optional phrase cards appear word by word, with grouped entrances for lower thirds, chapters and stats. Link and end cards are also available. | HyperFrames or the built-in renderer |
 | **Shorts and packaging** | Vertical Shorts, thumbnail candidates with a scorecard, title, description, chapters | Rushes packager |
 | **Quality gates** | Loudness, true peak, A/V sync, black frames, leftover pauses, caption reading speed and word timing, requested graphics, platform limits, secrets on screen | FFmpeg, RapidOCR, gitleaks |
-| **Steering** | Web studio, `--set` overrides, `edits.json`, sign-off, an MCP server for your own agent; editable OTIO, EDL, Premiere XML and FCPXML timelines | Rushes |
+| **Steering** | Web studio, `--set` overrides, `edits.json`, sign-off, keeping your choices from a finished video for the next one, an MCP server for your own agent; editable OTIO, EDL, Premiere XML and FCPXML timelines | Rushes |
 | **Publishing** | YouTube upload, private by default, privacy read back | google-api-python-client |
 
 **Optional add-ons**, each pulled from its upstream project when you install it (Rushes contains none of their code):
@@ -145,9 +146,9 @@ If Rushes saved you an edit, a star helps others find it.
 | [earshot](https://github.com/Leonxlnx/earshot) | Sound effects made from plain words, on the CPU, timed to cuts and cards ([guide](docs/generate.md)) | pulled from upstream at a pinned release: `pip install "earshot @ git+https://github.com/Leonxlnx/earshot@v1.0.0"` |
 | [WanGP](https://github.com/deepbeepmeep/WanGP) | Generated B-roll clips, music beds, stills and voice lines from open models on your own GPU ([guide](docs/how-to/wangp.md)) | pulled from upstream: you install and run WanGP yourself, then point a profile at it |
 
-Heavy stages can run on several computers on your LAN. [Find a sharing computer](docs/how-to/two-computers.md)
-with `rushes worker search` or type its address, then pair with a code. In **Hardware**, name each computer
-and see its devices together. [Setup](docs/how-to/first-run-profile.md)
+Heavy stages can run on several of your own devices at once: paired, they are your **device mesh**
+([how to pair them](docs/how-to/two-computers.md)). Pair two with one code and each may use the other. In **Hardware**,
+name each device and see all of them together. Check for missing parts and download models with the owner’s approval. [Setup](docs/how-to/first-run-profile.md)
 times a sample edit and estimates first-cut and export times separately.
 
 <details>

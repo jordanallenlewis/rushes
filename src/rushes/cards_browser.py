@@ -251,6 +251,7 @@ def _chromium_launch_options(timeout_ms: int, proxy_port: int) -> dict:
         _PLAYWRIGHT_DISABLED_BROWSER_FEATURES,
         UNSUPPORTED_PLAYWRIGHT_ERROR,
     )
+    from .closed import browser_args  # noqa: PLC0415
 
     installed = importlib.metadata.version("playwright")
     minor = tuple(int(part) for part in installed.split(".")[:2] if part.isdigit())
@@ -263,19 +264,8 @@ def _chromium_launch_options(timeout_ms: int, proxy_port: int) -> dict:
         "timeout": timeout_ms,
         "ignore_default_args": [f"--disable-features={','.join(_PLAYWRIGHT_DISABLED_BROWSER_FEATURES)}"],
         "args": [
-            "--disable-background-networking",
-            "--disable-preconnect",
-            "--disable-quic",
-            "--disable-webrtc",
-            "--dns-prefetch-disable",
+            *browser_args(proxy_port),
             f"--disable-features={','.join(_DISABLED_BROWSER_FEATURES)}",
-            "--disable-blink-features=SpeculationRules,SpeculationRulesFetchFromHeader,SpeculationRulesPrefetchProxy,SpeculationRulesPrefetchWithSubresources",
-            "--enforce-webrtc-ip-permission-check",
-            "--host-resolver-rules=MAP * ~NOTFOUND",
-            "--proxy-bypass-list=<-loopback>",
-            f"--proxy-server=http://127.0.0.1:{proxy_port}",
-            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-            "--webrtc-ip-handling-policy=disable_non_proxied_udp",
         ],
     }
 

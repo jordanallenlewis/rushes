@@ -34,6 +34,9 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/setup/tools", None),
     ("POST", "/api/setup/tools", None),
     ("POST", "/api/setup/check", None),
+    ("GET", "/api/telemetry", "telemetry"),
+    ("POST", "/api/telemetry", "telemetry"),
+    ("GET", "/api/telemetry/report", "telemetry"),
     ("GET", "/api/doctor", "doctor"),
     ("GET", "/api/hardware", None),
     ("POST", "/api/hardware", None),
@@ -41,7 +44,11 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/workers", None),
     ("POST", "/api/workers", None),
     ("POST", "/api/workers/search", None),
+    ("GET", "/api/workers/{worker}/readiness", None),
+    ("POST", "/api/workers/{worker}/readiness", None),
+    ("POST", "/api/sharing/preparation", None),
     ("POST", "/api/workers/{worker}/name", None),
+    ("POST", "/api/workers/{worker}/both", None),
     ("POST", "/api/workers/{worker}/test", None),
     ("POST", "/api/workers/{worker}/device", None),
     ("POST", "/api/workers/{worker}/remove", None),
@@ -49,12 +56,14 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/sharing", None),
     ("POST", "/api/sharing/code", None),
     ("POST", "/api/sharing/pairs/{pair}/remove", None),
+    ("POST", "/api/sharing/pairs/{pair}/answer", None),
     ("GET", "/api/takes", None),
     ("POST", "/api/takes", None),
     ("POST", "/api/takes/example", None),
     ("GET", "/api/profiles", "profile list"),
     ("GET", "/api/profiles/{profile}/explain", "profile explain"),
     ("GET", "/api/profiles/{profile}/history", "profile history"),
+    ("POST", "/api/profiles/{profile}/restore", "profile restore"),
     ("GET", "/api/profiles/{profile}/learn", "profile learn"),
     ("POST", "/api/profiles/{profile}/learn", "profile learn"),
     ("POST", "/api/profiles/{profile}/notes", "profile notes"),
@@ -110,6 +119,8 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/takes/{take}/versions", "version list"),
     ("GET", "/api/takes/{take}/versions/compare", "version compare"),
     ("POST", "/api/takes/{take}/versions/{n}/revert", "version revert"),
+    ("GET", "/api/takes/{take}/keep", "keep"),
+    ("POST", "/api/takes/{take}/keep", "keep"),
     ("GET", "/api/takes/{take}/signoff", "signoff status"),
     ("POST", "/api/takes/{take}/signoff/{group}", "signoff"),
     ("GET", "/api/takes/{take}/qa", None),
@@ -132,6 +143,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/media/{take}/{profile}/live/{stage}/{k}.jpg", None),
     ("GET", "/media/{take}/{profile}/file/{name}", None),
     ("GET", "/media/{take}/{profile}/beforeafter/{stage}", None),
+    ("GET", "/media/{take}/{profile}/keep/{view}", None),
 ]
 
 FEEDBACK_LIVE = True  # R3 (rushes feedback): show, save and apply are wired in
@@ -159,6 +171,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "lan": True,
         "open_folder": True,  # the API sets it per request: true only for a loopback client
         "signoff": True,  # run / rerun bodies take "signoff": true (hands-on: the render waits for sign-off)
+        "keep": "keep" in sub.choices,  # GET/POST /api/takes/{take}/keep, its pictures, POST /api/profiles/{p}/restore
         "new_take": True,  # POST /api/takes and GET /api/takes/{take}/files
         "upload": True,  # PUT /api/takes/{take}/upload/{name}
         "upload_resume": True,  # PUT with Content-Range (chunks) and GET of the same URL: how far it got (#44)
@@ -168,6 +181,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "ai_services": True,  # GET /api/ai and POST /api/ai/test: the AI services screen
         "doctor": True,  # GET /api/doctor: rushes doctor for the first run, each failure with its fix (#44)
         "setup": True,  # GET/POST /api/setup, /api/hardware and POST /api/ai/choose: the first run and the settings page
+        "telemetry": True,  # GET/POST /api/telemetry and GET /api/telemetry/report: the anonymous usage reports
         # POST /api/profile/draft and /save take "set": reviewed keys (SAFE_SET_KEYS) written after the answers (#723)
         "profile_keys": True,
         "profile_preview": True,
@@ -175,6 +189,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "style": True,  # GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes
         # GET/POST /api/workers (pair with a code), .../{worker}/name|test|device|remove, /api/sharing (+ /code, /pairs) (#776)
         "workers": True,
+        "readiness": True,
         "sharing": True,
         "storyboard": "storyboard" in sub.choices,  # GET /storyboard, POST .../edits and .../make, /media/{take}/@light (#849)
         "hub": True,  # /api/hub and below: shared styles from the internet; whether it is on and open is in GET /api/hub (#825)

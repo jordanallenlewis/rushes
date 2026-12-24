@@ -761,3 +761,38 @@ def test_proxy_records_cpu_when_gpu_acceleration_is_requested(ctx_factory, tmp_p
     state = json.loads((ctx.outdir / "state.json").read_text())["stages"]["analyze"]
     assert state["decode"] == {"main": "cpu"}
     assert len(read_artifact(ctx.w("analysis.json"), "analysis")["rushes"]["main"]["faces"]) == 10
+
+
+def test_known_joins_are_cuts_whatever_the_picture_says():
+    """Joined recordings: a join the detector missed is added, one it saw a sample off is not counted twice."""
+    from rushes.stages.analyze import join_samples, with_joins
+
+    known = join_samples([56.52, 102.03, 400.0], 5.0, 0, 750)
+    assert list(known) == [283, 510]  # nearest sample; a join past the end is none
+    assert with_joins([100, 284], known) == [100, 283, 510]
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_two_alike_recordings_joined_are_two_scenes(tmp_path):
+    """The same steady picture on both sides of the join: nothing to see, but the face track must not cross it."""
+    import json
+    import subprocess
+
+    from rushes.pipeline import Ctx, load_stages
+    from rushes.profiles import load
+
+    take = tmp_path / "t"
+    take.mkdir()
+    for i, secs in enumerate((2.6, 3.4), 1):
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s=320x180:r=30:d={secs}", "-f", "lavfi", "-i",
+             f"sine=r=48000:d={secs}", "-pix_fmt", "yuv420p", str(take / f"clip{i}.mp4")],
+            check=True,
+        )  # fmt: skip
+    profile = load("vlog", hardware="cpu", overrides=["ingest.clips=clip*.mp4"])
+    ctx = Ctx(take=take, outdir=take / "run", profile=profile)
+    for name in ("ingest", "analyze"):
+        load_stages()[name].fn(ctx)
+    join = json.loads(ctx.w("ingest.json").read_text())["clips"][1]["t0"]
+    scenes = json.loads(ctx.w("analysis.json").read_text())["rushes"]["main"]["scenes"]
+    assert [s["frame"] for s in scenes if abs(s["t"] - join) < 0.05] == [round(join * 30)]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import uuid
 from pathlib import Path
 
 import pytest
@@ -773,3 +774,177 @@ def test_edited_headline(ctx_factory, tmp_path, style):
 def test_edited_headline_overrides_scene_concepts(ctx_factory, tmp_path, monkeypatch):
     cards, _, _, _ = _staged_run(ctx_factory, tmp_path, monkeypatch, _CONCEPTS, text="BRIGHT SKIES")
     assert {card["text"] for card in cards} == {"BRIGHT SKIES"}
+
+
+@ffmpeg_only
+def test_words_and_backgrounds_are_made_ahead_and_stay_the_same(ctx_factory, tmp_path, monkeypatch):
+    """Each thumbnail waited for its text and its background in turn (308 s of a run): the next text is written
+    while a background is drawn, from exactly the request it had before."""
+    import threading
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    from rushes.pipeline import load_stages, run_stage
+    from rushes.stages import thumbnails as thumbnail_stage
+    from rushes.thumbs.creative import CreativeResult
+
+    asked, next_text, waited = [], threading.Event(), []
+    texts = [("DIRECT", "THUMBNAIL"), ("THUMBNAIL", "DIRECT")]
+
+    def creative(_cfg, request):  # noqa: ANN001, ANN202
+        n = len(request.earlier_candidates)
+        asked.append([dict(item) for item in request.earlier_candidates])
+        if n == 1:
+            next_text.set()
+        lines = [{"text": text, "emphasis": i == 0, "color": "white"} for i, text in enumerate(texts[n])]
+        brief = {"plate_topic": f"orbital room {n}", "lines": lines, "claim": "direct thumbnail"}
+        return CreativeResult({"schema": "rushes.thumb-creative/2", "subject_side": "right", "mood": "cool", **brief}, "test")
+
+    def draw(prompt, size, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        if not isinstance(kwargs.get("ctx"), dict):  # not the plain background
+            waited.append(next_text.wait(60))  # the first is still drawn when the second text is asked for
+        path = tmp_path / f"drawn-{uuid.uuid4().hex}.png"
+        Image.new("RGB", size, (20, 40, 80)).save(path)
+        return SimpleNamespace(path=path, provider="fake", notices=[])
+
+    monkeypatch.setattr(thumbnail_stage, "generate_image", draw)
+    monkeypatch.setattr(thumbnail_stage, "write_creative", creative)
+    keys = {"thumbnails.count": 2, "generate.enabled": True, "thumbnails.creative.provider": "auto"}
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **keys)
+    assert run_stage(ctx, load_stages()["thumbnails"])
+    cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
+    assert waited == [True] * 2 and not [t for t in threading.enumerate() if t.name == "rushes-thumbs-ahead"]
+    assert [len(earlier) for earlier in asked] == [0, 1]
+    assert [[item["headline"] for item in earlier] for earlier in asked] == [[], ["DIRECT THUMBNAIL"]]
+    assert [card["text"] for card in cards] == [" ".join(words) for words in texts]
+    drawn = [next(plate["prompt"] for plate in card["plates"] if plate["id"] == "provider") for card in cards]
+    assert drawn == ["orbital room 0", "orbital room 1"]
+
+
+def _ahead_run(ctx_factory, tmp_path, monkeypatch, creative, count=3):  # noqa: ANN001, ANN202
+    """A run of ``count`` thumbnails with ``creative`` for the words; returns how to start it and the pictures drawn."""
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    from rushes.stages import thumbnails as thumbnail_stage
+
+    drawn = []
+
+    def draw(prompt, size, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        if not isinstance(kwargs.get("ctx"), dict):  # not the plain background
+            drawn.append(prompt)
+        path = tmp_path / f"drawn-{uuid.uuid4().hex}.png"  # two at once never share a file, as with the real maker
+        Image.new("RGB", size, (20, 40, 80)).save(path)
+        return SimpleNamespace(path=path, provider="fake", notices=[])
+
+    monkeypatch.setattr(thumbnail_stage, "generate_image", draw)
+    monkeypatch.setattr(thumbnail_stage, "write_creative", creative)
+    keys = {"thumbnails.count": count, "generate.enabled": True, "thumbnails.creative.provider": "auto"}
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=False, **keys)
+    # three scenes that look different, so that three frames are chosen
+    scenes = [
+        "testsrc2=size=960x540:rate=10:duration=4",
+        "mandelbrot=size=960x540:rate=10",
+        "smptebars=size=960x540:rate=10:duration=4",
+    ]
+    inputs = [part for scene in scenes for part in ("-f", "lavfi", "-t", "4", "-i", scene)]
+    joined = ["-filter_complex", "[0:v]setsar=1[a];[1:v]setsar=1[b];[2:v]setsar=1[c];[a][b][c]concat=n=3", "-pix_fmt", "yuv420p"]
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, *joined, ctx.take / "take.mp4"], check=True)
+    return ctx, drawn
+
+
+def _words(n, text):  # noqa: ANN001, ANN202
+    from rushes.thumbs.creative import CreativeResult
+
+    lines = [{"text": text, "emphasis": True, "color": "white"}]
+    brief = {"plate_topic": f"orbital room {n}", "lines": lines, "claim": "direct thumbnail"}
+    return CreativeResult({"schema": "rushes.thumb-creative/2", "subject_side": "right", "mood": "cool", **brief}, "test")
+
+
+@ffmpeg_only
+def test_a_failure_ahead_is_told_as_it_was(ctx_factory, tmp_path, monkeypatch):
+    """Words that fail for a later thumbnail must not cancel the picture of an earlier one: the run would end with
+    "cancelled" and not with the reason."""
+    import threading
+
+    from rushes.contract import RushesError
+    from rushes.pipeline import load_stages
+    from rushes.stages import thumbnails as thumbnail_stage
+
+    failed = threading.Event()
+
+    def creative(_cfg, request):  # noqa: ANN001, ANN202
+        earlier = len(request.earlier_candidates)
+        if earlier == 2:
+            failed.set()
+            raise RushesError("stage_failed", "the model is out of words")
+        return _words(earlier, ["DIRECT", "THUMBNAIL"][earlier])
+
+    ctx, drawn = _ahead_run(ctx_factory, tmp_path, monkeypatch, creative)
+    first = thumbnail_stage._provider_plate
+
+    def slow(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        assert failed.wait(60)  # the pictures of the first two are made after the third text has failed
+        return first(*args, **kwargs)
+
+    monkeypatch.setattr(thumbnail_stage, "_provider_plate", slow)
+    with pytest.raises(RushesError, match="out of words"):
+        load_stages()["thumbnails"].fn(ctx)
+    assert drawn == ["orbital room 0", "orbital room 1"]
+    assert not [t for t in threading.enumerate() if t.name == "rushes-thumbs-ahead"]
+
+
+@ffmpeg_only
+def test_nothing_more_is_drawn_ahead_for_words_that_were_dropped(ctx_factory, tmp_path, monkeypatch):
+    """A first thumbnail that falls back to the title changes every later request: what was made ahead does not fit any
+    more. No further (perhaps paid) picture is drawn for the old words, and never two at once."""
+    import threading
+    import time
+
+    from rushes.pipeline import load_stages
+    from rushes.stages import thumbnails as thumbnail_stage
+
+    busy, most, scored, drawn = [], [], threading.Event(), []
+    texts = ["DIRECT", "THUMBNAIL", "DIRECT THUMBNAIL"]
+
+    def creative(_cfg, request):  # noqa: ANN001, ANN202
+        earlier = [item["headline"] for item in request.earlier_candidates]
+        return _words(f"{len(earlier)} after {earlier[:1]}", texts[len(earlier)])
+
+    ctx, _ = _ahead_run(ctx_factory, tmp_path, monkeypatch, creative)
+    plate, assemble, score = thumbnail_stage._provider_plate, thumbnail_stage.assemble, thumbnail_stage.score_candidate
+
+    def draw(ctx_, topic, *rest):  # noqa: ANN001, ANN002, ANN202
+        busy.append(1)
+        most.append(len(busy))
+        drawn.append(topic)
+        try:
+            if topic == "orbital room 1 after ['DIRECT']":  # still being drawn when the first thumbnail is done
+                assert scored.wait(60)
+                time.sleep(2)
+            return plate(ctx_, topic, *rest)
+        finally:
+            busy.pop()
+
+    def first_fails(brief, inputs):  # noqa: ANN001, ANN202
+        if not scored.is_set():
+            raise ValueError("no room for the words")
+        return assemble(brief, inputs)
+
+    def score_and_tell(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        result = score(*args, **kwargs)
+        scored.set()
+        return result
+
+    monkeypatch.setattr(thumbnail_stage, "_provider_plate", draw)
+    monkeypatch.setattr(thumbnail_stage, "assemble", first_fails)
+    monkeypatch.setattr(thumbnail_stage, "score_candidate", score_and_tell)
+    load_stages()["thumbnails"].fn(ctx)
+    title = read_artifact(ctx.o("thumbnails.json"), "thumbnails")[0]["text"]
+    assert title != "DIRECT"
+    old, new = "['DIRECT']", f"[{title!r}]"
+    assert drawn == ["orbital room 0 after []", f"orbital room 1 after {old}"] + [f"orbital room {n} after {new}" for n in (1, 2)]
+    assert max(most) == 1
+    assert not [t for t in threading.enumerate() if t.name == "rushes-thumbs-ahead"]

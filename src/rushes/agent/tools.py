@@ -258,10 +258,11 @@ GUIDE_TASKS = {
     "edit": ("rushes", "talking-head", *dict.fromkeys(name for group in skill_guides.JOBS.values() for name in group)),
     "feedback": ("rushes", "review-and-apply-notes"),
     "export": ("rushes",),
+    "recipes": skill_guides.RECIPES,  # no tool asks for it: read the one for the kind of video
 }
 GUIDE_TOOL = {
     "name": "rushes_guide",
-    "description": "Read bundled skills for edit (run or stage), feedback (apply) or export before changing an edit. Read one skill per call. Repeat with the returned next skill until next is null.",
+    "description": "Read bundled skills for edit (run or stage), feedback (apply) or export before changing an edit. Read one skill per call. Repeat with the returned next skill until next is null. recipes is optional: the one skill for a vlog or a talking head.",
     "inputSchema": {
         "type": "object",
         "properties": {"task": {"type": "string", "enum": list(GUIDE_TASKS)}, "skill": {"type": "string"}},

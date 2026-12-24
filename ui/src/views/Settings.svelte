@@ -16,6 +16,7 @@
   import Icon from '../components/Icon.svelte';
   import Shortcuts from '../components/Shortcuts.svelte';
   import Toolbar from '../components/Toolbar.svelte';
+  import UsageReports from '../components/UsageReports.svelte';
 
   const LAYOUT = 'rushes.home.layout';
   const LAYOUTS = [{ id: '', label: 'Automatic' }, { id: 'grid', label: 'Grid' }, { id: 'list', label: 'List' }];
@@ -95,7 +96,7 @@
           </div>
           {#if app.caps.setup}
             <div class="set-row">
-              <div class="set-what"><span>Hardware</span><small>The devices, a worker in another computer and the GPU's reservation.</small></div>
+              <div class="set-what"><span>Hardware</span><small>This device, the others of your device mesh and the GPU's reservation.</small></div>
               <a class="btn" href="#/hardware">Open Hardware</a>
             </div>
           {/if}
@@ -104,6 +105,12 @@
             <a class="btn" href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the docs<Icon name="external" size={14} /></a>
           </div>
         </div>
+        {#if app.caps.telemetry}
+          <section aria-labelledby="st-reports">
+            <h3 id="st-reports">Usage reports</h3>
+            <UsageReports />
+          </section>
+        {/if}
 
       {:else if section === 'appearance'}
         <Appearance />
@@ -148,7 +155,7 @@
         <div class="set-rows">
           {#if app.caps.setup}
             <div class="set-row">
-              <div class="set-what"><span>First-run setup</span><small>The three steps again: hardware, AI and footage. Nothing is reset.</small></div>
+              <div class="set-what"><span>First-run setup</span><small>The same steps again, from hardware to footage. Nothing is reset.</small></div>
               <a class="btn" href="#/setup">Run the setup again</a>
             </div>
           {/if}
@@ -174,6 +181,7 @@
   .pane { flex: 1; min-width: 0; overflow: auto; padding: var(--s-7) var(--s-9) var(--s-11); }
   .form { max-width: 640px; }
   h2 { margin-bottom: var(--s-5); font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-xl); }
+  h3 { margin: var(--s-8) 0 var(--s-3); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
   .lede { margin: calc(-1 * var(--s-3)) 0 var(--s-6); color: var(--c-muted); }
   .dim { color: var(--c-muted); }
   .set-row > .btn { text-decoration: none; }

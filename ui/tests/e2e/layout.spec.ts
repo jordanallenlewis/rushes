@@ -16,7 +16,7 @@ async function problems(page: Page): Promise<string[]> {
     const visible = (el: Element) => {
       const r = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
-      return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0;
+      return el.checkVisibility() && r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0;
     };
     const inList = (el: Element) => lists.some((l) => el.closest(l));
     const overlay = (el: Element) => !!el.closest('[role="dialog"], .toast, .pop, .box');
@@ -71,8 +71,8 @@ async function problems(page: Page): Promise<string[]> {
 
 test('run view: no clipped or overlapping controls at 1080p', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/run');
-  await page.getByRole('button', { name: 'Details' }).click();
-  await expect(page.getByLabel('Pipeline stages')).toBeVisible();
+  await page.locator('.phases button').first().click();
+  await expect(page.locator('.run-view section .step').first()).toBeVisible();
   await page.waitForTimeout(800);
   expect(await problems(page)).toEqual([]);
 });
@@ -112,6 +112,7 @@ test('take list: no clipped controls at 1080p', async ({ page }) => {
 test('the check itself catches a clipped control', async ({ page }) => {
   await page.goto('#/take/sample-take/talking-head/review');
   await expect(page.getByRole('region', { name: 'Decisions' }).locator('li.dec').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Add note', exact: true }).click();
   // a picture that takes more height than the pane has pushes the bar under it out of the pane
   await page.addStyleTag({ content: '.viewer .stagewrap { flex: none !important; height: 1000px !important; }' });
   await page.waitForTimeout(300);

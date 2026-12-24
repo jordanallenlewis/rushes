@@ -30,9 +30,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from .. import broll, edit_log
+from .. import broll, edit_log, job_report
 from ..contract import RushesError
-from ..llm import ask_tiers
+from ..llm import ask_tiers, halves
 from ..phrases import is_function
 from ..util import log
 from . import board, promise
@@ -343,11 +343,16 @@ class Story:
         self.spelling: dict[str, str] = {}  # what the quick recogniser got wrong: as heard -> as written
         self.who: str | None = None  # the model that answered
         self.why_not = ""  # why no model answered
+        self.no_room = False  # the last question left no room for the editing skills
         self.calls = 0
         self.model_s = 0.0
 
     # -- asking
-    def ask(self, label: str, user: str, schema: dict, *, most: int = 1500, images: list[str] | None = None) -> Any:
+    def ask(
+        self, label: str, user: str, schema: dict, *, most: int = 1500, images: list[str] | None = None, splits: bool = False
+    ) -> Any:
+        """The checked reply, or None with the reason in ``why_not``. ``splits``: the caller asks again for less when the
+        editing skills do not fit beside this question (``no_room``)."""
         from .. import roles  # noqa: PLC0415
         from ..disclosure import bound  # noqa: PLC0415
 
@@ -357,7 +362,8 @@ class Story:
         assert "storyboard" in roles.JOBS
         t = time.monotonic()
         with bound(self.ctx):  # what may leave this computer is checked against this take
-            got = ask_tiers(cfg, SYSTEM, user, schema, label=f"storyboard {label}")
+            got = ask_tiers(cfg, SYSTEM, user, schema, label=f"storyboard {label}", splits=splits)
+        self.no_room = got.no_room
         self.calls += 1
         self.model_s += time.monotonic() - t
         log(f"storyboard: {label} took {time.monotonic() - t:.1f} s ({'answered' if got.data else got.why})")
@@ -485,13 +491,17 @@ class Story:
         return Path(row["dir"]) / f"{kind}.json"
 
     def _describe(self, shots: list[dict]) -> None:
-        images = []
-        for s in shots:
-            p = Path(s["still"])
-            images.append(_jpeg(p))
-        if not self.units[0]["text"]:
+        """Words for these stills; fewer at a time where the editing skills do not fit beside all of them."""
+        images = [_jpeg(Path(s["still"])) for s in shots]
+        if self.units[0]["text"]:
+            self._shows(shots, images)
+        else:
             self._views(shots, images)
-            return
+        if self.no_room and len(shots) > 1:
+            for part in halves(shots):
+                self._describe(part)
+
+    def _shows(self, shots: list[dict], images: list[str]) -> None:
         item = _obj(n={"type": "integer"}, shows=_text(120), text=_text(60))
         schema = _obj(pictures={"type": "array", "minItems": len(shots), "maxItems": len(shots), "items": item})
         names = "; ".join(f"{k} from {s['file']}" for k, s in enumerate(shots, 1))
@@ -505,6 +515,7 @@ class Story:
             schema,
             most=200 + 70 * len(shots),
             images=images,
+            splits=len(shots) > 1,
         )
         for row in (got or {}).get("pictures", []):
             if 1 <= row["n"] <= len(shots):
@@ -517,9 +528,8 @@ class Story:
         """Without a word spoken: what is plainly there, apart from what the model takes it for."""
         item = _obj(n={"type": "integer"}, guess=_text(80), other=_text(80), text=_text(60), shows=_text(120), name=_text(40))
         schema = _obj(pictures={"type": "array", "minItems": len(shots), "maxItems": len(shots), "items": item})
-        got = self.ask(
-            "pictures", f"{len(shots)} stills, one per shot.\n{VIEWS_TASK}", schema, most=200 + 130 * len(shots), images=images
-        )
+        task = f"{len(shots)} stills, one per shot.\n{VIEWS_TASK}"
+        got = self.ask("pictures", task, schema, most=200 + 130 * len(shots), images=images, splits=len(shots) > 1)
         for row in (got or {}).get("pictures", []):
             if 1 <= row["n"] <= len(shots):
                 s = shots[row["n"] - 1]
@@ -699,19 +709,24 @@ class Story:
 
     def hear_again(self) -> None:
         """First of all the words themselves: a line with a wrong word in it is neither a promise nor an opening."""
-        word = _text(24)
-        lines = [u for u in self.recorded if not u["flag"]]
+        self._misheard_in([u for u in self.recorded if not u["flag"]])
+        for heard, write in self.signs().items():
+            self._name(self.spelling, heard, write)
+
+    def _misheard_in(self, lines: list[dict]) -> None:
         if not lines:
             return
+        word = _text(24)
         item = _obj(line={"enum": [u["n"] for u in lines]}, meant=_text(200), heard=word, write=word, sure={"type": "boolean"})
         rows = {"type": "array", "minItems": 1, "maxItems": 4, "items": item}
         told = "\n".join(f"{u['n']}. {u['text']}" for u in lines)
-        got = self.ask("words", MISHEARD_TASK.format(lines=told), _obj(misheard=rows), most=450)
+        got = self.ask("words", MISHEARD_TASK.format(lines=told), _obj(misheard=rows), most=450, splits=len(lines) > 1)
+        if self.no_room and len(lines) > 1:
+            for part in halves(lines):
+                self._misheard_in(part)
         for row in (got or {}).get("misheard", []):
             if row.get("sure", True):
                 self._misheard(row["heard"].strip(" .,?!"), row["write"].strip(" .,?!"))
-        for heard, write in self.signs().items():
-            self._name(self.spelling, heard, write)
 
     def _misheard(self, heard: str, write: str) -> None:
         """A plain word the quick recogniser took for one that sounds like it. A name, a number or a "not" never changes."""
@@ -914,7 +929,7 @@ class Story:
             item |= {"words_on_screen": _text(36)}
         item |= {"move_in": {"type": "boolean"}}
         schema = _obj(beats={"type": "array", "minItems": len(some), "maxItems": len(some), "items": _obj(**item)})
-        lines = "\n".join(self.beat_line(i, g, new) for i, g in enumerate(groups, 1))
+        lines = "\n".join(self.beat_line(i, g, new) for i, g in some)
         other = "\n".join(f"{k}: {v['says']} ({v['length']:.0f} s)" for k, v in options.items()) or "none"
         ask = "" if len(some) == len(groups) else f"Answer for beats {numbers[0]} to {numbers[-1]} only.\n"
         user = (
@@ -923,7 +938,11 @@ class Story:
             + (PICTURES_TASK if speech else LOOK_PICTURES_TASK)
             + (CARDS_TASK if "callout" in self.cards else "")
         )
-        got = self.ask("beats", user, schema, most=200 + 110 * len(some))
+        got = self.ask("beats", user, schema, most=200 + 110 * len(some), splits=len(some) > 1)
+        if self.no_room and len(some) > 1:
+            for part in halves(some):
+                self._pictures(new, groups, part, source)
+            return
         for row in self.on_their_beat((got or {}).get("beats", []), groups, numbers):
             start = groups[row["beat"] - 1][0]
             self._beat(new, groups[row["beat"] - 1], row, options, source, new.notes.setdefault(start, {}))
@@ -1302,6 +1321,7 @@ class Maker:
         if model:
             self._for_disclosure(look)
             doc = self._story(look, units, plan, story, doc, improve)
+        job_report.write_own(self.ctx)  # every question of the storyboard, with its model and skills
         self.mark("done")
         self.tell("done", board=self.write(doc))
         return doc

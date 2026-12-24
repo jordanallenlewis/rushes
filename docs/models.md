@@ -183,8 +183,10 @@ pins = ["review=auto", "ideas=off"]
 
 Use `routing = "first"` or `"best"` and list approved IDs in `services` to allow external calls.
 Each routed run records `ai_jobs` in `out/qa.json` or, for a draft, `work/draft/qa.json`.
-Each attempt lists job, service, data types sent, outcome and version when available. A cached stage makes no calls and
-keeps the attempts of the run that did its work.
+Each attempt lists job, service, model, data types sent, outcome, version when available and the editing skills that went
+with it. A cached stage makes no calls and keeps the attempts of the run that did its work. The questions of the
+storyboard an edit came from are part of its report. What you say to a take (`rushes thread say`, `rushes feedback`)
+is added to `work/ai_jobs.json` at once.
 
 ### Editing skills
 
@@ -193,12 +195,33 @@ in the user message. The job instructions, output format and profile take priori
 authorizes an unsupported claim. The `notes` job uses the video editing and caption guides for reviewer
 feedback, typed directions and style requests that the built-in rules could not interpret.
 
+After the last skill every job gets the house rules ([HOUSE.md](../skills/rushes/HOUSE.md)): one caption line with the
+spoken word highlighted, no cards unless you ask for one, a reason for every change on screen and no quota, no text that
+repeats the voice, and an ending on footage. Where a skill says otherwise, the house rules hold. Your own words override
+both.
+
 Signed-in programs and hosted APIs receive full skill texts with interactive steps and response templates
 removed. For a local server Rushes checks the context window, budgets the request and reply, then tries
 the full set followed by the short set. It uses the local tokenizer when available and otherwise budgets
 one token per UTF-8 byte. It reserves 128 tokens for chat formatting and 1,024 per attached image.
-An unknown window defaults to short. If neither set fits a reported window, the job runs without guidance
-and the report records the reason. Rushes never clips a skill to fit.
+An unknown window defaults to short. Rushes never clips a skill to fit and never lets a job run without its skills.
+If neither set fits beside a request, Rushes tries these in order:
+
+1. The next service you allowed for this job. A service you did not allow is never asked.
+2. The same work in smaller parts, each with all the skills: a long take is read in parts and the answers are joined.
+3. The job stops, the rules' result stands, and a message says how large a context the model needs.
+
+A server that quietly cuts a long request is noticed when it reports far fewer tokens than the request has. That reply
+is discarded. An explicit context overflow also triggers the next service or a split. Strict replay follows the recorded
+splits and validates the saved answers for each part. Retake labels and co-pilot changes can refer only to items in
+that part. If a single sentence still cannot fit, the retakes stage discards all proposed labels.
+QA fails a run in which a model did a job without its skills (`first_choice`,
+[stages/qa.md](stages/qa.md)).
+
+In a conversation about a take every message is one complete request: the skills, your own rules (`style.notes` and
+`locks`), what you already decided in this project, then the earlier messages, then the new one. Only the earlier messages
+are ever shortened, from the oldest on. A program that keeps its own conversation gets the same things again with every
+tool result ([how-to/mcp.md](how-to/mcp.md)).
 
 In Studio, open **Outputs → Editing skills by job** to see the form and abbreviated source hash.
 The job report includes the complete hashes. If a bundled file is missing or stale, restore the skills
@@ -212,7 +235,8 @@ unset the benchmark uses only a detected local server and synthetic inputs, incl
 Each job table compares correct answers in both choice orders, mean seconds and mean text bytes per
 request without skills, with short forms and with full texts. Additional trials omit one skill at a time.
 Check `variants` and `regressions` in the output. When omission improves the total correct answers across
-services, the report excludes that version for that form and job. The normal disclosure gate still applies.
+services, the report excludes that version for that form and job. If that would leave the job with no skills,
+Rushes keeps its full assignment. The normal disclosure gate still applies.
 The command writes the date, versions, scores and
 recommended order to `src/rushes/data/job-order.json`. Pass one or more QA report paths instead of
 `--profile` to rank by the fraction of submitted proposals that passed validation. Use `--output FILE` to
@@ -221,6 +245,34 @@ inspect a result without changing the order used by this checkout.
 Rushes ships without measured scores, so until you run the profile benchmark your own order applies. Without
 arguments the command scores two offline controls (shortest answer and first answer) to check the scoring itself.
 Write that result to another file with `--output`. A small benchmark can check basic choices, but it cannot predict how a viewer will like an edit.
+
+### Measuring what a skill does to a storyboard
+
+`uv run python scripts/bench_skills.py TAKE:PROFILE ... --out DIR` makes two storyboards of each recording with the local
+model, one with and one without the skills under test (default: those of agent-video-editor). The same model then compares
+them without skills and without being told which is which, once in each order. Only a storyboard preferred in both orders
+wins. No service outside this computer is asked. Run it again with the same `--out` to continue or to add recordings, and
+keep that folder out of the repository because it holds the words of the recordings. Changing the tested set or the
+storyboard guidance starts a new comparison and rebuilds both storyboards.
+
+Measured on 2026-12-23 with one local model (the server gives its name only as `local`): seven comparisons on six
+recordings.
+
+| Recording | In the first order | In the swapped order | Result |
+|---|---|---|---|
+| Walk | without | with | tie |
+| Interview | with | with | the new skills |
+| Documentary | with | without | tie |
+| Second vlog | without | with | tie |
+| Interview with silent clips | with | with | the new skills |
+| Silent footage | without | with | tie |
+| Silent footage with a note from the maker | with | with | the new skills |
+
+Three wins, no loss, four ties, so `pacing-and-cuts` and `hook-and-retention` stay in the storyboard job. This is a weak
+result: by chance alone three wins out of three happen one time in eight, the last two rows are the same footage, and in
+every tie the model preferred the same place twice. The checks refused 18 of the model's proposals with the new skills and
+20 without. The storyboards took about 10 % longer to make, leaving out the walk, whose time includes loading the model. The plan, the ideas, the critic and the notes use the new
+skills too, and were not measured.
 
 ## Co-pilot
 
@@ -231,7 +283,7 @@ In Studio, choose **Off**, **Advise** or **Run it** on the last step of a new pr
 tab. Studio remembers the choice for that project. If the control is unavailable, check the profile’s
 allowed services and local model under **Settings → AI services**.
 
-After the run, open **Review → Co-pilot**. Expand **Edit brief** for the full plan. Select a critic’s
+After the run, open **Review → [Agent](how-to/agent-panel.md) → Co-pilot**. Expand **Edit brief** for the full plan. Select a critic’s
 time to jump to that moment in the player. **Apply** and **Undo** change one edit at a time and leave
 your pending feedback alone. Run again with the co-pilot off to update the video.
 

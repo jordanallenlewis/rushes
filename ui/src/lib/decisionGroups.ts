@@ -43,7 +43,7 @@ function stageGroups(decisions: Decided[]): DecisionGroup[] {
   for (const decision of decisions) byStage.set(decision.stage ?? '', [...(byStage.get(decision.stage ?? '') ?? []), decision]);
   return [...byStage.entries()].map(([stage, list]) => {
     const items = [...list].sort((a, b) => a.t - b.t);
-    const plain = stage ? plainStage(stage).replace(/^the /, '') : 'Other decisions';
+    const plain = stage && plainStage(stage) !== stage ? plainStage(stage).replace(/^the /, '') : 'Other decisions';
     return {
       id: `other:${stage || 'misc'}` as DecisionGroupId,
       name: plain.charAt(0).toUpperCase() + plain.slice(1),

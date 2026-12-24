@@ -123,8 +123,9 @@ describe('trims and camera moves (W1, MV1)', () => {
     expect(tr[1].text).toBe('Kept repeated “the the”: too close to the next word to cut cleanly');
     expect(tr.every((d) => !d.votable)).toBe(true);
     const mv = list.find((d) => d.kind === 'move')!;
-    expect(mv).toMatchObject({ t0: 12.4, t1: 13.4, label: 'Camera punch in', votable: true });
-    expect(mv.text).toBe('Zoom 100% to 112% · covers the jump cut');
+    expect(mv).toMatchObject({ t0: 12.4, t1: 13.4, label: 'Camera zoom', votable: true });
+    expect(mv.text).toBe('Zoom 100% to 112%');
+    expect(mv.reason).toBe('covers the jump cut');
   });
   it('a move vote is valid feedback; trims never count as open', () => {
     const fb = vote(emptyFeedback(), list.find((d) => d.kind === 'move')!, 'reject');

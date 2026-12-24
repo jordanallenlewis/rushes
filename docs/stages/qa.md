@@ -24,6 +24,12 @@ the master is made. QA checks the measurements at each delivered strength and li
 
 See `out/qa.json` under `info.tools` for the evidence, including on a failed check. For new renders Rushes matches graphics and generated inserts against the overlay IDs in the master and effects against the delivered mix. The completed run also lists the tools in `out/features.json`. Thumbnails run alongside QA and check their scene result when their own stage finishes. Their row appears in the final summary.
 
+The same gate fails a job a language model did without its editing skills (`work/ai_jobs.json` lists the skills of every
+call). Rushes checks the assigned names and forms. A cached stage keeps its evidence across resumes. Running the
+stage again replaces that evidence even if only rules ran. Older records without a skills field are marked as legacy.
+Jobs that end after QA, such as thumbnails and Shorts, are checked when the run finishes. A failure updates the QA
+report, stage state and failure event even if QA was cached.
+
 Each motion graphic needs its own evidence in `work/graphics.json`. A template, font or word entrance Cinetic
 does not support can use HyperFrames. A successful card cannot excuse a failed, blank or missing one. For sound
 effects, a generated sound that cannot fit between words needs both provider provenance and the recorded reason
@@ -101,6 +107,7 @@ Every gate is a measurement against a number, so the same master always gets the
 | `edl_valid` | The edit list has no validator rejections. |
 | `voice_lead` | With `cut.voice_lead_frames` set: at every measured picture change the voice leads (or trails) the picture by more than 0 and at most 15 frames. Both are measured in the master, the voice in its level and the picture in the difference between frames. A change with no pause in the sound, or no visible step, is listed in `info.voice_lead` as not measured; with none measured there is no gate. |
 | `cold_open_complete` | The line copied to the head of the edit (`cut.cold_open`) plays whole sentences, with no word of it or around it cut off. |
+| `cuts_on_beat` | When the cut was laid on the music (`cut.on_beat`): every cut, and the end, is within 1.5 frames or 40 ms (the larger) of a beat of the music in the finished file. Where the music plays is measured by lining the track up with the delivered sound; where a cut is, from the picture when it shows clearly, else from the edit list. Fails too when the track is not heard where it was planned. `info.cuts_on_beat` has the worst distance and the share within the limit. |
 | `scene_cut_in_piece` | No kept piece crosses a hard picture cut in the source into another shot (a transition or a card), or over damaged source frames, without a picture hold over it (`edl.json` piece `hold`). |
 | `scan_clean` | `scan` left nothing to review. |
 | `privacy_reocr` | With `scan.ocr` on: the master is OCR'd again every `qa.reocr_step` seconds (1 by default, plus its last frame), and no secret or personal datum may be readable in it. A blurred hit cannot be read, so a readable one is text the scan's samples missed or a blur that does not cover it. Hits the scan reported under `scan.on_hit = "warn"` are allowed. `info.privacy_reocr` lists when and which rule, masked. Without the OCR extra the gate fails: the master was not checked. |
@@ -119,6 +126,10 @@ Every gate is a measurement against a number, so the same master always gets the
 | `align_coverage` | Only when transcribe aligned the words (`work/transcribe.json` `timing: aligned`): at most `qa.max_align_spread` seconds of words placed in equal parts with no timing (`work/words.json` `placed: spread`; in a words.json from before `placed`, a run of three or more unaligned words of one length, end to end). A warning only when under `qa.min_align_coverage` of the words aligned (the rest keep the recogniser's times; word-level trims there stay in, `why: unaligned`). `info.alignment` holds `coverage`, `unaligned_s` and `spread_s`. |
 | `master_speech` | Only with `qa.retranscribe` on: the finished master is transcribed again (whisper.cpp or faster-whisper, never a sidecar) and lined up word by word with the words the plan keeps. Fails on a planned word right at a join that is not heard or is heard twice (a clipped first or last word) and on heard words the plan removed (a kept false start or retake). `info.master_speech.lines` has one short line per failing join; `out/qa_joins/` a picture of either side of each flagged join. Skipped with a note when no speech engine is installed. |
 | `master_speech_timing` | With `master_speech`, a warning: caption words the speech no longer matches (`caption_mismatch`) and words heard more than `qa.max_word_shift_frames` from their planned time (`shifted`). |
+| `words_audible` | A warning. Only with `qa.retranscribe` on, and music or effects in the mix: each word they hide is named, with its time and the sound over it (`info.words_audible.hidden`). A word missing from the master's transcript is read again on its own (1.5 s of sound on each side), in the master and in the finished voice without music and effects (`work/voice_bus.wav`); it counts as hidden only when the master still lacks it and the voice alone says it. At most 12 such places are read again; a notice says from when on the rest was not checked. |
+| `starts_soon` | A warning when nobody speaks and nothing moves within one second of the first frame (2 % of the picture changing within 0.2 s counts as moving). |
+| `graphics_on_word` | A warning when a rendered stat, quote, link or phrase card enters more than 0.5 s before its word: the number its title shows when that number is said within 5 s, else the phrase or sentence it is tied to. Titles, chapters, name labels and end cards belong to no word. A time set in `edits.json` is not judged. |
+| `end_screen_captions` | A warning, only with `graphics.end_screen` on: a burned caption lies under the video or the subscribe button while the end screen shows (as drawn, else over the last `hold` seconds, 5 to 20). |
 | `lint` | No hard match from `lint.banned` in the caption text. Soft matches (`lint.soft`) are reported only. |
 | `matte_stability` | Only when the matte stage matted pieces: each piece's matte flickers at most `qa.matte_stability` (share of pixels crossing alpha 0.5 per frame, static-camera frames). |
 | `matte_dropout` | Only when the matte stage matted pieces: no part of the subject disappears from the matte for a few frames while the camera still shows it (every frame is checked). |
@@ -164,6 +175,19 @@ Every gate is a measurement against a number, so the same master always gets the
 | `subject_step` | Checks cuts within one known camera setup after correction. The limit is `qa.max_subject_step` (18 luma levels by default). With exposure off, violations warn. Under `auto`, a residual step at the correction cap also warns. An uncapped violation can still fail. `info.subject_step` gives the worst failing cut or, if none fails, the largest measured step. |
 | `subject_exposure` | Warn-only when the delivered master's camera subject remains low while its scene still has unused highlight range. `info.subject_exposure` records subject p75, scene p95/p99, sample count and the reason. A dark subject alone never fails this test. |
 
+How often the four practice warnings above (`rushes.practice`) were wrong, measured on finished runs before any of them may
+fail a run (they never do today):
+
+| Warning | Measured on | Reported | Wrong |
+|---|---|---|---|
+| `starts_soon` | 13 runs with speech | 0 | 0. None had a dead opening, so what it misses was not measured. |
+| `graphics_on_word` | 14 cards in 4 runs | 1 | 0: the card showed its number 2.9 s before it was said. |
+| `end_screen_captions` | 6 runs, checked as if an end screen had been asked for | 0 | 0 |
+| `words_audible` | 635 words in 6 runs with music | 1 | 1. With a single reading of the master it would have been 57. |
+
+As a control for `words_audible`, 21 words in 7 runs were buried under noise 20 dB over the voice: 16 were named. A
+recogniser can guess a buried word from its sentence, so a pass is no proof that a listener hears every word.
+
 Alternatives:
 
 | Tool | Licence | Note |
@@ -198,14 +222,14 @@ Alternatives:
 | `qa.min_align_coverage` | `0.9` | Share of words that must align on the audio, else `align_coverage` warns. |
 | `qa.max_align_spread` | `1.0` | Seconds of words spread evenly (no timing) above which `align_coverage` fails. |
 | `qa.max_static_s` | `0.0` | Longest stretch (s) with no picture event before `static_stretch` fails; 0 = off. A creator edit keeps it near 20. |
-| `qa.retranscribe` | `false` | Transcribe the finished master again and compare it with the plan (`master_speech`, `master_speech_timing`). Costs one recogniser pass over the master. |
+| `qa.retranscribe` | `false` | Transcribe the finished master again and compare it with the plan (`master_speech`, `master_speech_timing`, `words_audible`). Costs one recogniser pass over the master. |
 | `qa.max_word_shift_frames` | `6.0` | Most frames a word may be heard from its planned time before `master_speech_timing` warns. |
 | `lint.banned` | `[]` | Regexes that must never appear in public text. |
 | `lint.soft` | marketing-words regex | Regexes reported but not failed. |
 
 ## Inputs and outputs
 
-- Input: `out/master.mp4`, `work/edl.json`, `work/ingest.json`, `work/layout.json`, `work/scan.json`, `work/captions.json`, `work/words_out.json`, and
+- Input: `out/master.mp4`, `work/edl.json`, `work/music.json`, `work/ingest.json`, `work/layout.json`, `work/scan.json`, `work/captions.json`, `work/words_out.json`, and
   `work/voice_bus.wav` for the informational voice measurements and tone gates.
 - `out/qa.json`: `pass`, per-gate results, `failed`, `warned`, `notices`, and details (resolution, durations, loudness figures, informational voice LRA and per-30-second speech p90 spread, black runs, long pauses, caption lint notes, overlay collisions, VMAF or why it was not measured). `audio_offset` is measured after the intro when one is joined (`master.json` `intro_frames`); `info.audio_offset_ms.bumpers` then says the intro and outro audio themselves are not checked, and a master joined by a render that did not record `intro_frames` is not measured and gets a notice (`audio_offset: not checked (...)`).
 - `out/qa.json` `engines`: one row per stage that ran and engine or external program it used: `stage`, `engine`, `family`, `backend` (for example `cpu`, `remote:cuda`, `encoder libx264`), `version`, `licence`, `isolation` (`inproc`, `subprocess`, `program`). Port engines (matte, face, depth, graphics) come from what `ctx.engines` recorded; external programs and ASR/cut engines get their licence from the component registry. Disabled stages list nothing.

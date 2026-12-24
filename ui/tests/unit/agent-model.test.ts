@@ -39,6 +39,7 @@ describe('agent model', () => {
     expect(s.uncertain).toHaveLength(1);
     expect(s.uncertain[0].default).toBe('cut it');
     s = agentReduce(s, e('resolved', { id: 'u1' }));
+    expect(s.resolved[0]).toMatchObject({ question: 'Keep the cough at 0:12?', answer: 'cut it' });
     expect(s.uncertain).toHaveLength(0);
     s = agentReduce(s, e('now', { text: 'x' }));
     s = agentReduce(s, { ...e('run_start', { stage: null }), run: 'r2' });
@@ -59,14 +60,14 @@ describe('agent model', () => {
 });
 
 describe('agent after the run', () => {
-  it('run_end leaves the agent waiting for the review, unless a waiting event says otherwise', () => {
+  it('run_end clears recorded waits', () => {
     let a = agentReduce(emptyAgent(), { type: 'run_start', run: 'r' });
     a = agentReduce(a, { type: 'now', run: 'r', text: 'Rendering the master', stage: 'render', t: 1, seq: 1 } as never);
     const ended = agentReduce(a, { type: 'run_end', run: 'r', ok: true } as never);
     expect(ended.now).toBeNull();
-    expect(ended.waiting?.text).toBe('Waiting for your review');
+    expect(ended.waiting).toBeNull();
     const told = agentReduce(agentReduce(a, { type: 'waiting', run: 'r', on: 'user', text: 'Sign off the look' } as never), { type: 'run_end', run: 'r', ok: true } as never);
-    expect(told.waiting?.text).toBe('Sign off the look');
+    expect(told.waiting).toBeNull();
   });
 });
 
@@ -79,10 +80,19 @@ describe("serve's own considering / decided (events.py)", () => {
     expect(s.considering!.candidates.map((c) => [c.label, c.score])).toEqual([['scale 1', 0.27], ['scale 1.12', 0.73], ['5', 0.1]]);
     s = agentReduce(s, { ...b, seq: 2, type: 'decided', message: 'punch-in at 12.40 s', reason: 'covers the jump cut', chosen: { kind: 'punch-in', scale0: 1, scale1: 1.12 }, rejected: [{ scale: 1, score: 0.27 }], confidence: 0.865, decision_id: 'move:5c1e0a9b2d', candidates: null, scores: null } as never);
     expect(s.considering).toBeNull();
-    expect(s.decisions[0]).toMatchObject({ choice: 'Push in to 112% at 0:12', raw: 'punch-in at 12.40 s: kind punch-in · scale0 1 · scale1 1.12', why: 'covers the jump cut', decision: 'move:5c1e0a9b2d', confidence: 0.865, rejected: [{ label: 'No push-in' }] });
+    expect(s.decisions[0]).toMatchObject({ choice: 'Zoom in to 112% at 0:12', raw: 'punch-in at 12.40 s: kind punch-in · scale0 1 · scale1 1.12', why: 'covers the jump cut', decision: 'move:5c1e0a9b2d', confidence: 0.865, rejected: [{ label: 'No zoom' }] });
   });
   it('chosen null means every option was rejected', () => {
     const s = agentReduce(emptyAgent(), { ...b, seq: 3, type: 'decided', message: 'jump cut at 4.00 s', reason: 'no face on one side', chosen: null } as never);
     expect(s.decisions[0].choice).toBe('jump cut at 4.00 s: none of them');
   });
+});
+
+it('retains clip-relative playback and the chosen take after run_end', () => {
+  const candidates = [
+    { label: 'Take 1', source: 'first.mp4', start: 3, duration: 2, score: 0.9, recommended: false },
+    { label: 'Take 2', source: 'next.mp4', start: 0, duration: 1, score: 0.8, recommended: true },
+  ];
+  const s = fold([e('decided', { stage: 'retakes', message: 'take of line 4', candidates }), e('run_end')]);
+  expect(s.decisions[0].takes).toMatchObject({ question: 'Script line 4', candidates });
 });

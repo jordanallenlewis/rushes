@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["core", "src-tauri"]
+members = ["core", "setup", "src-tauri"]
 # `cargo test` and `cargo build` here need no WebKit or WebView2: the app itself is built by the Tauri CLI (README.md).
-default-members = ["core"]
+default-members = ["core", "setup"]
 
 [workspace.package]
 # The one version number of Rushes, as SemVer (0.4.0-rc.1 is 0.4.0rc1 in pyproject.toml). Never edit it here:

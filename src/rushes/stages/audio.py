@@ -437,6 +437,8 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
             A = {**A, "music": str(bed)}
     if dip := peak_dip(ctx, edl):
         A = {**A, "peak_dip": dip}
+    if start := soundrun.music_start(ctx):
+        A = {**A, "music_start_s": start}
     beds_fn, sound = soundrun.plan_beds(ctx, A, words, edl)
     try:
         rep = voice_chain.finish(
@@ -527,6 +529,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
     """The cut's files, what is said (the dip before the peak), and the sound library's files the beds may use (hashed:
     a changed track re-runs audio)."""
     files = [ctx.w(f) for f in ("voice.wav", "edl.json", "words.json", "scan.json", "sentences.json", "salience.json")]
+    files += [f for f in (ctx.w(soundrun.MUSIC_FILE),) if f.exists()]  # the track the cut was laid on
     files += soundrun.library_files(ctx)
     if ctx.p("intro.place", "after_hook") == "after_hook" and ctx.p("render.intro"):
         files.append(Path(str(ctx.p("render.intro"))).expanduser())
@@ -594,6 +597,7 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
             "sound.music_where",
             "sound.bookend_max_s",
             "sound.music_gap_db",
+            "sound.music_start",
             "sound.beat_align",
             "sound.ambience",
             "sound.ambience_db",
@@ -607,7 +611,12 @@ def generated_bed(ctx: Ctx, A: dict, rep: dict) -> Path | None:
     inputs=_inputs,
     outputs=["work/mix.wav", "work/audio.json", "work/voice_bus.wav", "work/fx_bus.wav"],
     tool="ffmpeg",
-    needs=[*(f"work/{n}" for n in ("voice.wav", "edl.json", "words.json", "scan.json", "sentences.json", "salience.json"))],
+    needs=[
+        *(
+            f"work/{n}"
+            for n in ("voice.wav", "edl.json", "words.json", "scan.json", "sentences.json", "salience.json", "music.json")
+        )
+    ],
     writes=[
         "work/df/**",
         "work/denoise/**",
@@ -724,6 +733,8 @@ def audio(ctx: Ctx) -> None:
         total = float(sf.info(str(voice)).duration) + tail
         last = max((b for _a, b in words), default=total - 1.5)
         f0 = min(max(last, total - TAIL_FADE_S), total - 0.2)
+        start = soundrun.music_start(ctx)
+        skip = f"atrim=start={start:.6f},asetpts=PTS-STARTPTS," if start else ""
         run(
             [
                 "ffmpeg",
@@ -738,7 +749,7 @@ def audio(ctx: Ctx) -> None:
                 mp,
                 "-filter_complex",
                 (f"[0:a]apad=pad_dur={tail:.6f},asplit[vs][vm];" if tail > 0 else "[0:a]asplit[vs][vm];")
-                + f"[1:a]aformat=sample_rates=48000:channel_layouts=mono,volume=-{duck}dB[m];[m][vs]sidechaincompress=threshold=0.02:ratio=8:attack=50:release=600,"
+                + f"[1:a]{skip}aformat=sample_rates=48000:channel_layouts=mono,volume=-{duck}dB[m];[m][vs]sidechaincompress=threshold=0.02:ratio=8:attack=50:release=600,"
                 f"afade=t=out:st={f0:.4f}:d={total - f0:.4f}:curve=hsin[md];"
                 f"[vm][md]amix=inputs=2:duration=first:normalize=0[out]",
                 "-map",

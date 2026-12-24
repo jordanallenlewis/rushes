@@ -48,6 +48,7 @@ sample the picker falls back to distinct pictures sampled across the edit.
 from __future__ import annotations
 
 import functools
+import io
 import itertools
 import math
 import os
@@ -71,6 +72,9 @@ CANDIDATES = 24
 SAMPLE = 32  # uniformly spaced face frames for take-relative expression scales
 SCORE_W = 320  # sharpness is measured at this width
 PRESELECT_W = 320  # cheap candidate metrics never decode wider than this
+PICTURE_W = 640  # pictures of the edit are judged at this width: enough for a face and for a sign's words
+STORY = 0.15  # a named moment of the edit wins between about equal pictures, not over a clearly better one
+OUTSIDE_EDIT = 0.9  # a portrait from outside the edit loses to an equal picture the video shows
 MEASURE_W = 960  # frames are decoded this wide for the landmarker
 EAR_REJECT = 0.75
 MOUTH_SPREAD_FLOOR = 0.005  # landmark noise must not make a nearly constant mouth's MAD hypersensitive
@@ -316,6 +320,7 @@ def _ppm_frames(stream) -> Iterator[np.ndarray]:  # noqa: ANN001 - a binary pipe
 
 
 SEEK_GAP_S = 5.0  # decode on over a shorter gap between wanted frames; a seek decodes up to a keyframe interval (1-5 s)
+RUN_FRAMES = 1000  # most frames one decode selects: their numbers are on its command line (32,767 characters on Windows)
 READ_AHEAD = 8  # decoded frames waiting while the caller measures the previous ones (~1.5 MB each at 960 px)
 
 
@@ -370,8 +375,9 @@ def grab_many(
 ) -> Iterator[tuple[list[float], np.ndarray | None]]:
     """``(times, rgb)`` for every distinct frame behind ``times`` (rush seconds), in frame order: the same pixels as
     ``grab_rgb(src, t, w)`` for each of those times, from **one** sequential decode that keeps only the frames asked
-    for (a seek per frame decodes a whole GOP of a 4K rush each time). A variable-rate rush, or a decode that ends
-    early, falls back to one ``grab_rgb`` per remaining time. ``threads``: the decoder's threads (0 = ffmpeg's own).
+    for (a seek per frame decodes a whole GOP of a 4K rush each time); a list longer than ``RUN_FRAMES`` takes more than
+    one. A variable-rate rush, or a decode that ends early, falls back to one ``grab_rgb`` per remaining time.
+    ``threads``: the decoder's threads (0 = ffmpeg's own).
     ``work_height``: frames at most this tall as well (0 = no limit)."""
     want = sorted({round(float(t), 3) for t in times})
     if not want:
@@ -387,6 +393,8 @@ def grab_many(
     order = sorted(by_index)
     # a refinement pass asks for a few frames beside each other: from a seek on, not from the start of the rush
     cuts = [i for i in range(1, len(order)) if order[i] - order[i - 1] > SEEK_GAP_S * fps]
+    edges = [0, *cuts, len(order)]
+    cuts = [i for a, z in itertools.pairwise(edges) for i in range(a, z, RUN_FRAMES)][1:]
     if order[0] > SEEK_GAP_S * fps or cuts:
         for a, z in itertools.pairwise([0, *cuts, len(order)]):
             yield from _grab_run(src, {k: by_index[k] for k in order[a:z]}, w, threads, decode_args, work_height)
@@ -1232,14 +1240,32 @@ def pick_frames(
     ]
 
 
-def presenter_faces(rush: dict, windows: list[tuple[float, float]] | None) -> list[dict]:
-    """Keep the original whole-take search when a presenter appears in the edit."""
+GLIMPSE_SHARE = 0.05  # of the edit's samples: below it a face is a glimpse, not somebody on camera
+SURE_FACE = 0.8  # YuNet's score for a real face; its lookalikes (a glove, a helmet, a bolt pattern) stay below
+
+
+def presenter_faces(rush: dict, windows: list[tuple[float, float]] | None, spoken: bool | None = None) -> list[dict]:
+    """The whole take's face track when a presenter appears in the edit, else nothing.
+
+    A face track alone is no presenter. Without one the pictures come from the edit's best shots (`rushes.thumbs.pictures`)
+    instead of a portrait search that such footage cannot pass. Two kinds of track are set aside: a weak and rare glimpse
+    (a detail that looks like a face), and, when nobody speaks (``spoken`` False: the take has a transcript and it is
+    empty), people who hardly ever turn to the camera."""
     track = rush.get("faces") or []
     boxes = [sample for sample in track if sample.get("box")]
     if not boxes:
         return []
-    if windows is not None and not any(start <= sample["t"] < end for sample in boxes for start, end in windows):
-        return []
+    if windows is not None:
+        edit = [sample for sample in track if any(start <= sample["t"] < end for start, end in windows)]
+        seen = [sample for sample in edit if sample.get("box")]
+        if not seen:
+            return []
+        limit = GLIMPSE_SHARE * len(edit)
+        scores = [sample.get("score") for sample in seen]
+        if len(seen) < limit and all(score is not None and score < SURE_FACE for score in scores):
+            return []
+        if spoken is False and sum(bool(sample.get("frontal", True)) for sample in seen) < limit:
+            return []
     # YuNet can briefly lock onto a small, stationary detail. Require all four signs
     # (rare, stationary, small and weak) before discarding an otherwise valid track.
     jitter = (rush.get("face_stats") or {}).get("jitter")
@@ -1273,10 +1299,22 @@ def pick_frame_scores(
     position: str = "auto",
     minimum: int = 10,
     steps_s: dict[str, float] | None = None,
+    view: Callable[[np.ndarray, list[list[float]]], tuple[int, int, int, int]] | None = None,
+    pictures_only: bool = False,
+    height_share: float = 0.47,
+    headline: list[str] | None = None,
+    screens: list[tuple[float, float]] | None = None,
+    unusable: list[dict] | None = None,
 ) -> list[dict]:
     """The same picks as :func:`pick_frames`, with the auditable components used to rank every returned frame.
     For pictures, ``windows`` (edit shots), ``moments`` (story beats) and ``excluded`` (privacy) are take-time spans.
-    ``position`` locates the headline and ``minimum`` is the perceptual hash distance between views.
+    ``position`` locates the headline, ``minimum`` is the perceptual hash distance between views and ``view(rgb, face
+    boxes)`` gives the part of a frame that the cover shows (the whole frame by default): a picture is judged on that part.
+    ``pictures_only``: no search for a presenter's portrait; the edit's pictures and portraits of whoever is in them
+    compete on one scale (`rushes.thumbs.pictures`). ``height_share`` and ``headline``: the room and the words of the headline.
+    ``screens``: the take-time spans that show a recorded screen. Every picture's ``strength`` is its score before what the
+    edit prefers (a story moment, a shot the video shows), and ``scene`` the same without what a portrait adds.
+    ``unusable`` receives the best record of each shot without a usable picture.
     ``limits``: ``min_eye_open``, ``max_pucker``, ``min_face_sharpness``, ``max_mouth_open`` (``LIMITS`` by default).
     ``need``: how many picks must meet the limits (default ``n``); when fewer do, the limits relax step by step
     (`relax_steps`) and every record carries the ``limits`` and ``relax_step`` it was chosen under. ``threads``: the
@@ -1287,7 +1325,7 @@ def pick_frame_scores(
     r = _rush_entry(analysis, rush)
     off = float(r.get("offset") or 0.0)
     track = list(r.get("faces") or [])
-    faces = presenter_faces(r, windows)
+    faces = [] if pictures_only else presenter_faces(r, windows)
     if faces:
         meas = default_measure() if measure is True else (measure or None)
         try:
@@ -1320,21 +1358,67 @@ def pick_frame_scores(
         times = [float(s["t"]) for s in [*track, *(r.get("activity") or [])]]
         windows = [(min(times), max(times))] if times else []
     plan = pictures.samples(windows, moments or [], excluded or [], max_candidates, off)
+    scenes = [float(scene["t"]) for scene in r.get("scenes") or []]
+    boxed = [sample for sample in track if sample.get("box") and (sample.get("score") or 0) >= pictures.SURE_FACE]
+    clear = [s for s in boxed if not any(a - 0.2 <= float(s["t"]) <= b + 0.2 for a, b in excluded or [])]
+    beside = pictures.portraits(clear, windows, scenes, off) if pictures_only else {}
+    inside = set(plan)
+    for t, shot in beside.items():
+        plan.setdefault(t, (shot, 0.0))
     rows = []
     previews = {}
-    cuts = [float(scene["t"]) + off for scene in r.get("scenes") or []]
-    for ts, rgb in grab_many(rush, list(plan), SCORE_W, threads, decode_args, work_height):
+    palettes: dict[float, np.ndarray] = {}
+    shown: dict[float, bytes] = {}  # what the cover shows of each frame, small enough to keep
+    cuts = [t + off for t in scenes]
+    meas = default_measure() if boxed and pictures_only and measure is True else None
+    hint = _face_hints() if pictures_only else None
+    looks_at_faces = getattr(meas, "name", "") == "mediapipe-face-landmarker"
+    for ts, rgb in grab_many(rush, list(plan), PICTURE_W, threads, decode_args, work_height):
         if rgb is None:
             continue
         t = ts[0]
         shot, story = plan[t]
-        metrics, previews[t] = pictures.picture(rgb, quality(rgb), position)
+        people = _people_at(boxed, t - off, rgb.shape)
+        frame_h, frame_w = rgb.shape[:2]
+        sure = [face["box"] for face in people if face["box"][3] >= pictures.SMALL_FACE * frame_h]
+        looks = (meas(t, _around(rgb, sure[0])) or {}) if meas and looks_at_faces and sure else None
+        crops = {view(rgb, boxes) for boxes in ([], sure)} if view else {(0, 0, frame_w, frame_h)}
+        hints = hint(rgb) if hint else []
+        screen = any(a <= t - off <= b for a, b in screens or [])
+        best = None
+        for x, y, w, h in sorted(crops, reverse=True):  # the whole view, and closer on the person
+            part = np.ascontiguousarray(rgb[y : y + h, x : x + w])
+            inside_part = [{**face, "box": [face["box"][0] - x, face["box"][1] - y, *face["box"][2:]]} for face in people]
+            scored, preview = pictures.picture(
+                part,
+                quality(rgb),
+                position,
+                inside_part,
+                looks,
+                height_share,
+                [[b[0] - x, b[1] - y, *b[2:]] for b in hints],
+                screen,
+            )
+            if best is None or scored["total"] > best[0]["total"]:
+                best = scored, preview, part, [x / frame_w, y / frame_h, w / frame_w, h / frame_h]
+        assert best is not None
+        metrics, previews[t], part, metrics["view"] = best
+        palettes[t] = pictures.palette(rgb)
+        packed = io.BytesIO()
+        Image.fromarray(part).save(packed, "JPEG", quality=95)
+        shown[t] = packed.getvalue()
         transition = any(abs(cut - t) < 0.2 for cut in cuts)
-        metrics["total"] *= (1 + 0.45 * story) * (0.1 if transition else 1)
+        metrics["strength"] = metrics["total"]
+        metrics["total"] *= (1 + STORY * story) * (0.1 if transition else 1)
+        away = 0.0 if t in inside else pictures.outside_edit(t - off, windows)
+        if away:
+            metrics["total"] *= OUTSIDE_EDIT
         rows.append(
             {
                 "t": t,
                 "shot": shot,
+                "in_edit": not away,
+                "screen": screen,
                 "story": story,
                 "transition": transition,
                 "pose": None,
@@ -1345,7 +1429,64 @@ def pick_frame_scores(
         )
         if on_progress:
             on_progress(len(rows) / len(plan), "scoring pictures")
-    return pictures.distinct(rows, previews, n, minimum)
+    if meas and hasattr(meas, "close"):
+        meas.close()
+
+    # A person from far outside the edit belongs on its cover only when the place is the same (not the room next door).
+    ours = [palettes[row["t"]] for row in rows if row["in_edit"]]
+    rows = [
+        row
+        for row in rows
+        if row["in_edit"]
+        or pictures.outside_edit(row["t"] - off, windows) <= pictures.NEAR_EDIT_S
+        or pictures.resemblance(palettes[row["t"]], ours) >= pictures.SAME_PLACE
+    ]
+
+    def words_factor(row: dict) -> float:
+        from .assemble import _ocr_rows  # noqa: PLC0415 - the one OCR wrapper; optional engine
+
+        part = Image.open(io.BytesIO(shown[row["t"]])).convert("RGB")
+        return pictures.words_in_picture(_ocr_rows(part), part.size, headline or [], bool(row.get("screen")))
+
+    return pictures.distinct(rows, previews, n, minimum, words_factor if pictures_only else None, unusable)
+
+
+FACE_HINT = 0.35  # detector score from which words stay off a place
+
+
+def _face_hints() -> Callable[[np.ndarray], list[list[float]]] | None:
+    """The face detector at a low threshold: boxes in pixels of what may be a face (a visor, a mask, a face from the
+    side). Too uncertain for a portrait, good enough to keep the headline off it. None when it cannot run here."""
+    from ..engines import face as F  # noqa: PLC0415
+
+    try:
+        if not F._yunet_probe("cpu"):  # noqa: SLF001
+            return None
+        session = F._yunet_session(str(F._model(F.YUNET_MODEL)), "cpu")  # noqa: SLF001
+    except Exception:  # noqa: BLE001 - an optional engine or model
+        return None
+
+    def hints(rgb: np.ndarray) -> list[list[float]]:
+        found = F.yunet_detect(session, rgb, FACE_HINT, 0.3)
+        return [[float(v) for v in box[:4]] for box, _points in found if box[3] >= 0.08 * rgb.shape[0]]
+
+    return hints
+
+
+def _around(rgb: np.ndarray, box: list[float]) -> np.ndarray:
+    """The face with its head and shoulders: the landmarks miss a small face in a whole frame."""
+    x, y, w, h = box
+    part = rgb[max(0, int(y - 0.8 * h)) : int(y + 1.8 * h), max(0, int(x - w)) : int(x + 2 * w)]
+    return np.ascontiguousarray(part)
+
+
+def _people_at(boxed: list[dict], t: float, shape: tuple[int, ...]) -> list[dict]:
+    """The analysis' face at take time ``t``: its box in the pixels of a frame of ``shape``, and its yaw."""
+    near = min(boxed, key=lambda sample: abs(float(sample["t"]) - t), default=None)
+    if near is None or abs(float(near["t"]) - t) > 0.15:
+        return []
+    x, y, w, h = near["box"][:4]
+    return [{"box": [x * shape[1], y * shape[0], w * shape[1], h * shape[0]], "yaw": near.get("yaw")}]
 
 
 def _pick_faces(

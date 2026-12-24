@@ -10,13 +10,13 @@ const event = (type: string, stage: string | null, extra: Record<string, unknown
   schema: 'rushes.event/1', seq: seq++, t: 1000 + seq, run: 'r1', type, stage, ...extra,
 });
 const fold = (events: unknown[]): RunView => reduceAll(events as never);
-const STAGES = ['ingest', 'picture', 'graphics', 'render'];
+const STAGES = ['ingest', 'picture', 'render', 'qa'];
 const started = () => event('run_start', null, { stages: STAGES, take: 'take', outdir: 'out', profile: 'talking-head' });
 
 describe('phase rail', () => {
   it('gives each phase the share of the rail its expected time is of the whole', () => {
     const view = fold([started()]);
-    const ps = phases(view, { ingest: 10, picture: 60, graphics: 20, render: 10 });
+    const ps = phases(view, { ingest: 10, picture: 60, render: 20, qa: 10 });
     expect(ps.map((p) => p.expected)).toEqual([10, 60, 20, 10]);
     const shares = phaseShares(ps);
     [0.1, 0.6, 0.2, 0.1].forEach((want, i) => expect(shares[i]).toBeCloseTo(want, 5));
@@ -24,7 +24,7 @@ describe('phase rail', () => {
   it('counts a step never timed as an average one, and keeps a short phase wide enough for its name', () => {
     const view = fold([started()]);
     expect(phases(view, { picture: 30 }).map((p) => p.expected)).toEqual([30, 30, 30, 30]);
-    const shares = phaseShares(phases(view, { ingest: 1, picture: 500, graphics: 1, render: 498 }));
+    const shares = phaseShares(phases(view, { ingest: 1, picture: 500, render: 1, qa: 498 }));
     expect(Math.min(...shares)).toBeGreaterThan(0.06);
     expect(shares.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 6);
   });
@@ -34,7 +34,7 @@ describe('phase rail', () => {
       event('start', 'ingest', { index: 0, of: 4 }), event('done', 'ingest', { secs: 12, cache: 'miss' }),
       event('start', 'picture', { index: 1, of: 4 }), event('progress', 'picture', { fraction: 0.25 }),
     ]);
-    const [cut, look, pack] = phases(view, { ingest: 10, picture: 60, graphics: 20, render: 10 });
+    const [cut, look, pack] = phases(view, { ingest: 10, picture: 60, render: 20, qa: 10 });
     expect(cut).toMatchObject({ state: 'done', progress: 1, secs: 12 });
     expect(look).toMatchObject({ state: 'running', secs: null });
     expect(look.progress).toBeCloseTo(0.25, 5);
@@ -53,18 +53,18 @@ describe('background tasks', () => {
       event('start', 'ingest', { index: 0, of: 4 }), event('done', 'ingest', { secs: 10, cache: 'miss' }),
       event('start', 'picture', { index: 1, of: 4 }), event('progress', 'picture', { fraction: 0.5, eta_s: 30 }),
     ]);
-    const secs = { 'kitchen/talking-head': { ingest: 10, picture: 60, graphics: 20, render: 10 } };
+    const secs = { 'kitchen/talking-head': { ingest: 10, picture: 60, render: 20, qa: 10 } };
     const { active, finished } = taskRows([run({ run_id: 'run-2' })], takes, { 'kitchen/talking-head': view }, secs, now);
     expect(finished).toEqual([]);
     expect(active).toHaveLength(1);
-    expect(active[0]).toMatchObject({ id: 'run-2', name: 'Kitchen tour', state: 'running', phase: 'Look & sound · Planning the picture', elapsed: 100 });
+    expect(active[0]).toMatchObject({ id: 'run-2', name: 'Kitchen tour', state: 'running', phase: 'Picture and sound · Planning the picture', elapsed: 100 });
     expect(active[0].progress).toBeCloseTo(0.4, 5);
     expect(active[0].left).toBeGreaterThan(30);
   });
   it('names the step of the last event before the stream has answered, and never trusts the stream of an older run', () => {
     const old = fold([started(), event('run_end', null, { ok: true, failed: null, secs: 3 })]);
     const row = taskRows([run({ last_event: { stage: 'retakes' } as never })], takes, { 'kitchen/talking-head': old }, {}, now).active[0];
-    expect(row).toMatchObject({ phase: 'Cut · Finding retakes', progress: null, left: null });
+    expect(row).toMatchObject({ phase: 'Choosing the moments · Finding retakes', progress: null, left: null });
     expect(taskRows([run({ state: 'paused' })], takes, {}, {}, now).active[0].phase).toBe('Paused');
   });
   it('keeps a finished run for a day, the newest of each project only, and not a draft preview', () => {

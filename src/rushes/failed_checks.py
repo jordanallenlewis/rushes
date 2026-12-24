@@ -28,6 +28,9 @@ _EDIT_TIMES = {
     "card_reading_time": "card_reading_time.short.0.t0",
     "broll_overlays_fade": "broll_overlay_fades.0.t",
     "static_stretch": "static_stretch.stretches.0.t0",
+    "graphics_on_word": "graphics_on_word.early.0.t",
+    "end_screen_captions": "end_screen_captions.hits.0.t",
+    "words_audible": "words_audible.hidden.0.t",
 }
 _MASTER_TIMES = {
     "no_os_chrome": "screen.chrome_time",
@@ -37,6 +40,7 @@ _MASTER_TIMES = {
     "privacy_reocr": "privacy_reocr.hits.0.t",
     "sting_clear_of_speech": "sting_clear_of_speech.boundary_s",
     "end_card_music": "end_card_music.card_s.0",
+    "starts_soon": "starts_soon.time",
 }
 _EDIT_FRAMES = {
     "moves_jump_cuts": "moves.same_framing_cuts.0",
@@ -54,6 +58,7 @@ _MEASURES = {
     "frame_count": ("frame_count.value", "frame_count.expected"),
     "static_stretch": ("static_stretch.longest_s", "qa.max_static_s"),
     "audio_offset": ("audio_offset_ms.value", "audio_offset_ms.tolerance"),
+    "cuts_on_beat": ("cuts_on_beat.worst_ms", "cuts_on_beat.limit_ms"),
     "lip_sync": ("lip_sync.render_shift_ms", "lip_sync.tolerance_ms"),
     "true_peak": ("loudness.TP", "qa.max_true_peak"),
     "no_clipping": ("loudness.clipped", 0),
@@ -88,6 +93,8 @@ _MEASURES = {
     "end_card_clear_of_speech": ("end_card_clear_of_speech.gap_ms", 120),
     "card_reading_time": ("card_reading_time.short.0.seconds", "card_reading_time.short.0.need_s"),
     "end_card_music": ("end_card_music.card_dbfs", "end_card_music.floor_dbfs"),
+    "starts_soon": ("starts_soon.first_word_s", "starts_soon.limit_s"),
+    "graphics_on_word": ("graphics_on_word.early.0.lead_s", "graphics_on_word.limit_s"),
 }
 
 

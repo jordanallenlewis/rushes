@@ -3,7 +3,7 @@
 import { FrameHistory } from './frames.svelte';
 import { app } from './app.svelte';
 import { changesFrom, plainText, withChanges, type Change } from './changes';
-import { emptyRun, reduce, type RunView } from './runModel';
+import { emptyRun, omitWork, reduce, type RunView } from './runModel';
 import { agentReduce, emptyAgent, type AgentView } from './agentModel';
 import type { Edl, Feedback, FeedbackApplied, Peaks, ProfileMissing, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
 import { takeSources } from './sources';
@@ -25,6 +25,13 @@ export function usable(ev: unknown): ev is RushesEvent {
 }
 
 export class Session {
+  draft = $state('');
+  // Keep dismissals across desktop and phone layouts for this run only.
+  answers = $state<{ run: string | null; count: number; closed: Record<string, { time: number; line: string }> }>({ run: null, count: 0, closed: {} });
+  point = $state<import('./conversation').Point | null>(null);
+  board = $state.raw<import('./boardSession.svelte').BoardSession | null>(null);
+  review = $state.raw<{ list: import('./reviewModel').Decision[]; seek: (time: number) => void; saving: boolean; src: string; off: number } | null>(null);
+  hasCopilot = $state(false);
   run = $state<RunView>(emptyRun());
   agent = $state<AgentView>(emptyAgent());
   conn = $state<Conn>('connecting');
@@ -136,7 +143,10 @@ export class Session {
     for (const e of batch) {
       try {
         r = reduce(r, e);
-        a = agentReduce(a, e);
+        if (e.type === 'run_start' && !r.unneeded && this.status?.unneeded) {
+          r = omitWork({ ...r, cutMode: this.status.cut_mode }, this.status.unneeded);
+        }
+        if (!e.stage || !r.unneeded?.[e.stage]) a = agentReduce(a, e);
       } catch {
         continue; // one malformed event is skipped; the rest of the batch still applies
       }
@@ -171,6 +181,9 @@ export class Session {
     else if (takes.status === 'fulfilled') this.failLoad(new ApiError(404, null), `No take called ${this.take}`);
     if (status.status === 'fulfilled') {
       this.status = status.value;
+      if (this.run.run && !this.run.unneeded && this.status.unneeded) {
+        this.run = omitWork({ ...this.run, cutMode: this.status.cut_mode }, this.status.unneeded);
+      }
       const secs: Record<string, number> = {};
       for (const [k, v] of Object.entries(status.value.stages ?? {})) if (typeof v.secs === 'number') secs[k] = v.secs;
       this.lastSecs = secs;
@@ -253,14 +266,28 @@ export class Session {
     this.canRedo = this.redoStack.length > 0;
   }
 
-  async loadFeedback(): Promise<void> {
-    if (this.fb.dirty) return; // unsaved edits (also those made from the Run page rail) must survive switching views
+  async loadFeedback(changedId?: string): Promise<void> {
+    if (this.fb.dirty && !changedId) return; // unsaved edits (also those made from the Run page rail) must survive switching views
     try {
       const f = await app.client.feedback(this.take, this.profile);
-      this.fb = fromFeedback(f);
-      this.changes = changesFrom(f);
+      if (this.fb.dirty && !changedId) return;
+      const saved = fromFeedback(f);
       this.fbText = plainText(f);
-      this.savedKey = JSON.stringify(this.feedbackFile());
+      const changes = changesFrom(f);
+      this.savedKey = JSON.stringify(this.fileOf(saved, changes));
+      // A thread removal (or its Undo) writes this vote independently of local answers.
+      // A later Save or local Undo must preserve it without discarding the other drafts.
+      if (changedId) {
+        const sync = (fb: FeedbackState) => {
+          const votes = { ...fb.votes };
+          if (saved.votes[changedId]) votes[changedId] = saved.votes[changedId];
+          else delete votes[changedId];
+          return { ...fb, votes };
+        };
+        for (const step of [...this.undoStack, ...this.redoStack]) step.fb = sync(step.fb);
+        if (this.fb.dirty) this.settle(sync(this.fb), this.changes);
+        else this.settle(saved, changes);
+      } else this.settle(saved, changes);
       this.fbAvailable = true;
     } catch (e) {
       this.fbAvailable = e instanceof ApiError && e.notYet ? false : null;

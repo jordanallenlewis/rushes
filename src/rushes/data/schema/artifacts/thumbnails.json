@@ -141,6 +141,20 @@
         "additionalProperties": false
       }
     },
+    "missing": {
+      "description": "Each thumbnail that was asked for and not made, with the reason.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["candidate", "reason"],
+        "properties": {"candidate": {"type": "integer", "minimum": 1}, "reason": {"type": "string"}},
+        "additionalProperties": false
+      }
+    },
+    "summary": {
+      "description": "The result in plain words when fewer thumbnails were made than asked for, else empty.",
+      "type": "string"
+    },
     "steps": {
       "type": "object",
       "additionalProperties": {"type": "number", "minimum": 0}

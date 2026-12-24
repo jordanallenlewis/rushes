@@ -146,6 +146,66 @@ before/after or a scene first; no words or a few near the top; no logo or stray 
 thumbnail's own words, with the `ocr` extra); colour rather than black; one large subject. `score.total` is the mean
 of the feed-size total and the study total, and `score.rank` orders the candidates by it.
 
+## Footage without a person on camera
+
+A face in the footage is not yet a presenter. The stage uses the edit's own pictures, with no portrait search, when no
+face is inside the edit, when the faces there are a weak and rare glimpse (every score under 0.8, in under 5 % of the
+samples), or when nobody speaks and faces look at the camera in under 5 % of the samples.
+
+- **Which frames:** up to five a second from every shot of the edit (`max_candidates` in all), taken from the source
+  footage, so no burned-in caption shows. In the `band` and `poster` styles, up to 40 portraits join them: a clear face at
+  least a tenth of the picture tall, also from outside the edit (more than 30 s away only when its colours match the edit's own pictures), never from a span the scan or a redaction excludes. Such
+  a frame scores a tenth less, and the card's `notices` say that the edit does not show it.
+- **One scale:** each frame is scored on the part its cover will show and the headline leaves free: exposure, sharpness
+  of the whole and of the subject, colour, and how much of the subject it holds. A strong portrait (sharp, lit, whole
+  head, eyes open) adds to the score, also when the person looks past the camera; a soft or hidden face takes away.
+  Light is judged on the subject: dark surroundings cost nothing, and white costs only in a picture that is bright all
+  over, so a flame, sparks or the sun do not count as overexposed. After the first portrait, a view of something else goes
+  before an about equal middling one.
+- **Words in the picture:** a frame with large readable words (a banner, a slide) keeps half its score, and under a third
+  when they are the headline's own. This needs the `ocr` extra.
+- **Where the headline goes:** top or bottom, and on a wide `poster` cover also left or right: where it hides least of
+  the subject, and off anything that may be a face (a visor, a mask). Over a portrait the letters shrink to fit the free
+  edge before they move beside the face.
+- **Different covers:** one per shot first, then a second view of a shot; never two nearly equal pictures, a dissolve,
+  or a blurred, black or washed-out picture.
+- **Too few good portraits** in the `band` and `poster` styles: the other covers come from shots that show no face.
+- **A drawn background** only when no frame is usable; `notices` says why.
+- **Fewer than asked for:** `missing` in `thumbnails.json` has a `{candidate, reason}` for each one, `summary` says it in
+  one line ("2 thumbnails: the other picture was too weak"), which the studio shows under the pictures, and the stage
+  gives a warning with the reason.
+
+When `band.series_text` or `poster.text` fixes the words, no language model is asked for a headline.
+
+## Fewer rather than a weak one
+
+A thumbnail far weaker than the best one is left out (`rushes.thumbs.offer`). At least one is always made, and the frame or
+still that a person chose is never left out, never exchanged for another frame and comes first. It takes two things at
+once to be left out:
+
+| Thumbnail | Measured by | Not good in itself | Far behind the best |
+| --- | --- | --- | --- |
+| `band`, `poster` | `strength`: the picture's score before what the edit prefers | under 0.2, where good pictures start | by 0.2 or more |
+| face-led, staged | `score.total` | under 2/3, the total of a design that just meets every limit | by 1/3 or more, that design's distance from full marks |
+
+- **Around the limit:** it moves smoothly with the best picture and never rises above "good". Grain, compression or 3 % of
+  light change a good picture's strength by about a tenth, so one that close to the limit can fall on either side. When even
+  the best picture is weak nothing is left out, because the scores of weak pictures change too much to choose between them.
+  A black, blank or blurred frame is never used in any case.
+- **A face** makes its own picture stronger and does not count against pictures without one.
+- **What takes the place** (`band` and `poster`): the next good frame. If there is none, one other view of the best picture: closer on
+  its subject, with every face whole, or with the words elsewhere. It must be a good picture, pass every gate, and change
+  more than half of what a viewer sees at 168 px (a colour difference over 20, the limit that `min_subject_contrast` uses).
+  New grain changes 0 %, a slightly closer crop under 30 %, another scene 40 to 85 %. Such a view never comes first, and a
+  fixed `position` holds for it too.
+
+**Recorded screens** (`band` and `poster`, the pieces that the moves stage found to be a screen): the thumbnail shows one part of the
+screen, up to 2.5 times closer (as `screen.max_zoom`), instead of a desktop whose text is one or two pixels tall in a
+feed. A face on the screen, such as a camera picture in a corner, is shown whole or not at all, and a picture that a person
+fills is treated as a picture of them. The part has the largest words readable and whole beside the headline, and something that stands out. White pages do
+not count as overexposed. This needs the `ocr` extra: a part that shows an email, phone number, address or password is
+never enlarged, and without a reader the whole screen is shown and `notices` says so.
+
 ## Headline-band style
 
 `thumbnails.style = "band"` swaps the face-led design for an editorial headline band, for commentary, news,
@@ -193,7 +253,8 @@ three looks (`thumbnails.poster.look`), so channels of different kinds get diffe
   set, so the thumbnail and the captions share a face; else the look's own. A font that cannot be found falls back
   to the look's own with a notice on the card.
 - **Crop:** `frame` (the whole frame; a face stays in the crop) or `detail`: a close-up on the busiest part of the
-  frame (the highest blurred gradient energy: sparks, a tool, a menu), 60 % of its height.
+  frame (the highest blurred gradient energy: sparks, a tool, a menu), 60 % of its height. When the canvas already cuts
+  that much off the frame (an upright cover of wide footage), it does not zoom in further.
 - **Number:** `thumbnails.poster.number = "3"` draws a badge with a step or episode number in the accent colour, in
   the left corner away from the words.
 - **Accent:** the frame's dominant saturated hue, or `#RRGGBB`, lifted towards white until it reaches 4.5:1 against the
@@ -290,7 +351,7 @@ face/matte, or unavailable requested panel/plate makes `needs_a_look` true with 
 
 | Key | Default | Meaning |
 | --- | ---: | --- |
-| `thumbnails.count` | `3` | Number of candidates; fewer are written when the take has fewer distinct usable frames. |
+| `thumbnails.count` | `3` | Number of candidates; fewer are written when the take has fewer distinct usable frames or the others are far weaker. |
 | `thumbnails.width`, `height` | `1280`, `720` | Output canvas. |
 | `thumbnails.presenter_source` | `auto` | Prefer a face-bearing camera rush, or explicitly select `main`/`cam`. |
 | `thumbnails.subject_still` | `[]` | Approved stills of the presenter, preferred over take frames when they pass the same gates. A still that passes keeps `style = "auto"` on the face-led design; `style = "band"` does not use them. |

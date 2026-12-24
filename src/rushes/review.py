@@ -36,6 +36,7 @@ DETAIL_KEYS: dict[str, tuple[str, tuple[str, ...]]] = {
     "av_sync": ("durations", ()),
     "frame_count": ("frame_count", ()),
     "audio_offset": ("audio_offset_ms", ()),
+    "cuts_on_beat": ("cuts_on_beat", ("worst_ms", "share", "limit_ms", "problem")),
     "loudness": ("loudness", ("I", "target")),
     "true_peak": ("loudness", ("TP",)),
     "no_clipping": ("loudness", ("clipped",)),

@@ -4,10 +4,14 @@
 // media and WebSocket URLs (serve sets a per-port session cookie and redirects the first load to drop ?t=, which covers those as well).
 import type {
   Capabilities,
+  Readiness,
   CopilotDecision,
   Edl,
   Envelope,
   Feedback,
+  KeepBody,
+  KeepQuestion,
+  KeepResult,
   Peaks,
   ReviewPack,
   Run,
@@ -37,9 +41,12 @@ import type {
   Workers,
   PairedWorker,
   Sharing,
+  PairAnswer,
   KeyValue,
   ProfilePreview,
   SetupCheck,
+  TelemetryReport,
+  TelemetryStatus,
   ExplainRow,
   ProfileHistory,
   StyleLearn,
@@ -190,13 +197,16 @@ export class Client {
       copilot: caps.copilot === true,
       ai_services: caps.ai_services === true,
       setup: caps.setup === true,
+      telemetry: caps.telemetry === true,
       stage_devices: caps.stage_devices === true,
       hardware_live: caps.hardware_live === true,
       workers: caps.workers === true,
+      readiness: caps.readiness === true,
       sharing: caps.sharing === true,
       profile_keys: caps.profile_keys === true,
       profile_preview: caps.profile_preview === true,
       style: caps.style === true,
+      keep: caps.keep === true,
       storyboard: caps.storyboard === true,
       hub: caps.hub === true,
     };
@@ -314,9 +324,20 @@ export class Client {
   searchWorkers(): Promise<{ workers: { name: string; address: string; gpu: string; memory_gb: number | null; version: string }[]; note: string }> {
     return this.post('api/workers/search', {});
   }
-  /** Pair with the code read from that computer's screen: a token for this pair only, and its certificate pinned. */
-  pair(address: string, code: string): Promise<{ worker: PairedWorker; workers: PairedWorker[] }> {
-    return this.post('api/workers', { address, code });
+  /** Pair with the code read from that device's screen, so that each may use the other. `share`: switch on Others may use
+   * this device as well. */
+  /** `share` also lets others use this device; `allow` goes on to the system's own question about that. */
+  pair(address: string, code: string, share = false, allow = false): Promise<PairAnswer> {
+    return this.post('api/workers', { address, code, ...(share ? { share } : {}), ...(share && allow ? { allow } : {}) });
+  }
+  /** Offer a device this one uses to use this one too; its owner agrees there. Switches this device's sharing on.
+   * `number` null: the firewall has a question first (sharing.firewall). */
+  useBothWays(id: string): Promise<{ number: string | null; workers: PairedWorker[]; sharing: Sharing }> {
+    return this.post(`api/workers/${encodeURIComponent(id)}/both`, {});
+  }
+  /** This owner's answer to a paired device that offers the other direction. */
+  answerPair(id: string, allow: boolean): Promise<Sharing> {
+    return this.post<Sharing>(`api/sharing/pairs/${encodeURIComponent(id)}/answer`, { allow });
   }
   renameComputer(id: string, name: string): Promise<{ name: string }> {
     return this.post(`api/workers/${encodeURIComponent(id)}/name`, { name });
@@ -330,11 +351,19 @@ export class Client {
   removeWorker(id: string): Promise<{ workers: PairedWorker[] }> {
     return this.post(`api/workers/${encodeURIComponent(id)}/remove`, {});
   }
+  readiness(id: string, ids?: string[]): Promise<Readiness> {
+    const url = `api/workers/${encodeURIComponent(id)}/readiness`;
+    return ids ? this.post<Readiness>(url, { ids }) : this.get<Readiness>(url);
+  }
+  decide(body: { automatic: boolean } | { key: string; allow: boolean }): Promise<Sharing> {
+    return this.post<Sharing>('api/sharing/preparation', body);
+  }
   sharing(): Promise<Sharing> {
     return this.get<Sharing>('api/sharing');
   }
-  setSharing(on: boolean): Promise<Sharing> {
-    return this.post<Sharing>('api/sharing', { on });
+  /** `ask` goes on to the system's own question: allow with `on`, remove the permission without. */
+  setSharing(on: boolean, ask = false): Promise<Sharing> {
+    return this.post<Sharing>('api/sharing', ask ? { on, [on ? 'allow' : 'forget']: true } : { on });
   }
   /** Open a new pairing code on this computer (the one before it closes). */
   showSharingCode(): Promise<Sharing> {
@@ -359,6 +388,15 @@ export class Client {
   }
   setupDone(): Promise<{ done: boolean }> {
     return this.post('api/setup');
+  }
+  telemetry(): Promise<TelemetryStatus> {
+    return this.get<TelemetryStatus>('api/telemetry');
+  }
+  setTelemetry(body: { enabled?: boolean; seen?: boolean; reset?: boolean }): Promise<TelemetryStatus> {
+    return this.post<TelemetryStatus>('api/telemetry', body);
+  }
+  telemetryReport(): Promise<TelemetryReport> {
+    return this.get<TelemetryReport>('api/telemetry/report');
   }
   setupCheck(): Promise<SetupCheck> {
     return this.post<SetupCheck>('api/setup/check');
@@ -407,6 +445,12 @@ export class Client {
   profileLearnAnswer(profile: string, body: { accept?: string[]; reject?: string[] }): Promise<StyleLearn & { written?: string[] }> {
     return this.post<StyleLearn & { written?: string[] }>(`api/profiles/${enc(profile)}/learn`, body);
   }
+  // keep choices from a finished video (capability keep): rushes keep, and rushes profile restore to take it back
+  keep(take: string, profile: string): Promise<KeepQuestion> { return this.get<KeepQuestion>(`api/takes/${enc(take)}/keep`, { profile }); }
+  keepAnswer(take: string, profile: string, body: KeepBody): Promise<KeepResult> { return this.post<KeepResult>(`api/takes/${enc(take)}/keep`, body, { profile }); }
+  /** One scene before or after the changes; `rev` only makes a changed question a new address. */
+  keepPicture(take: string, profile: string, view: 'before' | 'after', rev: string): string { return this.media(take, profile, `keep/${view}`, { rev }); }
+  restoreProfile(profile: string, n: number): Promise<{ profile: string; restored: number }> { return this.post(`api/profiles/${enc(profile)}/restore`, { n }); }
   /** Style notes mapped onto the profile. write (your own profile only) with `rows` saves exactly those values. */
   profileNotes(profile: string, body: NotesBody, signal?: AbortSignal): Promise<StyleNotes> { return this.request<StyleNotes>('POST', `api/profiles/${enc(profile)}/notes`, {}, body, signal); }
   /** The profile text the answers would write; `set` (capability profile_keys) adds reviewed keys to it. */

@@ -19,7 +19,7 @@ describe('decision groups', () => {
       for (const event of events) view = agentReduce(view, { ...event, run: 'fixture', stage, seq: seq++, t: seq } as never);
     }
     const groups = groupDecisions(view.decisions);
-    expect(groups.find((group) => group.id === 'camera')?.items[0]).toMatchObject({ choice: 'Push in to 112% at 0:12' });
+    expect(groups.find((group) => group.id === 'camera')?.items[0]).toMatchObject({ choice: 'Zoom in to 112% at 0:12' });
     expect(groups.find((group) => group.id === 'camera')?.count).toBe(2);
     expect(groups.find((group) => group.id === 'other:plan')?.name).toBe('Edit plan');
     expect(groups.some((group) => group.name === 'Other')).toBe(false);

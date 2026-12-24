@@ -6,18 +6,25 @@ Invariants:
 - Keep only flattering candidates if any qualify, otherwise preserve the original order. Test: tests/test_thumbs.py::test_flattering_first_never_offers_an_unmeasured_or_mid_word_frame
 - Words that would cover a face get another edge, place or frame, else no words. Test: tests/test_thumbs_layouts.py::test_words_over_the_face_move_or_go
 - No picture is written twice; every card says when the take has fewer than asked for. Test: tests/test_thumbs_pictures.py::test_a_still_take_gives_one_card_and_says_so
+- Without a presenter, portraits and other pictures compete on one scale, outside every exclusion window. Test: tests/test_thumbs_without_face.py::test_a_strong_portrait_beside_the_edit_comes_first_and_never_from_an_excluded_span
+- A thumbnail far weaker than the best is left out, never the person's own choice, and one is always made. Test: tests/test_thumbs_fewer.py::test_a_weak_picture_is_left_out_and_the_result_says_so
+- A drawn background only when no frame is usable; each missing thumbnail has its reason. Test: tests/test_thumbs_without_face.py::test_footage_with_no_usable_frame_says_why_it_got_a_drawn_cover
 """
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import itertools
 import json
 import shutil
+import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -37,9 +44,18 @@ from ..models import degraded
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..screen import main_role
 from ..thumbs import assemble as assemble_module
+from ..thumbs import offer
 from ..thumbs import staged as staged_module
 from ..thumbs import still as subject_still
-from ..thumbs.assemble import AssembleInputs, assemble, choose_panel_crop, detect_landmarks, plain_brief
+from ..thumbs.assemble import (
+    AssembleInputs,
+    assemble,
+    choose_panel_crop,
+    detect_landmarks,
+    is_private,
+    ocr_lines,
+    plain_brief,
+)
 from ..thumbs.band import card_texts, fallback_headlines
 from ..thumbs.compositor import render_brief
 from ..thumbs.concept import scene_prompt, word_key, write_concepts
@@ -57,10 +73,13 @@ from ..thumbs.pick import (
     pick_frame_scores,
     pick_frames,
     presenter_faces,
+    quality,
 )
+from ..thumbs.pictures import FULL_FACE, PLACES, SMALL_FACE, alike
 from ..thumbs.pictures import phash as _phash
 from ..thumbs.score import Layout, expression_value, layout_from_render, rank, study
 from ..thumbs.score import score as score_candidate
+from ..thumbs.screen_part import screen_part
 from ..timeline import from_dicts, screen_indices, video_offset_s
 from ..util import log, run
 
@@ -768,17 +787,24 @@ def _band_frames(
     work: Path,
     count: int,
     minimum: int,
-) -> list[dict]:
+    more: Callable[[int], list[dict]] | None = None,
+    prepare: Callable[[dict], None] = lambda _item: None,
+) -> tuple[list[dict], list[dict]]:
     """Up to ``count`` real frames for band thumbnails, presenter and footage alternating (presenter first) so the
     candidates differ in idea: flattering presenter picks at least ``MIN_GAP_S`` apart, then the edit's strongest
-    B-roll frames that pass the plate gate, kept apart by perceptual hash."""
+    B-roll frames that pass the plate gate, kept apart by perceptual hash. When those are too few, ``more(count)`` gives
+    ranked frames of the edit's other shots. ``prepare(item)`` measures a frame (``item["worth"]``): one far weaker than the
+    best gives its place to the next, and is returned in the second list."""
+    spare = count + SPARE_FRAMES if count > 1 else count
     presenter: list[dict] = []
     flattering = [row for row in rows if frame_flattering(row)[0]]
+    if any("shot" in row for row in rows):  # pictures have no measured expression: beside the person's own frame they stay
+        flattering = [row for row in rows if row.get("manual") or "shot" in row]
     for row in flattering or ([] if any(row.get("eye_open") is not None for row in rows) else rows):
         at = float(row["t"])
         if "shot" in row or all(abs(at - old["t"]) >= MIN_GAP_S for old in presenter):
             presenter.append({"t": at, "row": row, "kind": "presenter"})
-        if len(presenter) >= count:
+        if len(presenter) >= spare:
             break
     footage: list[dict] = []
     hashes: list[int] = []
@@ -792,21 +818,134 @@ def _band_frames(
         hashes.append(value)
         footage.append({"t": None, "path": path, "kind": "broll", "insert": row.get("insert")})
     picked: list[dict] = []
-    for index in range(max(len(presenter), len(footage))):
-        picked += [pool[index] for pool in (presenter, footage) if index < len(pool)]
-    picked = picked[:count]
-    for index, item in enumerate(picked, 1):
+    left_out: list[dict] = []
+
+    def pool() -> Iterator[dict]:
+        for index in range(max(len(presenter), len(footage))):
+            yield from (items[index] for items in (presenter, footage) if index < len(items))
+        if more is not None and len(picked) < count:
+            yield from ({"t": float(row["t"]), "row": row, "kind": "presenter"} for row in more(count - len(picked)))
+
+    own = None  # the person's own frame: a picture nearly the same as it is no second choice
+    for tried, item in enumerate(itertools.islice(pool(), spare), 1):
         if item["kind"] == "presenter":
-            item["path"] = _grab(str(rush), item["t"], work / f"band-{index}-{item['t']:.3f}.png", exposure)
-    return picked
+            item["path"] = _grab(str(rush), item["t"], work / f"band-{tried}-{item['t']:.3f}.png", exposure)
+            if own is not None and "shot" in item["row"] and alike(own, _preview(item["path"]), minimum):
+                continue
+            if item["row"].get("manual"):
+                own = _preview(item["path"])
+        prepare(item)
+        picked.append(item)
+        marks = offer.weak_rows([x.get("worth") or {} for x in picked], [x["worth"] for x in left_out])
+        left_out += [x for x, weak in zip(picked, marks, strict=True) if weak]
+        picked = [x for x, weak in zip(picked, marks, strict=True) if not weak]
+        if len(picked) >= count:
+            break
+    return picked, left_out
 
 
+def _preview(path: Path) -> np.ndarray:
+    with Image.open(path) as image:
+        return np.asarray(image.convert("RGB").resize((24, 14)), np.float32)
+
+
+OTHER_VIEWS = 8  # views of the best picture drawn to find one that looks different, strongest first
 SPARE_FRAMES = 6  # other ranked frames tried for a picture whose words fit nowhere on the first one
 
 
 def too_few_frames(have: int, count: int) -> str:
     """Said on every card when a take has fewer usable pictures than thumbnails asked for."""
     return f"only {have} distinct usable frame{'' if have == 1 else 's'} for {count} thumbnails: no picture is repeated"
+
+
+STRONG_PORTRAIT = 0.3  # of `pictures.picture`: worth keeping when only the words need another place
+NOT_IN_EDIT = "this frame comes from the recording but not from the finished edit"
+FEW_PICTURES = "the rest of the edit is nearly the same picture, blurred, or too dark or bright"
+FEW_PORTRAITS = "no other frame has a sharp face with open eyes, and no shot without a face gives a usable picture"
+
+
+SCREEN_UNREAD = "the whole screen is shown: no text reader is installed to check a closer part for private words (ocr extra)"
+SCREEN_PRIVATE = "the screen shows text that looks private: check it before you publish"
+
+
+def _missing(ctx: Ctx, cards: list[dict], count: int, why: str, weak: list[str] | None = None) -> dict:
+    """What the artifact says about fewer thumbnails than asked for: ``missing`` (one plain reason each) and ``summary`` (the
+    result in one line, which the studio shows; empty when none is missing). ``weak``: what was wrong with each picture
+    that was left out as too weak. Also the stage's notice."""
+    wanted = range(len(cards) + 1, count + 1)
+    reasons = [f"left out, too weak beside the best one: {what}" for what in weak or []][: len(wanted)]
+    if weak:
+        why = offer.too_weak(len(wanted))
+    reasons += [f"no picture left for it: {why}"] * (len(wanted) - len(reasons))
+    if wanted:
+        ctx.events.notice("warning", f"thumbnails: {len(cards)} of {count} made: {why}", stage="thumbnails")
+    return {
+        "missing": [{"candidate": index, "reason": reason} for index, reason in zip(wanted, reasons, strict=True)],
+        "summary": offer.made(len(cards), count, why),
+    }
+
+
+def _said_weak(item: dict) -> str:
+    """A picture that was left out: where it is and its main fault."""
+    where = f"the insert {item['insert']}" if item.get("insert") else f"the picture at {float(item['t'] or 0):.1f} s"
+    return f"{where}, {offer.fault(item['worth'])}"
+
+
+def _leave_out_weak(cards: list[dict], own: Callable[[dict], bool]) -> list[str]:
+    """Drop the composed designs far weaker than the best one, and close the gap in the file names. What was wrong with
+    each: the measured limits it misses."""
+    marks = offer.weak(
+        [(card.get("score") or {}).get("total") for card in cards], [own(card) for card in cards], limit=offer.design_limit
+    )
+    if not any(marks):
+        return []
+    said = []
+    kept = []
+    for card, weak in zip(cards, marks, strict=True):
+        path = Path(card["file"])
+        if weak:
+            failed = [name.replace("_", " ") for name, ok in card["score"]["gates"].items() if not ok]
+            said.append("it misses " + ", ".join(failed) if failed else "its measurements are far lower")
+            path.unlink(missing_ok=True)
+            continue
+        kept.append(card)
+        place = path.with_name(f"thumbnail_{len(kept)}{path.suffix}")
+        if place != path:
+            path.replace(place)
+            card["file"] = str(place)
+    cards[:] = kept
+    return said
+
+
+def _cover_words(ctx: Ctx, style: str, text: str, title: str, canvas: tuple[int, int]) -> tuple[list[str], float]:
+    """The words the covers will probably carry (the fixed headline, else the title) and how far they reach into the
+    picture from the edge they sit at, so a frame is chosen with room for them."""
+    from ..thumbs.band import BAND_HEIGHT, BAND_INSET, headline_words  # noqa: PLC0415
+    from ..thumbs.poster import LOOKS, resolve_font, words_reach  # noqa: PLC0415
+
+    poster = table(ctx.profile.section("thumbnails"), "poster")
+    if style != "poster":
+        series = text or str(table(ctx.profile.section("thumbnails"), "band").get("series_text") or "")
+        return (series or title).replace("*", "").split(), BAND_INSET + BAND_HEIGHT + 0.03
+    fixed = text or str(poster.get("text") or "")
+    if not fixed:
+        return title.split(), 0.47
+    most = max(1, int(poster.get("max_words") or 3))
+    look = str(poster.get("look") or "bold")
+    look = look if look in LOOKS else "bold"
+    words, _accent = headline_words([], fixed, title, most)
+    font, _note = resolve_font(str(poster.get("font") or ctx.p("brand_values.font", "") or ""), ctx.profile.path.parent, look)
+    return words, words_reach(words, font, canvas, look, max(most, len(words)))
+
+
+def _cover_view(
+    rgb: np.ndarray, canvas: tuple[int, int], detail: bool, faces: list[list[float]] | None = None
+) -> tuple[int, int, int, int]:
+    """The part of a frame that its cover shows. ``faces``: boxes in the frame's pixels."""
+    from ..thumbs.band import cover_crop  # noqa: PLC0415
+    from ..thumbs.poster import detail_crop  # noqa: PLC0415
+
+    return detail_crop(rgb, canvas, faces or []) if detail else cover_crop(rgb.shape[1], rgb.shape[0], canvas, faces or [])
 
 
 def _band_thumbnails(
@@ -826,9 +965,16 @@ def _band_thumbnails(
     count: int,
     fixed_text: str = "",
     style: str = "band",
-) -> tuple[list[dict], float]:
+    more: Callable[[int], list[dict]] | None = None,
+    why_few: str = "",
+    position: str = "auto",
+    words_share: float = 0.47,
+    unusable: list[dict] | None = None,
+) -> tuple[list[dict], float, list[str]]:
     """The headline-band style (`rushes.thumbs.band`): one real frame per candidate, one band, one line; or, with
-    ``style = "poster"``, the same frames with one to three big words straight on the picture (`rushes.thumbs.poster`)."""
+    ``style = "poster"``, the same frames with one to three big words straight on the picture (`rushes.thumbs.poster`).
+    ``position`` and ``words_share``: where the headline may go and how far it reaches. Returns the cards, the seconds spent
+    drawing, and what was wrong with each picture left out as too weak."""
     from ..thumbs.band import MAX_WORDS as BAND_WORDS  # noqa: PLC0415
     from ..thumbs.band import headline_words, render_band  # noqa: PLC0415
     from ..thumbs.cutout import detect_faces  # noqa: PLC0415
@@ -842,18 +988,70 @@ def _band_thumbnails(
         look = str(poster.get("look") or "bold")
         brand_font = str(ctx.p("brand_values.font", "") or "")
         font_path, font_note = resolve_font(str(poster.get("font") or brand_font), ctx.profile.path.parent, look)
-    frames = _band_frames(rows, rush, exposure, broll, work, count, int(settings.get("min_phash_distance", 10)))
+    face_track = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
+    minimum = int(settings.get("min_phash_distance", 10))
+    places = {"auto": ("bottom", "top"), "wide": PLACES, "side": ("left", "right")}.get(position, (position,))
+    closeup = style == "poster" and str(poster.get("crop") or "frame") == "detail"
+    found_faces: dict[Path, list[list[float]]] = {}
+
+    def faces_of(item: dict, image: Image.Image) -> list[list[float]]:
+        """The faces on a frame, in its pixels."""
+        if item["path"] in found_faces:
+            return found_faces[item["path"]]
+        detected = detect_faces(image)
+        if "shot" in (item.get("row") or {}):
+            detected = [box for box in detected or [] if len(box) < 5 or box[4] >= 0.7]
+        faces = [
+            [box[0] * image.width, box[1] * image.height, box[2] * image.width, box[3] * image.height] for box in detected or []
+        ]
+        if item["kind"] == "presenter" and not faces and (track := _face_at(face_track, float(item["t"]) - offset)):
+            faces = [[track[0] * image.width, track[1] * image.height, track[2] * image.width, track[3] * image.height]]
+        found_faces[item["path"]] = faces
+        return faces
+
+    def prepare(item: dict) -> None:
+        """Measure a frame on the one scale of pictures, and show the best part of a recorded screen."""
+        row = item.get("row") or {}
+        if row.get("screen") or "strength" not in row:
+            image = Image.open(item["path"]).convert("RGB")
+            rgb = np.asarray(image, np.uint8)
+            faces = faces_of(item, image)
+            tallest = max((face[3] for face in faces), default=0) / image.height
+            subject = max((tallest - SMALL_FACE) / (FULL_FACE - SMALL_FACE), row.get("portrait") or 0)
+            if row.get("screen") and subject > 0.5:  # more a person than a screen: judged and framed as a picture of them
+                item["row"] = row = {k: v for k, v in row.items() if k not in ("screen", "strength", "scene")}
+        if row.get("screen"):
+            lines = ocr_lines(image)
+            parts = screen_part(rgb, lines, canvas, places, quality, height_share=words_share, private=is_private, faces=faces)
+            if lines is None:
+                item["note"] = SCREEN_UNREAD
+            elif not parts:
+                item["private"] = SCREEN_PRIVATE
+            if parts:
+                item["row"] = row = {**row, **parts[0]}
+                item["parts"] = parts[1:]
+        if "strength" not in row:
+            shown = _cover_view(rgb, canvas, closeup, faces)
+            row = {**offer.measure(rgb, shown, position, faces, quality, height_share=words_share), "manual": row.get("manual")}
+        item["worth"] = row
+
+    # a screen is judged on the part that shows, which takes reading it: not here
+    faint = offer.weak_rows([{} if row.get("screen") else row for row in rows], rows)
+    faint_rows = [row for row, weak in zip(rows, faint, strict=True) if weak]
+    rows = [row for row, weak in zip(rows, faint, strict=True) if not weak]
+    frames, left_out = _band_frames(rows, rush, exposure, broll, work, count, minimum, more, prepare)
+    if frames:  # without any, a drawn background and its own reason
+        left_out += [{"t": row["t"], "worth": row} for row in [*faint_rows, *(unusable or [])]]
     notes: list[str] = []
     if style == "poster" and font_note:
         notes.append(font_note)
     if not frames:
-        notes.append("no usable real frame: the procedural plate was used")
+        notes.append(f"no usable real frame ({why_few}): a drawn background was used")
         plate = _procedural_plate(ctx, title, canvas, work, 0)
         frames = [{"t": None, "path": plate, "kind": "procedural"}]
-    if len(frames) < count and frames[0]["kind"] != "procedural":
+    if len(frames) < count and frames[0]["kind"] != "procedural" and not left_out:
         notes.append(too_few_frames(len(frames), count))
         log(f"WARNING: thumbnails: {notes[-1]}")
-    face_track = [sample for sample in presenter.get("faces") or [] if sample.get("box")]
     cfg = ctx.profile.tree()
     max_words = max(1, int(poster.get("max_words") or 3)) if style == "poster" else BAND_WORDS
     fallbacks = fallback_headlines(list(graphics.get("cues") or []), title, max_words)
@@ -862,20 +1060,25 @@ def _band_thumbnails(
     prior_headlines: list[str] = []
     prior_directions: list[dict[str, Any]] = []
 
-    def render(item: dict, line_words: list[str], accent: set[int], layout: str = "own") -> Any:
-        """The style's ``own`` layout; ``auto``: at the freer edge; ``beside``: the words stacked next to the face."""
+    def render(item: dict, line_words: list[str], accent: set[int], layout: str = "own", ocr: bool = True) -> Any:
+        """The style's ``own`` layout; ``auto``: at the freer edge; ``edge``: at the other edge; ``beside``: the words stacked next to the face."""
         beside = layout == "beside"
         image = Image.open(item["path"]).convert("RGB")
-        detected = detect_faces(image)
         picture = item.get("row") or {}
-        if "shot" in picture:
-            detected = [box for box in detected or [] if len(box) < 5 or box[4] >= 0.7]
-        position = picture.get("headline_position") if not detected else None
-        faces = [
-            [box[0] * image.width, box[1] * image.height, box[2] * image.width, box[3] * image.height] for box in detected or []
-        ]
-        if item["kind"] == "presenter" and not faces and (track := _face_at(face_track, float(item["t"]) - offset)):
-            faces = [[track[0] * image.width, track[1] * image.height, track[2] * image.width, track[3] * image.height]]
+        # The place that hides least of the subject. A presenter's own frame has none: there the face decides.
+        position = picture.get("headline_position")
+        if position in ("left", "right") and style != "poster":
+            position = None
+        if layout == "edge":
+            position = "bottom" if position == "top" else "top"
+        faces = faces_of(item, image)
+        shows = picture.get("view")
+        box = shows and (
+            round(shows[0] * image.width),
+            round(shows[1] * image.height),
+            round(shows[2] * image.width),
+            round(shows[3] * image.height),
+        )
         if style == "poster" or beside:
             return render_poster(
                 np.asarray(image, np.uint8),
@@ -890,6 +1093,8 @@ def _band_thumbnails(
                 number=str(poster.get("number") or "") if style == "poster" else "",
                 crop=str(poster.get("crop") or "frame") if style == "poster" else "frame",
                 max_words=max(max_words, len(line_words)),  # already a phrase that fits, or the user's own words
+                box=box,
+                ocr=ocr,
             )
         return render_band(
             np.asarray(image, np.uint8),
@@ -899,6 +1104,8 @@ def _band_thumbnails(
             faces=faces,
             position="auto" if layout == "auto" else str(position or band.get("position") or "auto"),
             accent=str(band.get("accent") or "auto"),
+            box=box,
+            ocr=ocr,
         )
 
     grabbed: dict[float, dict] = {}
@@ -916,7 +1123,9 @@ def _band_thumbnails(
             if at not in grabbed:
                 path = _grab(str(rush), row["t"], work / f"alternate-{at:.3f}.png", exposure)
                 grabbed[at] = {"row": row, "kind": "presenter", "t": row["t"], "path": path}
-            yield grabbed[at]
+                prepare(grabbed[at])
+            if not offer.weak_rows([grabbed[at]["worth"]], [f.get("worth") or {} for f in frames])[0]:
+                yield grabbed[at]
 
     face_gate = "clear_of_faces" if style == "poster" else "band_clear_of_faces"
     fixed_side = str((poster if style == "poster" else band).get("position") or "auto") != "auto"
@@ -935,8 +1144,13 @@ def _band_thumbnails(
         swaps = (
             [f for f in frames[index:] if f["kind"] == "presenter"] if index == 1 and "shot" in (item.get("row") or {}) else []
         )
-        layouts = ["own", *(["auto"] if fixed_side else []), "beside"] if covers else ["own"]
-        for other in itertools.chain([item], swaps, spare_frames()):
+        placed = bool((item.get("row") or {}).get("headline_position"))
+        layouts = ["own", *(["auto"] if fixed_side or placed else []), "beside"] if covers else ["own"]
+        portrait = ((item.get("row") or {}).get("portrait") or 0) >= STRONG_PORTRAIT and "shot" in item["row"]
+        if portrait and not covers and not fixed_side:  # words hard to read there: its other edge before another picture
+            layouts = ["own", "edge"]
+        own = (item.get("row") or {}).get("manual")  # the person's own frame is never exchanged for another
+        for other in [item] if own else itertools.chain([item], swaps, spare_frames()):
             for layout in layouts:
                 if other is item and layout == "own":
                     continue
@@ -959,8 +1173,8 @@ def _band_thumbnails(
             return clear
         return item, render(item, [], set()), "no words: on every frame tried they would cover the face"
 
-    prints: set[str] = set()
-    for index, item in enumerate(frames, 1):
+    def words_for(index: int, item: dict) -> tuple[list[str], set[int], Any, str]:
+        """The headline of a card: its words, the accent words, who wrote it, and the fixed text when there is one."""
         request = CreativeRequest(
             title=title,
             transcript_excerpt=_transcript_excerpt(words, float(item["t"] or 0.0)),
@@ -971,8 +1185,9 @@ def _band_thumbnails(
             frames=[],
             earlier_candidates=prior_directions,
         )
-        creative = write_creative(cfg, request)
         series = fixed_text or str(band.get("series_text") or "")
+        # A fixed headline leaves a model nothing to write, and a local one can take minutes to answer.
+        creative = CreativeResult(None, "fixed") if series else write_creative(cfg, request)
         if series or (creative.brief and creative.source != "fallback"):
             lines = list((creative.brief or {}).get("lines") or [])
             line_words, accent = headline_words(lines, series, title, max_words)
@@ -986,8 +1201,68 @@ def _band_thumbnails(
         if not _cleared(ctx, " ".join(line_words)):
             creative = CreativeResult(None, "fallback", flags=["headline blocked by scan"])
             line_words, accent = [], set()
+        return line_words, accent, creative, series
+
+    def another_view(line_words: list[str], accent: set[int]) -> tuple[dict, Any, str] | None:
+        """The best picture once more, for the place of a weak one: another part of it or the words elsewhere, when that is
+        strong, passes every gate and looks really different from every card."""
+        shown = [frame for frame in frames if (frame.get("worth") or {}).get("strength") is not None]
+        if not shown or not line_words:
+            return None
+        base = max(shown, key=lambda frame: frame["worth"]["strength"])
+        row = base.get("row") or {}
+        image = Image.open(base["path"]).convert("RGB")
+        rgb = np.asarray(image, np.uint8)
+        faces = faces_of(base, image)
+        view = [v * size for v, size in zip(base["worth"]["view"], (*image.size, *image.size), strict=True)]
+        now = tuple(round(v) for v in view)
+        spots = tuple(place for place in places if style == "poster" or place in ("top", "bottom"))
+        if row.get("screen"):  # only parts that were read: a closer one could enlarge private words
+            tries = list(base.get("parts") or [])
+            tried_views = [(now, place) for place in spots] if base["worth"].get("headline_position") else []
+        else:
+            tries = []
+            tried_views = offer.other_views(rgb, now, _cover_view(rgb, canvas, False, []), faces, spots, closer=not closeup)
+        for box, place in tried_views:
+            seen = offer.measure(
+                rgb, box, place, faces, quality, height_share=words_share, screen=bool(row.get("screen"))
+            )  # fmt: skip
+            tries.append(seen)
+        weak = offer.weak_rows(tries, [frame["worth"] for frame in shown])
+        strong = sorted((t for t, no in zip(tries, weak, strict=True) if not no), key=lambda t: -t["strength"])[:OTHER_VIEWS]
+        drawn = []
+        for record in strong:
+            item = {
+                **base,
+                "row": {**row, "view": record["view"], "headline_position": record["headline_position"], "other_view": True},
+            }
+            item["worth"] = record
+            made = render(item, line_words, accent, ocr=False)
+            apart = min(offer.difference(made.image, old) for old in pictures_made)
+            if apart > offer.MOSTLY and all(made.gates.values()):
+                drawn.append((apart * record["strength"], item))
+        for _rank, item in sorted(drawn, key=lambda pair: -pair[0]):
+            made = render(item, line_words, accent)
+            if all(made.gates.values()):
+                return item, made, "another view of the best picture: the next picture was too weak"
+        return None
+
+    prints: set[str] = set()
+    pictures_made: list[Image.Image] = []
+    said_weak = [_said_weak(item) for item in left_out]
+    # one more view of the best picture at most: a third look at one frame is no further choice
+    for index in range(1, len(frames) + 1 + (len(frames) < count and bool(left_out))):
+        item = frames[index - 1] if index <= len(frames) else frames[0]
+        line_words, accent, creative, series = words_for(index, item)
         render_started = time.monotonic()
-        item, result, changed = passing(index, line_words, accent)
+        if index <= len(frames):
+            item, result, changed = passing(index, line_words, accent)
+        elif other := another_view(line_words, accent):
+            item, result, changed = other
+        else:
+            render_seconds += time.monotonic() - render_started
+            break
+        pictures_made.append(result.image)
         line_words = list(result.brief["text"]["words"])
         render_seconds += time.monotonic() - render_started
         output = ctx.o(f"thumbnail_{index}.jpg")
@@ -1012,8 +1287,10 @@ def _band_thumbnails(
             reasons.append("no creative model answered: the headline comes from the edit's own cards or title")
         if changed and changed.startswith("no words"):
             reasons.append(changed)
+        if item.get("private"):
+            reasons.append(item["private"])
         if item["kind"] == "procedural":
-            reasons.append("no real frame: the procedural plate was used")
+            reasons.append("no real frame: a drawn background was used")
         cards.append(
             {
                 "file": str(output),
@@ -1033,17 +1310,22 @@ def _band_thumbnails(
                     }
                 ],
                 "panels": [],
-                "notices": [*notes, *([changed] if changed else [])],
+                "notices": [
+                    *notes,
+                    *([changed] if changed else []),
+                    *([item["note"]] if item.get("note") else []),
+                    *([] if (item.get("row") or {}).get("in_edit", True) else [NOT_IN_EDIT]),
+                ],
                 "compositor": result.metrics,
                 "gate_results": result.metrics,
                 "gates": result.gates,
                 "pass": all(result.gates.values()),
                 "needs_a_look": bool(reasons),
                 "needs_a_look_reasons": reasons,
-                "frame_scores": dict(item.get("row") or {}),
+                "frame_scores": {**(item.get("worth") or {}), **(item.get("row") or {})},
             }
         )
-    return cards, render_seconds
+    return cards, render_seconds, said_weak
 
 
 NO_FACE_CHECK = "no face detector to check the generated scene (install it with `rushes models fetch --core`)"
@@ -1256,10 +1538,13 @@ def _staged_card(
 
 
 def _readable_first(cards: list[dict]) -> None:
-    """Promote a rendered card that passes the style's headline gates, keeping output names in order."""
+    """Promote a rendered card that passes the style's headline gates, keeping output names in order. Another view that took
+    a weak picture's place never leads."""
 
     def readable(card: dict) -> bool:
-        return all(ok for name, ok in card["gates"].items() if name.startswith(("legible_", "readable_", "text_", "headline_")))
+        return not (card.get("frame_scores") or {}).get("other_view") and all(
+            ok for name, ok in card["gates"].items() if name.startswith(("legible_", "readable_", "text_", "headline_"))
+        )
 
     for index, card in enumerate(cards):
         if readable(card):
@@ -1367,7 +1652,7 @@ def _elapsed(intervals: list[tuple[float, float]]) -> float:
 
 @stage(
     "thumbnails",
-    version=16,
+    version=17,
     mem_gb=4.0,
     reads=[
         "thumbnails",
@@ -1439,8 +1724,13 @@ def thumbnails(ctx: Ctx) -> None:
     analysis = candidate_analysis(ctx, edl, ingest, redacted, role, whole_take=True)
     presenter = analysis["rushes"][role]
     windows = [(p["src0"], p["src1"]) for p in edl["pieces"]]
-    faceless = not presenter_faces(presenter, windows)
-    if faceless:
+    # No transcript at all says nothing about speech; an empty one says that nobody talks.
+    spoken = bool(read_artifact(ctx.w("words.json"), "words")) if ctx.w("words.json").exists() else None
+    faceless = not presenter_faces(presenter, windows, spoken)
+    style_setting = str(settings.get("style", "face") or "face")
+    # Without a presenter, people in the footage are pictures like any other: the best of all go on the covers.
+    pictures_only = style_setting != "face" and (faceless or (spoken is False and style_setting in ("band", "poster")))
+    if faceless and not pictures_only:
         presenter["faces"] = []
     offset = float(presenter.get("offset") or 0.0)
     rush = Path(ingest[role])
@@ -1461,7 +1751,6 @@ def thumbnails(ctx: Ctx) -> None:
         eta = spent * (1 - fraction) / fraction if fraction > 0.02 else None
         ctx.events.progress(fraction=fraction, eta_s=None if eta is None else round(eta, 1), message=message)
 
-    style_setting = str(settings.get("style", "face") or "face")
     still_candidates: list[dict] = []
     still_records: list[dict] = []
     if style_setting in ("band", "poster"):  # a full-bleed real frame: no place for a cut-out still
@@ -1489,6 +1778,22 @@ def thumbnails(ctx: Ctx) -> None:
     position = table(settings, "poster" if style_setting == "poster" else "band").get("position") or "auto"
     if style_setting == "face":
         position = "side"
+    elif style_setting == "poster" and position == "auto" and width >= 1.5 * height:
+        position = "wide"  # room for the words beside the subject too
+
+    edit = ctx.edits().get("thumbnail") or {}
+    fixed_text = (edit.get("text") or "").strip()
+    cover_words, words_share = _cover_words(ctx, style_setting, fixed_text, title, (width, height))
+
+    def view(rgb: np.ndarray, faces: list[list[float]]) -> tuple[int, int, int, int]:
+        detail = style_setting == "poster" and table(settings, "poster").get("crop") == "detail"
+        return _cover_view(rgb, (width, height), detail, faces)
+
+    unusable: list[dict] = []  # shots whose best picture is black, washed out or blurred
+    # Pictures come from the main recording: which of its pieces show a screen decides how they are framed and judged.
+    screens = (
+        [(p["src0"], p["src1"]) for p in _screen_pieces(ctx, edl, ingest)] if role == "main" and style_setting != "face" else []
+    )
     rows = (
         []
         if frames_wanted <= 0
@@ -1510,19 +1815,51 @@ def thumbnails(ctx: Ctx) -> None:
             moments=moments,
             position=position,
             minimum=int(settings.get("min_phash_distance", 10)),
+            view=view,
+            pictures_only=pictures_only,
+            height_share=words_share,
+            headline=cover_words,
+            screens=screens,
+            unusable=unusable,
         )
     )
-    edit = ctx.edits().get("thumbnail") or {}
     manual = edit.get("frame")
-    fixed_text = (edit.get("text") or "").strip()
     if manual is not None and frames_wanted > 0 and not any(start <= float(manual) <= end for start, end in redacted):
         rows.insert(0, {"t": float(manual) + offset, "manual": True, "limits": limits})
     # A supplied still that passed is a flattering face, so auto keeps the face-led design.
-    style = "face" if still_candidates else thumbnail_style(style_setting, rows, bool(presenter.get("faces")))
+    style = "face" if still_candidates else thumbnail_style(style_setting, rows, bool(presenter.get("faces")) and not faceless)
+
+    def more(wanted: int) -> list[dict]:
+        """The edit's best frames of shots that show no face: beside too few portraits, never a bad portrait."""
+        seen = [float(sample["t"]) for sample in presenter.get("faces") or [] if sample.get("box")]
+        shots = [(a, b) for a, b in windows if not any(a - FACE_NEAR_S <= t <= b + FACE_NEAR_S for t in seen)]
+        if pictures_only or faceless or not shots:
+            return []
+        return pick_frame_scores(
+            {"rushes": {role: {**presenter, "faces": []}}},
+            rush,
+            wanted,
+            threads=threads,
+            max_candidates=int(settings.get("max_candidates", 120)),
+            decode_args=decoder_args(str(ctx.p("hardware.accel", "auto")), ctx.caps),
+            work_height=work_height,
+            windows=shots,
+            excluded=redacted,
+            moments=moments,
+            position=position,
+            minimum=int(settings.get("min_phash_distance", 10)),
+            view=view,
+            pictures_only=True,
+            height_share=words_share,
+            headline=cover_words,
+            screens=screens,
+            unusable=unusable,
+        )
+
     if style in ("band", "poster"):
         report(PICK_SHARE, f"picked frames for the {'headline band' if style == 'band' else 'poster'}")
         band_started = time.monotonic()
-        cards, render_seconds = _band_thumbnails(
+        cards, render_seconds, weak = _band_thumbnails(
             ctx,
             rows=rows,
             rush=rush,
@@ -1538,20 +1875,31 @@ def thumbnails(ctx: Ctx) -> None:
             count=count,
             style=style,
             fixed_text=fixed_text,
+            more=more,
+            why_few=FEW_PICTURES if pictures_only else FEW_PORTRAITS,
+            position="auto" if position == "side" and style == "band" else position,
+            words_share=words_share,
+            unusable=unusable,
         )
+        fewer = _missing(ctx, cards, count, FEW_PICTURES if pictures_only else FEW_PORTRAITS, weak)
         timings = {
             "pick": band_started - pick_started + (time.monotonic() - band_started - render_seconds),
             "score": 0.0,
             "cutout": 0.0,
             "render": render_seconds,
         }
-        if faceless and manual is None:
+        if pictures_only and manual is None:
             _readable_first(cards)
         verdict = _judged(cards, ctx.profile.tree(), timings)
         write_artifact(
-            ctx.o("thumbnails.json"), "thumbnails", {"items": cards, "lane": "cpu", "timings": timings, "judge": verdict}
+            ctx.o("thumbnails.json"),
+            "thumbnails",
+            {"items": cards, "lane": "cpu", "timings": timings, "judge": verdict, **fewer},
         )
         return
+    marks = offer.weak_rows(rows)
+    faint = [row for row, no in zip(rows, marks, strict=True) if no] + (unusable if rows else [])
+    rows = [row for row, no in zip(rows, marks, strict=True) if not no]
     candidates = [
         *still_candidates,
         *(
@@ -1715,24 +2063,11 @@ def thumbnails(ctx: Ctx) -> None:
     compose_intervals: list[tuple[float, float]] = []
     score_intervals: list[tuple[float, float]] = []
 
-    def plate_card(slot: tuple[int, dict]) -> tuple[dict, int, tuple[float, float], tuple[float, float]]:
+    def direct(slot: tuple[int, dict], headlines: list[str], directions: list[dict]) -> SimpleNamespace:
+        """What a slot is offered and what the model wrote for it, after the ``headlines`` and ``directions`` before it."""
         index, candidate = slot
-        if not independent:
-            report(
-                PICK_SHARE + (1 - PICK_SHARE) * ((index - 1) / max(1, len(candidates[:count]))), f"thumbnail {index}: directing"
-            )
         candidate_work = work / f"candidate-{index}"
         candidate_work.mkdir(parents=True, exist_ok=True)
-        cutout_info = None
-        has_matte = candidate["cutout"] is not None and not candidate["cutout_reason"]
-        if has_matte:
-            cutout_path, cutout_info = candidate["cutout"]
-            rgba = np.asarray(Image.open(cutout_path).convert("RGBA"), np.uint8)
-            frame_rgb, alpha = rgba[..., :3], rgba[..., 3].astype(np.float32) / 255.0
-        else:
-            original = np.asarray(Image.open(candidate["path"]).convert("RGB"), np.uint8)
-            frame_rgb, alpha = original, _plain_alpha(original)
-
         plates, panels, offered_plates, offered_panels, asset_notes = _offered_assets(
             ctx, title, (width, height), candidate_work, index, broll, context_paths, panel_choices
         )
@@ -1741,11 +2076,11 @@ def thumbnails(ctx: Ctx) -> None:
             title=title,
             transcript_excerpt=_transcript_excerpt(headline_words, float(candidate["t"] or 0.0)),
             onscreen_text=_onscreen_text(graphics),
-            frame_notes=_frame_notes(candidate["score"], prior_headlines),
+            frame_notes=_frame_notes(candidate["score"], headlines),
             canvas={"width": width, "height": height},
             send_frames=send_frames,
             frames=[Path(candidate["path"]).read_bytes()] if send_frames else [],
-            earlier_candidates=prior_directions,
+            earlier_candidates=directions,
             frame_repeated=bool(candidate.get("repeated_frame")),
             stat_cards=card_texts(list(graphics.get("cues") or []), "stat-card"),
         )
@@ -1760,7 +2095,7 @@ def thumbnails(ctx: Ctx) -> None:
         if fixed_text:
             creative_brief["lines"] = [{"text": fixed_text, "emphasis": True, "color": "white"}]
         elif staged_cards:
-            used = [word_key(text) for text in prior_headlines]
+            used = [word_key(text) for text in headlines]
             if word_key(" ".join(line["text"] for line in creative_brief["lines"])) in used:
                 # another complete phrase from the transcript, never a raw three-word chunk (#115)
                 fresh = transcript_headline(request, taken=lambda text: word_key(text) in used)
@@ -1771,10 +2106,97 @@ def thumbnails(ctx: Ctx) -> None:
             headline = title
             creative_brief = plain_creative(request)
             creative_brief["lines"] = [{"text": headline, "emphasis": True, "color": "white"}]
-        provider_id = None
+        if (side := candidate["score"].get("headline_position")) in ("left", "right"):
+            creative_brief["subject_side"] = "left" if side == "right" else "right"
         topic = creative_brief.get("plate_topic")
-        if _provider_enabled(ctx) and isinstance(topic, str) and topic:
-            generated = _provider_plate(ctx, topic, (width, height), work, provider_cache)
+        topic = topic if _provider_enabled(ctx) and isinstance(topic, str) and topic else None
+        return SimpleNamespace(
+            candidate_work=candidate_work,
+            plates=plates,
+            panels=panels,
+            offered_plates=offered_plates,
+            offered_panels=offered_panels,
+            asset_notes=asset_notes,
+            after=directions,
+            creative=creative,
+            creative_brief=creative_brief,
+            headline=headline,
+            topic=topic,
+        )
+
+    def direction(headline: str, brief: dict) -> dict:
+        return {"headline": headline, "subject_side": brief.get("subject_side"), "mood": brief.get("mood")}
+
+    piped = not independent and not staged_cards and len(slots) > 1
+    ahead: dict[int, tuple[Future, Future]] = {index: (Future(), Future()) for index, _ in slots}
+    stop_ahead = threading.Event()
+
+    def write_ahead() -> None:
+        """Every slot's words in order, each after the ones before it, while earlier slots are drawn and composed."""
+        headlines, directions = list(prior_headlines), list(prior_directions)
+        for index, candidate in slots:
+            if stop_ahead.is_set():
+                ahead[index][0].cancel()
+                continue
+            try:
+                told = direct((index, candidate), list(headlines), list(directions))
+            except BaseException as error:  # noqa: BLE001 - raised where the slot is made
+                # the slots before it are still finished; none after it is made, so each carries the same reason
+                for later in range(index, max(ahead) + 1):
+                    if later in ahead:
+                        ahead[later][0].set_exception(error)
+                return
+            ahead[index][0].set_result(told)
+            if told.headline:
+                headlines.append(told.headline)
+                directions.append(direction(told.headline, told.creative_brief))
+
+    def draw_ahead() -> None:
+        for told, drawn in ahead.values():
+            try:
+                topic = told.result().topic
+                if stop_ahead.is_set():
+                    drawn.cancel()
+                    continue
+                drawn.set_result(topic and _provider_plate(ctx, topic, (width, height), work, provider_cache))
+            except BaseException as error:  # noqa: BLE001 - raised where the slot is made
+                drawn.set_exception(error)
+
+    helpers: list[threading.Thread] = []
+
+    def drop_ahead() -> None:
+        """Make nothing more ahead, and wait for what is being made: two pictures are never drawn at once."""
+        stop_ahead.set()
+        while helpers:
+            helpers.pop().join()
+
+    def plate_card(slot: tuple[int, dict]) -> tuple[dict, int, tuple[float, float], tuple[float, float]]:
+        index, candidate = slot
+        if not independent:
+            report(
+                PICK_SHARE + (1 - PICK_SHARE) * ((index - 1) / max(1, len(candidates[:count]))), f"thumbnail {index}: directing"
+            )
+        told, drawn = (ahead[index][0].result(), None) if helpers else (None, None)
+        if told is not None and told.after == prior_directions:
+            drawn = ahead[index][1].result()
+        else:  # not written ahead, or an earlier slot kept other words: what was made ahead does not fit any more
+            drop_ahead()
+            told = direct(slot, list(prior_headlines), list(prior_directions))
+        candidate_work, plates, panels, asset_notes = told.candidate_work, told.plates, told.panels, told.asset_notes
+        offered_plates, offered_panels, creative = told.offered_plates, told.offered_panels, told.creative
+        creative_brief, headline, topic = told.creative_brief, told.headline, told.topic
+        cutout_info = None
+        has_matte = candidate["cutout"] is not None and not candidate["cutout_reason"]
+        if has_matte:
+            cutout_path, cutout_info = candidate["cutout"]
+            rgba = np.asarray(Image.open(cutout_path).convert("RGBA"), np.uint8)
+            frame_rgb, alpha = rgba[..., :3], rgba[..., 3].astype(np.float32) / 255.0
+        else:
+            original = np.asarray(Image.open(candidate["path"]).convert("RGB"), np.uint8)
+            frame_rgb, alpha = original, _plain_alpha(original)
+        provider_id = None
+        if topic:
+            generated = drawn or _provider_plate(ctx, topic, (width, height), work, provider_cache)
             asset_notes.extend(generated.notices)
             if generated.path is not None and generated.provider != "none":
                 usable_plate, reason = _plate_usable(generated.path, footage=False)
@@ -1795,7 +2217,7 @@ def thumbnails(ctx: Ctx) -> None:
                 else:
                     asset_notes.append(f"provider plate skipped as unusable: {reason}")
             else:
-                asset_notes.append("provider plate unavailable; real footage or the procedural plate was used")
+                asset_notes.append("provider plate unavailable; real footage or a drawn background was used")
 
         real_plate_ids = [asset_id for asset_id, asset in plates.items() if str(asset.get("kind")) in {"broll", "screen"}]
         if provider_id is not None:
@@ -1808,8 +2230,6 @@ def thumbnails(ctx: Ctx) -> None:
         panel_id = panel_ids[(index - 1) % len(panel_ids)] if panel_ids else None
         creative_brief["plate"] = _temperature_plate(plates, plate_id, creative_brief["lines"])
         creative_brief["panel"] = panel_id
-        if (side := candidate["score"].get("headline_position")) in ("left", "right"):
-            creative_brief["subject_side"] = "left" if side == "right" else "right"
         if candidate["score"].get("head_cropped"):
             creative_brief["head_cropped"] = True
         compose_started = time.monotonic()
@@ -1878,7 +2298,7 @@ def thumbnails(ctx: Ctx) -> None:
         if not has_matte:
             reasons.append(f"no subject matte: {candidate['cutout_reason'] or 'matte unavailable'}")
         if str(creative_brief.get("plate")) not in plates:
-            reasons.append("the requested plate was unavailable; the procedural plate was used")
+            reasons.append("the requested plate was unavailable; a drawn background was used")
         if creative_brief.get("panel") is not None and "panel" not in assembled.assets:
             reasons.append("the requested panel was unavailable or failed its privacy check")
         if not gates["edge_halo"]:
@@ -1888,14 +2308,7 @@ def thumbnails(ctx: Ctx) -> None:
         reasons.extend(note for note in asset_notes if note.startswith("provider plate unavailable"))
         if headline and not independent:
             prior_headlines.append(headline)
-            prior_directions.append(
-                {
-                    "headline": headline,
-                    "plate": creative_brief.get("plate"),
-                    "subject_side": creative_brief.get("subject_side"),
-                    "mood": creative_brief.get("mood"),
-                }
-            )
+            prior_directions.append(direction(headline, creative_brief))
         card = {
             "file": str(output),
             "brief": str(brief_file),
@@ -1942,6 +2355,10 @@ def thumbnails(ctx: Ctx) -> None:
         return card, output_hash, (compose_started, composed), (scored_at, scored)
 
     rendered_slots = iter(picture_map(plate_card, slots, workers)) if independent else None
+    for work_ahead in (write_ahead, draw_ahead) if piped else ():
+        target = contextvars.copy_context().run
+        helpers.append(threading.Thread(target=target, args=(work_ahead,), name="rushes-thumbs-ahead", daemon=True))
+        helpers[-1].start()
     for index, candidate in slots:
         try:
             card, value, compose_span, score_span = next(rendered_slots) if rendered_slots else plate_card((index, candidate))
@@ -1954,6 +2371,7 @@ def thumbnails(ctx: Ctx) -> None:
             card["pass"] = all(card["gates"].values())
         except (RushesError, OSError, ValueError, RuntimeError) as error:
             if not staged_cards:
+                drop_ahead()
                 raise
             best = max(staged_cards, key=lambda item: item["score"]["total"])
             staged = best["staged"]
@@ -1988,6 +2406,14 @@ def thumbnails(ctx: Ctx) -> None:
 
     if faceless and not still_candidates and manual is None:
         _readable_first(cards)
+
+    def own(card: dict) -> bool:
+        """A supplied still or the person's own frame."""
+        at = card.get("source_t")
+        chosen = manual is not None and at is not None and abs(float(at) - float(manual) - offset) < 0.001
+        return chosen or (card.get("subject_source") or {}).get("kind") == "still"
+
+    weak = [*_leave_out_weak(cards, own), *(_said_weak({"t": row["t"], "worth": row}) for row in faint)]
     _distinct_concepts(cards)
     for card, position in zip(cards, rank([card["score"] for card in cards]), strict=True):
         card["score"]["rank"] = position
@@ -2014,6 +2440,7 @@ def thumbnails(ctx: Ctx) -> None:
             "subject_stills": still_records,
             "staged": staged_record,
             "judge": verdict,
+            **_missing(ctx, cards, count, FEW_PICTURES if faceless else FEW_PORTRAITS, weak),
         },
     )
 

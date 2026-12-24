@@ -14,7 +14,7 @@ from . import __version__, lan
 
 SERVICE = "_rushes._tcp.local."
 SEARCH_S = 2.0
-MANUAL = "Type the worker's address instead."
+MANUAL = "Type the address of the other device instead."
 
 
 def announce(host: str, port: int) -> Any:
@@ -98,7 +98,8 @@ def search() -> dict:
         return {"workers": [], "note": f"No local network found. {MANUAL}"}
     rows = {}
     try:
-        with contextlib.closing(zeroconf.Zeroconf(interfaces=[host])) as net:
+        # unicast: answers come back to this search's own port, so none opens here and no firewall asks about Python
+        with contextlib.closing(zeroconf.Zeroconf(interfaces=[host], unicast=True)) as net:
             listener = _Listener()
             browser = zeroconf.ServiceBrowser(net, SERVICE, listener=listener)
             try:
@@ -114,7 +115,7 @@ def search() -> dict:
                     rows[row["address"]] = row
     except Exception:  # noqa: BLE001 - a network or optional library failure leaves manual pairing available
         return {"workers": [], "note": f"Search unavailable. {MANUAL}"}
-    return {"workers": list(rows.values()), "note": "" if rows else f"No computers found. {MANUAL}"}
+    return {"workers": list(rows.values()), "note": "" if rows else f"No devices found. {MANUAL}"}
 
 
 def describe(row: dict) -> str:

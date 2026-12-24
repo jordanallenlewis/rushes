@@ -290,6 +290,16 @@ GATE_HELP: dict[str, GateHelp] = {
         "times in a transcript.json sidecar, or accept it by lowering qa.min_align_coverage / raising "
         "qa.max_align_spread.",
     ),
+    "cuts_on_beat": GateHelp(
+        "Some cuts are not on the beat of the music.",
+        "cut.on_beat",
+        "The video was cut to its music, but in the finished file a cut is further from the nearest beat than a viewer "
+        "forgives, or the track is not heard where it was planned.",
+        "Read out/qa.json info.cuts_on_beat for the worst cut. Re-run from the cut (rushes run --from cut), so the cut and "
+        "the sound use the same track; set sound.music_start to begin at a steadier part of it, choose a track with a "
+        "clearer beat, or set cut.on_beat = off.",
+        rerun_from="cut",
+    ),
     "shot_rhythm": GateHelp(
         "The cuts have a uniform rhythm or the last shot is short for an end card.",
         None,
@@ -321,6 +331,37 @@ GATE_HELP: dict[str, GateHelp] = {
         "qa.max_word_shift_frames from their planned time.",
         "Read out/qa.json info.master_speech (caption_mismatch, shifted); re-run transcribe if the words were "
         "misheard, or raise qa.max_word_shift_frames.",
+    ),
+    "starts_soon": GateHelp(
+        "Nothing happens at the start of the video.",
+        "cut.lead_in",
+        "Nobody speaks and nothing moves in the first second of the video.",
+        "Lower cut.lead_in, or cut the opening in edits.json so the video starts on the first word or action.",
+        rerun_from="cut",
+    ),
+    "graphics_on_word": GateHelp(
+        "A graphic appears before the words it belongs to.",
+        "graphics.callouts",
+        "A graphic enters more than half a second before its number or phrase is said, so it gives the point away "
+        "(qa.json info.graphics_on_word lists each one).",
+        "Tie the callout to the phrase that says the number (graphics.callouts), or set its time in edits.json graphics.",
+        rerun_from="graphics",
+    ),
+    "end_screen_captions": GateHelp(
+        "A caption sits where the end screen puts its buttons.",
+        "graphics.end_screen",
+        "While the end screen shows, a caption is under the video or the subscribe button.",
+        "Leave more room after the last word (cut.tail), shorten graphics.end_screen.hold, or pick another "
+        "graphics.end_screen.layout.",
+        rerun_from="cut",
+    ),
+    "words_audible": GateHelp(
+        "Music or a sound effect hides a word.",
+        "sound.music_under_db",
+        "The voice alone says the word, but it cannot be made out in the finished sound (qa.json info.words_audible "
+        "names each word and the sound).",
+        "Lower the music with sound.music_under_db, or mute the effect with sound.sfx_mute, then re-run from audio.",
+        rerun_from="audio",
     ),
     "captions": GateHelp(
         "Some captions are too long or hard to read in time.",

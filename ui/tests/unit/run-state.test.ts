@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import safeSetKeys from '../../mock/safe-set-keys.json';
-import type { Uncertain } from '../../src/lib/agentModel';
 import { emptyRun, reduceAll } from '../../src/lib/runModel';
 import type { RunView } from '../../src/lib/runModel';
 import {
   PHASES,
+  offerAnswer,
+  type RunSummary,
   computeLine,
   computeRows,
   costLine,
@@ -31,7 +32,7 @@ const fold = (events: unknown[]): RunView => reduceAll(events as never);
 
 const baseInput = (r: RunView) => ({
   r, active: false, paused: false, lastSecs: {}, now: r.lastT ?? 1000,
-  signoff: null, questions: [] as Uncertain[], stopped: null, videoSecs: null,
+  signoff: null, stopped: null, videoSecs: null,
 });
 
 const signoff = (states: ('signed' | 'unsigned' | 'stale')[]): SignoffStatus => ({
@@ -48,7 +49,8 @@ describe('run phases', () => {
     const order = PHASES.flatMap((phase) => phase.stages);
     const full = phases(fold([start(order), ...order.flatMap((stage, index) => [begin(stage, index, order.length), done(stage)])]));
     expect(full.map((phase) => [phase.name, phase.total, phase.done, phase.state])).toEqual([
-      ['Cut', 11, 11, 'done'], ['Look & sound', 7, 7, 'done'], ['Package', 3, 3, 'done'], ['Deliver', 5, 5, 'done'],
+      ['Watching the footage', 3, 3, 'done'], ['Choosing the moments', 4, 4, 'done'],
+      ['Picture and sound', 14, 14, 'done'], ['Putting it together', 4, 4, 'done'], ['Final check', 1, 1, 'done'],
     ]);
     const partial = phases(fold([start(['matte', 'skin']), begin('matte', 0, 2), done('matte')]));
     expect(partial).toHaveLength(1);
@@ -57,7 +59,7 @@ describe('run phases', () => {
   });
 
   it('puts an unknown stage with the nearest known stage before it', () => {
-    const order = ['matte', 'plugin-pass', 'captions'];
+    const order = ['matte', 'plugin-pass', 'render'];
     expect(phaseOf('plugin-pass', order)).toBe('look');
     expect(phaseOf('first-plugin', ['first-plugin', 'render'])).toBe('cut');
     expect(phases(fold([start(order)])).map((phase) => [phase.id, phase.total])).toEqual([['look', 2], ['package', 1]]);
@@ -72,21 +74,20 @@ describe('run summaries', () => {
     const finished = fold([start(['qa']), begin('qa'), event('gate', 'qa', { gate: 'all_good', ok: true, warn_only: false }), done('qa'), end(true, null, { secs: 954 })]);
     const errored = fold([start(['matte']), begin('matte'), event('error', 'matte', { kind: 'tool', message: 'Worker stopped', fix: 'retry' }), end(false, 'matte', { secs: 20 })]);
     const stopped = summarize({ ...baseInput(running), stopped: { stage: 'matte', done: 12 } });
-    const question = { id: 'q', question: 'Which title should I use?', default: null, options: [], assumption: false, stage: 'plan', t: 1 };
     const rows = [
       summarize(baseInput(idle)),
       summarize({ ...baseInput(idle), active: true }),
       summarize({ ...baseInput(running), active: true }),
       summarize({ ...baseInput(running), active: true, paused: true }),
-      summarize({ ...baseInput(running), active: true, questions: [question] }),
+      summarize({ ...baseInput(running), active: true, signoff: signoff(['unsigned']) }),
       summarize(baseInput(errored)),
       stopped,
       summarize({ ...baseInput(finished), videoSecs: 56 }),
     ];
-    expect(rows.map((row) => row.kind)).toEqual(['idle', 'starting', 'running', 'paused', 'needs-you', 'failed', 'stopped', 'done']);
-    expect(rows.map((row) => row.pill.label)).toEqual(['Idle', 'Running', 'Running', 'Paused', 'Needs you', 'Failed', 'Stopped', 'Done · checks passed']);
-    expect(rows[3].headline).toBe('Paused at skin, piece 4 of 13');
-    expect(rows[6].headline).toBe('Stopped at matte. Not a failure: 12 finished stages are kept.');
+    expect(rows.map((row) => row.kind)).toEqual(['idle', 'starting', 'running', 'paused', 'running', 'failed', 'stopped', 'done']);
+    expect(rows.map((row) => row.pill.label)).toEqual(['Idle', 'Running', 'Running', 'Paused', 'Running', 'Failed', 'Stopped', 'Done · checks passed']);
+    expect(rows[3].headline).toBe('Paused · Evening the skin, piece 4 of 13');
+    expect(rows[6].headline).toBe('Stopped · Separating you from the background');
     expect(rows[7].headline).toBe('Finished in 15:54 · 56 s video · 1 of 1 checks passed');
   });
 
@@ -132,7 +133,7 @@ describe('run summaries', () => {
     const held = fold([start(['render']), begin('render'), event('error', 'render', { kind: 'signoff', message: 'Sign-off required', fix: 'sign' }), end(false, 'render')]);
     const needed = summarize({ ...baseInput(held), signoff: signoff(['signed', 'unsigned', 'unsigned']) });
     expect(needed.kind).toBe('needs-you');
-    expect(needed.needsYou).toMatchObject({ title: 'Your turn: sign off the look', group: 'look', waits: 'The render waits for you.' });
+    expect(needed.needsYou).toMatchObject({ title: 'Waiting for you to sign off the look', group: 'look' });
     expect(needed.needsYou?.steps.map((step) => step.state)).toEqual(['signed', 'current', 'next']);
     const stale = summarize({ ...baseInput(held), signoff: signoff(['stale', 'unsigned', 'unsigned']) });
     expect(stale.needsYou?.steps[0].state).toBe('stale');
@@ -147,6 +148,18 @@ describe('run summaries', () => {
     seq = 0;
     const held = fold([start(['render']), begin('render'), event('error', 'render', { kind: 'signoff', message: 'Sign-off required', fix: 'sign' }), end(false, 'render')]);
     expect(summarize({ ...baseInput(held), signoff: null }).kind).toBe('failed');
+  });
+
+  it('distinguishes a one-run hold from an unrelated render failure with unsigned groups', () => {
+    const status = { ...signoff(['unsigned', 'unsigned', 'unsigned']), enforced: false };
+    const render = (message: string) => fold([start(['render']), begin('render'), event('error', 'render', { kind: 'gate_failed', message }), end(false, 'render')]);
+    const input = { ...baseInput(render('render failed')), signoff: status };
+    expect(summarize(input).kind).toBe('failed');
+    expect(summarize({ ...input, signoff: { ...status, enforced: true } }).kind).toBe('failed');
+    expect(summarize({ ...input, renderHeld: true }).pill.label).toBe('Waiting for you');
+    expect(summarize({ ...input, r: render('review.signoff is on and the final render needs cut, look and package signed') }).kind).toBe('needs-you');
+    expect(summarize({ ...input, r: render('sign-off missing: look is not signed') }).kind).toBe('needs-you');
+    expect(summarize({ ...input, renderHeld: true, signoff: signoff(['signed', 'signed', 'signed']) }).needsYou).toBeNull();
   });
 
   it('a cancelled run is stopped, not failed', () => {
@@ -213,8 +226,8 @@ describe('compute line', () => {
     ['cpu', "Blur runs on this computer's CPU, piece 4 of 13."],
     ['gpu:RTX 5080', "Blur runs on this computer's GPU, piece 4 of 13."],
     ['remote:pc', "Blur runs on your PC's GPU, piece 4 of 13."],
-    ['worker-5080', 'Blur runs on the 5080 worker, piece 4 of 13.'],
-    ['worker-gpu', 'Blur runs on a remote GPU worker, piece 4 of 13.'],
+    ['worker-5080', 'Blur runs on the remote 5080, piece 4 of 13.'],
+    ['worker-gpu', 'Blur runs on a remote GPU, piece 4 of 13.'],
   ])('names %s in human terms', (backend, expected) => {
     seq = 0;
     const r = fold([start(['bokeh']), begin('bokeh'), event('device', 'bokeh', { backend }), event('progress', 'bokeh', { piece: 3, pieces: 13 })]);
@@ -247,4 +260,14 @@ it('preserves local and remote display names in status and device details', () =
     expect(computeLine(r, {}, names)).toContain(label);
     expect(computeRows(r, {}, names)[0].device).toBe(label);
   }
+});
+
+it('reserves Answer for a pending decision outside a run or sign-off', () => {
+  for (const kind of ['running', 'paused', 'done', 'failed']) {
+    const summary = { kind, needsYou: null } as RunSummary;
+    expect(offerAnswer(summary, true, false)).toBe(kind === 'done' || kind === 'failed');
+    expect(offerAnswer(summary, false, false)).toBe(false);
+    expect(offerAnswer(summary, true, true)).toBe(false);
+  }
+  expect(offerAnswer({ kind: 'needs-you', needsYou: { group: 'cut' } } as RunSummary, true, false)).toBe(false);
 });

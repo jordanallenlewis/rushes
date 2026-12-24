@@ -402,3 +402,36 @@ def test_script_override_moves_the_audio_edges_with_the_selected_words(tmp_path)
         assert edl["edges"]["first_word_t0"] == chosen(plan)[1]["t"]
         assert edl["edges"]["last_word_t1"] == chosen(plan)[2]["t1"]
         assert edl["pieces"][0]["src0"] >= edl["pieces"][-1]["src1"]
+
+
+def test_choice_event_and_conversation_use_the_same_attempt(tmp_path, monkeypatch):
+    from rushes import conversation, events
+
+    from .test_feedback import _fixed_edit
+    from .test_review_pack import _write_run
+
+    monkeypatch.setenv("RUSHES_SETTINGS", str(tmp_path / "settings.toml"))
+    _write_run(tmp_path / "run", _fixed_edit(), [], [])
+    ctx, _ = ctx_of(tmp_path)
+    ctx.events.start_run(ctx.outdir, ["retakes"], take="test", profile=ctx.profile.name)
+    ctx.events.stage_start("retakes")
+    _, script = run_stage(ctx)
+    ctx.events.close()
+    rows = [json.loads(line) for line in ctx.w("events.ndjson").read_text().splitlines()]
+    event = next(e for e in rows if e.get("message") == "take of line 1")
+    events.validate(event)
+    line = script["lines"][0]
+    clips = {c["file"]: c["t0"] for c in recording()[2]}
+    for i, candidate in enumerate(event["candidates"]):
+        a = line["attempts"][i]
+        assert candidate["source"] == a["clip"]
+        assert candidate["start"] == pytest.approx(a["t"] - clips[a["clip"]])
+        assert candidate["duration"] == pytest.approx(a["t1"] - a["t"])
+        assert candidate["recommended"] == (i == line["chosen"])
+        if i != line["chosen"]:
+            text = f"Script line 1: use take {i + 1}"
+            result = conversation.turn(ctx, "change", text, None, None, None)
+            assert result["rerun_from"] == "retakes" and result["reply"]["undoable"]
+            assert run_stage(ctx)[1]["lines"][0]["chosen"] == i
+            conversation.turn(ctx, "undo", "Undo", None, None, result["reply"]["id"])
+            assert run_stage(ctx)[1]["lines"][0]["chosen"] == line["chosen"]

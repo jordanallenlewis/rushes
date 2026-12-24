@@ -44,6 +44,11 @@ CAPS.cam_corner = argv.includes('--cam-corner');
 // `signoff: true` on run / rerun (hands-on) arrives with a newer serve (capabilities.signoff); off unless --signoff.
 // `--scenario failed|hold` replaces the end of each simulated run with a deterministic check failure or sign-off hold.
 if (argv.includes('--signoff')) CAPS.signoff = true;
+// Keep choices from a finished video (#906): `--keep` offers three on any signed-off run, `--keep-built-in` as for a
+// profile that ships with Rushes. In memory only.
+const KEEP_BUILT_IN = argv.includes('--keep-built-in');
+CAPS.keep = argv.includes('--keep') || KEEP_BUILT_IN;
+const keepAnswers = new Map(); // take/profile -> {key: answer}, once answered or closed
 const NO_NEW = argv.includes('--no-new-take');
 Object.assign(CAPS, { new_take: !NO_NEW, upload: !NO_NEW && !argv.includes('--no-upload'), example: !NO_NEW, source_media: !NO_NEW });
 const EMPTY = argv.includes('--empty');
@@ -729,6 +734,32 @@ const setupRoute = (method, where, command, answer) => route(method, where, asyn
 });
 setupRoute('GET', '/api/setup', 'serve setup', () => ({ done: setupDone, first: !setupDone && !listTakes().length }));
 setupRoute('POST', '/api/setup', 'serve setup', () => ({ done: (setupDone = true) }));
+// Like serve: the anonymous usage reports. Nobody collects them yet; `--reports` is a serve with an address, on which
+// the notice is due. In memory only, and nothing is ever sent.
+CAPS.telemetry = CAPS.setup;
+const usage = { collecting: argv.includes('--reports'), enabled: true, seen: false, id: null };
+const usageId = () => crypto.randomBytes(16).toString('hex');
+const usageStatus = () => {
+  const sending = usage.collecting && usage.enabled && usage.seen;
+  const why = !usage.collecting ? 'Reports are not being collected yet: this version of Rushes has no address to send them to.' : !usage.enabled ? 'You switched reports off.' : usage.seen ? '' : 'Nothing is sent before you have seen the notice.';
+  return { collecting: usage.collecting, enabled: usage.enabled, sending, why, notice_due: usage.collecting && usage.enabled && !usage.seen, waiting: 0, id: usage.id };
+};
+setupRoute('GET', '/api/telemetry', 'telemetry status', usageStatus);
+setupRoute('POST', '/api/telemetry', 'telemetry status', (b) => {
+  if ('enabled' in b) Object.assign(usage, { enabled: b.enabled, id: b.enabled ? usage.id ?? usageId() : null });
+  if (b.reset) usage.id = usage.enabled ? usageId() : null;
+  if (b.seen && usage.collecting) Object.assign(usage, { seen: true, id: usage.enabled ? usage.id ?? usageId() : null });
+  return usageStatus();
+});
+setupRoute('GET', '/api/telemetry/report', 'telemetry show', () => ({
+  kind: 'example',
+  reports: [`${JSON.stringify({
+    schema: 'rushes.telemetry/1', id: usage.id ?? '0'.repeat(32), version: '0.4.0b1', system: 'linux-debian', processor: 'amd-ryzen-9-5950x', graphics: ['nvidia-rtx-4090'],
+    memory_gb: 32, paired: ['cuda'], footage: { length: '5-15-min', resolution: '4k', rate: '26-30' }, outcome: 'finished', planned_s: 1000, actual_s: 430,
+    steps: [{ step: 'transcribe', device: 'cuda', makers: ['asr/faster-whisper'], planned_s: 30, actual_s: 31 }, { step: 'matte', device: 'together', makers: ['matte/birefnet'], planned_s: 900, actual_s: 400 }],
+    features: ['captions'], generators: [], failed_step: 'none', error: 'none',
+  })}\n`],
+}));
 setupRoute('GET', '/api/hardware', 'serve hardware', () => hardware);
 setupRoute('POST', '/api/hardware', 'serve hardware', (b) => {
   if ('gpu' in b) hardware.gpu.chosen = b.gpu;
@@ -780,10 +811,29 @@ const liveRoute = (method, where, cap, command, answer) => route(method, where, 
 liveRoute('GET', '/api/hardware/live', 'hardware_live', 'serve hardware live', () => liveSample());
 // Like serve's /api/workers (#776): the worker RUSHES_REMOTE_URL names, plus workers paired with a code. A host that
 // ends in .example answers (down.* does not) and is showing the code 246 810 on its own screen (a code opens only on
-// the computer that shares itself); this computer can be shared too, with its own code and pairs.
+// the device that shares itself); this one can be shared too, with its own code and pairs. A pair works both ways; an
+// address that starts with old- is a device with an older Rushes, one with blocked- does not reach this one.
 const PAIR_CODE = '246810';
 const paired = [];
-const sharing = { on: false, address: null, code: null, code_s: null, error: null, restored: false, waiting: false, pairs: [], paired: null, about: "Computers on this network that you pair with can send footage here and run Rushes' models on this computer's GPU and processor." };
+const SHARE_ABOUT = "Devices you pair with can send footage here and run Rushes' models on this device. Your own edits come first. With discovery installed, this network also sees its GPU, memory and Rushes version.";
+const NO_WALL = { state: null, text: '', steps: [], command: '', scope: '', reached: false, permission: false };
+const sharing = { asks: [], declined: false, on: false, address: null, code: null, code_s: null, error: null, restored: false, waiting: false, pairs: [], paired: null, firewall: { ...NO_WALL }, about: SHARE_ABOUT };
+// The firewall of the mock's computer (POST /mock/firewall): null lets others in; "ask" is a new Windows computer whose
+// owner says Yes, "no" one who says No; "public" a network Windows calls public. The words are those of firewall.py.
+let wall = null;
+const ASK = { ...NO_WALL, state: 'ask', text: 'Windows keeps other devices out until you allow Rushes.', steps: ['Press Continue. Windows then asks if an app may make changes to this device.', 'The question names Windows PowerShell, not Rushes: Rushes uses that part of Windows to add its permission.', "Choose Yes. If Windows asks for a password, it is the one of this device's administrator.", 'No question in sight? Look for a shield in the taskbar and press it.'], scope: 'The permission is a firewall rule named Rushes sharing. It lets in only devices on this private network, only to the program that shares, on port 8792 and 5353 (so that Find devices sees this one).' };
+const SAID_NO = { ...ASK, text: 'Windows did not get your permission, so nothing is shared and nothing was changed.', steps: ['To try again, press Continue and choose Yes when Windows asks.', ...ASK.steps.slice(1)] };
+const PUBLIC = { ...NO_WALL, state: 'blocked', text: 'Windows treats this network as public, like one in a café, so it hides this device from the others. If this is your home or office network, tell Windows so.', steps: ['Open Windows Settings, then Network & internet.', 'Choose Properties of the network you are connected to (Ethernet or Wi-Fi).', 'Under Network profile type, choose Private network.'] };
+/** Switch sharing on, unless the firewall has a question first: whether it is on. */
+function shareNow(allow) {
+  if (sharing.on) return true;
+  const stop = wall === 'public' ? PUBLIC : wall && !allow ? ASK : wall === 'no' ? SAID_NO : null;
+  if (stop) { sharing.firewall = stop; return false; }
+  const permission = !!wall || sharing.firewall.permission;
+  Object.assign(sharing, { on: true, declined: false, address: 'https://studio-pc.local:8792', restored: false, firewall: { ...NO_WALL, state: 'open', text: 'Windows Firewall lets devices on this network reach Rushes.', permission } });
+  return true;
+}
+route('POST', '/mock/firewall', async (req, res) => { wall = (await body(req))?.wall ?? null; sharing.firewall = { ...NO_WALL }; send(res, 200, env('mock firewall', { wall })); });
 function hostOf(text) {
   const t = String(text ?? '').trim();
   try { return new URL(/^[a-z]+:\/\//i.test(t) ? t : `https://${t}`).hostname; } catch { return ''; }
@@ -796,19 +846,61 @@ let drew = false;
 liveRoute('GET', '/api/studio/shown', 'setup', 'serve studio shown', () => ({ shown: drew }));
 liveRoute('POST', '/api/studio/shown', 'setup', 'serve studio shown', () => ({ shown: (drew = true) }));
 liveRoute('GET', '/api/workers', 'workers', 'serve workers', () => ({ local: hardware.name, workers: workerRows(), sharing }));
-liveRoute('POST', '/api/workers/search', 'workers', 'serve workers search', () => ({ workers: [], note: 'No computers found.' }));
+liveRoute('POST', '/api/workers/search', 'workers', 'serve workers search', () => ({ workers: [], note: 'No devices found.' }));
 liveRoute('POST', '/api/workers', 'workers', 'serve workers pair', (b) => {
   const host = hostOf(b.address);
+  if (b.share && !shareNow(b.allow === true)) {
+    const asked = { ...sharing };
+    sharing.firewall = { ...NO_WALL };
+    return { worker: null, pair: null, sharing: asked };
+  }
   if (!host) return { refused: "type the other computer's address: the one it shows, or its name such as gpu-box.local" };
-  if (!host.endsWith('.example') || host.startsWith('down.')) return { refused: `the other computer does not answer at https://${host}:8792: is sharing on there?` };
+  if (!host.endsWith('.example') || host.startsWith('down.')) return { refused: `the other device does not answer at https://${host}:8792. Its firewall may be keeping this one out: on that device, open Hardware in Rushes and look under Others may use this device. It says whether its firewall lets others in, and what to press. Check too that both are on the same network.` };
   if (String(b.code).replace(/\D/g, '') !== PAIR_CODE) return { refused: 'wrong code (2 tries left), or that address is not the computer showing it: check the code shown on that computer' };
   const address = `https://${host}:8792`;
   const big = host.startsWith('gpu-box');
-  const w = { id: `w${Date.now().toString(36)}`, address, name: big ? 'Example GPU 24' : 'Example GPU 12', source: 'paired', version: '0.4.0', state: 'ok', why: '', update: null, devices: [{ backend: 'cuda', memory_gb: big ? 24 : 12, on: true }] };
+  const old = host.startsWith('old-');
+  const reached = old || !sharing.on ? null : !host.startsWith('blocked-');
+  if (reached) sharing.firewall = { ...sharing.firewall, reached: true };
+  const w = { id: `w${Date.now().toString(36)}`, reached: reached !== false, both: !old, offer: null, said: '', address, name: big ? 'Example GPU 24' : 'Example GPU 12', source: 'paired', version: '0.4.0', state: 'ok', why: '', update: null, devices: [{ backend: 'cuda', memory_gb: big ? 24 : 12, on: true }] };
   w.devices[0].name = w.machine = w.name;
   paired.splice(0, paired.length, ...paired.filter((x) => x.address !== address), w);
-  return { worker: w, workers: workerRows() };
+  if (!old) sharing.pairs = [...sharing.pairs, { id: `p-${w.id}`, name: w.name, added: Math.round(Date.now() / 1000), used: null, both: true }];
+  return { worker: w, workers: workerRows(), pair: { both: !old, reached }, sharing };
 });
+liveRoute('POST', '/api/workers/{worker}/both', 'workers', 'serve workers both', (b, p) => {
+  const w = paired.find((x) => x.id === p.worker);
+  if (!w) return { refused: 'that device is not paired here', status: 404 };
+  if (!shareNow(false)) return { number: null, state: 'firewall', workers: workerRows(), sharing };
+  w.offer = '482 913';
+  return { number: w.offer, state: 'waiting', workers: workerRows(), sharing };
+});
+liveRoute('POST', '/api/sharing/pairs/{pair}/answer', 'sharing', 'serve sharing pair answer', (b, p) => {
+  const ask = sharing.asks.find((x) => x.id === p.pair);
+  if (!ask) return { refused: 'that question is no longer open: ask again on the other device' };
+  sharing.asks = sharing.asks.filter((x) => x !== ask);
+  if (b.allow) sharing.pairs = sharing.pairs.map((x) => (x.id === p.pair ? { ...x, both: true } : x));
+  return sharing;
+});
+CAPS.readiness = CAPS.workers;
+const prepared = new Set();
+const readiness = (id) => {
+  const ready = id === 'local' || prepared.has(id);
+  const part = { id: 'birefnet-general-lite', name: 'Person separation', size: 224005088, licence: 'MIT', download: true };
+  return { tasks: [{ name: 'Separate a person', state: ready ? 'ready' : 'missing', missing: ready ? [] : [part.id] }], parts: ready ? [] : [part] };
+};
+liveRoute('GET', '/api/workers/{worker}/readiness', 'readiness', 'serve readiness', (_, p) => readiness(p.worker));
+liveRoute('POST', '/api/workers/{worker}/readiness', 'readiness', 'serve readiness', (b, p) => {
+  if (b.ids?.[0] !== 'birefnet-general-lite') return { refused: 'Unknown part' };
+  prepared.add(p.worker);
+  return { ...readiness(p.worker), job: { state: 'downloading', done: 12000000, total: 224005088 } };
+});
+liveRoute('POST', '/api/sharing/preparation', 'readiness', 'serve sharing preparation', b => {
+  if ('automatic' in b) sharing.automatic = b.automatic;
+  else sharing.preparation = null;
+  return sharing;
+});
+
 liveRoute('POST', '/api/workers/{worker}/name', 'workers', 'serve computer name', (b, p) => {
   const target = p.worker === 'local' ? hardware : p.worker === 'env' ? hardware.worker : workerById(p.worker);
   if (!target) return { refused: 'No such computer.' };
@@ -818,40 +910,57 @@ liveRoute('POST', '/api/workers/{worker}/name', 'workers', 'serve computer name'
 });
 liveRoute('POST', '/api/workers/{worker}/test', 'workers', 'serve workers test', (b, p) => {
   const w = workerById(p.worker);
-  if (!w) return { refused: 'no such worker', status: 404 };
+  if (!w) return { refused: 'no such device', status: 404 };
   const ok = w.state === 'ok' || w.state === 'busy';
   return { ok, name: w.name, memory_gb: w.devices[0]?.memory_gb ?? null, message: ok ? 'Answered in 12 ms. No footage was sent.' : `It does not answer (${w.why}).`, worker: w };
 });
 liveRoute('POST', '/api/workers/{worker}/device', 'workers', 'serve workers device', (b, p) => {
   const w = paired.find((x) => x.id === p.worker);
-  if (!w) return { refused: 'that worker is not paired with this computer', status: 404 };
+  if (!w) return { refused: 'that device is not paired with this one', status: 404 };
   for (const d of w.devices) if (d.backend === b.backend) d.on = b.on === true;
   return { workers: workerRows() };
 });
 liveRoute('POST', '/api/workers/{worker}/remove', 'workers', 'serve workers remove', (b, p) => {
   const at = paired.findIndex((x) => x.id === p.worker);
-  if (at < 0) return { refused: 'no such worker', status: 404 };
+  if (at < 0) return { refused: 'no such device', status: 404 };
+  sharing.pairs = sharing.pairs.filter((x) => x.id !== `p-${paired[at].id}`);
   paired.splice(at, 1);
   return { workers: workerRows() };
 });
 CAPS.sharing = CAPS.workers;
 liveRoute('GET', '/api/sharing', 'sharing', 'serve sharing', () => sharing);
-liveRoute('POST', '/api/sharing', 'sharing', 'serve sharing', (b) => Object.assign(sharing, b.on === true
-  ? { on: true, address: 'https://studio-pc.local:8792', restored: false }
-  : { on: false, address: null, code: null, code_s: null, error: null, restored: false, waiting: false }));
+liveRoute('POST', '/api/sharing', 'sharing', 'serve sharing', (b) => {
+  if (b.on === true) shareNow(b.allow === true);
+  else {
+    const permission = b.forget ? false : sharing.firewall.permission;
+    Object.assign(sharing, { on: false, declined: true, asks: [], automatic: false, preparation: null, address: null, code: null, code_s: null, error: null, restored: false, waiting: false, firewall: { ...NO_WALL, permission } });
+  }
+  return sharing;
+});
 // Show a code: the mock's other computer then pairs at once (as if someone typed it there), so the list and the
 // announcement show.
 liveRoute('POST', '/api/sharing/code', 'sharing', 'serve sharing code', () => {
-  if (!sharing.on) return { refused: 'switch on Share this computer first' };
+  if (!sharing.on) return { refused: 'switch on Others may use this device first' };
   const added = Math.round(Date.now() / 1000);
-  const pair = { id: `p${added.toString(36)}`, name: 'Example laptop', added, used: null };
-  return Object.assign(sharing, { code: '135 790', code_s: 120, pairs: [...sharing.pairs, pair], paired: pair });
+  const pair = { id: `p${added.toString(36)}`, name: 'Example laptop', added, used: null, both: true };
+  if (!sharing.automatic) sharing.preparation = { key: 'one', pair: pair.id, state: 'waiting', total: 224005088, parts: readiness('other').parts };
+  return Object.assign(sharing, { code: '135 790', code_s: 120, pairs: [...sharing.pairs, pair], paired: { ...pair, reached: true } });
 });
 liveRoute('POST', '/api/sharing/pairs/{pair}/remove', 'sharing', 'serve sharing pair remove', (b, p) => {
   if (!sharing.pairs.some((x) => x.id === p.pair)) return { refused: 'no such pair', status: 404 };
   sharing.pairs = sharing.pairs.filter((x) => x.id !== p.pair);
   if (sharing.paired?.id === p.pair) sharing.paired = null;
+  const at = paired.findIndex((x) => `p-${x.id}` === p.pair);
+  if (at >= 0) paired.splice(at, 1);
   return sharing;
+});
+// POST /mock/ask {}: a laptop paired in one direction asks for the other one, for tests.
+route('POST', '/mock/ask', async (req, res) => {
+  const id = 'pask';
+  Object.assign(sharing, { on: true, address: 'https://studio-pc.local:8792' });
+  sharing.pairs = [...sharing.pairs.filter((x) => x.id !== id), { id, name: 'Example laptop', added: Math.round(Date.now() / 1000), used: null, both: false }];
+  sharing.asks = [{ id, name: 'Example laptop', address: 'https://laptop.example:8792', number: '482 913', left_s: 290 }];
+  send(res, 200, env('mock ask', {}));
 });
 route('POST', '/mock/hardware', async (req, res) => {
   const b = await body(req);
@@ -864,7 +973,7 @@ setupRoute('POST', '/api/setup/check', 'serve setup check', () => ({
   rows: [
     { what: 'Model calculation', where: hardware.gpu.chosen ? 'Example GPU 16' : 'CPU', state: 'ok', text: 'Ran in 1.9 ms' },
     { what: 'Video export', where: hardware.gpu.chosen ? 'GPU' : 'CPU', state: 'ok', text: '2 s of 1080p video in 0.3 s (h264_nvenc)' },
-    ...(hardware.worker?.chosen ? [{ what: 'Worker', where: hardware.worker.name, state: 'ok', text: 'Answered in 12 ms. No footage was sent.' }] : []),
+    ...(hardware.worker?.chosen ? [{ what: 'Other device', where: hardware.worker.name, state: 'ok', text: 'Answered in 12 ms. No footage was sent.' }] : []),
     aiChoice.service === 'none' ? { what: 'AI', where: 'No AI', state: 'skipped', text: 'Off. Every step uses its own rules.' } : { what: 'AI', where: 'Local model server', state: 'ok', text: 'Answered in 0.4 s' },
   ],
   estimate: { speed: 6.67, encoder: 'h264_nvenc' },
@@ -969,6 +1078,8 @@ route('GET', '/api/doctor', (req, res) => {
 });
 
 const threads = new Map();
+const threadEdits = new Map();
+const undoEdits = new Map();
 route('GET', '/api/takes/{take}/thread', (req, res, { take }) => {
   if (takeOk(res, take)) send(res, 200, env('thread show', { messages: threads.get(take) ?? [] }));
 });
@@ -978,10 +1089,41 @@ route('POST', '/api/takes/{take}/thread', async (req, res, { take }) => {
   if (typeof input?.text !== 'string' || !input.text.trim()) return fail(res, 400, 'thread say', 'usage', 'empty message', 'enter a note');
   const messages = threads.get(take) ?? [];
   const at = new Date().toISOString();
-  const message = { id: String(messages.length + 1), from: 'you', text: input.text.trim(), at, profile: input.profile };
-  const reply = { id: String(messages.length + 2), from: 'rushes', reply_to: message.id, text: 'Noted for review.', status: 'noted', at };
+  const message = { id: String(messages.length + 1), from: 'you', text: input.words ?? input.text.trim(), at, profile: input.profile };
+  const reply = { id: String(messages.length + 2), from: 'rushes', reply_to: message.id, at };
+  const key = take + '/' + input.profile;
+  const edits = threadEdits.get(key) ?? new Map();
+  threadEdits.set(key, edits);
+  const low = input.text.toLowerCase().trim().replace(/[.!]+$/, '');
+  const caption = low.match(/^captions: (every sentence|key lines only|off)(?:, instead of .+)?$/);
+  const pick = low.match(/^script line 3: use take ([12])$/);
+  const removal = input.id && /^remove (this|zoom at \d+:\d\d)$/.test(low);
+  const field = caption ? 'captions.mode' : pick ? 'line 3' : removal ? input.id : low === 'no music' ? 'sound.music' : null;
+  const value = caption ? caption[1] : pick ? pick[1] : 'removed';
+  if (input.mode === 'ask') reply.text = 'I used the recorded edit to check the timing.';
+  else if (input.mode === 'undo') {
+    const prior = messages.find(m => m.id === input.undo && m.undoable);
+    const undo = undoEdits.get(key + '/' + input.undo);
+    if (!prior || !undo) return fail(res, 400, 'thread say', 'usage', 'Unknown change', 'Reload');
+    edits.set(undo.field, undo.before);
+    prior.undoable = false;
+    reply.text = 'Undone. Run again to update the video.';
+  } else if (!field) {
+    reply.status = 'noted';
+    reply.text = "I can't change that yet. Saved as a note. The video has not changed.";
+  } else if (edits.get(field) === value) {
+    reply.status = 'unchanged';
+    reply.text = 'Nothing changed: the edit already does that.';
+  } else {
+    undoEdits.set(key + '/' + reply.id, { field, before: edits.get(field) });
+    edits.set(field, value);
+    reply.status = 'applied';
+    reply.undoable = true;
+    reply.rerun_from = caption ? 'captions' : pick ? 'retakes' : input.id?.startsWith('move:') ? 'moves' : removal ? 'cut' : 'audio';
+    reply.text = 'Changed: ' + input.text;
+  }
   threads.set(take, [...messages, message, reply]);
-  send(res, 200, env('thread say', { message, reply, rerun_from: null, next: null, run: null }));
+  send(res, 200, env('thread say', { message, reply, rerun_from: reply.rerun_from ?? null, next: null, run: null }));
 });
 
 // The recorded fixture has one playable master. Both example versions preview that same media.
@@ -1283,6 +1425,7 @@ route('POST', '/api/takes/{take}/feedback/parse', async (req, res, p, url) => {
   // like the server's grammar, the WHOLE direction must match (after "please" and end punctuation); a question never does
   const low = b.text.toLowerCase().trim().replace(/[.!]+$/, '').replace(/^please,? |,? please$/, '').trim();
   const ok = (changes) => send(res, 200, env('feedback parse', { understood: true, via: 'rules', changes, message: changes.map((c) => c.say).join('; '), text: b.text }));
+  if (low.startsWith('captions: key lines only')) return ok([{ stage: 'captions', say: 'Caption key lines only', profile: { 'captions.mode': 'emphasis' } }]);
   const sel = all.find((x) => x.id === b.id);
   const m = low.match(/^(?:(?:move|put) )?(?:the )?captions (?:to|at|in) the (top|middle|bottom)$/);
   if (m) return ok([{ profile: { 'captions.position': { top: 0.2, middle: 0.55, bottom: 0.879 }[m[1]] }, say: `Put the captions at the ${m[1]}`, stage: 'broll', t: null }]);
@@ -1303,6 +1446,35 @@ route('POST', '/api/takes/{take}/signoff/{group}', async (req, res, p) => {
   if (!groups.slice(0, i).every((g) => g.state === 'signed')) return fail(res, 400, 'signoff', 'usage', `sign ${groups[i - 1].group} first`, `rushes signoff ${groups[i - 1].group} ${p.take}`);
   Object.assign(groups[i], { state: 'signed', at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), note: b.note ?? '', changed: [] });
   send(res, 200, env(`signoff ${p.group}`, signoffData(p.take, profile, p.group)));
+});
+const KEEP_ROWS = [
+  { key: 'captions.position', label: 'Caption height on the frame', was: '88 %', now: '70 %', why: 'You set this while editing', current: 0.879, proposed: 0.7 },
+  { key: 'cut.max_pause', label: 'Longest pause kept', was: '0.9 s', now: '0.4 s', why: 'You set this while editing', current: 0.9, proposed: 0.4 },
+  { key: 'sound.music', label: 'Music', was: 'auto', now: 'none', why: 'You set this while editing', current: 'auto', proposed: 'none' },
+];
+function keepData(take, profile) {
+  const given = keepAnswers.get(`${take}/${profile}`);
+  const rows = KEEP_ROWS.filter((r) => given?.[r.key] !== 'always').map((r) => ({ ...r, answer: given?.[r.key] ?? null }));
+  return { profile, own: !KEEP_BUILT_IN, copy_name: `my-${profile}`, accepted: true, answered: !!given, ask: !given, rev: `r${rows.length}`, rows, blocked_by_lock: [], picture: true };
+}
+route('GET', '/api/takes/{take}/keep', (req, res, p, url) => takeOk(res, p.take, prof(url)) && send(res, 200, env('keep', keepData(p.take, prof(url)))));
+route('POST', '/api/takes/{take}/keep', async (req, res, p, url) => {
+  const b = (await body(req)) ?? {};
+  if (!takeOk(res, p.take, prof(url))) return;
+  const k = `${p.take}/${prof(url)}`;
+  const answers = b.close ? {} : (b.answers ?? {});
+  const written = Object.keys(answers).filter((key) => answers[key] === 'always');
+  if (written.length && KEEP_BUILT_IN && !b.name) return fail(res, 400, 'keep', 'usage', `${prof(url)} is built in, so it is not changed`, 'save a copy under a name of your own');
+  if (b.name === 'taken') return fail(res, 400, 'keep', 'usage', 'there is already a profile named taken', 'choose another name');
+  keepAnswers.set(k, { ...(keepAnswers.get(k) ?? {}), ...answers });
+  send(res, 200, env('keep', { profile: b.name ?? prof(url), file: null, written, undo: written.length && !b.name ? 1 : null, answers }));
+});
+route('POST', '/api/profiles/{profile}/restore', async (req, res, p) => {
+  for (const [k, given] of keepAnswers) if (k.endsWith(`/${p.profile}`)) keepAnswers.set(k, Object.fromEntries(Object.entries(given).filter(([, a]) => a !== 'always')));
+  send(res, 200, env('profile restore', { profile: p.profile, restored: (await body(req))?.n }));
+});
+route('GET', '/media/{take}/{profile}/keep/{view}', (req, res, p) => {
+  if (takeOk(res, p.take, p.profile)) sendFile(req, res, path.join(runDir(p.take, p.profile), 'mock', 'beforeafter', `bokeh-${p.view}.png`));
 });
 route('GET', '/api/takes/{take}/qa', (req, res, p, url) => {
   if (!takeOk(res, p.take, prof(url))) return;

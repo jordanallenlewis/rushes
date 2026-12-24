@@ -897,8 +897,21 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
         st = load_state(ctx)
         s = st["stages"].setdefault(name, {})
         s.pop("planned_key", None)  # set again only by a run whose result is keyed by a fallback (run_stage)
-        for attr in ("title", "detail", "reportable", "failed_checks", "qa_inputs", "frames_on", "notices", "chosen"):
+        for attr in (
+            "title",
+            "detail",
+            "reportable",
+            "failed_checks",
+            "qa_inputs",
+            "frames_on",
+            "notices",
+            "chosen",
+            "mesh",
+        ):
             s.pop(attr, None)
+        if status == "done":
+            for attr in ("error", "kind", "fix"):
+                s.pop(attr, None)
         s.update(status=status, at=now(), **info)
         st["history"].append(
             {"at": now(), "stage": name, "status": status, **{k: v for k, v in info.items() if k in ("note", "error")}}
@@ -943,7 +956,8 @@ def _stage_done(ctx: Ctx, st: Stage, cache: str, note: str | None = None) -> Non
     the note, as a ``stages.skip`` stage does: consumers tell "off" from "ran" without reading the profile (#77)."""
     if not stage_enabled(ctx, st):
         cache, note = "skip", f"profile: {st.name}.enabled = false"
-    ctx.events.done(cache, note=note)
+    report = importlib.import_module(".work_report", __package__)
+    ctx.events.done(cache, note=note, nothing_to_do=report.nothing_to_do(ctx, st.name))
 
 
 def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
@@ -958,7 +972,6 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     if st.name in skip:
         overlays.clear(ctx, st.name)  # a skipped stage shows no overlay
         mark(ctx, st.name, "skipped", note="stages.skip")
-        log(f"{st.name}: skipped (profile stages.skip)")
         if st.idle:
             st.idle(ctx)
         ctx.events.done("skip", note="stages.skip")
@@ -976,9 +989,11 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         if bad:  # a corrupt or invalid artifact is a cache miss, not a failure
             have_outputs = False
             add_note(ctx, f"{st.name}: re-running, output unusable ({bad[0]})")
-            log(f"{st.name}: output unusable ({bad[0]}); re-running")
+            if st.name not in ctx.events.unneeded():
+                log(f"{st.name}: output unusable ({bad[0]}); re-running")
     if not force and prev.get("status") == "done" and prev.get("key") == key and have_outputs:
-        log(f"{st.name}: cached")
+        if st.name not in ctx.events.unneeded():
+            log(f"{st.name}: cached")
         if st.idle:
             st.idle(ctx)
         _stage_done(ctx, st, "hit")
@@ -997,7 +1012,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         recording, _ = _utilization_call(ctx, recorder, "stage_start", st.name)
         if not recording:
             recorder = None
-    log(f"{st.name}: start")
+    if st.name not in ctx.events.unneeded():
+        log(f"{st.name}: start")
     ctx.stage = st.name
     ctx.state.setdefault("stages", {}).pop(st.name, None)
     heartbeat_stop = threading.Event()
@@ -1056,23 +1072,28 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
             from . import stage_store  # noqa: PLC0415
 
             stage_store.save(ctx, st.name, key, _produced_by(ctx, st.name, key), info)
-        log(f"{st.name}: done in {secs}s")
+        if st.name not in ctx.events.unneeded():
+            log(f"{st.name}: done in {secs}s")
         _stage_done(ctx, st, "miss")
     else:
-        if st.name == "qa" and info.get("failed_checks"):
-            info["qa_inputs"] = qa_inputs(ctx.take, ctx._shared.get("saved_profile", ctx.profile))
-        mark(ctx, st.name, "failed", key=None, secs=secs, error=err or "", **info)
-        log(f"{st.name}: FAILED in {secs}s")
-        ctx.events.error(
-            info.get("kind") or "stage_failed",
-            err or "",
-            info.get("fix") or "",
-            title=info["title"],
-            detail=info["detail"],
-            reportable=info["reportable"],
-            failed_checks=info.get("failed_checks"),
-        )
+        _stage_failure(ctx, st.name, secs, err or "", info)
     return ok
+
+
+def _stage_failure(ctx: Ctx, name: str, secs: float, err: str, info: dict) -> None:
+    if name == "qa" and info.get("failed_checks"):
+        info["qa_inputs"] = qa_inputs(ctx.take, ctx._shared.get("saved_profile", ctx.profile))
+    mark(ctx, name, "failed", key=None, secs=secs, error=err, **info)
+    log(f"{name}: FAILED in {secs}s")
+    ctx.events.error(
+        info.get("kind") or "stage_failed",
+        err,
+        info.get("fix") or "",
+        title=info["title"],
+        detail=info["detail"],
+        reportable=info["reportable"],
+        failed_checks=info.get("failed_checks"),
+    )
 
 
 def _produced_by(ctx: Ctx, name: str, key: str) -> list[str]:
@@ -1093,7 +1114,8 @@ def _from_store(ctx: Ctx, st: Stage, key: str) -> bool:
         return False
     mark(ctx, st.name, "done", key=key, secs=0.0, inputs=_run_inputs(ctx, st), note="take store", **rec)
     _record_produced(ctx, st.name, key, before, st)
-    log(f"{st.name}: from the take store (another profile of this take made it with the same key)")
+    if st.name not in ctx.events.unneeded():
+        log(f"{st.name}: from the take store (another profile of this take made it with the same key)")
     _stage_done(ctx, st, "hit", note="take store")
     return True
 
@@ -1383,6 +1405,7 @@ def _cold_start_remote(ctx: Ctx, stages: dict[str, Stage], names: list[str]):  #
         return None
     clients = [remote_api.shared_client(c) for c in cfgs]
     for client in clients:
+        getattr(client, "missing_models", {}).clear()
         client.blocked_engines.clear()  # a later run rechecks a worker on which models may have been fetched meanwhile
 
     def waiting(e: RushesError, pause: float, elapsed: float) -> None:
@@ -1504,6 +1527,44 @@ def _check_chosen_devices(ctx: Ctx, stages: dict[str, Stage], names: list[str]) 
     raise err
 
 
+def _without_the_model(sctx: Ctx, name: str, family: str, bound: Any) -> tuple[Any, list[dict]]:
+    """``bound`` without the workers that lack a model it needs, and those as rejected candidates of the plan.
+
+    The worker advertises fetched registry models per engine. An absent field is an older/test manifest whose
+    availability is unknown; an explicit list is authoritative. Every worker of a pool is asked: one that lacks the
+    model leaves the pool (the others keep its pieces); when none is left the plan is local."""
+    rejected: list[dict] = []
+    remote_engine = getattr(bound.engine, "client", None)
+    if remote_engine is None:
+        return bound, rejected
+    remote_api = importlib.import_module("rushes.engines.remote")
+    members = list(getattr(bound.engine, "members", None) or [remote_engine])
+    for backend in [b for b in bound.backends if b.startswith("remote:")]:
+        candidate, ids = _plan_candidate(sctx, bound, backend)
+        lacking = []
+        for member in members:
+            try:
+                info = (member.health_or_known().get("engines") or {}).get(bound.manifest.id) or {}
+            except RushesError:
+                info = {}
+            advertised = info.get("models")
+            if missing := [model for model in ids if isinstance(advertised, list) and model not in advertised]:
+                lacking.append((member, missing))
+        for member, missing in lacking:
+            fix = "; ".join(f"rushes models fetch {model}" for model in missing)
+            reason = f"remote worker lacks model {', '.join(missing)}"
+            shown = dict(candidate, available=False, reason=reason, fix=f"run on the worker: {fix}")
+            shown |= {"lane": f"remote:{remote_api.machine_label(member)}", "computer": remote_api.computer_id(member)}
+            rejected.append(shown)
+            member.blocked_engines[bound.manifest.id] = reason
+            member.missing_models[bound.manifest.id] = missing
+            where = "planning a local lane" if len(lacking) == len(members) else "the other workers take its pieces"
+            log(f"{name} preflight: {reason}; {where} ({shown['fix']})")
+        if lacking:
+            return sctx.engines.select(family), rejected
+    return bound, rejected
+
+
 def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict[str, dict]:
     """Resolve heavy stages' engines, concrete models and every possible lane before ingest or any stage starts."""
     client = _cold_start_remote(ctx, stages, names)
@@ -1517,37 +1578,7 @@ def preflight_plan(ctx: Ctx, stages: dict[str, Stage], names: list[str]) -> dict
             continue
         sctx = ctx.for_stage(name)
         bound = sctx.engines.select(st.engine)
-        rejected: list[dict] = []
-
-        # The worker advertises fetched registry models per engine. An absent field is an older/test manifest whose
-        # availability is unknown; an explicit list is authoritative. Every worker of a pool is asked: one that lacks
-        # the model leaves the pool (the others keep its pieces); when none is left the plan is local.
-        remote_engine = getattr(bound.engine, "client", None)
-        if remote_engine is not None:
-            members = list(getattr(bound.engine, "members", None) or [remote_engine])
-            for backend in [b for b in bound.backends if b.startswith("remote:")]:
-                candidate, ids = _plan_candidate(sctx, bound, backend)
-                lacking = []
-                for member in members:
-                    try:
-                        info = (member.health_or_known().get("engines") or {}).get(bound.manifest.id) or {}
-                    except RushesError:
-                        info = {}
-                    advertised = info.get("models")
-                    if missing := [model for model in ids if isinstance(advertised, list) and model not in advertised]:
-                        lacking.append((member, missing))
-                for member, missing in lacking:
-                    fix = "; ".join(f"rushes models fetch {model}" for model in missing)
-                    reason = f"remote worker lacks model {', '.join(missing)}"
-                    shown = dict(candidate, available=False, reason=reason, fix=f"run on the worker: {fix}")
-                    rejected.append(shown)
-                    member.blocked_engines[bound.manifest.id] = reason
-                    where = "planning a local lane" if len(lacking) == len(members) else "the other workers take its pieces"
-                    log(f"{name} preflight: {reason}; {where} ({shown['fix']})")
-                if lacking:
-                    bound = sctx.engines.select(st.engine)
-                    break
-
+        bound, rejected = _without_the_model(sctx, name, st.engine, bound)
         candidates = [_plan_candidate(sctx, bound, backend) for backend in bound.backends]
         if bound.local is not None:
             candidates += [_plan_candidate(sctx, bound.local, backend) for backend in bound.local.backends]
@@ -1634,8 +1665,11 @@ class Schedule:
     def __init__(self, ctx: Ctx, names: list[str], deps: dict[str, set[str]], mode: str, plans: dict[str, dict] | None = None):
         self.ctx = ctx
         plans = plans or {}
+        # Reporting is independent of stage output. Keep it out of transitive stage fingerprints.
+        self.report = importlib.import_module(".work_report", __package__).work_report(ctx, names)
         self.doc = {
             "schema": "rushes.schedule/1",
+            **self.report,
             "mode": mode,
             "deps": {n: sorted(deps.get(n, ())) for n in names},
             "stages": {
@@ -1658,6 +1692,8 @@ class Schedule:
 
     def update(self, name: str, state: str, pl: Any, waits: list[str]) -> None:
         with self.lock:
+            if state == "done":
+                self.doc["unneeded"] = self.ctx.events.unneeded()
             rec = self.doc["stages"][name]
             rec["state"] = state
             rec["waits_on"] = list(waits) if state == "waiting" else []
@@ -1670,6 +1706,12 @@ class Schedule:
             self.write()
         if state == "waiting":
             self.ctx.events.waiting(name, list(waits), lane=pl.lane if pl is not None else None)
+
+    def set_plan(self, doc: dict) -> None:
+        """The plan of the whole run (`rushes.runplan`): expected times, who works on what, and the real times later."""
+        with self.lock:
+            self.doc["plan"] = doc
+            self.write()
 
     def write(self) -> None:
         from .cache import atomic_write  # noqa: PLC0415
@@ -1746,6 +1788,7 @@ def _run(
     ctx._shared.pop("utilization_recorder", None)
     ctx._shared.pop("utilization_warning", None)
     ctx._shared.pop("tool_ready", None)
+    ctx._shared.pop("said_left_out", None)
     if "qa" in names and "qa" not in (ctx.p("stages.skip") or []):
         from . import toolreport  # noqa: PLC0415
 
@@ -1753,6 +1796,8 @@ def _run(
         ctx._shared["tool_ready"] = ready
         for message in toolreport.preflight(ctx.p, ready, names):
             log(f"tools: {message}")
+    runplan = importlib.import_module(".runplan", __package__)
+    inventory = runplan.Inventory(ctx)  # asks every computer at once while the engines are chosen
     lease.open_run(ctx)  # held until the run lock goes (``_release_when_done``), across a QA repair re-run too
     try:
         # a finished stage needs no device: a missing worker or model never stops the run over it
@@ -1761,6 +1806,7 @@ def _run(
     except RushesError as e:
         plans = ctx._shared.get("stage_plan") or {}
         ctx.failed = e.stage or next(iter(plans), names[0] if names else None)
+        sched = Schedule(ctx, names, deps, mode, plans)
         ctx.events.start_run(
             ctx.outdir,
             names,
@@ -1769,8 +1815,8 @@ def _run(
             mode=mode,
             deps={n: sorted(deps[n]) for n in names},
             stage_plan=plans,
+            **sched.report,
         )
-        sched = Schedule(ctx, names, deps, mode, plans)
         if ctx.failed in sched.doc["stages"]:
             sched.update(ctx.failed, "failed", None, [])
         fields = failure_fields(ctx.failed or "", e.envelope_kind, e)
@@ -1789,6 +1835,7 @@ def _run(
             )
         ctx.events.end_run(False, ctx.failed, kind=e.envelope_kind, message=e.message, fix=e.fix, **fields)
         return False
+    sched = Schedule(ctx, names, deps, mode, plans)
     ctx.events.start_run(
         ctx.outdir,
         names,
@@ -1797,6 +1844,7 @@ def _run(
         mode=mode,
         deps={n: sorted(deps[n]) for n in names},
         stage_plan=plans,
+        **sched.report,
     )
     recorder = None
     if bool(ctx.p("hardware.utilization", True)):
@@ -1815,8 +1863,22 @@ def _run(
             recorder = None
     else:
         ctx.w("utilization.json").unlink(missing_ok=True)
-    sched = Schedule(ctx, names, deps, mode, plans)
+    slots = cpu_slots(ctx)
+    rules = {
+        "slots": lambda lane: slots if lane_kind(lane) == "cpu" else 1,
+        "budget_gb": max_memory_gb(ctx.p("hardware.max_memory_gb", 0)),
+    }
+    plan = runplan.begin(ctx, stages, names, deps, done, plans, inventory, sched.set_plan, serial=mode == "serial", **rules)
+    back: list[str] = []  # computers that came back: used from the next stage that starts alone, never inside one
     ok = False
+
+    def on_state(n: str, state: str, pl: Any, waits: list[str]) -> None:
+        sched.update(n, state, pl, waits)
+        if plan is not None:
+            try:
+                plan.on_state(n, state)
+            except Exception as e:  # noqa: BLE001 - the plan is a help, never a reason to stop
+                log(f"schedule: {type(e).__name__}: {e}")
 
     def one(n: str, pl: Any) -> bool:
         sctx = ctx if mode == "serial" else ctx.for_stage(n)
@@ -1827,6 +1889,11 @@ def _run(
             lease.for_stage(sctx, b)  # a local GPU is reserved for the rest of the run (rushes.lease)
             ex.relane(n, backend_placement(ctx, bound, b, cost=stages[n].cpu_cost))
 
+        if back and set(ex.running()) <= {n}:
+            runplan.welcome(back)
+            back.clear()
+            if stages[n].engine in HEAVY_ENGINE_FAMILIES and engine_in_use(ctx, stages[n]):
+                _without_the_model(sctx, n, stages[n].engine, sctx.engines.select(stages[n].engine))
         sctx.on_backend = on_backend
         sctx.park = lambda why: ex.parked(n, why)  # a GPU wait frees the stage's slot and memory claim
         try:
@@ -1838,29 +1905,59 @@ def _run(
             sctx.on_backend = None
             sctx.park = None
 
-    slots = cpu_slots(ctx)
     children = procs.Children()  # what the stage and placement threads start (an interruption stops them)
     ex = Executor(
         names,
         deps,
         lambda n: placement(ctx, stages[n]),
         one,
-        slots=lambda lane: slots if lane_kind(lane) == "cpu" else 1,
-        budget_gb=max_memory_gb(ctx.p("hardware.max_memory_gb", 0)),
+        **rules,
         budget_threads=ctx.compute_threads(),
         serial=mode == "serial",
-        on_state=sched.update,
+        on_state=on_state,
+        rank=plan.rank if plan is not None else None,
         missing=lambda n, w: _missing_inputs(ctx, stages, n, w),
         thread_init=children.bind,
     )
+    if plan is not None:
+        plan.watch(back.extend)
     try:
         out = ex.run()
         ctx.failed = out.failed
         ok = out.ok
-        if "qa" in names and (ok or ctx.failed == "qa") and "qa" not in (ctx.p("stages.skip") or []):
-            from .job_report import finish_report  # noqa: PLC0415
+        from . import job_report  # noqa: PLC0415
 
-            finish_report(ctx)
+        jobs = not job_report.STAGE_JOBS.keys().isdisjoint(names)
+        check = "qa" in names or (jobs and ctx.o("qa.json").exists())
+        if check and (ok or ctx.failed == "qa") and "qa" not in (ctx.p("stages.skip") or []):
+            lost = job_report.finish_report(ctx)
+            if lost and ok:
+                message = f"QA failed first_choice: missing editing skills for {', '.join(lost)}"
+                checks = read_artifact(ctx.o("qa.json"), "qa")["failed_checks"]
+                error = StageFailed(
+                    message,
+                    "gate_failed",
+                    job_report.SKILLS_FIX,
+                    title="The final check failed",
+                    detail=message,
+                    failed_checks=checks,
+                )
+                ctx.events.stage_start("qa", LAYERS.get("qa"))
+                ctx.events.gate("first_choice", False)
+                _stage_failure(
+                    ctx, "qa", 0.0, message, {"kind": error.kind, "fix": error.fix, **failure_fields("qa", error.kind, error)}
+                )
+                if "qa" in names:
+                    sched.update("qa", "failed", None, [])
+                ctx.failed, ok = "qa", False
+            elif ok and "qa" not in names:
+                previous = load_state(ctx)["stages"].get("qa", {})
+                failed = [c["id"] for c in previous.get("failed_checks", [])]
+                if failed == ["first_choice"] and read_artifact(ctx.o("qa.json"), "qa")["pass"]:
+                    # The only failed proof was repaired. Leave the QA key invalid until the master is checked again.
+                    mark(ctx, "qa", "done", key=None)
+        elif jobs:
+            job_report.attempts(ctx)
         if ok and "qa" in names:
             write_features(ctx)
         # the mezzanine goes once nothing in this run reads it any more (render, qa, a reframed Short): the runner owns
@@ -1883,6 +1980,8 @@ def _run(
         ctx.events.abort(e)
         raise
     finally:
+        if plan is not None:
+            runplan.close(ctx, plan, ok)
         if recorder is not None and ctx._shared.get("utilization_recorder") is recorder:
             from .artifacts import write_artifact  # noqa: PLC0415
 

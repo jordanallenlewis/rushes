@@ -96,9 +96,11 @@ class Boards:
             if p.stem not in used:
                 p.unlink(missing_ok=True)
 
-    def board(self, run: Path, prof: str, entries: dict, rev: str | None = None) -> tuple[dict, str, str] | None:
+    def board(
+        self, run: Path, prof: str, entries: dict, rev: str | None = None, *, read_only: bool = False
+    ) -> tuple[dict, str, str] | None:
         """(document, its rev, the newest rev): the version asked for, else the one the person works on, else the newest."""
-        new = self.newest(run)
+        new = self._doc(run / "work/storyboard/proposal.json") if read_only else self.newest(run)
         if new is None:
             return None
         want = rev or (entries.get(f"storyboard/{prof}") or {}).get("rev")

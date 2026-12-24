@@ -8,6 +8,9 @@ description: Turn raw video/audio takes into a finished, quality-gated video wit
 Rushes is a CLI. You drive it by running commands, reading JSON and files, and editing **profiles** (one TOML per
 video type) or a take's **edits.json**. Never edit Rushes source code to fix one video.
 
+The [house rules](HOUSE.md) (captions, cards, changes on screen, extra text, the ending) override every other editing skill.
+Read them before the first edit.
+
 ## 1. Check the machine
 
 ```bash

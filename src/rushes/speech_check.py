@@ -154,13 +154,15 @@ def speech_engine(ctx) -> str | None:  # noqa: ANN001
     return eng if eng in ("whisper.cpp", "faster-whisper") else None
 
 
-def transcribe_master(ctx, master: Path, eng: str) -> list[list]:  # noqa: ANN001
-    """The master's speech as ``[[t0, t1, w]]`` in master time, from its own audio (16 kHz mono)."""
+def transcribe_master(ctx, master: Path, eng: str, span: tuple[float, float] | None = None) -> list[list]:  # noqa: ANN001
+    """The master's speech as ``[[t0, t1, w]]`` in master time, from its own audio (16 kHz mono). ``span``: only these
+    seconds of it."""
     from .stages import transcribe as T  # noqa: PLC0415
     from .util import run  # noqa: PLC0415
 
     wav = ctx.w("qa_speech16.wav")
-    run(["ffmpeg", "-v", "error", "-y", "-i", master, "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav])
+    start, part = (span[0], ["-ss", f"{span[0]:.3f}", "-t", f"{span[1] - span[0]:.3f}"]) if span else (0.0, [])
+    run(["ffmpeg", "-v", "error", "-y", *part, "-i", master, "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav])
     try:
         prompt = T.verbatim_prompt(ctx)
         context = prompt or T.style_prompt(ctx)  # as the take was read
@@ -170,4 +172,4 @@ def transcribe_master(ctx, master: Path, eng: str) -> list[list]:  # noqa: ANN00
             words = T.join_words(T.faster_whisper(ctx, wav, prompt, context=context))
     finally:
         wav.unlink(missing_ok=True)
-    return [[float(w["t0"]), float(w["t1"]), str(w["w"])] for w in sorted(words, key=lambda w: w["t0"])]
+    return [[float(w["t0"]) + start, float(w["t1"]) + start, str(w["w"])] for w in sorted(words, key=lambda w: w["t0"])]

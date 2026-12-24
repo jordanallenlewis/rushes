@@ -26,7 +26,7 @@ to look things up, explanations for the reasons.
 |---|---|
 | [how-to/install.md](how-to/install.md) | Install Rushes and check it with `rushes doctor` |
 | [how-to/compute.md](how-to/compute.md) | Choose where the heavy steps run: this computer's GPU, a remote GPU worker or the CPU only, per step |
-| [how-to/two-computers.md](how-to/two-computers.md) | Two computers on your network, from install to a finished video: share one, pair with a code, use both at once |
+| [how-to/two-computers.md](how-to/two-computers.md) | Your device mesh: pair the devices on your network with a code, and let them share the heavy steps of an edit |
 | [how-to/gui.md](how-to/gui.md) | Open the studio in your browser (`rushes serve`), also from another computer on your LAN |
 | [desktop.md](desktop.md) | The desktop app: install, update, uninstall, check the signatures; for the maintainer, the signing setup |
 | [how-to/first-run-profile.md](how-to/first-run-profile.md) | Build a first profile by answering questions or inspecting a local reference video |
@@ -60,6 +60,7 @@ to look things up, explanations for the reasons.
 |---|---|
 | [reference/](reference/README.md) | Index of the generated reference pages |
 | [reference/cli.md](reference/cli.md) | Every command and flag, error kinds and exit codes (generated) |
+| [reference/telemetry.md](reference/telemetry.md) | The anonymous usage reports, not switched on yet: every field, its reason, and how to switch them off |
 | [reference/events.md](reference/events.md) | The progress event stream of `rushes run`: types, fields, framing |
 | [profile-reference.md](profile-reference.md) | Every profile key (generated from the schema) |
 | [stages/](stages/README.md) | One page per stage: why this tool, alternatives, keys, inputs/outputs, gates, GPU backends |

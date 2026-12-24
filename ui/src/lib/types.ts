@@ -48,12 +48,15 @@ export interface Capabilities {
   ai_services?: boolean;
   /** The first run and the settings page: /api/setup, /api/hardware and POST /api/ai/choose. */
   setup?: boolean;
+  /** GET/POST /api/telemetry and GET /api/telemetry/report: the anonymous usage reports. */
+  telemetry?: boolean;
   /** Run bodies take `hardware.where.<stage>` in `set`: "Where steps run" picks a device per heavy stage (#93). */
   stage_devices?: boolean;
   /** GET /api/hardware/live: each device's meters and its last jobs, sampled about once a second. */
   hardware_live?: boolean;
   /** GET/POST /api/workers and /api/workers/{id}/test|device|remove: pair with workers by a code, test, switch, remove. */
   workers?: boolean;
+  readiness?: boolean;
   /** GET/POST /api/sharing: share this computer on the local network. */
   sharing?: boolean;
   /** POST /api/profile/draft and /save take "set": reviewed profile keys beside the builder's answers. */
@@ -62,6 +65,8 @@ export interface Capabilities {
   profile_preview?: boolean;
   /** The style panel: GET /api/takes/{take}/style-match and /api/profiles/{profile}/explain|history|learn, POST .../notes. */
   style?: boolean;
+  /** GET / POST /api/takes/{take}/keep, its two pictures, and POST /api/profiles/{profile}/restore (#906). */
+  keep?: boolean;
   /** /api/takes/{take}/storyboard, its edits and making it (#849). */
   storyboard?: boolean;
   /** /api/hub and below: shared styles from the internet (#826, #827). */
@@ -132,24 +137,61 @@ export interface PairedWorker {
   machine?: string; default_name?: string;
   components?: { name: string; kind: string }[];
   id: string; address: string; name: string; source: 'paired' | 'environment'; version: string;
-  state: 'ok' | 'busy' | 'missing' | 'update'; why: string;
-  /** Which computer to update when the versions differ: "this computer" or "the worker". */
+  state: 'ok' | 'busy' | 'missing' | 'update' | 'off'; why: string;
+  /** Which computer to update when the versions differ: "this computer" or "the other device". */
   update: string | null;
   devices: { name?: string; kind?: string; backend: string; memory_gb: number | null; on: boolean }[];
+  /** Each device may use the other. False: this one may use that one only. */
+  both?: boolean;
+  /** False: it got no answer from this device when they were paired, and has not got through since. */
+  reached?: boolean;
+  /** This device offered the other direction: the number its owner sees there. `said`: what became of that. */
+  offer?: string | null; said?: string;
 }
+/** What a new pair can do. `reached`: whether that device could reach this one just now (null: not tried). */
+export interface NewPair { both: boolean; reached: boolean | null; }
+/** POST /api/workers. Without a `worker` nothing was paired: this device's firewall has a question first (sharing.firewall). */
+export type PairAnswer = { worker: PairedWorker; workers: PairedWorker[]; pair?: NewPair; sharing?: Sharing } | { worker: null; pair: null; sharing: Sharing };
+/** A device paired in one direction whose owner offers the other one (POST /api/sharing/pairs/{id}/answer). */
+export interface SharingAsk { id: string; name: string; address: string; number: string; left_s: number; }
 /** A computer paired with this one (GET /api/sharing): when it was added and last used (Unix seconds, null: never). */
-export interface SharingPair { id: string; name: string; added: number | null; used: number | null; }
+export interface SharingPair { id: string; name: string; added: number | null; used: number | null; both?: boolean; }
+/** `reached` (a new pair): whether this device could reach that one just then. Null: that one is not shared. */
+export interface NewSharingPair extends SharingPair { reached?: boolean | null; }
 /** GET /api/sharing: this computer shared on the local network; `code` while a pairing code is open (opened here only,
  * POST /api/sharing/code); `pairs` the computers paired with it; `paired` the last one, announced. */
+export interface Part { id: string; name: string; licence: string; size: number | null; download: boolean; fix?: string; }
+export interface Preparation { state: string; message?: string; done: number; total: number; }
+export interface Readiness {
+  message?: string; can_update?: boolean; step?: string; job?: Preparation; parts?: Part[];
+  tasks?: { id: string; name: string; state: string; missing: string[] }[];
+}
 export interface Sharing {
+  automatic?: boolean;
+  preparation?: Preparation & { key: string; pair: string; parts: Part[] };
   on: boolean; address: string | null; code: string | null; code_s: number | null; about: string; error: string | null;
   /** Jobs of paired computers running here now. */
   jobs?: number;
   /** The owner left it on, and Rushes switched it on again at this start (`restored`) or keeps trying (`waiting`). */
   restored?: boolean; waiting?: boolean;
-  pairs?: SharingPair[]; paired?: SharingPair | null;
+  pairs?: SharingPair[]; paired?: NewSharingPair | null;
+  asks?: SharingAsk[];
+  /** The owner switched sharing off, so the pairing dialog does not suggest it. */
+  declined?: boolean;
+  firewall?: SharingFirewall;
+}
+/** What this device's firewall does with others. `ask`: the person must allow it first (setSharing with ask, pair with
+ * allow); `blocked`: only a system setting changes it. `reached`: another device has connected since sharing started.
+ * `permission`: Rushes' Windows rule exists. */
+export interface SharingFirewall {
+  state: 'open' | 'ask' | 'blocked' | 'check' | null; text: string; steps: string[]; command: string; scope: string;
+  reached: boolean; permission: boolean;
 }
 export interface Workers { local?: string; workers: PairedWorker[]; sharing: Sharing; }
+/** GET/POST /api/telemetry: `collecting` is false while Rushes has no address to send usage reports to. */
+export interface TelemetryStatus { collecting: boolean; enabled: boolean; sending: boolean; why: string; notice_due: boolean; waiting: number; id: string | null; }
+/** GET /api/telemetry/report: the exact text of what is sent. */
+export interface TelemetryReport { kind: 'waiting' | 'last' | 'example'; reports: string[]; }
 export interface HardwareChoice { gpu: boolean; worker: boolean; reserve: 'run' | 'studio'; }
 /** POST /api/setup/check: what ran where. `estimate` holds only a speed measured by this check. */
 export interface SetupCheck {
@@ -314,6 +356,8 @@ export interface ProfileMissing {
 }
 
 export interface Status {
+  unneeded?: Record<string, string>;
+  cut_mode?: string | null;
   qa_inputs_changed?: boolean;
   profile_missing?: ProfileMissing;
   schema: string;
@@ -376,6 +420,8 @@ interface EventBase {
 }
 export interface RunStartEvent extends EventBase {
   type: 'run_start';
+  unneeded?: Record<string, string>;
+  cut_mode?: string | null;
   stages: string[];
   /** Scheduler mode. Unknown or absent values are treated as serial by the UI. */
   mode?: string | null;
@@ -421,6 +467,7 @@ export interface GateEvent extends EventBase {
 }
 export interface DoneEvent extends EventBase {
   type: 'done';
+  nothing_to_do?: Record<string, string>;
   stage: string;
   secs: number;
   cache: 'hit' | 'miss' | 'skip';
@@ -481,6 +528,7 @@ export interface DeviceEvent extends EventBase {
 /** notice: the stage goes on degraded (a warning or a plain notice), with one command that fixes it. */
 export interface NoticeEvent extends EventBase {
   type: 'notice';
+  video_t?: number;
   stage: string;
   kind: string;
   message: string;
@@ -682,6 +730,7 @@ export interface DirectionAnswer {
 }
 /** One message of a take's steering thread (`<take>/thread.json`, #40). */
 export interface ThreadMessage {
+  undoable?: boolean;
   id: string;
   from: 'you' | 'rushes';
   text: string;
@@ -840,6 +889,16 @@ export interface LearnRow {
 }
 /** own: the rows can be written (your own profile, not a built-in). */
 export interface StyleLearn { rows: LearnRow[]; blocked_by_lock: LearnRow[]; rejected: LearnRow[]; takes: string[]; own?: boolean }
+/** `rushes keep` (#906): what the person could keep from a finished video. ask: time to ask, once. */
+export type KeepAnswer = 'always' | 'video' | 'again';
+export interface KeepRow { key: string; label: string; was: string; now: string; why: string; current: unknown; proposed: unknown; answer: KeepAnswer | null }
+export interface KeepQuestion {
+  profile: string; own: boolean; copy_name: string; accepted: boolean; answered: boolean; ask: boolean; rev: string;
+  rows: KeepRow[]; blocked_by_lock: string[]; picture: boolean;
+}
+export type KeepBody = { rev: string; answers: Record<string, KeepAnswer>; name?: string } | { close: true };
+/** undo: the version in the profile's history from before this, null for a new profile. */
+export interface KeepResult { profile: string; file: string | null; written: string[]; undo: number | null; answers: Record<string, KeepAnswer> }
 export interface ProfileVersion { n: number; file: string; at: string; reason: string }
 export interface ProfileHistory { profile: string; versions: ProfileVersion[] }
 

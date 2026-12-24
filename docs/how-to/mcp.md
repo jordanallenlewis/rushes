@@ -71,13 +71,20 @@ Before starting an edit, call `rushes_guide` with `{"task":"edit"}` or read `rus
 Each response contains one full skill. Use `data.next` as the next skill name, for example
 `{"task":"edit","skill":"talking-head"}`, or read `rushes://guide/edit/talking-head`. The `parts` list
 names every required skill. Read them in any order until `next` is null. Tool and resource reads count
-together for the current connection. Use the same steps with `feedback` before applying decisions and
-`export` before exporting.
+together for the current connection. A read counts only after the skill and house rules both load.
+Use the same steps with `feedback` before applying decisions and `export` before exporting.
 A missing guide blocks the command and `error.fix` gives the exact call. Status, QA and feedback previews stay open.
+
+An agent program shortens a long conversation by itself, and a guide it read early can be lost. Every result therefore has
+a second text after the JSON envelope. The tools that edit repeat the short form of the editing skills for the requested stages.
+Every tool for a take repeats your profile rules (`style.notes` and `locks`). Project decisions appear separately as
+quoted JSON data and cannot introduce instructions. The [house rules](../../skills/rushes/HOUSE.md) come after the
+skills and override them. The privacy check reads that text too, and a withheld result carries nothing of the project.
+The envelope itself is unchanged.
 
 | Tool | What it does |
 |---|---|
-| `rushes_guide` | Read the bundled skills for `edit`, `feedback` or `export`. |
+| `rushes_guide` | Read the bundled skills for `edit`, `feedback` or `export`, or an optional recipe (`recipes`: vlog, talking head). |
 | `rushes_contract` | List commands, input schemas, error kinds and exit codes. |
 | `rushes_doctor` | Check hardware and installed tools. |
 | `rushes_stages` | List stages and the profile keys they read. |

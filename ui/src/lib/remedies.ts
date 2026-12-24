@@ -71,7 +71,7 @@ function stagesFrom(from: string, r: RunView): string[] {
   return r.order.filter((name) => selected.has(name));
 }
 
-function cost(from: string, r: RunView, lastSecs: Record<string, number>): number | null {
+export function cost(from: string, r: RunView, lastSecs: Record<string, number>): number | null {
   if (!r.order.includes(from)) return null; // a partial run does not know what follows this stage
   let total = 0;
   for (const name of stagesFrom(from, r)) {

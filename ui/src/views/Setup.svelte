@@ -1,11 +1,12 @@
 <script lang="ts">
   // The first run, as a sheet over the project list: hardware, AI, then footage. Every step has a working default, so
-  // "Continue" three times is a complete setup. Escape closes the sheet and the empty list still offers it; "Skip setup"
+  // "Continue" to the end is a complete setup. Once usage reports are collected they are a step too, and after an update
+  // the only one (#/setup/reports): nothing is sent before it was seen. Escape closes the sheet and the empty list still offers it; "Skip setup"
   // ends the first run for good.
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Hardware, HardwareChoice as Choice, SetupCheck } from '../lib/types';
-  import { SETUP_STEPS, choiceBody, currentChoice, estimateText, hasGpu, type SetupStep } from '../lib/setup';
+  import { choiceBody, currentChoice, estimateText, hasGpu, setupSteps, type SetupStep } from '../lib/setup';
   import { projectFromFiles } from '../lib/dropped';
   import AddWorker from '../components/AddWorker.svelte';
   import AiChoice from '../components/AiChoice.svelte';
@@ -13,6 +14,11 @@
   import HardwareChoice from '../components/HardwareChoice.svelte';
   import DoctorCheck from '../components/DoctorCheck.svelte';
   import Icon from '../components/Icon.svelte';
+  import UsageReports from '../components/UsageReports.svelte';
+
+  const only = app.route.section === 'reports';
+  let collecting = $state(false); let reports = $state(true);
+  const steps = $derived(setupSteps(collecting, only));
 
   let adding = $state(false);
   let paired = $state('');
@@ -24,22 +30,24 @@
     try {
       hw = await app.client.chooseHardware({ worker: true });
       choice.worker = true;
-      paired += ' Runs stop if no chosen worker answers.';
-    } catch (e) { app.error(e, 'Paired, but could not save the worker choice'); }
+      paired += ' Runs stop if no chosen device answers.';
+    } catch (e) { app.error(e, 'Paired, but could not save the choice'); }
     finally { busy = false; }
   }
 
-  let step = $state<SetupStep>('hardware'); let testing = $state(false); // the check of the choices, shown in place of the AI step
+  let step = $state<SetupStep>(only ? 'reports' : 'hardware'); let testing = $state(false); // the check of the choices, shown in place of the AI step
   let sheet = $state<HTMLElement | null>(null); let title = $state<HTMLHeadingElement | null>(null); let go = $state<HTMLButtonElement | null>(null);
   let hw = $state<Hardware | null>(null); let choice = $state<Choice>({ gpu: true, worker: false, reserve: 'run' }); let failed = $state(false);
   let ai = $state<string | null>(null); let busy = $state(false); let check = $state<SetupCheck | null>(null);
   let files = $state<File[]>([]); let over = $state(false); let picker = $state<HTMLInputElement | null>(null);
-  const at = $derived(SETUP_STEPS.findIndex((s) => s.id === step));
+  const at = $derived(steps.findIndex((s) => s.id === step));
   const cpuOnly = $derived(hw !== null && !hasGpu(hw) && !hw.worker && !paired); // nothing to choose
   const changed = $derived(hw !== null && JSON.stringify(choiceBody(hw, choice)) !== JSON.stringify(choiceBody(hw, currentChoice(hw))));
   const estimate = $derived(check ? estimateText(check) : null);
   const canUpload = $derived(!!app.caps.new_take && !!app.caps.upload);
-  $effect(() => { document.title = `Set up: ${SETUP_STEPS[at].label} · Rushes`; });
+  $effect(() => { document.title = only ? 'Usage reports · Rushes' : `Set up: ${steps[at].label} · Rushes`; });
+  // the capabilities can arrive after the sheet, when the page opens on it
+  $effect(() => { if (app.caps.telemetry) app.client.telemetry().then((s) => { collecting = s.collecting; reports = s.enabled; }).catch(() => undefined); });
   $effect(() => { void ai; check = null; }); // a result is about the service chosen then
 
   async function load() {
@@ -71,8 +79,7 @@
     finally { installing = false; }
   }
   onMount(() => {
-    void loadTools();
-    void load();
+    if (!only) { void loadTools(); void load(); }
     // the list behind the sheet is out of reach while it is open
     const behind = document.querySelector('.app');
     behind?.setAttribute('inert', '');
@@ -104,7 +111,11 @@
       const saved = await saveHardware();
       busy = false;
       if (saved) void show('ai');
-    } else if (step === 'ai') void show('footage');
+    } else if (step === 'reports') {
+      busy = true;
+      try { await app.client.setTelemetry({ enabled: reports, seen: true }); } catch (e) { app.error(e, 'Could not save the choice'); return; } finally { busy = false; }
+      if (only) projects(); else void show('footage');
+    } else if (step === 'ai') void show(steps[at + 1].id);
     else {
       busy = true;
       await leave(() => (files.length ? void projectFromFiles(files) : app.caps.new_take ? app.go({ view: 'new', take: null }) : projects()));
@@ -134,17 +145,17 @@
 <div class="smoke scrim" role="presentation" onmousedown={projects}></div>
 <div inert={adding} class="sheet dialog" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="setup-name" bind:this={sheet} onkeydown={key}>
   <aside class="side">
-    <h1 id="setup-name">Set up Rushes</h1>
-    <nav aria-label="Setup steps">
-      <ol>
-        {#each SETUP_STEPS as s, i (s.id)}
+    <h1 id="setup-name">{only ? 'Usage reports' : 'Set up Rushes'}</h1>
+    {#if !only}<nav aria-label="Setup steps">
+      <ol class:many={steps.length > 3}>
+        {#each steps as s, i (s.id)}
           <li class:done={i < at} aria-current={s.id === step ? 'step' : undefined}>
             <button onclick={() => show(s.id)}><span class="mark num">{#if i < at}<Icon name="check" size={12} /><span class="sr-only">Done:</span>{:else}{i + 1}{/if}</span>{s.label}</button>
           </li>
         {/each}
       </ol>
-    </nav>
-    <button class="btn ghost skip" onclick={() => leave(projects)}>Skip setup</button>
+    </nav>{/if}
+    <button class="btn ghost skip" onclick={() => (only ? projects() : void leave(projects))}>{only ? 'Decide later' : 'Skip setup'}</button>
   </aside>
 
   <section class="pane">
@@ -160,7 +171,7 @@
           <div class="skeleton tall" aria-busy="true" aria-label="Looking at this computer's hardware"></div>
         {/if}
         {#if app.caps.workers}
-          <p class="note"><button class="btn" disabled={busy} onclick={() => (adding = true)}>Add worker</button> Find computers on this network or type an address.</p>
+          <p class="note"><button class="btn" disabled={busy} onclick={() => (adding = true)}>Add device</button> Find devices on this network or type an address.</p>
           <p role="status">{paired}</p>
         {/if}
         {#if !plan && !result}<p class="dim">Looking for optional tools…</p>{/if}
@@ -197,6 +208,10 @@
           {:else if busy}<p class="note">Testing. This can take a minute or two on a slow computer.</p>{/if}
         </div>
         <p class="tools"><button class="btn" disabled={busy} onclick={runCheck}>{busy ? 'Testing…' : check ? 'Test again' : 'Run the test'}</button><button class="btn ghost" onclick={() => show('ai')}>Back to the services</button></p>
+      {:else if step === 'reports'}
+        <h2 tabindex="-1" bind:this={title}>Help make Rushes faster</h2>
+        <p class="lede">A small anonymous report after each run shows which steps are slow or fail, and on what kind of computer. Nothing is sent before you have answered this. Continue saves what the switch says, and you can change it any time in Settings.</p>
+        <UsageReports setup bind:on={reports} />
       {:else}
         <h2 tabindex="-1" bind:this={title}>Add your footage</h2>
         <p class="lede">Start with one recording. Rushes makes a first edit and shows every decision, so you can change it.</p>
@@ -276,12 +291,15 @@
   .or .btn:hover { color: var(--c-text); }
 
   @media (max-width: 600px) {
-    .sheet { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); width: 100vw; height: 100dvh; border-radius: 0; }
+    .sheet { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); width: 100vw; height: 100dvh; border-radius: 0; }
     .side { flex-direction: row; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-5); border-right: 0; border-bottom: 1px solid var(--c-line); }
     h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
     nav { flex: 1; min-width: 0; }
     ol { margin: 0; grid-auto-flow: column; grid-auto-columns: 1fr; }
     ol button { justify-content: center; padding: 0; }
+    /* four names and "Skip setup" fit one line when only the open step shows its number */
+    ol.many { grid-auto-columns: auto; }
+    .many li:not([aria-current]) .mark { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
     .skip { margin: 0; }
     .body { padding: var(--s-6); }
     footer { padding: var(--s-5) var(--s-6); }

@@ -1,0 +1,1 @@
+QA warns, and never fails a run, when a video opens on silence and a still picture, when a graphic shows a number before it is said, when a caption sits under the end screen's buttons, and, with `qa.retranscribe`, when music or an effect hides a word (each word is named).

@@ -104,12 +104,14 @@ def _refuse(code: str, text: str, key: str = "", fix: str = "ask for a new expor
 
 # ------------------------------------------------------------------------------------------------ checks of text
 _URL = re.compile(r"://|\bwww\.|\bmailto:|\b(?:data|javascript):\S", re.I)
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+")
+_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+")
 _PATH = re.compile(r"(?:^|[\s\"'(=\[,:;])(?:~[\w-]*|\.{1,2})?/[\w.~-]|\b[A-Za-z]:[\\/]|\\")
 _ADDRESS = re.compile(
     r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])|\blocalhost\b|::|(?:\b[0-9a-f]{1,4}:){4,}|\b[a-z][\w-]*:\d{2,5}\b", re.I
 )
-_DOTTED = re.compile(r"(?<![\w.])(?:[\w-]*[^\W\d][\w-]*\.)+[^\W\d_]\w+", re.I)  # a web address or a file name
+# A web address or a file name. A part is digits and dashes, then its first letter, then anything: only one way to read
+# it, so a hostile text cannot make the search try every combination.
+_DOTTED = re.compile(r"(?<![\w.])(?:[\d-]*[^\W\d][\w-]*\.)+[^\W\d_]\w+", re.I)
 _COMMON_NAMES = frozenset({"root", "user", "admin", "home", "runner", "ubuntu", "debian", "localhost", "rushes", "computer"})
 
 
@@ -362,6 +364,7 @@ _shared(
     min_trim=(0, 1),
     min_gap=(0, 1),
 )
+_shared("cut", "whether the cuts follow the beat of the music", "on_beat")
 _local("cut", "chosen for the length and the moments of one video", "target_s shot_min_s shot_max_s include")
 _local("cut", "drops sentences to reach the length of one video", "selector selector_density selector_target_s")
 _local("cut", "words of one speaker; free text can remove speech", "filler_words")
@@ -542,6 +545,7 @@ _shared(
 _local("audio", "made for one voice and microphone", "eq")
 _local("audio", "a music file of yours", "music")
 _never("audio", "starts a paid or remote generator", "music_generate music_generate_s")
+_local("sound", "a place in one music track", "music_start")
 _shared(
     "sound",
     "how much music and how many effects",

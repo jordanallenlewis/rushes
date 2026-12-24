@@ -223,9 +223,13 @@ def fingerprint(cfg: dict[str, Any], store: ReplyStore) -> str | None:
 
 
 def _guidance_key(cfg: dict, prompt: tuple[str, str, dict]) -> str:
+    from .llm import NoRoom  # noqa: PLC0415
     from .skill_guides import select  # noqa: PLC0415
 
-    return hashlib.sha256(canonical(select(cfg, *prompt))).hexdigest()
+    try:
+        return hashlib.sha256(canonical(select(cfg, *prompt))).hexdigest()
+    except NoRoom:
+        return "no room"  # this tier is passed over: nothing is sent to it
 
 
 def tiers_fingerprint(cfg: dict[str, Any], store: ReplyStore, prompt: tuple[str, str, dict] | None = None) -> list[list[str]]:
@@ -278,7 +282,10 @@ def cached_ask_json(fn: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(fn)
     def ask_json(provider: Any, system: str, user: str, schema: dict, check: Any = None, retries: int = 1, **kw: Any) -> Any:
         store = active()
-        if getattr(provider, "cfg", {}).get("routing"):
+        from .llm import TEXT_PROGRAMS, NoRoom  # noqa: PLC0415
+
+        cfg = getattr(provider, "cfg", {})
+        if cfg.get("routing") or cfg.get("provider") in TEXT_PROGRAMS:
             # The inner ask_tiers owns replay and fingerprints only eligible endpoints.
             return fn(provider, system, user, schema, check, retries=retries, **kw)
         fp = fingerprint(provider.cfg, store) if store else None
@@ -304,6 +311,9 @@ def cached_ask_json(fn: Callable[..., Any]) -> Callable[..., Any]:
         key = request_key("ask_json", fp, req)
         if store.mode != "record":
             hit = store.get(key)
+            if hit and hit.get("split") and kw.get("splits"):
+                store.hit()
+                raise NoRoom(hit["split"])
             if hit is not None and "data" in hit and _valid(hit["data"], schema, check):
                 store.hit()
                 if provider.cfg.get("job"):
@@ -314,7 +324,12 @@ def cached_ask_json(fn: Callable[..., Any]) -> Callable[..., Any]:
                     record(provider.cfg, provider.cfg["provider"], "replayed", skills=provider.skills)
                 return hit["data"]
             store.miss("ask_json", key, "llm")
-        data = fn(provider, system, user, schema, check, retries=retries, **kw)
+        try:
+            data = fn(provider, system, user, schema, check, retries=retries, **kw)
+        except NoRoom as e:
+            if kw.get("splits"):
+                store.put(key, "ask_json", fp, req, {"split": str(e)})
+            raise
         store.put(
             key,
             "ask_json",
@@ -350,20 +365,21 @@ def cached_ask_tiers(fn: Callable[..., Any]) -> Callable[..., Any]:
         key = request_key("ask_tiers", fp, req)
         if store.mode != "record":
             hit = store.get(key)
+            if hit and hit.get("split") and kw.get("splits"):
+                store.hit()
+                return TierAnswer(None, None, hit["split"], no_room=True)
             if hit is not None and hit.get("data") is not None and _valid(hit["data"], schema, check):
                 store.hit()
                 from .roles import record  # noqa: PLC0415
 
-                record(
-                    cfg,
-                    "local" if hit["tier"] == "local" else hit["provider"],
-                    "replayed",
-                    skills=hit.get("skills"),
-                )
+                service = "local" if hit["tier"] == "local" else hit["provider"]
+                record(cfg, service, "replayed", skills=hit.get("skills"), model=hit.get("model"))
                 return TierAnswer(**hit)
             store.miss("ask_tiers", key, kw.get("label", "llm"))
         with using(None):  # this answer is recorded here, not once more per inner ask_json
             ans = fn(cfg, system, user, schema, check, **kw)
+        if ans.no_room and kw.get("splits"):
+            store.put(key, "ask_tiers", fp, req, {"split": ans.why})
         if ans.data is not None:
             reply = {"data": ans.data, "tier": ans.tier, "why": ans.why, "attempts": ans.attempts, "url": ans.url}
             reply |= {"model": ans.model, "provider": ans.provider, "seed": ans.seed, "prompt": ans.prompt}

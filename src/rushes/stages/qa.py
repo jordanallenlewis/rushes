@@ -13,6 +13,8 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
   word endings, accent timing, closing voice gain, trailing silence, and with ``audio.chain = "voice"`` the voice
   dynamics gates (``crest``, ``pause_floor`` on the delivered AAC,
   ``limiter`` from work/audio.json).
+- ``cuts_on_beat_gate`` (in ``sound_gates``): ``cuts_on_beat``, when the cut was laid on the music (``cut.on_beat``):
+  every cut within 1.5 frames or 40 ms of a beat of the music heard in the delivered sound.
 - ``sound_licence_gates``: ``sound_licence``, every music / ambience / SFX asset of the master licensed for publishing
   (work/audio.json, work/sfx.json), with a fix text; the asset records in ``info.sound_assets``. With music or
   ambience beds, ``pause_floor`` gates the voice's own floor (the beds fill pauses by design).
@@ -33,6 +35,8 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
 - ``master_speech_family``: with ``qa.retranscribe`` on, ``master_speech`` (no clipped or doubled word at a join, no
   heard word the plan removed) and ``master_speech_timing`` (a warning: captions match the speech, words within
   ``qa.max_word_shift_frames`` of the plan), from the master transcribed again (``rushes.speech_check``).
+- ``practice_family``: warnings on editing practice (``rushes.practice``): ``starts_soon``,
+  ``graphics_on_word``, ``end_screen_captions``; ``master_speech_family`` adds ``words_audible``.
 - ``picture_layer_gates``: each picture stage's own gate function on its artifact when that stage ran (matte, skin,
   bokeh, moves: ``moves_smooth``, ``moves_softness``, ``moves_jump_cuts``, ``moves_cut_step``, ``moves_soft_pose``); never re-implemented here.
 - ``notice_family``: notices a stage reports (camoverlay; layout: the face share, stretch and close beat; skin and bokeh when on but nothing was processed), listed
@@ -60,7 +64,9 @@ Invariants:
 - Confirm speech freezes on camera pixels outside burned captions. Test: tests/test_holds.py::test_caption_change_under_speech
 - Check burned caption alignment and reject unrequested graphics. Test: tests/test_modern_captions.py::test_requested_cards_and_rows
 - Fail unexpected ready-tool fallbacks and report missing tools. Test: tests/test_toolreport.py::test_first_choice_gate
+- Fail a job a model did without its editing skills. Test: tests/test_toolreport.py::test_a_job_without_its_skills_fails_the_proof
 - Check speech-band changes around effects even when recorded spans are clear. Test: tests/test_sfx_content.py::test_speech_band_gate_checks_the_mix_even_when_spans_are_clear
+- Which device screens a matte changes no gate. Test: tests/test_qa_alpha.py::test_the_check_is_the_same_with_and_without_a_paired_device
 - Check every stored matte frame for possible interior dips. Test: tests/test_qa_v2.py::test_matte_dips_do_not_depend_on_piece_boundaries
 
 
@@ -85,6 +91,8 @@ import math
 import re
 import shutil
 import subprocess
+import tempfile
+import threading
 from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -100,6 +108,7 @@ from .. import holds as holdslib
 from .. import trims as trimlib
 from .. import voice_lead as VL
 from ..artifacts import artifact_names, read_artifact, write_artifact
+from ..audio import beats as beatlib
 from ..audio import soundrun
 from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, tone_ratios
 from ..caption_band import Band
@@ -112,7 +121,7 @@ from ..gatehelp import failure, track_hint
 from ..intro import speech_floor_db
 from ..lint import MAX_CPS, MIN_FLASH_S, caption_timing, card_reading, lint_text
 from ..media import count_frames, detect_runs, probe, video_stream
-from ..pipeline import MEZZ_DIR, STAGE_NAMES, Ctx, StageFailed, load_stages, load_state, stage, tool_fingerprint
+from ..pipeline import MEZZ_DIR, STAGE_NAMES, Ctx, StageFailed, cancelled, load_stages, load_state, stage, tool_fingerprint
 from ..render.camera import Seg, transform_at, unzoom_region
 from ..render.moves_io import load_dissolves, load_segments
 from ..screen import frame_gates, ocr_boxes
@@ -522,6 +531,7 @@ def sound_gates(r: QARun) -> None:
     bed_dip_info(r)
     env = trimlib.envelope_file(wav, 0.01)
     delivery_audio_gates(r, wav, env)
+    cuts_on_beat_gate(r, wav)
     sting_clear_of_speech_gate(r, env)
     wav.unlink()
     target = float(ctx.p("audio.target_lufs"))
@@ -2224,6 +2234,76 @@ def shot_rhythm_gate(r: QARun) -> None:
     }
 
 
+ON_BEAT_FRAMES, ON_BEAT_MS = 1.5, 40.0  # a cut this far from its beat still reads as on it: the larger of the two
+
+
+def seen_cut(change: np.ndarray, frame: int, reach: int = 4) -> int | None:
+    """The master frame a planned cut really is on: the one within ``reach`` whose picture differs most from the frame
+    before it (``change``, one value per frame), when that stands well out of the frames around it."""
+    a, b = max(1, frame - reach), min(len(change), frame + reach + 1)
+    if b - a < 3:
+        return None
+    k = a + int(np.argmax(change[a:b]))
+    rest = np.delete(change[a:b], k - a)
+    return k if change[k] >= 4.0 and change[k] >= 3.0 * float(rest.max()) else None
+
+
+def cuts_on_beat_gate(r: QARun, wav: Path) -> None:
+    """``cuts_on_beat``, when the cut was laid on the music (``cut.on_beat``, work/music.json): every cut of the master,
+    and its end, against the beats of the music that is really in the delivered sound ``wav``. Where the music plays is
+    measured by lining the track up with that sound; where a cut is, from the picture when it shows clearly."""
+    import soundfile as sf  # noqa: PLC0415
+
+    doc = r.art("work/music.json", "music", {}) or {}
+    if doc.get("notice") and not r.edl.get("reject"):
+        r.notices.append(doc["notice"])
+    if not doc.get("on_beat"):
+        return
+    fps, limit = r.fps, max(ON_BEAT_FRAMES * 1000 / r.fps, ON_BEAT_MS)
+    info: dict = {"limit_ms": round(limit, 1)}
+    r.info["cuts_on_beat"] = info
+    r.gates["cuts_on_beat"] = False
+    track = soundrun.planned_track(r.ctx, doc)
+    if track is None:
+        info["problem"] = "the track the video was cut on is gone or changed, so the beats cannot be checked"
+        return
+    head = master_offset_s(r.edl, r.master_json)
+    frames = [p.frames for p in from_dicts(r.edl["pieces"], fps) if p.frames > 0]
+    ends = np.cumsum(frames)
+    total = int(ends[-1])
+    y, sr = sf.read(str(wav), dtype="float32", always_2d=True)
+    y = y[round(head * sr) : round((head + total / fps) * sr)]
+    lags = beatlib.heard_lags(track, soundrun.SR, float(doc["cycle_s"]), float(doc["start_s"]), y, sr)
+    heard = [x for x in lags if x["lag_ms"] is not None]
+    info["music_heard"] = f"{len(heard)} of {len(lags)} stretches"
+    if len(heard) * 2 < len(lags) or not heard:
+        info["problem"] = "the track the video was cut on is not heard where it was planned"
+        return
+    beats = np.asarray(doc["beats"], float)
+    beats = beats + np.interp(beats, [x["t"] for x in heard], [x["lag_ms"] for x in heard]) / 1000
+    pictures = _qa_gray_frames(r.master).astype(np.float32)
+    change = np.concatenate([[0.0], np.abs(np.diff(pictures, axis=0)).mean((1, 2))]) if len(pictures) else np.zeros(0)
+    first = round(head * fps)
+    off, seen = [], 0
+    for planned in ends:
+        at = seen_cut(change, first + int(planned)) if planned != total else None
+        seen += at is not None
+        t = ((at - first) if at is not None else int(planned)) / fps
+        off.append((t, (t - beatlib.nearest(beats, t)) * 1000))
+    worst = max(off, key=lambda x: abs(x[1]))
+    info |= {
+        "worst_ms": round(abs(worst[1]), 1),
+        "worst_at_s": round(worst[0], 3),
+        "share": round(sum(abs(d) <= limit for _, d in off) / len(off), 4),
+        "median_ms": round(float(np.median([abs(d) for _, d in off])), 1),
+        "cuts": len(off) - 1,
+        "seen_in_picture": seen,
+        "music_lag_ms": [min(x["lag_ms"] for x in heard), max(x["lag_ms"] for x in heard)],
+        "off_ms": [round(d, 1) for _, d in off],
+    }
+    r.gates["cuts_on_beat"] = abs(worst[1]) <= limit
+
+
 def scene_cut_in_piece_gate(r: QARun) -> None:
     """A kept piece whose source range crosses a hard picture cut into another shot (a transition, a card), or holds
     damaged frames, with no picture hold over them shows them in the master (``rushes.holds``)."""
@@ -2410,6 +2490,131 @@ def master_speech_family(r: QARun) -> None:
         "counts": {key: len(res[key]) for key in ("joins", "kept_removed", "shifted", "caption_mismatch")},
         "sheets": sheets,
     }
+    words_audible_gate(r, eng, planned, heard)
+
+
+def _sounds_over_speech(r: QARun) -> list[dict]:
+    """The effects and music beds of the mix, edit time: ``{t0, t1, kind, name}``."""
+    sfx = (r.art("work/sfx.json", "sfx", {}) or {}).get("events") or []
+    out_ = [
+        {"t0": float(e["span"][0]), "t1": float(e["span"][1]), "kind": "effect", "name": str(e.get("asset") or "")}
+        for e in sfx
+        if e.get("span") and "sfx" not in (r.ctx.p("stages.skip") or [])
+    ]
+    audio = r.art("work/audio.json", "audio", {}) or {}
+    if (audio.get("stages") or {}).get("music") or any(str(s).startswith("music bed") for s in audio.get("steps") or []):
+        out_.append({"t0": 0.0, "t1": math.inf, "kind": "music", "name": ""})
+    for d in (audio.get("sound") or {}).get("decisions") or []:
+        if d.get("kind") == "music" and d.get("chosen"):
+            out_.append({"t0": float(d["t0"]), "t1": float(d["t1"]), "kind": "music", "name": str(d["chosen"])})
+    return out_
+
+
+def words_audible_gate(r: QARun, eng: str, planned: list[dict], heard: list[list]) -> None:
+    """``words_audible``, a warning (``rushes.practice.words_audible``): each word that music or an effect hides. Only a
+    missing word under such a sound is read again, from the master and from the finished voice before music and effects
+    (``work/voice_bus.wav``)."""
+    from .. import practice  # noqa: PLC0415
+    from .. import speech_check as SC  # noqa: PLC0415
+
+    sounds = _sounds_over_speech(r)
+    if not sounds or not planned:
+        return
+    offset, bus = master_offset_s(r.edl, r.master_json), r.ctx.w("voice_bus.wav")
+
+    def read(which: str, span: tuple[float, float]) -> list[list] | None:
+        if which == "voice":
+            return SC.transcribe_master(r.ctx, bus, eng, span) if bus.exists() else None
+        return SC.transcribe_master(r.ctx, r.master, eng, (span[0] + offset, span[1] + offset))
+
+    ok, info = practice.words_audible(planned, practice.unheard(planned, heard), sounds, read)
+    r.info["words_audible"] = info
+    if ok is None:
+        r.notices.append(f"words_audible: not checked, {info['note']}")
+        return
+    if "not_checked_from_s" in info:
+        r.notices.append(f"words_audible: too many words to check, not checked from {info['not_checked_from_s']:.0f} s on")
+    r.warn_only.add("words_audible")
+    r.gates["words_audible"] = ok
+    for h in info["hidden"]:
+        log(f"qa: words_audible: {h['t']:.2f} s '{h['word']}' is hidden by {h['by']}")
+
+
+def practice_family(r: QARun) -> None:
+    """Warnings on editing practice (``rushes.practice``), in edit time except ``starts_soon`` (master time)."""
+    from .. import practice  # noqa: PLC0415
+
+    def add(name: str, result: tuple[bool | None, dict]) -> None:
+        ok, info = result
+        if ok is not None:
+            r.warn_only.add(name)
+            r.gates[name], r.info[name] = ok, info
+
+    edl, fps = r.edl, r.fps
+    words = r.speech_words
+    first = min((float(w[0]) for w in words), default=None)
+    first = None if first is None else first + master_offset_s(edl, r.master_json)
+    action = None
+    if not practice.speaks_soon(first):  # the picture is read only when no voice opens the video
+        action = practice.picture_action(gray_frames(r.master, 0, round(practice.START_S * fps), fps, 160), fps)
+    add("starts_soon", practice.starts_soon(first, action))
+
+    graphics = r.art("work/graphics.json", "graphics", {}) or {}
+    cues = graphics.get("cues") or []
+    if (shown := r.master_json.get("overlay_ids")) is not None:
+        cues = [cue for cue in cues if cue.get("id") in shown]
+    if cues:
+        add("graphics_on_word", practice.graphics_on_word(_anchored_cues(r, cues), words))
+
+    if r.master_json.get("captions_burned", False):
+        placed = ((r.art("work/captions.json", "captions", {}) or {}).get("placement") or {}).get("cues") or []
+        add("end_screen_captions", practice.end_screen_captions(placed, *_end_screen(r, cues)))
+
+
+def _anchored_cues(r: QARun, cues: list[dict]) -> list[tuple[dict, float | None]]:
+    """Each graphic with the output time of the phrase or sentence it is tied to. One whose time a person set in
+    edits.json is left out: they chose it."""
+    from ..timeline import to_output  # noqa: PLC0415
+    from .graphics import _override, _sentence_start  # noqa: PLC0415
+
+    edits = r.ctx.edits() if (r.ctx.take / "edits.json").exists() else {}
+    pieces = from_dicts(r.edl["pieces"], r.fps)
+    sents = r.art("work/sentences.json", "sentences", []) or []
+    rows = []
+    for c in cues:
+        a = c.get("anchor") or {}
+        if "time" in (_override(edits.get("graphics") or [], str(c.get("kind")), a) or {}):
+            continue
+        at = (
+            _sentence_start(sents, pieces, int(a["sid"]))
+            if "sid" in a
+            else to_output(pieces, float(a["t"]))
+            if "t" in a
+            else None
+        )
+        rows.append((c, at))
+    return rows
+
+
+def _end_screen(r: QARun, cues: list[dict]) -> tuple[list[dict], tuple[float, float]]:
+    """The element areas and the window (edit time) of the end screen the profile asks for: as drawn, else the areas of
+    its layout over the last seconds, where the person places the elements in YouTube Studio. ``([], (0, 0))`` when none
+    is asked for or the video is too short for one."""
+    from ..endscreen_place import MAX_S, MIN_S, MIN_VIDEO_S, choose, norm  # noqa: PLC0415
+
+    es = r.ctx.p("graphics.end_screen") or {}
+    layout = str(es.get("layout") or "none")
+    if layout == "none":
+        return [], (0.0, 0.0)
+    drawn = next((c for c in cues if c.get("end_screen")), None)
+    if drawn is not None:
+        return drawn["end_screen"].get("slots") or [], (float(drawn["out0"]), float(drawn["out1"]))
+    end = float(r.edl["runtime"]) + float(r.edl.get("tail_pad_s") or 0.0)
+    if end < MIN_VIDEO_S:
+        return [], (0.0, 0.0)
+    hold = min(MAX_S, max(MIN_S, float(es.get("hold") or 12.0)))
+    slots = choose(layout, str(es.get("side") or "auto"), [], *r.size)[1]
+    return [norm(s, *r.size) for s in slots], (end - hold, end)
 
 
 def _refused_trims(r: QARun, heard: list, skip: set[int], kinds: set[str], whys: tuple[str, ...]) -> list[dict]:
@@ -2579,7 +2784,9 @@ PICTURE_LAYER_GATES: list[StageGates] = [
 def _matte_visibility(matte: dict, layout: dict, cam: dict, picture: dict, moves: list[Seg]) -> Callable:
     """Map local alpha frames to the union of their consumers' source crops. None means check the full frame."""
 
-    def visible(rec: dict, index: int, shape: tuple[int, int]) -> np.ndarray | None:
+    from ..engines.qa_alpha import shown  # noqa: PLC0415
+
+    def crops_of(rec: dict, index: int, shape: tuple[int, int]) -> list | None:
         if not rec.get("out") or not rec.get("consumers"):
             return None
         frame = rec["out"][0] + index
@@ -2610,14 +2817,12 @@ def _matte_visibility(matte: dict, layout: dict, cam: dict, picture: dict, moves
                     continue
                 if round(clip["out0"] * rec["fps"]) <= frame < round(clip["out1"] * rec["fps"]):
                     crops.append(cam.get("framing", {}).get("cutout"))
-        mask = np.zeros(shape, bool)
-        for crop in crops:
-            if not crop:
-                return None
-            x, y, width, height = crop
-            mask[y : y + height, x : x + width] = True
-        return mask
+        return None if not all(crops) else [[int(v) for v in crop] for crop in crops]
 
+    def visible(rec: dict, index: int, shape: tuple[int, int]) -> np.ndarray | None:
+        return shown(crops_of(rec, index, shape), shape)
+
+    visible.crops = crops_of  # type: ignore[attr-defined]  # the same areas as numbers, for another computer
     return visible
 
 
@@ -2743,15 +2948,20 @@ def _alpha_health_rows(  # noqa: ANN001
     visible=None,
     source_start: int | None = None,
     workers: int = 6,
+    clear: Collection[int] = (),
 ) -> list[dict]:
     """Twelve evenly spaced frames of a final overlay; ``samples`` collects their alphas. With ``source_start`` every
     frame of a stored matte: the full measurement runs where the frame could fail or is one of the twelve, and only
-    those twelve get the strand residue. Frames are measured ``workers`` side by side, a few in memory at a time."""
+    those twelve get the strand residue. Frames are measured ``workers`` side by side, a few in memory at a time.
+    ``clear``: frames already found unable to fail (`_screened`)."""
     from ..picture.alpha_health import DIP_FRACTION_LIMIT, dip_bound, interior_dips  # noqa: PLC0415
 
     wanted = _sample_indices(total)
 
     def measure(i: int, alpha: np.ndarray, picture: np.ndarray | None, neighbours: tuple) -> dict:
+        if source_start is not None and i in clear and i not in wanted:
+            cleared = {"file": name, "frame": i, "source_frame": source_start + i, "between": True}
+            return {**cleared, "dip_fraction": 0.0, "dip_pixels": 0, "largest_dip_component": 0}
         if alpha.dtype == np.uint16:  # a stored matte as read: the conversion belongs to the workers, not the reader
             alpha = alpha.astype(np.float32) / np.float32(65535)
         row: dict = {"file": name, "frame": i}
@@ -2854,6 +3064,91 @@ def _alpha_health_result(rows: list[dict], gate: str) -> tuple[bool, dict]:
     return not bad, info
 
 
+SCREEN_FRAMES = 240  # one piece of screening: about a minute of processor time at 4K
+
+
+def _screened(ctx: Ctx, stored: list[tuple[str, dict]], crops: Callable) -> dict[str, set[int]]:
+    """Per matte piece the frames that cannot fail the check for holes, found on this computer and the processors of
+    the paired ones side by side; {} without one that helps, then the check finds them itself."""
+    frames = {key: int(rec.get("frames") or 0) for key, rec in stored}
+    if sum(frames.values()) < SCREEN_FRAMES:
+        return {}
+    lanes_api = importlib.import_module("rushes.engines.processors")
+    there = lanes_api.Processors.of(ctx, "qa_alpha/screen", None, sum(frames.values()))
+    if there is None:
+        return {}
+    from ..engines.ports import EngineCtx  # noqa: PLC0415
+    from ..engines.qa_alpha import QaAlphaReq, screen  # noqa: PLC0415
+
+    todo = [
+        (key, rec, a, min(n, a + SCREEN_FRAMES)) for key, rec in stored for n in [frames[key]] for a in range(0, n, SCREEN_FRAMES)
+    ]
+    todo.sort(key=lambda t: t[3] - t[2], reverse=True)
+    left = [sum(frames.values())]
+    clear: dict[str, set[int]] = {key: set() for key, _ in stored}
+    turn, busy_here = threading.Condition(), [False]
+    there.board.ahead = lambda: left[0]
+
+    def place(n: int) -> Any | None:
+        """A paired computer's processor, or None for this one, which does one part at a time."""
+        while True:
+            with turn:
+                if not busy_here[0]:
+                    busy_here[0] = True
+                    return None
+            if (client := there.take(n)) is not None:
+                return client
+            with turn:
+                turn.wait(0.2)
+            if cancelled(ctx):
+                return None  # the engine ends at its first look
+
+    def one(part: tuple[str, dict, int, int]) -> None:
+        key, rec, a, b = part
+        path, n = ctx.w("matte") / f"{key}.mkv", b - a
+        with turn:
+            left[0] -= n
+        info = video_stream(probe(path)) or {}
+        shape = (int(info["height"]), int(info["width"]))
+        req = QaAlphaReq(path, a, b, [crops(rec, i, shape) for i in range(a, b)])
+        with tempfile.TemporaryDirectory(prefix="qa-screen-", dir=ctx.w("matte").parent) as scratch:
+            stop = functools.partial(cancelled, ctx)
+            ectx = EngineCtx("cpu", Path(scratch), {}, log, threads=ctx.compute_threads(), cancelled=stop)
+            while True:
+                client = place(n)
+                if client is not None:
+                    found = None
+                    try:
+                        found = there.run(client, req, ectx)
+                    finally:
+                        there.give(client, done=found is not None)
+                    if found is None:
+                        continue  # it stopped helping: another one, or here
+                else:
+                    timed, found = there.here(n), None
+                    try:
+                        found = screen.run(req, ectx)
+                    finally:
+                        there.here_done(timed, done=found is not None)
+                        with turn:
+                            busy_here[0] = False
+                            turn.notify_all()
+                with turn:
+                    clear[key] |= {int(i) for i in found.clear if a <= int(i) < b}
+                return
+
+    pool = ThreadPoolExecutor(1 + there.places)
+    try:
+        for job in [pool.submit(one, part) for part in todo]:
+            job.result()
+    except BaseException:
+        there.stop()
+        raise
+    finally:
+        pool.shutdown(cancel_futures=True)
+    return clear
+
+
 def interior_alpha_family(r: QARun) -> None:
     """Check stored mattes and sample final cut-out clips for low-alpha contours inside the subject."""
     from ..engines.matte import read_alpha  # noqa: PLC0415
@@ -2867,6 +3162,7 @@ def interior_alpha_family(r: QARun) -> None:
     stored = [(k, p) for k, p in (matte.get("pieces") or {}).items() if not p.get("skipped")]
     stored = [(k, p) for k, p in stored if (r.ctx.w("matte") / f"{k}.mkv").exists()]
     readers, workers = _alpha_health_plan(len(stored), r.ctx.compute_threads())
+    clear = _screened(r.ctx, stored, visible.crops)
 
     def check(item: tuple[str, dict]) -> list[dict]:
         key, rec = item
@@ -2880,6 +3176,7 @@ def interior_alpha_family(r: QARun) -> None:
             visible=functools.partial(visible, rec),
             source_start=(rec.get("src") or [0])[0],
             workers=workers,
+            clear=clear.get(key, ()),
         )
 
     with ThreadPoolExecutor(readers) as pool:  # pieces side by side, their rows in the order of the edit
@@ -3861,24 +4158,27 @@ def sound_licence_gates(r: QARun) -> None:
 
 def tools_family(r: QARun) -> None:
     """Check the master against the first choices available before any stage ran."""
-    from .. import toolreport  # noqa: PLC0415
+    from .. import job_report, toolreport  # noqa: PLC0415
+    from ..roles import JOBS  # noqa: PLC0415
 
     ctx = r.ctx
     rows = toolreport.collect(ctx.outdir, ctx.p, ctx._shared.get("tool_ready"), ctx.profile.section, after_qa=False)
     r.info["tools"] = rows
     unexpected = toolreport.unexpected(rows, ctx.p)
     failures = [row for row in unexpected if row["ready"]]
-    r.gates["first_choice"] = not failures
+    # Parallel and cached jobs are checked together once the stage graph has settled.
+    attempts = [] if "ran" in ctx._shared else job_report.known(ctx)
+    lost = [JOBS[job].label for job in job_report.without_skills(attempts)]
+    r.gates["first_choice"] = not failures and not lost
     for row in unexpected:
         message = f"{row['best']}: {toolreport.line(row)}"
         r.notices.append(message)
         ctx.events.notice("warning", message, fix=row["fix"])
         log(f"qa: {message}")
-    if failures:
-        r.info["first_choice"] = {
-            "jobs": ", ".join(f"{row['job']} ({row['best']})" for row in failures),
-            "fix": ". ".join(dict.fromkeys(row["fix"] for row in failures)),
-        }
+    if failures or lost:
+        jobs = [f"{row['job']} ({row['best']})" for row in failures] + [f"{label} (editing skills)" for label in lost]
+        fixes = [row["fix"] for row in failures] + ([job_report.SKILLS_FIX] if lost else [])
+        r.info["first_choice"] = {"jobs": ", ".join(jobs), "fix": ". ".join(dict.fromkeys(fixes))}
 
 
 def features_family(r: QARun) -> None:
@@ -3923,6 +4223,7 @@ GATE_FAMILIES: list[Callable[[QARun], None]] = [
     disfluency_family,
     align_family,
     master_speech_family,
+    practice_family,
     edges_gates,
     picture_layer_family,
     broll_picture_gate,  # combines master flashes with the span-plan gate
@@ -4111,6 +4412,7 @@ def _needs(profile: object) -> list[str]:
         "work/scan.json",
         "work/captions.json",
         "work/screen.json",
+        "work/music.json",
     ]
     fixed += ["work/captions.ass", "work/cards.json", "work/graphics.json"]
     fixed += ["work/audio.json", "work/transcribe.json", "work/mezz.json", "work/picture.json", "work/analysis.json"]
@@ -4249,6 +4551,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
         "work/words.json",
         "work/sentences.json",
         "work/trims.json",
+        "work/music.json",
     )
     present = [p for f in optional if (p := ctx.outdir / f).exists()]
     alpha_files = [*ctx.w("matte").glob("*.mkv"), *ctx.w("camoverlay").glob("*.mov")]
@@ -4277,6 +4580,8 @@ def cleanup_after_pass(ctx: Ctx) -> None:
 def _qa_key_values(ctx: Ctx, values: dict) -> dict:
     """Recheck the master when tool readiness changes or a recogniser becomes available."""
     values = {**values, "tool_ready": ctx._shared.get("tool_ready"), "overlays": ctx.edits().get("overlays", [])}
+    if soundrun.on_beat_music(ctx) is None:
+        values = {k: v for k, v in values.items() if k not in ("audio.music", "sound.library", "sound.music")}
     if not ctx.p("qa.retranscribe"):
         return values
     from ..speech_check import speech_engine  # noqa: PLC0415
@@ -4305,6 +4610,7 @@ def _uses_asr(ctx: Ctx) -> bool:
         "audio.chain",
         "picture.layout",
         *("audio.denoise", "sound.sfx", "sound.sfx_source"),
+        *("audio.music", "sound.library", "sound.music"),  # cuts_on_beat: the track the cut was laid on
         *("matte.enabled", "matte.engine", "bokeh.enabled", "skin.enabled", "broll.enabled", "broll.inserts", "generate"),
         *("broll.fit", "broll.max_static_s", "broll.static_motion"),
         *("cut.fillers", "cut.repeats", "cut.false_starts", "cut.filler_words", "cut.max_false_start_words"),

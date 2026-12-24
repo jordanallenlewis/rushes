@@ -20,7 +20,7 @@ const FIRST_LOOK: Duration = Duration::from_secs(30);
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// Why this copy cannot update itself, or `None` when it can.
-fn cannot(app: &AppHandle) -> Option<&'static str> {
+pub(crate) fn cannot(app: &AppHandle) -> Option<&'static str> {
     let key = app
         .config()
         .plugins
@@ -48,6 +48,7 @@ fn find(app: &AppHandle, asked: Asked, to: Option<&str>) -> Result<Option<Update
         builder = builder
             .endpoints(vec![manifest])
             .map_err(|e| e.to_string())?
+            .installer_arg("RUSHES_GO_BACK=1") // Windows only: the MSI replaces a newer version just when told to
             .version_comparator(move |_, release| release.version.to_string() == wanted);
     }
     let updater = builder.build().map_err(|e| e.to_string())?;
@@ -160,7 +161,12 @@ pub fn go_back(app: &AppHandle) {
                         format!("Version {before} is no longer on the download page.")
                     })
                 })
-                .and_then(|update| Ok((download(&update)?, update))),
+                .and_then(|update| {
+                    match updates::cannot_go_back(&before, update.download_url.as_str()) {
+                        Some(why) => Err(why),
+                        None => Ok((download(&update)?, update)),
+                    }
+                }),
         };
         let why = match result {
             Ok((file, update)) => {

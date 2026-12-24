@@ -149,8 +149,9 @@ def test_cli_parse_hands_what_it_does_not_understand_to_the_model(tmp_path, caps
     cap = p["captions"][0]
     seen = {}
 
-    def fake(provider, pack, for_agent, profile=None):
+    def fake(provider, pack, for_agent, profile, standing):
         seen.update(for_agent)
+        assert standing.talk == []  # a direction on its own is no conversation
         assert disclosure.current() is not None and disclosure.current().take == take
         return (
             [{"id": cap["id"], "action": "change", "text": "Hello there", "why": "the reviewer asked", "proposed": True}],

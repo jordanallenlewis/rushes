@@ -1,8 +1,7 @@
 <script lang="ts">
-  import CopilotChoice from '../components/CopilotChoice.svelte';
   import type { CopilotLevel } from '../lib/types';
   let copilot = $state<CopilotLevel>('off');
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { deviceSet } from '../lib/stageDevices.svelte';
   import { Session } from '../lib/session.svelte';
@@ -10,14 +9,13 @@
   import { shell } from '../lib/shell.svelte';
   import { autonomy, runRequestFor } from '../lib/autonomy.svelte';
   import { interrupted } from '../lib/runs';
-  import { summarize } from '../lib/runState';
+  import { offerAnswer, summarize } from '../lib/runState';
   import { withSchedStatus } from '../lib/runModel';
   import AgentPanel from '../components/AgentPanel.svelte';
   import ModeChip from '../components/ModeChip.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import FinalCheck from '../components/FinalCheck.svelte';
-  import HealthLine from '../components/HealthLine.svelte';
   import Icon from '../components/Icon.svelte';
   import Inspector from '../components/Inspector.svelte';
   import RunNotice from '../components/RunNotice.svelte';
@@ -28,6 +26,7 @@
   import { deleteProjects } from '../lib/projectActions';
   import DeleteDialog from '../components/DeleteDialog.svelte';
   import RenameDialog from '../components/RenameDialog.svelte';
+  import KeepStyle from '../components/KeepStyle.svelte';
   import OutputsView from './OutputsView.svelte';
   import ReviewView from './ReviewView.svelte';
   import RunView from './RunView.svelte';
@@ -46,9 +45,12 @@
   let moreWrap = $state<HTMLDivElement>();
   let menu = $state<HTMLDivElement>();
   let confirmState = $state<null | { title: string; message: string; confirmLabel: string; cancelLabel?: string; destructive?: boolean; action: () => void }>(null);
-  // the storyboard has a pane of its own, and nothing in it is about a run
   const onBoard = $derived(app.route.view === 'storyboard' && !!app.caps.storyboard);
-  const inspectorOpen = $derived(!onBoard && shell.inspector());
+  let panel = $state<ReturnType<typeof AgentPanel>>();
+  let count = $state(0);
+  let blocking = $state(false);
+  let sheet = $state<HTMLDialogElement>();
+  const inspectorOpen = $derived(shell.inspector());
   const inspectorKeys = $derived(commands.shown('panel.inspector', 'Mod+Alt+I'));
   const undoKeys = $derived(commands.shown('review.undo', 'Mod+Z'));
   const redoKeys = $derived(commands.shown('review.redo', 'Mod+Shift+Z'));
@@ -61,8 +63,47 @@
 
   // The project's name (#256): the manual name, else the video's title, else the take's name (untitled).
   const row = $derived(runs.row(profile));
-  const named = $derived(projectName(take, row));
+  // an untitled project is called what its storyboard is called, once there is one
+  const named = $derived.by(() => {
+    const own = projectName(take, row);
+    const board = s.board?.now?.title?.trim();
+    return own.untitled && board ? { ...own, name: board, untitled: false } : own;
+  });
   $effect(() => { document.title = tabTitle(named.name); });
+
+  // The agent's box takes the caret on request (the D key in Review, Change on a decision): open the panel or the
+  // phone's sheet first.
+  let talked = untrack(() => shell.talkAsk);
+  $effect(() => {
+    const asked = shell.talkAsk;
+    if (asked === talked) return;
+    talked = asked;
+    untrack(() => void talk());
+  });
+  function openSheet() {
+    if (!sheet || sheet.open) return;
+    sheet.showModal();
+    sheet.focus();
+    panel?.reveal(count > 0);
+  }
+  async function talk() {
+    if (shell.phone) openSheet();
+    else { shell.setInspector(true); shell.setTab('agent'); }
+    await tick();
+    document.querySelector<HTMLTextAreaElement>(shell.phone ? 'dialog [data-agent-box]' : '.side [data-agent-box]')?.focus();
+  }
+  // A phone's keyboard covers the bottom of the screen without making the page smaller: the sheet stands on top of it,
+  // so the box stays in view while typing.
+  let keyboard = $state(0);
+  $effect(() => {
+    const view = window.visualViewport;
+    if (!view || !shell.phone) return;
+    const fit = () => (keyboard = Math.max(0, Math.round(window.innerHeight - view.height - view.offsetTop)));
+    view.addEventListener('resize', fit);
+    view.addEventListener('scroll', fit);
+    fit();
+    return () => { view.removeEventListener('resize', fit); view.removeEventListener('scroll', fit); };
+  });
   let renaming = $state(false); let deleting = $state(false);
   async function saveName(name: string | null) {
     renaming = false;
@@ -88,15 +129,20 @@
     return argv?.length ? 'guided' : startedMode;
   });
   const paused = $derived(s.active?.state === 'paused');
-  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, questions: s.agent.uncertain, stopped, videoSecs: s.duration }));
+  const summary = $derived(summarize({ r: run, active: !!s.active, paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
-  // #236: a finished run that still waits for sign-off marks the phone's Review tab: the bar's one slot offers a next
-  // step no tab offers, so no two items of the bar share a name.
-  const awaitsReview = $derived(summary.kind === 'done' && !!s.signoff?.groups.length && !s.signoff.groups.every((group) => group.state === 'signed'));
+  const answerFirst = $derived(shell.phone && offerAnswer(summary, blocking, readOnly));
+  // Unsigned groups alone never mean the render is waiting.
+  const awaitsReview = $derived(!!summary.needsYou);
+  const accepted = $derived(summary.kind === 'done' && !!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed'));
   const modeLive = $derived(!!s.active || summary.kind === 'needs-you');
 
+  // A direct link mounts the take before the server has reported its capabilities.
+  $effect(() => {
+    if (app.caps.feedback) untrack(() => void s.loadFeedback());
+  });
   onMount(() => {
     s.open(); runs.open();
     const timer = setInterval(() => (now = Date.now() / 1000), 30_000);
@@ -105,7 +151,7 @@
       { id: 'view.review', title: 'Review view', group: 'Project', keys: '2', icon: 'eye', menu: 'View', aliases: ['decisions', 'notes'], run: () => app.go({ view: 'review' }) },
       { id: 'view.outputs', title: 'Outputs: everything the run made', group: 'Project', keys: '3', icon: 'film', menu: 'View', aliases: ['export', 'video', 'files', 'thumbnails'], run: () => app.go({ view: 'outputs' }) },
       { id: 'view.storyboard', title: 'Storyboard view', group: 'Project', keys: '4', icon: 'grid', menu: 'View', aliases: ['parts', 'story', 'preview'], when: () => !!app.caps.storyboard, run: () => app.go({ view: 'storyboard' }) },
-      { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Project', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['agent panel', 'assistant', 'right pane'], when: () => !onBoard, run: () => shell.toggleInspector() },
+      { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Project', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['agent panel', 'assistant', 'right pane'], run: () => shell.phone ? openSheet() : shell.toggleInspector() },
       { id: 'run.start', get title() { return hasRun ? (run.ended ? 'Run again' : 'Run from the start') : 'Start the run'; }, group: 'Run', icon: 'play', menu: 'Run', aliases: ['render', 'go', 'restart'], when: () => !s.active && !s.loadError && !readOnly, run: () => void startFromHeader() },
       { id: 'run.pause', get title() { return paused ? 'Resume this run' : 'Pause this run'; }, group: 'Run', keys: 'P', icon: 'pause', menu: 'Run', when: () => !!s.active, run: () => void confirmKeyControl() },
       { id: 'run.cancel', title: 'Cancel this run', group: 'Run', icon: 'stop', menu: 'Run', aliases: ['stop', 'abort'], when: () => !!s.active, run: () => cancelRun() },
@@ -153,7 +199,7 @@
   function cancelRun() {
     if (!s.active) return;
     const current = run.current ? run.stages[run.current] : null;
-    const lost = current?.fraction != null ? `${Math.round(current.fraction * 100)}% of ${current.name} has run and will be lost.` : 'Work already completed in the current stage may be lost.';
+    const lost = current?.fraction != null ? `${Math.round(current.fraction * 100)}% of the current step has run and will be lost.` : 'Work already completed in the current stage may be lost.';
     confirmState = { title: 'Cancel this run?', message: `Cancel the run for ${take}? ${lost}`, confirmLabel: 'Cancel run', cancelLabel: 'Keep running', destructive: true, action: () => void control('cancel') };
   }
   function closeConfirm(runAction = false) {
@@ -197,7 +243,7 @@
 <svelte:window onpointerdown={outside} />
 
 <Toolbar label="Take" crumbs={[{ label: 'Projects', href: '#/' }, { label: named.name, title: `${named.name} (take ${take}, profile ${profile})`, testid: 'project-name' }]}>
-  {#snippet tail()}{#if named.untitled && row}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} />{/snippet}
+  {#snippet tail()}{#if named.untitled && row && !onBoard}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}<RunSwitcher {profile} {runs} />{/snippet}
   {#snippet centre()}
     <div class="seg tabs" role="tablist" aria-label="Views of this project">
       {#if app.caps.storyboard}<button role="tab" data-command="view.storyboard" title="Storyboard (4)" aria-selected={onBoard} onclick={() => app.go({ view: 'storyboard' })}>Storyboard</button>{/if}
@@ -209,11 +255,13 @@
   {#snippet trailing()}
     <span class="status-pill {summary.pill.tone}" role="status"><Icon name={statusIcon} size={13} />{pill.main}</span>
     <!-- the open view's own actions (Review: sign-off and Apply) come first; they hold the toolbar's one primary -->
-    {#if viewHasActions}{#if viewActions}{@render viewActions()}{/if}
+    {#if onRun && live}<!-- controls next to the preview -->{:else if viewHasActions}{#if viewActions}{@render viewActions()}{/if}
     {:else if live && !paused && !s.loadError}<button class="btn bar-action" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
     {:else if live && paused}<button class="btn primary bar-action" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
     {:else if summary.kind === 'idle' && !s.loadError && !readOnly}{#if !onBoard}<button class="btn primary bar-action" disabled={busy} data-command="run.start" onclick={startFromHeader}><Icon name="play" />Run</button>{/if}{/if}
-    {#if !onBoard}<button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{inspectorOpen ? 'Hide' : 'Show'} the inspector" aria-pressed={inspectorOpen} title="{inspectorOpen ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector()}><Icon name="inspector" /></button>{/if}
+    <button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{inspectorOpen ? 'Hide' : 'Show'} the inspector" aria-pressed={inspectorOpen} title="{inspectorOpen ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector()}><Icon name="inspector" /></button>
+    <!-- a phone's bottom bar holds the views and one next step (#236): the agent's sheet opens from up here -->
+    {#if shell.phone}<button class="btn ghost agent-link" aria-label={count ? `Agent, ${count} ${count === 1 ? 'question' : 'questions'}` : 'Agent'} title="Agent" aria-haspopup="dialog" onclick={openSheet}><Icon name="bot" />{count || ''}</button>{/if}
     <div class="more-wrap" bind:this={moreWrap}>
       <button class="btn icon ghost" bind:this={moreButton} aria-label="More: cancel run, output folder, shortcuts" aria-haspopup="menu" aria-expanded={moreOpen} onclick={openMore}><Icon name="more" /></button>
       {#if moreOpen}
@@ -233,7 +281,7 @@
           <button class="danger" role="menuitem" data-command="project.delete" onclick={() => { closeMore(false); deleting = true; }}>Delete project…</button>{/if}
           <button class="phone-profile" role="menuitem" onclick={chooseProfile}>Change profile ({profile})</button>
           <button role="menuitem" data-command="help.shortcuts" onclick={() => { closeMore(); app.sheet = true; }}>Keyboard shortcuts</button>
-          {#if !onBoard}<button class="agent-toggle" role="menuitem" data-command="panel.inspector" onclick={() => { closeMore(); shell.toggleInspector(); }}>{inspectorOpen ? 'Hide' : 'Show'} agent panel</button>{/if}
+          <button class="agent-toggle" role="menuitem" data-command="panel.inspector" onclick={() => { closeMore(); shell.toggleInspector(); }}>{inspectorOpen ? 'Hide' : 'Show'} agent panel</button>
         </div>
       {/if}
     </div>
@@ -241,31 +289,34 @@
 </Toolbar>
 
 {#if !s.loadError}<RunNotice {s} {runs} {profile} />{/if}
+{#if app.caps.keep && !s.loadError && !readOnly}<KeepStyle {take} {profile} client={app.client} {accepted} brief={!onOutputs} onopen={() => app.go({ view: 'outputs' })} />{/if}
 
-<div class="body" class:agent={inspectorOpen}>
-  <div class="view" class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
-    {#snippet choice()}
-      {#if app.caps.copilot && !s.loadError && !readOnly && !live}<CopilotChoice {take} {profile} bind:level={copilot} />{/if}
-    {/snippet}
-    <!-- Run again in the header needs the saved choice on every tab -->
-    {#if onReview || onOutputs || onBoard}<div hidden>{@render choice()}</div>{/if}
+<div class="body" class:editing={onRun} class:agent={inspectorOpen}>
+  <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.status === 404 ? `No take called ${take}` : `No profile called ${profile}`}><p>{s.loadError.message}</p>{#if s.loadError.fix}<p class="fix">{s.loadError.fix}</p>{/if}<button class="btn" onclick={() => app.go({ view: 'takes', take: null })}>Back to all takes</button></EmptyState></div>
-    {:else if onBoard}<StoryboardView {take} {profile} {readOnly} />
+    {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} />
     {:else if app.route.view === 'review'}<ReviewView {s} />
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} />
     {:else}
-      <RunView {s} {summary} {startRun} {readOnly} master={!!row?.master} {choice} />{/if}
+      <RunView oncontrol={() => control(paused ? 'resume' : 'pause')} controlling={busy} {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
   </div>
-  {#if !onBoard}<div class="side" class:open={inspectorOpen}>
-    <Inspector label="Run assistant" fallback={onReview || onOutputs ? 'item' : 'agent'} item={onReview || onOutputs ? shell.slots.item : undefined}>
-      {#snippet agent()}
-        {#if summary.failure}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
-        <div class="agent-panel"><AgentPanel {s} {summary} worthALookSection={!onReview} /></div>
-        <HealthLine notices={run.notices} />
-      {/snippet}
-    </Inspector>
-  </div>{/if}
+  {#snippet conversation()}
+    {#if summary.failure?.checks && !onBoard}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
+    <div class="agent-panel"><AgentPanel bind:this={panel} bind:count bind:blocking bind:copilot tabbed={!shell.phone && (onReview || onOutputs) && !!shell.slots.item} {s} {readOnly} {summary} onclose={shell.phone ? () => sheet?.close() : undefined} /></div>
+  {/snippet}
+  {#if shell.phone}
+    {#if (onReview || onOutputs) && shell.slots.item}
+      <div class="phone-item">{@render shell.slots.item()}</div>
+    {/if}
+    <dialog bind:this={sheet} onclose={() => panel?.hide()} tabindex="-1" aria-label="Agent" style:--keyboard="{keyboard}px">
+      {@render conversation()}
+    </dialog>
+  {:else}
+    <div class="side" class:open={inspectorOpen}>
+      <Inspector label="Run assistant" fallback={onReview || onOutputs ? 'item' : 'agent'} item={onReview || onOutputs ? shell.slots.item : undefined} agent={conversation} />
+    </div>
+  {/if}
 </div>
 
 <nav class="phone-bar" aria-label="Take controls">
@@ -275,10 +326,13 @@
     <button role="tab" aria-selected={app.route.view === 'review'} aria-current={app.route.view === 'review' ? 'page' : undefined} class:attention={awaitsReview} aria-label={awaitsReview ? 'Review, waiting for your sign-off' : undefined} onclick={() => app.go({ view: 'review' })}><Icon name="eye" />Review</button>
     <button role="tab" aria-selected={app.route.view === 'outputs'} aria-current={app.route.view === 'outputs' ? 'page' : undefined} onclick={() => app.go({ view: 'outputs' })}><Icon name="film" />Outputs</button>
   </div>
-  {#if onBoard}<!-- the storyboard is about what comes before a run: no run control beside its own -->
+  {#if onRun && !answerFirst && summary.kind !== 'idle'}<!-- action in the run heading -->{:else if answerFirst}
+    <button class="btn primary primary-control" aria-haspopup="dialog" onclick={openSheet}>Answer</button>
+  {:else if summary.needsYou && !readOnly}
+    <button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="check" />Sign off</button>
+  {:else if onBoard}<!-- the storyboard is about what comes before a run: no run control beside its own -->
   {:else if live && !paused && !s.loadError}<button class="btn" disabled={busy} onclick={() => control('pause')}><Icon name="pause" />Pause</button>
   {:else if summary.kind === 'paused'}<button class="btn primary primary-control" disabled={busy} onclick={() => control('resume')}><Icon name="play" />Resume</button>
-  {:else if summary.kind === 'needs-you' && !readOnly}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name={summary.needsYou?.group ? 'check' : 'person'} />{summary.needsYou?.group ? 'Sign off' : 'Answer'}</button>
   {:else if summary.failure?.checks && app.route.view !== 'run'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'run' })}><Icon name="octagon" />Checks</button>
   {:else if summary.kind === 'failed' && app.route.view !== 'run' && !readOnly}<button class="btn primary primary-control" disabled={busy || summary.finishing} onclick={phoneAction}><Icon name="rerun" />Fix</button>
   {:else if summary.kind === 'stopped' && !readOnly}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="play" />Resume</button>
@@ -291,6 +345,13 @@
 {#if confirmState}<ConfirmDialog title={confirmState.title} message={confirmState.message} confirmLabel={confirmState.confirmLabel} cancelLabel={confirmState.cancelLabel} destructive={confirmState.destructive} oncancel={() => closeConfirm()} onconfirm={() => closeConfirm(true)} />{/if}
 
 <style>
+  .agent-link { min-width: var(--h-touch); min-height: var(--h-touch); padding-inline: var(--s-2); }
+  .phone-item { border-top: 1px solid var(--c-line); }
+  /* the phone's sheet: the box at its foot stays above the keyboard (--keyboard is how much of the screen it covers) */
+  dialog[open] { display: flex; flex-direction: column; width: 100%; max-width: 100%; height: min(90dvh, calc(100dvh - var(--keyboard, 0px) - var(--s-8))); max-height: none; margin: auto 0 var(--keyboard, 0px); padding: 0 0 env(safe-area-inset-bottom); border: 0; border-radius: var(--r-lg) var(--r-lg) 0 0; background: var(--c-surface); color: var(--c-text); overflow: hidden; }
+  dialog::backdrop { background: color-mix(in srgb, var(--c-bg) 78%, transparent); }
+  /* the sheet itself takes the focus when it opens: no ring on its first control, no keyboard */
+  dialog:focus { outline: none; }
   .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-sm); font-style: italic; }
   .tabs button { min-width: 76px; }
   /* the state in words sits in the status bar; a phone has no status bar, so it keeps a short pill up here */
@@ -345,7 +406,7 @@
     .status-pill { display: inline-flex; }
     .body { padding-bottom: calc(88px + env(safe-area-inset-bottom)); overflow-x: hidden; }
     .view { min-height: 0; }
-    .view :global(.status-strip:not(.failed) .actions) { display: none; }
+
     .side, .side.open { display: flex; position: static; max-height: none; border-top: 1px solid var(--c-line); box-shadow: none; }
     .phone-bar { position: fixed; z-index: 60; right: 0; bottom: 0; left: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-height: calc(72px + env(safe-area-inset-bottom)); padding: var(--s-4) var(--s-4) env(safe-area-inset-bottom); border-top: 1px solid var(--c-line); background: var(--c-surface); }
     .phone-bar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); min-height: 56px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--c-muted); font-size: var(--fs-sm); }
@@ -353,5 +414,11 @@
     .phone-bar button.attention { position: relative; color: var(--c-text); font-weight: 600; }
     .phone-bar button.attention::after { content: ''; position: absolute; top: var(--s-3); left: calc(50% + 10px); width: 8px; height: 8px; border-radius: 50%; background: var(--c-accent); }
     .phone-bar .primary-control { background: var(--c-accent); color: var(--c-accent-text); font-weight: 600; }
+  }
+  .view.run ~ .side.open { position: static; box-shadow: none; }
+  .view.run { height: 100%; min-height: 0; }
+  @media (max-width: 1099px) {
+    .body.editing { display: flex; flex-direction: column; }
+    .editing .side.open { position: static; flex: 0 0 36%; min-height: 0; margin: 0; border-radius: 0; border-top: 1px solid var(--c-line); }
   }
 </style>

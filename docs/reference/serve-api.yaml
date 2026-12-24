@@ -362,6 +362,39 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/telemetry:
+    get:
+      tags: [cli]
+      summary: "rushes telemetry status --json: {collecting, enabled, sending, why, notice_due, waiting, id}. collecting is false while Rushes has no address to send reports to"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [cli]
+      summary: "Usage reports on or off (enabled), the notice was read (seen), a new random id (reset); the answer is GET /api/telemetry's"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: {type: boolean}
+                seen: {type: boolean}
+                reset: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/telemetry/report:
+    get:
+      tags: [cli]
+      summary: "rushes telemetry show --json: {kind: waiting|last|example, reports: [the exact text of each]}"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
   /api/setup/check:
     post:
       tags: [serve]
@@ -424,13 +457,13 @@ paths:
   /api/workers:
     get:
       tags: [serve]
-      summary: "Every worker this computer may use (RUSHES_REMOTE_URL first, then the paired ones), asked now: {local, workers: [{id, address, name, default_name, machine, source, version, state (ok, busy, missing, update), why, update, devices: [{backend, name, kind, memory_gb, on}], components: [{name, kind}]}], sharing}. Never a token"
+      summary: "Every worker this computer may use (RUSHES_REMOTE_URL first, then the paired ones), asked now: {local, workers: [{id, address, name, default_name, machine, source, version, state (ok, busy, missing, update, off), why, update, devices: [{backend, name, kind, memory_gb, on}], components: [{name, kind}], both, offer, said}], sharing}. both: each may use the other; state off: its owner does not share it now (why says so); offer: the number to compare while its owner is asked for the other direction; said: what became of that. Never a token"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
     post:
       tags: [serve]
-      summary: "Pair with the computer at address using the code read from its screen (it opens there: Show a code, POST /api/sharing/code on that computer): {worker, workers}. Stored only after that computer proved it knows the code (SPAKE2 bound to its certificate). A wrong, expired or used code, a public address or a changed certificate is a 400 that says which"
+      summary: "Pair with the device at address using the code read from its screen (it opens there: Show a code, POST /api/sharing/code on that device), so that each may use the other: {worker, workers, pair: {both, reached}, sharing}. share: true also switches this device's sharing on, as POST /api/sharing does; when this device's firewall has a question first, nothing is sent or paired and the answer is {worker: null, pair: null, sharing} with sharing.firewall saying it. allow: true goes with share and opens the system's own question, from this device only (403 otherwise). both false: that device runs an older Rushes and paired in one direction; reached false: it could not reach this device just now, null: not tried. Stored only after that computer proved it knows the code (SPAKE2 bound to its certificate). A wrong, expired or used code, a public address or a changed certificate is a 400 that says which"
       requestBody:
         required: true
         content:
@@ -442,6 +475,8 @@ paths:
               properties:
                 address: {type: string}
                 code: {type: string}
+                share: {type: boolean}
+                allow: {type: boolean}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -454,6 +489,53 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/workers/{worker}/readiness:
+    parameters: [{name: worker, in: path, required: true, schema: {type: string}}]
+    get:
+      tags: [serve]
+      summary: Check local or a paired computer for missing parts and current download progress
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [serve]
+      summary: Request selected missing models from this studio on loopback
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ids]
+              properties:
+                ids: {type: array, items: {type: string}, minItems: 1, maxItems: 16, uniqueItems: true}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /api/sharing/preparation:
+    post:
+      tags: [serve]
+      summary: Allow or decline one request, or change permission until sharing stops (loopback only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [automatic]
+                  properties: {automatic: {type: boolean}}
+                - type: object
+                  additionalProperties: false
+                  required: [key, allow]
+                  properties: {key: {type: string}, allow: {type: boolean}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
   /api/workers/{worker}/name:
     post:
       tags: [serve]
@@ -474,6 +556,22 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/workers/{worker}/both:
+    post:
+      tags: [serve]
+      summary: "Offer a device this one uses by a pair in one direction to use this one too. Switches this device's sharing on, and asks that device's owner, who has to agree there: {number, state, workers, sharing}. Both screens show the number. number is null and state \"firewall\" when this device's firewall has a question first: nothing was sent"
+      parameters: [{name: worker, in: path, required: true, schema: {type: string}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/Error"}
         "415": {$ref: "#/components/responses/Error"}
   /api/workers/{worker}/test:
@@ -516,7 +614,7 @@ paths:
   /api/workers/{worker}/remove:
     post:
       tags: [serve]
-      summary: "Forget a paired worker here and ask it to forget this pair (when it answers): {workers}"
+      summary: "End the pair with a device, both directions: here now, there at once or as soon as it is reachable: {workers}"
       parameters: [{name: worker, in: path, required: true, schema: {type: string}}]
       requestBody:
         required: true
@@ -532,13 +630,13 @@ paths:
   /api/sharing:
     get:
       tags: [serve]
-      summary: "Share this computer: {on, address, code, code_s, about, jobs, error, restored, waiting, pairs: [{id, name, added, used}], paired}. restored: it was on when Rushes closed and was switched on again at this start; waiting: the same, but the address, port or network is missing (error says which) and it is tried again; jobs is how many jobs of paired computers run here now; code is the pairing code to read out while one is open; pairs the computers paired with this one; paired the last new pair, announced"
+      summary: "Others may use this device: {on, address, code, code_s, about, jobs, error, restored, waiting, pairs: [{id, name, added, used, both}], paired, asks: [{id, name, address, number, left_s}], firewall: {state, text, steps, command, scope, reached, permission}}. both: this device may use that one too; declined: its owner switched sharing off; asks: paired devices whose owner offers the other direction, answered with .../answer. restored: it was on when Rushes closed and was switched on again at this start; waiting: the same, but the address, port, network or the firewall's permission is missing (error or firewall says which) and it is tried again; jobs is how many jobs of paired devices run here now; code is the pairing code to read out while one is open; pairs the devices paired with this one; paired the last new pair, announced, with reached: whether this device could reach that one (null: not tried). firewall.state is open, ask (the person must allow it: on with allow), blocked (a system setting: steps), check (Rushes cannot tell) or null (not looked yet); sharing does not start while it is ask or blocked. firewall.reached: another device has connected since sharing started. permission: Rushes' own Windows rule exists"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
     post:
       tags: [serve]
-      summary: "Switch sharing on (a TLS worker on this computer's LAN address that takes pairs) or off (the listener closes): the new state. The choice is kept for the next start (rushes serve and the desktop app)"
+      summary: "Switch sharing on (a TLS worker on this device's LAN address that takes pairs) or off (the listener closes): the new state. The choice is kept for the next start (rushes serve and the desktop app) once it is on. on with allow, and off with forget, add or remove the Windows permission through the system's own administrator question, from this device only (403 otherwise)"
       requestBody:
         required: true
         content:
@@ -549,10 +647,13 @@ paths:
               required: [on]
               properties:
                 on: {type: boolean}
+                allow: {type: boolean, enum: [true]}
+                forget: {type: boolean, enum: [true]}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
         "415": {$ref: "#/components/responses/Error"}
   /api/sharing/code:
     post:
@@ -572,7 +673,7 @@ paths:
   /api/sharing/pairs/{pair}/remove:
     post:
       tags: [serve]
-      summary: "Remove a computer paired with this one: its jobs here stop, its connections close, its token is refused. The new sharing state"
+      summary: "Remove a device paired with this one, both directions: its jobs here stop, its connections close, its token is refused, and it is told at once or as soon as it is reachable. The new sharing state"
       parameters: [{name: pair, in: path, required: true, schema: {type: string}}]
       requestBody:
         required: true
@@ -584,6 +685,26 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/sharing/pairs/{pair}/answer:
+    post:
+      tags: [serve]
+      summary: "The owner's answer to a paired device that offers the other direction (asks of GET /api/sharing): with allow true each may use the other. The new sharing state"
+      parameters: [{name: pair, in: path, required: true, schema: {type: string}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [allow]
+              properties:
+                allow: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}
   /api/takes:
     get:
@@ -666,6 +787,24 @@ paths:
       tags: [cli]
       summary: "rushes profile history <profile> --json: {profile, file, versions: [{n, file, at, reason, path}]}, oldest first"
       parameters: [{$ref: "#/components/parameters/profile_path"}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+  /api/profiles/{profile}/restore:
+    post:
+      tags: [cli]
+      summary: "rushes profile restore <profile>@<n> --json: put a kept version of your own profile back (the current file is kept as a version first); a built-in is refused"
+      parameters: [{$ref: "#/components/parameters/profile_path"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [n]
+              properties:
+                n: {type: integer, minimum: 1}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -1604,7 +1743,7 @@ paths:
   /api/takes/{take}/thread:
     get:
       tags: [cli]
-      summary: "rushes thread show <take> --json: the take's steering thread {schema, messages: [{id, from, text, at, status, changes, decisions, rerun_from}]} (<take>/thread.json; empty before the first message)"
+      summary: "rushes thread show <take> --json: the take's steering thread {schema, messages: [{id, from, text, at, status, changes, decisions, rerun_from, undoable}]} (<take>/thread.json; empty before the first message)"
       parameters: [{$ref: "#/components/parameters/take"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
@@ -1617,6 +1756,14 @@ paths:
         normal feedback.json entry, applied like feedback apply. The run takes no --from: the cache re-runs from
         rerun_from and keeps every stage before it. Sign-off is never chosen here: without signoff or no_signoff the
         profile's review.signoff holds.
+        Studio may send mode with text (1 to 2000 characters). With ask, only a message and answer are recorded.
+        The selected id may be board: followed by a part id for a storyboard question. With change, only the new
+        direction is applied, with checked model proposals available when the rules do not understand it. With undo,
+        supply the saved reply id in undo and the original profile. Undo restores the affected values without starting
+        a run and refuses a conflicting later edit. The three modes return message, reply, rerun_from, next and run.
+        The optional undoable flag on a reply is computed from a local undo record beside the Studio settings.
+        Studio queues changes and undo while a run holds the take. Questions can read the latest snapshots during a run.
+        For a choice, text names the subject and words contains the person's reply for the conversation. A direct write while busy returns 409.
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       requestBody:
         content:
@@ -1626,6 +1773,10 @@ paths:
               required: [text]
               properties:
                 text: {type: string}
+                profile: {type: string}
+                mode: {type: string, enum: [ask, change, undo]}
+                words: {type: string, minLength: 1, maxLength: 2000}
+                undo: {type: string}
                 at: {type: number}
                 id: {type: string}
                 propose: {type: boolean}
@@ -1663,6 +1814,35 @@ paths:
         - {$ref: "#/components/parameters/take"}
         - {$ref: "#/components/parameters/profile"}
         - {name: n, in: path, required: true, schema: {type: integer, minimum: 1}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/keep:
+    get:
+      tags: [cli]
+      summary: "rushes keep <take> --profile P --json (capability keep): what the person could keep from the finished video {rows: [{key, label, was, now, why, current, proposed, answer}], ask (accepted, something to keep, not answered or closed), accepted, own (false: a built-in, only a copy can be saved), copy_name, rev, blocked_by_lock, picture}; writes nothing"
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [cli]
+      summary: "rushes keep <take> --always K --video K --again K [--as NAME] --rev R, or --close: {profile, file, written, undo (the version to restore to go back), answers}. Only the always rows are written, into the profile in use or a new one called name; close saves nothing and the question is not asked again for this video"
+      parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                profile: {type: string}
+                answers: {type: object, additionalProperties: {enum: [always, video, again]}}
+                rev: {type: string, description: "the rev of the list the answers are for; needed with answers"}
+                name: {type: string, description: "write into a new profile of this name, built on the one in use"}
+                close: {type: boolean}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -1902,6 +2082,17 @@ paths:
         "200": {description: PNG, content: {image/png: {}}}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /media/{take}/{profile}/keep/{view}:
+    get:
+      tags: [media]
+      summary: "PNG: one scene of the video before or after the choices rushes keep lists, at the moment where they differ most; 404 when no picture shows a difference"
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile_path"}
+        - {name: view, in: path, required: true, schema: {enum: [before, after]}}
+      responses:
+        "200": {description: PNG, content: {image/png: {}}}
+        "404": {$ref: "#/components/responses/Error"}
 components:
   securitySchemes:
     bearer: {type: http, scheme: bearer}
@@ -2022,6 +2213,11 @@ components:
         schema: {type: string}
         take: {type: string}
         profile: {type: string}
+        unneeded:
+          type: object
+          description: Steps excluded from progress, with a short reason for each.
+          additionalProperties: {type: string}
+        cut_mode: {type: [string, "null"], description: How this edit chooses what to keep}
         stages:
           type: object
           additionalProperties:

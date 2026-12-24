@@ -12,6 +12,7 @@
   rushes examples list|fetch <slug>                 list offline; fetch public media by size and sha256
   rushes review <take-dir> --profile ...            review pack for agents: strips at each cut, gate table
   rushes signoff cut|look|package|status <take-dir>  staged sign-off before the final render (review.signoff)
+  rushes keep <take-dir> --profile ...              keep choices from a finished video in your profile (asks per choice)
   rushes review-pack <take-dir> --profile ...       every decision of the edit with a stable id (work/draft/review.json)
   rushes style-match <take-dir> --profile ...       score the edit against the profile's style.targets
   rushes feedback apply <take-dir> --profile ...    map <take>/feedback.json (decisions by id) onto edits.json
@@ -19,6 +20,7 @@
   rushes publish <take-dir> --profile ...           upload (private by default, read back)
   rushes cache info|gc [--max-gb N]                 the per-piece range cache of heavy engines; gc prunes it
   rushes project list|rename|delete|restore|trash|hide|unhide|hidden   a take's projects: name, delete (7 days), restore, hide its card
+  rushes telemetry status|show|on|off|reset         anonymous usage reports (not collected yet): see and decide
   rushes tools install|status hyperframes|lumen|deepfilternet|best  pinned outside tools (install is a network use; run never is)
   rushes showcase <run>                             deterministic layer-by-layer reel from a passed run
 
@@ -232,6 +234,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         _out(args, summary, text, warnings=warns)
         if human and args.json:
             print(f"OK: {ctx.outdir}", file=sys.stderr)
+        _report_usage(args, ctx, human)
+        if not args.json:
+            _offer_keep(ctx, prof)
         return 0
     name = ctx.failed or "?"  # the stage that failed in this run, never an older failure left in state.json
     f = st["stages"].get(name, {})
@@ -251,9 +256,22 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(f"Full report: {ctx.outdir / 'out' / 'qa.json'}", file=sys.stderr)
         else:
             print(f"FAILED: {ctx.outdir}\n{name}: {err.message}" + (f"\nfix: {err.fix}" if err.fix else ""), file=sys.stderr)
+    rc = EXIT[err.kind]
     if args.json:
-        return emit(envelope("run", False, summary, err, warnings=warns), compact=args.events == "-")
-    return EXIT[err.kind]
+        rc = emit(envelope("run", False, summary, err, warnings=warns), compact=args.events == "-")
+    _report_usage(args, ctx, human)
+    return rc
+
+
+def _report_usage(args: argparse.Namespace, ctx: Any, human: bool) -> None:
+    """The anonymous report of a run that ended (`rushes.telemetry`), after everything it had to say was said."""
+    from . import telemetry  # noqa: PLC0415
+
+    person = human and sys.stderr is not None and sys.stderr.isatty()
+    ran = ctx._shared.get("ran")
+    telemetry.after_run(
+        ctx.outdir, ctx._shared.get("caps") or {}, failed=ctx.failed, ran=ran, unreported=args.no_report, person=person
+    )
 
 
 def _sigterm_interrupts() -> None:
@@ -527,7 +545,15 @@ def cmd_status(args: argparse.Namespace) -> int:
         current = qa_inputs(take, prof)
         st["qa_inputs_changed"] = current is not None and current != previous
     # the lanes of the last (or the running) run, for the GUI (ADR 0020): lane, what it waits on, its schedule state
+    from .work_report import work_report  # noqa: PLC0415
+
     sched = load_schedule(outdir)
+    if "unneeded" in sched:
+        st.update(unneeded=sched["unneeded"], cut_mode=sched.get("cut_mode"))
+    elif not missing:
+        st.update(work_report(ctx, STAGE_NAMES))
+    else:
+        st["unneeded"] = {}
     for k, rec in (sched.get("stages") or {}).items():
         row = st["stages"].setdefault(k, {})
         row.update(
@@ -540,7 +566,7 @@ def cmd_status(args: argparse.Namespace) -> int:
             remote_waited_s=float(rec.get("waited_s") or 0.0),
         )
     if sched:
-        st["schedule"] = {"mode": sched.get("mode"), "deps": sched.get("deps") or {}}
+        st["schedule"] = {"mode": sched.get("mode"), "deps": sched.get("deps") or {}, "plan": sched.get("plan")}
     from . import history  # noqa: PLC0415
     from .util import log  # noqa: PLC0415
 
@@ -557,9 +583,19 @@ def cmd_status(args: argparse.Namespace) -> int:
         "\n".join(
             f"{k:<11} {s.get('status', '-'):<8} {s.get('at', ''):<21} {s.get('secs', ''):<7} {s.get('lane') or ''}"
             for k, s in rows
-        ),
+            if k not in st["unneeded"]
+        )
+        + "".join(f"\n{line}" for line in _plan_lines(sched)),
     )
     return 0
+
+
+def _plan_lines(sched: dict) -> list[str]:
+    """The plan of the last (or the running) run, with the real times where there are some (`rushes.runplan`)."""
+    from .runplan import lines  # noqa: PLC0415
+
+    found = lines(sched.get("plan") or {})
+    return ["", "plan", *(f"  {line}" for line in found)] if found else []
 
 
 def cmd_stages(args: argparse.Namespace) -> int:
@@ -1122,6 +1158,59 @@ def cmd_setup(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_telemetry(args: argparse.Namespace) -> int:
+    from . import telemetry  # noqa: PLC0415
+
+    if args.take and args.action != "show":
+        raise RushesError("usage", f"rushes telemetry {args.action} takes no folder", fix="only show does")
+    if args.action == "show":
+        return _telemetry_show(args)
+    if args.action in ("on", "off"):
+        telemetry.choose(args.action == "on")
+        if args.action == "on" and telemetry.address():
+            telemetry.seen()
+    elif args.action == "reset":
+        telemetry.reset()
+    now = telemetry.status()
+    text = [f"Usage reports: {'on' if now['enabled'] else 'off'}"]
+    if args.action == "off":
+        text += ["Reports that were waiting are deleted, and the random id is forgotten."]
+    else:
+        text += ["The random id was replaced."] if args.action == "reset" and now["id"] else []
+        text += [now["why"]] if now["why"] else []
+        text += [f"Random id: {now['id'] or 'none yet'}", f"Waiting to be sent: {now['waiting']}"]
+        text += ["What is in a report: rushes telemetry show. Change it: rushes telemetry on, off or reset."]
+    _out(args, now, "\n".join(text))
+    return 0
+
+
+def _telemetry_show(args: argparse.Namespace) -> int:
+    """The exact bytes of the reports on stdout and what they are on stderr, so the output can be saved or compared."""
+    from . import telemetry  # noqa: PLC0415
+
+    outdir = None
+    if args.take:
+        take = Path(args.take).resolve()
+        outdir = _outdir(take, Path(args.profile).stem if args.profile.endswith(".toml") else args.profile, args.out)
+        if not (outdir / "state.json").is_file():
+            raise RushesError("usage", f"no run in {outdir}", fix="pass a take folder that was run, and its --profile")
+    kind, bodies = telemetry.example(outdir)
+    if args.json:
+        _out(args, {"kind": kind, "reports": [b.decode("ascii") for b in bodies]}, "")
+        return 0
+    says = {
+        "waiting": "These reports wait to be sent, exactly as below.",
+        "last": "The last report that was made, exactly as below.",
+        "example": "An example made now, exactly as it would be sent.",
+    }
+    note = "" if telemetry.status()["sending"] else f" Nothing is sent now. {telemetry.status()['why']}"
+    print(says[kind] + note, file=sys.stderr, flush=True)
+    sys.stdout.flush()
+    sys.stdout.buffer.write(b"".join(bodies))
+    sys.stdout.buffer.flush()
+    return 0
+
+
 def _when(t: object) -> str:
     """A Unix time as local date and minute, or "never"."""
     if not isinstance(t, (int, float)) or isinstance(t, bool):
@@ -1129,9 +1218,60 @@ def _when(t: object) -> str:
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
 
 
+def _pair_note(doc: dict[str, Any]) -> str:
+    """What a new pair can do, and what is in the way of the second direction."""
+    if not doc["both"]:
+        return (
+            "this device may use that one. That one runs an older Rushes: once it is updated, `rushes worker both` adds "
+            "the other direction"
+        )
+    if doc["reached"] is None:
+        return (
+            "this device may use that one. That one can use this device once it is shared: switch on Others may use this "
+            "device in the studio, or run `rushes worker share`"
+        )
+    if not doc["reached"]:
+        return (
+            "this device may use that one. That one gets no answer from this device yet, so not the other way round until "
+            "this device's firewall allows it: the studio says how, under Hardware, Others may use this device"
+        )
+    return "you may use each other"
+
+
+def _worker_both(args: argparse.Namespace) -> int:
+    """Offer a device this one uses to use this one too, and wait for its owner's answer."""
+    from . import lan, mesh, workers  # noqa: PLC0415
+
+    offer = workers.use_both_ways(args.id)
+    print(f"{offer['number']}: agree on the other device when it shows this number (Ctrl+C stops waiting)", file=sys.stderr)
+    until, state = time.monotonic() + lan.ASK_S, offer["state"]
+    while state == "waiting" and time.monotonic() < until:
+        time.sleep(2)
+        w = workers.find(args.id)
+        if w is None or w.get("link"):  # a studio running here asked first
+            state = "agreed" if w else "none"
+        elif w.get("offer"):
+            state = mesh.ask_again(mesh.Files.at(), w)
+        else:
+            state = "none"
+    if state != "agreed":
+        raise RushesError("usage", "the other owner did not agree", fix="the pair still works in one direction; ask again later")
+    _out(args, {"id": args.id, "both": True}, "you may use each other now")
+    return 0
+
+
 def cmd_worker(args: argparse.Namespace) -> int:
     from . import workers  # noqa: PLC0415
 
+    if args.worker_cmd in ("check", "prepare"):
+        from . import readiness  # noqa: PLC0415
+
+        try:
+            reports = readiness.terminal(args.id, args.worker_cmd == "prepare", args.json)
+        except ValueError as e:
+            raise RushesError("usage", str(e), fix="rushes worker check") from e
+        _out(args, {"computers": reports}, readiness.describe(reports))
+        return 0
     if args.worker_cmd == "share":
         from .worker import main as worker_main  # noqa: PLC0415
 
@@ -1144,30 +1284,41 @@ def cmd_worker(args: argparse.Namespace) -> int:
             lines = [discovery.describe(row) for row in result["workers"]]
             _out(args, result, "\n".join(lines) or result["note"])
         elif args.worker_cmd == "list":
+            workers.look_again()
             rows = workers.rows()
-            lines = [
-                f"{r['id']}  {r['address']}  {r['name'] or '-'}  {r['state']}{'  ' + r['why'] if r['why'] else ''}" for r in rows
-            ]
-            _out(args, {"workers": rows}, "\n".join(lines) or "no worker: rushes worker pair ADDRESS")
+            lines = []
+            for r in rows:
+                way = "" if r["source"] != "paired" else "  both ways" if r["both"] else "  one way"
+                asked = f"  asked: its screen shows {r['offer']}" if r["offer"] else f"  {r['said']}" if r["said"] else ""
+                why = f"  {r['why']}" if r["why"] else ""
+                lines.append(f"{r['id']}  {r['address']}  {r['name'] or '-'}  {r['state']}{why}{way}{asked}")
+            _out(args, {"workers": rows}, "\n".join(lines) or "no other device: rushes worker pair ADDRESS")
+        elif args.worker_cmd == "both":
+            return _worker_both(args)
         elif args.worker_cmd == "remove":
             if not workers.remove(args.id):
                 raise RushesError("usage", f"no paired worker {args.id!r}", fix="rushes worker list shows them")
             _out(args, {"removed": args.id}, f"removed {args.id}")
         elif args.worker_cmd == "pairs":
+            from . import mesh  # noqa: PLC0415
             from .worker import share_pairs  # noqa: PLC0415
 
-            pairing = share_pairs()
             if args.remove:
-                if not pairing.remove(args.remove):
+                if not mesh.end(mesh.Files.at(), pair=args.remove):
                     raise RushesError("usage", f"no pair {args.remove!r} on this computer", fix="rushes worker pairs lists them")
-                _out(args, {"removed": args.remove}, f"removed {args.remove}: that computer can no longer use this one")
+                _out(args, {"removed": args.remove}, f"removed {args.remove}: neither device can use the other now")
                 return 0
-            rows = pairing.pairs()
-            lines = [f"{p['id']}  {p['name'] or '-'}  added {_when(p['added'])}  last used {_when(p['used'])}" for p in rows]
+            rows = share_pairs().pairs()
+            lines = [
+                f"{p['id']}  {p['name'] or '-'}  added {_when(p['added'])}  last used {_when(p['used'])}"
+                f"  {'both ways' if p['both'] else 'one way'}"
+                for p in rows
+            ]
             _out(args, {"pairs": rows}, "\n".join(lines) or "no computer is paired with this one")
         else:
             entry = workers.pair(args.address, args.code)
-            _out(args, {"id": entry["id"], "address": entry["url"]}, f"paired with {entry['url']} ({entry['id']})")
+            doc = {"id": entry["id"], "address": entry["url"], "both": bool(entry.get("link")), "reached": entry.get("reached")}
+            _out(args, doc, f"paired with {entry['url']} ({entry['id']}): {_pair_note(doc)}")
     except workers.PairError as e:
         raise RushesError("usage", str(e), fix="check the address, and that sharing is on there") from e
     return 0
@@ -2217,6 +2368,104 @@ def cmd_signoff(args: argparse.Namespace) -> int:
         lines.append(f"  {r['group']:<8} {r['state']:<9} {r['at'] or '':<21} {why}")
     lines.append(f"render gate: {'on' if data['enforced'] else 'off'} (review.signoff)")
     _out(args, data, "\n".join(lines))
+    if group and not args.json:
+        _offer_keep(ctx, prof)
+
+
+def _offer_keep(ctx: Any, prof: Any) -> None:
+    """After the step that completes an accepted video: ask once what to keep from it (a program gets the command to
+    run instead). Never fails the command it follows."""
+    from . import keep_style, origin, signoff  # noqa: PLC0415
+
+    if origin.guarded():
+        return
+    if not keep_style.finished(ctx):
+        return
+    try:
+        q = keep_style.question(ctx, prof)
+        if not q["ask"]:
+            return
+        if sys.stdin is not None and sys.stdin.isatty():
+            _ask_keep(ctx, prof, q)
+        else:
+            print(f"keep any of this for your next video: rushes keep {signoff.where(ctx)}")
+    except Exception as e:  # noqa: BLE001 - the video is made and signed; what to keep is a question beside it
+        print(f"nothing kept: {e}\nlook again: rushes keep {signoff.where(ctx)}", file=sys.stderr)
+
+
+def _ask_keep(ctx: Any, prof: Any, q: dict) -> None:
+    """The question in a terminal, one line per choice. Ctrl-C or the end of the input closes it: nothing is saved."""
+    from . import keep_style, signoff  # noqa: PLC0415
+
+    if q["picture"]:
+        q["scene"] = _keep_scene(ctx, prof)
+    print("\n" + keep_style.text_report(q))
+    words = {"a": "always", "always": "always", "v": "video", "video": "video", "": "again"}
+    try:
+        choices, name = {}, None
+        for n, r in enumerate(q["rows"], 1):
+            while (
+                got := input(f"{n}. {r['label']}: a = always, v = only this video, Enter = ask me again: ").strip().lower()
+            ) not in words:
+                pass
+            choices[r["key"]] = words[got]
+        if "always" in choices.values():
+            if q["own"]:
+                name = input(f"Save into {prof.name} (Enter), or type a name for a new profile: ").strip() or None
+            else:
+                name = input(f"{prof.name} is built in and stays as it is. Name of your copy [{q['copy_name']}]: ").strip()
+                name = name or q["copy_name"]
+    except (EOFError, KeyboardInterrupt):
+        keep_style.answer(ctx, prof, {}, close=True)
+        print(f"\nNothing saved. To look again: rushes keep {signoff.where(ctx)}")
+        return
+    print(_kept_text(keep_style.answer(ctx, prof, choices, name=name, rev=q["rev"])))
+
+
+def _keep_scene(ctx: Any, prof: Any) -> dict | None:
+    from . import keep_style  # noqa: PLC0415
+    from .util import log  # noqa: PLC0415
+
+    try:
+        return keep_style.picture(ctx, prof)
+    except Exception as e:  # noqa: BLE001 - the picture helps the answer, it never stops the question
+        log(f"no picture of the change ({e})")
+        return None
+
+
+def _kept_text(d: dict) -> str:
+    if not d["written"]:
+        return "Nothing saved to a profile."
+    text = f"Saved to {d['profile']}: {', '.join(d['written'])}"
+    return text + (f"\nTo go back: rushes profile restore {d['profile']}@{d['undo']}" if d["undo"] else "")
+
+
+def cmd_keep(args: argparse.Namespace) -> int:
+    from . import keep_style  # noqa: PLC0415
+    from .pipeline import Ctx  # noqa: PLC0415
+
+    take = Path(args.take).resolve()
+    if not take.is_dir():
+        raise RushesError("usage", f"take folder not found: {take}", fix="pass the folder that holds the take's video file")
+    choices: dict[str, str] = {}
+    for kind in keep_style.ANSWERS:
+        for key in (k.strip() for part in getattr(args, kind) or [] for k in part.split(",")):
+            if key and choices.setdefault(key, kind) != kind:
+                raise RushesError("usage", f"{key} has two answers", fix="give each key one of --always, --video or --again")
+    prof = _load(args)
+    ctx = Ctx(take=take, outdir=_outdir(take, prof.name, args.out), profile=prof)
+    if choices or args.close or args.as_name:
+        d = keep_style.answer(ctx, prof, choices, name=args.as_name, rev=args.rev, close=args.close)
+        _out(args, d, _kept_text(d))
+        return 0
+    q = keep_style.question(ctx, prof)
+    if q["rows"] and not args.json and sys.stdin is not None and sys.stdin.isatty():
+        _ask_keep(ctx, prof, q)
+        return 0
+    if args.picture and q["picture"]:
+        q["scene"] = _keep_scene(ctx, prof)
+    _out(args, q, keep_style.text_report(q))
+    return 0
 
 
 def cmd_review_pack(args: argparse.Namespace) -> int:
@@ -2492,6 +2741,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--no-signoff", action="store_true", help="render without the sign-offs review.signoff asks for")
     p.add_argument(
+        "--no-report",
+        action="store_true",
+        help="send no usage report about this run (an AI service or paired computer you set up is still used)",
+    )
+    p.add_argument(
         "--serial", action="store_true", help="one stage at a time in the layer order (default: stages run as a graph)"
     )
     p.add_argument(
@@ -2662,25 +2916,49 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="show the devices, services and choices; ask and change nothing")
     p.set_defaults(fn=cmd_setup)
 
+    p = sub.add_parser("telemetry", help="anonymous usage reports (not collected yet): status, show, on, off, reset")
+    p.add_argument(
+        "action",
+        nargs="?",
+        choices=["status", "show", "on", "off", "reset"],
+        default="status",
+        help="status (default); show prints exactly what would be sent; reset makes a new random id",
+    )
+    p.add_argument("take", nargs="?", help="show: make the report of this take's last run")
+    p.add_argument("--profile", "-p", default="talking-head", help="show: the profile of that run (default talking-head)")
+    p.add_argument("--out", help="show: the output folder of that run (default <take>/_rushes/<profile>)")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    p.set_defaults(fn=cmd_telemetry)
+
     p = sub.add_parser(
-        "worker", help="use other computers on your network: share this one and list its pairs; pair, list, remove"
+        "worker",
+        help="your device mesh: share this device, pair it with others on your network, list, check, prepare, remove",
     )
     wsub = p.add_subparsers(dest="worker_cmd", required=True)
-    w = wsub.add_parser("share", help="share this computer's GPU and processor with computers you pair (off: Ctrl+C)")
+    w = wsub.add_parser("share", help="let paired devices use this device's GPU and processor (off: Ctrl+C)")
     w.add_argument("--host", help="the address to listen on (default: this computer's LAN address)")
     w.add_argument("--port", type=int, default=8792)
-    w = wsub.add_parser("search", help="find computers sharing Rushes on this network")
+    w = wsub.add_parser("search", help="find devices sharing Rushes on this network")
     w.add_argument("--json", action="store_true")
-    w = wsub.add_parser("pair", help="pair with a computer that shares itself, using the code shown on its screen")
+    w = wsub.add_parser("pair", help="pair with a device using the code on its screen: each may then use the other")
     w.add_argument("address", help="the address it shows, or its name such as gpu-box.local")
     w.add_argument("--code", required=True, help="the code it shows (Show a code there, or rushes worker share)")
     w.add_argument("--json", action="store_true")
-    w = wsub.add_parser("pairs", help="the computers paired with this one, which may use it while it is shared")
-    w.add_argument("--remove", metavar="ID", help="remove this pair: that computer can no longer use this one")
+    w = wsub.add_parser("pairs", help="the devices paired with this one, which may use it while it is shared")
+    w.add_argument("--remove", metavar="ID", help="remove this pair on both devices")
     w.add_argument("--json", action="store_true")
-    w = wsub.add_parser("list", help="the workers this computer may use, asked now")
+    w = wsub.add_parser("both", help="let a device you paired in one direction use this one too; its owner agrees there")
+    w.add_argument("id", help="its id (rushes worker list)")
     w.add_argument("--json", action="store_true")
-    w = wsub.add_parser("remove", help="forget a paired worker here and there")
+    w = wsub.add_parser("list", help="the devices this one may use, asked now")
+    w.add_argument("--json", action="store_true")
+    w = wsub.add_parser("check", help="check this device and the paired ones for missing parts")
+    w.add_argument("id", nargs="?", help="local or a paired computer id")
+    w.add_argument("--json", action="store_true")
+    w = wsub.add_parser("prepare", help="review and request missing models")
+    w.add_argument("id", help="local or a paired computer id")
+    w.add_argument("--json", action="store_true")
+    w = wsub.add_parser("remove", help="end the pair with a device, here and there")
     w.add_argument("id", help="its id (rushes worker list)")
     w.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_worker)
@@ -2821,6 +3099,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--note", help="free text kept with the sign-off")
     p.add_argument("--sample", help="what was reviewed (look: the sample of pieces judged at full quality)")
     p.set_defaults(fn=cmd_signoff)
+
+    p = sub.add_parser(
+        "keep",
+        help="keep choices from a finished video for the next one: asks per choice you made while editing; --json lists them",
+    )
+    p.add_argument("take")
+    common(p)
+    p.add_argument("--out", help="run folder (default <take>/_rushes/<profile>)")
+    p.add_argument("--always", action="append", metavar="KEYS", help="write these keys into the profile (comma-separated)")
+    p.add_argument("--video", action="append", metavar="KEYS", help="these keys were for this video only")
+    p.add_argument("--again", action="append", metavar="KEYS", help="ask about these keys again after the next video")
+    p.add_argument("--as", dest="as_name", metavar="NAME", help="write into a new profile of this name, built on this one")
+    p.add_argument("--rev", help="the rev the choices were listed with; other choices by now are refused")
+    p.add_argument("--close", action="store_true", help="close the question for this video; nothing is saved")
+    p.add_argument("--picture", action="store_true", help="when listing: also write one scene before and after as pictures")
+    p.set_defaults(fn=cmd_keep)
 
     p = sub.add_parser(
         "review-pack",

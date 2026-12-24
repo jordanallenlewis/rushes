@@ -11,7 +11,7 @@ minor release.
 
 | Command | Tier | Arguments | Flags | What it does |
 |---|---|---|---|---|
-| `run` | stable | `take` | `--copilot` `--events` `--force` `--from` `--hardware` `--height` `--json` `--no-signoff` `--only` `--out` `--profile` `--profile-path` `--replay` `--serial` `--set` `--tier` `--to` `-p` | run the pipeline on a take folder |
+| `run` | stable | `take` | `--copilot` `--events` `--force` `--from` `--hardware` `--height` `--json` `--no-report` `--no-signoff` `--only` `--out` `--profile` `--profile-path` `--replay` `--serial` `--set` `--tier` `--to` `-p` | run the pipeline on a take folder |
 | `draft` | beta | `take` | `--force` `--hardware` `--height` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | fast review proxy (480p/720p, no matte/skin/bokeh, placeholder graphics) in work/draft/, never out/ |
 | `voiceover` | beta | `recording` | `--gap` `--hardware` `--json` `--out` `--profile` `--profile-path` `--script` `--set` `--voice` `-p` | speak a written script, place it at its cue times over a recording and write a narrated take |
 | `eval` | beta | `corpus` | `--force` `--json` `--only` `--out` `--replay` | run a corpus of takes and report each clip's quality criteria (today: the QA gates) |
@@ -22,7 +22,8 @@ minor release.
 | `stages` | beta | - | `--json` | list stages |
 | `profile` | stable | `action` `name` `other` `more` | `--accept` `--answers` `--as` `--ask` `--aspect` `--better` `--changes` `--description` `--dir` `--extends` `--file` `--good` `--good-for` `--hardware` `--json` `--keep` `--keys` `--kind` `--lock` `--markdown` `--min-share` `--min-takes` `--not-for` `--note` `--output` `--pace` `--page` `--profile-path` `--reason` `--reject` `--rows` `--set` `--sort` `--stars` `--style` `--takes` `--text` `--write` `--yes` `-o` | your profiles, and shared styles: list, show, explain, create, find, get, publish |
 | `setup` | beta | - | `--json` `--release` | first run: choose the hardware and the AI service, then a short check (change it any time) |
-| `worker` | beta | `worker_cmd` `address` `id` | `--code` `--host` `--json` `--port` `--remove` | use other computers on your network: share this one and list its pairs; pair, list, remove |
+| `telemetry` | beta | `action` `take` | `--json` `--out` `--profile` `-p` | anonymous usage reports (not collected yet): status, show, on, off, reset |
+| `worker` | beta | `worker_cmd` `address` `id` | `--code` `--host` `--json` `--port` `--remove` | your device mesh: share this device, pair it with others on your network, list, check, prepare, remove |
 | `doctor` | stable | `run` `target` | `--accel` `--json` `--landmarker` `--profile` `--rush` `--wake-remote` | detect hardware, accelerators and tools |
 | `deps` | beta | `action` `ids` | `--dir` `--fail-outdated` `--json` `--tier` `--to` | component registry: check for updates, bump pins, generate docs |
 | `models` | beta | `action` `id` | `--accept-licence` `--core` `--fp16` `--json` | model weights: list, fetch (the only network use, hash-verified), path |
@@ -33,6 +34,7 @@ minor release.
 | `publish` | stable | `take` | `--confirm-public` `--dry-run` `--hardware` `--json` `--out` `--privacy` `--profile` `--profile-path` `--set` `--short` `-p` | upload the passed master (private by default; privacy read back) |
 | `review` | beta | `take` | `--frames` `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | write out/review/: contact sheet, a filmstrip + waveform at each cut, gate table, transcript |
 | `signoff` | beta | `action` `take` | `--hardware` `--json` `--note` `--out` `--profile` `--profile-path` `--sample` `--set` `-p` | sign off cut, look, then package for the current stage keys (the render gate), or show status |
+| `keep` | beta | `take` | `--again` `--always` `--as` `--close` `--hardware` `--json` `--out` `--picture` `--profile` `--profile-path` `--rev` `--set` `--video` `-p` | keep choices from a finished video for the next one: asks per choice you made while editing; --json lists them |
 | `review-pack` | beta | `take` | `--dest` `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | write work/draft/review.json + review.md: cuts, chapters, captions, graphics, overlays with stable decision ids |
 | `style-match` | beta | `take` | `--compare` `--hardware` `--json` `--out` `--profile` `--profile-path` `--set` `-p` | score a run against the profile's style.targets (cuts per minute, zooms, B-roll, captions ...): each target measured on the review pack, the keys that move it, 0-100 overall |
 | `feedback` | beta | `action` `take` | `--at` `--draft` `--dry-run` `--file` `--force` `--hardware` `--height` `--id` `--json` `--out` `--profile` `--profile-path` `--propose` `--set` `--text` `-p` | apply <take>/feedback.json (approve / reject / change by decision id) to edits.json, each change with its id; a decision changed since review is a conflict: exit 0, listed in data.conflicts (check it). save --file checks a feedback document and writes it; show prints the current one; parse --text turns a typed direction about a decision (--id) or the playhead (--at) into a proposed change; it writes no feedback or edits, only the review pack it reads (--propose hands what it does not understand to the profile's language model; without one it says it was not applied) |
@@ -87,17 +89,17 @@ With `--events -` stdout holds the events, then the envelope as the last line, o
 
 | Type | Fields |
 |---|---|
-| `run_start` | `stages` (in order), `take`, `outdir`, `profile`, `mode` (serial / dag), `deps` (stage -> stages it waits for) |
+| `run_start` | `stages` (in order), `unneeded` (stage to reason), `cut_mode`, `take`, `outdir`, `profile`, `mode` (serial / dag), `deps` (stage -> stages it waits for) |
 | `start` | a stage starts: `stage`, `layer`, `index` of `of`, `lane` (cpu, gpu:<backend>, remote:<machine>) |
 | `progress` | `fraction`, `piece` of `pieces`, `frames`, `fps`, `eta_s`, `message` (each when known) |
 | `preview` | a file to look at: `path` (relative to the run folder), `kind` (image / video), `piece` |
 | `gate` | one quality gate: `gate`, `ok`, `warn_only` |
 | `considering` | agent mind: options a stage weighs: `message`, `candidates`, `criteria`, `scores` |
-| `decided` | agent mind: the choice: `message`, `reason`, `chosen`, `rejected`, `confidence`, `decision_id` (R2 id) |
-| `done` | terminal: `secs`, `cache` (`hit`, `miss` or `skip`) |
+| `decided` | agent mind: the choice: `message`, `reason`, `candidates` (script takes include source, start, duration), `chosen`, `rejected`, `confidence`, `decision_id` (R2 id) |
+| `done` | terminal: `secs`, optional `nothing_to_do` (stage to reason), `cache` (`hit`, `miss` or `skip`) |
 | `error` | terminal: `kind` (an error kind above), `message`, `fix`, `secs`, optional `failed_checks` |
 | `frame` | a live frame: `path` (work/live/<stage>.jpg), `kind` (frame / matte / overlay), `t_out`, `piece` |
 | `device` | where the stage's engine runs: `backend` (cpu, gpu:<backend>, remote:<machine>), `engine` |
-| `notice` | the stage goes on degraded: `kind` (warning / notice), `message`, `fix` (one command), `models` |
+| `notice` | the stage goes on degraded: `kind` (warning / notice), `message`, `fix` (one command), `models`, optional output seconds `video_t` |
 | `waiting` | a stage cannot start yet: `waits_on` (missing inputs, `slot:<lane>`, `memory` or `placement`), `lane` |
 | `run_end` | `ok`, `failed` (the stage, or null), `secs`; a run that could not start (`locked`): `kind`, `message`, `fix` |

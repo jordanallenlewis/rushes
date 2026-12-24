@@ -50,6 +50,18 @@ Deep (87 files in hyperframes) with scripts and tests.
 
 30 ms fades, subtitles last, word-boundary snapping, captions on output-time offsets.
 
+## agent-video-editor (pacing, hook, graphics, audio, vlog, talking head, review checklist)
+
+- **Tier:** core
+- **Licence:** MIT
+- **Pinned:** `8e32c0a`  **Update source:** `github-commits:kmilo93sd/agent-video-editor`
+- **Repo:** https://github.com/kmilo93sd/agent-video-editor  **Home:** https://github.com/kmilo93sd/agent-video-editor
+- **Install:** `vendored in skills/agent-video-editor (seven RULES.md, no sounds, graphics or scripts), commit 8e32c0a`
+- **Used by:** plan, qa  **Formats:** all  **Hardware:** cpu
+- **Fallback:** n/a
+
+Every number names its source and what kind of source it is. The house rules in skills/rushes/HOUSE.md override it.
+
 ## Scarlet editing-intent skills (talking-head, frame-screen, music-under-speech, dialogue-pass, punch-in, hook, b-roll...)
 
 - **Tier:** core (flags: telemetry)
