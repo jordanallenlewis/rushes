@@ -6,7 +6,7 @@ import math
 import re
 from typing import Any
 
-from .gatehelp import explain, lookup, pause_where, plain_detail
+from .gatehelp import LOWER_MUSIC, explain, lookup, pause_where, plain_detail
 from .lint import MIN_FLASH_S
 
 # Only these paths refer to edit time. Add the lead-in exactly once.
@@ -254,6 +254,9 @@ def failed_checks(
         facts = {}
         if gate == "first_choice":
             facts = {"tool_jobs": _get(info, "first_choice.jobs"), "tool_fix": _get(info, "first_choice.fix")}
+        elif gate == "final_dialogue":  # without music there is no music to lower
+            if _get(info, "final_dialogue_music"):
+                key, facts = "sound.music_under_db", {"closing_fix": LOWER_MUSIC}
         elif gate == "pauses":
             limit = limit if (planned := number("pauses.over.0.limit_s")) is None else planned
             facts = {"pause_where": pause_where(_get(data, "pauses.over.0"), offset)}

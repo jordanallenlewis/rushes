@@ -39,14 +39,15 @@ class GateHelp:
 _CORRUPT = "The voice track is clipped or corrupted ({what} not a number)."
 _CORRUPT_FIX = "Try {track_hint}, or turn the de-esser off with audio.deesser = false, then re-run."
 
+LOWER_MUSIC = "Lower the music with sound.music_under_db. "  # final_dialogue, with music
+
 GATE_HELP: dict[str, GateHelp] = {
     # ---- sound (audio stage and qa)
     "integrated": GateHelp(
         "The sound level is outside the selected range.",
         "audio.target_lufs",
         "The finished loudness ({I} LUFS) missed the target ({target} LUFS) by more than the tolerance.",
-        "Check audio.target_lufs, or widen qa.loudness_tolerance; a voice with long silences or one loud burst may need "
-        "audio.compress = true.",
+        "Lower audio.target_lufs, or widen qa.loudness_tolerance: more level than this would squash the loudest sounds.",
         _CORRUPT.format(what="loudness"),
         _CORRUPT_FIX,
         "I",
@@ -84,9 +85,9 @@ GATE_HELP: dict[str, GateHelp] = {
     ),
     "final_dialogue": GateHelp(
         "The volume of the voice changes during the last few words.",
-        "sound.music_under_db",
+        None,  # sound.music_under_db when there is music (``failed_checks``)
         "Voice gain changes by more than 3 dB over the closing words.",
-        "Check the dialogue bus and lower the music with sound.music_under_db.",
+        "{closing_fix}Compare work/voice_bus.wav with the finished sound to hear where it changes.",
     ),
     "audible_tail": GateHelp(
         "The video ends with a stretch of silence.",
@@ -1248,6 +1249,7 @@ def lookup(gate: str) -> GateHelp | None:
 _UNKNOWN = {
     "pause_where": "",
     "track_hint": "the raw microphone track (ingest.audio_track)",
+    "closing_fix": "",
     "repeat_fix": "cut the sentence with edits.json cut, or keep it on purpose with edits.json keep_trims",
 }
 

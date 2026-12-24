@@ -975,20 +975,15 @@ components:
       - highpass: {f: "{highpass}", poles: "2"}
       - afftdn: {nr: "10", nf: "-50", tn: "1"}
       - deesser: {i: "0.4"}
-      - acompressor: {threshold: -24dB, ratio: "2", attack: "20", release: "300", knee: "2.8", detection: rms,
-                      makeup: "1"}
     voice_denoise:  # audio.chain = voice (rushes.audio.chain:denoise): reduction and noise floor from the take
       - afftdn: {nr: "{cap}", nf: "{nf}"}
     loudness_measure:  # without ffmpeg-normalize (rushes.stages.audio:loudnorm_2pass), first pass
       - loudnorm: {I: "{target}", TP: "{tp}", LRA: "11", print_format: json}
-    loudness_apply:  # second pass: the first pass's numbers, linear, back from loudnorm's 192 kHz
+    # second pass: the first pass's numbers, linear, back from loudnorm's 192 kHz. LRA is the take's own when that is
+    # over 11, and I stops where the peaks reach TP: either one would switch loudnorm to its dynamic mode.
+    loudness_apply:
       - loudnorm: {I: "{target}", TP: "{tp}", LRA: "11", measured_I: "{i}", measured_TP: "{mtp}", measured_LRA: "{lra}",
                    measured_thresh: "{thresh}", offset: "{offset}", linear: "true"}
-      - aresample: {"": "48000"}
-    trim:  # one linear gain when the measured loudness still misses, with a true-peak limiter at 192 kHz
-      - volume: {"": "{gain}dB"}
-      - aresample: {"": "192000"}
-      - alimiter: {limit: "{limit}", level: "false", latency: "true"}
       - aresample: {"": "48000"}
 - id: lsp-plugins
   stage: audio
@@ -1060,10 +1055,12 @@ components:
   invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_audio.py
     entry: rushes.stages.audio:audio
     checked: "2026-12-22"
-    # EBU R128, two passes, linear where the input allows it (never --dynamic or --lower-only). -ar is needed: EBU mode
-    # otherwise writes 192 kHz. -f: a re-run overwrites the mix.
+    # EBU R128, two passes, always one linear gain: its dynamic mode makes a voice's volume wander, and it falls back to
+    # that when the gain would pass the peak ceiling or the loudness range is over -lrt. The two long flags rule both out.
+    # -ar is needed: EBU mode otherwise writes 192 kHz. -f: a re-run overwrites the mix.
     argv: {"-nt": ebu, "-t": "{target}", "-tp": "{tp}", "-lrt": "11", "-ar": "48000", "-c:a": pcm_f32le, "-f": true,
-           "--dynamic": false, "--lower-only": false}
+           "--keep-lra-above-loudness-range-target": true, "--auto-lower-loudness-target": true, "--dynamic": false,
+           "--lower-only": false}
 - id: pyloudnorm
   stage: audio
   name: pyloudnorm
