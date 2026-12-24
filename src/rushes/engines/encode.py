@@ -72,7 +72,14 @@ def _version() -> str:
 
     from ..util import fhash  # noqa: PLC0415
 
-    specs = [importlib.util.find_spec(m) for m in ("rushes.engines.encode", "rushes.render.compose", "rushes.render.watermark")]
+    modules = (
+        "rushes.engines.encode",
+        "rushes.render.compose",
+        "rushes.render.ff",
+        "rushes.render.sound_peaks",
+        "rushes.render.watermark",
+    )
+    specs = [importlib.util.find_spec(m) for m in modules]
     return fhash([s.origin for s in specs if s is not None and s.origin])[:12]
 
 

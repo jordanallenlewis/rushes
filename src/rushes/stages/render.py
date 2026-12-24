@@ -670,7 +670,7 @@ def in_source_order(pieces: list[dict]) -> bool:
 @stage(
     "render",
     edits=("redact?",),
-    version=5,
+    version=6,
     reads=[
         *(
             "render",
@@ -698,6 +698,7 @@ def in_source_order(pieces: list[dict]) -> bool:
     writes=[
         "out/master.json",
         "out/master.part.mp4",
+        "out/master.part.sound/**",
         "out/qa.json",
         "out/timeline-layered.otio",
         "work/render/**",
