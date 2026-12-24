@@ -198,7 +198,7 @@ rushes profile update quick-cuts                    # shows the difference, asks
 | `update [my-profile]` | A new version is only taken when you say so. Your own settings stay; the old file is in its [history](../profiles.md#history-export-and-import) |
 | `fork handle/name my-name` | Copies every setting into a profile of yours that follows nobody |
 | `remove my-profile` | Deletes a profile you got; a copy stays in the history. `remove handle/name@4` deletes a stored version nothing here uses |
-| `sign-in`, `sign-out` | A code that you confirm in the browser. Rushes never sees a password. The sign-in is kept in `hub.json` beside your settings, readable only by you. `sign-out` ends it here and on the hub; when the hub cannot be asked, it says so, and you can remove the app on your page there |
+| `sign-in`, `sign-out` | A code that you confirm in the browser. Rushes never sees a password. The sign-in is kept in `hub.json` beside your settings, readable only by you. Before anything is saved it asks whether the account is yours; no gives the sign-in back. `sign-out` ends it here and on the hub; when the hub cannot be asked, it says so and tells the hub the next time |
 | `publish my-profile` | Shows the whole file and everything that was left out, then asks you to type the style's name. `--as`, `--changes`, `--good-for`, `--not-for` |
 | `withdraw name[@version]` | Takes a style of yours out of the hub. Copies people have stay. Publishing it again makes it public again, with the next number |
 | `rate handle/name --stars 4` | `--aspect pacing=well` (`well`, `so-so`, `badly`), `--good`, `--better`. Public, with your handle |
@@ -206,7 +206,7 @@ rushes profile update quick-cuts                    # shows the difference, asks
 | `hub`, `hub off`, `hub on` | The state, and the one switch for all of this (`[hub] enabled = false` in `settings.toml`) |
 
 `get`, `update`, `fork`, `remove` and `withdraw` ask before they do anything; `--yes` answers in advance. Without a
-terminal and without `--yes` they only show. `rate`, `report`, `withdraw` and `sign-out` act in your name: without a
+terminal and without `--yes` they only show. `sign-in`, `rate`, `report`, `withdraw` and `sign-out` act in your name: without a
 terminal and without `--yes` they are refused. **Nothing but a person at a terminal, or in the studio, can publish**:
 `--yes` does not count there, and an [agent session](../agents.md) can only search and look, without the texts other
 people wrote.
@@ -246,17 +246,18 @@ An account is only for sharing styles, rating them and commenting. Rushes edits,
 never asks you to make one.
 
 **Sign in** at the foot of the sidebar opens **Settings, Account**. Rushes shows a code and a button that opens the site
-in your browser. Check that the site shows the same code and choose **Allow** there; Rushes goes on by itself, and the
-desktop app comes back to the front. You type no password in Rushes. Once you are signed in, the page shows:
+in your browser. Check that the site shows the same code and choose **Allow** there. Rushes goes on by itself, and the
+desktop app comes back to the front. It then names the account and asks whether that is you. Nothing is saved before you
+say yes: whoever else saw the code could have confirmed it with an account of theirs. **No** ends the sign-in. You type no password in Rushes. Once you are signed in, the page shows:
 
 - your handle, the name others see. The site gives Rushes no other name, no picture and no e-mail address;
 - what this computer may do in your name: publish and withdraw styles, rate, comment and report. It cannot change your account;
 - **Open account**, your page on the site, which also lists every Rushes that is signed in;
-- **Sign out**, which ends the sign-in here and on the site. If the site cannot be told, Rushes says so, and you can remove
-  it on your page there.
+- **Sign out**, which ends the sign-in here and on the site. If the site cannot be told, Rushes says so and tells it
+  the next time you use shared styles. Until then the ended sign-in stays in `hub.json`, readable only by you.
 
 Opening this page asks the site once whether it still knows the sign-in. The account belongs to the computer Rushes runs
-on: a studio opened from [another device](serve.md) does not see who is signed in and cannot act in that name.
+on: a studio opened from [another device or through a proxy](serve.md#behind-a-proxy) does not see who is signed in and cannot act in that name.
 
 The first start offers the sign-in once, as one folded line under your footage. Leave it folded and nothing asks again.
 

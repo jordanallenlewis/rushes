@@ -136,6 +136,7 @@ test('signed out, rating, commenting, reporting and sharing ask to sign in, and 
   await page.getByRole('button', { name: 'Sign in' }).click();
   await page.getByRole('link', { name: 'Open styles.example' }).focus();
   await set(page, { confirm: 'morning-light' });
+  await page.getByRole('button', { name: 'Yes, this is me' }).click();
   await expect(page.getByRole('textbox', { name: 'Name' })).toBeFocused(); // the keyboard goes on where the sign-in was
 });
 
@@ -170,7 +171,7 @@ test('signing out when the site cannot be told says so, with the way to end it t
   await page.goto('#/styles');
   await page.getByRole('button', { name: /^More: sign in/ }).click();
   await page.getByRole('menuitem', { name: 'Sign out morning-light' }).click();
-  await expect(page.getByTestId('untold')).toContainText('styles.example could not be told');
+  await expect(page.getByTestId('untold')).toContainText('styles.example could not be told yet');
   await expect(page.getByRole('link', { name: 'Open account' })).toHaveAttribute('href', 'https://styles.example/hub/account');
 });
 
@@ -277,6 +278,7 @@ test('sign in with a code, rate, comment, answer and report; other people\'s wor
   await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   await expect(link).toHaveAttribute('target', '_blank');
   await set(page, { confirm: 'morning-light' });
+  await page.getByRole('button', { name: 'Yes, this is me' }).click();
   await expect(page.getByRole('form', { name: 'Your rating' })).toBeVisible();
   await page.getByRole('radio', { name: '4 of 5' }).check();
   await page.getByText('Rate single parts').click();

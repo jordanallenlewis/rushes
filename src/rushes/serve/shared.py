@@ -8,6 +8,7 @@ the person (``confirm``). While the hub is not open, only the routes that need n
 
 The account belongs to the person at this computer. A studio opened from another device (``--host``) finds, looks at and
 gets styles, but is told nothing about who is signed in and can neither sign in or out nor do anything in that name (``not_here``).
+What a proxy passed on is from another device too, also when the proxy runs here; ``--no-account`` is for one that does not say so.
 
 A refusal of the hub's client is an error envelope whose ``data.code`` is a word that does not change (``off``,
 ``closed``, ``unreachable``, ``signed_out``, ``blocked``, …), so that the page can say it its own way.
@@ -17,6 +18,9 @@ Invariants:
 - A slow hub holds up nothing but the pages about it. Test: tests/test_serve_hub.py::test_a_slow_hub_holds_up_nothing_else
 - A program with the token alone does nothing in the person's name. Test: tests/test_serve_hub.py::test_every_post_comes_from_the_studios_own_page
 - Another device reads nothing of the account and changes nothing in it. Test: tests/test_serve_hub.py::test_the_account_is_for_this_computer_only
+- What a proxy passed on is not from this computer. Test: tests/test_serve_hub.py::test_what_a_proxy_passes_on_is_not_from_here
+- Nothing is saved after Cancel, and no token is left behind. Test: tests/test_serve_hub.py::test_cancel_while_the_site_is_asked_signs_nobody_in
+- Nobody is signed in before they said that the account is theirs. Test: tests/test_serve_hub.py::test_the_person_says_whose_account_it_is_before_anything_is_saved
 - No page elsewhere makes this server ask the hub. Test: tests/test_serve_hub.py::test_a_page_elsewhere_cannot_make_the_studio_ask_the_site
 - Nothing is asked before the hub is open. Test: tests/test_serve_hub.py::test_while_the_site_is_closed_the_studio_asks_nothing
 - Nothing is published without the hash of what was shown and the name typed. Test: tests/test_serve_hub.py::test_publishing_from_the_page
@@ -50,18 +54,29 @@ STATUS = {
 }  # fmt: skip
 AT_ONCE = 4  # requests of the page that wait for the hub at the same time
 MEDIA_AT_ONCE = 4  # and pictures and clips, apart, so that a page of them holds up no search
-HERE = ("/api/hub", "/api/hub/signout", "/api/profiles/{profile}/back", "/api/profiles/{profile}/remove")  # need no hub
+HERE = (
+    "/api/hub",
+    "/api/hub/signout",
+    "/api/hub/signin/answer",
+    "/api/profiles/{profile}/back",
+    "/api/profiles/{profile}/remove",
+)  # need no hub
 STYLE = "/api/hub/styles/{handle}/{name}"
 
 
-def ended(state: str, message: str = "", why: str = "") -> dict[str, Any]:
-    """A sign-in that is over. ``why`` is a word that does not change, for the page."""
-    return {"state": state, "code": "", "link": "", "message": message, "why": why, "offline": False}
+def view(state: str, message: str = "", why: str = "", **more: Any) -> dict[str, Any]:
+    """What the page sees of a sign-in. ``why`` is a word that does not change; ``handle`` is whose account it is, while the
+    person is asked whether it is theirs."""
+    return {"state": state, "code": "", "link": "", "handle": "", "message": message, "why": why, "offline": False} | more
+
+
+PASSED_ON = ("forwarded", "via", "x-real-ip", "x-client-ip", "true-client-ip", "cf-connecting-ip")
 
 
 def here(request: Request) -> bool:
-    """Whether the request comes from this computer: from loopback, or from the very address it was sent to."""
-    if request.client is None:
+    """Whether the request comes from this computer: from loopback, or from the very address it was sent to. A proxy on this
+    computer connects from here for everybody, so what one has passed on is not from here."""
+    if request.client is None or any(k in PASSED_ON or k.startswith("x-forwarded") for k in request.headers):
         return False
     try:
         ip = ipaddress.ip_address(request.client.host)
@@ -71,50 +86,78 @@ def here(request: Request) -> bool:
 
 
 class SignIn:
-    """The one sign-in under way. A thread asks the hub; the page only sees the code, the link and how it went."""
+    """The one sign-in under way. A thread asks the hub; the page only sees the code, the link, whose account it is, and how
+    it went. What is saved is decided under the lock: after ``stop`` nothing is, and the token goes back."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._n = 0
+        self._now: tuple[hub.SignIn, threading.Event] | None = None  # the one that is wanted, and whether that is over
         self.view: dict[str, Any] | None = None
 
     def start(self) -> dict[str, Any]:
-        s = hub.sign_in()
+        s, over = hub.sign_in(), threading.Event()
         with self._lock:
-            self._n += 1
-            mine = self._n
-            self.view = {"state": "waiting", "code": s.code, "link": s.link, "message": "", "why": "", "offline": False}
-        threading.Thread(target=self._wait, args=(s, mine), daemon=True, name="hub-sign-in").start()
-        return self.view
+            old, self._now = self._now, (s, over)
+            self.view = seen = view("waiting", code=s.code, link=s.link)
+        self._leave(old)
+        threading.Thread(target=self._wait, args=(s, over), daemon=True, name="hub-sign-in").start()
+        return seen
 
     def stop(self) -> None:
         with self._lock:
-            self._n += 1
-            self.view = None
+            old, self._now, self.view = self._now, None, None
+        self._leave(old)
 
-    def _wait(self, s: hub.SignIn, mine: int) -> None:
+    @staticmethod
+    def _leave(old: tuple[hub.SignIn, threading.Event] | None) -> None:
+        if old:
+            old[1].set()
+            old[0].drop()  # its thread drops what an answer still under way brings
+
+    def keep(self, handle: str) -> None:
+        """The person said that this account is theirs."""
+        with self._lock:
+            if not (self._now and self.view and self.view["state"] == "confirm" and self.view["handle"] == handle):
+                raise HubError("changed", "that sign-in is over", "sign in again", "usage")
+            old, self._now = self._now, None
+            try:
+                old[0].keep()
+                self.view = view("done")
+            except HubError as e:
+                self.view = view("failed", e.message, e.code)
+            except (RushesError, OSError) as e:
+                self.view = view("failed", getattr(e, "message", "it could not be saved here"), "not_saved")
+        self._leave(old)  # nothing to give back once it is saved
+        hub.settle(hub.SIGN_OUT_S)
+
+    def _show(self, over: threading.Event, seen: dict[str, Any], last: bool = False) -> None:
+        with self._lock:
+            if self._now and self._now[1] is over:
+                self.view = seen
+                if last:
+                    self._now = None
+
+    def _wait(self, s: hub.SignIn, over: threading.Event) -> None:
         end: dict[str, Any] | None = None
-        while end is None:
-            time.sleep(s.every)
-            if self._n != mine:
-                return
+        while end is None and not over.wait(s.every):
             try:
                 if s.ask():
-                    end = ended("done")
-                else:
-                    with self._lock:
-                        if self._n == mine and self.view:
-                            self.view = self.view | {"offline": s.offline}
+                    self._show(over, view("confirm", handle=s.handle))
+                    if not over.wait(hub.HOLD_S):
+                        end = view("failed", "nobody answered in time", "no_answer")
+                    break
+                self._show(over, view("waiting", code=s.code, link=s.link, offline=s.offline))
             except HubError as e:
-                if e.code != "unreachable" or time.monotonic() > s.ends:
-                    end = ended("failed", e.message, e.code)
-                    if e.code == "account_again":  # the page has no other word on when
-                        end["message"] += f". {e.fix.capitalize()}"
+                end = view("failed", e.message, e.code)
+                if e.code == "account_again":  # the page has no other word on when
+                    end["message"] += f". {e.fix.capitalize()}"
             except (RushesError, OSError) as e:
-                end = ended("failed", getattr(e, "message", "it could not be saved here"), "not_saved")
-        with self._lock:
-            if self._n == mine:
-                self.view = end
+                end = view("failed", getattr(e, "message", "it could not be saved here"), "not_saved")
+        if end:
+            self._show(over, end, last=True)
+            s.drop()
+        elif over.is_set():
+            s.drop()
 
 
 def _only(body: dict[str, Any], **kinds: type) -> dict[str, Any]:
@@ -144,8 +187,14 @@ def part(data: bytes, asked: str | None) -> Response:
 
 
 def routes(
-    handle: Callable, small_body: Callable, ok: Callable, as_json: Callable, take_dir: Callable, runs: Any, profile_dirs: Callable
-) -> list[Route]:
+    handle: Callable, small_body: Callable, ok: Callable, as_json: Callable, take_dir: Callable, runs: Any,
+    profile_dirs: Callable, offers_account: bool = True,
+) -> list[Route]:  # fmt: skip
+    """``offers_account``: False on a server that is not the person's own computer (``--no-account``)."""
+
+    def is_here(request: Request) -> bool:
+        return offers_account and here(request)
+
     def own_page(request: Request) -> None:
         """The guard in front compared ``Origin`` when there is one; here a POST must have one. A browser sends none with a
         GET, but says where that comes from."""
@@ -168,7 +217,7 @@ def routes(
                 body = await small_body(request) if request.method == "POST" else {}
                 try:
                     own_page(request)
-                    if account and not here(request):
+                    if account and not is_here(request):
                         raise HubError("not_here", "the account is used on the computer Rushes runs on", "do it there", "usage")
                     if path not in HERE:
                         hub.must_be_offered()
@@ -196,22 +245,23 @@ def routes(
         return plan.do() if body.get("yes") is True else plan.data | {"lines": plan.lines, "question": plan.question}
 
     def state(r: Request) -> dict[str, Any]:
-        view = signing.view  # first: a sign-in that ends in between is then still waiting, never done without a name
-        if here(r):
-            return hub_cli.state() | {"signin": view, "here": True}
-        return hub_cli.state() | {"signin": None, "here": False, "handle": "", "account_page": "", "shared": {}}
+        seen = signing.view  # first: a sign-in that ends in between is then still waiting, never done without a name
+        said = hub_cli.state() | {"signin": seen, "here": True, "account": offers_account}
+        if is_here(r):
+            return said
+        return said | {"signin": None, "here": False, "handle": "", "account_page": "", "shared": {}, "ending": False}
 
     @on("/api/hub", "profile hub", "GET", "HEAD")
     def _state(r: Request, _b: dict) -> dict:
         return state(r)
 
-    @on("/api/hub", "profile hub", "POST")
+    @on("/api/hub", "profile hub", "POST", account=True)  # off ends a sign-in under way
     def _switch(r: Request, b: dict) -> dict:
         if not isinstance(_only(b, enabled=bool).get("enabled"), bool):
             raise RushesError("usage", "say on or off", fix='{"enabled": false}')
-        hub_cli.switch(b["enabled"])
         if not b["enabled"]:
-            signing.stop()
+            signing.stop()  # first, while the hub may still be told
+        hub_cli.switch(b["enabled"])
         return state(r)
 
     @on("/api/hub/styles", "profile search")
@@ -335,6 +385,17 @@ def routes(
     def _sign_in(_r: Request, b: dict) -> dict:
         _only(b)
         return signing.start()
+
+    @on("/api/hub/signin/answer", "serve hub answer", "POST", account=True)
+    def _answer(r: Request, b: dict) -> dict:
+        """Whether the account is the person's own. No, at any time, ends the sign-in and leaves who was signed in before."""
+        if not isinstance(_only(b, yes=bool, handle=str).get("yes"), bool):
+            raise RushesError("usage", "say yes or no", fix='{"yes": true, "handle": "the handle that was shown"}')
+        if b["yes"]:
+            signing.keep(b.get("handle", ""))
+        else:
+            signing.stop()
+        return state(r)
 
     @on("/api/hub/signout", "profile sign-out", "POST", account=True)
     def _sign_out(_r: Request, b: dict) -> dict:

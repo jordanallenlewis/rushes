@@ -45,6 +45,8 @@ class FakeHub:
         self.clips: dict[str, bytes] = {}
         self.previews = {"poster": self.posters, "clip": self.clips}
         self.tokens = {TOKEN}
+        self.give: list[str] = []  # the tokens of the next sign-ins, when they are to differ
+        self.people = {TOKEN: "example"}
         self.answers: dict[str, Any] = {}
         self.asked: list[tuple[str, str, dict[str, str], bytes]] = []
         self.said: list[dict[str, Any]] = []
@@ -185,16 +187,18 @@ class FakeHub:
             self.tokens.discard(token)
             return 200, {"done": True}, None
         if parts == ["device", "token"]:
-            self.tokens.add(TOKEN)
             if self.pending:
                 self.pending -= 1
                 return 400, {"error": "authorization_pending", "message": "wait"}, None
-            return 200, {"access_token": TOKEN, "token_type": "bearer", "expires_in": 15552000, "scope": "hub"}, None
+            token = self.give.pop(0) if self.give else TOKEN
+            self.tokens.add(token)
+            return 200, {"access_token": token, "token_type": "bearer", "expires_in": 15552000, "scope": "hub"}, None
         signed_in = head.get("Authorization", "").removeprefix("Bearer ") in self.tokens
         if (method != "GET" or parts[:1] == ["me"]) and not signed_in:
             return 401, {"error": "signed_out", "message": "sign in"}, None
         if parts == ["me"]:
-            return 200, {"handle": "example", "scope": "hub"}, None
+            who = self.people.get(head.get("Authorization", "").removeprefix("Bearer "), "example")
+            return 200, {"handle": who, "scope": "hub"}, None
         if parts == ["me", "styles"]:
             return 200, {"styles": [self.mine(k) for k in self.styles if k.startswith("example/")]}, None
         if parts[:1] == ["previews"] and len(parts) == 3 and parts[2] in self.previews:

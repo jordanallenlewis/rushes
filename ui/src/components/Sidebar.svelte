@@ -46,7 +46,7 @@
 {#snippet account(sheet: boolean)}
   {#if hub.state && !hub.elsewhere && (hub.handle || hub.state.enabled)}
     <a class="row" href="#/settings/account" data-testid="account-entry" aria-current={onAccount ? 'page' : undefined} aria-label={hub.handle ? `Account: ${hub.handle}` : undefined} title={shell.rail && !sheet ? hub.handle || 'Sign in' : undefined} onclick={() => (shell.navOpen = false)}>
-      {#if hub.handle}<AccountMark handle={hub.handle} size={shell.rail && !sheet ? 20 : 16} />{:else}<Icon name="person" />{/if}<span class="txt one">{hub.handle || 'Sign in'}</span>
+      {#if hub.handle}<AccountMark handle={hub.handle} size={shell.rail && !sheet ? 20 : 16} />{:else}<Icon name="person" />{/if}<span class="txt one">{hub.handle || (hub.state.signin?.state === 'confirm' ? 'Finish signing in' : 'Sign in')}</span>
     </a>
   {/if}
 {/snippet}

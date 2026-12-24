@@ -952,12 +952,14 @@ export type StyleKind = 'camera' | 'screen' | 'narrated' | 'vertical';
 export type StylePace = 'tight' | 'natural' | 'loose';
 export type StyleSort = 'best' | 'new' | 'name';
 export type StyleFacts = Record<string, string | number | boolean>;
-export interface HubSignin { state: 'waiting' | 'done' | 'failed'; code: string; link: string; message: string; why?: string; offline?: boolean }
+/** `confirm`: the site says that the account is `handle`'s, and nothing is saved before the person says that this is them. */
+export interface HubSignin { state: 'waiting' | 'confirm' | 'done' | 'failed'; code: string; link: string; handle?: string; message: string; why?: string; offline?: boolean }
 /** GET /api/hub/account: what the site says of the sign-in when it is asked. */
 export interface HubAccount { handle: string; may_write: boolean; since: string }
 /** GET /api/hub: asks nobody. `profiles`: a profile of yours -> `handle/name@version`; `back`: the version an update can be undone to.
- * `here`: false on another device, which is told nothing about the account. */
-export interface HubState { enabled: boolean; address: string; account_page?: string; here?: boolean; handle: string; profiles: Record<string, string>; back?: Record<string, number>; shared?: Record<string, { style: string; version: number }>; signin: HubSignin | null }
+ * `here`: false on another device and through a proxy, where nothing is told about the account; `account`: false where the
+ * server was started without it. `ending`: signed out here, and the site has not heard of it yet. */
+export interface HubState { enabled: boolean; address: string; account_page?: string; here?: boolean; account?: boolean; ending?: boolean; handle: string; profiles: Record<string, string>; back?: Record<string, number>; shared?: Record<string, { style: string; version: number }>; signin: HubSignin | null }
 export interface StyleCard {
   id: string; handle: string; name: string; version: number; description: string; kind: StyleKind | ''; pace: StylePace | '';
   rating: { count: number; average: number | null }; comments: number; published_at: string; updated_at: string;

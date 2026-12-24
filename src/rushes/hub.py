@@ -252,7 +252,15 @@ class Answer:
     retry_after: int = 0  # seconds, when the hub said when to come back
 
 
-def _ask(
+def _ask(method: str, path: str, **kw: Any) -> Answer:
+    """``_ask_once``; and as the hub answers now, it is also told of the sign-ins that ended while it could not be asked."""
+    a = _ask_once(method, path, **kw)
+    if a.status < 500 and a.status != 429:
+        settle()
+    return a
+
+
+def _ask_once(
     method: str, path: str, *, body: dict | None = None, token: str = "", etag: str = "", limit: int = JSON_BYTES,
     total: float = TOTAL_S,
 ) -> Answer:  # fmt: skip
@@ -1232,6 +1240,10 @@ def _accounts_open() -> Iterator[dict[str, dict[str, Any]]]:
     with locked(f):
         rows = _accounts()
         yield rows
+        if ENDED in rows and not (left := {k: v for k, v in rows[ENDED].items() if v}):
+            del rows[ENDED]
+        elif ENDED in rows:
+            rows[ENDED] = left
         _write_private(f, (json.dumps(rows, indent=2) + "\n").encode())
 
 
@@ -1263,31 +1275,105 @@ def as_person(method: str, path: str, body: dict | None = None) -> dict[str, Any
     """A request in the person's name. A sign-in the hub no longer knows is forgotten."""
     person_only("do anything in your name on the hub")
     handle()
-    try:
-        return _call(method, path, body=body, token=_accounts()[address()]["token"])
-    except HubError as e:
-        if e.code == "signed_out":
-            _forget()
-            raise HubError("signed_out", "the hub no longer knows this sign-in", "rushes profile sign-in", "usage") from None
-        raise
+    refused = ""
+    while (token := _token()) and token != refused:  # once more when somebody signed in again meanwhile
+        try:
+            return _call(method, path, body=body, token=token)
+        except HubError as e:
+            if e.code != "signed_out":
+                raise
+            _forget(refused := token)
+    raise HubError("signed_out", "the hub no longer knows this sign-in", "rushes profile sign-in", "usage")
 
 
-def _forget() -> str:
-    """Take the sign-in off this computer, and give its token back once more."""
-    if address() not in _accounts():
-        return ""
+def _token() -> str:
+    return _match(_accounts().get(address(), {}).get("token"), _TOKEN)
+
+
+def _forget(token: str) -> None:
+    """The hub refused this token: take it off this computer. A newer sign-in stays."""
+    if _token() != token:
+        return
     with _accounts_open() as rows:
-        return _match(rows.pop(address(), {}).get("token"), _TOKEN)
+        if rows.get(address(), {}).get("token") == token:
+            del rows[address()]
+
+
+# A token is given back wherever it ends: signed out, replaced, or never kept. So that none is lost when the hub cannot be
+# asked, or this program ends, it stands in the same private file until the hub has heard of it: {address: {token: from when}}.
+ENDED = "ended"
+KEEP_ENDED_S = 200 * 86400.0  # the hub's tokens last 180 days
+HOLD_S = 600.0  # so long somebody may think about whether the account is theirs
+MOST_S = 3600 + HOLD_S  # the longest a code lasts, and that
+SETTLE_S = 4.0  # beside a request that was for something else
+_settling = threading.Lock()
+_rests: dict[str, float] = {}  # {address: until}: after an answer that did not come, no more in passing for a minute
+
+
+def _ended(rows: dict[str, dict[str, Any]]) -> dict[str, float]:
+    """The tokens of this hub that are to be given back, as they stand in ``rows``."""
+    every = rows.setdefault(ENDED, {})
+    was, now = every.get(address()), time.time()
+    every[address()] = {
+        k: float(v)
+        for k, v in (was.items() if isinstance(was, dict) else ())
+        if _match(k, _TOKEN) and isinstance(v, (int, float)) and v > now - KEEP_ENDED_S
+    }
+    return every[address()]
+
+
+def _due() -> list[str]:
+    now = time.time()
+    return [k for k, v in _ended(_accounts()).items() if not now < v <= now + MOST_S]  # further ahead: the clock was changed
+
+
+def owes() -> bool:
+    """Whether a sign-in ended here that the hub has not heard of yet. No request."""
+    return bool(address() and _due())
+
+
+def settle(total: float = 0.0) -> None:
+    """Give back what is due. With ``total`` seconds for it when that is what was asked for; otherwise only in passing."""
+    if in_agent_session() or not owes() or (not total and time.monotonic() < _rests.get(address(), 0.0)):
+        return
+    if not _settling.acquire(timeout=total or 0):
+        return
+    try:
+        for token in _due():
+            if _ask_once("DELETE", "/hub/v1/device/token", token=token, total=total or SETTLE_S).status not in (200, 401):
+                _rests[address()] = time.monotonic() + 60
+                return  # 401: it was over
+            with _accounts_open() as rows:
+                _ended(rows).pop(token, None)
+    except (HubError, OSError):  # down, or switched off here: the next time
+        _rests[address()] = time.monotonic() + 60
+    finally:
+        _settling.release()
+
+
+def _give_back(token: str) -> None:
+    try:
+        with _accounts_open() as rows:
+            _ended(rows)[token] = time.time()
+    except (RushesError, OSError):  # it cannot be noted here, so there is only this one try
+        with contextlib.suppress(HubError):
+            _ask_once("DELETE", "/hub/v1/device/token", token=token, total=SIGN_OUT_S)
+        return
+    settle(SIGN_OUT_S)
 
 
 def sign_out() -> dict[str, bool]:
-    """End the sign-in: here first, whatever the hub says, then at the hub. ``{signed_out, told}``."""
+    """End the sign-in: here first, whatever the hub says, then at the hub. ``{signed_out, told}``. A hub that could not be
+    told is told at the next contact."""
     person_only("sign out")
-    was, token, told = address() in _accounts(), _forget(), False
+    token = ""
+    if was := address() in _accounts():
+        with _accounts_open() as rows:
+            if token := _match(rows.pop(address(), {}).get("token"), _TOKEN):
+                _ended(rows)[token] = time.time()
     if token:
-        with contextlib.suppress(HubError):  # down, or switched off here
-            told = _ask("DELETE", "/hub/v1/device/token", token=token, total=SIGN_OUT_S).status in (200, 401)  # 401: it was over
-    return {"signed_out": was, "told": told}
+        settle(SIGN_OUT_S)
+    return {"signed_out": was, "told": bool(token) and token not in _ended(_accounts())}
 
 
 def whose() -> dict[str, Any]:
@@ -1327,7 +1413,10 @@ def my_styles() -> dict[str, dict[str, Any]]:
 
 @dataclass
 class SignIn:
-    """One sign-in under way (RFC 8628). ``code`` and ``link`` are for the person; ``secret`` never leaves this program."""
+    """One sign-in under way (RFC 8628). ``code`` and ``link`` are for the person; ``secret`` never leaves this program.
+
+    ``ask`` until it says yes, show the person ``handle``, then ``keep`` or ``drop``: whoever saw the code can confirm it with
+    an account of their own, so nothing is saved before the person has said that the account is theirs."""
 
     code: str
     link: str
@@ -1336,10 +1425,18 @@ class SignIn:
     secret: str = field(repr=False)
     handle: str = ""
     offline: bool = False  # the last question had no answer
-    token: str = field(default="", repr=False)  # the hub gives it once: kept while it cannot say whose it is
+    token: str = field(default="", repr=False)  # the hub gives it once: held until the person has seen whose it is
 
     def ask(self) -> bool:
-        """Whether the person has said yes in the browser; HubError when they said no or the code is too old."""
+        """Whether the person has said yes in the browser; HubError when they said no or the code is too old. A token that
+        came and leads nowhere is given back."""
+        try:
+            return self._ask()
+        except (RushesError, OSError):
+            self.drop()
+            raise
+
+    def _ask(self) -> bool:
         if time.monotonic() > self.ends:
             raise HubError("expired_token", "the code is too old: nobody confirmed it in time", "rushes profile sign-in", "usage")
         self.offline = False
@@ -1360,10 +1457,11 @@ class SignIn:
             return False
         d = _json(a.body)
         if a.status == 200:
-            token = _match(d.get("access_token"), _TOKEN)
+            self.token = token = _match(d.get("access_token"), _TOKEN)
             if not token or d.get("scope") != "hub":
                 raise _bad("it gave no sign-in")
-            self.token = token
+            with _accounts_open() as rows:  # from now on: if this program ends, the token is given back later
+                _ended(rows)[token] = time.time() + max(0.0, self.ends - time.monotonic()) + HOLD_S
             return self._whose()
         error = d.get("error")
         if error == "slow_down":
@@ -1375,7 +1473,7 @@ class SignIn:
         return False
 
     def _whose(self) -> bool:
-        """Keep the sign-in, with the handle it belongs to."""
+        """Which account it is."""
         try:
             me = _call("GET", "/hub/v1/me", token=self.token)
         except HubError as e:
@@ -1386,10 +1484,26 @@ class SignIn:
         handle = me.get("handle")
         if not isinstance(handle, str) or not share.HANDLE.match(handle):
             raise HubError("no_handle", "choose a handle on the hub's website first", "then: rushes profile sign-in", "usage")
-        with _accounts_open() as rows:
-            rows[address()] = {"token": self.token, "handle": handle}
-        self.handle, self.token = handle, ""
+        self.handle = handle
         return True
+
+    def keep(self) -> None:
+        """The person said that it is their account: save the sign-in. No request; a sign-in it replaces is given back by the
+        next ``settle``. When it cannot be saved, ``drop`` it."""
+        with _accounts_open() as rows:
+            if not self.token or _ended(rows).pop(self.token, None) is None:
+                raise HubError("expired_token", "nobody answered in time", "rushes profile sign-in", "usage")
+            old = _match(rows.get(address(), {}).get("token"), _TOKEN)
+            if old and old != self.token:
+                _ended(rows)[old] = time.time()
+            rows[address()] = {"token": self.token, "handle": self.handle}
+        self.token = ""
+
+    def drop(self) -> None:
+        """Nobody wants it, or not any more: give the token back."""
+        token, self.token = self.token, ""
+        if token:
+            _give_back(token)
 
 
 GRANT = "urn:ietf:params:oauth:grant-type:device_code"

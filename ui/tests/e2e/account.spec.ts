@@ -25,6 +25,7 @@ test('sign in from the sidebar by keyboard, and out again', async ({ page, conte
   await expect(open).toHaveAttribute('rel', 'noopener noreferrer');
   await expect(open).toHaveAccessibleDescription(/check that it shows this code/);
   await set(page, { confirm: 'morning-light' });
+  await page.getByRole('button', { name: 'Yes, this is me' }).click();
   await expect(account(page)).toContainText('morning-light');
   await expect(account(page)).toContainText('Your account is from 1 December 2026');
   await expect(account(page).getByRole('link', { name: 'Open account' })).toHaveAttribute('href', 'https://styles.example/hub/account');
@@ -33,6 +34,23 @@ test('sign in from the sidebar by keyboard, and out again', async ({ page, conte
   await expect(account(page).getByRole('button', { name: 'Sign in' })).toBeFocused();
   await expect(entry(page)).toHaveText('Sign in');
   expect(context.pages()).toHaveLength(1); // nothing opens without a press
+});
+
+test('the account is named before anything is saved, and No ends it', async ({ page }) => {
+  await page.goto('#/settings/account');
+  await account(page).getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('link', { name: 'Open styles.example' }).focus();
+  await set(page, { confirm: 'somebody-else' });
+  const ask = account(page).getByRole('alert');
+  await expect(ask).toHaveText('Signed in as somebody-else. Is this you?');
+  await expect(ask).toBeFocused(); // on the question: Enter alone says nothing
+  await page.keyboard.press('Enter');
+  await expect(entry(page)).toHaveText('Finish signing in');
+  await page.reload();
+  await account(page).getByRole('button', { name: 'No', exact: true }).click();
+  await expect(account(page).getByRole('status')).toContainText('Nothing was saved');
+  await expect(account(page).getByRole('button', { name: 'Sign in' })).toBeFocused();
+  await expect(entry(page)).toHaveText('Sign in');
 });
 
 test('waiting goes on after a reload, says when the site is silent, and can be left', async ({ page }) => {
@@ -78,7 +96,7 @@ test('signed in: offline, ended on the site, paused, and a site that is not told
   await expect(account(page)).toContainText('takes nothing new from you right now');
   await set(page, { untold: true });
   await account(page).getByRole('button', { name: 'Sign out' }).click();
-  await expect(page.getByTestId('untold')).toContainText('You are signed out on this computer. styles.example could not be told.');
+  await expect(page.getByTestId('untold')).toContainText('You are signed out on this computer. styles.example could not be told yet.');
   await set(page, { reset: true }); await set(page, { handle: 'morning-light', revoked: true });
   await page.reload();
   await expect(account(page).getByRole('alert')).toContainText('You were signed out');
@@ -93,12 +111,16 @@ test('switched off, not there, and on another device', async ({ page }) => {
   await expect(account(page).getByRole('button', { name: 'Sign in' })).toBeVisible();
   await set(page, { handle: 'morning-light', away: true });
   await page.reload();
-  await expect(account(page)).toHaveText('The account is used on the computer Rushes runs on. Open Rushes there to sign in or out.');
+  await expect(account(page)).toContainText('Signing in works only on the computer Rushes runs on: in the app there, or in a browser there at Rushes’ own address.');
+  await expect(account(page).getByRole('button')).toHaveCount(0); await expect(account(page).getByRole('alert')).toHaveCount(0);
   await expect(entry(page)).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText('morning-light');
   await page.goto('#/styles');
-  await page.getByRole('button', { name: /^More/ }).click();
-  await expect(page.getByRole('menuitem', { name: /Sign/ })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Find a style' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^More/ })).toHaveCount(0); // neither sign in nor switch off
+  await set(page, { reset: true, server: true });
+  await page.goto('#/settings/account'); await page.reload();
+  await expect(account(page)).toContainText('the account is switched off on it');
 });
 
 test('the page asks the site only when the account is opened', async ({ page }) => {
@@ -128,6 +150,7 @@ test('the first start offers it once, folded, and goes on without it', async ({ 
   await expect(line.getByTestId('signin-code')).toHaveText('BCDF-GHJK');
   await expect(next).toBeEnabled(); // waiting holds nothing up
   await set(page, { confirm: 'morning-light' });
+  await page.getByRole('button', { name: 'Yes, this is me' }).click();
   await expect(page.getByText('Signed in as morning-light.')).toBeVisible();
   await set(page, { reset: true, away: true }); await page.reload();
   for (let i = 0; i < 2; i++) await next.click();

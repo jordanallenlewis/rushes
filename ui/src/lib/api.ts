@@ -516,6 +516,8 @@ export class Client {
   hubSwitch(enabled: boolean): Promise<HubState> { return this.post('api/hub', { enabled }); }
   hubAccount(): Promise<HubAccount> { return this.get('api/hub/account'); }
   hubSignIn(): Promise<HubSignin> { return this.post('api/hub/signin', {}); }
+  /** Whether the account is the person's own. No ends the sign-in, at any time. */
+  hubSignInAnswer(yes: boolean, handle = ''): Promise<HubState> { return this.post('api/hub/signin/answer', yes ? { yes, handle } : { yes }); }
   hubSignOut(): Promise<{ signed_out: boolean; told?: boolean }> { return this.post('api/hub/signout', {}); }
   sharedStyles(query: { q?: string; kind?: string; pace?: string; sort?: string; page?: number }, signal?: AbortSignal): Promise<StyleList> { return this.request('GET', 'api/hub/styles', query, undefined, signal); }
   stylesBy(handle: string, page = 1): Promise<StyleList> { return this.get(`api/hub/people/${enc(handle)}`, { page }); }

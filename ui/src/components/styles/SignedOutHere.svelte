@@ -4,9 +4,9 @@
   import Icon from '../Icon.svelte';
 </script>
 
-{#if hub.untold && !hub.handle}
+{#if hub.untold}
   <div class="note" role="status" data-testid="untold">
-    <p><b>You are signed out on this computer.</b> {hub.site} could not be told. To end the sign-in there too, open your account and remove Rushes.</p>
+    <p><b>You are signed out on this computer.</b> {hub.site} could not be told yet. Rushes tells it the next time you use shared styles. To end the sign-in there now, open your account and remove Rushes.</p>
     <div class="acts">{#if hub.accountPage}<a class="btn" href={hub.accountPage} target="_blank" rel="noopener noreferrer">Open account<Icon name="external" size={14} /></a>{/if}<button class="btn ghost" onclick={() => (hub.untold = false)}>Close</button></div>
   </div>
 {/if}

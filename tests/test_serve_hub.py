@@ -18,6 +18,7 @@ from tests.hub_fake import TOKEN, drip, when  # noqa: E402
 from tests.test_serve_api import AUTH, BASE, make_client  # noqa: E402
 
 REF = "example/quick-cuts"
+ANSWER = "/api/hub/signin/answer"
 ONE = f"/api/hub/styles/{REF}"
 PAGE = {**AUTH, "Origin": BASE}
 
@@ -44,13 +45,20 @@ def _post(api, path, body=None, status=200, headers=PAGE):
 
 def _sign_in(api):
     seen = _post(api, "/api/hub/signin")
-    for _ in range(100):
-        s = _get(api, "/api/hub")
-        if s["signin"]["state"] != "waiting":
-            break
-        time.sleep(0.1)
+    s = _until(api, "confirm")
+    assert s["signin"]["handle"] == "example" and s["handle"] == "" == hub.account(), s
+    s = _post(api, ANSWER, {"yes": True, "handle": "example"})
     assert s["signin"]["state"] == "done" and s["handle"] == "example", s
     return seen
+
+
+def _until(api, state):
+    for _ in range(150):
+        s = _get(api, "/api/hub")
+        if s["signin"]["state"] == state:
+            return s
+        time.sleep(0.05)
+    raise AssertionError(s)
 
 
 def test_every_route_needs_the_token_and_the_own_page(api, fake_hub):
@@ -58,7 +66,7 @@ def test_every_route_needs_the_token_and_the_own_page(api, fake_hub):
 
     ours = [(m, p) for m, p, _ in ENDPOINTS if p.startswith("/api/hub") or p.split("/")[-1] in ("update", "publish", "back")]
     ours.append(("POST", "/api/profiles/{profile}/remove"))
-    assert len(ours) == 26
+    assert len(ours) == 27
     for m, p in ours:
         p = p.format(handle="example", name="quick-cuts", profile="mine", id="c1")
         assert api.request(m, p, json={} if m == "POST" else None).status_code == 401, p
@@ -139,6 +147,8 @@ ACCOUNT = [
     ("GET", "/api/hub/account"),
     ("POST", "/api/hub/signin"),
     ("POST", "/api/hub/signout"),
+    ("POST", ANSWER),
+    ("POST", "/api/hub"),  # switching off ends a sign-in under way
     ("POST", f"{ONE}/rating"),
     ("POST", f"{ONE}/rating/remove"),
     ("POST", f"{ONE}/comments"),
@@ -156,10 +166,8 @@ def test_the_account_is_for_this_computer_only(fake_hub, tmp_path):
     (tmp_path / "root").mkdir()
     owner = make_client(tmp_path / "root", at, (at, 50000))  # its own address: only this computer can come from there
     _post(owner, "/api/hub/signin", headers=page)
-    for _ in range(100):
-        if _get(owner, "/api/hub")["handle"]:
-            break
-        time.sleep(0.1)
+    _until(owner, "confirm")
+    _post(owner, ANSWER, {"yes": True, "handle": "example"}, headers=page)
     assert _get(owner, "/api/hub")["here"] is True and _get(owner, "/api/hub/account")["handle"] == "example"
     other = make_client(tmp_path / "root", at, ("192.168.7.31", 50000))
     n = len(fake_hub.asked)
@@ -173,10 +181,150 @@ def test_the_account_is_for_this_computer_only(fake_hub, tmp_path):
     assert _get(other, ONE)["id"] == REF  # looking and getting go on
 
 
+PROXIED = (
+    {"X-Forwarded-For": "203.0.113.9"},
+    {"X-Forwarded-Proto": "https"},
+    {"Forwarded": "for=203.0.113.9"},
+    {"X-Real-IP": "203.0.113.9"},
+    {"Via": "1.1 proxy"},
+)
+
+
+def test_what_a_proxy_passes_on_is_not_from_here(api, fake_hub):
+    """The proxy runs on this computer, so everybody who comes through it connects from loopback."""
+    _sign_in(api)
+    n = len(fake_hub.asked)
+    for head in PROXIED:
+        seen = api.get("/api/hub", headers=AUTH | head).json()["data"]
+        assert (seen["here"], seen["account"], seen["handle"], seen["account_page"]) == (False, True, "", ""), head
+        for m, p in ACCOUNT:
+            r = api.request(m, p, json={} if m == "POST" else None, headers=(PAGE if m == "POST" else AUTH) | head)
+            assert (r.status_code, r.json()["data"]["code"]) == (403, "not_here"), (p, head)
+        assert api.get(ONE, headers=AUTH | head).status_code == 200  # looking goes on
+    assert [m for m, _, _, _ in fake_hub.asked[n:] if m != "GET"] == [] and hub.account() == "example"
+
+
+def test_a_server_can_do_without_the_account(fake_hub, tmp_path):
+    """For a proxy that does not say what it is (``--no-account``)."""
+    (tmp_path / "root").mkdir()
+    api = make_client(tmp_path / "root", account=False)
+    seen = _get(api, "/api/hub")
+    assert (seen["here"], seen["account"], seen["handle"]) == (False, False, "")
+    for m, p in ACCOUNT:
+        r = api.request(m, p, json={} if m == "POST" else None, headers=PAGE if m == "POST" else AUTH)
+        assert (r.status_code, r.json()["data"]["code"]) == (403, "not_here"), p
+
+
+def test_another_device_cannot_end_a_sign_in_by_switching_styles_off(fake_hub, tmp_path):
+    (tmp_path / "root").mkdir()
+    api = make_client(tmp_path / "root")
+    fake_hub.pending = 99
+    _post(api, "/api/hub/signin")
+    assert _post(api, "/api/hub", {"enabled": False}, 403, PAGE | PROXIED[0])["code"] == "not_here"
+    assert _get(api, "/api/hub")["signin"]["state"] == "waiting" and hub.enabled()
+    assert _post(api, "/api/hub", {"enabled": False})["signin"] is None
+
+
+def _held(fake_hub, path):
+    """The hub takes its time with one address: (it was asked, it may answer)."""
+    asked, go = threading.Event(), threading.Event()
+
+    def slow(say):
+        asked.set()
+        go.wait(10)
+        fake_hub.answers.pop(path, None)
+        say.say(*fake_hub.reply(say.command, path, b"{}", say.headers)[:2])
+
+    fake_hub.answers[path] = slow
+    return asked, go
+
+
+@pytest.mark.parametrize("end", ["/api/hub/signout", ANSWER, "/api/hub"])
+@pytest.mark.parametrize("path", ["/hub/v1/device/token", "/hub/v1/me"])
+def test_cancel_while_the_site_is_asked_signs_nobody_in(api, fake_hub, path, end):
+    fake_hub.tokens.clear()
+    asked, go = _held(fake_hub, path)
+    _post(api, "/api/hub/signin")
+    assert asked.wait(10)
+    _post(api, end, {ANSWER: {"yes": False}, "/api/hub": {"enabled": False}}.get(end, {}))
+    if end == "/api/hub":
+        _post(api, end, {"enabled": True})
+    go.set()
+    for _ in range(100):
+        time.sleep(0.05)
+        if not [t for t in threading.enumerate() if t.name == "hub-sign-in"]:
+            break
+    if hub.owes():  # it came while styles were off: the hub may be asked again only now
+        assert end == "/api/hub"
+        hub._rests.clear()
+        hub.search()
+    assert _get(api, "/api/hub")["signin"] is None and hub.account() == "" and fake_hub.tokens == set() and not hub.owes()
+
+
+def test_the_person_says_whose_account_it_is_before_anything_is_saved(api, fake_hub, monkeypatch):
+    """Whoever saw the code can confirm it with their own account, and would then own what is shared from here."""
+    fake_hub.people[TOKEN] = "stranger"
+    _post(api, "/api/hub/signin")
+    s = _until(api, "confirm")
+    assert s["signin"]["handle"] == "stranger" and s["handle"] == "" and "code" in s["signin"] and not s["signin"]["code"]
+    assert _post(api, ANSWER, {"yes": True, "handle": "example"}, 409)["code"] == "changed"
+    assert _post(api, ANSWER, {"yes": True}, 409)["code"] == "changed"
+    for bad in ({}, {"yes": 1}, {"yes": "true"}, {"yes": True, "more": 1}):
+        _post(api, ANSWER, bad, 400)
+    assert hub.account() == ""
+    assert _post(api, ANSWER, {"yes": False})["signin"] is None and not fake_hub.tokens and hub.account() == ""
+    assert _post(api, ANSWER, {"yes": True, "handle": "stranger"}, 409)["code"] == "changed"
+    monkeypatch.setattr(hub, "HOLD_S", 0.3)
+    _post(api, "/api/hub/signin")
+    s = _until(api, "failed")
+    assert s["signin"]["why"] == "no_answer" and hub.account() == ""
+    for _ in range(50):
+        if not fake_hub.tokens:
+            break
+        time.sleep(0.05)
+    assert not fake_hub.tokens
+
+
+def test_no_leaves_who_was_signed_in_before(api, fake_hub):
+    old, new = "rht_" + "o" * 43, "rht_" + "n" * 43
+    fake_hub.tokens.clear()
+    fake_hub.give, fake_hub.people = [old, new, new], {old: "older", new: "newer"}
+    _post(api, "/api/hub/signin")
+    _until(api, "confirm")
+    _post(api, ANSWER, {"yes": True, "handle": "older"})
+    _post(api, "/api/hub/signin")
+    _until(api, "confirm")
+    _post(api, ANSWER, {"yes": False})
+    assert hub.account() == "older" and fake_hub.tokens == {old}
+    _post(api, "/api/hub/signin")
+    _until(api, "confirm")
+    assert _post(api, ANSWER, {"yes": True, "handle": "newer"})["handle"] == "newer" and fake_hub.tokens == {new}
+
+
+def test_a_second_sign_in_ends_the_first(api, fake_hub):
+    one, two = "rht_" + "1" * 43, "rht_" + "2" * 43
+    fake_hub.tokens.clear()
+    fake_hub.give, fake_hub.people = [one, two], {one: "older", two: "newer"}
+    _post(api, "/api/hub/signin")
+    _until(api, "confirm")
+    _post(api, "/api/hub/signin")
+    assert fake_hub.tokens == set()
+    assert _until(api, "confirm")["signin"]["handle"] == "newer" and fake_hub.tokens == {two}
+
+
+def test_a_sign_in_that_cannot_be_saved_is_given_back(api, fake_hub, monkeypatch):
+    fake_hub.tokens.clear()
+    _post(api, "/api/hub/signin")
+    _until(api, "confirm")
+    monkeypatch.setattr("rushes.lan._write_private", lambda *_a: (_ for _ in ()).throw(OSError("full")))
+    s = _post(api, ANSWER, {"yes": True, "handle": "example"})
+    assert (s["signin"]["state"], s["signin"]["why"], s["handle"]) == ("failed", "not_saved", "") and not fake_hub.tokens
+
+
 def test_no_page_elsewhere_reads_the_account_or_changes_it(api, fake_hub):
     _sign_in(api)
     n = len(fake_hub.asked)
-    for m, p in [*ACCOUNT, ("GET", "/api/hub"), ("POST", "/api/hub")]:
+    for m, p in [*ACCOUNT, ("GET", "/api/hub")]:
         body = {} if m == "POST" else None
         for head in ({"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}, {"Origin": "http://127.0.0.1:9999"}):
             r = api.request(m, p, json=body, headers=(PAGE if m == "POST" else AUTH) | head)
@@ -406,7 +554,7 @@ def test_try_starts_a_draft_with_the_style(fake_hub, tmp_path, monkeypatch):
 
 
 def test_a_slow_hub_holds_up_nothing_else(api, fake_hub, monkeypatch):
-    monkeypatch.setattr(hub._ask, "__kwdefaults__", {**hub._ask.__kwdefaults__, "total": 3.0})
+    monkeypatch.setattr(hub._ask_once, "__kwdefaults__", {**hub._ask_once.__kwdefaults__, "total": 3.0})
     fake_hub.answers["/hub/v1/profiles"] = drip(0.05)
     with api:
         many = [threading.Thread(target=lambda: api.get("/api/hub/styles", headers=AUTH)) for _ in range(12)]
@@ -433,26 +581,21 @@ def test_a_full_hub_says_when_to_come_back(api, fake_hub):
     assert (d["code"], d["retry_after"]) == ("busy", 90)
 
 
-def test_waiting_answers_keep_their_word_and_their_time(api, fake_hub, monkeypatch):
-    monkeypatch.setattr(hub.time, "sleep", lambda _s: None)
+def test_waiting_answers_keep_their_word_and_their_time(api, fake_hub):
     for code, status in (("publishing_rests", 503), ("account_again", 429)):
         fake_hub.answers[f"/hub/v1/profiles/{REF}/comments"] = (status, {"error": code, "message": "x"}, {"Retry-After": "3600"})
         d = _get(api, f"{ONE}/comments", status)
         assert (d["code"], d["retry_after"]) == (code, 3600)
     fake_hub.answers["/hub/v1/device/token"] = (429, {"error": "account_again", "message": "x"}, {"Retry-After": "18000"})
     _post(api, "/api/hub/signin")
-    for _ in range(100):
-        s = _get(api, "/api/hub")["signin"]
-        if s["state"] != "waiting":
-            break
-        time.sleep(0.05)
-    assert s["state"] == "failed" and "deleted" in s["message"] and "Sign in again in 5 hours" in s["message"]
+    s = _until(api, "failed")["signin"]
+    assert "deleted" in s["message"] and "Sign in again in 5 hours" in s["message"]
 
 
 def test_a_sign_in_that_ends_during_the_answer_is_never_done_without_a_name(api, fake_hub, monkeypatch):
     from rushes import hub_cli
 
-    go, state, ask = threading.Event(), hub_cli.state, hub.SignIn.ask
+    go, state = threading.Event(), hub_cli.state
 
     def slow_state():
         d = state()
@@ -460,15 +603,22 @@ def test_a_sign_in_that_ends_during_the_answer_is_never_done_without_a_name(api,
         time.sleep(0.5)  # the sign-in ends here
         return d
 
-    monkeypatch.setattr(hub.SignIn, "ask", lambda s: go.wait(10) and ask(s))
     _post(api, "/api/hub/signin")
+    _until(api, "confirm")
     monkeypatch.setattr(hub_cli, "state", slow_state)
+    yes = threading.Thread(target=lambda: go.wait(10) and hub_sign_yes(api))
+    yes.start()
     for _ in range(20):
         s = _get(api, "/api/hub")
-        assert s["signin"]["state"] == "waiting" or s["handle"] == "example"
+        assert s["signin"]["state"] == "confirm" or s["handle"] == "example"
         if s["handle"]:
             break
+    yes.join()
     assert s["handle"] == "example"
+
+
+def hub_sign_yes(api):
+    _post(api, ANSWER, {"yes": True, "handle": "example"})
 
 
 # ---- who may ask
@@ -489,7 +639,7 @@ def test_every_post_comes_from_the_studios_own_page(api, fake_hub):
     fake_hub.asked.clear()
     bodies = {"/rating": {"stars": 4}, "/report": {"reason": "spam"}, "/comments": {"text": "Hello"}, "/withdraw": {"yes": True}}
     posts = [p for m, p in _hub_routes() if m == "POST"]
-    assert len(posts) == 17
+    assert len(posts) == 18
     for p in posts:
         body = next((v for k, v in bodies.items() if p.endswith(k)), {})
         assert _post(api, p, body, 403, AUTH)["code"] == "confirm", p
@@ -513,7 +663,7 @@ def test_while_the_site_is_closed_the_studio_asks_nothing(api, fake_hub, monkeyp
     monkeypatch.delenv("RUSHES_HUB_URL")
     monkeypatch.setattr(hub, "OPEN", False)
     monkeypatch.setattr(hub.socket, "create_connection", lambda *_a, **_kw: pytest.fail("a connection was opened"))
-    here = ("/api/hub", "/api/hub/signout", "/back", "/remove")  # these need no site
+    here = ("/api/hub", "/api/hub/signout", "/api/hub/signin/answer", "/back", "/remove")  # these need no site
     for m, p in _hub_routes():
         if p.endswith(here) and "/comments/" not in p and "/rating/" not in p:
             continue

@@ -43,13 +43,13 @@
   const menu = $derived([
     ...hub.accountMenu(() => (asking = true)),
     ...(hub.handle && person !== hub.handle ? [{ label: 'Styles you share', icon: 'profile', run: () => app.go({ view: 'styles', section: `@${hub.handle}` }) }] : []),
-    { label: 'Switch shared styles off', icon: 'eye-off', run: () => void hub.turn(false) },
+    ...(hub.elsewhere ? [] : [{ label: 'Switch shared styles off', icon: 'eye-off', run: () => void hub.turn(false) }]),
   ]);
   const reachable = $derived(!wrong || wrong.kind === 'other' || wrong.kind === 'busy');
 </script>
 
 <Toolbar crumbs={person ? [{ label: 'Profiles', href: '#/profiles' }, { label: 'Find a style', href: '#/styles' }, { label: person }] : [{ label: 'Profiles', href: '#/profiles' }, { label: 'Find a style' }]}>
-  {#snippet trailing()}{#if reachable}<ProjectMenu label="More: sign in, switch off" items={menu} down />{/if}{/snippet}
+  {#snippet trailing()}{#if reachable && menu.length}<ProjectMenu label="More: sign in, switch off" items={menu} down />{/if}{/snippet}
 </Toolbar>
 
 <main class="find" bind:this={pane} onscroll={() => { if (!person && pane) hub.scroll = pane.scrollTop; }}>

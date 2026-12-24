@@ -177,6 +177,7 @@ class Config:
     share_host: str | None = None  # sharing listens here (None: this device's LAN address)
     share_port: int = 8792  # rushes.lan.SHARE_PORT
     share_again: bool = False  # switch sharing on again when the owner left it on (`rushes serve` and the app)
+    account: bool = True  # the account of shared styles may be used from this computer (False: `--no-account`)
 
 
 def _desktop_help(value: Any, key: str = "") -> Any:
@@ -2598,7 +2599,7 @@ def build_app(cfg: Config) -> Starlette:
     ]
     from .shared import routes as hub_routes  # noqa: PLC0415 - the hub's client only where the studio is
 
-    routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs)
+    routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs, cfg.account)
     for ext, kind in WEB_TYPES.items():
         mimetypes.add_type(kind, ext)
     if cfg.ui_dir is not None and (cfg.ui_dir / "index.html").is_file():

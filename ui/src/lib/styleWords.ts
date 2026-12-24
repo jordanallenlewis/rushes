@@ -129,6 +129,8 @@ export function saySignIn(why: string | undefined, message = '', site = 'the sit
   switch (why) {
     case 'expired_token': return 'The code ran out before it was confirmed.';
     case 'access_denied': return `The sign-in was refused on ${site}. Nothing changed here.`;
+    case 'no_answer': return 'Nobody said whether the account is theirs, so nothing was saved.';
+    case 'changed': return 'That sign-in is over. Start again.';
     case 'no_handle': return `Choose the name others see on ${site} first, then sign in here.`;
     case 'signed_out': return `You were signed out: ${site} no longer knows this sign-in. It ran out, or it was removed on your account page.`;
     case 'closed': return `${site[0].toUpperCase()}${site.slice(1)} takes no sign-ins yet.`;

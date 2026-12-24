@@ -24,6 +24,7 @@ def _code(f, *a, **kw):
 def signed_in(fake_hub):
     s = hub.sign_in()
     assert s.ask()
+    s.keep()
     return s
 
 
@@ -33,7 +34,9 @@ def test_sign_in_waits_for_the_person_and_keeps_the_token_to_itself(fake_hub, tm
     s = hub.sign_in()
     assert s.link == f"{fake_hub.url}/hub/device?code=BCDF-GHJK" and "ddd" not in repr(s)
     assert not s.ask() and hub.account() == ""
-    assert s.ask() and s.handle == hub.account() == "example"
+    assert s.ask() and s.handle == "example" and hub.account() == ""  # the person has not said yet that it is theirs
+    s.keep()
+    assert hub.account() == "example"
     f = settings.path().with_name("hub.json")
     assert json.loads(f.read_text())[fake_hub.url]["token"] == TOKEN
     if os.name == "posix":
@@ -64,7 +67,7 @@ def test_sign_out_works_without_the_hub_and_says_so(fake_hub, monkeypatch, capsy
     assert main(["profile", "sign-out", "--yes"]) == 0
     text = capsys.readouterr().out
     assert "signed out on this computer" in text and "was not told" in text and f"{fake_hub.url}/hub" in text
-    assert TOKEN not in settings.path().with_name("hub.json").read_text() + text
+    assert TOKEN not in text and hub.owes()
 
 
 def test_a_busy_hub_does_not_end_a_sign_in(fake_hub):
@@ -89,7 +92,9 @@ def test_a_token_whose_person_cannot_be_asked_is_not_lost(fake_hub):
     assert not s.ask() and s.offline and hub.account() == "" and TOKEN not in repr(s)
     fake_hub.answers["/hub/v1/device/token"] = (400, {"error": "expired_token", "message": "x"}, None)
     del fake_hub.answers["/hub/v1/me"]
-    assert s.ask() and hub.account() == "example" and not s.token
+    assert s.ask()
+    s.keep()
+    assert hub.account() == "example" and not s.token
 
 
 def test_the_sign_in_goes_nowhere_else(fake_hub, tmp_path, monkeypatch):
@@ -163,6 +168,151 @@ def test_an_agent_session_has_no_name_on_the_hub(fake_hub, monkeypatch):
     fake_hub.asked.clear()
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     assert _code(hub.as_person, "GET", "/hub/v1/me") == "agent" and not fake_hub.asked
+
+
+# ---- no token is left behind
+OLD, NEW = "rht_" + "o" * 43, "rht_" + "n" * 43
+
+
+def _file():
+    return settings.path().with_name("hub.json")
+
+
+def _fresh(fake_hub, *give):
+    fake_hub.tokens.clear()
+    fake_hub.give = list(give)
+    fake_hub.people |= {OLD: "older", NEW: "newer"}
+
+
+def test_a_token_that_leads_nowhere_is_given_back(fake_hub, monkeypatch):
+    def failing(fake_hub, s):
+        """The ways a sign-in ends after its token came."""
+        me = "/hub/v1/me"
+        down = (503, b"<html>", None)
+
+        def no_handle():
+            fake_hub.answers[me] = (200, {"handle": None}, None)
+            assert _code(s.ask) == "no_handle"
+
+        def left():
+            fake_hub.answers[me] = down
+            assert not s.ask()
+            s.drop()
+
+        def ran_out():
+            fake_hub.answers[me] = down
+            assert not s.ask()
+            s.ends = 0
+            assert _code(s.ask) == "expired_token"
+
+        def wrong_kind():
+            fake_hub.answers["/hub/v1/device/token"] = (200, {"access_token": NEW, "scope": "compute"}, None)
+            fake_hub.tokens.add(NEW)
+            with pytest.raises(hub.HubError):
+                s._ask()
+            fake_hub.answers.clear()
+            s.drop()
+
+        def not_theirs():
+            assert s.ask()
+            s.drop()
+
+        def not_saved():
+            assert s.ask()
+            with monkeypatch.context() as m:
+                m.setattr("rushes.lan._write_private", lambda *_a: (_ for _ in ()).throw(OSError("full")))
+                with pytest.raises(OSError):
+                    s.keep()
+                s.drop()
+
+        def nothing_can_be_written():
+            with monkeypatch.context() as m:
+                m.setattr("rushes.lan._write_private", lambda *_a: (_ for _ in ()).throw(OSError("full")))
+                with pytest.raises(OSError):
+                    s.ask()
+
+        return no_handle, left, ran_out, wrong_kind, not_theirs, not_saved, nothing_can_be_written
+
+    for i in range(7):
+        fake_hub.answers.clear()
+        _fresh(fake_hub, NEW)
+        way = failing(fake_hub, hub.sign_in())[i]
+        way()
+        assert fake_hub.tokens == set() and hub.account() == "", way.__name__
+        assert ("DELETE", f"Bearer {NEW}") in [(m, h.get("Authorization")) for m, _, h, _ in fake_hub.asked], way.__name__
+        fake_hub.asked.clear()
+
+
+def test_a_sign_in_that_is_replaced_is_given_back(fake_hub):
+    _fresh(fake_hub, OLD, NEW)
+    one, two = hub.sign_in(), hub.sign_in()
+    assert one.ask() and two.ask()
+    one.keep()
+    assert hub.account() == "older"
+    two.keep()
+    hub.settle(1)
+    assert hub.account() == "newer" and fake_hub.tokens == {NEW} and not hub.owes()
+    assert OLD not in _file().read_text()
+
+
+def test_a_late_no_to_the_old_sign_in_leaves_the_new_one(fake_hub):
+    _fresh(fake_hub, OLD, NEW)
+    signed_in(fake_hub)
+
+    def late(say):  # while the old one is being refused, somebody signs in again
+        fake_hub.answers.clear()
+        signed_in(fake_hub)
+        say.say(401, {"error": "bad_token", "message": "x"})
+
+    fake_hub.answers["/hub/v1/me/styles"] = late
+    assert hub.as_person("GET", "/hub/v1/me/styles") is not None  # asked again, as the new one
+    assert hub.account() == "newer" and fake_hub.asked[-1][2]["Authorization"] == f"Bearer {NEW}"
+
+
+def test_a_hub_that_was_down_hears_of_it_at_the_next_contact(fake_hub, monkeypatch):
+    signed_in(fake_hub)
+    token = "/hub/v1/device/token"
+    fake_hub.answers[token] = (503, b"<html>", None)
+    assert hub.sign_out() == {"signed_out": True, "told": False} and hub.account() == "" and hub.owes()
+    assert hub_cli.state()["ending"] is True and TOKEN not in json.dumps(hub_cli.state())
+    if os.name == "posix":
+        assert stat.S_IMODE(_file().stat().st_mode) == 0o600
+    fake_hub.answers.clear()
+    fake_hub.asked.clear()
+    assert hub.search()["styles"] and not [
+        m for m, _, _, _ in fake_hub.asked if m == "DELETE"
+    ]  # it just did not answer: not at every request
+    hub._rests.clear()
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    hub.search()
+    assert hub.owes()  # an agent session says nothing in the person's name, not even this
+    monkeypatch.delenv("RUSHES_AGENT_GUARD")
+    assert hub.search()["styles"] and not hub.owes() and not fake_hub.tokens and TOKEN not in _file().read_text()
+    assert "Authorization" not in next(h for m, p, h, _ in reversed(fake_hub.asked) if m == "GET")
+
+
+def test_a_program_that_ends_in_between_leaves_no_token(fake_hub, monkeypatch):
+    """The token came, and nobody said whose it is: it stands in the file, and goes back when the time for that is over."""
+    s = hub.sign_in()
+    assert s.ask() and not hub.owes()
+    hub.search()
+    assert fake_hub.tokens  # there is still time to say yes
+    now = hub.time.time()
+    monkeypatch.setattr(hub.time, "time", lambda: now + 300 + hub.HOLD_S + 1)
+    assert hub.owes() and hub.search() and not fake_hub.tokens
+    assert _code(s.keep) == "expired_token" and hub.account() == ""
+
+
+def test_at_the_terminal_the_person_says_that_it_is_them(fake_hub, monkeypatch, capsys):
+    monkeypatch.setattr(hub_cli.webbrowser, "open", lambda _u: True)
+    assert call(["profile", "sign-in"])[0]["error"]["fix"].endswith("--yes") and hub.account() == ""
+    monkeypatch.setattr(hub_cli, "_asks", lambda _a: True)
+    asked = []
+    for said, handle in (("", ""), ("n", ""), ("y", "example")):
+        monkeypatch.setattr("builtins.input", lambda q, s=said: asked.append(q) or s)
+        assert main(["profile", "sign-in"]) == 0 and hub.account() == handle and bool(fake_hub.tokens - {"x"}) == bool(handle)
+    assert "signed in as @example. Is this you?" in asked[0] and "nothing was saved" in capsys.readouterr().out
+    assert hub.sign_out()["told"] and main(["profile", "sign-in", "--yes"]) == 0 and hub.account() == "example"
 
 
 # ---- publishing, rating, reporting

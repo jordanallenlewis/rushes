@@ -34,11 +34,13 @@ class Hub {
   checking = $state(false); checked = $state(false);
   /** The date of the signed list when no newer one came for days. */
   listOld = $state<string | null>(null);
-  /** Signed out here, but the site could not be told. */
-  untold = $state(false);
+  /** The person has read that the site has not heard of the sign-out yet. */
+  private read = $state(false);
   /** What the site last said of the sign-in: null before it was asked, `offline` when it did not answer. */
   about = $state.raw<HubAccount | 'offline' | null>(null);
   signing = $state(false); signProblem = $state('');
+  /** What came of a no: not a problem. */
+  signNote = $state('');
   /** The card or page whose clip is playing: one at a time. */
   playing = $state('');
   private asked = 0;
@@ -52,13 +54,25 @@ class Hub {
   get accountPage(): string { const p = this.state?.account_page ?? ''; return /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)[:/])/.test(p) ? p : ''; }
   /** The studio is open on another device than the one it runs on: the account is not for that one. */
   get elsewhere(): boolean { return this.state?.here === false; }
+  /** Why there is no signing in here, "" when there is. */
+  get elsewhereWhy(): string {
+    if (!this.elsewhere) return '';
+    return this.state?.account === false
+      ? 'This Rushes runs as a server, and the account is switched off on it. To sign in, use Rushes on your own computer. Finding and getting styles works here too.'
+      : 'You opened Rushes from another device or through another server. Signing in works only on the computer Rushes runs on: in the app there, or in a browser there at Rushes’ own address. Finding and getting styles works here too.';
+  }
+  /** Signed out here, and the site could not be told so far. */
+  get untold(): boolean { return !!this.state?.ending && !this.handle && !this.read; }
+  set untold(on: boolean) { this.read = !on; }
   get filtered(): boolean { return !!(this.q.trim() || this.kind || this.pace); }
 
   async load(): Promise<void> {
     if (!app.caps.hub) return;
     try { this.state = await app.client.hub(); } catch { /* the list says what is wrong */ return; }
-    if (this.state.signin?.state === 'waiting' && !this.signing) { this.signing = true; this.wait(); } // started before a reload, or in another tab
+    if (this.open && !this.signing) { this.signing = true; this.wait(); } // started before a reload, or in another tab
   }
+  /** A sign-in is under way: the code is out, or the person is asked whether the account is theirs. */
+  private get open(): boolean { return this.state?.signin?.state === 'waiting' || this.state?.signin?.state === 'confirm'; }
   /** Ask the site whether the sign-in still counts. Only when the person opens their account. */
   async look(): Promise<void> {
     if (!this.handle || !this.state?.enabled) return;
@@ -109,7 +123,7 @@ class Hub {
   }
   async signIn(): Promise<void> {
     if (this.signing) return;
-    this.signing = true; this.signProblem = ''; this.untold = false;
+    this.signing = true; this.signProblem = ''; this.signNote = ''; this.came = false;
     try {
       const signin = await app.client.hubSignIn();
       if (this.state) this.state = { ...this.state, signin };
@@ -121,26 +135,42 @@ class Hub {
     const code = codeOf(e); const t = trouble(e);
     return ['closed', 'unreachable', 'bad_answer'].includes(code) ? saySignIn(code, '', this.site) : `${t.title}. ${t.text}`;
   }
+  private came = false;
   private wait(): void {
     clearTimeout(this.timer);
     this.timer = setTimeout(async () => {
-      const box = document.activeElement?.closest('[aria-label="Sign in"]')?.parentElement; // where the person signs in
+      const box = this.box();
       await this.load();
-      const s = this.state?.signin;
-      if (s?.state === 'waiting') return this.wait();
-      this.signing = false;
-      if (this.handle) { this.about = null; app.toast('ok', `Signed in as ${this.handle}`); void goOn(box); comeForward(); return; }
-      this.signProblem = s === null && this.state ? '' : saySignIn(s?.why, s?.message, this.site); // null: ended in another tab
+      if (!this.signing) return; // answered meanwhile
+      if (this.state?.signin?.state === 'confirm' && !this.came) { this.came = true; comeForward(); }
+      if (this.open) return this.wait();
+      this.over(box);
     }, 2000);
+  }
+  /** Where the person signs in, as long as the keyboard is there. */
+  private box(): Element | null | undefined { return document.activeElement?.closest('[aria-label="Sign in"]')?.parentElement; }
+  private over(box: Element | null | undefined): void {
+    const s = this.state?.signin;
+    this.signing = false;
+    if (this.handle && s?.state !== 'failed') { this.about = null; app.toast('ok', `Signed in as ${this.handle}`); void goOn(box); return; }
+    this.signProblem = s === null && this.state ? '' : saySignIn(s?.why, s?.message, this.site); // null: ended in another tab
+  }
+  /** Whether the account the site named is the person's own. Nothing was saved before; no gives the sign-in back. */
+  async answer(yes: boolean): Promise<void> {
+    const box = this.box(); const who = this.state?.signin?.handle ?? '';
+    clearTimeout(this.timer);
+    try { this.state = await app.client.hubSignInAnswer(yes, who); } catch (e) { await this.load(); if (this.open) this.wait(); else { this.signing = false; this.signProblem = this.why(e); } return; }
+    if (yes) { this.over(box); return; }
+    this.signing = false; this.signNote = `Nothing was saved, and ${this.site} was told to end this sign-in.`;
+    if (this.state.ending) this.signNote = `Nothing was saved. ${this.site} could not be told yet to end this sign-in; Rushes tells it the next time.`;
   }
   /** Leave the code alone: nothing is signed in, and the server stops waiting. */
   async cancelSignIn(): Promise<void> {
     clearTimeout(this.timer); this.signing = false; this.signProblem = '';
-    try { await app.client.hubSignOut(); } catch { /* nothing was signed in */ }
-    await this.load();
+    try { this.state = await app.client.hubSignInAnswer(false); } catch { await this.load(); }
   }
   async signOut(): Promise<void> {
-    try { const d = await app.client.hubSignOut(); await this.load(); this.about = null; this.signProblem = ''; this.untold = d.signed_out && d.told === false; if (!this.untold) app.toast('ok', 'Signed out'); } catch (e) { app.error(e, 'Could not sign out'); }
+    try { await app.client.hubSignOut(); this.untold = true; await this.load(); this.about = null; this.signProblem = ''; if (!this.untold) app.toast('ok', 'Signed out'); } catch (e) { app.error(e, 'Could not sign out'); }
   }
 }
 export const hub = new Hub();

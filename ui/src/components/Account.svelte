@@ -27,7 +27,7 @@
   {#if !hub.state}
     {#if ready}<p class="lede">Rushes could not read the account. <button class="btn" onclick={() => hub.load()}>Try again</button></p>{:else}<div class="skeleton" aria-busy="true"></div>{/if}
   {:else if hub.elsewhere}
-    <p class="lede">The account is used on the computer Rushes runs on. Open Rushes there to sign in or out.</p>
+    <p class="lede">{hub.elsewhereWhy}</p>
   {:else}
     <SignedOutHere />
     {#if hub.handle}
@@ -47,7 +47,7 @@
           </div>
         {/if}
         <div class="set-row">
-          <div class="set-what"><span>Sign out on this computer</span><small>{about === 'offline' ? `${hub.site} cannot be told right now, so the sign-in ends only here.` : `Ends the sign-in here and on ${hub.site}.`} Your profiles and videos stay.</small></div>
+          <div class="set-what"><span>Sign out on this computer</span><small>{about === 'offline' ? `${hub.site} cannot be told right now. Rushes tells it the next time.` : `Ends the sign-in here and on ${hub.site}.`} Your profiles and videos stay.</small></div>
           <button class="btn" disabled={leaving} onclick={out}>{leaving ? 'Signing out…' : 'Sign out'}</button>
         </div>
       </div>
