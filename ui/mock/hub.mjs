@@ -80,7 +80,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
   const yours = (id) => [...mine].filter(([, v]) => v.style === id).map(([k]) => k);
   const facts = (name) => (mine.has(name) ? STYLES.find((x) => x.id === mine.get(name).style)?.facts ?? USUAL : { ...USUAL, ...(BASES[name] ?? {}) });
   const differ = (from, to) => Object.keys(LABEL).filter((k) => from[k] !== to[k]).map((key) => ({ key, label: LABEL[key], about: '', from: from[key], to: to[key] }));
-  const state = () => ({ enabled: s.state !== 'off', address: 'https://styles.example', account_page: s.away ? '' : 'https://styles.example/hub/account', here: !s.away, account: !s.server, ending: !s.away && !!s.ending, has_key: true, shared: Object.fromEntries(s.own.filter((x) => x.profile).map((x) => [x.profile, { style: x.id, version: x.version }])), handle: s.away ? '' : s.handle, profiles: Object.fromEntries([...mine].map(([k, v]) => [k, `${v.style}@${v.version}`])), back: Object.fromEntries([...mine].filter(([, v]) => v.before).map(([k, v]) => [k, v.before])), signin: s.signin });
+  const state = () => ({ enabled: s.state !== 'off', address: 'https://styles.example', account_page: s.away ? '' : 'https://styles.example/account', here: !s.away, account: !s.server, ending: !s.away && !!s.ending, has_key: true, shared: Object.fromEntries(s.own.filter((x) => x.profile).map((x) => [x.profile, { style: x.id, version: x.version }])), handle: s.away ? '' : s.handle, profiles: Object.fromEntries([...mine].map(([k, v]) => [k, `${v.style}@${v.version}`])), back: Object.fromEntries([...mine].filter(([, v]) => v.before).map(([k, v]) => [k, v.before])), signin: s.signin });
 
   route('POST', '/__mock/hub', async (req, res) => {
     const b = await body(req);
@@ -93,7 +93,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     if ('untold' in b) s.untold = b.untold;
     if ('server' in b) s.server = s.away = b.server; // started with --no-account
     if ('away' in b) s.away = b.away; // the studio is open on another device
-    if ('paused' in b) s.paused = b.paused; // the site takes nothing new from this person
+    if ('paused' in b) s.paused = b.paused; // read_only: from nobody; muted: from this person
     if ('revoked' in b) s.revoked = b.revoked; // the sign-in was ended on the site
     if (b.signin && s.signin) s.signin = { ...s.signin, ...b.signin };
     if ('slow' in b) s.slow = b.slow;
@@ -210,7 +210,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
   route('GET', '/api/hub/account', (req, res) => {
     if (stopped(res, 'serve hub account') || outside(res, 'serve hub account')) return;
     if (s.revoked) { s.handle = ''; s.revoked = false; return outside(res, 'serve hub account'); }
-    send(res, 200, env('serve hub account', { handle: s.handle, may_write: !s.paused, since: '2026-12-01T09:00:00Z' }));
+    send(res, 200, env('serve hub account', { handle: s.handle, may_write: !s.paused, why_not: s.paused ? { code: s.paused, message: s.paused === 'read_only' ? 'Sharing is paused for everyone right now. You can still browse and get styles.' : 'You can\'t share right now.' } : null, since: '2026-12-01T09:00:00Z' }));
   });
   route('POST', '/api/hub/signin', (req, res) => { if (stopped(res, 'profile sign-in')) return; s.signin = { state: 'waiting', code: 'BCDF-GHJK', link: 'https://styles.example/hub/device?code=BCDF-GHJK', message: '', why: '', offline: false }; send(res, 200, env('profile sign-in', s.signin)); });
   route('POST', '/api/hub/signin/answer', async (req, res) => {

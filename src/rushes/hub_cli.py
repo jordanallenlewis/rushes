@@ -306,23 +306,25 @@ def _publish(args: argparse.Namespace, out: Any, name: str) -> int:
 # ------------------------------------------------------------------------------------------------ the account and the switch
 def _sign_in(args: argparse.Namespace, out: Any, _more: list[str]) -> int:
     s = hub.sign_in()
-    if not args.yes and not _asks(args):
-        raise hub.HubError(
-            "confirm", "nobody is here to say whether the account is theirs", "run it at a terminal, or add --yes", "usage"
-        )
-    print(
-        f"Open {s.link}\nand confirm the code {s.code}. Only do this because you started it, just now.",
-        file=sys.stderr,
-        flush=True,
-    )
-    if _asks(args):
-        webbrowser.open(s.link)
     try:
+        if not args.yes and not _asks(args):
+            raise hub.HubError(
+                "confirm", "nobody is here to say whether the account is theirs", "run it at a terminal, or add --yes", "usage"
+            )
+        print(
+            f"Open {s.link}\nand confirm the code {s.code}. Only do this because you started it, just now.",
+            file=sys.stderr,
+            flush=True,
+        )
+        if _asks(args):
+            webbrowser.open(s.link)
         time.sleep(s.every)
         while not s.ask():
             time.sleep(s.every)
         if not args.yes and not _yes(f"signed in as @{s.handle}. Is this you?"):
-            out(args, {"handle": ""}, "not signed in: nothing was saved, and the hub was told")
+            s.drop()
+            told = "the hub was told" if not hub.owes() else "the hub is told at the next contact"
+            out(args, {"handle": ""}, f"not signed in: nothing was saved, and {told}")
             return 0
         s.keep()
     finally:

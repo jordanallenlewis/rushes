@@ -28,7 +28,7 @@ test('sign in from the sidebar by keyboard, and out again', async ({ page, conte
   await page.getByRole('button', { name: 'Yes, this is me' }).click();
   await expect(account(page)).toContainText('morning-light');
   await expect(account(page)).toContainText('Your account is from 1 December 2026');
-  await expect(account(page).getByRole('link', { name: 'Open account' })).toHaveAttribute('href', 'https://styles.example/hub/account');
+  await expect(account(page).getByRole('link', { name: 'Open account' })).toHaveAttribute('href', 'https://styles.example/account');
   await expect(entry(page)).toHaveAccessibleName('Account: morning-light');
   await account(page).getByRole('button', { name: 'Sign out' }).click();
   await expect(account(page).getByRole('button', { name: 'Sign in' })).toBeFocused();
@@ -39,6 +39,8 @@ test('sign in from the sidebar by keyboard, and out again', async ({ page, conte
 test('the account is named before anything is saved, and No ends it', async ({ page }) => {
   await page.goto('#/settings/account');
   await account(page).getByRole('button', { name: 'Sign in' }).click();
+  await page.goto('#/profiles'); await page.goto('#/settings/account'); await page.reload();
+  await expect(page.getByTestId('signin-code')).toBeVisible(); // the site asks to compare it, so it stays until the answer
   await page.getByRole('link', { name: 'Open styles.example' }).focus();
   await set(page, { confirm: 'somebody-else' });
   const ask = account(page).getByRole('alert');
@@ -91,9 +93,14 @@ test('signed in: offline, ended on the site, paused, and a site that is not told
   await set(page, { handle: 'morning-light', state: 'nothing' });
   await page.goto('#/settings/account');
   await expect(account(page).getByRole('status')).toContainText('This is what this computer remembers');
-  await set(page, { state: 'open', paused: true });
+  await set(page, { state: 'open', paused: 'read_only' });
   await page.reload();
-  await expect(account(page)).toContainText('takes nothing new from you right now');
+  await expect(account(page)).toContainText('Sharing is paused for everyone right now.');
+  await expect(account(page).getByRole('link', { name: 'Open account' })).toHaveCount(1); // the one that is always there
+  await set(page, { paused: 'muted' });
+  await page.reload();
+  await expect(account(page)).toContainText('You cannot publish, rate or comment right now. The reason is on your account page.');
+  await expect(account(page).getByRole('link', { name: 'Open account' }).first()).toHaveAttribute('href', 'https://styles.example/account#shared');
   await set(page, { untold: true });
   await account(page).getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByTestId('untold')).toContainText('You are signed out on this computer. styles.example could not be told yet.');

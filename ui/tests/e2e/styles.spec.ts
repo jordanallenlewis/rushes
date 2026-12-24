@@ -172,7 +172,7 @@ test('signing out when the site cannot be told says so, with the way to end it t
   await page.getByRole('button', { name: /^More: sign in/ }).click();
   await page.getByRole('menuitem', { name: 'Sign out morning-light' }).click();
   await expect(page.getByTestId('untold')).toContainText('styles.example could not be told yet');
-  await expect(page.getByRole('link', { name: 'Open account' })).toHaveAttribute('href', 'https://styles.example/hub/account');
+  await expect(page.getByRole('link', { name: 'Open account' })).toHaveAttribute('href', 'https://styles.example/account');
 });
 
 test('a picture that cannot be shown leaves the drawing, and nothing looks broken', async ({ page }) => {
@@ -399,6 +399,17 @@ test('while new styles have to wait, sharing says so before a name is typed, and
   await set(page, { deny: null });
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByTestId('publish-confirm')).toBeVisible();
+});
+
+test('who may not write is sent to the reason, not told to change what they wrote', async ({ page }) => {
+  await set(page, { handle: 'morning-light', refuse: ['muted', 0] });
+  await page.goto(`#/styles/${Q}`);
+  await page.getByRole('button', { name: 'Write a comment' }).click();
+  await page.getByLabel('Your comment').fill('Thank you for this');
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText('You cannot add anything there right now. The reason is on your account page. Finding and getting styles still works.');
+  await expect(page.getByRole('link', { name: 'Open account' })).toHaveAttribute('href', 'https://styles.example/account#shared');
+  await expect(page.getByLabel('Your comment')).toHaveValue('Thank you for this');
 });
 
 test('when the site takes in no more today, what was written stays, and reading goes on', async ({ page }) => {

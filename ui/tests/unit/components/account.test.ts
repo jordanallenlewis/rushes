@@ -8,7 +8,7 @@ import { saySignIn } from '../../../src/lib/styleWords';
 import { sectionOf, sectionShown } from '../../../src/lib/settings';
 import type { Envelope, HubState } from '../../../src/lib/types';
 
-const state = (more: Partial<HubState> = {}): HubState => ({ enabled: true, address: 'https://hub.example', account_page: 'https://hub.example/hub/account', here: true, handle: '', profiles: {}, signin: null, ...more });
+const state = (more: Partial<HubState> = {}): HubState => ({ enabled: true, address: 'https://hub.example', account_page: 'https://hub.example/account', here: true, handle: '', profiles: {}, signin: null, ...more });
 const no = (code: string) => new ApiError(409, { rushes_json: 1, command: 'x', ok: false, data: { code }, error: { kind: 'usage', message: 'no', fix: '' }, warnings: [] } as unknown as Envelope);
 
 beforeEach(() => { app.caps.hub = true; hub.state = null; hub.about = null; hub.signing = false; hub.signProblem = ''; hub.untold = true; });
@@ -48,7 +48,7 @@ describe('the account', () => {
     expect(screen.queryByText('sam')).toBeNull();
   });
   it('leads only to an https page or to this computer', () => {
-    for (const [page, link] of [['https://hub.example/hub/account', true], ['http://127.0.0.1:9/hub/account', true], ['http://hub.example/x', false], ['javascript:alert(1)', false], ['http://127.0.0.1.evil.example/', false]] as const) {
+    for (const [page, link] of [['https://hub.example/account', true], ['http://127.0.0.1:9/hub/account', true], ['http://hub.example/x', false], ['javascript:alert(1)', false], ['http://127.0.0.1.evil.example/', false]] as const) {
       hub.state = state({ account_page: page });
       expect(hub.accountPage, page).toBe(link ? page : '');
     }

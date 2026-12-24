@@ -54,6 +54,8 @@ class Hub {
   get accountPage(): string { const p = this.state?.account_page ?? ''; return /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)[:/])/.test(p) ? p : ''; }
   /** The studio is open on another device than the one it runs on: the account is not for that one. */
   get elsewhere(): boolean { return this.state?.here === false; }
+  /** The part of that page about shared styles: the handle, and why somebody may not write. */
+  get reasonPage(): string { return this.accountPage && `${this.accountPage}#shared`; }
   /** Why there is no signing in here, "" when there is. */
   get elsewhereWhy(): string {
     if (!this.elsewhere) return '';

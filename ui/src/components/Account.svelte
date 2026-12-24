@@ -8,10 +8,16 @@
   import Icon from './Icon.svelte';
   import SignedOutHere from './styles/SignedOutHere.svelte';
   import SignIn from './styles/SignIn.svelte';
+  import ToAccount from './styles/ToAccount.svelte';
 
   let box = $state<HTMLElement>(); let leaving = $state(false); let ready = $state(false);
   const about = $derived(hub.about);
   const line = $derived(about === 'offline' ? `${hub.site} cannot be reached right now. This is what this computer remembers.` : about && about.since ? `Signed in on this computer. Your account is from ${when(about.since)}.` : 'Signed in on this computer.');
+  const stop = $derived.by(() => {
+    const no = about && about !== 'offline' ? about.why_not : null;
+    if (no?.code === 'muted') return 'You cannot publish, rate or comment right now. The reason is on your account page.';
+    return no?.message || `${hub.site} takes nothing new from you right now. Your account page can say why.`;
+  });
   onMount(async () => { await hub.load(); ready = true; });
   $effect(() => { if (ready && hub.handle) untrack(() => void hub.look()); }); // now, and after a sign-in here
   async function out() {
@@ -35,7 +41,7 @@
         <AccountMark handle={hub.handle} size={40} />
         <div><p class="name">{hub.handle}</p><p class="dim" role="status">{line}</p></div>
       </div>
-      {#if about && about !== 'offline' && !about.may_write}<p class="note"><Icon name="warn" size={14} /><span>{hub.site} takes nothing new from you right now. Your account page can say why.</span></p>{/if}
+      {#if about && about !== 'offline' && !about.may_write}<p class="note"><Icon name="warn" size={14} /><span>{stop}</span>{#if about.why_not?.code !== 'read_only'}<ToAccount />{/if}</p>{/if}
       <div class="set-rows">
         <div class="set-row">
           <div class="set-what"><span>What this computer may do</span><small>Publish and withdraw your styles, rate, comment and report, as {hub.handle}, each time you confirm it.</small><small>It cannot see your e-mail address, change your account or use Rushes Cloud.</small></div>
@@ -69,8 +75,8 @@
   .who > div { min-width: 0; }
   .name { font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); overflow-wrap: anywhere; user-select: text; }
   .dim { color: var(--c-muted); }
-  .note { display: flex; gap: var(--s-4); padding: var(--s-4) var(--s-5); border-radius: var(--r-md); background: var(--c-raised); }
-  .note :global(svg) { flex: none; margin-top: 2px; }
+  .note { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); padding: var(--s-4) var(--s-5); border-radius: var(--r-md); background: var(--c-raised); }
+  .note :global(svg) { flex: none; } .note span { flex: 1 1 240px; }
   .set-row { padding: var(--s-4) 0; }
   .skeleton { height: 120px; }
 </style>

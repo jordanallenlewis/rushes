@@ -94,7 +94,7 @@ export function when(iso: string | null | undefined): string {
   return t && !Number.isNaN(t.getTime()) ? t.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
 }
 
-export type HubTrouble = 'closed' | 'off' | 'unreachable' | 'signed_out' | 'gone' | 'blocked' | 'old' | 'busy' | 'rests' | 'other';
+export type HubTrouble = 'closed' | 'off' | 'unreachable' | 'signed_out' | 'gone' | 'blocked' | 'old' | 'busy' | 'rests' | 'you' | 'other';
 export interface Trouble { kind: HubTrouble; title: string; text: string }
 /** One sentence for what went wrong and one for the way on. The server's own words name commands; these name the page. */
 export function trouble(e: unknown): Trouble {
@@ -118,6 +118,9 @@ export function trouble(e: unknown): Trouble {
     case 'hub_full': return { kind: 'busy', title: 'The site is full', text: `Nothing was stored there. ${again}` };
     case 'publishing_rests': return { kind: 'rests', title: 'New styles have to wait a little', text: `Nothing was published, and everything else works. Publish again ${inTime(dataOf(e))}.` };
     case 'read_only': return { kind: 'rests', title: 'The site is open for reading only right now', text: `You can still find and get styles. Publish or write again ${inTime(dataOf(e))}.` };
+    // about the person, not about what they sent: the reason and the way on are on their account page
+    case 'muted': return { kind: 'you', title: 'You cannot add anything there right now', text: 'The reason is on your account page. Finding and getting styles still works.' };
+    case 'no_handle': return { kind: 'you', title: 'Choose your handle first', text: 'It is the name others see. You choose it on your account page.' };
     case 'account_again': return { kind: 'busy', title: 'You deleted your account there today', text: `The same sign-in cannot open a new one on that day. Sign in again ${inTime(dataOf(e))}.` };
     case 'busy': return { kind: 'busy', title: 'Too many people are signing in or writing right now', text: again };
     case 'resting': return { kind: 'busy', title: 'The site has answered enough for today', text: `Styles you have keep working. ${again}` };

@@ -336,8 +336,22 @@ def test_no_page_elsewhere_reads_the_account_or_changes_it(api, fake_hub):
 
 def test_the_account_page_asks_whether_the_sign_in_still_counts(api, fake_hub):
     _sign_in(api)
-    fake_hub.answers["/hub/v1/me"] = (200, {"handle": "example", "may_write": False, "since": "2026-12-01T10:00:00Z"}, None)
-    assert _get(api, "/api/hub/account") == {"handle": "example", "may_write": False, "since": "2026-12-01T10:00:00Z"}
+    fake_hub.answers["/hub/v1/me"] = (
+        200,
+        {
+            "handle": "example",
+            "may_write": False,
+            "why_not": {"code": "read_only", "message": "Paused."},
+            "since": "2026-12-01T10:00:00Z",
+        },
+        None,
+    )
+    assert _get(api, "/api/hub/account") == {
+        "handle": "example",
+        "may_write": False,
+        "why_not": {"code": "read_only", "message": "Paused."},
+        "since": "2026-12-01T10:00:00Z",
+    }
     fake_hub.answers["/hub/v1/me"] = (503, {"error": "resting", "message": "x"}, None)
     assert _get(api, "/api/hub/account", 503)["code"] == "resting" and _get(api, "/api/hub")["handle"] == "example"
     fake_hub.answers["/hub/v1/me"] = (401, {"error": "bad_token", "message": "x"}, None)

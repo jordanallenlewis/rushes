@@ -1238,7 +1238,7 @@ paths:
   /api/hub/account:
     get:
       tags: [serve]
-      summary: "Ask the site whether it still knows the sign-in: {handle, may_write, since}. signed_out when it does not. Only from the computer the server runs on (403 not_here)"
+      summary: "Ask the site whether it still knows the sign-in: {handle, may_write, why_not: null or {code, message}, since}. signed_out when it does not. Only from the computer the server runs on (403 not_here)"
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import rushes
 from rushes import hub, hub_cli, hub_styles, settings
 from rushes.cli import call, main
 from rushes.contract import RushesError
@@ -68,7 +69,7 @@ def test_sign_out_works_without_the_hub_and_says_so(fake_hub, monkeypatch, capsy
     fake_hub.close()
     assert main(["profile", "sign-out", "--yes"]) == 0
     text = capsys.readouterr().out
-    assert "signed out on this computer" in text and "was not told" in text and f"{fake_hub.url}/hub" in text
+    assert "signed out on this computer" in text and "was not told" in text and f"{fake_hub.url}/account" in text
     assert TOKEN not in text and hub.owes()
 
 
@@ -243,6 +244,76 @@ def test_a_token_that_leads_nowhere_is_given_back(fake_hub, monkeypatch):
         assert fake_hub.tokens == set() and hub.account() == "", way.__name__
         assert ("DELETE", f"Bearer {NEW}") in [(m, h.get("Authorization")) for m, _, h, _ in fake_hub.asked], way.__name__
         fake_hub.asked.clear()
+
+
+def test_a_code_that_is_left_is_ended_whatever_became_of_it(fake_hub):
+    """The hub ends it by its code: also a token whose answer was lost on the way."""
+    _fresh(fake_hub, NEW)
+    s = hub.sign_in()
+    assert json.loads(fake_hub.asked[-1][3])["version"] == rushes.__version__  # the page there shows it
+    s.drop()  # before anybody confirmed it
+    assert fake_hub.codes == {} and not hub.owes() and "code:" not in _file().read_text()
+
+    s, path = hub.sign_in(), "/hub/v1/device/token"
+
+    def lost(say):
+        fake_hub.answers.clear()
+        fake_hub.reply("POST", path, json.dumps({"device_code": s.secret}).encode(), {})
+        say.connection.close()
+
+    fake_hub.answers[path] = lost
+    assert not s.ask() and s.offline and fake_hub.tokens == {NEW}
+    s.drop()
+    assert fake_hub.tokens == set() and "code:" not in _file().read_text()
+
+
+def test_a_code_goes_back_later_when_the_hub_is_down_or_the_program_ends(fake_hub, monkeypatch):
+    _fresh(fake_hub, NEW)
+    s, path = hub.sign_in(), "/hub/v1/device/token"
+    fake_hub.answers[path] = (503, b"<html>", None)
+    s.drop()
+    assert fake_hub.codes and hub._due() and not hub.owes()  # nobody was signed in, so there is nothing to tell the person
+    fake_hub.answers.clear()
+    hub._rests.clear()
+    hub.search()
+    assert not fake_hub.codes and not hub._due()
+    hub.sign_in()  # and the program ends
+    hub.search()
+    assert fake_hub.codes  # it may still be wanted
+    later = time.time() + 300 + hub.HOLD_S + 1
+    monkeypatch.setattr(hub, "time", SimpleNamespace(**{**vars(time), "time": lambda: later}))
+    hub.search()
+    assert not fake_hub.codes
+    for status in (400, 401, 405):  # a hub that cannot end a code is not asked for ever
+        fake_hub.answers[path] = (status, {"error": "signed_out", "message": "x"}, None)
+        hub.sign_in().drop()
+        assert not hub._due()
+
+
+def test_the_code_of_a_kept_sign_in_is_never_sent_back(fake_hub):
+    """The hub would end the token that came of it."""
+    s = hub.sign_in()
+    assert s.ask()
+    s.keep()
+    s.drop()
+    hub.settle(1)
+    assert fake_hub.tokens == {TOKEN} and "DELETE" not in [m for m, _, _, _ in fake_hub.asked]
+    assert "code:" not in _file().read_text() and s.secret not in _file().read_text()
+
+
+def test_who_may_not_write_is_told_why_and_where(fake_hub):
+    signed_in(fake_hub)
+    said = {"code": "muted", "message": "You can't share right now.\u202e", "more": "x"}
+    fake_hub.answers["/hub/v1/me"] = (200, {"handle": "example", "may_write": False, "why_not": said, "since": None}, None)
+    assert hub.whose()["why_not"] == {"code": "muted", "message": "You can't share right now."}
+    for bad in (None, "x", ["y"]):
+        fake_hub.answers["/hub/v1/me"] = (200, {"handle": "example", "may_write": False, "why_not": bad}, None)
+        assert hub.whose()["why_not"] is None
+    for status, word in ((403, "muted"), (409, "no_handle")):
+        fake_hub.answers["/hub/v1/reports"] = (status, {"error": word, "message": "x"}, None)
+        with pytest.raises(hub.HubError) as e:
+            hub.as_person("POST", "/hub/v1/reports", {})
+        assert (e.value.code, e.value.fix) == (word, f"open {fake_hub.url}/account#shared")
 
 
 def test_a_sign_in_that_is_replaced_is_given_back(fake_hub):

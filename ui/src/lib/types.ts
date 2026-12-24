@@ -957,7 +957,7 @@ export type StyleFacts = Record<string, string | number | boolean>;
 /** `confirm`: the site says that the account is `handle`'s, and nothing is saved before the person says that this is them. */
 export interface HubSignin { state: 'waiting' | 'confirm' | 'done' | 'failed'; code: string; link: string; handle?: string; message: string; why?: string; offline?: boolean }
 /** GET /api/hub/account: what the site says of the sign-in when it is asked. */
-export interface HubAccount { handle: string; may_write: boolean; since: string }
+export interface HubAccount { handle: string; may_write: boolean; /** What keeps this person from writing, in the site's words. */ why_not?: { code: string; message: string } | null; since: string }
 /** GET /api/hub: asks nobody. `profiles`: a profile of yours -> `handle/name@version`; `back`: the version an update can be undone to.
  * `here`: false on another device and through a proxy, where nothing is told about the account; `account`: false where the
  * server was started without it. `ending`: signed out here, and the site has not heard of it yet. */

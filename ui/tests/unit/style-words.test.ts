@@ -43,7 +43,7 @@ describe('what a style does, in words', () => {
 
 describe('what went wrong, for a person', () => {
   it('names each state and never a command or "hub"', () => {
-    for (const [code, kind] of [['closed', 'closed'], ['off', 'off'], ['unreachable', 'unreachable'], ['signed_out', 'signed_out'], ['not_found', 'gone'], ['blocked', 'blocked'], ['bad_signature', 'old'], ['daily_limit', 'busy'], ['gone', 'gone'], ['not_listed', 'busy'], ['hub_full', 'busy'], ['busy', 'busy'], ['resting', 'busy'], ['publishing_rests', 'rests'], ['read_only', 'rests'], ['account_again', 'busy'], ['new_word', 'other']]) {
+    for (const [code, kind] of [['closed', 'closed'], ['off', 'off'], ['unreachable', 'unreachable'], ['signed_out', 'signed_out'], ['not_found', 'gone'], ['blocked', 'blocked'], ['bad_signature', 'old'], ['daily_limit', 'busy'], ['gone', 'gone'], ['not_listed', 'busy'], ['hub_full', 'busy'], ['busy', 'busy'], ['resting', 'busy'], ['publishing_rests', 'rests'], ['read_only', 'rests'], ['account_again', 'busy'], ['muted', 'you'], ['no_handle', 'you'], ['new_word', 'other']]) {
       const t = trouble(error(code));
       expect(t.kind).toBe(kind);
       expect(`${t.title} ${t.text}`).not.toMatch(/\bhub\b|rushes profile|undefined/);

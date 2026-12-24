@@ -46,6 +46,7 @@ class FakeHub:
         self.previews = {"poster": self.posters, "clip": self.clips}
         self.tokens = {TOKEN}
         self.give: list[str] = []  # the tokens of the next sign-ins, when they are to differ
+        self.codes: dict[str, str] = {}  # {device code: the token it gave, "" before}
         self.people = {TOKEN: "example"}
         self.answers: dict[str, Any] = {}
         self.asked: list[tuple[str, str, dict[str, str], bytes]] = []
@@ -177,21 +178,30 @@ class FakeHub:
                 None,
             )
         if parts == ["device"]:
-            doc = {"device_code": "d" * 43, "user_code": "BCDF-GHJK", "verification_uri": f"{self.url}/hub/device",
+            code = str(len(self.codes) or "").rjust(43, "d")
+            self.codes[code] = ""
+            doc = {"device_code": code, "user_code": "BCDF-GHJK", "verification_uri": f"{self.url}/hub/device",
                    "expires_in": 300, "interval": 1}  # fmt: skip
             return 200, doc, None
         if parts == ["device", "token"] and method == "DELETE":
             token = head.get("Authorization", "").removeprefix("Bearer ")
+            if not token and body:  # whatever came of a code
+                self.tokens.discard(self.codes.pop(json.loads(body)["device_code"], ""))
+                return 200, {"ok": True}, None
             if token not in self.tokens:
                 return 401, {"error": "bad_token", "message": "it was over already"}, None
             self.tokens.discard(token)
             return 200, {"done": True}, None
         if parts == ["device", "token"]:
+            code = json.loads(body)["device_code"]
+            if code not in self.codes:
+                return 400, {"error": "expired_token", "message": "over"}, None
             if self.pending:
                 self.pending -= 1
                 return 400, {"error": "authorization_pending", "message": "wait"}, None
             token = self.give.pop(0) if self.give else TOKEN
             self.tokens.add(token)
+            self.codes[code] = token
             return 200, {"access_token": token, "token_type": "bearer", "expires_in": 15552000, "scope": "hub"}, None
         signed_in = head.get("Authorization", "").removeprefix("Bearer ") in self.tokens
         if (method != "GET" or parts[:1] == ["me"]) and not signed_in:

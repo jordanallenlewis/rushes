@@ -6,6 +6,7 @@
   import type { SharedStyle } from '../../lib/types';
   import Icon from '../Icon.svelte';
   import SignIn from './SignIn.svelte';
+  import ToAccount from './ToAccount.svelte';
   import Stars from './Stars.svelte';
   let { style, onchanged, onreport }: { style: SharedStyle; onchanged: () => Promise<void>; onreport: (what: { type: 'rating'; id: string; name: string }) => void } = $props();
   const mine = $derived(style.ratings.find((r) => r.handle === hub.handle));
@@ -13,7 +14,7 @@
   const offline = $derived(!!style.copy_of);
   const named = (yes: (a: SharedStyle['aspects'][number]) => boolean) => style.aspects.filter(yes).map((a) => ASPECTS[a.aspect] ?? a.aspect);
   const good = $derived(named((a) => a.well > a.badly)); const worse = $derived(named((a) => a.badly >= a.well && a.badly > 0));
-  let open = $state(false); let stars = $state(0); let votes = $state<Record<string, string>>({}); let well = $state(''); let better = $state(''); let busy = $state(false); let bad = $state('');
+  let open = $state(false); let stars = $state(0); let votes = $state<Record<string, string>>({}); let well = $state(''); let better = $state(''); let busy = $state(false); let bad = $state(''); let you = $state(false);
   let form = $state<HTMLElement>(); let parts = $state(false);
   function start() {
     stars = mine?.stars ?? 0; votes = { ...(mine?.aspects ?? {}) }; well = mine?.good ?? ''; better = mine?.better ?? ''; bad = ''; open = true; parts = Object.keys(votes).length > 0;
@@ -22,8 +23,8 @@
   const vote = (k: string, v: string) => { const next = { ...votes }; if (next[k] === v) delete next[k]; else next[k] = v; votes = next; };
   async function send(e: SubmitEvent) {
     e.preventDefault(); if (!stars || busy) return;
-    busy = true; bad = '';
-    try { await app.client.styleRate(style.id, { stars, aspects: votes, good: well.trim(), better: better.trim() }); open = false; await onchanged(); app.toast('ok', 'Your rating is public. Thank you.'); } catch (err) { const t = trouble(err); bad = [`${t.title}. ${t.text}`, ...problemsOf(err)].join(' '); } finally { busy = false; }
+    busy = true; bad = ''; you = false;
+    try { await app.client.styleRate(style.id, { stars, aspects: votes, good: well.trim(), better: better.trim() }); open = false; await onchanged(); app.toast('ok', 'Your rating is public. Thank you.'); } catch (err) { const t = trouble(err); you = t.kind === 'you'; bad = [`${t.title}. ${t.text}`, ...problemsOf(err)].join(' '); } finally { busy = false; }
   }
   async function remove() { try { await app.client.styleUnrate(style.id); await onchanged(); app.toast('ok', 'Your rating is gone.'); } catch (e) { app.toast('error', trouble(e).title, trouble(e).text); } }
 </script>
@@ -46,7 +47,7 @@
           <label class="text"><span>What would make it better? (optional)</span><textarea class="input" rows="2" maxlength="500" bind:value={better}></textarea></label>
           <details bind:open={parts}><summary>Rate single parts, such as captions or sound (optional)</summary>
             <div class="votes">{#each Object.entries(ASPECTS) as [k, label] (k)}<div role="group" aria-label={label}><span>{label}</span><span class="seg"><button type="button" aria-pressed={votes[k] === 'well'} onclick={() => vote(k, 'well')}>Good</button><button type="button" aria-pressed={votes[k] === 'badly'} onclick={() => vote(k, 'badly')}>Could be better</button></span></div>{/each}</div></details>
-          {#if bad}<p class="bad" role="alert">{bad}</p>{/if}
+          {#if bad}<p class="bad" role="alert">{bad}</p>{#if you}<ToAccount />{/if}{/if}
           <div class="acts"><button class="btn lg" disabled={!stars || busy}>{busy ? 'Sending…' : 'Publish my rating'}</button><button type="button" class="btn ghost" onclick={() => (open = false)}>Cancel</button><span class="quiet">Public, as {hub.handle}</span></div>
         </form>
       {/if}
