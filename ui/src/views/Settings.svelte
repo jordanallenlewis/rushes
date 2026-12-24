@@ -12,6 +12,7 @@
   import { shell } from '../lib/shell.svelte';
   import { appearance } from '../lib/theme.svelte';
   import type { AiServices, Hardware, SetupCheck } from '../lib/types';
+  import Account from '../components/Account.svelte';
   import AiChoice from '../components/AiChoice.svelte';
   import Appearance from '../components/Appearance.svelte';
   import Icon from '../components/Icon.svelte';
@@ -117,6 +118,9 @@
             <UsageReports />
           </section>
         {/if}
+
+      {:else if section === 'account'}
+        <Account />
 
       {:else if section === 'appearance'}
         <Appearance />

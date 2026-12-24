@@ -4,9 +4,12 @@ import json
 import logging
 import os
 import stat
+import time
+from types import SimpleNamespace
 
 import pytest
 
+import rushes
 from rushes import hub, hub_cli, hub_styles, settings
 from rushes.cli import call, main
 from rushes.contract import RushesError
@@ -24,6 +27,7 @@ def _code(f, *a, **kw):
 def signed_in(fake_hub):
     s = hub.sign_in()
     assert s.ask()
+    s.keep()
     return s
 
 
@@ -33,7 +37,9 @@ def test_sign_in_waits_for_the_person_and_keeps_the_token_to_itself(fake_hub, tm
     s = hub.sign_in()
     assert s.link == f"{fake_hub.url}/hub/device?code=BCDF-GHJK" and "ddd" not in repr(s)
     assert not s.ask() and hub.account() == ""
-    assert s.ask() and s.handle == hub.account() == "example"
+    assert s.ask() and s.handle == "example" and hub.account() == ""  # the person has not said yet that it is theirs
+    s.keep()
+    assert hub.account() == "example"
     f = settings.path().with_name("hub.json")
     assert json.loads(f.read_text())[fake_hub.url]["token"] == TOKEN
     if os.name == "posix":
@@ -63,8 +69,8 @@ def test_sign_out_works_without_the_hub_and_says_so(fake_hub, monkeypatch, capsy
     fake_hub.close()
     assert main(["profile", "sign-out", "--yes"]) == 0
     text = capsys.readouterr().out
-    assert "signed out on this computer" in text and "was not told" in text and f"{fake_hub.url}/hub" in text
-    assert TOKEN not in settings.path().with_name("hub.json").read_text() + text
+    assert "signed out on this computer" in text and "was not told" in text and f"{fake_hub.url}/account" in text
+    assert TOKEN not in text and hub.owes()
 
 
 def test_a_busy_hub_does_not_end_a_sign_in(fake_hub):
@@ -80,6 +86,18 @@ def test_a_busy_hub_does_not_end_a_sign_in(fake_hub):
     with pytest.raises(hub.HubError, match="too many people") as e:
         hub.sign_in()
     assert e.value.code == "busy" and "in 2 minutes" in e.value.fix
+
+
+def test_a_token_whose_person_cannot_be_asked_is_not_lost(fake_hub):
+    """The hub gives a token once: when the next answer fails, the same sign-in goes on."""
+    s = hub.sign_in()
+    fake_hub.answers["/hub/v1/me"] = (503, b"<html>", None)
+    assert not s.ask() and s.offline and hub.account() == "" and TOKEN not in repr(s)
+    fake_hub.answers["/hub/v1/device/token"] = (400, {"error": "expired_token", "message": "x"}, None)
+    del fake_hub.answers["/hub/v1/me"]
+    assert s.ask()
+    s.keep()
+    assert hub.account() == "example" and not s.token
 
 
 def test_the_sign_in_goes_nowhere_else(fake_hub, tmp_path, monkeypatch):
@@ -153,6 +171,265 @@ def test_an_agent_session_has_no_name_on_the_hub(fake_hub, monkeypatch):
     fake_hub.asked.clear()
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     assert _code(hub.as_person, "GET", "/hub/v1/me") == "agent" and not fake_hub.asked
+
+
+# ---- no token is left behind
+OLD, NEW = "rht_" + "o" * 43, "rht_" + "n" * 43
+
+
+def _file():
+    return settings.path().with_name("hub.json")
+
+
+def _fresh(fake_hub, *give):
+    fake_hub.tokens.clear()
+    fake_hub.give = list(give)
+    fake_hub.people |= {OLD: "older", NEW: "newer"}
+
+
+def test_a_token_that_leads_nowhere_is_given_back(fake_hub, monkeypatch):
+    def failing(fake_hub, s):
+        """The ways a sign-in ends after its token came."""
+        me = "/hub/v1/me"
+        down = (503, b"<html>", None)
+
+        def no_handle():
+            fake_hub.answers[me] = (200, {"handle": None}, None)
+            assert _code(s.ask) == "no_handle"
+
+        def left():
+            fake_hub.answers[me] = down
+            assert not s.ask()
+            s.drop()
+
+        def ran_out():
+            fake_hub.answers[me] = down
+            assert not s.ask()
+            s.ends = 0
+            assert _code(s.ask) == "expired_token"
+
+        def wrong_kind():
+            fake_hub.answers["/hub/v1/device/token"] = (200, {"access_token": NEW, "scope": "compute"}, None)
+            fake_hub.tokens.add(NEW)
+            with pytest.raises(hub.HubError):
+                s._ask()
+            fake_hub.answers.clear()
+            s.drop()
+
+        def not_theirs():
+            assert s.ask()
+            s.drop()
+
+        def not_saved():
+            assert s.ask()
+            with monkeypatch.context() as m:
+                m.setattr("rushes.lan._write_private", lambda *_a: (_ for _ in ()).throw(OSError("full")))
+                with pytest.raises(OSError):
+                    s.keep()
+                s.drop()
+
+        def nothing_can_be_written():
+            with monkeypatch.context() as m:
+                m.setattr("rushes.lan._write_private", lambda *_a: (_ for _ in ()).throw(OSError("full")))
+                with pytest.raises(OSError):
+                    s.ask()
+
+        return no_handle, left, ran_out, wrong_kind, not_theirs, not_saved, nothing_can_be_written
+
+    for i in range(7):
+        fake_hub.answers.clear()
+        _fresh(fake_hub, NEW)
+        way = failing(fake_hub, hub.sign_in())[i]
+        way()
+        assert fake_hub.tokens == set() and hub.account() == "", way.__name__
+        assert ("DELETE", f"Bearer {NEW}") in [(m, h.get("Authorization")) for m, _, h, _ in fake_hub.asked], way.__name__
+        fake_hub.asked.clear()
+
+
+def test_a_code_that_is_left_is_ended_whatever_became_of_it(fake_hub):
+    """The hub ends it by its code: also a token whose answer was lost on the way."""
+    _fresh(fake_hub, NEW)
+    s = hub.sign_in()
+    assert json.loads(fake_hub.asked[-1][3])["version"] == rushes.__version__  # the page there shows it
+    s.drop()  # before anybody confirmed it
+    assert fake_hub.codes == {} and not hub.owes() and "code:" not in _file().read_text()
+
+    s, path = hub.sign_in(), "/hub/v1/device/token"
+
+    def lost(say):
+        fake_hub.answers.clear()
+        fake_hub.reply("POST", path, json.dumps({"device_code": s.secret}).encode(), {})
+        say.connection.close()
+
+    fake_hub.answers[path] = lost
+    assert not s.ask() and s.offline and fake_hub.tokens == {NEW}
+    s.drop()
+    assert fake_hub.tokens == set() and "code:" not in _file().read_text()
+
+
+def test_a_code_goes_back_later_when_the_hub_is_down_or_the_program_ends(fake_hub, monkeypatch):
+    _fresh(fake_hub, NEW)
+    s, path = hub.sign_in(), "/hub/v1/device/token"
+    fake_hub.answers[path] = (503, b"<html>", None)
+    s.drop()
+    assert fake_hub.codes and hub._due() and not hub.owes()  # nobody was signed in, so there is nothing to tell the person
+    fake_hub.answers.clear()
+    hub._rests.clear()
+    hub.search()
+    assert not fake_hub.codes and not hub._due()
+    hub.sign_in()  # and the program ends
+    hub.search()
+    assert fake_hub.codes  # it may still be wanted
+    later = time.time() + 300 + hub.HOLD_S + 1
+    monkeypatch.setattr(hub, "time", SimpleNamespace(**{**vars(time), "time": lambda: later}))
+    hub.search()
+    assert not fake_hub.codes
+
+
+def test_a_hub_that_cannot_end_a_code_yet_is_told_once_it_can(fake_hub):
+    _fresh(fake_hub, NEW)
+    s, path = hub.sign_in(), "/hub/v1/device/token"
+    assert s.ask()
+
+    def older(say):  # it knows tokens only
+        if not say.headers.get("Authorization"):
+            return say.say(401, {"error": "signed_out", "message": "x"})
+        fake_hub.tokens.discard(NEW)
+        return say.say(200, {"ok": True})
+
+    fake_hub.answers[path] = older
+    s.drop()
+    assert not fake_hub.tokens and not hub.owes()  # the token is over there, whatever becomes of the code
+    assert hub._due() == [hub.CODE + s.secret]
+    fake_hub.answers.clear()
+    hub._rests.clear()
+    hub.search()
+    assert not hub._due() and not fake_hub.codes
+
+
+def test_old_leftovers_do_not_hold_up_a_search(fake_hub):
+    signed_in(fake_hub)
+    with hub._accounts_open() as rows:
+        hub._ended(rows).update({f"{hub.CODE}{n:043}": time.time() - 100 - n for n in range(60)})
+    fake_hub.asked.clear()
+    hub.search()
+    ended = [m for m, _, _, _ in fake_hub.asked].count("DELETE")
+    contacts = len(fake_hub.asked) - ended
+    assert 0 < ended <= 3 * contacts and len(hub._due()) == 60 - ended
+    fake_hub.asked.clear()
+    assert hub.sign_out() == {"signed_out": True, "told": True}  # the one that was asked for goes first
+    assert fake_hub.asked[0][2]["Authorization"] == f"Bearer {TOKEN}" and len(fake_hub.asked) == 3
+
+
+def test_signing_out_while_shared_styles_are_off_tells_the_hub(fake_hub):
+    signed_in(fake_hub)
+    settings.write({}, hub=False)
+    assert not hub.enabled()
+    fake_hub.asked.clear()
+    assert hub.sign_out() == {"signed_out": True, "told": True} and not fake_hub.tokens
+    assert [(m, p) for m, p, _, _ in fake_hub.asked] == [("DELETE", "/hub/v1/device/token")]
+    with hub._accounts_open() as rows:
+        hub._ended(rows)[TOKEN] = time.time() - 1
+    hub.settle()  # by itself, nothing is asked while they are off
+    assert hub.owes() and len(fake_hub.asked) == 1
+
+
+def test_the_code_of_a_kept_sign_in_is_never_sent_back(fake_hub):
+    """The hub would end the token that came of it."""
+    s = hub.sign_in()
+    assert s.ask()
+    s.keep()
+    s.drop()
+    hub.settle(1)
+    assert fake_hub.tokens == {TOKEN} and "DELETE" not in [m for m, _, _, _ in fake_hub.asked]
+    assert "code:" not in _file().read_text() and s.secret not in _file().read_text()
+
+
+def test_who_may_not_write_is_told_why_and_where(fake_hub):
+    signed_in(fake_hub)
+    said = {"code": "muted", "message": "You can't share right now.\u202e", "more": "x"}
+    fake_hub.answers["/hub/v1/me"] = (200, {"handle": "example", "may_write": False, "why_not": said, "since": None}, None)
+    assert hub.whose()["why_not"] == {"code": "muted", "message": "You can't share right now."}
+    for bad in (None, "x", ["y"]):
+        fake_hub.answers["/hub/v1/me"] = (200, {"handle": "example", "may_write": False, "why_not": bad}, None)
+        assert hub.whose()["why_not"] is None
+    for status, word in ((403, "muted"), (409, "no_handle")):
+        fake_hub.answers["/hub/v1/reports"] = (status, {"error": word, "message": "x"}, None)
+        with pytest.raises(hub.HubError) as e:
+            hub.as_person("POST", "/hub/v1/reports", {})
+        assert (e.value.code, e.value.fix) == (word, f"open {fake_hub.url}/account#shared")
+
+
+def test_a_sign_in_that_is_replaced_is_given_back(fake_hub):
+    _fresh(fake_hub, OLD, NEW)
+    one, two = hub.sign_in(), hub.sign_in()
+    assert one.ask() and two.ask()
+    one.keep()
+    assert hub.account() == "older"
+    two.keep()
+    hub.settle(1)
+    assert hub.account() == "newer" and fake_hub.tokens == {NEW} and not hub.owes()
+    assert OLD not in _file().read_text()
+
+
+def test_a_late_no_to_the_old_sign_in_leaves_the_new_one(fake_hub):
+    _fresh(fake_hub, OLD, NEW)
+    signed_in(fake_hub)
+
+    def late(say):  # while the old one is being refused, somebody signs in again
+        fake_hub.answers.clear()
+        signed_in(fake_hub)
+        say.say(401, {"error": "bad_token", "message": "x"})
+
+    fake_hub.answers["/hub/v1/me/styles"] = late
+    assert hub.as_person("GET", "/hub/v1/me/styles") is not None  # asked again, as the new one
+    assert hub.account() == "newer" and fake_hub.asked[-1][2]["Authorization"] == f"Bearer {NEW}"
+
+
+def test_a_hub_that_was_down_hears_of_it_at_the_next_contact(fake_hub, monkeypatch):
+    signed_in(fake_hub)
+    token = "/hub/v1/device/token"
+    fake_hub.answers[token] = (503, b"<html>", None)
+    assert hub.sign_out() == {"signed_out": True, "told": False} and hub.account() == "" and hub.owes()
+    assert hub_cli.state()["ending"] is True and TOKEN not in json.dumps(hub_cli.state())
+    if os.name == "posix":
+        assert stat.S_IMODE(_file().stat().st_mode) == 0o600
+    fake_hub.answers.clear()
+    fake_hub.asked.clear()
+    assert hub.search()["styles"] and not [
+        m for m, _, _, _ in fake_hub.asked if m == "DELETE"
+    ]  # it just did not answer: not at every request
+    hub._rests.clear()
+    monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
+    hub.search()
+    assert hub.owes()  # an agent session says nothing in the person's name, not even this
+    monkeypatch.delenv("RUSHES_AGENT_GUARD")
+    assert hub.search()["styles"] and not hub.owes() and not fake_hub.tokens and TOKEN not in _file().read_text()
+    assert "Authorization" not in next(h for m, p, h, _ in reversed(fake_hub.asked) if m == "GET")
+
+
+def test_a_program_that_ends_in_between_leaves_no_token(fake_hub, monkeypatch):
+    """The token came, and nobody said whose it is: it stands in the file, and goes back when the time for that is over."""
+    s = hub.sign_in()
+    assert s.ask() and not hub.owes()
+    hub.search()
+    assert fake_hub.tokens  # there is still time to say yes
+    later = time.time() + 300 + hub.HOLD_S + 1
+    monkeypatch.setattr(hub, "time", SimpleNamespace(**{**vars(time), "time": lambda: later}))  # this module's clock alone
+    assert hub.owes() and hub.search() and not fake_hub.tokens
+    assert _code(s.keep) == "expired_token" and hub.account() == ""
+
+
+def test_at_the_terminal_the_person_says_that_it_is_them(fake_hub, monkeypatch, capsys):
+    monkeypatch.setattr(hub_cli.webbrowser, "open", lambda _u: True)
+    assert call(["profile", "sign-in"])[0]["error"]["fix"].endswith("--yes") and hub.account() == ""
+    monkeypatch.setattr(hub_cli, "_asks", lambda _a: True)
+    asked = []
+    for said, handle in (("", ""), ("n", ""), ("y", "example")):
+        monkeypatch.setattr("builtins.input", lambda q, s=said: asked.append(q) or s)
+        assert main(["profile", "sign-in"]) == 0 and hub.account() == handle and bool(fake_hub.tokens - {"x"}) == bool(handle)
+    assert "signed in as @example. Is this you?" in asked[0] and "nothing was saved" in capsys.readouterr().out
+    assert hub.sign_out()["told"] and main(["profile", "sign-in", "--yes"]) == 0 and hub.account() == "example"
 
 
 # ---- publishing, rating, reporting
