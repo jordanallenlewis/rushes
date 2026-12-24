@@ -256,19 +256,25 @@ jobs:
         run: uv run --no-project --python 3.13 python scripts/desktop_manifest.py collect desktop/target/release/bundle --triple "$TRIPLE" --out out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: "desktop-${{ matrix.triple }}", path: out/, if-no-files-found: error, retention-days: 14}
+      # On a branch only: pictures for the person who changed the window, and Apple's own words for docs/desktop.md. Here,
+      # because this job already has one of GitHub's few Macs.
+      - name: The open window, and the first time somebody opens the app (macOS)
+        if: runner.os == 'macOS' && github.ref_type != 'tag'
+        run: |
+          "$RUNNER_TEMP/dmg/bin/python" scripts/desktop_dmg.py pictures out/Rushes-macos-arm64.dmg window
+          "$RUNNER_TEMP/dmg/bin/python" scripts/desktop_dmg.py refused out/Rushes-macos-arm64.dmg window
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && runner.os == 'macOS' && github.ref_type != 'tag'
+        with: {name: desktop-window-macos-15, path: window/, if-no-files-found: error, retention-days: 14}
 
   window:
-    name: What people see on macOS (${{ matrix.os }})
-    # On a branch only: pictures for the person who changed the window, and Apple's own words for docs/desktop.md
+    name: What people see on macOS 26
+    # The same pictures on the other macOS, also on a branch only
     if: github.ref_type != 'tag'
     needs: app
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-26
     permissions: {contents: read}
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-26]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -287,7 +293,7 @@ jobs:
         run: '"$RUNNER_TEMP/dmg/bin/python" scripts/desktop_dmg.py refused dmg/Rushes-macos-arm64.dmg out'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: {name: "desktop-window-${{ matrix.os }}", path: out/, if-no-files-found: error, retention-days: 14}
+        with: {name: desktop-window-macos-26, path: out/, if-no-files-found: error, retention-days: 14}
 
   publish:
     name: Put it on the release
