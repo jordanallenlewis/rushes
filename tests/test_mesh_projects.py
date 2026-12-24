@@ -1,0 +1,833 @@
+"""One pool of projects for a device mesh (ADR 0027): real studios in processes of their own, each with its own settings,
+projects, certificate and address, paired over TLS on loopback. The page is this test."""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import hashlib
+import http.client
+import json
+import os
+import ssl
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+for needed in ("starlette", "httpx", "uvicorn", "cryptography", "spake2", "websockets"):
+    pytest.importorskip(needed)
+
+import httpx  # noqa: E402
+
+from rushes import lan  # noqa: E402
+from rushes.serve import mesh_holder  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+TOKEN = "studio-token-0123456789-{}"
+CLIP = bytes(range(256)) * 4 * 1024 * 10  # 10 MB: three pieces
+SAY = """import json, os, sys, time
+from pathlib import Path
+take, prof = Path(sys.argv[2]), sys.argv[4]
+work = take / "_rushes" / prof / "work"
+work.mkdir(parents=True, exist_ok=True)
+with open(work / "events.ndjson", "w") as f:
+    for n in range(400):
+        f.write(json.dumps({"type": "run_start" if n == 0 else "progress", "seq": n, "run": "r", "note": str(take),
+                            "hosted": os.environ.get("RUSHES_HOSTED_AI", "on")}) + "\\n")
+        f.flush()
+        time.sleep(0.05)
+"""
+
+
+class Studio:
+    """One device."""
+
+    n = 60
+
+    def __init__(self, base: Path, name: str, **given):  # noqa: ANN003
+        Studio.n += 1
+        self.name, self.home = name, base / name.replace(" ", "-")
+        self.root = self.home / "Videos"
+        self.root.mkdir(parents=True)
+        (self.home / "say.py").write_text(SAY)
+        self.token = TOKEN.format(Studio.n)
+        self.given = {"name": name, "root": str(self.root), "token": self.token, "share_host": f"127.0.0.{Studio.n}", **given}
+        self.proc: subprocess.Popen | None = None
+
+    def start(self, **more) -> Studio:  # noqa: ANN003
+        self.given |= more
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("RUSHES_", "XDG_"))}
+        env |= {
+            "HOME": str(self.home),
+            "RUSHES_SETTINGS": str(self.home / "config" / "settings.toml"),
+            "RUSHES_CONFIG_DIR": str(self.home / "config"),
+            "RUSHES_CACHE": str(self.home / "cache"),
+            "RUSHES_MODELS": str(self.home / "models"),
+            "RUSHES_WORKER_ISOLATE": "0",
+            "RUSHES_LLM_DETECT": "0",
+        }
+        self.err = open(self.home / "err.txt", "ab")  # noqa: SIM115
+        args = [sys.executable, str(HERE / "mesh_studio.py"), json.dumps(self.given | {"say": str(self.home / "say.py")})]
+        self.proc = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err)
+        line = self.proc.stdout.readline()
+        assert line, self.said()
+        self.port = json.loads(line)["port"]
+        self.given["port"] = self.port
+        self.http = httpx.Client(
+            base_url=f"http://127.0.0.1:{self.port}",
+            headers={"Authorization": f"Bearer {self.token}"},
+            timeout=60,
+            trust_env=False,
+        )
+        for _ in range(200):
+            with contextlib.suppress(httpx.TransportError):
+                if self.http.get("/api/runs").status_code == 200:
+                    return self
+            time.sleep(0.05)
+        raise AssertionError(self.said())
+
+    def stop(self) -> None:
+        if self.proc is not None:
+            self.proc.stdin.close()
+            try:
+                self.proc.wait(20)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+            self.http.close()
+            self.err.close()
+            self.proc = None
+
+    def said(self) -> str:
+        return (self.home / "err.txt").read_text(errors="replace")
+
+    def get(self, path: str, status: int = 200, **kw):  # noqa: ANN003, ANN201
+        r = self.http.get(path, **kw)
+        assert r.status_code == status, (path, r.status_code, r.text[:500])
+        return r.json()["data"]
+
+    def post(self, path: str, body: dict | None = None, status: int = 200, **kw):  # noqa: ANN003, ANN201
+        r = self.http.post(path, json=body or {}, **kw)
+        assert r.status_code == status, (path, r.status_code, r.text[:500])
+        return r.json()["data"]
+
+    def share(self) -> None:
+        got = self.post("/api/sharing", {"on": True})
+        assert got["on"], got
+        self.given |= {"share_port": int(got["address"].rsplit(":", 1)[1]), "share_again": True}
+        self.address = got["address"]
+
+    def pair(self, other: Studio) -> None:
+        """This owner types the code the other device shows."""
+        code = other.post("/api/sharing/code")["code"]
+        got = self.post("/api/workers", {"address": other.address, "code": code, "share": True})
+        assert got["pair"]["both"], got
+        self.share()
+
+    def grant(self, name: str) -> dict:
+        return next(p for p in self.get("/api/sharing")["pairs"] if p["name"] == name)
+
+    def says(self, name: str, **body: bool) -> None:
+        self.post(f"/api/sharing/pairs/{self.grant(name)['id']}/projects", body)
+
+    def sees(self, name: str, want: Callable[[dict], bool] = lambda d: d["state"] != "checking", within: float = 25) -> dict:
+        end = time.monotonic() + within
+        while time.monotonic() < end:
+            d = next((d for d in self.get("/api/mesh")["devices"] if d["name"] == name), None)
+            if d and want(d):
+                return d
+            time.sleep(0.1)
+        raise AssertionError((d, self.said()))
+
+    @property
+    def files(self) -> Path:
+        return self.home / "config" / "worker"
+
+
+def project(studio: Studio, name: str, clip: bytes = CLIP, profile: str = "talking-head") -> Path:
+    t = studio.root / name
+    run = t / "_rushes" / profile
+    (run / "work").mkdir(parents=True)
+    (run / "out").mkdir()
+    (t / "take.mp4").write_bytes(b"\0" * 1000)
+    (run / "out" / "master.mp4").write_bytes(clip)
+    return t
+
+
+@pytest.fixture(scope="module")
+def two(tmp_path_factory):
+    """``(holder, member, device id)``: paired, open to each other's projects, both owners said it is their own."""
+    base = tmp_path_factory.mktemp("two")
+    pc, book = Studio(base, "Studio PC").start(), Studio(base, "Notebook").start()
+    try:
+        pc.share()
+        book.pair(pc)
+        pc.says("Notebook", own=True, allow=True)
+        book.says("Studio PC", own=True, allow=True)
+        for n in ("demo", "My talk", "private"):
+            project(pc, n)
+        project(book, "demo", b"the notebook's own")
+        did = book.sees("Studio PC", lambda d: d["state"] == "ready")["device"]
+        yield pc, book, f"/mesh/{did}"
+    finally:
+        book.stop()
+        pc.stop()
+
+
+@pytest.fixture
+def fresh(tmp_path):
+    """Studios of one test, stopped after it."""
+    made: list[Studio] = []
+
+    def make(name: str, **kw) -> Studio:  # noqa: ANN003
+        made.append(Studio(tmp_path, name, **kw).start())
+        return made[-1]
+
+    yield make
+    for s in made:
+        s.stop()
+
+
+# ------------------------------------------------------------------------------------------------ permission
+def test_a_pair_never_opens_projects_by_itself(fresh):
+    pc, book = fresh("Studio PC"), fresh("Notebook")
+    project(pc, "demo")
+    pc.share()
+    book.pair(pc)
+    row = pc.grant("Notebook")
+    assert row["projects"] is None and row["own"] is None  # not asked yet, which is no
+    assert [a["name"] for a in pc.get("/api/mesh")["ask"]] == ["Notebook"]  # asked by this device, of its own owner
+    d = book.sees("Studio PC")
+    assert d["state"] == "not_allowed" and d["takes"] == [] and d["capabilities"] == {}
+    r = book.http.get(f"/mesh/{d['device']}/api/takes")
+    assert r.status_code == 403 and r.json()["data"]["code"] == "not_allowed" and "demo" not in r.text
+    # what the other owner says on their own device opens nothing here
+    book.says("Studio PC", own=True, allow=True)
+    assert book.http.get(f"/mesh/{d['device']}/api/takes").status_code == 403
+    for bad in ({}, {"allow": "yes"}, {"allow": True, "x": 1}):
+        assert pc.http.post(f"/api/sharing/pairs/{row['id']}/projects", json=bad).status_code == 400
+    assert pc.http.post("/api/sharing/pairs/nobody/projects", json={"allow": True}).status_code == 404
+    pc.says("Notebook", allow=False)
+    assert pc.get("/api/mesh")["ask"] == []  # an answer is kept and not asked again
+    pc.says("Notebook", allow=True)
+    d = book.sees("Studio PC", lambda d: d["state"] == "ready")
+    assert [t["take"] for t in d["takes"]] == ["demo"] and d["level"] == "full"
+    # the pair ends: the kept list goes too
+    kept = book.files / "mesh-projects.json"
+    book.get("/api/mesh")
+    assert "demo" in kept.read_text() and (os.name == "nt" or kept.stat().st_mode & 0o777 == 0o600)
+    book.post(f"/api/workers/{d['worker']}/remove")
+    assert book.get("/api/mesh")["devices"] == [] and "demo" not in kept.read_text()
+    assert book.http.get(f"/mesh/{d['device']}/api/takes").status_code == 404
+
+
+def test_permission_is_read_every_time(fresh):
+    """Taken back while a video plays and while events run: both end, and the kept list goes."""
+    from websockets.sync.client import connect
+
+    pc, book = fresh("Studio PC"), fresh("Notebook")
+    project(pc, "demo", CLIP * 6)  # 60 MB: more than what sits in buffers on the way
+    pc.share()
+    book.pair(pc)
+    pc.says("Notebook", allow=True)
+    d = book.sees("Studio PC", lambda d: d["state"] == "ready")
+    at = f"/mesh/{d['device']}"
+    book.post(f"{at}/api/takes/demo/run", {"profile": "talking-head"}, 202)
+    head = {"Authorization": f"Bearer {book.token}"}
+    with connect(f"ws://127.0.0.1:{book.port}{at}/api/events/demo?profile=talking-head", additional_headers=head) as ws:
+        assert json.loads(ws.recv(timeout=20))["type"] == "run_start"
+        got = 0
+        with book.http.stream("GET", f"{at}/media/demo/talking-head/master") as r:
+            with pytest.raises(httpx.RemoteProtocolError):
+                for part in r.iter_bytes(1 << 16):
+                    if not got:
+                        pc.says("Notebook", allow=False)
+                    got += len(part)
+        assert 0 < got < len(CLIP) * 6
+        with pytest.raises(Exception) as gone:  # noqa: PT011 - the socket's own
+            while True:
+                ws.recv(timeout=20)
+        assert ws.protocol.close_code == 4403, gone
+    assert pc.get("/api/runs")[0]["state"] == "running"  # the run is the holder's: it goes on
+    book.sees("Studio PC", lambda d: d["state"] == "not_allowed" and d["takes"] == [])
+    book.get("/api/mesh")
+    assert "demo" not in (book.files / "mesh-projects.json").read_text()
+
+
+# ------------------------------------------------------------------------------------------------ one pool
+def test_the_list_a_project_and_its_video(two):
+    pc, book, at = two
+    d = book.sees("Studio PC", lambda d: len(d["takes"]) == 3)
+    assert [t["take"] for t in d["takes"]] == ["My talk", "demo", "private"]
+    assert d["capabilities"]["storyboard"] and not d["capabilities"]["open_folder"] and not d["capabilities"]["hub"]
+    assert d["hosted_ai"] is True
+    # the same name on both devices stays two projects
+    here, there = book.http.get("/media/demo/talking-head/master"), book.http.get(f"{at}/media/demo/talking-head/master")
+    assert here.content == b"the notebook's own" and there.content == CLIP
+    assert there.headers["content-type"] == "video/mp4" and there.headers["accept-ranges"] == "bytes"
+    assert book.get(f"{at}/api/takes/My%20talk/status", params={"profile": "talking-head"})
+    assert {f["name"] for f in book.get(f"{at}/api/takes/demo/files")["files"]} == {"take.mp4"}
+
+
+@pytest.mark.parametrize(
+    ("ask", "first", "last"),
+    [
+        ("bytes=0-", 0, len(CLIP) - 1),
+        ("bytes=5-9", 5, 9),
+        ("bytes=4194300-4194310", 4194300, 4194310),
+        ("bytes=-7", len(CLIP) - 7, len(CLIP) - 1),
+        (f"bytes=-{len(CLIP) * 2}", 0, len(CLIP) - 1),
+        (f"bytes=9000000-{10**12}", 9000000, len(CLIP) - 1),
+    ],
+)
+def test_parts_of_a_video(two, ask, first, last):
+    _, book, at = two
+    r = book.http.get(f"{at}/media/demo/talking-head/master", headers={"Range": ask})
+    assert r.status_code == 206 and r.content == CLIP[first : last + 1]
+    assert r.headers["content-range"] == f"bytes {first}-{last}/{len(CLIP)}"
+    assert int(r.headers["content-length"]) == last - first + 1
+
+
+def test_parts_that_are_none(two):
+    _, book, at = two
+    url = f"{at}/media/demo/talking-head/master"
+    r = book.http.get(url, headers={"Range": f"bytes={len(CLIP)}-"})
+    assert r.status_code == 416 and r.headers["content-range"] == f"bytes */{len(CLIP)}"
+    for odd in ("bytes=9-3", "bytes=0-1,5-6", "items=0-1", "bytes=a-b"):
+        assert book.http.get(url, headers={"Range": odd}).content == CLIP
+    whole = book.http.get(url, headers={"Range": "bytes=0-1"})
+    assert book.http.get(url, headers={"Range": "bytes=0-1", "If-Range": whole.headers["etag"]}).content == CLIP[:2]
+    assert book.http.get(url, headers={"Range": "bytes=0-1", "If-Range": '"old"'}).content == CLIP
+    head = book.http.head(url)
+    assert head.status_code == 200 and head.headers["content-length"] == str(len(CLIP)) and not head.content
+
+
+def test_a_video_made_again_never_mixes_with_the_old_one(two):
+    pc, book, at = two
+    t = project(pc, "again", CLIP * 6)
+    master = t / "_rushes" / "talking-head" / "out" / "master.mp4"
+    got = bytearray()
+    with book.http.stream("GET", f"{at}/media/again/talking-head/master") as r:
+        with pytest.raises(httpx.RemoteProtocolError):
+            for part in r.iter_bytes(1 << 16):
+                if not got:
+                    new = master.with_name("new.mp4")
+                    new.write_bytes(b"N" * len(CLIP) * 6)
+                    new.replace(master)
+                got += part
+    assert b"NNNN" not in got and got == (CLIP * 6)[: len(got)]
+
+
+def test_changing_running_and_events(two):
+    from websockets.sync.client import connect
+
+    pc, book, at = two
+    project(pc, "work")
+    q = {"profile": "talking-head"}
+    # a note from the notebook is on the PC; two devices at once never lose one without a word
+    note = {"schema": "rushes.feedback/1", "decisions": [], "notes": [{"t": 1, "text": "from the notebook"}]}
+    seen = pc.get("/api/takes/work/feedback", params=q)["rev"]
+    book.post(f"{at}/api/takes/work/feedback", note, params={**q, "rev": seen})
+    assert "from the notebook" in (pc.root / "work" / "feedback.json").read_text()
+    r = pc.http.post("/api/takes/work/feedback", json=note, params={**q, "rev": seen})
+    assert r.status_code == 409 and r.json()["data"]["code"] == "changed"
+    book.post(f"{at}/api/takes/work/name", {"profile": "talking-head", "name": "Launch"})
+    assert next(t for t in pc.get("/api/takes") if t["take"] == "work")["runs"][0]["name"] == "Launch"
+    # a run started from the notebook runs on the PC, and its events come live
+    run = book.post(f"{at}/api/takes/work/run", {"profile": "talking-head"}, 202)
+    assert book.http.post(f"{at}/api/takes/work/run", json={"profile": "talking-head"}).status_code == 409
+    assert [r["run_id"] for r in pc.get("/api/runs")][:1] == [run["run_id"]]
+    head = {"Authorization": f"Bearer {book.token}"}
+    with connect(f"ws://127.0.0.1:{book.port}{at}/api/events/work?profile=talking-head", additional_headers=head) as ws:
+        got = [json.loads(ws.recv(timeout=20)) for _ in range(20)]
+    assert [e["seq"] for e in got] == list(range(20)) and {e["hosted"] for e in got} == {"on"}
+    assert {e["note"] for e in got} == {"work"}  # not the holder's folders
+    ended = book.post(f"{at}/api/runs/{run['run_id']}/cancel")
+    assert ended["run_id"] == run["run_id"]
+    # an odd one: nothing was ever run with this profile
+    with connect(f"ws://127.0.0.1:{book.port}{at}/api/events/work?profile=other", additional_headers=head) as ws:
+        with contextlib.suppress(Exception):
+            ws.recv(timeout=20)
+        assert ws.protocol.close_code == 4404
+
+
+def test_a_new_project_there_with_footage_from_here(two):
+    pc, book, at = two
+    assert book.post(f"{at}/api/takes", {"name": "from here"}, 201)["created"]
+    data = os.urandom(9 << 20)
+    url = f"{at}/api/takes/from%20here/upload/clip.mp4"
+    half = 8 << 20
+    part = {"Content-Range": f"bytes 0-{half - 1}/{len(data)}", "Content-Type": "application/octet-stream"}
+    assert book.http.put(url, content=data[:half], headers=part).status_code in (200, 202)
+    assert book.get(url)  # how far it got: a broken upload goes on from there
+    part["Content-Range"] = f"bytes {half}-{len(data) - 1}/{len(data)}"
+    assert book.http.put(url, content=data[half:], headers=part).status_code in (200, 201)
+    there = pc.root / "from here" / "clip.mp4"
+    assert hashlib.sha256(there.read_bytes()).digest() == hashlib.sha256(data).digest()
+    assert book.http.put(f"{at}/api/takes/from%20here/upload/..%2fx.mp4", content=b"x").status_code == 404
+    assert book.http.put(f"{at}/api/takes/from%20here/upload/x.sh", content=b"x").status_code == 400
+    assert not (pc.root / "x.mp4").exists()
+
+
+# ------------------------------------------------------------------------------------------------ what stays
+STAYS = [
+    ("GET", "/api/contract"), ("GET", "/api/ai"), ("GET", "/api/ai?job=other"), ("POST", "/api/ai/signin"), ("GET", "/api/setup"),
+    ("POST", "/api/setup/tools"), ("GET", "/api/telemetry"), ("GET", "/api/doctor"), ("GET", "/api/hardware"), ("GET", "/api/workers"),
+    ("POST", "/api/workers"), ("GET", "/api/sharing"), ("POST", "/api/sharing"), ("POST", "/api/sharing/code"), ("GET", "/api/hub"),
+    ("POST", "/api/hub/signin"), ("POST", "/api/takes/demo/delete"), ("POST", "/api/takes/demo/restore"), ("POST", "/api/takes/demo/open"),
+    ("POST", "/api/takes/demo/hide"), ("GET", "/api/trash"), ("POST", "/api/takes/demo/keep"), ("GET", "/api/takes/demo/keep"),
+    ("POST", "/api/takes/demo/mesh"), ("POST", "/api/profile/save"), ("GET", "/api/profiles/talking-head/explain"),
+    ("POST", "/api/profiles/talking-head/publish"), ("POST", "/api/takes/example"), ("GET", "/api/mesh"), ("GET", "/api/nothing"),
+    ("GET", "/"), ("GET", "/index.html"), ("GET", "/media/demo/source/..%2f..%2fx"), ("GET", "/media/demo/talking-head/file/..%2f..%2ftake.mp4"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("method", "path"), STAYS)
+def test_what_is_not_on_the_list_does_not_pass(two, method, path):
+    """Asked through the studio, and by a hostile member straight at the holder's port."""
+    pc, book, at = two
+    r = book.http.request(method, at + path, json={} if method == "POST" else None)
+    assert r.status_code == 404, r.text
+    status, _, body = straight(book, method, path, b"{}" if method == "POST" else b"")
+    assert status == 404 and b"Videos" not in body, body
+
+
+def test_no_way_on_to_a_third_device(two):
+    pc, book, at = two
+    did = pc.get("/api/mesh")["devices"][0]["device"]
+    for path in (f"/mesh/{did}/api/takes", f"/api/takes/../../mesh/{did}/api/takes"):
+        assert book.http.get(at + path).status_code == 404
+        assert straight(book, "GET", path)[0] == 404
+
+
+def straight(member: Studio, method: str, path: str, body: bytes = b"", headers: dict | None = None, token: str | None = None):  # noqa: ANN201
+    """What a member that does not keep to its studio sends to the holder's port: ``(status, headers, body)``."""
+    w = json.loads((member.home / "config" / "workers.json").read_text())["workers"][0]
+    host, port = w["url"].removeprefix("https://").rsplit(":", 1)
+    conn = http.client.HTTPSConnection(host, int(port), context=ssl._create_unverified_context(), timeout=20)
+    conn.putrequest(method, mesh_holder.PREFIX + path, skip_accept_encoding=True)
+    given = {"Authorization": f"Bearer {token or w['token']}", mesh_holder.VERSION_HEADER: mesh_holder._version()}
+    given |= {"Content-Length": str(len(body))} if body and "Transfer-Encoding" not in (headers or {}) else {}
+    for k, v in {**given, **(headers or {})}.items():
+        conn.putheader(k, v)
+    conn.endheaders(body or None)
+    try:
+        r = conn.getresponse()
+        return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
+    finally:
+        conn.close()
+
+
+def test_a_project_kept_here_does_not_exist(two):
+    pc, book, at = two
+    project(pc, "secret")
+    with contextlib.suppress(OSError):
+        (pc.root / "alias").symlink_to(pc.root / "secret", target_is_directory=True)
+    (pc.root / "papers").mkdir()
+    (pc.root / "papers" / "tax.pdf").write_bytes(b"x")
+    assert book.get(f"{at}/api/takes/secret/files")
+    run = pc.post("/api/takes/secret/run", {"profile": "talking-head"}, 202)["run_id"]
+    pc.post("/api/takes/secret/mesh", {"shown": False})
+    assert next(t for t in pc.get("/api/takes") if t["take"] == "secret")["kept"] is True
+    for name in (
+        "secret",
+        "SECRET",
+        "Secret",
+        "secret.",
+        "secret%20",
+        "alias",
+        "./secret",
+        "papers",
+        "profiles",
+        "%2e",
+        "_rushes",
+    ):
+        for path in (f"/api/takes/{name}/files", f"/api/takes/{name}/status", f"/media/{name}/talking-head/master"):
+            assert straight(book, "GET", path)[0] == 404, path
+        assert straight(book, "POST", f"/api/takes/{name}/run", b'{"profile": "talking-head"}')[0] == 404
+    assert "secret" not in json.dumps(book.get(f"{at}/api/takes")) and "papers" not in json.dumps(book.get(f"{at}/api/takes"))
+    assert run not in json.dumps(book.get(f"{at}/api/runs"))
+    assert book.http.get(f"{at}/api/runs/{run}").status_code == 404
+    assert book.http.post(f"{at}/api/runs/{run}/cancel", json={}).status_code == 404
+    status, _, body = straight(book, "POST", "/api/takes", b'{"name": "secret", "exist_ok": true}')
+    assert status == 409, body
+    pc.post(f"/api/runs/{run}/cancel")
+    pc.post("/api/takes/secret/mesh", {"shown": True})
+    assert book.get(f"{at}/api/takes/secret/files")
+    pc.post("/api/takes/secret/hide", {"hidden": True})  # hidden from the owner's own list: from the others' too
+    assert book.http.get(f"{at}/api/takes/secret/files").status_code == 404
+
+
+def test_answers_hold_no_folder_of_the_holder(two):
+    pc, book, at = two
+    project(pc, "paths")
+    run = book.post(f"{at}/api/takes/paths/run", {"profile": "talking-head"}, 202)
+    q = "?profile=talking-head"
+    texts = [json.dumps(run)]
+    for path in ("/api/takes", "/api/runs", f"/api/runs/{run['run_id']}", "/api/profiles", f"/api/takes/paths/status{q}",
+                 f"/api/takes/paths/outputs{q}", f"/api/takes/paths/storyboard{q}", f"/api/takes/paths/qa{q}", "/api/takes/paths/files",
+                 f"/api/takes/paths/thread{q}", f"/api/takes/paths/versions{q}", f"/api/takes/paths/signoff{q}",
+                 f"/api/takes/paths/review-pack{q}", f"/api/takes/paths/feedback{q}", f"/api/takes/paths/edits{q}"):  # fmt: skip
+        r = book.http.get(at + path)
+        assert r.status_code in (200, 400, 404, 409, 500, 503), (path, r.text)
+        texts.append(r.text)
+    texts.append(json.dumps(book.get("/api/mesh")))
+    for text in texts:
+        assert str(pc.home) not in text and str(pc.root) not in text and "mesh_studio" not in text, text[:600]
+    assert run["argv"] == [] and run["pid"] is None and run["stderr_tail"] == ""
+    pc.post(f"/api/runs/{run['run_id']}/cancel")
+
+
+def test_hosted_ai_needs_both_owners_to_say_it_is_theirs(two):
+    from websockets.sync.client import connect
+
+    pc, book, at = two
+    project(pc, "whose")
+    head = {"Authorization": f"Bearer {book.token}"}
+
+    def runs_with() -> str:
+        run = book.post(f"{at}/api/takes/whose/run", {"profile": "talking-head"}, 202)
+        with connect(f"ws://127.0.0.1:{book.port}{at}/api/events/whose?profile=talking-head", additional_headers=head) as ws:
+            while True:
+                e = json.loads(ws.recv(timeout=20))
+                if e["seq"] == 1:
+                    break
+        pc.post(f"/api/runs/{run['run_id']}/cancel")
+        end = time.monotonic() + 15
+        while pc.get(f"/api/runs/{run['run_id']}")["state"] in ("running", "paused") and time.monotonic() < end:
+            time.sleep(0.05)
+        (pc.root / "whose" / "_rushes" / "talking-head" / "work" / "events.ndjson").unlink()
+        return e["hosted"]
+
+    try:
+        assert runs_with() == "on"
+        pc.says("Notebook", own=False)  # this owner says it is somebody else's
+        assert runs_with() == "off"
+        assert book.sees("Studio PC", lambda d: not d["hosted_ai"])["state"] == "ready"
+        pc.says("Notebook", own=True)
+        book.says("Studio PC", own=False)  # the other one says so
+        assert runs_with() == "off"
+    finally:
+        pc.says("Notebook", own=True)
+        book.says("Studio PC", own=True)
+    assert runs_with() == "on"
+
+
+def test_limits(two):
+    pc, book, at = two
+    big = b"x" * (mesh_holder.BODY_MAX + 1)
+    assert straight(book, "POST", "/api/takes/demo/run", big)[0] == 413
+    assert (
+        straight(book, "PUT", "/api/takes/demo/upload/a.mp4", b"", {"Content-Length": str(mesh_holder.UPLOAD_MAX + 1)})[0] == 413
+    )
+    assert straight(book, "POST", "/api/takes/demo/run", b"2\r\n{}\r\n0\r\n\r\n", {"Transfer-Encoding": "chunked"})[0] == 411
+    assert straight(book, "POST", "/api/takes/demo/run", b"{}", {"Content-Length": "-2"})[0] in (400, 411)
+    # a whole file is never sent in one piece
+    status, headers, body = straight(book, "GET", "/media/demo/talking-head/master")
+    assert status == 206 and len(body) == mesh_holder.PIECE and headers["content-range"].endswith(f"/{len(CLIP)}")
+    assert (
+        len(straight(book, "GET", "/media/demo/talking-head/master", headers={"Range": "bytes=0-99999999"})[2])
+        == mesh_holder.PIECE
+    )
+    # not one request behind another on a connection, and no more streams than the limit
+    w = json.loads((book.home / "config" / "workers.json").read_text())["workers"][0]
+    host, port = w["url"].removeprefix("https://").rsplit(":", 1)
+    open_, codes = [], []
+    time.sleep(2 * mesh_holder.CHECK_S + 1)  # streams of the tests before this one
+    (pc.root / "demo" / "_rushes" / "talking-head" / "work" / "events.ndjson").write_text('{"type": "run_start", "seq": 0}\n')
+    for _ in range(mesh_holder.STREAMS + 1):
+        c = http.client.HTTPSConnection(host, int(port), context=ssl._create_unverified_context(), timeout=20)
+        c.request(
+            "GET", mesh_holder.PREFIX + "/api/events/demo?profile=talking-head", headers={"Authorization": f"Bearer {w['token']}"}
+        )
+        r = c.getresponse()
+        codes.append(r.status)
+        open_.append((c, r))
+    assert codes == [200] * mesh_holder.STREAMS + [429]
+    for c, r in open_:
+        r.close()
+        c.close()
+    end = time.monotonic() + 20  # and a place is free again once the other side went away
+    while straight_events(book) != 200:
+        assert time.monotonic() < end
+        time.sleep(0.5)
+
+
+def straight_events(book: Studio) -> int:
+    w = json.loads((book.home / "config" / "workers.json").read_text())["workers"][0]
+    host, port = w["url"].removeprefix("https://").rsplit(":", 1)
+    c = http.client.HTTPSConnection(host, int(port), context=ssl._create_unverified_context(), timeout=20)
+    try:
+        c.request(
+            "GET", mesh_holder.PREFIX + "/api/events/demo?profile=talking-head", headers={"Authorization": f"Bearer {w['token']}"}
+        )
+        return c.getresponse().status
+    finally:
+        c.close()
+
+
+def test_a_stranger_gets_nothing(two):
+    _, book, _ = two
+    for path in ("", "/api/takes", "/media/demo/talking-head/master"):
+        status, _, body = straight(book, "GET", path, token="x" * 43)
+        assert status == 401 and b"demo" not in body and b"allowed" not in body
+
+
+def test_many_requests_at_once_wait_instead_of_failing(two):
+    _, book, at = two
+    codes: list[int] = []
+
+    def ask() -> None:
+        with httpx.Client(headers={"Authorization": f"Bearer {book.token}"}, timeout=60, trust_env=False) as c:
+            codes.append(c.get(f"http://127.0.0.1:{book.port}{at}/api/takes/demo/files").status_code)
+
+    threads = [threading.Thread(target=ask) for _ in range(40)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert codes == [200] * 40
+
+
+def test_the_logs_hold_no_name_of_a_project(two):
+    pc, book, at = two
+    book.http.get(f"{at}/media/private/talking-head/master")
+    book.http.post(f"{at}/api/takes/private/name", json={"profile": "talking-head", "name": "Quiet words"})
+    said = pc.said()
+    assert "POST /api/takes/{take}/name 200 (pair " in said
+    for name in ("private", "Quiet words", "/v1/projects"):
+        assert name not in said, said[-2000:]
+
+
+# ------------------------------------------------------------------------------------------------ a web page
+def test_a_web_page_cannot_use_it(two):
+    pc, book, at = two
+    url = f"http://127.0.0.1:{book.port}{at}/api/takes"
+    cookie = {"Cookie": f"rushes_t_{book.port}={book.token}"}
+    with httpx.Client(trust_env=False, timeout=20) as c:
+        assert c.get(url, headers={**cookie, "Sec-Fetch-Site": "same-origin"}).status_code == 200
+        for site in ("cross-site", "same-site"):  # another page, and one on another port of this computer
+            for path in (f"{at}/api/takes", f"{at}/media/demo/talking-head/master", "/api/mesh"):
+                r = c.get(f"http://127.0.0.1:{book.port}{path}", headers={**cookie, "Sec-Fetch-Site": site})
+                assert r.status_code == 403 and "demo" not in r.text, path
+        assert c.get(url, headers={**cookie, "Origin": "http://evil.example"}).status_code == 403
+        assert c.get(url, headers={**cookie, "Host": "evil.example"}).status_code == 421
+        assert c.get(url).status_code == 401
+        r = c.post(
+            f"http://127.0.0.1:{book.port}{at}/api/takes/demo/run",
+            content=b"{}",
+            headers={**cookie, "Content-Type": "text/plain"},
+        )
+        assert r.status_code == 415
+        handshake = {
+            **cookie, "Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13",
+            "Sec-WebSocket-Key": base64.b64encode(os.urandom(16)).decode(),
+        }  # fmt: skip
+        events = f"http://127.0.0.1:{book.port}{at}/api/events/demo?profile=talking-head"
+        assert c.get(events, headers={**handshake, "Origin": "http://evil.example"}).status_code == 403
+        assert c.get(events, headers={**handshake, "Sec-Fetch-Site": "cross-site"}).status_code == 403
+
+
+# ------------------------------------------------------------------------------------------------ gone, back, another release
+def test_a_holder_that_restarts(fresh):
+    pc, book = fresh("Studio PC"), fresh("Notebook")
+    project(pc, "demo")
+    pc.share()
+    book.pair(pc)
+    pc.says("Notebook", allow=True)
+    d = book.sees("Studio PC", lambda d: d["state"] == "ready")
+    at = f"/mesh/{d['device']}"
+    pc.stop()
+    r = book.http.get(f"{at}/api/takes/demo/files")
+    assert r.status_code == 503 and r.json()["data"]["code"] == "offline"
+    d = book.sees("Studio PC", lambda d: d["state"] in ("offline", "not_shared"))
+    assert [t["take"] for t in d["takes"]] == ["demo"] and d["seen"]  # still listed, with when it was last seen
+    began = time.monotonic()
+    book.get("/api/mesh")
+    assert time.monotonic() - began < 1  # a device that is off holds up nothing
+    book.stop()  # and after a restart of this one, too
+    book.start()
+    assert [t["take"] for t in book.get("/api/mesh")["devices"][0]["takes"]] == ["demo"]
+    pc.start()
+    book.sees("Studio PC", lambda d: d["state"] == "ready", within=60)
+    assert book.get(f"{at}/api/takes/demo/files")["files"]
+
+
+def test_another_release_can_only_be_looked_at(fresh):
+    pc, book = fresh("Studio PC", version="0.1.9"), fresh("Notebook")
+    project(pc, "demo")
+    pc.share()
+    book.pair(pc)
+    pc.says("Notebook", allow=True)
+    d = book.sees("Studio PC", lambda d: d["state"] == "ready")
+    assert d["level"] == "look" and d["version"] == "0.1.9" and d["update"] == "the other device"
+    at = f"/mesh/{d['device']}"
+    assert book.get(f"{at}/api/takes/demo/files") and book.http.get(f"{at}/media/demo/talking-head/master").content == CLIP
+    r = book.http.post(f"{at}/api/takes/demo/run", json={"profile": "talking-head"})
+    assert r.status_code == 409 and r.json()["data"]["code"] == "update" and "that device" in r.json()["error"]["fix"]
+    assert straight(book, "POST", "/api/takes/demo/run", b'{"profile": "talking-head"}')[0] == 409  # the holder says so too
+    assert pc.get("/api/runs") == []
+
+
+def test_three_devices(fresh):
+    """Each pair is a permission of its own, and nobody gets through one device to the next."""
+    pc, book, tower = fresh("Studio PC"), fresh("Notebook"), fresh("Tower")
+    for s, name in ((pc, "on the pc"), (tower, "on the tower")):
+        project(s, name)
+        s.share()
+    book.pair(pc)
+    book.pair(tower)
+    pc.pair(tower)
+    pc.says("Notebook", allow=True)
+    tower.says("Notebook", allow=True)
+    got = {n: [t["take"] for t in book.sees(n, lambda d: d["state"] == "ready")["takes"]] for n in ("Studio PC", "Tower")}
+    assert got == {"Studio PC": ["on the pc"], "Tower": ["on the tower"]}
+    assert pc.sees("Tower")["state"] == "not_allowed"  # the tower's owner said nothing about the PC
+    ids = {d["name"]: d["device"] for d in book.get("/api/mesh")["devices"]}
+    assert book.http.get(f"/mesh/{ids['Studio PC']}/mesh/{ids['Tower']}/api/takes").status_code == 404
+    book.post(f"/api/workers/{book.sees('Tower')['worker']}/remove")
+    assert [d["name"] for d in book.get("/api/mesh")["devices"]] == ["Studio PC"]
+    assert book.get(f"/mesh/{ids['Studio PC']}/api/takes")
+
+
+# ------------------------------------------------------------------------------------------------ hostile answers
+class Hostile:
+    """A holder that answers what it likes, over TLS with the certificate this studio paired with."""
+
+    def __init__(self, folder: Path):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        pem, self.pin, _ = lan.ensure_cert(folder)
+        me = self
+        self.asked: list[tuple[str, dict]] = []
+        self.answer: Callable = lambda h: None
+
+        class H(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                me.asked.append((self.path, dict(self.headers)))
+                me.answer(self)
+
+            do_POST = do_GET  # noqa: N815
+
+            def log_message(self, *a) -> None:  # noqa: ANN002
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.server.socket = lan.server_context(pem).wrap_socket(self.server.socket, server_side=True)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"https://127.0.0.1:{self.server.server_address[1]}"
+
+    def says(self, status: int, headers: dict, body: bytes) -> None:
+        def answer(h) -> None:  # noqa: ANN001
+            h.send_response(status)
+            for k, v in {"Content-Length": str(len(body)), **headers}.items():
+                h.send_header(k, v)
+            h.end_headers()
+            with contextlib.suppress(OSError):
+                h.wfile.write(body)
+
+        self.answer = answer
+
+
+@pytest.fixture
+def hostile(tmp_path, monkeypatch):
+    from .test_serve_api import make_client
+
+    h = Hostile(tmp_path / "other")
+    f = tmp_path / "workers.json"
+    f.write_text(json.dumps({"workers": [{"id": "w1", "url": h.url, "token": "T" * 40, "pin": h.pin, "name": "Odd"}]}))
+    monkeypatch.setenv("RUSHES_WORKERS", str(f))
+    monkeypatch.setenv("RUSHES_SETTINGS", str(tmp_path / "settings.toml"))
+    (tmp_path / "root").mkdir()
+    with make_client(tmp_path / "root") as c:
+        c.headers["Authorization"] = "Bearer test-token-0123456789"
+        yield h, c, f"/mesh/{h.pin[:16]}"
+    h.server.shutdown()
+
+
+HELLO = {"projects": 1, "version": mesh_holder._version(), "name": "Odd", "allowed": True, "capabilities": {}, "takes": []}
+
+
+def _hello(h: Hostile, **more) -> None:  # noqa: ANN003
+    h.says(200, {}, json.dumps({"ok": True, "data": HELLO | more}).encode())
+
+
+def test_a_hostile_holder(hostile):
+    h, c, at = hostile
+    _hello(h, takes=[{"take": "../x", "videos": [], "sources": [], "profiles": [], "runs": []}, {"take": 3}, "x", None],
+           capabilities={"open_folder": True, "x": "<b>"}, name="\x1b[31m" + "a" * 500)  # fmt: skip
+    c.get("/api/mesh")
+    end = time.monotonic() + 10
+    while (d := c.get("/api/mesh").json()["data"]["devices"][0])["state"] == "checking" and time.monotonic() < end:
+        time.sleep(0.05)
+    assert d["state"] == "ready" and d["takes"] == [] and d["capabilities"] == {"open_folder": True} and d["name"] == "Odd"
+    # a page instead of a picture: a download at most, in a sandbox, without the headers it would like
+    h.says(200, {"Content-Type": "text/html", "Set-Cookie": "a=b", "Location": "http://evil.example", "X-Evil": "1",
+                 "Content-Security-Policy": "script-src *", "ETag": '"a"\t'}, b"<script>1</script>")  # fmt: skip
+    r = c.get(f"{at}/media/demo/talking-head/master", headers={"Cookie": "secret=1"})
+    assert r.status_code == 200 and r.headers["content-type"] == "application/octet-stream"
+    assert r.headers["content-disposition"] == "attachment" and "sandbox" in r.headers["content-security-policy"]
+    assert not {"set-cookie", "location", "x-evil", "etag"} & set(r.headers) and "script-src *" not in str(r.headers)
+    for kind in ("image/svg+xml", "text/html; charset=utf-8", "application/xhtml+xml", "video/mp4\r\nx: y", "text/javascript"):
+        with contextlib.suppress(ValueError):
+            h.says(200, {"Content-Type": kind.split("\r")[0]}, b"x")
+            got = c.get(f"{at}/media/demo/talking-head/master").headers["content-type"]
+            assert got in ("application/octet-stream", "video/mp4")
+    # what went there: its own token, never the page's
+    path, sent = h.asked[-1]
+    low = {k.lower(): v for k, v in sent.items()}
+    assert low["authorization"] == "Bearer " + "T" * 40 and "cookie" not in low and "test-token" not in json.dumps(sent) + path
+    # nonsense, too much, a redirect, a lie about lengths
+    for status, headers, body in [
+        (200, {}, b"<html>"),
+        (302, {"Location": "http://127.0.0.1:1/"}, b""),
+        (101, {}, b""),
+        (200, {}, b"[" + b" " * (mesh_holder.ANSWER_MAX + 1) + b"]"),
+    ]:
+        h.says(status, headers, body)
+        assert c.get(f"{at}/api/takes").status_code in (502, 503)
+    h.says(206, {"Content-Range": "bytes 0-9/5", "Content-Type": "video/mp4"}, b"0123456789")
+    assert c.get(f"{at}/media/demo/talking-head/master").status_code == 502
+    h.says(206, {"Content-Range": "bytes 0-9/10", "Content-Type": "video/mp4"}, b"012")
+    assert c.get(f"{at}/media/demo/talking-head/master").status_code == 502
+    h.says(401, {}, b'{"ok": false, "error": {"message": "x"}}')
+    assert c.get(f"{at}/api/takes").status_code == 403  # never the 401 that would send the page to its own sign-in
+
+
+def test_the_studio_asks_nobody_else(hostile):
+    h, c, at = hostile
+    _hello(h)
+    for path in (
+        "/mesh/0000000000000000/api/takes",
+        "/mesh/127.0.0.1:80/api/takes",
+        f"/mesh/{h.pin}/api/takes",
+        "/mesh//api/takes",
+    ):
+        assert c.get(path).status_code == 404, path
+    before = len(h.asked)
+    assert c.get(f"{at}/api/workers").status_code == 404 and c.get(f"{at}/http://evil.example/").status_code == 404
+    assert len(h.asked) == before  # what does not pass is not sent at all
+    # another certificate at that address: nothing is sent, not even the token
+    import rushes.workers as workers
+
+    doc = json.loads(workers.path().read_text())
+    doc["workers"][0]["pin"] = "0" * 64
+    workers.path().write_text(json.dumps(doc))
+    assert c.get("/mesh/0000000000000000/api/takes").status_code == 503
+    assert len(h.asked) == before
+
+
+def test_an_older_rushes_says_so(hostile):
+    h, c, at = hostile
+    h.says(404, {}, b'{"ok": false, "error": {"message": "not found"}}')
+    c.get("/api/mesh")
+    end = time.monotonic() + 10
+    while (d := c.get("/api/mesh").json()["data"]["devices"][0])["state"] == "checking" and time.monotonic() < end:
+        time.sleep(0.05)
+    assert d["state"] == "update" and d["level"] == "none"

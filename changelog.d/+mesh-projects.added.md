@@ -1,0 +1,1 @@
+Devices of a device mesh can open each other's projects: see, play, change and run them on the device that holds them, from the studio of any other. Each owner is asked once and can take it back, or keep single projects on their own device.

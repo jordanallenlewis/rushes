@@ -27,6 +27,7 @@ from typing import Any
 from urllib.parse import parse_qs, parse_qsl, urlencode
 
 import anyio
+from anyio.from_thread import BlockingPortal
 from starlette.applications import Starlette
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import HTMLResponse, Response
@@ -41,7 +42,7 @@ from ..profiles import ProfileError, ProfileNotFound
 from ..setkeys import is_safe_set_key
 from ..util import jload, log, open_shared
 from . import asked as asked_mod
-from . import guard, home, spec
+from . import guard, home, mesh_holder, mesh_member, spec
 from . import history as history_mod
 from . import media as media_mod
 from . import storyboard as story_mod
@@ -321,6 +322,7 @@ def build_app(cfg: Config) -> Starlette:
     heavy = anyio.Semaphore(HEAVY_JOBS)  # ffmpeg work on GET (before / after, peaks): never more than this at once
     sockets: dict[Path, int] = {}  # open event sockets per run folder
     boards, makers = story_mod.Boards(), story_mod.Makers(root)
+    pool: list[mesh_member.Pool] = []  # the projects of paired devices, once a page asks
 
     def take_dir(take: str) -> Path:
         if not safe_name(take, spaces=True):
@@ -1060,7 +1062,70 @@ def build_app(cfg: Config) -> Starlette:
 
     @handle("serve takes")
     async def takes_ep(request: Request) -> Response:
-        return _ok("serve takes", await anyio.to_thread.run_sync(_takes, root, runs))
+        def look() -> list[dict]:
+            kept = mesh_holder.Kept(mesh_member.folder()).all()
+            return [{**t, "kept": str(Path(t["path"]).resolve()) in kept} for t in _takes(root, runs)]
+
+        return _ok("serve takes", await anyio.to_thread.run_sync(look))
+
+    # -------------------------------------------------------------------------------- projects of paired devices
+
+    def mesh_pool() -> mesh_member.Pool:
+        if not pool:
+            from .. import mesh  # noqa: PLC0415
+
+            pool.append(mesh_member.Pool(mesh.Files.at()))
+        return pool[0]
+
+    @handle("serve mesh")
+    async def mesh_ep(request: Request) -> Response:
+        """The devices this one may use with their projects, as last known, and the paired devices this owner has not yet
+        said anything about (``ask``: the page asks once; no other device can make it ask)."""
+        from ..worker import share_pairs  # noqa: PLC0415
+
+        try:
+            mesh_member.only_this_page(request.headers.get("sec-fetch-site"))
+        except mesh_member.Refused as e:
+            raise _Answer(e.status, "usage", e.message, e.fix) from None
+
+        def look() -> dict:
+            pairs = share_pairs().pairs()
+            ask = [{"id": p["id"], "name": p["name"]} for p in pairs if p["projects"] is None]
+            return {"devices": mesh_pool().view(), "ask": ask, "opened": any(p["projects"] for p in pairs)}
+
+        return _ok("serve mesh", await anyio.to_thread.run_sync(look))
+
+    @handle("worker projects")
+    async def pair_projects_ep(request: Request) -> Response:
+        """What this owner says about a paired device: ``own`` (it is theirs too) and ``allow`` (it may open the projects
+        here)."""
+        from .. import mesh  # noqa: PLC0415
+
+        pid, body = request.path_params["pair"], await _small_body(request)
+        if not body or set(body) - {"own", "allow"} or not all(isinstance(v, bool) for v in body.values()):
+            raise RushesError("usage", "send allow, own or both, each true or false", fix='{"allow": true, "own": true}')
+        said = await anyio.to_thread.run_sync(
+            lambda: mesh.Files.at().say(pid, own=body.get("own"), projects=body.get("allow")) if pid.isalnum() else None
+        )
+        if said is None:
+            raise _Answer(404, "not_found", "no such pair", "GET /api/sharing lists them")
+        mesh_pool().look_again()
+        return _ok("worker projects", sharing_state())
+
+    @handle("serve take mesh")
+    async def take_mesh_ep(request: Request) -> Response:
+        """Keep a project on this device, or show it to the devices that may open the projects here."""
+        body, t = await _small_body(request), take_dir(request.path_params["take"])
+        if set(body) != {"shown"} or not isinstance(body["shown"], bool):
+            raise RushesError("usage", "send shown: true or false", fix='{"shown": false}')
+        await anyio.to_thread.run_sync(mesh_holder.Kept(mesh_member.folder()).set, t, not body["shown"])
+        return _ok("serve take mesh", {"take": t.name, "kept": not body["shown"]})
+
+    async def mesh_pass_ep(request: Request) -> Response:
+        return await (await anyio.to_thread.run_sync(mesh_pool)).pass_on(request)
+
+    async def mesh_events_ws(ws: WebSocket) -> None:
+        await (await anyio.to_thread.run_sync(mesh_pool)).events(ws)
 
     # -------------------------------------------------------------------------------- projects: name, delete, restore
 
@@ -2301,7 +2366,12 @@ def build_app(cfg: Config) -> Starlette:
                 shared["error"] = None
                 return
             shared["on"] = s = Sharing.start(
-                host=host, port=cfg.share_port, announce=answer.announce, show=notes.append, busy_check=busy_here
+                host=host,
+                port=cfg.share_port,
+                announce=answer.announce,
+                show=notes.append,
+                busy_check=busy_here,
+                projects=holder,
             )
         except (RuntimeError, OSError, ValueError) as e:
             shared["error"] = str(e)
@@ -2539,6 +2609,11 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/sharing/copies/clear", sharing_copies_ep, methods=["POST"]),
         Route("/api/sharing/pairs/{pair}/remove", sharing_pair_remove_ep, methods=["POST"]),
         Route("/api/sharing/pairs/{pair}/answer", sharing_pair_answer_ep, methods=["POST"]),
+        Route("/api/sharing/pairs/{pair}/projects", pair_projects_ep, methods=["POST"]),
+        Route("/api/mesh", mesh_ep),
+        WebSocketRoute("/mesh/{device}/api/events/{take}", mesh_events_ws),
+        Route("/mesh/{device}/{path:path}", mesh_pass_ep, methods=["GET", "POST", "PUT"]),
+        Route("/api/takes/{take}/mesh", take_mesh_ep, methods=["POST"]),
         Route("/api/takes", takes_ep, methods=["GET"]),
         Route("/api/takes", take_new_ep, methods=["POST"]),
         Route("/api/takes/example", example_ep, methods=["POST"]),
@@ -2611,6 +2686,14 @@ def build_app(cfg: Config) -> Starlette:
     from .shared import routes as hub_routes  # noqa: PLC0415 - the hub's client only where the studio is
 
     routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs)
+
+    @functools.cache
+    def can_do() -> dict:
+        from ..cli import build_parser  # noqa: PLC0415
+
+        return spec.capabilities(build_parser())
+
+    holder = mesh_holder.Holder(cfg.root, runs, list(routes), can_do, mesh_member.folder())
     for ext, kind in WEB_TYPES.items():
         mimetypes.add_type(kind, ext)
     if cfg.ui_dir is not None and (cfg.ui_dir / "index.html").is_file():
@@ -2649,10 +2732,13 @@ def build_app(cfg: Config) -> Starlette:
         # old copies go while sharing is off, too; while it is on its worker sees to them
         tidier = copies.Tidier(lambda: None if "on" in shared else share_store(), log).start()
         threading.Thread(target=tidier.once, daemon=True, name="rushes-copies-start").start()
-        async with anyio.create_task_group() as tg:
+        async with BlockingPortal() as portal, anyio.create_task_group() as tg:
+            holder.portal = portal  # paired devices are answered from now until the studio closes
             tg.start_soon(periodic_cleanup)
             yield
+            holder.portal = None
             tg.cancel_scope.cancel()
+            await portal.stop(cancel_remaining=True)
         closing.set()
         tidier.stop()
         keeper.stop()
@@ -2661,7 +2747,7 @@ def build_app(cfg: Config) -> Starlette:
         runs.shutdown()  # no orphan run keeps a folder locked after the server stops
 
     app = Starlette(routes=routes, lifespan=lifespan)
-    app.state.runs, app.state.makers = runs, makers
+    app.state.runs, app.state.makers, app.state.holder = runs, makers, holder
     app.add_middleware(Guard, cfg=cfg)
     return app
 

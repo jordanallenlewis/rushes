@@ -454,6 +454,9 @@ class Pairing:
             "added": p.get("added"),
             "used": p.get("used"),
             "both": bool(p.get("link")),
+            # what this owner said about it (`rushes.mesh.Files.say`); None: not asked yet, so no
+            "own": p["own"] if isinstance(p.get("own"), bool) else None,
+            "projects": p["projects"] if isinstance(p.get("projects"), bool) else None,
         }
 
     def pairs(self) -> list[dict[str, Any]]:
@@ -461,6 +464,10 @@ class Pairing:
         until the first request after pairing), and ``both``: this one may use it too. Never the token's hash. A pair that
         is not finished is none."""
         return [self._row(p) for p in self._entries() if "pending" not in p]
+
+    def pair(self, pair_id: str) -> dict[str, Any] | None:
+        """The row of one pair as the file says now, or None: it was removed."""
+        return next((p for p in self.pairs() if p["id"] == pair_id), None)
 
     def check(self, token: str) -> str | None:
         """The pair id ``token`` belongs to, or None. Notes the pair as used now (written at most every minute)."""

@@ -80,6 +80,7 @@ OUTBOUND = {
     "rushes.readiness:<module>": "no connection: http.client is imported only for the name of its error",
     "rushes.workers:<module>": "no connection: http.client is imported only for the name of its error",
     "rushes.telemetry:_post": "no take data: a usage report checked against telemetry.schema.json; not called without an address",
+    "rushes.serve.mesh_member:<module>": "to a paired device over its pinned certificate: what this person does with a project there",
     "rushes.workers:_post": "no take data: pairing messages (code proof, names, token) to a computer the user typed in",
 }
 

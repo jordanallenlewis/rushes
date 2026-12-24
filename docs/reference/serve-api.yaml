@@ -722,6 +722,102 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/sharing/pairs/{pair}/projects:
+    post:
+      tags: [serve]
+      summary: "What this device's owner says about a paired one: own (it is theirs too) and allow (it may open the projects here). Missing until then, which means no. The new sharing state"
+      parameters: [{name: pair, in: path, required: true, schema: {type: string}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                own: {type: boolean, description: "hosted AI of the device that holds a project is used only when both owners said so"}
+                allow: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/mesh:
+    get:
+      tags: [serve]
+      summary: "The projects of the devices this one is paired with, as last known (they are asked beside this answer), and the pairs this owner has not said anything about yet"
+      description: |
+        `devices`: `device` (the start of its certificate's sha256), `name`, `state` (checking, ready, offline,
+        not_shared, not_allowed, closed, update), `level` (full; look: another release line, nothing can be changed;
+        none), `version`, `update` (which side), `own` and `hosted_ai` (its AI services may be used), `seen` (Unix
+        seconds), `capabilities` and `takes` (rows of GET /api/takes). `ask`: `id` and `name` of pairs. `opened`: a paired device may open
+        the projects here. 403 for a request a
+        page of another origin started.
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+  /mesh/{device}/{path}:
+    parameters:
+      - {name: device, in: path, required: true, description: "from GET /api/mesh", schema: {type: string, pattern: "^[0-9a-f]{16}$"}}
+      - {name: path, in: path, required: true, description: "an address of this API that passes (rushes.serve.mesh_table)", schema: {type: string}}
+    get:
+      tags: [serve]
+      summary: "The same address on a paired device, when it passes: its projects, their pages and media (Range)"
+      description: |
+        Beside the answers of that address: 403 (`data.code` not_allowed, not_paired, elsewhere), 404 (stays, not_found),
+        409 (update: another release line, and this changes something), 429 (busy), 502 (bad_answer), 503 (offline, closed).
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "206": {$ref: "#/components/responses/Partial"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [serve]
+      summary: The same address on a paired device, when it passes
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    put:
+      tags: [serve]
+      summary: A piece of an upload into a project on a paired device (at most 16 MiB a request)
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "413": {$ref: "#/components/responses/Error"}
+  /mesh/{device}/api/events/{take}:
+    get:
+      tags: [serve]
+      summary: "WebSocket: GET /api/events/{take} of a paired device. Closes with 4403 when its owner takes the permission back"
+      parameters:
+        - {name: device, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{16}$"}}
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+      responses:
+        "101": {description: Switching Protocols}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/takes/{take}/mesh:
+    post:
+      tags: [serve]
+      summary: "Keep a project on this device (shown false): it does not exist for paired devices. Or show it to them again"
+      parameters: [{$ref: "#/components/parameters/take"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false, required: [shown], properties: {shown: {type: boolean}}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/takes:
     get:
       tags: [serve]

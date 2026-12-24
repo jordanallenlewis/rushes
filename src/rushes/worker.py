@@ -97,6 +97,7 @@ MAX_RUN_BODY = 8 << 20  # a run request is JSON with blob references, never file
 JOB_RE = re.compile(r"^[0-9a-f]{32}$")
 PAIR_PATHS = ("/v1/pair", "/v1/pair/confirm")  # a shared computer's code exchange (`rushes.lan`): no token yet
 HERE_PATH, OFFER_PATH = "/v1/pair/here", "/v1/pair/offer"  # a paired device about its own link (`rushes.mesh`)
+PROJECTS_PATH = "/v1/projects"  # the projects of this device for its paired ones (`rushes.serve.mesh_holder`)
 OWN_EDIT = "its owner's own edit comes first"
 OWN_EDIT_S = 30.0  # a device refused for that asks again after this long
 # A shared computer (`Sharing`) answers on the local network, in the studio's own process: a caller that has not shown a
@@ -827,6 +828,7 @@ class Worker:
         self.idle_exit_s = idle_exit_s
         self.type_prefixes = type_prefixes
         self.allow_ips = set(allow_ips)
+        self.projects: Any = None  # answers a paired device about this one's projects (`Sharing.start`)
         self.pairing = pairing  # a shared computer (`rushes.lan.Pairing`): its pairs' tokens are accepted too
         self.lan_only = lan_only  # a shared computer answers only addresses on the user's own network
         self.gpu_runtime = gpu_runtime  # its GPU children load the GPU runtime first (`preload_gpu_runtime`)
@@ -1926,12 +1928,36 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             _log(f"paired with {address} ({made['id']})")
             self._json(200, {"ok": True, **made})
 
+        def log_request(self, code: Any = "-", size: Any = "-") -> None:
+            if not self._about_projects():  # those are noted without their address, which holds names of projects
+                super().log_request(code, size)
+
+        def _about_projects(self) -> bool:
+            path = getattr(self, "path", "").partition("?")[0]
+            return path == PROJECTS_PATH or path.startswith(PROJECTS_PATH + "/")
+
+        def _projects(self) -> bool:
+            """``/v1/projects``: a paired device about the projects here, when a studio is open (`rushes.serve.mesh_holder`).
+            True when this request was one."""
+            if not (shared and self.pair_id and self._about_projects()):
+                return False
+            if worker.projects is None:
+                self.close_connection = True
+                err = {"kind": "unavailable", "message": "Rushes is not open on that device."}
+                self._json(503, {"ok": False, "data": {"code": "closed"}, "error": err})
+                return True
+            token, pid = self.bearer, self.pair_id
+            worker.projects.serve(self, pid, lambda: worker.pairing.pair(pid) if worker.pairing.check(token) == pid else None)
+            return True
+
         def _route(self) -> tuple[str, dict[str, list[str]]]:
             u = urllib.parse.urlsplit(self.path)
             return u.path, urllib.parse.parse_qs(u.query)
 
         def do_HEAD(self) -> None:  # noqa: N802
             if not self._gate():
+                return
+            if self._projects():
                 return
             path, _ = self._route()
             m = re.fullmatch(r"/v1/blobs/([0-9a-f]{64})", path)
@@ -1946,6 +1972,8 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
 
         def do_GET(self) -> None:  # noqa: N802
             if not self._gate():
+                return
+            if self._projects():
                 return
             path, query = self._route()
             if path == "/v1/ping":
@@ -1980,6 +2008,8 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
         def do_PUT(self) -> None:  # noqa: N802
             if not self._gate():
                 return
+            if self._projects():
+                return
             path, q = self._route()
             m = re.fullmatch(r"/v1/blobs/([0-9a-f]{64})", path)
             n = int(self.headers.get("Content-Length") or 0)
@@ -2010,6 +2040,8 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
 
         def do_POST(self) -> None:  # noqa: N802
             if not self._gate():
+                return
+            if self._projects():
                 return
             path, _ = self._route()
             if (path in PAIR_PATHS or path in ("/v1/prepare", HERE_PATH, OFFER_PATH)) and worker.pairing is not None:
@@ -2230,12 +2262,14 @@ class Sharing:
         folder: Path | None = None,
         announce: bool = True,
         show: Callable[[str], None] = lambda s: None,
+        projects: Any = None,
         **worker_kw: Any,
     ) -> Sharing:
         """RuntimeError when there is no private address to share on, no way to make a certificate, or another worker
         holds the work folder or the port. The caller looks at the firewall first (`rushes.firewall.check`): listening
         without a rule makes Windows ask about Python. ``announce`` False keeps this computer out of Find computers.
-        ``show`` gets what the person at this computer should read: the address, each code, each new pair."""
+        ``projects``: what answers a paired device about the projects here (`rushes.serve.mesh_holder.Holder`; None: no
+        studio is open). ``show`` gets what the person at this computer should read: the address, each code, each new pair."""
         import secrets  # noqa: PLC0415
 
         from .cache import RunLock  # noqa: PLC0415
@@ -2265,6 +2299,7 @@ class Sharing:
                 gpu_runtime=True,
                 **worker_kw,
             )
+            worker.projects = projects
             try:
                 srv = make_server(worker, host, port, lan.server_context(pem))
             except OSError as e:
