@@ -39,6 +39,7 @@ from typing import Any, Callable
 
 import jsonschema
 
+from . import hosted
 from .agent.detect import TEXT_PROGRAMS
 from .util import extract_json, is_loopback, log
 
@@ -100,6 +101,12 @@ def _strict_ok(schema: Any) -> bool:
     return True
 
 
+def _leaves(cfg: dict[str, Any]) -> bool:
+    """These settings ask a signed-in program, a hosted service or an address off this computer."""
+    p = cfg.get("provider", "none")
+    return p not in ("none", "auto") and not (p == "openai-compatible" and is_loopback(cfg.get("base_url") or ""))
+
+
 class Provider:
     def __init__(self, cfg: dict[str, Any]):
         self.cfg = cfg
@@ -116,6 +123,8 @@ class Provider:
     @property
     def enabled(self) -> bool:
         p = self.cfg.get("provider", "none")
+        if hosted.off() and _leaves(self.cfg):
+            return False
         if self.cfg.get("routing"):
             return p != "none"
         if p == "auto":
@@ -133,6 +142,8 @@ class Provider:
             and not (p == "openai-compatible" and is_loopback(self.cfg.get("base_url", "")))
         ):
             raise LLMError("local only")
+        if hosted.off() and _leaves(self.cfg):
+            raise LLMError(hosted.WHY)
         if self.cfg.get("images") and (not self.cfg.get("frames") or p in TEXT_PROGRAMS):
             raise LLMError("frames not allowed")
         if p not in ("none", "auto") and self.cfg.get("job") and not take_free:
@@ -658,7 +669,8 @@ def tiers(cfg: dict[str, Any]) -> tuple[list[Tier], str]:
         return job_tiers(cfg)
     out: list[Tier] = []
     note = ""
-    if p == "openai-compatible":
+    here = hosted.off() and _leaves(cfg)  # only what runs on this computer: the detected local model, if there is one
+    if p == "openai-compatible" and not here:
         base = (cfg.get("base_url") or "").rstrip("/")
         out.append(Tier("local", Provider(cfg), f"llm.provider = openai-compatible at {base}", base or None))
     else:
@@ -667,7 +679,9 @@ def tiers(cfg: dict[str, Any]) -> tuple[list[Tier], str]:
             out.append(Tier("local", Provider(local_cfg(cfg, url, model)), why, url))
         else:
             note = why
-        if p in TEXT_PROGRAMS or p in ("openai", "anthropic"):
+        if here:
+            note = f"{hosted.WHY}; {why}"
+        elif p in TEXT_PROGRAMS or p in ("openai", "anthropic"):
             out.append(Tier("hosted", Provider(cfg), f"llm.provider = {p}"))
     return out, note
 

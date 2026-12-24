@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
 
-from .. import procs
+from .. import hosted, procs
 from ..cache import INHERITED_LOCK_ENV, RunLock
 from ..contract import RushesError
 from ..lease import STUDIO_ENV
@@ -283,7 +283,11 @@ class Runs:
                     else:
                         target, startup = _handed_on(w_fd)
                         cmd += ["--events", target]
-                env = {**os.environ, STUDIO_ENV: str(os.getpid())}  # a GPU this studio reserves is open to its runs
+                env = {
+                    **os.environ,
+                    STUDIO_ENV: str(os.getpid()),
+                    **hosted.env(),
+                }  # a GPU this studio reserves is open to its runs
                 if lock is not None:
                     env[INHERITED_LOCK_ENV] = str(lock.transfer())
                 run.proc = subprocess.Popen(  # noqa: S603 (our own CLI, argv built from validated fields)

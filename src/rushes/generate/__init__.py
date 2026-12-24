@@ -20,6 +20,7 @@ import numpy as np
 import soundfile as sf
 from PIL import Image, ImageOps, PngImagePlugin
 
+from .. import hosted
 from ..cache import atomic_write
 from ..decision_id import decision_key
 from ..decisions import record as record_decision
@@ -206,7 +207,18 @@ def _normalise_preference(values: Any) -> list[str]:
     return [str(v) for v in (values or []) if str(v)]
 
 
+def _allowed(providers: list[Provider]) -> list[Provider]:
+    """Without the programs and services of this device's owner while they are off (`rushes.hosted`)."""
+    if not hosted.off():
+        return providers
+    return [p for p in providers if p.kind in (ProviderKind.LOCAL, ProviderKind.NONE)]
+
+
 def _provider_order(settings: dict[str, Any]) -> list[Provider]:
+    return _allowed(_ordered(settings))
+
+
+def _ordered(settings: dict[str, Any]) -> list[Provider]:
     fallback = get("none")
     assert fallback is not None
     if not settings.get("enabled", False):
@@ -826,6 +838,10 @@ SOUND_FADE_OUT_S = 0.02  # and out this long (at most a quarter of the sound)
 
 
 def sound_providers(choice: str, settings: dict[str, Any] | None = None) -> list[Provider]:
+    return _allowed(_sound_providers(choice, settings))
+
+
+def _sound_providers(choice: str, settings: dict[str, Any] | None = None) -> list[Provider]:
     """Who may make a sound effect: ``pack``/``none`` = nobody (the caller keeps its bundled sounds); a provider id =
     that provider; ``auto`` = the ``generate.preference`` providers that make sounds, then local ones by quality rank.
     No installed sound provider gives an empty list, so a run without one is unchanged."""

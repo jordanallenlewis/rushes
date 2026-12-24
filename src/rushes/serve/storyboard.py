@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import edit_log, procs
+from .. import edit_log, hosted, procs
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import rev_of
@@ -421,7 +421,7 @@ class Makers:
             argv = [*self.prefix, "storyboard", "make", take, "--profile", prof, *flags, "--json", "--events", "-"]
             proc = subprocess.Popen(  # noqa: S603 (our own CLI, argv built from validated fields)
                 argv, cwd=self.cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                start_new_session=os.name == "posix", creationflags=procs.start_flags(),
+                start_new_session=os.name == "posix", creationflags=procs.start_flags(), env={**os.environ, **hosted.env()},
             )  # fmt: skip
             procs.put_in_job(proc)  # Windows: Stop, and the end of this server, end it with every program it started
             made = self._all[(take, prof)] = Making(proc)

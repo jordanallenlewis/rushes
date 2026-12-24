@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from . import llm
+from . import hosted, llm
 from .agent.detect import TEXT_PROGRAMS
 from .job_report import attempts, recommendations  # noqa: F401 (attempts: used by the draft review)
 from .util import is_loopback
@@ -77,7 +77,7 @@ def order(cfg: dict) -> list[str]:
     if pin == "off" or (job.frames and not cfg.get("frames")):
         return []
     allowed = ["local"]
-    if pin == "local":
+    if pin == "local" or hosted.off():
         pass  # a job kept on this computer never falls over to a service
     elif mode == "best" or (mode == "first" and (job.hard or pin != "auto")):
         allowed.extend(dict.fromkeys(s for s in cfg.get("services", []) if s in TEXT_PROGRAMS or s == cfg.get("provider")))
