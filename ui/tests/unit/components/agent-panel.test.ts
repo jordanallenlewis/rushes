@@ -74,6 +74,15 @@ it('confirms expensive changes before writing and undoes a saved turn after remo
   expect(app.client.say).toHaveBeenLastCalledWith('take', expect.objectContaining({ mode: 'undo', undo: 'm2' }));
 });
 
+it('answers a place that would cover a face at once, without asking for minutes', async () => {
+  const { s } = open();
+  s.lastSecs = { render: 100 };
+  vi.spyOn(app.client, 'parseDirection').mockResolvedValue({ changes: [], understood: false, refused: true, message: 'NOT applied: at the top', via: 'rules' });
+  await send('Move the captions to the top');
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledTimes(1));
+  expect(screen.queryByText(/about 2 min/)).toBeNull();
+});
+
 it('switches question frequency immediately and takes a free answer through the one box', async () => {
   const { s } = open();
   s.agent.uncertain = [{ id: 'intro', question: 'Which opening?', options: ['Short', 'Full'], default: 'Short', assumption: true, stage: null, t: 1 }];

@@ -11,6 +11,8 @@ import pytest
 from rushes import align, models
 from rushes.models import CORE_CMD
 
+from .conftest import heard_voice
+
 TRIMS = {"transcribe.language": "en", "transcribe.align": "auto", "cut.fillers": "remove"}
 PIP = 'pip install "rushes[align]"'
 
@@ -253,7 +255,7 @@ def test_transcribe_writes_the_align_record(ctx_factory, ort, fetched):
     ort(True)
     ctx = ctx_factory(**TRIMS, **{"transcribe.engine": "auto"})
     (ctx.take / "transcript.srt").write_text("1\n00:00:00,500 --> 00:00:02,000\nSo uh we go.\n")
-    ctx.w("voice.wav").write_bytes(b"")
+    heard_voice(ctx.w("voice.wav"))
     tr.transcribe(ctx)
     rec = read_artifact(ctx.w("transcribe.json"), "transcribe")["align"]
     assert rec["problem"] == "model not fetched" and rec["fix"] == CORE_CMD and rec["rerun"] is True
