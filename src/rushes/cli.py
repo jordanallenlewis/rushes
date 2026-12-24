@@ -2857,14 +2857,20 @@ def build_parser() -> argparse.ArgumentParser:
     common(p, profile=False)
     p.set_defaults(fn=cmd_stages)
 
-    from . import hub_cli  # noqa: PLC0415
+    from . import hub, hub_cli  # noqa: PLC0415
 
-    p = sub.add_parser("profile", help="your profiles, and shared styles: list, show, explain, create, find, get, publish")
+    there = hub.offered()
+    about = "your profiles, and shared styles: list, show, explain, create, find, get, publish"
+    p = sub.add_parser("profile", help=about if there else "your profiles: list, show, explain, create, export, import")
     actions = ["list", "show", "explain", "diff", "validate", "new", "suggest", "schema", "notes", "learn"]
-    p.add_argument("action", choices=[*actions, "history", "restore", "export", "import", *hub_cli.ACTIONS])
+    p.add_argument("action", choices=hub_cli.Actions([*actions, "history", "restore", "export", "import"]))
     p.add_argument("name", nargs="?")
-    p.add_argument("other", nargs="?", help="second profile for diff; your name for the style (get, fork); the take (try)")
-    p.add_argument("more", nargs="*", help="suggest --style: more reference videos; search: more words")
+    p.add_argument(
+        "other",
+        nargs="?",
+        help="second profile for diff" + ("; your name for the style (get, fork); the take (try)" if there else ""),
+    )
+    p.add_argument("more", nargs="*", help="suggest --style: more reference videos" + ("; search: more words" if there else ""))
     p.add_argument(
         "--style",
         action="store_true",
@@ -2882,7 +2888,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--yes",
         action="store_true",
-        help="export, import: replace an existing file (import keeps it in history). get, update, fork, remove, withdraw: do not ask",
+        help="export, import: replace an existing file (import keeps it in history)"
+        + (". get, update, fork, remove, withdraw: do not ask" if there else ""),
     )
     p.add_argument("--lock", help="import: the style's lock file (default: <name>@<version>.lock.json beside the file)")
     p.add_argument(

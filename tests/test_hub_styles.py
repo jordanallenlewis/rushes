@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -357,3 +358,58 @@ def test_try_installs_nothing(fake_hub, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr("rushes.cli.cmd_draft", lambda a: seen.append((a.take, a.profile)) or 0)
     assert main(["profile", "try", REF, str(tmp_path)]) == 0
     assert seen == [(str(tmp_path), f"hub:{REF}@1")] and not list(user_profiles_dir().iterdir())
+
+
+# ---- the commands while there is no site to ask
+def _help(capsys, *argv):
+    with pytest.raises(SystemExit):
+        main([*argv, "--help"])
+    return capsys.readouterr().out
+
+
+def test_nothing_is_offered_before_the_site_is_open(monkeypatch, capsys):
+    """Help, the list of commands for programs and the studio name no command that could only say "not open yet"."""
+    from rushes import hub_cli
+    from rushes.cli import build_parser
+    from rushes.contract import contract
+    from rushes.serve.spec import capabilities
+
+    monkeypatch.delenv("RUSHES_HUB_URL")
+    monkeypatch.setattr(hub, "OPEN", False)
+    text = _help(capsys, "profile")
+    listed = re.search(r"\{([^}]*)\}\s+\[name\]", text).group(1).split(",")
+    assert "list" in listed and not {*hub_cli.ACTIONS} & {*listed}
+    for word in ("--stars", "--aspect", "--reason", "--good-for", "hub", "internet", "withdraw", "sign-in", "fork"):
+        assert not re.search(rf"(?<![\w-]){re.escape(word)}(?![\w-])", text), word
+    assert "shared" not in _help(capsys)
+    doc = contract(build_parser())["commands"]["profile"]
+    assert not {"--stars", "--sort", "--as", "--note"} & set(doc["flags"])
+    assert not set(hub_cli.ACTIONS) & set(doc["inputSchema"]["properties"]["action"]["enum"])
+    assert not {"stars", "sort", "as", "note"} & doc["inputSchema"]["properties"].keys()
+    with pytest.raises(SystemExit):
+        main(["profile", "nonsense"])
+    assert "sign-in" not in capsys.readouterr().err
+    assert capabilities(build_parser())["hub"] is False
+
+
+def test_with_a_site_everything_is_offered(monkeypatch, capsys):
+    from rushes.cli import build_parser
+    from rushes.serve.spec import capabilities
+
+    for url, opened in (("http://127.0.0.1:9", False), ("", True)):
+        monkeypatch.setenv("RUSHES_HUB_URL", url)
+        monkeypatch.setattr(hub, "OPEN", opened)
+        text = _help(capsys, "profile")
+        assert all(x in text for x in ("search", "sign-in", "--stars", "shared styles on the internet"))
+        assert capabilities(build_parser())["hub"] is True
+    monkeypatch.setenv("RUSHES_HUB_URL", "none")
+    assert capabilities(build_parser())["hub"] is False
+
+
+def test_a_command_typed_before_the_site_is_open_says_what_works_today(fake_hub, monkeypatch, capsys):
+    """An older Rushes finds the site the day it opens; until then the answer names a way that leads somewhere."""
+    fake_hub.reply = lambda *_a: (404, b"<!doctype html>", None)
+    monkeypatch.setattr(hub, "offered", lambda: False)
+    assert main(["profile", "search"]) != 0
+    said = capsys.readouterr()
+    assert "not open yet" in said.out + said.err and "rushes profile export" in said.out + said.err

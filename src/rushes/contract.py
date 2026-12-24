@@ -110,7 +110,7 @@ def _input_schema(parser: argparse.ArgumentParser) -> dict | None:
     props = {}
     required = []
     for a in parser._actions:  # noqa: SLF001
-        if a.dest == "help":
+        if a.dest == "help" or a.help is argparse.SUPPRESS:
             continue
         if isinstance(a, argparse._SubParsersAction) or a.type not in (None, str, int, float):  # noqa: SLF001
             return None
@@ -141,6 +141,8 @@ def _command_info(p: argparse.ArgumentParser) -> dict:
 
     def collect(parser: argparse.ArgumentParser) -> None:
         for a in parser._actions:  # noqa: SLF001
+            if a.help is argparse.SUPPRESS:
+                continue
             if a.option_strings:
                 flags.extend(a.option_strings)
             elif a.dest not in ("help", argparse.SUPPRESS):

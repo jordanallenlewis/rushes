@@ -34,7 +34,25 @@ ACTIONS = {
 }
 
 
+class Actions(list):
+    """The actions of ``rushes profile``: all of them are taken, and those for a hub are only listed when there is one
+    (``hub.offered``), so that no help text leads to "not open yet"."""
+
+    def __init__(self, own: list[str]):
+        super().__init__([*own, *ACTIONS] if hub.offered() else own)
+
+    def __contains__(self, x: object) -> bool:
+        return super().__contains__(x) or x in ACTIONS
+
+
 def add_arguments(p: argparse.ArgumentParser) -> None:
+    _add_arguments(p)
+    if not hub.offered():
+        for a in p._action_groups[-1]._group_actions:  # noqa: SLF001 - argparse has no other way to its last group
+            a.help = argparse.SUPPRESS
+
+
+def _add_arguments(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("shared styles on the internet (docs/reference/shared-styles.md)")
     g.add_argument("--kind", choices=hub.KINDS, help="search: only this kind of video")
     g.add_argument("--pace", choices=hub.PACES, help="search: only this pace")

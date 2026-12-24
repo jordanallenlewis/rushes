@@ -154,6 +154,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
     ``parser`` is ``rushes.cli.build_parser()``, passed in: the CLI must stay out of every stage fingerprint."""
     sub = next(a for a in parser._actions if getattr(a, "choices", None) and hasattr(a, "_name_parser_map"))  # noqa: SLF001
     run_flags = {s for a in sub.choices["run"]._actions for s in a.option_strings}  # noqa: SLF001
+    profile_actions = next(a for a in sub.choices["profile"]._actions if a.dest == "action").choices  # noqa: SLF001
     from ..setkeys import is_safe_set_key  # noqa: PLC0415
 
     return {
@@ -192,7 +193,8 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "readiness": True,
         "sharing": True,
         "storyboard": "storyboard" in sub.choices,  # GET /storyboard, POST .../edits and .../make, /media/{take}/@light (#849)
-        "hub": True,  # /api/hub and below: shared styles from the internet; whether it is on and open is in GET /api/hub (#825)
+        # /api/hub and below: shared styles from the internet, once there is a site to ask; whether it is on is in GET /api/hub
+        "hub": "search" in list(profile_actions),  # as the help lists it (hub.offered): no stage may import the hub
         "example": _example_bundled(),  # POST /api/takes/example: false in an install without the sample take
     }
 
