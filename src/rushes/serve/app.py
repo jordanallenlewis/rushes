@@ -2602,7 +2602,7 @@ def build_app(cfg: Config) -> Starlette:
     routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs)
     from .updates import routes as update_routes  # noqa: PLC0415
 
-    routes += update_routes(handle, _small_body, _ok, _loopback, _Answer, cfg.ui_dir)
+    routes += update_routes(handle, _small_body, _ok, _loopback, _Answer, take_dir, cfg.ui_dir)
     for ext, kind in WEB_TYPES.items():
         mimetypes.add_type(kind, ext)
     if cfg.ui_dir is not None and (cfg.ui_dir / "index.html").is_file():

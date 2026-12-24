@@ -1,4 +1,4 @@
-"""The studio's page about versions: ``/api/updates``.
+"""The studio's page about versions, and the room left for a project: ``/api/updates`` and ``/api/takes/{take}/room``.
 
 Nothing here installs anything. The desktop app updates itself and hears only its own window; any other installation is
 updated by hand (``rushes.newest``)."""
@@ -6,6 +6,7 @@ updated by hand (``rushes.newest``)."""
 from __future__ import annotations
 
 import re
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,8 @@ from starlette.routing import Route
 
 from .. import newest
 from ..contract import RushesError
+
+LOW_ROOM = 5 << 30  # with less than this free, a project's working files and videos may not fit
 
 
 def page_script(ui_dir: Path | None) -> str | None:
@@ -38,6 +41,7 @@ def routes(
     ok: Callable[..., Response],
     is_here: Callable[[Request], bool],
     refuse: Callable[..., Exception],
+    take_dir: Callable[[str], Path],
     ui_dir: Path | None,
 ) -> list[Route]:
     def answer(request: Request, state: dict[str, Any]) -> Response:
@@ -65,7 +69,14 @@ def routes(
             raise RushesError("usage", "unknown field", fix='send {} or {"auto": true}')
         return answer(request, await anyio.to_thread.run_sync(newest.check, sent.get("auto", False)))
 
+    @handle("serve room")
+    async def room_ep(request: Request) -> Response:
+        folder = take_dir(request.path_params["take"])
+        free = (await anyio.to_thread.run_sync(shutil.disk_usage, folder)).free
+        return ok("serve room", {"free": free, "low": free < LOW_ROOM})
+
     return [
         Route("/api/updates", updates_ep, methods=["GET", "POST"]),
         Route("/api/updates/check", check_ep, methods=["POST"]),
+        Route("/api/takes/{take}/room", room_ep),
     ]

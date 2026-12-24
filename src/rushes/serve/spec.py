@@ -96,6 +96,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/updates", None),
     ("POST", "/api/updates", None),
     ("POST", "/api/updates/check", None),
+    ("GET", "/api/takes/{take}/room", None),
     ("GET", "/api/takes/{take}/files", None),
     ("POST", "/api/takes/{take}/name", "project rename"),
     ("POST", "/api/takes/{take}/delete", "project delete"),

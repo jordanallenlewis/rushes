@@ -237,6 +237,8 @@ export class Client {
   /** Ask GitHub now; `auto`: only when that is switched on and a day has passed. */
   checkUpdates(auto = false): Promise<VersionState> { return this.post<VersionState>('api/updates/check', auto ? { auto } : {}); }
   autoUpdates(auto: boolean): Promise<VersionState> { return this.post<VersionState>('api/updates', { auto }); }
+  /** The space left where a project is kept. */
+  room(take: string): Promise<{ free: number; low: boolean }> { return this.get(`api/takes/${enc(take)}/room`); }
   runs(): Promise<Run[]> {
     return this.get<Run[]>('api/runs');
   }

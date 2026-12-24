@@ -41,8 +41,9 @@ each of them off:
 | An AI agent you connect (`rushes agent`, `rushes mcp`) | you start it | what the Rushes tools return, after the same check; files the agent opens by itself are not covered |
 | Publishing | you run `rushes publish` | the finished video and its text |
 | Shared styles | you use one of the `rushes profile` commands for them (`search`, `look`, `get`, `try`, `update`, `fork`, `publish`, `withdraw`, `rate`, `report`, `sign-in`, `sign-out`) or the same in the studio; never by itself and never during a run | the words you search for and the style's name. After you sign in and only for what you confirm: the style you publish, your rating, your report. No take data |
-| Downloads | `rushes models fetch`, `rushes tools install`, example footage; a speech model the first time it is used | no take data |
+| Downloads | `rushes models fetch`, `rushes tools install`, example footage, a missing model you choose to download in the studio; a speech model the first time it is used | no take data |
 | Looking for a newer Rushes | the desktop app: soon after it starts and every six hours, unless you switch that off (it asks at the first start). Every other installation: when you press **Check for updates** in Settings, and once a day while the studio is open only if you switch that on there | one request to GitHub for the newest release, which says nothing about you or your videos. GitHub sees your IP address |
+| Paired devices | while the studio is open, it asks the devices you paired whether they are there | nothing but that question, over the same encrypted connection |
 
 Rushes looks for a language model server on your own machine (ports 8080, 11434 and 1234 on `127.0.0.1`) unless
 `llm.provider = "none"`.

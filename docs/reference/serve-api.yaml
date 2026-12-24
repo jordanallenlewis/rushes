@@ -1310,6 +1310,15 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "400": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/room:
+    get:
+      tags: [serve]
+      summary: "The free space where the project is kept: {free (bytes), low (less than 5 GiB)}"
+      parameters: [{$ref: "#/components/parameters/take"}]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/files:
     get:
       tags: [serve]

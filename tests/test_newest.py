@@ -205,3 +205,14 @@ def test_only_this_device_may_ask(github, root):  # noqa: F811
         r = c.post(path, json=body, headers=AUTH)
         assert r.status_code == 403 and r.json()["error"]["fix"]
     assert github.asked == 0
+
+
+def test_room(root, monkeypatch):  # noqa: F811
+    from rushes.serve import updates
+
+    c = make_client(root)
+    monkeypatch.setattr(updates.shutil, "disk_usage", lambda p: type("U", (), {"free": 3 << 30}))
+    assert _get(c, "/api/takes/take1/room") == {"free": 3 << 30, "low": True}
+    monkeypatch.setattr(updates.shutil, "disk_usage", lambda p: type("U", (), {"free": 9 << 30}))
+    assert _get(c, "/api/takes/take1/room")["low"] is False
+    assert c.get("/api/takes/none/room", headers=AUTH).status_code == 404

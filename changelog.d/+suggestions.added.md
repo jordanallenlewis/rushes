@@ -1,0 +1,1 @@
+The studio suggests a missing model when it would make your edit better, with its size and licence, and downloads it with one press. It also says when an edit finished or needs you, when a paired device came or went, and when little space is left.
