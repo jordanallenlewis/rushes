@@ -254,8 +254,12 @@ def audio_offset_check(r: QARun, wav: Path) -> None:
     """The ``audio_offset`` gate on the delivered audio ``wav`` against the spliced source voice. With an intro/outro
     joined it is measured after the intro, and ``info`` says the bumpers' own audio is not checked; when it cannot be
     measured with bumpers (a render that did not record ``intro_frames``) qa lists a notice instead of skipping
-    silently."""
+    silently. Without speech, a music bed is what is heard: the audio stage's mix is then the reference (it is on the
+    edit's own time, like the voice), since a silent or faint voice track has nothing to line up."""
     voice = r.ctx.w("voice_edit.wav")
+    if soundrun.no_speech(r.transcript, r.speech_words) and r.ctx.w("mix.wav").exists():
+        if soundrun.has_music(r.art("work/audio.json", "audio", {}) or {}):
+            voice = r.ctx.w("mix.wav")
     skip = audio_offset_skip(r.master_json, r.fps)
     if not voice.exists():
         r.info["audio_offset_ms"] = "not checked (no spliced voice)"
@@ -549,13 +553,19 @@ def sound_gates(r: QARun) -> None:
             r.info["loudness"]["floor_pause_master"] = m.get("floor_pause")
             m = {**m, "floor_pause": vf}
             r.info["loudness"]["floor_pause"] = vf
-        r.gates |= dynamics_gates(m, share, float(Q["min_crest"]), float(Q["max_limiter_share"]), float(Q["max_pause_floor"]))
+        silent = soundrun.no_speech(r.transcript, r.speech_words)
+        gates = dynamics_gates(m, share, float(Q["min_crest"]), float(Q["max_limiter_share"]), float(Q["max_pause_floor"]))
+        if silent:  # crest and pause floor judge a voice; the limiter share stays gated
+            gates = {"limiter": gates["limiter"]}
+            r.info["voice_gates"] = "not checked (no speech in this edit)"
+        r.gates |= gates
         r.info["loudness"] |= {
             "crest999": m.get("crest999"),
             "limiter_share": "not measured (work/audio.json has no limiter_share)" if share is None else share,
         }
         if m.get("floor_pause") is None:
-            r.info["loudness"]["floor_pause"] = "not measured (no words in pauses)"
+            why = "not checked (no speech in this edit)" if silent else "not measured (no words in pauses)"
+            r.info["loudness"]["floor_pause"] = why
         if aj.get("pause_floor"):
             r.info["loudness"]["pause_floor_note"] = aj["pause_floor"]
 
@@ -4665,7 +4675,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 @stage(
     "qa",
     edits=["graphics", "overlays"],
-    version=12,
+    version=13,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),
         *("captions", "graphics", "brand_values", "cards.enabled", "chapters.strip"),

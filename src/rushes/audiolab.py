@@ -57,6 +57,27 @@ def pause_mask(nfr: int, n: int, sr: int, words: list[tuple[float, float]], gap:
     return ok
 
 
+SILENT_FLOOR = -100.0  # dBFS: the pause floor of a track whose pauses are digital silence
+SPARSE_SPEECH = 0.25  # share of the audio with words: under it, percentiles over the whole track no longer describe speech
+SPARSE_PAD_S = 0.3  # s: the speech region of a sparse track reaches this far around each word
+
+
+def sparse_speech(words: list[tuple[float, float]] | None, dur: float) -> bool:
+    """Whether the words cover so little of ``dur`` seconds that "loud speech" cannot be a percentile of the whole track
+    (a film with a line here and there). The usual talking recording is far over ``SPARSE_SPEECH``."""
+    if not words or dur <= 0:
+        return False
+    return sum(max(0.0, b - a) for a, b in speech_phrases(words, 0.0)) < SPARSE_SPEECH * dur
+
+
+def near_words(centres: np.ndarray, words: list[tuple[float, float]], pad: float = SPARSE_PAD_S) -> np.ndarray:
+    """Which times (s) lie within ``pad`` of a word."""
+    near = np.zeros(len(centres), bool)
+    for a, b in words:
+        near |= (centres >= a - pad) & (centres <= b + pad)
+    return near
+
+
 def window_crest(fr: np.ndarray, act: np.ndarray, per: int = 8) -> float | None:
     """Median over windows of ``per`` speech frames (8 x 50 ms = 400 ms) of sample peak / RMS, dB; None without speech.
 
@@ -302,10 +323,15 @@ def measure(path: str | Path, words: list[tuple[float, float]] | None = None) ->
         return {"file": str(path), "dur": 0.0, "I": -70.0, "TP": -70.0, "LRA": 0.0, "clipped": 0}
     frms = np.sqrt((fr.astype(np.float64) ** 2).mean(1)) + 1e-12
     fdb = 20 * np.log10(frms)
-    act = fdb > np.percentile(fdb, 95) - 30
+    pk = pk_sp = float(np.abs(x2).max())
+    near = near_words((np.arange(len(fr)) + 0.5) * n / sr, words) if words and sparse_speech(words, len(x) / sr) else None
+    if near is None or not near.any():
+        act = fdb > np.percentile(fdb, 95) - 30
+    else:  # a line here and there: speech is what is near the words, not the loudest 5 % of the whole track
+        act = near & (fdb > np.percentile(fdb[near], 95) - 30)
+        pk_sp = float(np.abs(x2[: len(near) * n].reshape(len(near), -1)[near]).max())
     sp = fr[act].ravel()
     rms_sp = np.sqrt((sp.astype(np.float64) ** 2).mean()) if sp.size else 1e-12
-    pk = float(np.abs(x2).max())
     live = np.sort(frms[frms > 1e-5])
     q = live[: max(1, len(live) // 10)] if live.size else np.array([1e-12])
     m = r128(path)
@@ -318,7 +344,7 @@ def measure(path: str | Path, words: list[tuple[float, float]] | None = None) ->
         "M_max": m["M_max"],
         "peak": round(db(pk), 2),
         "rms_speech": round(db(rms_sp), 2),
-        "crest": round(db(pk) - db(rms_sp), 2),
+        "crest": round(db(pk_sp) - db(rms_sp), 2),
         "floor": round(db(np.sqrt((q**2).mean())), 1),
         "clipped": int((np.abs(x2) >= 0.999).sum()),
         "speech_frac": round(float(act.mean()), 3),
@@ -333,6 +359,10 @@ def measure(path: str | Path, words: list[tuple[float, float]] | None = None) ->
     res["lowmid_ratio"] = band_ratio(sp, sr, *LOWMID)
     res["sub150_ratio"] = band_ratio(sp, sr, None, BOOM_CUT)
     if words:
-        pm = pause_mask(len(frms), n, sr, words) & (frms > 1e-5)
-        res["floor_pause"] = round(float(np.percentile(fdb[pm], 10)), 1) if pm.sum() >= 4 else None
+        pauses = pause_mask(len(frms), n, sr, words)
+        pm = pauses & (frms > 1e-5)
+        if pm.sum() >= 4:
+            res["floor_pause"] = round(float(np.percentile(fdb[pm], 10)), 1)
+        else:  # pauses of digital silence (a narration laid on an empty track) are measured: there is no room tone
+            res["floor_pause"] = SILENT_FLOOR if pauses.sum() >= 4 and not pm.any() else None
     return res

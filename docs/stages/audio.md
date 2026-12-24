@@ -13,6 +13,24 @@ and the edit has no words. Missing or unreadable timing data leaves the usual vo
 Both chains use the stereo master bus in this mode. Rushes keeps `audio.highpass`, explicit `audio.eq` bands,
 the loudness target and true-peak limiting. It skips voice cleanup, shaping and dynamics and records the reason in
 `work/audio.json`. Wind and other location sound leave music and ambience at their between-phrases levels.
+With music, the music carries the film: it is placed against the loudness target, so a completely silent voice track
+works, and the footage's own sound is raised by at most 20 dB, so faint noise is not brought up like a voice. The
+`crest` and `pause_floor` gates judge a voice and are left out here, in `qa` too; loudness, true peak, limiter share
+and clipping are always gated. A film with neither speech nor music nor sound cannot reach a loudness target and fails.
+
+**Sparse speech** (`audio.chain = "voice"`). A line here and there in a film needs two things that a talking recording
+does not:
+
+- *Voice levels are read near the words* when words cover under 25 % of the edit (`stages.sparse_speech`). The
+  de-plosive, de-esser and parallel compressor take "loud speech" as a percentile. Over a track that is mostly silence
+  that percentile is silence, and every word was treated as a burst. The crest measurement follows the same rule. A
+  word or two too short to reach the target gets as much level as its peaks allow, never more through the limiter.
+- *The music carries the level between the lines* (`stages.music_carry`). Loudness is integrated over the whole film,
+  so music at its usual distance under the voice pulls the film under the target, and raising the master would push the
+  voice into the limiter. When the finished mix would miss the loudness or the limiter gate, the music is lifted
+  between the lines by just enough (`lift_db`), at most until it is as loud as the voice there. The music under a line
+  stays where it was. This overrides `sound.music_gap_db` or `audio.music_duck_db` between the lines. In films under
+  20 s the closing fade gets shorter (15 % of the film, at least 0.5 s). A mix that already passes is never changed.
 
 For edits with speech, `audio.chain` selects one of two chains.
 
@@ -63,7 +81,7 @@ With the voice chain, `audio` gates the finished mix (and `qa` gates the deliver
 | `true_peak` | True peak is at or below the limit. | `qa.max_true_peak` |
 | `crest` | Voice crest (sample peak, and the median over 400 ms windows, against speech RMS) is at least the minimum. Natural speech is 13-16 dB; limiter-flattened speech is 8-10 dB. | `qa.min_crest` |
 | `limiter` | The master limiter takes more than 0.5 dB off for less than this share of the time. | `qa.max_limiter_share` |
-| `pause_floor` | Room tone in the pauses (10th percentile of 50 ms frames at least 120 ms from any word) is at or below the limit. | `qa.max_pause_floor` |
+| `pause_floor` | Room tone in the pauses (10th percentile of 50 ms frames at least 120 ms from any word) is at or below the limit. Pauses of digital silence count as -100 dBFS. | `qa.max_pause_floor` |
 | `no_clipping` | No sample reaches full scale. | |
 
 `qa` also gates the tone of the finished voice on both chains unless the edit is confirmed to have no speech. It compares `work/voice_bus.wav` (the voice chain's output, before any music bed or SFX) with `work/voice_edit.wav` (the spliced source), on speech frames. The voice bus is used, not the delivered mix: a bed 18 dB under the voice moves the mix's ratios by several dB without saying anything about the voice. The delivered audio's ratios are recorded as information only (`info.tone.mix`).
@@ -81,7 +99,7 @@ contains speech, and `speech_p90_spread_db` is the spread between those values. 
 by overlap with timed phrases, so short and point-aligned words are retained while between-phrase pauses do not count.
 Without word timings the measurement is reported as not measured because speech is not confirmed.
 
-`qa` also checks `audio_offset` for both chains. It cross-correlates the delivered audio against the spliced source voice (`work/voice_edit.wav`), which is in sync with the picture by construction, and allows half a frame. It is skipped when an intro or outro is joined.
+`qa` also checks `audio_offset` for both chains. It cross-correlates the delivered audio against the spliced source voice (`work/voice_edit.wav`; without speech but with music, against `work/mix.wav`), which is in sync with the picture by construction, and allows half a frame. It is skipped when an intro or outro is joined.
 
 A failing gate stops the run with a plain-language cause and a concrete fix (`rushes.gatehelp`), then the gate names and the measured values. For example, a NaN crest reads: "The voice track is clipped or corrupted (crest factor not a number)", with the fix "Try ingest.audio_track = 1 ('Mic raw (edit)'), or turn the de-esser off with audio.deesser = false". The other track it suggests comes from the track choice in `work/ingest.json`. The cause and the fix go to the JSON envelope, state.json and the `error` event. Gate names listed in `qa.warn_only` only warn.
 
