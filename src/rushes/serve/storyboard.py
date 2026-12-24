@@ -414,6 +414,10 @@ class Makers:
         got = self._all.get((take, prof))
         return got.view() if got else None
 
+    def count_going(self) -> int:
+        with self._lock:
+            return sum(not made.over for made in self._all.values())
+
     def start(self, take: str, prof: str, flags: list[str]) -> dict:
         with self._lock:
             if (old := self._all.get((take, prof))) and not old.over:

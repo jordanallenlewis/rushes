@@ -501,9 +501,11 @@ def _configs() -> list[Any]:
         return [c for c in remote.configs_from_env({}, quiet=True) if c.worker_id]  # an unreadable token file: the paired ones
 
 
-def rows() -> list[dict[str, Any]]:
-    """Every device this one may use, asked now; one whose owner does not share it is listed with that reason."""
-    return [row(c, ask=not quiet(c)) for c in _configs()]
+def rows(paired: bool = False) -> list[dict[str, Any]]:
+    """Every device this one may use, asked now; one whose owner does not share it is listed with that reason.
+    ``paired``: only the paired ones, over their pinned connection. The worker of RUSHES_REMOTE_URL is then neither asked
+    nor sent its token."""
+    return [row(c, ask=not quiet(c)) for c in _configs() if c.worker_id or not paired]
 
 
 def look_again() -> None:

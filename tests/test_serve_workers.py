@@ -98,6 +98,20 @@ def test_share_pair_test_switch_remove_and_stop_sharing(studio):
         socket.create_connection((host, int(port)), timeout=2).close()
 
 
+def test_the_presence_question_never_reaches_the_worker_of_the_environment(studio, monkeypatch):
+    """Asked at every start of a page and each minute, so only over the pinned connection of a pair."""
+    from types import SimpleNamespace
+
+    asked = []
+    monkeypatch.setattr(workers, "_configs", lambda: [SimpleNamespace(worker_id=""), SimpleNamespace(worker_id="abc")])
+    monkeypatch.setattr(workers, "quiet", lambda cfg: False)
+    monkeypatch.setattr(workers, "row", lambda cfg, ask: asked.append(cfg.worker_id) or {"id": cfg.worker_id or "env"})
+    assert [w["id"] for w in _ok(studio.get("/api/workers?only=paired", headers=AUTH))["workers"]] == ["abc"]
+    assert asked == ["abc"]
+    _ok(studio.get("/api/workers", headers=AUTH))
+    assert asked[1:] == ["", "abc"]
+
+
 def test_bad_bodies_are_refused(studio):
     assert studio.post("/api/workers", json={"address": "x"}, headers=AUTH).status_code == 400
     r = studio.post("/api/workers", json={"address": "8.8.8.8", "code": "123456"}, headers=AUTH)

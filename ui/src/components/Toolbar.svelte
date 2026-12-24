@@ -1,12 +1,13 @@
 <script lang="ts">
   // The toolbar of every screen, 44 px, which is also the window's title bar in a desktop shell that draws none of its
   // own. Three zones: where you are (the sidebar toggle and the breadcrumbs), the views of this place in the centre,
-  // and at the end the one main action and a "more" menu.
+  // and at the end the one main action, a "more" menu and the bell.
   import type { Snippet } from 'svelte';
   import { commands } from '../lib/commands.svelte';
   import { dragRegion } from '../lib/platform';
   import { shell } from '../lib/shell.svelte';
   import Icon from './Icon.svelte';
+  import NoticeCentre from './NoticeCentre.svelte';
 
   export interface Crumb { label: string; href?: string; title?: string; testid?: string }
   let { crumbs, label = 'Where you are', tail, centre, trailing }: { crumbs: Crumb[]; label?: string; tail?: Snippet; centre?: Snippet; trailing?: Snippet } = $props();
@@ -27,7 +28,7 @@
     </nav>
   </div>
   {#if centre}<div class="centre">{@render centre()}</div>{/if}
-  <div class="trail">{@render trailing?.()}</div>
+  <div class="trail">{@render trailing?.()}<NoticeCentre /></div>
 </header>
 
 <style>
