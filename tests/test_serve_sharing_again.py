@@ -84,6 +84,17 @@ def test_sharing_comes_back_after_a_restart_without_a_code(start):
     assert again["code"] is None and [p["id"] for p in again["pairs"]] == ["p1"]
 
 
+def test_footage_of_a_paired_device_keeps_the_app_from_restarting(start, monkeypatch):
+    c = start()
+    going = lambda: c.get("/api/going", headers=AUTH).json()["data"]  # noqa: E731
+    monkeypatch.setattr(worker.Worker, "receiving", lambda self: True)
+    assert not going()["busy"]
+    _say(c, {"on": True})
+    assert going()["work"] == [{"kind": "device", "count": 1}]
+    monkeypatch.setattr(worker.Worker, "receiving", lambda self: False)
+    assert not going()["busy"]
+
+
 def test_off_stays_off(start):
     c = start()
     _say(c, {"on": True})
