@@ -94,6 +94,10 @@ export class ApiError extends Error {
   get fix(): string {
     return this.envelope?.error?.fix ?? '';
   }
+  /** Somebody else saved the same file since this page read it; nothing was written. */
+  get changedElsewhere(): boolean {
+    return (this.envelope?.data as { code?: string } | null | undefined)?.code === 'changed';
+  }
   /** 501: the feature is not in this server's build (an older serve); the UI shows "coming soon". */
   get notYet(): boolean {
     return this.status === 501;
@@ -243,11 +247,13 @@ export class Client {
   reviewPack(take: string, profile: string): Promise<ReviewPack> {
     return this.get<ReviewPack>(`api/takes/${enc(take)}/review-pack`, { profile });
   }
-  feedback(take: string, profile: string): Promise<Feedback> {
-    return this.get<Feedback>(`api/takes/${enc(take)}/feedback`, { profile });
+  /** `rev`: which version of the file this is (an older serve sends none). */
+  feedback(take: string, profile: string): Promise<Feedback & { rev?: string }> {
+    return this.get<Feedback & { rev?: string }>(`api/takes/${enc(take)}/feedback`, { profile });
   }
-  saveFeedback(take: string, profile: string, fb: Feedback): Promise<unknown> {
-    return this.post(`api/takes/${enc(take)}/feedback`, fb, { profile });
+  /** With `rev`, nothing is written when somebody else saved since that version (`changedElsewhere`). */
+  saveFeedback(take: string, profile: string, fb: Feedback, rev?: string): Promise<{ rev?: string }> {
+    return this.post(`api/takes/${enc(take)}/feedback`, fb, { profile, rev });
   }
   /** `rushes feedback apply`: writes edits.json; it starts no run (the studio re-runs from the earliest stage). */
   applyFeedback(take: string, profile: string, choice?: { copilot: CopilotDecision; action: 'apply' | 'undo' }): Promise<FeedbackApplied> {
