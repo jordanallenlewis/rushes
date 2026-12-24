@@ -255,7 +255,7 @@ password in Rushes. Once you are signed in, the page shows:
 - your handle, the name others see. The site gives Rushes no other name, no picture and no e-mail address;
 - what this computer may do in your name: publish and withdraw styles, rate, comment and report. It cannot change your account;
 - **Open account**, your page on the site, which also lists every Rushes that is signed in;
-- **Sign out**, which ends the sign-in here and on the site. If the site cannot be told, Rushes says so and tells it
+- **Sign out**, which ends the sign-in here and on the site, also while shared styles are switched off. If the site cannot be told, Rushes says so and tells it
   the next time you use shared styles. Until then the ended sign-in stays in `hub.json`, readable only by you.
 
 When you cannot publish, rate or comment, the page says whether that is so for everyone or for you alone. In the second

@@ -188,8 +188,9 @@ def person_only(what: str) -> None:
         )
 
 
-def _on() -> str:
-    if not enabled():
+def _on(asked_for: bool = False) -> str:
+    """The hub's address. ``asked_for``: the person ends a sign-in, which works while shared styles are switched off too."""
+    if not enabled() and not (asked_for and address()):
         raise HubError("off", "shared styles on the internet are switched off", "rushes profile hub on", "usage")
     must_be_offered()
     return address()
@@ -262,11 +263,11 @@ def _ask(method: str, path: str, **kw: Any) -> Answer:
 
 def _ask_once(
     method: str, path: str, *, body: dict | None = None, token: str = "", etag: str = "", limit: int = JSON_BYTES,
-    total: float = TOTAL_S,
+    total: float = TOTAL_S, asked_for: bool = False,
 ) -> Answer:  # fmt: skip
     """One request to the hub: no redirect, no more than ``limit`` bytes and ``total`` seconds. ``HubError`` for no answer
     and for one that no hub gives; a refusal in the hub's own words comes back as an ``Answer`` like any other."""
-    base = _on()
+    base = _on(asked_for)
     head = {"Accept": "*/*", "Accept-Encoding": "identity", "User-Agent": "rushes-hub/1"}
     data = None
     if body is not None:
@@ -1310,6 +1311,7 @@ KEEP_ENDED_S = 200 * 86400.0  # the hub's tokens last 180 days
 HOLD_S = 600.0  # so long somebody may think about whether the account is theirs
 MOST_S = 3600 + HOLD_S  # the longest a code lasts, and that
 SETTLE_S = 4.0  # beside a request that was for something else
+AT_ONCE = 3  # so many are given back at one contact
 _settling = threading.Lock()
 _rests: dict[str, float] = {}  # {address: until}: after an answer that did not come, no more in passing for a minute
 
@@ -1328,7 +1330,8 @@ def _ended(rows: dict[str, dict[str, Any]]) -> dict[str, float]:
 
 def _due() -> list[str]:
     now = time.time()
-    return [k for k, v in _ended(_accounts()).items() if not now < v <= now + MOST_S]  # further ahead: the clock was changed
+    due = {k: v for k, v in _ended(_accounts()).items() if not now < v <= now + MOST_S}  # further ahead: the clock was changed
+    return sorted(due, key=lambda k: (k.startswith(CODE), -due[k]))  # tokens first, and what ended last
 
 
 def owes() -> bool:
@@ -1336,23 +1339,28 @@ def owes() -> bool:
     return bool(address()) and any(not k.startswith(CODE) for k in _due())
 
 
-def _told(what: str, total: float) -> bool:
+def _told(what: str, total: float, asked_for: bool) -> bool:
     """Tell the hub that this token, or whatever came of this code, is over."""
-    if what.startswith(CODE):
-        a = _ask_once("DELETE", "/hub/v1/device/token", body={"device_code": what.removeprefix(CODE)}, total=total)
-        return a.status in (200, 400, 401, 405)  # a hub that cannot do this says so, and asking again would not help
-    return _ask_once("DELETE", "/hub/v1/device/token", token=what, total=total).status in (200, 401)  # 401: it was over
+    path = "/hub/v1/device/token"
+    if what.startswith(CODE):  # an older hub cannot end one by its code and answers 401: it is told once it can
+        code = {"device_code": what.removeprefix(CODE)}
+        return _ask_once("DELETE", path, body=code, total=total, asked_for=asked_for).status == 200
+    return _ask_once("DELETE", path, token=what, total=total, asked_for=asked_for).status in (200, 401)  # 401: it was over
 
 
 def settle(total: float = 0.0) -> None:
-    """Give back what is due. With ``total`` seconds for it when that is what was asked for; otherwise only in passing."""
+    """Give back what is due, a few at a time. With ``total`` seconds for it when that is what was asked for; otherwise only
+    in passing."""
     if in_agent_session() or not address() or not _due() or (not total and time.monotonic() < _rests.get(address(), 0.0)):
         return
     if not _settling.acquire(timeout=total or 0):
         return
     try:
-        for what in _due():
-            if not _told(what, total or SETTLE_S):
+        end = time.monotonic() + (total or SETTLE_S)
+        for what in _due()[:AT_ONCE]:
+            if (left := end - time.monotonic()) <= 0:
+                return
+            if not _told(what, left, bool(total)):
                 _rests[address()] = time.monotonic() + 60
                 return
             with _accounts_open() as rows:
@@ -1370,7 +1378,7 @@ def _give_back(*every: str) -> None:
     except (RushesError, OSError):  # it cannot be noted here, so there is only this one try
         for what in every:
             with contextlib.suppress(HubError):
-                _told(what, SIGN_OUT_S)
+                _told(what, SIGN_OUT_S, True)
         return
     settle(SIGN_OUT_S)
 

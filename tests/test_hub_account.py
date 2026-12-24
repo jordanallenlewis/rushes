@@ -284,10 +284,54 @@ def test_a_code_goes_back_later_when_the_hub_is_down_or_the_program_ends(fake_hu
     monkeypatch.setattr(hub, "time", SimpleNamespace(**{**vars(time), "time": lambda: later}))
     hub.search()
     assert not fake_hub.codes
-    for status in (400, 401, 405):  # a hub that cannot end a code is not asked for ever
-        fake_hub.answers[path] = (status, {"error": "signed_out", "message": "x"}, None)
-        hub.sign_in().drop()
-        assert not hub._due()
+
+
+def test_a_hub_that_cannot_end_a_code_yet_is_told_once_it_can(fake_hub):
+    _fresh(fake_hub, NEW)
+    s, path = hub.sign_in(), "/hub/v1/device/token"
+    assert s.ask()
+
+    def older(say):  # it knows tokens only
+        if not say.headers.get("Authorization"):
+            return say.say(401, {"error": "signed_out", "message": "x"})
+        fake_hub.tokens.discard(NEW)
+        return say.say(200, {"ok": True})
+
+    fake_hub.answers[path] = older
+    s.drop()
+    assert not fake_hub.tokens and not hub.owes()  # the token is over there, whatever becomes of the code
+    assert hub._due() == [hub.CODE + s.secret]
+    fake_hub.answers.clear()
+    hub._rests.clear()
+    hub.search()
+    assert not hub._due() and not fake_hub.codes
+
+
+def test_old_leftovers_do_not_hold_up_a_search(fake_hub):
+    signed_in(fake_hub)
+    with hub._accounts_open() as rows:
+        hub._ended(rows).update({f"{hub.CODE}{n:043}": time.time() - 100 - n for n in range(60)})
+    fake_hub.asked.clear()
+    hub.search()
+    ended = [m for m, _, _, _ in fake_hub.asked].count("DELETE")
+    contacts = len(fake_hub.asked) - ended
+    assert 0 < ended <= 3 * contacts and len(hub._due()) == 60 - ended
+    fake_hub.asked.clear()
+    assert hub.sign_out() == {"signed_out": True, "told": True}  # the one that was asked for goes first
+    assert fake_hub.asked[0][2]["Authorization"] == f"Bearer {TOKEN}" and len(fake_hub.asked) == 3
+
+
+def test_signing_out_while_shared_styles_are_off_tells_the_hub(fake_hub):
+    signed_in(fake_hub)
+    settings.write({}, hub=False)
+    assert not hub.enabled()
+    fake_hub.asked.clear()
+    assert hub.sign_out() == {"signed_out": True, "told": True} and not fake_hub.tokens
+    assert [(m, p) for m, p, _, _ in fake_hub.asked] == [("DELETE", "/hub/v1/device/token")]
+    with hub._accounts_open() as rows:
+        hub._ended(rows)[TOKEN] = time.time() - 1
+    hub.settle()  # by itself, nothing is asked while they are off
+    assert hub.owes() and len(fake_hub.asked) == 1
 
 
 def test_the_code_of_a_kept_sign_in_is_never_sent_back(fake_hub):
