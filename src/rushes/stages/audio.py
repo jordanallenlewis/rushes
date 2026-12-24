@@ -494,6 +494,8 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
     fin, target = rep["out"], float(A["target_lufs"])
     floor_src = fin if rep.get("voice_floor_in_master") is None else {**fin, "floor_pause": rep["voice_floor_in_master"]}
     rep["gates"] = {"integrated": abs(fin["I"] - target) <= tol, "true_peak": fin["TP"] <= tpmax}
+    if rep.get("nothing_to_level"):
+        del rep["gates"]["integrated"]
     if A.get("chain", "simple") == "voice":
         dv = dynamics_gates(rep["voice"], rep["limiter_share"], **lim)
         dm = dynamics_gates(floor_src, None, **lim)

@@ -208,6 +208,7 @@ SAFE_SET_KEYS: frozenset[str] = frozenset(
         "captions.vtt",
         "captions.max_cps",
         "captions.place",
+        "captions.over_faces",
         "captions.candidates",
         "captions.busy",
         "captions.halo_above",

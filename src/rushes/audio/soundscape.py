@@ -651,7 +651,7 @@ def music_bed(
     # that opens or closes on a word has no gap there)
     first = min((float(a) for a, _ in words), default=1.5)
     head = (0.0, max(0.2, min(XFADE_MAX, first)) if head_s is None else head_s)
-    kh = round(head[1] * sr)
+    kh = min(n, round(head[1] * sr))  # an edit can be shorter than the fade
     bed[:kh] *= _ramp(kh, True)[:, None] ** 2
     tail = close_out(bed, sr, words)
     info["fades"] = [  # the head and tail fades only where music plays
