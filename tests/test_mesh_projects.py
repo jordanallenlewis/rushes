@@ -784,11 +784,11 @@ def test_here_is_an_address_of_this_computer():
 
     from rushes.serve.guard import here
 
-    def asks(client: str | None, server: str = "10.0.0.5", **headers: str) -> bool:
+    def asks(client: str | None, server: str = "192.0.2.5", **headers: str) -> bool:
         return here(N(client=N(host=client) if client else None, scope={"server": (server, 80)}, headers=headers))
 
-    assert asks("127.0.0.1") and asks("::1") and asks("10.0.0.5")
-    assert not asks("10.0.0.6") and not asks(None) and not asks("mesh") and not asks("127.0.0.1", **{"x-forwarded-host": "a"})
+    assert asks("127.0.0.1") and asks("::1") and asks("192.0.2.5")
+    assert not asks("192.0.2.6") and not asks(None) and not asks("mesh") and not asks("127.0.0.1", **{"x-forwarded-host": "a"})
 
 
 def test_a_kept_project_stays_kept_under_another_name(two):
