@@ -2048,11 +2048,14 @@ paths:
         work/peaks/source-<key>.json (key: file, size, mtime, stream), the run folder made if needed without following
         a link. source names the file read (out/master.mp4, work/draft/draft.mp4, work/voice.wav or a take file name).
         404 with the message "no audio track" when the take has no file with an audio stream.
+        of=source asks for the take's own audio (from: source) also when a master or draft exists: the studio draws
+        what a dragged cut edge brings back from it. Its times are the recording's, not the video's.
       parameters:
         - {$ref: "#/components/parameters/take"}
         - {$ref: "#/components/parameters/profile"}
         - {name: name, in: path, required: true, schema: {enum: [words, edl, peaks]}}
         - {name: n, in: query, schema: {type: integer, minimum: 100, maximum: 20000, default: 2000}}
+        - {name: of, in: query, description: "peaks only", schema: {enum: [video, source], default: video}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "404": {$ref: "#/components/responses/Error"}

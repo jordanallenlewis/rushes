@@ -144,8 +144,9 @@ outwards over words the cut left out and they come back; drag it inwards over wo
 
 The cut keeps or leaves out whole sentences, so a sentence counts once the edge passes its middle. The proposed edits
 say what the drag does in plain words, for example *Piece 3 starts 2.50 s earlier: brings back "The first thing you
-need to know is that."* The grip stays where you dropped it and the stretch turns mint until you apply the change, drop
-it or undo it, also after a reload of the page. An edge stops at the piece next to it and at the ends of the recording,
+need to know is that."* The timeline opens at the cut while you pull: what comes back appears there in mint, with its own
+waveform and its length, and the later pieces move over. What you cut off is hatched inside its own piece. Both stay
+until you apply the change, drop it or undo it, also after a reload of the page. An edge stops at the piece next to it and at the ends of the recording,
 and the studio says so. A sentence split over two pieces counts by its part inside the piece you drag. A drag that
 passes no sentence's middle would change nothing, so the studio leaves the edge where it is and tells you; a drag that
 would leave out every sentence of the piece is refused too (reject the piece instead). In a video without speech there
