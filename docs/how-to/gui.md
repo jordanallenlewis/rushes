@@ -159,7 +159,8 @@ undoes the earlier change in `edits.json` instead of adding the opposite.
 
 **History** in the right pane (press `H`; on a phone it is in the **More** menu) lists every change of the edit, newest
 first, with who made it: you or the agent. It holds what was applied from Review, from a message or by hand in
-`edits.json`. The storyboard shows its own changes beside the board.
+`edits.json`, and every answer and edit of the storyboard. The storyboard page shows its own part of the list beside the
+board. An edit of the storyboard reaches the video once the storyboard is approved as it is then; the list says so.
 
 - **Undo** on a row takes that one change back and keeps the later ones. **Put back** returns it.
 - `Ctrl+Z` and `Ctrl+Shift+Z` (`Cmd` on a Mac) undo and redo step by step, first the decisions you have not applied yet,

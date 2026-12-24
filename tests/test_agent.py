@@ -991,6 +991,12 @@ def _normalise(p: Path, subs: dict[str, str]) -> bytes:
             if "notes" in st_:
                 st_["notes"] = sorted(st_["notes"])
             t = json.dumps(st_, sort_keys=True)
+        if p.name == "manifest.json" and ".stages" in p.parts:
+            # an earlier result kept for undo: its files are compared themselves, and some of them name the run folder
+            row = json.loads(t)
+            row.pop("secs", None)
+            row["files"] = sorted(f["path"] for f in row["files"])
+            t = json.dumps(row, sort_keys=True)
         if p.name == "history.json":
             # each turn (#42) names its run id and when it ended: identity and clock of the run, not results
             hist = json.loads(t)

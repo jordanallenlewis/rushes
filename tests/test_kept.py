@@ -47,7 +47,8 @@ class Project:
 
 
 @pytest.fixture
-def project(sample_run):
+def project(sample_run, monkeypatch):
+    monkeypatch.setattr("rushes.kept.FREE_GB", 0)  # how full the disk of the test machine is says nothing here
     return Project(sample_run)
 
 

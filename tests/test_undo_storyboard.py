@@ -38,8 +38,9 @@ def master(run):
 
 
 @pytest.fixture
-def approved_run(sample_run, capsys, started):  # noqa: F811
+def approved_run(sample_run, capsys, started, monkeypatch):  # noqa: F811
     """The sample with a storyboard, finished before it, then approved and finished again."""
+    monkeypatch.setattr(kept, "FREE_GB", 0)  # how full the disk of the test machine is says nothing here
     before = {n: r.get("key") for n, r in load_state(ctx_of(sample_run))["stages"].items()}
     board(sample_run, capsys)
     assert approve_cli(sample_run) == 0

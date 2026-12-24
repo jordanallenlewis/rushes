@@ -41,7 +41,7 @@ def finished(take, edits):
         json.dumps({"schema": STATE_SCHEMA, "stages": stages, "files": {}, "history": [], "notes": []})
     )
     (run / ".stages").mkdir(exist_ok=True)
-    (run / ".stages/last.json").write_text(json.dumps(edits))
+    (run / ".stages/last.json").write_text(json.dumps({"edits": edits, "asks": {}}))
 
 
 def change(take, say, entry, to, by="person", **more):

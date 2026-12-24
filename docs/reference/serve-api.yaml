@@ -1475,7 +1475,7 @@ paths:
   /api/takes/{take}/edits:
     get:
       tags: [serve]
-      summary: "The edit history (capability edits): {changes: [{op, say, by, at, state (on, undone, waiting), why, sections}] oldest first, versions: [{op, name, at, by, after}], undo, redo (what the next step acts on), total, written (false: a run still reads edits.json, it follows by itself), waiting (what the next run makes: {stages, pieces, seconds, kept, say}, or null)}"
+      summary: "The edit history (capability edits): {changes: [{op, say, by, at, state (on, undone, waiting), why, sections}] oldest first, versions: [{op, name, at, by, after}], undo, redo (what the next step acts on), total, written (false: a run still reads edits.json, it follows by itself), waiting (what the next run makes: {stages, pieces, seconds, kept, say, approve (true: a storyboard change that waits for approval)}, or null)}"
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       responses:
         "200": {$ref: "#/components/responses/Envelope"}

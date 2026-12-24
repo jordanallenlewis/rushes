@@ -82,3 +82,17 @@ Engine and its tests, then the routes, then the studio. Each part works without 
 
 Stages whose key a change alters, with everything after them, now: a caption's words 4, a thumbnail or a short 1, a
 graphic 9, a camera move 14, the layout 15, a clip 16, a sentence cut 20. After an undo none runs.
+
+## The storyboard
+
+The full edit follows the approved storyboard, so its edits make stages again as well. `edit_effects.py` compares what the
+storyboard asks of each stage before and after an edit (`storyboard/pins.py`); the table has a row for each kind.
+
+- `state.json` keeps the pins out of a stage's own record: the key holds them, so a kept result never belongs to other pins.
+- `kept.py` remembers which decisions made which results (`states.json`): the edits, the settings, what the storyboard asks
+  and the version of Rushes. Only when all four are the same does the studio say that nothing is made again.
+- An undo of a storyboard edit is a change of the storyboard. Before a new approval it gives back the approved one, and
+  nothing is left to do. After one it needs an approval as well; the run then brings the earlier results back and starts
+  no step.
+- `cut_spans` and `keep_spans` (a dragged edge of a piece without words) are two entries of one change. Two drags that meet
+  each other are undone together.

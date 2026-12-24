@@ -17,6 +17,9 @@ places where edits were stored and the measured keys.
 - **Dependencies are recorded with the change** (`needs`) and checked again at each undo. The answer names the later
   changes and nothing happens without a yes.
 - **A stage declares the sections of `edits.json` it reads,** and only these are in its key.
+- **The storyboard is in the same history,** with its answers, edits and versions. An approved storyboard asks each stage
+  for something (its pins), and only a stage whose pins changed is made again. An approval is not a row of the history: it
+  belongs to a run. A change of the storyboard, an undo too, leaves the approval in place, but the next run waits for a new one.
 - **Every stage keeps its earlier results** in `<run>/.stages`, found by key and checked by SHA-256.
 
 ## Alternatives

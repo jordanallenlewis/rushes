@@ -69,6 +69,8 @@ _OMIT = {
         "dir",
         "description",
         "ask",
+        "ask_again",
+        "as",
         "answers",
         "rows",
         "markdown",

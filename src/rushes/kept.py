@@ -265,7 +265,7 @@ def remember(ctx: Ctx, names: list[str]) -> None:
     from .storyboard import approve  # noqa: PLC0415
 
     records = _pipeline().load_state(ctx)["stages"]
-    made = {n: r["key"] for n, r in records.items() if r.get("status") == "done" and r.get("key")}
+    made = {n: r["key"] for n, r in sorted(records.items()) if r.get("status") == "done" and r.get("key")}
     try:
         states = _states(ctx)
         states.pop(mine := decisions(ctx), None)
