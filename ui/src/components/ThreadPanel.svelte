@@ -14,6 +14,7 @@
   import type { Session } from '../lib/session.svelte';
   import type { ThreadMessage } from '../lib/types';
   import { place, step as wordStep, TITLE_MOST } from '../lib/storyboard';
+  import { stepInSentence } from '../lib/stepNames';
   import Icon from './Icon.svelte';
 
   let { take, profile, s, active = false, readOnly = false, onrun, items = [], item, tail, filled = false, examples = [], answering = null, question, text = $bindable(''), blocking = $bindable(false), waiting = $bindable([]), matchTake, timed, onsent }: {
@@ -292,7 +293,7 @@
                 {/if}
                 {#if m.status || (m.from !== 'you' && plain(m.text) !== m.text)}
                   <details class="more"><summary>Details <Icon name="chevron-down" size={12} /></summary><p>{m.text} {m.decisions?.join(', ')}</p>
-                    {#if m.status === 'applied'}<small>Applied{m.rerun_from ? ' · re-runs from ' + m.rerun_from : ''}</small>{/if}
+                    {#if m.status === 'applied'}<small>Applied{m.rerun_from ? ' · re-runs from ' + stepInSentence(m.rerun_from) : ''}</small>{/if}
                   </details>
                 {/if}
               </div>

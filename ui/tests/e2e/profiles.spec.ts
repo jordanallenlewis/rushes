@@ -368,11 +368,13 @@ test('duplicate starts with typed values from the selected profile', async ({ pa
   });
 });
 
-test('on a phone the profile sits under the list, at the full width', async ({ page }) => {
+test('on a phone the profile sits under the picker, at the full width', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await open(page, 'vlog');
+  await page.goto('#/profiles/vlog');
   const at = await page.getByRole('heading', { name: 'Vlog', exact: true }).boundingBox();
-  const above = await list(page).boundingBox();
+  const picker = page.getByRole('combobox', { name: 'Profile', exact: true });
+  await expect(picker).toBeVisible();
+  const above = await picker.boundingBox();
   expect(at!.y).toBeGreaterThanOrEqual(above!.y + above!.height);
   expect(at!.x + at!.width).toBeLessThanOrEqual(390);
   expect(at!.width).toBeGreaterThan(20);

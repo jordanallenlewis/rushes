@@ -88,6 +88,17 @@ const PROFILE_NAMES: Record<string, string> = {
   'news-explainer': 'News explainer',
   gameplay: 'Gameplay',
   vlog: 'Vlog',
+  // the starter styles (examples/styles)
+  'action-and-sport': 'Action and sport',
+  'calm-and-slow': 'Calm and slow',
+  'fast-upright-short': 'Fast upright short',
+  'made-by-hand': 'Made by hand',
+  'product-demo': 'Product demo',
+  'screen-lesson': 'Screen lesson',
+  'talk-to-camera': 'Talk to camera',
+  'travel-day': 'Travel day',
+  'two-person-interview': 'Two-person interview',
+  'voice-over-pictures': 'Voice over pictures',
 };
 
 export function profileName(id: string): string {
@@ -103,6 +114,25 @@ export function compareProfiles(a: string, b: string): number {
   if (b === 'talking-head') return 1;
   return profileName(a).localeCompare(profileName(b));
 }
+
+/** What you filmed, the most common first; in each group the usual choice first. */
+const PROFILE_GROUPS: { name: string; ids: string[] }[] = [
+  { name: 'Someone talking', ids: ['talking-head', 'talk-to-camera', 'podcast-2cam', 'two-person-interview', 'news-explainer', 'calm-and-slow'] },
+  { name: 'A screen or a product', ids: ['screen-tutorial', 'screen-lesson', 'product-demo'] },
+  { name: 'Upright, for phones', ids: ['short-vertical', 'shorts', 'fast-upright-short'] },
+  { name: 'A voice over pictures', ids: ['voiceover-essay', 'voice-over-pictures'] },
+  { name: 'Out and about, at work or in a game', ids: ['vlog', 'travel-day', 'action-and-sport', 'made-by-hand', 'gameplay'] },
+];
+export interface ProfileGroup<T> { name: string; items: T[] }
+
+/** The profiles by what they are for. Those a person made or added come first: nobody has them without wanting them. */
+export function groupProfiles<T extends { name: string }>(rows: T[]): ProfileGroup<T>[] {
+  const listed = new Set(PROFILE_GROUPS.flatMap((g) => g.ids));
+  const own = rows.filter((r) => !listed.has(r.name)).sort((a, b) => compareProfiles(a.name, b.name));
+  const known = PROFILE_GROUPS.map((g) => ({ name: g.name, items: g.ids.flatMap((id) => rows.filter((r) => r.name === id)) }));
+  return [{ name: 'Yours', items: own }, ...known].filter((g) => g.items.length);
+}
+
 export function fmtBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   const u = ['KB', 'MB', 'GB', 'TB']; let v = n / 1024; let i = 0;

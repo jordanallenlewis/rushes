@@ -5,6 +5,7 @@
   import { popIn, popOut } from '../lib/motion';
   import type { SignoffGroup, SignoffStatus } from '../lib/types';
   import { signoffView } from '../lib/reviewModel';
+  import { stepInSentence, stepLower } from '../lib/stepNames';
   import Icon from './Icon.svelte';
 
   let { take, profile, status, onchange, readOnly = false }: { take: string; profile: string; status: SignoffStatus | null; onchange: (s: SignoffStatus) => void; readOnly?: boolean } = $props();
@@ -20,10 +21,10 @@
   function detail(g: SignoffGroup): string {
     const v = signoffView(g);
     if (v === 'signed') return 'signed';
-    if (v === 'stale') return `stale${g.changed.length ? ` · ${g.changed.join(', ')}` : ''}`;
-    return g.missing.length ? `missing · run ${g.missing[g.missing.length - 1]}` : 'not signed';
+    if (v === 'stale') return `stale${g.changed.length ? ` · ${g.changed.map(stepLower).join(', ')}` : ''}`;
+    return g.missing.length ? `missing · needs ${stepInSentence(g.missing[g.missing.length - 1])} first` : 'not signed';
   }
-  const why = (g: SignoffGroup) => (g.can_sign ? `Covers ${g.stages.join(', ')}` : g.missing.length ? `Run up to ${g.missing[g.missing.length - 1]} first` : 'Sign the groups before it first');
+  const why = (g: SignoffGroup) => (g.can_sign ? `Covers ${g.stages.map(stepLower).join(', ')}` : g.missing.length ? `Run up to ${stepInSentence(g.missing[g.missing.length - 1])} first` : 'Sign the groups before it first');
   async function sign(g: SignoffGroup) {
     if (busy || !g.can_sign || readOnly) return;
     busy = g.group;

@@ -1,4 +1,5 @@
 // Folds the rushes.event/1 stream (docs/reference/events.md) into what the run view shows. Pure: no DOM, no I/O.
+import { stepDoing, stepInSentence } from './stepNames';
 import type { RushesEvent, FailureText } from './types';
 
 type RunError = FailureText & { kind: string; message: string; fix: string };
@@ -346,23 +347,12 @@ export function overallProgress(s: RunView, lastSecs: Record<string, number>): n
   return total ? Math.min(1, done / total) : 0;
 }
 
-const HEADLINES: Record<string, string> = {
-  ingest: 'Reading the footage', analyze: 'Looking at the picture', transcribe: 'Transcribing the words',
-  retakes: 'Finding retakes', plan: 'Planning the edit', cut: 'Cutting on the words', scan: 'Scanning the screen',
-  picture: 'Planning the picture', audio: 'Mixing the sound', matte: 'Separating you from the background', skin: 'Evening the skin',
-  bokeh: 'Softening the background', camoverlay: 'Placing the camera', graphics: 'Drawing the graphics',
-  broll: 'Adding supporting footage', cards: 'Showing sources', layout: 'Arranging the picture',
-  moves: 'Adjusting the framing', sfx: 'Adding sound effects', chapterstrip: 'Adding chapter names',
-  captions: 'Placing the captions', render: 'Rendering the video', qa: 'Checking the result',
-  package: 'Writing title and description', thumbnails: 'Making thumbnails', shorts: 'Cutting the shorts',
-};
-
 export function headline(stage: string, mode?: string | null): string {
   if (stage === 'cut') {
     if (mode === 'highlights') return 'Choosing the best moments';
     if (mode !== 'words') return mode === 'silence' ? 'Trimming quiet sections' : 'Choosing what to keep';
   }
-  return HEADLINES[stage] ?? 'Working on the edit';
+  return stepDoing(stage) ?? 'Working on the edit';
 }
 
 export function deviceLabel(backend: string | null | undefined): { kind: 'cpu' | 'gpu' | 'remote'; name: string } {
@@ -523,7 +513,7 @@ export function lanes(r: RunView): LaneRow[] {
   return [...by.values()].sort((a, b) => rank(a.id) - rank(b.id) || a.id.localeCompare(b.id));
 }
 
-/** One wait reason for people: a stage name reads "for <stage>", anything else is shown as sent. */
+/** One wait reason for people: a step reads "for the transcript", anything else is shown as sent. */
 export function waitText(w: string, r: RunView): string {
-  return r.stages[w] ? `for ${w}` : w;
+  return r.stages[w] ? `for ${stepInSentence(w)}` : w;
 }

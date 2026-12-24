@@ -1,4 +1,5 @@
 import type { RunView } from './runModel';
+import { STEPS, stepInSentence } from './stepNames';
 import type { FailedCheck } from './types';
 
 export interface RemedyAction {
@@ -14,45 +15,11 @@ export interface Remedy {
   fallback: RemedyAction | null;
 }
 
-const STAGE_NAMES: Record<string, string> = {
-  ingest: 'the footage import',
-  analyze: 'the picture analysis',
-  transcribe: 'speech-to-text',
-  retakes: 'the retake check',
-  plan: 'the edit plan',
-  cut: 'the cut',
-  scan: 'the screen scan',
-  broll: 'the B-roll',
-  cards: 'the cards',
-  layout: 'the layout',
-  moves: 'the camera moves',
-  picture: 'the picture',
-  audio: 'the sound mix',
-  matte: 'the matte',
-  skin: 'the skin pass',
-  bokeh: 'the blur',
-  camoverlay: 'the camera card',
-  sfx: 'the sound effects',
-  graphics: 'the graphics',
-  chapterstrip: 'the chapter strip',
-  captions: 'the captions',
-  render: 'the render',
-  qa: 'the final check',
-  package: 'the package',
-  thumbnails: 'the thumbnails',
-  shorts: 'the shorts',
-};
-
 export function failureTitle(stage: string | null): string {
   if (stage === 'matte') return 'Rushes could not separate the subject from the background';
   if (stage === 'skin') return 'Rushes could not retouch the face';
   if (stage === 'render') return 'Rushes could not create the finished video';
-  const task = stage && Object.hasOwn(STAGE_NAMES, stage) ? STAGE_NAMES[stage] : 'the edit';
-  return `Rushes could not finish ${task}`;
-}
-
-export function plainStage(name: string): string {
-  return STAGE_NAMES[name] ?? name;
+  return `Rushes could not finish ${stage && Object.hasOwn(STEPS, stage) ? stepInSentence(stage) : 'the edit'}`;
 }
 
 function stagesFrom(from: string, r: RunView): string[] {
@@ -104,7 +71,7 @@ export function remedyFor(failedGates: string[], failedStage: string | null, r: 
     return { primary: action('Re-run the captions', 'captions', [], r, lastSecs), fallback: null };
   }
   if (failedGates.some((gate) => gate.startsWith('matte_'))) {
-    return { primary: action('Re-run the matte', 'matte', [], r, lastSecs), fallback: null };
+    return { primary: action(`Re-run ${stepInSentence('matte')}`, 'matte', [], r, lastSecs), fallback: null };
   }
   const from = failedStage ?? 'qa';
   return { primary: action('Try again', from, [], r, lastSecs), fallback: null };
@@ -136,7 +103,7 @@ function groupRemedy(checks: FailedCheck[], r: RunView, lastSecs: Record<string,
   const preset = remedyFor(checks.map((c) => c.id), 'qa', r, lastSecs);
   if (preset.primary.set.some((entry) => keys.has(entry.split('=')[0]))) return preset;
   const from = checks.find((c) => c.rerun_from && !c.profile_key)?.rerun_from;
-  return from ? { primary: action(`Re-run from ${plainStage(from)}`, from, [], r, lastSecs), fallback: null } : null;
+  return from ? { primary: action(`Re-run from ${stepInSentence(from)}`, from, [], r, lastSecs), fallback: null } : null;
 }
 
 export function checkGroups(checks: FailedCheck[], r: RunView, lastSecs: Record<string, number>): CheckGroup[] {

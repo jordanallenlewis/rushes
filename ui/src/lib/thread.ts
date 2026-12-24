@@ -2,6 +2,7 @@
 // then feedback apply) and records both sides in <take>/thread.json, so the thread is the same after a reload and a
 // `rushes serve` restart. The run that follows takes the person's autonomy choice as it is (runRequestFor): a message
 // never signs off and never turns sign-off off; only hands-off, chosen by the person, renders without it.
+import { stepInSentence } from './stepNames';
 import type { RunRequest, ThreadMessage } from './types';
 
 export interface ThreadSay {
@@ -33,7 +34,7 @@ export function sayBody(text: string, at: number | null, selected: string | null
 
 /** The word under an answer: what happened to the message. */
 export function statusWord(m: ThreadMessage): string {
-  if (m.status === 'applied') return m.rerun_from ? `Applied · re-runs from ${m.rerun_from}` : 'Applied';
+  if (m.status === 'applied') return m.rerun_from ? `Applied · re-runs from ${stepInSentence(m.rerun_from)}` : 'Applied';
   if (m.status === 'noted') return 'Not applied · kept as a note';
   if (m.status === 'unchanged') return 'Already so';
   return '';

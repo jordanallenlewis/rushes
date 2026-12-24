@@ -1,4 +1,4 @@
-import { plainStage } from './remedies';
+import { STEPS, stepName } from './stepNames';
 import type { Decided } from './agentModel';
 
 export type DecisionGroupId = `other:${string}` | 'camera' | 'softcuts' | 'broll' | 'sound' | 'layout' | 'titles' | 'skipped' | 'other';
@@ -43,10 +43,10 @@ function stageGroups(decisions: Decided[]): DecisionGroup[] {
   for (const decision of decisions) byStage.set(decision.stage ?? '', [...(byStage.get(decision.stage ?? '') ?? []), decision]);
   return [...byStage.entries()].map(([stage, list]) => {
     const items = [...list].sort((a, b) => a.t - b.t);
-    const plain = stage && plainStage(stage) !== stage ? plainStage(stage).replace(/^the /, '') : 'Other decisions';
+    const plain = Object.hasOwn(STEPS, stage) ? stepName(stage) : 'Other decisions';
     return {
       id: `other:${stage || 'misc'}` as DecisionGroupId,
-      name: plain.charAt(0).toUpperCase() + plain.slice(1),
+      name: plain,
       summary: 'Decisions from this step',
       count: items.length,
       unsure: items.filter((item) => item.confidence != null && item.confidence < 0.7).length,

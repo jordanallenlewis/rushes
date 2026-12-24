@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import type { Session } from '../lib/session.svelte';
   import { deviceLabel, fmtSecs, lanes, type RunView } from '../lib/runModel';
+  import { stepInSentence, stepName } from '../lib/stepNames';
   import BeforeAfter from './BeforeAfter.svelte';
   import Icon from './Icon.svelte';
   import LanePanel from './LanePanel.svelte';
@@ -51,15 +52,15 @@
     {#each run.order as name (name)}
       {@const stage = run.stages[name]}
       {@const word = stage.status === 'failed' && stage.error?.kind === 'interrupted' ? 'stopped' : stage.status}
-      <li><span class="status {word}"><Icon name={word === 'done' ? 'check' : word === 'failed' ? 'x' : word === 'running' ? 'dot' : 'pause'} />{word}</span><b>{name}</b><span>{stage.secs != null ? fmtSecs(stage.secs) : ''}</span><span>{namedDevice(stage.backend ?? stage.lane, names, stage.lane) ?? deviceLabel(stage.backend ?? stage.lane).name}</span></li>
+      <li><span class="status {word}"><Icon name={word === 'done' ? 'check' : word === 'failed' ? 'x' : word === 'running' ? 'dot' : 'pause'} />{word}</span><b>{stepName(name)}</b><span>{stage.secs != null ? fmtSecs(stage.secs) : ''}</span><span>{namedDevice(stage.backend ?? stage.lane, names, stage.lane) ?? deviceLabel(stage.backend ?? stage.lane).name}</span></li>
     {/each}
   </ul>
   {#if focus}
-    <section class="stage-card" aria-label="Stage {focus.name}">
-      <h3>{focus.name}</h3>
+    <section class="stage-card" aria-label="Step: {stepName(focus.name)}">
+      <h3>{stepName(focus.name)}</h3>
       <dl><dt>Status</dt><dd>{focus.status}</dd>{#if focus.secs != null}<dt>Took</dt><dd>{fmtSecs(focus.secs)}</dd>{/if}{#if focus.backend || focus.lane}<dt>Device</dt><dd>{namedDevice(focus.backend ?? focus.lane, names, focus.lane) ?? deviceLabel(focus.backend ?? focus.lane).name}</dd>{/if}{#if focus.fps}<dt>Speed</dt><dd>{focus.fps.toFixed(1)} fps</dd>{/if}{#if focus.message}<dt>Note</dt><dd>{focus.message}</dd>{/if}</dl>
       {#if picture.has(focus.name) && focus.status === 'done'}<BeforeAfter take={s.take} profile={s.profile} stage={focus.name} at={0} compact />{/if}
-      <button class="btn" disabled={!!s.active || readOnly} onclick={onrerun}><Icon name="rerun" />Re-run {focus.name}</button>
+      <button class="btn" disabled={!!s.active || readOnly} onclick={onrerun}><Icon name="rerun" />Re-run {stepInSentence(focus.name)}</button>
     </section>
   {/if}
   {#if laneRows.length}<LanePanel rows={laneRows} {run} />{/if}

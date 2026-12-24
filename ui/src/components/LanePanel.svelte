@@ -4,6 +4,8 @@
   import Icon from './Icon.svelte';
   import { fmtSecs, headline, waitText, type LaneRow, type RunView } from '../lib/runModel';
 
+  import { stepName } from '../lib/stepNames';
+
   let { rows, run }: { rows: LaneRow[]; run: RunView } = $props();
   // Stages that wait but have no lane yet (the scheduler has not placed them).
   const unplaced = $derived(run.order.map((n) => run.stages[n]).filter((st) => st.status === 'waiting' && !st.lane && st.waits_on.length));
@@ -21,21 +23,21 @@
         </div>
         {#each row.running as st (st.name)}
           <div class="run" style="--f:{st.fraction ?? 0}">
-            <span class="nm">{st.name}</span>
+            <span class="nm">{stepName(st.name)}</span>
             <span class="bar" aria-hidden="true"><i></i></span>
             <span class="num small">{Math.round((st.fraction ?? 0) * 100)}%</span>
             <span class="sr">{headline(st.name)}{st.eta_s != null ? `, ${fmtSecs(st.eta_s)} left` : ''}</span>
           </div>
         {/each}
         {#each row.queued.slice(0, 3) as st (st.name)}
-          <p class="q small"><span class="nm">{st.name}</span>{#if st.waits_on.length}<span class="w">waits {st.waits_on.map((w) => waitText(w, run)).join(', ')}</span>{:else}<span class="w">queued</span>{/if}</p>
+          <p class="q small"><span class="nm">{stepName(st.name)}</span>{#if st.waits_on.length}<span class="w">waits {st.waits_on.map((w) => waitText(w, run)).join(', ')}</span>{:else}<span class="w">queued</span>{/if}</p>
         {/each}
         {#if row.queued.length > 3}<p class="q small muted">+{row.queued.length - 3} more queued</p>{/if}
       </li>
     {/each}
   </ul>
   {#if unplaced.length}
-    <p class="q small unplaced"><span class="nm">{unplaced[0].name}</span><span class="w">waits {unplaced[0].waits_on.map((w) => waitText(w, run)).join(', ')}{unplaced.length > 1 ? ` (+${unplaced.length - 1})` : ''}</span></p>
+    <p class="q small unplaced"><span class="nm">{stepName(unplaced[0].name)}</span><span class="w">waits {unplaced[0].waits_on.map((w) => waitText(w, run)).join(', ')}{unplaced.length > 1 ? ` (+${unplaced.length - 1})` : ''}</span></p>
   {/if}
 </section>
 
