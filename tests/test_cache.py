@@ -378,3 +378,27 @@ def test_fingerprint_reads_the_source_and_never_runs_it(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(tmp_path))
     mods = set(cache.fingerprint_modules("norunpkg.stage"))
     assert mods == {"norunpkg", "norunpkg.stage", "norunpkg.broken", "norunpkg.sub", "norunpkg.sub.leaf"}
+
+
+def test_a_folder_that_vanishes_while_the_run_is_listed_is_no_error(ctx_factory, monkeypatch):
+    """A step running beside this one removes its temporary folder between two reads of the listing."""
+    import os
+    import shutil
+
+    from rushes import pipeline
+
+    ctx = ctx_factory()
+    gone = ctx.w("generate/tmp")
+    (gone / "deep").mkdir(parents=True)
+    (gone / "deep" / "part.bin").write_bytes(b"x")
+    ctx.w("kept.json").write_text("{}", encoding="utf-8")
+    scan = os.scandir
+
+    def scandir(path="."):
+        if str(path).endswith("tmp"):
+            shutil.rmtree(gone, ignore_errors=True)
+        return scan(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    snap = pipeline._snapshot(ctx)
+    assert not gone.exists() and "work/kept.json" in snap and not any("tmp" in rel for rel in snap)

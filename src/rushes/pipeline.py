@@ -891,16 +891,19 @@ def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: s
 
 
 def _snapshot(ctx: Ctx) -> dict[str, list[int]]:
-    """``relative path -> [size, mtime_ns]`` of every file under work/ and out/ (what a stage may have written)."""
+    """``relative path -> [size, mtime_ns]`` of every file under work/ and out/ (what a stage may have written).
+    A stage running beside this one may remove a folder of its own meanwhile: what is gone is not listed."""
     snap: dict[str, list[int]] = {}
     for top in ("work", "out"):
         d = ctx.outdir / top
         if not d.is_dir():
             continue
-        for f in d.rglob("*"):
-            fid = _file_id(f)
-            if fid is not None:
-                snap[f.relative_to(ctx.outdir).as_posix()] = fid
+        for at, _, names in os.walk(d):  # not rglob: it fails when a folder it has listed is gone
+            for name in names:
+                f = Path(at, name)
+                fid = _file_id(f)
+                if fid is not None:
+                    snap[f.relative_to(ctx.outdir).as_posix()] = fid
     return snap
 
 
