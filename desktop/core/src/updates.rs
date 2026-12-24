@@ -4,7 +4,10 @@
 //! `"rollout": {"percent": N}`. Each computer works out for itself whether it is among the first N percent, from a
 //! random number that never leaves it, so a staged rollout needs no server and tells nobody anything.
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
 
 /// Where releases are. `releases/latest` never names a pre-release.
 pub const RELEASES: &str = "https://github.com/jordanallenlewis/rushes/releases";
@@ -74,6 +77,176 @@ pub fn offer(
             let skipped = skip.iter().any(|v| v == version);
             !skipped && place(install_id, version) < percent(manifest)
         }
+    }
+}
+
+/// "Later": this version is not offered again before `until`, in seconds since 1970.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Later {
+    pub version: String,
+    pub until: u64,
+}
+
+/// How long "Later" is.
+pub const LATER: u64 = 3 * 24 * 60 * 60;
+
+impl Later {
+    pub fn from(version: &str, now: u64) -> Later {
+        Later {
+            version: version.into(),
+            until: now.saturating_add(LATER),
+        }
+    }
+
+    /// Whether `version` rests now. A clock that was set back does not make it rest for longer.
+    pub fn rests(&self, version: &str, now: u64) -> bool {
+        self.version == version && now < self.until && self.until - now <= LATER
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ the studio's page
+
+/// What the studio's page may ask of the app about updates, as the last part of the address it goes to:
+/// `/desktop/updates/<what>?key=<key>`. The window catches that before anything is loaded (window::build), so only the
+/// page in the window can ask: a web page, a browser and a paired device have no such window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// The page is there and shows updates itself. Tell it how things are.
+    Hello,
+    Check,
+    /// Update and restart, once no edit is going.
+    Install,
+    /// Do not install after all, while the app still waits.
+    Stop,
+    Later,
+    Automatic(bool),
+}
+
+/// A new key for the page. The standard library's hash keys come from the system's random numbers.
+pub fn new_key() -> String {
+    let part = || RandomState::new().build_hasher().finish();
+    format!("{:016x}{:016x}", part(), part())
+}
+
+pub const ASKS: &str = "/desktop/updates/";
+
+/// The question in an address, or `None` when it is none or has another key than the one the app gave the page at this
+/// start: a link in a text of the studio cannot start an update.
+pub fn ask(path: &str, query: Option<&str>, key: &str) -> Option<Ask> {
+    if key.is_empty() || query?.strip_prefix("key=")? != key {
+        return None;
+    }
+    Some(match path.strip_prefix(ASKS)? {
+        "hello" => Ask::Hello,
+        "check" => Ask::Check,
+        "install" => Ask::Install,
+        "stop" => Ask::Stop,
+        "later" => Ask::Later,
+        "auto-on" => Ask::Automatic(true),
+        "auto-off" => Ask::Automatic(false),
+        _ => return None,
+    })
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    #[default]
+    Idle,
+    Checking,
+    /// This is the newest version.
+    Newest,
+    Available,
+    Downloading,
+    /// Downloaded, and its signature is right.
+    Ready,
+    /// It installs when the edits that are going have ended.
+    Waiting,
+    /// They have: it installs in `seconds`.
+    Soon,
+    Installing,
+    Failed,
+    /// This copy cannot update itself.
+    Cannot,
+}
+
+/// How updating stands: all the page gets to know.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Told {
+    pub phase: Phase,
+    /// The app's version.
+    pub version: String,
+    /// The version there is.
+    pub next: Option<String>,
+    /// One line of what is new, when the release says it.
+    pub summary: Option<String>,
+    pub done: u64,
+    pub total: u64,
+    /// The user asked for what is going on, so it may say how it ended.
+    pub asked: bool,
+    /// What failed: `check`, `download` or `install`.
+    pub during: Option<&'static str>,
+    pub why: Option<String>,
+    pub seconds: u64,
+    pub checked: Option<u64>,
+    pub auto: bool,
+    /// The user said "Later" to `next`, and it still rests.
+    pub later: bool,
+}
+
+/// The call that tells the page. It runs in the page, which gets data and no way back.
+pub fn tell(told: &Told) -> String {
+    let data = serde_json::to_string(told).unwrap_or_else(|_| "null".into());
+    // `<` cannot end a script, and the two separators are line ends in older JavaScript
+    let data = data
+        .replace('<', "\\u003c")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029");
+    format!("window.__RUSHES_UPDATE__&&window.__RUSHES_UPDATE__({data})")
+}
+
+/// What the page finds before its own scripts run: the key for its questions.
+pub fn introduce(key: &str) -> String {
+    let key: String = key.chars().filter(char::is_ascii_alphanumeric).collect();
+    format!("window.__RUSHES_UPDATES__='{key}'")
+}
+
+/// The line about what is new, from the manifest (scripts/desktop_manifest.py takes it from the release notes). Only a
+/// short plain sentence: anything else is left out, and the page links to the notes.
+pub fn summary(manifest: &Value) -> Option<String> {
+    let text = manifest.get("summary")?.as_str()?.trim();
+    let plain = !text
+        .chars()
+        .any(|c| c.is_control() || "<>`[]*#".contains(c));
+    (plain && (1..=240).contains(&text.chars().count())).then(|| text.to_string())
+}
+
+/// Why something did not work, in words for the person. The log keeps the original.
+pub fn plain(why: &str) -> String {
+    let has = |words: &[&str]| {
+        let why = why.to_lowercase();
+        words.iter().any(|w| why.contains(w))
+    };
+    if has(&["signature", "minisign", "public key"]) {
+        "The download is not the file this project signed, so Rushes did not use it.".into()
+    } else if has(&["no space", "os error 28", "os error 112"]) {
+        "There is not enough free space on this device.".into()
+    } else if has(&["permission", "access is denied", "read-only", "os error 13"]) {
+        "The system did not let Rushes replace its own files.".into()
+    } else if has(&["404", "valid release json"]) {
+        "The newest release is not ready for this system yet.".into()
+    } else if has(&[
+        "request",
+        "connect",
+        "dns",
+        "network",
+        "timed out",
+        "timeout",
+        "resolve",
+    ]) {
+        "GitHub could not be reached.".into()
+    } else {
+        format!("The system said: {}.", why.trim().trim_end_matches('.'))
     }
 }
 
@@ -152,5 +325,91 @@ mod tests {
             assert_eq!(percent(&bad), 0);
         }
         assert_eq!(percent(&json!({"version": "0.5.0"})), 100);
+    }
+
+    #[test]
+    fn later_rests_one_version_for_some_days() {
+        let later = Later::from("0.5.0", 1000);
+        assert!(later.rests("0.5.0", 1000));
+        assert!(later.rests("0.5.0", 1000 + LATER - 1));
+        assert!(!later.rests("0.5.0", 1000 + LATER));
+        assert!(!later.rests("0.5.1", 1000)); // a newer one is news
+        assert!(!later.rests("0.5.0", 0)); // the clock was wrong when it was pressed
+    }
+
+    #[test]
+    fn only_the_page_with_the_key_is_heard() {
+        let at = |path: &str, query: Option<&str>| ask(path, query, "k3y");
+        assert_eq!(
+            at("/desktop/updates/hello", Some("key=k3y")),
+            Some(Ask::Hello)
+        );
+        assert_eq!(
+            at("/desktop/updates/install", Some("key=k3y")),
+            Some(Ask::Install)
+        );
+        assert_eq!(
+            at("/desktop/updates/auto-off", Some("key=k3y")),
+            Some(Ask::Automatic(false))
+        );
+        for (path, query) in [
+            ("/desktop/updates/install", None),
+            ("/desktop/updates/install", Some("")),
+            ("/desktop/updates/install", Some("key=")),
+            ("/desktop/updates/install", Some("key=k3y2")),
+            ("/desktop/updates/install", Some("x=1&key=k3y")),
+            ("/desktop/updates/install/", Some("key=k3y")),
+            ("/desktop/updates/", Some("key=k3y")),
+            ("/desktop/check-updates", Some("key=k3y")),
+            ("/api/updates", Some("key=k3y")),
+        ] {
+            assert_eq!(at(path, query), None, "{path} {query:?}");
+        }
+        assert_eq!(ask("/desktop/updates/install", Some("key="), ""), None);
+        assert!(new_key().len() == 32 && new_key() != new_key());
+    }
+
+    #[test]
+    fn the_page_gets_data_that_cannot_become_code() {
+        let told = Told {
+            phase: Phase::Ready,
+            next: Some("0.5.0".into()),
+            why: Some("</script>\u{2028}\"'".into()),
+            ..Told::default()
+        };
+        let script = tell(&told);
+        assert!(script.starts_with("window.__RUSHES_UPDATE__&&window.__RUSHES_UPDATE__({"));
+        assert!(!script.contains('<') && !script.contains('\u{2028}'));
+        assert!(script.contains(r#""phase":"ready""#) && script.contains(r#""next":"0.5.0""#));
+        assert_eq!(introduce("ab'1;"), "window.__RUSHES_UPDATES__='ab1'");
+    }
+
+    #[test]
+    fn only_a_plain_line_is_said_about_a_release() {
+        let of = |text: &str| summary(&json!({ "summary": text }));
+        assert_eq!(of(" Faster exports. ").as_deref(), Some("Faster exports."));
+        assert_eq!(of(""), None);
+        assert_eq!(of("<b>x</b>"), None);
+        assert_eq!(of("one\ntwo"), None);
+        assert_eq!(of(&"x".repeat(241)), None);
+        assert_eq!(summary(&json!({"notes": "https://example.org"})), None);
+        assert_eq!(summary(&json!({"summary": 1})), None);
+    }
+
+    #[test]
+    fn failures_are_said_in_plain_words() {
+        for (why, says) in [
+            ("The signature verification failed", "not the file"),
+            ("No space left on device (os error 28)", "free space"),
+            ("error sending request for url (x)", "GitHub"),
+            ("Permission denied (os error 13)", "did not let"),
+            (
+                "Could not fetch a valid release JSON from the remote",
+                "not ready",
+            ),
+            ("odd.", "The system said: odd."),
+        ] {
+            assert!(plain(why).contains(says), "{why}: {}", plain(why));
+        }
     }
 }

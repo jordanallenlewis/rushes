@@ -405,6 +405,7 @@ def build_app(cfg: Config) -> Starlette:
         if env["ok"]:  # the one per-request flag: the file manager opens on the serve host, so only for a local client
             env["data"]["serve"]["capabilities"]["open_folder"] = _loopback(request)
             env["data"]["serve"]["capabilities"]["readiness"] = _loopback(request)
+            env["data"]["serve"]["capabilities"]["updates"] = _loopback(request)
         return _json(env)
 
     @handle("profile questions")
@@ -2599,6 +2600,9 @@ def build_app(cfg: Config) -> Starlette:
     from .shared import routes as hub_routes  # noqa: PLC0415 - the hub's client only where the studio is
 
     routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs)
+    from .updates import routes as update_routes  # noqa: PLC0415
+
+    routes += update_routes(handle, _small_body, _ok, _loopback, _Answer, cfg.ui_dir)
     for ext, kind in WEB_TYPES.items():
         mimetypes.add_type(kind, ext)
     if cfg.ui_dir is not None and (cfg.ui_dir / "index.html").is_file():

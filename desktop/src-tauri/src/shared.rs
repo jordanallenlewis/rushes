@@ -229,6 +229,22 @@ impl Shared {
         .work()
     }
 
+    /// Nothing would be lost by stopping the engine now, for sure: an engine that does not answer may be busy.
+    pub fn is_idle(&self) -> bool {
+        let Some(ready) = self.ready() else {
+            return true;
+        };
+        let answered = |path: &str| http::get(&ready, path, Duration::from_secs(5)).ok();
+        let runs = answered("/api/runs").and_then(|a| runs::parse(&a.body));
+        let sharing = answered("/api/sharing");
+        let jobs = match &sharing {
+            Some(a) if a.status == 404 => Some(0), // an engine from before sharing
+            Some(a) => runs::sharing(&a.body).map(|s| s.jobs),
+            None => None,
+        };
+        runs.is_some_and(|all| !all.iter().any(runs::Run::is_live)) && jobs == Some(0)
+    }
+
     /// Stop the engine, which cancels its runs.
     pub fn stop_engine(&self) {
         self.stop_engine_within(STOP_GRACE);

@@ -18,6 +18,7 @@
   import NoticeSettings from '../components/NoticeSettings.svelte';
   import Shortcuts from '../components/Shortcuts.svelte';
   import Toolbar from '../components/Toolbar.svelte';
+  import UpdateSettings from '../components/UpdateSettings.svelte';
   import UsageReports from '../components/UsageReports.svelte';
 
   const LAYOUT = 'rushes.home.layout';
@@ -152,6 +153,9 @@
             {#if estimate}<p class="dim est">{estimate}</p>{/if}
           {/if}
         </div>
+
+      {:else if section === 'updates'}
+        <UpdateSettings />
 
       {:else if section === 'notices'}
         <NoticeSettings />

@@ -8,6 +8,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::background::OnClose;
+use crate::updates::Later;
 
 /// A version gets this many starts to show the studio; the next start offers the version before it.
 pub const MAX_TRIES: u32 = 2;
@@ -93,6 +94,10 @@ pub struct State {
     pub starting: Option<Starting>,
     /// Versions the user went back from; they are not offered again.
     pub skip: Vec<String>,
+    /// The update the user answered with "Later".
+    pub later: Option<Later>,
+    /// When the app last heard from GitHub which version is the newest, in seconds since 1970.
+    pub checked: Option<u64>,
     /// The studio's theme the last time it was on screen.
     pub theme: Theme,
     /// What closing the window does.
@@ -116,6 +121,8 @@ impl Default for State {
             good: None,
             starting: None,
             skip: Vec::new(),
+            later: None,
+            checked: None,
             theme: Theme::System,
             on_close: OnClose::Ask,
             told_no_icon: false,

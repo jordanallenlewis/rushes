@@ -196,7 +196,7 @@ Send the direction and check the outcome. During a run, changes wait in the queu
 immediately. An applied change has **Undo**. If Rushes only saves a note, the video stays the same.
 For the separate feedback workflow see [Give feedback on a draft](feedback.md#typed-directions).
 
-## Notices
+## Notices and updates
 
 Short messages and cards show up at the top right, and at most three at once. A confirmation leaves by itself; a card with a
 question stays until you answer it. Hold the pointer over one to keep it, swipe it to the right or press `Escape` to close it.
@@ -205,6 +205,8 @@ close the page, with what you can still do about them. What is going on right no
 
 **Settings, Notices** switches kinds off: edits, updates, downloads that help, devices, storage and shared styles. What went
 wrong always shows.
+
+The version is at the foot of the sidebar. Click it for **Settings, Updates**, where you can check for a newer one.
 
 ## If the page says the UI is not built
 

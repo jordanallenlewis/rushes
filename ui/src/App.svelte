@@ -5,6 +5,7 @@
   import { commands } from './lib/commands.svelte';
   import { SCREEN_SHORTCUTS } from './lib/shortcutCatalog';
   import { notices } from './lib/notices.svelte';
+  import { watchHappenings } from './lib/noticeSources.svelte';
   import { markPlatform, nativeMenus, nativeShell } from './lib/platform';
   import { shell } from './lib/shell.svelte';
   import { appearance } from './lib/theme.svelte';
@@ -38,6 +39,8 @@
   let keyed = -1000;
   $effect(() => { nativeShell?.setMenus?.(nativeMenus(commands.menus)); });
   $effect(() => { nativeShell?.setTheme?.(appearance.mode, THEMES[appearance.mode].bg); });
+
+  watchHappenings();
 
   // a notice that has left the screen stays readable in the status bar
   $effect(() => { if (notices.last) shell.lastMessage = notices.last; });

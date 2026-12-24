@@ -363,6 +363,51 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/updates:
+    get:
+      tags: [serve]
+      summary: "Which Rushes runs here and what was last heard about a newer one, offline: {version, build (short commit, empty for a release), system, method: menu|package|installer|pipx|uv|docker|source|pip, how, command, auto, checked (Unix seconds or null), newest, newer, summary, url, notes, why, page (the studio's own script, to notice an old page), here (whether the client is on this device)}. menu: the desktop app updates itself"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [serve]
+      summary: "Look for a newer release by itself, once a day while the studio is open (off at first); the answer is GET /api/updates's. Only from the device itself (403)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [auto]
+              properties:
+                auto: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/updates/check:
+    post:
+      tags: [serve]
+      summary: "Ask GitHub for the newest release now: GET /api/updates's answer, with why when it could not be reached. auto: only when that is switched on and a day has passed. It installs nothing, and asks nobody when the desktop app updates itself. Only from the device itself (403)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                auto: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
   /api/telemetry:
     get:
       tags: [cli]

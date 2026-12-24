@@ -506,7 +506,7 @@ test.describe('hardware', () => {
 
 test.describe('settings', () => {
   const parts = (page: Page) => page.getByRole('navigation', { name: 'Settings' });
-  const SECTIONS = ['General', 'Appearance', 'AI services', 'Models', 'Notices', 'Shortcuts', 'Advanced'];
+  const SECTIONS = ['General', 'Appearance', 'AI services', 'Models', 'Updates', 'Notices', 'Shortcuts', 'Advanced'];
 
   test('the parts in a list on the left, the open part as 44 px rows in a form of at most 640 px', async ({ page }) => {
     await page.goto('#/settings');
@@ -703,7 +703,7 @@ test.describe('settings', () => {
   test('a serve without the AI screen or the setup lists the parts it has', async ({ page }) => {
     await without(page, 'ai_services', 'setup');
     await page.goto('#/ai');
-    await expect(parts(page).getByRole('link')).toHaveText(['General', 'Appearance', 'Notices', 'Shortcuts', 'Advanced']);
+    await expect(parts(page).getByRole('link')).toHaveText(['General', 'Appearance', 'Updates', 'Notices', 'Shortcuts', 'Advanced']);
     await expect(page.getByRole('heading', { name: 'General', level: 2 })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Hardware' })).toHaveCount(0);
   });

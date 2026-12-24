@@ -1,0 +1,71 @@
+"""The studio's page about versions: ``/api/updates``.
+
+Nothing here installs anything. The desktop app updates itself and hears only its own window; any other installation is
+updated by hand (``rushes.newest``)."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import anyio
+from starlette.requests import Request
+from starlette.responses import Response
+from starlette.routing import Route
+
+from .. import newest
+from ..contract import RushesError
+
+
+def page_script(ui_dir: Path | None) -> str | None:
+    """The name of the studio's own script, which holds a hash of its content: a page that runs another one is from
+    before an update."""
+    if ui_dir is None:
+        return None
+    try:
+        page = (ui_dir / "index.html").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    found = re.search(r'<script[^>]*\ssrc="[^"]*assets/([\w.-]+\.js)"', page)
+    return found[1] if found else None
+
+
+def routes(
+    handle: Callable,
+    body: Callable,
+    ok: Callable[..., Response],
+    is_here: Callable[[Request], bool],
+    refuse: Callable[..., Exception],
+    ui_dir: Path | None,
+) -> list[Route]:
+    def answer(request: Request, state: dict[str, Any]) -> Response:
+        return ok("serve updates", state | {"page": page_script(ui_dir), "here": is_here(request)})
+
+    def owner(request: Request) -> None:
+        if not is_here(request):
+            raise refuse(403, "usage", "Only the person at that device can do this.", "Open Settings, Updates there.")
+
+    @handle("serve updates")
+    async def updates_ep(request: Request) -> Response:
+        if request.method == "POST":
+            owner(request)
+            sent = await body(request)
+            if set(sent) != {"auto"} or not isinstance(sent["auto"], bool):
+                raise RushesError("usage", "say whether to look automatically", fix='send {"auto": true} or {"auto": false}')
+            await anyio.to_thread.run_sync(newest.set_auto, sent["auto"])
+        return answer(request, await anyio.to_thread.run_sync(newest.state))
+
+    @handle("serve updates check")
+    async def check_ep(request: Request) -> Response:
+        owner(request)
+        sent = await body(request)
+        if set(sent) - {"auto"} or not isinstance(sent.get("auto", False), bool):
+            raise RushesError("usage", "unknown field", fix='send {} or {"auto": true}')
+        return answer(request, await anyio.to_thread.run_sync(newest.check, sent.get("auto", False)))
+
+    return [
+        Route("/api/updates", updates_ep, methods=["GET", "POST"]),
+        Route("/api/updates/check", check_ep, methods=["POST"]),
+    ]

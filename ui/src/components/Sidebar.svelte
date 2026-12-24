@@ -1,6 +1,6 @@
 <script lang="ts">
   // The sidebar: where you are in the app. Projects (and the recent ones, each with its state as a dot), Settings, and
-  // at the foot the runs that are going and help. It folds to a rail of icons; a phone gets the same list as a sheet.
+  // at the foot the runs that are going and the version. It folds to a rail of icons; a phone gets the same list as a sheet.
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { commands } from '../lib/commands.svelte';
@@ -12,6 +12,7 @@
   import Icon from './Icon.svelte';
   import Logo from './Logo.svelte';
   import MobileSheet from './MobileSheet.svelte';
+  import VersionSpot from './VersionSpot.svelte';
 
   const RECENT = 8;
   // the settings exist on every server: the appearance and the shortcuts are this window's own
@@ -69,11 +70,12 @@
     <button class="row tasks" data-command="tasks.open" aria-haspopup="dialog" aria-expanded={shell.tasksOpen} aria-label="Tasks: {going ? `${going} running` : 'nothing running'}" title="Background tasks ({tasksKeys})" onclick={() => (shell.tasksOpen = !shell.tasksOpen)}>
       <Icon name="tasks" /><span class="txt">Tasks</span>{#if going}<span class="count num">{going}</span>{/if}
     </button>
+    <VersionSpot rail={shell.rail} />
   </div>
 </aside>
 
 <MobileSheet bind:open={shell.navOpen} title="Navigation">
-  <div class="sheet-nav">{@render nav(true)}</div>
+  <div class="sheet-nav">{@render nav(true)}<VersionSpot onopen={() => (shell.navOpen = false)} /></div>
 </MobileSheet>
 
 <style>

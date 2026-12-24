@@ -167,7 +167,3 @@ export function dragOut(e: DragEvent, file: { name: string; mime: string; url: s
   if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
   return false;
 }
-
-export function requestUpdate() {
-  window.location.assign('/desktop/check-updates');
-}

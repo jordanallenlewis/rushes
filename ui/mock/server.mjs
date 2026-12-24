@@ -848,6 +848,24 @@ const workerById = (id) => (id === 'env' ? envRow() : paired.find((w) => w.id ==
 let drew = false;
 liveRoute('GET', '/api/studio/shown', 'setup', 'serve studio shown', () => ({ shown: drew }));
 liveRoute('POST', '/api/studio/shown', 'setup', 'serve studio shown', () => ({ shown: (drew = true) }));
+// Versions (rushes.newest). POST /mock/updates changes what is said, and `finds` what a check then finds; for tests.
+CAPS.updates = true;
+const pageScript = () => { try { return /<script[^>]*\ssrc="[^"]*assets\/([\w.-]+\.js)"/.exec(fs.readFileSync(path.join(UI, 'index.html'), 'utf8'))?.[1] ?? null; } catch { return null; } };
+const RELEASES = 'https://github.com/jordanallenlewis/rushes/releases';
+const versions = { version: '0.4.0b2', build: '', system: 'Example OS 1, x86_64', method: 'pipx', how: 'This copy was installed with pipx. Close Rushes, then run this in a terminal:', command: 'pipx upgrade rushes', auto: false, checked: null, newest: null, newer: false, summary: '', url: `${RELEASES}/latest`, notes: `${RELEASES}/tag/v0.4.0b2`, why: null, here: true };
+let finds = {}; let room = { free: 90e9, low: false };
+const versionsNow = () => ({ ...versions, page: versions.page ?? pageScript() });
+route('POST', '/mock/updates', async (req, res) => { const b = await body(req); finds = b.finds ?? finds; delete b.finds; Object.assign(versions, b); send(res, 200, env('mock updates', versionsNow())); });
+route('POST', '/mock/room', async (req, res) => { room = await body(req); send(res, 200, env('mock room', room)); });
+liveRoute('GET', '/api/updates', 'updates', 'serve updates', versionsNow);
+liveRoute('POST', '/api/updates', 'updates', 'serve updates', (b) => { versions.auto = b.auto; return versionsNow(); });
+liveRoute('POST', '/api/updates/check', 'updates', 'serve updates check', (b) => {
+  if (b.auto && !versions.auto) return versionsNow();
+  if (finds.why) return { ...versionsNow(), why: finds.why };
+  Object.assign(versions, { checked: Math.floor(Date.now() / 1000), newest: versions.version }, finds);
+  return versionsNow();
+});
+liveRoute('GET', '/api/takes/{take}/room', 'updates', 'serve room', () => room);
 liveRoute('GET', '/api/workers', 'workers', 'serve workers', () => ({ local: hardware.name, workers: workerRows(), sharing }));
 liveRoute('POST', '/api/workers/search', 'workers', 'serve workers search', () => ({ workers: [], note: 'No devices found.' }));
 liveRoute('POST', '/api/workers', 'workers', 'serve workers pair', (b) => {
@@ -887,13 +905,30 @@ liveRoute('POST', '/api/sharing/pairs/{pair}/answer', 'sharing', 'serve sharing 
 });
 CAPS.readiness = CAPS.workers;
 const prepared = new Set();
+// What this device misses (POST /mock/readiness {missing: [{task, parts}]}); a download then takes a few looks.
+let lacking = null; let fetching = null;
+route('POST', '/mock/readiness', async (req, res) => { const b = await body(req); lacking = b.missing ?? null; fetching = null; if (b.fails) lacking.fails = b.fails; send(res, 200, env('mock readiness', {})); });
+function lackingReport() {
+  const parts = lacking.flatMap((t) => t.parts);
+  const report = { tasks: lacking.map((t) => ({ id: t.task, name: t.task, state: 'missing', missing: t.parts.map((p) => p.id) })), parts };
+  if (!fetching) return report;
+  fetching.done = Math.min(fetching.total, fetching.done + fetching.total * 0.35);
+  if (lacking.fails) return { ...report, job: { ...fetching, state: 'failed', message: lacking.fails } };
+  if (fetching.done < fetching.total) return { ...report, job: { ...fetching, state: 'downloading', message: '' } };
+  return { tasks: lacking.map((t) => ({ id: t.task, name: t.task, state: 'ready', missing: [] })), parts: [], job: { ...fetching, state: 'done', message: '' } };
+}
 const readiness = (id) => {
+  if (id === 'local' && lacking) return lackingReport();
   const ready = id === 'local' || prepared.has(id);
   const part = { id: 'birefnet-general-lite', name: 'Person separation', size: 224005088, licence: 'MIT', download: true };
   return { tasks: [{ name: 'Separate a person', state: ready ? 'ready' : 'missing', missing: ready ? [] : [part.id] }], parts: ready ? [] : [part] };
 };
 liveRoute('GET', '/api/workers/{worker}/readiness', 'readiness', 'serve readiness', (_, p) => readiness(p.worker));
 liveRoute('POST', '/api/workers/{worker}/readiness', 'readiness', 'serve readiness', (b, p) => {
+  if (p.worker === 'local' && lacking) {
+    fetching = { done: 0, total: lacking.flatMap((t) => t.parts).filter((x) => b.ids.includes(x.id)).reduce((n, x) => n + x.size, 0) };
+    return lackingReport();
+  }
   if (b.ids?.[0] !== 'birefnet-general-lite') return { refused: 'Unknown part' };
   prepared.add(p.worker);
   return { ...readiness(p.worker), job: { state: 'downloading', done: 12000000, total: 224005088 } };

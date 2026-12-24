@@ -3,7 +3,7 @@
 use rushes_desktop_core::background::{self, Do, Event, Now, OnClose, Phase, HIDDEN_ARG};
 use rushes_desktop_core::engine::Ready;
 use rushes_desktop_core::state::Theme;
-use rushes_desktop_core::{footage, http, links};
+use rushes_desktop_core::{footage, http, links, updates};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::thread;
@@ -38,6 +38,7 @@ pub fn build(app: &AppHandle, hidden: bool) -> tauri::Result<()> {
         .inner_size(1440.0, 900.0)
         .min_inner_size(720.0, 560.0)
         .visible(!hidden)
+        .initialization_script(crate::update::introduction(app))
         .on_navigation(move |url| {
             if is_studio(&goes, url) && url.path() == "/desktop/install-graphics" {
                 boot::retry_graphics(&goes);
@@ -45,6 +46,10 @@ pub fn build(app: &AppHandle, hidden: bool) -> tauri::Result<()> {
             }
             if is_studio(&goes, url) && url.path() == "/desktop/check-updates" {
                 crate::update::by_hand(&goes);
+                return false;
+            }
+            if is_studio(&goes, url) && url.path().starts_with(updates::ASKS) {
+                crate::update::asked(&goes, url);
                 return false;
             }
             let stays = is_start_page(url) || is_studio(&goes, url);
@@ -166,6 +171,16 @@ pub fn show_start_page(app: &AppHandle) {
         .is_some_and(|u| is_start_page(&u) || u.scheme() == "about");
     if !there {
         navigate(app, START_PAGE);
+    }
+}
+
+/// Run `script` in the studio's page, and in no other.
+pub fn run_in_studio(app: &AppHandle, script: &str) {
+    if let Some(window) = window(app).filter(|w| w.url().is_ok_and(|u| is_studio(app, &u))) {
+        if let Err(e) = window.eval(script) {
+            app.state::<Shared>()
+                .log(&format!("the studio was not told: {e}"));
+        }
     }
 }
 

@@ -147,13 +147,26 @@ the app update itself. It stays in its folder, and Windows lists Rushes once.
 
 ## Updates
 
-If paired computers run different versions, **Hardware** says which one to update. On a desktop installation
-that supports updates, **Check for Updates** opens the same check as the menu. On a packaged Linux installation,
-install the newer package. A paired computer cannot update this app.
+The app looks for an update soon after the start and every six hours, downloads it quietly and checks its signature.
+Then a card in the studio says **Rushes X is ready**, with a line about what is new when the release has one:
 
-The app looks for an update soon after the start and every six hours. It downloads it quietly, checks its signature, and
-asks before it restarts. It never interrupts a run, and waits with its question while the window is closed. Switch this off in the menu: Look for Updates Automatically. Check
-for Updates in the same menu always works.
+- **Update and restart** installs it. If it was not downloaded yet, the card shows how far the download is.
+- While an edit is going the button is **Update when this edit finishes**. The update never interrupts an edit: it waits,
+  then says that it restarts in ten seconds, and you can still say **Not now**.
+- **Later** leaves you alone about this version for three days. A newer version is offered at once.
+- If something goes wrong, the card says what, and Rushes goes on as before.
+
+When no page of the studio is open, the app asks in a window of its own.
+
+**Settings, Updates** shows the version that runs and whether there is a newer one, with **Check for updates** and the
+switch **Look for updates automatically**. The menu has the same two, and they stay in step. The version is also at the
+foot of the sidebar; click it to get there. **Copy** puts the versions and the system on the clipboard for a bug report.
+
+A `.deb`, `pip`, `pipx`, `uv` or Docker installation cannot update itself. Settings, Updates then says how to do it, and
+the check only tells you that there is a newer version: see [What can use the network](../SECURITY.md).
+
+If paired computers run different versions, **Hardware** says which one to update. A paired computer cannot update this app,
+and neither can a web page: the app hears only its own window.
 
 The check is one request to GitHub for `latest.json`. It says nothing about you, your computer's name or your videos;
 GitHub sees your IP address, as with any download.
