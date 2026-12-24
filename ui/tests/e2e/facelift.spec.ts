@@ -612,20 +612,25 @@ test.describe('review', () => {
   });
 
   test('the list stays while the decisions are read again: a key pressed meanwhile acts, and the focus is kept', async ({ page }) => {
-    let asked = 0;
-    let answer = () => {};
-    const held = new Promise<void>((done) => (answer = done));
-    await page.route('**/review-pack*', async (route) => {
-      if (++asked > 1) await held; // the page asks again when the rest of the run is known
-      await route.continue();
-    });
+    const gate = () => {
+      let open = () => {};
+      return { shut: new Promise<void>((done) => (open = done)), open: () => open() };
+    };
+    const [cut, second] = [gate(), gate()];
+    let shown = false;
+    // the page asks for the decisions again once it knows the cut: that comes only after the list is there
+    await page.route('**/data/edl*', async (route) => { await cut.shut; await route.continue(); });
+    await page.route('**/review-pack*', async (route) => { if (shown) await second.shut; await route.continue(); });
     await review(page);
-    await expect.poll(() => asked).toBeGreaterThan(1);
+    shown = true;
+    const asked = page.waitForRequest('**/review-pack*');
+    cut.open();
+    await asked;
     const row = decisions(page).locator('li.dec[aria-current="true"] button.body');
     await page.keyboard.press('ArrowDown');
     await expect(row).toBeFocused();
     const again = page.waitForResponse('**/review-pack*');
-    answer();
+    second.open();
     await again;
     await page.keyboard.press('ArrowDown');
     await expect(row).toBeFocused();
