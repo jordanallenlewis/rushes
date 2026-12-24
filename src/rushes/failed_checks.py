@@ -6,11 +6,12 @@ import math
 import re
 from typing import Any
 
-from .gatehelp import explain, lookup, plain_detail
+from .gatehelp import explain, lookup, pause_where, plain_detail
 from .lint import MIN_FLASH_S
 
 # Only these paths refer to edit time. Add the lead-in exactly once.
 _EDIT_TIMES = {
+    "pauses": "pauses.over.0.t",
     "subject_step": "subject_step.t",
     "card_broll_text": "card_broll_text.covered.0.t0",
     "overlay_geometry_stable": "overlay_geometry.unplanned.0.at",
@@ -251,6 +252,9 @@ def failed_checks(
         facts = {}
         if gate == "first_choice":
             facts = {"tool_jobs": _get(info, "first_choice.jobs"), "tool_fix": _get(info, "first_choice.fix")}
+        elif gate == "pauses":
+            limit = limit if (planned := number("pauses.over.0.limit_s")) is None else planned
+            facts = {"pause_where": pause_where(_get(data, "pauses.over.0"), offset)}
         elif gate in ("edit_no_repeats", "edit_no_doubles"):
             facts = {"repeat_fix": _get(info, "disfluency.fix")}
             off = _get(info, "disfluency.settings_off")  # never offer a setting that is on already

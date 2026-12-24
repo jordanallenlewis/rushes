@@ -14,7 +14,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 
 - **Silent work**, such as painting or knitting. The cut removes stretches quieter than -50 dB that last longer than 1.9 seconds. Set `cut.engine` to `none` in your own profile to keep everything.
 - Fast recipe clips with music: take [fast-upright-short](fast-upright-short.md).
-- **Long work with a few spoken lines may stop at the last check.** It refuses gaps of more than 2 seconds between two spoken words, and here the tool fills them. Add `pauses` to `qa.warn_only` in your own profile.
+- Long stretches in which nothing can be heard but the room. The last check refuses them between two spoken lines. A tool that can be heard may run as long as it likes.
 
 ## What you need
 

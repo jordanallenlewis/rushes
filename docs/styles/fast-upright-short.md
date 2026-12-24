@@ -60,7 +60,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 ## What it cannot do yet
 
 - Cut on the beat of the music. That works for shots chosen by picture and sound (see [action-and-sport](action-and-sport.md)); here the words decide where a cut is.
-- Hold every piece to one second. A line of one word with a pause on both sides can come out shorter, because the limit on pauses wins over `cut.min_piece`.
+- Hold every piece to one second. A line of one word comes out shorter where removed speech beside it leaves no room.
 - Turn the last picture into the first for an endless loop.
 
 ## Best clip for a preview

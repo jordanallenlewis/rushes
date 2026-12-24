@@ -65,7 +65,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 
 - Draw labels with lines to parts of the product.
 - Track the product and keep it in the middle.
-- Hold every piece to one second. A line of one word with a pause on both sides can come out shorter.
+- Hold every piece to one second. A line of one word comes out shorter where removed speech beside it leaves no room.
 
 ## Best clip for a preview
 
