@@ -611,6 +611,26 @@ test.describe('review', () => {
     await expect(page.getByRole('button', { name: /^Apply \d+ changes?$/ })).toBeEnabled();
   });
 
+  test('the list stays while the decisions are read again: a key pressed meanwhile acts, and the focus is kept', async ({ page }) => {
+    let asked = 0;
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    await page.route('**/review-pack*', async (route) => {
+      if (++asked > 1) await held; // the page asks again when the rest of the run is known
+      await route.continue();
+    });
+    await review(page);
+    await expect.poll(() => asked).toBeGreaterThan(1);
+    const row = decisions(page).locator('li.dec[aria-current="true"] button.body');
+    await page.keyboard.press('ArrowDown');
+    await expect(row).toBeFocused();
+    const again = page.waitForResponse('**/review-pack*');
+    answer();
+    await again;
+    await page.keyboard.press('ArrowDown');
+    await expect(row).toBeFocused();
+  });
+
   test('Apply is off with the reason while nothing is pending; N puts the caret in the note bar, D in the agent’s one box', async ({ page }) => {
     await review(page);
     const apply = page.getByRole('button', { name: 'Apply', exact: true });

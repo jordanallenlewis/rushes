@@ -7,11 +7,13 @@ import socket
 import threading
 import time
 import traceback
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
+from . import sharding
 from .programs import without_agent_programs
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -334,30 +336,56 @@ def sample_run(_sample_run_base, tmp_path, monkeypatch) -> SampleRun:
     return SampleRun(dst / "take", dst / "out", info["rc"], info["envelope"], info["network"], info["seconds"], dst)
 
 
-def pytest_collection_modifyitems(config, items):
-    """CI sharding without a plugin: RUSHES_TEST_SHARD="2/3" keeps only the second of three deterministic slices.
+@pytest.fixture
+def share_run(tmp_path_factory):
+    """``share_run(name, run, make)``: what ``make()`` does to the private ``run`` (a `sample_run`) and returns (JSON),
+    done once per test session. Every other test that asks for ``name`` gets a copy of the result in its own ``run``, so
+    it may change it freely, as with the sample run itself."""
+    from rushes.cache import file_lock
 
-    Whole files go to the lightest shard first (largest file first, weight = number of tests), so module fixtures stay
-    together and every shard computes the same split. Every test lands in exactly one shard; unset = run everything.
-    """
-    spec = os.environ.get("RUSHES_TEST_SHARD", "")
-    if not spec:
-        return
-    index, count = (int(x) for x in spec.split("/"))
-    assert 1 <= index <= count, f"RUSHES_TEST_SHARD={spec!r}"
-    files: dict[str, list] = {}
-    for item in items:
-        files.setdefault(item.nodeid.split("::")[0], []).append(item)
-    load = [0] * count
-    owner: dict[str, int] = {}
-    for name, its in sorted(files.items(), key=lambda kv: (-len(kv[1]), kv[0])):
-        k = load.index(min(load))
-        owner[name] = k
-        load[k] += len(its)
-    keep = [i for i in items if owner[i.nodeid.split("::")[0]] == index - 1]
-    deselected = [i for i in items if owner[i.nodeid.split("::")[0]] != index - 1]
-    config.hook.pytest_deselected(items=deselected)
-    items[:] = keep
+    root = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        root = root.parent
+
+    def share(name: str, run: SampleRun, make):
+        kept = root / f"shared-{name}"
+        with file_lock(root / f"shared-{name}.lock"):
+            if not (kept / "said.json").exists():
+                shutil.rmtree(kept, ignore_errors=True)  # a copy that was cut short
+                said = make()
+                shutil.copytree(run.base, kept / "run", symlinks=True, ignore=shutil.ignore_patterns("*.lock"))
+                (kept / "said.json").write_text(json.dumps(said))
+                return said
+        shutil.rmtree(run.base)
+        shutil.copytree(kept / "run", run.base, symlinks=True)
+        return json.loads((kept / "said.json").read_text())
+
+    return share
+
+
+def pytest_collection_modifyitems(config, items):
+    """CI sharding without a plugin: RUSHES_TEST_SHARD="2/3" keeps only the second of three deterministic slices, whole
+    files each, balanced by measured times (tests/sharding.py). Every test lands in exactly one shard; unset = run
+    everything. With several workers the slow tests come first, so no worker is left alone with one at the end."""
+    known = sharding.times()
+    if spec := os.environ.get("RUSHES_TEST_SHARD", ""):
+        index, count = (int(x) for x in spec.split("/"))
+        assert 1 <= index <= count, f"RUSHES_TEST_SHARD={spec!r}"
+        extra = float(os.environ.get("RUSHES_TEST_FIRST_SHARD_EXTRA_S") or 0)
+        owner = sharding.split(Counter(_file(i) for i in items), count, known["files"], extra)
+        keep, deselected = [], []
+        for i in items:
+            (keep if owner[_file(i)] == index - 1 else deselected).append(i)
+        config.hook.pytest_deselected(items=deselected)
+        items[:] = keep
+    workers = int(os.environ.get("PYTEST_XDIST_WORKER_COUNT") or 1)
+    if workers > 1 and config.getoption("dist", "no") == "worksteal":
+        tests = [(i.nodeid, frozenset(getattr(i, "fixturenames", ()))) for i in items]
+        items[:] = [items[k] for k in sharding.order(tests, workers, known["slow"])]
+
+
+def _file(item) -> str:
+    return item.nodeid.split("::")[0]
 
 
 @pytest.fixture

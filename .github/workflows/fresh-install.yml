@@ -93,7 +93,7 @@ jobs:
       - name: The real speech tests' models (waits when the hub's rate limit refuses)
         run: uv run python .github/scripts/fetch-asr-test-models.py
       - name: Tests, with the real ASR smoke test
-        env: {RUSHES_ASR_SMOKE: "1", RUSHES_TEST_SHARD: "${{ matrix.shard }}/3"}
+        env: {RUSHES_ASR_SMOKE: "1", RUSHES_TEST_SHARD: "${{ matrix.shard }}/3", RUSHES_TEST_FIRST_SHARD_EXTRA_S: "210"}  # the budgets below
         run: uv run pytest -q -n auto --dist worksteal -m "not budget"
       - name: Time and CPU budgets (alone, after the parallel suite; all of them, on slice 1)
         if: ${{ matrix.shard == 1 }}
@@ -124,7 +124,7 @@ jobs:
   wheel:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.quickstart_runs > 1 && 180 || 40 }}
+    timeout-minutes: ${{ inputs.quickstart_runs > 1 && 180 || 50 }}  # with every wait for the model hub (11 minutes)
     permissions: {contents: read}
     strategy:
       fail-fast: false
@@ -199,7 +199,7 @@ jobs:
             exit 1
           fi
           "$VENV_BIN/python" -m pip install "${WHEEL}[asr,align]"
-          "$VENV_BIN/rushes" models fetch --core
+          python .github/scripts/wait-for-hub.py "$VENV_BIN/rushes" models fetch --core
           failures=0
           for ((i=1; i<=RUNS; i++)); do
             echo "Quickstart $i of $RUNS"

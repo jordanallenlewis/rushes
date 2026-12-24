@@ -50,7 +50,7 @@ optional tools reported as missing are normal.
 **Run `scripts/check-fast.sh` before every push** (about 30 s to a minute): ruff check and format, `uv lock --check`, the
 scrub check, the changelog build, the CI-policy tests, action pinning, actionlint and zizmor. These are the gates that
 fail most pull requests; `--fix` formats first. CI shards the test suite 3 ways (`RUSHES_TEST_SHARD=2/3 uv run pytest`
-runs one slice).
+runs one slice), balanced by the times in `tests/times.json` (`scripts/ci/test_times.py` writes them from CI's logs).
 
 Run the checks CI runs (the same commands, in the order CI runs them):
 
@@ -217,8 +217,9 @@ you verified yourself, and keep tool-generated trailers and session links out of
 6. **CI must pass** (below). Pull requests from forks wait for a maintainer to approve the CI run; that is normal.
    A pull request runs the **fast tier** (minutes): every check, with the unit tests only. The real video edit (the
    end-to-end edits of the sample take, the smoke tests, the time/CPU budgets) runs in the **full tier**, on `main`
-   after the merge (step 8). To run the full tier on a PR before that, a maintainer adds the label `full-ci` (it starts a full
-   run at once, with checks named `full-ci / <job>` beside the PR's own, and every later push runs the full tier).
+   after the merge (step 8). To run the full tier on a PR before that, a maintainer adds the label `full-ci`: a PR
+   opened with it, and every later push, runs the full tier as its one CI run; on a PR whose CI ran the fast tier it
+   starts a full run at once, with checks named `full-ci / <job>` beside the PR's own. A commit never gets two full runs.
    Other labels start and cancel nothing.
 7. **A maintainer reviews it** (a code owner's approval is required). Answer or resolve every conversation; a new push
    after an approval needs a fresh approval.

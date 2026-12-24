@@ -17,6 +17,7 @@ import shutil
 import signal
 import subprocess
 import threading
+import time
 from typing import Any
 
 _local = threading.local()
@@ -99,6 +100,9 @@ WINDOWS = os.name == "nt"
 _CREATE_SUSPENDED = 0x4
 _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
 _JobObjectExtendedLimitInformation = 9
+_JobObjectBasicProcessIdList = 3
+_SYNCHRONIZE = 0x00100000
+_ENDED_S = 5.0  # how long to wait for the processes of a terminated job
 
 
 def start_flags() -> int:
@@ -137,7 +141,7 @@ def close_job(proc: subprocess.Popen) -> None:
 
 
 def terminate_job(job: Any) -> None:
-    """End every process in a Job Object (Windows)."""
+    """End every process in a Job Object (Windows), and wait until they have ended: until then their files are in use."""
     try:
         _api().terminate(job)
     except (OSError, AttributeError):
@@ -163,6 +167,12 @@ class _Win:
         k.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
         k.CloseHandle.restype = wintypes.BOOL
         k.CloseHandle.argtypes = [wintypes.HANDLE]
+        k.QueryInformationJobObject.restype = wintypes.BOOL
+        k.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]
+        k.OpenProcess.restype = wintypes.HANDLE
+        k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k.WaitForSingleObject.restype = wintypes.DWORD
+        k.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
         nt = ctypes.WinDLL("ntdll")  # type: ignore[attr-defined]
         nt.NtResumeProcess.restype = ctypes.c_long
         nt.NtResumeProcess.argtypes = [wintypes.HANDLE]
@@ -198,8 +208,25 @@ class _Win:
     def resume(self, handle: int) -> bool:
         return self.nt.NtResumeProcess(handle) >= 0  # an NTSTATUS: negative is failure
 
+    def members(self, job: Any) -> list[int]:
+        """The ids of the processes in the job."""
+        ct, wt = self.ct, self.wt
+
+        class Ids(ct.Structure):
+            _fields_ = [("assigned", wt.DWORD), ("listed", wt.DWORD), ("ids", ct.c_size_t * 512)]
+
+        found = Ids()
+        # a job with more than fit is no error here: those that fit are listed
+        self.k.QueryInformationJobObject(job, _JobObjectBasicProcessIdList, ct.byref(found), ct.sizeof(found), None)
+        return list(found.ids[: found.listed])
+
     def terminate(self, job: Any) -> None:
+        handles = [h for pid in self.members(job) if (h := self.k.OpenProcess(_SYNCHRONIZE, False, pid))]
         self.k.TerminateJobObject(job, 137)
+        end = time.monotonic() + _ENDED_S
+        for h in handles:
+            self.k.WaitForSingleObject(h, max(0, int(1000 * (end - time.monotonic()))))
+            self.k.CloseHandle(h)
 
     def close(self, job: Any) -> None:
         self.k.CloseHandle(job)

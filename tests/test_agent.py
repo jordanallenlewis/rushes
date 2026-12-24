@@ -1081,8 +1081,9 @@ _CREDENTIAL_WORDS = ("TOKEN", "SECRET", "API_KEY", "APIKEY", "PASSWORD", "CREDEN
 AUDIT = """
 import os, sys
 _fd = os.open(os.environ["RUSHES_TEST_AUDIT_LOG"], os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+_run = "-" + os.urandom(8).hex()  # Windows soon gives the number of an ended process to a new one
 def _log(kind, what):
-    os.write(_fd, (str(os.getpid()) + "\\t" + kind + "\\t" + str(what).replace("\\n", " ") + "\\n").encode("utf-8", "replace"))
+    os.write(_fd, (str(os.getpid()) + _run + "\\t" + kind + "\\t" + str(what).replace("\\n", " ") + "\\n").encode("utf-8", "replace"))
 class _Recorded(type(os.environ)):
     def __getitem__(self, key):
         _log("env", key)

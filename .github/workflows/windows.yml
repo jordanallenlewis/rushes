@@ -81,4 +81,4 @@ jobs:
       - name: Install
         run: uv sync --group dev --extra serve
       - name: Tests (units and the edits of the CC0 sample take)
-        run: uv run pytest -q -n auto -m "not budget" -rfE
+        run: uv run pytest -q -n auto --dist worksteal -m "not budget" -rfE --durations=0 --durations-min=0.5

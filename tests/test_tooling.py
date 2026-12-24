@@ -1,6 +1,14 @@
+import json
+import os
 import re
+import subprocess
 import tomllib
 from pathlib import Path
+
+import pytest
+import yaml
+
+from .programs import fake_program
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -44,6 +52,45 @@ def test_ci_ignores_label_events():
     assert "if: github.event.label.name == 'full-ci'" in label
     assert "uses: ./.github/workflows/ci.yml" in label
     assert not re.search(r"^concurrency:", label, re.M), "a skipped label run must hold no concurrency group"
+
+
+def _run(title="full tier: feat: x", status="in_progress", conclusion=None, branch="feat/x"):
+    row = {"display_title": title, "status": status, "conclusion": conclusion, "head_branch": branch, "html_url": "https://x/1"}
+    return row
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the step runs on Linux")
+@pytest.mark.parametrize(
+    ("runs", "needed"),
+    [
+        ([_run()], "false"),  # opened with the label: ci.yml runs the full tier of this commit already
+        ([_run(status="queued")], "false"),
+        ([_run(status="completed", conclusion="success")], "false"),
+        ([_run("fast tier: full tier: feat: x")], "true"),  # a title cannot claim a tier
+        ([_run(status="completed", conclusion="failure")], "true"),  # the label again asks for another run
+        ([_run(status="completed", conclusion="cancelled"), _run("fast tier: feat: x")], "true"),
+        ([_run(branch="other")], "true"),  # another pull request of the same commit
+        ([], "true"),
+        (None, "true"),  # GitHub gives no answer
+    ],
+)
+def test_a_labelled_commit_gets_one_full_run(tmp_path, runs, needed):
+    wf = ROOT / ".github" / "workflows"
+    label = yaml.safe_load((wf / "ci-full-label.yml").read_text())["jobs"]
+    assert label["full-ci"]["if"] == "needs.once.outputs.needed == 'true'" and label["full-ci"]["needs"] == "once"
+    title = yaml.safe_load((wf / "ci.yml").read_text())["run-name"]
+    assert "'{0} tier: {1}'" in title and "'full-ci') && 'full' || 'fast'" in title
+    fake_program(
+        tmp_path / "bin",
+        "gh",
+        f"import sys\nr = {json.dumps({'workflow_runs': runs})!r}\nsys.exit(1) if {runs is None} else print(r)\n",
+    )
+    out = tmp_path / "out"
+    env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(out), "GITHUB_REPOSITORY": "o/r"}
+    env |= {"SHA": "0" * 40, "BRANCH": "feat/x", "LOOK_AGAIN_S": "0", "GITHUB_STEP_SUMMARY": str(tmp_path / "summary")}
+    script = label["once"]["steps"][0]["run"]
+    subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script], env=env, check=True, capture_output=True)
+    assert out.read_text() == f"needed={needed}\n"
 
 
 def test_pull_request_code_never_runs_on_our_own_machines():
